@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/internal/dbschema/dbtest"
 )
 
@@ -25,14 +26,15 @@ func TestReadViews_CarriesSQLSecurityAndDefiner(t *testing.T) {
 		c.Assert(query, qt.Contains, "CURRENT_USER()")
 		return dbtest.QueryResult{
 			Columns: []string{"TABLE_NAME", "VIEW_DEFINITION", "CHECK_OPTION", "SECURITY_TYPE", "DEFINER", "CURRENT_USER()"},
-			Rows:    [][]driver.Value{{"v", "select 1", "NONE", "INVOKER", "owner_a@%", "migrator_a@%"}},
+			Rows:    [][]driver.Value{{"v", "select `b`.`id` AS `id`, `b`.`x` AS `x` from `b`", "NONE", "INVOKER", "owner_a@%", "migrator_a@%"}},
 		}, nil
 	})
 
-	read, err := NewMySQLReader(db.SQL, "app").readViews(t.Context(), "app")
+	read, err := NewMySQLReader(db.SQL, "app").readViews(t.Context(), "app", "mysql", map[string][]catalog.Column{"v": {{Name: "order_id"}, {Name: "q.ty"}}})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.views, qt.HasLen, 1)
+	c.Assert(read.views[0].Body, qt.Equals, "select `b`.`id` AS `order_id`, `b`.`x` AS `q.ty` from `b`")
 	c.Assert(read.views[0].Security, qt.Equals, "INVOKER")
 	c.Assert(read.views[0].Definer, qt.Equals, "owner_a@%")
 	c.Assert(read.currentAccount, qt.Equals, "migrator_a@%")

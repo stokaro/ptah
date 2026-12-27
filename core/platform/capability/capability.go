@@ -309,6 +309,10 @@ const (
 	// automatically.
 	AlterGeneratedColumnExpression Capability = "alter_generated_column_expression"
 
+	// DropStoredGeneratedExpression marks PostgreSQL 13+ support for making
+	// a stored generated column ordinary while retaining its values.
+	DropStoredGeneratedExpression Capability = "drop_stored_generated_expression"
+
 	// RowLevelSecurity marks that a target models row-level security: that a
 	// declared policy is rendered, read back and compared -- not that any
 	// particular clause exists, and not that the object is spelled the way
@@ -1127,6 +1131,11 @@ const (
 	// Server 2022, which renames through sp_rename instead, and by the Spanner
 	// PostgreSQL interface with `Only <TABLE> is supported for renaming`.
 	RenameColumnClause Capability = "rename_column_clause"
+
+	// SQLiteRenameUpdatesForeignKeys marks SQLite releases that
+	// retarget foreign keys when a table is renamed with foreign_keys off
+	// and legacy_alter_table off. SQLite 3.26 introduced this behavior.
+	SQLiteRenameUpdatesForeignKeys Capability = "sqlite_rename_table_updates_foreign_keys"
 
 	// RenameTable marks support for renaming a table in place with ALTER
 	// TABLE ... RENAME TO <name>, which keeps its rows and its indexes.
@@ -2296,6 +2305,9 @@ var registry = map[Capability]spec{
 	AlterGeneratedColumnExpression: {
 		doc: "in-place ALTER COLUMN SET EXPRESSION for generated columns (PostgreSQL 17+)",
 	},
+	DropStoredGeneratedExpression: {
+		doc: "ALTER COLUMN DROP EXPRESSION preserves the values of a stored generated column (PostgreSQL 13+)",
+	},
 	RowLevelSecurity: {
 		doc: "row-level security policies (PostgreSQL)",
 	},
@@ -2499,6 +2511,9 @@ var registry = map[Capability]spec{
 	},
 	RenameTable: {
 		doc: "ALTER TABLE ... RENAME TO renames a table in place, keeping its rows and indexes",
+	},
+	SQLiteRenameUpdatesForeignKeys: {
+		doc: "a SQLite table rename with legacy_alter_table off updates foreign keys even with enforcement off (SQLite 3.26+)",
 	},
 	CatalogCheckConstraintTableName: {
 		doc: "information_schema.CHECK_CONSTRAINTS carries TABLE_NAME (MariaDB only)",
@@ -3075,7 +3090,9 @@ func buildMySQL84() Capabilities {
 		ExternalRoutineLanguages:        true,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           false,
@@ -3436,7 +3453,9 @@ func buildMariaDB1011() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: true,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           false,
@@ -3695,7 +3714,9 @@ func buildPostgres16() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   true,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           true,
@@ -3890,7 +3911,7 @@ func buildPostgres14() Capabilities {
 		With(PublicationSchemas, false)
 }
 
-// Postgres13 is the preset for PostgreSQL 12–13: unlike Postgres16 it lacks
+// Postgres13 is the preset for PostgreSQL 13: unlike Postgres16 it lacks
 // CREATE OR REPLACE TRIGGER and SP-GiST INCLUDE columns, which both arrived in
 // PostgreSQL 14.
 func Postgres13() Capabilities { return presetPostgres13() }
@@ -3909,6 +3930,16 @@ func buildPostgres13() Capabilities {
 		With(CreateOrReplaceTrigger, false).
 		With(IndexIncludeSPGiST, false).
 		With(PublicationSchemas, false)
+}
+
+// Postgres12 is the PostgreSQL 12 floor. It can create a stored generated
+// column, and PostgreSQL 13 added ALTER COLUMN DROP EXPRESSION.
+func Postgres12() Capabilities { return presetPostgres12() }
+
+var presetPostgres12 = sync.OnceValue(buildPostgres12)
+
+func buildPostgres12() Capabilities {
+	return Postgres13().With(DropStoredGeneratedExpression, false)
 }
 
 // ClickHouse24 is the preset for the ClickHouse 24.x line. It is deliberately
@@ -4105,7 +4136,9 @@ func buildClickHouse24() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     false,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                false,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           false,
@@ -4405,7 +4438,9 @@ func buildSQLite3() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
+		SQLiteRenameUpdatesForeignKeys:  true,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           true,
@@ -4524,7 +4559,7 @@ func buildSQLite3() Capabilities {
 	})
 }
 
-// SQLite352 is the preset for SQLite 3.25 through 3.52: [SQLite3] without
+// SQLite352 is the preset for SQLite 3.26 through 3.52: [SQLite3] without
 // ALTER TABLE ... ALTER COLUMN ... SET NOT NULL and DROP NOT NULL, which
 // arrived in 3.53.0.
 func SQLite352() Capabilities { return presetSQLite352() }
@@ -4537,6 +4572,14 @@ func buildSQLite352() Capabilities {
 		With(AlterColumnSetNotNull, false).
 		With(AlterColumnDropNotNull, false)
 }
+
+// SQLite325 is the preset for SQLite 3.25, when renaming a table with
+// foreign-key enforcement off leaves incoming references to the original name.
+func SQLite325() Capabilities { return presetSQLite325() }
+
+var presetSQLite325 = sync.OnceValue(func() Capabilities {
+	return SQLite352().With(SQLiteRenameUpdatesForeignKeys, false)
+})
 
 // SQLite324 is the preset for SQLite below 3.25, which has no
 // ALTER TABLE ... RENAME COLUMN clause: a rename there is a table rebuild.
@@ -4553,7 +4596,7 @@ var presetSQLite324 = sync.OnceValue(buildSQLite324)
 
 // buildSQLite324 builds the [SQLite324] set; the preset builds it once and shares it.
 func buildSQLite324() Capabilities {
-	return SQLite352().
+	return SQLite325().
 		With(RenameColumnClause, false).
 		// Generated columns arrived in 3.31, well above this arm's ceiling, so
 		// a target pinned here cannot parse the clause either. Measured on the
@@ -4757,7 +4800,9 @@ func buildSQLServer2022() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              false,
 		RenameTable:                     false,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                false,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           false,
@@ -4921,6 +4966,7 @@ var presetCockroachDB23 = sync.OnceValue(buildCockroachDB23)
 // buildCockroachDB23 builds the [CockroachDB23] set; the preset builds it once and shares it.
 func buildCockroachDB23() Capabilities {
 	return Postgres16().
+		With(DropStoredGeneratedExpression, false).
 		// No planner here plans a membership of a role in another, so a
 		// declared one is refused rather than planned unmeasured.
 		With(RoleMembership, false).
@@ -5167,6 +5213,7 @@ var presetYugabyteDB25 = sync.OnceValue(buildYugabyteDB25)
 // buildYugabyteDB25 builds the [YugabyteDB25] set; the preset builds it once and shares it.
 func buildYugabyteDB25() Capabilities {
 	return Postgres16().
+		With(DropStoredGeneratedExpression, false).
 		// No planner here plans a membership of a role in another, so a
 		// declared one is refused rather than planned unmeasured.
 		With(RoleMembership, false).
@@ -5445,10 +5492,12 @@ func buildOracle23() Capabilities {
 		ExternalRoutineLanguages:        false,
 		RenameColumnClause:              true,
 		RenameTable:                     true,
+		SQLiteRenameUpdatesForeignKeys:  false,
 		CatalogCheckConstraintTableName: false,
 		// GENERATED ALWAYS AS (expr) is ACCEPTED both VIRTUAL and STORED.
-		GeneratedColumns:        true,
-		VirtualGeneratedColumns: true,
+		DropStoredGeneratedExpression: false,
+		GeneratedColumns:              true,
+		VirtualGeneratedColumns:       true,
 		// DEFERRABLE INITIALLY DEFERRED is ACCEPTED on a foreign key.
 		DeferrableConstraints: true,
 		// DEFERRABLE INITIALLY DEFERRED is ACCEPTED on a PRIMARY KEY and a
@@ -5656,6 +5705,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
 		{"MariaDB1011", MariaDB1011()},
+		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},
 		{"Postgres16", Postgres16()},
@@ -5673,6 +5723,7 @@ func NamedPresets() []NamedPreset {
 		{"YugabyteDB24", YugabyteDB24()},
 		{"YugabyteDB25", YugabyteDB25()},
 		{"SQLite324", SQLite324()},
+		{"SQLite325", SQLite325()},
 		{"SQLite352", SQLite352()},
 		{"SQLite3", SQLite3()},
 		{"SQLServer2022", SQLServer2022()},

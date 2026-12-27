@@ -51,6 +51,9 @@ type Grammar struct {
 
 // ColumnGrammar states how the engine reads a column definition.
 type ColumnGrammar struct {
+	// DropStoredExpression reports that ALTER COLUMN DROP EXPRESSION can
+	// make a stored generated column ordinary.
+	DropStoredExpression bool `json:"drop_stored_expression,omitempty"`
 	// TimestampLocalTimeZone reports that TIMESTAMP accepts WITH LOCAL TIME ZONE,
 	// including after an explicit fractional precision.
 	TimestampLocalTimeZone bool `json:"timestamp_local_time_zone,omitempty"`
@@ -520,6 +523,9 @@ type IndexGrammar struct {
 	// operator class, each with a schema, as PostgreSQL writes them:
 	// `a COLLATE "C" extensions.gin_trgm_ops`.
 	KeyClauses bool `json:"key_clauses,omitempty"`
+	// KeyCalls reports that a function call can be an index key without
+	// surrounding parentheses, independently of PostgreSQL's key clauses.
+	KeyCalls bool `json:"key_calls,omitempty"`
 	// KeySharding reports that a key may say HASH where a direction stands, and
 	// that a key saying neither is not the same key as one saying ASC, as
 	// YugabyteDB builds the first key as a hash unless told otherwise.

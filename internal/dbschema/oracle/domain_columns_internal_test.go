@@ -46,6 +46,7 @@ func TestAdoptDomainColumns_ReportsWhatTheDeclarationWrote(t *testing.T) {
 		{Name: "ADDR", DataType: "VARCHAR2(255)", IsNullable: "YES", DomainName: "D_EMAIL", DomainSchema: "APP", FormattedType: "D_EMAIL"},
 		{Name: "LOGIN", DataType: "VARCHAR2(255)", IsNullable: "NO", DomainName: "D_EMAIL", DomainSchema: "APP", FormattedType: "D_EMAIL"},
 		{Name: "QTY", DataType: "NUMBER(10)", IsNullable: "YES", DomainName: "D_QTY", DomainSchema: "APP", FormattedType: "D_QTY"},
+		{Name: "TICKET", DataType: "NUMBER", IsNullable: "YES", DomainName: "D_TICKET", DomainSchema: "APP", FormattedType: "D_TICKET"},
 		{Name: "SCORE", DataType: "NUMBER(5,2)", IsNullable: "YES", DomainName: "D_SCORE", DomainSchema: "APP", FormattedType: "D_SCORE"},
 		{Name: "OTHER", DataType: "NUMBER", IsNullable: "NO"},
 	})
@@ -65,6 +66,7 @@ func domainColumnRead(c *qt.C) *catalog.Database {
 			{Name: "ADDR", DataType: "VARCHAR2(255)", IsNullable: "NO"},
 			{Name: "LOGIN", DataType: "VARCHAR2(255)", IsNullable: "NO"},
 			{Name: "QTY", DataType: "NUMBER(10)", IsNullable: "YES", ColumnDefault: new("5")},
+			{Name: "TICKET", DataType: "NUMBER", IsNullable: "YES", ColumnDefault: new(`"TICKET_SEQ"."NEXTVAL"`)},
 			{Name: "SCORE", DataType: "NUMBER(5,2)", IsNullable: "YES"},
 			{Name: "OTHER", DataType: "NUMBER", IsNullable: "NO"},
 		}}},
@@ -76,6 +78,7 @@ func domainColumnRead(c *qt.C) *catalog.Database {
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			described("D_EMAIL", &oratype.ObservedDomain{BaseType: "VARCHAR2(255)", NotNull: true}),
 			described("D_QTY", &oratype.ObservedDomain{BaseType: "NUMBER(10)", Default: "5"}),
+			described("D_TICKET", &oratype.ObservedDomain{BaseType: "NUMBER", Default: "ticket_seq.NEXTVAL"}),
 			described("D_SCORE", &oratype.ObservedDomain{BaseType: "NUMBER(5,2)", Check: "VALUE BETWEEN 0 AND 100"}),
 		)),
 	}
@@ -92,6 +95,7 @@ func domainColumnCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResul
 				{"T", "ADDR", "APP", "D_EMAIL"},
 				{"T", "LOGIN", "APP", "D_EMAIL"},
 				{"T", "QTY", "APP", "D_QTY"},
+				{"T", "TICKET", "APP", "D_TICKET"},
 				{"T", "SCORE", "APP", "D_SCORE"},
 				{"T", "OTHER", "SHARED", "D_SCORE"},
 			},

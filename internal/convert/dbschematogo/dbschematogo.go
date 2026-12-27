@@ -278,13 +278,14 @@ func convertTablesAndFields(
 		primaryKey := tablePrimaryKeys[dbTable.QualifiedName()]
 
 		table := schemamodel.Table{
-			Facets:     dbTable.Facets,
-			StructName: structName,
-			Name:       dbTable.Name,
-			Schema:     dbTable.Schema,
-			Comment:    dbTable.Comment,
-			Collate:    dbTable.Collate,
-			PrimaryKey: primaryKey.columns,
+			Facets:          dbTable.Facets,
+			StructName:      structName,
+			Name:            dbTable.Name,
+			Schema:          dbTable.Schema,
+			Comment:         dbTable.Comment,
+			Collate:         dbTable.Collate,
+			PrimaryKey:      primaryKey.columns,
+			PrimaryKeyParts: primaryKey.parts,
 			// The name rides with the key where the dialect keeps one; see
 			// keptPrimaryKeyName.
 			PrimaryKeyName: primaryKey.name,
@@ -770,6 +771,7 @@ func convertRLSEnabledTables(
 type tablePrimaryKey struct {
 	name       string
 	columns    []string
+	parts      []schemamodel.PrimaryKeyPart
 	include    []string
 	deferrable bool
 	initially  string
@@ -850,12 +852,18 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 		}
 		name := keptPrimaryKeyName(constraint, dialect)
 		if len(columns) == 1 && name == "" && !partitions[constraint.QualifiedTableName()] && len(constraint.IncludeColumns) == 0 &&
-			!constraint.Deferrable && method == "" && comment == "" && constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
+			len(constraint.PrimaryKeyParts) == 0 && !constraint.Deferrable && method == "" && comment == "" &&
+			constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
 			continue
+		}
+		var parts []schemamodel.PrimaryKeyPart
+		for _, part := range constraint.PrimaryKeyParts {
+			parts = append(parts, schemamodel.PrimaryKeyPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
 		}
 		result[constraint.QualifiedTableName()] = tablePrimaryKey{
 			name:       name,
 			columns:    columns,
+			parts:      parts,
 			include:    slices.Clone(constraint.IncludeColumns),
 			deferrable: constraint.Deferrable,
 			initially:  constraint.Initially,
@@ -1034,11 +1042,11 @@ func convertConstraints(
 // carriedByItsColumn reports whether a constraint is a foreign key over at most
 // one column, which the column carries unless another key over it does. A key
 // the server has not validated, or holds disabled, is not: a column's
-// reference has no room for NOT VALID, the disabled state or owner facets, so
-// each keeps it a constraint of the table.
+// reference has no room for NOT VALID, the disabled state, comments or owner
+// facets, so each keeps it a constraint of the table.
 func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
 	return strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") && len(dbConstraint.ColumnNamesOrDefault()) <= 1 &&
-		!dbConstraint.NotValid && !dbConstraint.Disabled && dbConstraint.Facets.IsZero()
+		!dbConstraint.NotValid && !dbConstraint.Disabled && dbConstraint.Comment == "" && dbConstraint.Facets.IsZero()
 }
 
 // uniqueCarriedByItsColumn reports a UNIQUE the column's `unique = true` carries.
@@ -1055,14 +1063,14 @@ func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
 // it either, so such a key stays a constraint. Measured on PostgreSQL 18.6, `a int
 // UNIQUE NULLS NOT DISTINCT` builds `<table>_a_key`, and described as the column's
 // flag it compares equal to a plain UNIQUE (stokaro/ptah#3821). A deferrable key
-// (stokaro/ptah#3824) and one with an INCLUDE list are exceptions for the same
+// (stokaro/ptah#3824), a comment and an INCLUDE list are exceptions for the same
 // reason: described as the flag, the database differs from itself, and applying
 // the description drops the list.
 func uniqueCarriedByItsColumn(dbConstraint catalog.Constraint) bool {
 	columns := dbConstraint.ColumnNamesOrDefault()
 	return strings.EqualFold(dbConstraint.Type, "UNIQUE") && len(columns) <= 1 && generatedUniqueConstraintName(dbConstraint, columns) &&
 		!nullsNotDistinct(dbConstraint) && !dbConstraint.Deferrable && len(dbConstraint.IncludeColumns) == 0 &&
-		dbConstraint.Facets.IsZero()
+		dbConstraint.Comment == "" && dbConstraint.Facets.IsZero()
 }
 
 func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[string]string) (schemamodel.Constraint, bool) {

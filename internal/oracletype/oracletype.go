@@ -14,7 +14,11 @@
 // (stokaro/ptah#1875).
 package oracletype
 
-import "strings"
+import (
+	"strings"
+
+	"ptah.run/internal/pgtypename"
+)
 
 // Map translates a declared type to the Oracle spelling.
 //
@@ -42,6 +46,9 @@ func Map(declaredType string) string {
 	if qualified, ok := zonedPrecision(base, arguments); ok {
 		return qualified
 	}
+	if integer := pgtypename.SerialInteger(base); integer != "" {
+		return fixedTypes[strings.ToUpper(integer)]
+	}
 	if mapped, ok := fixedTypes[base]; ok {
 		return mapped
 	}
@@ -68,10 +75,7 @@ var fixedTypes = map[string]string{
 	"MEDIUMINT":        "NUMBER(10)",
 	"BIGINT":           "NUMBER(19)",
 	"INT8":             "NUMBER(19)",
-	"SERIAL":           "NUMBER(10)",
 	"AUTO_INCREMENT":   "NUMBER(10)",
-	"BIGSERIAL":        "NUMBER(19)",
-	"SMALLSERIAL":      "NUMBER(5)",
 	"IDENTITY":         "NUMBER(19)",
 	"REAL":             "BINARY_FLOAT",
 	"FLOAT4":           "BINARY_FLOAT",

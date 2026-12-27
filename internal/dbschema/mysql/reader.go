@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/viewcolumns"
 )
 
 // Reader reads schema information from MySQL/MariaDB databases
@@ -347,6 +348,7 @@ func (r *Reader) readServer(ctx context.Context, account sessionAccount) (*catal
 		server.Indexes = append(server.Indexes, part.Indexes...)
 		server.Constraints = append(server.Constraints, part.Constraints...)
 		server.Views = append(server.Views, part.Views...)
+		server.UnreadViews = append(server.UnreadViews, part.UnreadViews...)
 		server.Triggers = append(server.Triggers, part.Triggers...)
 		server.Functions = append(server.Functions, part.Functions...)
 		server.CurrentAccount = cmp.Or(server.CurrentAccount, part.CurrentAccount)
@@ -450,6 +452,9 @@ func inDatabase(part *catalog.Database, database string) {
 			constraint.ForeignSchema = cmp.Or(constraint.ForeignSchema, database)
 		}
 	}
+	for i := range part.UnreadViews {
+		part.UnreadViews[i].ReadSchema = database
+	}
 	for i := range part.Views {
 		part.Views[i].Schema = cmp.Or(part.Views[i].Schema, database)
 	}
@@ -517,7 +522,7 @@ func (r *Reader) readDatabase(
 	}
 
 	// Read tables
-	tables, err := r.readTables(ctx, dbName, account.defaultLiterals(), account.expressions())
+	tables, columns, err := r.readTables(ctx, dbName, account.defaultLiterals(), account.expressions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
@@ -540,7 +545,7 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read indexes: %w", err)
 	}
 	schema.Indexes = indexes
-	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, dbName, current, schema)
+	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, account.dialect(), dbName, current, schema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read index block sizes: %w", err)
 	}
@@ -556,11 +561,12 @@ func (r *Reader) readDatabase(
 	}
 	schema.Constraints = constraints
 
-	views, err := r.readViews(ctx, dbName)
+	views, err := r.readViews(ctx, dbName, account.dialect(), columns)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read views: %w", err)
 	}
 	schema.Views = localViewBodies(views.views, account.dialect(), current)
+	schema.UnreadViews = views.unread
 
 	triggers, err := r.readTriggers(ctx, dbName)
 	if err != nil {
@@ -650,10 +656,10 @@ func (r *Reader) readTables(
 	dbName string,
 	literals defaultLiterals,
 	expressions expressionForm,
-) ([]catalog.Table, error) {
+) ([]catalog.Table, map[string][]catalog.Column, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName, literals, expressions)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read columns: %w", err)
+		return nil, nil, fmt.Errorf("failed to read columns: %w", err)
 	}
 
 	query := `
@@ -666,7 +672,7 @@ func (r *Reader) readTables(
 
 	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -674,20 +680,20 @@ func (r *Reader) readTables(
 	for rows.Next() {
 		var table catalog.Table
 		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		table.Charset = charsetOfCollation(table.Collate)
 		if table.Facets, err = mysqlschema.WithObservedTable(table.Facets, table.Charset); err != nil {
-			return nil, fmt.Errorf("table %s: %w", table.Name, err)
+			return nil, nil, fmt.Errorf("table %s: %w", table.Name, err)
 		}
 		table.Columns = inheritTableCollation(columnsByTable[table.Name], table.Collate)
 		tables = append(tables, table)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	return tables, nil
+	return tables, columnsByTable, nil
 }
 
 // inheritTableCollation leaves a column's Collate empty where it is the
@@ -1150,7 +1156,10 @@ func reconcileColumnUniqueness(schema *catalog.Database) {
 	// Set of table.column covered by a single-column unique (non-primary) index.
 	uniqueColumns := make(map[tableColumnKey]struct{})
 	for _, idx := range schema.Indexes {
-		if idx.IsPrimary || !idx.IsUnique || len(idx.Columns) != 1 {
+		if idx.IsPrimary || !idx.IsUnique || idx.KeyPartsIncomplete || len(idx.Columns) != 1 {
+			continue
+		}
+		if len(idx.Parts) > 0 && (len(idx.Parts) != 1 || idx.Parts[0].Expr != "" || idx.Parts[0].Prefix != "") {
 			continue
 		}
 		uniqueColumns[tableColumnKey{table: idx.TableName, column: idx.Columns[0]}] = struct{}{}
@@ -1207,7 +1216,8 @@ func enhanceTablesWithPrimaryKeys(tables []catalog.Table, constraints []catalog.
 
 // viewRead is what [Reader.readViews] finds.
 type viewRead struct {
-	views []catalog.View
+	views  []catalog.View
+	unread []catalog.UnreadView
 	// currentAccount is the account the connection runs as, CURRENT_USER(),
 	// which the same query reports beside each view's DEFINER, as
 	// [Reader.readFunctions] does beside each routine's. It is empty when the
@@ -1219,7 +1229,7 @@ type viewRead struct {
 // SQL SECURITY DEFINER. A CREATE OR REPLACE VIEW that names no DEFINER makes
 // the account that runs it the definer, so the planner compares the two to
 // refuse a replacement that hands a view to another account.
-func (r *Reader) readViews(ctx context.Context, dbName string) (viewRead, error) {
+func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns map[string][]catalog.Column) (viewRead, error) {
 	query := `
 		SELECT TABLE_NAME, VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE, DEFINER, CURRENT_USER()
 		FROM information_schema.VIEWS
@@ -1239,6 +1249,22 @@ func (r *Reader) readViews(ctx context.Context, dbName string) (viewRead, error)
 		err := rows.Scan(&view.Name, &view.Body, &view.CheckOption, &view.Security, &view.Definer, &read.currentAccount)
 		if err != nil {
 			return viewRead{}, err
+		}
+		if strings.TrimSpace(view.Body) == "" {
+			// The catalog also returns empty definitions where the account
+			// cannot inspect a view. The privilege check reports those names.
+			read.views = append(read.views, view)
+			continue
+		}
+		output := columns[view.Name]
+		names := make([]string, len(output))
+		for i, column := range output {
+			names[i] = column.Name
+		}
+		view.Body, err = viewcolumns.WithCatalogNames(view.Body, dialect, names)
+		if err != nil {
+			read.unread = append(read.unread, catalog.UnreadView{Schema: dbName, Name: view.Name, Reason: err.Error()})
+			continue
 		}
 		read.views = append(read.views, view)
 	}

@@ -53,14 +53,9 @@ func TestReader_RecordsAnIndexKeysDirection(t *testing.T) {
 			},
 		},
 		{
-			// An expression key carries its direction inside its own text,
-			// because that text comes from the DDL rather than from the
-			// catalog. Setting the flag as well renders `lower(email) DESC DESC`,
-			// which SQLite refuses outright -- measured, and the reason the two
-			// branches differ.
 			name:  "a descending expression key",
 			ddl:   `CREATE INDEX accounts_expr_idx ON accounts (lower(email) DESC)`,
-			parts: []catalog.IndexPart{{Expr: "lower(email) DESC"}},
+			parts: []catalog.IndexPart{{Expr: "lower(email)", Desc: true}},
 		},
 	}
 

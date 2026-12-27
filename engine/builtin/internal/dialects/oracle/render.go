@@ -447,7 +447,7 @@ func renderDefaultLiteral(declaredType, value string) string {
 	if literal, ok := renderBooleanDefaultLiteral(declaredType, trimmed); ok {
 		return literal
 	}
-	if strings.HasPrefix(trimmed, "'") && strings.HasSuffix(trimmed, "'") {
+	if defaultlit.IsQuotedString(trimmed) {
 		return trimmed
 	}
 	if oracletype.IsNumeric(declaredType) && defaultlit.IsPlainNumber(trimmed) {

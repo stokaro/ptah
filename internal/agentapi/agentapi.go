@@ -321,6 +321,14 @@ type LineageEdge struct {
 	ToColumn   string `json:"to_column"`
 }
 
+// LineageViewRead is one source column read by a view outside its select list.
+type LineageViewRead struct {
+	Table        string `json:"table"`
+	Column       string `json:"column"`
+	ByView       string `json:"by_view"`
+	Materialized bool   `json:"materialized,omitempty"`
+}
+
 // LineageUndecided names a view whose column sources could not be established.
 //
 // It carries the view rather than a column, because the owning derivation
@@ -388,6 +396,7 @@ type LineageRoutines struct {
 // depends on nothing when the truth is that nothing looked.
 type SchemaLineageResponse struct {
 	Edges     []LineageEdge      `json:"edges"`
+	Reads     []LineageViewRead  `json:"reads"`
 	Undecided []LineageUndecided `json:"undecided"`
 	// Routines carries the same two halves for routine bodies, under its own
 	// key: a caller parsing Edges keeps parsing the view edges it always
@@ -432,6 +441,7 @@ func schemaLineage(ctx context.Context, req SchemaLineageRequest) (*SchemaLineag
 	response := &SchemaLineageResponse{
 		Notice:    UntrustedContentNotice,
 		Edges:     make([]LineageEdge, 0, len(derived.Edges)),
+		Reads:     make([]LineageViewRead, 0, len(derived.Reads)),
 		Undecided: make([]LineageUndecided, 0, len(derived.Undecided)),
 		Routines: LineageRoutines{
 			Edges:     make([]LineageRoutineEdge, 0, len(derivedRoutines.Edges)),
@@ -445,6 +455,9 @@ func schemaLineage(ctx context.Context, req SchemaLineageRequest) (*SchemaLineag
 			FromTable: edge.FromTable, FromColumn: edge.FromColumn,
 			ToView: edge.ToView, ToColumn: edge.ToColumn,
 		})
+	}
+	for _, read := range derived.Reads {
+		response.Reads = append(response.Reads, LineageViewRead(read))
 	}
 	for _, undecided := range derived.Undecided {
 		response.Undecided = append(response.Undecided, LineageUndecided{

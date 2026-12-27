@@ -8,6 +8,9 @@ import "fmt"
 // internal/storedbody and internal/tableidentity read it and check the
 // enumerated values when they do. The zero value is an engine with none of these properties.
 type Comparison struct {
+	// DeclaredRenames reports that comparison can project the target's
+	// observed table and column references after an explicit rename.
+	DeclaredRenames bool `json:"declared_renames,omitempty"`
 	// ForeignKeysOutside reports that a foreign key may name a table outside
 	// the schemas a description holds, and the engine accepts it; an
 	// unqualified table is then in DefaultSchema.
@@ -52,6 +55,9 @@ type Comparison struct {
 	// InternalIndexPrefix begins the name of an index the engine builds for
 	// itself and no statement can name, such as SQLite's autoindexes.
 	InternalIndexPrefix string `json:"internal_index_prefix,omitempty"`
+	// OmitsIndexPredicates reports that rendering projects a partial index
+	// to a full index and warns about the omitted predicate.
+	OmitsIndexPredicates bool `json:"omits_index_predicates,omitempty"`
 	// ExpressionProbes is the catalog the server is asked how it stores a
 	// declared expression: "pg-catalog" (CHECK, column, trigger, view and
 	// routine spellings, through PostgreSQL's catalog functions),
@@ -62,9 +68,9 @@ type Comparison struct {
 	// in a schema rather than as a temporary view.
 	ProbeViewsInSchema bool `json:"probe_views_in_schema,omitempty"`
 	// TemporaryTablesSetting names the session setting that makes temporary
-	// tables available, on a server that refuses them while it is off. A
-	// CHECK probe turns it on for its own transaction before it creates its
-	// temporary table. Empty where temporary tables need no setting.
+	// tables available, on a server that refuses them while it is off.
+	// Expression probes enable it before creating their temporary table.
+	// Empty where temporary tables need no setting.
 	TemporaryTablesSetting string `json:"temporary_tables_setting,omitempty"`
 	// RewritesGeneratedExpressions reports that the server stores a
 	// generated column's expression in a form of its own, so only the server
@@ -393,10 +399,8 @@ type Comparison struct {
 	// compares the declared kind as written.
 	StoredGeneratedKind  string `json:"stored_generated_kind,omitempty"`
 	VirtualGeneratedKind string `json:"virtual_generated_kind,omitempty"`
-	// GeneratedColumnsBecomePlain reports that a live generated column whose
-	// declaration states no generated kind is compared with the declaration,
-	// and the plan makes it an ordinary column, as ClickHouse's REMOVE
-	// MATERIALIZED does. Without it such a column is left uncompared.
+	// GeneratedColumnsBecomePlain is retained for existing descriptors.
+	// All targets compare removal of column generation.
 	GeneratedColumnsBecomePlain bool `json:"generated_columns_become_plain,omitempty"`
 	// GeneratedColumnTypesDerived reports that the server derives a
 	// generated column's type and nullability from its expression and the

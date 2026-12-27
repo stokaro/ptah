@@ -1839,12 +1839,14 @@ here until the declaration names the kind the column has. For a column written
 by hand on PostgreSQL 18 without a kind, that means declaring it `VIRTUAL`.
 
 A plan that changes only the expression of a `VIRTUAL` column is written as for
-a `STORED` one.
+a `STORED` one. When the declaration makes a `STORED` column ordinary, Ptah
+writes `ALTER COLUMN ... DROP EXPRESSION`, preserving the existing values.
+A `VIRTUAL` column becoming ordinary requires an explicit migration.
 
 ## Changing a column type under a generated column
 
 PostgreSQL also refuses `ALTER COLUMN ... TYPE` on a column a generated column
-reads, and has no statement that detaches the expression:
+still reads:
 
 ```text
 ERROR:  cannot alter type of a column used by a generated column

@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/triggerdef"
@@ -236,6 +237,13 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				escapeIdentifier(op.NewName),
 			)
 		case *ast.RenameTableOperation:
+			if op.PreserveReferences {
+				if !r.capabilities().Has(capability.SQLiteRenameUpdatesForeignKeys) {
+					return unsupportedFeaturef("declared table renames require SQLite 3.26 or later to update foreign key references when enforcement is off")
+				}
+				r.w.WriteLine("-- Requires SQLite 3.26 or later to update foreign key references when enforcement is off.")
+				r.w.WriteLine("PRAGMA legacy_alter_table = OFF;")
+			}
 			r.w.WriteLinef("ALTER TABLE %s RENAME TO %s;", escapeQualifiedIdentifier(node.Name), escapeIdentifier(op.NewName))
 		case *ast.DropColumnOperation, *ast.ModifyColumnOperation, *ast.DropConstraintOperation, *ast.AddConstraintOperation:
 			return unsupportedFeaturef("%T requires a table rebuild plan", operation)
@@ -785,10 +793,11 @@ func mapColumnType(column *ast.ColumnNode) string {
 	if idx := strings.Index(base, "("); idx >= 0 {
 		base = strings.TrimSpace(base[:idx])
 	}
-	switch base {
-	case "BOOLEAN", "BOOL":
+	if pgtypename.SerialInteger(base) != "" {
 		return "INTEGER"
-	case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "AUTO_INCREMENT":
+	}
+	switch base {
+	case "BOOLEAN", "BOOL", "AUTO_INCREMENT":
 		return "INTEGER"
 	case "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER", "TEXT", "CITEXT", "ENUM":
 		return "TEXT"

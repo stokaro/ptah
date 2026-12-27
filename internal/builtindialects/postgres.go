@@ -36,7 +36,8 @@ func postgres() descriptor.Dialect {
 
 		// The ladder reads the first dotted number, which a PostgreSQL banner
 		// carries first: "PostgreSQL 16.3 (Debian ...)". Every major up to the
-		// newest measured one is credited to its own line. Postgres14 is the
+		// newest measured one is credited to its own line. Postgres13 adds DROP
+		// EXPRESSION for a stored generated column. Postgres14 is the
 		// first with CREATE OR REPLACE TRIGGER, Postgres16 the first with the
 		// PostgreSQL 15 grammar, and Postgres18 differs from Postgres17 by the
 		// named NOT NULL constraint a live 18 persists (stokaro/ptah#2161).
@@ -47,8 +48,9 @@ func postgres() descriptor.Dialect {
 			BannerTokens:  []string{"postgres"},
 			Versions: descriptor.Versions{
 				Scheme: "dotted",
-				Floor:  "Postgres13",
+				Floor:  "Postgres12",
 				Steps: []descriptor.VersionStep{
+					{Min: "13", Preset: "Postgres13"},
 					{Min: "14", Preset: "Postgres14"},
 					{Min: "15", Preset: "Postgres16"},
 					{Min: "17", Preset: "Postgres17"},
@@ -175,7 +177,7 @@ func postgres() descriptor.Dialect {
 		// pg_attribute.attcollation. CockroachDB and YugabyteDB leave it
 		// unset: neither renderer path nor reader has been measured there.
 		Columns: descriptor.Columns{
-			NationalCharAsChar: true, IdentityNotNull: true, SerialNotNull: true, Collations: true,
+			NationalCharAsChar: true, IdentityNotNull: true, SerialNotNull: true, Collations: true, AlterTypeResetsCollation: true,
 		},
 		// A second CREATE EXTENSION of one extension is refused, measured on
 		// 18.6: `extension "pgcrypto" already exists`.
@@ -201,7 +203,8 @@ func postgres() descriptor.Dialect {
 		Rounding: postgresRounding,
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
-			TypeAttributes: descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
+			DeclaredRenames: true,
+			TypeAttributes:  descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// section 4.1.1 of the PostgreSQL manual.
 			QuotedNamesKeepCase: true,
@@ -539,6 +542,7 @@ func postgresColumnGrammar() descriptor.ColumnGrammar {
 		StoredStringDefaults: true,
 		ArrayConstructors:    true,
 		QualifiedCollations:  true,
+		DropStoredExpression: true,
 		// Measured on PostgreSQL 16.16: each of these is a default
 		// written bare, stored and printed in upper case. SYSTEM_USER
 		// is new in PostgreSQL 16; an older server answers a column

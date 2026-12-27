@@ -118,3 +118,25 @@ func indexOf(values []string, want string) int {
 	}
 	return -1
 }
+
+func TestTableCreationsKeepColumnsOfScopedEmbeddedHelpers(t *testing.T) {
+	c := qt.New(t)
+	first := &schemamodel.Database{
+		Tables:         []schemamodel.Table{{StructName: "User", Name: "users"}},
+		Fields:         []schemamodel.Field{{StructName: "Base", Name: "user_id", Type: "INTEGER", Primary: true}},
+		EmbeddedFields: []schemamodel.EmbeddedField{{StructName: "User", Mode: "inline", EmbeddedTypeName: "Base"}},
+	}
+	second := &schemamodel.Database{
+		Tables:         []schemamodel.Table{{StructName: "Order", Name: "orders"}},
+		Fields:         []schemamodel.Field{{StructName: "Base", Name: "order_id", Type: "INTEGER", Primary: true}},
+		EmbeddedFields: []schemamodel.EmbeddedField{{StructName: "Order", Mode: "inline", EmbeddedTypeName: "Base"}},
+	}
+	desired, err := schemamodel.Merge(first, second)
+	c.Assert(err, qt.IsNil)
+	creations := difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "users", "orders")
+	c.Assert(creations, qt.HasLen, 2)
+	c.Assert(creations[0].Fields, qt.HasLen, 1)
+	c.Check(creations[0].Fields[0].Name, qt.Equals, "user_id")
+	c.Assert(creations[1].Fields, qt.HasLen, 1)
+	c.Check(creations[1].Fields[0].Name, qt.Equals, "order_id")
+}

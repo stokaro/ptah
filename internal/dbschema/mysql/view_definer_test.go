@@ -28,7 +28,7 @@ func TestReader_RecordsTheAccountBesideAViewsDefiner(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			catalog := fullCatalog()
-			catalog.views = [][]driver.Value{{"v_child", "select 1", "NONE", "DEFINER", "owner@%", "app@%"}}
+			catalog.views = [][]driver.Value{{"v_child", "select 1 AS id", "NONE", "DEFINER", "owner@%", "app@%"}}
 			catalog.routines = nil
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT ALL PRIVILEGES ON *.* TO `app`@`%`"}, catalog.answer))
 

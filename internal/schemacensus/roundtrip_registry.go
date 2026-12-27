@@ -420,7 +420,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "pgtable.DesiredPartition.Parts", Dialects: []string{"postgres", "yugabytedb"}, Reason: "partition keys cannot change in place; the owner refuses a changed key or requests connected normalization"},
 	{Field: "pgtable.PartitionPart.Name", Dialects: []string{"clickhouse", "oracle", "sqlite", "sqlserver"}, Reason: "the target reports PostgreSQL partition declarations as omitted and does not manage their keys"},
 	{Field: "pgtable.PartitionPart.Name", Dialects: []string{"postgres", "yugabytedb"}, Reason: "partition keys cannot change in place; the owner refuses a changed key or requests connected normalization"},
-	{Field: "pgtable.PartitionPart.Expr", Dialects: []string{"oracle", "sqlite", "sqlserver"}, Reason: "the target reports PostgreSQL partition declarations as omitted and does not manage their keys"},
+	{Field: "pgtable.PartitionPart.Expr", Dialects: []string{"clickhouse", "oracle", "sqlite", "sqlserver"}, Reason: "the target reports PostgreSQL partition declarations as omitted and does not manage their keys"},
 	{Field: "pgtable.PartitionPart.Expr", Dialects: []string{"postgres", "yugabytedb"}, Reason: "partition keys cannot change in place; the owner refuses a changed key or requests connected normalization"},
 	{Field: "pgtable.PartitionPart.Collation", Dialects: []string{"postgres", "yugabytedb"}, Reason: "partition keys cannot change in place; the owner refuses a changed key or requests connected normalization"},
 	{Field: "pgtable.PartitionPart.OperatorClass", Dialects: []string{"postgres", "yugabytedb"}, Reason: "partition keys cannot change in place; the owner refuses a changed key or requests connected normalization"},

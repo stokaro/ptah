@@ -912,7 +912,7 @@ func indexReplacementRequired(
 	// agree, or the predicate changed. The stated one also stands for the
 	// declaration in the shared comparison that follows, so it finds equal
 	// predicates equal.
-	if desired.conditionStated {
+	if desired.conditionStated && !comparisonOf(dialect).OmitsIndexPredicates {
 		if desired.condition != strings.TrimSpace(database.index.Condition) {
 			return true
 		}
@@ -944,7 +944,7 @@ func indexDefinitionsChanged(
 		declaredPredicate = resolved.Predicate
 	}
 	if !nullsDistinctEqual(desired.NullsDistinct, database.NullsDistinct) ||
-		indexPredicateChanged(declaredPredicate, database.Condition, normalize.QuotingOf(dialect), rules.IndexPredicates) ||
+		!comparisonOf(dialect).OmitsIndexPredicates && indexPredicateChanged(declaredPredicate, database.Condition, normalize.QuotingOf(dialect), rules.IndexPredicates) ||
 		indexPayloadChanged(desired.IncludeColumns, database.IncludeColumns, dialect, semantics) {
 		return true
 	}

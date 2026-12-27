@@ -236,6 +236,8 @@ const (
 	AlterColumnSetNotNull AlterColumnAction = "SET NOT NULL"
 	// AlterColumnDropNotNull makes the column nullable.
 	AlterColumnDropNotNull AlterColumnAction = "DROP NOT NULL"
+	// AlterColumnDropExpression makes a stored generated column ordinary.
+	AlterColumnDropExpression AlterColumnAction = "DROP EXPRESSION"
 	// AlterColumnSetType changes the column's type to Type.
 	AlterColumnSetType AlterColumnAction = "SET DATA TYPE"
 	// AlterColumnAddIdentity makes the column an identity column, generated as
@@ -577,6 +579,9 @@ func (op *RenameColumnOperation) alterOperation() {}
 type RenameTableOperation struct {
 	// NewName is the new table name.
 	NewName string
+	// PreserveReferences asks the target to move references to the new name
+	// even when the session is configured for legacy rename behavior.
+	PreserveReferences bool
 }
 
 // Accept implements the Node interface for RenameTableOperation.

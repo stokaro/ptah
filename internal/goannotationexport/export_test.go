@@ -7,6 +7,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/goschema"
 	"ptah.run/core/manageddata"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
@@ -425,9 +426,9 @@ const placeholder = 0
 func TestExport_FailurePath_CleanupRejectsTableBoundAnnotationsWithoutExportedTable(t *testing.T) {
 	outputData := []byte("previous useful schema\n")
 	tests := []struct {
-		name          string
-		helperSource  string
-		wantDirective string
+		name         string
+		helperSource string
+		wantDetail   string
 	}{
 		{
 			name: "field",
@@ -437,7 +438,7 @@ type Helper struct {
 	GhostID int64
 }
 `,
-			wantDirective: "ptah:schema:field",
+			wantDetail: `//ptah:schema:field for column "ghost_id" on struct Helper has no table or embedding`,
 		},
 		{
 			name: "embedded",
@@ -452,7 +453,7 @@ type Helper struct {
 	Audit
 }
 `,
-			wantDirective: "ptah:embedded",
+			wantDetail: "ptah:embedded",
 		},
 	}
 
@@ -478,7 +479,7 @@ type User struct{}
 			})
 
 			c.Assert(err, qt.ErrorIs, goannotationcleanup.ErrUnexportedAnnotation)
-			c.Assert(err.Error(), qt.Contains, test.wantDirective)
+			c.Assert(err.Error(), qt.Contains, test.wantDetail)
 			c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 			assertFileBytes(c, source, sourceData)
 			assertFileBytes(c, output, outputData)
@@ -885,6 +886,9 @@ type User struct {
 	})
 
 	c.Assert(err, qt.ErrorIs, goannotationexport.ErrNoExportableSchema)
+	c.Check(err, qt.ErrorIs, goschema.ErrUnhostedField)
+	c.Check(err, qt.ErrorIs, ptaherr.ErrMisplacedDirective)
+	c.Check(err.Error(), qt.Contains, `model.go:4:2: //ptah:schema:field for column "id" on struct User`)
 	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 	assertFileBytes(c, source, sourceData)
 	assertFileBytes(c, output, outputData)
@@ -914,6 +918,8 @@ type User struct {
 	})
 
 	c.Assert(err, qt.ErrorIs, goannotationexport.ErrNoExportableSchema)
+	c.Check(err, qt.ErrorIs, goschema.ErrUnhostedField)
+	c.Check(err.Error(), qt.Contains, `model.go:4:2: //ptah:schema:field for column "id" on struct User`)
 	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 	assertFileBytes(c, source, sourceData)
 	assertFileBytes(c, output, outputData)

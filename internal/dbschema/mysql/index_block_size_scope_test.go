@@ -24,6 +24,7 @@ import (
 type blockSizeServer struct {
 	mu    sync.Mutex
 	shown []string
+	ddl   string
 }
 
 // errShowCreateRefused is the answer to SHOW CREATE TABLE of other.
@@ -58,12 +59,25 @@ func (s *blockSizeServer) answer(query string, _ []driver.NamedValue) (dbtest.Qu
 		if strings.Contains(query, "`other`") {
 			return dbtest.QueryResult{}, errShowCreateRefused
 		}
+		ddl := s.ddl
+		if ddl == "" {
+			ddl = "CREATE TABLE `keep` (\n  `id` int(11) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB"
+		}
 		return dbtest.QueryResult{
 			Columns: []string{"Table", "Create Table"},
-			Rows:    [][]driver.Value{{"keep", "CREATE TABLE `keep` (\n  `id` int(11) NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB"}},
+			Rows:    [][]driver.Value{{"keep", ddl}},
 		}, nil
 	}
 	return dbtest.QueryResult{}, nil
+}
+
+func TestReader_IndexBlockSizeWithoutMatchingStatistics_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	server := &blockSizeServer{ddl: `CREATE TABLE "keep" ("id" int, PRIMARY KEY ("id") KEY_BLOCK_SIZE=4, KEY "reported" ("id") KEY_BLOCK_SIZE=8)`}
+
+	err := server.read(c, keepingTables(c.Context(), "keep"))
+
+	c.Assert(err, qt.ErrorMatches, `.*table "keep": SHOW CREATE TABLE reports KEY_BLOCK_SIZE for index "reported" absent from STATISTICS`)
 }
 
 // read reads the server under ctx.

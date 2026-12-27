@@ -431,12 +431,29 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 	}
 
 	dependents := unreadViewDependents(schema.UnreadViews, version)
-	for _, edge := range schemalineage.Derive(desired).Edges {
-		tableSchema, table := readTable(edge.FromTable)
+	lineage := schemalineage.DeriveForDialect(desired, dialect)
+	seenViewReaders := make(map[lintext.BaselineDependent]struct{})
+	addViewReader := func(source, column, view string, materialized bool) {
+		tableSchema, table := readTable(source)
+		dependent := lintext.BaselineDependent{
+			Version: version, Schema: tableSchema, Table: table, Column: column,
+			Dependent: view, Kind: viewKinds[materialized],
+		}
+		if _, seen := seenViewReaders[dependent]; !seen {
+			seenViewReaders[dependent] = struct{}{}
+			dependents = append(dependents, dependent)
+		}
+	}
+	for _, edge := range lineage.Edges {
+		addViewReader(edge.FromTable, edge.FromColumn, edge.ToView, edge.Materialized)
+	}
+	for _, read := range lineage.Reads {
+		addViewReader(read.Table, read.Column, read.ByView, read.Materialized)
+	}
+	for _, unresolved := range lineage.Undecided {
 		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchema,
-			Table: table, Column: edge.FromColumn,
-			Dependent: edge.ToView, Kind: viewKinds[edge.Materialized],
+			Version: version, Dependent: unresolved.View,
+			Kind: viewKinds[unresolved.Materialized], Undecided: unresolved.Reason,
 		})
 	}
 	routines, err := schemalineage.DeriveRoutines(ctx, runtime, desired, dialect)

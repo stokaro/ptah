@@ -354,9 +354,8 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.LegacyTested, Image: "postgres:13",
 		Note: "past its final vendor release (2025-11-13, Supported=No on " +
 			"postgresql.org/support/versioning), and kept because Ptah still ships a Postgres13 preset " +
-			"and a preset with no cell is a claim nothing can measure. The preset's doc covers PostgreSQL " +
-			"12 as well and there is no 12 cell: 12 was never probed, so a 12 server correctly falls off " +
-			"the matrix rather than borrowing this line's result",
+			"and a preset with no cell is a claim nothing can measure. PostgreSQL 12 is outside " +
+			"the measurement matrix and has its own conservative fallback preset",
 	},
 
 	// MySQL: the two LTS lines (endoflife.date/api/mysql.json, read
@@ -770,9 +769,9 @@ var Cells = []Cell{
 	// dependency bump rather than a release a vendor supports.
 	//
 	// The refinement is the ladder's, not the container's: the resolver reads
-	// the version and picks SQLite324 below the 3.25 rename step, SQLite352
-	// below the 3.53 NOT NULL step and SQLite3 above it, which is what lets an
-	// observation be credited to the line it was taken on.
+	// the version and picks SQLite324 below the 3.25 column rename step,
+	// SQLite325 before the 3.26 foreign key rename step, SQLite352 below the
+	// 3.53 NOT NULL step and SQLite3 above it.
 	{
 		Dialect: platform.SQLite, Line: "3",
 		Preset: capability.SQLite3, PresetName: "SQLite3",
@@ -797,6 +796,8 @@ var Cells = []Cell{
 // and an entry here that a cell does claim, or that names a preset the
 // capability package no longer ships, fails too.
 var PresetsWithoutCell = map[string]string{
+	"Postgres12": "the release is outside upstream support and has no measured cell; the fallback disables " +
+		"ALTER COLUMN DROP EXPRESSION, which the PostgreSQL 13 release notes identify as new",
 	"CockroachDB23": "is the conservative historical preset below the maintained 25.x and 26.x lines; " +
 		"the matrix tests the vendor-supported lines through CockroachDB25 and CockroachDB26",
 	"MySQLLegacy": "describes MySQL before 8.0.13, which left vendor support on 2026-04-30; the 8.0 line " +
@@ -817,7 +818,9 @@ var PresetsWithoutCell = map[string]string{
 	"SQLite324": "describes SQLite below 3.25, which has no ALTER TABLE ... RENAME COLUMN. The engine " +
 		"Ptah links is pinned far above that floor, so no cell can name this preset: it exists for an " +
 		"offline render pinned with --server-version at an older consumer (stokaro/ptah#916)",
-	"SQLite352": "describes SQLite 3.25 through 3.52, which has no ALTER TABLE ... ALTER COLUMN ... SET NOT " +
+	"SQLite325": "describes SQLite 3.25, where a table rename with foreign-key enforcement off leaves references " +
+		"to the original name. Ptah's linked engine is much newer, so this preset is only for pinned offline renders",
+	"SQLite352": "describes SQLite 3.26 through 3.52, which has no ALTER TABLE ... ALTER COLUMN ... SET NOT " +
 		"NULL or DROP NOT NULL. The engine Ptah links is pinned above that step, so no cell can name this " +
 		"preset: it exists for an offline render pinned with --server-version at an older consumer",
 	"MariaDB102": "describes MariaDB 10.2 and 10.3, whose newest release left support in 2023. The split is " +

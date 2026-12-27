@@ -1320,7 +1320,9 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	// declared subset. On a unique index that changes which rows the server
 	// accepts, which is why it is reported rather than left to the reader to
 	// notice.
-	r.sink.RecordLostProperty(renderdiag.IndexKind, node.Name, renderdiag.ConditionProperty, node.Condition)
+	if omission, ok := renderdiag.OmittedIndexPredicate(r.Dialect(), node.Name, node.Condition); ok {
+		r.sink.Record(omission)
+	}
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
 	r.recordLostOperatorClasses(node)

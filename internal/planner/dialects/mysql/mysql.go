@@ -2775,6 +2775,9 @@ func (p *Planner) handleEnumRemovals(result []ast.Node, diff *difftypes.SchemaDi
 // other than SQL Server, a change of a serial column's sequence, and, on
 // Oracle, a collation change on a column an index, key or CHECK uses.
 func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
+	if err := schemaprecondition.RefuseGeneratedKindChanges(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseIndexChangesInPlace(p.targetDialect(), diff); err != nil {
 		return err
 	}
@@ -2807,21 +2810,27 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 			return err
 		}
 	}
-	if diff != nil && p.capabilities().Has(capability.RoleManagement) {
-		if err := p.refuseAWiderGrantOptionRevoke(diff); err != nil {
-			return err
-		}
-	}
-	if diff != nil && p.capabilities().Has(capability.RoleManagement) && p.grantOptionCoversTheObject() {
-		spellings := newColumnSpellings(diff, p.targetDialect())
-		if err := spellings.refuseTwoSpellings(diff, p.targetDialect()); err != nil {
-			return err
-		}
-		if err := spellings.refuseASecondSpelling(diff, p.targetDialect()); err != nil {
-			return err
-		}
+	if err := p.refuseUnsafeGrantOptionChanges(diff); err != nil {
+		return err
 	}
 	return schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff)
+}
+
+func (p *Planner) refuseUnsafeGrantOptionChanges(diff *difftypes.SchemaDiff) error {
+	if diff == nil || !p.capabilities().Has(capability.RoleManagement) {
+		return nil
+	}
+	if err := p.refuseAWiderGrantOptionRevoke(diff); err != nil {
+		return err
+	}
+	if !p.grantOptionCoversTheObject() {
+		return nil
+	}
+	spellings := newColumnSpellings(diff, p.targetDialect())
+	if err := spellings.refuseTwoSpellings(diff, p.targetDialect()); err != nil {
+		return err
+	}
+	return spellings.refuseASecondSpelling(diff, p.targetDialect())
 }
 
 // prepareMigrationDiff orders key renames on a copy, then validates the diff

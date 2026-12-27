@@ -118,7 +118,7 @@ var noOldSwitch = cmp.Options{
 var oldParserSwitches = map[string]descriptor.Grammar{
 	platform.Postgres: {
 		Columns: descriptor.ColumnGrammar{
-			CurrentTimeKeywords: true, StoredStringDefaults: true, QualifiedCollations: true,
+			CurrentTimeKeywords: true, StoredStringDefaults: true, QualifiedCollations: true, DropStoredExpression: true,
 			// No switch read a niladic function beside the current-time ones.
 			NiladicFunctions: []string{
 				"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER",
@@ -234,7 +234,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Keys:     descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
 		Columns:  descriptor.ColumnGrammar{CurrentTimeKeywords: true},
 		Routines: descriptor.RoutineGrammar{TriggerNameSchema: true},
-		Indexes:  descriptor.IndexGrammar{NameSchema: true},
+		Indexes:  descriptor.IndexGrammar{NameSchema: true, KeyCalls: true},
 	},
 	platform.SQLServer: {
 		Columns: descriptor.ColumnGrammar{
@@ -308,6 +308,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		// No switch read ADD (element, ...) or ADD clauses without a comma;
 		// internal/parser/add_list_test.go pins what AddList reads, and
 		// internal/sqlschema/oracle_add_sequence_test.go what AddSequence reads.
+		Indexes:    descriptor.IndexGrammar{KeyCalls: true},
 		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true, AddSequence: true},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
 		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},

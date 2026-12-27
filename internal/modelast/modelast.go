@@ -665,10 +665,22 @@ func fromTableWithFieldConverter(
 
 	// Add columns for fields that belong to this table
 	tableLevelPK := schemaprep.NeedsPrimaryKeyConstraint(newTable, fields)
+	var columnPK string
+	if !tableLevelPK {
+		switch {
+		case len(newTable.PrimaryKeyParts) == 1:
+			columnPK = newTable.PrimaryKeyParts[0].Name
+		case len(newTable.PrimaryKey) == 1:
+			columnPK = newTable.PrimaryKey[0]
+		}
+	}
 	for _, field := range fields {
 		if field.StructName == table.StructName {
 			if tableLevelPK && slices.Contains(newTable.PrimaryKey, field.Name) {
 				field.Primary = false
+			}
+			if columnPK != "" && field.Name == columnPK {
+				field.Primary = true
 			}
 			field = schemaprep.WithDefaultFieldForeignKeyName(newTable.Name, field, targetPlatform)
 			column := convertField(field, enums, targetPlatform)

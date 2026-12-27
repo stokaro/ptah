@@ -264,7 +264,7 @@ func isNameToken(token lexer.Token) bool {
 
 // expression reports tokens the dialect takes as a key without parentheses.
 func (s syntax) expression(tokens []lexer.Token) bool {
-	return s.grammar.KeyClauses && isCall(tokens) || s.grammar.BareExpressions && len(tokens) > 0
+	return (s.grammar.KeyClauses || s.grammar.KeyCalls) && isCall(tokens) || s.grammar.BareExpressions && len(tokens) > 0
 }
 
 // constant reports a number or NULL without quotes, which the lexer gives the

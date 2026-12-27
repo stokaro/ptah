@@ -254,3 +254,20 @@ func TestReadWith_OwnTypeNamesInATypeChange_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestReadWith_AlterTypeUsesNewTypeSpelling(t *testing.T) {
+	c := qt.New(t)
+	document := "CREATE TABLE t (id UInt64, becoming_json Int32, becoming_portable JSON) ENGINE = MergeTree ORDER BY id;\n" +
+		"ALTER TABLE t ALTER COLUMN becoming_json TYPE JSON;\n" +
+		"ALTER TABLE t ALTER COLUMN becoming_portable TYPE DATETIME;"
+
+	database, _, err := sqlschema.ReadWith(t.Context(), []byte(document), platform.ClickHouse, nil,
+		sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(declaredTexts(database), qt.DeepEquals, []declaredText{
+		{Name: "id", Type: "UInt64"},
+		{Name: "becoming_json", Type: "JSON", TypeIsDeclaredText: true},
+		{Name: "becoming_portable", Type: "DATETIME"},
+	})
+}

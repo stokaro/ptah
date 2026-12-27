@@ -86,7 +86,7 @@ type changeSlot struct {
 // in notChanges. A modified table or enum type is counted by what changed in
 // it, so TablesModified and EnumsModified are walked through their own
 // fields: each slot is one modified table, or enum type, holding one entry in
-// one field.
+// one field. Renames hold both table and column changes.
 func changeSlots() []changeSlot {
 	var slots []changeSlot
 	for field := range reflect.TypeFor[difftypes.SchemaDiff]().Fields() {
@@ -94,6 +94,15 @@ func changeSlots() []changeSlot {
 			continue
 		}
 		switch field.Name {
+		case "Renames":
+			slots = append(slots,
+				changeSlot{name: field.Name + ".Table", diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+					{From: "app.contacts", To: "app.customers"},
+				}}},
+				changeSlot{name: field.Name + ".Column", diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+					{Table: "app.customers", From: "address", To: "email"},
+				}}},
+			)
 		case "TablesModified":
 			for name, table := range memberSlots[difftypes.TableDiff](notTableChanges) {
 				slots = append(slots, changeSlot{name: field.Name + "." + name, diff: &difftypes.SchemaDiff{

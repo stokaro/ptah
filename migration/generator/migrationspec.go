@@ -139,6 +139,9 @@ func planGeneratedMigrationSpecs(
 		}
 		return withSkipComments([]generatedMigrationSpec{spec}, skipped), assessments, nil
 	}
+	if err := refuseSplitDeclaredRenames(diff); err != nil {
+		return nil, nil, err
+	}
 	// A standalone feature change whose owner plans only statements a
 	// transaction must not hold gets a file of its own, before the rest when
 	// it creates and after it when it removes; see [splitOwnerAutocommitDiff].

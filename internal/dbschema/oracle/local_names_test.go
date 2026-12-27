@@ -33,6 +33,18 @@ import (
 func accountCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	folded := strings.ToLower(query)
 	switch {
+	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
+		return dbtest.QueryResult{
+			Columns: []string{
+				"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
+				"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID", "IDENTITY_COLUMN", "VIRTUAL_COLUMN",
+				"DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE", "COLLATION", "DEFAULT_COLLATION",
+			},
+			Rows: [][]driver.Value{
+				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+			},
+		}, nil
 	case strings.Contains(folded, "from all_views"):
 		return dbtest.QueryResult{Columns: []string{"VIEW_NAME", "TEXT"}, Rows: [][]driver.Value{
 			{"VV", "SELECT id FROM t"},
@@ -170,6 +182,8 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 				"COLLATION", "DEFAULT_COLLATION",
 			},
 			Rows: [][]driver.Value{
+				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "T1_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
@@ -383,6 +397,8 @@ func accountExpressionsCatalog(query string, args []driver.NamedValue) (dbtest.Q
 				"COLLATION", "DEFAULT_COLLATION",
 			},
 			Rows: [][]driver.Value{
+				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "K", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", `"APP"."S1"."NEXTVAL"`, nil, nil, nil, nil},
@@ -440,4 +456,40 @@ func TestReader_NamesNoAccountInAnExpression(t *testing.T) {
 		`T2.VX AS "CRM"."DBL"("ID")`,
 		`T2_NOTE ON "DBL"("ID")`,
 	})
+}
+
+func TestReaderPreservesOrdinalViewColumnNames(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, ordinalViewCatalog)
+	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(read.Views, qt.HasLen, 1)
+	c.Assert(read.Views[0].Body, qt.Equals, `SELECT id AS "New.Id", SUM(b) AS TOTAL FROM t GROUP BY id`)
+	c.Assert(read.UnreadViews, qt.HasLen, 1)
+	c.Assert(read.UnreadViews[0].Name, qt.Equals, "STAR")
+	c.Assert(read.UnreadViews[0].Reason, qt.Contains, "star")
+}
+
+func ordinalViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	folded := strings.ToLower(query)
+	switch {
+	case strings.Contains(folded, "from all_views"):
+		return dbtest.QueryResult{Columns: []string{"VIEW_NAME", "TEXT_VC"}, Rows: [][]driver.Value{
+			{"V", "SELECT id, SUM(b) FROM t GROUP BY id"},
+			{"STAR", "SELECT * FROM t"},
+		}}, nil
+	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
+		columns, err := accountCatalog(query, args)
+		if err != nil {
+			return dbtest.QueryResult{}, err
+		}
+		columns.Rows = [][]driver.Value{
+			{"STAR", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+			{"V", "New.Id", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
+			{"V", "TOTAL", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
+		}
+		return columns, nil
+	default:
+		return accountCatalog(query, args)
+	}
 }

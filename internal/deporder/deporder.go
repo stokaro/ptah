@@ -458,27 +458,9 @@ func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]strin
 		dependencies[table.QualifiedName()] = append([]string(nil), schema.Dependencies[table.QualifiedName()]...)
 	}
 
-	for _, field := range schema.Fields {
-		if field.Foreign == "" {
-			continue
-		}
-		table := generatedTableByStructName(schema.Tables, field.StructName)
-		if table == nil {
-			continue
-		}
-		addGeneratedTableDependency(dependencies, schema.Tables, *table, foreignReferenceTable(field.Foreign))
-	}
-
-	for _, embedded := range schema.EmbeddedFields {
-		if embedded.Mode != "relation" || embedded.Ref == "" {
-			continue
-		}
-		table := generatedTableByStructName(schema.Tables, embedded.StructName)
-		if table == nil {
-			continue
-		}
-		addGeneratedTableDependency(dependencies, schema.Tables, *table, foreignReferenceTable(embedded.Ref))
-	}
+	forEachGeneratedForeignKeyField(schema, func(table schemamodel.Table, field schemamodel.Field) {
+		addGeneratedTableDependency(dependencies, schema.Tables, table, foreignReferenceTable(field.Foreign))
+	})
 
 	for _, constraint := range schema.Constraints {
 		if constraint.ForeignTable == "" || !strings.EqualFold(constraint.Type, "FOREIGN KEY") {
@@ -522,10 +504,8 @@ func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]strin
 // self-reference: the table was created, the plan reported success, and the
 // constraint was not there (stokaro/ptah#2471).
 //
-// It reads the same three kinds of edge the dependency derivation does -- a
-// field's `foreign=`, a relation-mode embedded field, and a table-level FOREIGN
-// KEY constraint -- and keeps only those whose reference resolves to the table
-// itself.
+// It reads foreign keys carried by columns and keeps only those whose
+// reference resolves to the table itself.
 func GeneratedSelfReferencingForeignKeys(
 	schema *schemamodel.Database,
 ) map[string][]schemamodel.SelfReferencingFK {
@@ -536,15 +516,8 @@ func GeneratedSelfReferencingForeignKeys(
 			[]schemamodel.SelfReferencingFK(nil), schema.SelfReferencingForeignKeys[name]...)
 	}
 
-	for _, field := range schema.Fields {
-		if field.Foreign == "" {
-			continue
-		}
-		table := generatedTableByStructName(schema.Tables, field.StructName)
-		if table == nil {
-			continue
-		}
-		addGeneratedSelfReference(selfReferences, schema.Tables, *table,
+	forEachGeneratedForeignKeyField(schema, func(table schemamodel.Table, field schemamodel.Field) {
+		addGeneratedSelfReference(selfReferences, schema.Tables, table,
 			foreignReferenceTable(field.Foreign), schemamodel.SelfReferencingFK{
 				FieldName: field.Name, Foreign: field.Foreign,
 				ForeignKeyName: field.ForeignKeyName,
@@ -552,21 +525,7 @@ func GeneratedSelfReferencingForeignKeys(
 				Match: field.ForeignKeyMatch, Deferrable: field.Deferrable, Initially: field.Initially,
 				NotEnforced: field.ForeignKeyNotEnforced,
 			})
-	}
-
-	for _, embedded := range schema.EmbeddedFields {
-		if embedded.Mode != "relation" || embedded.Ref == "" {
-			continue
-		}
-		table := generatedTableByStructName(schema.Tables, embedded.StructName)
-		if table == nil {
-			continue
-		}
-		addGeneratedSelfReference(selfReferences, schema.Tables, *table,
-			foreignReferenceTable(embedded.Ref), schemamodel.SelfReferencingFK{
-				FieldName: embedded.Field, Foreign: embedded.Ref,
-			})
-	}
+	})
 
 	// A table-level FOREIGN KEY constraint is deliberately absent from this
 	// derivation, and [schemamodel.BuildDependencyGraph] says why at its own
@@ -583,6 +542,38 @@ func GeneratedSelfReferencingForeignKeys(
 	// `"owner_a, owner_b"`, which no table has (stokaro/ptah#2583).
 
 	return selfReferences
+}
+
+// forEachGeneratedForeignKeyField visits declared foreign keys once, whether
+// their embedded columns have already been materialized or only exist as raw
+// declarations.
+func forEachGeneratedForeignKeyField(schema *schemamodel.Database, visit func(schemamodel.Table, schemamodel.Field)) {
+	embeddingTables := make(map[string]bool)
+	for _, embedded := range schema.EmbeddedFields {
+		embeddingTables[embedded.StructName] = true
+	}
+	type fieldKey struct{ structName, name string }
+	materialized := make(map[fieldKey]bool)
+	for _, field := range schema.Fields {
+		if embeddingTables[field.StructName] {
+			materialized[fieldKey{field.StructName, field.Name}] = true
+		}
+		if field.Foreign != "" {
+			if table := generatedTableByStructName(schema.Tables, field.StructName); table != nil {
+				visit(*table, field)
+			}
+		}
+	}
+	for _, table := range schema.Tables {
+		if !embeddingTables[table.StructName] {
+			continue
+		}
+		for _, field := range schemamodel.StructFields(schema.EmbeddedFields, schema.Fields, table.StructName) {
+			if field.Foreign != "" && !materialized[fieldKey{field.StructName, field.Name}] {
+				visit(table, field)
+			}
+		}
+	}
 }
 
 // addGeneratedSelfReference records one, when the reference is to the table

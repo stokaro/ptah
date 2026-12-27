@@ -140,6 +140,21 @@ func TestCockroachDBIndexReadE2E_HappyPath(t *testing.T) {
 	c.Assert(compared, qt.Equals, "Schema is synced, no changes to be made.\n")
 }
 
+func TestCockroachDBPartialIndexPredicateConverges(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	dbURL := newCockroachIndexDatabase(c, ctx, "ptah_ix_predicate")
+	path := writeCockroachIndexSchema(c, "partial.sql", cockroachIndexTable+
+		"CREATE INDEX t_partial ON t (b) WHERE a <> 'C:x' AND b >= 0;\n")
+	args := []string{"schema", "apply", "--schema-file", path, "--db-url", dbURL, "--auto-approve"}
+	out, stderr, err := runPtahSplitStreams(ctx, args)
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", out, stderr))
+	out, stderr, err = runPtahSplitStreams(ctx, args)
+	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", out, stderr))
+	c.Assert(out, qt.Equals, "Schema is synced, no changes to be made.\n")
+}
+
 // newCockroachIndexDatabase creates an empty database on the CockroachDB
 // server and drops it when the test ends.
 func newCockroachIndexDatabase(c *qt.C, ctx context.Context, prefix string) string {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -149,7 +150,7 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	goSchema, err = withPartitionsAsTables(goSchema, cmd.ErrOrStderr())
+	goSchema, err = withPartitionsAsTables(goSchema, dbSchema.Constraints, cmd.ErrOrStderr())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -183,7 +184,20 @@ func run(cmd *cobra.Command, opts options) error {
 // partition. A struct with its columns compares as the table the database holds, and
 // a schema built from the models keeps it; a source that declares the partition is
 // SQL, and ptah db read writes its statement.
-func withPartitionsAsTables(db *schemamodel.Database, w io.Writer) (*schemamodel.Database, error) {
+func withPartitionsAsTables(db *schemamodel.Database, constraints []catalog.Constraint, w io.Writer) (*schemamodel.Database, error) {
+	// SQL replay omits inherited keys because the server supplies them when it
+	// creates a partition. The ordinary table form declares a composite key
+	// explicitly, in the order reported by the catalog.
+	inheritedKeys := make(map[string][]string)
+	for _, constraint := range constraints {
+		if constraint.Inherited && strings.EqualFold(constraint.Type, "PRIMARY KEY") {
+			columns := constraint.ColumnNamesOrDefault()
+			if len(columns) > 1 {
+				inheritedKeys[constraint.QualifiedTableName()] = columns
+			}
+		}
+	}
+
 	result := *db
 	result.Tables = slices.Clone(db.Tables)
 	for i := range result.Tables {
@@ -196,6 +210,9 @@ func withPartitionsAsTables(db *schemamodel.Database, w io.Writer) (*schemamodel
 			continue
 		}
 		table.Facets = table.Facets.Without(pgtable.PartitionMemberKind)
+		if len(table.PrimaryKey) == 0 {
+			table.PrimaryKey = slices.Clone(inheritedKeys[table.QualifiedName()])
+		}
 		fmt.Fprintf(w, "note: %q is a PostgreSQL partition of %q, which Go annotations cannot declare,"+
 			" so the models describe it as an ordinary table; ptah db read writes its CREATE TABLE ... PARTITION OF statement\n",
 			table.QualifiedName(), member.Parent)

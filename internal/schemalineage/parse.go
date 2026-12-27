@@ -34,6 +34,11 @@ func deriveView(name, body string, materialized bool, columns map[string][]strin
 	if err != nil {
 		return undecided(err.Error())
 	}
+	if slices.ContainsFunc(source.clauses, func(token lexer.Token) bool {
+		return token.MatchIdentifierValue("select")
+	}) {
+		return undecided("the body contains a subquery, which this analysis does not resolve")
+	}
 	items := splitSelectList(tokens[selectStart:fromStart])
 	if len(items) == 0 {
 		return undecided("the select list is empty")
@@ -47,7 +52,42 @@ func deriveView(name, body string, materialized bool, columns map[string][]strin
 		}
 		edges = append(edges, itemEdges...)
 	}
-	return Result{Edges: edges}
+	result := Result{Edges: edges}
+	if len(source.clauses) == 0 {
+		return result
+	}
+	names := columns[lowerName(source.columnsKey)]
+	if len(names) == 0 {
+		return undecided(fmt.Sprintf("the query refers to clauses over %q whose columns are unknown here", source.table))
+	}
+	referenced := referencedColumns(clauseExpressions(source.clauses), source)
+	for _, column := range names {
+		if slices.ContainsFunc(referenced, func(candidate string) bool { return sameName(column, candidate) }) {
+			result.Reads = append(result.Reads, ViewRead{
+				Table: source.table, Column: column, ByView: name, Materialized: materialized,
+			})
+		}
+	}
+	return result
+}
+
+// clauseExpressions skips the grammar words that connect grouping and
+// ordering expressions. The same words can be names elsewhere.
+func clauseExpressions(clauses []lexer.Token) []lexer.Token {
+	expressions := slices.Clone(clauses)
+	for i, token := range clauses {
+		if i > 0 && token.MatchIdentifierValue("by") &&
+			(clauses[i-1].MatchIdentifierValue("group") || clauses[i-1].MatchIdentifierValue("order") ||
+				clauses[i-1].MatchIdentifierValue("partition")) {
+			expressions[i].Type = lexer.TokenWhitespace
+		}
+		if i+1 < len(clauses) && token.MatchIdentifierValue("nulls") &&
+			(clauses[i+1].MatchIdentifierValue("first") || clauses[i+1].MatchIdentifierValue("last")) {
+			expressions[i].Type = lexer.TokenWhitespace
+			expressions[i+1].Type = lexer.TokenWhitespace
+		}
+	}
+	return expressions
 }
 
 // bodyReading is how one dialect's view bodies are read.
@@ -114,7 +154,7 @@ func selectAndFrom(tokens []lexer.Token) (selectStart, fromStart int, err error)
 			depth++
 		case tokens[i].MatchOperatorValue(")"):
 			depth--
-		case depth == 0 && tokens[i].MatchIdentifierValue("from"):
+		case depth == 0 && tokens[i].MatchIdentifierValue("from") && !distinctFrom(tokens, i):
 			if i == selectStart {
 				return 0, 0, fmt.Errorf("the select list is empty")
 			}
@@ -122,6 +162,12 @@ func selectAndFrom(tokens []lexer.Token) (selectStart, fromStart int, err error)
 		}
 	}
 	return 0, 0, fmt.Errorf("the body has no top-level FROM")
+}
+
+func distinctFrom(tokens []lexer.Token, index int) bool {
+	return index >= 2 && tokens[index-1].MatchIdentifierValue("distinct") &&
+		(tokens[index-2].MatchIdentifierValue("is") || index >= 3 &&
+			tokens[index-2].MatchIdentifierValue("not") && tokens[index-3].MatchIdentifierValue("is"))
 }
 
 // singleSource reads the one table the select list draws from.
@@ -158,8 +204,13 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		source.alias = unquote(rest[0].Value)
 		rest = rest[1:]
 	}
-	for _, token := range rest {
-		if token.MatchOperatorValue(",") || isJoinKeyword(token) {
+	clauses := false
+	for i, token := range rest {
+		if !clauses && isPostSourceClause(token) {
+			source.clauses = rest[i:]
+			clauses = true
+		}
+		if !clauses && (token.MatchOperatorValue(",") || isJoinKeyword(token)) {
 			return sourceRef{}, fmt.Errorf(
 				"the FROM clause names more than one source, so an unqualified column cannot be attributed")
 		}
@@ -179,6 +230,7 @@ type sourceRef struct {
 	// columnsKey is the name the table's declared columns are found under,
 	// its bare name: the schema's tables are indexed without their schema.
 	columnsKey string
+	clauses    []lexer.Token
 }
 
 // pathSource reads a FROM source of a dialect that names a table by one path:
@@ -198,11 +250,15 @@ func isJoinKeyword(token lexer.Token) bool {
 	return slices.ContainsFunc([]string{"join", "inner", "left", "right", "full", "cross", "natural"}, token.MatchIdentifierValue)
 }
 
-func isClauseKeyword(token lexer.Token) bool {
+func isPostSourceClause(token lexer.Token) bool {
 	return slices.ContainsFunc([]string{
 		"where", "group", "having", "window", "order", "limit", "offset", "fetch", "for",
-		"union", "intersect", "except", "join", "inner", "left", "right", "full", "cross", "natural",
 	}, token.MatchIdentifierValue)
+}
+
+func isClauseKeyword(token lexer.Token) bool {
+	return isPostSourceClause(token) || isJoinKeyword(token) ||
+		slices.ContainsFunc([]string{"union", "intersect", "except"}, token.MatchIdentifierValue)
 }
 
 // qualifiedName reads a possibly schema-qualified name and returns its last

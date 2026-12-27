@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/publicgrantee"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/internal/identifiervalidation"
+	"ptah.run/migration/internal/renameprojection"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
 
@@ -166,9 +167,7 @@ func compareReportingUndecidedAdditions(
 	// Before anything reads a definition: a password the server hides is not a
 	// difference.
 	database = chsecret.RevealIn(opts.Dialect, desired, database, optionSemantics(opts))
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(opts.Dialect)
-	}
+	caps = comparisonCapabilities(opts.Dialect, caps)
 	// The rules the target gives the shared comparison; a comparison without
 	// a target has none.
 	var rules schemacomparison.Rules
@@ -189,6 +188,10 @@ func compareReportingUndecidedAdditions(
 	desired, database = identity.desired, identity.current
 	identifierSemantics := identity.semantics
 	diff.KeptTablesDeclared = identity.keptTables
+	database, diff.Renames, err = prepareDeclaredRenames(desired, database, opts.Dialect, identifierSemantics, caps)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	if opts.IdentifierSemantics != nil {
 		stored := identifierSemantics.Clone()
 		diff.IdentifierSemantics = &stored
@@ -208,6 +211,7 @@ func compareReportingUndecidedAdditions(
 	// A key the desired schema declares into a table an exclude selector left
 	// out is compared as the key the server holds, not added again.
 	database = compare.WithDeclaredKeysOutOfScope(desired, database, opts.Dialect, identifierSemantics)
+	database = compare.WithIndexOwnedUniqueKeys(database, identifierSemantics, rules.Indexes)
 	// The feature comparison runs before the index comparison, and reads a
 	// renamed index under the name the plan gives it. The renames read the
 	// index kinds the tables' preparation states, as the index comparison does.
@@ -356,6 +360,9 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
+	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+		return nil, Diagnostics{}, err
+	}
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
@@ -404,18 +411,28 @@ func compareReportingUndecidedAdditions(
 	restoreAuthored(diff, authored)
 	serverRoutineCalls(diff, desired, opts, identifierSemantics)
 
-	if err := refuseCreatesBesideKeptNamesakes(diff, database, opts.Dialect, identifierSemantics); err != nil {
-		return nil, Diagnostics{}, err
-	}
-
-	// Last, because it reads the whole plan: an object the effective desired
-	// state keeps must not bind what any comparator above drops. It reports
-	// cancellation too.
 	if err := refuseComparisonChanges(ctx, runtime, opts.Dialect, identifierSemantics, caps, featureResult.Desired, database, diff); err != nil {
 		return nil, Diagnostics{}, err
 	}
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
 	return diff, Diagnostics{Common: undecided, Features: features}, nil
+}
+
+// refuseComparisonChanges checks interactions that only the complete diff
+// can reveal, including bindings from kept objects to objects being dropped.
+func refuseComparisonChanges(ctx context.Context, runtime any, target string, semantics identifier.Semantics, caps capability.Capabilities,
+	desired schemaext.FeatureState, current *catalog.Database, diff *difftypes.SchemaDiff,
+) error {
+	if err := refuseCreatesBesideKeptNamesakes(diff, current, target, semantics); err != nil {
+		return err
+	}
+	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {
+		return err
+	}
+	if err := refuseDroppedBindings(ctx, runtime, target, semantics, caps, desired, diff); err != nil {
+		return err
+	}
+	return renameprojection.RefuseRoundedValues(diff, semantics)
 }
 
 // boundForeignKeyBlockers carries SQL Server key bindings even when a change
@@ -538,6 +555,9 @@ func validateDeclaredBeforeComparison(
 	if desired == nil {
 		return nil
 	}
+	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
+		return err
+	}
 	if err := validateUnqualifiedNames(desired, info); err != nil {
 		return err
 	}
@@ -623,10 +643,7 @@ func validateDeclaredBeforeComparison(
 	// table: the plan would find nothing under the table's name to take, or
 	// fail on a table it creates. The memberships that pass a grant on are the
 	// ones the plan keeps or grants, as the comparison plans them.
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	semantics := info.IdentifierSemantics.Normalize(info.Dialect)
 	if err := grantcover.Validate(info.Dialect, desired, database, grantcover.Target{
 		AllPrivileges: targetAllPrivileges(info.Dialect), Semantics: semantics, Memberships: membershipplan.Read(desired, semantics, caps),
@@ -778,10 +795,7 @@ func ValidateDesiredSchema(ctx context.Context, service schemavalidation.Runtime
 	); err != nil {
 		return &RefusalError{cause: err}
 	}
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	// A column does not carry the schema of the user type it names, only the
 	// declaration does (stokaro/ptah#1138).
 	target := selected.Name()
@@ -1138,6 +1152,13 @@ func loweringSemantics(opts *config.CompareOptions) identifier.Semantics {
 		return identifier.ForDialect(opts.Dialect)
 	}
 	return opts.IdentifierSemantics.Normalize(opts.Dialect)
+}
+
+func comparisonCapabilities(dialect string, caps capability.Capabilities) capability.Capabilities {
+	if caps.Len() == 0 {
+		return capability.ForDialect(dialect)
+	}
+	return caps
 }
 
 // routineCapabilities is caps for the routine comparison. A plan written for

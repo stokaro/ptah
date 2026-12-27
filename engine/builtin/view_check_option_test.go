@@ -32,6 +32,8 @@ func TestRenderSQL_ViewCheckOption_HappyPath(t *testing.T) {
 		{name: "SQL Server, a body with a semicolon", dialect: "sqlserver", body: "SELECT id FROM t;", want: "CREATE VIEW [v] AS\nSELECT id FROM t\nWITH CHECK OPTION\n;\n"},
 		{name: "Oracle", dialect: "oracle", body: "SELECT id FROM t", want: "CREATE VIEW v AS\nSELECT id FROM t\nWITH CHECK OPTION\n;\n"},
 		{name: "Oracle, a body with a semicolon", dialect: "oracle", body: "SELECT id FROM t;\n", want: "CREATE VIEW v AS\nSELECT id FROM t\nWITH CHECK OPTION\n;\n"},
+		{name: "SQL Server, a body with its semicolon", dialect: "sqlserver", body: " SELECT id FROM t; ", want: "CREATE VIEW [v] AS\nSELECT id FROM t\nWITH CHECK OPTION\n;\n"},
+		{name: "Oracle, a body with its semicolon", dialect: "oracle", body: " SELECT id FROM t; ", want: "CREATE VIEW v AS\nSELECT id FROM t\nWITH CHECK OPTION\n;\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

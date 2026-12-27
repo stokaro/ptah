@@ -44,6 +44,8 @@ func TestReadIndexColumns_NamesTheColumnOfACollatedKey(t *testing.T) {
 	c.Assert(names("CX_A"), qt.DeepEquals, []string{"A"})
 	c.Assert(names("CX_AB"), qt.DeepEquals, []string{"A", "B"})
 	c.Assert(names("CX_B"), qt.DeepEquals, []string{"B"})
+	c.Assert(names("CX_DESC_B"), qt.DeepEquals, []string{"B"})
+	c.Assert(parts["CX_DESC_B"][0].Desc, qt.IsTrue)
 	c.Assert(names("CX_FN"), qt.DeepEquals, []string{""})
 	c.Assert(parts["CX_FN"][0].Expr, qt.Equals, `UPPER("B")`)
 }
@@ -132,6 +134,7 @@ func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 			{"CX_AB", "T", "SYS_NC00004$", "ASC", int64(1), sortKey},
 			{"CX_AB", "T", "B", "ASC", int64(2), nil},
 			{"CX_B", "T", "B", "ASC", int64(1), nil},
+			{"CX_DESC_B", "T", "SYS_NC00005$", "DESC", int64(1), `"B"`},
 			{"CX_FN", "T", "SYS_NC00006$", "ASC", int64(1), `UPPER("B")`},
 			{"NS_USER", "T", "SYS_NC00007$", "ASC", int64(1), `NLSSORT("B",'nls_sort=''binary_ci''')`},
 			{"NS_OTHER", "T", "SYS_NC00008$", "ASC", int64(1), `NLSSORT("A",'nls_sort=''BINARY_AI''')`},

@@ -830,6 +830,14 @@ func (e UndecidedExpression) String() string {
 // desired schema by the constructor family: [TableCreationsFor],
 // [IndexAdditionsFor] and [ConstraintAdditionsFor].
 type SchemaDiff struct {
+	// Renames are explicit changes of identity that preserve rows. Comparators
+	// report the other changes under the destination identities.
+	Renames []DeclaredRename `json:"renames,omitempty"`
+
+	// RenamesAfterChanges places the inverse renames after the rollback's
+	// other changes, which still address the forward destination identities.
+	RenamesAfterChanges bool `json:"renames_after_changes,omitempty"`
+
 	// TablePreparation retains the source and prepared comparison inputs.
 	// It is provenance, not intent: a prepared table is the planning parent of a
 	// change, never a change. The reverse plan of a migration reads its own
@@ -1824,7 +1832,8 @@ func (d *SchemaDiff) EffectiveIdentifierSemantics(dialect string) identifier.Sem
 //		log.Println("No schema changes detected")
 //	}
 func (d *SchemaDiff) HasChanges() bool {
-	return d.hasFeatureChanges() ||
+	return len(d.Renames) > 0 ||
+		d.hasFeatureChanges() ||
 		d.hasSchemaChanges() ||
 		d.hasTableChanges() ||
 		d.hasEnumChanges() ||
@@ -1839,6 +1848,23 @@ func (d *SchemaDiff) HasChanges() bool {
 		d.hasConstraintChanges() ||
 		len(d.ObjectCommentsChanged) > 0 ||
 		len(d.RemovalsBlocked) > 0
+}
+
+// DeclaredRename changes the name of a table or of one of its columns.
+type DeclaredRename struct {
+	// Table is the qualified owner of a column rename. It is empty for a
+	// table rename, whose From and To identify the table in the same schema.
+	Table string `json:"table,omitempty"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+}
+
+// String gives a compact description of the source and destination.
+func (r DeclaredRename) String() string {
+	if r.Table != "" {
+		return r.Table + "." + r.From + " -> " + r.To
+	}
+	return r.From + " -> " + r.To
 }
 
 func (d *SchemaDiff) hasFeatureChanges() bool {
@@ -4017,12 +4043,9 @@ func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, na
 	}
 	creation.OwnedObjects = desired.FeatureObjects.ForParent(parent)
 	creation.FeatureCoverage = desired.FeatureCoverage.ForParent(parent)
-	all := schemamodel.ProcessEmbeddedFields(desired.EmbeddedFields, desired.Fields)
-	owned := make([]schemamodel.Field, 0, len(all))
-	for _, field := range all {
-		if field.StructName == table.StructName {
-			owned = append(owned, field.Clone())
-		}
+	owned := schemacapture.FieldsFor(desired, table)
+	for i := range owned {
+		owned[i] = owned[i].Clone()
 	}
 	creation.Fields = owned
 	creation.Enums = schemacapture.EnumsFor(owned, desired.Enums)

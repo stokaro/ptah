@@ -9,16 +9,15 @@ import (
 	"ptah.run/engine/builtin"
 )
 
-// TestRenderIndex_SeparatesTheDirectionOfAnExpression writes the direction of
-// an expression key after a parenthesis. SQLite keeps the statement as text,
-// and a read of `a || b DESC` cannot tell the direction from the expression.
+// TestRenderIndex_SeparatesTheDirectionOfAnExpression writes each expression
+// key's direction in the spelling the SQL reader can decompose.
 func TestRenderIndex_SeparatesTheDirectionOfAnExpression(t *testing.T) {
 	for _, test := range []struct {
 		name, want string
 		part       ast.IndexPart
 	}{
 		{name: "an operator", part: ast.IndexPart{Expr: "a || b", Desc: true}, want: "(a || b) DESC"},
-		{name: "a call", part: ast.IndexPart{Expr: "lower(a)", Desc: true}, want: "(lower(a)) DESC"},
+		{name: "a call", part: ast.IndexPart{Expr: "lower(a)", Desc: true}, want: "lower(a) DESC"},
 		{name: "an expression in parentheses", part: ast.IndexPart{Expr: "(a || b)", Desc: true}, want: "(a || b) DESC"},
 		{name: "a column under a collation", part: ast.IndexPart{Expr: "a COLLATE NOCASE", Desc: true}, want: "a COLLATE NOCASE DESC"},
 		{name: "no direction", part: ast.IndexPart{Expr: "a || b"}, want: "a || b"},

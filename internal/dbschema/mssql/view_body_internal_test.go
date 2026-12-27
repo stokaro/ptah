@@ -51,7 +51,7 @@ func TestViewBody_TakesTheHeaderOff(t *testing.T) {
 		{
 			name:       "a declared column list",
 			definition: "CREATE VIEW v (a, b) AS SELECT 1, 2",
-			want:       "SELECT 1, 2",
+			want:       "SELECT 1 AS a, 2 AS b",
 		},
 		{
 			name:       "with schemabinding",
@@ -119,13 +119,25 @@ func TestViewBody_TakesTheHeaderOff(t *testing.T) {
 			definition: "SELECT id FROM orders",
 			want:       "SELECT id FROM orders",
 		},
+		{
+			name:       "ALTER VIEW with a double-quoted output name",
+			definition: `ALTER VIEW "AS" ("new name") AS SELECT id FROM dbo.t`,
+			want:       `SELECT id AS "new name" FROM dbo.t`,
+		},
+		{
+			name:       "CREATE OR ALTER with output names",
+			definition: "CREATE OR ALTER VIEW dbo.v (n) AS SELECT id FROM dbo.t",
+			want:       "SELECT id AS n FROM dbo.t",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(viewBody(tt.definition), qt.Equals, tt.want)
+			got, err := namedViewBody(tt.definition, viewBody(tt.definition))
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, tt.want)
 		})
 	}
 }
@@ -146,7 +158,7 @@ func TestReadViews_CarriesTheBodyRatherThanTheStatement(t *testing.T) {
 	c.Assert(read.unread, qt.HasLen, 0)
 	c.Assert(read.views, qt.HasLen, 1)
 	c.Assert(read.views[0].Name, qt.Equals, "paid_orders")
-	c.Assert(read.views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders WHERE total > 0")
+	c.Assert(read.views[0].Body, qt.Equals, "SELECT id AS n, total AS amount FROM shop.orders WHERE total > 0")
 }
 
 // TestReadViews_RecordsAViewItHoldsNoDefinitionOf reads a server that answers
@@ -198,7 +210,7 @@ func answeringOneView(query string, _ []driver.NamedValue) (dbtest.QueryResult, 
 		Columns: []string{"schema_name", "view_name", "definition", "is_encrypted"},
 		Rows: [][]driver.Value{{
 			"shop", "paid_orders",
-			"CREATE VIEW shop.paid_orders AS SELECT id, total FROM shop.orders WHERE total > 0;",
+			"CREATE VIEW shop.paid_orders (n, amount) AS SELECT id, total FROM shop.orders WHERE total > 0;",
 			int64(0),
 		}},
 	}, nil

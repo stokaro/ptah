@@ -144,6 +144,20 @@ func TestColumns_AStringDefaultMatchesItsOwnSpellings(t *testing.T) {
 		set                       bool
 		reported                  string
 	}{
+		{name: "MySQL reports the text default as an expression", dialect: platform.MySQL, columnType: "text",
+			literal: "none", reported: "(_utf8mb4'none')"},
+		{name: "MySQL reports the session's ASCII-compatible literal introducer", dialect: platform.MySQL, columnType: "text",
+			literal: "none", reported: "(_latin1'none')"},
+		{name: "MySQL reports an escaped quote in a text expression", dialect: platform.MySQL, columnType: "text",
+			literal: "it's", reported: `(_utf8mb4'it\'s')`},
+		{name: "MySQL reports the blob default as an expression", dialect: platform.MySQL, columnType: "blob",
+			literal: "abc", reported: "(_utf8mb4'abc')"},
+		{name: "MySQL reports the json default as an expression", dialect: platform.MySQL, columnType: "json",
+			literal: "{}", reported: "(_utf8mb4'{}')"},
+		{name: "MySQL reports a current-date expression as a call", dialect: platform.MySQL, columnType: "date",
+			expression: "CURRENT_DATE", reported: "(curdate())"},
+		{name: "MySQL accepts a current-date function in a temporal literal field", dialect: platform.MySQL, columnType: "date",
+			literal: "CURRENT_DATE", reported: "(curdate())"},
 		{name: "MySQL, a quoted literal", dialect: platform.MySQL, columnType: "varchar(30)", literal: "'1 + 2'", reported: "'1 + 2'"},
 		{name: "MySQL, an unquoted literal", dialect: platform.MySQL, columnType: "varchar(30)", literal: "abc", reported: "'abc'"},
 		{name: "an unquoted literal against the catalog a model makes", dialect: platform.MySQL, columnType: "varchar(16)", literal: "x", reported: "'x'"},

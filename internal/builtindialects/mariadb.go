@@ -159,7 +159,8 @@ func mariaDB() descriptor.Dialect {
 			Refusal: "Error 1826 (HY000): Duplicate CHECK constraint name '{name}'",
 		},
 		Columns: descriptor.Columns{
-			NationalCharAsChar: true, NationalCharCharset: "utf8mb3",
+			GeneratedNullabilityImplicit: true,
+			NationalCharAsChar:           true, NationalCharCharset: "utf8mb3",
 			Collations: true, InheritedCollationVaries: true,
 			// Measured on MariaDB 11.8.9 and 12.3.3: utf8_bin is stored as
 			// utf8mb3_bin, uca1400_ai_ci and DEFAULT on a utf8mb4 column as
@@ -374,6 +375,8 @@ func mariaDB() descriptor.Dialect {
 // reads; see [descriptor.Comparison].
 func mariaDBComparison() descriptor.Comparison {
 	return descriptor.Comparison{
+		DeclaredRenames:                true,
+		OmitsIndexPredicates:           true,
 		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true, Serial: "BIGINT UNSIGNED"},
 		ColumnCheckDropByModify:        true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},

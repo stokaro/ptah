@@ -16,9 +16,6 @@ import (
 // map, and an empty map is indistinguishable from a table that has no
 // self-reference. The table was created, the plan reported success, and the
 // constraint was not there.
-//
-// Three rows because a declaration expresses a self-reference three ways, and
-// covering one says nothing about the others.
 func TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -62,7 +59,7 @@ func TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave(t *tes
 					StructName: "Node", Mode: "relation", Field: "parent_id", Ref: "nodes(id)",
 				}},
 			},
-			want: schemamodel.SelfReferencingFK{FieldName: "parent_id", Foreign: "nodes(id)"},
+			want: schemamodel.SelfReferencingFK{FieldName: "parent_id", Foreign: "nodes(id)", ForeignKeyName: "fk_node_parent_id"},
 		},
 	}
 
@@ -214,4 +211,24 @@ func TestGeneratedSelfReferencingForeignKeys_StillDerivesAFieldReference(t *test
 	c.Assert(derived, qt.HasLen, 1)
 	c.Assert(derived[0].FieldName, qt.Equals, "parent_id")
 	c.Assert(derived[0].ForeignKeyName, qt.Equals, "fk_nodes_parent")
+}
+
+func TestGeneratedSelfReferencingForeignKeys_RelationWithActions(t *testing.T) {
+	c := qt.New(t)
+	raw := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},
+		Fields: []schemamodel.Field{{StructName: "Node", Name: "id", Type: "INTEGER", Primary: true}},
+		EmbeddedFields: []schemamodel.EmbeddedField{{
+			StructName: "Node", Mode: "relation", Prefix: "x_", Field: "parent_id", Ref: "nodes(id)",
+			OnDelete: "CASCADE", OnUpdate: "RESTRICT",
+		}},
+	}
+	finalized, err := schemamodel.Merge(raw)
+	c.Assert(err, qt.IsNil)
+	want := []schemamodel.SelfReferencingFK{{
+		FieldName: "x_parent_id", Foreign: "nodes(id)", ForeignKeyName: "fk_node_x_parent_id",
+		OnDelete: "CASCADE", OnUpdate: "RESTRICT",
+	}}
+	c.Check(deporder.GeneratedSelfReferencingForeignKeys(raw)["nodes"], qt.DeepEquals, want)
+	c.Check(deporder.GeneratedSelfReferencingForeignKeys(finalized)["nodes"], qt.DeepEquals, want)
 }

@@ -24,10 +24,12 @@ func planFor(dialect string) (plan, bool) {
 	withKeys := withInvisibleIndexes(withEnforcementAndMatch(withDeferrableKeys(withComments, normalized), normalized), normalized)
 	withKeys = withTemporalKeys(withKeys, normalized)
 	withKeys = withVirtualGeneratedColumns(withKeys, normalized)
+	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
 	withKeys = withRefreshDependency(withKeys, normalized)
 	withKeys = withExternalRoutineLanguages(withKeys, normalized)
+	withKeys = withSQLiteRenameUpdatesForeignKeys(withKeys, normalized)
 	withTypes := withTypeKeys(withColumnConversionKeys(withSchemaChanges(withKeys, normalized), normalized), normalized)
 	withFamilies := withViewOptionKeys(withViewKeys(withSerialKeys(withIndexKeys(withQueryKeys(withTypes, normalized), normalized)), normalized), normalized)
 	withColumnFamilies := withPublicationKeys(withColumnFamilyKeys(withFamilies, normalized))
@@ -36,6 +38,25 @@ func planFor(dialect string) (plan, bool) {
 	withTableSettings := withTableSettingKeys(withObjects, normalized)
 	withWorkloads := withWorkloadEntities(withWorkloadKeys(withFullTextKeys(withVectorKeys(withTableSettings, normalized), normalized)), normalized)
 	return withSessionModeKeys(withRoutineReplacement(withColumnStoreKeys(withExternalKeys(withSecretKeys(withWorkloads)), normalized))), true
+}
+
+func withDropStoredGeneratedExpression(p plan, dialect string) plan {
+	key := capability.DropStoredGeneratedExpression
+	if dialect != platform.Postgres {
+		p.undecided[key] = "Ptah uses this DROP EXPRESSION spelling only for native PostgreSQL stored generated columns"
+		return p
+	}
+	p.experiments = append(p.experiments, experiment{
+		decides:  []capability.Capability{key},
+		requires: []capability.Capability{capability.GeneratedColumns},
+		setup: []string{
+			"CREATE TABLE dge (n int, g int GENERATED ALWAYS AS (n + 1) STORED)",
+			"INSERT INTO dge (n) VALUES (2)",
+		},
+		decide: recordedExperiment(key, nil, "ALTER TABLE dge ALTER COLUMN g DROP EXPRESSION",
+			"SELECT COUNT(*) FROM dge WHERE n = 2 AND g = 3").decide,
+	})
+	return p
 }
 
 // familyPlan returns the experiments a dialect's family answers, before the

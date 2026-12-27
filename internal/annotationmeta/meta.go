@@ -460,7 +460,7 @@ var directives = []Directive{
 		Scopes:        []Scope{ScopeField},
 		AllowPlatform: true,
 		Attributes: []Attribute{
-			attr("mode", "Embedding mode: inline, json, or relation.", valueString, false, false),
+			attr("mode", "Embedding mode. Accepts inline, json, relation, or skip. Defaults to inline.", valueString, false, false),
 			attr("prefix", "Column prefix for inline embedded fields.", valueString, false, false),
 			attr("name", "Column name for json embedding.", valueString, false, false),
 			attr("type", "Column type for json embedding.", valueString, false, false),
@@ -520,7 +520,7 @@ var directives = []Directive{
 			attr("primary_key_comment", "MySQL-family primary index comment.", valueString, false, false),
 			attr("primary_key", "Comma-separated primary key columns.", valueList, false, false),
 			attr("primary_key_without_overlaps", "Applies WITHOUT OVERLAPS to the last primary key column, a range or multirange (PostgreSQL 18+).", valueBoolean, false, true),
-			attr("checks", "Comma-separated table-level check expressions.", valueList, false, false),
+			attr("checks", "Comma-separated table-level check expressions. Commas in parentheses or quoted text stay in the expression.", valueList, false, false),
 			attr("depends_on", "Comma-separated tables this table must be created after.", valueList, false, false),
 			attr("custom", "Raw custom CREATE TABLE SQL.", valueSQL, false, false),
 		},

@@ -4,10 +4,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlindex"
@@ -29,7 +30,7 @@ import (
 // --exclude selector leaves out is seen only through the catalog queries that
 // list the whole database, and a failure to read its definition cannot fail
 // the run.
-func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string, schema *catalog.Database) (map[string]schemaext.Facets, error) {
+func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, current string, schema *catalog.Database) (map[string]schemaext.Facets, error) {
 	claim, err := mysqlschema.IndexBlockSizeCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	if err != nil {
 		return nil, err
@@ -39,14 +40,6 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string
 	}
 	if len(schema.Indexes) == 0 {
 		return make(map[string]schemaext.Facets), nil
-	}
-	var version string
-	if err := r.db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&version); err != nil {
-		return nil, err
-	}
-	dialect := platform.MySQL
-	if strings.Contains(strings.ToLower(version), "mariadb") {
-		dialect = platform.MariaDB
 	}
 	scope := readscope.Read{Dialect: dialect, Current: current}
 	var keeping []catalog.Table
@@ -58,6 +51,10 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string
 	}
 	kept := readscope.Keeps(ctx, scope)
 	retained := make(map[string]bool, len(keeping))
+	known := make(map[indexKey]bool, len(schema.Indexes))
+	for _, index := range schema.Indexes {
+		known[indexKey{table: index.TableName, index: index.Name}] = true
+	}
 	sizes := make(map[indexKey]uint64)
 	for position, table := range keeping {
 		if !kept[position] {
@@ -73,8 +70,12 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string
 		if err != nil {
 			return nil, fmt.Errorf("table %q: %w", table.Name, err)
 		}
-		for index, size := range read {
-			sizes[indexKey{table: table.Name, index: index}] = size
+		for _, index := range slices.Sorted(maps.Keys(read)) {
+			key := indexKey{table: table.Name, index: index}
+			if !known[key] {
+				return nil, fmt.Errorf("table %q: SHOW CREATE TABLE reports KEY_BLOCK_SIZE for index %q absent from STATISTICS", table.Name, index)
+			}
+			sizes[key] = read[index]
 		}
 	}
 	primary := make(map[string]schemaext.Facets)
@@ -101,28 +102,43 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dbName, current string
 	return primary, nil
 }
 
-// carryPrimaryKeyOptions keeps the primary index's comment and the
-// observation of its block-size hint on the constraint that owns it, which is
-// the table's primary key. Primary indexes are excluded from ordinary index
-// comparison.
+// carryPrimaryKeyOptions keeps the primary index's parts, comment and
+// block-size hint on the constraint that owns it. Primary indexes are
+// excluded from ordinary index comparison.
 func carryPrimaryKeyOptions(schema *catalog.Database, blockSizes map[string]schemaext.Facets) error {
-	comments := make(map[string]string)
-	for _, index := range schema.Indexes {
-		if index.IsPrimary {
-			comments[index.TableName] = index.Comment
+	primary := make(map[string]int)
+	for i, constraint := range schema.Constraints {
+		if constraint.Type == "PRIMARY KEY" {
+			primary[constraint.TableName] = i
 		}
 	}
-	for i := range schema.Constraints {
-		constraint := &schema.Constraints[i]
-		comment, ok := comments[constraint.TableName]
-		if !ok || constraint.Type != "PRIMARY KEY" {
+	for _, index := range schema.Indexes {
+		if !index.IsPrimary {
 			continue
 		}
+		rich := slices.ContainsFunc(index.Parts, func(part catalog.IndexPart) bool { return part.Prefix != "" || part.Desc })
+		i, found := primary[index.TableName]
+		if !found {
+			// A read-only MariaDB session can see STATISTICS without the
+			// PRIMARY row in TABLE_CONSTRAINTS. Its index still describes the key.
+			if !rich {
+				continue
+			}
+			i = len(schema.Constraints)
+			schema.Constraints = append(schema.Constraints, catalog.Constraint{
+				Name: index.Name, Type: "PRIMARY KEY", TableName: index.TableName, Schema: index.Schema,
+				ColumnNames: slices.Clone(index.Columns),
+			})
+		}
+		constraint := &schema.Constraints[i]
 		facets, err := constraint.Facets.Merge(blockSizes[constraint.TableName])
 		if err != nil {
 			return fmt.Errorf("primary key of table %q: %w", constraint.TableName, err)
 		}
-		constraint.Comment, constraint.Facets = comment, facets
+		constraint.Comment, constraint.Facets = index.Comment, facets
+		if rich {
+			constraint.PrimaryKeyParts = slices.Clone(index.Parts)
+		}
 	}
 	return nil
 }

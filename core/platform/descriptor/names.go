@@ -200,6 +200,12 @@ type ForeignKeyNameRules struct {
 
 // Columns states how a server reads a column definition.
 type Columns struct {
+	// AlterTypeResetsCollation reports that ALTER COLUMN TYPE with no
+	// COLLATE clause takes the new type's default collation.
+	AlterTypeResetsCollation bool `json:"alter_type_resets_collation,omitempty"`
+	// GeneratedNullabilityImplicit reports that a generated column's
+	// definition takes neither NULL nor NOT NULL, as on MariaDB.
+	GeneratedNullabilityImplicit bool `json:"generated_nullability_implicit,omitempty"`
 	// NationalCharAsChar reports that NCHAR reads back as CHAR. SQL Server
 	// and Oracle keep a distinct national character type.
 	NationalCharAsChar bool `json:"national_char_as_char,omitempty"`

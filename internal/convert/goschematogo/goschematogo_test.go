@@ -41,6 +41,12 @@ func TestRenderPerTableFilesRoundTripThroughParser(t *testing.T) {
 			},
 			{
 				StructName: "OrderItem",
+				FieldName:  "OrderID",
+				Name:       "order_id",
+				Type:       "INTEGER",
+			},
+			{
+				StructName: "OrderItem",
 				FieldName:  "Status",
 				Name:       "status",
 				Type:       "status_type",
@@ -149,7 +155,7 @@ func TestRenderPerTableFilesRoundTripThroughParser(t *testing.T) {
 	c.Assert(parsed.Tables, qt.HasLen, 1)
 	c.Assert(parsed.Tables[0].Name, qt.Equals, "order_items")
 	c.Assert(parsed.Tables[0].PrimaryKey, qt.DeepEquals, []string{"tenant_id", "order_id"})
-	c.Assert(parsed.Fields, qt.HasLen, 3)
+	c.Assert(parsed.Fields, qt.HasLen, 4)
 	c.Assert(parsed.Indexes, qt.HasLen, 1)
 	c.Assert(parsed.Indexes[0].Condition, qt.Equals, "status <> 'inactive'")
 	c.Assert(parsed.Indexes[0].IncludeColumns, qt.DeepEquals, []string{"created_at", "tenant_id"})

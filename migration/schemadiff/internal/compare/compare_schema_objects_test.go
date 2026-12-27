@@ -197,7 +197,7 @@ func TestMaterializedViews_IgnoresPostgreSQLDefaultAggregateAlias(t *testing.T) 
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	compare.MaterializedViewsWithDialect(&schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT id, COUNT(*) FROM users GROUP BY id",
@@ -207,7 +207,7 @@ func TestMaterializedViews_IgnoresPostgreSQLDefaultAggregateAlias(t *testing.T) 
 			Name: "user_stats",
 			Body: "SELECT id,\n    count(*) AS count\n   FROM users\n  GROUP BY id;",
 		}},
-	}, diff)
+	}, diff, "postgres")
 
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 0)
 }

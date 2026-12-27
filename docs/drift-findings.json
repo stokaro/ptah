@@ -50,6 +50,14 @@
       "qualified": false
     },
     {
+      "category": "columns_renamed",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
       "category": "comments_changed",
       "severities": [
         "safe"
@@ -520,6 +528,14 @@
       "category": "tables_removed",
       "severities": [
         "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "tables_renamed",
+      "severities": [
+        "warning"
       ],
       "bare": true,
       "qualified": false

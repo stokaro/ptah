@@ -33,7 +33,7 @@ The server exposes tools only. It declares no MCP resources or prompts.
 | `describe_session` | Report policy, configured scopes, targets, and version. |
 | `validate_schema` | Validate a declared schema for one dialect. |
 | `render_schema` | Render declared schema DDL in dependency order. |
-| `schema_lineage` | Trace base columns feeding view columns. |
+| `schema_lineage` | Trace projected columns, clause reads, and routine writes. |
 | `search_docs` | Search Ptah documentation and return document and heading evidence. |
 | `read_database` | Introspect an operator-configured database target. |
 | `inference_plan` | Plan an embedding-generation change and report outbound text. |

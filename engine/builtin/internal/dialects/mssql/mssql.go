@@ -752,8 +752,8 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		return nil
 	}
 	if node.AsType != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q cannot change its type in place; "+
-			"ALTER SEQUENCE refuses AS, so this needs a drop and a create.", node.Name)
+		return fmt.Errorf("%w: SQL Server sequence %q cannot change its type in place; "+
+			"ALTER SEQUENCE refuses AS, so this needs a drop and a create", ptaherr.ErrUnsupportedFeature, node.Name)
 	}
 	r.omitSequenceOwner(node.Name, node.OwnedBy)
 	options := sequenceOptions("", nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)

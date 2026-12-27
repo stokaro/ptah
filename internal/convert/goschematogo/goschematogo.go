@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/dialectscope"
 	"ptah.run/internal/goannotationsource"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/uniquename"
@@ -84,7 +85,13 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if err != nil {
 		return nil, err
 	}
-	db = declaredenum.NameColumns(db)
+	if schemaprep.EmitsStandaloneEnumDefinitions(opts.Dialect) {
+		if err := validateEnumLabels(db.Enums); err != nil {
+			return nil, err
+		}
+	} else {
+		db = declaredenum.NameColumns(db)
+	}
 
 	opts = normalizeOptions(opts)
 	if err := validatePackageName(opts.PackageName); err != nil {
@@ -130,17 +137,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if ctx.unplacedRelationError != nil {
 		return nil, ctx.unplacedRelationError
 	}
-	if opts.SingleFile {
-		file, err := ctx.renderSingleFile()
-		if err != nil {
-			return nil, err
-		}
-		if err := requestContext.Err(); err != nil {
-			return nil, err
-		}
-		return []File{file}, nil
-	}
-	files, err := ctx.renderPerTableFiles()
+	files, err := ctx.renderFiles()
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +265,7 @@ type renderContext struct {
 	db                    *schemamodel.Database
 	opts                  Options
 	enumsByName           map[string]schemamodel.Enum
+	declaredEnums         declaredenum.Enums
 	fieldsByTable         map[string][]schemamodel.Field
 	indexesByTable        map[string][]schemamodel.Index
 	constraintsByTable    map[string][]schemamodel.Constraint
@@ -294,6 +292,7 @@ func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
 		db:                 db,
 		opts:               opts,
 		enumsByName:        make(map[string]schemamodel.Enum, len(db.Enums)),
+		declaredEnums:      declaredenum.Of(db.Enums),
 		fieldsByTable:      make(map[string][]schemamodel.Field),
 		indexesByTable:     make(map[string][]schemamodel.Index),
 		constraintsByTable: make(map[string][]schemamodel.Constraint),
@@ -448,7 +447,30 @@ func (ctx *renderContext) sourceTypeNames() map[string]string {
 
 // typeName is how the source names the type of field.
 func (ctx *renderContext) typeName(field schemamodel.Field) string {
+	if schemaprep.EmitsStandaloneEnumDefinitions(ctx.opts.Dialect) {
+		if enum := ctx.declaredEnums.Named(field); enum != nil {
+			name := ctx.enumName(*enum)
+			if ref, ok := pgtypename.Parse(field.Type); ok && ref.Array {
+				name += "[]"
+			}
+			return name
+		}
+		if pgtypename.BuiltIn(field.Type) {
+			return field.Type
+		}
+	}
 	return firstNonEmpty(ctx.typeNames[field.Type], field.Type)
+}
+
+func (ctx *renderContext) renderFiles() ([]File, error) {
+	if !ctx.opts.SingleFile {
+		return ctx.renderPerTableFiles()
+	}
+	file, err := ctx.renderSingleFile()
+	if err != nil {
+		return nil, err
+	}
+	return []File{file}, nil
 }
 
 func (ctx *renderContext) renderSingleFile() (File, error) {
@@ -825,7 +847,7 @@ func (ctx *renderContext) goType(field schemamodel.Field, table annotationext.Ta
 	if owned, ok := ctx.fieldTypes[annotationext.Slot{Directive: fieldDirective, Table: table, Name: field.Name}]; ok {
 		base, importPath = owned.Name, owned.Import
 	}
-	if enum, ok := ctx.enumsByName[field.Type]; ok {
+	if enum, ok := ctx.fieldEnum(field); ok {
 		base, importPath = ctx.enumTypes[ctx.enumName(enum)], ""
 	}
 	if importPath != "" {
@@ -835,6 +857,23 @@ func (ctx *renderContext) goType(field schemamodel.Field, table annotationext.Ta
 		return "*" + base
 	}
 	return base
+}
+
+func (ctx *renderContext) fieldEnum(field schemamodel.Field) (schemamodel.Enum, bool) {
+	if !schemaprep.EmitsStandaloneEnumDefinitions(ctx.opts.Dialect) {
+		enum, ok := ctx.enumsByName[field.Type]
+		return enum, ok
+	}
+	if ref, ok := pgtypename.Parse(field.Type); ok && ref.Array {
+		return schemamodel.Enum{}, false
+	}
+	if enum := ctx.declaredEnums.Named(field); enum != nil {
+		return *enum, true
+	}
+	// An unquoted catalog name that contains a dot of its own can look
+	// qualified to the type reader. Recover the exact name the annotation uses.
+	enum, ok := ctx.enumsByName[field.Type]
+	return enum, ok && strings.Contains(field.Type, ".") && ctx.typeNames[field.Type] == ctx.enumName(enum)
 }
 
 // dialectsAttr renders the dialect scope an object was declared with.

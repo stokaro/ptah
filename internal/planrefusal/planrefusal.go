@@ -110,9 +110,9 @@ type GeneratedKind struct {
 	Table string `json:"table"`
 	// Column is the column, as the schema spells it.
 	Column string `json:"column"`
-	// HeldKind is the kind the database holds: STORED or VIRTUAL.
+	// HeldKind is the kind the database holds: STORED, VIRTUAL or plain.
 	HeldKind string `json:"held_kind"`
-	// DeclaredKind is the kind the schema declares: STORED or VIRTUAL.
+	// DeclaredKind is the kind the schema declares: STORED, VIRTUAL or plain.
 	DeclaredKind string `json:"declared_kind"`
 }
 

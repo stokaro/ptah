@@ -128,7 +128,7 @@ func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 	})
 	reader := NewMySQLReader(db.SQL, "app")
 
-	tables, err := reader.readTables(t.Context(), "app", literalsUnquoted, expressionsEscaped)
+	tables, _, err := reader.readTables(t.Context(), "app", literalsUnquoted, expressionsEscaped)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.QueryCount(), qt.Equals, 2)

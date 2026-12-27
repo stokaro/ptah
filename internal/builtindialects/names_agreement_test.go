@@ -65,7 +65,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			names:            descriptor.Names{Unquoted: "ascii_case_insensitive", PublicKeyword: true, RegclassConstants: true},
 			indexNaming:      pgFamily,
 			constraintNaming: descriptor.ConstraintNamingTableColumnsSuffix,
-			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true},
+			columns:          descriptor.Columns{NationalCharAsChar: true, IdentityNotNull: true, AlterTypeResetsCollation: true},
 			statements:       descriptor.Statements{ViewsBlockDropTable: true, CreateRoleOnce: true, OwnerCreateOnce: true, DoBlocks: "plpgsql", RelationsShareNames: true},
 		},
 		{
@@ -83,7 +83,7 @@ func TestDescriptors_SchemaFileFactsAgreeWithTheSwitchesTheyReplace(t *testing.T
 			names:       descriptor.Names{Lookup: "unicode_case_insensitive"},
 			indexNaming: descriptor.IndexNaming{MaxBytes: 64, DescendingCovers: true, UniqueIsIndex: true},
 			checkNaming: descriptor.CheckNamingColumnOrConstraint,
-			columns:     descriptor.Columns{NationalCharAsChar: true, NationalCharCharset: "utf8mb3"},
+			columns:     descriptor.Columns{NationalCharAsChar: true, NationalCharCharset: "utf8mb3", GeneratedNullabilityImplicit: true},
 			statements:  descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
 		},
 		{

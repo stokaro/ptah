@@ -40,6 +40,7 @@ var nonCategoryFields = map[string]string{
 	"ConnectedRoleSuperuser":     "the PostgreSQL connection's privilege level decides whether it can revoke a grant made by the object's owner; it is planning context, not a schema change",
 	"RolesNotInherited":          "the roles the PostgreSQL connection belongs to without their rights, which decide whether a statement on an object given to one runs under SET ROLE; it is planning context, not a schema change",
 	"ConnectedAccount":           "the account that read the live database, which a replacement makes a MySQL view's definer; the planner refuses to hand a view to it from another definer, so it is planning context, not a schema change",
+	"RenamesAfterChanges":        "orders inverse renames after the other rollback changes so those changes still address the forward destination names. The renames themselves are reported under Renames",
 	"TablePreparation":           "source and prepared comparison provenance, not a schema change",
 	"IdentifierSemantics":        "records the live catalog identifier rules the diff was produced under, not a difference between the two schemas",
 	"NameFolding":                "how the MySQL or MariaDB server the comparison read compares database names, which decides whether the planner refuses a database created beside one dropped whose name differs only in case; it is planning context, not a schema change",

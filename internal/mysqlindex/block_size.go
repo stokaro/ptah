@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
 )
 
 // ConstraintBlockSize refuses a block-size hint on a constraint that is not a
@@ -46,7 +47,9 @@ func KeepsBlockSize(dialect, rowFormat string) bool {
 // Strings, quoted identifiers, nested expressions, and table options cannot
 // contribute an index option. The primary key is returned as PRIMARY.
 func BlockSizes(ddl string) (map[string]uint64, error) {
-	scan := lexer.NewLexerWithOptions(ddl, dialectlexer.Options(platform.MySQL))
+	options := dialectlexer.Options(platform.MySQL)
+	options.DoubleQuotedNames = true
+	scan := lexer.NewLexerWithOptions(ddl, options)
 	sizes := make(map[string]uint64)
 	var element []lexer.Token
 	depth := 0
@@ -122,7 +125,12 @@ func indexOptions(tokens []lexer.Token) (string, []lexer.Token) {
 	case "PRIMARY":
 		name = "PRIMARY"
 	case "KEY", "INDEX":
-		name = strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(tokens[1].Value, "`"), "`"), "``", "`")
+		name = tokens[1].Value
+		if strings.HasPrefix(name, `"`) {
+			name = sqlident.UnquoteDoubleQuoted(name)
+		} else if body, ok := strings.CutPrefix(name, "`"); ok {
+			name = strings.ReplaceAll(strings.TrimSuffix(body, "`"), "``", "`")
+		}
 	default:
 		return "", nil
 	}

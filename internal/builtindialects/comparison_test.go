@@ -18,6 +18,8 @@ import (
 // pins for every spelling.
 func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	mysqlFamily := descriptor.Comparison{
+		DeclaredRenames:                true,
+		OmitsIndexPredicates:           true,
 		ConvertsTimeToNumber:           true,
 		ConvertsNumberToTime:           true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
@@ -53,6 +55,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	postgresMoney := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2}
 	want := map[string]descriptor.Comparison{
 		"postgres": {
+			DeclaredRenames:                true,
 			QuotedNamesKeepCase:            true,
 			OperatorPrecedence:             "postgres-operators",
 			AggregateNamesColumn:           true,
@@ -122,6 +125,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mysql":   mysqlFamily,
 		"mariadb": mariaDB,
 		"sqlite": {
+			DeclaredRenames:                true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,
@@ -166,6 +170,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			},
 		},
 		"clickhouse": {
+			OmitsIndexPredicates:        true,
 			NullableTypes:               true,
 			ConvertsTimeToNumber:        true,
 			ConvertsNumberToTime:        true,

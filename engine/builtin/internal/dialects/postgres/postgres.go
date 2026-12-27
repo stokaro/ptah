@@ -4,6 +4,7 @@
 package postgres
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -1949,16 +1950,7 @@ func (r *Renderer) processFieldType(fieldType string, enums []string) (string, e
 // and no type of its own: `ALTER COLUMN c TYPE bigserial` answers `type "bigserial"
 // does not exist`. The column keeps the sequence it has.
 func serialStorageType(typeName string) string {
-	switch strings.ToLower(strings.TrimSpace(typeName)) {
-	case "smallserial", "serial2":
-		return "smallint"
-	case "serial", "serial4":
-		return "integer"
-	case "bigserial", "serial8":
-		return "bigint"
-	default:
-		return typeName
-	}
+	return cmp.Or(pgtypename.SerialInteger(typeName), typeName)
 }
 
 // generatesItsOwnValues reports whether this renderer wrote something that
@@ -1979,12 +1971,7 @@ func generatesItsOwnValues(column *ast.ColumnNode) bool {
 }
 
 func sequenceBackedType(fieldType string) bool {
-	switch strings.ToUpper(strings.TrimSpace(fieldType)) {
-	case "SMALLSERIAL", "SERIAL", "BIGSERIAL", "AUTO_INCREMENT", "BIGINT AUTO_INCREMENT":
-		return true
-	default:
-		return strings.Contains(strings.ToUpper(fieldType), "AUTO_INCREMENT")
-	}
+	return pgtypename.SerialInteger(fieldType) != "" || strings.Contains(strings.ToUpper(fieldType), "AUTO_INCREMENT")
 }
 
 // Helper method to check if a type is an enum

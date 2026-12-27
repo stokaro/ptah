@@ -332,6 +332,11 @@ func applySetType(target alterTarget, field *schemamodel.Field, operation *ast.A
 		field.TypeIsDeclaredText = false
 	}
 	field.Type = columnType
+	field.TypeIsDeclaredText = schemaprep.NamesOwnType(target.sourcePlatform, columnType)
+	if target.sourcePlatform == "" || factsOf(target.sourcePlatform).columns.AlterTypeResetsCollation {
+		// ALTER TYPE without COLLATE takes the new type's default collation.
+		field.Collate = ""
+	}
 	return nil
 }
 

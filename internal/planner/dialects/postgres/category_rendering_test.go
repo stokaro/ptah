@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -15,6 +16,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/planner/dialects/postgres"
+	"ptah.run/migration/planner"
 )
 
 // categoryFixture is one schema diff category together with the desired schema
@@ -33,6 +35,7 @@ type refusedFixture struct {
 }
 
 var supplementalDiffCategories = map[string]string{
+	"RenamesAfterChanges":             "orders inverse renames after the ordinary rollback changes and produces no operation on its own; generator.TestPlanBidirectionalSchemaDiff_DeclaredRenames verifies the rollback order",
 	"ConnectedRole":                   "the connection role used to read PostgreSQL grants; it decides whether a planned REVOKE can remove the observed grant but renders no statement alone",
 	"ConnectedRoleSuperuser":          "the connection's superuser status decides whether an owner grantor's privilege can be revoked; it renders no statement alone",
 	"RolesNotInherited":               "the roles the connection belongs to without their rights; they decide whether a statement on an object the plan gives to one runs under SET ROLE, and render no statement alone",
@@ -171,7 +174,7 @@ func TestEveryRefusedDiffCategoryIsRefused(t *testing.T) {
 }
 
 // TestEveryDiffCategoryRendersSQL walks the change categories of SchemaDiff and
-// asserts the PostgreSQL planner emits at least one node for each.
+// asserts that planning for PostgreSQL emits work for each.
 //
 // The walk is reflection over the struct rather than a list written here, which
 // is the point: stokaro/ptah#1284 was two categories the comparator filled and
@@ -182,7 +185,14 @@ func TestEveryDiffCategoryRendersSQL(t *testing.T) {
 	c := qt.New(t)
 
 	fixtures := diffCategoryFixtures()
-	c.Assert(uncoveredDiffCategories(fixtures), qt.HasLen, 0)
+	renames := categoryFixture{
+		field: "Renames",
+		diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+			{From: "public.contacts", To: "public.customers"},
+			{Table: "public.customers", From: "address", To: "email"},
+		}},
+	}
+	c.Assert(uncoveredDiffCategories(append(fixtures, renames)), qt.HasLen, 0)
 
 	for _, fixture := range fixtures {
 		t.Run(fixture.field, func(t *testing.T) {
@@ -199,6 +209,18 @@ func TestEveryDiffCategoryRendersSQL(t *testing.T) {
 			c.Assert(len(nodes) > 0, qt.IsTrue, qt.Commentf("the planner rendered nothing for %s", fixture.field))
 		})
 	}
+
+	t.Run(renames.field, func(t *testing.T) {
+		c := qt.New(t)
+		// The shared planner orders declared renames around the
+		// dialect plan and sends both through the PostgreSQL renderer.
+		statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), builtintest.Runtime(), renames.diff, platform.Postgres)
+		c.Assert(err, qt.IsNil)
+		c.Assert(statements, qt.DeepEquals, []string{
+			`ALTER TABLE "public"."contacts" RENAME TO "customers"`,
+			`ALTER TABLE "public"."customers" RENAME COLUMN "address" TO "email"`,
+		})
+	})
 }
 
 // uncoveredDiffCategories returns the SchemaDiff change categories that no

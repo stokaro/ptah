@@ -24,10 +24,7 @@ func TestSQLServerSequenceGuardFindsTheSchemaItsNameCarriesLive_HappyPath(t *tes
 	description, err := goschema.ParseSource(builtintest.Annotations(), "s.go", `package s
 
 //ptah:schema:sequence name="app.s" if_not_exists="true"
-type S struct {
-	//ptah:schema:field name="id" type="INT" primary="true"
-	ID int
-}
+type S struct{}
 `)
 	c.Assert(err, qt.IsNil)
 	statements, err := builtin.GetOrderedCreateStatements(&description, platform.SQLServer)

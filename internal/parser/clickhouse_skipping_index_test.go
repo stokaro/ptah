@@ -55,13 +55,30 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 	tests := []struct {
 		name            string
 		statement       string
+		wantName        string
 		wantExpression  string
 		wantType        string
 		wantGranularity uint64
 	}{
 		{
+			name:            "guard and FIRST",
+			statement:       "ALTER TABLE t ADD INDEX IF NOT EXISTS idx_b type || 'x' TYPE set(100) GRANULARITY 4 FIRST;",
+			wantName:        "idx_b",
+			wantExpression:  "type || 'x'",
+			wantType:        "set(100)",
+			wantGranularity: 4,
+		},
+		{
+			name:           "position without granularity",
+			statement:      "ALTER TABLE t ADD INDEX idx_b b TYPE minmax AFTER old_index;",
+			wantName:       "idx_b",
+			wantExpression: "b",
+			wantType:       "minmax",
+		},
+		{
 			name:            "a column expression",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE minmax GRANULARITY 1;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 1,
@@ -71,6 +88,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			// part of it. A type rebuilt from tokens loses them.
 			name:            "a parameterised type",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE set(100) GRANULARITY 4;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "set(100)",
 			wantGranularity: 4,
@@ -78,6 +96,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "a type with several parameters",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE tokenbf_v1(256, 2, 0) GRANULARITY 2;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "tokenbf_v1(256, 2, 0)",
 			wantGranularity: 2,
@@ -87,6 +106,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			// list: splitting it would name columns that do not exist.
 			name:            "a tuple expression",
 			statement:       "ALTER TABLE t ADD INDEX idx_ab (a, b) TYPE minmax GRANULARITY 1;",
+			wantName:        "idx_ab",
 			wantExpression:  "(a, b)",
 			wantType:        "minmax",
 			wantGranularity: 1,
@@ -94,6 +114,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "a function-call expression",
 			statement:       "ALTER TABLE t ADD INDEX idx_low lower(b) TYPE bloom_filter(0.01) GRANULARITY 3;",
+			wantName:        "idx_low",
 			wantExpression:  "lower(b)",
 			wantType:        "bloom_filter(0.01)",
 			wantGranularity: 3,
@@ -101,6 +122,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "the largest granularity",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE minmax GRANULARITY 18446744073709551615;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 18446744073709551615,
@@ -110,6 +132,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			// documented default for a zero.
 			name:            "no granularity",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE minmax;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 0,
@@ -117,6 +140,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "a column named type",
 			statement:       "ALTER TABLE t ADD INDEX idx_b type TYPE set(100) GRANULARITY 4;",
+			wantName:        "idx_b",
 			wantExpression:  "type",
 			wantType:        "set(100)",
 			wantGranularity: 4,
@@ -124,6 +148,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "an expression that opens with a column named type",
 			statement:       "ALTER TABLE t ADD INDEX idx_b type || 'x' TYPE set(100);",
+			wantName:        "idx_b",
 			wantExpression:  "type || 'x'",
 			wantType:        "set(100)",
 			wantGranularity: 0,
@@ -131,6 +156,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "an expression that ends with a column named type",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b || type TYPE set(100);",
+			wantName:        "idx_b",
 			wantExpression:  "b || type",
 			wantType:        "set(100)",
 			wantGranularity: 0,
@@ -138,6 +164,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "a column named type after a word operator",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b LIKE type TYPE set(100);",
+			wantName:        "idx_b",
 			wantExpression:  "b LIKE type",
 			wantType:        "set(100)",
 			wantGranularity: 0,
@@ -145,6 +172,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "IF NOT EXISTS",
 			statement:       "ALTER TABLE t ADD INDEX IF NOT EXISTS idx_b b TYPE minmax GRANULARITY 1;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 1,
@@ -152,6 +180,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "FIRST",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE minmax FIRST;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 0,
@@ -159,6 +188,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "FIRST after a granularity",
 			statement:       "ALTER TABLE t ADD INDEX IF NOT EXISTS idx_b b TYPE minmax GRANULARITY 2 FIRST;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "minmax",
 			wantGranularity: 2,
@@ -166,6 +196,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "AFTER another index",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE set(3) AFTER idx_a;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "set(3)",
 			wantGranularity: 0,
@@ -173,6 +204,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 		{
 			name:            "AFTER another index after a granularity",
 			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE set(3) GRANULARITY 2 AFTER `idx a`;",
+			wantName:        "idx_b",
 			wantExpression:  "b",
 			wantType:        "set(3)",
 			wantGranularity: 2,
@@ -189,7 +221,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			operation, ok := envelope.Payload.(*chast.AddSkippingIndex)
 			c.Assert(ok, qt.IsTrue)
 
-			c.Assert(strings.HasPrefix(operation.Name, "idx_"), qt.IsTrue)
+			c.Assert(operation.Name, qt.Equals, tt.wantName)
 			c.Assert(operation.Expression, qt.Equals, tt.wantExpression)
 			c.Assert(operation.IndexType, qt.Equals, tt.wantType)
 			c.Assert(operation.Granularity, qt.Equals, tt.wantGranularity)
@@ -206,7 +238,17 @@ func TestParserRefusesAMalformedSkippingIndex(t *testing.T) {
 		{
 			name:      "no expression",
 			statement: "ALTER TABLE t ADD INDEX idx_b TYPE minmax GRANULARITY 1;",
-			wantErr:   `.*expected an indexed expression after ADD INDEX idx_b.*`,
+			wantErr:   `.*expected TYPE after the expression of index idx_b.*`,
+		},
+		{
+			name:      "malformed guard",
+			statement: "ALTER TABLE t ADD INDEX IF EXISTS idx_b b TYPE minmax;",
+			wantErr:   `.*expected NOT in IF NOT EXISTS after ADD INDEX.*`,
+		},
+		{
+			name:      "missing AFTER name",
+			statement: "ALTER TABLE t ADD INDEX idx_b b TYPE minmax AFTER;",
+			wantErr:   `.*expected an index name after AFTER on index idx_b.*`,
 		},
 		{
 			name:      "no TYPE",
@@ -327,6 +369,14 @@ func TestParserReadsAnInlineSkippingIndex(t *testing.T) {
 		wantGranularity uint64
 	}{
 		{
+			name:            "column named type",
+			element:         "INDEX idx_type type TYPE set(100) GRANULARITY 4",
+			wantName:        "idx_type",
+			wantExpression:  "type",
+			wantType:        "set(100)",
+			wantGranularity: 4,
+		},
+		{
 			name:            "a column expression",
 			element:         "INDEX idx_b b TYPE minmax GRANULARITY 1",
 			wantName:        "idx_b",
@@ -358,7 +408,7 @@ func TestParserReadsAnInlineSkippingIndex(t *testing.T) {
 
 			// This is the form a live server's SHOW CREATE TABLE returns.
 			table := parseOneClickHouseTable(c,
-				"CREATE TABLE t (a Int32 NOT NULL, b Int32 NOT NULL, "+tt.element+
+				"CREATE TABLE t (a Int32 NOT NULL, b Int32 NOT NULL, type String, "+tt.element+
 					") ENGINE = MergeTree ORDER BY a;")
 
 			c.Assert(table.Indexes, qt.HasLen, 1)
