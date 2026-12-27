@@ -49,19 +49,28 @@ func indexExpression(expression string) []indexExpressionToken {
 		case lexer.TokenWhitespace, lexer.TokenComment:
 			continue
 		case lexer.TokenIdentifier:
-			if strings.HasPrefix(token.Value, `"`) {
-				token.Value = sqlident.UnquoteDoubleQuoted(token.Value)
-			} else {
-				token.Value = strings.ToUpper(token.Value)
-			}
+			token.Value = indexIdentifier(token.Value)
 		case lexer.TokenString:
 			if strings.HasPrefix(token.Value, `"`) {
-				token.Type, token.Value = lexer.TokenIdentifier, sqlident.UnquoteDoubleQuoted(token.Value)
+				token.Type, token.Value = lexer.TokenIdentifier, indexIdentifier(token.Value)
 			}
 		}
 		tokens = append(tokens, indexExpressionToken{kind: token.Type, value: token.Value})
 	}
 	return tokens
+}
+
+// indexIdentifier folds bare names and keeps the quotes where bare text would
+// name something else, such as a mixed-case name or a number.
+func indexIdentifier(written string) string {
+	name := sqlident.UnquoteDoubleQuoted(written)
+	if name == written {
+		return strings.ToUpper(name)
+	}
+	if strings.ToUpper(name) == name {
+		return sqlident.BareOrQuoted(platform.Oracle, name)
+	}
+	return written
 }
 
 type indexExpressionToken struct {

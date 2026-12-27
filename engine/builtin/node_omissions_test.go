@@ -85,7 +85,7 @@ func TestGetOrderedCreateStatementsReportingOmissions_ClickHouseOmitsAPostgresPa
 	plain, err := builtin.GetOrderedCreateStatements(database, platform.ClickHouse)
 	c.Assert(err, qt.IsNil)
 	database.Tables[0].Facets = must.Must(schemaext.NewFacets(&pgtable.DesiredPartition{
-		Type: "HASH", Parts: []pgtable.PartitionPart{{Expr: "(day % 4)"}},
+		Type: "HASH", Parts: []pgtable.PartitionPart{{Expr: "(id % 4)"}},
 	}))
 	statements, omissions, err := builtin.GetOrderedCreateStatementsReportingOmissions(
 		database, platform.ClickHouse, capability.ForDialect(platform.ClickHouse))

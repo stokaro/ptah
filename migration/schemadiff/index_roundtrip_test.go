@@ -94,6 +94,18 @@ func TestCompare_OracleIndexCatalogSpelling(t *testing.T) {
 	c.Assert(diff.HasChanges(), qt.IsFalse)
 }
 
+func TestCompare_OracleIndexKeepsAQuotedExpressionIdentifierDistinct(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	const table = `CREATE TABLE t (id NUMBER(19) PRIMARY KEY, "1" NUMBER(10)); `
+	before := indexRoundTripSchema(c, runtime, platform.Oracle, table+`CREATE INDEX ix ON t ((id + "1"))`)
+	after := indexRoundTripSchema(c, runtime, platform.Oracle, table+`CREATE INDEX ix ON t ((id + 1))`)
+	diff, err := schemadiff.CompareSchemas(t.Context(), &after, &before, platform.Oracle, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.IndexesAdded, qt.HasLen, 1)
+	c.Assert(diff.IndexesRemoved, qt.HasLen, 1)
+}
+
 func TestCompare_SqliteMixedIndexPartsConverge(t *testing.T) {
 	const ddl = `CREATE TABLE t (a TEXT, b INTEGER, c INTEGER);
 CREATE INDEX i ON t (lower(a), b DESC, (b + c) DESC, lower(a) DESC);`
