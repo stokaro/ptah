@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -94,6 +95,28 @@ func TestPlanFeatures_FailurePath(t *testing.T) {
 			c.Assert(result.Contributions, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestPlanFeatures_AServerWithoutOnlineRebuilds refuses a change on a server
+// that rebuilds an index offline alone, before any statement runs, and names
+// the values that plan nothing. An index the common plan creates again needs no
+// rebuild.
+func TestPlanFeatures_AServerWithoutOnlineRebuilds(t *testing.T) {
+	c := qt.New(t)
+	refused, recreated := indexChange(), indexChange(commonStep("drop", plangraph.Drop), commonStep("create", plangraph.Create))
+	refused.Capabilities = capability.Oracle23().With(capability.OfflineRebuildsOnly, true)
+	recreated.Capabilities = refused.Capabilities
+
+	result, err := (oraclephysical.Service{}).PlanFeatures(t.Context(), refused)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Err(refused), qt.ErrorMatches, ".*Oracle physical attributes of pa_t_name: the declaration gives it PCTFREE 15 INITRANS 5 "+
+		"and the database holds it with PCTFREE 15 INITRANS 3; .* V\\$OPTION reports Online Index Build as FALSE; declare PCTFREE 15 INITRANS 3, or change the object by hand")
+	c.Assert(result.Contributions, qt.HasLen, 0)
+
+	result, err = (oraclephysical.Service{}).PlanFeatures(t.Context(), recreated)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Err(recreated), qt.IsNil)
+	c.Assert(result.Contributions, qt.HasLen, 0)
 }
 
 // TestServices_RefuseAnotherTarget refuses every stage on a target other than

@@ -1477,8 +1477,14 @@ ALTER INDEX orders_note REBUILD ONLINE PCTFREE 15 INITRANS 5;
 ```
 
 Both statements keep the table readable and writable while they run, and need
-free space for a second copy of the object. The rollback rewrites the object
-with the values it held. A file that leaves a value out declares the default,
+free space for a second copy of the object. Oracle offers them in Enterprise
+Edition and in the Free and Express editions, and not in Standard Edition 2,
+where they answer `ORA-00439`. Ptah reads the option from `V$OPTION` when it
+connects. Where `Online Index Build` is `FALSE`, a plan with such a change is
+refused before its first statement runs. The offline forms stop writes and leave
+the indexes of a moved table unusable, so change such an object by hand, or
+declare the values it holds. The rollback rewrites the object with the values it
+held. A file that leaves a value out declares the default,
 so removing `PCTFREE 20` from the file plans a move to `PCTFREE 10`.
 
 A Go, YAML or HCL source has no syntax for the attributes, and says nothing

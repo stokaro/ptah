@@ -1559,6 +1559,18 @@ const (
 	// answers a COLLATE itself.
 	StandardStringSize Capability = "standard_string_size"
 
+	// OfflineRebuildsOnly marks an Oracle database that rebuilds an index and
+	// moves a table offline alone: V$OPTION reports its Online Index Build
+	// option as FALSE, as Oracle documents for Standard Edition 2. Such a
+	// server answers ORA-00439 to REBUILD ONLINE and to MOVE ONLINE, so a
+	// planned change of PCTFREE or INITRANS is refused by name before the
+	// first statement runs.
+	//
+	// No preset holds it. The Oracle connector sets it when it connects. When
+	// the account cannot read V$OPTION the key stays off, and the server
+	// answers the statement itself.
+	OfflineRebuildsOnly Capability = "offline_rebuilds_only"
+
 	// UncheckedFunctionDataAccess marks a MySQL-family server that accepts a
 	// stored function whose characteristics state NOT DETERMINISTIC with
 	// CONTAINS SQL or MODIFIES SQL DATA: binary logging is off, or
@@ -2560,6 +2572,9 @@ var registry = map[Capability]spec{
 	StandardStringSize: {
 		doc: "the Oracle database runs with MAX_STRING_SIZE=STANDARD, which refuses a column COLLATE with ORA-43929 (set from the connection, never by a preset)",
 	},
+	OfflineRebuildsOnly: {
+		doc: "the Oracle database rebuilds an index and moves a table offline alone, so ONLINE answers ORA-00439 (set from the connection, never by a preset)",
+	},
 	UncheckedFunctionDataAccess: {
 		doc: "the MySQL-family server accepts a NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA: binary logging is off or log_bin_trust_function_creators is on (set from the server, never by a preset)",
 	},
@@ -3052,6 +3067,7 @@ func buildMySQL84() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -3409,6 +3425,7 @@ func buildMariaDB1011() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -3664,6 +3681,7 @@ func buildPostgres16() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -4073,6 +4091,7 @@ func buildClickHouse24() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -4373,6 +4392,7 @@ func buildSQLite3() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -4720,6 +4740,7 @@ func buildSQLServer2022() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -5384,6 +5405,7 @@ func buildOracle23() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
