@@ -100,6 +100,11 @@ func TestAssignDefault_SeparatesOraclesOwnBookkeeping(t *testing.T) {
 			wantDefault: "0",
 		},
 		{
+			name:        "a default copied from a domain",
+			value:       sql.NullString{String: "'x''y'\x00\x00\x00\x00\x00\x00", Valid: true},
+			wantDefault: "'x''y'",
+		},
+		{
 			name:          "a virtual column's expression",
 			virtual:       true,
 			value:         sql.NullString{String: `"size"*2`, Valid: true},

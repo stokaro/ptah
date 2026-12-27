@@ -1445,18 +1445,23 @@ func intPointer(value sql.NullInt64) *int {
 	return &converted
 }
 
-// defaultPointer trims the trailing newline Oracle stores with a column
-// default.
+// defaultPointer trims what Oracle stores behind a column default: a newline,
+// and the NUL bytes of a default copied from a domain.
 //
 // DATA_DEFAULT is a LONG holding the text exactly as it was parsed, which for
 // `DEFAULT 0` is "0" and for a default written on its own line carries the
 // newline with it. A trailing newline is not part of the expression and would
 // make every comparison against a declared default report a difference.
+//
+// Measured on 23.26.4: a column typed by a domain that an earlier session
+// created holds the domain's default in four times its length, `5` as the 5 and
+// three NUL bytes. Where the session that created the domain creates the table,
+// it holds the text alone.
 func defaultPointer(value sql.NullString) *string {
 	if !value.Valid {
 		return nil
 	}
-	trimmed := strings.TrimSpace(value.String)
+	trimmed := strings.TrimSpace(strings.TrimRight(value.String, "\x00"))
 	if trimmed == "" {
 		return nil
 	}
