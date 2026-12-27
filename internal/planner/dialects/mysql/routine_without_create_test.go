@@ -9,10 +9,12 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/planner/dialects/mysql"
+	"ptah.run/migration/planner"
 )
 
 // handover is a diff that drops the function calc and creates the procedure
@@ -81,4 +83,33 @@ func TestPlanner_DropsARoutineForOneItCreates(t *testing.T) {
 			c.Assert(nodes, qt.HasLen, 2)
 		})
 	}
+}
+
+func oracleRoutineHandover(name string) *difftypes.SchemaDiff {
+	diff := handover(schemamodel.Function{Language: "plpgsql"})
+	names := identifier.ForDialect(platform.Oracle)
+	names.DefaultSchema = "APP"
+	diff.IdentifierSemantics = &names
+	diff.FunctionsRemoved[0].Name = "CALC"
+	diff.FunctionsAdded[0].Name = name
+	return diff
+}
+
+func TestPlanner_RefusesOracleHandoverInDefaultSchema(t *testing.T) {
+	c := qt.New(t)
+	diff := oracleRoutineHandover("APP.CALC")
+
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Oracle)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*procedure APP\.CALC would take the place of the function.*`)
+	c.Assert(nodes, qt.IsNil)
+}
+
+func TestPlanner_AllowsOracleRoutinesInDifferentSchemas(t *testing.T) {
+	c := qt.New(t)
+	diff := oracleRoutineHandover("OTHER.CALC")
+
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Oracle)
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 2)
 }

@@ -26,7 +26,9 @@ func (p *Planner) refuseDropWithoutCreate(diff *difftypes.SchemaDiff) error {
 	if diff == nil || !routinesShareNames.Get(p.targetDialect()) {
 		return nil
 	}
-	names := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	// A catalog routine in the connected schema can be bare while the
+	// declaration names its schema. Both spellings take the same name.
+	key := diff.EffectiveIdentifierSemantics(p.targetDialect()).QualifiedTableIdentityKey
 	dropped := make(map[string]string)
 	for _, removed := range []struct {
 		kind  string
@@ -39,20 +41,20 @@ func (p *Planner) refuseDropWithoutCreate(diff *difftypes.SchemaDiff) error {
 		{kind: "procedure", names: diff.ProceduresRemoved.Names()},
 	} {
 		for _, name := range removed.names {
-			dropped[names.TableIdentityKey(name)] = removed.kind
+			dropped[key(name)] = removed.kind
 		}
 	}
 	at := slices.IndexFunc(diff.FunctionsAdded, func(added difftypes.RoutineChange) bool {
-		_, replaces := dropped[names.TableIdentityKey(added.Function.Name)]
+		_, replaces := dropped[key(added.Function.Name)]
 		return replaces && p.uncreatedReason(added.Function) != ""
 	})
 	if at < 0 {
 		return nil
 	}
 	added := diff.FunctionsAdded[at].Function
+	removedKind := dropped[key(added.Name)]
 	return fmt.Errorf("%w: %s %s would take the place of the %s of that name, and the plan would drop the %s and create nothing: %s",
-		ptaherr.ErrUnsupportedFeature, routineWord(added), added.Name, dropped[names.TableIdentityKey(added.Name)],
-		dropped[names.TableIdentityKey(added.Name)], p.uncreatedReason(added))
+		ptaherr.ErrUnsupportedFeature, routineWord(added), added.Name, removedKind, removedKind, p.uncreatedReason(added))
 }
 
 // uncreatedReason says why the target's renderer writes a note rather than a
