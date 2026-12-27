@@ -51,7 +51,6 @@ func TestViewDefinitionsWithDialect_ADifferentQueryIsAChange(t *testing.T) {
 		{name: "a string after an apostrophe in a block comment", dialect: platform.SQLite, declared: "SELECT id, /* don't */ 'ACTIVE' AS s FROM t", stored: "SELECT id, /* don't */ 'Active' AS s FROM t"},
 		{name: "a condition moved out of a comment", dialect: platform.SQLite, declared: "SELECT id FROM t WHERE a = 1 -- only:\n AND b = 2", stored: "SELECT id FROM t WHERE a = 1 -- only: AND b = 2\n"},
 		{name: "a condition moved out of a comment", dialect: platform.SQLServer, declared: "SELECT id FROM t WHERE a = 1 -- only:\n AND b = 2", stored: "SELECT id FROM t WHERE a = 1 -- only: AND b = 2\n"},
-		{name: "a comment added", dialect: platform.SQLite, declared: "SELECT id -- the key\n FROM t", stored: "SELECT id FROM t"},
 		{name: "a condition after a comment", dialect: platform.MySQL, declared: "SELECT id FROM t WHERE a = 1 -- only:\n AND b = 2", stored: "select `t`.`id` AS `id` from `t` where (`t`.`a` = 1)"},
 		{name: "a condition after a comment", dialect: platform.ClickHouse, declared: "SELECT id FROM t WHERE a = 1 -- only:\n AND b = 2", stored: "SELECT id FROM t WHERE a = 1"},
 
@@ -91,6 +90,8 @@ func TestViewDefinitionsWithDialect_OneQueryInTwoSpellingsIsNoChange(t *testing.
 		{name: "a condition with NOT, AND and OR", dialect: platform.ClickHouse, declared: "SELECT id FROM t WHERE NOT a = 1 AND b = 2 OR id = 3", stored: "SELECT id FROM t WHERE ((NOT (a = 1)) AND (b = 2)) OR (id = 3)"},
 		{name: "the arguments of a table function", dialect: platform.ClickHouse, declared: "SELECT id FROM url('http://h/x.csv', 'CSV', 'id UInt64', headers('a'='b')) WHERE id > 0", stored: "SELECT id FROM url('http://h/x.csv', 'CSV', 'id UInt64', headers('a' = 'b')) WHERE id > 0"},
 
+		{name: "a comment added", dialect: platform.SQLite, declared: "SELECT id -- the key\n FROM t", stored: "SELECT id FROM t"},
+		{name: "a comment removed", dialect: platform.SQLServer, declared: "SELECT id FROM t", stored: "SELECT id /* the key, don't drop */ FROM t"},
 		{name: "spacing around a comment", dialect: platform.SQLite, declared: "SELECT id, -- Don't  Change\n 'Active' AS s FROM t", stored: "select  id,\n -- don't change\n 'Active' as s from t"},
 		{name: "a comment the server drops", dialect: platform.MySQL, declared: "-- lead's\nSELECT id, a /* don't */ FROM t WHERE a = 1 # x\n AND b = 2", stored: "select `t`.`id` AS `id`,`t`.`a` AS `a` from `t` where ((`t`.`a` = 1) and (`t`.`b` = 2))"},
 		{name: "a comment the server drops", dialect: platform.MariaDB, declared: "SELECT id FROM t WHERE a = 1 -- don't\n AND b = 2", stored: "select `t`.`id` AS `id` from `t` where `t`.`a` = 1 and `t`.`b` = 2"},

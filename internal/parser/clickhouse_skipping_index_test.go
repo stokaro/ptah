@@ -238,7 +238,7 @@ func TestParserRefusesAMalformedSkippingIndex(t *testing.T) {
 		{
 			name:      "no expression",
 			statement: "ALTER TABLE t ADD INDEX idx_b TYPE minmax GRANULARITY 1;",
-			wantErr:   `.*expected TYPE after the expression of index idx_b.*`,
+			wantErr:   `.*expected an indexed expression after ADD INDEX idx_b`,
 		},
 		{
 			name:      "malformed guard",

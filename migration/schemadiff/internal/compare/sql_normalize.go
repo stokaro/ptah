@@ -69,14 +69,12 @@ func commentsAsLiterals(body, dialect string) string {
 	return applyEdits(body, edits)
 }
 
-// withoutComments is body, the query of a view, without its comments, where
-// dialect's server stores a view without them
-// ([descriptor.Comparison.ViewCommentsDropped]). A comment that holds code
-// or a hint, /*! ... */, /*M! ... */ and /*+ ... */, stays.
+// withoutComments is body, the query of a view, without its comments. Some
+// servers store a view with them and some without, and none reads them, so a
+// comment is no difference: a replacement for its sake would cost an indexed
+// view of SQL Server its indexes. A comment that holds code or a hint,
+// /*! ... */, /*M! ... */ and /*+ ... */, stays.
 func withoutComments(body, dialect string) string {
-	if !comparisonOf(dialect).ViewCommentsDropped {
-		return body
-	}
 	var edits []bodyEdit
 	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
 	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {

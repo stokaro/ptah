@@ -463,11 +463,12 @@ func TestReaderPreservesOrdinalViewColumnNames(t *testing.T) {
 	db := dbtest.Open(t, ordinalViewCatalog)
 	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	c.Assert(read.Views, qt.HasLen, 1)
+	c.Assert(read.Views, qt.HasLen, 2)
 	c.Assert(read.Views[0].Body, qt.Equals, `SELECT id AS "New.Id", SUM(b) AS TOTAL FROM t GROUP BY id`)
-	c.Assert(read.UnreadViews, qt.HasLen, 1)
-	c.Assert(read.UnreadViews[0].Name, qt.Equals, "STAR")
-	c.Assert(read.UnreadViews[0].Reason, qt.Contains, "star")
+	// A star names no column, so the query stays as the server stores it. Left
+	// out of the read, the view would stop every comparison.
+	c.Assert(read.Views[1].Body, qt.Equals, "SELECT * FROM t")
+	c.Assert(read.UnreadViews, qt.HasLen, 0)
 }
 
 func ordinalViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -478,17 +479,10 @@ func ordinalViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryRes
 			{"V", "SELECT id, SUM(b) FROM t GROUP BY id"},
 			{"STAR", "SELECT * FROM t"},
 		}}, nil
-	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
-		columns, err := accountCatalog(query, args)
-		if err != nil {
-			return dbtest.QueryResult{}, err
-		}
-		columns.Rows = [][]driver.Value{
-			{"STAR", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-			{"V", "New.Id", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-			{"V", "TOTAL", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
-		}
-		return columns, nil
+	case strings.Contains(folded, "from all_tab_cols vc"):
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COLUMN_NAME"}, Rows: [][]driver.Value{
+			{"STAR", "ID"}, {"V", "New.Id"}, {"V", "TOTAL"},
+		}}, nil
 	default:
 		return accountCatalog(query, args)
 	}

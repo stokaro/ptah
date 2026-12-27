@@ -504,14 +504,19 @@ func (t *sqlTokens) skippingIndex(clause indexClause) (*chast.AddSkippingIndex, 
 }
 
 // ifNotExists steps over an IF NOT EXISTS in front of an index name. The name
-// if is legal, so IF alone is a name. A table's list takes no IF NOT EXISTS: the
-// server reads IF as the name there and refuses the rest.
+// if is legal, so IF alone is a name, but IF EXISTS is a guard no index creation
+// takes: read as an index named if over a column named exists, it would hide the
+// mistake. A table's list takes no IF NOT EXISTS: the server reads IF as the
+// name there and refuses the rest.
 func (t *sqlTokens) ifNotExists(clause indexClause) error {
 	t.skipWhitespace()
 	from := t.pos
 	for _, word := range []string{"IF", "NOT", "EXISTS"} {
 		t.skipWhitespace()
 		if !t.keyword(word) {
+			if word == "NOT" && t.keyword("EXISTS") {
+				return ptaherr.At(t.position(t.current()), fmt.Errorf("expected NOT in IF NOT EXISTS after %s", clause))
+			}
 			t.pos = from
 			return nil
 		}
