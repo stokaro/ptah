@@ -684,6 +684,8 @@ table "posts" {
 }
 ```
 
+Each named foreign key is retained when several keys use the same local column.
+
 ## PostgreSQL Identity Columns
 
 Atlas-style `identity` blocks map to PostgreSQL `GENERATED ... AS IDENTITY`
@@ -708,6 +710,13 @@ PostgreSQL and Atlas defaults and renders `BY DEFAULT`. The identity block
 supports `start`, `increment`, and an `options` string for raw sequence options
 (rendered inside `GENERATED ... AS IDENTITY (...)`). Other identity block
 attributes are rejected instead of being silently dropped.
+
+## Oracle Identity Columns
+
+With the Oracle dialect, an empty `identity {}` block renders
+`GENERATED ALWAYS AS IDENTITY`. To allow explicit values, set
+`generated = BY_DEFAULT`. Ptah refuses the `on_null` attribute in both the
+native and compatibility commands.
 
 ## PostgreSQL Schema Objects
 

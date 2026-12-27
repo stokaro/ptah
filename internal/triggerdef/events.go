@@ -119,8 +119,8 @@ func rank(e Event) int {
 	return len(keywords)
 }
 
-// tokens splits text into words and commas. A double-quoted identifier is one
-// word, spaces, commas and doubled quotes included.
+// tokens splits text into words and commas. A quoted identifier is one word,
+// spaces, commas and doubled quotes included.
 func tokens(text string) []string {
 	var words []string
 	var word strings.Builder
@@ -130,18 +130,21 @@ func tokens(text string) []string {
 			word.Reset()
 		}
 	}
-	inQuote := false
+	var quoteEnd byte
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		switch {
-		case inQuote:
+		case quoteEnd != 0:
 			word.WriteByte(c)
-			if c == '"' {
-				inQuote = false
+			if c == quoteEnd {
+				quoteEnd = 0
 			}
-		case c == '"':
+		case c == '"' || c == '`':
 			word.WriteByte(c)
-			inQuote = true
+			quoteEnd = c
+		case c == '[':
+			word.WriteByte(c)
+			quoteEnd = ']'
 		case c == ',':
 			flush()
 			words = append(words, ",")

@@ -281,3 +281,21 @@ func TestSQLServerKeepsADeclarationInsideARoutineLiveE2E(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLServerAppliesShortProcedureWithProcedureKeywordInBodyLiveE2E(t *testing.T) {
+	c := qt.New(t)
+	target := sqlServerTableOf(c)
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	const body = "CREATE PROC dbo.wrapper @n int AS BEGIN\n" +
+		"  IF @n = 0 DROP PROCEDURE dbo.retired;\n" +
+		"  SELECT @n + 1;\nEND;\nGO\n"
+	c.Assert(os.WriteFile(schema, []byte(body), 0o600), qt.IsNil)
+
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply",
+		"--db-url", target, "--schema-file", schema, "--auto-approve")
+
+	c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
+	var value int
+	c.Assert(connectDevDialect(c, target).QueryRowContext(t.Context(), "EXEC dbo.wrapper @n = 41").Scan(&value), qt.IsNil)
+	c.Assert(value, qt.Equals, 42)
+}

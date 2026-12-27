@@ -244,7 +244,8 @@ func yugabyteDB() descriptor.Dialect {
 		Reach:   postgresReach(),
 
 		// Database URLs: what internal/atlasurl reads.
-		URLs: descriptor.URLs{DefaultPort: 5433},
+		URLs:  descriptor.URLs{DefaultPort: 5433},
+		Atlas: descriptor.Atlas{HCL: descriptor.AtlasHCL{TypeAliases: postgresAtlasTypeAliases()}},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// 2026.1.2 takes NOT VALID and MATCH FULL, and ALTER INDEX ... RENAME

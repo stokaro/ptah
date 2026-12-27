@@ -133,8 +133,37 @@ func (p *parser) declaration() error {
 func (p *parser) presentation() error {
 	kind := strings.ToLower(p.tok.text)
 	position := p.tok.position(p.file)
+	if err := p.advance(); err != nil {
+		return err
+	}
+	if p.tok.kind == tokenWord || p.tok.kind == tokenQuoted {
+		if _, _, err := p.qualifiedName(); err != nil {
+			return err
+		}
+	}
+	if p.isPunct("[") {
+		if err := p.skipPresentationSettings(); err != nil {
+			return err
+		}
+	}
+	if !p.isPunct("{") {
+		return fmt.Errorf("%s: %s requires a block", position, kind)
+	}
 	p.opts.diagnosef("%s: %s describes the diagram rather than the database, and is not applied", position, kind)
-	return p.skipPresentation()
+	return p.skipBlock()
+}
+
+// skipPresentationSettings consumes diagram settings before the opening brace.
+func (p *parser) skipPresentationSettings() error {
+	if err := p.advance(); err != nil {
+		return err
+	}
+	for p.tok.kind != tokenEOF && !p.isPunct("]") && !p.isPunct("{") && !p.isPunct("}") {
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+	return p.expectPunct("]")
 }
 
 // records consumes a seed-row block and says it was not applied.
@@ -160,30 +189,20 @@ func (p *parser) records() error {
 		}
 		target = name
 	}
+	if p.isPunct("(") {
+		if err := p.advance(); err != nil {
+			return err
+		}
+		if _, err := p.columnListBody(); err != nil {
+			return fmt.Errorf("%s: records requires a block after its column list: %w", position, err)
+		}
+	}
+	if !p.isPunct("{") {
+		return fmt.Errorf("%s: records requires a block", position)
+	}
 	p.opts.diagnosef(
 		"%s: records for %q are seed data, not schema, and are not applied; declare reference data if you want Ptah to manage rows",
 		position, target)
-	for p.tok.kind != tokenEOF && !p.isPunct("{") {
-		if err := p.advance(); err != nil {
-			return err
-		}
-	}
-	if p.tok.kind == tokenEOF {
-		return nil
-	}
-	return p.skipBlock()
-}
-
-// skipPresentation consumes a balanced construct without interpreting it.
-func (p *parser) skipPresentation() error {
-	for p.tok.kind != tokenEOF && !p.isPunct("{") {
-		if err := p.advance(); err != nil {
-			return err
-		}
-	}
-	if p.tok.kind == tokenEOF {
-		return nil
-	}
 	return p.skipBlock()
 }
 

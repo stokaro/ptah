@@ -34,6 +34,9 @@ func oracle() descriptor.Dialect {
 	return descriptor.Dialect{
 		Name:    "oracle",
 		Aliases: []string{"oracledb"},
+		Atlas: descriptor.Atlas{
+			HCL: descriptor.AtlasHCL{IdentityDefaultsToAlways: true},
+		},
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			// Measured on Oracle Free 23.26: a table, a view, a materialized

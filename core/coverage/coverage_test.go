@@ -415,6 +415,18 @@ func TestDecodeHeader_HappyPath(t *testing.T) {
 			want: coverage.Set{}.WithKind(coverage.Extension),
 		},
 		{
+			name: "a directive inside a block comment is ordinary comment text",
+			document: "/* header\n-- ptah:not-described extension\n*/\n" +
+				"-- ptah:not-described sequence\nCREATE TABLE t (id INT);",
+			want: coverage.Set{}.WithKind(coverage.Sequence),
+		},
+		{
+			name: "a MySQL executable comment ends the header",
+			document: "/*!80000 CREATE TABLE t (id INT) */;\n" +
+				"-- ptah:not-described extension\n",
+			want: coverage.Set{},
+		},
+		{
 			name: "a directive below the first content line is not a directive",
 			document: "schema \"public\" {}\n" +
 				"// ptah:not-described extension\n",

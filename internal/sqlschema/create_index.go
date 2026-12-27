@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/schemamodel"
 )
@@ -58,6 +59,20 @@ func appendIndex(database *schemamodel.Database, document *Document, node *ast.I
 			ErrUnmodeledStatement, node.Name, node.Table, other))
 	} else if err := refuseViewIndex(databases, node, index.TableName, sourcePlatform); err != nil {
 		return err
+	}
+	if document.checkCrossFile && !factsOf(sourcePlatform).tableNamespace.Indexes && !cutsNames(sourcePlatform) &&
+		index.Name != "" && document.base != nil {
+		key := TableMemberKey(sourcePlatform, catalog.NameFoldingUnknown)
+		name := key(schemaQualified(index.TableName, index.Name))
+		for _, existing := range document.base.Indexes {
+			if key(schemaQualified(existing.TableName, existing.Name)) != name {
+				continue
+			}
+			if node.IfNotExists {
+				return nil
+			}
+			return fmt.Errorf("%w: index %q on table %q already exists", ErrNameInUse, index.Name, index.TableName)
+		}
 	}
 	database.Indexes = append(database.Indexes, index)
 	if node.Only {

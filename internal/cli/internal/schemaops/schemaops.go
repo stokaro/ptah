@@ -250,8 +250,8 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	}
 	// Checked on the placed schema and ahead of the selection and
 	// IgnoredTables, as `schema apply` checks it; see
-	// [schemavalidate.CollectTargetIndexProblems].
-	problems, err := schemavalidate.CollectTargetIndexProblems(opts.Runtime, desired, conn.Info().Dialect)
+	// [schemavalidate.CollectTargetColumnReferenceProblems].
+	problems, err := schemavalidate.CollectTargetColumnReferenceProblems(opts.Runtime, desired, conn.Info().Dialect)
 	if err != nil {
 		return nil, err
 	}

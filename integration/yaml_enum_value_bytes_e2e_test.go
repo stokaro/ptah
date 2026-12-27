@@ -15,10 +15,9 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
-// An enum value may begin or end with a space, and the server holds ' sad' and
-// 'sad' as two values. Each test below declares in YAML the enum a database
-// already holds, with a row storing ' sad', and then adds a value. The catalog
-// is read back to say which values the server holds.
+// An enum value may be empty or contain outer spaces. Each test below
+// declares in YAML the enum a database holds, including an empty value,
+// and adds another value. The test reads the resulting labels from the catalog.
 
 // enumBytesEngine is a server the enum is built on.
 type enumBytesEngine struct {
@@ -26,7 +25,7 @@ type enumBytesEngine struct {
 	// built creates a database, dropped when the test ends, runs the SQL on
 	// it and returns its URL.
 	built func(c *qt.C, sql string) string
-	// create builds the enum and a row storing ' sad'.
+	// create builds the enum and a row storing an enum value.
 	create string
 	// declared is the YAML document of what create builds, and added is the
 	// same document with the value ' new' added.
@@ -47,39 +46,39 @@ var enumBytesEngines = []enumBytesEngine{
 	{
 		name:  "PostgreSQL",
 		built: databaseBuiltFrom,
-		create: `CREATE TYPE mood AS ENUM ('happy', ' sad', 'ok ');
-CREATE TYPE enum_c_n AS ENUM ('happy', ' sad', 'ok ');
+		create: `CREATE TYPE mood AS ENUM ('', 'happy', ' sad', 'ok ');
+CREATE TYPE enum_c_n AS ENUM ('', 'happy', ' sad', 'ok ');
 CREATE TABLE c (id INTEGER PRIMARY KEY NOT NULL, m mood, n enum_c_n);
-INSERT INTO c VALUES (1, ' sad', ' sad');`,
-		declared: enumBytesPostgresDocument("[happy, ' sad', 'ok ']"),
-		added:    enumBytesPostgresDocument("[happy, ' sad', 'ok ', ' new']"),
+INSERT INTO c VALUES (1, '', ' sad');`,
+		declared: enumBytesPostgresDocument("['', happy, ' sad', 'ok ']"),
+		added:    enumBytesPostgresDocument("['', happy, ' sad', 'ok ', ' new']"),
 		statement: `ALTER TYPE "public"."enum_c_n" ADD VALUE ' new';
 ALTER TYPE "public"."mood" ADD VALUE ' new';`,
 		values: `SELECT string_agg(t.typname || ':' || (
 			SELECT string_agg('[' || e.enumlabel || ']', '' ORDER BY e.enumsortorder)
 			FROM pg_enum e WHERE e.enumtypid = t.oid), ' ' ORDER BY t.typname)
 		FROM pg_type t WHERE t.typname IN ('mood', 'enum_c_n')`,
-		before: "enum_c_n:[happy][ sad][ok ] mood:[happy][ sad][ok ]",
-		after:  "enum_c_n:[happy][ sad][ok ][ new] mood:[happy][ sad][ok ][ new]",
+		before: "enum_c_n:[][happy][ sad][ok ] mood:[][happy][ sad][ok ]",
+		after:  "enum_c_n:[][happy][ sad][ok ][ new] mood:[][happy][ sad][ok ][ new]",
 		rows:   `SELECT '[' || m || '][' || n || ']' FROM c`,
-		stored: "[ sad][ sad]",
+		stored: "[][ sad]",
 	},
 	{
 		// MySQL drops the trailing space of a value when it builds the
 		// column, so the value stored as 'ok' is declared as 'ok'.
 		name:  "MySQL",
 		built: func(c *qt.C, sql string) string { return mysqlFamilyBuiltDatabase(c, dbtarget.MySQLAdmin, sql) },
-		create: "CREATE TABLE c (id INTEGER PRIMARY KEY NOT NULL, n ENUM('happy', ' sad', 'ok'));\n" +
-			"INSERT INTO c VALUES (1, ' sad');",
-		declared:  enumBytesMySQLDocument("[happy, ' sad', ok]"),
-		added:     enumBytesMySQLDocument("[happy, ' sad', ok, ' new']"),
-		statement: "ALTER TABLE `c` MODIFY COLUMN `n` enum('happy',' sad','ok',' new');",
+		create: "CREATE TABLE c (id INTEGER PRIMARY KEY NOT NULL, n ENUM('', 'happy', ' sad', 'ok'));\n" +
+			"INSERT INTO c VALUES (1, '');",
+		declared:  enumBytesMySQLDocument("['', happy, ' sad', ok]"),
+		added:     enumBytesMySQLDocument("['', happy, ' sad', ok, ' new']"),
+		statement: "ALTER TABLE `c` MODIFY COLUMN `n` enum('','happy',' sad','ok',' new');",
 		values: "SELECT COLUMN_TYPE FROM information_schema.COLUMNS " +
 			"WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'c' AND COLUMN_NAME = 'n'",
-		before: "enum('happy',' sad','ok')",
-		after:  "enum('happy',' sad','ok',' new')",
+		before: "enum('','happy',' sad','ok')",
+		after:  "enum('','happy',' sad','ok',' new')",
 		rows:   "SELECT CONCAT('[', n, ']') FROM c",
-		stored: "[ sad]",
+		stored: "[]",
 	},
 }
 
@@ -143,8 +142,8 @@ func enumBytesApply(c *qt.C, database, document, mode string) clirun.Result {
 // TestYAMLEnumValueBytesE2E declares the enum the database holds: the plan is
 // synced, because each declared value is the stored one. The added value is
 // planned as an added value, the type keeps the stored row, and a second plan
-// is synced. Trimmed, the declared values would differ from the stored ones,
-// and the plan would rebuild the enum with a cast ' sad' cannot pass.
+// is synced. Dropping the empty value or trimming the outer spaces makes
+// the declared values differ from the stored ones.
 func TestYAMLEnumValueBytesE2E(t *testing.T) {
 	for _, engine := range enumBytesEngines {
 		t.Run(engine.name, func(t *testing.T) {

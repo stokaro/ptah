@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	schemacoverage "ptah.run/core/coverage"
@@ -49,7 +50,10 @@ func ReadLoad(ctx context.Context, request sqlext.GrammarRequest, opts Options) 
 	if !ok {
 		return Load{}, fmt.Errorf("no SQL owner reads %s documents as a load", dialect)
 	}
-	for _, file := range request.Files {
+	request.Files = slices.Clone(request.Files)
+	for i := range request.Files {
+		file := &request.Files[i]
+		file.Text = strings.TrimPrefix(file.Text, "\ufeff")
 		if err := refuseFeatureCoverageHeader([]byte(file.Text)); err != nil {
 			return Load{}, &sqlext.FileError{Path: file.Path, Err: err}
 		}

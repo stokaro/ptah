@@ -201,7 +201,7 @@ table "users" {
   column "id" { type = integer }
 }
 `,
-			wantErr: `parse HCL schema schema.hcl: column "users.id" is declared more than once;.*`,
+			wantErr: `parse HCL schema schema.hcl: column "public.users.id" is declared more than once;.*`,
 		},
 		{
 			name: "an index declared twice in one table",
