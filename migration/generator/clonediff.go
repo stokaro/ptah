@@ -18,6 +18,7 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.IdentifierSemantics = cloneIdentifierSemantics(diff.IdentifierSemantics)
 	clone.ConnectedAccount = cloneStringPtr(diff.ConnectedAccount)
 	clone.TablesAdded = slices.Clone(diff.TablesAdded)
+	clone.Renames = slices.Clone(diff.Renames)
 	clone.TablesRemoved = diff.TablesRemoved.Clone()
 	clone.TablesModified = slices.Clone(diff.TablesModified)
 	clone.EnumsAdded = slices.Clone(diff.EnumsAdded)

@@ -81,6 +81,20 @@ func TestClassifySchemaDiff_AggregatesRepeatedCategories(t *testing.T) {
 	c.Assert(safety.Highest(findings), qt.Equals, safety.Warning)
 }
 
+func TestClassifySchemaDiff_DeclaredRenamesAreWarnings(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+		{From: "app.contacts", To: "app.customers"},
+		{Table: "app.customers", From: "address", To: "email"},
+		{Table: "app.orders", From: "buyer", To: "customer"},
+	}}
+
+	c.Assert(safety.ClassifySchemaDiff(diff), qt.DeepEquals, []safety.Finding{
+		{Category: "columns_renamed", Count: 2, Severity: safety.Warning},
+		{Category: "tables_renamed", Count: 1, Severity: safety.Warning},
+	})
+}
+
 func TestClassifySchemaDiff_ExtensionPlacementIsAWarning(t *testing.T) {
 	c := qt.New(t)
 

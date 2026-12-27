@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/publicgrantee"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/internal/identifiervalidation"
+	"ptah.run/migration/internal/renameprojection"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
 
@@ -173,6 +174,10 @@ func compareReportingUndecidedAdditions(
 	}
 	desired, database = identity.desired, identity.current
 	identifierSemantics := identity.semantics
+	database, diff.Renames, err = prepareDeclaredRenames(desired, database, opts.Dialect, identifierSemantics, caps)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	if opts.IdentifierSemantics != nil {
 		stored := identifierSemantics.Clone()
 		diff.IdentifierSemantics = &stored
@@ -391,18 +396,28 @@ func compareReportingUndecidedAdditions(
 	restoreAuthored(diff, authored)
 	serverRoutineCalls(diff, desired, opts, identifierSemantics)
 
-	if err := refuseCreatesBesideKeptNamesakes(diff, database, opts.Dialect, identifierSemantics); err != nil {
-		return nil, Diagnostics{}, err
-	}
-
-	// Last, because it reads the whole plan: an object the effective desired
-	// state keeps must not bind what any comparator above drops. It reports
-	// cancellation too.
 	if err := refuseComparisonChanges(ctx, runtime, opts.Dialect, identifierSemantics, caps, featureResult.Desired, database, diff); err != nil {
 		return nil, Diagnostics{}, err
 	}
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
 	return diff, Diagnostics{Common: undecided, Features: features}, nil
+}
+
+// refuseComparisonChanges checks interactions that only the complete diff
+// can reveal, including bindings from kept objects to objects being dropped.
+func refuseComparisonChanges(ctx context.Context, runtime any, target string, semantics identifier.Semantics, caps capability.Capabilities,
+	desired schemaext.FeatureState, current *catalog.Database, diff *difftypes.SchemaDiff,
+) error {
+	if err := refuseCreatesBesideKeptNamesakes(diff, current, target, semantics); err != nil {
+		return err
+	}
+	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {
+		return err
+	}
+	if err := refuseDroppedBindings(ctx, runtime, target, semantics, caps, desired, diff); err != nil {
+		return err
+	}
+	return renameprojection.RefuseRoundedValues(diff, semantics)
 }
 
 // boundForeignKeyBlockers carries SQL Server key bindings even when a change

@@ -251,6 +251,29 @@ func TestQualifierApplyToPlan_HappyPath(t *testing.T) {
 	})
 }
 
+func TestQualifierApplyToPlan_RenameTableKeepsDestinationInScope(t *testing.T) {
+	tests := []struct {
+		dialect, target, wantTarget string
+	}{
+		{platform.Postgres, "people", "people"},
+		{platform.MySQL, "original.people", "tenant.people"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			qualifier := mustParseQualifier(c, "tenant")
+			rename := &ast.RenameTableOperation{NewName: test.target}
+			alter := &ast.AlterTableNode{Name: "original.users", Operations: []ast.AlterOperation{rename}}
+
+			err := qualifier.ApplyToPlan(test.dialect, &schemamodel.Database{}, []ast.Node{alter})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(alter.Name, qt.Equals, "tenant.users")
+			c.Assert(rename.NewName, qt.Equals, test.wantTarget)
+		})
+	}
+}
+
 func TestQualifierApplyToPlan_FailurePath(t *testing.T) {
 	t.Run("unsupported dialect", func(t *testing.T) {
 		c := qt.New(t)
@@ -271,10 +294,10 @@ func TestQualifierApplyToPlan_FailurePath(t *testing.T) {
 		qualifier := mustParseQualifier(c, "tenant")
 		alter := &ast.AlterTableNode{
 			Name:       "users",
-			Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: "customers"}},
+			Operations: []ast.AlterOperation{&ast.SetTableCollationOperation{}},
 		}
 		err := qualifier.ApplyToPlan(platform.Postgres, &schemamodel.Database{}, []ast.Node{alter})
-		c.Assert(err, qt.ErrorMatches, `atlas migrate diff --qualifier "tenant" does not support \*ast\.RenameTableOperation alter operations yet`)
+		c.Assert(err, qt.ErrorMatches, `atlas migrate diff --qualifier "tenant" does not support \*ast\.SetTableCollationOperation alter operations yet`)
 	})
 
 	t.Run("plan spanning several schemas", func(t *testing.T) {

@@ -41,6 +41,8 @@ type Document struct {
 	// no node carries, and nil for an AST that came without one; see
 	// [parseNotes].
 	notes parseNotes
+	// renames binds authored directives in the file to the parsed AST nodes.
+	renames map[renameTarget]renameDeclaration
 	// relations says which table the standalone objects of the file being
 	// read are attached to, and is nil when its read has no runtime; see
 	// [Options.Relations].

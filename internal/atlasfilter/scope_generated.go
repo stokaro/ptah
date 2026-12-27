@@ -16,6 +16,9 @@ import (
 // sequences owned by selected tables, roles named by selected grants) are
 // retained as dependencies even when no selector names them.
 func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamodel.Database, error) {
+	if err := s.refuseIncludedRenameSources(db.Tables); err != nil {
+		return nil, err
+	}
 	out := cloneGenerated(db)
 	out.Tables = keep(db.Tables, func(table schemamodel.Table) bool {
 		return s.selected(typeList("table"), table.Schema, table.Name)

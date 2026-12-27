@@ -79,14 +79,14 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-601 fields are reachable from the desired schema, and each one carries
+603 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
 | `ddl` | 486 | reaches rendered SQL on at least one target |
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
-| `planning` | 6 | read while a change set is assembled or ordered |
+| `planning` | 8 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
 | `source` | 25 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
@@ -660,6 +660,7 @@ migration nobody asked for.
 | `schemamodel.Field.Overrides` | `ddl` | — |
 | `schemamodel.Field.OwnedSequenceType` | `comparison` | the type a read found a serial column's sequence to have, which lets a database compare equal to itself; a created column gets a sequence of its own type |
 | `schemamodel.Field.Primary` | `ddl` | — |
+| `schemamodel.Field.RenamedFrom` | `planning` | identifies the existing column to rename in a migration, while a fresh table uses the declared column name |
 | `schemamodel.Field.StructName` | `ddl` | — |
 | `schemamodel.Field.Type` | `ddl` | — |
 | `schemamodel.Field.TypeIsDeclaredText` | `ddl` | — |
@@ -833,6 +834,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyParts` | `ddl` | — |
 | `schemamodel.Table.PrimaryKeyServerNamed` | `ddl` | — |
 | `schemamodel.Table.PrimaryKeyWithoutOverlaps` | `ddl` | — |
+| `schemamodel.Table.RenamedFrom` | `planning` | identifies the existing table to rename in a migration, while a fresh table uses the declared table name |
 | `schemamodel.Table.Schema` | `ddl` | — |
 | `schemamodel.Table.StructName` | `ddl` | — |
 | `schemamodel.TargetNames.GraphQL` | `export` | the name one export format carries, overriding the general one |

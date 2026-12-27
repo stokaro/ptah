@@ -733,6 +733,7 @@ var mysqlFamilyRounding = descriptor.Rounding{
 // and read back with that database's name (stokaro/ptah#3891).
 func mysqlComparison() descriptor.Comparison {
 	return descriptor.Comparison{
+		DeclaredRenames:                true,
 		OmitsIndexPredicates:           true,
 		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true, Serial: "BIGINT UNSIGNED"},
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
