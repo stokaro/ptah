@@ -683,6 +683,15 @@ column, function, operator or value. Where they prove nothing, as for
 one with an expression it could not compare. To settle it, declare the
 expression as `ptah schema inspect` prints it.
 
+## Column names of a view
+
+Oracle keeps the query of `CREATE VIEW v (x, y) AS SELECT id, b FROM t` and not
+the list of names, which only the columns of the view show. Ptah reads the
+names from there and writes them into the query, as
+`SELECT id AS X, b AS Y FROM t`. A view whose names cannot be written into its
+query is named as one with a property the read does not describe; see
+[Properties the read names and does not describe](#properties-the-read-names-and-does-not-describe).
+
 ## Views with a check option
 
 `WITH CHECK OPTION` at the end of a view's query, or `with_check: true` in YAML,
@@ -844,8 +853,8 @@ two procedures, of one name with different parameters is refused before any
 statement is planned. Ptah writes `CREATE OR REPLACE`, and on Oracle 23.26 the
 second statement replaces the first without an error: one routine is left,
 holding the second body, and a call with the first one's arguments fails with
-`PLS-00306`. A function and a procedure of one name are left to the server,
-which refuses the second with `ORA-00955` and keeps the first.
+`PLS-00306`. A function and a procedure of one name are refused too, because
+Oracle keeps both in one namespace and answers `ORA-00955` to the second.
 
 A body change to a function or procedure uses `CREATE OR REPLACE` without a
 preceding `DROP`. Both migration directions keep the routine's object grants,

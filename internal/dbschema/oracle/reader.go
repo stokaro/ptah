@@ -194,6 +194,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, fmt.Errorf("oracle: read materialized views: %w", err)
 	}
 	schema.MatViews = matViews
+	if err := r.nameViewColumns(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read view columns: %w", err)
+	}
 
 	if err := r.readTriggers(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read triggers: %w", err)
