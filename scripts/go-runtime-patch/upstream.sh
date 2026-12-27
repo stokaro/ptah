@@ -14,8 +14,8 @@
 # shellcheck disable=SC2034 # read by the scripts that source this file
 readonly GO_RUNTIME_PATCH_ISSUE=81238
 readonly GO_RUNTIME_PATCH_CHANGE=828724
-readonly GO_RUNTIME_PATCH_PATCHSET=4
-readonly GO_RUNTIME_PATCH_REVISION=72349a7eee6ca520070f0ba07512719ebcd1bd39
+readonly GO_RUNTIME_PATCH_PATCHSET=5
+readonly GO_RUNTIME_PATCH_REVISION=ca77e37ae3d66ba4ef25ae25cbac78a84edf319a
 readonly GO_RUNTIME_PATCH_FILE=cl828724.patch
 
 # A toolchain whose src/runtime/stack.go defines this function carries the fix.
