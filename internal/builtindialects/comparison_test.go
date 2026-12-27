@@ -144,6 +144,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			NumberTimeTypes:                "datetime smalldatetime",
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			UniqueIndexStandsAlone:         true,
+			RestrictIsNoAction:             true,
 			ExpressionProbes:               "sys-catalog",
 			AutoIncrementFlag:              true,
 			DefaultGeneratedKind:           "PERSISTED",

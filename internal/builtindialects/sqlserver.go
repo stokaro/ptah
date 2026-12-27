@@ -313,8 +313,11 @@ END`,
 			NumberTimeTypes:                "datetime smalldatetime",
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			UniqueIndexStandsAlone:         true,
-			ExpressionProbes:               "sys-catalog",
-			AutoIncrementFlag:              true,
+			// T-SQL has no RESTRICT: the renderer writes NO ACTION for it, which
+			// refuses the change of a referenced key at the same point.
+			RestrictIsNoAction: true,
+			ExpressionProbes:   "sys-catalog",
+			AutoIncrementFlag:  true,
 			// A computed column is PERSISTED or computed on read, and the
 			// reader names the second VIRTUAL. One declared with no kind, or
 			// STORED, is created PERSISTED. Its type and nullability are the
