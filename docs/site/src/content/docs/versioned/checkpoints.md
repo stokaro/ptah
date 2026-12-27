@@ -188,15 +188,18 @@ Ptah refuses a generated column in the primary key.
 SQLite checkpoints keep a stored BLOB as a hexadecimal SQL literal, including
 when the column is declared as `JSONB`, `UUID`, or another type.
 
-The statements are `INSERT`s after the schema, in the same file, introduced by a
-`-- ptah:checkpoint-data <table> rows=<n>` marker, so a checkpoint that carries
-data says so in its own bytes. The triggers come after the rows, as a dump
-orders them: a trigger created first fires on each carried row, and an
-`AFTER INSERT` trigger that writes to another carried table fails on that
-table's key or writes the row twice. Ptah orders parent tables before children, even when
-you list a child first. Within a table it sorts the rows and places each
-referenced parent before its children. A cycle among the listed tables
-or between distinct rows of one table stops checkpoint generation.
+Each `-- ptah:checkpoint-data <table> rows=<n>` marker introduces
+`INSERT` statements after the schema. Ptah creates triggers afterward
+so they cannot duplicate rows or cause key conflicts during replay.
+
+Include every parent table that a carried row references. For example,
+if a row in `cty` references `reg`, Ptah requires `--data-table reg`.
+An empty table or a foreign key containing SQL `NULL` needs no parent.
+
+Ptah inserts parents first regardless of flag order. Within a table,
+it sorts the rows and follows self-references, including implicit
+references to the primary key. A cycle among listed tables or between
+distinct rows stops checkpoint generation.
 
 A binary column is written as a hexadecimal literal in the engine's own
 spelling: `'\x5cff41'::bytea` on PostgreSQL and CockroachDB,

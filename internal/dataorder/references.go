@@ -102,6 +102,25 @@ func addRowParents(rows []map[string]any, fk catalog.Constraint, parents [][]int
 	return nil
 }
 
+// HasReference reports whether a row needs a parent for fk. A table can
+// stand alone when every referencing tuple contains an SQL NULL.
+func HasReference(rows []map[string]any, fk catalog.Constraint) (bool, error) {
+	columns := fk.ColumnNamesOrDefault()
+	if len(rows) != 0 && len(columns) == 0 {
+		return false, fmt.Errorf("cannot determine columns for foreign key %s", fk.Name)
+	}
+	for _, row := range rows {
+		key, err := tuple(row, columns)
+		if err != nil {
+			return false, err
+		}
+		if key != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Length prefixes keep composite keys distinct even when values contain
 // separators. An SQL NULL does not create an edge to a parent row.
 func tuple(row map[string]any, columns []string) (string, error) {
