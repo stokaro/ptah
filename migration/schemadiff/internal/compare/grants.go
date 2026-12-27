@@ -207,6 +207,7 @@ func GrantsWithOptions(
 	}
 	diff.ConnectedRole = database.ConnectedRole
 	diff.ConnectedRoleSuperuser = database.ConnectedRoleSuperuser
+	diff.RolesNotInherited = slices.Clone(database.RolesNotInherited)
 	sequences := newColumnSequences(desired, database, semantics)
 	sequences.routineKindsApart = options.RoutineKindsApart
 	generatedGrantMap := make(map[grantIdentity]difftypes.GrantRef)

@@ -159,6 +159,61 @@ func TestTimescaleAggregatesThatReadEachOtherE2E(t *testing.T) {
 	c.Assert(target.aggregates(c), qt.HasLen, 0)
 }
 
+// devicesTable is an ordinary table an aggregate can join.
+const devicesTable = `
+table "devices" {
+  schema = schema.public
+  column "id" {
+    type = int
+    null = false
+  }
+  column "name" {
+    type = text
+    null = true
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`
+
+// TestTimescaleAggregateThatReadsAnotherInAJoinE2E stands a daily rollup on an
+// hourly aggregate that its query names behind a parenthesis: in a join, which
+// the server stores in parentheses, and in a LATERAL subquery, where the
+// catalog names the hypertable alone. A replacement of the hourly one is
+// refused with the name of the rollup, and a plan that drops both drops the
+// rollup first, whichever name sorts first.
+func TestTimescaleAggregateThatReadsAnotherInAJoinE2E(t *testing.T) {
+	const device = "SELECT time_bucket('%s', time) AS bucket, 1 AS device, avg(t) AS t FROM readings GROUP BY 1"
+	const joined = "SELECT time_bucket('1 day', h.bucket) AS day, d.name, avg(h.t) AS t FROM %s h JOIN devices d ON d.id = h.device GROUP BY 1, 2"
+	const lateral = "SELECT time_bucket('1 day', r.time) AS day, avg(q.t) AS t FROM readings r JOIN LATERAL (SELECT max(h.t) AS t FROM %s h) q ON true GROUP BY 1"
+	for _, test := range []struct{ name, hourly, daily, body string }{
+		{name: "a join, the hourly one first", hourly: "a_hourly", daily: "z_daily", body: joined},
+		{name: "a join, the daily one first", hourly: "z_hourly", daily: "a_daily", body: joined},
+		{name: "a subquery, the hourly one first", hourly: "a_hourly", daily: "z_daily", body: lateral},
+		{name: "a subquery, the daily one first", hourly: "z_hourly", daily: "a_daily", body: lateral},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := newAggregateTarget(c)
+			daily := aggregateBlock(test.daily, fmt.Sprintf(test.body, test.hourly), "")
+
+			created := target.apply(c, devicesTable+aggregateBlock(test.hourly, fmt.Sprintf(device, "1 hour"), "")+daily)
+			c.Assert(created.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", created.Stdout, created.Stderr))
+			c.Assert(target.aggregates(c), qt.HasLen, 2)
+
+			refused := target.apply(c, devicesTable+aggregateBlock(test.hourly, fmt.Sprintf(device, "2 hours"), "")+daily)
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(refused.Stderr, qt.Contains, "continuous aggregate public."+test.daily+" reads it")
+			c.Assert(target.aggregates(c), qt.HasLen, 2)
+
+			dropped := target.apply(c, devicesTable)
+			c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", dropped.Stdout, dropped.Stderr))
+			c.Assert(target.aggregates(c), qt.HasLen, 0)
+		})
+	}
+}
+
 // TestTimescaleAggregateNamedLikeAColumnOfAnotherE2E replaces and then drops an
 // aggregate while another one, over the hypertable, has an output column of the
 // same name. The name of a column holds nothing back, so the server takes both

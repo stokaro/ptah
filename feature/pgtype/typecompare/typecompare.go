@@ -135,8 +135,31 @@ func compare(request schemaext.ObjectComparisonRequest, pair pair, result *schem
 			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: change})
 		} else if reason := unanswered(pair); reason != "" {
 			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: kind, Subject: pair.ref, Reason: reason})
+		} else if kept := collationsLeftOut(pair); len(kept) > 0 {
+			result.Unmanaged = append(result.Unmanaged, schemaext.UnmanagedObject{Subject: pair.ref,
+				Reason: "the declaration leaves out " + strings.Join(kept, " and ") + ", and the plan keeps it"})
 		}
 	}
+}
+
+// collationsLeftOut names each COLLATE clause the catalog holds and the
+// declaration of a domain or a composite type does not state.
+func collationsLeftOut(pair pair) []string {
+	var kept []string
+	if pair.desiredDomain != nil && pair.desiredDomain.Collate == "" && pair.observedDomain.Collate != "" {
+		kept = append(kept, "COLLATE "+pair.observedDomain.Collate)
+	}
+	if pair.desiredComposite == nil {
+		return kept
+	}
+	for _, held := range pair.observedComposite.Attributes {
+		if held.Collate != "" && slices.ContainsFunc(pair.desiredComposite.Attributes, func(declared pgtype.Attribute) bool {
+			return declared.Name == held.Name && declared.Collate == ""
+		}) {
+			kept = append(kept, "COLLATE "+held.Collate+" of attribute "+held.Name)
+		}
+	}
+	return kept
 }
 
 // changeKind is the kind of the changes a type of kind is compared under.
@@ -210,14 +233,19 @@ func difference(request schemaext.ObjectComparisonRequest, pair pair) schemaext.
 // domainDifferences compares a domain's base type, its collation, its NOT NULL,
 // its CHECK constraints, its default and its comment, sorted.
 //
-// The comparison is deliberately one-directional for a CHECK and a default: a
-// declaration that states none is not read as a request to remove the ones the
-// catalog holds. Adopting Ptah over an existing database would otherwise drop
-// constraints nobody asked about.
+// The comparison is deliberately one-directional for a CHECK, a default and a
+// collation: a declaration that states none is not read as a request to remove
+// the ones the catalog holds. Adopting Ptah over an existing database would
+// otherwise drop constraints nobody asked about.
 func domainDifferences(caps capability.Capabilities, defaultSchema string, declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) []string {
 	var differs []string
 	if !pgtypename.Same(declared.BaseType, held.BaseType, defaultSchema) {
 		differs = append(differs, pgtype.DiffBaseType)
+		// The domain is created again as declared, so what the declaration
+		// leaves out goes.
+		if declared.Collate == "" && held.Collate != "" {
+			differs = append(differs, pgtype.DiffCollate)
+		}
 	}
 	if !pgtype.SameCollation(declared.Collate, held.Collate, held.Collation) {
 		differs = append(differs, pgtype.DiffCollate)

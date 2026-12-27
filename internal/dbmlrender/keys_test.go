@@ -1,6 +1,7 @@
 package dbmlrender_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -230,4 +231,40 @@ func TestRender_NamesTemporalKeysItCannotCarry(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Omitted, qt.DeepEquals, []string{"WITHOUT OVERLAPS and PERIOD on keys (2)"})
+}
+
+// TestRender_CoveringKeyOfAColumn holds that a covering key with the name of a
+// column's own key stays with its column. As an Indexes entry it reads back as
+// a standalone index, which replaces the constraint in its own database.
+func TestRender_CoveringKeyOfAColumn(t *testing.T) {
+	covering := func(name string) *schemamodel.Database {
+		return &schemamodel.Database{
+			Tables: []schemamodel.Table{{StructName: "t", Name: "t"}},
+			Fields: []schemamodel.Field{
+				{StructName: "t", Name: "u", Type: "integer", Nullable: true},
+				{StructName: "t", Name: "v", Type: "integer", Nullable: true},
+			},
+			Constraints: []schemamodel.Constraint{{
+				StructName: "t", Name: name, Type: "UNIQUE", Table: "t",
+				Columns: []string{"u"}, IncludeColumns: []string{"v"},
+			}},
+		}
+	}
+	tests := []struct{ name, key, want string }{
+		{name: "the name of the column's key", key: "t_u_key", want: `"u" integer [unique]`},
+		{name: "the name of the column", key: "u", want: `"u" integer [unique]`},
+		{name: "a name of its own", key: "t_covering", want: `("u") [unique, name: "t_covering"]`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			rendered, err := renderDBML(c, covering(test.key), dbmlrender.Options{})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Count(rendered.DBML, "unique"), qt.Equals, 1, qt.Commentf("%s", rendered.DBML))
+			c.Assert(rendered.DBML, qt.Contains, test.want)
+			c.Assert(rendered.Omitted, qt.DeepEquals, []string{"INCLUDE columns on keys (1)"})
+		})
+	}
 }

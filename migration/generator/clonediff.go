@@ -64,6 +64,7 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.CurrentOwners = slices.Clone(diff.CurrentOwners)
 	clone.CurrentViewParts = cloneViewParts(diff.CurrentViewParts)
 	clone.CurrentCreationPrivileges = slices.Clone(diff.CurrentCreationPrivileges)
+	clone.RebuiltTypeColumns = slices.Clone(diff.RebuiltTypeColumns)
 	clone.DeclaredIndexes = slices.Clone(diff.DeclaredIndexes)
 	clone.DeclaredTriggers = slices.Clone(diff.DeclaredTriggers)
 	clone.RoutinesKept = slices.Clone(diff.RoutinesKept)

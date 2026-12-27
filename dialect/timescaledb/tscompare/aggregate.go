@@ -105,7 +105,7 @@ func nameReaders(semantics identifier.Semantics, pairs []aggregatePair, changes 
 		}
 		name := tableref.Canonical(tsschema.AuthoredSchema(record.Subject), record.Subject.Name.Source)
 		for _, pair := range pairs {
-			if pair.current != nil && pair.current != change.Before && aggregatereads.Reads(pair.current.Definition, name, semantics) {
+			if pair.current != nil && pair.current != change.Before && aggregatereads.ObservedReads(pair.current, name, semantics) {
 				change.ReadBy = append(change.ReadBy, tsschema.QualifiedName(pair.currentRef))
 			}
 		}

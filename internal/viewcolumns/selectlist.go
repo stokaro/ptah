@@ -57,6 +57,27 @@ func (t listToken) unit() bool {
 	return t.word() && (unitWords[word] || unitWords[strings.TrimSuffix(word, "S")] || strings.HasPrefix(word, "SQL_TSI_"))
 }
 
+// separates reports the comma between two items.
+func (t listToken) separates() bool {
+	return t.depth == 0 && t.Type == lexer.TokenOperator && t.Value == ","
+}
+
+// startsClause reports a token that starts what follows a select list, where
+// no operand is due.
+func (t listToken) startsClause() bool {
+	return t.depth == 0 && (t.Type == lexer.TokenSemicolon || t.word() && clauseWords[strings.ToUpper(t.Value)])
+}
+
+// endsOperand reports whether an expression can end at the token. An operator
+// is never an operand, whether it is written in symbols or as a word.
+func (t listToken) endsOperand() bool {
+	if t.quoted() || t.Value == ")" || t.Value == "]" {
+		return true
+	}
+	word := strings.ToUpper(t.Value)
+	return t.word() && !infixWords[word] && !prefixWords[word] && !openingWords[word]
+}
+
 func wordSet(words string) map[string]bool {
 	set := make(map[string]bool)
 	for word := range strings.FieldsSeq(words) {
@@ -68,11 +89,13 @@ func wordSet(words string) map[string]bool {
 // clauseWords are the words that end a select list at its top level.
 var clauseWords = wordSet("EXCEPT FETCH FOR FROM GROUP HAVING INTERSECT INTO LIMIT MINUS OFFSET ORDER UNION WHERE WINDOW")
 
-// setOperators are the clause words that join another query.
-var setOperators = wordSet("EXCEPT INTERSECT MINUS UNION")
+// clauseNames are the clause words that a server also takes as the name of a
+// column.
+var clauseNames = wordSet("FETCH LIMIT MINUS OFFSET WINDOW")
 
-// queryStarts are the words that can follow a set operator.
-var queryStarts = wordSet("ALL DISTINCT FROM SELECT TABLE VALUES WITH")
+// inExpression are the clause words that are a part of an expression behind
+// another word, as in `a IS DISTINCT FROM b` and `f(x) WITHIN GROUP (...)`.
+var inExpression = phrases("COLLATION FOR", "DISTINCT FROM", "MULTISET EXCEPT", "MULTISET INTERSECT", "MULTISET UNION", "VALUE FOR", "WITHIN GROUP")
 
 // selectItem is one item of a select list: its tokens, and the text it is
 // written in, comments and white space included.
@@ -96,9 +119,6 @@ type selectList struct {
 }
 
 // readSelectList reads the select list of body, which starts with SELECT.
-//
-// The list ends at the first word outside every parenthesis that starts another
-// clause or the next branch of a set operation, or at the end of the body.
 func readSelectList(body, dialect string) (selectList, error) {
 	tokens, comments, err := significantTokens(body, dialect)
 	if err != nil {
@@ -109,28 +129,88 @@ func readSelectList(body, dialect string) (selectList, error) {
 	}
 	first := afterQuantifier(tokens)
 	list := selectList{start: tokens[first-1].End, end: len(body)}
-	item := selectItem{body: body, start: list.start}
-	add := func(end int) {
-		item.end = end
-		item.commented = slices.ContainsFunc(comments, func(comment lexer.Token) bool { return comment.Start >= item.start && comment.Start < end })
+	for start, textStart := first, list.start; ; {
+		at, err := itemEnd(body, tokens, start)
+		if err != nil {
+			return selectList{}, err
+		}
+		item := selectItem{body: body, start: textStart, end: len(body), tokens: tokens[start:at]}
+		if at < len(tokens) {
+			item.end = tokens[at].Start
+		}
+		item.commented = slices.ContainsFunc(comments, func(comment lexer.Token) bool { return comment.Start >= item.start && comment.Start < item.end })
 		list.items = append(list.items, item)
-	}
-	for at := first; at < len(tokens); at++ {
-		token := tokens[at]
-		switch {
-		case token.depth == 0 && token.Value == ",":
-			add(token.Start)
-			item = selectItem{body: body, start: token.End}
-			continue
-		case token.depth == 0 && endsList(tokens, first, at):
-			list.end = token.Start
-			add(token.Start)
+		if at == len(tokens) || !tokens[at].separates() {
+			list.end = item.end
 			return list, nil
 		}
-		item.tokens = append(item.tokens, token)
+		start, textStart = at+1, tokens[at].End
 	}
-	add(len(body))
-	return list, nil
+}
+
+// itemEnd is the index of the token after the item that starts at start: a
+// comma, what follows the list, or the end of tokens.
+//
+// A word that starts a clause can also be a name, such as MySQL's column
+// offset, and only the expression says which one it is: in
+// `CASE WHEN offset > 5 THEN 1 END` an operand is due, and in `1 OFFSET 5` none
+// is. So the expression reader says where the item ends. Behind an expression
+// it does not know, only the words that are a name nowhere end the item, and
+// one that can be either is refused.
+func itemEnd(body string, tokens []listToken, start int) (int, error) {
+	reader := expressionReader{body: body, tokens: tokens[start:]}
+	if reader.expression() {
+		at := start + reader.at
+		switch {
+		case at+1 < len(tokens) && tokens[at].is("AS"):
+			at += 2
+		case at < len(tokens) && isBareAlias(tokens, at):
+			at++
+		}
+		if at == len(tokens) || tokens[at].separates() || tokens[at].startsClause() {
+			return at, nil
+		}
+	}
+	for at := start; at < len(tokens); at++ {
+		token := tokens[at]
+		switch {
+		case token.separates():
+			return at, nil
+		case !token.startsClause() || at > start && !endsUnknown(tokens, at):
+			continue
+		case token.word() && clauseNames[strings.ToUpper(token.Value)]:
+			if at == start || isBareAlias(tokens, at) {
+				continue
+			}
+			return 0, fmt.Errorf("%w: cannot tell whether %s in %q is a name or starts a clause; put the expression in parentheses",
+				ErrUnreadableSelectList, token.Value, body[tokens[start].Start:token.End])
+		}
+		return at, nil
+	}
+	return len(tokens), nil
+}
+
+// endsUnknown reports whether the clause word at, behind an item the expression
+// reader does not know, ends it: the token before it can end an expression.
+// FROM is a name on no server, so it ends the item behind an operator too, such
+// as one that names a column.
+func endsUnknown(tokens []listToken, at int) bool {
+	token, previous := tokens[at], tokens[at-1]
+	if previous.Value == "." || slices.ContainsFunc(inExpression, func(words []string) bool { return previous.is(words[0]) && token.is(words[1]) }) {
+		return false
+	}
+	return token.is("FROM") || token.Type == lexer.TokenSemicolon || previous.endsOperand()
+}
+
+// isBareAlias reports whether the token at, behind a complete expression, is an
+// alias rather than the start of a clause. A word that can be either is an
+// alias where nothing follows that a clause could hold.
+func isBareAlias(tokens []listToken, at int) bool {
+	token := tokens[at]
+	if !token.names() || token.startsClause() && !clauseNames[strings.ToUpper(token.Value)] {
+		return false
+	}
+	return at+1 == len(tokens) || tokens[at+1].separates() || tokens[at+1].startsClause()
 }
 
 // significantTokens is the tokens of body with their nesting, and its comments
@@ -203,39 +283,4 @@ func afterQuantifier(tokens []listToken) int {
 		}
 	}
 	return min(at, len(tokens))
-}
-
-// endsList reports whether the token at, outside every parenthesis, is not part
-// of the select list, which starts at first, but the start of what follows it.
-//
-// A word that starts a clause is also a name on some server, such as MySQL's
-// column offset. So it starts one only after an operand and before something
-// that a clause holds. FROM is a name on none.
-func endsList(tokens []listToken, first, at int) bool {
-	token, previous := tokens[at], tokens[at-1]
-	if token.Type == lexer.TokenSemicolon {
-		return true
-	}
-	if !token.word() || !clauseWords[strings.ToUpper(token.Value)] || previous.Value == "." {
-		return false
-	}
-	if token.is("FROM") {
-		// `a IS DISTINCT FROM b` compares; the list goes on.
-		return at == first || !previous.is("DISTINCT")
-	}
-	if at == first || at+1 == len(tokens) || !previous.word() && !previous.quoted() && previous.Value != ")" && previous.Value != "]" {
-		return false
-	}
-	next := tokens[at+1]
-	switch {
-	case next.Value == ",", next.Value == ".", next.is("FROM"), next.Type == lexer.TokenSemicolon:
-		return false
-	case setOperators[strings.ToUpper(token.Value)]:
-		// Oracle's `a MULTISET UNION b` is one expression.
-		return !previous.is("MULTISET") && (next.Value == "(" || queryStarts[strings.ToUpper(next.Value)])
-	case token.is("GROUP"):
-		// `percentile_cont(0.5) WITHIN GROUP (ORDER BY x)` is one expression.
-		return !previous.is("WITHIN")
-	}
-	return true
 }

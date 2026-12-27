@@ -98,11 +98,13 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 
 // Blockers names what else keeps the old type of enum in use after diff, and
 // PostgreSQL has no statement to convert: a domain, a composite type or a range
-// built from it, a routine whose signature names it, and a foreign key over a
+// built from it, a routine whose signature names it, a foreign key over a
 // converted column, which the server refuses while its two ends have different
-// types. An object diff removes, or rebuilds without the enum, is none.
-func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
-	names := enumName{declared: pgtypename.Declared{declaration(enum.EnumName)}}
+// types, a key that holds one where target converts no such column, and what
+// else reads one; see [tableReaders]. An object diff removes, or rebuilds
+// without the enum, is none.
+func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target) ([]string, error) {
+	names := nameOf(enum, target.Semantics)
 	var blockers []string
 	for _, routine := range diff.RoutinesKept {
 		if names.routine(routine.Parameters, routine.Returns) {
@@ -114,45 +116,93 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics ide
 			blockers = append(blockers, "function "+routine.FunctionName)
 		}
 	}
-	return slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, semantics))
+	blockers = slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, target.Semantics))
+	for _, conversion := range enum.Conversions {
+		if columns := converted(diff, conversion, target.Semantics); len(columns) > 0 {
+			readers, err := tableReaders(conversion, columns, target.Semantics)
+			if err != nil {
+				return nil, err
+			}
+			blockers = slices.Concat(blockers, heldKeys(conversion, columns, target), readers)
+		}
+	}
+	return blockers, nil
 }
 
-// Refusal says why enum cannot be created again while blockers use it.
-func Refusal(enum difftypes.EnumDiff, blockers []string) string {
-	return fmt.Sprintf("enum %s %s, so the plan creates the type again, and what uses the old type and cannot be converted stops it: %s; "+
-		"take the enum out of each of these in a migration of its own first", enum.EnumName, loss(enum), strings.Join(blockers, ", "))
+// Refused is the refusal of a plan that creates enum again while blockers use
+// it.
+func Refused(enum difftypes.EnumDiff, blockers []string) *RefusedError {
+	return &RefusedError{Enum: enum.EnumName, Reason: fmt.Sprintf(
+		"enum %s %s, so the plan creates the type again, and what uses the old type and cannot be converted stops it: %s; "+
+			"take the enum out of each of these in a migration of its own first, or leave the enum as it is with --exclude '%s[type=enum]'",
+		enum.EnumName, loss(enum), strings.Join(blockers, ", "), enum.EnumName)}
 }
 
 // loss says what an enum's change does to its values.
 func loss(enum difftypes.EnumDiff) string {
-	if len(enum.ValuesRemoved) == 0 {
-		return "changes the order of its values"
+	if len(enum.ValuesRemoved) > 0 {
+		return "loses " + quotedValues(enum.ValuesRemoved)
 	}
-	quoted := make([]string, 0, len(enum.ValuesRemoved))
-	for _, value := range enum.ValuesRemoved {
-		quoted = append(quoted, "'"+strings.ReplaceAll(value, "'", "''")+"'")
-	}
-	return "loses " + strings.Join(quoted, ", ")
+	return fmt.Sprintf("changes the order of its values from (%s) to (%s)", quotedValues(enum.HeldValues), quotedValues(enum.DeclaredValues))
 }
 
-type enumName struct{ declared pgtypename.Declared }
-
-func declaration(name string) pgtypename.Declaration {
-	if ref, ok := tableref.Parse(name); ok {
-		return pgtypename.Declaration{Schema: ref.Schema, Name: ref.Name}
+func quotedValues(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, value := range values {
+		quoted = append(quoted, "'"+strings.ReplaceAll(value, "'", "''")+"'")
 	}
-	return pgtypename.Declaration{Name: name}
+	return strings.Join(quoted, ", ")
+}
+
+// enumName is an enum as a signature or a definition may name it.
+type enumName struct {
+	schema, name string
+	// bare reports that the name without a schema means the enum.
+	bare bool
+}
+
+// nameOf is the name of enum. A name without a schema means the type of the
+// default schema where one has that name, and otherwise the enum: a database
+// that finds it in another schema has that schema in its search path.
+func nameOf(enum difftypes.EnumDiff, semantics identifier.Semantics) enumName {
+	ref, ok := tableref.Parse(enum.EnumName)
+	if !ok {
+		ref = tableref.Ref{Name: enum.EnumName}
+	}
+	schema := cmp.Or(enum.Schema, ref.Schema, semantics.DefaultSchema)
+	return enumName{schema: schema, name: ref.Name, bare: schema == semantics.DefaultSchema || !slices.Contains(enum.Namesakes, semantics.DefaultSchema)}
 }
 
 func (n enumName) in(spellings []string) bool {
 	return slices.ContainsFunc(spellings, func(spelling string) bool {
-		_, ok := n.declared.Find(pgtypename.Spelling{Text: spelling, SQL: true})
-		return ok
+		ref, ok := pgtypename.Parse(spelling)
+		if !ok || ref.Name != n.name || pgtypename.BuiltIn(spelling) {
+			return false
+		}
+		return ref.Schema == "" && n.bare || ref.Schema != "" && ref.Schema == n.schema
 	})
 }
 
 func (n enumName) routine(parameters, returns string) bool {
 	return n.in(routineargs.ArgumentTypes(parameters)) || n.in(routineargs.ResultTypes(returns))
+}
+
+// Renamed is signature, the argument list that addresses a held routine, with
+// the enum's type called name. A routine the plan drops keeps the type it was
+// created with, which has that name from the rename on.
+func Renamed(signature string, enum difftypes.EnumDiff, name string, semantics identifier.Semantics) string {
+	names := nameOf(enum, semantics)
+	arguments := routineargs.Split(signature)
+	for i, argument := range arguments {
+		types := routineargs.ArgumentTypes(argument)
+		if !names.in(types) {
+			continue
+		}
+		ref, _ := pgtypename.Parse(types[0])
+		ref.Name = name
+		arguments[i] = strings.TrimSuffix(argument, types[0]) + ref.String()
+	}
+	return strings.Join(arguments, ", ")
 }
 
 // types names the domains, composite types and ranges that are built from the

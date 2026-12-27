@@ -91,18 +91,12 @@ func Parse(spelling string) (Ref, bool) {
 	return ref, ok
 }
 
-// Folded is spelling, SQL text, with an unquoted name of a created type in the
+// folded is spelling, SQL text, with an unquoted name of a created type in the
 // lower case PostgreSQL reads it in: mood for Mood, and "Mood" as it is. A
-// built-in type and text that names no type stay as written. Without it the
-// text Mood reads like the name of a type declared as "Mood", as an annotation
-// writes that name; see [Declared.Find]. The extra built-ins are the unqualified
-// names a member of the PostgreSQL family adds to PostgreSQL's own.
-func Folded(spelling string, extraBuiltIns ...string) string {
-	ref, suffix, ok := parse(spelling)
+// built-in type and text that names no type stay as written.
+func folded(spelling string) string {
+	_, suffix, ok := parse(spelling)
 	if !ok || BuiltIn(spelling) || strings.Contains(spelling, `"`) {
-		return spelling
-	}
-	if ref.Schema == "" && slices.Contains(extraBuiltIns, ref.Name) {
 		return spelling
 	}
 	name := strings.TrimSuffix(strings.TrimSpace(spelling), suffix)

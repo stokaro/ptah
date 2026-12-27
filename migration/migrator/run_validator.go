@@ -25,7 +25,8 @@ import "ptah.run/internal/sensitivesql"
 // validator that is a [TransactionBoundaryValidator] names the body's own
 // transaction control, which is then not validated as a statement. In every
 // other body the run refuses transaction control before it asks the
-// validator, and the validator reads each statement on its own.
+// validator. A validator that is a [RoleStatementValidator] names the role
+// changes of any body, and reads each other statement on its own.
 func (m *Migrator) WithStatementValidator(validator StatementValidator) *Migrator {
 	tmp := *m
 	tmp.statementValidator = validator
@@ -48,15 +49,27 @@ func (m *Migrator) refuseWhatTheValidatorRefuses(
 	if own.blocks.Empty() {
 		// Only a body the run executes with its own transactions has
 		// transaction control the validator may name as the body's.
-		validator = statementsOnly{validator}
+		validator = withoutTransactionControl(validator)
 	}
 	sql := migrationSQLForDirection(migration, direction)
 	refusal := validateMigrationStatements(migrationSourceName(migration, direction), splitSQLStatementsForConnection(m.conn, sql), validator)
 	return hideSensitive(refusal, sensitivesql.Of(sql, m.connectionDialect()))
 }
 
-// statementsOnly is a [StatementValidator] read statement by statement: it
-// hides the [TransactionBoundaryValidator] the validator it carries may be.
+// withoutTransactionControl is validator without the
+// [TransactionBoundaryValidator] it may be. What it reads of a role is kept,
+// since a file changes its role in any body.
+func withoutTransactionControl(validator StatementValidator) StatementValidator {
+	if reader, ok := validator.(RoleStatementValidator); ok {
+		return rolesAndStatements{reader}
+	}
+	return statementsOnly{validator}
+}
+
 type statementsOnly struct {
 	StatementValidator
+}
+
+type rolesAndStatements struct {
+	RoleStatementValidator
 }

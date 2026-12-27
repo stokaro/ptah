@@ -256,6 +256,7 @@ func compareReportingUndecidedAdditions(
 	diff.SkippedFeatures = featureResult.Skipped
 	diff.UnmanagedFeatures = featureResult.Unmanaged
 	diff.FeatureCounts = featureResult.Counts
+	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 
 	// Compare enum type definitions and values. The semantics carry the
 	// connection's default schema, without which an `enum` block's mandatory

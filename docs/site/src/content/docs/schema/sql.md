@@ -695,9 +695,9 @@ owner of each view it holds. A dump names the roles of the server it was taken
 from: create them on the target, or write the dump with `--no-owner` to leave
 the owner of its views unmanaged. Another action on one of these kinds, such as
 `ALTER SCHEMA ... RENAME TO`, and a role missing after `OWNER TO` are refused by
-name. CockroachDB and YugabyteDB take the statement for a view and a
-materialized view only, and every other target refuses it, because its server
-has no `OWNER TO`.
+name. CockroachDB and YugabyteDB take the statement for a view, a materialized
+view, a function and a procedure only, and every other target refuses it, because
+its server has no `OWNER TO`.
 
 ### Serial and identity columns
 

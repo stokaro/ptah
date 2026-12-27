@@ -246,8 +246,9 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 	// structured comparison discarded, and that comparison is what says which
 	// tables the diagram marks.
 	report, changes, err := atlasschema.DiffReportingChanges(cmd.Context(), atlasschema.DiffOptions{
-		Runtime:        runtime,
-		ChangeComments: true,
+		ShowRefusedChanges: true,
+		Runtime:            runtime,
+		ChangeComments:     true,
 		// The pinned community binary plans from the desired schema as the
 		// dev database holds it, so a CHECK it adds reads as that server
 		// prints it.

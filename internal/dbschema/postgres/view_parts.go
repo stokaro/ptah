@@ -38,7 +38,7 @@ func (r *Reader) readRoutineOwners(ctx context.Context, schema *catalog.Database
 	}
 	const query = `
 		SELECT p.proname, pg_get_function_identity_arguments(p.oid), owner.rolname,
-		       NOT (pg_has_role(current_user, owner.oid,
+		       NOT ($3 AND ` + holdsYugabyteAdmin + ` OR pg_has_role(current_user, owner.oid,
 		                CASE WHEN $2 AND current_setting('server_version_num')::integer >= 160000 THEN 'SET' ELSE 'MEMBER' END)
 		            AND ($2 AND connected.rolsuper OR has_schema_privilege(owner.rolname::text, n.oid, 'CREATE')))
 		FROM pg_proc p
@@ -61,7 +61,7 @@ func (r *Reader) readRoutineOwners(ctx context.Context, schema *catalog.Database
 			}
 			owners[found] = owner
 			return nil
-		}, r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB); err != nil {
+		}, r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB, r.dialect == platform.YugabyteDB); err != nil {
 			return fmt.Errorf("read routine owners in schema %q: %w", schemaName, err)
 		}
 	}

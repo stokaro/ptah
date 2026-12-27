@@ -1719,6 +1719,11 @@ func (r *renderer) columnTypeExpr(field schemamodel.Field) string {
 	if ref, ok := r.enumTypeRef(field.Type); ok {
 		return ref
 	}
+	if ref, ok := pgtypename.Parse(field.Type); ok && ref.Schema != "" && schemaprep.HasPostgresTypeNames(r.dialect) {
+		// A name behind its schema is a type somebody created, on every target
+		// that reads one so.
+		return sqlCall(field.Type)
+	}
 	modeled, ok := modeledColumnType(r.dialect, field.Type)
 	if !ok {
 		// Wrapped verbatim: an engine type Atlas does not model is only
@@ -1784,13 +1789,18 @@ func (r *renderer) enumTypeRef(typeName string) (string, bool) {
 // quotes, and [declaredenum.Enums] reads it. A bare name that enums of two
 // schemas share names neither, which is what keeps the reference out of the
 // wrong schema (stokaro/ptah#1276). An array of an enum is no reference: the
-// document has no spelling for one but sql().
+// document has no spelling for one but sql(). A type of a schema the document
+// leaves out is none either, whatever enum of its name the document declares.
 func (r *renderer) referencedEnum(name string) (schemamodel.Enum, bool) {
-	if ref, ok := pgtypename.Parse(name); ok && ref.Array {
+	ref, parsed := pgtypename.Parse(name)
+	if parsed && ref.Array {
 		return schemamodel.Enum{}, false
 	}
 	enum := declaredenum.Of(r.db.Enums).Named(schemamodel.Field{Type: name})
 	if enum == nil {
+		return schemamodel.Enum{}, false
+	}
+	if schema := r.schemaFor(enum.Schema); parsed && ref.Schema != "" && schema != "" && schema != ref.Schema {
 		return schemamodel.Enum{}, false
 	}
 	return *enum, true
