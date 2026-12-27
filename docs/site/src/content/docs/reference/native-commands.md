@@ -873,6 +873,12 @@ JSON list of what something else saw — an audit stream, `pg_stat_statements`, 
 proxy log. Without the flag `ROL01` reports itself skipped; with it, every grant
 to a named role on an object absent from the list is reported.
 
+Use `function` or `procedure` as the kind for a routine. Include its argument
+types in the name, such as `app.copy(integer)` or `wipe()`, so each overload
+has a separate usage record. `PRV03` reports every `PUBLIC` grant the
+reader returns, including default `EXECUTE` privileges visible in PostgreSQL
+routine grants.
+
 The severity is `warning` rather than `error` because the signal is a window,
 and a window is evidence of absence only for as long as it covers — a quarterly
 job that did not run inside it holds a privilege the rule will name. Grants to
