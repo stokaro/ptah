@@ -386,6 +386,11 @@ type Database struct {
 	// never compared, and a filter keeps it.
 	ColumnDependents []ColumnDependent `json:"-"`
 
+	// ColumnReadersRead reports that the read asked the server which policies and
+	// triggers read a column, so one ColumnDependents does not hold reads none.
+	// When it is false, the text of such an object is all there is.
+	ColumnReadersRead bool `json:"-"`
+
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.
 	// Dropping the schema would remove the object too, so a comparison does
@@ -1462,6 +1467,12 @@ type Index struct {
 	// Only readers that can ask the catalog (pg_inherits over index
 	// relations) set this; everything else leaves it false.
 	PartitionAttached bool `json:"partition_attached,omitempty"`
+
+	// ParentIndex is the index this one is attached to, qualified by its schema as
+	// the read qualifies it. Two indexes of a partitioned table may be alike, and
+	// then nothing else tells which copy belongs to which. A plan that creates
+	// such an index again reads it. It is a reader-only fact and never serialized.
+	ParentIndex string `json:"-"`
 
 	// Invalid reports an index the server keeps and does not use:
 	// pg_index.indisvalid false, which a CREATE INDEX CONCURRENTLY leaves behind

@@ -39,10 +39,7 @@ func restateIndex(observed schemacapture.TableObservation, index catalog.Index, 
 		return restatedIndex{}, false
 	}
 	restated := restatedIndex{table: table, index: index, definition: definition}
-	for _, held := range observed.PartitionIndexes {
-		if !held.PartitionAttached || !sameIndexShape(held, index) {
-			continue
-		}
+	for _, held := range attachedTo(observed, index) {
 		partition := partitionName(observed, held.Schema, held.TableName, table)
 		// A copy whose text is of another shape comes back under the name the
 		// server gives it.
@@ -70,11 +67,20 @@ func (r restatedIndex) statements() []string {
 // name is the index in the schema of its table.
 func (r restatedIndex) name() string { return qualifiedIndexName(r.table, r.index) }
 
-// sameIndexShape reports whether the server attaches a to b: it asks for the
-// same access method, keys, predicate and uniqueness.
-func sameIndexShape(a, b catalog.Index) bool {
-	return a.IsUnique == b.IsUnique && a.Method == b.Method && a.Condition == b.Condition &&
-		slices.Equal(a.Columns, b.Columns) && slices.Equal(a.Parts, b.Parts) && slices.Equal(a.IncludeColumns, b.IncludeColumns)
+// attachedTo are the indexes of the partitions of the observed table that are
+// attached to index, or to one that is, the ones of the deepest partitions first.
+func attachedTo(observed schemacapture.TableObservation, index catalog.Index) []catalog.Index {
+	family := map[string]bool{catalog.QualifyTableName(index.Schema, index.Name): true}
+	var copies []catalog.Index
+	// The index of a partition stands behind the ones of its own partitions.
+	for _, held := range slices.Backward(observed.PartitionIndexes) {
+		if held.ParentIndex != "" && family[held.ParentIndex] {
+			family[catalog.QualifyTableName(held.Schema, held.Name)] = true
+			copies = append(copies, held)
+		}
+	}
+	slices.Reverse(copies)
+	return copies
 }
 
 // partitionName is a partition of the observed table as the plan names it: in

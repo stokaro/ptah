@@ -24,18 +24,29 @@ const partitionIndexesQuery = `SELECT i.indrelid::regclass || ' ' || i.indexreli
 // their own, one of them on two levels.
 var partitionedRebuilds = []struct {
 	name, held, want string
-	// index is the unique index of the table, and copy the name the server gave
-	// the one of p1.
+	// index creates the unique index of the table, and in the last changes one
+	// more with the same keys. copy is the name the server gave the one of p1,
+	// and count how many indexes the table and its partitions have.
 	index, copy string
+	count       int
 }{
 	{name: "an enum with another order of values",
 		held:  "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE p (id int, k int, s st) PARTITION BY RANGE (k);",
 		want:  "CREATE TYPE st AS ENUM ('b','a'); CREATE TABLE p (id int, k int, s st) PARTITION BY RANGE (k);",
-		index: "CREATE UNIQUE INDEX p_key ON p (k, id) WHERE s = 'a';", copy: "p1_k_id_idx"},
+		index: "CREATE UNIQUE INDEX p_key ON p (k, id) WHERE s = 'a';", copy: "p1_k_id_idx", count: 4},
 	{name: "a column a generated column reads",
 		held:  "CREATE TABLE p (id int, k int, s varchar(10), u text GENERATED ALWAYS AS (s || 'x') STORED) PARTITION BY RANGE (k);",
 		want:  "CREATE TABLE p (id int, k int, s varchar(20), u text GENERATED ALWAYS AS (s || 'x') STORED) PARTITION BY RANGE (k);",
-		index: "CREATE UNIQUE INDEX p_key ON p (k, id, lower(u));", copy: "p1_k_id_lower_idx"},
+		index: "CREATE UNIQUE INDEX p_key ON p (k, id, lower(u));", copy: "p1_k_id_lower_idx", count: 4},
+	{name: "an enum under two indexes with equal keys",
+		held:  "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE p (id int, k int, s st) PARTITION BY RANGE (k);",
+		want:  "CREATE TYPE st AS ENUM ('b','a'); CREATE TABLE p (id int, k int, s st) PARTITION BY RANGE (k);",
+		index: "CREATE UNIQUE INDEX p_key ON p (k, id) WHERE s = 'a'; CREATE UNIQUE INDEX p_twin ON p (k, id) WITH (fillfactor = 70) WHERE s = 'a';",
+		copy:  "p1_k_id_idx", count: 8},
+	{name: "a generated column under two indexes with equal keys",
+		held:  "CREATE TABLE p (id int, k int, s varchar(10), u text GENERATED ALWAYS AS (s || 'x') STORED) PARTITION BY RANGE (k);",
+		want:  "CREATE TABLE p (id int, k int, s varchar(20), u text GENERATED ALWAYS AS (s || 'x') STORED) PARTITION BY RANGE (k);",
+		index: "CREATE INDEX p_key ON p (u); CREATE INDEX p_twin ON p (u) WITH (fillfactor = 70);", copy: "p1_u_idx", count: 8},
 }
 
 // partitionTables are the partitions of p, one of them partitioned again, and a
@@ -75,7 +86,7 @@ func TestSchemaApplyKeepsTheIndexesOfPartitionsE2E(t *testing.T) {
 			runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
 			again := runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
 
-			c.Assert(held, qt.HasLen, 4)
+			c.Assert(held, qt.HasLen, test.count)
 			c.Assert(readStrings(c, target, partitionIndexesQuery), qt.DeepEquals, held)
 			c.Assert(again, qt.Contains, "Schema is synced")
 		})
@@ -102,7 +113,7 @@ func TestMigrationsKeepTheIndexesOfPartitionsBothWaysE2E(t *testing.T) {
 			c.Assert(readStrings(c, target, partitionIndexesQuery), qt.DeepEquals, held)
 			runPtahNative(c, "migrations", "down", "--db-url", target, "--migrations-dir", dir, "--target", "0", "--confirm")
 
-			c.Assert(held, qt.HasLen, 4)
+			c.Assert(held, qt.HasLen, test.count)
 			c.Assert(readStrings(c, target, partitionIndexesQuery), qt.DeepEquals, held)
 		})
 	}

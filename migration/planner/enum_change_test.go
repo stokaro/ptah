@@ -28,13 +28,13 @@ func enumPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database)
 	runtime := must.Must(builtin.New())
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)
-	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)
-	lines := slices.DeleteFunc(strings.Split(sql, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
-	statements := strings.SplitAfter(strings.Join(lines, "\n"), ";")
-	for i := range statements {
-		statements[i] = strings.TrimSpace(statements[i])
+	planned, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, platform.Postgres)
+	var statements []string
+	for _, statement := range planned {
+		lines := slices.DeleteFunc(strings.Split(statement, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
+		statements = append(statements, strings.TrimSuffix(strings.Join(lines, "\n"), ";")+";")
 	}
-	return slices.DeleteFunc(statements, func(statement string) bool { return statement == "" }), err
+	return slices.DeleteFunc(statements, func(statement string) bool { return statement == ";" }), err
 }
 
 // guardLevel is the statement ahead of a plan that takes the value c out of the
@@ -73,8 +73,8 @@ func declaredLevel(values []string, more ...schemamodel.Field) *schemamodel.Data
 
 // levelIndex is a unique partial index over the enum level, as the catalog holds
 // it on a partitioned table, on a partition, or as a copy.
-func levelIndex(table, name, comment string, attached bool) catalog.Index {
-	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: attached,
+func levelIndex(table, name, comment, parent string) catalog.Index {
+	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: parent != "", ParentIndex: parent,
 		Definition: "CREATE UNIQUE INDEX " + pgtypename.Spell("", name) + " ON ONLY public." + table + " USING btree (id) WHERE (l = 'a'::level)"}
 }
 
@@ -182,6 +182,20 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotValid: true}}},
 			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
 				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT VALID;`, dropLevel}},
+		{name: "a check that is not enforced, as the server writes it", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotEnforced: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotEnforced: true, Definition: "CHECK (" + notB + ") NOT ENFORCED"}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT ENFORCED;`, dropLevel}},
+		{name: "a check that is not enforced, from a reader that writes no definition", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotEnforced: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotEnforced: true}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT ENFORCED;`, dropLevel}},
 		{name: "a check that changes comes back as declared", desired: &schemamodel.Database{
 			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
 			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB}},
@@ -200,7 +214,7 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, dropLevel}},
 		{name: "an index of a partitioned table comes back with its copies", desired: indexed,
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition, deeper}, Indexes: []catalog.Index{
-				levelIndex("t", "l_open", "", false), levelIndex("t1", "own name", "one", true), levelIndex("t1a", "t1a_id_idx", "", true),
+				levelIndex("t", "l_open", "", ""), levelIndex("t1", "own name", "one", "l_open"), levelIndex("t1a", "t1a_id_idx", "", "own name"),
 				{Name: "t1_alone", TableName: "t1", Columns: []string{"id"}, Definition: "CREATE INDEX t1_alone ON public.t1 USING btree (id)", Method: "btree"},
 			}},
 			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `DROP INDEX "l_open";`, convertLevel,

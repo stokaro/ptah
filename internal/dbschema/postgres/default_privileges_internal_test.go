@@ -161,7 +161,8 @@ func TestReadDefaultPrivileges_ReadsEveryInspectedSchemaHappyPath(t *testing.T) 
 // bootstrap superuser are left out, as an ordinary grant to them is. pgbouncer
 // stays, because the reserved prefix is pg_ with its underscore, and PUBLIC is
 // not a role name at all. The grantor is not filtered: the bootstrap
-// superuser is the ordinary grantor of a default privilege.
+// superuser is the ordinary grantor of a default privilege. The read itself
+// keeps the rows, for the plan that creates an enum again.
 func TestReadDefaultPrivileges_LeavesReservedGranteesOutHappyPath(t *testing.T) {
 	c := qt.New(t)
 	var sent, bound []string
@@ -176,10 +177,24 @@ func TestReadDefaultPrivileges_LeavesReservedGranteesOutHappyPath(t *testing.T) 
 	privileges, err := reader.readDefaultPrivileges(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(privileges, qt.DeepEquals, []defaultPrivilegeRow{
+	c.Assert(privileges, qt.HasLen, 4)
+	c.Assert(describedDefaults(privileges), qt.DeepEquals, []defaultPrivilegeRow{
 		{Grantor: "postgres", Schema: "public", ObjectType: "TABLES", Grantee: "PUBLIC", Privilege: "SELECT"},
 		{Grantor: "postgres", Schema: "public", ObjectType: "TABLES", Grantee: "pgbouncer", Privilege: "SELECT"},
 	})
+}
+
+// TestCreationDefaults keeps a reserved role for a new type alone: the read of
+// an enum names such a role, and the read of a grant on a table does not.
+func TestCreationDefaults(t *testing.T) {
+	c := qt.New(t)
+	table := defaultPrivilegeRow{Grantor: "app", ObjectType: "TABLES", Grantee: "web", Privilege: "SELECT"}
+	usage := defaultPrivilegeRow{Grantor: "app", ObjectType: "TYPES", Grantee: "pg_monitor", Privilege: "USAGE"}
+	reserved := defaultPrivilegeRow{Grantor: "app", ObjectType: "TABLES", Grantee: "pg_monitor", Privilege: "SELECT"}
+
+	got := creationDefaults([]defaultPrivilegeRow{table, usage, reserved})
+
+	c.Assert(got, qt.DeepEquals, []defaultPrivilegeRow{table, usage})
 }
 
 // TestReadDefaultPrivileges_OrdersRowsByteWiseHappyPath gives the rows and the

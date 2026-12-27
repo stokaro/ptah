@@ -7,6 +7,10 @@ package catalog
 type TypeAccess struct {
 	// Owner is the role that owns the type, as the server stores its name.
 	Owner string `json:"owner"`
+	// OwnerWithheld reports that the role the read ran as may not give a type to
+	// Owner: the server asks for the right to set that role, and for its CREATE on
+	// the schema.
+	OwnerWithheld bool `json:"owner_withheld,omitempty"`
 	// Changed reports a type whose privileges somebody changed. PostgreSQL lets
 	// every role use any other type, and Usage is empty for one.
 	Changed bool `json:"changed,omitempty"`

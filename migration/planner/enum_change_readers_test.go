@@ -19,6 +19,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -42,6 +43,12 @@ func levelTrigger(event, when string) catalog.Trigger {
 	return catalog.Trigger{Name: "tr", Table: "t", Timing: "AFTER", Event: event, ForEach: "ROW", When: when, ExecuteFunction: "tf"}
 }
 
+// levelReader is an object of the table host the server recorded as a reader of
+// columns of t.
+func levelReader(kind catalog.ColumnDependentKind, host string, columns ...string) catalog.ColumnDependent {
+	return catalog.ColumnDependent{Table: "t", Kind: kind, Name: "reader", Host: host, Columns: columns}
+}
+
 // readersOf is a database whose table t has a column of the enum level, with the
 // facets, a further column and the objects given.
 type readersOf struct {
@@ -51,6 +58,10 @@ type readersOf struct {
 	triggers    []catalog.Trigger
 	indexes     []catalog.Index
 	constraints []catalog.Constraint
+	// recorded reports a server that says what reads a column, and dependents are
+	// its answer.
+	recorded   bool
+	dependents []catalog.ColumnDependent
 }
 
 // database is the database, with t1 as a partition of t where t is partitioned.
@@ -62,6 +73,7 @@ func (r readersOf) database() *catalog.Database {
 	return &catalog.Database{
 		Tables: []catalog.Table{table, partition}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}},
 		FeatureObjects: must.Must(schemaext.NewObjects(r.objects...)), Triggers: r.triggers, Indexes: r.indexes, Constraints: r.constraints,
+		ColumnDependents: r.dependents, ColumnReadersRead: r.recorded,
 	}
 }
 
@@ -79,15 +91,20 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath(t *tes
 		declared []schemamodel.Field
 		want     string
 	}{
-		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}, want: "policy visible of table t"},
-		{name: "a trigger on the column", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id, l", "")}}, want: "trigger tr of table t"},
-		{name: "a trigger with a condition", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT", "(new.l = 'a'::level)")}}, want: "trigger tr of table t"},
+		{name: "a policy the server recorded", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentPolicy, "t", "id", "l")}},
+			want: "policy reader of table t"},
+		{name: "a policy of another table", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentPolicy, "app.members", "l")}},
+			want: "policy reader of table app.members"},
+		{name: "a trigger the server recorded", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentTrigger, "t", "l")}},
+			want: "trigger reader of table t"},
+		{name: "a policy by its text alone", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}, want: "policy visible of table t"},
+		{name: "a trigger on the column by its text alone", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id, l", "")}}, want: "trigger tr of table t"},
 		{name: "a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Name: "l"}}}}},
 			want: "the partition key of table t"},
 		{name: "an expression of a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Expr: compares}}}}},
 			want: "the partition key of table t"},
 		{name: "an exclusion constraint", held: readersOf{objects: []schemaext.Object{levelExclusion(compares)}}, want: "exclusion constraint apart of table t"},
-		{name: "an index of one partition", held: readersOf{indexes: []catalog.Index{levelIndex("t1", "alone", "", false)}}, want: "index alone of partition t1"},
+		{name: "an index of one partition", held: readersOf{indexes: []catalog.Index{levelIndex("t1", "alone", "", "")}}, want: "index alone of partition t1"},
 		{name: "a CHECK of one partition", held: readersOf{constraints: []catalog.Constraint{{Name: "ck", TableName: "t1", Type: "CHECK", CheckClause: new(compares)}}},
 			want: "CHECK constraint ck of partition t1"},
 		{name: "a generated column", held: readersOf{column: []catalog.Column{{Name: "g", DataType: "USER-DEFINED", UDTName: "level", IsNullable: "YES", OrdinalPosition: 3,
@@ -117,6 +134,13 @@ func TestGenerateSchemaDiffSQL_ConvertsAColumnNothingReads_HappyPath(t *testing.
 		name string
 		held readersOf
 	}{
+		{name: "a policy and a trigger that read another column", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{
+			levelReader(catalog.ColumnDependentPolicy, "t", "id"), levelReader(catalog.ColumnDependentTrigger, "t", "id"),
+		}}},
+		{name: "a policy whose text has the name and whose record has no column", held: readersOf{recorded: true, objects: []schemaext.Object{levelPolicy("(l = 'a'::level)")}}},
+		{name: "a trigger whose text has the name and whose record has no column", held: readersOf{recorded: true, triggers: []catalog.Trigger{levelTrigger("INSERT", "l(new.id)")}}},
+		{name: "a policy over a column of the name in another table", held: readersOf{objects: []schemaext.Object{levelPolicy("EXISTS (SELECT 1 FROM members m WHERE m.l = 'x')")}}},
+		{name: "a policy that calls a function of the name", held: readersOf{objects: []schemaext.Object{levelPolicy("l(id)")}}},
 		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}},
 		{name: "a trigger", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id", "(new.id > 0)")}}},
 		{name: "a trigger on every update", held: readersOf{triggers: []catalog.Trigger{levelTrigger("UPDATE", "")}}},
@@ -193,7 +217,7 @@ func TestGenerateSchemaDiffSQL_ConvertsAKeyTheServerConverts_HappyPath(t *testin
 		index         catalog.Index
 	}{
 		{name: "an index key on 26.4", caps: capability.CockroachDB264(), index: catalog.Index{Name: "by_l", TableName: "t", Columns: []string{"l"}}},
-		{name: "a predicate on 25.4", caps: capability.CockroachDB25(), index: levelIndex("t", "open", "", false)},
+		{name: "a predicate on 25.4", caps: capability.CockroachDB25(), index: levelIndex("t", "open", "", "")},
 		{name: "another column on 25.4", caps: capability.CockroachDB25(), index: catalog.Index{Name: "by_id", TableName: "t", Columns: []string{"id"}}},
 		{name: "the primary key on PostgreSQL", dialect: platform.Postgres, caps: capability.Postgres16(),
 			index: catalog.Index{Name: "t_pkey", TableName: "t", Columns: []string{"l"}, IsPrimary: true, IsUnique: true}},
@@ -221,14 +245,20 @@ func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, ind
 	return planner.GenerateSchemaDiffSQLWithOptions(c.Context(), runtime, diff, dialect, planext.Options{Capabilities: caps})
 }
 
+// levelAccess is the statement that runs steps on the enum level.
+func levelAccess(steps ...pgtypeaccess.Step) string {
+	return pgtypeaccess.Block(`"level"`, steps) + ";"
+}
+
 // typeUsage is a default privilege that lets role use a new type.
 func typeUsage(role string) catalog.CreationPrivilege {
 	return catalog.CreationPrivilege{ObjectType: "TYPE", Role: role, Privilege: "USAGE"}
 }
 
 // TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath pins what a rebuilt
-// enum gets back from the old one. The change of owner is the last statement:
-// the role that runs the plan may lose its rights with it.
+// enum gets back from the old one. What names a role goes into the block that
+// asks the server for the role, with the change of owner last: the role that
+// runs the plan may lose its rights with it. What names none stays outside.
 func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -239,22 +269,26 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 		{name: "a reader that did not ask", want: []string{dropLevel}},
 		{name: "the role that runs the plan", access: &catalog.TypeAccess{Owner: "deployer"}, want: []string{dropLevel}},
 		{name: "another owner and changed privileges", access: &catalog.TypeAccess{Owner: "App", Changed: true, Usage: []catalog.TypeGrant{{Grantee: "web"}, {Grantee: "ops", Grantable: true}}},
-			want: []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM PUBLIC;`, `GRANT USAGE ON TYPE "level" TO "web";`, `GRANT USAGE ON TYPE "level" TO "ops" WITH GRANT OPTION;`,
-				`ALTER TYPE "level" OWNER TO "App";`}},
+			want: []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM PUBLIC;`, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"},
+				pgtypeaccess.Step{Action: pgtypeaccess.GrantUsageWithOption, Role: "ops"}, pgtypeaccess.Step{Action: pgtypeaccess.SetOwner, Role: "App"})}},
+		{name: "an owner the role that runs the plan may not give the type to", access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true, Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "a grant beside the one to every role", access: &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
-			want: []string{dropLevel, `GRANT USAGE ON TYPE "level" TO "web";`}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "default privileges for roles the old type did not name", access: &catalog.TypeAccess{Owner: "deployer"},
 			created: []catalog.CreationPrivilege{typeUsage("ro"), typeUsage("deployer"), {ObjectType: "TABLE", Role: "web", Privilege: "SELECT"}},
-			want:    []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM "ro";`}},
+			want:    []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.RevokeUsage, Role: "ro"})}},
 		{name: "a default privilege with more than the old type gave",
 			access:  &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
 			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "web", Privilege: "USAGE", WithOption: true}},
-			want:    []string{dropLevel, `REVOKE GRANT OPTION FOR USAGE ON TYPE "level" FROM "web";`, `GRANT USAGE ON TYPE "level" TO "web";`}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.RevokeOption, Role: "web"},
+				pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "default privileges that withhold what the old type gave every role", access: &catalog.TypeAccess{Owner: "deployer"},
 			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "PUBLIC", Privilege: "USAGE", Withheld: true}},
 			want:    []string{dropLevel, `GRANT USAGE ON TYPE "level" TO PUBLIC;`}},
 		{name: "a server that lists no roles", access: &catalog.TypeAccess{Owner: "deployer", Unlisted: true},
 			created: []catalog.CreationPrivilege{typeUsage("ro")}, want: []string{dropLevel}},
+		{name: "a server that runs no such statement in a block", access: &catalog.TypeAccess{Owner: "App", Unlisted: true}, want: []string{dropLevel, `ALTER TYPE "level" OWNER TO "App";`}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -268,6 +302,22 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 			c.Assert(got[len(got)-len(test.want):], qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath pins that the
+// plan says who owned an enum it cannot give back.
+func TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
+		Enums: []catalog.Enum{{Name: "level", Values: []string{"b", "a"}, Access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true}}}}
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, platform.Postgres, runtime))
+
+	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, `-- WARNING: enum level belongs to role "App", and the role that runs this plan may not give it back: `)
+	c.Assert(sql, qt.Not(qt.Contains), "OWNER TO")
 }
 
 // usedDomain is a declaration and a database with the domain d, which a column

@@ -5,7 +5,8 @@ package catalog
 // database keeps standing while a change of those columns would alter what it
 // reads. On SQL Server these are statistics made with CREATE STATISTICS, and
 // views and functions created WITH SCHEMABINDING: the server refuses an ALTER
-// COLUMN of a column one of them reads with Msg 5074.
+// COLUMN of a column one of them reads with Msg 5074. On PostgreSQL they are
+// policies and triggers, whose text does not say which of its names is a column.
 //
 // Nothing compares a dependent and no document records one: the planner of
 // the table's engine reads it to refuse a column change the database would
@@ -20,6 +21,10 @@ type ColumnDependent struct {
 	// Name is the object's name as the engine spells it: a statistics name,
 	// or a view's or function's name qualified by its schema.
 	Name string `json:"name"`
+	// Host is the table a policy or a trigger belongs to, qualified by its schema
+	// as the read qualifies it, which may be another one than Table. Empty for
+	// an object that belongs to no table.
+	Host string `json:"host,omitempty"`
 	// Columns are the table's columns the object reads, each once.
 	Columns []string `json:"columns"`
 }
@@ -43,4 +48,10 @@ const (
 	// ColumnDependentSchemaBoundFunction is a scalar or table-valued function
 	// created WITH SCHEMABINDING that reads the columns.
 	ColumnDependentSchemaBoundFunction ColumnDependentKind = "schema-bound function"
+	// ColumnDependentPolicy is a PostgreSQL row security policy whose conditions
+	// read the columns.
+	ColumnDependentPolicy ColumnDependentKind = "policy"
+	// ColumnDependentTrigger is a PostgreSQL trigger whose UPDATE OF list or WHEN
+	// condition names the columns.
+	ColumnDependentTrigger ColumnDependentKind = "trigger"
 )

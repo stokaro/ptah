@@ -61,9 +61,13 @@ func (s *exclusionState) noteHeldState(views []catalog.ViewParts, privileges []c
 // An object that reads a table's columns and blocks a change of them is
 // outside the description for the same reason, and kept the same way.
 // Statistics are named under their table's schema; a schema-bound view's name
-// carries its own.
+// carries its own. A policy and a trigger are part of the description, which
+// answers for them.
 func (s *exclusionState) noteColumnDependents(dependents []catalog.ColumnDependent) {
 	for _, dependent := range dependents {
+		if dependent.Host != "" {
+			continue
+		}
 		s.matches(string(dependent.Kind), s.nameCandidates(dependent.Schema, dependent.Name)...)
 	}
 }

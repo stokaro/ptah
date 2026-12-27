@@ -393,13 +393,17 @@ func (r *Reader) readSequencesInto(ctx context.Context, schema *catalog.Database
 
 // readPublicationsAndUnmodeled reads the publications, which belong to the
 // whole database rather than to a schema, then the objects of the kinds Ptah
-// does not model, and last what a DROP takes with a view or a routine, which
-// includes the indexes and triggers the reads before it found.
+// does not model, then what reads a column, and last what a DROP takes with a
+// view or a routine, which includes the indexes and triggers the reads before it
+// found.
 func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catalog.Database) error {
 	if err := r.readPublicationObjects(ctx, schema); err != nil {
 		return err
 	}
 	if err := r.readUnmodeledObjects(ctx, schema); err != nil {
+		return err
+	}
+	if err := r.readColumnDependents(ctx, schema); err != nil {
 		return err
 	}
 	return r.readHeldState(ctx, schema)
@@ -2224,6 +2228,13 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			EXISTS (
 				SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid = i.oid
 			) as partition_attached,
+			-- The parent's index it is attached to, as its schema and its name.
+			COALESCE((
+				SELECT json_build_array(parent_schema.nspname, parent.relname)::text FROM pg_inherits inh
+				JOIN pg_class parent ON parent.oid = inh.inhparent
+				JOIN pg_namespace parent_schema ON parent_schema.oid = parent.relnamespace
+				WHERE inh.inhrelid = i.oid
+			), '') as parent_index,
 			` + r.indexHashesFirstKeyExpr() + ` as index_hashes_first_key
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
@@ -2248,7 +2259,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden, &row.keyCollations,
 			&row.includeColumns, &row.method, &row.storageParams, &row.requiredExtensions,
 			&row.comment,
-			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.hashesFirstKey,
+			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.parentIndex, &row.hashesFirstKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan index: %w", err)
@@ -2259,6 +2270,13 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			return nil, err
 		}
 		index.Schema = r.outputSchema(row.schemaName)
+		if row.parentIndex != "" {
+			var parent [2]string
+			if err := json.Unmarshal([]byte(row.parentIndex), &parent); err != nil {
+				return nil, fmt.Errorf("read the parent of index %s: %w", row.indexName, err)
+			}
+			index.ParentIndex = catalog.QualifyTableName(r.outputSchema(parent[0]), parent[1])
+		}
 
 		indexes = append(indexes, index)
 	}
@@ -2326,6 +2344,9 @@ type postgresIndexRow struct {
 	// partitionAttached is the pg_inherits attachment of this index relation
 	// to an index on the partitioned parent.
 	partitionAttached bool
+	// parentIndex is the schema and the name of that index, as a JSON array, and
+	// empty for an index attached to none.
+	parentIndex string
 	// hashesFirstKey reports that the server builds the first key of an index
 	// on this table as a hash key where a statement says nothing; see
 	// indexHashesFirstKeyExpr.
@@ -5547,20 +5568,12 @@ func (r *Reader) readDefaultPrivilegesForSchema(
 // granted privilege, which is the grain aclexplode answers. identity carries
 // the row's grantor, schema and object type.
 //
-// A reserved grantee is left out through [pgreservedrole.Is], the Go spelling of
-// the exclusion every role read renders in SQL, so a default privilege held by
-// a pg_ role is left out of the description exactly as an ordinary grant to it
-// is. The prefix test is a plain one: pgbouncer, pgadmin and pgpool are
-// ordinary user roles and stay. The GRANTOR is not filtered, because the
-// bootstrap superuser is the ordinary grantor of a default privilege --
-// excluding it there would empty this read on a stock server.
+// The description leaves the entries of a reserved grantee out; see
+// [describedDefaults].
 func explodeDefaultPrivileges(identity defaultPrivilegeRow, items []aclitem.Item) []defaultPrivilegeRow {
 	var privileges []defaultPrivilegeRow
 	for _, item := range items {
 		grantee := pgdefaultacl.GranteeName(item)
-		if pgreservedrole.Is(grantee) {
-			continue
-		}
 		for _, privilege := range item.Privileges {
 			entry := identity
 			entry.Grantee = grantee
@@ -5736,8 +5749,32 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return fmt.Errorf("failed to read undescribed default privileges: %w", err)
 	}
-	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, slices.Concat(global, defaultPrivileges))
-	return r.recordDefaultPrivilegeObjects(schema, slices.Concat(global, defaultPrivileges), slices.Concat(undescribed, ownerUndescribed))
+	defaults := slices.Concat(global, defaultPrivileges)
+	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, creationDefaults(defaults))
+	return r.recordDefaultPrivilegeObjects(schema, describedDefaults(defaults), slices.Concat(undescribed, ownerUndescribed))
+}
+
+// creationDefaults are the rows a plan that creates an object again reads. The
+// read of an enum names every role that may use it, a reserved one among them,
+// and so do the defaults of a new type. The read of a grant leaves such a role
+// out, so of any other object the defaults for it stay out as well: a plan
+// would take them for more than the object had.
+func creationDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
+	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool {
+		return row.ObjectType != "TYPES" && pgreservedrole.Is(row.Grantee)
+	})
+}
+
+// describedDefaults are rows without the ones of a reserved grantee, which
+// [pgreservedrole.Is] knows, the Go spelling of the exclusion every role read
+// renders in SQL: a default privilege held by a pg_ role is left out of the
+// description exactly as an ordinary grant to it is. The prefix test is a plain
+// one: pgbouncer, pgadmin and pgpool are ordinary user roles and stay. The
+// GRANTOR is not filtered, because the bootstrap superuser is the ordinary
+// grantor of a default privilege -- excluding it there would empty this read on
+// a stock server.
+func describedDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
+	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool { return pgreservedrole.Is(row.Grantee) })
 }
 
 // readConnectedRole reads the role of the connection and what it may do for
@@ -5869,9 +5906,6 @@ func globalDefaultPrivileges(identity defaultPrivilegeRow, deltas []pgdefaultacl
 	var privileges []defaultPrivilegeRow
 	for _, delta := range deltas {
 		grantee := pgdefaultacl.GranteeName(aclitem.Item{Grantee: delta.Grantee})
-		if pgreservedrole.Is(grantee) {
-			continue
-		}
 		entry := identity
 		entry.Grantee = grantee
 		entry.Privilege = delta.Privilege
