@@ -18,12 +18,7 @@ import (
 // the words anywhere else keeps them.
 func Trailing(tokens []lexer.Token) (end int, withCheck, local bool) {
 	const clauseWords = 4 // WITH, the level, CHECK, OPTION
-	words := make([]int, 0, clauseWords)
-	for i := len(tokens) - 1; i >= 0 && len(words) < clauseWords; i-- {
-		if tokens[i].Type != lexer.TokenWhitespace && tokens[i].Type != lexer.TokenComment {
-			words = append(words, i)
-		}
-	}
+	words := lastWords(tokens, clauseWords)
 	none := len(tokens)
 	if len(words) < 3 || !tokens[words[0]].MatchIdentifierValue("OPTION") || !tokens[words[1]].MatchIdentifierValue("CHECK") {
 		return none, false, false
@@ -58,12 +53,7 @@ func Split(body, dialect string) (query string, withCheck, local bool) {
 // reports whether body ends so.
 func WithoutName(body, dialect string) (unnamed string, named bool) {
 	tokens := tokensOf(body, dialect)
-	words := make([]int, 0, 2) // the name, CONSTRAINT
-	for i := len(tokens) - 1; i >= 0 && len(words) < cap(words); i-- {
-		if tokens[i].Type != lexer.TokenWhitespace && tokens[i].Type != lexer.TokenComment {
-			words = append(words, i)
-		}
-	}
+	words := lastWords(tokens, 2) // the name, CONSTRAINT
 	if len(words) < 2 || !tokens[words[1]].MatchIdentifierValue("CONSTRAINT") {
 		return body, false
 	}
@@ -71,6 +61,20 @@ func WithoutName(body, dialect string) (unnamed string, named bool) {
 		return body, false
 	}
 	return strings.TrimSpace(body[:tokens[words[1]].Start]), true
+}
+
+// lastWords are the indexes of the last tokens of a query, at most count of
+// them, the last one first. White space, comments and the semicolon a source
+// may keep behind the query are not among them.
+func lastWords(tokens []lexer.Token, count int) []int {
+	words := make([]int, 0, count)
+	for i := len(tokens) - 1; i >= 0 && len(words) < count; i-- {
+		if tokens[i].Type == lexer.TokenWhitespace || tokens[i].Type == lexer.TokenComment || len(words) == 0 && tokens[i].Value == ";" {
+			continue
+		}
+		words = append(words, i)
+	}
+	return words
 }
 
 func tokensOf(body, dialect string) []lexer.Token {
