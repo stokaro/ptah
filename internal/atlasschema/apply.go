@@ -50,6 +50,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/routineloss"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemamode"
@@ -1022,6 +1023,7 @@ func reviewApplyDiff(
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	viewrename.Report(opts.Diagnostics, diff, info.Dialect)
+	routineloss.Report(opts.Diagnostics, diff, info.Dialect)
 	return nil
 }
 

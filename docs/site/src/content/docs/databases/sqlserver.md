@@ -1915,9 +1915,19 @@ and `@amount DECIMAL(10,2)` compare as the same parameter. Another name of the
 same type compares as that type, such as `INTEGER` for `int`, `datetime2(7)` for
 `datetime2` and `OUT` for `OUTPUT`, and a type written without its schema as the
 one of that name the database holds. A statement keeps the text of the
-declaration. Parameter names, order, type dimensions, `OUTPUT` and `READONLY`
-remain significant, and so does the result of a multi-statement table-valued
-function, `RETURNS @rows TABLE (...)`.
+declaration. Parameter names, order, type dimensions, defaults, `OUTPUT` and
+`READONLY` remain significant, and so does the result of a multi-statement
+table-valued function, `RETURNS @rows TABLE (...)`.
+
+A parameter's default, such as `@days int = 7`, is read from the text of the
+routine, because `sys.parameters` does not hold it. Two defaults are the same
+when their text is, so `'x'` and `N'x'` differ.
+
+When a plan replaces a routine that holds a default, `OUTPUT`, `READONLY`, a
+type size or a result table the declaration leaves out, the command writes a
+warning with the routine and the parameter. A description written by an earlier
+version of Ptah can lack any of them. Inspect the database again before you
+apply such a file, or the plan removes them.
 
 The options Ptah keeps are read from a SQL schema file and from a connected
 database, compared, and planned. A routine whose options change is replaced

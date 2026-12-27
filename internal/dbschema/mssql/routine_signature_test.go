@@ -91,3 +91,28 @@ func TestReader_ReadsTheResultTableOfAFunction(t *testing.T) {
 		})
 	}
 }
+
+// TestReader_ReadsTheDefaultOfAParameter reads the default a routine's
+// definition states, which sys.parameters does not hold. SQL Server 2019 and
+// 2022 keep each header as written.
+func TestReader_ReadsTheDefaultOfAParameter(t *testing.T) {
+	number := []driver.Value{"dbo", "r", int64(1), "@a", "int", int64(4), int64(10), int64(0), "", false, false, false}
+	text := []driver.Value{"dbo", "r", int64(2), "@b", "varchar", int64(20), int64(0), int64(0), "", true, false, false}
+	tests := []struct{ name, objectType, definition, want string }{
+		{name: "a procedure", objectType: "P ", want: "@a int = 5, @b varchar(20) output",
+			definition: "CREATE PROCEDURE dbo.r @a int = 5, @b varchar(20) OUTPUT AS SELECT @a"},
+		{name: "a string with a comma, and a word behind it", objectType: "P ", want: "@a int = -1, @b varchar(20) = 'x, AS y' output",
+			definition: "CREATE PROCEDURE dbo.r (@A AS int=-1, @b varchar(20) /* = 7, */ = 'x, AS y' OUTPUT) WITH RECOMPILE AS SELECT @a"},
+		{name: "a function", objectType: "FN", want: "@a int, @b varchar(20) = NULL output",
+			definition: "CREATE FUNCTION dbo.r (@a int, @b varchar(20) = NULL) RETURNS int AS BEGIN DECLARE @a2 int = 5; RETURN @a END"},
+		{name: "none in the header", objectType: "P ", want: "@a int, @b varchar(20) output",
+			definition: "CREATE PROCEDURE dbo.r @a int, @b varchar(20) OUTPUT AS DECLARE @a2 int = 5, @b2 int = 6; SELECT @a"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			routine := readRoutine(c, answeringRoutine(test.objectType, test.definition, number, text))
+			c.Assert(routine.Parameters, qt.Equals, test.want)
+		})
+	}
+}

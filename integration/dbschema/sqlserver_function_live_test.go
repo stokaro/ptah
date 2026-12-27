@@ -151,21 +151,20 @@ func TestSQLServerLiveFunctionRefusesWhatTheRendererDeclines(t *testing.T) {
 		c.Assert(execErr, qt.IsNil)
 	})
 
-	t.Run("a parameter default is accepted and then unreadable", func(t *testing.T) {
+	t.Run("a parameter default is read from the definition", func(t *testing.T) {
 		c := qt.New(t)
 
 		_, execErr := conn.ExecContext(ctx,
 			"CREATE FUNCTION "+quoted+".fn_default(@a int, @b varchar(50) = 'x') RETURNS int AS BEGIN RETURN @a; END")
 		c.Assert(execErr, qt.IsNil)
 
-		// This is why the renderer refuses the shape rather than emitting it:
-		// the engine takes the default and the catalog does not report it, so a
-		// function created with one differs from its own declaration forever.
+		// sys.parameters reports no default of a T-SQL routine, so without the
+		// one its definition states the function would differ from its own
+		// declaration on every run.
 		live, readErr := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
 		c.Assert(readErr, qt.IsNil)
 		defaulted := sqlServerFunctionNamed(live.Functions, "fn_default")
-		c.Assert(defaulted.Parameters, qt.Equals, "@a int, @b varchar(50)")
-		c.Assert(defaulted.Parameters, qt.Not(qt.Contains), "'x'")
+		c.Assert(defaulted.Parameters, qt.Equals, "@a int, @b varchar(50) = 'x'")
 	})
 }
 

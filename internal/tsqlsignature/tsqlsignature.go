@@ -108,6 +108,8 @@ func name(parameter []string) (string, []string) {
 // signatureType is the type at the start of a declaration and what follows it.
 type signatureType struct {
 	schema, name string
+	// bare says that the declaration names the type without a size.
+	bare bool
 	// rest is what a parameter states behind its type, OUTPUT as one word.
 	rest []string
 }
@@ -134,7 +136,7 @@ func readType(declaration []string) signatureType {
 			}
 		}
 	}
-	read := signatureType{schema: unquoted(schema), name: unquoted(spelled), rest: make([]string, 0, len(declaration)-at)}
+	read := signatureType{schema: unquoted(schema), name: unquoted(spelled), bare: !strings.Contains(spelled, "("), rest: make([]string, 0, len(declaration)-at)}
 	if strings.EqualFold(read.schema, "sys") {
 		read.schema = ""
 	}
@@ -218,4 +220,91 @@ func sameWords(left, right []string) bool {
 // quoted reports a string, a string with the N prefix, or a name in quotes.
 func quoted(word string) bool {
 	return strings.ContainsAny(word, `'"[`)
+}
+
+// Dropped is something a held signature states and a declared one leaves out.
+type Dropped struct {
+	// Parameter is the parameter's name as held, and empty for the result.
+	Parameter string
+	// Attribute is what is left out, such as OUTPUT or "the default 5".
+	Attribute string
+}
+
+// DroppedParameters is what the parameters of held state and the ones of the
+// same name in declared leave out: OUTPUT, READONLY, the default, the size of
+// the type, and the CURSOR VARYING of a parameter declared as an int, the type
+// the catalog gives a cursor. A parameter whose type changes in another way is a
+// change of its own and is not among them.
+func DroppedParameters(declared, held string) []Dropped {
+	stated := make(map[string]signatureType)
+	for _, parameter := range split(declared) {
+		parameterName, rest := name(parameter)
+		stated[strings.ToLower(parameterName)] = readType(rest)
+	}
+	var dropped []Dropped
+	for _, parameter := range split(held) {
+		parameterName, rest := name(parameter)
+		before := readType(rest)
+		after, found := stated[strings.ToLower(parameterName)]
+		if !found {
+			continue
+		}
+		for _, attribute := range before.leftOutBy(after) {
+			dropped = append(dropped, Dropped{Parameter: parameterName, Attribute: attribute})
+		}
+	}
+	return dropped
+}
+
+// DroppedResult is the result table of held, the columns a multi-statement
+// function fills, where declared names no more than a table.
+func DroppedResult(declared, held string) []Dropped {
+	left, right := words(declared), words(held)
+	if len(left) != 1 || !strings.EqualFold(left[0], "table") || len(right) == 0 || !strings.HasPrefix(right[0], "@") {
+		return nil
+	}
+	return []Dropped{{Attribute: "its result table " + strings.TrimSpace(held)}}
+}
+
+// leftOutBy names what t states and after, the same parameter in another
+// signature, does not.
+func (t signatureType) leftOutBy(after signatureType) []string {
+	var attributes []string
+	if !t.same(after) {
+		base, size, _ := strings.Cut(t.name, "(")
+		afterBase, _, _ := strings.Cut(after.name, "(")
+		switch {
+		case strings.EqualFold(t.name, "CURSOR VARYING") && strings.EqualFold(after.name, "INT"):
+			attributes = append(attributes, "CURSOR VARYING")
+		case size != "" && after.bare && strings.EqualFold(base, afterBase):
+			attributes = append(attributes, "the size ("+size)
+		default:
+			return nil
+		}
+	}
+	value, others := defaultOf(t.rest)
+	afterValue, afterOthers := defaultOf(after.rest)
+	if value != "" && afterValue == "" {
+		attributes = append(attributes, "the default "+value)
+	}
+	for _, word := range others {
+		if !slices.ContainsFunc(afterOthers, func(other string) bool { return strings.EqualFold(word, other) }) {
+			attributes = append(attributes, strings.ToUpper(word))
+		}
+	}
+	return attributes
+}
+
+// defaultOf splits the default from the words behind a type, and returns the
+// words beside it.
+func defaultOf(rest []string) (value string, others []string) {
+	at := slices.Index(rest, "=")
+	if at < 0 {
+		return "", rest
+	}
+	end := at + 1
+	for end < len(rest) && !strings.EqualFold(rest[end], "OUTPUT") && !strings.EqualFold(rest[end], "READONLY") {
+		end++
+	}
+	return strings.Join(rest[at+1:end], ""), slices.Concat(rest[:at], rest[end:])
 }

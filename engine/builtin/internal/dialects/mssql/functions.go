@@ -66,18 +66,6 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			"--   If this body is T-SQL, declare language=\"sql\" or no language.")
 		return nil
 	}
-	// A parameter default is accepted by the engine and then invisible to
-	// everyone. sys.parameters reports has_default_value = 0 for
-	// `@b varchar(50) = 'x'` -- SQL Server records defaults for CLR parameters
-	// only -- so the reader cannot see it, and a function created with one
-	// would be reported as differing from its own declaration on every run.
-	// Naming it and creating nothing is the only answer that does not lie.
-	if parameterCarriesDefault(node.Parameters) {
-		r.w.WriteLinef("-- SQLSERVER: %s %q declares a parameter default, which the catalog does not "+
-			"report back, so it would be replanned on every run; it is not created.",
-			routineWord(node), node.Name)
-		return nil
-	}
 	clause, err := withClause(node)
 	if err != nil {
 		return err
@@ -187,26 +175,6 @@ func (r *Renderer) renderDropFunction(node *ast.DropFunctionNode) error {
 	}
 	r.w.WriteLinef("%s %s%s;", statement, guard, escapeQualifiedIdentifier(node.Name))
 	return nil
-}
-
-// parameterCarriesDefault reports whether a declared parameter list assigns a
-// default to any argument.
-//
-// It is a shape test, not a parser: an `=` outside quotes is enough, because
-// the parameter list has no other use for one.
-func parameterCarriesDefault(parameters string) bool {
-	inQuote := false
-	for i := 0; i < len(parameters); i++ {
-		switch parameters[i] {
-		case '\'':
-			inQuote = !inQuote
-		case '=':
-			if !inQuote {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // routineWord names the object a diagnostic is about, so a message on a

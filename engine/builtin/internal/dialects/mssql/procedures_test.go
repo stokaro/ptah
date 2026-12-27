@@ -94,3 +94,13 @@ func TestRenderer_DropUsesTheMatchingVerb(t *testing.T) {
 	c.Assert(procedureSQL, qt.Contains, "DROP PROCEDURE IF EXISTS [dbo].[p_report];")
 	c.Assert(functionSQL, qt.Contains, "DROP FUNCTION IF EXISTS [dbo].[f_add];")
 }
+
+// TestRenderer_WritesAParameterDefault keeps the default a declaration states.
+// Without its CREATE, a plan that replaces the routine would only drop it.
+func TestRenderer_WritesAParameterDefault(t *testing.T) {
+	c := qt.New(t)
+
+	sql := renderProcedure(c, "@days int = 7, @label nvarchar(9) = N'a, b' output", "SELECT @days")
+
+	c.Assert(sql, qt.Contains, "CREATE OR ALTER PROCEDURE [dbo].[p_report] @days int = 7, @label nvarchar(9) = N'a, b' output\nAS\nSELECT @days;")
+}

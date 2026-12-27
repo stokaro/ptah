@@ -19,19 +19,28 @@ import (
 // The quoting rules are PostgreSQL's, read by the lexer the statement splitter
 // uses: single-quoted strings with or without the E prefix, dollar quotes and
 // double-quoted identifiers. A comment is kept as written too.
+//
+// The N in front of a string keeps its case, since SQL Server takes N'x' and
+// answers "Incorrect syntax near 'x'" to n'x'.
 func lowerOutsideQuotes(text string) string {
 	scanner := lexer.NewLexerWithOptions(text, postgresQuoting)
 	var folded strings.Builder
 	folded.Grow(len(text))
+	word := ""
 	for {
 		token := scanner.NextToken()
+		if word != "N" || !strings.HasPrefix(token.Value, "'") {
+			word = strings.ToLower(word)
+		}
+		folded.WriteString(word)
+		word = ""
 		switch token.Type {
 		case lexer.TokenEOF:
 			return folded.String()
 		case lexer.TokenString, lexer.TokenComment:
 			folded.WriteString(token.Value)
 		default:
-			folded.WriteString(strings.ToLower(token.Value))
+			word = token.Value
 		}
 	}
 }

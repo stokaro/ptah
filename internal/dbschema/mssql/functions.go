@@ -20,9 +20,8 @@ import (
 // and explicit INLINE settings come from the stored definition. A routine
 // whose options cannot be preserved is refused before comparison.
 //
-// SQL Server records parameter defaults in sys.parameters for CLR routines
-// only. The renderer refuses defaults in T-SQL routines because a declaration
-// with one cannot converge against that catalog signature.
+// The default of a parameter comes from the stored definition too; see
+// [parameterDefaults].
 func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) {
 	parameters, returns, err := r.readRoutineSignatures(ctx)
 	if err != nil {
@@ -72,7 +71,7 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 			Name:       name,
 			Kind:       routineKind(objectType),
 			Schema:     r.outputSchema(schema),
-			Parameters: parameters[key],
+			Parameters: parameterList(parameters[key], definition),
 			// A procedure returns nothing, and sys.parameters reports no
 			// return row for one, so asking functionReturns would produce the
 			// empty string by accident rather than by decision.

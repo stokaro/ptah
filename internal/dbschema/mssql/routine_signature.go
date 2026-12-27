@@ -3,6 +3,7 @@ package mssql
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -11,9 +12,33 @@ import (
 	"ptah.run/internal/sqlident"
 )
 
-// readRoutineSignatures builds the parameter list and the return type of every
+// routineParameter is one parameter of a routine as the catalog reports it.
+type routineParameter struct {
+	name, typeName string
+	// modifiers are the words behind the type and the default, output and
+	// readonly.
+	modifiers string
+}
+
+// parameterList is the parameters of a routine as a declaration writes them.
+// definition is the statement text of the routine, which alone states a
+// default: sys.parameters holds one for a CLR routine only.
+func parameterList(parameters []routineParameter, definition string) string {
+	defaults := parameterDefaults(definition)
+	list := make([]string, len(parameters))
+	for i, parameter := range parameters {
+		list[i] = parameter.name + " " + parameter.typeName
+		if value, stated := defaults[strings.ToLower(parameter.name)]; stated {
+			list[i] += " = " + value
+		}
+		list[i] += parameter.modifiers
+	}
+	return strings.Join(list, ", ")
+}
+
+// readRoutineSignatures builds the parameters and the return type of every
 // function, from the catalog rather than from the statement text.
-func (r *Reader) readRoutineSignatures(ctx context.Context) (parameters, returns map[routineKey]string, err error) {
+func (r *Reader) readRoutineSignatures(ctx context.Context) (parameters map[routineKey][]routineParameter, returns map[routineKey]string, err error) {
 	query := `
 		SELECT s.name, o.name, p.parameter_id, ISNULL(p.name, ''), t.name,
 			   p.max_length, p.precision, p.scale,
@@ -33,7 +58,7 @@ func (r *Reader) readRoutineSignatures(ctx context.Context) (parameters, returns
 	}
 	defer rows.Close()
 
-	arguments := make(map[routineKey][]string)
+	parameters = make(map[routineKey][]routineParameter)
 	returns = make(map[routineKey]string)
 	for rows.Next() {
 		var schema, name, parameterName, typeName, typeSchema string
@@ -58,21 +83,17 @@ func (r *Reader) readRoutineSignatures(ctx context.Context) (parameters, returns
 			returns[key] = rendered
 			continue
 		}
+		var modifiers string
 		if output {
-			rendered += " output"
+			modifiers += " output"
 		}
 		if readOnly {
-			rendered += " readonly"
+			modifiers += " readonly"
 		}
-		arguments[key] = append(arguments[key], parameterName+" "+rendered)
+		parameters[key] = append(parameters[key], routineParameter{name: parameterName, typeName: rendered, modifiers: modifiers})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
-	}
-
-	parameters = make(map[routineKey]string, len(arguments))
-	for key, list := range arguments {
-		parameters[key] = strings.Join(list, ", ")
 	}
 	return parameters, returns, nil
 }
@@ -128,4 +149,64 @@ func resultTable(definition string) string {
 		}
 	}
 	return "table"
+}
+
+// headerEnds are the words that end a parameter list written without
+// parentheses, and headerModifiers the ones behind a parameter's default.
+var (
+	headerEnds      = []string{"AS", "WITH", "FOR", "RETURNS"}
+	headerModifiers = []string{"OUTPUT", "OUT", "READONLY"}
+)
+
+// parameterDefaults is the default each parameter of a routine states in the
+// routine's definition, as written there, by the parameter's name in lower
+// case. The header is read as T-SQL tokens, so a comma or a word in a comment
+// or a string ends nothing. A default is a constant, NULL or a bare word.
+func parameterDefaults(definition string) map[string]string {
+	var tokens []lexer.Token
+	scanner := lexer.NewLexerWithOptions(definition, dialectlexer.Options(platform.SQLServer))
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
+			tokens = append(tokens, token)
+		}
+	}
+	defaults := make(map[string]string)
+	// listDepth is the depth the parameters stand at: one in parentheses, which
+	// a function needs and a procedure may write, and zero without them.
+	depth, listDepth, name, from := 0, -1, "", -1
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		word := func(words []string) bool { return slices.ContainsFunc(words, token.MatchIdentifierValue) }
+		if token.MatchOperatorValue("(") {
+			depth++
+			continue
+		}
+		if token.MatchOperatorValue(")") {
+			depth--
+		}
+		listed := listDepth >= 0 && depth <= listDepth
+		ends := listed && (depth < listDepth || word(headerEnds))
+		if from >= 0 && (ends || listed && (token.MatchOperatorValue(",") || word(headerModifiers))) {
+			defaults[name] = definition[from:tokens[i-1].End]
+			from = -1
+		}
+		switch {
+		case ends, listDepth < 0 && word(headerEnds):
+			return defaults
+		case from < 0 && strings.HasPrefix(token.Value, "@") && (listDepth < 0 || depth == listDepth):
+			listDepth = depth
+			name = token.Value
+			if name == "@" && i+1 < len(tokens) {
+				i++
+				name += tokens[i].Value
+			}
+			name = strings.ToLower(name)
+			if i+1 < len(tokens) && tokens[i+1].MatchIdentifierValue("AS") {
+				i++
+			}
+		case from < 0 && listed && token.MatchOperatorValue("=") && i+1 < len(tokens):
+			from = tokens[i+1].Start
+		}
+	}
+	return defaults
 }

@@ -104,3 +104,38 @@ func TestSameResult_ReadsAStringAsWritten(t *testing.T) {
 		})
 	}
 }
+
+// TestDroppedParameters reads what a declared list leaves out of the held one.
+func TestDroppedParameters(t *testing.T) {
+	type dropped = tsqlsignature.Dropped
+	for _, row := range []struct {
+		declared, held string
+		want           []dropped
+	}{
+		{declared: "@A int, @b int", held: "@a int, @b int output", want: []dropped{{Parameter: "@b", Attribute: "OUTPUT"}}},
+		{declared: "@a varchar(9)", held: "@a varchar(9) = N'x, y' output", want: []dropped{{Parameter: "@a", Attribute: "the default N'x, y'"}, {Parameter: "@a", Attribute: "OUTPUT"}}},
+		{declared: "@a int output", held: "@a int = -5 output", want: []dropped{{Parameter: "@a", Attribute: "the default -5"}}},
+		{declared: "@ids id_list", held: "@ids [dbo].[id_list] readonly", want: []dropped{{Parameter: "@ids", Attribute: "READONLY"}}},
+		{declared: "@t time, @o datetimeoffset", held: "@t time(0), @o datetimeoffset(3)",
+			want: []dropped{{Parameter: "@t", Attribute: "the size (0)"}, {Parameter: "@o", Attribute: "the size (3)"}}},
+		{declared: "@c int", held: "@c cursor varying output", want: []dropped{{Parameter: "@c", Attribute: "CURSOR VARYING"}, {Parameter: "@c", Attribute: "OUTPUT"}}},
+		{declared: "@t time(3)", held: "@t time(0)"},
+		{declared: "@a bigint", held: "@a int = 5 output"},
+		{declared: "@a int = 6", held: "@a int = 5"},
+		{declared: "@a int", held: "@a int, @b int output"},
+	} {
+		t.Run(row.declared+" beside "+row.held, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(tsqlsignature.DroppedParameters(row.declared, row.held), qt.DeepEquals, row.want)
+		})
+	}
+}
+
+// TestDroppedResult reads what a declared result leaves out of the held one.
+func TestDroppedResult(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(tsqlsignature.DroppedResult("TABLE", "@r TABLE (x int)"), qt.DeepEquals, []tsqlsignature.Dropped{{Attribute: "its result table @r TABLE (x int)"}})
+	c.Assert(tsqlsignature.DroppedResult("@r TABLE (x bigint)", "@r TABLE (x int)"), qt.IsNil)
+	c.Assert(tsqlsignature.DroppedResult("table", "table"), qt.IsNil)
+	c.Assert(tsqlsignature.DroppedResult("int", "bigint"), qt.IsNil)
+}

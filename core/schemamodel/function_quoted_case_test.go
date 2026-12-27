@@ -22,6 +22,7 @@ func TestFunctionCanonicalize_KeepsQuotedCase(t *testing.T) {
 		{name: "a string literal", parameters: "A INTEGER, B TEXT DEFAULT 'X'", want: "a integer, b text default 'X'"},
 		{name: "a doubled quote inside a literal", parameters: "B TEXT = 'IT''S'", want: "b text = 'IT''S'"},
 		{name: "an escape string", parameters: `B TEXT DEFAULT E'IT\'S'`, want: `b text default E'IT\'S'`},
+		{name: "a national string", parameters: "@A NVARCHAR(9) = N'X', @N INT = N", want: "@a nvarchar(9) = N'X', @n int = n"},
 		{name: "a dollar-quoted string", parameters: "B TEXT DEFAULT $$X$$", want: "b text default $$X$$"},
 		{name: "a tagged dollar quote", parameters: "B TEXT DEFAULT $Q$X$Q$", want: "b text default $Q$X$Q$"},
 		{name: "a quoted parameter name", parameters: `"Label" TEXT, "B""C" INT`, want: `"Label" text, "B""C" int`},

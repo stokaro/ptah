@@ -2885,6 +2885,9 @@ func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
 	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
 		return err
 	}
+	if err := p.refuseDropWithoutCreate(diff); err != nil {
+		return err
+	}
 	return p.refuseSequenceRetyping(diff)
 }
 

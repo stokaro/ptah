@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/routineloss"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemamode"
@@ -1018,6 +1019,7 @@ func diffResolvedStates(
 	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, compared.KeptTablesDeclared)
 	viewrename.Report(opts.Diagnostics, compared, dialect)
+	routineloss.Report(opts.Diagnostics, compared, dialect)
 	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err

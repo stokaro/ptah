@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/routineloss"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -415,6 +416,7 @@ func writeComparison(
 	undecidednote.Report(ctx, errOut, undecided, "the database", "the desired schema")
 	reportSkipped(errOut, diff)
 	viewrename.Report(errOut, diff, dialect)
+	routineloss.Report(errOut, diff, dialect)
 	categories := diffreport.CategoriesFor(diff, dialect)
 	switch {
 	case len(categories) == 0 && (!undecided.Empty() || columnsUndecided(diff)):
