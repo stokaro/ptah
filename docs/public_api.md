@@ -4640,6 +4640,11 @@ copies a finalized `Database` and expects to finalize or merge the copy again
 must preserve `EmbeddedSources`; dropping it can discard the source declarations
 behind materialized `GeneratedFromEmbedded` fields.
 
+`schemamodel.Merge` rejects columns whose struct has no table, view, or
+embedding in the assembled database. `schemamodel.ValidateFieldHosts` applies
+the same check to a database assembled in memory. Rendering and comparison
+check this before using the declaration.
+
 `core/platform/capability.MySQL80` was intentionally removed after `v0.1.2`.
 The name implied one capability set for every MySQL 8.0 release even though
 generic `DROP CONSTRAINT` support starts at MySQL 8.0.19, and MySQL 8.4 changes

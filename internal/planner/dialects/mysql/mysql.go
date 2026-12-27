@@ -2761,6 +2761,9 @@ func (p *Planner) handleEnumRemovals(result []ast.Node, diff *difftypes.SchemaDi
 // other than SQL Server, a change of a serial column's sequence, and, on
 // Oracle, a collation change on a column an index, key or CHECK uses.
 func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
+	if err := schemaprecondition.RefuseGeneratedKindChanges(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseIndexChangesInPlace(p.targetDialect(), diff); err != nil {
 		return err
 	}

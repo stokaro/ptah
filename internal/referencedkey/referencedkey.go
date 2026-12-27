@@ -191,7 +191,7 @@ func tableHasIndexedKey(database schemamodel.Database, table schemamodel.Table, 
 }
 
 func allDatabaseFields(database schemamodel.Database) []schemamodel.Field {
-	return schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields)
+	return schemaprep.FieldsWithEmbeddedMaterializations(&database)
 }
 
 func isColumnPrefix(keyColumns, referencedColumns []string) bool {

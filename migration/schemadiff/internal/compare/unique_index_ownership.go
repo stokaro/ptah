@@ -1,12 +1,40 @@
 package compare
 
 import (
+	"slices"
+	"strings"
+
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/indexscope"
 )
+
+// WithIndexOwnedUniqueKeys exposes the complete representation to comparison
+// when a target reports a unique key alongside a lossy constraint row.
+func WithIndexOwnedUniqueKeys(database *catalog.Database, semantics identifier.Semantics, rules schemacomparison.Indexes) *catalog.Database {
+	keyRules, ok := rules.(schemacomparison.UniqueKeyIndexes)
+	if !ok {
+		return database
+	}
+	owned := make(map[tableMemberKey]bool)
+	for _, index := range database.Indexes {
+		if index.IsUnique && !index.IsPrimary && keyRules.NeedsIndexKeyParts(index) {
+			owned[newTableMemberKey(index.QualifiedTableName(), index.Name, semantics)] = true
+		}
+	}
+	if len(owned) == 0 {
+		return database
+	}
+	copy := *database
+	copy.Constraints = slices.DeleteFunc(slices.Clone(database.Constraints), func(key catalog.Constraint) bool {
+		return strings.EqualFold(key.Type, "UNIQUE") &&
+			owned[newTableMemberKey(key.QualifiedTableName(), key.Name, semantics)]
+	})
+	return &copy
+}
 
 // generatedIndexIdentities is the identity of every index the desired state
 // declares, in the same key space the database index pool uses. It exists so

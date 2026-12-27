@@ -35,6 +35,7 @@ table, the key column(s) that identify a row, and a YAML file holding the desire
 rows:
 
 ```go
+//ptah:schema:table name="countries"
 //ptah:schema:data table="countries" key="code" file="countries.yaml"
 type Country struct {
     //ptah:schema:field name="code" type="VARCHAR(2)" primary="true"

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
@@ -32,6 +33,7 @@ import (
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
+	"ptah.run/internal/viewcheck"
 )
 
 // Renderer provides MySQL-like-specific SQL rendering
@@ -112,7 +114,7 @@ func (r *Renderer) renderDefaultLiteral(column *ast.ColumnNode) string {
 	value := strings.TrimSpace(column.Default.Value)
 	// A default already in its quotes, as a schema file writes one, is held in
 	// the default sql_mode's spelling.
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
+	if defaultlit.IsEscapedQuotedString(value) {
 		return mysqlrender.RespellStrings(value, r.caps)
 	}
 	if literal, ok := renderBooleanDefaultLiteral(column.Type, value); ok {
@@ -122,6 +124,89 @@ func (r *Renderer) renderDefaultLiteral(column *ast.ColumnNode) string {
 		return r.escapeValue(column.Default.Value)
 	}
 	return column.Default.Value
+}
+
+// columnDefaultSQL selects the DEFAULT grammar after the declaration has
+// been quoted, so a literal on a MySQL TEXT or JSON column can be wrapped
+// as one expression without changing its value.
+func (r *Renderer) columnDefaultSQL(column *ast.ColumnNode) (string, error) {
+	if column.Default == nil {
+		return "", nil
+	}
+	value := sqlqualifier.QualifiedSequences(column.Default.Expression, r.dialect, r.tableDatabase)
+	literal := column.Default.HasLiteral()
+	if literal {
+		value = r.renderDefaultLiteral(column)
+	}
+	if strings.TrimSpace(value) == "" {
+		return "", nil
+	}
+	if r.dialect != platform.MySQL {
+		if literal {
+			return value, nil
+		}
+		return renderDefaultExpression(column.Type, value), nil
+	}
+	if mysqlBareDefault(column.Type, value, r.caps) {
+		return value, nil
+	}
+	if !r.caps.Has(capability.ExpressionDefaults) {
+		return "", fmt.Errorf("%w: MySQL column %q requires expression defaults (MySQL 8.0.13 or later)",
+			ptaherr.ErrUnsupportedFeature, column.Name)
+	}
+	if normalize.Expression(value) != strings.TrimSpace(value) {
+		return value, nil
+	}
+	return "(" + strings.TrimSpace(value) + ")", nil
+}
+
+// mysqlBareDefault recognizes literals MySQL can take directly and its
+// DATETIME/TIMESTAMP CURRENT_TIMESTAMP exception.
+func mysqlBareDefault(columnType, value string, caps capability.Capabilities) bool {
+	value = strings.TrimSpace(value)
+	if isMySQLNullDefault(value) {
+		return true
+	}
+	base, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(columnType)), "(")
+	base = strings.TrimSpace(base)
+	if strings.HasSuffix(base, "text") || strings.HasSuffix(base, "blob") || base == "json" ||
+		slices.Contains(mysqlSpatialTypes, base) {
+		return false
+	}
+	quoted := defaultlit.IsEscapedQuotedString(value)
+	if caps.Has(capability.NoBackslashEscapes) {
+		quoted = defaultlit.IsQuotedString(value)
+	}
+	return defaultlit.IsPlainNumber(value) || quoted || defaultlit.IsBinaryString(value) || strings.EqualFold(value, "TRUE") || strings.EqualFold(value, "FALSE") ||
+		((base == "timestamp" || base == "datetime") && mysqlCurrentTimestampDefault(value))
+}
+
+var mysqlSpatialTypes = []string{
+	"geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geometrycollection",
+}
+
+func mysqlCurrentTimestampDefault(value string) bool {
+	value = strings.Join(strings.Fields(strings.ToUpper(value)), " ")
+	current, update, hasUpdate := strings.Cut(value, " ON UPDATE ")
+	return isMySQLCurrentTimestamp(current) && (!hasUpdate || isMySQLCurrentTimestamp(update))
+}
+
+func isMySQLCurrentTimestamp(value string) bool {
+	name, arguments, hasArguments := strings.Cut(value, "(")
+	if hasArguments {
+		precision, closed := strings.CutSuffix(strings.TrimSpace(arguments), ")")
+		if !closed || strings.Trim(strings.TrimSpace(precision), "0123456789") != "" {
+			return false
+		}
+	}
+	switch name {
+	case "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP":
+		return true
+	case "NOW":
+		return hasArguments
+	default:
+		return false
+	}
 }
 
 func renderBooleanDefaultLiteral(columnType, value string) (string, bool) {
@@ -679,7 +764,9 @@ func (r *Renderer) recordLostIndexProperties(node *ast.IndexNode) {
 	// declared subset. On a unique index that changes which rows the server
 	// accepts, which is why it is reported rather than left to the reader to
 	// notice.
-	r.sink.RecordLostProperty(renderdiag.IndexKind, node.Name, renderdiag.ConditionProperty, node.Condition)
+	if omission, ok := renderdiag.OmittedIndexPredicate(r.dialect, node.Name, node.Condition); ok {
+		r.sink.Record(omission)
+	}
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
 	r.recordLostOperatorClasses(node)
@@ -829,19 +916,10 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	// A view named with its database is created in a session over a whole
 	// server, which selects no database, and the server resolves the body's
 	// relations when it creates the view.
-	body := sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name))
-	if node.WithCheck {
-		// The check option is part of the statement the body ends, so a
-		// body that keeps a closing semicolon would leave the clause a
-		// statement of its own.
-		body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
-	}
+	body, check := viewcheck.SQL(sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name)), node.WithCheck, node.LocalCheck)
 	r.w.WriteLine(body)
-	switch {
-	case node.WithCheck && node.LocalCheck:
-		r.w.WriteLine("WITH LOCAL CHECK OPTION")
-	case node.WithCheck:
-		r.w.WriteLine("WITH CHECK OPTION")
+	if check != "" {
+		r.w.WriteLine(check)
 	}
 	r.w.WriteLine(";")
 	return nil
@@ -1049,7 +1127,8 @@ func (r *Renderer) renderColumn(column *ast.ColumnNode) (string, error) {
 
 	parts = r.appendColumnMainClauses(parts, column)
 	parts = r.appendColumnComment(parts, column)
-	return r.renderColumnTail(parts, column), nil
+	parts, err := r.appendColumnTail(parts, column)
+	return strings.Join(parts, " "), err
 }
 
 // writeSetComment renders a table's comment transition, which MySQL and MariaDB
@@ -1118,17 +1197,24 @@ func (r *Renderer) appendColumnComment(parts []string, column *ast.ColumnNode) [
 func (r *Renderer) appendColumnMainClauses(parts []string, column *ast.ColumnNode) []string {
 	if column.GeneratedExpression != "" {
 		parts = append(parts, renderGeneratedColumn(column))
-		return appendMySQLColumnConstraints(parts, column)
+		implicit := r.dialect == platform.MariaDB
+		if implicit && !column.Nullable {
+			r.sink.Record(renderdiag.Omission{
+				Reason: renderdiag.ReasonUnsupported, Kind: "column", Name: column.Name,
+				Property: "nullability", Detail: "NOT NULL",
+			})
+		}
+		return appendMySQLColumnConstraints(parts, column, implicit)
 	}
 
-	parts = appendMySQLColumnConstraints(parts, column)
+	parts = appendMySQLColumnConstraints(parts, column, false)
 	if column.AutoInc {
 		parts = append(parts, r.renderAutoIncrement())
 	}
 	return parts
 }
 
-func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode) []string {
+func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode, implicitNullability bool) []string {
 	if column.Primary {
 		parts = append(parts, "PRIMARY KEY")
 		// And UNIQUE beside it when the column carries both. An `else` here
@@ -1152,10 +1238,10 @@ func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode) []stri
 		}
 		return parts
 	}
-	if !column.Nullable {
+	if !implicitNullability && !column.Nullable {
 		parts = append(parts, "NOT NULL")
 	}
-	if column.Nullable && column.ExplicitNull {
+	if !implicitNullability && column.Nullable && column.ExplicitNull {
 		parts = append(parts, "NULL")
 	}
 	if column.Unique {
@@ -1164,20 +1250,11 @@ func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode) []stri
 	return parts
 }
 
-func (r *Renderer) renderColumnTail(parts []string, column *ast.ColumnNode) string {
-	return strings.Join(r.appendColumnTail(parts, column), " ")
-}
-
-func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) []string {
-	// Default value
-	switch {
-	case column.Default == nil:
-		// No default value
-	case column.Default.HasLiteral():
-		parts = append(parts, fmt.Sprintf("DEFAULT %s", r.renderDefaultLiteral(column)))
-	case column.Default.Expression != "":
-		expression := sqlqualifier.QualifiedSequences(column.Default.Expression, r.dialect, r.tableDatabase)
-		parts = append(parts, "DEFAULT "+renderDefaultExpression(column.Type, expression))
+func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) ([]string, error) {
+	if defaultSQL, err := r.columnDefaultSQL(column); err != nil {
+		return nil, err
+	} else if defaultSQL != "" {
+		parts = append(parts, "DEFAULT "+defaultSQL)
 	}
 	if _, onUpdate := columnSettings(column); onUpdate != "" {
 		parts = append(parts, "ON UPDATE", onUpdate)
@@ -1202,7 +1279,7 @@ func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) []st
 		parts = append(parts, fmt.Sprintf("CHECK (json_valid(%s))", escapeIdentifier(column.Name)))
 	}
 
-	return parts
+	return parts, nil
 }
 
 // rendersNamedColumnCheckAsTableConstraint reports whether a column's named
@@ -1465,8 +1542,10 @@ func (r *Renderer) renderColumnWithEnums(column *ast.ColumnNode, enumValues []st
 	parts = r.appendColumnCharsetCollate(parts, column)
 
 	parts = r.appendColumnMainClauses(parts, column)
-	parts = r.appendColumnTail(parts, column)
-
+	parts, err := r.appendColumnTail(parts, column)
+	if err != nil {
+		return "", err
+	}
 	parts = r.appendColumnComment(parts, column)
 
 	return strings.Join(parts, " "), nil

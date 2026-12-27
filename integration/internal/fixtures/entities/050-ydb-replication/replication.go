@@ -14,11 +14,11 @@ type Orders struct {
 
 // OrderLog is the table the transfer writes.
 //
-//ptah:schema:table name="order_log"
+//ptah:schema:table name="order_log" primary_key="partition,offset"
 type OrderLog struct {
-	//ptah:schema:field name="partition" type="INT" primary not_null platform.ydb.type="Uint32"
+	//ptah:schema:field name="partition" type="INT" not_null platform.ydb.type="Uint32"
 	Partition uint32
-	//ptah:schema:field name="offset" type="BIGINT" primary not_null platform.ydb.type="Uint64"
+	//ptah:schema:field name="offset" type="BIGINT" not_null platform.ydb.type="Uint64"
 	Offset uint64
 	//ptah:schema:field name="message" type="TEXT"
 	Message string

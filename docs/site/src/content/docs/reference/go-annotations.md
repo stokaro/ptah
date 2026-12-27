@@ -276,7 +276,7 @@ Maps a Go struct to a database table.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
-| `checks` | No | Comma-separated table-level check expressions. |
+| `checks` | No | Comma-separated table-level check expressions. Commas in parentheses or quoted text stay in the expression. |
 | `collate` | No | MySQL/MariaDB table default collation; see the note below the table. |
 | `comment` | No | Table comment. |
 | `depends_on` | No | Comma-separated tables this table must be created after. |
@@ -289,6 +289,11 @@ Maps a Go struct to a database table.
 | `primary_key_comment` | No | MySQL-family primary index comment. |
 | `primary_key_without_overlaps` | No | `true` applies `WITHOUT OVERLAPS` to the last `primary_key` column, a range or multirange. Exactly `true` or `false`; bare form allowed. Needs two or more key columns and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 | `schema` | No | Database schema name. |
+
+Use `primary_key` for a key over one or several columns, in key order. All
+listed columns must exist on the table. `primary=true` on a field can declare
+a single-column key or identify a column already in the table's key. If several
+columns carry `primary=true`, the table must declare `primary_key`.
 
 The table engine, character set, collation and `AUTO_INCREMENT` start are
 MySQL-family options. The character set and the start are platform properties
@@ -345,6 +350,10 @@ Platform overrides: yes.
 
 ### `//ptah:schema:field`
 
+Put this annotation on a named Go field in a table struct or in a helper used
+by an embedding. The reader reports the annotation's location when the field
+has no name or its struct has no table or embedding.
+
 Maps a Go struct field to a database column.
 
 | Attribute | Required | Description |
@@ -391,7 +400,7 @@ Controls how an embedded Go field contributes schema objects.
 | --- | --- | --- |
 | `comment` | No | Generated column comment. |
 | `field` | No | Generated relation field name. |
-| `mode` | No | Embedding mode: inline, json, or relation. |
+| `mode` | No | Embedding mode. Accepts inline, json, relation, or skip. Defaults to inline. |
 | `name` | No | Column name for json embedding. |
 | `nullable` | No | Marks generated embedded columns nullable. Exactly `true` or `false`; bare form allowed. |
 | `on_delete` | No | Generated foreign key ON DELETE action. |
@@ -404,9 +413,14 @@ Platform overrides: yes.
 
 An inline field takes a struct type or a pointer to one. Declare that struct
 in the same Go package and give it a name unique across the schema root. An
-inline field whose type cannot be resolved reports the file and line.
+inline field whose type cannot be resolved reports the file and line. If two
+packages declare that type name, the error also names both declarations.
+Declare indexes and constraints on the table using the resulting column names.
+When a prefix renames an embedded column with a check, move the check to the
+table and use the prefixed column name.
 
-For relation embedding, set `type` to the referenced column's physical type.
+Relation embedding requires `field` and `ref`. Set `type` to the referenced
+column's physical type.
 When it is omitted, Ptah uses a conservative numeric or string heuristic,
 which cannot infer every user-defined or dialect-specific key type.
 
@@ -583,12 +597,13 @@ Declares a reusable enum type.
 | `name` | Yes | Enum type name. A bare dot separates a schema from the name, so `name="app.mood"` is `mood` in the schema `app`; a name that holds a dot is written as one quoted identifier, `name="\"mood.v\""`. |
 | `values` | Yes | Comma-separated enum values. |
 
-`values`, and `enum` on a field, are split at each comma, and the space around
-each value is removed. An empty item, such as the one a doubled comma leaves,
-declares nothing. So a Go annotation cannot declare a value that begins or
-ends with a space, such as ` sad`. Declare such a value in a
-[YAML schema](../yaml-schema/), as an item of a sequence, or in an Atlas HCL
-schema.
+`values`, and `enum` on a field, split at each comma, trim outer whitespace,
+and skip empty items. `ptah introspect` reports the enum and label when a
+standalone enum contains a label these annotations cannot preserve. A MySQL
+inline enum keeps its literal values in the column type. For PostgreSQL-family
+enums, introspection writes the schema-qualified name in the enum declaration
+and in the column type. A [YAML schema](../yaml-schema/) or Atlas HCL schema
+can express standalone enum labels that require a list of strings.
 
 ### `//ptah:schema:domain`
 

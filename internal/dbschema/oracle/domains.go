@@ -155,7 +155,7 @@ func (r *Reader) readDomains(ctx context.Context, db *catalog.Database) error {
 		domain := &oratype.ObservedDomain{
 			BaseType: baseType,
 			NotNull:  strings.EqualFold(strings.TrimSpace(column.nullable), "N"),
-			Default:  strings.TrimSpace(column.def.String),
+			Default:  r.localExpression(strings.TrimSpace(column.def.String)),
 			Check:    joinDomainChecks(declaredDomainChecks(checks[name], column.name)),
 		}
 		object, err := oratype.ObservedObject(ref, domain)

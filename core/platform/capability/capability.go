@@ -309,6 +309,10 @@ const (
 	// automatically.
 	AlterGeneratedColumnExpression Capability = "alter_generated_column_expression"
 
+	// DropStoredGeneratedExpression marks PostgreSQL 13+ support for making
+	// a stored generated column ordinary while retaining its values.
+	DropStoredGeneratedExpression Capability = "drop_stored_generated_expression"
+
 	// RowLevelSecurity marks that a target models row-level security: that a
 	// declared policy is rendered, read back and compared -- not that any
 	// particular clause exists, and not that the object is spelled the way
@@ -2269,6 +2273,9 @@ var registry = map[Capability]spec{
 	AlterGeneratedColumnExpression: {
 		doc: "in-place ALTER COLUMN SET EXPRESSION for generated columns (PostgreSQL 17+)",
 	},
+	DropStoredGeneratedExpression: {
+		doc: "ALTER COLUMN DROP EXPRESSION preserves the values of a stored generated column (PostgreSQL 13+)",
+	},
 	RowLevelSecurity: {
 		doc: "row-level security policies (PostgreSQL)",
 	},
@@ -3042,6 +3049,7 @@ func buildMySQL84() Capabilities {
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           false,
@@ -3401,6 +3409,7 @@ func buildMariaDB1011() Capabilities {
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: true,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           false,
@@ -3658,6 +3667,7 @@ func buildPostgres16() Capabilities {
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   true,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           true,
@@ -3851,7 +3861,7 @@ func buildPostgres14() Capabilities {
 		With(PublicationSchemas, false)
 }
 
-// Postgres13 is the preset for PostgreSQL 12–13: unlike Postgres16 it lacks
+// Postgres13 is the preset for PostgreSQL 13: unlike Postgres16 it lacks
 // CREATE OR REPLACE TRIGGER and SP-GiST INCLUDE columns, which both arrived in
 // PostgreSQL 14.
 func Postgres13() Capabilities { return presetPostgres13() }
@@ -3870,6 +3880,16 @@ func buildPostgres13() Capabilities {
 		With(CreateOrReplaceTrigger, false).
 		With(IndexIncludeSPGiST, false).
 		With(PublicationSchemas, false)
+}
+
+// Postgres12 is the PostgreSQL 12 floor. It can create a stored generated
+// column, and PostgreSQL 13 added ALTER COLUMN DROP EXPRESSION.
+func Postgres12() Capabilities { return presetPostgres12() }
+
+var presetPostgres12 = sync.OnceValue(buildPostgres12)
+
+func buildPostgres12() Capabilities {
+	return Postgres13().With(DropStoredGeneratedExpression, false)
 }
 
 // ClickHouse24 is the preset for the ClickHouse 24.x line. It is deliberately
@@ -4066,6 +4086,7 @@ func buildClickHouse24() Capabilities {
 		RenameColumnClause:              true,
 		RenameTable:                     false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                false,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           false,
@@ -4364,6 +4385,7 @@ func buildSQLite3() Capabilities {
 		RenameColumnClause:              true,
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                true,
 		VirtualGeneratedColumns:         true,
 		DeferrableConstraints:           true,
@@ -4714,6 +4736,7 @@ func buildSQLServer2022() Capabilities {
 		RenameColumnClause:              false,
 		RenameTable:                     false,
 		CatalogCheckConstraintTableName: false,
+		DropStoredGeneratedExpression:   false,
 		GeneratedColumns:                false,
 		VirtualGeneratedColumns:         false,
 		DeferrableConstraints:           false,
@@ -4876,6 +4899,7 @@ var presetCockroachDB23 = sync.OnceValue(buildCockroachDB23)
 // buildCockroachDB23 builds the [CockroachDB23] set; the preset builds it once and shares it.
 func buildCockroachDB23() Capabilities {
 	return Postgres16().
+		With(DropStoredGeneratedExpression, false).
 		// No planner here plans a membership of a role in another, so a
 		// declared one is refused rather than planned unmeasured.
 		With(RoleMembership, false).
@@ -5122,6 +5146,7 @@ var presetYugabyteDB25 = sync.OnceValue(buildYugabyteDB25)
 // buildYugabyteDB25 builds the [YugabyteDB25] set; the preset builds it once and shares it.
 func buildYugabyteDB25() Capabilities {
 	return Postgres16().
+		With(DropStoredGeneratedExpression, false).
 		// No planner here plans a membership of a role in another, so a
 		// declared one is refused rather than planned unmeasured.
 		With(RoleMembership, false).
@@ -5401,8 +5426,9 @@ func buildOracle23() Capabilities {
 		RenameTable:                     true,
 		CatalogCheckConstraintTableName: false,
 		// GENERATED ALWAYS AS (expr) is ACCEPTED both VIRTUAL and STORED.
-		GeneratedColumns:        true,
-		VirtualGeneratedColumns: true,
+		DropStoredGeneratedExpression: false,
+		GeneratedColumns:              true,
+		VirtualGeneratedColumns:       true,
 		// DEFERRABLE INITIALLY DEFERRED is ACCEPTED on a foreign key.
 		DeferrableConstraints: true,
 		// DEFERRABLE INITIALLY DEFERRED is ACCEPTED on a PRIMARY KEY and a
@@ -5609,6 +5635,7 @@ func NamedPresets() []NamedPreset {
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
 		{"MariaDB1011", MariaDB1011()},
+		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},
 		{"Postgres16", Postgres16()},

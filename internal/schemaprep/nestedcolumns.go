@@ -34,7 +34,7 @@ func NestedColumnsApart(desired *schemamodel.Database, dialect string, held func
 	if !describe(dialect).splitsNestedColumns {
 		return desired
 	}
-	fields := schemamodel.ProcessEmbeddedFields(desired.EmbeddedFields, desired.Fields)
+	fields := FieldsWithEmbeddedMaterializations(desired)
 	split := make([]schemamodel.Field, 0, len(fields))
 	apart := false
 	for _, field := range fields {

@@ -1,15 +1,17 @@
-package postgres
+package schemaprecondition
 
 import (
 	"fmt"
 	"strings"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/planrefusal"
 )
 
-// refuseGeneratedKindChanges refuses a diff that changes the kind of an
+// RefuseGeneratedKindChanges refuses a diff that changes the kind of an
 // existing generated column, such as STORED to VIRTUAL. ALTER COLUMN SET
 // EXPRESSION keeps the kind a column holds: measured on PostgreSQL 18, the
 // statement over a VIRTUAL column declared STORED runs, the column stays
@@ -17,7 +19,7 @@ import (
 // statement this planner writes changes the kind in place, so the plan stops
 // and names every such column rather than write one that changes nothing. The
 // refusal carries the columns, so a plan report names each one with both kinds.
-func refuseGeneratedKindChanges(dialect string, diff *difftypes.SchemaDiff) error {
+func RefuseGeneratedKindChanges(dialect string, caps capability.Capabilities, diff *difftypes.SchemaDiff) error {
 	if diff == nil {
 		return nil
 	}
@@ -30,16 +32,22 @@ func refuseGeneratedKindChanges(dialect string, diff *difftypes.SchemaDiff) erro
 			}
 			held := strings.ToUpper(strings.TrimSpace(column.PreviousGeneratedKind))
 			declared := strings.ToUpper(strings.TrimSpace(column.Desired.GeneratedKind))
-			if held == "" || declared == "" || strings.TrimSpace(column.Desired.GeneratedExpression) == "" || held == declared {
+			if !unsupportedGeneratedKind(dialect, caps, held, declared) {
 				continue
+			}
+			if held == "" {
+				held = "plain"
+			}
+			if declared == "" {
+				declared = "plain"
 			}
 			columns = append(columns, planrefusal.GeneratedKind{
 				Table: table.TableName, Column: column.ColumnName, HeldKind: held, DeclaredKind: declared,
 			})
 			clauses = append(clauses, fmt.Sprintf("generated column %s.%s is %s and the schema declares it %s; "+
 				"the %s planner cannot change a generated column's kind in place, "+
-				"so drop the column and add it back, or declare it %s",
-				table.TableName, column.ColumnName, held, declared, dialect, held))
+				"so drop the column and add it back in an explicit migration",
+				table.TableName, column.ColumnName, held, declared, dialect))
 		}
 	}
 	if len(columns) == 0 {
@@ -48,5 +56,27 @@ func refuseGeneratedKindChanges(dialect string, diff *difftypes.SchemaDiff) erro
 	return &planrefusal.GeneratedKindError{
 		Columns: columns,
 		Err:     fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, strings.Join(clauses, "; ")),
+	}
+}
+
+// unsupportedGeneratedKind reports the in-place transitions the owning
+// planner cannot carry. A renderer that uses MODIFY can restate a MySQL
+// stored column as plain, but removing VIRTUAL would discard its generation
+// without any stored values to preserve.
+func unsupportedGeneratedKind(dialect string, caps capability.Capabilities, held, declared string) bool {
+	if held == declared {
+		return false
+	}
+	switch dialect {
+	case platform.MySQL, platform.MariaDB:
+		return held != "" && declared != "" ||
+			held == "" && declared == "VIRTUAL" ||
+			held == "VIRTUAL" && declared == ""
+	case platform.Postgres:
+		return held != "" && (held != "STORED" || declared != "" || !caps.Has(capability.DropStoredGeneratedExpression))
+	case platform.CockroachDB, platform.YugabyteDB:
+		return held != ""
+	default:
+		return held != "" && declared == ""
 	}
 }

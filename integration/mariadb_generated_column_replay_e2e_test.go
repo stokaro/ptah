@@ -89,11 +89,25 @@ func TestMariaDBGeneratedColumnReplaysE2E(t *testing.T) {
 	documentPath := filepath.Join(dir, "source.hcl")
 	document, stderr, err := runCLIProcess(ctx, dir, binary, "schema", "inspect", "--db-url", sourceURL)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr: %s", stderr))
+	// Request NOT NULL on the generated column by removing its explicit
+	// HCL nullability. MariaDB accepts this column only without either
+	// nullability clause, and the next comparison must account for that.
+	before, after, found := strings.Cut(document, `column "full_name" {`)
+	c.Assert(found, qt.IsTrue)
+	attributes, generation, found := strings.Cut(after, "as {")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(attributes, qt.Contains, "null = true")
+	attributes = strings.Replace(attributes, "null = true", "", 1)
+	document = strings.Join([]string{before, `column "full_name" {`, attributes, "as {", generation}, "")
 	c.Assert(os.WriteFile(documentPath, []byte(replaceSchemaName(document, sourceName, replayName)), 0o600), qt.IsNil)
 
 	_, applyErr, err := runCLIProcess(ctx, dir, binary,
 		"schema", "apply", "--db-url", replayURL, "--to", "file://"+documentPath, "--auto-approve")
 	c.Assert(err, qt.IsNil, qt.Commentf("the replay was refused:\n%s\ndocument:\n%s", applyErr, document))
+	settled, stderr, err := runCLIProcess(ctx, dir, binary,
+		"schema", "apply", "--db-url", replayURL, "--to", "file://"+documentPath, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("stderr: %s", stderr))
+	c.Assert(settled, qt.Contains, "Schema is synced, no changes to be made.")
 
 	// The replayed database read back from the catalog rather than through
 	// Ptah: a reader that misunderstands a default on the way in would

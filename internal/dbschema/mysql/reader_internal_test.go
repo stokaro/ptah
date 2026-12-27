@@ -35,6 +35,56 @@ var statisticsColumns = []string{
 	"EXPRESSION",
 }
 
+func TestReconcileColumnUniqueness_RequiresOneWholeColumn(t *testing.T) {
+	for _, row := range []struct {
+		name       string
+		parts      []catalog.IndexPart
+		incomplete bool
+		unique     bool
+	}{
+		{name: "plain key", unique: true},
+		{name: "descending key", parts: []catalog.IndexPart{{Name: "email", Desc: true}}, unique: true},
+		{name: "prefix key", parts: []catalog.IndexPart{{Name: "email", Prefix: "5"}}},
+		{name: "mixed expression key", parts: []catalog.IndexPart{{Name: "email"}, {Expr: "score + 1"}}},
+		{name: "unread key", incomplete: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			live := &catalog.Database{
+				Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "email"}}}},
+				Indexes: []catalog.Index{{TableName: "t", Name: "u", IsUnique: true, Columns: []string{"email"},
+					Parts: row.parts, KeyPartsIncomplete: row.incomplete}},
+			}
+			reconcileColumnUniqueness(live)
+			c.Assert(live.Tables[0].Columns[0].IsUnique, qt.Equals, row.unique)
+		})
+	}
+}
+
+func TestCarryPrimaryKeyOptions_CarriesPrefixAndDescendingParts(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		constraints []catalog.Constraint
+	}{
+		{name: "visible constraint", constraints: []catalog.Constraint{
+			{Name: "PRIMARY", TableName: "t", Type: "PRIMARY KEY", ColumnNames: []string{"key", "n"}},
+		}},
+		{name: "constraint invisible to the reader"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			live := &catalog.Database{
+				Indexes: []catalog.Index{{TableName: "t", Name: "PRIMARY", IsPrimary: true, Columns: []string{"key", "n"},
+					Parts: []catalog.IndexPart{{Name: "key", Prefix: "20"}, {Name: "n", Desc: true}}}},
+				Constraints: row.constraints,
+			}
+			c.Assert(carryPrimaryKeyOptions(live, nil), qt.IsNil)
+			c.Assert(live.Constraints, qt.HasLen, 1)
+			c.Assert(live.Constraints[0].PrimaryKeyParts, qt.DeepEquals, live.Indexes[0].Parts)
+		})
+	}
+}
+
 // wideKeyColumnNames is a 16-part key of 64-character column names: 1039 bytes
 // once joined with commas, past the 1024-byte group_concat_max_len MySQL 9.7
 // defaults to. Read through GROUP_CONCAT the last name arrived truncated to

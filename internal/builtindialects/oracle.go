@@ -355,7 +355,8 @@ END;`,
 				// columns and reference, so a replacement drops first.
 				OneForeignKeyPerReference: true,
 			},
-			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+			Keys:    descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+			Indexes: descriptor.IndexGrammar{KeyCalls: true},
 			// ADD takes a parenthesized list of columns and constraints,
 			// mixed and in any order. Measured on Oracle Free 23.26.4:
 			// ADD (c NUMBER), ADD (d NUMBER, e VARCHAR2(10) NOT NULL) and

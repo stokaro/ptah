@@ -165,6 +165,12 @@ func TestConvert_MySQLUniqueIndexOptions(t *testing.T) {
 			Facets: must.Must(mysqlschema.WithObservedIndexBlockSize(schemaext.Facets{}, mysqlschema.ObservedIndexBlockSize{KeyBlockSize: 8, Retained: true}))}},
 		{"comment", catalog.Index{Name: "email", TableName: "a", Columns: []string{"email"}, IsUnique: true, Comment: "lookup"}},
 		{"invisible", catalog.Index{Name: "email", TableName: "a", Columns: []string{"email"}, IsUnique: true, Invisible: true}},
+		{"prefix", catalog.Index{Name: "email", TableName: "a", Columns: []string{"email"}, IsUnique: true,
+			Parts: []catalog.IndexPart{{Name: "email", Prefix: "5"}}}},
+		{"descending", catalog.Index{Name: "email", TableName: "a", Columns: []string{"email"}, IsUnique: true,
+			Parts: []catalog.IndexPart{{Name: "email", Desc: true}}}},
+		{"expression", catalog.Index{Name: "email", TableName: "a", IsUnique: true,
+			Parts: []catalog.IndexPart{{Expr: "lower(email)"}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -172,13 +178,19 @@ func TestConvert_MySQLUniqueIndexOptions(t *testing.T) {
 			constraint.Name = "email"
 			schema := coveringUniqueSchema([]catalog.Constraint{constraint})
 			schema.Indexes = []catalog.Index{test.index}
-			schema.Tables[0].Columns[1].IsUnique = true
+			schema.Tables[0].Columns[1].IsUnique = len(test.index.Columns) > 0
 			converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), schema, "mysql", must.Must(builtin.New())))
 			c.Assert(converted.Indexes, qt.HasLen, 1)
 			c.Assert(converted.Constraints, qt.HasLen, 0)
 			c.Assert(blockSize(c, converted.Indexes[0].Facets), qt.Equals, blockSize(c, test.index.Facets))
 			c.Assert(converted.Indexes[0].Comment, qt.Equals, test.index.Comment)
 			c.Assert(converted.Indexes[0].Invisible, qt.Equals, test.index.Invisible)
+			c.Assert(converted.Indexes[0].Parts, qt.HasLen, len(test.index.Parts))
+			for i, part := range test.index.Parts {
+				c.Check(converted.Indexes[0].Parts[i].Expr, qt.Equals, part.Expr)
+				c.Check(converted.Indexes[0].Parts[i].Prefix, qt.Equals, part.Prefix)
+				c.Check(converted.Indexes[0].Parts[i].Desc, qt.Equals, part.Desc)
+			}
 			c.Assert(converted.Fields[1].Unique, qt.IsFalse)
 		})
 	}

@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
+	"ptah.run/internal/viewcheck"
 )
 
 const DialectName = platform.SQLServer
@@ -741,8 +742,8 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		return nil
 	}
 	if node.AsType != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q cannot change its type in place; "+
-			"ALTER SEQUENCE refuses AS, so this needs a drop and a create.", node.Name)
+		return fmt.Errorf("%w: SQL Server sequence %q cannot change its type in place; "+
+			"ALTER SEQUENCE refuses AS, so this needs a drop and a create", ptaherr.ErrUnsupportedFeature, node.Name)
 	}
 	if node.OwnedBy != "" {
 		r.w.WriteLinef("-- SQLSERVER: sequence %q declares OWNED BY %q, which T-SQL has no clause for; "+
@@ -937,9 +938,10 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR ALTER VIEW"
 	}
 	r.w.WriteLinef("%s %s%s AS", create, escapeQualifiedIdentifier(node.Name), viewAttributeClause(node.Attributes))
-	r.w.WriteLine(strings.TrimSpace(node.Body))
-	if node.WithCheck {
-		r.w.WriteLine("WITH CHECK OPTION")
+	body, check := viewcheck.SQL(node.Body, node.WithCheck, node.LocalCheck)
+	r.w.WriteLine(body)
+	if check != "" {
+		r.w.WriteLine(check)
 	}
 	r.w.WriteLine(";")
 	return nil

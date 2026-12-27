@@ -5,6 +5,8 @@ package normalize
 
 import (
 	"strings"
+
+	"ptah.run/internal/pgtypename"
 )
 
 // Type normalizes database type names for cross-platform comparison.
@@ -124,7 +126,7 @@ func Type(typeName string) string {
 // a column changing to one of them planned nothing. Measured on PostgreSQL 18 and
 // the pinned community binary, which writes the ALTER for each.
 var typeFamilies = map[string]string{
-	"varchar": "varchar", "varchar2": "varchar", "nvarchar": "varchar", "nvarchar2": "varchar",
+	"varchar": "varchar", "varchar2": "varchar", "nvarchar": "varchar", "nvarchar2": "nvarchar2",
 	"character varying": "varchar", "char varying": "varchar",
 	"text":   "text",
 	"serial": "integer", "bigserial": "integer", "smallserial": "integer",
@@ -134,7 +136,7 @@ var typeFamilies = map[string]string{
 	"int": "integer", "integer": "integer", "bigint": "integer", "smallint": "integer", "mediumint": "integer",
 	"int2": "integer", "int4": "integer", "int8": "integer", "int64": "integer",
 	"timestamp": "timestamp", "timestamp without time zone": "timestamp",
-	"timestamp with local time zone": "timestamp",
+	"timestamp with local time zone": "timestamp with local time zone",
 	// A timestamp with a zone holds an instant and one without holds a wall clock.
 	// Changing one to the other changes what every stored value means.
 	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
@@ -909,12 +911,13 @@ func SQLiteColumnType(rawType string) string {
 	if idx := strings.Index(base, "("); idx >= 0 {
 		base = strings.TrimSpace(base[:idx])
 	}
+	if pgtypename.SerialInteger(base) != "" {
+		return "integer"
+	}
 	switch base {
 	case "":
 		return "blob"
-	case "BOOLEAN", "BOOL":
-		return "integer"
-	case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "AUTO_INCREMENT":
+	case "BOOLEAN", "BOOL", "AUTO_INCREMENT":
 		return "integer"
 	case "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER", "TEXT", "CITEXT", "ENUM":
 		return "text"

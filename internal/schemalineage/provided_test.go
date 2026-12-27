@@ -73,6 +73,7 @@ func TestDerive_ReadsAPathAsAName(t *testing.T) {
 	result := schemalineage.Derive(pathShop())
 
 	c.Assert(result.Undecided, qt.DeepEquals, []schemalineage.Undecided{
+		{View: "shop.active", Reason: `the query refers to clauses over "shop/items" whose columns are unknown here`},
 		{
 			View:   "shop.everything",
 			Reason: `the select list is * and table "shop/items" declares no columns here, so its names are unknown`,

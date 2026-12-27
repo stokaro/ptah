@@ -354,9 +354,8 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.LegacyTested, Image: "postgres:13",
 		Note: "past its final vendor release (2025-11-13, Supported=No on " +
 			"postgresql.org/support/versioning), and kept because Ptah still ships a Postgres13 preset " +
-			"and a preset with no cell is a claim nothing can measure. The preset's doc covers PostgreSQL " +
-			"12 as well and there is no 12 cell: 12 was never probed, so a 12 server correctly falls off " +
-			"the matrix rather than borrowing this line's result",
+			"and a preset with no cell is a claim nothing can measure. PostgreSQL 12 is outside " +
+			"the measurement matrix and has its own conservative fallback preset",
 	},
 
 	// MySQL: the two LTS lines (endoflife.date/api/mysql.json, read
@@ -797,6 +796,8 @@ var Cells = []Cell{
 // and an entry here that a cell does claim, or that names a preset the
 // capability package no longer ships, fails too.
 var PresetsWithoutCell = map[string]string{
+	"Postgres12": "the release is outside upstream support and has no measured cell; the fallback disables " +
+		"ALTER COLUMN DROP EXPRESSION, which the PostgreSQL 13 release notes identify as new",
 	"CockroachDB23": "is the conservative historical preset below the maintained 25.x and 26.x lines; " +
 		"the matrix tests the vendor-supported lines through CockroachDB25 and CockroachDB26",
 	"MySQLLegacy": "describes MySQL before 8.0.13, which left vendor support on 2026-04-30; the 8.0 line " +

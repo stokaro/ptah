@@ -124,6 +124,13 @@ func readSelectList(body, dialect string) (selectList, error) {
 	if err != nil {
 		return selectList{}, err
 	}
+	if len(tokens) > 0 && tokens[0].is("WITH") {
+		if start := slices.IndexFunc(tokens, func(token listToken) bool {
+			return token.depth == 0 && token.is("SELECT")
+		}); start >= 0 {
+			tokens = tokens[start:]
+		}
+	}
 	if len(tokens) == 0 || !tokens[0].is("SELECT") {
 		return selectList{}, fmt.Errorf("%w: no SELECT keyword", ErrUnreadableSelectList)
 	}

@@ -29,6 +29,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"MariaDBLegacy":  false,
 		"MariaDB102":     false,
 		"MariaDB1011":    false,
+		"Postgres12":     false,
 		"Postgres13":     false,
 		"Postgres14":     false,
 		"Postgres16":     false,

@@ -103,7 +103,7 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 		keys := prepared[identity]
 		for i, field := range capture.Desired.Fields {
 			column, found := heldColumns[semantics.ColumnIdentityKey(field.Name)]
-			if !found || column.GeneratedKind != "" && field.GeneratedExpression == "" {
+			if !found {
 				continue
 			}
 			if keys.ColumnPrimaryKeysPrepared {

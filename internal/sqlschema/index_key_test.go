@@ -161,6 +161,26 @@ func TestToIndex_CollatedKeyHasOneSpelling(t *testing.T) {
 		fields  []string
 	}{
 		{
+			name:    "SQLite mixed function and directed column",
+			dialect: platform.SQLite,
+			sql:     `CREATE INDEX i ON t (lower(email), created_at DESC, lower(name) DESC);`,
+			parts: []schemamodel.IndexPart{
+				{Expr: "lower(email)"}, {Name: "created_at", Desc: true}, {Expr: "lower(name)", Desc: true},
+			},
+			fields: []string{"lower(email)", "created_at", "lower(name)"},
+		},
+		{
+			name:    "PostgreSQL function and qualified operator class",
+			dialect: platform.Postgres,
+			sql:     `CREATE INDEX i ON t (lower(email) text_pattern_ops, name public.gin_trgm_ops, name COLLATE "C" text_pattern_ops);`,
+			parts: []schemamodel.IndexPart{
+				{Expr: "lower(email)", Operator: "text_pattern_ops"},
+				{Name: "name", Operator: "public.gin_trgm_ops"},
+				{Name: "name", Collation: "C", Operator: "text_pattern_ops"},
+			},
+			fields: []string{"lower(email)", "name", "name"},
+		},
+		{
 			name:    "a bare key",
 			dialect: platform.SQLite,
 			sql:     `CREATE INDEX i ON t (code COLLATE NOCASE);`,
@@ -222,6 +242,20 @@ func TestToIndex_CollatedKeyHasOneSpelling(t *testing.T) {
 
 			c.Assert(index.Parts, qt.DeepEquals, tt.parts)
 			c.Assert(index.Fields, qt.DeepEquals, tt.fields)
+		})
+	}
+}
+
+func TestToIndex_MySQLFamilyStandaloneIndexKeepsItsPrefixes(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			statements, err := parser.NewParser("CREATE UNIQUE INDEX k ON q (`s` (5) DESC, id ASC);", parser.WithDialect(dialect)).Parse()
+			c.Assert(err, qt.IsNil)
+			node, ok := statements.Statements[0].(*ast.IndexNode)
+			c.Assert(ok, qt.IsTrue)
+			index := sqlschema.ToIndex(node, dialect)
+			c.Assert(index.Parts, qt.DeepEquals, []schemamodel.IndexPart{{Name: "s", Prefix: "5", Desc: true}, {Name: "id"}})
 		})
 	}
 }

@@ -79,6 +79,22 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesADroppedTablePartitio
 	}
 }
 
+func TestGetOrderedCreateStatementsReportingOmissions_ClickHouseOmitsAPostgresPartitionExpression(t *testing.T) {
+	c := qt.New(t)
+	database := nodeSchema()
+	plain, err := builtin.GetOrderedCreateStatements(database, platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	database.Tables[0].Facets = must.Must(schemaext.NewFacets(&pgtable.DesiredPartition{
+		Type: "HASH", Parts: []pgtable.PartitionPart{{Expr: "(day % 4)"}},
+	}))
+	statements, omissions, err := builtin.GetOrderedCreateStatementsReportingOmissions(
+		database, platform.ClickHouse, capability.ForDialect(platform.ClickHouse))
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, plain)
+	c.Assert(omissions, qt.HasLen, 1)
+	c.Assert(omissions[0].Property, qt.Equals, "partition")
+}
+
 // TestGetOrderedCreateStatementsReportingOmissions_RefusesATablePartitionOnMySQL
 // renders a PostgreSQL partition key for MySQL and MariaDB, whose partitioning
 // is the MySQL owner's model with partition definitions the key does not

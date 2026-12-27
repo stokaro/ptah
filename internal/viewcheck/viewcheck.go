@@ -57,3 +57,19 @@ func Spell(withCheck, local bool) string {
 		return "false"
 	}
 }
+
+// SQL returns the body and its optional trailing WITH CHECK OPTION clause.
+// A body can include a statement terminator in the schema model. The clause
+// belongs to that same statement, so a renderer must write it before the
+// terminator.
+func SQL(body string, withCheck, local bool) (string, string) {
+	body = strings.TrimSpace(body)
+	if !withCheck {
+		return body, ""
+	}
+	body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
+	if local {
+		return body, "WITH LOCAL CHECK OPTION"
+	}
+	return body, "WITH CHECK OPTION"
+}

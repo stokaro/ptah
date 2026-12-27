@@ -67,6 +67,22 @@ func TestRead_AlterColumnChangesTheColumn(t *testing.T) {
 	c.Assert(id.Nullable, qt.IsTrue)
 }
 
+func TestRead_AlterColumnTypeResetsCollationAndCanDropGeneration(t *testing.T) {
+	c := qt.New(t)
+	database := readAlter(c, `ALTER TABLE t ADD COLUMN localized varchar(20) COLLATE "C";
+		ALTER TABLE t ALTER COLUMN localized TYPE varchar(40);
+		ALTER TABLE t ADD COLUMN code text COLLATE "C";
+		ALTER TABLE t ALTER COLUMN code TYPE int USING 1;
+		ALTER TABLE t ADD COLUMN g integer GENERATED ALWAYS AS (id * 2) STORED;
+		ALTER TABLE t ALTER COLUMN g DROP EXPRESSION;`)
+
+	c.Assert(fieldOf(c, database, "localized").Collate, qt.Equals, "")
+	c.Assert(fieldOf(c, database, "code").Collate, qt.Equals, "")
+	generated := fieldOf(c, database, "g")
+	c.Assert(generated.GeneratedExpression, qt.Equals, "")
+	c.Assert(generated.GeneratedKind, qt.Equals, "")
+}
+
 // DROP COLUMN and RENAME COLUMN reshape the table; the primary key follows a
 // rename.
 func TestRead_DropAndRenameColumn(t *testing.T) {

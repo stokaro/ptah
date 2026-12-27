@@ -290,7 +290,7 @@ func writeLineageJSON(w io.Writer, document lineageDocument) error {
 
 func writeLineageTable(w io.Writer, document lineageDocument) error {
 	result, routines := document.Result, document.Routines
-	if len(result.Edges) == 0 && len(result.Undecided) == 0 &&
+	if len(result.Edges) == 0 && len(result.Reads) == 0 && len(result.Undecided) == 0 &&
 		len(routines.Edges) == 0 && len(routines.Reads) == 0 && len(routines.Writes) == 0 &&
 		len(routines.Undecided) == 0 {
 		_, err := fmt.Fprintln(w, "No view or routine columns to trace.")
@@ -308,6 +308,24 @@ func writeLineageTable(w io.Writer, document lineageDocument) error {
 			}
 			if _, err := fmt.Fprintf(table, "%s.%s\t%s.%s\t%s\n",
 				edge.FromTable, edge.FromColumn, edge.ToView, edge.ToColumn, kind); err != nil {
+				return err
+			}
+		}
+		if err := table.Flush(); err != nil {
+			return err
+		}
+	}
+	if len(result.Reads) > 0 {
+		table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		if _, err := fmt.Fprintln(table, "SOURCE	READ BY	KIND"); err != nil {
+			return err
+		}
+		for _, read := range result.Reads {
+			kind := "view"
+			if read.Materialized {
+				kind = "materialized"
+			}
+			if _, err := fmt.Fprintf(table, "%s.%s	%s	%s\n", read.Table, read.Column, read.ByView, kind); err != nil {
 				return err
 			}
 		}

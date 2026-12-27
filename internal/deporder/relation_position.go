@@ -205,6 +205,7 @@ func (r *relationReader) name(span nameSpan) {
 		return
 	}
 	inExpression := word == "from" && r.fromInExpression(frame)
+	queryStart := !frame.started && (queryVerbs[word] || word == "values" || word == "from" || word == "table")
 	frame.started, frame.query = true, frame.query || queryVerbs[word]
 	frame.last, frame.beforeLast = word, frame.last
 	switch {
@@ -214,13 +215,20 @@ func (r *relationReader) name(span nameSpan) {
 		r.relations = append(r.relations, span)
 	case word == "as" && frame.cast:
 		frame.expectType = true
+	case frame.expectRelation && (word == "only" || word == "lateral"):
+	case frame.expectRelation && !queryStart:
+		frame.expectRelation, frame.expectBare = false, false
+		if !r.followedByParenthesis(span.end) {
+			r.relations = append(r.relations, span)
+		}
+	case queryStart && (word == "select" || word == "values"):
+		frame.inFrom, frame.expectRelation, frame.expectBare = false, false, false
 	case relationListStarts[word]:
 		frame.inFrom, frame.expectRelation, frame.expectBare = true, true, false
 	case word == "table":
 		frame.expectRelation, frame.expectBare = true, false
 	case word == "in":
 		frame.expectBare = true
-	case (word == "only" || word == "lateral") && frame.expectRelation:
 	case relationClauseEnds[word]:
 		frame.inFrom, frame.expectRelation, frame.expectBare = false, false, false
 	case frame.expectRelation || frame.expectBare:

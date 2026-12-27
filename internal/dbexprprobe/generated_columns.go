@@ -186,7 +186,7 @@ func resolveOnePostgresGeneratedColumn(
 	}
 	columns = append(columns, fmt.Sprintf("%s %s GENERATED ALWAYS AS (%s\n) STORED",
 		quoteCheckProbeIdentifier(probe.Column), probe.Type, written))
-	relation := newProbeRelation(probe.Table, "ptah_generated_probe", index)
+	relation := newProbeRelation(probe.Table, "ptah_generated_probe", index, dialect)
 	statements := relation.statements(fmt.Sprintf(
 		"CREATE TEMPORARY TABLE %s (%s)", relation.name, strings.Join(columns, ", ")))
 

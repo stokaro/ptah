@@ -1510,19 +1510,22 @@ type Constraint struct {
 	// Facets carries typed settings owned by feature providers. On a
 	// PRIMARY KEY constraint they are the settings of the table's primary
 	// key, such as the MySQL family's KEY_BLOCK_SIZE hint.
-	Facets         schemaext.Facets `json:"facets,omitzero"`
-	Name           string           `json:"name"`
-	TableName      string           `json:"table_name"`
-	Schema         string           `json:"schema,omitempty"`
-	Type           string           `json:"type"` // PRIMARY KEY, FOREIGN KEY, UNIQUE, CHECK
-	ColumnName     string           `json:"column_name"`
-	ColumnNames    []string         `json:"column_names,omitempty"`
-	ForeignTable   *string          `json:"foreign_table"` // For foreign keys
-	ForeignSchema  string           `json:"foreign_schema,omitempty"`
-	ForeignColumn  *string          `json:"foreign_column"` // For foreign keys
-	ForeignColumns []string         `json:"foreign_columns,omitempty"`
-	DeleteRule     *string          `json:"delete_rule"` // CASCADE, RESTRICT, etc.
-	UpdateRule     *string          `json:"update_rule"` // CASCADE, RESTRICT, etc.
+	Facets      schemaext.Facets `json:"facets,omitzero"`
+	Name        string           `json:"name"`
+	TableName   string           `json:"table_name"`
+	Schema      string           `json:"schema,omitempty"`
+	Type        string           `json:"type"` // PRIMARY KEY, FOREIGN KEY, UNIQUE, CHECK
+	ColumnName  string           `json:"column_name"`
+	ColumnNames []string         `json:"column_names,omitempty"`
+	// PrimaryKeyParts describes the key when a part has a prefix or direction
+	// that the list of column names cannot represent.
+	PrimaryKeyParts []IndexPart `json:"primary_key_parts,omitempty"`
+	ForeignTable    *string     `json:"foreign_table"` // For foreign keys
+	ForeignSchema   string      `json:"foreign_schema,omitempty"`
+	ForeignColumn   *string     `json:"foreign_column"` // For foreign keys
+	ForeignColumns  []string    `json:"foreign_columns,omitempty"`
+	DeleteRule      *string     `json:"delete_rule"` // CASCADE, RESTRICT, etc.
+	UpdateRule      *string     `json:"update_rule"` // CASCADE, RESTRICT, etc.
 	// Inherited reports that the table holds this constraint from another table:
 	// a partition's copy of its parent's key or foreign key, or a check it
 	// inherits. Only the other table's statements change it, and PostgreSQL answers

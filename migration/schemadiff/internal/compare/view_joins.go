@@ -480,7 +480,7 @@ func queryBlock(tokens []lexer.Token, index int) (low, high int) {
 // read as a view that groups, filters or orders by t.id, which returns other
 // rows, so the USING list is left as written and the view is planned again.
 // An alias of the column itself, `t.id AS id`, is gone before the fold reads
-// the body (stripDefaultColumnAliases), so it counts as no alias.
+// the body (stripDefaultSelectAliases), so it counts as no alias.
 func aliasShadowsColumn(body string, tokens []lexer.Token, low, high int, columns []string) bool {
 	items, end := selectItems(tokens, low, high)
 	var aliases []string

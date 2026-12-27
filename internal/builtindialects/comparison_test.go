@@ -18,6 +18,7 @@ import (
 // pins for every spelling.
 func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	mysqlFamily := descriptor.Comparison{
+		OmitsIndexPredicates:           true,
 		ConvertsTimeToNumber:           true,
 		ConvertsNumberToTime:           true,
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
@@ -52,6 +53,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	postgresMoney := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2}
 	want := map[string]descriptor.Comparison{
 		"postgres": {
+			ViewAggregateDefaultAlias:      true,
 			QuotedNamesKeepCase:            true,
 			OperatorPrecedence:             "postgres-operators",
 			DeclaredSchemas:                true,
@@ -102,18 +104,19 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DefaultGeneratedKind:           "STORED",
 		},
 		"yugabytedb": {
-			TypeAttributes:       descriptor.TypeAttributes{Nullability: true},
-			QuotedNamesKeepCase:  true,
-			OperatorPrecedence:   "postgres-operators",
-			DeclaredSchemas:      true,
-			TimePrecision:        descriptor.TimePrecision{Compared: true, Default: 6},
-			BareTypes:            postgresMoney,
-			ExpressionProbes:     "pg-catalog",
-			RolePasswords:        true,
-			RoutineTypeAliases:   "pg-aliases",
-			RoutineOverloads:     true,
-			QualifiedTypeNames:   true,
-			DefaultGeneratedKind: "STORED",
+			ViewAggregateDefaultAlias: true,
+			TypeAttributes:            descriptor.TypeAttributes{Nullability: true},
+			QuotedNamesKeepCase:       true,
+			OperatorPrecedence:        "postgres-operators",
+			DeclaredSchemas:           true,
+			TimePrecision:             descriptor.TimePrecision{Compared: true, Default: 6},
+			BareTypes:                 postgresMoney,
+			ExpressionProbes:          "pg-catalog",
+			RolePasswords:             true,
+			RoutineTypeAliases:        "pg-aliases",
+			RoutineOverloads:          true,
+			QualifiedTypeNames:        true,
+			DefaultGeneratedKind:      "STORED",
 		},
 		"mysql":   mysqlFamily,
 		"mariadb": mariaDB,
@@ -160,6 +163,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			},
 		},
 		"clickhouse": {
+			OmitsIndexPredicates:        true,
 			NullableTypes:               true,
 			ConvertsTimeToNumber:        true,
 			ConvertsNumberToTime:        true,

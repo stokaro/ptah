@@ -6817,9 +6817,19 @@ func (p *Parser) parseConstraintColumn(position int) (ast.ConstraintColumn, erro
 	if p.current.MatchOperatorValue("(") {
 		p.advance()
 		p.skipWhitespace()
+		if p.target.grammar.Keys.Options && !isBareNumberToken(p.current) {
+			return ast.ConstraintColumn{}, ptaherr.At(p.current.Start, fmt.Errorf("expected a positive column prefix length"))
+		}
 		prefix, err := p.expectIdentifier()
 		if err != nil {
 			return ast.ConstraintColumn{}, fmt.Errorf("expected column prefix length: %w", err)
+		}
+		if p.target.grammar.Keys.Options {
+			size, err := strconv.ParseUint(prefix, 10, 64)
+			if err != nil || size == 0 {
+				return ast.ConstraintColumn{}, fmt.Errorf("column prefix length must be a positive integer, got %q", prefix)
+			}
+			prefix = strconv.FormatUint(size, 10)
 		}
 		column.Prefix = prefix
 		p.skipWhitespace()
@@ -9205,6 +9215,12 @@ func (p *Parser) parseAlterColumnAction(columnName string) (ast.AlterOperation, 
 		}
 	case "DROP":
 		switch {
+		case p.current.MatchIdentifierValue("EXPRESSION") && (!p.target.known || p.target.grammar.Columns.DropStoredExpression):
+			if p.target.known && !p.targetHas(capability.DropStoredGeneratedExpression) {
+				return nil, fmt.Errorf("%w: ALTER COLUMN %s: DROP EXPRESSION requires PostgreSQL 13 or later", ptaherr.ErrUnsupportedFeature, columnName)
+			}
+			p.advance()
+			return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropExpression}, nil
 		case p.current.MatchIdentifierValue("DEFAULT"):
 			p.advance()
 			return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropDefault}, nil
@@ -9357,7 +9373,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		p.skipWhitespace()
 	}
 
-	columns, err := p.parseCreateIndexColumns()
+	columns, parts, err := p.parseIndexKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -9399,6 +9415,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		return nil, err
 	}
 	index := ast.NewIndex(indexName, tableName, columns...)
+	index.Parts = parts
 	index.Type = indexType
 	index.IncludeColumns = includeColumns
 	index.NullsDistinct = nullsDistinct
@@ -9609,6 +9626,20 @@ func (p *Parser) parseCreateIndexStorageParamValue() (string, error) {
 		return strings.ReplaceAll(value, "''", "'"), nil
 	}
 	return value, nil
+}
+
+// parseIndexKeys uses the same key-part grammar for standalone and table
+// indexes where the engine gives both forms the same index options.
+func (p *Parser) parseIndexKeys() ([]string, []ast.IndexPart, error) {
+	if p.target.grammar.Keys.Options {
+		key := &ast.ConstraintNode{}
+		if err := p.parseTableColumnList(key); err != nil {
+			return nil, nil, err
+		}
+		return key.Columns, indexPartsFromConstraintColumns(key.ColumnParts), nil
+	}
+	columns, err := p.parseCreateIndexColumns()
+	return columns, nil, err
 }
 
 func (p *Parser) parseCreateIndexColumns() ([]string, error) {

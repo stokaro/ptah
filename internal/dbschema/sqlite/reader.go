@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/parser"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
@@ -126,7 +127,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		schema.Constraints = append(schema.Constraints, constraints...)
 	}
 
-	schema.Views = sqliteCatalog.views(r.outputSchema())
+	schema.Views, schema.UnreadViews = sqliteCatalog.views(r.schema, r.outputSchema())
 	schema.Triggers = sqliteCatalog.triggers(r.outputSchema())
 	reconcileColumnUniqueness(&schema)
 
@@ -214,17 +215,22 @@ type sqliteSchemaObject struct {
 	ddl       string
 }
 
-func (c sqliteSchemaCatalog) views(schema string) []catalog.View {
+func (c sqliteSchemaCatalog) views(schema, readSchema string) ([]catalog.View, []catalog.UnreadView) {
 	views := make([]catalog.View, 0, len(c.viewObjects))
+	var unread []catalog.UnreadView
 	for _, object := range c.viewObjects {
+		view, err := parser.ReadViewDefinition(object.ddl, "sqlite")
+		if err != nil {
+			unread = append(unread, catalog.UnreadView{
+				Schema: schema, ReadSchema: readSchema, Name: object.name, Reason: err.Error(),
+			})
+			continue
+		}
 		views = append(views, catalog.View{
-			Name:        object.name,
-			Schema:      schema,
-			Body:        viewBody(object.ddl),
-			CheckOption: "NONE",
+			Name: object.name, Schema: readSchema, Body: view.Body, CheckOption: "NONE",
 		})
 	}
-	return views
+	return views, unread
 }
 
 func (c sqliteSchemaCatalog) triggers(schema string) []catalog.Trigger {
@@ -823,11 +829,10 @@ func sqliteIndexParts(keys []sqliteIndexKey, keyTexts []string) []catalog.IndexP
 // expressionIndexPart reads the text of an expression key. The text comes from
 // the DDL rather than from the catalog, and the DDL spells the direction inside
 // it: the text for `lower(c) DESC` IS "lower(c) DESC", and with Desc set as
-// well the key renders as `lower(c) DESC DESC`, which SQLite refuses. A
-// direction after an expression in parentheses is taken off the text, as the
-// SQL frontend takes it off the same key in a file.
+// well the key renders as `lower(c) DESC DESC`, which SQLite refuses. Read the
+// expression and direction with the same grammar as a SQL file.
 func expressionIndexPart(text string) catalog.IndexPart {
-	if keys, suffixed, ok := indexkey.Read(text, platform.SQLite); ok && suffixed && len(keys) == 1 {
+	if keys, _, ok := indexkey.Read(text, platform.SQLite); ok && len(keys) == 1 && keys[0].Expr != "" {
 		return catalog.IndexPart{Expr: keys[0].Expr, Desc: keys[0].Desc}
 	}
 	return catalog.IndexPart{Expr: text}
@@ -1887,14 +1892,6 @@ func indexKeyword(value, keyword string) int {
 
 func isIdentifierByte(ch byte) bool {
 	return ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z'
-}
-
-func viewBody(ddl string) string {
-	idx := indexKeyword(ddl, "AS")
-	if idx < 0 {
-		return ""
-	}
-	return strings.TrimSpace(ddl[idx+len("AS"):])
 }
 
 func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {

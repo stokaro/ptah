@@ -193,6 +193,7 @@ func compareReportingUndecidedAdditions(
 	// A key the desired schema declares into a table an exclude selector left
 	// out is compared as the key the server holds, not added again.
 	database = compare.WithDeclaredKeysOutOfScope(desired, database, opts.Dialect, identifierSemantics)
+	database = compare.WithIndexOwnedUniqueKeys(database, identifierSemantics, rules.Indexes)
 	// The feature comparison runs before the index comparison, and reads a
 	// renamed index under the name the plan gives it. The renames read the
 	// index kinds the tables' preparation states, as the index comparison does.
@@ -341,6 +342,9 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
+	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+		return nil, Diagnostics{}, err
+	}
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
@@ -522,6 +526,9 @@ func validateDeclaredBeforeComparison(
 ) error {
 	if desired == nil {
 		return nil
+	}
+	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
+		return err
 	}
 	if err := validateUnqualifiedNames(desired, info); err != nil {
 		return err

@@ -224,8 +224,8 @@ func registerReadTools(server *mcp.Server, session *agentapi.Session) {
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "schema_lineage",
-		Description: "Trace which base columns feed each view column, which base columns each " +
-			"routine reads, and which tables and columns each routine writes, in a declared Ptah " +
+		Description: "Trace which base columns feed each view column, which other columns views " +
+			"and routines read, and which tables and columns routines write, in a declared Ptah " +
 			"schema. Answers what breaks if a column is dropped, before the drop. Views and " +
 			"routines whose bodies cannot be resolved are reported rather than omitted.",
 		Annotations: readOnly(false),

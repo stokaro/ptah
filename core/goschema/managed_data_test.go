@@ -174,10 +174,7 @@ func TestParseManagedDataAnnotation_LoadRowsAfterParseDir(t *testing.T) {
 package reference
 
 //ptah:schema:data table="countries" key="code" file="countries.yaml"
-type Country struct {
-	//ptah:schema:field name="code" type="VARCHAR(2)" primary="true"
-	Code string
-}
+type Country struct{}
 `)
 	c.Assert(os.WriteFile(filepath.Join(sub, "countries.yaml"), []byte("- code: US\n  name: United States\n"), 0o600), qt.IsNil)
 
@@ -242,19 +239,13 @@ func TestParseManagedDataAnnotation_AggregatesAcrossFiles(t *testing.T) {
 package fixture
 
 //ptah:schema:data table="countries" key="code" file="countries.yaml"
-type Country struct {
-	//ptah:schema:field name="code" type="VARCHAR(2)" primary="true"
-	Code string
-}
+type Country struct{}
 `)
 	writeGoFile(c, root, "currencies.go", `
 package fixture
 
 //ptah:schema:data table="currencies" key="tenant_id,code" file="currencies.yaml"
-type Currency struct {
-	//ptah:schema:field name="code" type="VARCHAR(3)" primary="true"
-	Code string
-}
+type Currency struct{}
 `)
 
 	db, err := goschema.ParseDir(noOwners, root)

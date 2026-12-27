@@ -3,6 +3,7 @@ package goschematogo_test
 import (
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -174,4 +175,57 @@ func TestRender_EachTypeHasItsOwnName(t *testing.T) {
 			c.Assert(parsed.Tables, qt.HasLen, len(test.db.Tables))
 		})
 	}
+}
+
+func TestRender_LeavesSameNamedEnumsInTheirSchemas(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Enums: []schemamodel.Enum{
+			{Schema: "app", Name: "mood", Values: []string{"ok"}},
+			{Schema: "extra", Name: "mood", Values: []string{"bad"}},
+		},
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", FieldName: "AppMood", Name: "app_mood", Type: "app.mood"},
+			{StructName: "T", FieldName: "ExtraMood", Name: "extra_mood", Type: "extra.mood", TypeRawSQL: true},
+			{StructName: "T", FieldName: "ExtraMoods", Name: "extra_moods", Type: "extra.mood[]", TypeRawSQL: true},
+		},
+	}
+
+	source, parsed := renderPerTable(c, db, "postgres")
+	c.Assert(parsed.Enums, qt.HasLen, 2)
+	c.Check(parsed.Enums[0].Name, qt.Equals, "app.mood")
+	c.Check(parsed.Enums[1].Name, qt.Equals, "extra.mood")
+	c.Assert(parsed.Fields, qt.HasLen, 3)
+	c.Check(parsed.Fields[0].Type, qt.Equals, "app.mood")
+	c.Check(parsed.Fields[1].Type, qt.Equals, "extra.mood")
+	c.Check(parsed.Fields[2].Type, qt.Equals, "extra.mood[]")
+	c.Check(source, qt.Matches, `(?s).*AppMood\s+Mood\s.*ExtraMood\s+Mood2\s.*`)
+}
+
+func TestRender_RefusesUnrepresentableEnumLabels(t *testing.T) {
+	for _, label := range []string{"a,b", " padded", "trailing ", ""} {
+		t.Run(strconv.Quote(label), func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{Enums: []schemamodel.Enum{{Schema: "extra", Name: "mood", Values: []string{"ok", label}}}}
+			opts := goschematogo.Options{Annotations: builtintest.Annotations(), Dialect: "postgres"}
+			files, err := goschematogo.Render(c.Context(), db, opts)
+			c.Assert(err, qt.IsNotNil)
+			c.Check(err.Error(), qt.Contains, "extra.mood")
+			c.Check(err.Error(), qt.Contains, "label "+strconv.Quote(label))
+			c.Check(files, qt.IsNil)
+		})
+	}
+}
+
+func TestRender_InlineEnumKeepsUnrepresentableLabelsInColumnType(t *testing.T) {
+	c := qt.New(t)
+	const enumType = "ENUM('a,b',' c','')"
+	db := &schemamodel.Database{
+		Enums:  []schemamodel.Enum{{Name: "enum_labels", Values: []string{"a,b", " c", ""}}},
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{{StructName: "T", FieldName: "Label", Name: "label", Type: enumType}},
+	}
+	_, parsed := renderPerTable(c, db, "mysql")
+	c.Assert(parsed.Fields[0].Type, qt.Equals, enumType)
 }

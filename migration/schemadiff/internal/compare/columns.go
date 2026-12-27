@@ -558,14 +558,6 @@ func columnsWithDesiredTypes(
 			generatedNotNullName(dialect, ctx.table, genCol.Name)),
 	}
 
-	// A live generated column whose declaration states no generation is left
-	// uncompared, unless the target's plan makes such a column ordinary
-	// ([descriptor.Comparison.GeneratedColumnsBecomePlain]).
-	if dbCol.GeneratedKind != "" && genCol.GeneratedExpression == "" && genCol.GeneratedKind == "" &&
-		!comparisonOf(dialect).GeneratedColumnsBecomePlain {
-		return colDiff
-	}
-
 	dbRawType := dbCol.RawType()
 
 	// The default comparison below asks what CATEGORY each side's type is, so it
@@ -1198,6 +1190,9 @@ func sameColumnDefault(genCol schemamodel.Field, genDefault, dbDefault, genType,
 	}
 	declared, reported := comparableExpressionDefaults(genCol, genDefault, dbDefault, genType, dialect)
 	declaredIsExpression := genCol.Default == "" && genCol.DefaultExpr != ""
+	if comparisonOf(dialect).TypeAffinity {
+		reported = renderedDefaultForDialect(reported, genCol.Type, dialect)
+	}
 	if same, recognized := compareSequenceReferences(declared, reported, dialect, ctx.heldSchema, ctx.semantics, declaredIsExpression); recognized {
 		return same
 	}
@@ -1295,8 +1290,17 @@ func isCalledName(token lexer.Token) bool {
 func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, typeName, dialect string) (comparedDeclared, comparedReported string) {
 	if comparisonOf(dialect).DoubleQuotedStrings {
 		declared, reported = quotesDoubled(declared), quotesDoubled(reported)
+		// A catalog can wrap a literal in the parentheses MySQL requires
+		// for defaults of TEXT, BLOB, JSON and spatial columns.
+		reported = mysqlStoredDefaultLiteral(reported)
 		if storesBytes(typeName) {
+			if declaresLiteral(genCol) && strings.HasSuffix(strings.ToLower(typeName), "blob") {
+				declared = defaultlit.AsReadEscaped("text", declared)
+			}
 			return binaryDefault(declared, dialect), binaryDefault(reported, dialect)
+		}
+		if declaresLiteral(genCol) && strings.EqualFold(typeName, "json") {
+			return literalsAsRead(declared, reported, "text", dialect)
 		}
 		declared, reported = numericLiteralDefault(declared, typeName), numericLiteralDefault(reported, typeName)
 		if defaultlit.StoresText(typeName) {
@@ -1308,10 +1312,12 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 			reported = textDefault(reported)
 		}
 	}
-	if declaresLiteral(genCol) {
+	temporalLiteral := comparisonOf(dialect).DoubleQuotedStrings && declaresLiteral(genCol) &&
+		mysqlTemporalLiteral(declared, typeName)
+	if declaresLiteral(genCol) && !temporalLiteral {
 		return literalsAsRead(declared, reported, typeName, dialect)
 	}
-	if genCol.DefaultExpr == "" {
+	if genCol.DefaultExpr == "" && !temporalLiteral {
 		return declared, reported
 	}
 	declared = storedNiladicDefault(declared, reported, dialect)
@@ -1761,6 +1767,9 @@ func nationalCharCollationMatches(collation, charset string) bool {
 
 // declaredColumnTypeChange compares a catalog type with a declared one, as written.
 func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect string) string {
+	if typechange.NumericModifiers(dbRawType) != typechange.NumericModifiers(genCol.Type) {
+		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
+	}
 	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterUnitChanged(dbRawType, oracletype.Map(genCol.Type)) {
 		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
 	}
@@ -2306,6 +2315,7 @@ func renderedDefaultForDialect(declaredDefault, declaredType, dialect string) st
 		if base := oracletype.Base(declaredType); base != "BOOLEAN" && base != "BOOL" {
 			return declaredDefault
 		}
+		declaredDefault = strings.Trim(strings.TrimSpace(declaredDefault), "'")
 	case comparison.TypeAffinity:
 		// The affinity decides, because the affinity is what SQLite converts
 		// by. A TEXT or BLOB column keeps the characters, so `true` there is
@@ -2317,7 +2327,7 @@ func renderedDefaultForDialect(declaredDefault, declaredType, dialect string) st
 	default:
 		return declaredDefault
 	}
-	switch strings.ToLower(strings.Trim(declaredDefault, "'")) {
+	switch strings.ToLower(strings.TrimSpace(declaredDefault)) {
 	case "true":
 		return "1"
 	case "false":
@@ -2581,6 +2591,9 @@ func generatedExpressionIsRewritten(dialect string) bool {
 // primary key would show a permanent diff. A nullability the server derives
 // ([generatedTypeDerived]) is not compared.
 func applyNullableChange(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string, ctx columnContext) {
+	if columnFactsOf(dialect).GeneratedNullabilityImplicit && strings.TrimSpace(genCol.GeneratedExpression) != "" {
+		return
+	}
 	genNullable := columnNullable(genCol, dialect, ctx)
 	dbNullable := dbCol.IsNullable == "YES"
 	if genNullable == dbNullable || generatedTypeDerived(genCol, dbCol, dialect) {

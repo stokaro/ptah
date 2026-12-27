@@ -33,8 +33,10 @@ import (
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/viewcolumns"
 )
 
 // Reader reads schema information from Oracle databases.
@@ -134,7 +136,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		StoredNames: true,
 	}
 
-	tables, temporary, err := r.readTables(ctx)
+	tables, temporary, columns, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
@@ -176,11 +178,12 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	}
 	schema.Sequences = sequences
 
-	views, err := r.readViews(ctx)
+	views, unreadViews, err := r.readViews(ctx, columns)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read views: %w", err)
 	}
 	schema.Views = views
+	schema.UnreadViews = unreadViews
 
 	matViews, err := r.readMaterializedViews(ctx)
 	if err != nil {
@@ -302,10 +305,10 @@ ORDER BY t.table_name`
 // readTables reads the schema's tables with their columns, and names the
 // global temporary tables among them, which ALL_TABLES lists with TEMPORARY
 // 'Y'; see [withoutGlobalTemporaryTables].
-func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, error) {
+func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, map[string][]catalog.Column, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
@@ -315,7 +318,7 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, err
 		var table catalog.Table
 		var comment, isTemporary string
 		if err := rows.Scan(&table.Name, &comment, &isTemporary); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
@@ -325,17 +328,17 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	columns, err := r.readColumns(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for i := range tables {
 		tables[i].Columns = columns[tables[i].Name]
 	}
-	return tables, temporary, nil
+	return tables, temporary, columns, nil
 }
 
 // globalTemporaryReason is what a report prints after the name of a global
@@ -956,13 +959,20 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 		// function-based index like any other.
 		part := catalog.IndexPart{Name: column, Desc: descend == "DESC"}
 		base, sort, sorted := oraclecollation.SortKeyColumn(column, expression.String)
+		text := strings.TrimSpace(expression.String)
+		simple := sqlident.UnquoteDoubleQuoted(text)
+		_, descendingColumn := collations[table][simple]
 		if sorted && strings.EqualFold(collations[table][base], sort) {
 			part.Name = base
-		} else if hidden := strings.HasPrefix(column, "SYS_NC") && strings.TrimSpace(expression.String) != ""; hidden {
+		} else if strings.HasPrefix(column, "SYS_NC") && text != "" {
 			// A function-based key is listed under a hidden column. The
 			// expression is what the key is, and a part carries one or the
-			// other.
-			part.Name, part.Expr = "", r.localExpression(strings.TrimSpace(expression.String))
+			// other. Oracle also lists a descending column as a hidden key.
+			if part.Desc && descendingColumn {
+				part.Name = simple
+			} else {
+				part.Name, part.Expr = "", r.localExpression(text)
+			}
 		}
 		parts[index] = append(parts[index], part)
 	}
@@ -1038,24 +1048,34 @@ ORDER BY v.view_name`
 // schema, as [Reader.ReadSchemaContext] names every object of the account. The
 // body is the text the author wrote, and a relation it qualifies keeps its
 // schema.
-func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
+func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Column) ([]catalog.View, []catalog.UnreadView, error) {
 	rows, err := r.db.QueryContext(ctx, viewQuery, r.schema)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
 	var views []catalog.View
+	var unread []catalog.UnreadView
 	for rows.Next() {
 		var view catalog.View
 		var body string
 		if err := rows.Scan(&view.Name, &body); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		view.Body = strings.TrimSpace(body)
+		output := columns[view.Name]
+		names := make([]string, len(output))
+		for i, column := range output {
+			names[i] = column.Name
+		}
+		view.Body, err = viewcolumns.WithCatalogNames(body, "oracle", names)
+		if err != nil {
+			unread = append(unread, catalog.UnreadView{Schema: r.schema, Name: view.Name, Reason: err.Error()})
+			continue
+		}
 		views = append(views, view)
 	}
-	return views, rows.Err()
+	return views, unread, rows.Err()
 }
 
 // matViewQuery reads the materialized views the schema owns.

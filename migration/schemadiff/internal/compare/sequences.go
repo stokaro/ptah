@@ -367,7 +367,7 @@ func defaultLeaves(change difftypes.ColumnDiff) bool {
 func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, facts descriptor.Comparison) map[string]string {
 	changes := make(map[string]string)
 
-	if target.AsType != "" && !strings.EqualFold(target.AsType, current.DataType) {
+	if target.AsType != "" && !sameSequenceType(target.AsType, current.DataType) {
 		changes["as"] = fmt.Sprintf("%s -> %s", current.DataType, target.AsType)
 	}
 	// Where the read start is where the counter stands, a counter at or past
@@ -388,6 +388,16 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	}
 
 	return changes
+}
+
+// sameSequenceType recognizes the integer synonyms a catalog can report
+// for a declared sequence, without conflating different widths.
+func sameSequenceType(declared, stored string) bool {
+	if strings.EqualFold(declared, stored) {
+		return true
+	}
+	integer := integerSequenceType(declared)
+	return integer != "" && integer == integerSequenceType(stored)
 }
 
 // startReached reports whether the next value current issues is at or past

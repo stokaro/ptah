@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/triggerdef"
+	"ptah.run/internal/viewcheck"
 )
 
 const DialectName = platform.Oracle
@@ -697,9 +698,10 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR REPLACE VIEW"
 	}
 	r.w.WriteLinef("%s %s AS", create, escapeQualifiedIdentifier(node.Name))
-	r.w.WriteLine(strings.TrimSpace(node.Body))
-	if node.WithCheck {
-		r.w.WriteLine("WITH CHECK OPTION")
+	body, check := viewcheck.SQL(node.Body, node.WithCheck, node.LocalCheck)
+	r.w.WriteLine(body)
+	if check != "" {
+		r.w.WriteLine(check)
 	}
 	r.w.WriteLine(";")
 	return nil

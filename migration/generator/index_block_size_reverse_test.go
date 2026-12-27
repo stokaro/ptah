@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/convert/goschematodb"
@@ -43,6 +44,41 @@ func TestPlanBidirectionalSchemaDiff_IndexBlockSize(t *testing.T) {
 	)
 	c.Assert(err, qt.IsNil)
 	c.Assert(online, qt.Contains, "ALGORITHM=COPY, LOCK=NONE")
+}
+
+func TestPlanBidirectionalSchemaDiff_MySQLRestoresUniqueKeyParts(t *testing.T) {
+	const table = "CREATE TABLE t (id int NOT NULL PRIMARY KEY, a varchar(40), b int"
+	for _, row := range []struct {
+		name, before, after, down string
+	}{
+		{name: "expression", before: ", UNIQUE KEY u ((lower(a)))", down: "UNIQUE INDEX `u` ((lower(a)))"},
+		{name: "expression replacement", before: ", UNIQUE KEY u ((b+1))", after: ", UNIQUE KEY u ((b+2))", down: "UNIQUE INDEX `u` ((b+1))"},
+		{name: "prefix replacement", before: ", UNIQUE KEY u (b, a(5))", after: ", UNIQUE KEY u (b, a(6))", down: "UNIQUE INDEX `u` (`b`, `a` (5))"},
+		{name: "replace prefix with a constraint", before: ", UNIQUE KEY u (a(5))", after: ", CONSTRAINT u UNIQUE (a)", down: "UNIQUE INDEX `u` (`a` (5))"},
+		{name: "direction and options", before: ", UNIQUE KEY u (b DESC) INVISIBLE COMMENT 'cc'", down: "UNIQUE INDEX `u` (`b` DESC) COMMENT 'cc' INVISIBLE"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			plan, _ := blockSizePlan(c, table+row.before+")", table+row.after+")")
+			reverse, err := builtin.RenderSQLWithCapabilities("mysql", capability.MySQL84(), plan.Reverse.Nodes...)
+			c.Assert(err, qt.IsNil)
+			c.Assert(reverse, qt.Contains, row.down)
+		})
+	}
+}
+
+func TestPlanBidirectionalSchemaDiff_RefusesAnIncompleteUniqueKey(t *testing.T) {
+	c := qt.New(t)
+	desired, current := blockSizeSchemas(c,
+		"CREATE TABLE t (id INT PRIMARY KEY, b INT); CREATE UNIQUE INDEX u ON t (b)",
+		"CREATE TABLE t (id INT PRIMARY KEY, b INT)")
+	current.Indexes[0].KeyPartsIncomplete = true
+	diff := &difftypes.SchemaDiff{IndexesRemoved: []difftypes.IndexRef{{Name: "u", TableName: "t"}}}
+	_, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: must.Must(builtin.New()), Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql",
+	})
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err.Error(), qt.Contains, `cannot restore unique index "u" on table "t"`)
 }
 
 // A rollback must restore the primary key's hint and comment, which the

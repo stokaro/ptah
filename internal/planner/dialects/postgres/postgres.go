@@ -131,7 +131,7 @@ func New() *Planner {
 }
 
 // NewWithCapabilities returns a planner for a specific capability set — e.g.
-// capability.Postgres13() for a PostgreSQL 12/13 target, or a set resolved
+// capability.Postgres12() for a PostgreSQL 12 target, or a set resolved
 // from a live server via capability.ForServerVersion. The set is expected to
 // be valid (capability.Capabilities.Validate); presets always are. The set is
 // cloned, so later mutations by the caller cannot affect the planner. A nil
@@ -911,6 +911,14 @@ func (p *Planner) modifyExistingTableColumns(
 	createdAgain []string,
 ) (_, comments []ast.Node) {
 	columns := len(result)
+	// Release the expressions before changing any column they depend on.
+	for _, column := range tableDiff.ColumnsModified {
+		if dropsGeneratedExpression(column) {
+			result = append(result, &ast.AlterTableNode{Name: tableDiff.TableName, Operations: []ast.AlterOperation{
+				&ast.AlterColumnOperation{ColumnName: column.ColumnName, Action: ast.AlterColumnDropExpression},
+			}})
+		}
+	}
 	var narrowed, widened []ast.Node
 	for _, colDiff := range tableDiff.ColumnsModified {
 		// A comment is not part of ALTER TABLE on PostgreSQL, so it is a
@@ -929,7 +937,9 @@ func (p *Planner) modifyExistingTableColumns(
 				result = append(result, missingColumnDefinition(tableDiff.TableName, colDiff))
 				continue
 			}
-			result = p.modifyGeneratedColumnExpression(result, tableDiff.TableName, colDiff, node)
+			if !dropsGeneratedExpression(colDiff) {
+				result = p.modifyGeneratedColumnExpression(result, tableDiff.TableName, colDiff, node)
+			}
 			// The expression is one change of the column. The others, such as
 			// NOT NULL and its name, take the path every column's changes
 			// take: the expression's statement carries none of them, and
@@ -1402,6 +1412,11 @@ func (p *Planner) modifyGeneratedColumnExpression(
 		)),
 		alterNode,
 	)
+}
+
+func dropsGeneratedExpression(column difftypes.ColumnDiff) bool {
+	return isGeneratedColumnChange(column) && strings.EqualFold(column.PreviousGeneratedKind, "STORED") &&
+		strings.TrimSpace(column.Desired.GeneratedExpression) == "" && column.Desired.GeneratedKind == ""
 }
 
 func isGeneratedColumnChange(colDiff difftypes.ColumnDiff) bool {
@@ -2126,7 +2141,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	diff = withoutRebuiltColumnChanges(diff, generatedRebuilds, semantics)
 	// A rebuilt generated column is added back as declared, kind included, so
 	// only a column the plan keeps can ask for a kind it cannot be given.
-	if err := refuseGeneratedKindChanges(p.targetDialect(), diff); err != nil {
+	if err := schemaprecondition.RefuseGeneratedKindChanges(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return nil, err
 	}
 

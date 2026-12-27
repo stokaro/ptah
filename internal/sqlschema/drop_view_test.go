@@ -60,6 +60,8 @@ func TestRead_DropView_HappyPath(t *testing.T) {
 		{name: "ClickHouse DROP TABLE removes a view", dialect: "clickhouse", sql: viewFixture + "DROP TABLE v;", wantViews: []string{"w"}},
 		{name: "two views in one statement", dialect: "postgres", sql: viewFixture + "DROP VIEW v, w;", wantViews: make([]string, 0)},
 		{name: "the name folds as the server folds it", dialect: "postgres", sql: viewFixture + "DROP VIEW V;", wantViews: []string{"w"}},
+		{name: "drop the quoted mixed-case view", dialect: "postgres", sql: `CREATE VIEW "Docs" AS SELECT 1 AS n; CREATE VIEW docs AS SELECT 1 AS n; DROP VIEW "Docs";`, wantViews: []string{"docs"}},
+		{name: "keep the quoted mixed-case view", dialect: "postgres", sql: `CREATE VIEW "Docs" AS SELECT 1 AS n; CREATE VIEW docs AS SELECT 1 AS n; DROP VIEW docs;`, wantViews: []string{"Docs"}},
 		{name: "the default schema is the bare name", dialect: "postgres", sql: viewFixture + "DROP VIEW public.v;", wantViews: []string{"w"}},
 		{name: "IF EXISTS of a view nothing declares", dialect: "postgres", sql: viewFixture + "DROP VIEW IF EXISTS nope;", wantViews: []string{"v", "w"}},
 		{
@@ -119,6 +121,8 @@ func TestRead_DropMaterializedView_HappyPath(t *testing.T) {
 		sql      string
 		wantMats []string
 	}{
+		{name: "drop the quoted mixed-case view", dialect: "postgres", sql: `CREATE MATERIALIZED VIEW "Docs" AS SELECT 1 AS n; CREATE MATERIALIZED VIEW docs AS SELECT 1 AS n; DROP MATERIALIZED VIEW "Docs";`, wantMats: []string{"docs"}},
+		{name: "keep the quoted mixed-case view", dialect: "postgres", sql: `CREATE MATERIALIZED VIEW "Docs" AS SELECT 1 AS n; CREATE MATERIALIZED VIEW docs AS SELECT 1 AS n; DROP MATERIALIZED VIEW docs;`, wantMats: []string{"Docs"}},
 		{name: "PostgreSQL", dialect: "postgres", sql: matViewFixture + "DROP MATERIALIZED VIEW m;", wantMats: []string{"n"}},
 		{name: "CockroachDB", dialect: "cockroachdb", sql: matViewFixture + "DROP MATERIALIZED VIEW m;", wantMats: []string{"n"}},
 		{name: "YugabyteDB", dialect: "yugabytedb", sql: matViewFixture + "DROP MATERIALIZED VIEW m;", wantMats: []string{"n"}},

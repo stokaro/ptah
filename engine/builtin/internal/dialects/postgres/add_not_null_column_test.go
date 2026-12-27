@@ -122,6 +122,7 @@ func TestRenderer_AddColumnThatRunsOnARow_FailurePath(t *testing.T) {
 		{name: "an identity", column: identity, want: `ALTER TABLE "t" ADD COLUMN "c" integer NOT NULL GENERATED ALWAYS AS IDENTITY;` + "\n\n"},
 		{name: "a generated column", column: generated, want: `ALTER TABLE "t" ADD COLUMN "c" integer NOT NULL GENERATED ALWAYS AS (id + 1) STORED;` + "\n\n"},
 		{name: "a serial", column: ast.NewColumn("c", "serial").SetNotNull(), want: `ALTER TABLE "t" ADD COLUMN "c" serial NOT NULL;` + "\n\n"},
+		{name: "an alias of serial", column: ast.NewColumn("c", "serial4").SetNotNull(), want: `ALTER TABLE "t" ADD COLUMN "c" serial4 NOT NULL;` + "\n\n"},
 		{name: "a bigserial in upper case", column: ast.NewColumn("c", "BIGSERIAL").SetNotNull(), want: `ALTER TABLE "t" ADD COLUMN "c" BIGSERIAL NOT NULL;` + "\n\n"},
 	}
 	for _, test := range tests {

@@ -28,7 +28,7 @@ func assignForeignKeyNamesPast(database *schemamodel.Database, targetPlatform st
 	assigned := *database
 	assigned.Tables = slices.Clone(database.Tables)
 	assigned.EmbeddedFields = slices.Clone(database.EmbeddedFields)
-	assigned.Fields = fieldsWithEmbeddedMaterializations(database)
+	assigned.Fields = FieldsWithEmbeddedMaterializations(database)
 	assigned.Fields, assigned.Constraints = assignDefaultForeignKeyNames(
 		assigned.Tables,
 		assigned.Fields,
@@ -44,13 +44,19 @@ func assignForeignKeyNamesPast(database *schemamodel.Database, targetPlatform st
 	return &assigned
 }
 
-// fieldsWithEmbeddedMaterializations accepts both raw parser output and a
+// FieldsWithEmbeddedMaterializations accepts both raw parser output and a
 // finalized schema. ProcessEmbeddedFields intentionally rebuilds generated
 // columns from source declarations, but a merged schema keeps source-only
 // helper declarations in Database.EmbeddedSources. Preserve the already
 // materialized columns in that case, then add only expansions that are absent.
-func fieldsWithEmbeddedMaterializations(database *schemamodel.Database) []schemamodel.Field {
+func FieldsWithEmbeddedMaterializations(database *schemamodel.Database) []schemamodel.Field {
+	if database == nil {
+		return nil
+	}
 	fields := slices.Clone(database.Fields)
+	if len(database.EmbeddedFields) == 0 {
+		return fields
+	}
 	seen := make(map[fieldIdentity]struct{}, len(fields))
 	for _, field := range fields {
 		seen[fieldIdentity{structName: field.StructName, name: field.Name}] = struct{}{}

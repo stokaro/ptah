@@ -496,7 +496,7 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.MySQL84(),
-		want: registered - 60,
+		want: registered - 61,
 	}, {
 		name: "mariadb owes sixty fewer: COMMENT ON SCHEMA and the twelve object-comment forms are not statements it has, the three user-type kinds and ClickHouse's workload entities have no MariaDB spelling, the four runtime properties are not statements, neither pg_class nor pg_default_acl nor pg_get_triggerdef nor the Oracle vector catalog column nor the schema privilege view nor the KEEP SEQUENCE grant is something it has, the sequence grammar restriction has no control statement here, row_deletion_policy and its epoch column are Spanner and YDB clauses it has no spelling of, named_not_null_constraints is a PostgreSQL 18 catalog behavior, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides and coordination_nodes and the three workload keys and comment_attributes and the routine replacement key name what Ptah's planner plans, no_backslash_escapes is read off the session's sql_mode, unchecked_function_data_access off the server's binary-log settings, standard_string_size off Oracle's MAX_STRING_SIZE, sequences is asked now that Ptah renders, reads and plans one, and materialized_view_options has no materialized view to ask about",
 		cell: Cell{
@@ -505,7 +505,7 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.MariaDB1011(),
-		want: registered - 60,
+		want: registered - 61,
 	}, {
 		name: "cockroachdb 26.2 owes every row its preset enables a prerequisite for, less the thirty-one its plan declares undecidable and the domain comment row, whose domain prerequisite is absent",
 		cell: Cell{
@@ -514,7 +514,7 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.CockroachDB26(),
-		want: registered - 32,
+		want: registered - 33,
 	}, {
 		name: "cockroachdb 25.4 excludes the guarded drop row and the domain comment row, whose prerequisites are absent",
 		cell: Cell{
@@ -523,7 +523,7 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.CockroachDB25(),
-		want: registered - 33,
+		want: registered - 34,
 	}, {
 		name: "a banner-refined line owes nothing because no observation can be credited to it",
 		cell: Cell{

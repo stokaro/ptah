@@ -78,7 +78,7 @@ func resolveOneIndexExpression(
 		return config.IndexExpression{}, nil
 	}
 
-	relation := newProbeRelation(probe.Table, "ptah_index_probe", index)
+	relation := newProbeRelation(probe.Table, "ptah_index_probe", index, dialect)
 	where := ownSchemaStripped(predicate, probe.Schema, probe.Table)
 	keys := quoteProbeParts(probe.Parts)
 	fragments := []string{strings.Join(keys, ", "), where}

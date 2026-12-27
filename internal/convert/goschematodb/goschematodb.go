@@ -633,15 +633,22 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 		if len(table.PrimaryKey) == 0 {
 			continue
 		}
+		var parts []catalog.IndexPart
+		if slices.ContainsFunc(table.PrimaryKeyParts, func(part schemamodel.PrimaryKeyPart) bool { return part.Prefix != "" || part.Desc }) {
+			for _, part := range table.PrimaryKeyParts {
+				parts = append(parts, catalog.IndexPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
+			}
+		}
 		appendConstraint(catalog.Constraint{
 			// The key's settings ride on the constraint the key becomes.
-			Facets:      table.PrimaryKeyFacets,
-			Name:        tablePrimaryKeyName(table),
-			TableName:   table.Name,
-			Schema:      table.Schema,
-			Type:        "PRIMARY KEY",
-			ColumnNames: append([]string(nil), table.PrimaryKey...),
-			ColumnName:  first(table.PrimaryKey),
+			Facets:          table.PrimaryKeyFacets,
+			Name:            tablePrimaryKeyName(table),
+			TableName:       table.Name,
+			Schema:          table.Schema,
+			Type:            "PRIMARY KEY",
+			ColumnNames:     append([]string(nil), table.PrimaryKey...),
+			ColumnName:      first(table.PrimaryKey),
+			PrimaryKeyParts: parts,
 			// The key's INCLUDE payload, which a read reports beside its
 			// columns and the comparison compares.
 			IncludeColumns: slices.Clone(table.PrimaryKeyInclude),

@@ -25,8 +25,8 @@ export const lineageJSON = `${import.meta.env.BASE_URL}samples/schema-lineage.js
 export const lineageDOT = `${import.meta.env.BASE_URL}samples/schema-lineage.dot`;
 
 `ptah schema lineage` derives column-to-column dependencies from the view and
-materialized-view bodies a schema declares, the columns each routine body
-reads, and the tables and columns each routine writes. It answers "what breaks
+materialized-view bodies a schema declares, the source columns read by view
+and routine queries, and the tables and columns each routine writes. It answers "what breaks
 if I drop this column" before the drop rather than after, and "what changes this
 column" alongside it.
 
@@ -111,6 +111,12 @@ orders.total_cents  order_totals.cents  view
 parsed, not a render target, because the same file parses differently per
 dialect. The default is `postgres`.
 
+A view can use a column outside its `SELECT` list. Columns used by `WHERE`,
+`GROUP BY`, `HAVING` and `ORDER BY` appear under `READ BY` in text, in
+the top-level `reads` array in JSON, and as dotted lines in DOT. The
+`schema_lineage` MCP tool returns the same reads. Migration lint's
+`dependency/drop-column-in-use` rule uses them when checking a drop.
+
 ## Read the undecided list
 
 The second block is what tells you whether the first one is complete. A view
@@ -123,12 +129,13 @@ attributed to one of them. A reader who saw only the edge list would conclude
 that nothing reads `customers.email`, and dropping it on that basis would break
 the view.
 
-Four shapes land there, each with its own reason line:
+Common reasons include the following shapes.
 
 | Shape in the view body | Reason reported |
 | --- | --- |
 | more than one `FROM` source, such as a join | `the FROM clause names more than one source, so an unqualified column cannot be attributed` |
 | a subquery as the `FROM` source | `the FROM clause is a subquery, which this analysis does not resolve` |
+| a subquery in a predicate | `the body contains a subquery, which this analysis does not resolve` |
 | `UNION`, `INTERSECT` or `EXCEPT` | `the body combines queries, which this analysis does not resolve` |
 | a function call in the select list with no alias | `a computed select entry has no alias, so its output column has no name here` |
 
@@ -175,12 +182,12 @@ customers.country  touch_customer  update
 
 Two of those tables say `READ BY` and are not the same list. The first is a
 routine whose whole body is one `SELECT`, resolved column to column like a view;
-the second is a column a statement inside a procedural body reads, and its third
-column names the statement. A routine appears in one or the other, never both.
+the second lists other columns a statement reads and names the statement.
+It includes filter and sort columns of a single `SELECT` as `select`.
 
 The boundary is the same one the view half draws, in the same place. A body
 that is a single `SELECT` -- which is the shape a `LANGUAGE sql` routine has --
-resolves to the columns it reads, through the same reader and with the same four
+resolves to the columns it reads, through the same reader and with the same
 undecided shapes in the table above.
 
 A procedural body is resolved for what it **writes**: the tables and columns its
@@ -284,8 +291,9 @@ Expected output includes:
 }
 ```
 
-`edges` is always present and is `[]` when nothing resolved. `undecided` appears
-only when at least one view landed there. A check that wants to fail on an
+`edges` is always present and is `[]` when there are no projected dependencies.
+`reads` appears when a clause reads a source column. `undecided` appears when
+at least one view could not be resolved. A check that wants to fail on an
 unresolved view reads that key, since the exit code stays `0` either way.
 
 Routines carry their reads, their writes and their undecided list under
@@ -341,9 +349,9 @@ usage error exits `2` with one line on stderr. See
 
 ## Limitations
 
-- The resolvable shape is a select list over a single `FROM` source, with
-  columns named plainly or aliased. The four shapes in the table above land in
-  `undecided` instead.
+- The resolvable shape is a query over a single `FROM` source, with
+  output columns named plainly or aliased. Clause reads use the source's
+  declared columns. The shapes in the table above land in `undecided`.
 - A routine's body-wide **read** resolves only when the body is one such
   `SELECT`. Inside a procedural body, a read resolves per statement, and only
   where that statement names one table -- which is why every procedural routine

@@ -75,6 +75,28 @@ func TestSkippingIndexReaderPreservesTypeParameters(t *testing.T) {
 	}
 }
 
+func TestSkippingIndexReaderLeavesAutomaticMinmaxIndexesToTableSettings(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, automaticMinmaxCatalog)
+	live, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.Indexes, qt.HasLen, 1)
+	c.Assert(live.Indexes[0].Name, qt.Equals, "idx_value")
+}
+
+func automaticMinmaxCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	switch {
+	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		return settingsReaderQuery("MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1")(query, args)
+	case strings.Contains(query, "FROM system.data_skipping_indices"):
+		result, err := parameterizedIndexQuery("minmax", 1)(query, args)
+		result.Rows = append(result.Rows, []driver.Value{"events", "auto_minmax_index_id", "id", "minmax()", uint64(1)})
+		return result, err
+	default:
+		return clickHouseIndexPresentReaderQuery(query, args)
+	}
+}
+
 // TestSkippingIndexReaderAttachesOwnedSettings pins where the settings live: a
 // ClickHouse-bound facet carrying the whole uint64 range, with the key
 // expression left in the common columns and complete coverage for the kind.

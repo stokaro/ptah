@@ -32,6 +32,7 @@ func (c Column) Clone() Column {
 // Clone returns a constraint with independent column lists and optional values.
 func (c Constraint) Clone() Constraint {
 	c.ColumnNames = slices.Clone(c.ColumnNames)
+	c.PrimaryKeyParts = slices.Clone(c.PrimaryKeyParts)
 	c.ForeignColumns = slices.Clone(c.ForeignColumns)
 	c.IncludeColumns = slices.Clone(c.IncludeColumns)
 	c.Requires = slices.Clone(c.Requires)
