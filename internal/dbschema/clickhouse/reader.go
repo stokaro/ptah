@@ -718,6 +718,9 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // leaves behind, as the read leaves out Ptah's revision tables. The next plan
 // that asks drops it, so a comparison must not plan a second DROP. A snapshot
 // refuses a database that holds one ([Reader.unmodeledObjects]).
+//
+// A query is read without its credentials on every line. 26.12 hides them all in
+// the query, and 24.10 prints the ones in the address of url('http://u:p@host/').
 func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, as_select, comment, create_table_query
@@ -747,6 +750,7 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
+		view.Body = chsecret.Hide(view.Body)
 		views = append(views, view)
 		statements = append(statements, statement)
 	}
@@ -889,6 +893,7 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 		if err != nil {
 			return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 		}
+		view.Body = chsecret.Hide(view.Body)
 		views = append(views, view)
 	}
 	if err := rows.Err(); err != nil {

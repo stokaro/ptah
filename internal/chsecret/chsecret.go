@@ -49,9 +49,27 @@ func findTableFunction(sql string) string {
 	})
 }
 
-// find reads the calls of sql that counts accepts, and its settings.
+// find returns where the first secret stands that [secrets] finds, or "".
 func find(sql string, counts func(tokens []lexer.Token, index int) bool) string {
+	for _, held := range secrets(sql, counts) {
+		return held.place
+	}
+	return ""
+}
+
+// secret is one literal that holds a secret, and the call or the setting it
+// stands in.
+type secret struct {
+	place   string
+	literal lexer.Token
+}
+
+// secrets reads the calls of sql that counts accepts, and its settings, and
+// returns the secrets in them. A literal in the arguments of a call within a call
+// is returned for each of the two.
+func secrets(sql string, counts func(tokens []lexer.Token, index int) bool) []secret {
 	tokens := chengine.Tokens(sql)
+	var found []secret
 	// depth counts the parentheses open in a list of settings, and is -1 outside
 	// of one.
 	depth := -1
@@ -59,7 +77,7 @@ func find(sql string, counts func(tokens []lexer.Token, index int) bool) string 
 		depth = settingsDepth(tokens, index, depth)
 		if depth >= 0 {
 			if name := secretSetting(tokens, index); name != "" {
-				return name
+				found = append(found, secret{place: name, literal: tokens[index+2]})
 			}
 		}
 		name, ok := identifier(token)
@@ -71,11 +89,18 @@ func find(sql string, counts func(tokens []lexer.Token, index int) bool) string 
 			continue
 		}
 		arguments := split(tokens[index+2:])
-		if slices.ContainsFunc(arguments, holdsSecret) || position != nil && isSecret(arguments, position(arguments)) {
-			return name + "(...)"
+		var literals []lexer.Token
+		for _, given := range arguments {
+			literals = append(literals, secretsOf(given)...)
+		}
+		if position != nil {
+			literals = append(literals, secretAt(arguments, position(arguments))...)
+		}
+		for _, literal := range literals {
+			found = append(found, secret{place: name + "(...)", literal: literal})
 		}
 	}
-	return ""
+	return found
 }
 
 // argument is the tokens of one argument.
@@ -136,12 +161,20 @@ func textAt(arguments []argument, index int) string {
 	return text
 }
 
-// isSecret reports an argument at index with a string literal that holds
-// something: the password, or a part of one that an expression such as
+// secretAt returns the string literals of the argument at index that hold
+// something: the password, or the parts of one that an expression such as
 // concat('a', 'b') joins. An integration without a password is declared with an
 // empty string.
-func isSecret(arguments []argument, index int) bool {
-	return index >= 0 && index < len(arguments) && slices.ContainsFunc(arguments[index], holdsText)
+func secretAt(arguments []argument, index int) []lexer.Token {
+	if index < 0 || index >= len(arguments) {
+		return nil
+	}
+	return literalsOf(arguments[index])
+}
+
+// literalsOf returns the string literals of tokens that hold something.
+func literalsOf(tokens []lexer.Token) []lexer.Token {
+	return slices.DeleteFunc(slices.Clone(tokens), func(token lexer.Token) bool { return !holdsText(token) })
 }
 
 // holdsText reports a string literal that is not empty.
@@ -149,13 +182,15 @@ func holdsText(token lexer.Token) bool {
 	return token.Type == lexer.TokenString && strings.Trim(token.Value, "'") != ""
 }
 
-// holdsSecret reports an argument that carries a secret whatever its position:
-// a named one, `password = 'x'`, a header, `headers('Authorization' = 'x')`, and
-// an address or a connection string with credentials in it.
-func holdsSecret(a argument) bool {
+// secretsOf returns the literals of an argument that hold a secret whatever its
+// position: a named one, `password = 'x'`, a header,
+// `headers('Authorization' = 'x')`, and an address or a connection string with
+// credentials in it.
+func secretsOf(a argument) []lexer.Token {
+	var found []lexer.Token
 	for index, token := range a {
 		if token.Type == lexer.TokenString && carriesCredentials(strings.Trim(token.Value, "'")) {
-			return true
+			found = append(found, token)
 		}
 		if index == 0 || !token.MatchOperatorValue("=") {
 			continue
@@ -164,11 +199,11 @@ func holdsSecret(a argument) bool {
 		isHeader := slices.ContainsFunc(credentialHeaders, func(header string) bool { return strings.EqualFold(name, header) })
 		for _, literal := range assigned(a[index+1:]) {
 			if holdsText(literal) && (isHeader || namesSecret(name, strings.Trim(literal.Value, "'"))) {
-				return true
+				found = append(found, literal)
 			}
 		}
 	}
-	return false
+	return found
 }
 
 // assigned is the value at the start of tokens: one token, or a call to its

@@ -3107,6 +3107,38 @@ An export to HCL leaves the clause out. A warning on stderr says that the
 document lacks details, and `PTAH_LOG_LEVEL=debug` lists them. An export to Go
 annotations refuses a view that has the clause.
 
+### A credential in a query
+
+A query can hold the credentials of an integration, as in
+`postgresql('h:5432', 'db', 't', 'user', 'password')`, or the key of an
+`encrypt()` call. ClickHouse prints `[HIDDEN]` in place of the secret when it
+returns the query, and Ptah compares the rest:
+
+- A view that differs from its declaration only in the hidden text plans
+  nothing, so a changed password is not seen. Drop and create the view to change
+  one.
+- A change to another part of the query plans the declared query, with its
+  credential.
+- A read logs a warning that names each such view. `ptah schema inspect` writes
+  `[HIDDEN]` into its output, and ClickHouse takes that text for the password, so
+  write the credential in before you run the output. A checkpoint is refused.
+
+The same holds for a column default and a `CHECK` that call such a function.
+ClickHouse 24.10 prints the login of an address, as in
+`url('http://user:password@host/')`, and Ptah hides it as later versions do.
+
+An error, a log line of a migration run and a row of the revision table show the
+statement with `[HIDDEN]`. The SQL that `ptah schema apply` and
+`ptah schema plan` write for review holds the credential of the declaration,
+because it is the SQL that runs. To keep a credential out of both, create a
+[named collection](https://clickhouse.com/docs/operations/named-collections) on
+the server and name it in the query:
+
+```sql
+CREATE VIEW remote_orders AS
+SELECT id FROM postgresql(orders_db, table = 'orders');
+```
+
 ## Roles and grants
 
 Roles and grants complete the render, plan, apply, introspect, and diff cycle.
