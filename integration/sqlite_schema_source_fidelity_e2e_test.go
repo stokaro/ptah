@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -38,20 +40,22 @@ func TestSQLiteQuotedUpdateTriggerSurvivesRebuildE2E(t *testing.T) {
 
 func TestSQLiteBadKeyReferenceStopsSchemaCommandsE2E(t *testing.T) {
 	const live = "CREATE TABLE kinds (id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO kinds VALUES (1, 'kept');\n"
+	const base = "tables:\n  kinds:\n    columns:\n      id: {type: INTEGER}\n      name: {type: TEXT}\n"
 	tests := []struct{ name, key, kind string }{
-		{"single-column primary key", "CONSTRAINT kinds_pk PRIMARY KEY (idd)", "primary key"},
-		{"composite primary key", "CONSTRAINT kinds_pk PRIMARY KEY (id, idd)", "primary key"},
-		{"unique constraint", "CONSTRAINT kinds_unique UNIQUE (idd)", "unique"},
+		{"single-column primary key", "    primary_key: [idd]\n", "primary key"},
+		{"composite primary key", "    primary_key: [id, idd]\n", "primary key"},
+		{"unique constraint", "    constraints:\n      kinds_unique: {type: UNIQUE, columns: [idd]}\n", "unique"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			desired := "CREATE TABLE kinds (id INTEGER, name TEXT, " + test.key + ");\n"
-			fixture := newSQLiteCarryFixture(c, live, desired)
+			fixture := newSQLiteCarryFixture(c, live, live)
+			schema := filepath.Join(c.TempDir(), "schema.yaml")
+			c.Assert(os.WriteFile(schema, []byte(base+test.key), 0o600), qt.IsNil)
 
-			validate := runPtahIn(c, "schema", "validate", "--dialect", "sqlite", "--schema-file", fixture.schema)
-			compare := runPtahIn(c, "schema", "compare", "--db-url", fixture.url, "--schema-file", fixture.schema)
-			apply := runPtahIn(c, "schema", "apply", "--db-url", fixture.url, "--schema-file", fixture.schema, "--auto-approve")
+			validate := runPtahIn(c, "schema", "validate", "--dialect", "sqlite", "--schema-file", schema)
+			compare := runPtahIn(c, "schema", "compare", "--db-url", fixture.url, "--schema-file", schema)
+			apply := runPtahIn(c, "schema", "apply", "--db-url", fixture.url, "--schema-file", schema, "--auto-approve")
 
 			c.Assert(validate.ExitCode, qt.Not(qt.Equals), 0, historyComment(validate))
 			c.Assert(validate.Stdout+validate.Stderr, qt.Contains, test.kind)
