@@ -36,6 +36,11 @@ func TestIndexDefinitions_KeepsAnUnchangedIndex(t *testing.T) {
 			reported: catalog.Index{Parts: []catalog.IndexPart{{Expr: `UPPER("B")`, Desc: true}, {Name: "ID"}}},
 		},
 		{
+			name:     "a CASE the server reduced to a column",
+			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "CASE WHEN 1 = 1 THEN a END", Desc: true}}},
+			reported: catalog.Index{Parts: []catalog.IndexPart{{Name: "A", Desc: true}}},
+		},
+		{
 			name:     "an expression the texts do not settle",
 			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "CASE WHEN a IN (1, 2) THEN 1 END"}}},
 			reported: catalog.Index{Parts: []catalog.IndexPart{{Expr: `CASE "A" WHEN 1 THEN 1 WHEN 2 THEN 1 END`}}},
@@ -46,6 +51,22 @@ func TestIndexDefinitions_KeepsAnUnchangedIndex(t *testing.T) {
 			c := qt.New(t)
 			changed := oraclecomparison.IndexDefinitions{}.DefinitionChanged(test.declared, test.reported, identifier.ForDialect("oracle"))
 			c.Assert(changed, qt.IsFalse)
+		})
+	}
+}
+
+// TestIndexDefinitions_ReportsAnExpressionOverADescendingColumn takes a
+// descending key over a column for another key than an expression of it, and
+// than a CASE over another column.
+func TestIndexDefinitions_ReportsAnExpressionOverADescendingColumn(t *testing.T) {
+	for _, declared := range []string{"a + 1", "UPPER(a)", "CASE WHEN c = 1 THEN c END"} {
+		t.Run(declared, func(t *testing.T) {
+			c := qt.New(t)
+			changed := oraclecomparison.IndexDefinitions{}.DefinitionChanged(
+				schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: declared, Desc: true}}},
+				catalog.Index{Parts: []catalog.IndexPart{{Name: "A", Desc: true}}},
+				identifier.ForDialect("oracle"))
+			c.Assert(changed, qt.IsTrue)
 		})
 	}
 }

@@ -5,11 +5,14 @@
 package oraclecomparison
 
 import (
+	"strings"
+
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/storedexpr"
 )
 
@@ -42,6 +45,9 @@ func (IndexDefinitions) DefinitionChanged(desired schemamodel.Index, current cat
 	}
 	for position, key := range declared {
 		held := reported[position]
+		if reducedTo(key, held) {
+			continue
+		}
 		if key.desc != held.desc || (key.expression == "") != (held.expression == "") ||
 			semantics.ColumnIdentityKey(key.column) != semantics.ColumnIdentityKey(held.column) ||
 			key.expression != "" && storedexpr.Compare(key.expression, held.expression, platform.Oracle) == storedexpr.Different {
@@ -49,6 +55,15 @@ func (IndexDefinitions) DefinitionChanged(desired schemamodel.Index, current cat
 		}
 	}
 	return false
+}
+
+// reducedTo reports a declared CASE the server may have reduced to the column
+// the catalog holds: Oracle stores `CASE WHEN 1 = 1 THEN a END` as "A", and a
+// descending key that is "A" reads as one over the column.
+func reducedTo(declared, held key) bool {
+	return declared.desc && held.desc && held.expression == "" &&
+		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(declared.expression)), "CASE") &&
+		storedexpr.Compare(declared.expression, sqlident.Quote(platform.Oracle, held.column), platform.Oracle) != storedexpr.Different
 }
 
 // key is one key of an index: a column or an expression, and its direction.

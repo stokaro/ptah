@@ -85,8 +85,8 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 	suffixed = len(head) < len(tokens)
 
 	switch {
-	case collationAt(head) >= 0:
-		// A second COLLATE.
+	case collationAt(head) >= 0 && !written.grammar.BareExpressions:
+		// A second COLLATE. Where a key is any expression, it is a part of one.
 		return nil, false, false
 	case len(head) == 1 && isNameToken(head[0]):
 		key.Column = head[0].Value

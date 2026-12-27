@@ -165,6 +165,7 @@ func TestRead_Oracle(t *testing.T) {
 		{name: "an operand before the direction", element: "a + c DESC", want: indexkey.Key{Expr: "a + c", Desc: true}, suffixed: true},
 		{name: "a group before an operator", element: "(a + c) * 2 ASC", want: indexkey.Key{Expr: "(a + c) * 2"}, suffixed: true},
 		{name: "a CASE", element: "CASE WHEN a = 1 THEN b END DESC", want: indexkey.Key{Expr: "CASE WHEN a = 1 THEN b END", Desc: true}, suffixed: true},
+		{name: "a collation of a column", element: "b COLLATE BINARY_CI DESC", want: indexkey.Key{Expr: "b COLLATE BINARY_CI", Desc: true}, suffixed: true},
 		{name: "a collation inside a call", element: "UPPER(b COLLATE BINARY_CI) DESC", want: indexkey.Key{Expr: "UPPER(b COLLATE BINARY_CI)", Desc: true}, suffixed: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
