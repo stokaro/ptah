@@ -1815,8 +1815,10 @@ Ptah compares the declared start with the counter, `current_value`:
   where the counter is when it runs, and leaves a counter that has reached the
   start in place, since a migration made on one database runs on others. The plan
   says beside the statement that the counter moves.
-- A sequence that changes its direction starts at the declared start, wherever the
-  counter is, because the values behind the counter are the ones it issued.
+- To reverse the direction, declare a new `START WITH` in an unused range.
+  Ptah refuses a reversal if the start is unchanged or omitted. A reversal
+  restarts the counter at the new value, so check that it will not issue
+  values that rows already hold.
 
 A sequence declared `int`, `int4` or `integer` equals one of type `int`. Another
 type is refused with the reason, because `ALTER SEQUENCE` takes no `AS` clause. A

@@ -55,15 +55,22 @@ func (p *Planner) planSequences(result []ast.Node, diff *difftypes.SchemaDiff) [
 	return result
 }
 
-// refuseSequenceRetyping refuses a plan that changes the type of a sequence on
-// SQL Server, before any statement runs. The server answers `Argument 'AS'
-// cannot be used in an ALTER SEQUENCE statement`, and a replacement would start
-// the counter again and fail on every default that draws from the sequence.
-func (p *Planner) refuseSequenceRetyping(diff *difftypes.SchemaDiff) error {
+// validateSequenceChanges rejects type changes that ALTER SEQUENCE cannot
+// express and reversals that would count back through issued values.
+func (p *Planner) validateSequenceChanges(diff *difftypes.SchemaDiff) error {
 	if diff == nil || p.targetDialect() != platform.SQLServer {
 		return nil
 	}
 	for _, sequence := range diff.SequencesModified {
+		_, restart := sequence.Changes["start"]
+		if reversesSequence(sequence.Changes["increment"]) && (!restart || sequence.Desired.Start == nil) {
+			return &ptaherr.CapabilityError{
+				Dialect: p.targetDialect(),
+				Feature: "sequence direction change",
+				Err:     ptaherr.ErrUnsupportedFeature,
+				Message: fmt.Sprintf("sequence %s cannot reverse direction without a new START WITH. Choose an unused range to avoid issuing duplicate values", sequence.SequenceName),
+			}
+		}
 		change, retyped := sequence.Changes["as"]
 		if !retyped {
 			continue

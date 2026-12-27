@@ -2977,7 +2977,7 @@ func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseDropWithoutCreate(diff); err != nil {
 		return err
 	}
-	return p.refuseSequenceRetyping(diff)
+	return p.validateSequenceChanges(diff)
 }
 
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.

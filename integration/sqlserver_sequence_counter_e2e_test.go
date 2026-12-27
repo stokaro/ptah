@@ -62,6 +62,18 @@ func TestApplySQLServerSequenceStartE2E(t *testing.T) {
 	}
 }
 
+func TestSQLServerSequenceReversalKeepsIssuedValuesE2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerUsedSequence(c)
+	file := sqlServerSchemaFile(c, sqlServerIssuedTable+"CREATE SEQUENCE dbo.s AS int START WITH 1000 INCREMENT BY -1;\n")
+
+	refused := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
+
+	c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
+	c.Assert(refused.Stderr, qt.Contains, "cannot reverse direction without a new START WITH")
+	c.Assert(sqlServerSequenceState(c, database), qt.DeepEquals, []string{"1000 1002 1"})
+}
+
 // TestSQLServerRestartMigrationRunsOnAUsedDatabaseE2E plans a restart at 5000
 // on a database whose counter is at 1002, and runs the migration on one whose
 // counter is at 7000. The counter stays, the other option of the same

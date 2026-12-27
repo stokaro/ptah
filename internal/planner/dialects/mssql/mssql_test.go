@@ -177,6 +177,31 @@ func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 	c.Assert(sql, qt.Contains, "ALTER TABLE [t] ADD CONSTRAINT [t_pk] PRIMARY KEY ([id], [k]);")
 }
 
+// A reversal without a new starting point can issue the same values again.
+func TestPlanner_RefusesSequenceReversalWithoutANewStart(t *testing.T) {
+	for _, test := range []struct {
+		name, increment string
+		start           *int64
+	}{
+		{name: "unchanged start", increment: "1 -> -1", start: new(int64(100))},
+		{name: "unspecified start", increment: "-1 -> 1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{{
+				SequenceName: "app.s", Changes: map[string]string{"increment": test.increment},
+				Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: test.start},
+			}}}
+
+			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `.*sequence app\.s cannot reverse direction without a new START WITH.*`)
+			c.Assert(nodes, qt.HasLen, 0)
+		})
+	}
+}
+
 // TestPlanner_KeepsAReachedStart plans a changed start of a sequence. The plan
 // runs on databases whose counters differ, so the statement leaves a counter
 // that has reached the start where it is. A sequence that turns around starts
