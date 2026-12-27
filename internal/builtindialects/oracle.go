@@ -206,6 +206,8 @@ END;`,
 			Unnamed:     "ORA-00998: must name this expression with a column alias",
 			Repeated:    "ORA-00957: duplicate column name",
 			Expressions: []string{"LEVEL", "NULL", "ROWID", "ROWNUM", "SYSDATE", "UID", "USER"},
+			// ALL_VIEWS holds the query, and ALL_TAB_COLUMNS the names.
+			ListedApart: true,
 		},
 		// Measured on Oracle Free 23.26: an identity column reads back NOT
 		// NULL, declared so or not, and an auto-increment flag and a serial

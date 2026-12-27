@@ -85,6 +85,56 @@ func TestSchemaApplyOracleTypeChangeUnderIndexE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyOracleIndexExpressionChangeE2E changes a key from a column to a
+// call that Oracle stores by its name, back again, and within a branch. Each is
+// planned, and a second comparison finds nothing.
+func TestSchemaApplyOracleIndexExpressionChangeE2E(t *testing.T) {
+	tests := []struct{ name, from, to, want string }{
+		{name: "a format", from: "d", to: "TO_CHAR(d, 'YYYY-MM')", want: `NONUNIQUE TO_CHAR("D",'YYYY-MM') ASC`},
+		{name: "a format left out", from: "TO_CHAR(d, 'YYYY-MM')", to: "d", want: "NONUNIQUE D ASC"},
+		{name: "a conversion", from: "b", to: "TO_NUMBER(b)", want: `NONUNIQUE TO_NUMBER("B") ASC`},
+		{name: "a cast of a time zone", from: "CAST(tz AS DATE)", to: "tz", want: `NONUNIQUE SYS_EXTRACT_UTC("TZ") ASC`},
+		{name: "a function in a branch", from: "CASE WHEN a = 1 THEN b END", to: "CASE WHEN a = 1 THEN UPPER(b) END", want: `NONUNIQUE CASE "A" WHEN 1 THEN UPPER("B") END  ASC`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
+			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (" + test.from + ")"})
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			schema := writeDeclaredSchema(c, indexedOracleTable+"CREATE INDEX ix ON t ("+test.to+");\n")
+
+			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
+			c.Assert(oracleIndexKeys(c, account.owner, "IX"), qt.DeepEquals, []string{test.want})
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+		})
+	}
+}
+
+// TestSchemaApplyOracleFailedTypeChangeKeepsAnIndexE2E replaces a unique index
+// beside a type change that Oracle refuses for the rows of the table. The index
+// is over another column, so it is still there after the refusal.
+func TestSchemaApplyOracleFailedTypeChangeKeepsAnIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
+	runOracleStatements(c, account, []string{
+		"CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(20))",
+		"CREATE UNIQUE INDEX ux ON t (UPPER(b))",
+		"INSERT INTO t VALUES (1, 1, 'x')",
+	})
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve", "--schema-file",
+		writeDeclaredSchema(c, "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20), b VARCHAR2(20));\nCREATE UNIQUE INDEX ux ON t (LOWER(b));\n"))
+
+	c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", applied.Stdout))
+	c.Assert(applied.Stderr, qt.Contains, "ORA-01439")
+	c.Assert(oracleIndexKeys(c, account.owner, "UX"), qt.DeepEquals, []string{`UNIQUE UPPER("B") ASC`})
+}
+
 // TestSchemaCompareOracleUnchangedIndexE2E compares a schema with the indexes
 // Oracle holds for its own statements. The server stores each expression in
 // its own words, and lists a key over a TIMESTAMP WITH TIME ZONE column by a

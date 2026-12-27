@@ -1,6 +1,7 @@
 package viewcolumns
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -210,4 +211,40 @@ func (i selectItem) path() []string {
 		return nil
 	}
 	return names
+}
+
+// Renamed reports two queries of a view that are one but for the names they
+// give its columns, and returns the names of each: the alias or the column of an
+// item, and the text of an item that has neither. It is false where the queries
+// differ in anything else, and where one of them cannot be read.
+func Renamed(held, declared, dialect string) (from, to []string, renamed bool) {
+	from, heldQuery, okHeld := namesApart(held, dialect)
+	to, declaredQuery, okDeclared := namesApart(declared, dialect)
+	if !okHeld || !okDeclared || heldQuery != declaredQuery || slices.Equal(from, to) {
+		return nil, nil, false
+	}
+	return from, to, true
+}
+
+// namesApart returns the names body gives the columns of a view, and body with
+// other names in their place and each run of white space as one space.
+func namesApart(body, dialect string) (names []string, query string, ok bool) {
+	start, end, err := FirstQuery(body, dialect)
+	if err != nil {
+		return nil, "", false
+	}
+	columns, err := Columns(body[start:end], dialect)
+	if err != nil {
+		return nil, "", false
+	}
+	numbered := make([]string, len(columns))
+	for position, column := range columns {
+		names = append(names, cmp.Or(column.Name, column.Text))
+		numbered[position] = fmt.Sprintf("c%d", position+1)
+	}
+	aliased, err := WithAliases(body[start:end], dialect, numbered)
+	if err != nil {
+		return nil, "", false
+	}
+	return names, strings.Join(strings.Fields(body[:start]+aliased+body[end:]), " "), true
 }

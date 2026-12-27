@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
 )
@@ -327,6 +328,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
 	atlasschema.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(cmd.ErrOrStderr(), result.Diff.KeptTablesDeclared)
+	viewrename.Report(cmd.ErrOrStderr(), result.Diff, result.Dialect)
 	// The report counts the replaced index, and only this says that its
 	// definition is the declared one.
 	invalidindex.ReportReplaced(cmd.ErrOrStderr(), result.Diff.InvalidIndexesReplaced)

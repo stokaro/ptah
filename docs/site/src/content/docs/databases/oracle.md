@@ -716,9 +716,10 @@ query is named as one with a property the read does not describe; see
 [Properties the read names and does not describe](#properties-the-read-names-and-does-not-describe).
 
 A schema file that states the query without the names declares a view with the
-names of the query, and a plan for it replaces the view. A file that an earlier
-version of Ptah wrote with `schema inspect` is one of these. Inspect the database
-again after an upgrade, before you apply such a file.
+names of the query, and a plan for it replaces the view. A warning then names
+the columns the view has and the ones it gets. A file that an earlier version of
+Ptah wrote with `schema inspect` is one of these. Inspect the database again
+after an upgrade, before you apply such a file.
 
 Oracle creates no view with an expression that has no name, or with two columns
 of one name. A plan that creates or replaces such a view is refused before its

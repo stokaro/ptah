@@ -67,6 +67,7 @@ import (
 	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
@@ -983,6 +984,7 @@ func reviewApplyDiff(
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
+	viewrename.Report(opts.Diagnostics, diff, info.Dialect)
 	return nil
 }
 

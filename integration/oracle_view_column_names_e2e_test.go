@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -104,4 +105,40 @@ func TestSchemaCompareOracleMaterializedViewNamesE2E(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
 	c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+}
+
+// TestSchemaCompareOracleUnusualViewNamesE2E applies views and materialized
+// views whose queries name their columns in ways a reader of the text may not
+// know: a # in a name, letters outside ASCII, an alias right behind an
+// expression, SELECT UNIQUE. The catalog holds each name in its own case. None
+// is planned again.
+func TestSchemaCompareOracleUnusualViewNamesE2E(t *testing.T) {
+	queries := []string{
+		"SELECT id, x#y, t.x$y FROM t",
+		`SELECT höhe, имя AS straße, id "Größe" FROM t`,
+		`SELECT COUNT(*)n, COUNT(*)"M", 1o FROM t`,
+		"SELECT UNIQUE(id) FROM t",
+		"SELECT UNIQUE höhe, x#y + 1 é FROM t",
+		"SELECT CONNECT_BY_ROOT id r, höhe FROM t CONNECT BY PRIOR id = x#y",
+	}
+	for _, kind := range []string{"VIEW", "MATERIALIZED VIEW"} {
+		t.Run(kind, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW, CREATE MATERIALIZED VIEW")
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			var file strings.Builder
+			file.WriteString("CREATE TABLE t (id NUMBER, x#y NUMBER, x$y NUMBER, höhe NUMBER, имя NUMBER);\n")
+			for position, query := range queries {
+				fmt.Fprintf(&file, "CREATE %s v%d AS %s;\n", kind, position, query)
+			}
+			schema := writeDeclaredSchema(c, file.String())
+
+			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
+			compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
+			c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+			c.Assert(compared.Stdout, qt.Contains, "No schema differences detected.")
+		})
+	}
 }

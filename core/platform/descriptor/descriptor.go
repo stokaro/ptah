@@ -876,7 +876,8 @@ func emptyToNil(value reflect.Value) {
 
 // ViewColumnNames states the errors of a server that creates no view with a
 // column its query does not name, or names twice. A plan that creates or
-// replaces such a view is refused before its first statement, with the error.
+// replaces such a view is refused before its first statement, with the error. It
+// also states where the catalog keeps the names.
 type ViewColumnNames struct {
 	// Unnamed is the error a CREATE VIEW answers whose query selects an
 	// expression without an alias and states no column list. A materialized
@@ -889,4 +890,9 @@ type ViewColumnNames struct {
 	// Expressions are the bare words, in upper case, that are an expression
 	// and no column, such as SYSDATE.
 	Expressions []string `json:"expressions,omitempty"`
+	// ListedApart reports that the catalog keeps the column list of a CREATE
+	// VIEW apart from the query, so a description made of the query alone
+	// leaves the names out. A plan that changes only the names of a view's
+	// columns is reported with both lists.
+	ListedApart bool `json:"listed_apart,omitempty"`
 }
