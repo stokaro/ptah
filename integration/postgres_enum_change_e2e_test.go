@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -328,9 +329,10 @@ func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
 // of its own, whose rollback runs last. That rollback takes the value out again,
 // so it converts the columns the database holds then.
 func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
-	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	tests := []struct {
 		name, held, want string
+		// reorder asks for the declared order of the values.
+		reorder bool
 		// after is what the enums hold once the migration ran, and rolledBack
 		// once it is taken back.
 		after, rolledBack []string
@@ -352,7 +354,22 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 			want:       "CREATE TYPE st AS ENUM ('a','b','c'); CREATE TABLE t (id int PRIMARY KEY, s st, r text, extra st);",
 			after:      []string{"st a,b,c"},
 			rolledBack: []string{"st a,b"}},
-		{name: "another order beside a removed column",
+		{name: "a removed value takes the other order with it, and the rollback brings both back",
+			held:       "CREATE TYPE st AS ENUM ('low','high','old','medium'); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE VIEW v AS SELECT id FROM t WHERE s >= 'high';",
+			want:       "CREATE TYPE st AS ENUM ('low','medium','high'); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE VIEW v AS SELECT id FROM t WHERE s >= 'high';",
+			after:      []string{"st low,medium,high"},
+			rolledBack: []string{"st low,high,old,medium"}},
+		{name: "a value removed and one added beside another order",
+			held:       "CREATE TYPE st AS ENUM ('low','high','old','medium'); CREATE TABLE t (id int PRIMARY KEY, s st);",
+			want:       "CREATE TYPE st AS ENUM ('low','medium','new','high'); CREATE TABLE t (id int PRIMARY KEY, s st);",
+			after:      []string{"st low,medium,new,high"},
+			rolledBack: []string{"st low,high,old,medium"}},
+		{name: "a value added beside another order, which stays",
+			held:       "CREATE TYPE st AS ENUM ('low','high','medium'); CREATE TABLE t (id int PRIMARY KEY, s st);",
+			want:       "CREATE TYPE st AS ENUM ('low','minor','medium','high'); CREATE TABLE t (id int PRIMARY KEY, s st);",
+			after:      []string{"st low,minor,high,medium"},
+			rolledBack: []string{"st low,high,medium"}},
+		{name: "another order beside a removed column", reorder: true,
 			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE t (id int PRIMARY KEY, s st, r st DEFAULT 'b');",
 			want:       "CREATE TYPE st AS ENUM ('b','a','c'); CREATE TABLE t (id int PRIMARY KEY, s st);",
 			after:      []string{"st b,a,c"},
@@ -373,6 +390,7 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
+			t.Setenv(enumrebuild.ReorderEnvVar, strconv.FormatBool(test.reorder))
 			target := databaseBuiltFrom(c, test.held)
 			held := readStrings(c, target, enumTableQuery)
 			dir := filepath.Join(c.TempDir(), "migrations")

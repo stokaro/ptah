@@ -2730,11 +2730,13 @@ func (d EnumDiff) Rebuilds() bool {
 func (d EnumDiff) KeepsOrder() bool { return d.Reordered && !d.Rebuilds() }
 
 // Reverse is the change that takes the type back, without Conversions: which
-// columns the type has then depends on what else is taken back.
+// columns the type has then depends on what else is taken back. A type that
+// loses a value is created again in the declared order, so its reverse brings
+// the held order back, whether or not somebody asked for a change of order.
 func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
-		RebuildForOrder: d.RebuildForOrder,
+		RebuildForOrder: d.RebuildForOrder || len(d.ValuesRemoved) > 0,
 		HeldValues:      slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
 		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}

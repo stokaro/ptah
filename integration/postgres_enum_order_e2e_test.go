@@ -188,6 +188,49 @@ func assertFilesLeaveTheOrder(c *qt.C, out, dir, added string) {
 	c.Assert(written == "", qt.Equals, added == "")
 }
 
+// TestMigrateDiffRollbackRestoresTheHeldOrderE2E removes a value from an enum that
+// has another order than the schema, in the layouts whose files hold a rollback.
+// The rollback creates the type with every value where the directory had it. The
+// file of goose holds both directions, and neither needs it outside a
+// transaction.
+func TestMigrateDiffRollbackRestoresTheHeldOrderE2E(t *testing.T) {
+	const held = "CREATE TYPE st AS ENUM ('low','high','old','medium'); " + orderedTable + ");\n"
+	tests := []struct {
+		format string
+		files  map[string]string
+	}{
+		{format: "golang-migrate", files: map[string]string{"1_init.up.sql": held, "1_init.down.sql": "DROP TABLE t; DROP TYPE st;\n"}},
+		{format: "goose", files: map[string]string{"1_init.sql": "-- +goose Up\n" + held + "\n-- +goose Down\nDROP TABLE t;\nDROP TYPE st;\n"}},
+	}
+	for _, test := range tests {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			dir := directoryOf(c, test.files)
+			dev, _ := scratchReplayDatabase(c)
+			address := "file://" + filepath.ToSlash(dir) + "?format=" + test.format
+			_, err := runCompatVerb("migrate", "hash", "--dir", address)
+			c.Assert(err, qt.IsNil)
+
+			out, err := runCompatVerb("migrate", "diff", "next", "--dir", address, "--dev-url", dev,
+				"--to", "file://"+filepath.ToSlash(writeSchemaSQL(c, declaredOrder+orderedTable+");")))
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			files, err := filepath.Glob(filepath.Join(dir, "2*.sql"))
+			c.Assert(err, qt.IsNil)
+			var written strings.Builder
+			for _, file := range files {
+				content, err := os.ReadFile(file)
+				c.Assert(err, qt.IsNil)
+				written.Write(content)
+			}
+			c.Assert(written.String(), qt.Contains, `CREATE TYPE "public"."st" AS ENUM ('low', 'medium', 'high')`)
+			c.Assert(written.String(), qt.Contains, `CREATE TYPE "public"."st" AS ENUM ('low', 'high', 'old', 'medium')`)
+			c.Assert(written.String(), qt.Not(qt.Contains), "ADD VALUE")
+			c.Assert(written.String(), qt.Not(qt.Contains), "NO TRANSACTION")
+		})
+	}
+}
+
 // directoryOf is a new directory with files.
 func directoryOf(c *qt.C, files map[string]string) string {
 	c.Helper()
