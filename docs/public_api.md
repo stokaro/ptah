@@ -4640,10 +4640,14 @@ copies a finalized `Database` and expects to finalize or merge the copy again
 must preserve `EmbeddedSources`; dropping it can discard the source declarations
 behind materialized `GeneratedFromEmbedded` fields.
 
-`schemamodel.Merge` rejects columns whose struct has no table, view, or
-embedding in the assembled database. `schemamodel.ValidateFieldHosts` applies
-the same check to a database assembled in memory. Rendering and comparison
-check this before using the declaration.
+`schemamodel.Merge` rejects columns whose struct has no table, view, embedding,
+or managed-data declaration in the assembled database. For a database assembled
+in memory, `schemamodel.ValidateFieldHosts` applies the same check. Rendering
+and comparison check this before using the declaration.
+
+A projection that materializes embedded columns can use
+`schemamodel.EmbeddedOnlyFieldOwners` to discard the source-only fields along
+with the embedding definitions.
 
 `core/platform/capability.MySQL80` was intentionally removed after `v0.1.2`.
 The name implied one capability set for every MySQL 8.0 release even though

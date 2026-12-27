@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaprep"
 )
@@ -66,14 +67,38 @@ func TestNestedColumnsApart_ExpandsEmbeddedFields(t *testing.T) {
 	heldOf := map[string][]string{"Event": {"tags.name"}}
 	apart := schemaprep.NestedColumnsApart(desired, platform.ClickHouse, func(field schemamodel.Field) []string { return heldOf[field.StructName] })
 
-	owned := slices.DeleteFunc(
-		schemamodel.ProcessEmbeddedFields(apart.EmbeddedFields, apart.Fields),
-		func(field schemamodel.Field) bool { return field.StructName != "Event" },
-	)
+	c.Assert(schemamodel.ValidateFieldHosts(apart), qt.IsNil)
+	owned := schemamodel.ProcessEmbeddedFields(apart.EmbeddedFields, apart.Fields)
 	c.Assert(owned, qt.HasLen, 1)
+	c.Assert(owned[0].StructName, qt.Equals, "Event")
 	c.Assert(owned[0].Name, qt.Equals, "tags.name")
 	c.Assert(owned[0].CheckName, qt.Equals, "events_tags_check")
 	c.Assert(desired.EmbeddedFields, qt.HasLen, 1)
+}
+
+func TestNestedColumnsApart_PreservesOtherFieldHostsAndOrphanDiagnostics(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{
+		Tables:      []schemamodel.Table{{StructName: "Event", Name: "events"}},
+		Views:       []schemamodel.View{{StructName: "Tagged", Name: "tag_snapshot"}},
+		ManagedData: []schemamodel.ManagedData{{StructName: "Reference", Table: "reference"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Tagged", Name: "tags", Type: "Nested(name String)"},
+			{StructName: "Reference", Name: "code", Type: "String"},
+			{StructName: "Orphan", Name: "label", Type: "String"},
+		},
+		EmbeddedFields: []schemamodel.EmbeddedField{{StructName: "Event", Mode: "inline", EmbeddedTypeName: "Tagged"}},
+	}
+	heldOf := map[string][]string{"Event": {"tags.name"}}
+	apart := schemaprep.NestedColumnsApart(desired, platform.ClickHouse, func(field schemamodel.Field) []string { return heldOf[field.StructName] })
+
+	c.Assert(apart.Fields, qt.HasLen, 4)
+	c.Check(apart.Fields[0].StructName, qt.Equals, "Tagged")
+	c.Check(apart.Fields[1].StructName, qt.Equals, "Reference")
+	c.Check(apart.Fields[3].Name, qt.Equals, "tags.name")
+	err := schemamodel.ValidateFieldHosts(apart)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Check(err.Error(), qt.Contains, `column "label" on struct "Orphan"`)
 }
 
 // A column the database holds whole or not at all stays as it is declared, and

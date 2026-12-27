@@ -11,8 +11,9 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
-// ErrUnhostedField marks a column annotation whose struct has no table or
-// embedding. The parse error also satisfies [ptaherr.ErrMisplacedDirective].
+// ErrUnhostedField marks a column annotation whose struct has no table, view,
+// embedding, or managed-data declaration. The parse error also satisfies
+// [ptaherr.ErrMisplacedDirective].
 var ErrUnhostedField = fmt.Errorf("%w: Go field has no table or embedding", ptaherr.ErrMisplacedDirective)
 
 // sourceAnnotation keeps the location of declarations that need the whole Go
@@ -66,6 +67,10 @@ func (in *inlineTypes) validateDeclarations(db *schemamodel.Database) error {
 	for _, view := range db.MaterializedViews {
 		hosts[view.StructName] = true
 	}
+	dataHosts := make(map[string]bool, len(db.ManagedData))
+	for _, data := range db.ManagedData {
+		dataHosts[data.StructName] = true
+	}
 	embeddedTypes := make(map[string]bool)
 	for _, embedded := range db.EmbeddedFields {
 		embeddedTypes[embedded.EmbeddedTypeName] = true
@@ -76,9 +81,7 @@ func (in *inlineTypes) validateDeclarations(db *schemamodel.Database) error {
 	}
 	fieldsByStruct := make(map[string][]schemamodel.Field, len(tables))
 	for _, field := range fields {
-		if _, isTable := tables[field.StructName]; isTable {
-			fieldsByStruct[field.StructName] = append(fieldsByStruct[field.StructName], field)
-		}
+		fieldsByStruct[field.StructName] = append(fieldsByStruct[field.StructName], field)
 	}
 	inlined, prefixed := inlineHosts(db)
 	for _, a := range in.annotations {
@@ -88,7 +91,7 @@ func (in *inlineTypes) validateDeclarations(db *schemamodel.Database) error {
 				return err
 			}
 		case "ptah:schema:field":
-			if !hosts[a.structName] && !embeddedTypes[a.structName] {
+			if !hosts[a.structName] && !embeddedTypes[a.structName] && !dataHosts[a.structName] {
 				return a.refusal("", ErrUnhostedField, fmt.Sprintf(
 					"//%s for column %q on struct %s has no table or embedding", a.directive, a.name, a.structName))
 			}

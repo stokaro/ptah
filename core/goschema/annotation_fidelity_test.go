@@ -104,10 +104,13 @@ func TestParseFS_RefusesDeadAnnotationsAndInvalidPrimaryKeys(t *testing.T) {
 		want        string
 		cause       error
 	}{
-		{"orphan field", "", `type Audit struct {
+		{"orphan field beside managed data", "", `type Audit struct {
 //ptah:schema:field name="code" type="TEXT"
 Code string
-}`, "helper.go:3:", `column "code" on struct Audit has no table or embedding`, goschema.ErrUnhostedField},
+}
+//ptah:schema:data table="regions" key="code" file="regions.yaml"
+type Region struct{}
+`, "helper.go:3:", `column "code" on struct Audit has no table or embedding`, goschema.ErrUnhostedField},
 		{"helper index", `//ptah:embedded
 Audit`, `//ptah:schema:index name="ix" fields="code"
 type Audit struct {

@@ -350,11 +350,10 @@ Platform overrides: yes.
 
 ### `//ptah:schema:field`
 
-Put this annotation on a named Go field in a table struct or in a helper used
-by an embedding. The reader reports the annotation's location when the field
-has no name or its struct has no table or embedding.
-
-Maps a Go struct field to a database column.
+Put this annotation on a named Go field in a table, view, embedded helper, or
+managed-data struct. The reader reports the annotation's location when the
+field has no name or its struct has no such declaration. Data-only structs
+use the columns of the existing table named by `//ptah:schema:data`.
 
 | Attribute | Required | Description |
 | --- | --- | --- |

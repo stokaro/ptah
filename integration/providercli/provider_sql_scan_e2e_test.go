@@ -56,6 +56,9 @@ func TestProviderLineageReadsTheEnginesText(t *testing.T) {
 	result := lineageThrough(c, "sql-scan", "fixture-scan")
 
 	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Reads, qt.DeepEquals, []schemalineage.ViewRead{
+		{Table: "shop.items", Column: "qty", ByView: "shop.active"},
+	})
 	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
 		{FromTable: "shop.items", FromColumn: "id", ToView: "shop.active", ToColumn: "id"},
 		{FromTable: "shop.items", FromColumn: "label", ToView: "shop.active", ToColumn: "name"},
@@ -70,16 +73,22 @@ func TestProviderLineageReadsTheEnginesText(t *testing.T) {
 }
 
 // The same views through a provider that does not scan are read by the shared
-// rules: the path is a table name nobody declares, and the quote inside the
-// @@ string opens a string that swallows the FROM clause.
+// rules: the path names an undeclared table, so its columns are unknown when
+// expanding * or resolving a filter. The quote inside the @@ string opens a
+// string that swallows the FROM clause.
 func TestProviderLineageWithoutAScannerReadsTheSharedRules(t *testing.T) {
 	c := qt.New(t)
 
 	result := lineageThrough(c, "provider", "fixture")
 
 	c.Assert(result.Undecided, qt.DeepEquals, []schemalineage.Undecided{
+		{View: "shop.active", Reason: `the query refers to clauses over "shop/items" whose columns are unknown here`},
 		{View: "shop.everything", Reason: `the select list is * and table "shop/items" declares no columns here, so its names are unknown`},
 		{View: "shop.noted", Reason: "the body has no top-level FROM"},
 	})
-	c.Assert(result.Edges, qt.HasLen, 4)
+	c.Assert(result.Reads, qt.HasLen, 0)
+	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+		{FromTable: "shop/active", FromColumn: "name", ToView: "shop.active_names", ToColumn: "name"},
+		{FromTable: "shop/items", FromColumn: "id", ToView: "shop.tagged", ToColumn: "id"},
+	})
 }

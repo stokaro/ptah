@@ -173,6 +173,7 @@ func rebindTableOwners(
 	sourceScope string,
 ) {
 	helperTypes := sourceHelperTypes(source, sourceTables)
+	viewOwners := scopedViewOwners(source, sourceScope, helperTypes)
 	ownerFor := func(structName string) (string, bool) {
 		tableName, exists := sourceTables[structName]
 		if !exists {
@@ -193,8 +194,13 @@ func rebindTableOwners(
 		}
 		field.StructName = scopeHelperType(sourceScope, field.StructName, helperTypes)
 	}
-	for index := range source.Indexes {
-		source.Indexes[index].StructName, _ = ownerFor(source.Indexes[index].StructName)
+	for i := range source.Indexes {
+		index := &source.Indexes[i]
+		owner, tableOwned := ownerFor(index.StructName)
+		if viewOwner, exists := viewOwners[index.StructName]; !tableOwned && exists {
+			owner = viewOwner
+		}
+		index.StructName = owner
 	}
 	for index := range source.Constraints {
 		source.Constraints[index].StructName, _ = ownerFor(source.Constraints[index].StructName)
@@ -231,8 +237,33 @@ func rebindTableOwners(
 		source.Grants[index].StructName, _ = ownerFor(source.Grants[index].StructName)
 	}
 	for index := range source.ManagedData {
-		source.ManagedData[index].StructName, _ = ownerFor(source.ManagedData[index].StructName)
+		data := &source.ManagedData[index]
+		owner, tableOwned := ownerFor(data.StructName)
+		if !tableOwned {
+			owner = scopeHelperType(sourceScope, owner, helperTypes)
+		}
+		data.StructName = owner
 	}
+}
+
+// scopedViewOwners keeps a view's annotation carrier beside its fields and
+// implicit indexes when a composite source isolates source-local Go types.
+func scopedViewOwners(source *Database, sourceScope string, helperTypes map[string]struct{}) map[string]string {
+	owners := make(map[string]string)
+	scope := func(structName *string) {
+		owner := scopeHelperType(sourceScope, *structName, helperTypes)
+		if owner != *structName {
+			owners[*structName] = owner
+			*structName = owner
+		}
+	}
+	for i := range source.Views {
+		scope(&source.Views[i].StructName)
+	}
+	for i := range source.MaterializedViews {
+		scope(&source.MaterializedViews[i].StructName)
+	}
+	return owners
 }
 
 func sourceHelperTypes(source *Database, sourceTables map[string]string) map[string]struct{} {

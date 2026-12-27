@@ -96,7 +96,8 @@ func resolveOneIndexExpression(
 	if err := probetext.Fragments(dialect, fragments...); err != nil {
 		return config.IndexExpression{}, err
 	}
-	create := fmt.Sprintf("CREATE INDEX ptah_index_probe_idx ON %s (%s\n)", relation.name, strings.Join(keys, ", "))
+	const probeIndex = "ptah_index_probe_idx"
+	create := fmt.Sprintf("CREATE INDEX %s ON %s (%s\n)", probeIndex, relation.name, strings.Join(keys, ", "))
 	if predicate != "" {
 		create += fmt.Sprintf(" WHERE (%s\n)", where)
 	}
@@ -111,6 +112,8 @@ func resolveOneIndexExpression(
 	// `pg_get_expr(indexprs, …)` answers `lower((code)::text)` and
 	// `pg_get_indexdef(oid, 1, true)` answers `lower(code::text)`, and a probe
 	// that used the first would put a paren between two spellings of one index.
+	// Match the probe's own index: on CockroachDB the temporary table also
+	// has a primary index on an implicit rowid.
 	const query = `
 		SELECT COALESCE((
 		           SELECT json_agg(pg_get_indexdef(i.indexrelid, keys.position::integer, true) ORDER BY keys.position)::text
@@ -118,7 +121,8 @@ func resolveOneIndexExpression(
 		       ), '[]'),
 		       COALESCE(pg_get_expr(i.indpred, i.indrelid), '')
 		FROM pg_index i
-		WHERE i.indrelid = $1::regclass`
+		JOIN pg_class index_relation ON index_relation.oid = i.indexrelid
+		WHERE i.indrelid = $1::regclass AND index_relation.relname = $3`
 
 	// A probe over plain columns has column names for keys, which offer no
 	// replacement for anything the declaration holds.
@@ -126,7 +130,7 @@ func resolveOneIndexExpression(
 	var spelled string
 	ok, err := runProbe(ctx, tx, "resolve index expressions", probe.Key, "ptah_index_probe", postgresSavepoints,
 		statements, func(ctx context.Context, tx *sql.Tx) error {
-			return tx.QueryRowContext(ctx, query, relation.regclass, len(probe.Expressions)).
+			return tx.QueryRowContext(ctx, query, relation.regclass, len(probe.Expressions), probeIndex).
 				Scan(&spelled, &answer.Predicate)
 		})
 	if err != nil || !ok {

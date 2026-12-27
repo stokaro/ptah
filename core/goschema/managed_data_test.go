@@ -174,12 +174,18 @@ func TestParseManagedDataAnnotation_LoadRowsAfterParseDir(t *testing.T) {
 package reference
 
 //ptah:schema:data table="countries" key="code" file="countries.yaml"
-type Country struct{}
+type Country struct {
+	//ptah:schema:field name="code" type="VARCHAR(2)" primary="true"
+	Code string
+}
 `)
 	c.Assert(os.WriteFile(filepath.Join(sub, "countries.yaml"), []byte("- code: US\n  name: United States\n"), 0o600), qt.IsNil)
 
 	db, err := goschema.ParseDir(noOwners, root)
 	c.Assert(err, qt.IsNil)
+	c.Assert(db.Tables, qt.HasLen, 0)
+	c.Assert(db.Fields, qt.HasLen, 1)
+	c.Check(db.Fields[0].Name, qt.Equals, "code")
 	c.Assert(db.ManagedData, qt.HasLen, 1)
 	c.Assert(db.ManagedData[0].SourceDir, qt.Equals, sub)
 

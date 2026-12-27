@@ -35,7 +35,6 @@ table, the key column(s) that identify a row, and a YAML file holding the desire
 rows:
 
 ```go
-//ptah:schema:table name="countries"
 //ptah:schema:data table="countries" key="code" file="countries.yaml"
 type Country struct {
     //ptah:schema:field name="code" type="VARCHAR(2)" primary="true"
@@ -44,6 +43,10 @@ type Country struct {
     Name string
 }
 ```
+
+The data migration reads column definitions from the existing target table.
+Include `//ptah:schema:table` when the Go struct also declares that table's
+schema.
 
 The row-data file is resolved relative to the Go source directory. Every command
 that reads it applies one boundary: `ptah schema plan`, `schema apply`, `schema

@@ -696,6 +696,9 @@ func TestPartitionDescriptionsE2E(t *testing.T) {
 	out, err := ptah("introspect", "--db-url", dev.url, "--schemas", "public", "--out", models)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `note: "events_2026" is a PostgreSQL partition of "events", which Go annotations cannot declare`)
+	partitionModel, err := os.ReadFile(filepath.Join(models, "events_2026.go"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(partitionModel), qt.Contains, `primary_key="id,happened_at"`)
 
 	plan, err = ptah("schema", "plan", "--db-url", dev.url, "--root-dir", models, "--schemas", "public", "--dry-run")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", plan))

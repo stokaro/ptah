@@ -4200,7 +4200,7 @@ func (p *Parser) handlePrimaryKeyOrInlineTableConstraint(table *ast.CreateTableN
 		return true, nil
 	}
 
-	if err := p.parseTableColumnList(constraint); err != nil {
+	if err := p.parseTableColumnList(constraint, p.parseConstraintColumn); err != nil {
 		return false, err
 	}
 	table.AddConstraint(constraint)
@@ -6689,7 +6689,7 @@ func (p *Parser) handleTableConstraintIndex(constraint *ast.ConstraintNode) {
 	p.indexAccessMethod = p.readIndexAccessMethod()
 }
 
-func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode) error {
+func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode, readColumn func(int) (ast.ConstraintColumn, error)) error {
 	// Parse column list for PRIMARY KEY, UNIQUE, FOREIGN KEY
 	// CHECK constraints carry expressions instead of column lists.
 	if constraint.Type == ast.CheckConstraint {
@@ -6705,7 +6705,7 @@ func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode) error {
 	p.localPeriod = false
 	for {
 		period := constraint.Type == ast.ForeignKeyConstraint && p.readPeriodMarker()
-		column, err := p.parseConstraintColumn(len(constraint.Columns))
+		column, err := readColumn(len(constraint.Columns))
 		if err != nil {
 			return err
 		}
@@ -7256,7 +7256,7 @@ func (p *Parser) parseConstraintAfterName(constraint *ast.ConstraintNode) (*ast.
 	}
 
 	// Parse column list for PRIMARY KEY, UNIQUE, FOREIGN KEY
-	err = p.parseTableColumnList(constraint)
+	err = p.parseTableColumnList(constraint, p.parseConstraintColumn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -9649,13 +9649,27 @@ func (p *Parser) parseCreateIndexStorageParamValue() (string, error) {
 func (p *Parser) parseIndexKeys() ([]string, []ast.IndexPart, error) {
 	if p.target.grammar.Keys.Options {
 		key := &ast.ConstraintNode{}
-		if err := p.parseTableColumnList(key); err != nil {
+		if err := p.parseTableColumnList(key, p.parseStandaloneIndexColumn); err != nil {
 			return nil, nil, err
 		}
 		return key.Columns, indexPartsFromConstraintColumns(key.ColumnParts), nil
 	}
 	columns, err := p.parseCreateIndexColumns()
 	return columns, nil, err
+}
+
+// parseStandaloneIndexColumn retains standalone COLLATE key text while
+// reading supported key parts in the same list with the table grammar.
+func (p *Parser) parseStandaloneIndexColumn(position int) (ast.ConstraintColumn, error) {
+	start := p.current.Start
+	column, err := p.parseConstraintColumn(position)
+	if err != nil || !p.current.MatchIdentifierValue("COLLATE") {
+		return column, err
+	}
+	if _, _, err := p.captureTokens(p.endsBareCheck, "collated index key"); err != nil {
+		return ast.ConstraintColumn{}, err
+	}
+	return ast.ConstraintColumn{Expr: strings.TrimSpace(p.input[start:p.current.Start])}, nil
 }
 
 func (p *Parser) parseCreateIndexColumns() ([]string, error) {
