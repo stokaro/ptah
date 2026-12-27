@@ -23,22 +23,25 @@ CREATE TABLE app.people (
 );`), "postgres")
 	c.Assert(err, qt.IsNil)
 	c.Assert(database.Tables, qt.HasLen, 2)
-	var people string
+	owners := make(map[string]string)
+	byTable := make(map[string]string)
 	for _, table := range database.Tables {
-		if table.Name == "people" {
-			people = table.StructName
-			c.Check(table.RenamedFrom, qt.Equals, "old_users")
-		} else {
-			c.Check(table.RenamedFrom, qt.Equals, "")
-		}
+		owners[table.StructName] = table.Name
+		byTable[table.Name] = table.RenamedFrom
 	}
-	byColumn := make(map[string]string)
+	c.Check(byTable, qt.DeepEquals, map[string]string{"untouched": "", "people": "old_users"})
+
+	type columnKey struct{ table, column string }
+	byColumn := make(map[columnKey]string)
 	for _, column := range database.Fields {
-		if column.StructName == people {
-			byColumn[column.Name] = column.RenamedFrom
-		}
+		byColumn[columnKey{owners[column.StructName], column.Name}] = column.RenamedFrom
 	}
-	c.Check(byColumn, qt.DeepEquals, map[string]string{"email": "legacy.email", "name": `old" name`, "id": ""})
+	c.Check(byColumn, qt.DeepEquals, map[columnKey]string{
+		{"untouched", "email"}: "",
+		{"people", "email"}:    "legacy.email",
+		{"people", "name"}:     `old" name`,
+		{"people", "id"}:       "",
+	})
 }
 
 func TestReadKeepsAtlasRenameDirectiveAfterColumnModification(t *testing.T) {

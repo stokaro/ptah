@@ -80,13 +80,22 @@ func checkDeclaredRenameSQL(c *qt.C, plan string) {
 }
 
 func TestDeclaredRenamesApplyE2E(t *testing.T) {
+	nativeArgs := func(url, path string) []string {
+		return []string{"schema", "apply", "--db-url", url, "--schema-file", path}
+	}
+	compatArgs := func(url, path string) []string {
+		return []string{"schema", "apply", "--url", url, "--to", "file://" + filepath.ToSlash(path), "--dev-url", "sqlite://dev?mode=memory"}
+	}
+	const nativeSynced = "Schema is synced, no changes to be made.\n"
 	for _, test := range []struct {
-		name, extension, declaration string
-		binary                       clirun.Target
+		name, extension, declaration, synced string
+		binary                               clirun.Target
+		args                                 func(url, path string) []string
 	}{
-		{name: "native with SQL", extension: ".sql", declaration: renameDesiredSQL, binary: clirun.Ptah},
-		{name: "native with HCL", extension: ".hcl", declaration: renameDesiredHCL, binary: clirun.Ptah},
-		{name: "compatibility with HCL", extension: ".hcl", declaration: renameDesiredHCL, binary: clirun.Compat},
+		{name: "native with SQL", extension: ".sql", declaration: renameDesiredSQL, binary: clirun.Ptah, args: nativeArgs, synced: nativeSynced},
+		{name: "native with HCL", extension: ".hcl", declaration: renameDesiredHCL, binary: clirun.Ptah, args: nativeArgs, synced: nativeSynced},
+		{name: "compatibility with HCL", extension: ".hcl", declaration: renameDesiredHCL, binary: clirun.Compat, args: compatArgs,
+			synced: "Schema is synced, no changes to be made\n"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -94,12 +103,8 @@ func TestDeclaredRenamesApplyE2E(t *testing.T) {
 			dir := filepath.Dir(f.schema)
 			path := filepath.Join(dir, "desired"+test.extension)
 			c.Assert(os.WriteFile(path, []byte(test.declaration), 0o600), qt.IsNil)
-			args := []string{"schema", "apply", "--db-url", f.url, "--schema-file", path}
-			if test.binary == clirun.Compat {
-				args = []string{"schema", "apply", "--url", f.url, "--to", "file://" + filepath.ToSlash(path), "--dev-url", "sqlite://dev?mode=memory"}
-			}
 			run := func(flags ...string) clirun.Result {
-				return clirun.Run(c, test.binary, clirun.Options{Dir: dir}, append(slices.Clone(args), flags...)...)
+				return clirun.Run(c, test.binary, clirun.Options{Dir: dir}, append(test.args(f.url, path), flags...)...)
 			}
 
 			preview := run("--dry-run")
@@ -116,11 +121,7 @@ func TestDeclaredRenamesApplyE2E(t *testing.T) {
 
 			again := run("--dry-run")
 			c.Assert(again.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", again.Stdout, again.Stderr))
-			wantSynced := "Schema is synced, no changes to be made.\n"
-			if test.binary == clirun.Compat {
-				wantSynced = "Schema is synced, no changes to be made\n"
-			}
-			c.Assert(again.Stdout, qt.Equals, wantSynced)
+			c.Assert(again.Stdout, qt.Equals, test.synced)
 		})
 	}
 }

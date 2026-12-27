@@ -152,37 +152,45 @@ func TestCompareDeclaredRenameRefusals(t *testing.T) {
 }
 
 func TestCompareDeclaredRenameRefusalsWhenSourceIsAbsent(t *testing.T) {
+	fresh := &catalog.Database{}
+	partial := &catalog.Database{Tables: []catalog.Table{{
+		Schema: "public", Name: "customers", Type: "TABLE",
+		Columns: []catalog.Column{{Name: "id", DataType: "bigint", IsPrimaryKey: true, IsNullable: "NO"}},
+	}}}
 	for _, test := range []struct {
 		name    string
-		partial bool
+		current *catalog.Database
 		tables  []schemamodel.Table
 		fields  []schemamodel.Field
 		want    string
 	}{
 		{
-			name:   "declared table source on a fresh database",
-			tables: []schemamodel.Table{{Schema: "public", Name: "Old.Contacts", StructName: "Contact"}},
-			want:   `.*renamed_from: .*also declares its source table`,
+			name:    "declared table source on a fresh database",
+			current: fresh,
+			tables:  []schemamodel.Table{{Schema: "public", Name: "Old.Contacts", StructName: "Contact"}},
+			want:    `.*renamed_from: .*also declares its source table`,
 		},
 		{
 			name:    "duplicate table source after one rename has run",
-			partial: true,
+			current: partial,
 			tables:  []schemamodel.Table{{Schema: "public", Name: "members", RenamedFrom: "Old.Contacts", StructName: "Member"}},
 			want:    `.*renamed_from: .*is the source of both.*`,
 		},
 		{
-			name:   "table swap on a fresh database",
-			tables: []schemamodel.Table{{Schema: "public", Name: "Old.Contacts", RenamedFrom: "customers", StructName: "Contact"}},
-			want:   `.*renamed_from: .*also declares its source table`,
+			name:    "table swap on a fresh database",
+			current: fresh,
+			tables:  []schemamodel.Table{{Schema: "public", Name: "Old.Contacts", RenamedFrom: "customers", StructName: "Contact"}},
+			want:    `.*renamed_from: .*also declares its source table`,
 		},
 		{
-			name:   "column chain on a fresh database",
-			fields: []schemamodel.Field{{StructName: "Customer", Name: "Old-ID", RenamedFrom: "legacy_id", Type: "bigint"}},
-			want:   `.*renamed_from: .*also declares its source column`,
+			name:    "column chain on a fresh database",
+			current: fresh,
+			fields:  []schemamodel.Field{{StructName: "Customer", Name: "Old-ID", RenamedFrom: "legacy_id", Type: "bigint"}},
+			want:    `.*renamed_from: .*also declares its source column`,
 		},
 		{
 			name:    "duplicate column source after one rename has run",
-			partial: true,
+			current: partial,
 			fields:  []schemamodel.Field{{StructName: "Customer", Name: "member_id", RenamedFrom: "Old-ID", Type: "bigint"}},
 			want:    `.*renamed_from: .*is the source of both.*`,
 		},
@@ -192,13 +200,7 @@ func TestCompareDeclaredRenameRefusalsWhenSourceIsAbsent(t *testing.T) {
 			desired, _ := declaredRenameFixture()
 			desired.Tables = append(desired.Tables, test.tables...)
 			desired.Fields = append(desired.Fields, test.fields...)
-			current := &catalog.Database{}
-			if test.partial {
-				current.Tables = []catalog.Table{{Schema: "public", Name: "customers", Type: "TABLE",
-					Columns: []catalog.Column{{Name: "id", DataType: "bigint", IsPrimaryKey: true, IsNullable: "NO"}},
-				}}
-			}
-			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, test.current, platform.Postgres, must.Must(builtin.New()))
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(diff, qt.IsNil)
