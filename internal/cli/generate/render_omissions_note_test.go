@@ -44,8 +44,6 @@ func TestGenerateCommand_NamesWhatTheRenderSkipped(t *testing.T) {
 		want    []string
 	}{
 		{dialect: "postgres", want: []string{
-			"warning: postgres: column users.id: auto-increment was skipped (unsupported); " +
-				"declare the column type as SERIAL or BIGSERIAL, or give it an identity clause with identity_generation",
 			"warning: postgres: table users: table option AUTO_INCREMENT=100 was skipped (unsupported); " +
 				"declare the start on the key column with identity_start",
 			"warning: postgres: table users: table option CHARSET=utf8mb4 was skipped (unsupported)",

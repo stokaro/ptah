@@ -226,17 +226,10 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesTheConstraintsClickHo
 	}
 }
 
-// TestGetOrderedCreateStatementsReportingOmissions_NamesAGeneratedKeyPostgresDoesNotSpell
-// covers the row the issue's inventory had wrong.
-//
-// #2983 recorded PostgreSQL as emitting AutoInc. Measured on this tree it reads
-// the flag nowhere: generation reaches the output through a sequence-backed
-// type or an identity clause, and a column carrying neither renders as a plain
-// integer whose values the caller has to supply.
 func TestGetOrderedCreateStatementsReportingOmissions_NamesAGeneratedKeyPostgresDoesNotSpell(t *testing.T) {
 	c := qt.New(t)
 
-	database := columnSchema(schemamodel.Field{Name: "n", Type: "INT", AutoInc: true})
+	database := columnSchema(schemamodel.Field{Name: "n", Type: "TEXT", AutoInc: true})
 
 	c.Assert(lostProperties(c, database, platform.Postgres), qt.DeepEquals, []string{"auto-increment"})
 }
@@ -265,7 +258,7 @@ func TestGetOrderedCreateStatementsReportingOmissions_ARemedyIsPrintedOnlyWhereI
 		},
 	}
 
-	database := columnSchema(schemamodel.Field{Name: "n", Type: "INT", AutoInc: true})
+	database := columnSchema(schemamodel.Field{Name: "n", Type: "TEXT", AutoInc: true})
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -293,6 +286,13 @@ func TestGetOrderedCreateStatementsReportingOmissions_PostgresKeepsAKeyItCanSpel
 		field schemamodel.Field
 		want  string
 	}{
+		{
+			name:  "small integer with auto-increment",
+			field: schemamodel.Field{Name: "n", Type: "SMALLINT", AutoInc: true},
+			want:  "SMALLSERIAL",
+		},
+		{name: "integer with auto-increment", field: schemamodel.Field{Name: "n", Type: "INTEGER", AutoInc: true}, want: "SERIAL"},
+		{name: "big integer with auto-increment", field: schemamodel.Field{Name: "n", Type: "int8", AutoInc: true}, want: "BIGSERIAL"},
 		{
 			name:  "a sequence-backed type",
 			field: schemamodel.Field{Name: "n", Type: "SERIAL", AutoInc: true},

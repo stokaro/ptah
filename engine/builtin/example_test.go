@@ -211,16 +211,13 @@ func ExampleGetOrderedCreateStatementsReportingOmissions() {
 	// table "users": table option ENGINE=InnoDB would be skipped
 }
 
-// ExampleRenderSQLReportingOmissions renders one node and reads what the
-// target left out of it. The column asks the server to generate its value,
-// which PostgreSQL does only through a sequence-backed type or an identity
-// clause. Neither is declared, so the statement renders without it, and the
-// omission is how a caller finds out before it writes the SQL anywhere.
+// ExampleRenderSQLReportingOmissions reports a request for auto-increment
+// on a text column. PostgreSQL serial types require an integer column.
 func ExampleRenderSQLReportingOmissions() {
 	table := &ast.CreateTableNode{
 		Name: "orders",
 		Columns: []*ast.ColumnNode{
-			{Name: "id", Type: "bigint", AutoInc: true, Primary: true},
+			{Name: "id", Type: "text", AutoInc: true, Primary: true},
 		},
 	}
 
