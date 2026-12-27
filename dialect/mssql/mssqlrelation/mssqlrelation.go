@@ -46,20 +46,25 @@ func (Service) DescribeRelations(ctx context.Context, request schemaext.Relation
 			return schemaext.RelationResult{}, err
 		}
 		var predicates []mssqlschema.Predicate
+		var unwritten bool
 		switch typed := value.Value.(type) {
 		case *mssqlschema.DesiredSecurityPolicy:
-			predicates = typed.Predicates
+			predicates, unwritten = typed.Predicates, typed.ResolveTableSchema
 		case *mssqlschema.ObservedSecurityPolicy:
 			predicates = typed.Predicates
 		default:
 			return schemaext.RelationResult{}, fmt.Errorf("%w: unexpected security policy relation value %T", schemaext.ErrInvalidValue, value.Value)
 		}
-		result.Values = append(result.Values, describe(builder, value.Subject, predicates))
+		result.Values = append(result.Values, describe(builder, value.Subject, predicates, unwritten))
 	}
 	return result, ctx.Err()
 }
 
-func describe(builder objectidentity.Builder, subject schemaext.RelationSubject, predicates []mssqlschema.Predicate) schemaext.ValueRelations {
+// describe lists what predicates bind. Where the declaration wrote no schema for
+// its table, unwritten, the identity of the table says so and takes the default
+// schema of the request. Named in dbo, a selection of app would leave the policy
+// out of the declaration and keep the held one, and the plan drops the filter.
+func describe(builder objectidentity.Builder, subject schemaext.RelationSubject, predicates []mssqlschema.Predicate, unwritten bool) schemaext.ValueRelations {
 	record := schemaext.ValueRelations{Subject: subject, Complete: true}
 	var tables, columns, functions []objectidentity.ID
 	seen := make(map[objectidentity.Key]bool)
@@ -70,13 +75,17 @@ func describe(builder objectidentity.Builder, subject schemaext.RelationSubject,
 		}
 	}
 	for _, predicate := range mssqlschema.SortedPredicates(predicates) {
-		add(&tables, builder.TableParts(predicate.Table.Schema, predicate.Table.Name))
+		schema := predicate.Table.Schema
+		if unwritten {
+			schema = ""
+		}
+		add(&tables, builder.TableParts(schema, predicate.Table.Name))
 		function := builder.TableParts(predicate.Function.Schema, predicate.Function.Name)
 		function.Kind = objectidentity.KindFunction
 		add(&functions, function)
 		for _, argument := range predicate.Arguments {
 			if column, ok := mssqlschema.ArgumentColumn(argument); ok {
-				add(&columns, builder.ColumnParts(predicate.Table.Schema, predicate.Table.Name, column))
+				add(&columns, builder.ColumnParts(schema, predicate.Table.Name, column))
 			}
 			if record.Complete && !mssqlschema.SimpleArgument(argument) {
 				record.Complete = false
