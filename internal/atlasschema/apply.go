@@ -220,6 +220,7 @@ type ApplyOptions struct {
 	// for the session it was planned on: a saved plan runs later, on a session
 	// the plan cannot name. See [backslashmode.ForLater].
 	forLater bool
+	snapshot *planSnapshot
 	// roundingsOnly skips the managed-row stage after reading and rendering
 	// schema changes. A saved plan whose format records no rounding metadata
 	// needs the rendered target types for its scans; see [ReviewPlanRoundings].
@@ -282,6 +283,8 @@ type ApplyPlan struct {
 
 // ApplyRuntimeOptions configures Atlas schema apply planning and execution.
 type ApplyRuntimeOptions struct {
+	// RecheckTarget captures the starting state for a check after confirmation.
+	RecheckTarget bool
 	// Shape is the statement shape of the plan; see [planext.Options.Shape].
 	Shape planext.StatementShape
 	// Runtime selects feature services and codecs for this operation. It is required.
@@ -374,11 +377,12 @@ type ApplyRuntimeOptions struct {
 // ApplyRuntimePlan is a prepared Atlas schema apply operation for one open
 // database connection.
 type ApplyRuntimePlan struct {
-	runtime engine.SchemaRuntime
-	plan    ApplyPlan
-	dryRun  bool
-	conn    *dbschema.DatabaseConnection
-	txMode  migrator.MigrationTxMode
+	snapshot *planSnapshot
+	runtime  engine.SchemaRuntime
+	plan     ApplyPlan
+	dryRun   bool
+	conn     *dbschema.DatabaseConnection
+	txMode   migrator.MigrationTxMode
 	// current is the filtered (schema/include scope and exclude) introspected
 	// target state the plan was computed against, as the comparison read it
 	// (see [rehearsedState]); the dev database simulation recreates it before
@@ -532,22 +536,10 @@ type applyComputation struct {
 	// database rehearsal recreates; see [rehearsedState].
 	rehearsed *catalog.Database
 	desired   *schemamodel.Database
-	// readScope is the schema allow-list current was read at, nil when the read
-	// was the connection's own default.
-	readScope []string
-	// schemasBeyondURL is the part of readScope the connection URL's own scope
-	// does not cover when read again later; see [schemascope.BeyondURL]. A saved
-	// plan records it, and [VerifyPlanTarget] reads it together with the URL's
-	// scope, so the verification read covers every schema the planning read did.
-	schemasBeyondURL []string
+	snapshot  *planSnapshot
 	// historyLeftOut are the exclude selectors that took the migration history
 	// tables out of current, none when it held none.
 	historyLeftOut []string
-	// rowSets names the declared row sets the data stage read. A saved plan
-	// records them and a digest of the rows they held, and [VerifyPlanTarget]
-	// reads them again, so a row that moved after planning makes the plan stale
-	// the way a moved column does.
-	rowSets []PlanRowSet
 	// roundings are the column type changes keeping fewer digits after the
 	// point whose rows the planning read and found no value to change. A
 	// saved plan records them, and [VerifyPlanTarget] reads the rows again.
@@ -746,7 +738,10 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database)
+	if opts.forLater {
+		opts.snapshot = &planSnapshot{exclude: opts.Exclude}
+	}
+	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database, opts.snapshot, opts.Runtime)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -774,13 +769,12 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	computation := applyComputation{
-		ApplyPlan:        basePlan,
-		current:          current,
-		desired:          desired,
-		readScope:        read.readScope,
-		schemasBeyondURL: read.schemasBeyondURL,
-		historyLeftOut:   selected.historyLeftOut,
-		naming:           placed.naming,
+		ApplyPlan:      basePlan,
+		current:        current,
+		desired:        desired,
+		snapshot:       opts.snapshot,
+		historyLeftOut: selected.historyLeftOut,
+		naming:         placed.naming,
 	}
 	info := conn.Info()
 	info.Capabilities = opts.renderCapabilities(info)
@@ -854,8 +848,17 @@ func (c *applyComputation) planExecution(
 	// The data stage runs whether or not the schema changed. A release that
 	// only edits a reference row changes no DDL, and a planner that returned
 	// here would report an empty plan for a change its author made.
-	var err error
-	c.dataStatements, c.rowSets, err = plannedData(ctx, conn, opts, c.desired, c.current)
+	statements, read, err := plannedData(ctx, conn, opts, c.desired, c.current)
+	if err != nil {
+		return err
+	}
+	c.dataStatements = statements
+	if c.snapshot != nil {
+		for _, set := range read {
+			c.snapshot.rowSets = append(c.snapshot.rowSets, set.PlanRowSet)
+		}
+		c.snapshot.rowsFingerprint, err = fingerprintRowReads(read)
+	}
 	return err
 }
 
@@ -1065,7 +1068,7 @@ func plannedData(
 	opts ApplyOptions,
 	desired *schemamodel.Database,
 	current *catalog.Database,
-) ([]dataStatement, []PlanRowSet, error) {
+) ([]dataStatement, []planRowRead, error) {
 	if opts.withoutData {
 		return nil, nil, nil
 	}
@@ -1318,24 +1321,19 @@ func validateCurrentApplySchema(
 	return validate(desired)
 }
 
-// applyRead is the database side of an apply together with the scopes it was
-// read at. [planSourceSchema] needs both scopes in order to fingerprint a state
-// [VerifyPlanTarget] can recompute.
+// applyRead holds the database state and scope used for comparison.
 type applyRead struct {
-	current *catalog.Database
-	// readScope is the schema allow-list current was read at.
+	current   *catalog.Database
 	readScope []string
-	// schemasBeyondURL is the part of readScope the URL alone will not cover
-	// when read again; see [schemascope.BeyondURL].
-	schemasBeyondURL []string
 }
 
-// applyCurrentState reads the database side of an apply.
 func applyCurrentState(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	requested []string,
 	desired *schemamodel.Database,
+	snapshot *planSnapshot,
+	runtime PlanTargetRuntime,
 ) (applyRead, error) {
 	urlScope, err := schemascope.ReadNames(ctx, conn.Info(), nil, conn)
 	if err != nil {
@@ -1351,14 +1349,21 @@ func applyCurrentState(
 	if err != nil {
 		return applyRead{}, fmt.Errorf("read database schema: %w", err)
 	}
+	// Capture the verification scope before the comparison read. A plan
+	// can also name schemas outside the connection's default scope.
+	if snapshot != nil {
+		beyond := schemascope.BeyondURL(conn.Info(), urlScope, readScope)
+		if err := snapshot.capture(ctx, conn, requested, beyond, runtime); err != nil {
+			return applyRead{}, err
+		}
+	}
 	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, readScope)
 	if err != nil {
 		return applyRead{}, fmt.Errorf("read database schema: %w", errorkind.TargetRead(err))
 	}
 	return applyRead{
-		current:          current,
-		readScope:        readScope,
-		schemasBeyondURL: schemascope.BeyondURL(conn.Info(), urlScope, readScope),
+		current:   current,
+		readScope: readScope,
 	}, nil
 }
 
@@ -1706,6 +1711,9 @@ func PrepareApply(
 		return ApplyRuntimePlan{}, err
 	}
 	planning.naming = naming
+	if opts.RecheckTarget {
+		planning.snapshot = &planSnapshot{exclude: opts.Exclude}
+	}
 	computation, err := computeApplyPlan(ctx, conn, planning)
 	if err != nil {
 		return ApplyRuntimePlan{}, err
@@ -1717,7 +1725,11 @@ func PrepareApply(
 	if err != nil {
 		return ApplyRuntimePlan{}, err
 	}
+	// A rehearsal plans against its own database. It cannot replace the
+	// state the operator is about to confirm on this connection.
+	planning.snapshot = nil
 	return ApplyRuntimePlan{
+		snapshot:  computation.snapshot,
 		passwords: passwords,
 		runtime:   opts.Runtime,
 		plan:      computation.executionPlan(),
@@ -1779,6 +1791,24 @@ func validateDesiredApplySchema(
 		}
 	}
 	return desired, nil
+}
+
+// RecheckTarget checks the state captured for an interactive apply.
+// Pass the statements the operator reviewed, including any edits. A nil
+// slice uses the plan's own SQL alongside any native operations.
+func (p ApplyRuntimePlan) RecheckTarget(ctx context.Context, reviewed []string) error {
+	if p.snapshot == nil {
+		return errors.New("schema apply did not capture the starting state for confirmation")
+	}
+	if reviewed == nil {
+		reviewed = p.plan.executedSQL()
+	}
+	statements := make([]PlanStatement, len(reviewed))
+	for i, statement := range reviewed {
+		statements[i].SQL = statement
+	}
+	_, err := p.snapshot.verify(ctx, p.conn, statements, p.runtime)
+	return err
 }
 
 func (p ApplyRuntimePlan) HasChanges() bool {

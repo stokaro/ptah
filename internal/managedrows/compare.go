@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -113,6 +114,9 @@ type Request struct {
 type Read struct {
 	Columns   []string
 	Performed bool
+	// Rows preserves the database spelling for the source fingerprint,
+	// before the dialect converts values for comparison.
+	Rows []map[string]any
 }
 
 // Compare answers what stands between a declaration and the rows the database
@@ -165,7 +169,10 @@ func Compare(
 			return nil, fmt.Errorf("read declared rows of %s: %w", qualified, err)
 		}
 		if req.Read != nil {
-			*req.Read = Read{Columns: slices.Clone(columns), Performed: true}
+			*req.Read = Read{Columns: slices.Clone(columns), Performed: true, Rows: make([]map[string]any, len(live))}
+			for i, row := range live {
+				req.Read.Rows[i] = maps.Clone(row)
+			}
 		}
 	}
 

@@ -243,6 +243,11 @@ table holds any rows, which decides whether an index is built concurrently.
 Writing rows to a table that already holds some keeps the plan valid; the first
 row in an empty table makes it stale.
 
+`ptah schema plan` reads the target before comparison and checks it again
+before saving. It also checks the declared row values it compared. If either
+fingerprint changed, the command refuses to save a stale plan. Run it again
+and review the new statements.
+
 When the desired schema declares reference rows and the plan reads a table that
 holds them, the plan also records `managed_rows` -- each table, its key columns
 and the managed columns it read -- and `rows_fingerprint`, a digest of the rows

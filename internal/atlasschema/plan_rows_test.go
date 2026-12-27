@@ -9,6 +9,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 	digest "github.com/opencontainers/go-digest"
 
+	"ptah.run/core/dataext"
+	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 )
@@ -112,4 +114,64 @@ func TestPreparePlanFileWithoutDeclaredRowsKeepsItsName(t *testing.T) {
 	c.Assert(plan.RowsFingerprint, qt.Equals, "")
 	sum := digest.FromString(plan.FromFingerprint + "\n" + plan.ToFingerprint).Encoded()
 	c.Assert(plan.Name, qt.Equals, "plan_"+sum[:12])
+}
+
+// changingRows runs the competing statement after the planner has read both
+// the catalog and the managed rows, before it renders their difference.
+type changingRows struct {
+	atlasschema.PlanRuntime
+	conn   *dbschema.DatabaseConnection
+	change string
+}
+
+func (r changingRows) DataServices(target string) (dataext.Services, error) {
+	services, err := r.PlanRuntime.DataServices(target)
+	services.Rows = r
+	return services, err
+}
+
+func (r changingRows) TypeRows(ctx context.Context, req dataext.RowsRequest) (dataext.TypedRows, error) {
+	_, err := r.conn.ExecContext(ctx, r.change)
+	return dataext.TypedRows{ColumnTypes: req.DeclaredTypes, Live: req.Live, Desired: req.Desired}, err
+}
+
+func TestPreparePlanFileRefusesChangesDuringComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		rows         bool
+	}{
+		{"schema", `ALTER TABLE regions ADD COLUMN extra TEXT`, false},
+		{"rows", `UPDATE regions SET name = 'concurrent' WHERE code = 'NO'`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn := managedDataConnection(c, "changed.db")
+			applyPlan(c, conn, regionsSchema(regionRow("NO", "first", 1)))
+			runtime := changingRows{PlanRuntime: must.Must(builtin.New()), conn: conn, change: tc.change}
+			_, err := atlasschema.PreparePlanFile(t.Context(), conn, atlasschema.PlanFileOptions{
+				Desired: regionsSchema(regionRow("NO", "planned", 1)), Runtime: runtime,
+			})
+			var stale *atlasschema.StalePlanError
+			c.Assert(err, qt.ErrorAs, &stale)
+			c.Assert(stale.Rows, qt.Equals, tc.rows)
+		})
+	}
+}
+
+func TestApplyRuntimePlanRechecksManagedRows(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn := managedDataConnection(c, "rows-confirmation.db")
+	applyPlan(c, conn, regionsSchema(regionRow("NO", "first", 1)))
+	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
+		Runtime: must.Must(builtin.New()), Desired: regionsSchema(regionRow("NO", "planned", 1)), RecheckTarget: true,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.RecheckTarget(ctx, nil), qt.IsNil)
+	_, err = conn.ExecContext(ctx, `UPDATE regions SET name = 'concurrent' WHERE code = 'NO'`)
+	c.Assert(err, qt.IsNil)
+	err = plan.RecheckTarget(ctx, nil)
+	var stale *atlasschema.StalePlanError
+	c.Assert(err, qt.ErrorAs, &stale)
+	c.Assert(stale.Rows, qt.IsTrue)
 }
