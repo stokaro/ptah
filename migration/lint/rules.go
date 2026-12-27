@@ -949,6 +949,8 @@ func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
 		switch {
 		case generated.PrimaryKey:
 			kind = lintext.BaselinePrimaryKey
+		case generated.Unique:
+			kind = lintext.BaselineUnique
 		case len(generated.Columns) > 0:
 			kind = lintext.BaselineForeignKey
 		}

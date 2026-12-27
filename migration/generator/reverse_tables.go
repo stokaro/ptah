@@ -107,10 +107,12 @@ func reverseTableDiffs(
 	reversed := make([]difftypes.TableDiff, len(tableDiffs))
 	for i, tableDiff := range tableDiffs {
 		reversed[i] = difftypes.TableDiff{
-			TableName:       tableDiff.TableName,
-			ColumnsAdded:    restoredColumns(tableDiff.ColumnsRemoved, tableDiff.TableName, prior, semantics),
-			ColumnsRemoved:  clonedColumnChanges(tableDiff.ColumnsAdded),
-			ColumnsModified: reverseColumnDiffs(tableDiff.ColumnsModified, tableDiff.TableName, removedSequences, prior, semantics),
+			TableName:      tableDiff.TableName,
+			ColumnsAdded:   restoredColumns(tableDiff.ColumnsRemoved, tableDiff.TableName, prior, semantics),
+			ColumnsRemoved: clonedColumnChanges(tableDiff.ColumnsAdded),
+			// Every column a rollback removes is one the change added.
+			UndoesAddedColumns: len(tableDiff.ColumnsAdded) > 0,
+			ColumnsModified:    reverseColumnDiffs(tableDiff.ColumnsModified, tableDiff.TableName, removedSequences, prior, semantics),
 			// The table as the PRE-CHANGE database declared it. A rollback that
 			// rebuilds is rebuilding what that database held, and the forward
 			// declaration describes the state being rolled back from.

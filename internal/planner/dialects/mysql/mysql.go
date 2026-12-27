@@ -437,6 +437,12 @@ func (p *Planner) addNewTableColumns(
 				targetField.Primary, targetField.Nullable = false, false
 			}
 			columnNode := modelast.FromField(*targetField, diff.DeclaredUserTypes.Enums, p.targetDialect())
+			if p.targetDialect() == platform.SQLServer {
+				// The foreign key follows as a constraint with its name. SQL
+				// Server reads a REFERENCES clause beside the column as another
+				// one, which it names itself.
+				columnNode.ForeignKey = nil
+			}
 			if columnNode.Comment != "" && !p.columnCommentRidesWithTheColumn() {
 				comments = append(comments, &ast.AlterTableNode{
 					Name:       tableDiff.TableName,
@@ -1397,11 +1403,16 @@ func (p *Planner) writesKeyWithAddedColumn(diff *difftypes.SchemaDiff, add difft
 
 func (p *Planner) removeColumns(
 	result []ast.Node,
+	diff *difftypes.SchemaDiff,
 	tableDiff *difftypes.TableDiff,
+	semantics identifier.Semantics,
 	keys autoIncrementKeys,
 	taken *takeoverLedger,
 	keyColumns keyColumnDrops,
 ) ([]ast.Node, error) {
+	if p.targetDialect() == platform.SQLServer && tableDiff.UndoesAddedColumns {
+		return append(result, p.dropAddedColumns(diff, tableDiff, semantics)...), nil
+	}
 	if p.targetDialect() == platform.SQLServer && len(tableDiff.ColumnsRemoved) > 0 {
 		return result, &ptaherr.CapabilityError{
 			Dialect: p.targetDialect(),
@@ -1640,7 +1651,7 @@ func (p *Planner) modifyExistingTables(
 		inPlace = withTableCollation(tableDiff, inPlace)
 
 		// Remove columns (dangerous!)
-		drops, err := p.removeColumns(nil, &tableDiff, keys, taken, keyColumns)
+		drops, err := p.removeColumns(nil, diff, &tableDiff, semantics, keys, taken, keyColumns)
 		if err != nil {
 			return result, nil, err
 		}

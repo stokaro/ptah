@@ -428,6 +428,9 @@ func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec
 	case op.PrimaryKey:
 		drop.PrimaryKey = true
 		return drop, true
+	case op.Unique && len(op.Columns) > 0:
+		drop.Unique, drop.Columns = true, slices.Clone(op.Columns)
+		return drop, true
 	case op.CheckExpression != "":
 		drop.Definition = op.CheckExpression
 	case op.ForeignKey && len(op.Columns) > 0 && op.ForeignTable != "":
