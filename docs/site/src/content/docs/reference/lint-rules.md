@@ -608,7 +608,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
-| `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a dropped view or a simple replacement that omits the column is left out, even with MySQL view options. a view whose definition and dependency records could not be read is named as one the rule cannot judge | both | — |
+| `dependency/drop-column-in-use` | a dropped column still has readers. Lists affected views and routines and flags unreadable views. Excludes views dropped or replaced without that column, including simple MySQL projections with view options | both | — |
 | `destructive/clear-column` | ClickHouse's CLEAR COLUMN sets every value of a column back to its default, in the table or in one partition, and no rollback restores them | both | — |
 | `destructive/delete-rows` | a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches; a MERGE with a DELETE arm, and MariaDB's ALTER IGNORE TABLE with a new key, remove rows too | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
@@ -713,7 +713,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `online/unproven` | the statement is outside the set measured to take no lock that conflicts with reads and writes: on PostgreSQL it is unmeasured, and on MySQL and MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse | both | — |
 | `rewrite/add-stored-generated-column` | adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes | both | `MY140`, `PG309` |
 | `rewrite/alter-column-type` | a column type change the engine cannot apply in place rewrites the table: PostgreSQL rewrites it and its indexes when it cannot prove the change safe, and InnoDB copies it and blocks writes | both | `MY130`, `PG301` |
-| `rewrite/in-place-column-change` | a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place. A move can rebuild. Excludes removed AUTO_INCREMENT and generated expressions | both | — |
+| `rewrite/in-place-column-change` | the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. Excludes column moves and the loss of AUTO_INCREMENT or a generated expression | both | — |
 
 </div>
 

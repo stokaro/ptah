@@ -210,11 +210,9 @@ postgres: table "users": table option ENGINE=InnoDB would be skipped
 4 problems
 ```
 
-The first line is the one to read first. `id INT NOT NULL AUTO_INCREMENT`
-renders on PostgreSQL as `"id" INT PRIMARY KEY NOT NULL`, so the key generates
-nothing and every insert has to supply one. It is also what makes the line below
-it usable: moving the start onto `identity_start` is advice about a key this
-target was not generating until the column itself is fixed.
+PostgreSQL renders `id INT NOT NULL AUTO_INCREMENT` as
+`"id" SERIAL PRIMARY KEY NOT NULL`. Inserts can omit the key. To start at
+100, declare an identity column with `identity_start`.
 
 Each lost declaration is one line, so fixing some of them shortens the report
 rather than leaving it unchanged. A remedy is printed only where one works on
