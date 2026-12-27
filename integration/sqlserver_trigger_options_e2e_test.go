@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -48,4 +50,57 @@ func TestSQLServerTriggerOptionsE2E(t *testing.T) {
 				append([]string{"app.au 0", "dbo.au 0"}, status...))
 		})
 	}
+}
+
+// sqlServerOwnerTrigger is a table with a trigger a read refuses, as statements
+// and as a migration that creates both.
+const sqlServerOwnerTrigger = "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int CONSTRAINT ck_n CHECK (n > 0));\nGO\n" +
+	"CREATE TRIGGER dbo.tr ON dbo.t WITH EXECUTE AS OWNER AFTER INSERT AS SELECT 1\nGO\n"
+
+// TestSQLServerExcludedTriggerInARehearsalE2E leaves the trigger out of a run that
+// also reads a dev or a shadow database, where the migrations create the same
+// trigger, and the target outside the compared scope. The exclusion the refusal
+// asks for holds for each of those reads.
+func TestSQLServerExcludedTriggerInARehearsalE2E(t *testing.T) {
+	c := qt.New(t)
+	migrations := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_init.up.sql"), []byte(sqlServerOwnerTrigger), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_init.down.sql"), []byte("DROP TABLE dbo.t;\n"), 0o600), qt.IsNil)
+	database := sqlServerTableOf(c)
+	sqlServerMigrationsUp(c, database, migrations)
+	file := sqlServerSchemaFile(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int CONSTRAINT ck_n CHECK (n > 0));\nCREATE TABLE dbo.w (id int);\n")
+	exclude := []string{"--exclude", "t.tr[type=trigger]"}
+
+	rehearsed := runPtahIn(c, append([]string{"schema", "apply", "--db-url", database, "--dev-url", sqlServerTableOf(c), "--schema-file", file, "--dry-run"}, exclude...)...)
+	generated := runPtahIn(c, append([]string{"migrations", "generate", "--db-url", database, "--shadow-db", sqlServerTableOf(c), "--trust-replay-sql",
+		"--schema-file", file, "--migrations-dir", migrations, "--name", "w"}, exclude...)...)
+
+	c.Assert(rehearsed.ExitCode, qt.Equals, 0, historyComment(rehearsed))
+	c.Assert(rehearsed.Stdout, qt.Contains, "CREATE TABLE [dbo].[w]")
+	c.Assert(rehearsed.Stdout, qt.Not(qt.Contains), "TRIGGER")
+	c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
+}
+
+// TestSQLServerReportsBesideATriggerE2E runs the commands that write no SQL from
+// what they read on a database with the trigger. None of them refuses it, and
+// `migrations up` reads the schema to judge a CHECK the file drops and adds back.
+func TestSQLServerReportsBesideATriggerE2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int CONSTRAINT ck_n CHECK (n > 0))",
+		"CREATE TRIGGER dbo.tr ON dbo.t WITH EXECUTE AS OWNER AFTER INSERT AS SELECT 1")
+	migrations := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_widen.up.sql"), []byte("ALTER TABLE dbo.t DROP CONSTRAINT ck_n;\nGO\n"+
+		"ALTER TABLE dbo.t ALTER COLUMN n bigint;\nGO\nALTER TABLE dbo.t ADD CONSTRAINT ck_n CHECK (n > 0);\nGO\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_widen.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+
+	for _, args := range [][]string{{"schema", "stats"}, {"schema", "security"}, {"schema", "lineage"}} {
+		reported := runPtahIn(c, append(args, "--db-url", database)...)
+		c.Assert(reported.ExitCode, qt.Equals, 0, historyComment(reported))
+	}
+	sqlServerMigrationsUp(c, database, migrations)
+
+	c.Assert(sqlServerColumnTexts(c, database, "SELECT CONCAT(TYPE_NAME(user_type_id), '') FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n'"),
+		qt.DeepEquals, []string{"bigint"})
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/readscope"
@@ -47,8 +48,6 @@ func (o triggerOptions) refusal() string {
 	switch {
 	case o.encrypted:
 		return "is created WITH ENCRYPTION, and SQL Server answers no definition of it"
-	case o.hidden:
-		return "has a definition the connection lacks VIEW DEFINITION on"
 	case o.principalID.Valid && o.principalID.Int64 == executeAsOwner:
 		return "is created WITH EXECUTE AS OWNER, and Ptah does not model the principal a trigger runs as"
 	case o.principalID.Valid:
@@ -71,9 +70,13 @@ const executeAsOwner = -2
 // as the caller; a disabled one is described as a trigger that fires. The SQL
 // parser refuses the same options in a schema file. A trigger the run's
 // selectors leave out ([readscope.Keeps]) stops nothing, and neither does any
-// trigger of a database a cleanup is about to empty.
-func (r *Reader) refuseTriggerOptions(ctx context.Context) error {
-	if !readscope.Needs(ctx, readscope.Triggers) || readscope.IsCleanup(ctx) {
+// trigger of a read that only reports ([readscope.Report]).
+//
+// A trigger whose definition the connection may not see is no refusal, since it
+// says nothing about what the trigger states. It is read without a body, and
+// named among the objects Ptah does not model.
+func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Database) error {
+	if !readscope.Needs(ctx, readscope.Triggers) || readscope.IsReport(ctx) {
 		return nil
 	}
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(triggerOptionsQuery), r.schemaArgs()...)
@@ -82,13 +85,20 @@ func (r *Reader) refuseTriggerOptions(ctx context.Context) error {
 	}
 	defer rows.Close()
 
-	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema}
+	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema, DevNamesMatch: true}
 	var refusals []error
 	for rows.Next() {
 		var options triggerOptions
 		if err := rows.Scan(&options.schema, &options.table, &options.name, &options.disabled, &options.notForReplication,
 			&options.encrypted, &options.hidden, &options.principalID, &options.principal); err != nil {
 			return fmt.Errorf("sqlserver: read trigger options: %w", err)
+		}
+		if options.hidden && !options.encrypted {
+			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
+				Kind: "trigger body", Schema: r.outputSchema(options.schema), Name: options.table + "." + options.name, Table: options.table,
+				Reason: "the connection lacks VIEW DEFINITION on the trigger, so it is read without its body",
+			})
+			continue
 		}
 		scope.Objects = append(scope.Objects, readscope.Object{
 			Kind: readscope.Triggers, Schema: options.schema, Table: options.table, Name: options.name,

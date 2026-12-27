@@ -80,8 +80,8 @@ func TestReader_RefusesASystemVersionedTable_FailurePath(t *testing.T) {
 }
 
 // TestReader_ReadsBesideASystemVersionedTable_HappyPath reads a database whose
-// selection leaves both tables out, and one a cleanup is about to empty, which
-// drops the tables by name.
+// selection leaves both tables out, and one of which nothing is written or
+// compared.
 func TestReader_ReadsBesideASystemVersionedTable_HappyPath(t *testing.T) {
 	leftOut := func(ctx context.Context) context.Context {
 		return readscope.Selecting(ctx, func(read readscope.Read) []bool { return make([]bool, len(read.Objects)) })
@@ -91,7 +91,7 @@ func TestReader_ReadsBesideASystemVersionedTable_HappyPath(t *testing.T) {
 		mark func(context.Context) context.Context
 	}{
 		{name: "both tables left out", mark: leftOut},
-		{name: "a cleanup", mark: readscope.Cleanup},
+		{name: "a report", mark: readscope.Report},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

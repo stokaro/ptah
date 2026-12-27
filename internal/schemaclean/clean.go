@@ -219,7 +219,7 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if servedByProvider(conn) {
 		return inspectProviderPlan(ctx, conn, opts)
 	}
-	schema, err := conn.Reader().ReadSchemaContext(readscope.Cleanup(ctx))
+	schema, err := conn.Reader().ReadSchemaContext(readscope.Report(ctx))
 	if err != nil {
 		return Plan{}, fmt.Errorf("inspect schema before cleanup: %w", err)
 	}

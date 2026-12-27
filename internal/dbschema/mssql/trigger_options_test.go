@@ -45,7 +45,6 @@ func TestReader_RefusesATriggerItCannotWriteBack_FailurePath(t *testing.T) {
 		{name: "replication", options: []driver.Value{false, true, int64(0), int64(0), nil, nil}, want: "is created NOT FOR REPLICATION, .*"},
 		{name: "a disabled trigger", options: []driver.Value{true, false, int64(0), int64(0), nil, nil}, want: "is disabled, .*"},
 		{name: "encryption", options: []driver.Value{false, false, int64(1), int64(1), nil, nil}, want: "is created WITH ENCRYPTION, .*"},
-		{name: "no VIEW DEFINITION", options: []driver.Value{false, false, int64(0), int64(1), nil, nil}, want: "has a definition the connection lacks VIEW DEFINITION on; .*"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,7 +61,8 @@ func TestReader_RefusesATriggerItCannotWriteBack_FailurePath(t *testing.T) {
 }
 
 // TestReader_ReadsBesideATriggerItCannotWriteBack_HappyPath reads the database
-// where the run leaves the trigger out, and where a cleanup is about to drop it.
+// where the run leaves the trigger out, and where nothing is written or
+// compared.
 func TestReader_ReadsBesideATriggerItCannotWriteBack_HappyPath(t *testing.T) {
 	leftOut := func(ctx context.Context) context.Context {
 		return readscope.Selecting(ctx, func(read readscope.Read) []bool { return make([]bool, len(read.Objects)) })
@@ -70,7 +70,7 @@ func TestReader_ReadsBesideATriggerItCannotWriteBack_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		mark func(context.Context) context.Context
-	}{{name: "left out", mark: leftOut}, {name: "a cleanup", mark: readscope.Cleanup}} {
+	}{{name: "left out", mark: leftOut}, {name: "a report", mark: readscope.Report}} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, answeringTrigger(false, false, int64(0), int64(0), int64(-2), nil))
@@ -80,4 +80,20 @@ func TestReader_ReadsBesideATriggerItCannotWriteBack_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 		})
 	}
+}
+
+// TestReader_NamesATriggerWhoseBodyItMayNotRead goes on where the connection
+// lacks VIEW DEFINITION on a trigger, as a read-only login does, and says that
+// the trigger is read without its body.
+func TestReader_NamesATriggerWhoseBodyItMayNotRead(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringTrigger(false, false, int64(0), int64(1), nil, nil))
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.Triggers, qt.HasLen, 1)
+	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(live.UnmodeledObjects[0].Kind, qt.Equals, "trigger body")
+	c.Assert(live.UnmodeledObjects[0].Name, qt.Equals, "t.tr")
 }

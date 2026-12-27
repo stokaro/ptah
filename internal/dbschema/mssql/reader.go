@@ -194,7 +194,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: read triggers: %w", err)
 	}
 	schema.Triggers = triggers
-	if err := r.refuseTriggerOptions(ctx); err != nil {
+	if err := r.refuseTriggerOptions(ctx, schema); err != nil {
 		return nil, err
 	}
 

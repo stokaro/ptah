@@ -42,9 +42,10 @@ const (
 // run whose selectors leave both out ([readscope.Keeps]) drops them with their
 // keys after the read, and the rest of the database reads. The refusal is the
 // one the MySQL reader gives a MariaDB table created WITH SYSTEM VERSIONING. A
-// cleanup refuses nothing: the writer turns versioning off and drops both.
+// read that only reports ([readscope.Report]) refuses nothing, and neither does
+// a cleanup: the writer turns versioning off and drops both.
 func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Database) error {
-	if !readscope.Needs(ctx, readscope.Tables) || readscope.IsCleanup(ctx) {
+	if !readscope.Needs(ctx, readscope.Tables) || readscope.IsReport(ctx) {
 		return nil
 	}
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(temporalQuery), r.schemaArgs()...)
@@ -53,7 +54,7 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 	}
 	defer rows.Close()
 
-	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema}
+	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema, DevNamesMatch: true}
 	var refusals []error
 	for rows.Next() {
 		var schemaName, tableName string

@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/migrationlintgate"
 	"ptah.run/internal/onlineddl"
 	"ptah.run/internal/preflight"
+	"ptah.run/internal/readscope"
 	"ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -1522,7 +1523,7 @@ type startState struct {
 func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) (startState, error) {
 	generatedToo := conn.Info().Dialect == platform.Postgres
 	return func(ctx context.Context, version int64) (startState, error) {
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
+		schema, err := conn.Reader().ReadSchemaContext(readscope.Report(ctx))
 		if err != nil {
 			return startState{}, err
 		}

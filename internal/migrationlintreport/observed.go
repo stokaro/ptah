@@ -7,6 +7,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/observedchange"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlserverbatch"
 	"ptah.run/migration/lint"
@@ -154,7 +155,7 @@ func (o *changeObserver) read(ctx context.Context, conn *dbschema.DatabaseConnec
 		}
 		schemas = realm
 	}
-	held, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, schemas)
+	held, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(ctx), conn, schemas)
 	if err != nil {
 		return observedchange.State{}, fmt.Errorf("read the dev database schema around a statement: %w", err)
 	}
