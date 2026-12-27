@@ -163,20 +163,13 @@ var (
 // case. The header is read as T-SQL tokens, so a comma or a word in a comment
 // or a string ends nothing. A default is a constant, NULL or a bare word.
 func parameterDefaults(definition string) map[string]string {
-	var tokens []lexer.Token
-	scanner := lexer.NewLexerWithOptions(definition, dialectlexer.Options(platform.SQLServer))
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := significantTokens(definition)
 	defaults := make(map[string]string)
 	// listDepth is the depth the parameters stand at: one in parentheses, which
 	// a function needs and a procedure may write, and zero without them.
 	depth, listDepth, name, from := 0, -1, "", -1
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
-		word := func(words []string) bool { return slices.ContainsFunc(words, token.MatchIdentifierValue) }
 		if token.MatchOperatorValue("(") {
 			depth++
 			continue
@@ -185,28 +178,52 @@ func parameterDefaults(definition string) map[string]string {
 			depth--
 		}
 		listed := listDepth >= 0 && depth <= listDepth
-		ends := listed && (depth < listDepth || word(headerEnds))
-		if from >= 0 && (ends || listed && (token.MatchOperatorValue(",") || word(headerModifiers))) {
+		ends := matchesWord(token, headerEnds) && (listed || listDepth < 0) || listed && depth < listDepth
+		if from >= 0 && (ends || listed && (token.MatchOperatorValue(",") || matchesWord(token, headerModifiers))) {
 			defaults[name] = definition[from:tokens[i-1].End]
 			from = -1
 		}
 		switch {
-		case ends, listDepth < 0 && word(headerEnds):
+		case ends:
 			return defaults
 		case from < 0 && strings.HasPrefix(token.Value, "@") && (listDepth < 0 || depth == listDepth):
 			listDepth = depth
-			name = token.Value
-			if name == "@" && i+1 < len(tokens) {
-				i++
-				name += tokens[i].Value
-			}
-			name = strings.ToLower(name)
-			if i+1 < len(tokens) && tokens[i+1].MatchIdentifierValue("AS") {
-				i++
-			}
+			name, i = parameterName(tokens, i)
 		case from < 0 && listed && token.MatchOperatorValue("=") && i+1 < len(tokens):
 			from = tokens[i+1].Start
 		}
 	}
 	return defaults
+}
+
+// parameterName reads the parameter's name that starts at tokens[at], in lower
+// case, and answers the last token of it. The AS a procedure may write between
+// a name and its type belongs to the name here, so it does not end the header.
+func parameterName(tokens []lexer.Token, at int) (name string, last int) {
+	name = tokens[at].Value
+	if name == "@" && at+1 < len(tokens) {
+		at++
+		name += tokens[at].Value
+	}
+	if at+1 < len(tokens) && tokens[at+1].MatchIdentifierValue("AS") {
+		at++
+	}
+	return strings.ToLower(name), at
+}
+
+func matchesWord(token lexer.Token, words []string) bool {
+	return slices.ContainsFunc(words, token.MatchIdentifierValue)
+}
+
+// significantTokens are the T-SQL tokens of text without white space and
+// comments.
+func significantTokens(text string) []lexer.Token {
+	var tokens []lexer.Token
+	scanner := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
 }

@@ -56,6 +56,13 @@ func TestSQLServerRoutineLosesAttributesE2E(t *testing.T) {
 	drift := runPtahIn(c, "schema", "drift", "--db-url", database, "--schema-file", file)
 	c.Assert(drift.ExitCode, qt.Equals, 1, historyComment(drift))
 	c.Assert(drift.Stderr, qt.Contains, want)
+	for _, command := range [][]string{
+		{"schema", "compare", "--db-url", database, "--schema-file", file},
+		{"schema", "diff", "--from", database, "--to", "file://" + file},
+		{"migrations", "generate", "--db-url", database, "--schema-file", file, "--migrations-dir", c.TempDir(), "--name", "p"},
+	} {
+		c.Assert(runPtahIn(c, command...).Stderr, qt.Contains, want, qt.Commentf("%v", command))
+	}
 
 	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
