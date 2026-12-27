@@ -9,6 +9,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -21,20 +22,30 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-// enumPlan compares a declaration with a database and returns the statements of
-// the plan, without its comments.
+// enumPlan compares a declaration with a database, asks for the declared order of
+// the values too, and returns the statements of the plan, without its comments.
 func enumPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database) ([]string, error) {
 	c.Helper()
-	runtime := must.Must(builtin.New())
-	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime)
-	c.Assert(err, qt.IsNil)
-	planned, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, platform.Postgres)
+	options := config.DefaultCompareOptions()
+	options.RebuildReorderedEnums = true
+	planned, err := comparedPlan(c, desired, current, options)
 	var statements []string
 	for _, statement := range planned {
 		lines := slices.DeleteFunc(strings.Split(statement, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
 		statements = append(statements, strings.TrimSuffix(strings.Join(lines, "\n"), ";")+";")
 	}
 	return slices.DeleteFunc(statements, func(statement string) bool { return statement == ";" }), err
+}
+
+// comparedPlan is the statements of the plan for what a comparison under options
+// finds.
+func comparedPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database, options *config.CompareOptions) ([]string, error) {
+	c.Helper()
+	runtime := must.Must(builtin.New())
+	options.Dialect = platform.Postgres
+	diff, err := schemadiff.CompareWithOptions(c.Context(), desired, current, options, runtime)
+	c.Assert(err, qt.IsNil)
+	return planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, platform.Postgres)
 }
 
 // guardLevel is the statement ahead of a plan that takes the value c out of the
@@ -110,6 +121,42 @@ func TestGenerateSchemaDiffSQL_PlacesAnAddedEnumValue_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_LeavesTheOrderOfAnEnum_HappyPath pins the plan nobody
+// asked to change the order. The type stays and a comment names both orders, also
+// where a domain would refuse the type created again. A value the type gains goes
+// behind the value declared ahead of it, and one declared last goes to the end.
+func TestGenerateSchemaDiffSQL_LeavesTheOrderOfAnEnum_HappyPath(t *testing.T) {
+	const kept = "-- NOT PLANNED: enum level has its values in the order "
+	tests := []struct {
+		name     string
+		declared []string
+		// want follows the comment.
+		want string
+	}{
+		{name: "the order alone", declared: []string{"a", "b", "c"}},
+		{name: "a value after the first", declared: []string{"a", "n", "b", "c"}, want: "\n" + `ALTER TYPE "level" ADD VALUE 'n' AFTER 'a'`},
+		{name: "a value ahead of the first", declared: []string{"n", "a", "b", "c"}, want: "\n" + `ALTER TYPE "level" ADD VALUE 'n' BEFORE 'a'`},
+		{name: "a value behind the last", declared: []string{"a", "b", "c", "n"}, want: "\n" + `ALTER TYPE "level" ADD VALUE 'n'`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			current := &catalog.Database{Tables: []catalog.Table{heldLevel("t")}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "c", "b"}}},
+				FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.ObservedDomain{BaseType: "level"}}))}
+			desired := declaredLevel(test.declared)
+			desired.FeatureObjects = must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.DesiredDomain{BaseType: "level"}}))
+
+			got, err := comparedPlan(c, desired, current, config.DefaultCompareOptions())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.HasLen, 1)
+			c.Assert(got[0], qt.Contains, kept+"('a', 'c', 'b'), and the schema declares ('"+strings.Join(test.declared, "', '")+"')")
+			_, statement, _ := strings.Cut(got[0], "to plan it")
+			c.Assert(statement, qt.Equals, test.want)
 		})
 	}
 }

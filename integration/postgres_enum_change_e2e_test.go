@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/enumrebuild"
 )
 
 // enumValuesQuery is every enum with its values in the order the type holds
@@ -235,6 +236,7 @@ func TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath(t *testing.T) {
 // declared column. The plan that would run is refused; a report shows both
 // differences, and what stops the first one.
 func TestSchemaCompareShowsARefusedEnumChangeE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	const objects = "CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s st, e d"
 	target := func(c *qt.C) (database, schema string) {
 		return databaseBuiltFrom(c, "CREATE TYPE st AS ENUM ('a','b');"+objects+");"), writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a');"+objects+", added int);")
@@ -286,9 +288,11 @@ func TestSchemaApplyKeepsRevokedEnumAccessE2E(t *testing.T) {
 }
 
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
-// values in the declared order. PostgreSQL compares an enum by that order, so a
-// value in another place changes what `s >= 'error'` reads.
+// values in the declared order once the plan changed it, on request where the
+// order alone differs. PostgreSQL compares an enum by that order, so a value in
+// another place changes what `s >= 'error'` reads.
 func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	tests := []struct {
 		name, held, want string
 		values           []string
@@ -324,6 +328,7 @@ func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
 // of its own, whose rollback runs last. That rollback takes the value out again,
 // so it converts the columns the database holds then.
 func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	tests := []struct {
 		name, held, want string
 		// after is what the enums hold once the migration ran, and rolledBack

@@ -360,6 +360,7 @@ func compareReportingUndecidedAdditions(
 	// drops a view and creates it again.
 	diff.CurrentViewParts = database.ViewParts
 	diff.CurrentCreationPrivileges = database.CreationPrivileges
+	askForEnumOrder(diff, opts)
 	diff.CurrentRemovalBlockers = boundForeignKeyBlockers(database.RemovalBlockers)
 	// Where the read happened, for the statements YDB takes only with an
 	// absolute path, and every grant and partial revoke it reported, for a
@@ -1133,4 +1134,12 @@ func routineCapabilities(caps capability.Capabilities, opts *config.CompareOptio
 		return caps
 	}
 	return caps.With(capability.UncheckedFunctionDataAccess, false)
+}
+
+// askForEnumOrder has the plan of diff change the order of an enum's values
+// where opts ask for it; see [config.CompareOptions.RebuildReorderedEnums].
+func askForEnumOrder(diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
+	for i := range diff.EnumsModified {
+		diff.EnumsModified[i].RebuildForOrder = opts.RebuildReorderedEnums
+	}
 }

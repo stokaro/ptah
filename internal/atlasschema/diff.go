@@ -938,6 +938,9 @@ func diffResolvedStates(
 	// itself, and the guard reads the drop policy from here; see
 	// [DiffPolicy.CompareOptions]. schema apply sets the same fields.
 	compareOpts := opts.Policy.CompareOptions()
+	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+		return comparedDiff{}, err
+	}
 	compareOpts.Dialect = dialect
 	// Two whole MySQL-family servers are compared database by database too,
 	// as the pinned community binary v1.3.0 compares them: measured on MySQL

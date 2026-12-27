@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/config"
 	"ptah.run/core/annotation"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/goschema"
@@ -230,7 +231,11 @@ func applyDesiredSchema(
 		return false, fmt.Errorf("inspect test database before applying desired schema: %w", err)
 	}
 	info := conn.Info()
-	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, current, nil, runtime)
+	// The database belongs to the test, so a table written again costs nobody
+	// anything, and the test reads the order it declares.
+	compareOpts := config.DefaultCompareOptions()
+	compareOpts.RebuildReorderedEnums = true
+	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, current, compareOpts, runtime)
 	if err != nil {
 		return false, fmt.Errorf("compare desired schema with test database: %w", err)
 	}

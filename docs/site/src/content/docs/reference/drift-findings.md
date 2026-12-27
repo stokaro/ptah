@@ -49,7 +49,7 @@ one it does not report, or when the two give a category different severities.
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
 | `denies` | warning | warning | |
-| `enum_values` | warning | destructive | destructive |
+| `enum_values` | warning | destructive | warning |
 | `enums` | safe | destructive | |
 | `functions` | safe | destructive | warning |
 | `grants` | safe | warning | |

@@ -300,6 +300,9 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	// printed below is written for later, and says where it cannot keep a
 	// difference.
 	compareOpts.PlansForConnectedServer = true
+	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+		return err
+	}
 	if err := secretrotation.Apply(cmd, compareOpts); err != nil {
 		return err
 	}
