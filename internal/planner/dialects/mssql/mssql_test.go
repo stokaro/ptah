@@ -179,19 +179,34 @@ func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 
 // TestPlanner_KeepsAReachedStart plans a changed start of a sequence. The plan
 // runs on databases whose counters differ, so the statement leaves a counter
-// that has reached the start where it is.
+// that has reached the start where it is. A sequence that turns around starts
+// anew wherever its counter is.
 func TestPlanner_KeepsAReachedStart(t *testing.T) {
-	c := qt.New(t)
-	diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{
-		{SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))}},
-	}}
+	tests := []struct {
+		name, increment string
+		want            bool
+	}{
+		{name: "the start alone", want: true},
+		{name: "a wider step", increment: "1 -> 5", want: true},
+		{name: "the other direction", increment: "1 -> -1"},
+		{name: "back to counting up", increment: "-1 -> 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{{
+				SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000", "increment": test.increment},
+				Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))},
+			}}}
 
-	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(nodes, qt.HasLen, 1)
-	altered, ok := nodes[0].(*ast.AlterSequenceNode)
-	c.Assert(ok, qt.IsTrue)
-	c.Assert(*altered.Start, qt.Equals, int64(5000))
-	c.Assert(altered.KeepReachedStart, qt.IsTrue)
+			c.Assert(err, qt.IsNil)
+			c.Assert(nodes, qt.HasLen, 1)
+			altered, ok := nodes[0].(*ast.AlterSequenceNode)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(*altered.Start, qt.Equals, int64(5000))
+			c.Assert(altered.KeepReachedStart, qt.Equals, test.want)
+		})
+	}
 }

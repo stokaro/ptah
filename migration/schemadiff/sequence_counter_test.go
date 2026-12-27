@@ -84,3 +84,17 @@ func TestCompareWithDialect_SequenceTypeNames(t *testing.T) {
 		})
 	}
 }
+
+// TestCompareWithDialect_AReversedSequence declares another direction. The
+// counter is past the declared start in the direction it counted, and those
+// values are the ones it issued, so the start is a change beside the increment.
+func TestCompareWithDialect_AReversedSequence(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s", Start: new(int64(120)), Increment: new(int64(-1))}}}
+	held := &catalog.Database{Sequences: []catalog.Sequence{{Name: "s", Start: new(int64(100)), Increment: new(int64(1)), LastValue: new(int64(149))}}}
+
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, platform.SQLServer, must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sequenceChangesOf(diff.SequencesModified), qt.DeepEquals, map[string]string{"start": "100 -> 120", "increment": "1 -> -1"})
+}
