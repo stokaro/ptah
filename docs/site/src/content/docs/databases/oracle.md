@@ -381,8 +381,10 @@ it is applied, and `schema inspect` writes the column with the domain as its
 type. A `NOT NULL` the column states itself stays: Oracle keeps it as a
 constraint of the column. A default the column states itself cannot be told
 apart from the domain's, since Oracle refuses a different one (`ORA-11501`),
-so it reads as the domain's. A column typed by a domain of another schema, or
-by one the read cannot describe, keeps its base type.
+so it reads as the domain's. A declaration that states the domain's default on
+the column again plans nothing, and a plan writes such a column without it. A
+column typed by a domain of another schema, or by one the read cannot describe,
+keeps its base type.
 
 `ptah db drop-all` drops the account's domains after its tables and object
 types. A domain made by `CREATE FLEXIBLE DOMAIN` names the domains it chooses
