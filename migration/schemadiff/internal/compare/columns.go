@@ -265,10 +265,7 @@ func tableColumnsWithSemantics(
 				semantics:            semantics,
 				baseTypes:            baseTypes,
 			})
-			if spellings.undecidedExpressions != nil && generatedExpressionUndecided(genCol, dbCol, dialect,
-				resolvedExpression(spellings.Generated, dialect, genTable.Schema, genTable.Name, genCol.Name)) {
-				*spellings.undecidedExpressions = append(*spellings.undecidedExpressions, "generated column "+genTable.QualifiedName()+"."+genCol.Name)
-			}
+			spellings.recordUndecidedExpression(genTable, genCol, dbCol, dialect)
 			colDiff.DesiredNotNullFromKey = declaredNullable && !genCol.Nullable
 			// A comment-only difference has no entry in Changes, and it is
 			// still a difference: without the second condition a column whose

@@ -23,6 +23,17 @@ func generatedExpressionUndecided(genCol schemamodel.Field, dbCol catalog.Column
 		storedexpr.Compare(genCol.GeneratedExpression, *dbCol.GeneratedExpression, dialect) != storedexpr.Same
 }
 
+// recordUndecidedExpression names a generated column of table whose expression
+// the comparison left out ([generatedExpressionUndecided]), where the context
+// collects them.
+func (c TableContext) recordUndecidedExpression(table schemamodel.Table, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
+	if c.undecidedExpressions == nil ||
+		!generatedExpressionUndecided(genCol, dbCol, dialect, resolvedExpression(c.Generated, dialect, table.Schema, table.Name, genCol.Name)) {
+		return
+	}
+	*c.undecidedExpressions = append(*c.undecidedExpressions, "generated column "+table.QualifiedName()+"."+genCol.Name)
+}
+
 // indexExpressionUndecided reports an index on both sides with a key whose two
 // expressions may be one, on a target that stores a rewrite of an expression.
 // The rules of such a target take the index as unchanged, and a report has to

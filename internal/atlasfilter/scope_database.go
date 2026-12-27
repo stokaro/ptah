@@ -16,7 +16,7 @@ import (
 // introspected database schema, mirroring projectGenerated so both comparison
 // sides see one projection.
 func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Database, error) {
-	s.stored = db.StoredNames
+	s.stored = readNames(db.StoredNames)
 	out := cloneDatabase(db)
 	keptTables := make(map[tableIdentity]struct{})
 	out.Tables = keep(db.Tables, func(table catalog.Table) bool {

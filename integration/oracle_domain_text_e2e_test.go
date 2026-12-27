@@ -33,9 +33,9 @@ func TestSchemaInspectOracleDomainChecksE2E(t *testing.T) {
 
 	for _, account := range []oracleRoutineAccount{source, target} {
 		runOracleStatements(c, account, []string{"CREATE TABLE q (n qty_d)", "INSERT INTO q VALUES (-3)", "INSERT INTO q VALUES (20)"})
-		for _, refused := range []string{"-9", "7"} {
-			_, err := account.owner.ExecContext(c.Context(), "INSERT INTO q VALUES ("+refused+")")
-			c.Assert(err, qt.ErrorMatches, "(?s).*ORA-11534.*", qt.Commentf("account %s, value %s", account.name, refused))
+		for _, refused := range []int{-9, 7} {
+			_, err := account.owner.ExecContext(c.Context(), "INSERT INTO q VALUES (:1)", refused)
+			c.Assert(err, qt.ErrorMatches, "(?s).*ORA-11534.*", qt.Commentf("account %s, value %d", account.name, refused))
 		}
 	}
 }

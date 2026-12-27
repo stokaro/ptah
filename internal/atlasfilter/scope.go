@@ -894,9 +894,9 @@ type scopeSelection struct {
 	// its names as a statement does; see storedSpelling. Empty meets every
 	// name as written.
 	fold identifier.Fold
-	// stored records that the projected state is a read whose names are the
-	// stored ones ([catalog.Database.StoredNames]); see storedName.
-	stored bool
+	// stored records whether the projected state is a read whose names are the
+	// stored ones; see [readNames.bare].
+	stored readNames
 }
 
 // emptySelectionError reports an include selection that matched nothing.
@@ -958,7 +958,7 @@ func (s *scopeSelection) nameCandidates(schema, name string) []string {
 	if s.fold != "" {
 		schema, name = storedSpelling(schema, s.fold), storedSpelling(name, s.fold)
 	}
-	name = storedName(name, s.stored)
+	name = s.stored.bare(name)
 	schema = s.effectiveSchema(schema)
 	if name == "" {
 		return nil

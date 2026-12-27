@@ -40,9 +40,9 @@ views:
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	for _, view := range []string{"v", "w"} {
-		_, err := account.owner.ExecContext(c.Context(), "INSERT INTO "+view+" VALUES (-1)")
-		c.Assert(err, qt.ErrorMatches, "(?s).*ORA-01402.*", qt.Commentf("view %s", view))
+	for _, insert := range []string{"INSERT INTO v VALUES (-1)", "INSERT INTO w VALUES (-1)"} {
+		_, err := account.owner.ExecContext(c.Context(), insert)
+		c.Assert(err, qt.ErrorMatches, "(?s).*ORA-01402.*", qt.Commentf("%s", insert))
 	}
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))

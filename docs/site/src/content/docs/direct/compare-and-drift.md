@@ -119,31 +119,25 @@ column, such as `users.age: type: int8 -> int4`.
 
 A declared object the database read could not look at is named too. When the
 account may not read a catalog, the comparison cannot tell whether a declared
-object of that kind already exists, so it plans nothing for it. A MySQL
-account without access to the role tables is the usual case: a role the
-schema declares is withheld. The report lists each such object under
-`Undecided`, and standard error says why the read could not decide it. When
-nothing else differs, the report starts with
-`No differences planned, but 1 declared object could not be decided:` rather
-than `No schema differences detected.` `ptah schema apply`, `ptah schema plan`,
-`ptah migrations plan` and `ptah migrations generate` print the same warning on
+object of that kind already exists, so it plans nothing for it, as for a role
+read by a MySQL account without access to the role tables. The report lists
+each such object under `Undecided`, and standard error says why. When nothing
+else differs, the report starts with `No differences planned, but 1 declared
+object could not be decided:`. `ptah schema apply`, `ptah schema plan`, `ptah
+migrations plan` and `ptah migrations generate` print the same warning on
 standard error, and none of them says the schema is synced while an object is
 undecided. The `--json` documents of `schema plan` and `schema apply` list the
-objects under
-[`undecided`](../apply/#undecided-objects).
+objects under [`undecided`](../apply/#undecided-objects).
 
-Oracle stores its own spelling of a virtual column's expression, so only the
-server can say whether a declared expression is the one it holds. The command
-asks the dev database that `--dev-url` names, or the `dev` key of the project
-file, and Oracle is the only engine that needs one. Without it the report names
-each virtual column whose expression it could not compare, under
-[Virtual columns](../../databases/oracle/#virtual-columns).
+On Oracle the report also names each
+[virtual column](../../databases/oracle/#virtual-columns) and index whose
+expression it could not compare.
 
 The command exits `0` whether or not differences exist; add `--exit-code` to
-exit `1` on a non-empty diff when a script needs the answer as a status code.
-Every category counts toward that check, including one whose SQL the dialect
-cannot produce. An undecided object and an expression that was not compared
-count too: a comparison that could not look is not proof that nothing drifted.
+exit `1` on a non-empty diff, for a script. Every category counts toward that
+check, including one whose SQL the dialect cannot produce. An undecided object
+and an expression not compared count too: a comparison that could not look is
+not proof that nothing drifted.
 
 ## Drift: the difference as a check
 

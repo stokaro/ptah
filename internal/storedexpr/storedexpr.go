@@ -460,16 +460,29 @@ func holdsAnotherWord(want, held []word) bool {
 		switch {
 		case declared.same(stored):
 		case declared.kind == text && stored.kind == text && (evaluated || sameSetting(declared.text, stored.text)):
-		case declared.kind == text && stored.kind == text, declared.kind == number && stored.kind == number,
-			declared.compares() && stored.compares(), declared.calculates() && stored.calculates(),
-			declared.name() && stored.kind == quotedName && ordered && !declared.calls && !stored.calls,
-			declared.kind == bareName && stored.kind == bareName && !declared.calls && !stored.calls:
-			another = true
-		default:
+		case !keptInPlace(declared, stored, ordered):
 			return false
+		default:
+			another = true
 		}
 	}
 	return another
+}
+
+// keptInPlace reports two different words of one kind, which the server never
+// writes for one another. ordered reports that no operands can have changed
+// places, so that two columns are two.
+func keptInPlace(declared, stored word, ordered bool) bool {
+	switch {
+	case declared.kind == symbol:
+		return declared.compares() && stored.compares() || declared.calculates() && stored.calculates()
+	case declared.calls || stored.calls:
+		return false
+	case stored.kind == quotedName:
+		return declared.name() && ordered
+	default:
+		return declared.kind == stored.kind && declared.kind != otherText
+	}
 }
 
 // sameSetting reports two texts that may be one setting to the server: Oracle

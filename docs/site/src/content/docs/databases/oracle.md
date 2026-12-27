@@ -200,11 +200,13 @@ MONTH`. A lower size on a column with a row is refused by the server with `ORA-3
 for a date or an interval and `ORA-01440` for a number, so the plan rated destructive
 stops there and every value stays. A change of type needs an empty column too
 (`ORA-01439`), so `BINARY_DOUBLE` declared `BINARY_FLOAT` is rated destructive, and it
-stops the same way with a row in place. A change between `VARCHAR2` and `NVARCHAR2`,
-which holds the national character set, or between `TIMESTAMP` and `TIMESTAMP WITH LOCAL
-TIME ZONE`, which holds an instant, is a change of type too. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
+stops the same way with a row in place. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
 is compared by its bytes, and a lower length runs if the row fits. See
 [how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
+
+A change between `VARCHAR2` and `NVARCHAR2`, which holds the national character
+set, or between `TIMESTAMP` and `TIMESTAMP WITH LOCAL TIME ZONE`, which holds an
+instant, is a change of type too.
 
 The column read uses `CHAR_USED` to keep `VARCHAR2(100)` and `VARCHAR2(100 CHAR)`
 distinct. A change between byte and character length semantics is reported even

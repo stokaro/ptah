@@ -3,6 +3,7 @@
 package viewbody
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -44,8 +45,8 @@ func withoutClosingSemicolon(body, dialect string) string {
 			closing = nil
 		}
 	}
-	for i := len(closing) - 1; i >= 0; i-- {
-		body = body[:closing[i].Start] + body[closing[i].End:]
+	for _, semicolon := range slices.Backward(closing) {
+		body = body[:semicolon.Start] + body[semicolon.End:]
 	}
 	return strings.TrimSpace(body)
 }

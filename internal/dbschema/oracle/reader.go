@@ -226,19 +226,8 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		}
 	}
 
-	// One read serves both keys, because one catalog row serves both objects:
-	// ALL_PROCEDURES tells a function from a procedure by OBJECT_TYPE, and
-	// asking for one kind and not the other would mean a second query for the
-	// same view. A target declaring neither key is not asked at all.
-	if r.caps.Has(capability.Functions) || r.caps.Has(capability.Procedures) {
-		functions, unmodeled, err := r.readFunctions(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("oracle: read functions: %w", err)
-		}
-		schema.Functions = functions
-		if !readscope.IsAuthored(ctx) {
-			schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
-		}
+	if err := r.readRoutines(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read functions: %w", err)
 	}
 	if err := r.readUnmodeledProperties(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read unmodeled properties: %w", err)
@@ -251,6 +240,28 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	markKeyColumns(schema, stated)
 	schema.Constraints = withoutGeneratedKeys(schema.Constraints, generatedKeys)
 	return schema, nil
+}
+
+// readRoutines reads the functions and procedures into schema, and records the
+// clauses it does not describe.
+//
+// One read serves both keys, because one catalog row serves both objects:
+// ALL_PROCEDURES tells a function from a procedure by OBJECT_TYPE, and asking
+// for one kind and not the other would mean a second query for the same view.
+// A target declaring neither key is not asked at all.
+func (r *Reader) readRoutines(ctx context.Context, schema *catalog.Database) error {
+	if !r.caps.Has(capability.Functions) && !r.caps.Has(capability.Procedures) {
+		return nil
+	}
+	functions, unmodeled, err := r.readFunctions(ctx)
+	if err != nil {
+		return err
+	}
+	schema.Functions = functions
+	if !readscope.IsAuthored(ctx) {
+		schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
+	}
+	return nil
 }
 
 // carriedOnColumns reports whether a key is left to the flags of its columns
