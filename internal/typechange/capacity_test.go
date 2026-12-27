@@ -82,6 +82,13 @@ func TestEngineNarrows_ALowerCapacityNarrows(t *testing.T) {
 		{"MySQL one type with a sign", mysql, "int unsigned", "int unsigned", false},
 		{"MySQL ZEROFILL is unsigned", mysql, "int zerofill", "int", true},
 
+		{"MySQL a decimal's sign lost", mysql, "decimal(10,2)", "decimal(10,2) unsigned", true},
+		{"MySQL a decimal's sign gained", mysql, "decimal(10,2) unsigned", "decimal(10,2)", false},
+		{"MySQL a double's sign lost", mysql, "double", "double unsigned", true},
+		{"MySQL an integer to an unsigned decimal", mysql, "int", "decimal(10,0) unsigned", true},
+		{"MySQL an unsigned integer to an unsigned decimal", mysql, "int unsigned", "decimal(10,0) unsigned", false},
+		{"MySQL a decimal's zero fill lost", mysql, "decimal(10,2) unsigned zerofill", "decimal(10,2) unsigned", false},
+
 		{"MySQL a fraction to an integer", mysql, "decimal(10,2)", "int", true},
 		{"MySQL more digits than an integer", mysql, "decimal(10,0)", "int", true},
 		{"MySQL fewer digits than an integer", mysql, "decimal(9,0)", "int", false},

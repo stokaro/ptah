@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlrender"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/definer"
@@ -33,7 +34,6 @@ import (
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
-	"ptah.run/internal/viewcheck"
 )
 
 // Renderer provides MySQL-like-specific SQL rendering
@@ -916,11 +916,8 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	// A view named with its database is created in a session over a whole
 	// server, which selects no database, and the server resolves the body's
 	// relations when it creates the view.
-	body, check := viewcheck.SQL(sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name)), node)
-	r.w.WriteLine(body)
-	if check != "" {
-		r.w.WriteLine(check)
-	}
+	body := sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name))
+	r.w.WriteLine(viewbody.Text(body, node, r.dialect))
 	r.w.WriteLine(";")
 	return nil
 }

@@ -208,8 +208,9 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 	// records; the host's definer rules read it, and a provider plans its own
 	// statements, so refusing it would refuse every plan made from a read.
 	// UnmanagedOwnerPrivileges, UnmanagedRoleMemberships, UnmanagedDenies,
-	// UnmanagedFeatures, UnvalidatedTarget and InvalidIndexesReplaced are diagnostics a report prints
-	// beside its result: Ptah plans nothing for them on any target, so
+	// UnmanagedFeatures, UnvalidatedTarget, UndecidedExpressions,
+	// InvalidIndexesReplaced and KeptTablesDeclared are diagnostics a report
+	// prints beside its result: Ptah plans nothing for them on any target, so
 	// refusing them would refuse a plan that has nothing to do with them.
 	// RebuiltTypeColumns says which columns a changed type has, and the
 	// provider that owns the type reads the columns itself.
@@ -217,7 +218,7 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 		"DeclaredTables", "DeclaredSchemas", "HeldSchemas", "DeclaredForeignKeys", "DeclaredConstraintHosts", "ObservedConstraintHosts",
 		"DeclaredTableDependencies", "Features", "FeatureChanges", "CurrentDatabasePath", "CurrentNotDescribed", "CurrentOutOfScope", "Matched", "FeatureCounts",
 		"ConnectedAccount", "UnmanagedOwnerPrivileges", "UnmanagedRoleMemberships", "UnmanagedDenies", "UnmanagedFeatures", "UnvalidatedTarget",
-		"InvalidIndexesReplaced", "RebuiltTypeColumns"}
+		"UndecidedExpressions", "InvalidIndexesReplaced", "KeptTablesDeclared", "RebuiltTypeColumns"}
 	if p.commonObjects {
 		fields = append(fields, commonObjectFields...)
 	}
@@ -264,7 +265,9 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 }
 
 func (p commonPlanner) alterations(table difftypes.TableDiff) (nodes, removals []ast.Node, err error) {
-	fields := []string{"TableName", "ColumnsAdded", "ColumnsRemoved", "Desired", "Current", "ColumnKeyNames", "ServerNamedChecks", "FeatureChanges"}
+	// UndoesAddedColumns says how a removal came about, and a provider plans the
+	// removal the same either way.
+	fields := []string{"TableName", "ColumnsAdded", "ColumnsRemoved", "UndoesAddedColumns", "Desired", "Current", "ColumnKeyNames", "ServerNamedChecks", "FeatureChanges"}
 	ownedColumns := p.ownsColumns()
 	if ownedColumns {
 		// The owner receives complete captured columns and must account for

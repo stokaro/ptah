@@ -109,3 +109,34 @@ func sqlName(tokens []lexer.Token, start, parts int) string {
 	}
 	return name.String()
 }
+
+// sqlStatementGroup keeps each ALTER and COMMENT beside the declaration it
+// needs. A directory reader reaches objects.sql before schemas.sql and
+// tables.sql, so putting every non-CREATE there can lose the target.
+func sqlStatementGroup(statement, dialect string) string {
+	tokens, words := splitSQLTokens(statement, dialect)
+	if len(tokens) < 3 {
+		return "objects"
+	}
+	var offset int
+	switch {
+	case tokens[0].MatchIdentifierValue("CREATE"):
+		offset = sqlCreateObjectOffset(words)
+	case tokens[0].MatchIdentifierValue("ALTER"):
+		offset = 1
+	case tokens[0].MatchIdentifierValue("COMMENT") && tokens[1].MatchIdentifierValue("ON"):
+		offset = 2
+	default:
+		return "objects"
+	}
+	if offset < len(tokens) {
+		switch strings.ToUpper(words[offset]) {
+		case "COLUMN", "CONSTRAINT", "POLICY", "TRIGGER":
+			return "tables"
+		}
+		if kind := sqlCreateKind(words[offset]); kind != "" {
+			return kind
+		}
+	}
+	return "objects"
+}

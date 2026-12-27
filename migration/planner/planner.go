@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/planner/notnullname"
 	"ptah.run/internal/planshape"
@@ -426,8 +427,14 @@ type RenderedPlan struct {
 	Dialect string
 }
 
-// SQL returns the rendered plan as one script.
-func (p RenderedPlan) SQL() (string, error) { return p.Result.SQL() }
+// SQL returns the rendered plan as one script. It refuses a plan that
+// [RenderedPlan.PlannedStatements] refuses.
+func (p RenderedPlan) SQL() (string, error) {
+	if _, err := p.PlannedStatements(); err != nil {
+		return "", err
+	}
+	return p.Result.SQL()
+}
 
 // PlannedStatement is one statement of a rendered plan and the index of the
 // planned node, in Request.Nodes, whose fragment rendered it. Node is -1 for a
@@ -445,12 +452,24 @@ type PlannedStatement struct {
 // fragment's: a fragment that leaves its last statement unterminated, or ends
 // a SQL Server routine whose body would otherwise reach the end of the batch,
 // still ends where its node ends.
+//
+// A plan that would write the text a server shows in place of a secret as the
+// secret itself is refused, and the refusal names the object; see
+// [chsecret.RefuseMasked].
 func (p RenderedPlan) PlannedStatements() ([]PlannedStatement, error) {
 	fragments, err := p.Result.SQLFragments()
 	if err != nil {
 		return nil, err
 	}
-	return p.sqlStatements(fragments), nil
+	planned := p.sqlStatements(fragments)
+	statements := make([]string, len(planned))
+	for i, statement := range planned {
+		statements[i] = statement.SQL
+	}
+	if err := chsecret.RefuseMasked(p.Dialect, statements); err != nil {
+		return nil, err
+	}
+	return planned, nil
 }
 
 func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {

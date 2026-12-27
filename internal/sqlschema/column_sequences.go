@@ -320,6 +320,17 @@ func applySetType(target alterTarget, field *schemamodel.Field, operation *ast.A
 				target.written, operation.ColumnName, operation.Type)
 		}
 	}
+	// The mark of an engine's own type name follows the name, as
+	// [takeOwnTypeNames] sets it on a column definition: the JSON of ALTER
+	// COLUMN j TYPE JSON is ClickHouse's own, and a String in its place is not.
+	// A document read in the engine's own names marks every type, whatever its
+	// name ([EngineTypeNames]), and that mark stays.
+	switch {
+	case schemaprep.NamesOwnType(target.sourcePlatform, columnType):
+		field.TypeIsDeclaredText = true
+	case schemaprep.NamesOwnType(target.sourcePlatform, field.Type):
+		field.TypeIsDeclaredText = false
+	}
 	field.Type = columnType
 	field.TypeIsDeclaredText = schemaprep.NamesOwnType(target.sourcePlatform, columnType)
 	if target.sourcePlatform == "" || factsOf(target.sourcePlatform).columns.AlterTypeResetsCollation {

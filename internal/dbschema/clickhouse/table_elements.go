@@ -31,6 +31,8 @@ type tableElements struct {
 	assumptions []catalog.Assumption
 	// clauses holds the storage clauses of each column that has one, by name.
 	clauses map[string][]string
+	// indexes names the skipping indexes the statement lists.
+	indexes []string
 }
 
 // storageClauseKeywords open the clauses of a column definition that say how
@@ -45,8 +47,8 @@ var errTableElements = errors.New("cannot read the elements of the CREATE TABLE 
 //
 // The server prints a column's name in backquotes, always, and a projection
 // and a constraint as the bare keywords PROJECTION and CONSTRAINT, so the first
-// token of an element tells them apart; skipping indexes are read from their own
-// system table and are left out here. A constraint is CONSTRAINT, its name, bare
+// token of an element tells them apart. A skipping index is read from its own
+// system table, and only its name is taken here. A constraint is CONSTRAINT, its name, bare
 // unless it needs quoting, CHECK or ASSUME, and the expression as the server
 // formats it: measured on 24.10 and 26.10, `v>0 AND v<>5` reads back as
 // `(v > 0) AND (v != 5)`. A storage clause starts at its keyword where the
@@ -78,6 +80,10 @@ func parseTableElements(createQuery string) (tableElements, error) {
 		case first.Type == lexer.TokenIdentifier && first.Value == "CONSTRAINT":
 			if err := out.readConstraint(createQuery, element); err != nil {
 				return tableElements{}, err
+			}
+		case first.Type == lexer.TokenIdentifier && first.Value == "INDEX" && len(element) > 1:
+			if name, ok := chcolumn.UnquoteIdentifier(element[1].Value); ok {
+				out.indexes = append(out.indexes, name)
 			}
 		case first.Type == lexer.TokenIdentifier && len(first.Value) > 0 && first.Value[0] == '`':
 			name, ok := chcolumn.UnquoteIdentifier(first.Value)
@@ -186,15 +192,37 @@ func storageClauses(createQuery string, tokens []lexer.Token) []string {
 	return clauses
 }
 
+// implicitIndexPrefix begins the name the server gives a minmax index it adds by
+// itself for one of the add_minmax_index_for_* settings, such as
+// auto_minmax_index_id for the column id. A table with such a setting refuses a
+// declared index of that name (code 36).
+const implicitIndexPrefix = "auto_minmax_index_"
+
+// withoutImplicitIndexes returns indexes without the ones the server added by
+// itself. stated holds, for each table, the indexes its CREATE TABLE lists.
+//
+// Measured on 25.8 and 26.12, system.data_skipping_indices lists an added index
+// beside the declared ones and the table's statement does not. Its creation
+// column marks one on 26.12 and does not exist on 25.8. Neither side can state
+// such an index: a declaration of it is refused, and DROP INDEX of it leaves a
+// table that adds it again.
+func withoutImplicitIndexes(indexes []catalog.Index, stated map[string][]string) []catalog.Index {
+	return slices.DeleteFunc(indexes, func(index catalog.Index) bool {
+		names, read := stated[index.TableName]
+		return read && strings.HasPrefix(index.Name, implicitIndexPrefix) && !slices.Contains(names, index.Name)
+	})
+}
+
 // withTableElements gives the table the projections, the ASSUME constraints
 // and the column storage clauses its CREATE TABLE lists, and returns its CHECK
-// constraints, which the schema lists beside every other table's. A column's
+// constraints, which the schema lists beside every other table's, and the names
+// of the skipping indexes the statement lists. A column's
 // CODEC and TTL become its [chschema.ObservedColumn]; STATISTICS and SETTINGS
 // stay in [catalog.Column.StorageClauses], which no comparison reads.
-func withTableElements(table *catalog.Table, createQuery string) ([]catalog.Constraint, error) {
+func withTableElements(table *catalog.Table, createQuery string) (checks []catalog.Constraint, indexes []string, err error) {
 	elements, err := parseTableElements(createQuery)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	table.Projections = elements.projections
 	table.Assumptions = elements.assumptions
@@ -212,11 +240,11 @@ func withTableElements(table *catalog.Table, createQuery string) ([]catalog.Cons
 			}
 		}
 		if column.Facets, err = chschema.WithObservedColumn(column.Facets, storage); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	for i := range elements.checks {
 		elements.checks[i].TableName = table.Name
 	}
-	return elements.checks, nil
+	return elements.checks, elements.indexes, nil
 }

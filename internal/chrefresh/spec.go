@@ -4,7 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/sqlident"
 )
 
 // Canonical returns spec in the form the server stores, or an error naming what
@@ -54,12 +57,14 @@ func Canonical(spec *chschema.Schedule, schema string) (*chschema.Schedule, erro
 	return canonical, nil
 }
 
-// qualifyDependencies spells every dependency `schema.view`, which is how the
+// qualifyDependencies spells every dependency with its schema, which is how the
 // server stores one: measured, `DEPENDS ON mv_every` reads back as
-// `DEPENDS ON ptah_test.mv_every`.
+// `DEPENDS ON ptah_test.mv_every`. A name the server prints in backquotes, such
+// as the database my-app, is quoted, so two spellings of one view compare
+// equal.
 //
 // A dependency that already names a schema keeps it, so a view may depend on
-// one in another database.
+// one in another database. An empty schema leaves every dependency as written.
 func qualifyDependencies(dependencies []string, schema string) []string {
 	if len(dependencies) == 0 {
 		return nil
@@ -70,8 +75,12 @@ func qualifyDependencies(dependencies []string, schema string) []string {
 		if trimmed == "" {
 			continue
 		}
-		if schema != "" && !strings.Contains(trimmed, ".") {
-			trimmed = schema + "." + trimmed
+		if schema != "" {
+			database, view, found := SplitDependency(trimmed)
+			if !found {
+				database = sqlident.Quote(platform.ClickHouse, schema)
+			}
+			trimmed = chcolumn.ComparableIdentifier(database) + "." + chcolumn.ComparableIdentifier(view)
 		}
 		qualified = append(qualified, trimmed)
 	}
@@ -79,4 +88,25 @@ func qualifyDependencies(dependencies []string, schema string) []string {
 		return nil
 	}
 	return qualified
+}
+
+// SplitDependency splits a written dependency at its first dot outside
+// backquotes and double quotes into the database it names and the view, each as
+// written. found is false for one that names no database. Inside a quoted part
+// a backslash escapes the next character, as the server writes it.
+func SplitDependency(written string) (database, view string, found bool) {
+	var quote byte
+	for i := 0; i < len(written); i++ {
+		switch c := written[i]; {
+		case quote != 0 && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '`' || c == '"'):
+			quote = c
+		case quote == 0 && c == '.':
+			return written[:i], written[i+1:], true
+		}
+	}
+	return "", written, false
 }

@@ -5,12 +5,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/migratecheckpoint"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
@@ -777,6 +780,47 @@ func TestMigrateCheckpointAtlasPositions_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			_, err = os.Stat(filepath.Join(dir, "2_checkpoint.sql"))
 			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestMigrateCheckpointCommand_ExcludesOnlyWhatTheFlagNames leaves a table out
+// where the command line says so. PTAH_EXCLUDE, set for a plan, is not read: a
+// database built from the checkpoint would lack the table without a word.
+func TestMigrateCheckpointCommand_ExcludesOnlyWhatTheFlagNames(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "the variable alone", want: []string{"audit", "users"}},
+		{name: "the flag", args: []string{"--exclude", "audit"}, want: []string{"users"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("PTAH_EXCLUDE", "audit")
+			dir := t.TempDir()
+			seedMigrations(c, dir)
+			writeMigrationFiles(c, dir, map[string]string{
+				"0000000003_audit.up.sql": "CREATE TABLE audit (id INTEGER PRIMARY KEY);\n", "0000000003_audit.down.sql": "DROP TABLE audit;\n",
+			})
+			root := &cobra.Command{Use: "ptah"}
+			root.AddCommand(migratecheckpoint.NewMigrateCheckpointCommand())
+			cmdflags.InstallEnvBinding("PTAH", root)
+			var out bytes.Buffer
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetArgs(append([]string{"checkpoint", "--shadow-db", "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
+				"--migrations-dir", dir, "--dialect", "sqlite", "--dry-run"}, row.args...))
+
+			err := root.ExecuteContext(t.Context())
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+			var created []string
+			for _, match := range regexp.MustCompile(`CREATE TABLE "?(\w+)`).FindAllStringSubmatch(out.String(), -1) {
+				created = append(created, match[1])
+			}
+			c.Assert(created, qt.DeepEquals, row.want)
 		})
 	}
 }

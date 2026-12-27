@@ -15,8 +15,10 @@ import (
 // every table and index of the schema holds. They are queries of their own
 // rather than columns of tableQuery and indexQuery, so a read of a table or an
 // index does not depend on them. An index is named in its schema, so its name
-// alone keys it. A partitioned table, and an index-organized one, keeps the
-// values on its partitions or its index and lists NULL here; it gets no value.
+// alone keys it. A partitioned table or index keeps the values on its
+// partitions and lists NULL here. An index-organized table keeps them on its
+// index and a vector index on its tables, and each lists 0, which INITRANS
+// never is (measured on 23.26.4). None of them gets a value.
 const (
 	tablePhysicalQuery = `
 SELECT pt.table_name, pt.pct_free, pt.ini_trans
@@ -71,7 +73,7 @@ func (r *Reader) readPhysicalAttributes(ctx context.Context, schema *catalog.Dat
 }
 
 // physicalAttributes runs one of the queries above and returns the values of
-// each object that lists both, by name.
+// each object that holds both, by name.
 func (r *Reader) physicalAttributes(ctx context.Context, query string) (map[string]oraclephysical.Attributes, error) {
 	rows, err := r.db.QueryContext(ctx, query, r.schema)
 	if err != nil {
@@ -85,7 +87,7 @@ func (r *Reader) physicalAttributes(ctx context.Context, query string) (map[stri
 		if err := rows.Scan(&name, &pctFree, &iniTrans); err != nil {
 			return nil, err
 		}
-		if pctFree.Valid && iniTrans.Valid {
+		if pctFree.Valid && iniTrans.Int64 > 0 {
 			held[name] = oraclephysical.Attributes{PctFree: int(pctFree.Int64), IniTrans: int(iniTrans.Int64)}
 		}
 	}

@@ -80,7 +80,7 @@ func TestFunctionDefinitions_OracleStillReportsARealParameterChange(t *testing.T
 	diff := compare.FunctionDefinitionsWithDialect(
 		oracleDeclaredFunction("p IN VARCHAR2"), oracleLiveFunction(), platform.Oracle)
 
-	c.Assert(diff.Changes["parameters"], qt.Equals, "p number -> p varchar2")
+	c.Assert(diff.Changes["parameters"], qt.Equals, "p in number -> p in varchar2")
 }
 
 // TestFunctionDefinitions_OracleKeepsOUTAndINOUT pins the modes that are NOT

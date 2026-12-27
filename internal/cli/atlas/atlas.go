@@ -311,7 +311,7 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	// in the tree, so it is the one every compat command reaches.
 	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		ctx := execpolicy.With(cmd.Context(), execpolicy.Policy{Mode: execpolicy.RunAsAtlas})
-		cmd.SetContext(clisurface.With(ctx, clisurface.Compat))
+		cmd.SetContext(dbcli.WithExcludeAdvice(cmd, clisurface.With(ctx, clisurface.Compat)))
 		if !policy.IsStrictCE() {
 			return nil
 		}

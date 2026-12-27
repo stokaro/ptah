@@ -292,6 +292,7 @@ Read the columns as follows.
 | --- | --- | --- | --- | --- |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
@@ -666,6 +667,7 @@ Read the columns as follows.
 | `--add-json-tags` | `bool` | `false` | `PTAH_ADD_JSON_TAGS` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--lowercase-fields` | `bool` | `false` | `PTAH_LOWERCASE_FIELDS` | — |
 | `--out` | `string` | — | `PTAH_OUT` | — |
 | `--package` | `string` | `models` | `PTAH_PACKAGE` | — |
@@ -749,6 +751,7 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--editor` | `string` | — | `PTAH_EDITOR` | — |
+| `--exclude` | `stringArray` | `[]` | — | — |
 | `--migration-lock-timeout` | `string` | — | `PTAH_MIGRATION_LOCK_TIMEOUT` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |

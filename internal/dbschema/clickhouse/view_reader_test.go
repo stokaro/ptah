@@ -40,7 +40,7 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "expr", "type_full", "granularity"},
 		}, nil
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return dbtest.QueryResult{Columns: []string{
 			"name", "comment", "sorting_key", "primary_key",
 			"engine_full", "partition_key", "sampling_key", "create_table_query",
@@ -126,7 +126,7 @@ func clickHouseMaterializedViewReaderFailureQuery(
 	args []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	if strings.Contains(query, "engine = 'MaterializedView'") &&
-		!strings.Contains(query, "engine LIKE '%MergeTree'") &&
+		!strings.Contains(query, "engine_full, partition_key") &&
 		!strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil") {
 		return dbtest.QueryResult{}, fmt.Errorf("catalog unavailable")
 	}
@@ -141,18 +141,11 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	schema, err := reader.ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	// Twelve: the five catalog reads this test has always made, the two RBAC
-	// reads — system.roles and system.grants — that a ClickHouse reader makes
-	// because the dialect carries capability.RoleManagement,
-	// system.row_policies, which it makes for capability.RowLevelSecurity
-	// (stokaro/ptah#1736), system.view_refreshes, which tells a refreshable
-	// materialized view from a plain one (stokaro/ptah#1802), the read of which
-	// table holds each materialized view's rows, and the DESCRIBE of the one
-	// materialized view's query, which has no form that takes several queries.
-	// The count is asserted rather than ignored because it is what would catch
-	// the reader issuing one statement per role, per policy, or per plain view
-	// (stokaro/ptah#1025).
-	c.Assert(db.QueryCount(), qt.Equals, 13)
+	// The catalog reads include checking system.grants for wildcard
+	// support and system.tables for objects missing from the first read.
+	// Only the materialized view needs its own DESCRIBE. This bound
+	// catches an extra query per role, policy or plain view.
+	c.Assert(db.QueryCount(), qt.Equals, 14)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",
@@ -223,7 +216,7 @@ func clickHouseRefreshableViewReaderQuery(
 	// that alone answered the TABLE read with a view's columns. It went
 	// unnoticed because the two column counts happened to agree; they stopped
 	// agreeing the moment the table read asked for one more (stokaro/ptah#2198).
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return clickHouseViewReaderQuery(query, args)
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{
@@ -292,7 +285,7 @@ func matViewSubject(name string) objectidentity.ID {
 // REFRESH clause this reader cannot read.
 func unreadableRefreshQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 	switch {
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return clickHouseViewReaderQuery(query, args)
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{Columns: []string{"view"}, Rows: [][]driver.Value{{"scheduled"}}}, nil

@@ -398,6 +398,10 @@ none:
 ptah schema render --schema-file ./schema/main.sql --dialect sqlite
 ```
 
+For SQL output split by object, `main.sql` imports the files in statement order.
+This puts each schema before its comments and each table before its indexes.
+For `--split type` or `--split schema`, pass the directory as the schema source.
+
 When the SQL export has no statements, every split mode writes a single
 `main.sql`. It carries the same coverage directives as the SQL output on
 standard output. The file is empty when there are no directives.

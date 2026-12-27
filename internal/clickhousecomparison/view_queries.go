@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlreach"
@@ -28,8 +29,14 @@ func (ViewQueries) EquivalentViewQueries(_ context.Context, request schemacompar
 	for i, pair := range request.Pairs {
 		answers[i] = schemacomparison.ViewQueryUndecided
 		left, leftOK := localViewQueryTokens(pair.Declared, request.Identifiers.DefaultSchema)
-		right, rightOK := localViewQueryTokens(pair.Held, request.Identifiers.DefaultSchema)
-		if leftOK && rightOK && sameViewTokens(left, right) {
+		// A hidden URL login left by chsecret.RevealIn can mean a login
+		// the server printed differs. Only the catalog has its digest.
+		held := pair.Held
+		if !strings.Contains(held, "://"+chsecret.Hidden+"@") {
+			held = chsecret.Reveal(held, pair.Declared)
+		}
+		right, rightOK := localViewQueryTokens(held, request.Identifiers.DefaultSchema)
+		if leftOK && rightOK && slices.Equal(left, right) {
 			answers[i] = schemacomparison.ViewQueryEquivalent
 		}
 	}
@@ -45,29 +52,6 @@ func localViewQueryTokens(body, database string) ([]lexer.Token, bool) {
 		body = local
 	}
 	return viewQueryTokens(body)
-}
-
-func sameViewTokens(declared, held []lexer.Token) bool {
-	if len(declared) != len(held) {
-		return false
-	}
-	for i, actual := range held {
-		wanted := declared[i]
-		if wanted != actual && (wanted.Type != lexer.TokenString || !redactedLiteral(actual)) {
-			return false
-		}
-	}
-	return true
-}
-
-// HasRedactedLiteral recognizes the placeholder ClickHouse returns for a
-// literal it withholds from SHOW and SELECT over system tables.
-func HasRedactedLiteral(body string) bool {
-	return slices.ContainsFunc(sqlreach.SignificantTokens(body, true, platform.ClickHouse), redactedLiteral)
-}
-
-func redactedLiteral(token lexer.Token) bool {
-	return token.Type == lexer.TokenString && token.Value == "'[HIDDEN]'"
 }
 
 // viewQueryTokens ignores formatting and source-relation quoting while

@@ -32,7 +32,7 @@ func TestReadFunctions_JoinsTheThreeViewsIntoOneDescription(t *testing.T) {
 	db := dbtest.Open(t, answeringRoutineCatalog)
 	reader := NewOracleReader(db.SQL, "APP")
 
-	functions, err := reader.readFunctions(t.Context(), &catalog.Database{})
+	functions, _, err := reader.readFunctions(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(functions, qt.DeepEquals, []catalog.Function{
@@ -57,7 +57,7 @@ func TestReadFunctions_JoinsTheThreeViewsIntoOneDescription(t *testing.T) {
 		{
 			Name:       "PR_OUT",
 			Kind:       schemamodel.FunctionKindProcedure,
-			Parameters: "a in number, b out number, c in out varchar2",
+			Parameters: "a in number default Least(1, 2), b out number, c in out varchar2",
 			Language:   "plsql",
 			Security:   "DEFINER",
 			Volatility: "VOLATILE",
@@ -190,15 +190,15 @@ func routineRows() dbtest.QueryResult {
 // at all, which is what leaves its Returns empty without a rule saying so.
 func routineArgumentRows() dbtest.QueryResult {
 	return dbtest.QueryResult{
-		Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME"},
+		Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME", "DEFAULTED"},
 		Rows: [][]driver.Value{
-			{"FN_DET", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
-			{"FN_DET", int64(1), "P", "NUMBER", "IN", " ", " ", " "},
-			{"FN_DOUBLE", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
-			{"FN_DOUBLE", int64(1), "P", "NUMBER", "IN", " ", " ", " "},
-			{"PR_OUT", int64(1), "A", "NUMBER", "IN", " ", " ", " "},
-			{"PR_OUT", int64(2), "B", "NUMBER", "OUT", " ", " ", " "},
-			{"PR_OUT", int64(3), "C", "VARCHAR2", "IN/OUT", " ", " ", " "},
+			{"FN_DET", int64(0), " ", "NUMBER", "OUT", " ", " ", " ", "N"},
+			{"FN_DET", int64(1), "P", "NUMBER", "IN", " ", " ", " ", "N"},
+			{"FN_DOUBLE", int64(0), " ", "NUMBER", "OUT", " ", " ", " ", "N"},
+			{"FN_DOUBLE", int64(1), "P", "NUMBER", "IN", " ", " ", " ", "N"},
+			{"PR_OUT", int64(1), "A", "NUMBER", "IN", " ", " ", " ", "Y"},
+			{"PR_OUT", int64(2), "B", "NUMBER", "OUT", " ", " ", " ", "N"},
+			{"PR_OUT", int64(3), "C", "VARCHAR2", "IN/OUT", " ", " ", " ", "N"},
 		},
 	}
 }
@@ -217,7 +217,7 @@ func routineSourceRows() dbtest.QueryResult {
 			{"FN_DOUBLE", "FUNCTION", "BEGIN\n"},
 			{"FN_DOUBLE", "FUNCTION", "  RETURN p * 2;\n"},
 			{"FN_DOUBLE", "FUNCTION", "END;\n"},
-			{"PR_OUT", "PROCEDURE", "PROCEDURE pr_out(a IN NUMBER, b OUT NUMBER, c IN OUT VARCHAR2) IS\n"},
+			{"PR_OUT", "PROCEDURE", "PROCEDURE pr_out(a IN NUMBER := Least(1, 2), b OUT NUMBER, c IN OUT VARCHAR2) IS\n"},
 			{"PR_OUT", "PROCEDURE", "BEGIN\n"},
 			{"PR_OUT", "PROCEDURE", "  b := a;\n"},
 			{"PR_OUT", "PROCEDURE", "END;\n"},
@@ -238,7 +238,7 @@ func TestReadFunctions_NamesAUserDefinedTypeByItsName(t *testing.T) {
 	db := dbtest.Open(t, collectionRoutineCatalog)
 	reader := NewOracleReader(db.SQL, "APP")
 
-	functions, err := reader.readFunctions(t.Context(), &catalog.Database{})
+	functions, _, err := reader.readFunctions(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(functions, qt.DeepEquals, []catalog.Function{{
@@ -264,12 +264,12 @@ func collectionRoutineCatalog(query string, _ []driver.NamedValue) (dbtest.Query
 		}, nil
 	case strings.Contains(folded, "from all_arguments"):
 		return dbtest.QueryResult{
-			Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME"},
+			Columns: []string{"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME", "DEFAULTED"},
 			Rows: [][]driver.Value{
-				{"FN_COLL", int64(0), " ", "TABLE", "OUT", "APP", "RV_NUMS", " "},
-				{"FN_COLL", int64(1), "A", "TABLE", "IN", "APP", "RV_NUMS", " "},
-				{"FN_COLL", int64(2), "B", "VARRAY", "IN", "APP", "MyColl", " "},
-				{"FN_COLL", int64(3), "D", "TABLE", "IN", "APP", "PK", "TT"},
+				{"FN_COLL", int64(0), " ", "TABLE", "OUT", "APP", "RV_NUMS", " ", "N"},
+				{"FN_COLL", int64(1), "A", "TABLE", "IN", "APP", "RV_NUMS", " ", "N"},
+				{"FN_COLL", int64(2), "B", "VARRAY", "IN", "APP", "MyColl", " ", "N"},
+				{"FN_COLL", int64(3), "D", "TABLE", "IN", "APP", "PK", "TT", "N"},
 			},
 		}, nil
 	case strings.Contains(folded, "from all_source"):

@@ -348,7 +348,6 @@ func (r *Reader) readServer(ctx context.Context, account sessionAccount) (*catal
 		server.Indexes = append(server.Indexes, part.Indexes...)
 		server.Constraints = append(server.Constraints, part.Constraints...)
 		server.Views = append(server.Views, part.Views...)
-		server.UnreadViews = append(server.UnreadViews, part.UnreadViews...)
 		server.Triggers = append(server.Triggers, part.Triggers...)
 		server.Functions = append(server.Functions, part.Functions...)
 		server.CurrentAccount = cmp.Or(server.CurrentAccount, part.CurrentAccount)
@@ -452,9 +451,6 @@ func inDatabase(part *catalog.Database, database string) {
 			constraint.ForeignSchema = cmp.Or(constraint.ForeignSchema, database)
 		}
 	}
-	for i := range part.UnreadViews {
-		part.UnreadViews[i].ReadSchema = database
-	}
 	for i := range part.Views {
 		part.Views[i].Schema = cmp.Or(part.Views[i].Schema, database)
 	}
@@ -526,7 +522,8 @@ func (r *Reader) readDatabase(
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
-	if err := refuseSystemVersionedTables(ctx, account.dialect(), dbName, current, tableCatalog.tables); err != nil {
+	versioned, err := settleSystemVersionedTables(ctx, account.dialect(), dbName, current, tableCatalog.tables)
+	if err != nil {
 		return nil, err
 	}
 	schema.Tables = localColumnDefaults(tableCatalog.tables, account.dialect(), current)
@@ -565,7 +562,6 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read views: %w", err)
 	}
 	schema.Views = localViewBodies(views.views, account.dialect(), current)
-	schema.UnreadViews = views.unread
 
 	triggers, err := r.readTriggers(ctx, dbName)
 	if err != nil {
@@ -600,10 +596,11 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 
-	schema.UnmodeledObjects, err = r.readEvents(ctx, account, dbName)
+	events, err := r.readEvents(ctx, account, dbName)
 	if err != nil {
 		return nil, err
 	}
+	schema.UnmodeledObjects = slices.Concat(versioned, events, views.unnamed)
 	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, current, schema)
 	if err != nil {
 		return nil, err
@@ -1241,8 +1238,9 @@ func enhanceTablesWithPrimaryKeys(tables []catalog.Table, constraints []catalog.
 
 // viewRead is what [Reader.readViews] finds.
 type viewRead struct {
-	views  []catalog.View
-	unread []catalog.UnreadView
+	views []catalog.View
+	// unnamed notes each view whose column names the read cannot write.
+	unnamed []catalog.UnmodeledObject
 	// currentAccount is the account the connection runs as, CURRENT_USER(),
 	// which the same query reports beside each view's DEFINER, as
 	// [Reader.readFunctions] does beside each routine's. It is empty when the
@@ -1281,15 +1279,8 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 			read.views = append(read.views, view)
 			continue
 		}
-		output := columns[view.Name]
-		names := make([]string, len(output))
-		for i, column := range output {
-			names[i] = column.Name
-		}
-		view.Body, err = viewcolumns.WithCatalogNames(view.Body, dialect, names)
-		if err != nil {
-			read.unread = append(read.unread, catalog.UnreadView{Schema: dbName, Name: view.Name, Reason: err.Error()})
-			continue
+		if view.Body, err = namedViewQuery(view.Body, dialect, columns[view.Name]); err != nil {
+			read.unnamed = append(read.unnamed, viewcolumns.Unnamed("", view.Name, err))
 		}
 		read.views = append(read.views, view)
 	}
@@ -1297,6 +1288,26 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 		return viewRead{}, err
 	}
 	return read, nil
+}
+
+// namedViewQuery is query, the one the server stores for a view, with the names
+// of the view's columns in it. MySQL keeps the names of a column list beside
+// the query. MariaDB 11.8.9 writes them into it, `(select id AS n from t) union
+// ...` for a view v (n), and ignores the list where the query takes no name. An
+// error says why a name cannot be written, and query then comes back as stored.
+func namedViewQuery(query, dialect string, columns []catalog.Column) (string, error) {
+	if dialect == platform.MariaDB {
+		return query, nil
+	}
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Name
+	}
+	named, err := viewcolumns.WithCatalogNames(query, dialect, names)
+	if err != nil {
+		return query, err
+	}
+	return named, nil
 }
 
 // routineRead is what [Reader.readFunctions] finds.

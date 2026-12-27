@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
+	"ptah.run/internal/plsqllabel"
 	"ptah.run/internal/sqlserverbatch"
 )
 
@@ -58,8 +59,8 @@ var blocksByDialect = descriptortable.New(func(described descriptor.Dialect) blo
 // semicolon, so each piece holds one statement.
 //
 // On a dialect whose bodies are PL/SQL, as Oracle's are, a statement that
-// starts with BEGIN or DECLARE is an anonymous block, which the migrator sends
-// whole. The block controls transaction state when a statement in it does: a
+// starts with BEGIN or DECLARE, after the labels it may have, is an anonymous
+// block, which the migrator sends whole. The block controls transaction state when a statement in it does: a
 // COMMIT, a ROLLBACK, a SAVEPOINT or a SET TRANSACTION where a statement
 // starts, after a semicolon, a BEGIN, a THEN, an ELSE, a LOOP or a label, or
 // an EXECUTE IMMEDIATE of a literal that controls it, read as the server
@@ -155,13 +156,10 @@ func plsqlControls(statement string, options lexer.Options, services migratorext
 	}
 }
 
-// anonymousBlock reports whether a PL/SQL statement starts with BEGIN or
-// DECLARE, optionally preceded by labels.
+// anonymousBlock reports whether tokens, a PL/SQL statement's significant
+// tokens, are an anonymous block's. Labels may stand before the block.
 func anonymousBlock(tokens []lexer.Token) bool {
-	for len(tokens) >= 5 && tokens[0].MatchOperatorValue("<") && tokens[1].MatchOperatorValue("<") &&
-		plsqlName(tokens[2]) != "" && tokens[3].MatchOperatorValue(">") && tokens[4].MatchOperatorValue(">") {
-		tokens = tokens[5:]
-	}
+	tokens = plsqllabel.Skip(tokens)
 	return len(tokens) > 0 && matchesAny(tokens[0], "BEGIN", "DECLARE")
 }
 

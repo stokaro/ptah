@@ -133,30 +133,18 @@ func TestCreateFunction_SkipsALanguageThisTargetDoesNotRun(t *testing.T) {
 	c.Assert(out, qt.Not(qt.Contains), "CREATE OR REPLACE")
 }
 
-// TestCreateFunction_NamesAParameterDefaultAndCreatesNothing pins the refusal
-// whose reason is the catalog rather than the grammar.
-//
-// Oracle accepts the statement. ALL_ARGUMENTS then reports DEFAULTED = 'Y' and
-// never the value, so the routine would be reported as differing from its own
-// declaration on every run.
-func TestCreateFunction_NamesAParameterDefaultAndCreatesNothing(t *testing.T) {
-	tests := []struct {
-		name       string
-		parameters string
-	}{
-		{name: "the DEFAULT keyword", parameters: "p IN NUMBER DEFAULT 1"},
-		{name: "the assignment spelling", parameters: "p IN NUMBER := 1"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+// TestCreateFunction_WritesAParameterDefaultAsDeclared writes the default of a
+// parameter in the spelling of the declaration, since the server keeps the text
+// and a read takes the default from there.
+func TestCreateFunction_WritesAParameterDefaultAsDeclared(t *testing.T) {
+	for _, parameters := range []string{"p IN NUMBER DEFAULT 1", "p IN NUMBER := 1, note VARCHAR2 DEFAULT q'[it's (, ]'"} {
+		t.Run(parameters, func(t *testing.T) {
 			c := qt.New(t)
 			out, err := builtin.RenderSQLWithCapabilities(platform.Oracle, capability.Oracle23(),
-				plsqlFunction("fn_default").SetParameters(test.parameters))
+				plsqlFunction("fn_default").SetParameters(parameters))
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(out, qt.Contains, "declares a parameter default")
-			c.Assert(out, qt.Not(qt.Contains), "CREATE OR REPLACE")
+			c.Assert(out, qt.Contains, "CREATE OR REPLACE FUNCTION fn_default("+parameters+") RETURN NUMBER")
 		})
 	}
 }

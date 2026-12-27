@@ -36,6 +36,11 @@ func partialRevoke(role, privilege, database, table string) catalog.Grant {
 	}
 }
 
+// wildcardGrant is the row `GRANT <privilege> ON db.prefix* TO role` leaves.
+func wildcardGrant(role, privilege, database, prefix string) catalog.Grant {
+	return catalog.Grant{Role: role, Privilege: privilege, ObjectType: "TABLE", Schema: database, ObjectName: prefix, Wildcard: true}
+}
+
 func TestValidateLive_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -66,6 +71,16 @@ func TestValidateLive_HappyPath(t *testing.T) {
 			database: &catalog.Database{Grants: []catalog.Grant{
 				partialRevoke("outsider", "SELECT", "shop", "orders"),
 			}},
+		},
+		{
+			name:     "a wildcard grant on a role nothing declares",
+			desired:  managedSchema("reader"),
+			database: &catalog.Database{Grants: []catalog.Grant{wildcardGrant("outsider", "SELECT", "shop", "logs_")}},
+		},
+		{
+			name:     "a revoke on a table outside the prefix of a wildcard grant",
+			desired:  &schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "outsider", OnTable: "shop.orders", Privileges: []string{"SELECT"}}}},
+			database: &catalog.Database{Grants: []catalog.Grant{wildcardGrant("outsider", "SELECT", "shop", "logs_")}},
 		},
 		{
 			name:    "a declaration with no roles leaves every live row alone",
@@ -111,6 +126,26 @@ func TestValidateLive_FailurePath(t *testing.T) {
 				partialRevoke("reader", "SELECT", "shop", "orders"),
 			}},
 			wantErr: `(?s).*role "reader" carries a partial revoke of SELECT on shop\.orders.*not grants with exceptions.*`,
+		},
+		{
+			name:     "a wildcard grant on a managed role",
+			desired:  managedSchema("reader"),
+			database: &catalog.Database{Grants: []catalog.Grant{wildcardGrant("reader", "SELECT", "shop", "logs_")}},
+			wantErr:  `role "reader" holds SELECT on shop\.logs_\*: .*not wildcard scopes.*grant it on each table that needs it, or stop declaring the role`,
+		},
+		{
+			name:    "a wildcard over databases on a managed role",
+			desired: managedSchema("reader"),
+			database: &catalog.Database{Grants: []catalog.Grant{
+				{Role: "reader", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: "shop", Wildcard: true},
+			}},
+			wantErr: `role "reader" holds SELECT on shop\*\.\*: .*`,
+		},
+		{
+			name:     "a revoke on a table a wildcard grant covers",
+			desired:  &schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "outsider", OnTable: "logs_app", Privileges: []string{"ALL"}}}},
+			database: &catalog.Database{Grants: []catalog.Grant{wildcardGrant("outsider", "SELECT", "shop", "logs_")}},
+			wantErr:  `role "outsider" holds SELECT on shop\.logs_\*, which covers shop\.logs_app, so a revoke on the table cannot take it: .*`,
 		},
 		{
 			// The broader grant the exception applies to is present too, which

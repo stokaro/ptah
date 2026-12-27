@@ -583,3 +583,43 @@ func TestRenderSchemaInspectSplitClaimsDistinctPortablePaths(t *testing.T) {
 		})
 	}
 }
+
+// A comment and an index name objects that earlier statements create. Sorting
+// imports by path puts both before their targets.
+func TestRenderSchemaInspect_SQLImportsKeepStatementOrder(t *testing.T) {
+	c := qt.New(t)
+	report := sampleSchemaInspectReport(c)
+	const sql = "CREATE SCHEMA app; COMMENT ON SCHEMA app IS 'a schema'; CREATE TABLE app.t (id int); CREATE INDEX ix ON app.t (id);"
+
+	output, err := atlasreport.RenderSchemaInspect(`{{ `+strconv.Quote(sql)+` | split | write "out" }}`, report)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(output.Files, qt.HasLen, 5)
+	c.Assert(output.Files[0].Path, qt.Equals, "main.sql")
+	c.Assert(output.Files[0].Data, qt.Equals, `-- atlas:import ./schemas/app.sql
+-- atlas:import ./objects/0002.sql
+-- atlas:import ./tables/app_t.sql
+-- atlas:import ./indexes/ix.sql
+`)
+}
+
+func TestRenderSchemaInspect_SQLTypeFilesKeepCommentsAndChangesWithTheirTargets(t *testing.T) {
+	c := qt.New(t)
+	report := sampleSchemaInspectReport(c)
+	const sql = "CREATE SCHEMA app; COMMENT ON SCHEMA app IS 'a schema'; CREATE TABLE app.t (id int); " +
+		"COMMENT ON COLUMN app.t.id IS 'identity'; ALTER TABLE app.t ADD PRIMARY KEY (id); " +
+		"CREATE TYPE app.state AS ENUM ('ready'); COMMENT ON TYPE app.state IS 'a type';"
+
+	output, err := atlasreport.RenderSchemaInspect(`{{ `+strconv.Quote(sql)+` | split "type" | write "out" }}`, report)
+
+	c.Assert(err, qt.IsNil)
+	files := make(map[string]string)
+	for _, f := range output.Files {
+		files[f.Path] = f.Data
+	}
+	c.Assert(files, qt.DeepEquals, map[string]string{
+		"schemas.sql": "CREATE SCHEMA app;\n\nCOMMENT ON SCHEMA app IS 'a schema';\n",
+		"tables.sql":  "CREATE TABLE app.t (id int);\n\nCOMMENT ON COLUMN app.t.id IS 'identity';\n\nALTER TABLE app.t ADD PRIMARY KEY (id);\n",
+		"types.sql":   "CREATE TYPE app.state AS ENUM ('ready');\n\nCOMMENT ON TYPE app.state IS 'a type';\n",
+	})
+}

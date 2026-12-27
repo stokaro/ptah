@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"cmp"
+
 	"ptah.run/core/ast"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -19,7 +21,7 @@ type routineCursor struct{ parser *Parser }
 func (c routineCursor) Input() string   { return c.parser.input }
 func (c routineCursor) Dialect() string { return c.parser.dialect }
 func (c routineCursor) FamilyOptions() lexer.Options {
-	return dialectlexer.Options(c.parser.target.family)
+	return dialectlexer.Options(cmp.Or(c.parser.target.family, c.parser.dialect))
 }
 func (c routineCursor) Current() *lexer.Token      { return &c.parser.current }
 func (c routineCursor) Previous() *lexer.Token     { return &c.parser.previous }

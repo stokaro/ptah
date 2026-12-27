@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
+	"strings"
 	"time"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
@@ -17,9 +20,11 @@ import (
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/objectowner"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 )
@@ -311,7 +316,8 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	// sides, since a private in-memory target and dev database may share a
 	// URL.
 	project, _ := atlasschema.ProjectDiffPolicyFrom(ctx)
-	diff, structural, err := atlasschema.DiffReportingChanges(ctx, atlasschema.DiffOptions{
+	readCtx, noted := readscope.Noting(ctx)
+	diff, structural, err := atlasschema.DiffReportingChanges(readCtx, atlasschema.DiffOptions{
 		Runtime:  opts.Runtime,
 		FromURLs: []string{opts.TargetConnection.Info().URL},
 		ToURLs:   []string{devConn.Info().URL},
@@ -349,6 +355,9 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: compare the schemas: %w", err)
 	}
+	if err := refuseUnwritableRollback(ctx, structural, noted.Partials()); err != nil {
+		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: %w", err)
+	}
 	// A SQL Server DENY on a role the replay does not manage stays, and the
 	// plan says so. Neither side holds what the DENY took the place of: the
 	// replay does not create the role, and the live database holds the DENY.
@@ -375,6 +384,48 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		statements = append(statements, change.Cmd)
 	}
 	return DynamicRollbackPlan{Statements: statements, roundings: roundings, roundingRequest: opts.ValueRounding.Request}, nil
+}
+
+// refuseUnwritableRollback refuses a plan that writes one of noted, the objects
+// the two reads describe without something they state. The plan leaves the others
+// alone and the reads name them, so they stop no rollback. Written, a trigger WITH
+// EXECUTE AS loses the clause, and SQL Server refuses the drop of a
+// system-versioned table in the middle of the plan.
+func refuseUnwritableRollback(ctx context.Context, diff *difftypes.SchemaDiff, noted []readscope.Partial) error {
+	if diff == nil {
+		return nil
+	}
+	var triggers []readscope.Object
+	for _, added := range diff.TriggersAdded {
+		triggers = append(triggers, readscope.Object{Table: added.TableName, Name: added.TriggerName})
+	}
+	for _, modified := range diff.TriggersModified {
+		triggers = append(triggers, readscope.Object{Table: modified.TableName, Name: modified.TriggerName})
+	}
+	tables := slices.Concat(diff.TablesAdded.Names(), diff.TablesRemoved.Names())
+	for _, modified := range diff.TablesModified {
+		tables = append(tables, modified.TableName)
+	}
+	for _, partial := range noted {
+		written := slices.ContainsFunc(tables, func(name string) bool {
+			return partial.Object.Kind == readscope.Tables && namesTable(name, partial.Object.Schema, partial.Object.Name)
+		}) || slices.ContainsFunc(triggers, func(trigger readscope.Object) bool {
+			return partial.Object.Kind == readscope.Triggers && strings.EqualFold(trigger.Name, partial.Object.Name) &&
+				namesTable(trigger.Table, partial.Object.Schema, partial.Object.Table)
+		})
+		if written {
+			return partial.Unwritable(ctx)
+		}
+	}
+	return nil
+}
+
+// namesTable reports whether name, as a diff spells it, is the table of schema. A
+// name without a schema is taken for it: refusing one plan too many costs less
+// than writing the object.
+func namesTable(name, schema, table string) bool {
+	parsed, ok := tableref.Parse(name)
+	return ok && strings.EqualFold(parsed.Name, table) && (!parsed.Qualified || strings.EqualFold(parsed.Schema, schema))
 }
 
 // openDistinctDevDatabase connects to the dev database and refuses one that

@@ -3424,6 +3424,9 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 	if err := m.refuseDefinersTheAccountCannotName(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
+	if err := m.refuseMaskedSecrets(migrations, MigrationDirectionUp); err != nil {
+		return err
+	}
 	if err := m.refuseWorkloadDropsThatOrphan(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
@@ -4673,6 +4676,9 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 		return err
 	}
 	if err := m.refuseDefinersTheAccountCannotName(ctx, migrations, MigrationDirectionDown); err != nil {
+		return err
+	}
+	if err := m.refuseMaskedSecrets(migrations, MigrationDirectionDown); err != nil {
 		return err
 	}
 	if err := m.refuseWorkloadDropsThatOrphan(ctx, migrations, MigrationDirectionDown); err != nil {

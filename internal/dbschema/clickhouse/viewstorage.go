@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chengine"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/lexer"
@@ -123,11 +124,11 @@ func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedView
 		return storage, nil
 	}
 	list := cmp.Or(storedColumns(rows), storedColumns(view.statement))
-	given, err := r.queryColumns(ctx, view.query)
-	exception, refused := errors.AsType[*clickhousedriver.Exception](err)
-	if err != nil && !refused {
+	given, unread, err := r.givenColumns(ctx, view.query)
+	if err != nil {
 		return nil, fmt.Errorf("read the columns the query gives: %w", err)
 	}
+	refused := unread != ""
 	repeated := list == "" || !refused && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string])
 	if storage == nil && repeated {
 		return nil, nil
@@ -139,10 +140,24 @@ func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedView
 	if !repeated {
 		storage.Inner.Columns = list
 	}
-	if refused {
-		storage.ColumnsUnread = strings.ToValidUTF8(exception.Message, "\uFFFD")
-	}
+	storage.ColumnsUnread = unread
 	return storage, nil
+}
+
+// givenColumns is [Reader.queryColumns] for the query of a stored view. unread
+// says why the server did not say which columns the query gives, and is empty
+// where it did. A query with a password the server hides is not asked about:
+// the server would open a connection with the mark in its place.
+func (r *Reader) givenColumns(ctx context.Context, query string) (given [][]string, unread string, err error) {
+	query, askable := chsecret.WithStandIns(query)
+	if !askable {
+		return nil, "the query holds a credential that the server hides", nil
+	}
+	given, err = r.queryColumns(ctx, query)
+	if exception, refused := errors.AsType[*clickhousedriver.Exception](err); refused {
+		return nil, cmp.Or(strings.ToValidUTF8(exception.Message, "\uFFFD"), "the server refused to describe the query"), nil
+	}
+	return given, "", err
 }
 
 // queryColumns returns the name and the type of each column a query gives, as

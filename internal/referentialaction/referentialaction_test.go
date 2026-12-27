@@ -31,3 +31,24 @@ func TestSpelling(t *testing.T) {
 		})
 	}
 }
+
+func TestIsDefault(t *testing.T) {
+	tests := []struct {
+		action string
+		want   bool
+	}{
+		{action: "", want: true},
+		{action: "NO ACTION", want: true},
+		{action: "RESTRICT", want: true},
+		{action: "CASCADE"},
+		{action: "SET NULL"},
+		{action: "SET DEFAULT"},
+	}
+	for _, test := range tests {
+		t.Run(test.action, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(referentialaction.IsDefault(test.action), qt.Equals, test.want)
+		})
+	}
+}

@@ -86,7 +86,7 @@ func (s rehearsalSeed) target(ctx context.Context, conn *dbschema.DatabaseConnec
 	if !s.narrowed || conn == nil {
 		return nil
 	}
-	ctx = readscope.Without(ctx, s.leftOut...)
+	ctx = readscope.Report(readscope.Without(ctx, s.leftOut...))
 	info := conn.Info()
 	if carrier, ok := conn.SchemaWriter().(namespaceCarrier); ok {
 		if carrier.CarriesNamespaces() {

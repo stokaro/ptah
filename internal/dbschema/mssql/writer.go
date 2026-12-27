@@ -246,7 +246,7 @@ func (w *Writer) DropAllTables(ctx context.Context) (resultErr error) {
 	}()
 
 	for _, table := range tables {
-		if table.TemporalType == 2 {
+		if table.TemporalType == temporalVersioned {
 			qualified := quoteQualified(table.Schema, table.Name)
 			if err := tx.ExecuteSQL(ctx, "ALTER TABLE "+qualified+" SET (SYSTEM_VERSIONING = OFF)"); err != nil {
 				return fmt.Errorf("sqlserver: disable system versioning on %s: %w", qualified, err)
@@ -846,10 +846,18 @@ func listRealmObjects(ctx context.Context, tx *sql.Tx) ([]realmObject, error) {
 			o.type_desc,
 			COALESCE(t.temporal_type, 0),
 			COALESCE(t.history_table_id, 0),
-			COALESCE(t.ledger_type, 0)
+			COALESCE(ledger.kind, 0)
 		FROM sys.objects AS o
 		JOIN sys.schemas AS s ON s.schema_id = o.schema_id
 		LEFT JOIN sys.tables AS t ON t.object_id = o.object_id
+		-- SQL Server 2019 has no ledger tables: its sys.tables has no column
+		-- ledger_type, and a query that asks it for one is Msg 207. The
+		-- unqualified name below is the column of sys.tables where it exists,
+		-- and the 0 of the outer row where it does not.
+		CROSS JOIN (SELECT 0 AS ledger_type) AS absent
+		OUTER APPLY (
+			SELECT ledger_type AS kind FROM sys.tables AS l WHERE l.object_id = o.object_id
+		) AS ledger
 		WHERE o.is_ms_shipped = 0
 		  AND s.name NOT IN (
 			  N'sys', N'INFORMATION_SCHEMA', N'guest',

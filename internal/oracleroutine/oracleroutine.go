@@ -164,9 +164,12 @@ func VolatilityFromCatalog(deterministic string) string {
 //
 // The result is lower-cased outside double quotes because Canonicalize
 // lower-cases the declared side there, and the catalog reports every unquoted
-// name folded to upper case. dataType is the type as [TypeName] spells it.
+// name folded to upper case. A name stored in another case was created quoted and
+// is written quoted, as a type's is: without the quotes the statement names
+// another parameter or does not compile. dataType is the type as [TypeName]
+// spells it.
 func Argument(name, mode, dataType string) string {
-	parts := []string{strings.ToLower(strings.TrimSpace(name))}
+	parts := []string{typeNamePart(strings.TrimSpace(name))}
 	if spelled := ArgumentMode(mode); spelled != "" {
 		parts = append(parts, spelled)
 	}
@@ -202,8 +205,9 @@ func TypeName(dataType, owner, name, subname, schema string) string {
 	return strings.Join(parts, ".")
 }
 
-// typeNamePart writes one part of a type's name: lower-cased where a bare
-// name reaches what the catalog stores, and quoted otherwise.
+// typeNamePart writes one part of a type's name, or the name of a parameter:
+// lower-cased where a bare name reaches what the catalog stores, and quoted
+// otherwise.
 func typeNamePart(stored string) string {
 	if storedBare(stored) {
 		return strings.ToLower(stored)
@@ -253,63 +257,4 @@ func ArgumentMode(mode string) string {
 	default:
 		return strings.ToLower(strings.TrimSpace(mode))
 	}
-}
-
-// FoldDefaultArgumentMode drops the IN that PL/SQL applies to a parameter
-// written without a mode.
-//
-// `p NUMBER` and `p IN NUMBER` are the same parameter, and both spellings are
-// ordinary in a declaration, while [Argument] always writes the mode the
-// catalog reports. Without the fold, a schema declaring `p NUMBER` compared
-// unequal to the routine it had just created and planned the same replacement
-// forever.
-//
-// The fold stays in the COMPARISON and is applied to both sides. Rendering the
-// folded form instead would write Ptah's normalization into the operator's
-// DDL, and OUT and IN OUT are not defaults and are left exactly as written --
-// which is why the second word is only dropped when the third is not OUT.
-func FoldDefaultArgumentMode(parameters string) string {
-	if strings.TrimSpace(parameters) == "" {
-		return parameters
-	}
-	arguments := splitTopLevelArguments(parameters)
-	for i, argument := range arguments {
-		arguments[i] = withoutDefaultMode(argument)
-	}
-	return strings.Join(arguments, ", ")
-}
-
-// withoutDefaultMode drops a standalone IN from one parameter, leaving IN OUT
-// alone.
-func withoutDefaultMode(argument string) string {
-	fields := strings.Fields(argument)
-	if len(fields) < 3 || !strings.EqualFold(fields[1], "in") {
-		return strings.TrimSpace(argument)
-	}
-	if strings.EqualFold(fields[2], "out") {
-		return strings.Join(fields, " ")
-	}
-	return strings.Join(append(fields[:1:1], fields[2:]...), " ")
-}
-
-// splitTopLevelArguments splits a parameter list on the commas that separate
-// parameters, leaving the ones inside a default expression's own parentheses
-// alone.
-func splitTopLevelArguments(parameters string) []string {
-	var arguments []string
-	depth, start := 0, 0
-	for i, r := range parameters {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		case ',':
-			if depth == 0 {
-				arguments = append(arguments, parameters[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(arguments, parameters[start:])
 }

@@ -25,7 +25,8 @@ func TestReadTables_CarriesEveryEngineClause(t *testing.T) {
 	db := dbtest.OpenOneConnection(t, engineTableServer)
 	reader := NewClickHouseReader(db.SQL, "default")
 
-	tables, _, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+	read, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+	tables := read.tables
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(tables, qt.HasLen, 1)
@@ -57,7 +58,7 @@ func engineTableServer(query string, _ []driver.NamedValue) (dbtest.QueryResult,
 				{"events", "id", "UInt64", "", "", uint64(2), "", uint8(1)},
 			},
 		}, nil
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return dbtest.QueryResult{
 			Columns: []string{
 				"name", "comment", "sorting_key", "primary_key",
@@ -97,7 +98,7 @@ func nullableKeyServer(serverDefault string) func(string, []driver.NamedValue) (
 					{"t", "d", "Nullable(Date)", "", "", uint64(2), "", uint8(1)},
 				},
 			}, nil
-		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine_full, partition_key"):
 			return dbtest.QueryResult{
 				Columns: []string{"name", "comment", "sorting_key", "primary_key", "engine_full", "partition_key", "sampling_key", "create_table_query"},
 				Rows: [][]driver.Value{{"t", "", "id, d", "id, d", engineFull, "", "",
@@ -124,7 +125,8 @@ func TestReadTables_StatesTheServerDefaultOfAllowNullableKey(t *testing.T) {
 			db := dbtest.OpenOneConnection(t, nullableKeyServer(test.serverDefault))
 			reader := NewClickHouseReader(db.SQL, "default")
 
-			tables, _, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+			read, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+			tables := read.tables
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tables, qt.HasLen, 1)

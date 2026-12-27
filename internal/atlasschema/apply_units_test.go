@@ -2,6 +2,7 @@ package atlasschema_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
@@ -78,6 +80,22 @@ func TestCapturedApplyKeepsATrailingSkippedObjectNote(t *testing.T) {
 	c.Assert(sql, qt.Contains, note)
 	c.Assert(captured.Execute(c.Context(), conn, migrator.MigrationTxModeAll), qt.IsNil)
 	c.Assert(sqliteTableExists(c, path, "prefix"), qt.IsTrue)
+}
+
+// TestNewApplyReport_NamesWhatIsNotPlanned puts the expressions nobody could
+// decide into the document, and leaves the field out where there is none.
+func TestNewApplyReport_NamesWhatIsNotPlanned(t *testing.T) {
+	c := qt.New(t)
+	reasons := atlasschema.UndecidedExpressionReasons([]difftypes.UndecidedExpression{{Index: true, Name: "IX on T"}, {Name: "t.total"}})
+
+	named, err := json.Marshal(atlasschema.NewApplyReport(atlasschema.ApplyEvidence{Completed: atlasschema.ApplyOutcomeNoChanges, NotPlanned: reasons}))
+	c.Assert(err, qt.IsNil)
+	silent, err := json.Marshal(atlasschema.NewApplyReport(atlasschema.ApplyEvidence{Completed: atlasschema.ApplyOutcomeNoChanges}))
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(string(named), qt.Contains, `"not_planned":["index IX on T has an expression that could not be compared: `)
+	c.Assert(string(named), qt.Contains, `"generated column t.total has an expression that could not be compared: `)
+	c.Assert(string(silent), qt.Not(qt.Contains), "not_planned")
 }
 
 // witnessedApply runs statements on conn under a dispatch witness that fills

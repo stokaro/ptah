@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/routinesetting"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/tsqlsignature"
 	"ptah.run/internal/viewoptions"
 )
 
@@ -689,6 +690,19 @@ func routineTypeFacts(database *catalog.Database, schema, dialect string) mysqlr
 	return facts
 }
 
+// comparableRoutineParameters accounts for an omitted IN mode. PostgreSQL
+// prints it before a procedure argument but omits it for a function. PL/SQL
+// places the mode after the name and allows both DEFAULT and :=.
+func comparableRoutineParameters(declared, held, dialect string) (normalizedDeclared, normalizedHeld string) {
+	if !comparisonOf(dialect).ArgumentModeAfterName {
+		return foldArgumentMode(declared), foldArgumentMode(held)
+	}
+	if oracleroutine.SameParameters(declared, held) {
+		return held, held
+	}
+	return declared, held
+}
+
 // functionDefinitions is [FunctionDefinitionsWithDialect] with the argument
 // lists a server spelled, nil when none did, the target's routine rules, nil
 // for a target with none, and the capabilities of the target the plan is
@@ -754,29 +768,9 @@ func functionDefinitions(
 		dbFunction.Parameters = mysqlroutine.NormalizeParameterListWithFacts(dbFunction.Parameters, typeFacts)
 	}
 
-	// The argument mode is folded on both sides, and only here. IN is the
-	// default, so `n integer` and `IN n integer` are the same argument -- but
-	// PostgreSQL prints the mode for a procedure's arguments and omits it for a
-	// function's, measured on 18.4:
-	//
-	//	pg_get_function_arguments(procedure) -> IN n integer
-	//	pg_get_function_arguments(function)  -> n integer
-	//
-	// so a declaration written the ordinary way never converged against a
-	// procedure. The fold also settles the CASE of the modes it keeps, which
-	// the two sides spell differently; see [foldArgumentMode].
-	genFunction.Parameters = foldArgumentMode(genFunction.Parameters)
-	dbFunction.Parameters = foldArgumentMode(dbFunction.Parameters)
-
-	// PL/SQL writes the mode AFTER the name -- `p IN NUMBER` -- so the fold
-	// above, which cuts a leading `in `, never reaches it. The default is the
-	// same default, and both spellings are ordinary in a declaration, so the
-	// same reasoning applies in the other word order and the same rule is
-	// applied to both sides.
-	if comparisonOf(dialect).ArgumentModeAfterName {
-		genFunction.Parameters = oracleroutine.FoldDefaultArgumentMode(genFunction.Parameters)
-		dbFunction.Parameters = oracleroutine.FoldDefaultArgumentMode(dbFunction.Parameters)
-	}
+	genFunction.Parameters, dbFunction.Parameters = comparableRoutineParameters(
+		genFunction.Parameters, dbFunction.Parameters, dialect,
+	)
 
 	// A PostgreSQL type has aliases, and the two sides do not use the same
 	// ones: `float8` is what a server accepts and `double precision` is what
@@ -788,6 +782,18 @@ func functionDefinitions(
 	if comparisonOf(dialect).RoutineTypeAliases == "pg-aliases" {
 		genFunction.Parameters = canonicalizePostgresArguments(genFunction.Parameters)
 		dbFunction.Parameters = canonicalizePostgresArguments(dbFunction.Parameters)
+	}
+
+	// A T-SQL signature is compared as a whole rather than folded: a type written
+	// without its schema equals the held one whatever its schema is, which no
+	// fold of one side alone can say.
+	if comparisonOf(dialect).RoutineTypeAliases == "tsqlsignature" {
+		if tsqlsignature.SameParameters(genFunction.Parameters, dbFunction.Parameters) {
+			genFunction.Parameters = dbFunction.Parameters
+		}
+		if tsqlsignature.SameResult(genFunction.Returns, dbFunction.Returns) {
+			genFunction.Returns = dbFunction.Returns
+		}
 	}
 
 	// Compare parameters
@@ -898,6 +904,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 		PreviousOptions: slices.Clone(dbView.Options),
 	}
 
+	genView, dbView = withCheckOptionsApart(genView, dbView, dialect)
 	if !declaredBodyEqual(genView.Body, dbView.Body, dialect, dbView.Schema, bodies) {
 		viewDiff.Changes["body"] = fmt.Sprintf("%s -> %s", strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
 	}
@@ -1086,7 +1093,7 @@ func materializedViewDefinitions(
 // schema; read as one, an unchanged declaration reports drift.
 func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
-	if canonical == canonicalizeNormalizedSQLBody(held, dialect) {
+	if sameNormalizedBodies(canonical, canonicalizeNormalizedSQLBody(held, dialect), dialect) {
 		return true
 	}
 
@@ -1101,8 +1108,10 @@ func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	// relation is the query: a readback of select u.id over the same join
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
-	return orderByGivenNames(canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect), dialect) ==
-		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect), dialect)
+	return sameNormalizedBodies(
+		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect), dialect),
+		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect), dialect),
+		dialect)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body
@@ -1152,7 +1161,9 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 		return bodies.rules.QueryEqual(generatedBody, databaseBody)
 	}
 	cast := castSessionOf(dialect, bodies.session)
-	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect, cast)
+	generated := withoutComments(generatedBody, dialect)
+	databaseBody = withoutServerNames(withoutComments(databaseBody, dialect), generated, dialect)
+	local := normalizeSQLBody(localViewBody(generated, dialect, databaseSchema), dialect, cast)
 	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect, cast)
 	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
 		return true
@@ -1199,11 +1210,13 @@ func normalizeSQLBodyPreservingQualifiers(body, dialect string) string {
 // plan names in a CAST to CHAR; see [foldViewCalls].
 func normalizeSQLBody(body, dialect string, cast castSession) string {
 	quoting := normalize.QuotingOf(dialect)
-	body = strings.TrimSpace(stripSQLBodyComments(body, dialect))
+	body = strings.TrimSpace(body)
 	body = strings.TrimSuffix(body, ";")
 	body = strings.TrimSpace(body)
+	body = commentsAsLiterals(body, dialect)
 	body = normalizeSQLCaseAndIdentifierQuotes(body, quoting)
 	body = foldViewCalls(body, dialect, cast)
+	body = stripDefaultAggregateAliases(body, dialect)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = normalizeCommaSpacingOutsideQuotedSQL(body, quoting)
 	return strings.TrimSpace(body)
@@ -1218,7 +1231,7 @@ func canonicalizeNormalizedSQLBody(body, dialect string) string {
 // the [joinedColumns] of the USING lists its join fold reads.
 func canonicalizeNormalizedSQLBodyReading(body, dialect string) (string, joinedColumns) {
 	quoting := normalize.QuotingOf(dialect)
-	body = stripDefaultSelectAliases(body, dialect)
+	body = stripDefaultColumnAliases(body, dialect)
 	// The joins are folded before a comparison loses its parentheses, which
 	// would leave on(a = b) as ona = b.
 	folded, joined := foldViewJoins(body, dialect)

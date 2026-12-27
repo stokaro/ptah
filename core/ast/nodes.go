@@ -975,6 +975,13 @@ type AlterSequenceNode struct {
 	AsType string
 	// Start changes the START WITH value when non-nil.
 	Start *int64
+	// KeepReachedStart leaves the counter where it is when it has reached
+	// Start, in the direction the sequence counts. SQL Server spells a new
+	// start RESTART WITH, which also makes it the next value, so its renderer
+	// asks the server where the counter is and restarts the sequence only
+	// forward. False renders the restart without the question. Other targets
+	// change where a later restart begins and ignore the field.
+	KeepReachedStart bool
 	// Increment changes the INCREMENT BY value when non-nil.
 	Increment *int64
 	// MinValue changes the MINVALUE bound when non-nil.
@@ -1017,6 +1024,13 @@ func (n *AlterSequenceNode) SetAs(asType string) *AlterSequenceNode {
 // SetStart sets the START WITH value.
 func (n *AlterSequenceNode) SetStart(start int64) *AlterSequenceNode {
 	n.Start = &start
+	return n
+}
+
+// SetKeepReachedStart sets whether a counter that has reached Start stays where
+// it is; see [AlterSequenceNode.KeepReachedStart].
+func (n *AlterSequenceNode) SetKeepReachedStart(keep bool) *AlterSequenceNode {
+	n.KeepReachedStart = keep
 	return n
 }
 

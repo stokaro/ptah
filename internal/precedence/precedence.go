@@ -142,6 +142,19 @@ func Keyword(scheme, word string) bool {
 	return table.keywords[upper] || table.literals[upper] || binary || prefix
 }
 
+// ComparisonsShareLevel reports whether scheme reads every comparison and IS at
+// one level, so that they group from left to right: a = 1 < b IS NULL is
+// ((a = 1) < b) IS NULL, and a group around the first comparison adds nothing.
+// An unknown scheme shares nothing.
+func ComparisonsShareLevel(scheme string) bool {
+	table, known := schemes[scheme]
+	level := 0
+	if known {
+		level = table.binary["="]
+	}
+	return level != 0 && table.binary["<"] == level && table.postfix["IS NULL"] == level
+}
+
 // Refutes reports whether two keys [Canonical] prints under scheme that differ
 // make two default expressions different. It is true for MySQL and
 // ClickHouse, whose catalogs write a default only in spellings the key reads
@@ -417,28 +430,36 @@ var schemes = map[string]*table{
 		),
 		literals: wordSet("NULL", "TRUE", "FALSE"),
 	},
+	// Measured on MySQL 8.4 and MariaDB 11.4 by the view each server stores for
+	// a OP b OP c beside those for the two groupings, over every pair of the
+	// operators below: IN, LIKE, REGEXP and BETWEEN bind tighter than the
+	// comparisons and IS, which share one level, and looser than |. So
+	// a = b IN (1, 2) is a = (b IN (1, 2)) and a = b IS NULL is (a = b) IS NULL.
+	// The upper bound of BETWEEN takes such a condition: a BETWEEN 0 AND b IN
+	// (1, 2) is a BETWEEN 0 AND (b IN (1, 2)). MySQL refuses a IN (1, 2) IN (3,
+	// 4), which MariaDB groups to the left.
 	MySQLOperators: {
 		binary: map[string]int{
 			"OR":  1,
 			"XOR": 2,
 			"AND": 3,
 			"=":   6, "<=>": 6, ">=": 6, ">": 6, "<=": 6, "<": 6, "<>": 6, "!=": 6,
-			"|":  7,
-			"&":  8,
-			"<<": 9, ">>": 9,
-			"+": 10, "-": 10,
-			"*": 11, "/": 11, "DIV": 11, "%": 11, "MOD": 11,
-			"^": 12,
+			"|":  8,
+			"&":  9,
+			"<<": 10, ">>": 10,
+			"+": 11, "-": 11,
+			"*": 12, "/": 12, "DIV": 12, "%": 12, "MOD": 12,
+			"^": 13,
 		},
-		prefix:      map[string]int{"-": 13, "~": 13, "!": 14},
+		prefix:      map[string]int{"-": 14, "~": 14, "!": 15},
 		prefixWords: map[string]int{"NOT": 4},
 		postfix: map[string]int{
 			"IS NULL": 6, "IS NOT NULL": 6,
 			"IS TRUE": 6, "IS NOT TRUE": 6,
 			"IS FALSE": 6, "IS NOT FALSE": 6,
 		},
-		between:        5,
-		membership:     6,
+		between:        7,
+		membership:     7,
 		keepsBetween:   true,
 		singleMemberIn: true,
 		regexpCalls:    true,
@@ -1364,13 +1385,20 @@ func (r *reader) betweenAt() (betweenComparisons, int) {
 }
 
 // betweenBounds reads the bounds of the BETWEEN whose words the reader has
-// consumed, after operand, and writes the operation. An operand that binds no
-// tighter than BETWEEN, such as a IS NULL or another BETWEEN, is not read,
-// since no measurement says how the engine groups it.
+// consumed, after operand, and writes the operation.
+//
+// On a table that keeps BETWEEN the upper bound may be a condition of its
+// level, which takes what follows: see [MySQLOperators]. On the others an
+// operand that binds no tighter than BETWEEN, such as a IS NULL or another
+// BETWEEN, is not read, since no measurement says how the engine groups it.
 func (r *reader) betweenBounds(operand operation, comparisons betweenComparisons) (operation, bool) {
 	between := r.table.between
-	if operand.precedence <= between {
-		return operation{}, false
+	upper := between
+	if !r.table.keepsBetween {
+		if operand.precedence <= between {
+			return operation{}, false
+		}
+		upper = between + 1
 	}
 	low, ok := r.expression(between + 1)
 	if !ok {
@@ -1380,7 +1408,7 @@ func (r *reader) betweenBounds(operand operation, comparisons betweenComparisons
 		return operation{}, false
 	}
 	r.pos++
-	high, ok := r.expression(between + 1)
+	high, ok := r.expression(upper)
 	if !ok {
 		return operation{}, false
 	}

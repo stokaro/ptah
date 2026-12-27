@@ -29,13 +29,15 @@ func answeringSynonyms(rows [][]driver.Value) dbtest.QueryHandler {
 // written without the account too, and one another account owns as
 // owner.object, as Oracle records it. A synonym through a database link is
 // recorded as unrepresentable rather than as an object: a declaration has no
-// place for the link.
+// place for the link. A name that no unquoted spelling reaches is spelled with
+// the quotes a statement needs to name it.
 func TestReader_ReadsSynonyms(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringSynonyms([][]driver.Value{
 		{"ORDERS_ALIAS", "APP", "ORDERS", nil},
 		{"REMOTE_ALIAS", "SALES", "ORDERS", "SALES_LINK"},
 		{"SALES_ALIAS", "SALES", "ORDERS", nil},
+		{"aL", "APP", "mixedCase", nil},
 	}))
 
 	live, err := oracle.NewOracleReader(db.SQL, "app").ReadSchema()
@@ -44,6 +46,7 @@ func TestReader_ReadsSynonyms(t *testing.T) {
 	objects, err := live.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
 	c.Assert(objects, qt.DeepEquals, []schemaext.Object{
+		synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: `"aL"`, Target: `"mixedCase"`}}),
 		synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: "ORDERS_ALIAS", Target: "ORDERS"}}),
 		synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: "SALES_ALIAS", Target: "SALES.ORDERS"}}),
 	})

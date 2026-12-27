@@ -195,7 +195,7 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, inde
 		Transaction: plangraph.TransactionForbidden, Impact: payload.Effect(),
 	}
 	step.Effects = withEffects(step.Effects, additions.effects...)
-	dependencies, effects, err := storageDependencies(request, table, before, after, id, additions.steps)
+	dependencies, effects, err := storageDependencies(request, table, before, after, id, additions)
 	if err != nil {
 		return plannedChange{}, err
 	}

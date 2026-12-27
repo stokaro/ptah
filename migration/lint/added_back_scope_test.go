@@ -436,8 +436,9 @@ var (
 	generatedDisabledN = sqlserverexec.GeneratedDrop{
 		Table: []string{"dbo", "t"}, Definition: "([n]>(0))", State: &sqlserverexec.ConstraintState{Disabled: true, Untrusted: true},
 	}.Statement()
-	generatedKey = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement()
-	disableN     = sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()
+	generatedKey    = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, PrimaryKey: true}.Statement()
+	generatedUnique = sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Columns: []string{"n"}, Unique: true}.Statement()
+	disableN        = sqlserverexec.GeneratedState{Table: []string{"dbo", "t"}, Definition: "([n]>(0))", Added: true}.Statement()
 
 	generatedForeignKey = sqlserverexec.GeneratedDrop{
 		Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4AB81AF0", Columns: []string{"u_id"}, Referenced: []string{"dbo", "u"},
@@ -459,6 +460,9 @@ var (
 	}
 	heldUnscopedKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"}, GeneratedName: true,
+	}
+	heldUnscopedUnique = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "UQ__t__3BD0198E", Kind: lintext.BaselineUnique, Columns: []string{"n"}, GeneratedName: true,
 	}
 	heldServerNamedForeignKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "FK__t__u_id__4AB81AF0", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
@@ -516,6 +520,11 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 			name:    "a primary key added back on the columns the state holds",
 			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
 			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id]);",
+		},
+		{
+			name:    "a UNIQUE added back on the columns the state holds",
+			options: targetIn("sqlserver", "dbo", heldUnscopedUnique),
+			sql:     generatedUnique + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [uq_n] UNIQUE ([n]);",
 		},
 		{
 			name:    "a foreign key added back unnamed around a column change",
@@ -674,7 +683,7 @@ func TestAnalyzeFS_GeneratedDropAddedBack_FailurePath(t *testing.T) {
 // finding on a drop SQL Server writes for a constraint the server named. The
 // batch names no constraint, since the name is looked up when it runs, so
 // the subject carries the table and the kind the batch finds: a CHECK by its
-// definition, the primary key, or a foreign key by its columns.
+// definition, the primary key, or a foreign key or a UNIQUE by its columns.
 func TestAnalyzeFS_GeneratedDropSubject_HappyPath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -684,6 +693,7 @@ func TestAnalyzeFS_GeneratedDropSubject_HappyPath(t *testing.T) {
 		{name: "a CHECK", sql: generatedCheckN, want: lintext.BaselineCheck},
 		{name: "a primary key", sql: generatedKey, want: lintext.BaselinePrimaryKey},
 		{name: "a foreign key", sql: generatedForeignKey, want: lintext.BaselineForeignKey},
+		{name: "a UNIQUE", sql: generatedUnique, want: lintext.BaselineUnique},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

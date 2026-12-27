@@ -104,6 +104,9 @@ func compareTable(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 		return err
 	}
 	if chsql.SameTable(current, projected) {
+		if reason := chsql.EngineUndecided(current, projected.Engine); reason != "" {
+			undecided(result, owner.Subject, "the engine was not compared: "+reason)
+		}
 		return nil
 	}
 	result.Changes = append(result.Changes, schemaext.FacetChange{

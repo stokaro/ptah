@@ -499,7 +499,7 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.11",
 		Note: "certified because the probe fan-out runs this line. Measured on 26.11.9.22 against " +
 			"ClickHouse2611: 166 rows, 107 agreements, 0 disagreements, and this cell's floor of 107 met. " +
-			"ClickHouse2611 differs from ClickHouse2510 in stored_quoted_not alone: 26.11.9 keeps `not` " +
+			"ClickHouse2611 differs from ClickHouse2510 in stored_quoted_not and refresh_dependency_database: 26.11.9 keeps `not` " +
 			"quoted in a sorting key it reads back, where 26.10.23 stores the bare word and fails SHOW " +
 			"CREATE TABLE",
 	},

@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -103,12 +104,19 @@ func viewReplaceLegality(previousBody, nextBody string) viewReplaceVerdict {
 	if len(next) < len(previous) {
 		return viewReplaceMovesColumns
 	}
+	verdict := viewReplaceAppendsColumns
 	for i, item := range previous {
-		if item != next[i] {
+		switch {
+		case item == next[i]:
+		case item.column == next[i].column && (item.unnamed || next[i].unnamed):
+			// The server prints an expression in its own spelling, so two
+			// texts that differ may still be one expression.
+			verdict = viewReplaceUndecidable
+		default:
 			return viewReplaceMovesColumns
 		}
 	}
-	return viewReplaceAppendsColumns
+	return verdict
 }
 
 // bothProjectionsAreTheSameStar reports the one star-projected change this
@@ -193,6 +201,9 @@ type viewSelectItem struct {
 	// expression otherwise. The prefixes keep a bare reference to "x" distinct
 	// from an expression that happens to read "x".
 	source string
+	// unnamed marks an expression without an alias, whose column name is the
+	// one PostgreSQL derives ([derivedColumnName]).
+	unnamed bool
 }
 
 // viewProjection parses a view body into its top-level select list and the
@@ -324,12 +335,45 @@ func parseViewSelectItem(text string) (viewSelectItem, bool) {
 		return viewSelectItem{column: name, source: "col:" + column}, true
 	}
 
-	// An expression with no alias takes an output name PostgreSQL derives from
-	// the expression itself, which this parser does not reproduce.
-	if alias == "" {
-		return viewSelectItem{}, false
+	unnamed := alias == ""
+	if unnamed {
+		derived, ok := derivedColumnName(expression)
+		if !ok {
+			return viewSelectItem{}, false
+		}
+		alias = derived
 	}
-	return viewSelectItem{column: alias, source: "expr:" + normalizeExpression(expression)}, true
+	return viewSelectItem{column: alias, source: "expr:" + normalizeExpression(expression), unnamed: unnamed}, true
+}
+
+// derivedColumnName is the output name PostgreSQL gives to an expression
+// without an alias, and false for one this parser does not name. Measured on
+// PostgreSQL 17 and CockroachDB 26.4, the call of an aggregate, count(id), is
+// named after the function, and an operation, a - b, is ?column?. Every other
+// form has a rule of its own: a cast and a subscript take the name of what they
+// read, and a CASE is case.
+func derivedColumnName(expression string) (string, bool) {
+	normalized := normalizeExpression(expression)
+	var topLevel strings.Builder
+	operator := false
+	scanSQL(normalized, func(r rune, outside bool) {
+		if outside && !strings.ContainsRune("() ", r) {
+			topLevel.WriteRune(r)
+			operator = operator || strings.ContainsRune("+-*/%=<>", r)
+		}
+	})
+	if slices.Contains([]string{"count", "sum", "avg", "min", "max"}, topLevel.String()) && strings.HasSuffix(normalized, ")") {
+		return topLevel.String(), true
+	}
+	for _, form := range []string{"::", "[", "--", "/*"} {
+		if strings.Contains(normalized, form) {
+			return "", false
+		}
+	}
+	if !operator || indexTopLevelKeyword(expression, "case") >= 0 || indexTopLevelKeyword(expression, "collate") >= 0 {
+		return "", false
+	}
+	return "?column?", true
 }
 
 // plainColumnReference returns the referenced column name when the expression

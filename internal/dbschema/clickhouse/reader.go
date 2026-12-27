@@ -19,13 +19,15 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chtype"
-	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/precedence"
 	"ptah.run/internal/readscope"
@@ -107,18 +109,36 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	if err != nil {
 		return nil, err
 	}
-	if readscope.IsSnapshot(ctx) {
-		if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
-			return nil, err
+	hidden := chsecret.HiddenIn(schema)
+	if !readscope.IsSnapshot(ctx) {
+		if len(hidden) > 0 {
+			objects := make([]string, len(hidden))
+			for i, object := range hidden {
+				objects[i] = object.String()
+			}
+			slog.Warn("clickhouse: the server hides parts of the definitions of these objects and returns "+chsecret.Hidden+
+				" in their place, so a change there is neither seen nor planned, and a description written from this read holds "+
+				chsecret.Hidden+" instead; "+chsecret.Advice(hidden), "database", r.schema, "objects", objects)
 		}
+		return schema, nil
+	}
+	for _, object := range hidden {
+		reason := "the server hides it"
+		if object.Credential {
+			reason += "; " + chsecret.Hint
+		}
+		unmodeled = append(unmodeled, unreadPart{part: object.Name + ": " + strings.Join(object.Parts, " and "), reason: reason})
+	}
+	if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
+		return nil, err
 	}
 	return schema, nil
 }
 
 // recordUnmodeledObjects returns a part for each object the database holds that
 // schema, the read of it, does not describe: a dictionary, a table whose
-// engine the table read leaves out (readTableEnginesPredicate), such as Kafka
-// or Distributed, and a view-style object other than a view or a materialized
+// engine the table read leaves out, such as Alias or TimeSeries, and a
+// view-style object other than a view or a materialized
 // view, such as a window view. The storage table of a materialized view and
 // the table a refresh writes belong to the view, and Ptah's revision tables
 // are its bookkeeping, which the read leaves out too; none is a part.
@@ -173,15 +193,22 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	semantics := identifier.ForDialect(platform.ClickHouse)
 	semantics.DefaultSchema = dbName
 	builder := objectidentity.NewBuilder(semantics)
+	// The detailed table read can already have recorded the table.
+	// Keep its specific reason and report each name once.
+	unread := make(map[string]string, len(schema.UnreadTables))
+	for _, table := range schema.UnreadTables {
+		unread[table.Identity.Name.Source] = table.Reason
+	}
 	var parts []unreadPart
 	for _, name := range names {
 		if storage.has(name) {
 			continue
 		}
 		engine := engines[name]
-		part := unmodeledPart(name, engine)
+		reason, recorded := unread[name]
+		part := unmodeledPart(name, engine, reason)
 		parts = append(parts, part)
-		if engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
+		if !recorded && engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
 			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
 				Identity: builder.TablePartsVerbatim(dbName, name), Reason: part.reason,
 			})
@@ -202,7 +229,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 	server := r.serverDefaults(ctx)
-	tables, constraints, err := r.readTables(ctx, dbName, storage, server)
+	read, err := r.readTables(ctx, dbName, storage, server)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read tables: %w", err)
 	}
@@ -210,6 +237,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read indexes: %w", err)
 	}
+	indexes = withoutImplicitIndexes(indexes, read.indexes)
 	views, securityLimits, err := r.readViews(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read views: %w", err)
@@ -225,13 +253,14 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// Schema_Migrations is a table of the user's, and [Reader.recordUnmodeledObjects]
 	// subtracts the same exact names.
 	schema := revisiontable.WithoutTables(&catalog.Database{
-		Tables:      tables,
-		Constraints: constraints,
+		Tables:      read.tables,
+		Constraints: read.constraints,
 		Indexes:     indexes,
 		Views:       views,
 		MatViews:    matViews,
 	}, revisiontable.IsNative)
 	noteRedactedViews(schema)
+	schema.UnreadTables = read.unread
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
@@ -330,11 +359,14 @@ func leaveRowPoliciesOut(schema *catalog.Database) error {
 // which no comparison reads and a rollback recreates (see readRowPolicies).
 // An account refused system.row_policies leaves the policies not inspected.
 func (r *Reader) readRowPolicyState(ctx context.Context, dbName string, schema *catalog.Database) error {
-	held := make(map[string]bool, len(schema.Tables))
+	held, kept := make(map[string]bool, len(schema.Tables)), make(map[string]bool)
 	for _, table := range schema.Tables {
 		held[table.Name] = true
+		// A plan keeps such a table where nothing declares it, and its policies
+		// with it.
+		kept[table.Name] = table.KeptUndeclared != ""
 	}
-	read, readErr := r.readRowPolicies(ctx, dbName, func(table string) bool { return held[table] })
+	read, readErr := r.readRowPolicies(ctx, dbName, func(table string) bool { return held[table] }, func(table string) bool { return kept[table] })
 	if readErr != nil && !isAccessDenied(readErr) {
 		return fmt.Errorf("clickhouse: read row policies: %w", readErr)
 	}
@@ -540,19 +572,19 @@ func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 // forever once the driver refuses it: database/sql closes the connection and
 // waits for the open rows to release it. Measured on 26.11: a read of
 // system.server_settings inside the loop over the rows hung one apply in three.
-func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTables, server serverDefaults) ([]catalog.Table, []catalog.Constraint, error) {
+func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTables, server serverDefaults) (tableRead, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName)
 	if err != nil {
-		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
+		return tableRead{}, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
-	listed, err := r.listTables(ctx, dbName, storage)
+	listed, unread, err := r.listTables(ctx, dbName, storage)
 	if err != nil {
-		return nil, nil, err
+		return tableRead{}, err
 	}
-	var tables []catalog.Table
-	var constraints []catalog.Constraint
+	read := tableRead{unread: unread, indexes: make(map[string][]string, len(listed))}
 	for _, row := range listed {
-		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment}
+		row = withStatedKeys(row, columnsByTable[row.name])
+		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment, KeptUndeclared: keptUndeclared(row.engine())}
 		t.Columns = columnsByTable[row.name]
 		types := make(map[string]string, len(t.Columns))
 		for _, column := range t.Columns {
@@ -560,28 +592,81 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTabl
 		}
 		t.Facets, err = observedTableSettings(tableName{database: dbName, table: row.name}, row.engineFull, row.sortingKey, row.primaryKey, row.partitionKey, row.samplingKey, types, server)
 		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+			return tableRead{}, fmt.Errorf("table %q: %w", row.name, err)
 		}
-		checks, err := withTableElements(&t, row.createQuery)
+		checks, indexes, err := withTableElements(&t, row.createQuery)
 		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+			return tableRead{}, fmt.Errorf("table %q: %w", row.name, err)
 		}
-		tables = append(tables, t)
-		constraints = append(constraints, checks...)
+		read.tables = append(read.tables, t)
+		read.constraints = append(read.constraints, checks...)
+		read.indexes[row.name] = indexes
 	}
-	return tables, constraints, nil
+	return read, nil
+}
+
+// withStatedKeys returns row with the keys its engine clause states and
+// system.tables leaves out, and marks the columns of such a primary key among
+// columns. Measured on 24.10 and 26.12, the server fills primary_key and
+// is_in_primary_key for a table of EmbeddedRocksDB and not for one of Redis,
+// and partition_key for no table of S3. A MergeTree table has every key in
+// system.tables.
+func withStatedKeys(row tableRow, columns []catalog.Column) tableRow {
+	if chresolve.IsMergeTree(row.engine()) {
+		return row
+	}
+	clauses := chengine.Stored(row.engineFull)
+	row.partitionKey = cmp.Or(row.partitionKey, clauses.PartitionBy)
+	if row.primaryKey != "" || clauses.PrimaryKey == "" {
+		return row
+	}
+	row.primaryKey = clauses.PrimaryKey
+	names := make([]string, 0, len(columns))
+	for _, column := range columns {
+		names = append(names, column.Name)
+	}
+	keys := chkey.KeyColumns(clauses.PrimaryKey, names)
+	for i := range columns {
+		columns[i].IsPrimaryKey = keys[columns[i].Name]
+	}
+	return row
+}
+
+// keptUndeclared is why a plan does not drop a table of engine that the desired
+// state does not declare, or "" for an engine that stores its rows on the
+// server ([chengine.StoresRows]). A table of any other engine is a queue, an
+// address or a proxy, which people create beside the schema of a database, so
+// its absence from a schema file says nothing about it.
+func keptUndeclared(engine string) string {
+	if chengine.StoresRows(engine) {
+		return ""
+	}
+	return fmt.Sprintf("the schema does not declare it, and Ptah drops no table of the engine %s for that reason; "+
+		"declare the table, or drop it by hand", engine)
+}
+
+// tableRead is what one read of the tables of a database establishes.
+type tableRead struct {
+	tables []catalog.Table
+	// unread are the tables the read leaves out, with the reason for each.
+	unread []catalog.UnreadTable
+	// constraints are the CHECK constraints of the tables.
+	constraints []catalog.Constraint
+	// indexes names, for each table, the skipping indexes its CREATE TABLE
+	// lists.
+	indexes map[string][]string
 }
 
 const redactedViewReason = "ClickHouse redacted a literal in the view query; its value could not be inspected"
 
 func noteRedactedViews(schema *catalog.Database) {
 	for _, view := range schema.Views {
-		if clickhousecomparison.HasRedactedLiteral(view.Body) {
+		if chsecret.Hides(view.Body) {
 			noteRedactedView(schema, "view", view.Schema, view.Name)
 		}
 	}
 	for _, view := range schema.MatViews {
-		if clickhousecomparison.HasRedactedLiteral(view.Body) {
+		if chsecret.Hides(view.Body) {
 			noteRedactedView(schema, "materialized view", view.Schema, view.Name)
 		}
 	}
@@ -599,34 +684,76 @@ type tableRow struct {
 	engineFull, partitionKey, samplingKey, createQuery string
 }
 
-// readTableEnginesPredicate is the condition on system.tables.engine of the
-// tables the reader reads. The writer's cleanup catalog lists the tables it
-// leaves out, so a cleanup plan names every table DropAllTables drops; one
-// predicate keeps the two from disagreeing when an engine joins the reader.
+// engine is the name of the table's engine, or "" where the server prints none.
+func (r tableRow) engine() string { return chengine.Name(chengine.Stored(r.engineFull).Engine) }
+
+// readTableEnginesPredicate is the condition on system.tables of the tables the
+// reader reads. The writer's cleanup catalog lists the tables it leaves out, so
+// a cleanup plan names every table DropAllTables drops; one predicate keeps the
+// two from disagreeing when an engine joins the reader.
+//
+// A table is read by the engine clause the server prints for it, on whatever
+// engine. The ones left out are a table created AS a table function, for which
+// the server prints no engine, and the engines whose table is not the columns
+// its statement declares; see [unreadReason].
 const readTableEnginesPredicate = `
 	engine LIKE '%MergeTree'
-	OR engine = 'Memory'
-	OR engine = 'Log'
-	OR engine = 'TinyLog'
-	OR engine = 'StripeLog'
-	OR engine = 'Null'
+	OR engine_full != ''
+	AND engine NOT LIKE '%View'
+	AND engine NOT IN ('Alias', 'Dictionary', 'TimeSeries')
 `
 
-// listTables reads the tables of dbName whose engine stores rows, leaving out
-// the tables in storage.
-func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTables) ([]tableRow, error) {
+const dictionaryReason = "it is a dictionary, which Ptah does not model"
+
+// unreadReason says why the read leaves out the table of row, which is no view,
+// and is empty for a table [readTableEnginesPredicate] takes. Without a record, a
+// declaration of such a table reads as one the database lacks, and the plan
+// creates it again on every run.
+func unreadReason(row tableRow) string {
+	engine := row.engine()
+	switch {
+	case strings.HasPrefix(row.createQuery, "CREATE DICTIONARY"):
+		return dictionaryReason
+	case slices.Contains([]string{"Alias", "Dictionary", "TimeSeries"}, engine):
+		return fmt.Sprintf("Ptah does not read a table of the engine %s", engine)
+	case engine == "" && !statesEngine(row.createQuery):
+		return "the server states no engine for it, as for a table created AS a table function"
+	}
+	return ""
+}
+
+// statesEngine reports whether statement, a stored CREATE TABLE, has an ENGINE
+// clause after the list of columns.
+func statesEngine(statement string) bool {
+	tokens := chengine.Tokens(statement)
+	depth := 0
+	for i, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && token.MatchIdentifierValue("ENGINE") && i+1 < len(tokens) && tokens[i+1].MatchOperatorValue("="):
+			return true
+		}
+	}
+	return false
+}
+
+// listTables lists the tables of dbName the read describes, leaving out the
+// tables in storage, and records the ones it leaves out for a reason of its own.
+func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTables) ([]tableRow, []catalog.UnreadTable, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, comment, sorting_key, primary_key,
 		       engine_full, partition_key, sampling_key, create_table_query
 		FROM system.tables
 		WHERE database = ?
 		  AND is_temporary = 0
-		  AND (`+readTableEnginesPredicate+`)
 		  AND engine NOT LIKE '%View'
 		ORDER BY name
 	`, dbName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
@@ -638,19 +765,36 @@ func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTabl
 			&row.name, &row.comment, &row.sortingKey, &row.primaryKey,
 			&row.engineFull, &row.partitionKey, &row.samplingKey, &row.createQuery,
 		); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		listed = append(listed, row)
 		names = append(names, row.name)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	storage, err = r.withRefreshesInto(ctx, dbName, storage, names)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(listed, func(row tableRow) bool { return storage.has(row.name) }), nil
+	// An unqualified name is one of the connection's database, which the
+	// comparison's names say too.
+	semantics := identifier.ForDialect(platform.ClickHouse)
+	semantics.DefaultSchema = dbName
+	identities := objectidentity.NewBuilder(semantics)
+	var read []tableRow
+	var unread []catalog.UnreadTable
+	for _, row := range listed {
+		if storage.has(row.name) {
+			continue
+		}
+		if reason := unreadReason(row); reason != "" {
+			unread = append(unread, catalog.UnreadTable{Identity: identities.TablePartsVerbatim("", row.name), Reason: reason})
+			continue
+		}
+		read = append(read, row)
+	}
+	return read, unread, nil
 }
 
 // serverDefaults returns the server facts of one read under ctx.
@@ -726,6 +870,9 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 // leaves behind, as the read leaves out Ptah's revision tables. The next plan
 // that asks drops it, so a comparison must not plan a second DROP. A snapshot
 // refuses a database that holds one ([Reader.unmodeledObjects]).
+//
+// A query is read without its credentials on every line. 26.12 hides them all in
+// the query, and 24.10 prints the ones in the address of url('http://u:p@host/').
 func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []string, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, as_select, comment, create_table_query
@@ -755,6 +902,7 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
+		view.Body, view.LoginDigests = chsecret.Hide(view.Body), chsecret.LoginDigests(view.Body)
 		views = append(views, view)
 		statements = append(statements, statement)
 	}
@@ -856,33 +1004,13 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, table
 func localDependencies(dependencies []string, database string) []string {
 	local := make([]string, 0, len(dependencies))
 	for _, dependency := range dependencies {
-		qualifier, name, found := cutQualifier(dependency)
+		qualifier, name, found := chrefresh.SplitDependency(dependency)
 		if decoded, ok := chcolumn.UnquoteIdentifier(qualifier); found && ok && decoded == database {
 			dependency = name
 		}
 		local = append(local, dependency)
 	}
 	return local
-}
-
-// cutQualifier splits a written name at its first dot outside backquotes and
-// double quotes. Inside a quoted part a backslash escapes the next character,
-// as the server writes `a\`b`.
-func cutQualifier(written string) (qualifier, name string, found bool) {
-	var quote byte
-	for i := 0; i < len(written); i++ {
-		switch c := written[i]; {
-		case quote != 0 && c == '\\':
-			i++
-		case quote != 0 && c == quote:
-			quote = 0
-		case quote == 0 && (c == '`' || c == '"'):
-			quote = c
-		case quote == 0 && c == '.':
-			return written[:i], written[i+1:], true
-		}
-	}
-	return "", written, false
 }
 
 // readMaterializedViewRows lists the materialized views of dbName with the
@@ -917,6 +1045,7 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 		if err != nil {
 			return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 		}
+		view.Body, view.LoginDigests = chsecret.Hide(view.Body), chsecret.LoginDigests(view.Body)
 		views = append(views, view)
 	}
 	if err := rows.Err(); err != nil {
@@ -1065,9 +1194,7 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 		if err := rows.Scan(&table, &name, &expr, &idxType, &granularity); err != nil {
 			return nil, schemaext.Knowledge{}, err
 		}
-		// ClickHouse reserves this prefix for indexes generated by the
-		// add_minmax_index_for_* MergeTree settings.
-		if storage.has(table) || strings.HasPrefix(name, "auto_minmax_index_") {
+		if storage.has(table) {
 			continue
 		}
 		tables = append(tables, table)

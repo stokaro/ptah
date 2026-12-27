@@ -7,6 +7,11 @@
 // the row of a revision table. [Marks] is the one owner of that form, so the
 // texts agree. Which statements a directive marks is
 // [sqlutil.SourceStatement.Sensitive].
+//
+// ClickHouse takes the credentials of an integration in the text of a statement,
+// as in s3('url', 'key', 'secret'), and hides them in its own logs. So such a
+// statement needs no directive: its secrets are hidden wherever a marked
+// statement's are ([chsecret.Shown]).
 package sensitivesql
 
 import (
@@ -21,6 +26,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/rolepassword"
@@ -49,9 +55,11 @@ type Marks struct {
 	regions *suffixarray.Index
 }
 
-// Of reads the marked statements of body, split by the rules of dialect.
+// Of reads the marked statements of body, split by the rules of dialect, and the
+// ones that hold the credentials of a ClickHouse integration.
 func Of(body, dialect string) Marks {
-	if !strings.Contains(strings.ToLower(body), "atlas:sensitive") {
+	_, integrationSecrets := chsecret.Shown(dialect, body)
+	if len(integrationSecrets) == 0 && !strings.Contains(strings.ToLower(body), "atlas:sensitive") {
 		return Marks{}
 	}
 	reader := reading{options: lexer.Options{}, doubleQuotes: true}
@@ -63,12 +71,16 @@ func Of(body, dialect string) Marks {
 	shown := make(map[string]string)
 	var values, regions []string
 	for _, source := range sqlutil.SplitSourceStatements(body, dialect) {
-		if !source.Sensitive {
-			continue
-		}
 		written := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(source.Text), ";"))
 		for _, spelling := range []string{written, strings.TrimSpace(sqlutil.StripCommentsForDialect(written, dialect))} {
 			if _, read := shown[spelling]; read {
+				continue
+			}
+			if !source.Sensitive {
+				if text, secrets := chsecret.Shown(dialect, spelling); len(secrets) > 0 {
+					shown[spelling] = text
+					values = append(values, secrets...)
+				}
 				continue
 			}
 			hidden := reader.hiddenIn(spelling)

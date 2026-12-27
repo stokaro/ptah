@@ -1844,6 +1844,11 @@ a `STORED` one. When the declaration makes a `STORED` column ordinary, Ptah
 writes `ALTER COLUMN ... DROP EXPRESSION`, preserving the existing values.
 A `VIRTUAL` column becoming ordinary requires an explicit migration.
 
+PostgreSQL accepts `SET EXPRESSION` only on a generated column. When a migration
+drops the expression, the rollback keeps the column and its values.
+`ptah migrations generate` names the column in a warning and in the down file.
+Plan a manual migration to restore the expression and any dependent objects.
+
 ## Changing a column type under a generated column
 
 PostgreSQL also refuses `ALTER COLUMN ... TYPE` on a column a generated column

@@ -29,20 +29,21 @@ const (
 
 // Changed returns the clauses in which the declared storage differs from the
 // current one, in the order CREATE TABLE writes them, compared by the rules
-// [SameTable] uses.
+// [SameTable] uses. An engine that may differ and cannot be shown to
+// ([EngineUndecided]) is not among them.
 func Changed(a, b *chschema.ObservedTable) []Clause {
 	var changed []Clause
 	for _, clause := range []struct {
 		name Clause
 		same bool
 	}{
-		{Engine, SameEngine(a, b.Engine)},
+		{Engine, SameEngine(a, b.Engine) || EngineUndecided(a, b.Engine) != ""},
 		{PartitionBy, SameKey(a.PartitionBy, b.PartitionBy)},
 		{PrimaryKey, SameKey(a.PrimaryKey, b.PrimaryKey)},
 		{OrderBy, SameKey(a.OrderBy, b.OrderBy)},
 		{SampleBy, SameExpression(a.SampleBy, b.SampleBy)},
 		{TTL, SameTTL(a.TTL, b.TTL)},
-		{Settings, sameSettings(a.Settings, b.Settings)},
+		{Settings, sameSettings(a.Settings, b.Settings) || onlyUnprintedSettings(a, b)},
 	} {
 		if !clause.same {
 			changed = append(changed, clause.name)

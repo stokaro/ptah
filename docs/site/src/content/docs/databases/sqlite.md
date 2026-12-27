@@ -103,19 +103,20 @@ The SQLite renderer and planner support:
   constraints (including enum-backed `CHECK`
   constraints, and a `UNIQUE` a column declares, which SQLite keeps as an
   autoindex no `DROP INDEX` can name), a changed `STRICT` or `WITHOUT ROWID` option, and a column
-  drop combined with a column addition. SQLite stores no comment on a table
-  or a column, so the comparison does not compare one, and a declared comment
-  is neither a difference nor a reason to rebuild. A column the
-  desired schema makes `NOT NULL` with a default is backfilled in the copy with
-  `IFNULL(<column>, <default>)`, so rows already holding `NULL` survive.
-- Column **additions** ALTER TABLE cannot express, through the same rebuild.
-  SQLite accepts far less after `ADD COLUMN` than inside `CREATE TABLE`, so a
-  column that is `PRIMARY KEY`, `UNIQUE`, `AUTOINCREMENT`, `GENERATED ... STORED`,
-  a foreign key without a `NULL` default, or carries a non-literal default
-  arrives through a rebuild rather than an `ALTER TABLE`. Nothing has to be
-  declared to ask for this; the plan chooses the route the change needs.
+  drop combined with a column addition. SQLite stores no table or column
+  comments, so a declared comment causes no change. When a column becomes
+  `NOT NULL` with a default, the copy uses `IFNULL(<column>, <default>)` to
+  keep rows with `NULL` values.
+- Column **additions** that require a rebuild. Ptah rebuilds the table
+  automatically for `PRIMARY KEY`, `UNIQUE`, `AUTOINCREMENT`, `GENERATED ... STORED`,
+  a foreign key without a `NULL` default, or a non-literal default.
 - Views without `WITH CHECK OPTION`, and row-level triggers (SQLite has no
   statement-level triggers).
+
+Inspection writes an unnamed single-column `UNIQUE` once, on its column.
+A named key or a key over several columns stays a table constraint.
+A checkpoint preserves these keys without declaring the names SQLite gives
+their indexes.
 
 A `SERIAL` key is written as `INTEGER PRIMARY KEY`, the rowid, which numbers
 rows without `AUTOINCREMENT`; declare `auto_increment` to get the keyword.

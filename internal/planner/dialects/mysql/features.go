@@ -178,7 +178,8 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 	}
 	metadata := make([]featureplan.CommonStep, len(nodes))
 	holders := schemaext.SchemaNames(diff.Features.DesiredObjects)
-	for i, effects := range withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)) {
+	written := withIndexReplacements(builder, nodes, request.Changes, withKeyReplacements(builder, nodes, pgeffects.Sequence(builder, nodes)))
+	for i, effects := range written {
 		metadata[i].Effects = slices.Concat(effects, holderReads(semantics, nodes[i], holders))
 	}
 	if windows.Release != nil {
@@ -271,6 +272,40 @@ func withKeyReplacements(builder objectidentity.Builder, nodes []ast.Node, effec
 		}
 		if action, written := keyAction[[2]bool{droppedKey, addedKey}]; written {
 			effects[i] = append(effects[i], plangraph.Effect{Subject: objectidentity.PrimaryKeyOf(table), Action: action})
+		}
+	}
+	return effects
+}
+
+// withIndexReplacements adds to the common effects the drop and the creation of
+// each index in changes, whose settings an owner changes. A target that
+// replaces an index with DROP INDEX and CREATE INDEX writes the declared
+// settings with the creation, so an owner that finds both leaves the change to
+// them: Oracle would otherwise rebuild the index right before it is dropped.
+func withIndexReplacements(
+	builder objectidentity.Builder,
+	nodes []ast.Node,
+	changes []schemaext.ChangeRecord,
+	effects [][]plangraph.Effect,
+) [][]plangraph.Effect {
+	changed := make(map[objectidentity.Key]bool)
+	for _, change := range changes {
+		if change.Subject.Kind == objectidentity.KindIndex {
+			changed[change.Subject.Key()] = true
+		}
+	}
+	for i, node := range nodes {
+		var effect plangraph.Effect
+		switch statement := node.(type) {
+		case *ast.IndexNode:
+			effect = plangraph.Effect{Subject: builder.Index(statement.Table, statement.Name), Action: plangraph.Create}
+		case *ast.DropIndexNode:
+			effect = plangraph.Effect{Subject: builder.Index(statement.Table, statement.Name), Action: plangraph.Drop}
+		default:
+			continue
+		}
+		if changed[effect.Subject.Key()] {
+			effects[i] = append(effects[i], effect)
 		}
 	}
 	return effects

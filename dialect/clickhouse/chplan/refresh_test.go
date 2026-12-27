@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
@@ -69,6 +70,47 @@ func TestRefreshPlanChangesTheScheduleInPlace(t *testing.T) {
 	c.Assert(step.Effects, qt.DeepEquals, []plangraph.Effect{{Subject: request.Changes[0].Subject, Action: plangraph.Alter}})
 	c.Assert(step.Transaction, qt.Equals, plangraph.TransactionForbidden)
 	c.Assert(step.Impact.Impact, qt.Equals, schemaext.Behavioral)
+}
+
+// A dependency without a database is a view beside the changed one. ClickHouse
+// reads it that way from 26.11. An older server stores the name as it is, finds
+// no such view, and never refreshes the changed one again, so there the
+// statement names the database and says so.
+func TestRefreshPlanNamesTheDatabaseOfADependencyWhereTheServerNeedsIt(t *testing.T) {
+	const note = "CLICKHOUSE: DEPENDS ON names the database `my-app`, because this server stores a name without one as it is and the view then waits for good; " +
+		"change it to run this statement in another database"
+	for _, test := range []struct {
+		name      string
+		target    capability.Capabilities
+		dependsOn []string
+		want      []string
+		wantNotes []string
+	}{
+		{name: "26.11", target: capability.ClickHouse2611(), dependsOn: []string{"source"}, want: []string{"source"}},
+		{name: "24.10", target: capability.ClickHouse24(), dependsOn: []string{"source", "other.source"},
+			want: []string{"`my-app`.source", "other.source"}, wantNotes: []string{note}},
+		{name: "24.10 with every database named", target: capability.ClickHouse24(), dependsOn: []string{"other.source"}, want: []string{"other.source"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := refreshRequest(&chdiff.Refresh{
+				Before: &chschema.ObservedRefresh{Schedule: hourly()},
+				After:  &chschema.DesiredRefresh{Schedule: chschema.Schedule{Mode: chschema.RefreshEvery, Interval: "2 HOUR", DependsOn: test.dependsOn}},
+			})
+			request.Capabilities = test.target
+			request.Changes[0].Subject = objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindMatView, "my-app", "totals")
+
+			result, err := chplan.RefreshService{}.PlanFeatures(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Contributions, qt.HasLen, 1)
+			step := result.Contributions[0].Steps[0].Payload
+			c.Assert(step.Payload, qt.DeepEquals, &chast.ModifyRefresh{
+				Schedule: chschema.Schedule{Mode: chschema.RefreshEvery, Interval: "2 HOUR", DependsOn: test.want},
+			})
+			c.Assert(step.Notes, qt.DeepEquals, test.wantNotes)
+		})
+	}
 }
 
 // A change that replaces the view is made by the host's drop and create, which

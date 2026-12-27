@@ -1,6 +1,8 @@
 package sqlschema
 
 import (
+	"strings"
+
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/indexkey"
@@ -51,7 +53,9 @@ func decomposeIndexKeyList(columns []string, sourcePlatform string) []schemamode
 			parts = append(parts, schemamodel.IndexPart{Expr: column})
 			continue
 		}
-		suffixed = suffixed || hasSuffix
+		// A list of names has no place for NULL either: read as a name, it is
+		// a column the table does not have.
+		suffixed = suffixed || hasSuffix || strings.EqualFold(keys[0].Expr, "NULL")
 		for _, key := range keys {
 			part := schemamodel.IndexPart{
 				Expr: key.Expr, Collation: key.Collation, Operator: key.Operator,

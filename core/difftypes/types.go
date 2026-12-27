@@ -779,6 +779,23 @@ func (d OwnerPrivilegeDeviation) Note() string {
 		strings.ToLower(d.ObjectType), d.Object, d.Owner, strings.Join(d.Missing, ", "))
 }
 
+// UndecidedExpression names one object of [SchemaDiff.UndecidedExpressions].
+type UndecidedExpression struct {
+	// Index reports an index. The object is a generated column otherwise.
+	Index bool
+	// Name is the object as a report names it: `items.total` for a column, and
+	// `IX_TOTAL on ITEMS` for an index.
+	Name string
+}
+
+// String is the object with its kind, such as "generated column items.total".
+func (e UndecidedExpression) String() string {
+	if e.Index {
+		return "index " + e.Name
+	}
+	return "generated column " + e.Name
+}
+
 // SchemaDiff represents comprehensive differences between two database schemas.
 //
 // This structure captures all types of schema changes that can occur between a target
@@ -866,6 +883,14 @@ type SchemaDiff struct {
 	// plan runs. It is a diagnostic, not a change: a report writes one line
 	// beside its result. Like UnmanagedFeatures it is not on the wire.
 	UnvalidatedTarget string `json:"-"`
+	// UndecidedExpressions names, in order, the generated columns and the
+	// indexes whose expression the comparison could not decide: the target
+	// stores its own spelling of an expression, as Oracle does, and no server
+	// said how it spells the declared one. Each may hold another expression
+	// than the declaration states. They are diagnostics, not changes: Ptah
+	// plans nothing for them, and a report names them beside its result. Like
+	// UnmanagedFeatures it is not on the wire.
+	UndecidedExpressions []UndecidedExpression `json:"-"`
 	// IdentifierSemantics records live catalog identifier rules used to produce
 	// this diff. It is absent for dialect-only comparisons, whose planners use
 	// conservative offline defaults.
@@ -1487,6 +1512,14 @@ type SchemaDiff struct {
 	// change is rebuilt, and [SchemaDiff.HasChanges] does not count it. Like
 	// UnmanagedOwnerPrivileges it is not on the wire.
 	InvalidIndexesReplaced []IndexRef `json:"-"`
+
+	// KeptTablesDeclared names, in order, the declared tables the comparison
+	// left out because the server keeps each for another object
+	// ([catalog.UnreadTable.Kept]). No statement creates such a table, and a
+	// file an earlier read wrote may still declare one. It is a diagnostic, so
+	// [SchemaDiff.HasChanges] does not count it. Like UnmanagedOwnerPrivileges
+	// it is not on the wire.
+	KeptTablesDeclared []string `json:"-"`
 
 	// UnmanagedDenies is every SQL Server DENY the database holds on what the
 	// target schema describes and does not declare, where the comparison
@@ -2243,6 +2276,14 @@ type TableDiff struct {
 	// emit its foreign key twice, which PostgreSQL answers with `constraint
 	// ... already exists` (stokaro/ptah#2404).
 	ColumnsRemoved ColumnChanges `json:"columns_removed"`
+
+	// UndoesAddedColumns reports that ColumnsRemoved are the columns the change
+	// being rolled back adds. What they carry is then known from that change: the
+	// default, the keys and the CHECK it wrote with them. SQL Server drops no
+	// constraint with its column, so a planner for it removes those first, and
+	// refuses to drop any other column, whose constraints it has not read. It
+	// stays off the wire, as the rest of a reverse plan's operands do.
+	UndoesAddedColumns bool `json:"-"`
 
 	// Desired is everything the declaration says about this table.
 	//
@@ -3556,7 +3597,8 @@ type ForeignKeyDeclaration struct {
 	OnDelete string
 	OnUpdate string
 	// Match is the MATCH type, empty for MATCH SIMPLE. A key rebuilt around
-	// a change to one of its columns keeps it (stokaro/ptah#3853).
+	// a change to one of its columns keeps it (stokaro/ptah#3853), and keeps
+	// its deferral and its enforcement with it.
 	Match string
 	// Deferrable, Initially and NotEnforced preserve how the rebuilt foreign
 	// key is checked by the target.

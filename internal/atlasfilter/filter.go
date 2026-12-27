@@ -229,6 +229,7 @@ func wholeKindBaseline(
 // name, recording what it took out on the state.
 func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget, bindings featureselect.Bindings) (*catalog.Database, error) {
 	var err error
+	s.stored = readNames(schema.StoredNames)
 	filtered := cloneDatabase(schema)
 	// A state that lists no schema and holds no object still answers a selector
 	// of its default schema.
@@ -1173,6 +1174,9 @@ type exclusionState struct {
 	// its names as a statement does; see storedSpelling. Empty meets every
 	// name as written.
 	fold identifier.Fold
+	// stored records whether the filtered state is a read whose names are the
+	// stored ones; see [readNames.bare].
+	stored readNames
 	// names ties a child of a generated state to its relation. A database
 	// state reports a child under the stored name, and its names are compared
 	// as written.
@@ -1267,7 +1271,7 @@ func (s *exclusionState) nameCandidates(schema, name string) []string {
 	if s.fold != "" {
 		schema, name = storedSpelling(schema, s.fold), storedSpelling(name, s.fold)
 	}
-	return qualifiedNameCandidates(s.effectiveSchema(schema), name)
+	return qualifiedNameCandidates(s.effectiveSchema(schema), s.stored.bare(name))
 }
 
 // qualifiedNameCandidatesFor is [exclusionState.nameCandidates] for objects
@@ -3009,6 +3013,23 @@ func storedSpelling(part string, fold identifier.Fold) string {
 		return sqlident.UnquoteDoubleQuoted(part)
 	}
 	return fold.Apply(part)
+}
+
+// readNames reports that the names of a read are the stored ones
+// ([catalog.Database.StoredNames]).
+type readNames bool
+
+// bare is name, a name of a read, as the catalog stores it. A read whose
+// names are the stored ones spells an owner's object the way a statement names
+// it, `"aL"` for the synonym stored as aL, and that engine takes no quote
+// inside a name. Matched with its quotes, a selector meets the declared object
+// and not the one the database holds, and a plan drops the object the selector
+// was to leave alone. On any other read a name may hold quotes of its own.
+func (r readNames) bare(name string) string {
+	if !r {
+		return name
+	}
+	return sqlident.UnquoteDoubleQuoted(name)
 }
 
 // unquotedFold is the UnquotedFold of dialect's descriptor, empty when the

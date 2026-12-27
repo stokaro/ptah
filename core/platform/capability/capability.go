@@ -1031,6 +1031,21 @@ const (
 	// those engines keep a quoted name as it is written.
 	StoredQuotedNot Capability = "stored_quoted_not"
 
+	// RefreshDependencyDatabase marks a target where ALTER TABLE ... MODIFY
+	// REFRESH reads a dependency written without its database as a view of the
+	// changed view's database.
+	//
+	// It exists because CREATE MATERIALIZED VIEW does so on every ClickHouse
+	// line and MODIFY REFRESH only from 26.11. Measured on 24.10, 25.8, 25.10
+	// and 26.3, `MODIFY REFRESH EVERY 2 HOUR DEPENDS ON mv_a` is accepted and
+	// stored as written, no view matches the name, and the view stays in
+	// WaitingForDependencies for good. 26.11.31 and 26.12.6 store
+	// `DEPENDS ON <database>.mv_a`. Without the key, the plan names the
+	// database of the view in the statement.
+	//
+	// The other engines schedule no materialized view.
+	RefreshDependencyDatabase Capability = "refresh_dependency_database"
+
 	// CatalogViewDependencies marks a catalog that names the tables a view
 	// reads, rather than leaving a caller to parse the view body for them.
 	//
@@ -1580,6 +1595,18 @@ const (
 	// database may revoke from PUBLIC, the key stays off and the server
 	// answers a COLLATE itself.
 	StandardStringSize Capability = "standard_string_size"
+
+	// OfflineRebuildsOnly marks an Oracle database that rebuilds an index and
+	// moves a table offline alone: V$OPTION reports its Online Index Build
+	// option as FALSE, as Oracle documents for Standard Edition 2. Such a
+	// server answers ORA-00439 to REBUILD ONLINE and to MOVE ONLINE, so a
+	// planned change of PCTFREE or INITRANS is refused by name before the
+	// first statement runs.
+	//
+	// No preset holds it. The Oracle connector sets it when it connects. When
+	// the account cannot read V$OPTION the key stays off, and the server
+	// answers the statement itself.
+	OfflineRebuildsOnly Capability = "offline_rebuilds_only"
 
 	// UncheckedFunctionDataAccess marks a MySQL-family server that accepts a
 	// stored function whose characteristics state NOT DETERMINISTIC with
@@ -2466,6 +2493,9 @@ var registry = map[Capability]spec{
 	StoredQuotedNot: {
 		doc: "a stored key, TTL, index, CHECK, column expression, view body, row-policy filter or mutation keeps a quoted name spelled not quoted (not ClickHouse before 26.11)",
 	},
+	RefreshDependencyDatabase: {
+		doc: "ALTER TABLE ... MODIFY REFRESH reads a dependency without a database as a view of the same database (ClickHouse 26.11+)",
+	},
 	CatalogViewDependencies: {
 		doc: "a catalog naming the tables a view reads (MySQL information_schema.VIEW_TABLE_USAGE)",
 	},
@@ -2593,6 +2623,9 @@ var registry = map[Capability]spec{
 	},
 	StandardStringSize: {
 		doc: "the Oracle database runs with MAX_STRING_SIZE=STANDARD, which refuses a column COLLATE with ORA-43929 (set from the connection, never by a preset)",
+	},
+	OfflineRebuildsOnly: {
+		doc: "the Oracle database rebuilds an index and moves a table offline alone, so ONLINE answers ORA-00439 (set from the connection, never by a preset)",
 	},
 	UncheckedFunctionDataAccess: {
 		doc: "the MySQL-family server accepts a NOT DETERMINISTIC function with CONTAINS SQL or MODIFIES SQL DATA: binary logging is off or log_bin_trust_function_creators is on (set from the server, never by a preset)",
@@ -3051,6 +3084,7 @@ func buildMySQL84() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            true,
 		ExternalRoutineLanguages:        true,
@@ -3090,6 +3124,7 @@ func buildMySQL84() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -3412,6 +3447,7 @@ func buildMariaDB1011() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -3451,6 +3487,7 @@ func buildMariaDB1011() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -3671,6 +3708,7 @@ func buildPostgres16() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -3710,6 +3748,7 @@ func buildPostgres16() Capabilities {
 		ExpressionDefaults:              true,
 		NoBackslashEscapes:              false,
 		StandardStringSize:              false,
+		OfflineRebuildsOnly:             false,
 		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
@@ -4091,6 +4130,7 @@ func buildClickHouse24() Capabilities {
 		// [StoredQuotedNot] is off below 26.11, where a quoted not is stored
 		// as the bare operator; [ClickHouse2611] turns it on.
 		StoredQuotedNot:                 false,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -4133,6 +4173,7 @@ func buildClickHouse24() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -4267,17 +4308,17 @@ func buildClickHouse2510() Capabilities {
 
 // ClickHouse2611 is the preset for ClickHouse 26.11 and above.
 //
-// It differs from [ClickHouse2510] in [StoredQuotedNot] alone. 26.11.9 keeps
-// a quoted not quoted in the definitions it stores and reads them back;
-// 26.10.23 stores it as the bare operator and fails to read the table, so the
-// step is 26.11.
+// It differs from [ClickHouse2510] in [StoredQuotedNot] and
+// [RefreshDependencyDatabase]. 26.11.9 keeps a quoted not quoted in the
+// definitions it stores and reads them back; 26.10.23 stores it as the bare
+// operator and fails to read the table, so the step is 26.11.
 func ClickHouse2611() Capabilities { return presetClickHouse2611() }
 
 var presetClickHouse2611 = sync.OnceValue(buildClickHouse2611)
 
 // buildClickHouse2611 builds the [ClickHouse2611] set; the preset builds it once and shares it.
 func buildClickHouse2611() Capabilities {
-	return ClickHouse2510().With(StoredQuotedNot, true)
+	return ClickHouse2510().With(StoredQuotedNot, true).With(RefreshDependencyDatabase, true)
 }
 
 // SQLite3 is the preset for SQLite 3.53 and newer, the line Ptah links. SQLite enforces CHECK
@@ -4391,6 +4432,7 @@ func buildSQLite3() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -4437,6 +4479,7 @@ func buildSQLite3() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -4751,6 +4794,7 @@ func buildSQLServer2022() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         true,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -4796,6 +4840,7 @@ func buildSQLServer2022() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
@@ -5441,6 +5486,7 @@ func buildOracle23() Capabilities {
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
 		StoredQuotedNot:                 true,
+		RefreshDependencyDatabase:       false,
 		CatalogViewDependencies:         false,
 		ShowRoutinePrivilege:            false,
 		ExternalRoutineLanguages:        false,
@@ -5485,6 +5531,7 @@ func buildOracle23() Capabilities {
 		ExpressionDefaults:          true,
 		NoBackslashEscapes:          false,
 		StandardStringSize:          false,
+		OfflineRebuildsOnly:         false,
 		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,

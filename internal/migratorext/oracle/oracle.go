@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
+	"ptah.run/internal/plsqllabel"
 )
 
 // Services returns Oracle's services. A check runs in a read-only session:
@@ -63,6 +64,9 @@ var blockSessionState = regexp.MustCompile(
 // is not read, so one that sets such state itself, or leaves a value in a
 // package variable, is not restored.
 func (sessionEffects) SessionEffect(statement string, tokens []lexer.Token) migratorext.SessionEffect {
+	if labeled := plsqllabel.Skip(tokens); len(labeled) > 0 {
+		tokens = labeled
+	}
 	second := lexer.Token{}
 	if len(tokens) > 1 {
 		second = tokens[1]

@@ -21,6 +21,7 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/nodedispatch"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/notnullfill"
@@ -35,7 +36,6 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
-	"ptah.run/internal/viewcheck"
 )
 
 // Renderer provides PostgreSQL-specific SQL rendering
@@ -3339,11 +3339,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	}
 	target := r.escapeQualifiedIdentifier(node.Name)
 	r.w.WriteLinef("%s %s%s AS", create, target, options)
-	body, check := viewcheck.SQL(strings.TrimSpace(node.Body), node)
-	r.w.WriteLine(body)
-	if check != "" {
-		r.w.WriteLine(check)
-	}
+	r.w.WriteLine(viewbody.Text(node.Body, node, r.dialect))
 	r.w.WriteLine(";")
 	r.writeCreatedObjectComment(ast.CommentedView, target, node.Name, node.Comment)
 	return r.writeOwner(objectowner.View, node.Name, node.Owner)

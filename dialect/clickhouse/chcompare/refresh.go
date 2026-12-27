@@ -125,7 +125,14 @@ func compareRefresh(request schemaext.FacetComparisonRequest, owner schemaext.Pa
 	}
 	change := &chdiff.Refresh{Before: current}
 	if wanted != nil {
-		change.After = &chschema.DesiredRefresh{Schedule: *wanted}
+		// The change carries the dependencies as the declaration writes them.
+		// Qualified, they name the database this comparison ran against, and a
+		// migration applied to another one points the view at that database.
+		stated, err := chrefresh.Canonical(&desired.Schedule, "")
+		if err != nil {
+			return err
+		}
+		change.After = &chschema.DesiredRefresh{Schedule: *stated}
 	}
 	result.Changes = append(result.Changes, schemaext.FacetChange{
 		Kind: chschema.RefreshKind, Change: schemaext.ChangeRecord{Subject: owner.Subject, Value: change},

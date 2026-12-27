@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -139,7 +138,7 @@ func unreadableViewStorage(objects ...[]driver.Value) dbtest.QueryHandler {
 		switch {
 		case strings.Contains(query, "SELECT name, engine FROM system.tables"):
 			return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: objects}, nil
-		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine_full, partition_key"):
 			return clickHouseViewReaderQuery(query, args)
 		case strings.Contains(query, "engine = 'MaterializedView'"):
 			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
@@ -160,6 +159,20 @@ func unmodeledObjectsQuery(query string, args []driver.NamedValue) (dbtest.Query
 		}}, nil
 	}
 	return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
+}
+
+// A dictionary and a table that reads it both report the Dictionary engine.
+// Only the detailed read sees the CREATE statement that tells them apart.
+func dictionaryObjectsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.Contains(query, "SELECT name, engine FROM system.tables") {
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: [][]driver.Value{
+			{"d", "Dictionary"}, {"t", "Dictionary"},
+		}}, nil
+	}
+	return tablesOf(
+		[]driver.Value{"d", "", "", "", "", "", "", "CREATE DICTIONARY analytics.d (id UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT())"},
+		engineRow("t", "Dictionary(analytics.d)"),
+	)(query, args)
 }
 
 // A snapshot read refuses an object the database holds in a form Ptah does
@@ -183,6 +196,12 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 			handler: securedViewsQuery("SQL SECURITY OWNER "),
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
 				`the security clause of view user_counts \(.* mode "OWNER" .*\) and the security clause of view active_users \(.*\)`,
+		},
+		{
+			name:    "a dictionary and a table that reads it",
+			handler: dictionaryObjectsQuery,
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the dictionary d \(Ptah does not model dictionaries\) and the object t \(Ptah does not read a table of the engine Dictionary\)`,
 		},
 		{
 			name:    "a dictionary and an object of an engine the read leaves out",
@@ -398,9 +417,9 @@ func TestOrdinaryClickHouseReadRecordsUnsupportedLiveTables(t *testing.T) {
 
 // A real read can keep the view for comparison but cannot reproduce a query
 // containing a catalog-redacted literal in a snapshot or rollback.
-func TestRedactedViewDefinitionBlocksSnapshotAndRollback(t *testing.T) {
+func TestRedactedViewDefinitionNeedsManualRollback(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.OpenOneConnection(t, redactedViewQuery)
+	db := dbtest.OpenOneConnection(t, redactedViewQuery("SELECT encrypt('aes-128-ecb', '[HIDDEN]') AS c"))
 	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
 	current, err := reader.ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
@@ -417,24 +436,50 @@ func TestRedactedViewDefinitionBlocksSnapshotAndRollback(t *testing.T) {
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Dialect: "clickhouse", Diff: diff, DesiredSchema: desired, CurrentSchema: current,
 	})
-	c.Assert(plan, qt.IsNil)
-	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, ".*cannot plan the rollback of .*redacted_view.*redacted a literal.*")
-
-	_, err = reader.ReadSchemaContext(readscope.Snapshot(t.Context()))
-	c.Assert(err, qt.ErrorMatches, ".*query of view redacted_view.*redacted a literal.*")
+	c.Assert(err, qt.IsNil)
+	down, err := builtin.RenderSQL("clickhouse", plan.Reverse.Nodes...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(down, qt.Contains, "this rollback does not create again view redacted_view")
+	c.Assert(down, qt.Not(qt.Contains), "[HIDDEN]")
+	c.Assert(down, qt.Not(qt.Contains), "CREATE VIEW")
 }
 
-func redactedViewQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+func TestRedactedViewDefinitionBlocksSnapshot_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, redactedViewQuery("SELECT encrypt('aes-128-ecb', '[HIDDEN]') AS c"))
+	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
+
+	schema, err := reader.ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+	c.Assert(schema, qt.IsNil)
+	c.Assert(err, qt.ErrorMatches, ".*view redacted_view: the arguments of encrypt.*")
+}
+
+func TestViewWithOrdinaryHiddenTextAllowsSnapshot(t *testing.T) {
+	c := qt.New(t)
 	const body = "SELECT '[HIDDEN]' AS c"
-	switch {
-	case strings.Contains(query, "AND engine = 'View'"):
-		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"},
-			Rows: [][]driver.Value{{"redacted_view", body, "", "CREATE VIEW analytics.redacted_view (`c` String) AS " + body}}}, nil
-	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
-		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "statement"}}, nil
-	case strings.Contains(query, "AND engine = 'MaterializedView'"):
-		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}}, nil
+	db := dbtest.OpenOneConnection(t, redactedViewQuery(body))
+	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
+
+	schema, err := reader.ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 0)
+	c.Assert(schema.Views, qt.HasLen, 1)
+	c.Assert(schema.Views[0].Body, qt.Equals, body)
+}
+
+func redactedViewQuery(body string) dbtest.QueryHandler {
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		switch {
+		case strings.Contains(query, "AND engine = 'View'"):
+			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"},
+				Rows: [][]driver.Value{{"redacted_view", body, "", "CREATE VIEW analytics.redacted_view (`c` String) AS " + body}}}, nil
+		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+			return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "statement"}}, nil
+		case strings.Contains(query, "AND engine = 'MaterializedView'"):
+			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}}, nil
+		}
+		return clickHouseViewReaderQuery(query, args)
 	}
-	return clickHouseViewReaderQuery(query, args)
 }

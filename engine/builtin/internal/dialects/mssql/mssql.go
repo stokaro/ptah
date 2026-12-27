@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
@@ -22,7 +23,6 @@ import (
 	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
-	"ptah.run/internal/viewcheck"
 )
 
 const DialectName = platform.SQLServer
@@ -438,6 +438,9 @@ func generatedDrop(table string, op *ast.DropConstraintOperation) (sqlserverexec
 	case op.PrimaryKey:
 		drop.PrimaryKey = true
 		return drop, true
+	case op.Unique && len(op.Columns) > 0:
+		drop.Unique, drop.Columns = true, slices.Clone(op.Columns)
+		return drop, true
 	case op.CheckExpression != "":
 		drop.Definition = op.CheckExpression
 	case op.ForeignKey && len(op.Columns) > 0 && op.ForeignTable != "":
@@ -718,10 +721,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	if node.OwnedBy != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q declares OWNED BY %q, which T-SQL has no clause for; "+
-			"the association is not made.", node.Name, node.OwnedBy)
-	}
+	r.omitSequenceOwner(node.Name, node.OwnedBy)
 	statement := strings.Join(append(
 		[]string{"CREATE SEQUENCE", sequenceIdentifier(node.Name, node.Schema)},
 		sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue,
@@ -735,6 +735,16 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 		"ON sc.schema_id = sq.schema_id WHERE %s)", sequenceGuardCondition(node.Name, node.Schema))
 	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral(statement))
 	return nil
+}
+
+// omitSequenceOwner names the OWNED BY association of the sequence name, which
+// T-SQL has no clause for. It writes nothing for a sequence that declares none.
+func (r *Renderer) omitSequenceOwner(name, owner string) {
+	if owner == "" {
+		return
+	}
+	r.omitf(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},
+		"sequence %q declares OWNED BY %q, which T-SQL has no clause for; the association is not made.", name, owner)
 }
 
 // renderAlterSequence renders a T-SQL ALTER SEQUENCE, and refuses by name the
@@ -754,11 +764,9 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		return fmt.Errorf("%w: SQL Server sequence %q cannot change its type in place; "+
 			"ALTER SEQUENCE refuses AS, so this needs a drop and a create", ptaherr.ErrUnsupportedFeature, node.Name)
 	}
-	if node.OwnedBy != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q declares OWNED BY %q, which T-SQL has no clause for; "+
-			"the association is not made.", node.Name, node.OwnedBy)
-	}
+	r.omitSequenceOwner(node.Name, node.OwnedBy)
 	options := sequenceOptions("", nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
+	kept := options
 	if node.Start != nil {
 		// RESTART WITH, not START WITH: the engine refuses the second spelling
 		// in an ALTER, and the first also resets the sequence's current value.
@@ -770,8 +778,36 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	r.w.WriteLinef("ALTER SEQUENCE %s %s;", sequenceIdentifier(node.Name, node.Schema), strings.Join(options, " "))
+	name := sequenceIdentifier(node.Name, node.Schema)
+	if node.Start != nil && node.KeepReachedStart {
+		r.renderForwardRestart(name, *node.Start, options, kept)
+		return nil
+	}
+	r.w.WriteLinef("ALTER SEQUENCE %s %s;", name, strings.Join(options, " "))
 	return nil
+}
+
+// renderForwardRestart restarts the sequence name at start with options, unless
+// the counter has reached start, and then alters it with kept, the options
+// without the restart.
+//
+// The server answers where the counter is when the statement runs, because a
+// migration is written on one database and runs on others: one whose counter is
+// at 900 where the restart was planned may be at 7000 where it runs, and
+// RESTART WITH 5000 would issue 2000 values a second time. A sequence that is
+// gone has no row in sys.sequences, so the ALTER runs and the server names it.
+func (r *Renderer) renderForwardRestart(name string, start int64, options, kept []string) {
+	r.w.WriteLinef("-- SQLSERVER: RESTART WITH moves the counter of sequence %s so that it issues %d next, "+
+		"unless the counter has reached %d.", name, start, start)
+	lines := []string{
+		fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N%s)", escapeStringLiteral(name)),
+		fmt.Sprintf("    AND ((increment > 0 AND current_value >= %d) OR (increment < 0 AND current_value <= %d)))", start, start),
+		fmt.Sprintf("    ALTER SEQUENCE %s %s", name, strings.Join(options, " ")),
+	}
+	if len(kept) > 0 {
+		lines = append(lines, "ELSE", fmt.Sprintf("    ALTER SEQUENCE %s %s", name, strings.Join(kept, " ")))
+	}
+	r.w.WriteLinef("%s;", strings.Join(lines, "\n"))
 }
 
 // renderDropSequence renders a T-SQL DROP SEQUENCE.
@@ -947,11 +983,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR ALTER VIEW"
 	}
 	r.w.WriteLinef("%s %s%s AS", create, escapeQualifiedIdentifier(node.Name), viewAttributeClause(node.Attributes))
-	body, check := viewcheck.SQL(node.Body, node)
-	r.w.WriteLine(body)
-	if check != "" {
-		r.w.WriteLine(check)
-	}
+	r.w.WriteLine(viewbody.Text(node.Body, node, DialectName))
 	r.w.WriteLine(";")
 	return nil
 }
@@ -1180,9 +1212,11 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	}
 	privileges, unsupported := splitTSQLPrivileges(node.Privileges)
 	if len(unsupported) > 0 {
-		r.w.WriteLinef("-- SQLSERVER: grant to %q names %s, which T-SQL has no privilege for; "+
-			"schema access there is a permission on the schema's objects.",
-			node.Role, strings.Join(unsupported, ", "))
+		names := strings.Join(unsupported, ", ")
+		grant := fmt.Sprintf("%s ON %s TO %s", names, grantTargetIdentifier(node.ObjectType, node.ObjectName), granteeIdentifier(node.Role))
+		r.omitf(renderdiag.Omission{Kind: "grant", Name: grant},
+			"grant to %q names %s, which T-SQL has no privilege for; schema access there is a permission on the schema's objects.",
+			node.Role, names)
 	}
 	if len(privileges) == 0 {
 		return nil
@@ -1440,13 +1474,21 @@ func (r *Renderer) renderRawSQL(node *ast.RawSQLNode) error {
 // reached this renderer, so a false diagnostic was invisible. Now every declared
 // object arrives here (stokaro/ptah#929 item 5).
 func (r *Renderer) notSupported(feature, name string) {
+	omission := renderdiag.Omission{Kind: feature, Name: name}
 	if name == "" {
-		r.w.WriteLinef("-- SQLSERVER: %s is not generated for this target; skipped.", feature)
-		r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Commented: true, Kind: feature})
+		r.omitf(omission, "%s is not generated for this target; skipped.", feature)
 		return
 	}
-	r.w.WriteLinef("-- SQLSERVER: %s %q is not generated for this target; skipped.", feature, name)
-	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Commented: true, Kind: feature, Name: name})
+	r.omitf(omission, "%s %q is not generated for this target; skipped.", feature, name)
+}
+
+// omitf writes a comment that says what the target does not hold, and records
+// the omission, so that `schema validate --no-skipped` and the warnings of a
+// plan name it as well. A comment alone reaches only the reader of the SQL.
+func (r *Renderer) omitf(omission renderdiag.Omission, format string, args ...any) {
+	r.w.WriteLinef("-- SQLSERVER: "+format, args...)
+	omission.Reason, omission.Commented = renderdiag.ReasonUnsupported, true
+	r.sink.Record(omission)
 }
 
 func renderColumn(column *ast.ColumnNode, tableKeyColumns []string) (string, error) {
@@ -1485,6 +1527,12 @@ func renderColumn(column *ast.ColumnNode, tableKeyColumns []string) (string, err
 		}
 	}
 	appendDefault(&parts, column)
+	return withColumnRules(parts, column)
+}
+
+// withColumnRules joins parts, a column up to its default, with the CHECK and
+// the foreign key the column declares.
+func withColumnRules(parts []string, column *ast.ColumnNode) (string, error) {
 	parts = appendColumnCheck(parts, column)
 	if column.ForeignKey != nil {
 		if err := refuseDeferrable(column.ForeignKey, column.Name); err != nil {
@@ -1651,6 +1699,24 @@ func renderIdentity(column *ast.ColumnNode) string {
 	return fmt.Sprintf("IDENTITY(%s,%s)", start, increment)
 }
 
+// SQL Server allows UNIQUE on a virtual column. A primary key, CHECK or
+// foreign key requires a persisted value, including a table-level primary key.
+func validateVirtualColumn(column *ast.ColumnNode, tableKeyColumns []string) error {
+	var rule string
+	switch {
+	case column.Primary || slices.Contains(tableKeyColumns, column.Name):
+		rule = "a primary key"
+	case column.Check != "":
+		rule = "a CHECK"
+	case column.ForeignKey != nil:
+		rule = "a foreign key"
+	default:
+		return nil
+	}
+	return unsupportedFeaturef("computed column %q declares %s, which SQL Server takes on a PERSISTED computed column alone; "+
+		"declare the column STORED", column.Name, rule)
+}
+
 // renderGeneratedColumn writes a computed column, which SQL Server either
 // stores, as PERSISTED, or computes when it is read. STORED and PERSISTED are
 // stored, and so is a column that names no kind, which is the default the
@@ -1670,8 +1736,8 @@ func renderGeneratedColumn(column *ast.ColumnNode, tableKeyColumns []string) (st
 			parts = append(parts, "NOT NULL")
 		}
 	case "VIRTUAL":
-		if column.Check != "" || column.ForeignKey != nil {
-			return "", unsupportedFeaturef("computed column %q requires PERSISTED for CHECK or FOREIGN KEY", column.Name)
+		if err := validateVirtualColumn(column, tableKeyColumns); err != nil {
+			return "", err
 		}
 	default:
 		return "", &ptaherr.CapabilityError{
@@ -1688,14 +1754,7 @@ func renderGeneratedColumn(column *ast.ColumnNode, tableKeyColumns []string) (st
 	case column.Unique:
 		parts = append(parts, "UNIQUE")
 	}
-	parts = appendColumnCheck(parts, column)
-	if column.ForeignKey != nil {
-		if err := refuseDeferrable(column.ForeignKey, column.Name); err != nil {
-			return "", err
-		}
-		parts = append(parts, renderInlineForeignKey(column.ForeignKey))
-	}
-	return strings.Join(parts, " "), nil
+	return withColumnRules(parts, column)
 }
 
 // columnTypeFor writes a type the caller named for this target as it stands,

@@ -83,6 +83,15 @@ func TestCreate_CutsARoutineWhereTheSplitterCuts(t *testing.T) {
 			},
 		},
 		{
+			name: "an alternative-quoted parameter default",
+			script: "CREATE FUNCTION f(p VARCHAR2 DEFAULT q'[it's (, AS; ]') RETURN NUMBER IS BEGIN RETURN 1; END;\n" +
+				"CREATE PROCEDURE q AS BEGIN NULL; END q;",
+			want: []string{
+				"CREATE FUNCTION f(p VARCHAR2 DEFAULT q'[it's (, AS; ]') RETURN NUMBER IS BEGIN RETURN 1; END;",
+				"CREATE PROCEDURE q AS BEGIN NULL; END q;",
+			},
+		},
+		{
 			name: "an AS inside a parameter default",
 			script: "CREATE OR REPLACE FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER IS\n" +
 				"  FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END;\nBEGIN\n  RETURN g;\nEND;\nCREATE PROCEDURE q AS BEGIN NULL; END q;",

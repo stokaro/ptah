@@ -36,6 +36,9 @@ func TestSessionEffect(t *testing.T) {
 		{statement: "ALTER SESSION SET nls_date_format = 'YYYY'", want: migratorext.SessionEffectOnly},
 		{statement: "CREATE GLOBAL TEMPORARY TABLE t (a INTEGER)", want: migratorext.SessionEffectNone},
 		{statement: "BEGIN DBMS_SESSION.SET_ROLE('app'); END;", want: migratorext.SessionEffectMixed},
+		{statement: "<<main>> BEGIN DBMS_SESSION.SET_ROLE('app'); END main;", want: migratorext.SessionEffectMixed},
+		{statement: "<<main>> DECLARE x NUMBER; BEGIN INSERT INTO t VALUES (1); END main;", want: migratorext.SessionEffectNone},
+		{statement: "<<main>>", want: migratorext.SessionEffectShared},
 		{statement: "INSERT INTO t VALUES (1)", want: migratorext.SessionEffectShared},
 	}
 	for _, test := range tests {

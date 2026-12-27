@@ -339,11 +339,13 @@ func splitSchemaInspectSQL(sqlText string, opts schemaInspectSplitOptions) (sche
 		return schemaInspectArchive{Files: groupSQLStatements(statements, opts)}, nil
 	}
 	files := perObjectSQLFiles(statements, opts)
+	// The imports keep the order of the statements, which is the order the
+	// document can be run and read in: a comment on a schema names a schema
+	// created before it, and a foreign key a table.
 	imports := make([]string, 0, len(files))
 	for _, file := range files {
 		imports = append(imports, "./"+file.Path)
 	}
-	slices.Sort(imports)
 	return schemaInspectArchive{Files: append([]schemaInspectArchiveFile{sqlMainFile(imports)}, files...)}, nil
 }
 
@@ -394,10 +396,7 @@ func sqlGroupKey(statement string, opts schemaInspectSplitOptions) string {
 	if opts.Mode == splitModeSchema {
 		return sqlStatementSchema(statement, opts)
 	}
-	if kind, _ := sqlStatementKindAndName(statement, opts.Dialect); kind != "" {
-		return kind
-	}
-	return "objects"
+	return sqlStatementGroup(statement, opts.Dialect)
 }
 
 func sqlMainFile(imports []string) schemaInspectArchiveFile {

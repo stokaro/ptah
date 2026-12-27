@@ -59,6 +59,10 @@ type grantRow struct {
 	column        string
 	partialRevoke bool
 	grantOption   bool
+	// wildcard is is_wildcard, which only a server that marksWildcards lists.
+	wildcard bool
+	// unheld marks a table name nothing in the database has.
+	unheld bool
 }
 
 // roleRow is one row of the simulated system.roles. storage is
@@ -82,6 +86,8 @@ type rbacServer struct {
 	roles       []roleRow
 	grants      []grantRow
 	memberships []membershipRow
+	// marksWildcards is a server whose system.grants has is_wildcard.
+	marksWildcards bool
 }
 
 // grantsColumnsAddedAfter2410 are the two system.grants columns 26.7.3.19 has
@@ -108,15 +114,19 @@ var secretBearingSurfaces = []string{"SYSTEM.USERS", "AUTH_PARAMS", "SHOW CREATE
 //
 // A `SELECT *` over system.grants is refused for the same reason as a named
 // column: it is ten columns on one supported line and eight on the other, so a
-// reader built on it scans a different shape per server.
+// reader built on it scans a different shape per server. A question to
+// system.columns about a column names it and reads another catalog.
 func refuseColumnsAddedAfter2410(query string) error {
+	if !strings.Contains(query, "system.grants") {
+		return nil
+	}
 	for _, column := range grantsColumnsAddedAfter2410 {
 		if strings.Contains(query, column) {
 			return fmt.Errorf(
 				"simulated 24.10.4.191: system.grants has no column %q (UNKNOWN_IDENTIFIER)", column)
 		}
 	}
-	if strings.Contains(query, "system.grants") && strings.Contains(query, "SELECT *") {
+	if strings.Contains(query, "SELECT *") {
 		return fmt.Errorf(
 			"simulated 24.10.4.191: SELECT * over system.grants answers 8 columns here and 10 on 26.7")
 	}
@@ -233,6 +243,18 @@ func boundDatabase(query string, args []driver.NamedValue) (string, error) {
 	return database, nil
 }
 
+// scope is what a server answers for what the row's table names: marked reads
+// is_wildcard, and otherwise the server looks the name up.
+func (row grantRow) scope(marked bool) uint8 {
+	switch {
+	case marked && row.wildcard:
+		return scopeWildcard
+	case !marked && row.unheld:
+		return scopeUndecided
+	}
+	return scopeObject
+}
+
 func answerGrants(query string, args []driver.NamedValue, rows []grantRow) (dbtest.QueryResult, error) {
 	filters, err := filtersOf(query)
 	if err != nil {
@@ -244,7 +266,7 @@ func answerGrants(query string, args []driver.NamedValue, rows []grantRow) (dbte
 	}
 	result := dbtest.QueryResult{
 		Columns: []string{
-			"grantee", "privilege", "database_name", "table_name", "is_partial_revoke", "grant_option",
+			"grantee", "privilege", "database_name", "table_name", "is_partial_revoke", "grant_option", "scope",
 		},
 	}
 	for _, row := range orderedGrantRows(query, rows) {
@@ -253,7 +275,7 @@ func answerGrants(query string, args []driver.NamedValue, rows []grantRow) (dbte
 		}
 		result.Rows = append(result.Rows, []driver.Value{
 			row.roleName, row.privilege, row.database, row.table,
-			uint8OfBool[row.partialRevoke], uint8OfBool[row.grantOption],
+			uint8OfBool[row.partialRevoke], uint8OfBool[row.grantOption], row.scope(strings.Contains(query, "is_wildcard")),
 		})
 	}
 	return result, nil
@@ -313,7 +335,7 @@ var uint8OfBool = map[bool]uint8{false: 0, true: 1}
 // and the object catalogs ReadSchema visits on its way there with nothing at
 // all.
 func answerClickHouse(query string, args []driver.NamedValue, server rbacServer) (dbtest.QueryResult, error) {
-	if err := refuseColumnsAddedAfter2410(query); err != nil {
+	if err := refuseColumnsAddedAfter2410(query); err != nil && !server.marksWildcards {
 		return dbtest.QueryResult{}, err
 	}
 	if err := refuseSecretBearingSurface(query); err != nil {
@@ -342,6 +364,8 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 	// The server's workload entity catalogs answer as an account granted them
 	// sees them: both listed and empty. Counted as unlisted, the read would
 	// record the entities as not described, which these tests do not ask about.
+	case strings.Contains(query, "name = 'is_wildcard'"):
+		return dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{"is_wildcard"}}[:uint8OfBool[server.marksWildcards]]}, nil
 	case strings.Contains(query, "name IN ('resources', 'workloads')"):
 		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(2)}}}, nil
 	case strings.Contains(query, "FROM system.resources"), strings.Contains(query, "FROM system.workloads"):
@@ -472,10 +496,47 @@ func TestReadGrantsDescribesTheConnectedDatabase(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, rbacServer{grants: test.grants}, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grants, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestReadSchemaMarksAGrantOnAPrefix reads `GRANT SELECT ON app.logs_* TO
+// reader`, which both lines store with the prefix in the table column, as a
+// grant no plan revokes by that name. A server with is_wildcard says it is a
+// wildcard. 24.10 says nothing, and the name nothing has is left undecided.
+func TestReadSchemaMarksAGrantOnAPrefix(t *testing.T) {
+	prefix := grantRow{roleName: "reader", privilege: "SELECT", database: rbacDatabase, table: "logs_", wildcard: true, unheld: true}
+	tests := []struct {
+		name           string
+		marksWildcards bool
+		want           catalog.Grant
+	}{
+		{
+			name: "a server that marks wildcard grants", marksWildcards: true,
+			want: catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: rbacDatabase, ObjectName: "logs_", Wildcard: true},
+		},
+		{
+			name: "24.10, which does not",
+			want: catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: rbacDatabase, ObjectName: "logs_", UndescribedObject: true},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			reader, _ := newRBACServer(c, rbacServer{
+				roles:  []roleRow{{name: "reader", storage: "local_directory"}},
+				grants: []grantRow{prefix}, marksWildcards: test.marksWildcards,
+			}, withRoleManagement())
+
+			schema, err := reader.ReadSchemaContext(t.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(schema.Grants, qt.DeepEquals, []catalog.Grant{test.want})
+			c.Assert(schema.Roles, qt.HasLen, 0, qt.Commentf("no described grant names the role"))
 		})
 	}
 }
@@ -523,7 +584,7 @@ func TestReadGrantsLeavesOutEveryRowAPlanMustNeverRevoke(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, rbacServer{grants: []grantRow{test.row}}, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grants, qt.HasLen, 0)
@@ -580,7 +641,7 @@ func TestReadRolesPartitionsTheCatalog(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, test.server, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 			c.Assert(err, qt.IsNil)
 			described, outOfScope, err := reader.readRoles(t.Context(), grants)
 
@@ -608,7 +669,7 @@ func TestReadRolesReportsTheOnlyAttributeClickHouseHas(t *testing.T) {
 	}
 	reader, _ := newRBACServer(c, server, withRoleManagement())
 
-	grants, err := reader.readGrants(t.Context(), rbacDatabase)
+	grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 	c.Assert(err, qt.IsNil)
 	described, _, err := reader.readRoles(t.Context(), grants)
 
@@ -841,7 +902,7 @@ func TestGrantsStatementCarriesEveryRestrictionTheDescriptionDependsOn(t *testin
 			c := qt.New(t)
 			reader, sent := newRBACServer(c, mixedServer(), withRoleManagement())
 
-			_, err := reader.readGrants(t.Context(), rbacDatabase)
+			_, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(*sent, qt.HasLen, 1)
@@ -869,7 +930,7 @@ func TestGrantsProjectionNamesOnlyColumnsTheOldestDeclaredLineHas(t *testing.T) 
 			c := qt.New(t)
 			reader, sent := newRBACServer(c, mixedServer(), withRoleManagement())
 
-			_, err := reader.readGrants(t.Context(), rbacDatabase)
+			_, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(*sent, qt.HasLen, 1)

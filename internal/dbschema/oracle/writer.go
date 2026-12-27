@@ -123,10 +123,11 @@ func (w *transactionWriter) Rollback() error {
 // ORA-02429 or drop something that is already gone. A table in the recycle bin
 // -- name starting BIN$ -- is already dropped; it is listed by USER_OBJECTS
 // until the bin is purged, and asking to drop it again is an error about a
-// table nobody has. And a materialized view keeps its rows in a table of its
-// own name, which USER_OBJECTS lists as a TABLE with GENERATED N: measured on
-// 23.26.3.0.0, DROP MATERIALIZED VIEW takes that table with it, and the DROP
-// TABLE after it answered ORA-00942 and stopped the cleanup.
+// table nobody has. And a table Oracle keeps for another object goes with that
+// object, whatever GENERATED says: measured on 23.26, DROP MATERIALIZED VIEW
+// takes the view's container table and DROP TABLE the storage of a nested
+// table column and a materialized view log, and the DROP TABLE after it
+// answered ORA-00942 and stopped the cleanup ([builtindialects.OracleKeptTable]).
 //
 // Types and domains come after the tables whose columns they type, and
 // domains last: an object type whose attribute names a domain depends on the
@@ -138,10 +139,10 @@ FROM user_objects o
 WHERE o.object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'TRIGGER', 'TYPE', 'DOMAIN')
   AND o.object_name NOT LIKE 'BIN$%'
   AND o.generated = 'N'
-  AND (o.object_type <> 'TABLE' OR EXISTS (
+  AND NOT (o.object_type = 'TABLE' AND EXISTS (
         SELECT 1 FROM all_tables t
         WHERE t.owner = USER AND t.table_name = o.object_name
-          AND t.dropped = 'NO'` + builtindialects.OracleStandaloneTablePredicate + `))
+          AND ` + builtindialects.OracleKeptTable + `))
 ORDER BY CASE o.object_type
            WHEN 'TRIGGER' THEN 1
            WHEN 'MATERIALIZED VIEW' THEN 2

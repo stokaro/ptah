@@ -121,6 +121,7 @@ func TestArgument_SpellsThePLSQLWordOrder(t *testing.T) {
 		{name: "in", argument: "P", mode: "IN", dataType: "NUMBER", want: "p in number"},
 		{name: "out", argument: "B", mode: "OUT", dataType: "NUMBER", want: "b out number"},
 		{name: "in out", argument: "C", mode: "IN/OUT", dataType: "VARCHAR2", want: "c in out varchar2"},
+		{name: "a name created quoted", argument: "My P", mode: "IN", dataType: "NUMBER", want: `"My P" in number`},
 		{name: "an unreported mode", argument: "D", mode: " ", dataType: "DATE", want: "d date"},
 	}
 
@@ -128,39 +129,6 @@ func TestArgument_SpellsThePLSQLWordOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(oracleroutine.Argument(test.argument, test.mode, test.dataType), qt.Equals, test.want)
-		})
-	}
-}
-
-// TestFoldDefaultArgumentMode_DropsINAndKeepsTheRest is the rule that lets a
-// declaration written either way converge against the catalog.
-//
-// The list has TWO parameters in the cases that carry one, because a fold
-// applied to the first argument only would pass a one-element list and fail on
-// every real signature.
-func TestFoldDefaultArgumentMode_DropsINAndKeepsTheRest(t *testing.T) {
-	tests := []struct {
-		name       string
-		parameters string
-		want       string
-	}{
-		{name: "empty", parameters: "", want: ""},
-		{name: "in on both", parameters: "p in number, q in varchar2", want: "p number, q varchar2"},
-		{name: "already folded", parameters: "p number, q varchar2", want: "p number, q varchar2"},
-		{name: "out is kept", parameters: "p in number, b out number", want: "p number, b out number"},
-		{name: "in out is kept", parameters: "p in number, c in out varchar2", want: "p number, c in out varchar2"},
-		{
-			name:       "a default expression carrying a comma",
-			parameters: "p in number, q in varchar2 default to_char(1, '9')",
-			want:       "p number, q varchar2 default to_char(1, '9')",
-		},
-		{name: "a parameter named in", parameters: "in in number, q in date", want: "in number, q date"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(oracleroutine.FoldDefaultArgumentMode(test.parameters), qt.Equals, test.want)
 		})
 	}
 }
@@ -283,31 +251,6 @@ func TestRunsLanguage_AcceptsPLSQLAndTheEmptyNode(t *testing.T) {
 	}
 }
 
-// TestParameterCarriesDefault_FindsBothSpellings pins the shape the renderer
-// refuses, because the catalog reports that a default exists and never what it
-// is.
-func TestParameterCarriesDefault_FindsBothSpellings(t *testing.T) {
-	tests := []struct {
-		name       string
-		parameters string
-		want       bool
-	}{
-		{name: "none", parameters: "p IN NUMBER, q IN VARCHAR2", want: false},
-		{name: "the DEFAULT keyword", parameters: "p IN NUMBER DEFAULT 1", want: true},
-		{name: "the assignment spelling", parameters: "p IN NUMBER := 1", want: true},
-		{name: "lower case", parameters: "p in number default 1", want: true},
-		{name: "a literal containing the word", parameters: "p IN VARCHAR2, q IN VARCHAR2", want: false},
-		{name: "a parameter named defaulted", parameters: "defaulted IN NUMBER", want: false},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(oracleroutine.ParameterCarriesDefault(test.parameters), qt.Equals, test.want)
-		})
-	}
-}
-
 // TestTypeName_SpellsAUserDefinedTypeByItsName pins the spelling a read gives a
 // parameter's or a result's type, as ALL_ARGUMENTS reports it on 21.3 and
 // 23.26.3. DATA_TYPE holds a collection's or an object's kind. Spelled by it,
@@ -340,4 +283,30 @@ func TestTypeName_SpellsAUserDefinedTypeByItsName(t *testing.T) {
 func TestArgument_KeepsAQuotedTypeAsWritten(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(oracleroutine.Argument("B", "IN", `"MyColl"`), qt.Equals, `b in "MyColl"`)
+}
+
+// TestUnmodeledClauses reads each clause the schema model has no place for out
+// of a header, and nothing out of a comment, a literal, a quoted name or the
+// body. The texts are what ALL_SOURCE holds on Oracle 23.26.4.
+func TestUnmodeledClauses(t *testing.T) {
+	tests := []struct {
+		name, source string
+		want         []string
+	}{
+		{name: "the clauses the model holds", source: "FUNCTION f(p IN NUMBER) RETURN NUMBER DETERMINISTIC AUTHID CURRENT_USER IS BEGIN RETURN p; END;"},
+		{name: "a default", source: "FUNCTION tax(p IN NUMBER, rate IN NUMBER DEFAULT 0.2, r2 NUMBER := 1) RETURN NUMBER IS BEGIN RETURN p; END;"},
+		{name: "an alternative-quoted default", source: "FUNCTION f(p VARCHAR2 := q'[it's ( ]') RETURN NUMBER PIPELINED IS BEGIN RETURN 1; END;", want: []string{"PIPELINED"}},
+		{name: "PIPELINED", source: "FUNCTION pf(p IN NUMBER) RETURN nums PIPELINED IS BEGIN PIPE ROW(p); RETURN; END;", want: []string{"PIPELINED"}},
+		{name: "several clauses", source: "FUNCTION f(p IN OUT NOCOPY VARCHAR2) RETURN NUMBER RESULT_CACHE\nPARALLEL_ENABLE ACCESSIBLE BY (tax) AS BEGIN RETURN 1; END;",
+			want: []string{"NOCOPY", "RESULT_CACHE", "PARALLEL_ENABLE", "ACCESSIBLE BY"}},
+		{name: "a comment and a quoted name", source: "FUNCTION f(\"DEFAULT\" IN NUMBER /* := 1 */) RETURN NUMBER -- PIPELINED\nIS BEGIN RETURN 1; END;"},
+		{name: "a word of the body", source: "PROCEDURE p IS x NUMBER DEFAULT 1; y NUMBER := 2; BEGIN NULL; END;"},
+		{name: "a text without a header end", source: "FUNCTION f(p NUMBER DEFAULT 1) RETURN NUMBER"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(oracleroutine.UnmodeledClauses(test.source), qt.DeepEquals, test.want)
+		})
+	}
 }

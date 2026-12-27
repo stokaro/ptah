@@ -350,10 +350,11 @@ func refuseTableColumnChangeDependents(
 }
 
 // refuseReadDependents refuses a change of a column that statistics made with
-// CREATE STATISTICS, or a view or function created WITH SCHEMABINDING, reads.
+// CREATE STATISTICS, an index the description leaves out, or a view or function created WITH SCHEMABINDING, reads.
 // Measured on SQL Server 2025, statistics refuse what an index refuses for a
 // key column: a type change other than a longer length, a collation change
-// and NULL to NOT NULL. A column the WHERE of filtered statistics reads, and
+// and NULL to NOT NULL. So does an index of a kind the read only names, such as a
+// columnstore index, measured on SQL Server 2022. A column the WHERE of filtered statistics reads, and
 // one a schema-bound view or function reads, refuses every change of type,
 // collation or nullability, a longer varchar and NOT NULL to NULL too. The
 // plan drops a removed schema-bound view before the column changes. Statistics,
@@ -369,7 +370,7 @@ func refuseReadDependents(
 			continue
 		}
 		blocked := columns.ComputedBlocked
-		if dependent.Kind == catalog.ColumnDependentStatistics {
+		if dependent.Kind == catalog.ColumnDependentStatistics || dependent.Kind == catalog.ColumnDependentIndex {
 			blocked = columns.IndexBlocked
 		}
 		if column, found := firstBlocked(dependent.Columns, blocked, semantics); found {

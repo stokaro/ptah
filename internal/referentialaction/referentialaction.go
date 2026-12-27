@@ -18,3 +18,10 @@ import "strings"
 func Spelling(action string) string {
 	return strings.ToUpper(strings.Join(strings.Fields(strings.ReplaceAll(action, "_", " ")), " "))
 }
+
+// IsDefault reports whether action, in the spelling [Spelling] returns, asks
+// for what an engine that has neither clause does: it refuses to change a
+// referenced key while a row still names it.
+func IsDefault(action string) bool {
+	return action == "" || action == "NO ACTION" || action == "RESTRICT"
+}

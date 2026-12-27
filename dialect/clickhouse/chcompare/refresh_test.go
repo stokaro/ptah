@@ -104,6 +104,27 @@ func TestRefreshComparison_ReadsTheDeclarationTheWayTheServerStoresIt(t *testing
 	}
 }
 
+// TestRefreshComparison_KeepsTheDependenciesAsDeclared pins what the change
+// carries. The two sides are compared with the view's database on every
+// dependency, and the plan gets the declared names, so a migration does not
+// name the database it was generated against.
+func TestRefreshComparison_KeepsTheDependenciesAsDeclared(t *testing.T) {
+	c := qt.New(t)
+	request := refreshRequest(
+		&chschema.Schedule{Mode: "EVERY", Interval: "120 MINUTE", DependsOn: []string{"source", "other.source"}},
+		&chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR", DependsOn: []string{"source", "other.source"}},
+		schemaext.Complete, schemaext.Complete)
+	stored := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindMatView, "my-app", "mv")
+	request.Current.Records[0].Subject, request.Desired.Records[0].Subject, request.Owners[0].Subject = stored, stored, stored
+
+	result, err := refreshRuntime().CompareFacets(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 1)
+	c.Assert(result.Changes[0].Change.Value.(*chdiff.Refresh).After.Schedule, qt.DeepEquals,
+		chschema.Schedule{Mode: "EVERY", Interval: "2 HOUR", DependsOn: []string{"source", "other.source"}})
+}
+
 // TestRefreshComparison_ReportsARealScheduleChange is the control: the
 // canonicalization must not make every schedule compare equal. A schedule
 // gained or lost reports that it replaces the view, which is how the host knows

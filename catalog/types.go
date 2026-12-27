@@ -792,6 +792,14 @@ type Table struct {
 	// comparison reads them: a table rebuild carries them into the new table.
 	// A reader for another engine leaves it empty.
 	Projections []Projection `json:"projections,omitempty"`
+	// KeptUndeclared is the reader's reason to keep the table where the desired
+	// state does not declare it, in one line a report prints after its name, such
+	// as the engine of a ClickHouse table that stores no rows. A comparison then
+	// plans no drop and reports the table as unmanaged. It is empty for a table a
+	// plan drops when the desired state leaves it out. It is a fact about the
+	// read and never serialized, so a table that is in one document and not in
+	// another is dropped.
+	KeptUndeclared string `json:"-"`
 	// Assumptions are the ASSUME constraints of a ClickHouse table, in the
 	// order the server's CREATE TABLE lists them. The server checks no row
 	// against one; the optimizer takes it as true. No declaration states one
@@ -1275,6 +1283,13 @@ type IndexPart struct {
 	// that reports one in Name makes the renderer quote it into a column
 	// reference that does not exist.
 	Expr string `json:"expr,omitempty"`
+	// StoredExpr is the expression the catalog keeps for a key it reports by
+	// Name all the same, and empty for any other key. Oracle lists the key of
+	// an index over `price * qty` by the virtual column of that expression, and
+	// keeps a key over a TIMESTAMP WITH TIME ZONE column as an expression of its
+	// own. A comparison reads it where a declaration states an expression; a
+	// statement written from the read names the column.
+	StoredExpr string `json:"-"`
 	// Operator is the operator class this key was built with, for example
 	// text_pattern_ops, together with its parameters when it has any, for
 	// example tsvector_ops(siglen=64). Empty means the key uses its type's
@@ -1700,6 +1715,15 @@ type Sequence struct {
 	// engine's default scope, per node on CockroachDB. Only a read of a
 	// CockroachDB database sets it.
 	CachePerSession bool `json:"cache_per_session,omitempty"`
+
+	// LastValue is the value the sequence issued last, or the one it issues
+	// first where it has issued none since it was created or restarted, as
+	// SQL Server's sys.sequences.current_value reports it. A reader sets it
+	// where a changed Start moves the counter, so that a comparison plans no
+	// Start the counter has reached. It is nil from every other reader. It
+	// counts the rows a database holds rather than its schema, so it is a
+	// reader-only fact and never serialized.
+	LastValue *int64 `json:"-"`
 }
 
 // QualifiedName returns schema.sequence when Schema is set, or Name otherwise.
@@ -2149,6 +2173,14 @@ type View struct {
 	// reads it through [ptah.run/core/schemamodel.View.Options]' rules rather
 	// than as text.
 	Options []string `json:"options,omitempty"`
+
+	// LoginDigests are digests of the logins in the addresses the query reads
+	// from, in their order, where the reader took them out of Body and the server
+	// had printed them: ClickHouse 24.10 returns
+	// url('http://user:password@host/'). They tell a comparison whether a
+	// declared query names the same logins, and no reader of the value which
+	// they are. Nil where the read took none out.
+	LoginDigests []string `json:"-"`
 }
 
 // QualifiedName returns schema.view when Schema is set, or Name otherwise.
@@ -2179,6 +2211,9 @@ type MaterializedView struct {
 	// writes the clause by this, and a view created again from it is empty
 	// too. It is a reader-only fact and not part of a serialized description.
 	Unpopulated bool `json:"-"`
+
+	// LoginDigests are the digests [View.LoginDigests] describes.
+	LoginDigests []string `json:"-"`
 }
 
 // QualifiedName returns schema.materialized_view when Schema is set, or Name otherwise.
@@ -2600,6 +2635,14 @@ type Grant struct {
 	// it. A description leaves it out, since no statement it prints creates
 	// the object.
 	UndescribedObject bool `json:"undescribed_object,omitempty"`
+
+	// Wildcard marks a ClickHouse grant on every table, or every database,
+	// whose name begins with the name in the row, as `GRANT SELECT ON
+	// app.logs_* TO r` leaves it. The row is not a grant on an object of that
+	// name, which may not exist. Ptah does not manage the shape: a description
+	// leaves the row out, a comparison plans nothing for it, and a comparison
+	// that manages the role is refused.
+	Wildcard bool `json:"wildcard,omitempty"`
 }
 
 // OwnerDefault reports whether the row is a privilege an object's owner holds

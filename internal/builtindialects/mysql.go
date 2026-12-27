@@ -63,7 +63,11 @@ func mysql() descriptor.Dialect {
 				Newest:      capabilityline.MySQL2610,
 			},
 		},
-		IdentifierLimit:      descriptor.IdentifierLimit{Max: 64, Unit: "characters"},
+		IdentifierLimit: descriptor.IdentifierLimit{Max: 64, Unit: "characters"},
+		// VIEW_DEFINITION holds the query with the names it gives the columns,
+		// and COLUMNS the names of the list: measured on 8.4.13. MariaDB
+		// writes the list into the query.
+		ViewColumnNames:      descriptor.ViewColumnNames{ListedApart: true},
 		GrantOptionPerObject: true,
 		// A REVOKE on a table takes only a grant on the table, and one of a
 		// privilege the role holds there through no grant fails with Error

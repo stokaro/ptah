@@ -97,7 +97,8 @@ import (
 // internal/parser/scoped_temporary_test.go what PersistentGlobalTemporaryTables
 // selects, internal/parser/database_names_test.go what DatabaseNames reads,
 // internal/parser/like_element_test.go what LikeNamesColumn reads, and
-// internal/indexkey/indexkey_test.go what KeyClauses and KeySharding read.
+// internal/indexkey/indexkey_test.go what KeyClauses, KeySharding and
+// BareExpressions read.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
@@ -105,7 +106,7 @@ var noOldSwitch = cmp.Options{
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
 		"BareWordRefusal", "BareWordExpressions", "QuotedNameStrings"),
-	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding"),
+	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding", "BareExpressions"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
@@ -307,7 +308,6 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		// No switch read ADD (element, ...) or ADD clauses without a comma;
 		// internal/parser/add_list_test.go pins what AddList reads, and
 		// internal/sqlschema/oracle_add_sequence_test.go what AddSequence reads.
-		Indexes:    descriptor.IndexGrammar{KeyCalls: true},
 		AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther, AddList: true, AddSequence: true},
 		Statements: descriptor.StatementGrammar{UserTypes: true},
 		Routines:   descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},

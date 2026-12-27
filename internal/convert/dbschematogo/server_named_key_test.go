@@ -67,3 +67,65 @@ func TestConvert_ServerNamedKeyRendersUnnamed(t *testing.T) {
 		})
 	}
 }
+
+// TestConvert_UniqueTheServerNamed describes a SQLite table with a UNIQUE over
+// one column. SQLite reports a key nobody named under the name of the index
+// behind it, sqlite_autoindex_t_1, and the column's flag is that key: written
+// as a constraint of its own as well, the description declares two keys, and
+// the comparison with the database it came from rebuilds the table. A key over
+// two columns has no flag to ride on, and a name somebody chose stays.
+func TestConvert_UniqueTheServerNamed(t *testing.T) {
+	tests := []struct {
+		name string
+		read catalog.Constraint
+		want string
+		flag bool
+	}{
+		{name: "one column", read: catalog.Constraint{Name: "sqlite_autoindex_t_1", ColumnNames: []string{"a"}, GeneratedName: true}, flag: true,
+			want: "CREATE TABLE \"t\" (\n  \"a\" TEXT UNIQUE,\n  \"b\" TEXT\n);"},
+		{name: "two columns", read: catalog.Constraint{Name: "sqlite_autoindex_t_1", ColumnNames: []string{"a", "b"}, GeneratedName: true},
+			want: "CREATE TABLE \"t\" (\n  \"a\" TEXT,\n  \"b\" TEXT,\n  UNIQUE (\"a\", \"b\")\n);"},
+		{name: "one column under a chosen name", read: catalog.Constraint{Name: "t_a", ColumnNames: []string{"a"}}, flag: true,
+			want: "CREATE TABLE \"t\" (\n  \"a\" TEXT,\n  \"b\" TEXT,\n  CONSTRAINT \"t_a\" UNIQUE (\"a\")\n);"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			key := test.read
+			key.TableName, key.Type, key.ColumnName = "t", "UNIQUE", key.ColumnNames[0]
+			read := &catalog.Database{
+				Tables: []catalog.Table{{Name: "t", Type: "BASE TABLE", Columns: []catalog.Column{
+					{Name: "a", DataType: "TEXT", IsNullable: "YES", IsUnique: test.flag},
+					{Name: "b", DataType: "TEXT", IsNullable: "YES"},
+				}}},
+				Constraints: []catalog.Constraint{key},
+			}
+			runtime := must.Must(builtin.New())
+			described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.SQLite, runtime))
+
+			result, err := renderer.RenderSchema(t.Context(), runtime, renderer.SchemaRequest{
+				Target: platform.SQLite, Schema: described, Capabilities: capability.ForDialect(platform.SQLite),
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.TrimSpace(strings.Join(result.Statements, "\n")), qt.Equals, test.want)
+		})
+	}
+}
+
+// A disabled key keeps its constraint: the column's flag cannot say that the
+// server does not check it.
+func TestConvert_DisabledUniqueTheServerNamedStaysAConstraint(t *testing.T) {
+	c := qt.New(t)
+	read := &catalog.Database{
+		StoredNames: true,
+		Tables: []catalog.Table{{Name: "T", Type: "BASE TABLE", Columns: []catalog.Column{
+			{Name: "A", DataType: "NUMBER", IsNullable: "YES", IsUnique: true},
+		}}},
+		Constraints: []catalog.Constraint{{Name: "SYS_C008800", TableName: "T", Type: "UNIQUE", ColumnName: "A", ColumnNames: []string{"A"}, GeneratedName: true, Disabled: true}},
+	}
+
+	described := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), read, platform.Oracle, must.Must(builtin.New())))
+
+	c.Assert(described.Constraints, qt.HasLen, 1)
+}

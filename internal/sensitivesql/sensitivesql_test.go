@@ -47,6 +47,25 @@ func TestMarks_Statement(t *testing.T) {
 	}
 }
 
+// A ClickHouse statement with the credentials of an integration needs no
+// directive, and a statement beside it is shown as it is.
+func TestMarks_StatementWithTheCredentialsOfAnIntegration(t *testing.T) {
+	c := qt.New(t)
+	const view = "CREATE VIEW v AS SELECT id FROM s3('http://h/x', 'K', 'S3cretKey', 'CSV')"
+	const shown = "CREATE VIEW v AS SELECT id FROM s3('http://h/x', 'K', '[HIDDEN]', 'CSV')"
+	const other = "INSERT INTO t VALUES ('S3cret')"
+	body := "-- the bucket\n" + view + ";\n" + other + ";\n"
+
+	marks := sensitivesql.Of(body, "clickhouse")
+
+	c.Assert(marks.Statement(view), qt.Equals, shown)
+	c.Assert(marks.Statement(other), qt.Equals, other)
+	c.Assert(marks.Text("failed\nSQL: "+view+"\n"), qt.Equals, "failed\nSQL: "+shown+"\n")
+	c.Assert(marks.Text("S3 refused the key S3cretKey"), qt.Equals, "S3 refused the key ***")
+	c.Assert(sensitivesql.Of(body, "postgres").None(), qt.IsTrue)
+	c.Assert(sensitivesql.Of(other, "clickhouse").None(), qt.IsTrue)
+}
+
 // A password that a template wrote with a quote of its own ends its literal early,
 // and the literal its last quote opens runs to the end of the file.
 func TestMarks_StatementOfABrokenLiteral(t *testing.T) {

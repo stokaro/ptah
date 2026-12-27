@@ -252,6 +252,54 @@ func StoredName(dialect, name string) string {
 	return foldCase(written.fold, name)
 }
 
+// SameName reports that written, a name as a statement of dialect writes it, is
+// the object the catalog stores as stored. A name in quotes is stored as it is.
+// A bare one is stored in the case of the dialect, and compares without regard
+// to case over all of Unicode: Oracle stores höhe as HÖHE and straße as STRAßE,
+// and [StoredName] keeps the case of a name with a letter outside ASCII, since
+// a statement Ptah writes puts it in quotes. On a dialect that states no fold
+// the two names have to be equal.
+func SameName(dialect, written, stored string) bool {
+	if StoredName(dialect, written) == stored {
+		return true
+	}
+	if spellingOf(dialect).fold == "" || strings.HasPrefix(written, `"`) {
+		return false
+	}
+	// An equal fold is not enough: the upper case of ı is I, whose lower case
+	// is i.
+	upper := strings.ToUpper(written)
+	return upper == stored || strings.EqualFold(written, stored)
+}
+
+// ModelIdent returns the spelling a statement of dialect needs to name the
+// object name stands for, where name is a name as a schema model holds it. A
+// name [CatalogName] left quoted stays quoted, so it names that object rather
+// than its bare namesake, and every other name is spelled by [Ident]. A quoted
+// name a bare spelling reaches, such as `"ORDERS"` on Oracle, is written bare.
+//
+// A quoted name may arrive quoted twice, `"""orders"""`, when a qualified name
+// was built with [tableref.Canonical], which quotes a part holding a quote so
+// that it parses back. No dialect with a fold takes a double quote inside a
+// name, so a name that is still quoted once its quotes are gone is that
+// spelling, and it is read as `"orders"`.
+//
+// On a dialect that states no fold it is Ident.
+func ModelIdent(dialect, name string) string {
+	written := spellingOf(dialect)
+	if written.fold == "" {
+		return written.ident(name)
+	}
+	bare := UnquoteDoubleQuoted(name)
+	for bare != name && UnquoteDoubleQuoted(bare) != bare {
+		name, bare = bare, UnquoteDoubleQuoted(bare)
+	}
+	if bare != name && CatalogName(dialect, bare) != bare {
+		return written.quote(bare)
+	}
+	return written.ident(bare)
+}
+
 // UnquotedName returns the name a schema model gives the object a statement
 // of dialect names with name written without quotes, so that [Ident] writes it
 // back as that object. A name Ident writes bare is kept as written: Ident

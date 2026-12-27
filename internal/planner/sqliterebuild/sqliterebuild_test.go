@@ -173,6 +173,9 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		"ServerNamedChecks": false,
 		// What holds that declared name, which the same change reads.
 		"CheckNameHolders": false,
+		// Where the removed columns came from, which a SQL Server rollback
+		// reads. ColumnsRemoved is the change, and it rebuilds either way.
+		"UndoesAddedColumns": false,
 	}
 
 	// One non-zero value per field kind, so the census exercises the predicate
@@ -185,6 +188,9 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		},
 		reflect.Slice: func(fieldType reflect.Type) reflect.Value {
 			return reflect.MakeSlice(fieldType, 1, 1)
+		},
+		reflect.Bool: func(fieldType reflect.Type) reflect.Value {
+			return reflect.ValueOf(true).Convert(fieldType)
 		},
 		reflect.Pointer: func(fieldType reflect.Type) reflect.Value {
 			return reflect.New(fieldType.Elem())

@@ -39,6 +39,19 @@ func TestGeneratedSelfReferencingForeignKeys_DerivesWhatFinalizeWouldHave(t *tes
 			},
 		},
 		{
+			name: "a field's foreign reference with every clause",
+			schema: &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},
+				Fields: []schemamodel.Field{
+					{StructName: "Node", Name: "parent_id", Type: "BIGINT", Foreign: "nodes(id)", ForeignKeyMatch: "FULL",
+						Deferrable: true, Initially: "deferred", ForeignKeyNotEnforced: true},
+				},
+			},
+			want: schemamodel.SelfReferencingFK{
+				FieldName: "parent_id", Foreign: "nodes(id)", Match: "FULL", Deferrable: true, Initially: "deferred", NotEnforced: true,
+			},
+		},
+		{
 			name: "a relation-mode embedded field",
 			schema: &schemamodel.Database{
 				Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},

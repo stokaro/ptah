@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
 )
@@ -218,8 +219,12 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if servedByProvider(conn) {
 		return inspectProviderPlan(ctx, conn, opts)
 	}
-	schema, err := conn.Reader().ReadSchemaContext(ctx)
+	readCtx, noted := readscope.Noting(ctx)
+	schema, err := conn.Reader().ReadSchemaContext(readCtx)
 	if err != nil {
+		return Plan{}, fmt.Errorf("inspect schema before cleanup: %w", err)
+	}
+	if err := refuseUnlistedTables(ctx, schema, noted.Partials()); err != nil {
 		return Plan{}, fmt.Errorf("inspect schema before cleanup: %w", err)
 	}
 	if opts.ValidateSchema != nil {
@@ -267,6 +272,22 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 		objects = append(objects, unlistedObjects(objects, revisionObjects)...)
 	}
 	return planFromObjects(objects, dialect, executionDepths), nil
+}
+
+// refuseUnlistedTables refuses a cleanup of a database that holds one of noted, a
+// table the reader describes in part, where the plan does not list its kind. The
+// writer drops a system-versioned table of MariaDB with its history, and a plan
+// that says nothing of it asks for no consent to that. The refusal gives no
+// advice, since no selector of a cleanup reaches the read.
+func refuseUnlistedTables(ctx context.Context, schema *catalog.Database, noted []readscope.Partial) error {
+	for _, partial := range noted {
+		for _, table := range schema.Tables {
+			if partial.Object.Kind == readscope.Tables && table.Name == partial.Object.Name && !isCleanupTableType(table.Type) {
+				return partial.Unwritable(readscope.LeaveOutWith(ctx, nil))
+			}
+		}
+	}
+	return nil
 }
 
 func Execute(ctx context.Context, conn *dbschema.DatabaseConnection, opts Options) (Plan, error) {

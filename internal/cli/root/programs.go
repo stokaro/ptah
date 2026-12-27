@@ -44,7 +44,7 @@ func installProgramPolicy(root *cobra.Command) {
 		if allowed {
 			policy.Mode = execpolicy.RunSelected
 		}
-		cmd.SetContext(execpolicy.With(cmd.Context(), policy))
+		cmd.SetContext(dbcli.WithExcludeAdvice(cmd, execpolicy.With(cmd.Context(), policy)))
 		return nil
 	}
 }

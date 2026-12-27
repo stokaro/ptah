@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planner/featurehost"
+	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/identifiervalidation"
@@ -114,6 +115,8 @@ type BidirectionalSchemaPlan struct {
 	Policy        BidirectionalPlanPolicy
 	Forward       SchemaDirectionPlan
 	Reverse       SchemaDirectionPlan
+	// notRestored names the changes that need a manual rollback.
+	notRestored []string
 }
 
 // BidirectionalSchemaPlanOptions contains the complete state needed to plan a
@@ -157,7 +160,9 @@ type BidirectionalSchemaPlanOptions struct {
 // [ptah.run/core/ptaherr.ErrInvalidSchemaDiff]: the rollback would have no
 // definition to create it again from. A removed materialized view with an
 // explicitly unread setting fails with [ptah.run/core/ptaherr.ErrUnsupportedFeature]:
-// its rollback could not restore the view's storage or other attached setting.
+// its rollback could not restore the view's storage or other attached setting. A
+// view whose query ClickHouse returns with a part hidden stays out of the
+// rollback, which says so, and the run's diagnostics say it too.
 func PlanBidirectionalSchemaDiff(
 	ctx context.Context,
 	opts BidirectionalSchemaPlanOptions,
@@ -231,6 +236,7 @@ func PlanBidirectionalSchemaDiff(
 		return nil, err
 	}
 	plan.CurrentSchema = current
+	reportNotRestored(rundiag.Stream(ctx), plan.notRestored)
 	return plan, nil
 }
 
@@ -271,6 +277,10 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := reverseTablePreparation(ctx, reversible, reverseDiff, prior, dialect, opts.Runtime); err != nil {
 		return nil, fmt.Errorf("reverse table preparation: %w", err)
 	}
+	notRestored := withoutHiddenViews(reverseDiff, dialect)
+	if err := refuseIncompleteViewRollback(reverseDiff, opts.CurrentSchema, dialect); err != nil {
+		return nil, err
+	}
 
 	forwardOpts := planext.Options{
 		Capabilities:            caps,
@@ -293,6 +303,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err != nil {
 		return nil, fmt.Errorf("error planning forward migration: %w", err)
 	}
+	notRestored = append(notRestored, withoutDroppedExpressions(reverseDiff, forwardNodes)...)
 	if err := addMySQLFamilyForeignKeyBackingIndexRemovals(
 		reverseDiff,
 		opts.Diff,
@@ -377,14 +388,20 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err != nil {
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}
+	reverseNodes, masked, err := withoutMaskedNodes(ctx, opts.Runtime, reverseNodes, reverseDiff, opts.CurrentSchema, dialect, caps)
+	if err != nil {
+		return nil, fmt.Errorf("error planning reverse migration: %w", err)
+	}
+	notRestored = append(notRestored, masked...)
 	if opts.Policy.Shape == planext.StatementShapeCatalog {
 		// Here rather than in the planner, because what makes a rollback's statements free
 		// to move is what the forward plan wrote.
 		reverseNodes = alignRollbackWithRenames(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
-	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, reverseNodes)
+	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, warningNotes(notRestored), reverseNodes)
 
 	return &BidirectionalSchemaPlan{
+		notRestored:   notRestored,
 		PriorSchema:   prior,
 		Dialect:       dialect,
 		Capabilities:  caps,

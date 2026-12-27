@@ -154,6 +154,10 @@ See
 [the Atlas-compatible schema commands](../../atlas/schema-commands/#a-schema-limited-run-refuses-a-multi-schema-hcl-desired-state)
 for the message and the flag it names.
 
+For descending expression indexes, set `desc = true` in the `on` block.
+On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
+`expr = "lower(name) DESC"` as the key direction.
+
 ## Supported object subset
 
 | Object | Supported shape |

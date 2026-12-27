@@ -116,3 +116,19 @@ func TestCompare_ForeignKeyRestrictIsRealOnPostgres(t *testing.T) {
 			qt.Commentf("%s RESTRICT == NO ACTION must be a no-op; got %+v", dialect, mysqlDiff))
 	}
 }
+
+// TestCompare_ForeignKeyRestrictIsNoActionOnOracle keeps a key that declares
+// RESTRICT. Oracle has no word for it and reports the rule of a key without an
+// action as NO ACTION, so the key held is the one declared. The columns of the
+// fixture have the types of another engine, so the test reads the keys alone.
+func TestCompare_ForeignKeyRestrictIsNoActionOnOracle(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+
+	kept := must.Must(schemadiff.CompareWithDialect(t.Context(), exportsSchema("RESTRICT"), exportsDBSchema("NO ACTION"), "oracle", runtime))
+	changed := must.Must(schemadiff.CompareWithDialect(t.Context(), exportsSchema("CASCADE"), exportsDBSchema("NO ACTION"), "oracle", runtime))
+
+	c.Assert(kept.ConstraintsAdded, qt.HasLen, 0)
+	c.Assert(kept.ConstraintsRemoved, qt.HasLen, 0)
+	c.Assert(changed.ConstraintsAdded.Names(), qt.DeepEquals, []string{"fk_export_file"})
+}

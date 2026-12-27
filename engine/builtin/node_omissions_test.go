@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -378,4 +379,27 @@ func TestGetOrderedCreateStatementsReportingOmissions_ASchemaDeclaringNoneOfThis
 			}
 		})
 	}
+}
+
+// TestGetOrderedCreateStatementsReportingOmissions_NamesWhatSQLServerHasNoWordFor
+// pins the two declarations the SQL Server renderer answers with a comment: a
+// privilege T-SQL does not have, and the owner of a sequence. The comment
+// reaches a reader of the SQL, and the record is what a run that must lose
+// nothing reads. A privilege beside it that T-SQL has is granted.
+func TestGetOrderedCreateStatementsReportingOmissions_NamesWhatSQLServerHasNoWordFor(t *testing.T) {
+	c := qt.New(t)
+	database := nodeSchema()
+	database.Roles = []schemamodel.Role{{Name: "app"}}
+	database.Grants = []schemamodel.Grant{{Role: "app", OnSchema: "dbo", Privileges: []string{"USAGE", "EXECUTE"}}}
+	database.Sequences = []schemamodel.Sequence{{Name: "s", OwnedBy: "docs.id"}}
+
+	statements, omissions, err := builtin.GetOrderedCreateStatementsReportingOmissions(
+		database, platform.SQLServer, capability.ForDialect(platform.SQLServer))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(omissions, qt.DeepEquals, []renderer.Omission{
+		{Dialect: platform.SQLServer, Reason: "unsupported", Kind: "grant", Name: "USAGE ON SCHEMA::[dbo] TO [app]", Commented: true},
+		{Dialect: platform.SQLServer, Reason: "unsupported", Kind: "sequence", Name: "s", Property: "OWNED BY", Detail: "docs.id", Commented: true},
+	})
+	c.Assert(strings.Join(statements, "\n"), qt.Contains, "GRANT EXECUTE ON SCHEMA::[dbo] TO [app]")
 }

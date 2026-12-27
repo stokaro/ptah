@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -168,7 +169,8 @@ func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.F
 // MOVE ONLINE` and of an index as `ALTER INDEX ... REBUILD ONLINE`, each with
 // a note that the statement rewrites the object. An index the common plan
 // drops and creates again is created with its declared attributes, so its
-// change contributes nothing. It accounts for the attributes of every other
+// change contributes nothing. On a server that rebuilds and moves offline alone
+// ([capability.OfflineRebuildsOnly]) a change is refused. It accounts for the attributes of every other
 // table through the common table operations: CREATE TABLE and CREATE INDEX
 // write them, and DROP TABLE removes them. Invalid batches or cancellation
 // return no executable prefix; a change it cannot plan is a completed
@@ -240,9 +242,6 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, posi
 		plan.Strategy = "the rebuilt table and its indexes are created with their declared physical attributes"
 		return contribution, plan, nil
 	}
-	operation := &Reorganize{Change: *change.Copy()}
-	payload := featureplan.Operation{Role: ast.AlterExtension, Payload: operation}
-	var effects []plangraph.Effect
 	if record.Subject.Kind == objectidentity.KindIndex {
 		recreated, err := commonRecreates(request, record.Subject)
 		if err != nil {
@@ -252,6 +251,14 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, posi
 			plan.Strategy = "the common plan creates the index again with its declared physical attributes"
 			return contribution, plan, nil
 		}
+	}
+	if request.Capabilities.Has(capability.OfflineRebuildsOnly) {
+		return contribution, plan, offlineOnly(record.Subject, change)
+	}
+	operation := &Reorganize{Change: *change.Copy()}
+	payload := featureplan.Operation{Role: ast.AlterExtension, Payload: operation}
+	var effects []plangraph.Effect
+	if record.Subject.Kind == objectidentity.KindIndex {
 		// An Oracle index is named in its schema, so ALTER INDEX stands
 		// alone and needs no captured table.
 		operation.Schema, operation.Index = record.Subject.Schema.Authored(), record.Subject.Name.Source
@@ -279,6 +286,17 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, posi
 	}}
 	plan.Steps = []plangraph.StepID{id}
 	return contribution, plan, nil
+}
+
+// offlineOnly refuses a change on a server that has no online form of the
+// statement Ptah plans. The offline forms stop writes for as long as they run,
+// and a table moved offline leaves its indexes unusable, so Ptah does not
+// write them on its own.
+func offlineOnly(subject objectidentity.ID, change *Change) error {
+	return fmt.Errorf("%w: Oracle physical attributes of %s: the declaration gives it %s and the database holds it with %s; "+
+		"Ptah changes them online alone, and this server has no online rebuild: its V$OPTION reports Online Index Build as FALSE; "+
+		"declare %s, or change the object by hand",
+		ptaherr.ErrUnsupportedFeature, subject.Path(), Clause(change.After), Clause(change.Before), Clause(change.Before))
 }
 
 // capturedTable finds the captured table that is subject or declares it, and

@@ -57,6 +57,38 @@ func TestForeignKeyDeclarationsOf_CarriesTheMatchType(t *testing.T) {
 	c.Assert(declarationMatches(declarations), qt.DeepEquals, map[string]string{"fk_c_p_id": "FULL", "c_q_fkey": "PARTIAL"})
 }
 
+// TestForeignKeyDeclarationsOf_CarriesTheDeferral keeps the deferral and the
+// enforcement of a key on a column, on the table, and on the table itself,
+// for the key a plan puts back around a change to one of its columns.
+func TestForeignKeyDeclarationsOf_CarriesTheDeferral(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "P", Name: "p", PrimaryKey: []string{"id"}}, {StructName: "C", Name: "c", PrimaryKey: []string{"id"}}},
+		Fields: []schemamodel.Field{
+			{StructName: "P", Name: "id", Type: "integer", Primary: true},
+			{StructName: "C", Name: "id", Type: "integer", Primary: true},
+			{StructName: "C", Name: "p_id", Type: "integer", Foreign: "p(id)", Deferrable: true, Initially: "deferred", ForeignKeyNotEnforced: true},
+			{StructName: "C", Name: "q_id", Type: "integer"},
+		},
+		Constraints: []schemamodel.Constraint{{StructName: "C", Table: "c", Name: "c_q_fkey", Type: "FOREIGN KEY", Columns: []string{"q_id"},
+			ForeignTable: "p", ForeignColumn: "id", Deferrable: true, Initially: "immediate", NotEnforced: true}},
+		SelfReferencingForeignKeys: map[string][]schemamodel.SelfReferencingFK{"p": {{FieldName: "parent", Foreign: "p(id)", ForeignKeyName: "p_self",
+			Match: "FULL", Deferrable: true, Initially: "deferred", NotEnforced: true}}},
+	}
+
+	declarations := difftypes.ForeignKeyDeclarationsOf(database)
+
+	carried := make(map[string]difftypes.ForeignKeyDeclaration, len(declarations))
+	for _, key := range declarations {
+		carried[key.Name] = difftypes.ForeignKeyDeclaration{Match: key.Match, Deferrable: key.Deferrable, Initially: key.Initially, NotEnforced: key.NotEnforced}
+	}
+	c.Assert(carried, qt.DeepEquals, map[string]difftypes.ForeignKeyDeclaration{
+		"fk_c_p_id": {Deferrable: true, Initially: "deferred", NotEnforced: true},
+		"c_q_fkey":  {Deferrable: true, Initially: "immediate", NotEnforced: true},
+		"p_self":    {Match: "FULL", Deferrable: true, Initially: "deferred", NotEnforced: true},
+	})
+}
+
 func declarationMatches(declarations []difftypes.ForeignKeyDeclaration) map[string]string {
 	matches := make(map[string]string, len(declarations))
 	for _, declaration := range declarations {

@@ -17,6 +17,12 @@ type UnmodeledObject struct {
 	// the object out with it. It is empty on an object of its own, which a
 	// selection names by Kind and Name.
 	Table string `json:"table,omitempty"`
+	// PropertyOf is the kind of the object Name, in the word a selection uses
+	// for it, such as "sequence", on a record of a property of that object
+	// which Ptah does not model. A selection that leaves the object out leaves
+	// the record out with it. It is empty on a record of an object of its own,
+	// and on a property of a table, which names Table.
+	PropertyOf string `json:"property_of,omitempty"`
 	// Reason says why nothing compares the object, in the reader's words: one
 	// line, which a report prints after its name.
 	Reason string `json:"reason"`

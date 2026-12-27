@@ -63,18 +63,6 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			"--   If this body is PL/SQL, declare language=\"plsql\" or no language.")
 		return nil
 	}
-	// A parameter default is accepted by the engine and then invisible to
-	// everyone. ALL_ARGUMENTS reports DEFAULTED = 'Y' and never the value, so
-	// the reader cannot see it, and a routine created with one would be
-	// reported as differing from its own declaration on every run. Naming it
-	// and creating nothing is the only answer that does not lie.
-	if oracleroutine.ParameterCarriesDefault(node.Parameters) {
-		r.w.WriteLinef(
-			"-- ORACLE: %s %q declares a parameter default, which the catalog does not "+
-				"report back, so it would be replanned on every run; it is not created.",
-			routineWord(node), node.Name)
-		return nil
-	}
 	determinism, err := oracleroutine.DeterminismClause(node.Volatility)
 	if err != nil {
 		return unsupportedFeaturef("CREATE FUNCTION %s: %s", node.Name, err)

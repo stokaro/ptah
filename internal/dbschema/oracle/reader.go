@@ -10,8 +10,9 @@
 // DATA_DEFAULT_VC and no DOMAIN_NAME -- both answer ORA-00904 -- while 23.26 has
 // them. A reader written against the newer catalog fails on the older line at
 // its very first column query, so the LONG column DATA_DEFAULT is what is read
-// here. View text and CHECK conditions are read as LONG as well: the
-// companion VARCHAR2 columns truncate definitions beyond 4000 bytes.
+// here. SEARCH_CONDITION_VC and TEXT_VC exist on both, and hold the first 4000
+// bytes of the LONG column beside them, so a text is read from the LONG and the
+// shorter column serves a filter alone.
 package oracle
 
 import (
@@ -37,7 +38,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
-	"ptah.run/internal/viewcolumns"
+	"ptah.run/internal/viewcheck"
 )
 
 // Reader reads schema information from Oracle databases.
@@ -101,8 +102,8 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // keeps that account: a foreign key to its table, and a synonym for its
 // object.
 //
-// A read marked [readscope.Snapshot] that could not read the roles and their
-// grants refuses rather than describing the schema without them
+// A read marked [readscope.Snapshot] refuses a schema with unread objects or
+// properties, including roles and grants the account cannot read
 // ([readscope.SnapshotIncomplete]).
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	schema, err := r.readSchema(ctx)
@@ -115,9 +116,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	return schema, nil
 }
 
-// snapshotRefusal refuses a read whose roles and grants the data dictionary
-// would not show the account: DBA_ROLES needs a privileged account
-// ([Reader.readRolesInto]).
+// snapshotRefusal lists every part of the schema that a snapshot would omit.
 func snapshotRefusal(schema *catalog.Database) error {
 	var parts []readscope.UnreadPart
 	if record, ok := schema.NotDescribed.Limit(coverage.Role); ok && record.Reason == coverage.NotInspected {
@@ -131,6 +130,9 @@ func snapshotRefusal(schema *catalog.Database) error {
 	for _, table := range schema.UnreadTables {
 		parts = append(parts, readscope.UnreadPart{Part: table.Identity.String(), Reason: table.Reason})
 	}
+	for _, view := range schema.UnreadViews {
+		parts = append(parts, readscope.UnreadPart{Part: "view " + view.Name, Reason: view.Reason})
+	}
 	return readscope.SnapshotIncomplete("oracle", parts)
 }
 
@@ -143,12 +145,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		StoredNames: true,
 	}
 
-	reportedTables, err := r.readTables(ctx)
+	tables, undescribed, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
-	schema.Tables = reportedTables.tables
-	schema.UnreadTables = reportedTables.unread
+	schema.Tables = tables
 
 	constraints, generatedKeys, err := r.readConstraints(ctx)
 	if err != nil {
@@ -175,33 +176,38 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = onlyDescribedTableObjects(schema)
+	schema = withoutTables(schema, r.schema, undescribed.kept, catalog.UnreadTable{Reason: keptTableReason, Kept: true})
+	schema = withoutTables(schema, r.schema, undescribed.temporary, catalog.UnreadTable{Reason: globalTemporaryReason})
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
 
-	sequences, err := r.readSequences(ctx, schema)
+	sequences, err := r.readSequences(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read sequences: %w", err)
 	}
 	schema.Sequences = sequences
 
-	views, unreadViews, err := r.readViews(ctx, reportedTables.columns)
+	views, unreadViews, err := r.readViews(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read views: %w", err)
 	}
 	schema.Views = views
 	schema.UnreadViews = unreadViews
 
-	matViews, err := r.readMaterializedViews(ctx, schema)
+	matViews, err := r.readMaterializedViews(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read materialized views: %w", err)
 	}
 	schema.MatViews = matViews
+	if err := r.nameViewColumns(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read view columns: %w", err)
+	}
 
 	if err := r.readTriggers(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read triggers: %w", err)
 	}
+
 	keepDescribedOracleTriggers(schema)
 
 	if err := r.readSynonyms(ctx, schema); err != nil {
@@ -211,6 +217,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
+	markUndescribedGrants(schema, slices.Concat(undescribed.temporary, undescribed.kept))
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -227,19 +234,12 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		}
 	}
 
-	// One read serves both keys, because one catalog row serves both objects:
-	// ALL_PROCEDURES tells a function from a procedure by OBJECT_TYPE, and
-	// asking for one kind and not the other would mean a second query for the
-	// same view. A target declaring neither key is not asked at all.
-	if r.caps.Has(capability.Functions) || r.caps.Has(capability.Procedures) {
-		functions, err := r.readFunctions(ctx, schema)
-		if err != nil {
-			return nil, fmt.Errorf("oracle: read functions: %w", err)
-		}
-		schema.Functions = functions
+	if err := r.readRoutines(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read functions: %w", err)
 	}
-
-	keepUnmodeledOracleGrants(schema)
+	if err := r.readUnmodeledProperties(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read unmodeled properties: %w", err)
+	}
 
 	stated, err := r.readStatedNotNull(ctx)
 	if err != nil {
@@ -248,6 +248,28 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	markKeyColumns(schema, stated)
 	schema.Constraints = withoutGeneratedKeys(schema.Constraints, generatedKeys)
 	return schema, nil
+}
+
+// readRoutines reads the functions and procedures into schema, and records the
+// clauses it does not describe.
+//
+// One read serves both keys, because one catalog row serves both objects:
+// ALL_PROCEDURES tells a function from a procedure by OBJECT_TYPE, and asking
+// for one kind and not the other would mean a second query for the same view.
+// A target declaring neither key is not asked at all.
+func (r *Reader) readRoutines(ctx context.Context, schema *catalog.Database) error {
+	if !r.caps.Has(capability.Functions) && !r.caps.Has(capability.Procedures) {
+		return nil
+	}
+	functions, unmodeled, err := r.readFunctions(ctx)
+	if err != nil {
+		return err
+	}
+	schema.Functions = functions
+	if !readscope.IsAuthored(ctx) {
+		schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
+	}
+	return nil
 }
 
 // carriedOnColumns reports whether a key is left to the flags of its columns
@@ -301,116 +323,122 @@ func isLockTable(table string) bool {
 }
 
 const tableQuery = `
-SELECT t.table_name, NVL(c.comments, ' '),
-       CASE
-         WHEN t.temporary = 'Y' THEN 'Y'
-         WHEN t.partitioned = 'YES' THEN 'a partitioned table'
-         WHEN t.iot_type = 'IOT' THEN 'an index-organized table'
-         WHEN EXISTS (SELECT 1 FROM all_external_tables et
-                      WHERE et.owner = t.owner AND et.table_name = t.table_name)
-           THEN 'an external table'
-         WHEN EXISTS (SELECT 1 FROM all_tab_cols tc
-                      WHERE tc.owner = t.owner AND tc.table_name = t.table_name
-                        AND tc.user_generated = 'YES' AND tc.hidden_column = 'YES')
-           THEN 'an invisible column'
-         WHEN EXISTS (SELECT 1 FROM all_tab_cols tc
-                      WHERE tc.owner = t.owner AND tc.table_name = t.table_name
-                        AND tc.default_on_null = 'YES' AND tc.identity_column = 'NO')
-           THEN 'a DEFAULT ON NULL column'
-         WHEN EXISTS (SELECT 1 FROM all_indexes i
-                      WHERE i.table_owner = t.owner AND i.table_name = t.table_name
-                        AND i.index_type IN ('BITMAP', 'FUNCTION-BASED BITMAP'))
-           THEN 'a bitmap index'
-         ELSE 'N'
-       END
+SELECT t.table_name, NVL(c.comments, ' '), t.temporary,
+       CASE WHEN ` + builtindialects.OracleKeptTable + ` THEN 'Y' ELSE 'N' END
 FROM all_tables t
 LEFT JOIN all_tab_comments c
        ON c.owner = t.owner AND c.table_name = t.table_name
 WHERE t.owner = :1
-  AND t.dropped = 'NO'` + builtindialects.OracleStandaloneTablePredicate + `
+  AND NOT ` + builtindialects.OracleViewContainer + `
+  AND t.dropped = 'NO'
 ORDER BY t.table_name`
 
-// tableRead also holds view column names, returned by the same column query.
-type tableRead struct {
-	tables  []catalog.Table
-	unread  []catalog.UnreadTable
-	columns map[string][]catalog.Column
+// tableKinds names the tables of ALL_TABLES the read does not describe.
+type tableKinds struct {
+	// temporary are the global temporary tables, which ALL_TABLES lists with
+	// TEMPORARY 'Y'; see [globalTemporaryReason].
+	temporary []string
+	// kept are the tables Oracle keeps for another object of the schema
+	// ([builtindialects.OracleKeptTable]). They come and go with that object, so the read
+	// leaves them out with their indexes and constraints.
+	kept []string
 }
 
-func (r *Reader) readTables(ctx context.Context) (tableRead, error) {
+// readTables reads the schema's tables with their columns, and names the ones
+// among them that the read does not describe. A table Oracle keeps for another
+// object is only named.
+func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, tableKinds, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
-		return tableRead{}, err
+		return nil, tableKinds{}, err
 	}
 	defer rows.Close()
 
-	semantics := identifier.ForDialect(platform.Oracle)
-	semantics.DefaultSchema = r.schema
-	builder := objectidentity.NewBuilder(semantics)
-	var read tableRead
+	var tables []catalog.Table
+	var kinds tableKinds
 	for rows.Next() {
 		var table catalog.Table
-		var comment, option string
-		if err := rows.Scan(&table.Name, &comment, &option); err != nil {
-			return tableRead{}, err
+		var comment, isTemporary, isKept string
+		if err := rows.Scan(&table.Name, &comment, &isTemporary, &isKept); err != nil {
+			return nil, tableKinds{}, err
 		}
-		if option != "N" {
-			read.unread = append(read.unread, catalog.UnreadTable{
-				Identity: builder.TablePartsVerbatim("", table.Name),
-				Reason:   unmodeledTableReason(option),
-			})
+		if isKept == "Y" {
+			kinds.kept = append(kinds.kept, table.Name)
 			continue
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
-		read.tables = append(read.tables, table)
+		tables = append(tables, table)
+		if isTemporary == "Y" {
+			kinds.temporary = append(kinds.temporary, table.Name)
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return tableRead{}, err
+		return nil, tableKinds{}, err
 	}
 
-	read.columns, err = r.readColumns(ctx)
+	columns, err := r.readColumns(ctx)
 	if err != nil {
-		return tableRead{}, err
+		return nil, tableKinds{}, err
 	}
-	for i := range read.tables {
-		read.tables[i].Columns = read.columns[read.tables[i].Name]
+	for i := range tables {
+		tables[i].Columns = columns[tables[i].Name]
 	}
-	return read, nil
+	return tables, kinds, nil
 }
 
-func unmodeledTableReason(option string) string {
-	if option == "Y" {
-		return "a global temporary table, whose definition Oracle keeps in the schema and whose " +
-			"rows belong to each session; Ptah does not model such a table"
+// globalTemporaryReason is what a report prints after the name of a global
+// temporary table the read leaves out.
+//
+// Measured on Oracle 23.26.4: ALL_TABLES lists a table CREATE GLOBAL
+// TEMPORARY TABLE created with TEMPORARY 'Y' and DURATION SYS$SESSION or
+// SYS$TRANSACTION. Ptah renders no such table and a schema file cannot
+// declare one. Described as a table, `ptah db read` prints it as a plain
+// CREATE TABLE, which creates a permanent table, and a declared permanent
+// table of its name compares equal to it.
+const globalTemporaryReason = "a global temporary table, whose definition Oracle keeps in the schema and whose " +
+	"rows belong to each session; Ptah does not model such a table"
+
+// keptTableReason is what a report prints after the name of a table the
+// read leaves out as one of [builtindialects.OracleKeptTable].
+const keptTableReason = "a table Oracle keeps for another object, such as a materialized view log, a nested table column " +
+	"or an index; no statement of its own creates it, so a schema does not declare it"
+
+// withoutTables records the tables named names as tables the read found and
+// does not describe, each as record with its identity, and leaves them out of
+// schema with their indexes and constraints. A plan then leaves each alone. A
+// declaration at its name is refused with the reason before a statement runs,
+// or left out with a warning where the table is kept.
+//
+// Each identity is bound to account, the schema the read describes, as the
+// connection binds a name that names no schema. A comparison checks an unread
+// table against that binding, so an identity without the account matches no
+// declaration and is refused as invalid.
+func withoutTables(schema *catalog.Database, account string, names []string, record catalog.UnreadTable) *catalog.Database {
+	if len(names) == 0 {
+		return schema
 	}
-	return "the table has " + option + ", which Ptah does not describe"
+	semantics := identifier.ForDialect(platform.Oracle)
+	semantics.DefaultSchema = account
+	builder := objectidentity.NewBuilder(semantics)
+	for _, name := range names {
+		record.Identity = builder.TablePartsVerbatim("", name)
+		schema.UnreadTables = append(schema.UnreadTables, record)
+	}
+	return revisiontable.WithoutTables(schema, func(table string) bool {
+		return slices.Contains(names, table)
+	})
 }
 
-// onlyDescribedTableObjects removes indexes and constraints of a table that
-// the table catalog excluded, such as a view log or a nested collection.
-func onlyDescribedTableObjects(schema *catalog.Database) *catalog.Database {
-	described := make(map[string]bool, len(schema.Tables))
-	for _, table := range schema.Tables {
-		described[table.Name] = true
-	}
-	return revisiontable.WithoutTables(schema, func(name string) bool { return !described[name] })
-}
-
-// keepUnmodeledOracleGrants prevents a comparison from revoking privileges
-// on an object that the catalog reports but cannot describe.
-func keepUnmodeledOracleGrants(schema *catalog.Database) {
-	type objectKey struct{ kind, name string }
-	unread := make(map[objectKey]bool, len(schema.UnreadTables)+len(schema.UnmodeledObjects))
-	for _, table := range schema.UnreadTables {
-		unread[objectKey{"TABLE", table.Identity.Name.Source}] = true
-	}
-	for _, object := range schema.UnmodeledObjects {
-		unread[objectKey{strings.ToUpper(object.Kind), object.Name}] = true
-	}
+// markUndescribedGrants marks a grant on one of tables, which the read leaves
+// out, as a grant on an object the read does not describe. Unmarked, a grant
+// on such a table that the declaration leaves out is planned as a REVOKE,
+// although the declaration cannot name the table at all: one on a global
+// temporary table, or on the log a remote materialized view refreshes from.
+func markUndescribedGrants(schema *catalog.Database, tables []string) {
 	for i := range schema.Grants {
 		grant := &schema.Grants[i]
-		if unread[objectKey{grant.ObjectType, grant.ObjectName}] {
+		if grant.ObjectType == "TABLE" && slices.Contains(tables, grant.ObjectName) {
 			grant.UndescribedObject = true
 		}
 	}
@@ -578,6 +606,10 @@ const columnNotNullCondition = `NVL(c.search_condition_vc, ' ') = '"' || col.col
 // constraintQuery reads the four constraint kinds Ptah renders. The column
 // already carries its NOT NULL, so including the catalog's duplicate CHECK
 // representation would let the comparison drop the column's constraint.
+//
+// SEARCH_CONDITION is a LONG, so it is selected bare, and the filter reads
+// SEARCH_CONDITION_VC: that column holds the first 4000 bytes of a condition
+// (measured on 23.26), which a NOT NULL never reaches.
 const constraintQuery = `
 SELECT c.constraint_name,
        c.constraint_type,
@@ -941,7 +973,7 @@ func (r *Reader) readIndexes(ctx context.Context, tables []catalog.Table) ([]cat
 		return nil, err
 	}
 
-	columns, err := r.readIndexColumns(ctx, collationsOf(tables))
+	columns, err := r.readIndexColumns(ctx, keyColumnsOf(tables))
 	if err != nil {
 		return nil, err
 	}
@@ -957,25 +989,30 @@ func (r *Reader) readIndexes(ctx context.Context, tables []catalog.Table) ([]cat
 	return indexes, nil
 }
 
-// collationsOf maps each table's column to the collation it compares with, the
-// lookup that tells a key over a collated column from a key a user wrote.
-func collationsOf(tables []catalog.Table) map[string]map[string]string {
-	held := make(map[string]map[string]string, len(tables))
+// keyColumn is what decides how the catalog spells an index key over a column:
+// the collation the column compares with, and whether its type has a time zone.
+type keyColumn struct {
+	collation string
+	timeZone  bool
+}
+
+// keyColumnsOf maps each table to its visible columns, the lookup that tells a
+// key over a column from a key a user wrote.
+func keyColumnsOf(tables []catalog.Table) map[string]map[string]keyColumn {
+	held := make(map[string]map[string]keyColumn, len(tables))
 	for _, table := range tables {
-		columns := make(map[string]string, len(table.Columns))
+		columns := make(map[string]keyColumn, len(table.Columns))
 		for _, column := range table.Columns {
-			columns[column.Name] = column.EffectiveCollate
+			columns[column.Name] = keyColumn{collation: column.EffectiveCollate, timeZone: strings.HasSuffix(column.DataType, "WITH TIME ZONE")}
 		}
 		held[table.Name] = columns
 	}
 	return held
 }
 
-// readIndexColumns reads the key parts of every index. collations is the
-// collation each column of each table compares with, keyed by table and then
-// column name: a key listed under a hidden column is mapped back to the column
-// only when that column holds the sort the key applies.
-func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map[string]string) (map[string][]catalog.IndexPart, error) {
+// readIndexColumns reads the key parts of every index. columns are the visible
+// columns of each table ([keyColumnsOf]).
+func (r *Reader) readIndexColumns(ctx context.Context, columns map[string]map[string]keyColumn) (map[string][]catalog.IndexPart, error) {
 	rows, err := r.db.QueryContext(ctx, indexColumnQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -990,31 +1027,61 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 		if err := rows.Scan(&index, &table, &column, &descend, &position, &expression); err != nil {
 			return nil, err
 		}
-		// A key over a column with a collation is listed under a hidden
-		// column; the key is the column's own when the column holds the sort
-		// the key applies (see oraclecollation.SortKeyColumn). A user's
-		// NLSSORT over a column that holds another collation is a
-		// function-based index like any other.
-		part := catalog.IndexPart{Name: column, Desc: descend == "DESC"}
-		base, sort, sorted := oraclecollation.SortKeyColumn(column, expression.String)
-		text := strings.TrimSpace(expression.String)
-		simple := sqlident.UnquoteDoubleQuoted(text)
-		_, descendingColumn := collations[table][simple]
-		if sorted && strings.EqualFold(collations[table][base], sort) {
-			part.Name = base
-		} else if strings.HasPrefix(column, "SYS_NC") && text != "" {
-			// A function-based key is listed under a hidden column. The
-			// expression is what the key is, and a part carries one or the
-			// other. Oracle also lists a descending column as a hidden key.
-			if part.Desc && descendingColumn {
-				part.Name = simple
-			} else {
-				part.Name, part.Expr = "", r.localExpression(text)
-			}
+		part := r.indexPart(column, strings.TrimSpace(expression.String), columns[table])
+		part.Desc = descend == "DESC"
+		if name, whole := columnOf(part.Expr); whole && part.Desc {
+			part.Name, part.Expr = name, ""
 		}
 		parts[index] = append(parts[index], part)
 	}
 	return parts, rows.Err()
+}
+
+// indexPart is the key the catalog lists under the column listed, with
+// expression where it keeps one.
+//
+// Oracle lists a function-based key under a column it adds to the table for it,
+// SYS_NC00004$, and the expression is what the key is. It lists one by the name
+// of a virtual column where the table has one of the same expression, and by
+// that of an extended statistic, SYS_STU..., where one exists, measured on
+// 23.26.4. Some keys over a column are such expressions too: one over a column
+// with a collation, which sorts by it (see [oraclecollation.SortKeyColumn]), and
+// one over a TIMESTAMP WITH TIME ZONE column, which is SYS_EXTRACT_UTC of it. The
+// key is then the column's own, so a declaration that names the column finds
+// it, and StoredExpr keeps the expression for one that states it. A user's
+// NLSSORT over a column that holds another collation is a function-based index
+// like any other.
+func (r *Reader) indexPart(listed, expression string, columns map[string]keyColumn) catalog.IndexPart {
+	if expression == "" {
+		return catalog.IndexPart{Name: listed}
+	}
+	stored := r.localExpression(expression)
+	if _, visible := columns[listed]; visible || !strings.HasPrefix(listed, "SYS_") {
+		return catalog.IndexPart{Name: listed, StoredExpr: stored}
+	}
+	if base, sort, sorted := oraclecollation.SortKeyColumn(listed, expression); sorted && strings.EqualFold(columns[base].collation, sort) {
+		return catalog.IndexPart{Name: base, StoredExpr: stored}
+	}
+	if argument, ok := strings.CutPrefix(expression, "SYS_EXTRACT_UTC("); ok {
+		if base, whole := columnOf(strings.TrimSuffix(argument, ")")); whole && columns[base].timeZone {
+			return catalog.IndexPart{Name: base, StoredExpr: stored}
+		}
+	}
+	return catalog.IndexPart{Expr: stored}
+}
+
+// columnOf names the column an expression is, where it is one column and
+// nothing else. A descending key is listed under a hidden column whose
+// expression is the column's name in quotes, as in "A", and the key is the
+// column's own. An ascending key over a column is listed under the column, so
+// an ascending one with such an expression was declared as another one: Oracle
+// stores `CASE WHEN 1 = 1 THEN a END` as "A".
+func columnOf(expression string) (name string, ok bool) {
+	quoted := strings.TrimSpace(expression)
+	if len(quoted) < 3 || quoted[0] != '"' || strings.IndexByte(quoted[1:], '"') != len(quoted)-2 {
+		return "", false
+	}
+	return quoted[1 : len(quoted)-1], true
 }
 
 // sequenceQuery lists the sequences a declaration could have written.
@@ -1029,14 +1096,7 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 // ALL_TAB_IDENTITY_COLS.SEQUENCE_NAME names exactly those, which is a fact
 // about ownership rather than the ISEQ$$_ prefix, which is a naming convention.
 const sequenceQuery = `
-SELECT s.sequence_name, s.min_value, s.max_value, s.increment_by,
-	       CASE
-	         WHEN s.order_flag = 'Y' THEN 'ORDER'
-	         WHEN s.session_flag = 'Y' THEN 'SESSION'
-	         WHEN s.scale_flag = 'Y' THEN 'SCALE'
-	         WHEN s.keep_value = 'Y' THEN 'KEEP'
-	         ELSE s.cycle_flag
-	       END, s.cache_size,
+SELECT s.sequence_name, s.min_value, s.max_value, s.increment_by, s.cycle_flag, s.cache_size,
 	       -- Oracle keeps no START WITH. last_number is the next value the
 	       -- sequence will issue, rounded UP to the end of the cached block, so
 	       -- for an unused sequence it IS the declared start and for a used one
@@ -1051,7 +1111,7 @@ WHERE s.sequence_owner = :1
         WHERE i.owner = s.sequence_owner AND i.sequence_name = s.sequence_name)
 ORDER BY s.sequence_name`
 
-func (r *Reader) readSequences(ctx context.Context, schema *catalog.Database) ([]catalog.Sequence, error) {
+func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) {
 	rows, err := r.db.QueryContext(ctx, sequenceQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -1072,10 +1132,6 @@ func (r *Reader) readSequences(ctx context.Context, schema *catalog.Database) ([
 		if err := rows.Scan(&sequence.Name, &minValue, &maxValue, &increment, &cycle, &cache, &lastNumber); err != nil {
 			return nil, err
 		}
-		if cycle != "Y" && cycle != "N" {
-			noteUnsupportedOption(schema, "sequence", sequence.Name, cycle)
-			continue
-		}
 		sequence.MinValue = numberPointer(minValue)
 		sequence.MaxValue = numberPointer(maxValue)
 		sequence.Increment = numberPointer(increment)
@@ -1087,17 +1143,58 @@ func (r *Reader) readSequences(ctx context.Context, schema *catalog.Database) ([
 	return sequences, rows.Err()
 }
 
+// viewQuery reads the views the schema owns. TEXT is a LONG and holds the whole
+// query. TEXT_VC beside it holds the first 4000 bytes, measured on 23.26: a
+// body read from it differs from its declaration on every run, and a rollback
+// written from it creates no view.
 const viewQuery = `
 SELECT v.view_name, v.text
 FROM all_views v
 WHERE v.owner = :1
 ORDER BY v.view_name`
 
+// namedCheckOptionQuery reads the names an author gave the check option of a
+// view, WITH CHECK OPTION CONSTRAINT name. ALL_VIEWS keeps the option in the
+// text and leaves the name out.
+const namedCheckOptionQuery = `
+SELECT v.table_name, v.constraint_name
+FROM all_constraints v
+WHERE v.owner = :1 AND v.constraint_type = 'V' AND v.generated = 'USER NAME'`
+
+// readNamedCheckOptions maps each view whose check option has a name of the
+// author's to that name.
+func (r *Reader) readNamedCheckOptions(ctx context.Context) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx, namedCheckOptionQuery, r.schema)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := make(map[string]string)
+	for rows.Next() {
+		var view, name string
+		if err := rows.Scan(&view, &name); err != nil {
+			return nil, err
+		}
+		names[view] = name
+	}
+	return names, rows.Err()
+}
+
 // readViews reads the views the connected schema owns, each named without the
 // schema, as [Reader.ReadSchemaContext] names every object of the account. The
 // body is the text the author wrote, and a relation it qualifies keeps its
 // schema.
-func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Column) ([]catalog.View, []catalog.UnreadView, error) {
+//
+// The text keeps the check option, which the model holds apart from the query.
+// Left in the body, a view declared with the option differs from the one it
+// created on every run. An option with a name of its own stays in the body,
+// name included, as the SQL parser leaves it there: the model has no place for
+// the name.
+func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, error) {
+	named, err := r.readNamedCheckOptions(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, viewQuery, r.schema)
 	if err != nil {
 		return nil, nil, err
@@ -1112,19 +1209,17 @@ func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Col
 		if err := rows.Scan(&view.Name, &body); err != nil {
 			return nil, nil, err
 		}
-		if strings.TrimSpace(body.String) == "" {
+		view.Body = strings.TrimSpace(body.String)
+		if view.Body == "" {
 			unread = append(unread, catalog.UnreadView{Schema: r.schema, Name: view.Name, Reason: "Oracle returned no view text"})
 			continue
 		}
-		output := columns[view.Name]
-		names := make([]string, len(output))
-		for i, column := range output {
-			names[i] = column.Name
-		}
-		view.Body, err = viewcolumns.WithCatalogNames(body.String, "oracle", names)
-		if err != nil {
-			unread = append(unread, catalog.UnreadView{Schema: r.schema, Name: view.Name, Reason: err.Error()})
-			continue
+		query, withCheck, _ := viewcheck.Split(view.Body, platform.Oracle)
+		switch name := named[view.Name]; {
+		case withCheck && name != "":
+			view.Body += " CONSTRAINT " + sqlident.ModelIdent(platform.Oracle, sqlident.CatalogName(platform.Oracle, name))
+		case withCheck:
+			view.Body, view.CheckOption = query, "CASCADED"
 		}
 		views = append(views, view)
 	}
@@ -1137,19 +1232,12 @@ func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Col
 // expression is of data type CHAR, which is incompatible with expected data
 // type LONG. That is the same shape DATA_DEFAULT has in columnQuery above.
 const matViewQuery = `
-SELECT m.mview_name, m.query,
-       CASE
-         WHEN m.build_mode <> 'IMMEDIATE' THEN 'BUILD ' || m.build_mode
-         WHEN m.refresh_mode <> 'DEMAND' THEN 'REFRESH ON ' || m.refresh_mode
-         WHEN m.refresh_method <> 'FORCE' THEN 'REFRESH ' || m.refresh_method
-         WHEN m.rewrite_enabled = 'Y' THEN 'ENABLE QUERY REWRITE'
-         ELSE ' '
-       END
+SELECT m.mview_name, m.query
 FROM all_mviews m
 WHERE m.owner = :1
 ORDER BY m.mview_name`
 
-func (r *Reader) readMaterializedViews(ctx context.Context, schema *catalog.Database) ([]catalog.MaterializedView, error) {
+func (r *Reader) readMaterializedViews(ctx context.Context) ([]catalog.MaterializedView, error) {
 	rows, err := r.db.QueryContext(ctx, matViewQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -1160,13 +1248,8 @@ func (r *Reader) readMaterializedViews(ctx context.Context, schema *catalog.Data
 	for rows.Next() {
 		var view catalog.MaterializedView
 		var body sql.NullString
-		var option string
-		if err := rows.Scan(&view.Name, &body, &option); err != nil {
+		if err := rows.Scan(&view.Name, &body); err != nil {
 			return nil, err
-		}
-		if strings.TrimSpace(option) != "" {
-			noteUnsupportedOption(schema, "materialized view", view.Name, option)
-			continue
 		}
 		view.Body = strings.TrimSpace(body.String)
 		views = append(views, view)
@@ -1394,18 +1477,23 @@ func intPointer(value sql.NullInt64) *int {
 	return &converted
 }
 
-// defaultPointer trims the trailing newline Oracle stores with a column
-// default.
+// defaultPointer trims what Oracle stores behind a column default: a newline,
+// and the NUL bytes of a default copied from a domain.
 //
 // DATA_DEFAULT is a LONG holding the text exactly as it was parsed, which for
 // `DEFAULT 0` is "0" and for a default written on its own line carries the
 // newline with it. A trailing newline is not part of the expression and would
 // make every comparison against a declared default report a difference.
+//
+// Measured on 23.26.4: a column typed by a domain that an earlier session
+// created holds the domain's default in four times its length, `5` as the 5 and
+// three NUL bytes. Where the session that created the domain creates the table,
+// it holds the text alone.
 func defaultPointer(value sql.NullString) *string {
 	if !value.Valid {
 		return nil
 	}
-	trimmed := strings.TrimSpace(value.String)
+	trimmed := strings.TrimSpace(strings.TrimRight(value.String, "\x00"))
 	if trimmed == "" {
 		return nil
 	}

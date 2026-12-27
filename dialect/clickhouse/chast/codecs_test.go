@@ -92,6 +92,7 @@ func keyOperation() *chast.AlterStorage {
 	return &chast.AlterStorage{Change: chdiff.Table{Before: before, After: after}, Columns: []chast.Column{
 		{Name: "k", Type: "Int32", Comment: "key", Codec: "Delta, ZSTD(3)"},
 		{Name: "note", Type: "String", Value: "EPHEMERAL", Expression: "'n'", TTL: "ts + INTERVAL 1 DAY"},
+		{Name: "raw", Type: "String", Value: "EPHEMERAL"},
 	}}
 }
 
@@ -147,6 +148,7 @@ func TestStorageCodecRefusesMalformedColumnLists(t *testing.T) {
 		`{"change":` + change + `,"columns":[]}`,
 		`{"change":` + change + `,"columns":null}`,
 		`{"change":` + change + `,"columns":[{"name":"k","type":"Int32","codec":" ZSTD "}]}`,
+		`{"change":` + change + `,"columns":[{"name":"k","type":"Int32","statistics":"tdigest"}]}`,
 	} {
 		t.Run(data, func(t *testing.T) {
 			c := qt.New(t)
