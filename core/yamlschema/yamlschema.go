@@ -604,11 +604,11 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 	}
 	// Once every owner has declared what it reads, each narrows the claim
 	// by what the document declares of its models.
-	coverage, err := owners.Cover(db.FeatureCoverage, db.FeatureObjects)
+	ownerCoverage, err := owners.Cover(db.FeatureCoverage, db.FeatureObjects)
 	if err != nil {
 		return nil, err
 	}
-	db.FeatureCoverage = coverage
+	db.FeatureCoverage = ownerCoverage
 	if err := d.addRoles(db, owners); err != nil {
 		return nil, err
 	}
