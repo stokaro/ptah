@@ -150,21 +150,8 @@ func RefuseStatements(statements []string, current *catalog.Database, info catal
 					}
 				}
 			}
-			if len(tables) == 0 {
-				continue
-			}
-			drops, err := droppedTables(statement, info)
-			if err != nil {
+			if err := refuseTableDrops(statement, info, tables); err != nil {
 				return err
-			}
-			for _, dropped := range drops {
-				for _, table := range tables {
-					if sameTable(semantics, info.Schema, dropped, table.ref) {
-						return &RefusalError{Removal: difftypes.BlockedRemoval{
-							Kind: difftypes.BlockedTable, Name: table.name, BlockedBy: table.blocker,
-						}}
-					}
-				}
 			}
 		}
 	}
@@ -268,4 +255,24 @@ func droppedSchema(statement string, info catalog.ServerInfo) (string, bool) {
 	}
 	ref, ok := tableref.Parse(tokens[name].Value)
 	return ref.Name, ok && !ref.Qualified
+}
+
+func refuseTableDrops(statement string, info catalog.ServerInfo, tables []blockedTable) error {
+	if len(tables) == 0 {
+		return nil
+	}
+	drops, err := droppedTables(statement, info)
+	if err != nil {
+		return err
+	}
+	for _, dropped := range drops {
+		for _, table := range tables {
+			if sameTable(info.IdentifierSemantics, info.Schema, dropped, table.ref) {
+				return &RefusalError{Removal: difftypes.BlockedRemoval{
+					Kind: difftypes.BlockedTable, Name: table.name, BlockedBy: table.blocker,
+				}}
+			}
+		}
+	}
+	return nil
 }

@@ -1,8 +1,9 @@
 package builtin_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"

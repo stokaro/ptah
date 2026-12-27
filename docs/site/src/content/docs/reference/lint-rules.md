@@ -713,7 +713,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `online/unproven` | the statement is outside the set measured to take no lock that conflicts with reads and writes: on PostgreSQL it is unmeasured, and on MySQL and MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse | both | — |
 | `rewrite/add-stored-generated-column` | adding a STORED generated column computes and stores a value for every row; on MySQL and MariaDB it copies the table and blocks writes | both | `MY140`, `PG309` |
 | `rewrite/alter-column-type` | a column type change the engine cannot apply in place rewrites the table: PostgreSQL rewrites it and its indexes when it cannot prove the change safe, and InnoDB copies it and blocks writes | both | `MY130`, `PG301` |
-| `rewrite/in-place-column-change` | a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place. Moving a column can rebuild the table. Dropping AUTO_INCREMENT or a generated expression rules out this finding | both | — |
+| `rewrite/in-place-column-change` | a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place. A move can rebuild. Excludes removed AUTO_INCREMENT and generated expressions | both | — |
 
 </div>
 

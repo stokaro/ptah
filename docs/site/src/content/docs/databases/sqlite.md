@@ -17,16 +17,10 @@ owns:
   - dialect-sqlite
 ---
 
-SQLite is the engine to reach for when you want Ptah without a database
-daemon: the quick start, most documentation examples, and the declarative
-test runner's default databases all use it. Ptah uses a pure-Go driver, so no
-CGO is required. SQLite's migration semantics differ deliberately from the
-server engines — this page covers what renders natively and which changes
-require a table rebuild.
+Ptah uses a pure-Go SQLite driver. You can run the examples without CGO or a
+database server.
 
 ## URLs
-
-These URL forms are accepted:
 
 ```bash
 sqlite://relative.db
@@ -43,24 +37,18 @@ be percent-encoded without changing the selected file.
 Use `sqlite://app.db?mode=ro` to prevent writes or `mode=rw` to open an
 existing file without creating it. SQLite URI options also work on plain paths.
 
-Ptah adds `_pragma=foreign_keys(1)` unless the URL already supplies a
-`foreign_keys` pragma, so declared foreign keys are enforced by default.
-An in-memory database, `sqlite://:memory:` or a URL with `mode=memory`, is
-held on one open connection, because a second connection to a private
-in-memory database opens a new, empty one. So is a `file:` URI with no name,
-such as `sqlite:file:?cache=shared`, which SQLite opens as a temporary database
-of its own for each connection. A database file is read through a
-pool of connections, and the pragmas the URL names apply to each of them.
+Ptah adds `_pragma=foreign_keys(1)` unless you supply a `foreign_keys` pragma.
+File databases use a connection pool. Each connection gets the URL's pragmas.
 
-Two in-memory databases are one database only when both URLs open one
-shared-cache name, such as `sqlite:file:memdb1?mode=memory&cache=shared` twice.
-Any other in-memory database is private to its connection, so two opens of
-`sqlite://dev?mode=memory` are two databases. A dev database in memory beside a
-target in memory is therefore accepted, and a dev URL that opens the target's
-shared-cache name is refused, as one that names the target's file is. SQLite
-applies the last value of a parameter given twice, so `cache` is read by its
-last value; a URL that gives `mode` twice is refused as an invalid SQLite
-database URL.
+Ptah keeps one connection open for `sqlite://:memory:`, `mode=memory` and
+unnamed temporary databases such as `sqlite:file:?cache=shared`. Each new
+connection would open a separate database.
+
+Two in-memory URLs share a database only if both use the same shared-cache
+name, as in `sqlite:file:memdb1?mode=memory&cache=shared`. Ptah refuses a dev
+URL that shares the target's name and cache or opens its file. Opening
+`sqlite://dev?mode=memory` twice gives two private databases. SQLite uses
+the last `cache` value. Ptah refuses a repeated `mode`.
 
 ## What renders natively
 

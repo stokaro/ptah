@@ -1629,7 +1629,9 @@ on the dev database: Ptah resets the dev database, recreates the target's
 introspected current schema on it, and executes the ordered plan statements —
 including SQL edited through `--edit` — under the same transaction mode as the
 target apply. A failed rehearsal refuses the apply and leaves the target
-unchanged. A dry run also rehearses the plan. Before returning from a dry run
+unchanged. A dry run also rehearses the plan.
+
+Before returning from a dry run
 or asking for approval, Ptah checks the statements against the target connection.
 For example, the role connected to the dev database may be able to transfer
 view ownership even when the target role cannot. The target checks apply to

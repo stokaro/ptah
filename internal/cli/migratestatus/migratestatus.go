@@ -260,7 +260,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   cliobs.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.logFormat, opts.jsonOutput),
+		LogWriter:   cliobs.OutputMode{LogFormat: opts.logFormat, JSONDocument: opts.jsonOutput}.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return err

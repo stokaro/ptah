@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlsafety"
 )
 
 // AlterTarget is the parsed target of an ALTER TABLE statement.
@@ -22,14 +23,27 @@ type AlterTarget struct {
 // ParseAlterTable reads the target of an ALTER TABLE and keeps the original
 // text of its clause, including executable comments.
 func ParseAlterTable(stmt string) (AlterTarget, bool) {
-	target, _ := alterTable(stmt)
+	target, _ := alterTable(stmt, "mysql")
 	return target, target.Table != ""
 }
 
 // alterTable reports whether the statement starts with ALTER TABLE even if
 // its target is unreadable. A tool directive must refuse that case.
-func alterTable(stmt string) (AlterTarget, bool) {
-	lex := lexer.NewLexerWithOptions(stmt, dialectlexer.Options("mariadb"))
+func alterTable(stmt, dialect string) (AlterTarget, bool) {
+	target, alter := readAlterTarget(stmt, dialect)
+	// A server version can activate a different target inside a comment.
+	// Keep executable text in the clause, but never choose a table on a guess.
+	if strings.Contains(stmt, "/*!") || strings.Contains(stmt, "/*M!") {
+		expanded, executes := readAlterTarget(sqlsafety.SQLForAssessment(stmt, dialect), dialect)
+		if alter != executes || expanded.Table != target.Table || expanded.Schema != target.Schema {
+			return AlterTarget{}, alter || executes
+		}
+	}
+	return target, alter
+}
+
+func readAlterTarget(stmt, dialect string) (AlterTarget, bool) {
+	lex := lexer.NewLexerWithOptions(stmt, dialectlexer.Options(dialect))
 	next := func() lexer.Token {
 		for {
 			tok := lex.NextToken()

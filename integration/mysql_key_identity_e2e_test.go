@@ -38,43 +38,48 @@ func TestMySQLUniqueKeyPlanRatingE2E(t *testing.T) {
 	c.Assert(gate.Stderr, qt.Contains, "destructive")
 }
 
+func recordMySQLTag(c *qt.C, target, name, version string) clirun.Result {
+	c.Helper()
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, "migrations", "tag", name, "--db-url", target, "--version", version)
+}
+
 func TestMySQLMigrationTagSpellingE2E(t *testing.T) {
 	scratch := newMySQLScratch(qt.New(t))
-	tests := []struct {
-		name, first, second string
-		legacy              bool
-	}{
+	tests := []struct{ name, first, second string }{
 		{name: "case", first: "Release", second: "release"},
 		{name: "accent", first: "café", second: "cafe"},
-		{name: "existing table", first: "Release", second: "release", legacy: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db, target := scratch.database(c, "tag_spelling")
 			table := "`" + db + "`.ptah_migration_tags"
-			if test.legacy {
-				_, err := scratch.admin.ExecContext(c.Context(), "CREATE TABLE "+table+" (tag VARCHAR(255) COLLATE utf8mb4_general_ci PRIMARY KEY, version BIGINT NOT NULL, recorded_at TIMESTAMP NOT NULL) CHARACTER SET utf8mb4")
-				c.Assert(err, qt.IsNil)
-			}
-			tag := func(name, version string) clirun.Result {
-				return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, "migrations", "tag", name, "--db-url", target, "--version", version)
-			}
-			first := tag(test.first, "2")
+			first := recordMySQLTag(c, target, test.first, "2")
 			c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("%s", first.Stderr))
-			second := tag(test.second, "1")
-			if test.legacy {
-				c.Check(second.ExitCode, qt.Not(qt.Equals), 0)
-			} else {
-				c.Check(second.ExitCode, qt.Equals, 0, qt.Commentf("%s", second.Stderr))
-			}
+			second := recordMySQLTag(c, target, test.second, "1")
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("%s", second.Stderr))
 			var version int
 			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT version FROM "+table+" WHERE tag = ?", test.first).Scan(&version), qt.IsNil)
 			c.Assert(version, qt.Equals, 2)
-			if !test.legacy {
-				c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT version FROM "+table+" WHERE tag = ?", test.second).Scan(&version), qt.IsNil)
-				c.Assert(version, qt.Equals, 1)
-			}
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT version FROM "+table+" WHERE tag = ?", test.second).Scan(&version), qt.IsNil)
+			c.Assert(version, qt.Equals, 1)
 		})
 	}
+}
+
+func TestMySQLMigrationTagCollisionE2E(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLScratch(c)
+	db, target := scratch.database(c, "tag_collision")
+	table := "`" + db + "`.ptah_migration_tags"
+	_, err := scratch.admin.ExecContext(c.Context(), "CREATE TABLE "+table+" (tag VARCHAR(255) COLLATE utf8mb4_general_ci PRIMARY KEY, version BIGINT NOT NULL, recorded_at TIMESTAMP NOT NULL) CHARACTER SET utf8mb4")
+	c.Assert(err, qt.IsNil)
+	first := recordMySQLTag(c, target, "Release", "2")
+	c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("%s", first.Stderr))
+	second := recordMySQLTag(c, target, "release", "1")
+	c.Assert(second.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(second.Stderr, qt.Contains, "collation")
+	var version int
+	c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT version FROM "+table+" WHERE tag = 'Release'").Scan(&version), qt.IsNil)
+	c.Assert(version, qt.Equals, 2)
 }

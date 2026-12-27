@@ -173,7 +173,7 @@ func (e *Executor) eligibleTarget(conn Conn, stmt string, directives map[string]
 		return AlterTarget{}, false, nil
 	}
 
-	target, alter := alterTable(stmt)
+	target, alter := alterTable(stmt, info.Dialect)
 	if hasDirective && alter && target.Table == "" {
 		return AlterTarget{}, false, fmt.Errorf("cannot read the ALTER TABLE target and clause for %s", DirectiveTool)
 	}

@@ -613,7 +613,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   cliobs.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.logFormat, opts.jsonOutput),
+		LogWriter:   cliobs.OutputMode{LogFormat: opts.logFormat, JSONDocument: opts.jsonOutput}.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return err
@@ -718,8 +718,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	// Online-DDL routing: `-- +ptah online_ddl_tool=...` directives always
 	// work; the ptah.yaml online_ddl section adds automatic routing of
 	// ALTERs on tables above the configured row threshold.
-	onlineCfg := projectCfg.OnlineDDL
-	interceptor := onlineddl.New(onlineCfg).WithDryRun(opts.dryRun).
+	interceptor := onlineddl.New(projectCfg.OnlineDDL).WithDryRun(opts.dryRun).
 		WithOutput(cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "online DDL output"))
 
 	mig, err := newUpMigrator(upMigratorOptions{
@@ -764,7 +763,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		mig:       mig,
 		settings:  settings,
 		status:    status,
-		onlineCfg: onlineCfg,
+		onlineCfg: projectCfg.OnlineDDL,
 		dbURL:     dbURL,
 		dialect:   conn.Info().Dialect,
 		dir:       migrationsDir,

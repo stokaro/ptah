@@ -545,7 +545,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 	"rewrite/in-place-column-change": {
 		Summary: "a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a " +
 			"catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place. " +
-			"Moving a column can rebuild the table. Dropping AUTO_INCREMENT or a generated expression rules out this finding",
+			"A move can rebuild. Excludes removed AUTO_INCREMENT and generated expressions",
 	},
 	"locking/add-foreign-key": {
 		Summary: "adding a foreign key validates existing rows and can copy or lock the table and block writes, on both tables on PostgreSQL",

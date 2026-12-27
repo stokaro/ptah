@@ -1,6 +1,7 @@
 package schemaremoval_test
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -82,10 +83,9 @@ func TestRefuseStatements_ProtectsExcludedChildrenFromSavedTableDrops(t *testing
 			}
 
 			db := protectedTable()
-			if test.table != "" {
-				db.Tables[0].Name = test.table
-				db.TableRemovalBlockers = map[string]catalog.SelectionBlocker{"app." + test.table: db.TableRemovalBlockers["app.u"]}
-			}
+			table := cmp.Or(test.table, "u")
+			db.Tables[0].Name = table
+			db.TableRemovalBlockers = map[string]catalog.SelectionBlocker{"app." + table: db.TableRemovalBlockers["app.u"]}
 			err := schemaremoval.RefuseStatements([]string{test.sql}, db, info)
 
 			c.Assert(err, qt.ErrorIs, schemaremoval.ErrRemovalBlocked)

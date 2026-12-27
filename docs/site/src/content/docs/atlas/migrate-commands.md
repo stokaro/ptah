@@ -1541,7 +1541,9 @@ credentials, connection options, scheme aliases, or an explicit default port
 differ. After reading it, Ptah also asks both servers which database each
 session selected and refuses before the dev database is cleaned when the
 answers match, which catches a connection pooler serving one database under
-two names. Repeated `--schema` values filter both sides of the comparison and the
+two names.
+
+Repeated `--schema` values filter both sides of the comparison and the
 generated output. The filter keeps sequences in the selected schemas. An
 unqualified table reference uses the default schema. Selecting `other`
 does not move an index or grant from `public.t` to `other.t`.

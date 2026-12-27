@@ -75,11 +75,12 @@ func TestMigrationsUpThresholdRoutingUnderTLSE2E(t *testing.T) {
 func TestOnlineDDLToolOutputE2E(t *testing.T) {
 	scratch := newMySQLScratch(qt.New(t))
 	tests := []struct {
-		name  string
-		flags []string
+		name       string
+		flags      []string
+		structured bool
 	}{
 		{name: "document", flags: []string{"--json"}},
-		{name: "log records", flags: []string{"--json", "--log-format", "json"}},
+		{name: "log records", structured: true, flags: []string{"--json", "--log-format", "json"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -104,13 +105,8 @@ func TestOnlineDDLToolOutputE2E(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(string(argv), qt.Contains, "--table=u ")
 			c.Assert(string(argv), qt.Contains, "--alter=ADD COLUMN note TEXT")
-			if len(test.flags) > 1 {
-				for _, line := range strings.Split(strings.TrimSpace(down.Stderr), "\n") {
-					if strings.Contains(line, "tool-") {
-						c.Assert(json.Valid([]byte(line)), qt.IsTrue, qt.Commentf("%s", line))
-					}
-				}
-			}
+			checkToolRecords(c, up.Stderr, test.structured)
+			checkToolRecords(c, down.Stderr, test.structured)
 		})
 	}
 }
@@ -121,4 +117,13 @@ func checkToolDocument(c *qt.C, result clirun.Result) {
 	c.Assert(json.Valid([]byte(result.Stdout)), qt.IsTrue, qt.Commentf("%s", result.Stdout))
 	c.Assert(result.Stderr, qt.Contains, "tool-progress")
 	c.Assert(result.Stderr, qt.Contains, "tool-diagnostic")
+}
+
+func checkToolRecords(c *qt.C, logs string, structured bool) {
+	c.Helper()
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		if strings.Contains(line, "tool-") {
+			c.Assert(json.Valid([]byte(line)), qt.Equals, structured, qt.Commentf("%s", line))
+		}
+	}
 }

@@ -675,6 +675,14 @@ func TestRenderColumnNameWithBacktick(t *testing.T) {
 	c.Assert(files, qt.HasLen, 1)
 	f, err := parser.ParseFile(token.NewFileSet(), "models.go", files[0].Data, 0)
 	c.Assert(err, qt.IsNil)
+	tags := renderedFieldTags(f)
+	c.Assert(tags, qt.HasLen, 1)
+	tag := reflect.StructTag(tags[0])
+	c.Assert(tag.Get("db"), qt.Equals, name)
+	c.Assert(tag.Get("json"), qt.Equals, name)
+}
+
+func renderedFieldTags(f *ast.File) []string {
 	var tags []string
 	ast.Inspect(f, func(node ast.Node) bool {
 		field, ok := node.(*ast.Field)
@@ -683,8 +691,5 @@ func TestRenderColumnNameWithBacktick(t *testing.T) {
 		}
 		return true
 	})
-	c.Assert(tags, qt.HasLen, 1)
-	tag := reflect.StructTag(tags[0])
-	c.Assert(tag.Get("db"), qt.Equals, name)
-	c.Assert(tag.Get("json"), qt.Equals, name)
+	return tags
 }

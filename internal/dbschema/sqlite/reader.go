@@ -1018,15 +1018,7 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 
 	// The pragma returns the spelling in REFERENCES. Resolve it to the
 	// stored names before linking the constraint to its parent.
-	fold := identifier.ComparisonASCIIInsensitive.IdentityKey
-	tables := make(map[string]string, len(columnsByTable))
-	columns := make(map[tableColumnKey]string)
-	for name, list := range columnsByTable {
-		tables[fold(name)] = name
-		for _, col := range list {
-			columns[tableColumnKey{name, fold(col.Name)}] = col.Name
-		}
-	}
+	names := storedNames(columnsByTable)
 	groupsByTable := make(map[string]map[int]*catalog.Constraint)
 	for rows.Next() {
 		var (
@@ -1043,15 +1035,9 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 		if err := rows.Scan(&tableName, &id, &seq, &refTable, &from, &to, &onUpdate, &onDelete, &match); err != nil {
 			return nil, fmt.Errorf("sqlite: scan foreign key: %w", err)
 		}
-		if name, found := tables[fold(refTable)]; found {
-			refTable = name
-		}
-		if name, found := columns[tableColumnKey{tableName, fold(from)}]; found {
-			from = name
-		}
-		if name, found := columns[tableColumnKey{refTable, fold(to.String)}]; found {
-			to.String = name
-		}
+		refTable = names.table(refTable)
+		from = names.column(tableName, from)
+		to.String = names.column(refTable, to.String)
 		groups := groupsByTable[tableName]
 		if groups == nil {
 			groups = make(map[int]*catalog.Constraint)
@@ -1835,4 +1821,39 @@ func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {
 		trigger.ForEach = strings.ToUpper(ddl[matches[8]:matches[9]])
 	}
 	return trigger
+}
+
+// SQLite reports the spelling in REFERENCES even when the catalog uses
+// different ASCII case. Keep names outside the inspected scope verbatim.
+type foreignKeyNames struct {
+	tables  map[string]string
+	columns map[tableColumnKey]string
+}
+
+func storedNames(columnsByTable map[string][]catalog.Column) foreignKeyNames {
+	fold := identifier.ComparisonASCIIInsensitive.IdentityKey
+	tables := make(map[string]string, len(columnsByTable))
+	columns := make(map[tableColumnKey]string)
+	for name, list := range columnsByTable {
+		tables[fold(name)] = name
+		for _, col := range list {
+			columns[tableColumnKey{name, fold(col.Name)}] = col.Name
+		}
+	}
+
+	return foreignKeyNames{tables: tables, columns: columns}
+}
+
+func (n foreignKeyNames) table(raw string) string {
+	if name, ok := n.tables[identifier.ComparisonASCIIInsensitive.IdentityKey(raw)]; ok {
+		return name
+	}
+	return raw
+}
+
+func (n foreignKeyNames) column(table, raw string) string {
+	if name, ok := n.columns[tableColumnKey{table, identifier.ComparisonASCIIInsensitive.IdentityKey(raw)}]; ok {
+		return name
+	}
+	return raw
 }

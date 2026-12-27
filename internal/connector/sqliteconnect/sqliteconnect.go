@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	_ "github.com/tursodatabase/libsql-client-go/libsql" // registers the libsql driver a libsql:// URL opens
@@ -174,10 +175,8 @@ func sqliteURI(dsn string, query url.Values) string {
 	if strings.HasPrefix(dsn, "file:") || dsn == ":memory:" {
 		return dsn
 	}
-	for _, key := range []string{"mode", "cache", "immutable", "nolock", "psow", "vfs", "modeof"} {
-		if query.Has(key) {
-			return "file:" + (&url.URL{Path: dsn}).EscapedPath()
-		}
+	if slices.ContainsFunc([]string{"mode", "cache", "immutable", "nolock", "psow", "vfs", "modeof"}, query.Has) {
+		return "file:" + (&url.URL{Path: dsn}).EscapedPath()
 	}
 	return dsn
 }
