@@ -88,6 +88,8 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 	case collationAt(head) >= 0 && !written.grammar.BareExpressions:
 		// A second COLLATE. Where a key is any expression, it is a part of one.
 		return nil, false, false
+	case written.grammar.BareExpressions && len(head) == 1 && isConstant(head[0]):
+		key.Expr = head[0].Value
 	case len(head) == 1 && isNameToken(head[0]):
 		key.Column = head[0].Value
 	case key.Sharding == schemamodel.IndexShardingHash && isNameList(head):
@@ -260,6 +262,13 @@ func significantTokens(text, dialect string) []lexer.Token {
 // string tokens rather than identifier tokens.
 func isNameToken(token lexer.Token) bool {
 	return token.Type == lexer.TokenIdentifier || isDoubleQuotedIdentifier(token)
+}
+
+// isConstant reports a number or NULL without quotes, which the lexer gives the
+// type of a name. Beside a column it makes an index hold the rows where the
+// column is NULL, as `(b DESC, 0)` does on Oracle.
+func isConstant(token lexer.Token) bool {
+	return token.MatchIdentifierValue("NULL") || token.Type == lexer.TokenIdentifier && token.Value[0] >= '0' && token.Value[0] <= '9'
 }
 
 // isDoubleQuotedIdentifier reports the PostgreSQL-family quoting of a name. A

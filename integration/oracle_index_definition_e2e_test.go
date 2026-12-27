@@ -106,6 +106,9 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 		"CREATE INDEX i11 ON t (b, 1)",
 		"CREATE INDEX i12 ON t (b, 0, a)",
 		"CREATE INDEX i13 ON t (id, -1.50)",
+		"CREATE INDEX i14 ON t (UPPER(b) DESC, 1)",
+		"CREATE INDEX i15 ON t (d DESC, 0)",
+		"CREATE INDEX i16 ON t (d, NULL)",
 	}
 	open := "CREATE INDEX i8 ON t (CASE WHEN a IN (1, 2) THEN id END)"
 	runOracleStatements(c, account, append([]string{strings.TrimSuffix(indexedOracleTable, ";\n"), open}, settled...))

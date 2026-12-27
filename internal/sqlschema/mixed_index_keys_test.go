@@ -29,6 +29,8 @@ func TestToIndex_EachKeyOfAMixedList(t *testing.T) {
 		{dialect: "sqlserver", keys: "[a], [b] DESC", want: []schemamodel.IndexPart{{Name: "a"}, descending}},
 		{dialect: "sqlserver", keys: "b DESC, a ASC", want: []schemamodel.IndexPart{descending, {Name: "a"}}},
 		{dialect: "oracle", keys: "UPPER(a), b DESC", want: []schemamodel.IndexPart{{Expr: "UPPER(a)"}, descending}},
+		{dialect: "oracle", keys: "b DESC, 1", want: []schemamodel.IndexPart{descending, {Expr: "1"}}},
+		{dialect: "oracle", keys: "a, NULL", want: []schemamodel.IndexPart{{Name: "a"}, {Expr: "NULL"}}},
 		{dialect: "oracle", keys: "b DESC, a", want: []schemamodel.IndexPart{descending, {Name: "a"}}},
 		{dialect: "sqlite", keys: "a COLLATE NOCASE, b DESC", want: []schemamodel.IndexPart{{Expr: "a COLLATE NOCASE"}, descending}},
 		{dialect: "sqlite", keys: "b DESC, a COLLATE RTRIM ASC", want: []schemamodel.IndexPart{descending, {Expr: "a COLLATE RTRIM"}}},
