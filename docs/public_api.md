@@ -5860,6 +5860,9 @@ in place of a dialect's name:
   namespace in a schema, as an `ObjectNamespace`. A declaration that gives two
   of them names the server may read as one is refused, and so is a plan that
   creates an object of one kind and drops one of another under such a name.
+  Oracle states tables, views, materialized views, routines and sequences,
+  and `RoutinesDroppedFirst`: its plan drops a routine before it creates a
+  table, a view or another routine, which may take the name.
   SQL Server states tables, views, routines, sequences, constraints and
   triggers; a constraint or a trigger is in the schema of its table, two
   constraints or two triggers of two tables are compared with each other, and

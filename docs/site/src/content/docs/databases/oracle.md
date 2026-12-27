@@ -47,6 +47,15 @@ foreign key for a list of columns and a reference (`ORA-02275`), so a plan that
 replaces a key over the same columns drops the old key first, and the table has
 no key between the two statements.
 
+Oracle keeps tables, views, materialized views, sequences, functions and
+procedures in one namespace per schema and answers `ORA-00955` to a second
+object of a name. A file that gives two of them one name is refused before
+anything runs. So is a plan that turns a table into a view of its name, or a
+view into a table, since the plan creates the new object before it drops the
+old one: make the change in two migrations, the first of which drops the old
+object. A plan may replace a function or a procedure by a table or a view of
+its name, because it drops a routine first.
+
 Oracle has no `ON UPDATE` clause, and it takes only `CASCADE` and `SET NULL`
 after `ON DELETE`. A foreign key that declares another action, such as
 `ON UPDATE CASCADE` or `ON DELETE SET DEFAULT`, is refused before anything
@@ -191,7 +200,9 @@ MONTH`. A lower size on a column with a row is refused by the server with `ORA-3
 for a date or an interval and `ORA-01440` for a number, so the plan rated destructive
 stops there and every value stays. A change of type needs an empty column too
 (`ORA-01439`), so `BINARY_DOUBLE` declared `BINARY_FLOAT` is rated destructive, and it
-stops the same way with a row in place. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
+stops the same way with a row in place. A change between `VARCHAR2` and `NVARCHAR2`,
+which holds the national character set, or between `TIMESTAMP` and `TIMESTAMP WITH LOCAL
+TIME ZONE`, which holds an instant, is a change of type too. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
 is compared by its bytes, and a lower length runs if the row fits. See
 [how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
 

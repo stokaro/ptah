@@ -250,6 +250,14 @@ END;`,
 			// ALL_SEQUENCES keeps no START WITH; the reader reports
 			// LAST_NUMBER, which a used sequence has moved past it.
 			SequenceStartIsNextValue: true,
+			// Measured on Oracle 23.26.4 and 21.3: CREATE TABLE, CREATE VIEW,
+			// CREATE MATERIALIZED VIEW, CREATE SEQUENCE, CREATE FUNCTION and
+			// CREATE PROCEDURE each answer ORA-00955 beside an object of
+			// another of these kinds of the same name. Constraints and
+			// triggers keep namespaces of their own.
+			SharedObjectNamespace: descriptor.ObjectNamespace{
+				Tables: true, Views: true, MaterializedViews: true, Sequences: true, Routines: true, RoutinesDroppedFirst: true,
+			},
 			// Measured on Oracle Free 23.26: MODIFY (id GENERATED ALWAYS AS
 			// IDENTITY) changes the generation of an identity column, and
 			// the reverse too, and the counter goes on from where it was.
