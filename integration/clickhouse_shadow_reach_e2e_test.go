@@ -2421,7 +2421,7 @@ func TestCheckpointShadowKeepsTheSkippingIndexOfAUserThatReadsTheCatalogE2E(t *t
 				"migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", connectedAs(c, shadow, names.Replace("{user}")), "--dry-run")
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
-			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` s TYPE bloom_filter(0.01) GRANULARITY 2")
+			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` `s` TYPE bloom_filter(0.01) GRANULARITY 2")
 			c.Assert(catalogReadBack(c, adminURL, []string{
 				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
 			}), qt.DeepEquals, [][]string{{}})
@@ -2525,7 +2525,7 @@ func TestCheckpointShadowCarriesTheRoleOfAUserThatReadsTheCatalogE2E(t *testing.
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			c.Assert(got.Stdout, qt.Contains, names.Replace("CREATE ROLE IF NOT EXISTS `{role2}`;"))
 			c.Assert(got.Stdout, qt.Contains, names.Replace("`.`t` TO `{role2}`;"))
-			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` s TYPE bloom_filter(0.01) GRANULARITY 2")
+			c.Assert(got.Stdout, qt.Contains, "ADD INDEX `s_bf` `s` TYPE bloom_filter(0.01) GRANULARITY 2")
 			c.Assert(catalogReadBack(c, adminURL, []string{
 				"SELECT name FROM system.tables WHERE database = '" + databaseNameOf(c, shadow) + "'",
 			}), qt.DeepEquals, [][]string{{}})
