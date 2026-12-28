@@ -426,7 +426,8 @@ func TestSchemaApplyMySQLFamilyRevokeBesideAGrantOnAnotherDatabaseE2E(t *testing
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 			c.Assert(run.privileges(c), qt.IsNil)
-			c.Assert(heldOn(c, run, other), qt.DeepEquals, []string{"SELECT"})
+			c.Assert(heldOn(c, run, other), qt.IsNil)
+			c.Assert(heldOn(c, run, literalGrantPattern(other)), qt.DeepEquals, []string{"SELECT"})
 			c.Assert(heldOnDatabase(c, run), qt.IsNil)
 		})
 	}

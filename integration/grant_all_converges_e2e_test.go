@@ -60,8 +60,13 @@ func grantAllOnDatabase(c *qt.C, admin *sql.DB, dialect string) []string {
 	return want
 }
 
-// databasePrivileges is what the server holds for the role on the whole
-// database, in order.
+// The scratch database names contain underscores. Check the stored
+// grants with an escape independent of the production SQL renderer.
+func literalGrantPattern(database string) string {
+	return strings.ReplaceAll(database, "_", `\_`)
+}
+
+// databasePrivileges lists grants on the unescaped database pattern.
 func (r columnGrantRun) databasePrivileges(c *qt.C) []string {
 	c.Helper()
 	rows, err := r.scratch.admin.QueryContext(c.Context(), `
@@ -146,7 +151,8 @@ func TestSchemaApplyMySQLFamilyGrantAllOnDatabaseConvergesE2E(t *testing.T) {
 					applied := run.apply(c, test.declared, "--auto-approve", "--schema-file", grants)
 
 					c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-					c.Assert(run.databasePrivileges(c), qt.DeepEquals, grantAllOnDatabase(c, run.scratch.admin, strings.ToLower(engine.name)))
+					c.Assert(run.databasePrivileges(c), qt.IsNil)
+					c.Assert(heldOn(c, run, literalGrantPattern(run.database)), qt.DeepEquals, grantAllOnDatabase(c, run.scratch.admin, strings.ToLower(engine.name)))
 				}
 				again := run.apply(c, test.declared, "--dry-run", "--schema-file", grants)
 

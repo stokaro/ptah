@@ -30,6 +30,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/membershipplan"
+	"ptah.run/internal/mysqlgrants"
 )
 
 // publicGrantee is the grantee whose privileges every role holds.
@@ -159,7 +160,7 @@ func find(
 			continue
 		}
 		covers = append(covers, Cover{
-			Grantee: grant.Role, Grant: grant.Privilege + " ON " + grant.ObjectName + ".*", AlsoDeclared: declares(desired, grant),
+			Grantee: grant.Role, Grant: grant.Privilege + " ON " + coveringDatabase(current, grant) + ".*", AlsoDeclared: declares(desired, grant),
 		})
 	}
 	for _, grant := range current.WideGrants {
@@ -944,4 +945,15 @@ func removed(desired *schemamodel.Database, grant catalog.Grant) bool {
 	}
 	declared := slices.ContainsFunc(desired.Roles, func(role schemamodel.Role) bool { return role.Name == grant.Role })
 	return declared && !slices.ContainsFunc(desired.Grants, there)
+}
+
+// A covering grant needs its stored database pattern in the diagnostic.
+// The same name without escapes can refer to a different grant.
+func coveringDatabase(current *catalog.Database, grant catalog.Grant) string {
+	if current.GrantDatabase != "" && !current.LiteralGrantDatabases && grant.DatabasePattern == "" {
+		if pattern := mysqlgrants.DatabasePattern(grant.ObjectName); pattern != grant.ObjectName {
+			return "`" + strings.ReplaceAll(pattern, "`", "``") + "`"
+		}
+	}
+	return grant.ObjectName
 }

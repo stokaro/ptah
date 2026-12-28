@@ -647,3 +647,9 @@ func DatabasePattern(name string) string {
 // LiteralDatabaseNames reports whether the session treats database grant
 // names as literal identifiers under partial_revokes.
 func (g Grants) LiteralDatabaseNames() bool { return g.options.LiteralDatabaseNames }
+
+// LiteralDatabaseName decodes the escapes DatabasePattern adds to a
+// database grant. Unescaped characters name the requested database.
+func LiteralDatabaseName(pattern string) string {
+	return strings.NewReplacer(`\\`, `\`, `\_`, "_", `\%`, "%").Replace(pattern)
+}

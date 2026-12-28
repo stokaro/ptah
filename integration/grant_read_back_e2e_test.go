@@ -25,8 +25,11 @@ func TestDBReadMultiWordPrivilegesReadBackMySQLFamilyE2E(t *testing.T) {
 			c := qt.New(t)
 			run := newColumnGrantRunFrom(c, engine.admin, "CREATE TABLE t1 (id INT PRIMARY KEY);\n", []string{
 				"GRANT SELECT, SHOW VIEW ON `%[1]s`.t1 TO %[2]s",
-				"GRANT LOCK TABLES, CREATE TEMPORARY TABLES ON `%[1]s`.* TO %[2]s",
 			})
+			escaped := literalGrantPattern(run.database)
+			_, err := run.scratch.admin.ExecContext(c.Context(),
+				"GRANT LOCK TABLES, CREATE TEMPORARY TABLES ON `"+escaped+"`.* TO "+run.role)
+			c.Assert(err, qt.IsNil)
 			held := []string{"CREATE TEMPORARY TABLES ON *", "LOCK TABLES ON *", "SELECT ON t1", "SHOW VIEW ON t1"}
 
 			trip := roundTripGrants(c, run.url, `(?m)^GRANT (LOCK TABLES|SHOW VIEW) ON .*\n`, func() []string {
@@ -36,14 +39,14 @@ func TestDBReadMultiWordPrivilegesReadBackMySQLFamilyE2E(t *testing.T) {
 					UNION ALL
 					SELECT CONCAT(PRIVILEGE_TYPE, ' ON ', TABLE_NAME) FROM information_schema.TABLE_PRIVILEGES
 					WHERE GRANTEE LIKE ? AND TABLE_SCHEMA = ?
-					ORDER BY 1`, "'"+run.role+"'%", run.database, "'"+run.role+"'%", run.database)
+					ORDER BY 1`, "'"+run.role+"'%", escaped, "'"+run.role+"'%", run.database)
 			})
 
 			c.Assert(trip.before, qt.DeepEquals, held)
 			c.Assert(trip.read.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", trip.read.Stdout, trip.read.Stderr))
 			c.Assert(trip.read.Stdout, qt.Matches, `(?s).*GRANT SHOW VIEW ON `+"`"+run.database+"`"+`\.`+"`t1`"+` .*`)
-			c.Assert(trip.read.Stdout, qt.Matches, `(?s).*GRANT LOCK TABLES ON `+"`"+run.database+"`"+`\.\* .*`)
-			c.Assert(trip.read.Stdout, qt.Matches, `(?s).*GRANT CREATE TEMPORARY TABLES ON `+"`"+run.database+"`"+`\.\* .*`)
+			c.Assert(trip.read.Stdout, qt.Contains, "GRANT LOCK TABLES ON `"+escaped+"`.* ")
+			c.Assert(trip.read.Stdout, qt.Contains, "GRANT CREATE TEMPORARY TABLES ON `"+escaped+"`.* ")
 			c.Assert(trip.synced.ExitCode, qt.Equals, 0, qt.Commentf("read:\n%s\nstdout:\n%s\nstderr:\n%s", trip.read.Stdout, trip.synced.Stdout, trip.synced.Stderr))
 			c.Assert(trip.synced.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
 			c.Assert(trip.revoked.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", trip.revoked.Stdout, trip.revoked.Stderr))

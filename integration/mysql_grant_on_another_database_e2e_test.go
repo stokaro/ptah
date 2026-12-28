@@ -57,14 +57,14 @@ func newAnotherDatabaseRun(c *qt.C, scratch mysqlScratch, declared string) anoth
 // otherPrivileges answers the privileges the role holds on the database other,
 // in name order and separated by a space. A MySQL role is the account on host
 // %, and MariaDB lists a role with an empty host.
-func (r anotherDatabaseRun) otherPrivileges(c *qt.C) string {
+func (r anotherDatabaseRun) otherPrivileges(c *qt.C, stored string) string {
 	c.Helper()
 	var privileges string
 	c.Assert(r.scratch.admin.QueryRowContext(c.Context(),
 		"SELECT COALESCE(GROUP_CONCAT(PRIVILEGE_TYPE ORDER BY PRIVILEGE_TYPE SEPARATOR ' '), '') "+
 			"FROM information_schema.SCHEMA_PRIVILEGES WHERE TABLE_SCHEMA = ? "+
 			"AND GRANTEE IN (CONCAT('''', ?, '''@''%'''), CONCAT('''', ?, '''@'''''))",
-		r.other, r.role, r.role,
+		stored, r.role, r.role,
 	).Scan(&privileges), qt.IsNil)
 	return privileges
 }
@@ -101,7 +101,7 @@ func TestSchemaApplyRefusesAGrantOnAnotherDatabaseE2E(t *testing.T) {
 				c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
 				c.Assert(applied.Stderr, qt.Contains,
 					strings.NewReplacer("{app}", run.app, "{other}", run.other).Replace(test.want), historyComment(applied))
-				c.Assert(run.otherPrivileges(c), qt.Equals, "INSERT")
+				c.Assert(run.otherPrivileges(c, run.other), qt.Equals, "INSERT")
 			})
 		}
 	}
@@ -126,7 +126,8 @@ func TestSchemaApplyConvergesOnAGrantOnAnotherDatabaseE2E(t *testing.T) {
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
 			c.Assert(planned.Stdout, qt.Contains, "Schema is synced, no changes to be made.", historyComment(planned))
-			c.Assert(run.otherPrivileges(c), qt.Equals, "SELECT")
+			c.Assert(run.otherPrivileges(c, run.other), qt.Equals, "")
+			c.Assert(run.otherPrivileges(c, literalGrantPattern(run.other)), qt.Equals, "SELECT")
 		})
 	}
 }

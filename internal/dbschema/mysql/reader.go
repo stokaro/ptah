@@ -1619,7 +1619,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			ACTION_STATEMENT,
 			SQL_MODE,
 			@@SESSION.sql_mode,
-			ACTION_ORDER, DEFINER
+			ACTION_ORDER, COALESCE(DEFINER, '')
 		FROM information_schema.TRIGGERS
 		WHERE ` + mysqlname.SameDatabase("TRIGGER_SCHEMA", "?") + `
 		ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME`

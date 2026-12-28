@@ -99,3 +99,17 @@ func TestReadAccountGrantee_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestReadDatabaseGrantLiteral(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			database, _, err := sqlschema.Read([]byte("GRANT SELECT ON `sales\\_us\\%`.* TO r;\nREVOKE INSERT ON `sales\\_us\\%`.* FROM r;"), dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(database.Grants, qt.HasLen, 1)
+			c.Assert(database.Grants[0].OnSchema, qt.Equals, "sales_us%")
+			c.Assert(database.RevokedGrants, qt.HasLen, 1)
+			c.Assert(database.RevokedGrants[0].OnSchema, qt.Equals, "sales_us%")
+		})
+	}
+}

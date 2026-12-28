@@ -1761,8 +1761,10 @@ shadow database and compare it with the target. A view, a routine, or on MariaDB
 sequence that the migrations create there is the target's own object, whatever the
 two databases are named, and a changed view body is still reported. So is a grant the
 migrations write there: `GRANT SELECT ON t` compares as the target's grant on its own
-table, and `GRANT SHOW VIEW ON *` as the target's grant on its own database. An object
-a migration creates in another database is compared under that database's name. A
+table, and `GRANT SHOW VIEW ON *` as the target's grant on its own database.
+When `ON *` stores a pattern on both servers, drift checks match it by role,
+privilege and grant option under the target name. An object a migration creates
+in another database is compared under that database's name. A
 `schema apply --dev-url` rehearsal writes the target's grants onto the dev database's
 objects in the same way.
 
@@ -1943,8 +1945,12 @@ A database grant names one literal database. Ptah escapes `_`, `%` and
 backslash in that name unless MySQL has `partial_revokes` enabled. A live
 plan also spells out the selected database for `ON *` when its name contains
 a wildcard. A revoke uses the spelling the server stores, including an
-unescaped pattern that can reach other databases. On MySQL 8.0.46 a role
-with an escaped database grant can read a qualified table even when
+unescaped pattern that can reach other databases. A migration can revoke
+that pattern with `ON *` when it represents the selected database.
+In a SQL schema file, ``ON `my\_app`.*`` names the literal database `my_app`,
+so the grants in `ptah db read` output round-trip without a second escape.
+On MySQL 8.0.46 a role with an escaped database grant can read a qualified
+table even when
 `USE` refuses the database. Qualify the table with its database name.
 
 The grant reader matches an account by both its user name and its host. A
@@ -2167,10 +2173,10 @@ the session selected, whatever its name, and the server answers it with ERROR
 1046 where none is selected. The read reports it as a grant on that database by
 name, so a schema that declares `ON *`, or `on_database` in an annotation, is
 synced with a database holding ``GRANT INSERT ON `app`.* `` when the connection
-selected `app`. A migration planned against a dev database, and a checkpoint,
-write such a grant as `ON *`, and a grant on a table or a routine of the
-database by its name alone, so the file grants on the database it is applied
-to. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+selected `app`. For names without wildcards, a migration planned against a dev
+database and a checkpoint write such a grant as `ON *`, and a grant on a table
+or a routine of the database by its name alone. The file grants privileges on the
+database where it runs. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
 `migrations plan` prints such grants the same way, since it shows the SQL
 `migrations generate` writes; measured on MySQL 26.10.
 

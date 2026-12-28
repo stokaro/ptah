@@ -174,3 +174,29 @@ func TestGrantsWithOptions_MySQLDatabasePatterns(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantsWithOptions_PortableDatabaseRevoke(t *testing.T) {
+	for _, test := range []struct{ name, pattern, object string }{
+		{"literal needs an explicit name", "", "my_app"},
+		{"pattern follows the selected database", "my_app", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := schemamodel.Database{Roles: []schemamodel.Role{{Name: "app"}}}
+			database := &catalog.Database{
+				CurrentDatabase: "my_app", GrantDatabase: "my_app",
+				Roles:  []catalog.Role{{Name: "app"}},
+				Grants: []catalog.Grant{{Role: "app", Privilege: "INSERT", ObjectType: "DATABASE", DatabasePattern: test.pattern}},
+			}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+
+			compare.GrantsWithOptions(&desired, database, diff, semantics, mysqlGrantOptions())
+
+			c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
+			c.Assert(diff.GrantsRemoved[0].ObjectName, qt.Equals, test.object)
+			c.Assert(diff.GrantsRemoved[0].DatabasePattern, qt.Equals, test.pattern)
+		})
+	}
+}

@@ -291,12 +291,13 @@ func GrantsWithOptions(
 }
 
 func nameGrantDatabases(database *catalog.Database, diff *difftypes.SchemaDiff) {
-	// ON * stores the selected name as a pattern too. Make that
-	// database explicit whenever it contains a wildcard.
+	// ON * stores the selected name as a pattern. Name the database
+	// explicitly to grant or revoke a literal. A portable revoke of
+	// that exact pattern must keep ON * to match the row at replay.
 	for _, refs := range [][]difftypes.GrantRef{diff.GrantsAdded, diff.GrantsRemoved, diff.GrantOptionsAdded, diff.GrantOptionsRevoked} {
 		for i := range refs {
 			ref := &refs[i]
-			if ref.ObjectType == grantObjectTypeDatabase && ref.ObjectName == "" && strings.ContainsAny(database.GrantDatabase, `_%\`) {
+			if ref.ObjectType == grantObjectTypeDatabase && ref.ObjectName == "" && ref.DatabasePattern == "" && strings.ContainsAny(database.GrantDatabase, `_%\`) {
 				ref.ObjectName = database.GrantDatabase
 			}
 			if database.LiteralGrantDatabases && (ref.ObjectType == grantObjectTypeDatabase || ref.ObjectType == grantObjectTypeSchema) {
