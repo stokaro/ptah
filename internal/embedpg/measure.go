@@ -16,12 +16,12 @@ import (
 // query that failed for another reason -- a permission, a typo in the schema --
 // would answer "no" and the plan would propose creating a column that is
 // already there.
-func ColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
+func ColumnExists(ctx context.Context, db *sql.DB, schema, table, column string) (bool, error) {
 	const query = `SELECT EXISTS (
-		SELECT 1 FROM information_schema.columns
-		WHERE table_name = $1 AND column_name = $2)`
+		SELECT 1 FROM pg_catalog.pg_attribute
+		WHERE attrelid = to_regclass($1) AND attname = $2 AND attnum > 0 AND NOT attisdropped)`
 	var exists bool
-	if err := db.QueryRowContext(ctx, query, table, column).Scan(&exists); err != nil {
+	if err := db.QueryRowContext(ctx, query, qualify(schema, table), column).Scan(&exists); err != nil {
 		return false, fmt.Errorf("read whether %s.%s exists: %w", table, column, err)
 	}
 	return exists, nil
@@ -40,7 +40,7 @@ func ColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool, 
 func CountRows(
 	ctx context.Context, db *sql.DB, spec embedgen.Spec, options embedbackend.MeasureOptions,
 ) (int64, error) {
-	exists, err := tableExists(ctx, db, spec.Source.Table)
+	exists, err := tableExists(ctx, db, spec.Source.Schema, spec.Source.Table)
 	if err != nil {
 		return -1, err
 	}
@@ -93,7 +93,7 @@ func countReadOnly(ctx context.Context, db *sql.DB, query string) (int64, error)
 // (stokaro/ptah#2648 finding 1). Exported so the planner can ask the question
 // it actually wants answered rather than infer it from a sentinel.
 func SourceTableExists(ctx context.Context, db *sql.DB, spec embedgen.Spec) (bool, error) {
-	return tableExists(ctx, db, spec.Source.Table)
+	return tableExists(ctx, db, spec.Source.Schema, spec.Source.Table)
 }
 
 // TargetTableExists reports whether the table the generation's column would be
@@ -106,7 +106,7 @@ func SourceTableExists(ctx context.Context, db *sql.DB, spec embedgen.Spec) (boo
 // (measured)`, no blocker, exit 0 -- and failed at "prepare"
 // (stokaro/ptah#2648 finding 1).
 func TargetTableExists(ctx context.Context, db *sql.DB, spec embedgen.Spec) (bool, error) {
-	return tableExists(ctx, db, spec.Target.Table)
+	return tableExists(ctx, db, spec.Target.Schema, spec.Target.Table)
 }
 
 // VectorIndexBuildable reports whether the target database has the operator
@@ -152,10 +152,11 @@ func VectorIndexBuildable(ctx context.Context, db *sql.DB, spec embedgen.Spec) (
 }
 
 // tableExists reports whether a table is there.
-func tableExists(ctx context.Context, db *sql.DB, table string) (bool, error) {
-	const query = `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = $1)`
+func tableExists(ctx context.Context, db *sql.DB, schema, table string) (bool, error) {
+	const query = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class
+		WHERE oid = to_regclass($1) AND relkind IN ('r', 'p', 'f', 'v', 'm'))`
 	var exists bool
-	if err := db.QueryRowContext(ctx, query, table).Scan(&exists); err != nil {
+	if err := db.QueryRowContext(ctx, query, qualify(schema, table)).Scan(&exists); err != nil {
 		return false, fmt.Errorf("read whether %s exists: %w", table, err)
 	}
 	return exists, nil
@@ -204,4 +205,29 @@ func indexMethods(ctx context.Context, db *sql.DB) (int, error) {
 		return 0, fmt.Errorf("read the available index methods: %w", err)
 	}
 	return count, nil
+}
+
+// pgvector accepts wider unindexed columns than its dense vector indexes.
+func indexDimensionLimit(spec embedgen.Spec) error {
+	method := strings.ToLower(strings.TrimSpace(spec.Target.IndexMethod))
+	if method != "hnsw" && method != "ivfflat" {
+		return nil
+	}
+	kind := strings.ToLower(strings.TrimSpace(spec.Target.Representation))
+	var limit int
+	var alternative string
+	switch kind {
+	case "vector":
+		limit = 2000
+		alternative = "use halfvec up to 4000 dimensions, "
+	case "halfvec":
+		limit = 4000
+	default:
+		return nil
+	}
+	if spec.Model.ReportedDimension <= limit {
+		return nil
+	}
+	return fmt.Errorf("%s on %s allows at most %d dimensions, got %d: %schoose a smaller dimension or omit index_method",
+		method, kind, limit, spec.Model.ReportedDimension, alternative)
 }

@@ -30,6 +30,10 @@ func TestDescribe_ReadsASpecificationWithNoDatabase(t *testing.T) {
 	c.Assert(output, qt.Contains, "reproducibility: ")
 	c.Assert(output, qt.Contains, "the text of title, body")
 	c.Assert(output, qt.Contains, "Consistency mode: outbox")
+	c.Assert(output, qt.Contains, "public.docs.embedding")
+	body, err := runDescribe(c, writeDescribeSpec(c, "test-embed", "embedding"), "--format", "json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(body, qt.Contains, "public.docs")
 }
 
 // TestDescribe_TheRowCountIsAbsentRatherThanZero is the one number this must

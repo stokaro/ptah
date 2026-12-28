@@ -85,6 +85,9 @@ func (b *Backend) WithResolvedRelations(ctx context.Context, spec embedgen.Spec)
 
 // TargetObjects is the pgvector column and index.
 func (b *Backend) TargetObjects(spec embedgen.Spec) (embedgen.TargetObjects, error) {
+	if err := indexDimensionLimit(spec); err != nil {
+		return embedgen.TargetObjects{}, err
+	}
 	return spec.TargetObjects()
 }
 
@@ -138,7 +141,7 @@ func (b *Backend) NewSearcher(spec embedgen.Spec) (embedbackend.Searcher, error)
 
 // TargetColumnExists asks the catalog for the generation's column.
 func (b *Backend) TargetColumnExists(ctx context.Context, spec embedgen.Spec) (bool, error) {
-	return ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column)
+	return ColumnExists(ctx, b.db, spec.Target.Schema, spec.Target.Table, spec.Target.Column)
 }
 
 // ReadStructure reads the column and index back from the catalog.
@@ -186,7 +189,7 @@ func (b *Backend) Measure(
 ) (embedbackend.Measurement, error) {
 	var measured embedbackend.Measurement
 	var err error
-	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column); err != nil {
+	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Schema, spec.Target.Table, spec.Target.Column); err != nil {
 		return embedbackend.Measurement{}, err
 	}
 	if measured.SourceExists, err = SourceTableExists(ctx, b.db, spec); err != nil {
@@ -205,6 +208,9 @@ func (b *Backend) Measure(
 		return embedbackend.Measurement{}, err
 	}
 	// The refusal `prepare` would give, so the plan names it first.
+	if err := indexDimensionLimit(spec); err != nil {
+		measured.Refusals = append(measured.Refusals, err.Error())
+	}
 	reason, err := readTargetRefusal(ctx, b.db, spec)
 	if err != nil {
 		return embedbackend.Measurement{}, err

@@ -246,6 +246,9 @@ func planInputs(
 		TargetTableExists:    measured.TargetTableExists,
 		VectorIndexBuildable: measured.IndexBuildable,
 		TargetExists:         measured.TargetColumnExists,
+		CreatesTable:         spec.Target.Layout.OwnsTable(),
+		RecordsChanges:       loaded.Mode.RecordsChanges(),
+		HasIndex:             strings.TrimSpace(spec.Target.IndexMethod) != "",
 		SourceMutable:        loaded.Source.Mutable,
 		ConsistencyMode:      string(loaded.Mode),
 		EstimatedRows:        measured.Rows,
@@ -287,7 +290,10 @@ func configuredFacts(loaded embedspec.Loaded) embedplan.Facts {
 	spec := loaded.Spec
 	identity := spec.Identity()
 	facts := embedplan.Facts{
-		embedplan.ConfiguredFact("source.table", spec.Source.Table, "the specification"),
+		embedplan.ConfiguredFact("source.table",
+			embedstore.QualifiedName(spec.Source.Schema, spec.Source.Table), "the specification"),
+		embedplan.ConfiguredFact("target.column",
+			embedstore.QualifiedName(spec.Target.Schema, spec.Target.Table)+"."+spec.Target.Column, "the specification"),
 		embedplan.ConfiguredFact("model.identifier", spec.Model.Identifier, "the specification"),
 		embedplan.ConfiguredFact("model.revision", spec.Model.Revision, "the specification"),
 		embedplan.ConfiguredFact("provider.credential", loaded.Credential,
@@ -471,20 +477,11 @@ func BoundaryText(watermark string, mode embedcatchup.Mode) string {
 		// on the agent surface is the case: it takes a run id and a target, and
 		// a reason invented there would be the defect this replaces.
 		return "none recorded"
-	case recordsABoundary(mode):
+	case mode.RecordsChanges():
 		return "none yet, because catch-up has not run"
 	default:
 		return "none, because the selected consistency mode records no boundary"
 	}
-}
-
-// recordsABoundary reports whether a mode establishes a watermark at all.
-//
-// Only the outbox does. The immutable mode has nothing to catch up on by
-// definition, and dual write is the application's own business -- Ptah reads
-// the writer's reports rather than a change log.
-func recordsABoundary(mode embedcatchup.Mode) bool {
-	return mode == embedcatchup.ModeOutbox
 }
 
 // Specification is what a specification file says on its own.
@@ -558,7 +555,7 @@ func DescribeSpecification(ctx context.Context, loaded embedspec.Loaded) (Specif
 		Disclosure:      disclosureOf(loaded, -1),
 		ConsistencyMode: modeName(loaded.Mode),
 		Consistency:     consistencyOf(loaded),
-		TargetTable:     loaded.Spec.Target.Table,
+		TargetTable:     embedstore.QualifiedName(loaded.Spec.Target.Schema, loaded.Spec.Target.Table),
 		TargetColumn:    objects.Column.Name,
 		TargetType:      objects.Column.Type,
 	}

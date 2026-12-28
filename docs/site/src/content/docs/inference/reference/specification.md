@@ -198,6 +198,11 @@ not another copy of it.
 | `index_options` | **no** | | Build options: `m`, `ef_construction` or `lists` on PostgreSQL; `levels` and `clusters` on YDB. |
 | `layout` | **no** | | `source_columns`, or `own_table` to have Ptah create the target table. Omit for `source_columns`. |
 
+On PostgreSQL, `hnsw` and `ivfflat` indexes accept up to 2,000 dimensions
+for `vector` and 4,000 for `halfvec`. Both `plan` and `prepare` check these
+limits. For wider vectors, ask the model for fewer dimensions, use
+`halfvec` if it fits, or omit `index_method` for an unindexed column.
+
 `index_options` is excluded deliberately: retuning an index trades build cost
 against recall over the *same* vectors, so it does not make a different corpus.
 

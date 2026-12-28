@@ -21,6 +21,8 @@ func resolved() embedplan.Inputs {
 		},
 		SourceExists:         true,
 		TargetTableExists:    true,
+		HasIndex:             true,
+		RecordsChanges:       true,
 		VectorIndexBuildable: true,
 		SourceMutable:        true,
 		ConsistencyMode:      "outbox",
@@ -141,6 +143,7 @@ func TestBuild_AMutableSourceWithoutAModeIsUncertainAndStillPlannable(t *testing
 	c := qt.New(t)
 	inputs := resolved()
 	inputs.ConsistencyMode = ""
+	inputs.RecordsChanges = false
 
 	plan := embedplan.Build(inputs)
 
@@ -161,6 +164,7 @@ func TestBuild_AnImmutableSourceNeedsNoModeAndSaysWhy(t *testing.T) {
 	inputs := resolved()
 	inputs.SourceMutable = false
 	inputs.ConsistencyMode = ""
+	inputs.RecordsChanges = false
 
 	plan := embedplan.Build(inputs)
 
@@ -470,4 +474,20 @@ func TestBuild_ADatabaseRefusalBlocksThePlan(t *testing.T) {
 
 	c.Assert(plan.Runnable(), qt.IsFalse)
 	c.Assert(plan.Blockers, qt.DeepEquals, inputs.Refusals)
+}
+
+func TestBuildSkipsWorkTheGenerationDoesNotNeed(t *testing.T) {
+	c := qt.New(t)
+	inputs := resolved()
+	inputs.ConsistencyMode = "immutable"
+	inputs.RecordsChanges = false
+	inputs.CreatesTable = true
+	inputs.TargetTableExists = false
+	inputs.HasIndex = false
+	inputs.VectorIndexBuildable = false
+	delete(inputs.Capabilities, "vector_index")
+	plan := embedplan.Build(inputs)
+	c.Assert(plan.Blockers, qt.HasLen, 0)
+	phases := phasesWhere(plan, func(embedplan.Step) bool { return true })
+	c.Assert(phases, qt.DeepEquals, []string{"prepare", "backfill", "verify", "cutover", "retire"})
 }

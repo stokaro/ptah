@@ -37,6 +37,12 @@ type Inputs struct {
 	// column: an absent column is what "prepare" is for, and an absent table is
 	// a plan that cannot run.
 	TargetTableExists bool
+	// CreatesTable means prepare owns the target and can create it.
+	CreatesTable bool
+	// HasIndex selects both the index checks and the build step.
+	HasIndex bool
+	// RecordsChanges means this mode captures a stream to catch up on.
+	RecordsChanges bool
 	// VectorIndexBuildable reports whether the target database has the operator
 	// class this generation's index needs, under the access method the
 	// specification names.
@@ -170,6 +176,9 @@ func planFacts(plan *Plan, inputs Inputs) {
 // planCapabilities holds the target database to what a generation needs.
 func planCapabilities(plan *Plan, inputs Inputs) {
 	for _, required := range requiredCapabilities {
+		if required.key == "vector_index" && !inputs.HasIndex {
+			continue
+		}
 		supported, known := inputs.Capabilities[required.key]
 		switch {
 		case !known:
@@ -193,11 +202,11 @@ func planCapabilities(plan *Plan, inputs Inputs) {
 		plan.Blockers = append(plan.Blockers,
 			"the source table is not there, so there is nothing to read from")
 	}
-	if !inputs.TargetTableExists {
+	if !inputs.TargetTableExists && !inputs.CreatesTable {
 		plan.Blockers = append(plan.Blockers,
 			"the target table is not there, so the generation's column has nowhere to go")
 	}
-	if !inputs.VectorIndexBuildable {
+	if inputs.HasIndex && !inputs.VectorIndexBuildable {
 		plan.Blockers = append(plan.Blockers,
 			"the target database has no operator class for this representation and metric "+
 				"under the index method the specification names, so the index cannot be built")
@@ -211,12 +220,16 @@ func planCapabilities(plan *Plan, inputs Inputs) {
 // planSteps lays out what would happen.
 func planSteps(plan *Plan, inputs Inputs) {
 	if !inputs.TargetExists {
+		create := "create the vector column and metadata"
+		if inputs.CreatesTable && !inputs.TargetTableExists {
+			create = "create the target table, vector column and metadata"
+		}
 		plan.Steps = append(plan.Steps, Step{
 			Phase: "prepare", Mutating: true,
-			Summary: fmt.Sprintf("create the vector column and metadata for generation %s", inputs.Desired),
+			Summary: create + " for generation " + inputs.Desired,
 		})
 	}
-	if inputs.SourceMutable && inputs.ConsistencyMode != "" {
+	if inputs.SourceMutable && inputs.RecordsChanges {
 		plan.Steps = append(plan.Steps, Step{
 			Phase: "capture", Mutating: true,
 			Summary: fmt.Sprintf("install the %s mechanism and record its starting position",
@@ -226,14 +239,18 @@ func planSteps(plan *Plan, inputs Inputs) {
 	plan.Steps = append(plan.Steps,
 		Step{Phase: "backfill", Mutating: true, Summary: backfillSummary(inputs)},
 	)
-	if inputs.SourceMutable && inputs.ConsistencyMode != "" {
+	if inputs.SourceMutable && inputs.RecordsChanges {
 		plan.Steps = append(plan.Steps, Step{
 			Phase: "catch-up", Mutating: true,
 			Summary: "process every source change recorded after the snapshot began",
 		})
 	}
+	if inputs.HasIndex {
+		plan.Steps = append(plan.Steps, Step{
+			Phase: "index", Mutating: true, Summary: "build the vector index and wait for it to be valid",
+		})
+	}
 	plan.Steps = append(plan.Steps,
-		Step{Phase: "index", Mutating: true, Summary: "build the vector index and wait for it to be valid"},
 		Step{Phase: "verify", Summary: "run every verification layer against the exact target generation"},
 		Step{Phase: "cutover", Mutating: true, Summary: cutoverSummary(inputs)},
 	)
