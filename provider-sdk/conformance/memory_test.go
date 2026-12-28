@@ -58,11 +58,13 @@ type memoryDefects struct {
 	prepareIncomplete bool
 	// uniqueRegardless reports each table's UNIQUE constraint whatever the
 	// host listed.
-	uniqueRegardless bool
-	beginID          string
-	beginCode        codes.Code
-	wrongHandle      bool
-	cancelApply      context.CancelFunc
+	uniqueRegardless  bool
+	beginID           string
+	beginCode         codes.Code
+	wrongHandle       bool
+	cancelRequest     string
+	cancelBeforeApply bool
+	cancel            context.CancelFunc
 }
 
 type memoryProvider struct {
@@ -409,6 +411,12 @@ func (m *memoryProvider) Execute(_ context.Context, request *protocol.ExecuteReq
 	if id := request.GetTransactionId(); id != "" && !session.open[id] {
 		return nil, refuse(codes.FailedPrecondition, "the transaction is not open")
 	}
+	if m.defects.cancel != nil && m.defects.cancelRequest == request.GetRequestId() {
+		defer m.defects.cancel()
+		if m.defects.cancelBeforeApply {
+			return nil, context.Canceled
+		}
+	}
 	tables := m.databases[session.database]
 	for i, unit := range request.GetUnits() {
 		if !applyUnit(tables, unit.GetSql()) {
@@ -419,9 +427,6 @@ func (m *memoryProvider) Execute(_ context.Context, request *protocol.ExecuteReq
 			return &protocol.Execution{Outcome: outcome, AppliedCount: uint32(i), Message: "a unit was refused", // #nosec G115 -- a request holds far fewer units than uint32 counts
 				Diagnostic: &protocol.ProviderDiagnostic{Reason: "the memory engine refused a unit"}}, nil
 		}
-	}
-	if m.defects.cancelApply != nil && strings.HasPrefix(request.GetRequestId(), "ptah-conformance-apply-") {
-		m.defects.cancelApply()
 	}
 	return &protocol.Execution{Outcome: protocol.Execution_APPLIED, AppliedCount: uint32(len(request.GetUnits()))}, nil // #nosec G115 -- as above
 }

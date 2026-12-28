@@ -45,7 +45,11 @@ func Check(ctx context.Context, config Config) (*Report, error) {
 	defer r.closeAll()
 	r.checkAll(ctx)
 	if err := ctx.Err(); err != nil {
-		return r.report, fmt.Errorf("conformance run interrupted: %w", err)
+		interrupted := fmt.Errorf("conformance run interrupted: %w", err)
+		if len(r.cleanupFailures) != 0 {
+			return r.report, errors.Join(interrupted, errors.New(r.redact(joinFailures(r.cleanupFailures))))
+		}
+		return r.report, interrupted
 	}
 	return r.report, nil
 }
@@ -131,10 +135,13 @@ func validName(seen map[string]bool, what, name string) error {
 
 // run is one execution of the suite.
 type run struct {
-	done      <-chan struct{}
-	config    Config
-	timeout   time.Duration
-	sensitive []string
+	// A canceled check contributes no result. Its cleanup errors still
+	// need to reach the caller through Check's error.
+	cleanupFailures []string
+	done            <-chan struct{}
+	config          Config
+	timeout         time.Duration
+	sensitive       []string
 	// users are the user names of the addresses sensitive holds, after which
 	// a short credential stands as one.
 	users  []string

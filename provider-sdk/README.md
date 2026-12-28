@@ -999,8 +999,13 @@ logs the others, so a test runner that refuses skipped tests still runs it.
 `conformance.Checks` lists every check with what it requires.
 
 If the caller cancels the run, `Check` returns the completed checks and an
-error wrapping the context error. Cleanup gets a separate deadline to revert
-an applied change and close the session. A transaction test accepts a
+error wrapping the context error. The suite reads back changes under a
+separate deadline, including the prefix of a batch that ends with a refused
+unit. If the reply is lost, it runs the revert only when the database shows
+a change. It checks the restored state and closes the session. If cleanup
+cannot be confirmed, the interruption error includes that detail.
+
+A transaction test accepts a
 deliberate refusal of `SERIALIZABLE` and reports it in the check detail.
 A malformed reply or failed transport cannot establish that refusal.
 
