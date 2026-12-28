@@ -210,7 +210,7 @@ func TestPreparePlanFile_SelfReferenceDeletionOrder(t *testing.T) {
 	}
 	schemamodel.Finalize(db)
 	applyPlan(c, conn, db)
-	db.ManagedData[0].Rows = []schemamodel.ManagedRow{}
+	db.ManagedData[0].Rows = make([]schemamodel.ManagedRow, 0)
 	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Desired: db, Runtime: must.Must(builtin.New())})
 	c.Assert(err, qt.IsNil)
 	c.Assert(planSQL(plan), qt.Matches, `(?s).*DELETE FROM "nodes" WHERE "id" = 2.*DELETE FROM "nodes" WHERE "id" = 3.*DELETE FROM "nodes" WHERE "id" = 1.*`)

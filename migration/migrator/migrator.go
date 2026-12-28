@@ -1507,6 +1507,19 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 		return m.initializeDryRun(ctx)
 	}
 
+	if err := m.prepareRevisionTable(ctx); err != nil {
+		return err
+	}
+
+	// Mark as initialized
+	m.initialized = true
+	m.initializedDryRun = false
+	m.metadataAvailable = true
+	m.legacyRevisionTable = false
+	return nil
+}
+
+func (m *Migrator) prepareRevisionTable(ctx context.Context) error {
 	if err := m.createMigrationsTable(ctx); err != nil {
 		return err
 	}
@@ -1544,11 +1557,6 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 		}
 	}
 
-	// Mark as initialized
-	m.initialized = true
-	m.initializedDryRun = false
-	m.metadataAvailable = true
-	m.legacyRevisionTable = false
 	return nil
 }
 

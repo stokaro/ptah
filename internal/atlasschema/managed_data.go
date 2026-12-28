@@ -153,9 +153,7 @@ func managedDataStatements(
 			}
 			phases[statement.phase] = append(phases[statement.phase], statement)
 		}
-		if len(removed) > 0 {
-			deletes = append(deletes, removed)
-		}
+		deletes = append(deletes, removed)
 	}
 	if len(fenced) > 0 {
 		slices.Sort(fenced)

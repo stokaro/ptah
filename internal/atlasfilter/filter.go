@@ -2043,13 +2043,7 @@ func (s *exclusionState) filterGeneratedFields(
 			}
 			continue
 		}
-		if field.Check != "" && s.inlineConstraintExcluded(table, field.Name, "CHECK", named[i].CheckName, named[i].CheckNameDerived) {
-			field.Check, field.CheckName = "", ""
-			field.CheckNameDerived, field.CheckNotEnforced = false, false
-		}
-		if field.Foreign != "" && s.inlineConstraintExcluded(table, field.Name, "FOREIGN KEY", named[i].ForeignKeyName, named[i].ForeignKeyNameDerived) {
-			field = stripGeneratedFieldForeignKey(field)
-		}
+		field = s.filterInlineConstraints(table, field, named[i])
 		if s.generatedForeignTableExcluded(table.Schema, field.Foreign) {
 			field = stripGeneratedFieldForeignKey(field)
 		}
@@ -2079,15 +2073,26 @@ func (s *exclusionState) filterGeneratedFields(
 	return result
 }
 
+func (s *exclusionState) filterInlineConstraints(table schemamodel.Table, field, named schemamodel.Field) schemamodel.Field {
+	if field.Check != "" && s.inlineConstraintExcluded(table, field.Name, "CHECK", named) {
+		field.Check, field.CheckName = "", ""
+		field.CheckNameDerived, field.CheckNotEnforced = false, false
+	}
+	if field.Foreign != "" && s.inlineConstraintExcluded(table, field.Name, "FOREIGN KEY", named) {
+		field = stripGeneratedFieldForeignKey(field)
+	}
+	return field
+}
+
 // Ptah may assign a portable name to an unnamed constraint. PostgreSQL
 // also has its own names for constraints created directly from SQL.
-func (s *exclusionState) inlineConstraintExcluded(table schemamodel.Table, column, kind, name string, derived bool) bool {
+func (s *exclusionState) inlineConstraintExcluded(table schemamodel.Table, column, kind string, named schemamodel.Field) bool {
+	name, derived, label := named.CheckName, named.CheckNameDerived, "check"
+	if kind == "FOREIGN KEY" {
+		name, derived, label = named.ForeignKeyName, named.ForeignKeyNameDerived, "fkey"
+	}
 	candidates := s.childNameCandidates(table.Schema, table.Name, name)
 	if postgresChecks.Get(s.dialect) && (derived || name == "") {
-		label := "check"
-		if kind == "FOREIGN KEY" {
-			label = "fkey"
-		}
 		server := pgname.Constraint(table.Name, []string{column}, label, nil)
 		if server != name {
 			candidates = append(candidates, s.childNameCandidates(table.Schema, table.Name, server)...)

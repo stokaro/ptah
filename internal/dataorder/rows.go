@@ -46,14 +46,7 @@ func SelfReferences(db *schemamodel.Database, table schemamodel.Table) []string 
 		columns = append(columns, field.Name)
 	}
 	for _, constraint := range db.Constraints {
-		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || len(constraint.Columns) != 1 || len(constraint.ForeignColumns) > 1 {
-			continue
-		}
-		if constraint.StructName != table.StructName && !(constraint.StructName == "" && constraint.Table == table.Name) {
-			continue
-		}
-		reference, ok := tableref.Parse(constraint.ForeignTable)
-		if !ok || reference.Name != table.Name || reference.Qualified && reference.Schema != table.Schema {
+		if !referencesSelf(constraint, table) {
 			continue
 		}
 		columns = append(columns, constraint.Columns[0])
@@ -164,4 +157,15 @@ func rowKeyText(row map[string]any, column string) (string, bool) {
 		return string(raw), raw != nil
 	}
 	return fmt.Sprint(value), true
+}
+
+func referencesSelf(constraint schemamodel.Constraint, table schemamodel.Table) bool {
+	if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || len(constraint.Columns) != 1 || len(constraint.ForeignColumns) > 1 {
+		return false
+	}
+	if constraint.StructName != table.StructName && (constraint.StructName != "" || constraint.Table != table.Name) {
+		return false
+	}
+	reference, ok := tableref.Parse(constraint.ForeignTable)
+	return ok && reference.Name == table.Name && (!reference.Qualified || reference.Schema == table.Schema)
 }

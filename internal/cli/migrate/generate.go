@@ -736,18 +736,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
-	if err != nil {
-		return err
-	}
-	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
-		return fmt.Errorf("unsupported safety report format %q", reportFormat)
-	}
-	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
-	if err != nil {
-		return err
-	}
-	allowDestructive, err := cmd.Flags().GetBool(generateAllowDestructiveFlag)
+	reportFormat, checkDestructive, allowDestructive, err := generateSafetyFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -1136,4 +1125,24 @@ func replayedCompareOptions(opts *config.CompareOptions) *config.CompareOptions 
 	}
 	replayed.ReplayedCurrent = true
 	return replayed
+}
+
+func generateSafetyFlags(cmd *cobra.Command) (report string, check, allow bool, err error) {
+	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
+	if err != nil {
+		return "", false, false, err
+	}
+	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
+		return "", false, false, fmt.Errorf("unsupported safety report format %q", reportFormat)
+	}
+	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
+	if err != nil {
+		return "", false, false, err
+	}
+	allowDestructive, err := cmd.Flags().GetBool(generateAllowDestructiveFlag)
+	if err != nil {
+		return "", false, false, err
+	}
+
+	return reportFormat, checkDestructive, allowDestructive, nil
 }
