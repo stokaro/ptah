@@ -66,7 +66,11 @@ func azureBlobOpener(ref Reference) (func(key string) (*blockblob.Client, error)
 	container := ref.Bucket()
 	named := ref.Param(ParamStorageAccount)
 	if connection := os.Getenv(azureConnectionStringEnv); connection != "" {
-		if account := connectionStringAccount(connection); named != "" && account != "" && account != named {
+		account := connectionStringAccount(connection)
+		if named != "" && account == "" {
+			return nil, fmt.Errorf("%s does not identify a unique storage account for reference account %q", azureConnectionStringEnv, named)
+		}
+		if named != "" && account != named {
 			return nil, fmt.Errorf(
 				"%s names the storage account %q and the reference names %q; one of them would be ignored",
 				azureConnectionStringEnv, account, named)
@@ -150,15 +154,36 @@ func (c azureCredential) GetToken(ctx context.Context, options policy.TokenReque
 	return token, nil
 }
 
-// connectionStringAccount returns the AccountName a connection string
-// carries, or the empty string.
+// A SAS connection string may identify its account only in the endpoint.
+// Never include the connection string or its query in a diagnostic.
 func connectionStringAccount(connection string) string {
+	var account string
 	for field := range strings.SplitSeq(connection, ";") {
-		if name, value, found := strings.Cut(strings.TrimSpace(field), "="); found && strings.EqualFold(name, "AccountName") {
-			return value
+		key, value, ok := strings.Cut(strings.TrimSpace(field), "=")
+		if !ok {
+			continue
 		}
+		switch {
+		case strings.EqualFold(key, "AccountName"):
+		case strings.EqualFold(key, "BlobEndpoint"):
+			endpoint, err := url.Parse(value)
+			if err != nil {
+				return ""
+			}
+			name, suffix, found := strings.Cut(strings.ToLower(endpoint.Hostname()), ".blob.")
+			if !found || suffix == "" {
+				continue
+			}
+			value = name
+		default:
+			continue
+		}
+		if !storageAccountPattern.MatchString(value) || (account != "" && account != value) {
+			return ""
+		}
+		account = value
 	}
-	return ""
+	return account
 }
 
 func (b *azureBucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {

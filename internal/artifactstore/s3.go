@@ -125,6 +125,9 @@ func (c s3Credentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
 // read names the permission that is likely missing.
 func classifyS3Read(err error) error {
 	err = classifyS3(err)
+	if errors.Is(err, errCredentials) {
+		return err
+	}
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusForbidden {
 		return fmt.Errorf("%w (S3 answers 403 rather than 404 for a key that does not exist "+
 			"when the credential lacks s3:ListBucket on the bucket)", err)
@@ -144,6 +147,11 @@ func classifyS3(err error) error {
 		return nil
 	}
 	err = httpguard.RedactError(err)
+	// Metadata services use the same HTTP status codes as S3. Their
+	// responses say nothing about the presence of a bucket or object.
+	if errors.Is(err, errCredentials) {
+		return err
+	}
 	var noSuchKey *types.NoSuchKey
 	var notFound *types.NotFound
 	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {

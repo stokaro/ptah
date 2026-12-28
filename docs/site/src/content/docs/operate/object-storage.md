@@ -49,6 +49,11 @@ is the repository, and the selector is a tag or a manifest digest, as in an
 | `gs://` | None | Application Default Credentials; `STORAGE_EMULATOR_HOST` reaches an emulator |
 | `azureblob://` | `storage_account`, 3 to 24 lowercase letters and digits | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
 
+When a reference names `storage_account`, the Azure connection string must
+identify that account. Ptah reads `AccountName` and the account in a
+`BlobEndpoint` host of the form `<account>.blob.<suffix>`. If they disagree
+or neither identifies the account, Ptah stops before writing.
+
 A repository is stored as `<path>/<repository>/blobs/sha256/<digest>` and
 `<path>/<repository>/tags/<tag>`. Nothing else is written, so a bucket policy
 can scope a pipeline to one repository prefix. This is not the layout Atlas
