@@ -58,12 +58,20 @@ func (d deferral) defersChecks() bool {
 // `unimplemented: this syntax` or a syntax error. SQLite 3.51 refuses an
 // INITIALLY that no DEFERRABLE comes before. The dialect's descriptor states
 // each refusal; see [descriptor.Deferral].
-func (p *Parser) parseDeferral() (deferral, error) {
+//
+// A CREATE or ADD may interleave enforcement and validation with deferral.
+// ALTER CONSTRAINT supplies no attribute reader because it only sets timing.
+func (p *Parser) parseDeferral(attribute func() error) (deferral, error) {
 	result := deferral{grammar: p.target.grammar.Constraints.Deferral}
 	for {
 		p.skipWhitespace()
 		start := p.current.Start
 		switch {
+		case attribute != nil && p.current.Type == lexer.TokenIdentifier && p.isColumnAttribute(strings.ToUpper(p.current.Value)):
+			if err := attribute(); err != nil {
+				return deferral{}, err
+			}
+			continue
 		case p.current.MatchIdentifierValue("DEFERRABLE"):
 			p.advance()
 			result.deferrable = true
@@ -239,21 +247,16 @@ func (p *Parser) readConstraintClauses(constraint *ast.ConstraintNode, kind stri
 }
 
 // readConstraintTail reads what closes a table constraint of every kind: the
-// deferral clauses, with `[NOT] ENFORCED` and `NOT VALID` on either side of
-// them.
+// deferral, enforcement and validation clauses in any order.
 func (p *Parser) readConstraintTail(constraint *ast.ConstraintNode, kind string) error {
 	var enforced enforcement
-	if err := p.readConstraintAttributes(kind, &enforced); err != nil {
-		return err
-	}
-	clauses, err := p.parseDeferral()
+	clauses, err := p.parseDeferral(func() error {
+		return p.readConstraintAttributes(kind, &enforced)
+	})
 	if err != nil {
 		return err
 	}
 	if err := clauses.applyToTableElement(constraint, kind); err != nil {
-		return err
-	}
-	if err := p.readConstraintAttributes(kind, &enforced); err != nil {
 		return err
 	}
 	switch {
@@ -351,8 +354,10 @@ func (b columnClauses) clauseRead(table *ast.CreateTableNode, column *ast.Column
 // gives them to the constraint written just before them. PostgreSQL 18.6
 // answers `misplaced DEFERRABLE clause` where no key or foreign key comes
 // first, as in `a int DEFERRABLE` or `a int NOT NULL DEFERRABLE`.
-func (p *Parser) parseColumnDeferral(table *ast.CreateTableNode, column *ast.ColumnNode, last columnClause) error {
-	clauses, err := p.parseDeferral()
+func (p *Parser) parseColumnDeferral(table *ast.CreateTableNode, column *ast.ColumnNode, last columnClause, enforced *enforcement) error {
+	clauses, err := p.parseDeferral(func() error {
+		return p.parseColumnAttribute(columnClauseKind(last, last.key == checkElement), enforced)
+	})
 	if err != nil {
 		return err
 	}

@@ -310,6 +310,12 @@ CREATE TABLE lines (
 );
 ```
 
+Each `REFERENCES` clause on a column declares a separate foreign key.
+In `ALTER TABLE ... ADD COLUMN`, write any additional key as a separate
+`ADD FOREIGN KEY`. PostgreSQL allows `ENFORCED` and, on table constraints,
+`NOT VALID` between `DEFERRABLE` and `INITIALLY`. The timing applies to
+that same key.
+
 `INITIALLY DEFERRED` alone makes the constraint deferrable, as on
 PostgreSQL. The reader refuses what PostgreSQL 18.6 refuses: `DEFERRABLE`
 beside `NOT DEFERRABLE`, two timings, `INITIALLY DEFERRED` beside `NOT
@@ -393,6 +399,10 @@ ALTER TABLE items ALTER COLUMN qty SET DEFAULT 1, ALTER COLUMN qty SET NOT NULL;
 ALTER TABLE items ALTER COLUMN note TYPE varchar(200);
 ALTER TABLE items DROP COLUMN legacy;
 ```
+
+A PostgreSQL `ALTER COLUMN ... TYPE` can include an array in its `USING`
+expression. In `USING ARRAY[a, b], ALTER COLUMN b TYPE int`, only the comma
+after the array begins another operation.
 
 A statement finds a table with or without the engine's default schema: on
 PostgreSQL, `ALTER TABLE public.items` changes the table `CREATE TABLE items`

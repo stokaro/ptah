@@ -3420,7 +3420,8 @@ func (p *Parser) refuseModifyReferences() error {
 			"ALTER TABLE ... ADD FOREIGN KEY", p.dialect))
 }
 
-func (p *Parser) handleReferences(column *ast.ColumnNode) error {
+func (p *Parser) handleReferences(table *ast.CreateTableNode, column *ast.ColumnNode, name string) error {
+	position := p.current.Start
 	// Handle REFERENCES
 	p.advance()
 	at := p.current.Start
@@ -3432,7 +3433,21 @@ func (p *Parser) handleReferences(column *ast.ColumnNode) error {
 		return ptaherr.At(at, errPeriodOnColumn)
 	}
 
-	column.ForeignKey = fkRef
+	if column.ForeignKey == nil {
+		fkRef.Name = name
+		column.ForeignKey = fkRef
+		return nil
+	}
+	if table == nil {
+		return ptaherr.At(position, fmt.Errorf("column %s carries a second REFERENCES clause: add the next key with ALTER TABLE ... ADD FOREIGN KEY", column.Name))
+	}
+	// Keep the first key on the column. Additional keys have their own
+	// names, referential actions and deferral clauses.
+	table.AddConstraint(&ast.ConstraintNode{
+		Type: ast.ForeignKeyConstraint, Name: name, Columns: []string{column.Name}, Reference: fkRef, Facets: fkRef.Facets,
+	})
+	fkRef.Facets = schemaext.Facets{}
+	table.Elements[len(table.Elements)-1].OfColumn = column
 	return nil
 }
 
@@ -3723,9 +3738,10 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 			continue
 		}
 		if keyword == "DEFERRABLE" || keyword == "INITIALLY" || (keyword == "NOT" && p.nextIsDeferrable()) {
-			if err := p.parseColumnDeferral(table, column, last); err != nil {
+			if err := p.parseColumnDeferral(table, column, last, &enforced); err != nil {
 				return err
 			}
+			applyColumnEnforcement(table, column, last, enforced)
 			continue
 		}
 		if last.key != "" && (keyword == "USING" || keyword == "WITH") {
@@ -3820,14 +3836,14 @@ func columnClauseReader(keyword string) (func(p *Parser, table *ast.CreateTableN
 
 // readColumnReferences reads a column's REFERENCES clause where the statement
 // and the dialect take one.
-func (p *Parser) readColumnReferences(_ *ast.CreateTableNode, column *ast.ColumnNode) error {
+func (p *Parser) readColumnReferences(table *ast.CreateTableNode, column *ast.ColumnNode) error {
 	if err := p.refuseModifyReferences(); err != nil {
 		return err
 	}
 	if err := p.refuseColumnReferences(); err != nil {
 		return err
 	}
-	return p.handleReferences(column)
+	return p.handleReferences(table, column, "")
 }
 
 // columnClauseStart reports whether word opens a column constraint or
@@ -4005,11 +4021,7 @@ func (p *Parser) handleColumnConstraint(table *ast.CreateTableNode, column *ast.
 	case p.current.MatchIdentifierValue("CHECK"):
 		return p.handleColumnCheck(table, column, name)
 	case p.current.MatchIdentifierValue("REFERENCES"):
-		if err := p.handleReferences(column); err != nil {
-			return err
-		}
-		column.ForeignKey.Name = name
-		return nil
+		return p.handleReferences(table, column, name)
 	case p.current.MatchIdentifierValue("UNIQUE"):
 		return p.namedSingleColumnConstraint(table, column, name, ast.UniqueConstraint)
 	case p.current.MatchIdentifierValue("NOT"):
@@ -8370,7 +8382,7 @@ func (p *Parser) parseAlterConstraintOperation() (ast.AlterOperation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("expected constraint name: %w", err)
 	}
-	clauses, err := p.parseDeferral()
+	clauses, err := p.parseDeferral(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -9263,22 +9275,13 @@ func (p *Parser) parseAlterColumnType(columnName string) (ast.AlterOperation, er
 		return operation, nil
 	}
 	p.advance()
-	p.skipWhitespace()
-	start := p.current.Start
-	end := start
-	var groups openGroups
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		if groups.depth == 0 && p.current.MatchOperatorValue(",") {
-			break
-		}
-		groups.see(p.current)
-		end = p.current.End
-		p.advance()
-	}
-	if err := groups.unclosed("USING expression"); err != nil {
+	tokens, start, err := p.captureTokens(func() bool {
+		return p.current.MatchOperatorValue(",") || p.current.Type == lexer.TokenSemicolon
+	}, "USING expression")
+	if err != nil {
 		return nil, err
 	}
-	operation.Using = strings.TrimSpace(p.input[start:end])
+	operation.Using = lexer.SourceText(tokens)
 	if operation.Using == "" {
 		return nil, ptaherr.At(start, fmt.Errorf("expected an expression after USING"))
 	}
