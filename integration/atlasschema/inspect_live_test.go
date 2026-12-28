@@ -374,3 +374,24 @@ func requireInspectLiveURL(c *qt.C) string {
 	parsed.Scheme = "postgres"
 	return parsed.String()
 }
+
+func TestInspectLive_PostgresAtlasConstraints(t *testing.T) {
+	c := qt.New(t)
+	conn := newInspectLiveConnection(c, t.Context(), "search_path=public", []string{
+		"CREATE TABLE a(id int PRIMARY KEY,x int CHECK(x>0),y int,CONSTRAINT named CHECK(y<>3),u int UNIQUE)",
+		"CREATE TABLE b(z int CONSTRAINT extra CHECK(z>0))",
+		"COMMENT ON CONSTRAINT extra ON b IS 'keep this comment'",
+	})
+	var warnings strings.Builder
+	result, err := atlasschema.Inspect(t.Context(), conn, atlasschema.InspectOptions{
+		Runtime: must.Must(builtin.New()), Format: "hcl", OmitAtlasRefusedBlocks: true, CompatibilityHCLFraming: true, Diagnostics: &warnings,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Rendered, qt.Contains, `check "a_x_check" {`)
+	c.Assert(result.Rendered, qt.Contains, `check "named" {`)
+	c.Assert(result.Rendered, qt.Contains, `unique "a_u_key" {`)
+	c.Assert(result.Rendered, qt.Contains, "columns = [column.u]")
+	c.Assert(result.Rendered, qt.Contains, `constraint "extra" {`)
+	c.Assert(result.Rendered, qt.Contains, "keep this comment")
+	c.Assert(warnings.String(), qt.Contains, "Atlas ignores")
+}
