@@ -505,16 +505,16 @@ func manifestValue(entry Entry) string {
 // ReadFile returns one artifact's bytes, refusing anything that is not a
 // regular file inside the scope.
 func (s *Scope) ReadFile(relative string) ([]byte, error) {
-	return s.readFile(relative, true)
+	return s.readFile(relative, MaxFileBytes)
 }
 
 // ReadForValidation reads local gate inputs, including large migrations.
 // Never return this content to the agent.
 func (s *Scope) ReadForValidation(relative string) ([]byte, error) {
-	return s.readFile(relative, false)
+	return s.readFile(relative, 0)
 }
 
-func (s *Scope) readFile(relative string, limit bool) ([]byte, error) {
+func (s *Scope) readFile(relative string, limit int64) ([]byte, error) {
 	clean, err := validateRelativePath(relative)
 	if err != nil {
 		return nil, err
@@ -531,10 +531,24 @@ func (s *Scope) readFile(relative string, limit bool) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: %w", clean, ErrNotRegularFile)
 	}
-	if limit && info.Size() > MaxFileBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes: %w", clean, MaxFileBytes, ErrTooLarge)
+	if limit == 0 {
+		return s.dir.ReadFile(clean)
 	}
-	return s.dir.ReadFile(clean)
+	tooLarge := func() error { return fmt.Errorf("%s is larger than %d bytes: %w", clean, limit, ErrTooLarge) }
+	if info.Size() > limit {
+		return nil, tooLarge()
+	}
+	file, err := s.dir.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	// The file can grow between Lstat and the read.
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if int64(len(data)) > limit {
+		return nil, tooLarge()
+	}
+	return data, err
 }
 
 // Stat describes one artifact without reading it.

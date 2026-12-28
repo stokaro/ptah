@@ -1,5 +1,8 @@
 package main
 
+// White-box testing required: writeSchema is private to the command.
+// Calling it directly lets the test inspect SQL without redirecting stdout.
+
 import (
 	"strings"
 	"testing"

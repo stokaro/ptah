@@ -1736,6 +1736,28 @@ func (p atlasParser) parseMigrationAttr(
 		}
 		migration.RevisionsSchema = value
 		cfg.presence.mark(fieldMigrationRevisionsSchema)
+	case "exec_order":
+		value, err := p.scopedEnumOrStringAttr(attrName, attr, "LINEAR", "LINEAR_SKIP", "NON_LINEAR")
+		if err != nil {
+			return err
+		}
+		migration.ExecOrder = strings.ReplaceAll(strings.ToLower(value), "_", "-")
+		cfg.presence.mark(fieldMigrationExecOrder)
+	case "tx_mode":
+		value, err := p.stringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.TxMode = value
+		cfg.presence.mark(fieldMigrationTxMode)
+	default:
+		return p.parseMigrationLockAttr(attrName, attr, migration, cfg)
+	}
+	return nil
+}
+
+func (p atlasParser) parseMigrationLockAttr(attrName string, attr *hclsyntax.Attribute, migration *MigrationConfig, cfg *Config) error {
+	switch attrName {
 	case "lock_name":
 		value, err := p.stringAttr(attrName, attr)
 		if err != nil {
@@ -1755,20 +1777,6 @@ func (p atlasParser) parseMigrationAttr(
 		}
 		migration.LockTimeout = value
 		cfg.presence.mark(fieldMigrationLockTimeout)
-	case "exec_order":
-		value, err := p.scopedEnumOrStringAttr(attrName, attr, "LINEAR", "LINEAR_SKIP", "NON_LINEAR")
-		if err != nil {
-			return err
-		}
-		migration.ExecOrder = strings.ReplaceAll(strings.ToLower(value), "_", "-")
-		cfg.presence.mark(fieldMigrationExecOrder)
-	case "tx_mode":
-		value, err := p.stringAttr(attrName, attr)
-		if err != nil {
-			return err
-		}
-		migration.TxMode = value
-		cfg.presence.mark(fieldMigrationTxMode)
 	default:
 		return p.tolerateUnknownAttr("env.migration", attrName, attr)
 	}

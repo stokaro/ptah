@@ -580,7 +580,7 @@ func TestDescribeSessionReportsUnavailableArtifact(t *testing.T) {
 	fixture := newWorkspace(c, agentpolicy.VerdictDeny, nil)
 	session := connect(c, fixture.config, nil)
 	c.Assert(fixture.workspace.Close(), qt.IsNil)
-	described := structured(c, call(c, session, "describe_session", map[string]any{}))
+	described := structured(c, call(c, session, "describe_session", make(map[string]any)))
 	workspace, _ := described["workspace"].(map[string]any)
 	artifacts, _ := workspace["artifacts"].([]any)
 	c.Assert(artifacts, qt.HasLen, 1)

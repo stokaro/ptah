@@ -166,10 +166,7 @@ func (s *server) run(ctx context.Context) error {
 		msg, err := s.readMessage()
 		if err != nil {
 			if bad, ok := errors.AsType[*frameError](err); ok {
-				if _, err := io.CopyN(io.Discard, s.reader, bad.discard); err != nil {
-					return fmt.Errorf("discard LSP body: %w", err)
-				}
-				if err := s.respondError(json.RawMessage("null"), bad.code, bad.message); err != nil {
+				if err := s.rejectFrame(bad); err != nil {
 					return err
 				}
 				continue
@@ -186,6 +183,13 @@ func (s *server) run(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+func (s *server) rejectFrame(bad *frameError) error {
+	if _, err := io.CopyN(io.Discard, s.reader, bad.discard); err != nil {
+		return fmt.Errorf("discard LSP body: %w", err)
+	}
+	return s.respondError(json.RawMessage("null"), bad.code, bad.message)
 }
 
 func (s *server) handle(msg rpcMessage) error {
