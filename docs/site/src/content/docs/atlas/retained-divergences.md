@@ -194,7 +194,8 @@ own measurement conditions.
 **Current boundary.** The pinned community binary registers `-c/--config` as
 `strings`: comma-separated and repeatable, defaulting to `[file://atlas.hcl]`.
 Ptah reads one project file, and `ptah-compat` refuses a selection that names
-more than one rather than reducing it.
+more than one. This includes commands that forward to a native command,
+such as `migrate hash` and `migrate validate`.
 
 What the pinned binary registers is read from the capture this repository
 commits beside its schema-plan tests, `atlas-v1.3.0-schema-plan-help/new.txt`,

@@ -4146,7 +4146,7 @@ func (m *Migrator) validateRepairMigrationSQL(
 	}
 	if !own.blocks.Empty() {
 		if opts.ResumeFrom > 0 {
-			return ownTransactionRun{}, ownTransactionsResumeError(migration, revision, direction)
+			return ownTransactionRun{}, ownTransactionsResumeError(migration, revision, direction, m.recoverySelection())
 		}
 		return own, nil
 	}

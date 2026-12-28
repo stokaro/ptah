@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/migrateup"
 )
 
 // These tests run `migrate drift` on this surface, which forwards to `ptah
@@ -337,6 +338,29 @@ Summary: 2 targets: 2 without drift, 0 with drift, 0 not compared.
 
 // --url over an env without for_each is the one database the run reads, so
 // it is not refused. The env's own url names the drifted database.
+func TestCompatMigrateDrift_EmptyHistoryAdvice(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	c.Chdir(c.TempDir())
+	writeMigrations(c, "migrations", map[string]string{"20240101000000_a.sql": "CREATE TABLE a(id INTEGER PRIMARY KEY);\n"})
+	atlastest.SqliteExec(c, "plain.db", "CREATE TABLE extra(id integer)")
+	up := migrateup.NewMigrateUpCommand()
+	up.SetArgs([]string{"--db-url", "sqlite://native.db", "--migrations-dir", "migrations", "--dir-format", "atlas", "--revision-format", "ptah"})
+	c.Assert(up.Execute(), qt.IsNil)
+	for _, test := range []struct{ name, want string }{
+		{"plain", "--revisions-schema"}, {"native", "ptah migrations drift --revision-format ptah"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			stdout, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "--dir", "file://migrations", "--url", "sqlite://"+test.name+".db", "--dev-url", "sqlite://dev?mode=memory")
+			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", stderr))
+			c.Assert(stdout, qt.Contains, test.want, qt.Commentf("%s", stderr))
+			c.Assert(stdout, qt.Not(qt.Contains), "--migrations-schema")
+			c.Assert(stdout, qt.Not(qt.Contains), "--migrations-table")
+		})
+	}
+}
+
 func TestCompatMigrateDrift_HappyPathTakesAURLFlagForOneEnv(t *testing.T) {
 	c := qt.New(t)
 	c.Setenv(driftVariable, "1")
