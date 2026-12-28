@@ -451,23 +451,23 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		derive = schemalineage.DeriveQualified
 	}
 	lineage := derive(desired, dialect)
-	seenViewReaders := make(map[lintext.BaselineDependent]struct{})
-	addViewReader := func(source, column, view string, materialized bool) {
+	seenReaders := make(map[lintext.BaselineDependent]struct{})
+	addReader := func(source, column, reader, kind string) {
 		tableSchema, table := readTable(source)
 		dependent := lintext.BaselineDependent{
 			Version: version, Schema: tableSchema, Table: table, Column: column,
-			Dependent: view, Kind: viewKinds[materialized],
+			Dependent: reader, Kind: kind,
 		}
-		if _, seen := seenViewReaders[dependent]; !seen {
-			seenViewReaders[dependent] = struct{}{}
+		if _, seen := seenReaders[dependent]; !seen {
+			seenReaders[dependent] = struct{}{}
 			dependents = append(dependents, dependent)
 		}
 	}
 	for _, edge := range lineage.Edges {
-		addViewReader(edge.FromTable, edge.FromColumn, edge.ToView, edge.Materialized)
+		addReader(edge.FromTable, edge.FromColumn, edge.ToView, viewKinds[edge.Materialized])
 	}
 	for _, read := range lineage.Reads {
-		addViewReader(read.Table, read.Column, read.ByView, read.Materialized)
+		addReader(read.Table, read.Column, read.ByView, viewKinds[read.Materialized])
 	}
 	for _, unresolved := range lineage.Undecided {
 		dependents = append(dependents, lintext.BaselineDependent{
@@ -479,13 +479,13 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 	if err != nil {
 		return nil, err
 	}
+	// A SELECT maps source columns to results. Procedural statements
+	// can read the same columns without returning them.
+	for _, edge := range routines.Edges {
+		addReader(edge.FromTable, edge.FromColumn, edge.ToRoutine, routineKind(edge.Kind))
+	}
 	for _, read := range routines.Reads {
-		tableSchema, table := readTable(read.Table)
-		dependents = append(dependents, lintext.BaselineDependent{
-			Version: version, Schema: tableSchema,
-			Table: table, Column: read.Column,
-			Dependent: read.ByRoutine, Kind: routineKind(read.Kind),
-		})
+		addReader(read.Table, read.Column, read.ByRoutine, routineKind(read.Kind))
 	}
 	return dependents, nil
 }

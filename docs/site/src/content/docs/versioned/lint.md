@@ -119,6 +119,10 @@ Useful controls:
   and a notification with the cause. GitHub code scanning reads SARIF,
   and `gitlab` is a GitLab Code Quality report that GitLab CI reads as a
   `codequality` artifact — [CI](../../testing/ci/) shows both upload steps.
+  GitLab, GitHub Actions, and SARIF use paths relative to the working
+  directory for files under it. SARIF encodes the paths as URIs. GitLab
+  fingerprints distinguish reports on different lines. Removing a finding
+  on one line leaves the fingerprints on other lines unchanged.
 - `--dialect` gates dialect-specific rules; accepted values are `postgres`,
   `mysql`, `mariadb`, `sqlite`, `sqlserver`, `clickhouse`, `cockroachdb` and
   `yugabytedb`, or an engine a provider serves, such as [`ydb`](../../extend/providers/ydb/)
@@ -128,7 +132,8 @@ Useful controls:
   column types, nullability, defaults, character sets, collations, index
   keys, and column dependencies. PostgreSQL includes every user schema unless
   the URL selects one. A view's qualified references distinguish tables
-  with the same name.
+  with the same name. A routine that selects the same column into several
+  outputs counts once when `dependency/drop-column-in-use` names its readers.
   Without this state, rules that require it stay silent and rules that can
   use SQL alone report from the text. The report lists both as unmet.
   The informational rule `rewrite/in-place-column-change` identifies
@@ -212,7 +217,8 @@ dialect, and `--dialect` takes priority over both.
   introduced to a repository that still violates it, and so a team can say
   "surface this, never block on it" without the alternatives being loud enough
   to fail or absent from the report entirely. In SARIF the three levels are
-  `note`, `warning` and `error`. Any other value fails config parsing (exit
+  `note`, `warning` and `error`. GitHub Actions uses `notice` for `info`.
+  Any other value fails config parsing (exit
   `2`).
 - `exclude` lists slash-separated path globs (`**` crosses directory
   levels) where the rule is skipped. Prefer paths relative to the migration
