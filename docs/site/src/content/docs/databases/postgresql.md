@@ -1349,9 +1349,12 @@ so the next insert does not collide with a row. A `SERIAL` column and an identit
 generated `BY DEFAULT` compare equal: each draws from a sequence and takes a value
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
+
 On PostgreSQL an existing identity takes `SET` clauses for a changed increment,
 minimum, maximum, cache, cycle or start. `SET START WITH` sets the value for a
-future `RESTART`. It leaves the current counter in place.
+future `RESTART`. It leaves the current counter in place. An explicit bound
+equal to the default for the column type and direction plans no change. An
+ascending `integer` identity, for example, has bounds `1` and `2147483647`.
 
 When replacing `SERIAL` with an identity, Ptah drops the old sequence for
 that schema, table and column before it sets the new counter.

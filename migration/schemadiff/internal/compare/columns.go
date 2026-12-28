@@ -621,18 +621,7 @@ func columnsWithDesiredTypes(
 	if change := identityChange(genCol, dbCol, dialect); change != "" {
 		colDiff.Changes["identity"] = change
 	}
-	if comparisonOf(dialect).IdentitySequenceOptions && genCol.IdentityGeneration != "" && dbCol.IdentityGeneration != "" {
-		held, heldErr := pgidentity.Parse(dbCol.IdentityOptions, dbCol.IdentityStart, dbCol.IdentityIncrement)
-		desired, desiredErr := pgidentity.Parse(genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
-		switch {
-		case heldErr != nil || desiredErr != nil:
-			if dbCol.IdentityOptions != genCol.IdentityOptions {
-				colDiff.Changes["identity_options"] = cmp.Or(dbCol.IdentityOptions, held.String()) + " -> " + genCol.IdentityOptions
-			}
-		case held != desired:
-			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
-		}
-	}
+	applyIdentityOptions(&colDiff, declared, dbCol, dialect)
 
 	// Compare primary key
 	genPrimary := genCol.Primary
@@ -2964,4 +2953,20 @@ func applyDefaultNameChange(changes map[string]string, genCol schemamodel.Field,
 		return
 	}
 	changes["default_name"] = dbCol.DefaultConstraintName + " -> " + declared
+}
+
+func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
+	if comparisonOf(dialect).IdentitySequenceOptions && genCol.IdentityGeneration != "" && dbCol.IdentityGeneration != "" {
+		held, heldErr := pgidentity.Parse(dbCol.RawType(), dbCol.IdentityOptions, dbCol.IdentityStart, dbCol.IdentityIncrement)
+		desired, desiredErr := pgidentity.Parse(genCol.Type, genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
+		switch {
+		case heldErr != nil || desiredErr != nil:
+			if dbCol.IdentityOptions != genCol.IdentityOptions {
+				colDiff.Changes["identity_options"] = cmp.Or(dbCol.IdentityOptions, held.String()) + " -> " + genCol.IdentityOptions
+			}
+		case held != desired:
+			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
+		}
+	}
+
 }
