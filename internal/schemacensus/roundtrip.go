@@ -670,7 +670,17 @@ func (t *roundTrip) reverse(returned *schemamodel.Database, current schemamodel.
 
 func (t *roundTrip) toCatalog(schema schemamodel.Database, dialect string) (*catalog.Database, error) {
 	finalized := finalizedCopy(schema)
-	return goschematodb.ToDBSchema(t.ctx, &finalized, dialect, t.runtime)
+	converted, err := goschematodb.ToDBSchema(t.ctx, &finalized, dialect, t.runtime)
+	if err == nil && len(converted.Triggers) > 0 {
+		// A synthetic catalog has no connection to read CURRENT_USER()
+		// from. Model a trigger the applying account owns so the round
+		// trip can measure its body and firing order.
+		converted.CurrentAccount = "owner@%"
+		for i := range converted.Triggers {
+			converted.Triggers[i].Definer = converted.CurrentAccount
+		}
+	}
+	return converted, err
 }
 
 // describe is what a loss reports: the statements a user would be shown, or
