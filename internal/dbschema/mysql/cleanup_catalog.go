@@ -286,13 +286,16 @@ func (mysqlCleanupCatalog) LockRelations(context.Context, dbreset.Executor, []db
 // a later DROP after earlier drops committed. MySQL lets a DROP through
 // when a view still needs the table, leaving an unusable view.
 func (w *Writer) CheckCleanupRelations(ctx context.Context, q dbreset.Querier, selected []string) error {
-	query := `SELECT DISTINCT 'table', TABLE_NAME, REFERENCED_TABLE_NAME
- FROM information_schema.KEY_COLUMN_USAGE
- WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("REFERENCED_TABLE_SCHEMA", "DATABASE()")
+	// Only the referenced object must be local. No selection in this
+	// database can include a dependent from another database, even if a
+	// selected object has the same unqualified name.
+	query := `SELECT DISTINCT 'table', TABLE_SCHEMA, TABLE_NAME, REFERENCED_TABLE_NAME, ` +
+		mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()") +
+		" FROM information_schema.KEY_COLUMN_USAGE WHERE " + mysqlname.SameDatabase("REFERENCED_TABLE_SCHEMA", "DATABASE()")
 	if w.capabilities().Has(capability.CatalogViewDependencies) {
-		query += ` UNION ALL SELECT DISTINCT 'view', VIEW_NAME, TABLE_NAME
- FROM information_schema.VIEW_TABLE_USAGE
- WHERE ` + mysqlname.SameDatabase("VIEW_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()")
+		query += ` UNION ALL SELECT DISTINCT 'view', VIEW_SCHEMA, VIEW_NAME, TABLE_NAME, ` +
+			mysqlname.SameDatabase("VIEW_SCHEMA", "DATABASE()") +
+			" FROM information_schema.VIEW_TABLE_USAGE WHERE " + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()")
 	}
 	rows, err := q.QueryContext(ctx, query)
 	if err != nil {
@@ -301,13 +304,18 @@ func (w *Writer) CheckCleanupRelations(ctx context.Context, q dbreset.Querier, s
 	defer rows.Close()
 	var blocked []string
 	for rows.Next() {
-		var kind, name, source string
-		if err := rows.Scan(&kind, &name, &source); err != nil {
+		var kind, schema, name, source string
+		var local bool
+		if err := rows.Scan(&kind, &schema, &name, &source, &local); err != nil {
 			return fmt.Errorf("read cleanup dependency: %w", err)
 		}
-		if slices.Contains(selected, source) && !slices.Contains(selected, name) {
-			blocked = append(blocked, fmt.Sprintf("%s %q depends on %s", kind, name, source))
+		if !slices.Contains(selected, source) || local && slices.Contains(selected, name) {
+			continue
 		}
+		if !local {
+			name = schema + "." + name
+		}
+		blocked = append(blocked, fmt.Sprintf("%s %q depends on %s", kind, name, source))
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read cleanup dependencies: %w", err)

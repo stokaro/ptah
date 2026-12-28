@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemaclean"
 )
@@ -111,5 +112,33 @@ func TestMySQLCleanupRefusesBeforeFirstDrop(t *testing.T) {
 		err = check(t.Context(), conn, plan)
 		c.Assert(err, qt.ErrorMatches, `.*table "orders" depends on users.*view "v" depends on users.*`)
 		c.Assert(mySQLTableCount(c, t.Context(), scratch.admin, database, "aaa"), qt.Equals, 1)
+	}
+}
+
+// A same-name selection applies to s1 alone. Both the kept table and
+// the kept view belong to a different database.
+func TestMySQLScopedCleanupKeepsExternalDependents(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLDevServer)
+	target, elsewhere := aliasNamedShadow(c, scratch)
+	conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, elsewhere))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(conn.Close(), qt.IsNil) }()
+	for _, statement := range []string{
+		"CREATE TABLE s1.aaa(id INT PRIMARY KEY)",
+		"CREATE TABLE t1(id INT PRIMARY KEY, ref INT, FOREIGN KEY(ref) REFERENCES s1.t1(id))",
+		"CREATE VIEW aaa AS SELECT id FROM s1.t1",
+	} {
+		_, err = conn.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil)
+	}
+	for _, mode := range []string{"--dry-run", "--auto-approve"} {
+		result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+			"schema", "clean", "--url", target, "--include", "aaa", "--include", "t1", mode)
+		c.Assert(result.ExitCode, qt.Not(qt.Equals), 0, historyComment(result))
+		c.Assert(result.Stderr, qt.Contains, `table "`+elsewhere+`.t1" depends on t1`, historyComment(result))
+		c.Assert(result.Stderr, qt.Contains, `view "`+elsewhere+`.aaa" depends on t1`, historyComment(result))
+		c.Assert(mySQLTableCount(c, c.Context(), scratch.admin, aliasNamedDatabase, "aaa"), qt.Equals, 1)
+		c.Assert(mySQLTableCount(c, c.Context(), scratch.admin, aliasNamedDatabase, "t1"), qt.Equals, 1)
 	}
 }
