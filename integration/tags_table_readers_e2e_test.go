@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -43,12 +44,15 @@ func TestReadersLeaveTheTagsTableOutE2E(t *testing.T) {
 
 			planned, planErr := runPtahNativeWithError("schema", "apply", "--db-url", url,
 				"--schema-file", schemaFile, "--dry-run")
-			read, readErr := runPtahNativeWithError("db", "read", "--db-url", url)
+			// PostgreSQL reports skipped bookkeeping tables on stderr. The
+			// SQL on stdout must still omit every such table.
+			code, read, notes := runAsOneRun(c, nativeTree, "db", "read", "--db-url", url)
 
 			c.Assert(planErr, qt.IsNil, qt.Commentf("%s", planned))
 			c.Assert(planned, qt.Not(qt.Contains), "ptah_migration_tags")
 			c.Assert(planned, qt.Not(qt.Contains), "DROP")
-			c.Assert(readErr, qt.IsNil, qt.Commentf("%s", read))
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", notes))
+			c.Assert(strings.Contains(notes, "ptah_migration_tags: Ptah leaves its bookkeeping tables out of schema comparisons"), qt.Equals, test.bookkeepingNote)
 			c.Assert(read, qt.Contains, "asn")
 			c.Assert(read, qt.Not(qt.Contains), "ptah_migration_tags")
 		})
@@ -57,7 +61,8 @@ func TestReadersLeaveTheTagsTableOutE2E(t *testing.T) {
 
 // tagsTableCase is one engine the tags table is read on.
 type tagsTableCase struct {
-	name string
+	name            string
+	bookkeepingNote bool
 	// url opens a scratch database for the row.
 	url func(c *qt.C) string
 }
@@ -65,7 +70,7 @@ type tagsTableCase struct {
 // tagsTableCases are the engines TestReadersLeaveTheTagsTableOutE2E reads.
 var tagsTableCases = []tagsTableCase{
 	{name: "SQLite", url: sqliteScratchURL},
-	{name: "PostgreSQL", url: postgresTagsScratchURL},
+	{name: "PostgreSQL", url: postgresTagsScratchURL, bookkeepingNote: true},
 	{name: "MySQL", url: mySQLTagsScratchURL},
 }
 

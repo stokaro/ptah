@@ -24,9 +24,12 @@ import (
 // the filter without a server.
 
 const (
-	policySelectorLive = "CREATE POLICY p ON public.notes FOR SELECT USING (true);\n" +
+	// includeChildBase enables security on notes. Enable it on other too
+	// so the only warning under test is the one for an unmatched selector.
+	policySelectorSecurity = "ALTER TABLE public.other ENABLE ROW LEVEL SECURITY;\n"
+	policySelectorLive     = policySelectorSecurity + "CREATE POLICY p ON public.notes FOR SELECT USING (true);\n" +
 		"CREATE POLICY p ON public.other FOR SELECT USING (true);\n"
-	policySelectorDesired = "CREATE POLICY p ON public.notes FOR SELECT USING (id > 1);\n" +
+	policySelectorDesired = policySelectorSecurity + "CREATE POLICY p ON public.notes FOR SELECT USING (id > 1);\n" +
 		"CREATE POLICY p ON public.other FOR SELECT USING (id > 2);\n"
 	// notesPolicyP and otherPolicyP are the statements that change each
 	// policy, and plannedOtherPolicyP the second as a plan document spells it.
