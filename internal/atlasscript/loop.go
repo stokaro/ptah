@@ -36,11 +36,8 @@ type LoopOutcome struct {
 
 // RunLoop walks an iterator and runs the body once per batch.
 //
-// One transaction per batch, which is the documented default and the right
-// one: a purge over a million rows in a single transaction holds locks for its
-// whole run and rolls back an hour of work on the last statement. Per batch,
-// a failure undoes that batch and the ones before it stand -- which is why the
-// report names the batch, so a rerun knows where it stopped.
+// Earlier batches stay committed on failure. The failed batch reports
+// its attempted statements when the engine can retain their changes.
 func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions) (LoopOutcome, error) {
 	if script.Kind != KindLoop {
 		return LoopOutcome{}, fmt.Errorf(
@@ -321,7 +318,6 @@ func runBatch(
 	reportf(opts.Report, "-- tx open\n")
 	steps, err := runExecSteps(ctx, tx, script, opts, now, evaluation)
 	if err != nil {
-		reportf(opts.Report, "-- tx rollback\n")
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

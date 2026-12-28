@@ -5038,6 +5038,16 @@ instead of keeping a revision whose statement outcome is unknown. A
 database/sql transaction does not implement it, and an uncertain cleanup result
 still prevents the inference.
 
+`BeginTx` uses the pinned session, including its restrictions on untrusted
+SQL. `WithExecutor` borrows the caller's pool. Closing the copy leaves the
+pool open. To support reads inside a transaction, an executor wrapper must
+expose `SchemaQueryRunner() dbschema.SchemaQueryRunner` bound to that
+transaction. Otherwise SQL and schema reads on the copy fail.
+
+`migrator.ValidateReadOnlyQuery` checks a statement against the static rules
+for migration assertions. Use it with `WithIsolatedQuerySession` and a
+read-only transaction to guard against effects inside stored functions.
+
 `dbschema.DatabaseConnection.WithSession` pins one physical database session
 for a callback and rebinds the dialect reader, writer, and SQL runner to it.
 Use it when session-local state must remain consistent across cleanup, replay,

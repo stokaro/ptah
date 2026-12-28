@@ -1,6 +1,7 @@
 package atlasscript_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"strings"
@@ -332,4 +333,24 @@ script "query" "report" {
 		atlasscript.RunOptions{Now: fixedClock()})
 
 	c.Assert(err, qt.ErrorMatches, ".*only exec scripts run here.*")
+}
+
+func TestRunExecNamesPossibleSurvivors(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb", "clickhouse"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			db := seeded(c)
+			script := parse(c, `script "exec" "copy" {
+ exec "first" { sql = "DELETE FROM users WHERE id = 1" }
+ exec "ddl" { sql = "CREATE TABLE archive AS SELECT * FROM users" }
+ exec "broken" { sql = "DELETE FROM nosuchtable" }
+ exec "unreached" { sql = "DELETE FROM users" }
+}`)[0]
+			var report bytes.Buffer
+			_, err := atlasscript.RunExec(c.Context(), db, script, atlasscript.RunOptions{Dialect: dialect, Report: &report})
+			c.Assert(err, qt.ErrorMatches, `(?s).*changes may remain from exec "first", exec "ddl", exec "broken".*`)
+			c.Assert(report.String(), qt.Not(qt.Contains), "-- tx rollback")
+			c.Assert(report.String(), qt.Not(qt.Contains), "unreached")
+		})
+	}
 }

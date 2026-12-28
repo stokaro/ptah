@@ -134,6 +134,18 @@ Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
 `mask` on a `query` step.
 
+A query script accepts one read-only `SELECT` per query step. It uses the
+same static checks and isolated sessions as migration assertions. Providers
+validate queries on their read-only statement handle. On engines without a
+read-only mode, use a read-only account. Static checks cannot prove the
+effects of stored functions.
+
+An exec script opens one transaction. A loop opens one per batch. MySQL
+and MariaDB can commit before DDL. ClickHouse cannot undo statements.
+If a rollback cannot guarantee that a failed script or batch left nothing
+behind, the error names the attempted steps. Check their effects before
+retrying, including a step that missed `expect_rows`.
+
 Each `columns` entry in a script mask matches a result column by name or glob
 without regard to case. For example, `*_enc` matches `phone_enc`. Ptah rejects
 invalid patterns before connecting. If any entry matches no column, the query

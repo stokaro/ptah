@@ -980,3 +980,10 @@ func unquoteCheckValue(raw string) (string, error) {
 	}
 	return strings.ReplaceAll(raw[1:len(raw)-1], `""`, `"`), nil
 }
+
+// ValidateReadOnlyQuery applies the static rules for a migration assertion
+// to one operator query. Run the query in an isolated read-only session too.
+// Static checks cannot determine the effects of stored functions.
+func ValidateReadOnlyQuery(query, dialect, serverVersion string) error {
+	return validateCheckAssertionStatically(query, dialect, serverVersion)
+}

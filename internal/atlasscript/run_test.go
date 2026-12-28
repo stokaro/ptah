@@ -246,3 +246,14 @@ script "query" "broken" {
 
 	c.Assert(err, qt.ErrorMatches, `query "rows" \(script\.hcl:3\): .*`)
 }
+
+func TestRunQueryRefusesWritesWithRows(t *testing.T) {
+	c := qt.New(t)
+	db := seeded(c)
+	script := parse(c, `script "query" "report" {
+ query "rows" { sql = "DELETE FROM users RETURNING id" }
+}`)[0]
+	_, err := atlasscript.RunQuery(c.Context(), db, script, atlasscript.RunOptions{Dialect: "sqlite"})
+	c.Assert(err, qt.ErrorMatches, ".*read-only SELECT statement")
+	c.Assert(countUsers(c, db), qt.Equals, 2)
+}
