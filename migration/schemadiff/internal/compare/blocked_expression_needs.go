@@ -112,6 +112,9 @@ func (w *neededWalk) expressionsOf(owner keptTable) []string {
 			}
 		}
 	}
+	if owner.columnsOnly {
+		return texts
+	}
 	for _, constraint := range slices.Concat(w.database.Constraints, w.database.OutOfScope.Constraints) {
 		if strings.EqualFold(constraint.Type, "CHECK") && constraint.CheckClause != nil && w.owns(owner, constraint.Schema, constraint.TableName) {
 			texts = append(texts, *constraint.CheckClause)

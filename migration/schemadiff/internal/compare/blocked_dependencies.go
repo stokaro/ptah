@@ -17,6 +17,9 @@ import (
 // whose drop the selection blocks, or one such a table needs.
 type keptTable struct {
 	table catalog.Table
+	// columnsOnly confines the walk to the retained columns. Table-wide
+	// edges also cover triggers and columns that can still be removed.
+	columnsOnly bool
 	// name is the table as the plan would name it in its DROP.
 	name string
 	// blocker is the blocker of the drop that keeps the table.
@@ -134,11 +137,14 @@ func neededByKept(
 	}
 	for queue := kept; len(queue) > 0; {
 		owner := queue[0]
-		queue = append(queue[1:], walk.referencedTables(owner)...)
-		walk.triggerFunctions(owner)
+		queue = queue[1:]
+		if !owner.columnsOnly {
+			queue = append(queue, walk.referencedTables(owner)...)
+			walk.triggerFunctions(owner)
+		}
 		walk.columnTypes(owner)
 		walk.columnDomains(owner)
-		if walk.recorded != nil {
+		if !owner.columnsOnly && walk.recorded != nil {
 			queue = append(queue, walk.recordedNeeds(owner)...)
 			continue
 		}

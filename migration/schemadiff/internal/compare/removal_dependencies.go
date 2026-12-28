@@ -28,27 +28,22 @@ func RemovalDependencies(diff *difftypes.SchemaDiff, db *catalog.Database, diale
 			removed[semantics.ColumnIdentityKey(field.Name)] = true
 		}
 		current := modified.Current.Table
-		subset := catalog.Table{Schema: current.Schema, Name: current.Name}
+		subset := current
+		subset.Columns = nil
 		for _, column := range current.Columns {
 			if removed[semantics.ColumnIdentityKey(column.Name)] {
 				subset.Columns = append(subset.Columns, column)
 			}
 		}
-		columns = append(columns, keptTable{table: subset, name: modified.TableName})
+		columns = append(columns, keptTable{table: subset, name: modified.TableName, columnsOnly: true})
 	}
 	if len(tables) > 0 {
 		needs := neededByKept(nil, db, tables, nil, dialect, semantics, cov)
 		diff.RemovedTableNeeds = needs.objects(db, semantics)
 	}
 	if len(columns) > 0 {
-		// A recorded table edge covers all its columns and triggers. For a
-		// subset, walk only the retained fields and their expressions.
-		scoped := &catalog.Database{
-			Enums: db.Enums, Functions: db.Functions, Sequences: db.Sequences,
-			FeatureObjects: db.FeatureObjects,
-		}
-		needs := neededByKept(nil, scoped, columns, nil, dialect, semantics, cov)
-		diff.RemovedColumnNeeds = needs.objects(scoped, semantics)
+		needs := neededByKept(nil, db, columns, nil, dialect, semantics, cov)
+		diff.RemovedColumnNeeds = needs.objects(db, semantics)
 	}
 }
 

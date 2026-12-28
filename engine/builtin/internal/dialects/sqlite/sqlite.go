@@ -807,7 +807,9 @@ func mapColumnType(column *ast.ColumnNode) string {
 	case "DOUBLE PRECISION":
 		return "REAL"
 	default:
-		return declaredType(column.Type)
+		// A portable declaration can still carry column attributes such
+		// as NOT NULL. Only catalog and raw HCL names need quoting above.
+		return column.Type
 	}
 }
 
