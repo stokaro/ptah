@@ -4,11 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform/identifier"
 	"ptah.run/feature/pgextension"
 	"ptah.run/internal/pgtypeext"
-	"ptah.run/internal/pgtypename"
-	"ptah.run/sqlsyntax/pgsyntax"
 )
 
 // resolveReferences matches declarations to what each installed extension
@@ -16,21 +13,11 @@ import (
 // in the named schema. Defaults contribute function calls, never literals.
 func (s comparisonScope) resolveReferences(pairs []pair) {
 	refs := s.request.References
-	members := make(map[string]extensionNeed)
-	for _, column := range s.request.DeclaredColumns {
-		recordType(members, column.Type)
-	}
+	uses := pgextension.UsesMembers(refs, s.request.DeclaredColumns)
 	for _, typ := range refs.Types {
-		recordType(members, typ)
 		if name, schema, ok := pgtypeext.ExtensionFor(typ); ok {
 			s.needed[name] = append(s.needed[name], schema)
 		}
-	}
-	for _, operator := range refs.OperatorClasses {
-		recordType(members, operator)
-	}
-	for _, expr := range refs.Expressions {
-		recordCalls(members, expr)
 	}
 	dependencies := make(map[string][]string)
 	var kept []string
@@ -47,11 +34,8 @@ func (s comparisonScope) resolveReferences(pairs []pair) {
 			continue
 		}
 		dependencies[name] = p.observed.Requires
-		for _, member := range p.observed.Provides {
-			if members[member].holds(p.observed.Schema) {
-				s.needed[name] = append(s.needed[name], p.observed.Schema)
-				break
-			}
+		if uses(p.observed) {
+			s.needed[name] = append(s.needed[name], p.observed.Schema)
 		}
 		if s.needed[name].holds(p.observed.Schema) || s.excluded[name] {
 			kept = append(kept, name)
@@ -70,44 +54,6 @@ func (s comparisonScope) resolveReferences(pairs []pair) {
 		for _, required := range dependencies[name] {
 			s.needed[required] = extensionNeed{""}
 			kept = append(kept, required)
-		}
-	}
-}
-
-func recordType(used map[string]extensionNeed, typ string) {
-	if ref, ok := pgtypename.Parse(typ); ok {
-		used[ref.Name] = append(used[ref.Name], ref.Schema)
-	}
-}
-
-func recordCalls(used map[string]extensionNeed, expr string) {
-	tokens, err := pgsyntax.Scan(expr, pgsyntax.Options{})
-	if err != nil {
-		return
-	}
-	var schema, name string
-	for i, token := range tokens {
-		switch token.Kind {
-		case pgsyntax.Whitespace, pgsyntax.LineComment, pgsyntax.BlockComment:
-			continue
-		case pgsyntax.Word, pgsyntax.QuotedIdentifier:
-			if name != "" {
-				schema = ""
-			}
-			if token.Kind == pgsyntax.QuotedIdentifier {
-				name, _, _ = pgsyntax.Value(expr, tokens, i, pgsyntax.Options{})
-			} else {
-				name = identifier.ComparisonASCIIInsensitive.IdentityKey(token.Text(expr))
-			}
-		default:
-			if token.Text(expr) == "." {
-				schema, name = name, ""
-				continue
-			}
-			if token.Text(expr) == "(" && name != "" {
-				used[name] = append(used[name], schema)
-			}
-			schema, name = "", ""
 		}
 	}
 }

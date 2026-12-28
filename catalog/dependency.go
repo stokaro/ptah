@@ -17,6 +17,8 @@ const (
 	DependencyType DependencyKind = "type"
 	// DependencySequence is a sequence.
 	DependencySequence DependencyKind = "sequence"
+	// DependencyExtension supplies members a retained definition uses.
+	DependencyExtension DependencyKind = "extension"
 )
 
 // DependencyObject names an object on one side of a dependency the database

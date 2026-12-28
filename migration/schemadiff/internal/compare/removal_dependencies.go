@@ -3,7 +3,11 @@ package compare
 import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"slices"
+
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 )
 
 // RemovalDependencies preserves the evidence for diff.skip while the catalog
@@ -39,15 +43,15 @@ func RemovalDependencies(diff *difftypes.SchemaDiff, db *catalog.Database, diale
 	}
 	if len(tables) > 0 {
 		needs := neededByKept(nil, db, tables, nil, dialect, semantics, cov)
-		diff.RemovedTableNeeds = needs.objects(db, semantics)
+		diff.RemovedTableNeeds = needs.objects(db, semantics, tables, diff.FeatureChanges)
 	}
 	if len(columns) > 0 {
 		needs := neededByKept(nil, db, columns, nil, dialect, semantics, cov)
-		diff.RemovedColumnNeeds = needs.objects(db, semantics)
+		diff.RemovedColumnNeeds = needs.objects(db, semantics, columns, diff.FeatureChanges)
 	}
 }
 
-func (n keptNeeds) objects(db *catalog.Database, semantics identifier.Semantics) []catalog.DependencyObject {
+func (n keptNeeds) objects(db *catalog.Database, semantics identifier.Semantics, owners []keptTable, changes []schemaext.ChangeRecord) []catalog.DependencyObject {
 	var result []catalog.DependencyObject
 	for _, function := range db.Functions {
 		if n.function(function, semantics) {
@@ -69,12 +73,83 @@ func (n keptNeeds) objects(db *catalog.Database, semantics identifier.Semantics)
 			result = append(result, catalog.DependencyObject{Kind: catalog.DependencyType, Schema: schema, Name: name})
 		}
 	}
+	var refs schemaext.DeclarationReferences
 	for _, defined := range definedTypes(db.FeatureObjects) {
 		if _, ok := n.domains[defined.ref.Key()]; ok {
+			refs.Types = append(refs.Types, defined.References...)
 			result = append(result, catalog.DependencyObject{
 				Kind: catalog.DependencyType, Schema: defined.ID.Schema.Source, Name: defined.ID.Name.Source,
 			})
 		}
 	}
+	return append(result, retainedExtensions(db, owners, changes, refs, semantics)...)
+}
+
+// The owner resolves its members from the observed installation. A retained
+// extension also needs its prerequisites, even if none of its columns
+// mentions them directly.
+func retainedExtensions(db *catalog.Database, owners []keptTable, changes []schemaext.ChangeRecord, refs schemaext.DeclarationReferences, semantics identifier.Semantics) []catalog.DependencyObject {
+	if !slices.ContainsFunc(changes, isExtensionRemoval) {
+		return nil
+	}
+	var queue []string
+	for _, owner := range owners {
+		for _, column := range owner.table.Columns {
+			refs.Types = append(refs.Types, column.RawType())
+			if column.ColumnDefault != nil {
+				refs.Expressions = append(refs.Expressions, *column.ColumnDefault)
+			}
+			if column.GeneratedExpression != nil {
+				refs.Expressions = append(refs.Expressions, *column.GeneratedExpression)
+			}
+		}
+		if !owner.columnsOnly {
+			queue = append(queue, indexExtensions(db, owner, semantics)...)
+		}
+	}
+	required := make(map[string][]string)
+	for _, change := range changes {
+		source, ok := change.Value.(schemaext.ExtensionDependency)
+		if !ok || !schemaext.RemovesState(change.Value) {
+			continue
+		}
+		name := change.Subject.Name.Source
+		used, prerequisites := source.ExtensionDependency(refs)
+		required[name] = prerequisites
+		if used {
+			queue = append(queue, name)
+		}
+	}
+	var result []catalog.DependencyObject
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		if prerequisites, ok := required[name]; ok {
+			delete(required, name)
+			result = append(result, catalog.DependencyObject{Kind: catalog.DependencyExtension, Name: name})
+			queue = append(queue, prerequisites...)
+		}
+	}
 	return result
+}
+
+func indexExtensions(db *catalog.Database, owner keptTable, semantics identifier.Semantics) []string {
+	var names []string
+	key := semantics.QualifiedTableIdentityKey
+	for _, index := range db.Indexes {
+		if len(index.Requires) == 0 || key(catalog.QualifyTableName(index.Schema, index.TableName)) != key(owner.name) {
+			continue
+		}
+		for _, ref := range index.Requires {
+			if ref.Kind == objectidentity.KindExtension {
+				names = append(names, ref.Name.Source)
+			}
+		}
+	}
+	return names
+}
+
+func isExtensionRemoval(change schemaext.ChangeRecord) bool {
+	_, ok := change.Value.(schemaext.ExtensionDependency)
+	return ok && schemaext.RemovesState(change.Value)
 }

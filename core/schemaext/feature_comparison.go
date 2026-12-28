@@ -113,3 +113,10 @@ type DeclarationReferences struct {
 	OperatorClasses       []string
 	ExtensionRequirements []ExtensionRequirement
 }
+
+// ExtensionDependency lets a feature owner identify a removed extension
+// that supplies members a retained declaration uses. It also reports the
+// prerequisites of the installation so the policy can keep those too.
+type ExtensionDependency interface {
+	ExtensionDependency(DeclarationReferences) (used bool, prerequisites []string)
+}

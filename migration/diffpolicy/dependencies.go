@@ -52,6 +52,9 @@ func keepRequiredObjects(
 		return keep(catalog.DependencyFunction, fn.Name, args, "DROP FUNCTION")
 	})
 	diff.FeatureChanges = slices.DeleteFunc(slices.Clone(diff.FeatureChanges), func(change schemaext.ChangeRecord) bool {
+		if _, ok := change.Value.(schemaext.ExtensionDependency); ok {
+			return schemaext.RemovesState(change.Value) && keep(catalog.DependencyExtension, change.Subject.Name.Source, "", "DROP EXTENSION")
+		}
 		observer, ok := change.Value.(schemaext.TypeObserver)
 		if !ok || !schemaext.RemovesState(change.Value) {
 			return false

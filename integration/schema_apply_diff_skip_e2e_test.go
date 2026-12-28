@@ -301,21 +301,28 @@ func TestSchemaApplyHonorsDiffSkipOnPostgreSQLE2E(t *testing.T) {
 		url := databaseBuiltFrom(c, `
 CREATE TYPE mood AS ENUM ('happy', 'sad');
 CREATE TYPE unused AS ENUM ('gone');
+CREATE EXTENSION citext;
+CREATE EXTENSION "uuid-ossp";
+CREATE EXTENSION pg_trgm;
+CREATE DOMAIN email AS citext;
 CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
 CREATE FUNCTION get_answer() RETURNS integer LANGUAGE sql AS 'SELECT 42';
 CREATE SEQUENCE ticket_seq;
-CREATE TABLE t (id integer PRIMARY KEY, a text, state mood, quantity positive,
+CREATE TABLE t (id integer PRIMARY KEY, a text, state mood, quantity positive, addr email,
+    token uuid DEFAULT uuid_generate_v4(),
     answer integer DEFAULT get_answer(), ticket bigint DEFAULT nextval('ticket_seq'));
 `)
 		dir := diffSkipProjectDir(c, "ptah.yaml", "diff:\n  skip: [drop_column]\n")
 		out, stderr, err := runCLIProcess(ctx, dir, binaries.native, "schema", "apply",
 			"--db-url", url, "--schema-file", "schema.sql", "--config", "ptah.yaml", "--auto-approve")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s\n%s", out, stderr))
-		for _, name := range []string{"TYPE of public.mood", "DOMAIN of public.positive", "FUNCTION of public.get_answer", "SEQUENCE of public.ticket_seq"} {
+		for _, name := range []string{"TYPE of public.mood", "DOMAIN of public.positive", "DOMAIN of public.email", "EXTENSION of citext", "EXTENSION of uuid-ossp", "FUNCTION of public.get_answer", "SEQUENCE of public.ticket_seq"} {
 			c.Assert(out, qt.Contains, "SKIP: DROP "+name)
 		}
 		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_type WHERE typname='unused'"), qt.Equals, 0)
 		c.Assert(countIn(c, url, "SELECT get_answer()"), qt.Equals, 42)
+		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_extension WHERE extname='pg_trgm'"), qt.Equals, 0)
+		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_extension WHERE extname IN ('citext','uuid-ossp')"), qt.Equals, 2)
 		c.Assert(countIn(c, url, postgresColumnC), qt.Equals, 1)
 	})
 
