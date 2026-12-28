@@ -259,6 +259,9 @@ type Retirement struct {
 
 // Measurement is what a plan reports about the database.
 type Measurement struct {
+	// NoRunState means planning precedes creation of the lifecycle store.
+	// An existing store must answer the active pointer query.
+	NoRunState bool
 	// TargetColumnExists reports whether the generation's column is there.
 	TargetColumnExists bool
 	// SourceExists and TargetTableExists report whether the two relations

@@ -15,7 +15,9 @@
 package embedreport
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"strings"
 
 	"ptah.run/internal/embedbackend"
@@ -231,6 +233,14 @@ func planInputs(
 	if err != nil {
 		return embedplan.Inputs{}, err
 	}
+	active, err := planningPointer(ctx, backend, spec, measured)
+	if err != nil {
+		return embedplan.Inputs{}, err
+	}
+	if current != "" && current != active {
+		return embedplan.Inputs{}, fmt.Errorf("--current names %q but the active generation is %q", current, active)
+	}
+	facts.Add(embedplan.MeasuredFact("target.active_generation", cmp.Or(active, "none")))
 	refusals := measured.Refusals
 	// The mode is the specification's and the database decides whether it can
 	// provide it, so the refusal prepare would give is a blocker here first.
@@ -239,7 +249,7 @@ func planInputs(
 	}
 
 	return embedplan.Inputs{
-		Current:              current,
+		Current:              active,
 		Desired:              spec.Identity().Digest,
 		Facts:                facts,
 		SourceExists:         measured.SourceExists,
@@ -564,4 +574,17 @@ func DescribeSpecification(ctx context.Context, loaded embedspec.Loaded) (Specif
 		described.IndexMethod = objects.Index.Type
 	}
 	return described, nil
+}
+
+func planningPointer(
+	ctx context.Context, backend embedbackend.Backend, spec embedgen.Spec, measured embedbackend.Measurement,
+) (string, error) {
+	if measured.NoRunState {
+		return "", nil
+	}
+	target, err := backend.ResolveRelation(ctx, spec.Target.Schema, spec.Target.Table)
+	if err != nil {
+		return "", err
+	}
+	return ActivePointer(ctx, backend.Store(), target.Schema, target.Table)
 }

@@ -52,7 +52,7 @@ production run one document rather than three copies of it.`,
 	}
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&currentGeneration, "current", "",
-		"Identity of the generation queries read now, when there is one")
+		"Refuse the plan unless this generation is active")
 	addEvidenceFlags(cmd.Flags(), &evidence)
 	return cmd
 }

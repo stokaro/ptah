@@ -136,7 +136,11 @@ func Build(inputs Inputs) Plan {
 	}
 	planFacts(&plan, inputs)
 	planCapabilities(&plan, inputs)
-	planSteps(&plan, inputs)
+	if inputs.Current != "" && inputs.Current == inputs.Desired {
+		plan.Facts.Add(MeasuredFact("target.already_active", "true"))
+	} else {
+		planSteps(&plan, inputs)
+	}
 
 	for _, fact := range plan.Facts.Unestablished() {
 		plan.Uncertain = append(plan.Uncertain, fact.String())
@@ -284,7 +288,7 @@ func cutoverSummary(inputs Inputs) string {
 func (p Plan) String() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "generation %s", p.Desired)
-	if p.Current != "" {
+	if p.Current != "" && p.Current != p.Desired {
 		fmt.Fprintf(&b, ", replacing %s", p.Current)
 	}
 	b.WriteByte('\n')

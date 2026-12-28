@@ -460,7 +460,9 @@ func (o *Outbox) watchedColumns(record string, filtered []string) string {
 			continue
 		}
 		seen[field] = true
-		rendered = append(rendered, fmt.Sprintf("%s.%s", record, quoteIdentifier(field)))
+		// The provider sees text. Comparing the native values can merge
+		// different spellings (citext) or fail to find equality (json).
+		rendered = append(rendered, fmt.Sprintf(`%s.%s::text COLLATE "C"`, record, quoteIdentifier(field)))
 	}
 	return strings.Join(rendered, ", ")
 }

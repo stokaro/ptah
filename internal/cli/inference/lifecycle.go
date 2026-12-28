@@ -529,8 +529,7 @@ func runRollback(
 	}
 	defer opened.close()
 
-	schema := opened.loaded.Spec.Target.Schema
-	table := opened.loaded.Spec.Target.Table
+	schema, table := opened.target.Schema, opened.target.Table
 	pointer, err := opened.store.Pointer(ctx, schema, table)
 	if err != nil {
 		return err

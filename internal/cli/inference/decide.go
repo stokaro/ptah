@@ -373,8 +373,8 @@ func runCutover(
 		return err
 	}
 	move, err := opened.store.MovePointerWithMaintenance(ctx, embedstore.Pointer{
-		TargetSchema: opened.loaded.Spec.Target.Schema,
-		TargetTable:  opened.loaded.Spec.Target.Table, Active: plan.Generation,
+		TargetSchema: opened.target.Schema,
+		TargetTable:  opened.target.Table, Active: plan.Generation,
 		Previous:  plan.Previous,
 		CutOverBy: approverName(approval), PlanDigest: plan.Digest(),
 	}, plan.Previous, runID, stabilizeFor)

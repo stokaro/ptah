@@ -358,6 +358,10 @@ func liveOutboxContracts(
 		if err != nil {
 			return nil, err
 		}
+		// The registry query selected the physical source. The signed
+		// document may omit its schema and must still retain its digest.
+		loaded.Spec.Source.Schema = current.Source.Schema
+		loaded.Spec.Source.Table = current.Source.Table
 		contracts = append(contracts, loaded.Spec)
 	}
 	if err := rows.Err(); err != nil {

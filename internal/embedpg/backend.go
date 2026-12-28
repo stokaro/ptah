@@ -188,6 +188,13 @@ func (b *Backend) Measure(
 	ctx context.Context, spec embedgen.Spec, options embedbackend.MeasureOptions,
 ) (embedbackend.Measurement, error) {
 	var measured embedbackend.Measurement
+	// Planning must also work on a database where prepare has never run.
+	// A missing pointer table alone could mean a damaged store.
+	const empty = `SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NULL AND to_regclass($3) IS NULL`
+	if err := b.db.QueryRowContext(ctx, empty, embedstore.PointerTable, embedstore.GenerationTable,
+		embedstore.RunTable).Scan(&measured.NoRunState); err != nil {
+		return measured, fmt.Errorf("check inference store: %w", err)
+	}
 	var err error
 	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Schema, spec.Target.Table, spec.Target.Column); err != nil {
 		return embedbackend.Measurement{}, err

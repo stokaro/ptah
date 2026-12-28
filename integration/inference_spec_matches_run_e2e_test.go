@@ -63,7 +63,12 @@ func TestInferenceASecondGenerationUnderOneRunIDE2E(t *testing.T) {
 		"--spec", first, "--db-url", dbName, "--run-id", runID, "--batch-rows", "10")
 
 	assertASecondPrepareIsRefusedBeforeItTouchesTheTable(c, ctx, db, second, dbName, runID)
+	before := inferenceRunImage(c, ctx, db, runID)
 	assertABackfillForAnotherGenerationIsRefused(c, ctx, second, dbName, runID)
+	c.Assert(inferenceRunImage(c, ctx, db, runID), qt.Equals, before)
+	_, mismatch := runInferenceExpectingFailure(c, ctx, "catchup", "--spec", second, "--db-url", dbName, "--run-id", runID)
+	c.Assert(mismatch, qt.ErrorMatches, `(?s).*was prepared for a different generation.*`)
+	c.Assert(inferenceRunImage(c, ctx, db, runID), qt.Equals, before)
 	assertStatusForAnotherGenerationIsRefused(c, ctx, second, dbName, runID, "running")
 	assertTheFirstGenerationIsStillUsable(c, ctx, first, dbName, runID)
 	runInference(c, ctx, "abandon",

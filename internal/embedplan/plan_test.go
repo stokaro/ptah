@@ -491,3 +491,13 @@ func TestBuildSkipsWorkTheGenerationDoesNotNeed(t *testing.T) {
 	phases := phasesWhere(plan, func(embedplan.Step) bool { return true })
 	c.Assert(phases, qt.DeepEquals, []string{"prepare", "backfill", "verify", "cutover", "retire"})
 }
+
+func TestBuildDoesNotRetireTheActiveGenerationInPlace(t *testing.T) {
+	c := qt.New(t)
+	inputs := resolved()
+	inputs.Current = inputs.Desired
+	plan := embedplan.Build(inputs)
+	c.Assert(plan.Steps, qt.HasLen, 0)
+	c.Assert(plan.String(), qt.Contains, "target.already_active = true")
+	c.Assert(plan.String(), qt.Not(qt.Contains), "replacing")
+}

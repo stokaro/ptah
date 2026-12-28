@@ -340,6 +340,10 @@ func buildEngine(
 		opened.close()
 		return nil, nil, err
 	}
+	if err := run.DescribesGeneration(opened.loaded.Spec.Identity().Digest); err != nil {
+		opened.close()
+		return nil, nil, err
+	}
 	if err := run.CheckPause(); err != nil {
 		opened.close()
 		return nil, nil, err
