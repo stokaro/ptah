@@ -28,7 +28,8 @@
 // key that made it, and a tool that reads private keys is a tool that can leak
 // them. Verification shells out too, so the allowed-signers semantics are
 // OpenSSH's own rather than a reimplementation that might differ at the edges
-// -- principal matching, key revocation and validity windows included.
+// for principal matching and validity windows. Remove a key from the
+// allowed-signers file to revoke it.
 package planapproval
 
 import (
@@ -81,17 +82,53 @@ func Sign(ctx context.Context, planPath, keyPath string) error {
 	if strings.TrimSpace(keyPath) == "" {
 		return errors.New("an SSH key path is required to sign a plan")
 	}
-	if _, err := os.Stat(planPath); err != nil {
+	plan, err := os.ReadFile(planPath)
+	if err != nil {
 		return fmt.Errorf("read plan %s: %w", planPath, err)
 	}
-	// ssh-keygen writes <input>.sig beside the input, which is the path
-	// SignaturePath already names.
-	cmd := exec.CommandContext(ctx, "ssh-keygen",
-		"-Y", "sign", "-f", keyPath, "-n", Namespace, planPath)
+	// With a file argument ssh-keygen can exit successfully after declining
+	// an overwrite. Sign on stdin and publish only a checked signature.
+	tmp, err := os.CreateTemp(filepath.Dir(planPath), ".ptah-approval-*")
+	if err != nil {
+		return fmt.Errorf("create temporary approval: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	cmd := exec.CommandContext(ctx, "ssh-keygen", "-Y", "sign", "-f", keyPath, "-n", Namespace)
+	cmd.Stdin = bytes.NewReader(plan)
+	cmd.Stdout = tmp
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("ssh-keygen sign: %w: %s", err, strings.TrimSpace(stderr.String()))
+	signErr := cmd.Run()
+	closeErr := tmp.Close()
+	if signErr != nil {
+		return fmt.Errorf("ssh-keygen sign: %w: %s", signErr, strings.TrimSpace(stderr.String()))
+	}
+	if closeErr != nil {
+		return fmt.Errorf("write approval: %w", closeErr)
+	}
+	if err := checkSignature(ctx, planPath, tmp.Name(), plan); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), SignaturePath(planPath)); err != nil {
+		return fmt.Errorf("publish approval: %w", err)
+	}
+	return nil
+}
+
+// checkSignature checks the signed bytes. The separate Verify step checks
+// whether the signer is allowed to approve the plan.
+func checkSignature(ctx context.Context, planPath, signature string, plan []byte) error {
+	cmd := exec.CommandContext(ctx, "ssh-keygen", "-Y", "check-novalidate", "-s", signature, "-n", Namespace)
+	cmd.Stdin = bytes.NewReader(plan)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("check plan signature: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	current, err := os.ReadFile(planPath)
+	if err != nil {
+		return fmt.Errorf("reread plan: %w", err)
+	}
+	if !bytes.Equal(plan, current) {
+		return errors.New("the plan changed during signing, review it again")
 	}
 	return nil
 }

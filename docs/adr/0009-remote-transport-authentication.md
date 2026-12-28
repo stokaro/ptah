@@ -103,8 +103,8 @@ Four precedents, and an option that contradicts one should say so:
   `cloudtoken` mints short-lived credentials from an ambient provider chain and
   stores none; `planapproval` — the one identity-bearing mechanism already
   shipped — uses an OpenSSH `allowed_signers` file and delegates principal
-  matching, revocation and validity windows to `ssh-keygen` rather than
-  reimplementing them. It was chosen explicitly to avoid an identity provider
+  matching and validity windows to `ssh-keygen`. Revoke a key by removing its
+  entries from the file. Ptah does not consult key revocation lists. It was chosen explicitly to avoid an identity provider
   and a service.
 
 ## 3. The options
@@ -145,7 +145,7 @@ describes.
 
 Reuse `planapproval`'s posture: the operator commits an OpenSSH allowed-signers
 file, and a caller signs. No issuer, no service, no new secret store, and
-revocation is `ssh-keygen`'s.
+the operator removes a key from the file to revoke it.
 
 Consistent with the strongest precedent in the tree. The cost is that MCP has no
 request-signing notion, so this is Ptah-specific transport framing that no

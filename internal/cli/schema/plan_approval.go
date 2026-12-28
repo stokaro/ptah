@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planapproval"
+	"ptah.run/internal/schemafile"
 )
 
 const (
@@ -41,8 +42,8 @@ func newSchemaApproveCommand() *cobra.Command {
 		Long: `Record approval of a saved plan by signing it with an SSH key.
 
 The signature covers the plan file byte for byte and is written beside it as
-<plan>.sig. A plan edited after approval no longer verifies, which is the case
-a review gate exists to catch.
+<plan>.sig. Each approval replaces the signature. Editing the plan invalidates
+the approval.
 
 Ptah never reads the private key: ssh-keygen opens it, prompts for a passphrase
 if it has one, and writes the signature. The key that signs is worth exactly
@@ -52,20 +53,21 @@ what the approval is worth.
 --require-approval" refuses to execute a plan that does not verify.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if planPath == "" {
-				return cmdutil.Fail(cmd, fmt.Errorf("--%s is required", approvalPlanFlag))
+			path, err := approvalPath(planPath)
+			if err != nil {
+				return cmdutil.Fail(cmd, err)
 			}
-			reportRecordedOmissions(cmd, planPath)
-			if err := planapproval.Sign(cmd.Context(), planPath, keyPath); err != nil {
+			reportRecordedOmissions(cmd, path)
+			if err := planapproval.Sign(cmd.Context(), path, keyPath); err != nil {
 				return cmdutil.Fail(cmd, err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Approved %s\nSignature: %s\n",
-				planPath, planapproval.SignaturePath(planPath))
+				path, planapproval.SignaturePath(path))
 			return nil
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&planPath, approvalPlanFlag, "", "Path to the saved plan file (required)")
+	flags.StringVar(&planPath, approvalPlanFlag, "", "Local path or file:// URL of the saved plan (required)")
 	flags.StringVar(&keyPath, approvalKeyFlag, "", "SSH private key that signs the approval (required)")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
@@ -89,15 +91,16 @@ key accounts for, which includes a plan edited after approval), and approved,
 which reports who approved it.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if planPath == "" {
-				return cmdutil.Fail(cmd, fmt.Errorf("--%s is required", approvalPlanFlag))
-			}
-			plan, err := os.ReadFile(planPath)
+			path, err := approvalPath(planPath)
 			if err != nil {
-				return cmdutil.Fail(cmd, fmt.Errorf("read plan %s: %w", planPath, err))
+				return cmdutil.Fail(cmd, err)
+			}
+			plan, err := os.ReadFile(path)
+			if err != nil {
+				return cmdutil.Fail(cmd, fmt.Errorf("read plan %s: %w", path, err))
 			}
 			approval, err := planapproval.Verify(cmd.Context(), planapproval.VerifyOptions{
-				PlanPath:       planPath,
+				PlanPath:       path,
 				Plan:           plan,
 				AllowedSigners: effectiveAllowedSigners(allowedSigners),
 				Signer:         signer,
@@ -111,7 +114,7 @@ which reports who approved it.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&planPath, approvalPlanFlag, "", "Path to the saved plan file (required)")
+	flags.StringVar(&planPath, approvalPlanFlag, "", "Local path or file:// URL of the saved plan (required)")
 	flags.StringVar(&allowedSigners, approvalAllowedSignersFlag, "",
 		"OpenSSH allowed_signers file listing approvers (default: ./.ptah/allowed_signers)")
 	flags.StringVar(&signer, approvalSignerFlag, "",
@@ -180,4 +183,11 @@ func reportRecordedOmissions(cmd *cobra.Command, path string) {
 		return
 	}
 	omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), document.Omissions)
+}
+
+func approvalPath(location string) (string, error) {
+	if location == "" {
+		return "", fmt.Errorf("--%s is required", approvalPlanFlag)
+	}
+	return schemafile.LocalFilePath(location)
 }
