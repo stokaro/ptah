@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/annotation"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/goannotationsource"
 )
 
@@ -118,11 +119,18 @@ func ParseDirRaw(annotations annotation.Set, root string) (*schemamodel.Database
 	}
 	absoluteRoot, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return nil, dburldisplay.RedactError(root, err)
 	}
 	result := schemamodel.NewDatabase()
 	if err := accumulateGoFiles(result, os.DirFS(absoluteRoot), ".", selection); err != nil {
-		return nil, fmt.Errorf("read Go schema from %s: %w", absoluteRoot, err)
+		// A caller can pass a connection string where a directory belongs.
+		// Format the original spelling. Cleaning a path collapses the
+		// scheme separator, so a URL can look like a local directory.
+		label := dburldisplay.Format(root)
+		if label == root {
+			label = absoluteRoot
+		}
+		return nil, fmt.Errorf("read Go schema from %s: %w", label, dburldisplay.RedactError(root, err))
 	}
 	bindManagedDataSourceRoot(result, absoluteRoot)
 	return result, nil

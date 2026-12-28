@@ -95,7 +95,26 @@ func TestParseDirs_IdentifiesMissingRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
 	_, err := goschema.ParseDirs(noOwners, t.TempDir(), root)
 	c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+	var pathErr *fs.PathError
+	c.Assert(err, qt.ErrorAs, &pathErr)
 	c.Assert(err.Error(), qt.Contains, root)
+}
+
+func TestParseDirs_HidesCredentialsInMisplacedAddresses(t *testing.T) {
+	for _, test := range []struct {
+		name, root string
+	}{
+		{"userinfo", "postgres://reader:example-secret@db.invalid/models"},
+		{"query", "postgres://db.invalid/models?password=example-secret"},
+		{"driver", "reader:example-secret@tcp(db.invalid:3306)/models"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := goschema.ParseDirs(noOwners, test.root)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "example-secret")
+		})
+	}
 }
 
 func TestParseDirs_IdentifiesAnnotationSource(t *testing.T) {
