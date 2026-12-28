@@ -177,10 +177,11 @@ type selector struct {
 
 // entry is what the selector learns of one archive entry before reading it.
 type entry struct {
-	name    string
-	isDir   bool
-	isFile  bool
-	special string
+	metadata bool
+	name     string
+	isDir    bool
+	isFile   bool
+	special  string
 }
 
 // visit checks one entry's name and counts it. It reports the entry's path in
@@ -189,6 +190,11 @@ func (s *selector) visit(e entry) (string, bool, error) {
 	s.entries++
 	if s.entries > MaxEntries {
 		return "", false, fmt.Errorf("%w: more than %d entries", ErrTooLarge, MaxEntries)
+	}
+	// git archive records the commit as global PAX metadata. It counts
+	// against the entry limit but contributes no path or file contents.
+	if e.metadata {
+		return "", false, nil
 	}
 	name, err := entryName(e.name)
 	if err != nil {
@@ -412,6 +418,8 @@ func tarEntry(header *tar.Header) entry {
 		}
 	}
 	switch header.Typeflag {
+	case tar.TypeXGlobalHeader:
+		e.metadata = true
 	case tar.TypeReg, tar.TypeRegA: //nolint:staticcheck // TypeRegA is what an old archive writes for a regular file
 		e.isFile = true
 	case tar.TypeDir:

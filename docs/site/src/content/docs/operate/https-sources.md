@@ -68,6 +68,11 @@ A migration directory comes in an archive, `tar.gz` or `zip`. Every file under
 `--path` is written under `--out`, at its path relative to the selected
 directory; `--path .` selects the archive's root. A leading `./` on an entry's
 name is ignored, as `tar -C dir -czf orders.tar.gz .` writes it.
+A `tar.gz` from `git archive` can include global PAX metadata. It counts
+toward the archive entry limit and contributes no files to the content digest.
+
+Ptah waits up to 30 seconds for response headers and up to 30 seconds for
+more data on each read. A download can take longer while data keeps arriving.
 
 ## Pin the download
 

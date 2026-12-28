@@ -348,7 +348,7 @@ func (f *fetcher) commit(ctx context.Context) (*memory.Storage, *object.Commit, 
 var errNotFetched = errors.New("commit not in the fetched history")
 
 func (f *fetcher) advertised(ctx context.Context) (*packp.AdvRefs, error) {
-	session, err := f.options.Transport.NewUploadPackSession(f.endpoint, f.options.Auth)
+	session, err := f.openSession(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", f.options.Reference.Raw, err)
 	}
@@ -363,7 +363,7 @@ func (f *fetcher) advertised(ctx context.Context) (*packp.AdvRefs, error) {
 // fetchOne fetches want, at most depth commits deep, and returns target from
 // what arrived.
 func (f *fetcher) fetchOne(ctx context.Context, advertised *packp.AdvRefs, want, target plumbing.Hash, depth int) (*memory.Storage, *object.Commit, error) {
-	session, err := f.options.Transport.NewUploadPackSession(f.endpoint, f.options.Auth)
+	session, err := f.openSession(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to %s: %w", f.options.Reference.Raw, err)
 	}

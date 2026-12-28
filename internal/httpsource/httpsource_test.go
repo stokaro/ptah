@@ -612,3 +612,35 @@ func TestCredentialsFromEnvironment_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchBoundsSilentServers(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		begin func(http.ResponseWriter)
+	}{
+		{"headers", func(http.ResponseWriter) {}},
+		{"body", func(w http.ResponseWriter) {
+			w.Header().Set("Content-Length", "10")
+			_, _ = w.Write([]byte("x"))
+			_ = http.NewResponseController(w).Flush()
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			s := newServer(c, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				row.begin(w)
+				<-r.Context().Done()
+			}))
+			o := options(c, s, s.URL+"/schema.sql", schema)
+			o.IdleTimeout = 500 * time.Millisecond
+			ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+			defer cancel()
+
+			_, err := httpsource.Fetch(ctx, o)
+
+			c.Assert(ctx.Err(), qt.IsNil)
+			c.Assert(err, qt.ErrorMatches, `.*schema\.sql.*500ms.*`)
+			c.Assert(leftBehind(c, o), qt.HasLen, 0)
+		})
+	}
+}

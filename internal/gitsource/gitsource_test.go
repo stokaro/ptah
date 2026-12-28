@@ -3,11 +3,15 @@ package gitsource_test
 import (
 	"context"
 	"errors"
+	"net"
+	"os"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/gitsource"
+	"ptah.run/internal/gitsource/gitsourcetest"
 )
 
 func TestParseReference_HappyPath(t *testing.T) {
@@ -195,4 +199,39 @@ func TestCredentialsFromEnvironment_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, missing)
 	c.Assert(err, qt.ErrorMatches, `read PTAH_GIT_SSH_KEY_FILE: .*`)
 	c.Assert(credentials, qt.DeepEquals, gitsource.Credentials{})
+}
+
+func TestFetchCancelsSSHHandshake(t *testing.T) {
+	c := qt.New(t)
+	server := gitsourcetest.ServeSSH(c, c.TempDir())
+	key, err := os.ReadFile(server.KeyFile)
+	c.Assert(err, qt.IsNil)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	c.Assert(err, qt.IsNil)
+	defer listener.Close()
+	ref, err := gitsource.ParseReference("git+ssh://git@" + listener.Addr().String() + "/app.git")
+	c.Assert(err, qt.IsNil)
+	tr, auth, err := gitsource.Dial(ref, gitsource.Credentials{SSHKey: key}, gitsource.Trust{KnownHostsFile: server.KnownHostsFile})
+	c.Assert(err, qt.IsNil)
+	ctx, cancel := context.WithCancel(c.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, fetchErr := gitsource.Fetch(ctx, gitsource.Options{Reference: ref, Transport: tr, Auth: auth, Ref: gitsource.Ref{Branch: "main"}, Path: "schema.sql", Kind: gitsource.File})
+		done <- fetchErr
+	}()
+	c.Assert(listener.(*net.TCPListener).SetDeadline(time.Now().Add(5*time.Second)), qt.IsNil)
+	conn, err := listener.Accept()
+	c.Assert(err, qt.IsNil)
+	defer conn.Close()
+	stop := time.AfterFunc(5*time.Second, func() { _ = conn.Close() })
+	defer stop.Stop()
+	c.Assert(conn.SetReadDeadline(time.Now().Add(5*time.Second)), qt.IsNil)
+	var greeting [4]byte
+	_, err = conn.Read(greeting[:])
+	c.Assert(err, qt.IsNil)
+
+	cancel()
+
+	c.Assert(<-done, qt.ErrorIs, context.Canceled)
 }

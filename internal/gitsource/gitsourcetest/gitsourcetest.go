@@ -5,7 +5,9 @@
 package gitsourcetest
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
@@ -209,6 +211,13 @@ func ServeSSH(c *qt.C, root string) *SSH {
 			return &ssh.Permissions{}, nil
 		},
 	}
+	// Offer a key of a type clients prefer to Ed25519. Only the Ed25519
+	// key is pinned, so a client must consult the file during negotiation.
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	c.Assert(err, qt.IsNil)
+	signer, err := ssh.NewSignerFromKey(other)
+	c.Assert(err, qt.IsNil)
+	config.AddHostKey(signer)
 	config.AddHostKey(hostSigner)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	c.Assert(err, qt.IsNil)
