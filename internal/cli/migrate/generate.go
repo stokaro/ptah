@@ -742,7 +742,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	reportFormat, checkDestructive, allowDestructive, err := generateSafetyFlags(cmd)
+	safetyFlags, err := generateSafetyFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -881,9 +881,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		Schemas:                schemas,
 		RevisionTables:         revisionTables.Names,
 		RevisionTableSchemas:   revisionTables.Schemas,
-		CheckDestructive:       checkDestructive,
-		AllowDestructive:       allowDestructive,
-		ReportFormat:           reportFormat,
+		CheckDestructive:       safetyFlags.checkDestructive,
+		AllowDestructive:       safetyFlags.allowDestructive,
+		ReportFormat:           safetyFlags.reportFormat,
 		ShadowDatabaseURL:      shadowDB,
 		ShadowTrust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		ShadowMigrationsEngine: shadowMigrationsEngine,
@@ -1134,22 +1134,27 @@ func replayedCompareOptions(opts *config.CompareOptions) *config.CompareOptions 
 	return replayed
 }
 
-func generateSafetyFlags(cmd *cobra.Command) (report string, check, allow bool, err error) {
+type generationSafety struct {
+	reportFormat                       string
+	checkDestructive, allowDestructive bool
+}
+
+func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
 	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
 	if err != nil {
-		return "", false, false, err
+		return generationSafety{}, err
 	}
 	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
-		return "", false, false, fmt.Errorf("unsupported safety report format %q", reportFormat)
+		return generationSafety{}, fmt.Errorf("unsupported safety report format %q", reportFormat)
 	}
 	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
 	if err != nil {
-		return "", false, false, err
+		return generationSafety{}, err
 	}
 	allowDestructive, err := cmd.Flags().GetBool(generateAllowDestructiveFlag)
 	if err != nil {
-		return "", false, false, err
+		return generationSafety{}, err
 	}
 
-	return reportFormat, checkDestructive, allowDestructive, nil
+	return generationSafety{reportFormat: reportFormat, checkDestructive: checkDestructive, allowDestructive: allowDestructive}, nil
 }

@@ -19,6 +19,8 @@ import (
 // ClassifySchemaDiff report a finding, or a drift report says drift and names
 // nothing.
 var notChanges = map[string]string{
+	"RemovedTableNeeds":            "dependencies used to suppress drops when a table is retained",
+	"RemovedColumnNeeds":           "dependencies used to suppress drops when a column is retained",
 	"TablePreparation":             "the comparison's own inputs, which a reversal keeps for provenance",
 	"SkippedFeatures":              "objects the target does not serve, which a report names beside its result",
 	"IdentifierSemantics":          "the identifier rules the comparison ran under",

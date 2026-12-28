@@ -277,26 +277,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	if refused := cmp.Or(p.schemaNameErr, p.documentErr); refused != nil {
 		return nil, fmt.Errorf("parse HCL schema %s: %w", p.filename, refused)
 	}
-	// After the redeclaration check, so a hypertable attaches to the one table
-	// block that declares its table. A caller assembling one schema from
-	// several documents attaches them itself once every document is read.
-	if opts.DeferTableSettings != nil {
-		for _, setting := range p.tableSettings {
-			opts.DeferTableSettings(setting)
-		}
-	} else if err := AttachTableSettings(p.db, p.tableSettings); err != nil {
-		return nil, err
-	}
-	schemamodel.Finalize(p.db)
-	// After Finalize, which resolves the table a `permission` or `revoke`
-	// names, so the two are compared by the same name.
-	if err := schemamodel.ValidateRevokedGrants(p.db); err != nil {
-		return nil, fmt.Errorf("parse HCL schema %s: %w", p.filename, err)
-	}
-	if err := p.readHeader(); err != nil {
-		return nil, err
-	}
-	return p.db, nil
+	return p.finishDocument(opts)
 }
 
 // readHeader reads the document's account of its own limits into the
@@ -1013,21 +994,8 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		Comment:             p.optionalString(block.Body.Attributes["comment"]),
 		Overrides:           overrides,
 	}
-	if attr := block.Body.Attributes["default"]; attr != nil {
-		p.setDefault(&field, attr)
-	}
-	for _, child := range block.Body.Blocks {
-		if child.Type != "default" {
-			continue
-		}
-		if len(child.Labels) != 1 || child.Labels[0] == "" || len(child.Body.Attributes) != 1 || child.Body.Attributes["as"] == nil || len(child.Body.Blocks) != 0 {
-			return schemamodel.Field{}, p.blockError(child, "named default requires one label and an as attribute")
-		}
-		if block.Body.Attributes["default"] != nil || field.DefaultConstraintName != "" {
-			return schemamodel.Field{}, p.blockError(child, "column cannot declare more than one default")
-		}
-		field.DefaultConstraintName = child.Labels[0]
-		p.setDefault(&field, child.Body.Attributes["as"])
+	if err := p.columnDefault(&field, block); err != nil {
+		return schemamodel.Field{}, err
 	}
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
@@ -3112,4 +3080,47 @@ type printWriterKey struct{}
 // By default the parser emits nothing. The caller may own a protocol stream.
 func WithPrintWriter(ctx context.Context, dst io.Writer) context.Context {
 	return context.WithValue(ctx, printWriterKey{}, dst)
+}
+
+func (p *parser) finishDocument(opts Options) (*schemamodel.Database, error) {
+	// After the redeclaration check, so a hypertable attaches to the one table
+	// block that declares its table. A caller assembling one schema from
+	// several documents attaches them itself once every document is read.
+	if opts.DeferTableSettings != nil {
+		for _, setting := range p.tableSettings {
+			opts.DeferTableSettings(setting)
+		}
+	} else if err := AttachTableSettings(p.db, p.tableSettings); err != nil {
+		return nil, err
+	}
+	schemamodel.Finalize(p.db)
+	// After Finalize, which resolves the table a `permission` or `revoke`
+	// names, so the two are compared by the same name.
+	if err := schemamodel.ValidateRevokedGrants(p.db); err != nil {
+		return nil, fmt.Errorf("parse HCL schema %s: %w", p.filename, err)
+	}
+	if err := p.readHeader(); err != nil {
+		return nil, err
+	}
+	return p.db, nil
+}
+
+func (p *parser) columnDefault(field *schemamodel.Field, block *hclsyntax.Block) error {
+	if attr := block.Body.Attributes["default"]; attr != nil {
+		p.setDefault(field, attr)
+	}
+	for _, child := range block.Body.Blocks {
+		if child.Type != "default" {
+			continue
+		}
+		if len(child.Labels) != 1 || child.Labels[0] == "" || len(child.Body.Attributes) != 1 || child.Body.Attributes["as"] == nil || len(child.Body.Blocks) != 0 {
+			return p.blockError(child, "named default requires one label and an as attribute")
+		}
+		if block.Body.Attributes["default"] != nil || field.DefaultConstraintName != "" {
+			return p.blockError(child, "column cannot declare more than one default")
+		}
+		field.DefaultConstraintName = child.Labels[0]
+		p.setDefault(field, child.Body.Attributes["as"])
+	}
+	return nil
 }

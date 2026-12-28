@@ -910,11 +910,8 @@ func diffResolvedStates(
 		return comparedDiff{}, err
 	}
 	fromSide, toSide := scopeDiffStates(ctx, fromState, toState, scope, dialect, opts.Runtime)
-	if fromSide.err != nil {
-		return comparedDiff{}, fromSide.err
-	}
-	if toSide.err != nil {
-		return comparedDiff{}, toSide.err
+	if err := cmp.Or(fromSide.err, toSide.err); err != nil {
+		return comparedDiff{}, err
 	}
 	fromSide, toSide, err = withoutDiffHistory(fromState, toState, fromSide, toSide, dialect, opts)
 	if err != nil {

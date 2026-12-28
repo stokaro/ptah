@@ -112,6 +112,7 @@ var convertedFamilies = map[string]string{
 // unconvertedFamilies are the read families that deliberately do not become
 // declarations, with the reason each one does not.
 var unconvertedFamilies = map[string]string{
+	"ExtensionRequirements":     "the server's available versions guide extension planning and describe no installed object",
 	"ReservedNames":             "operational storage occupies names but must not become a managed declaration",
 	"ObjectOwners":              "ownership is read for diagnostics; no declaration carries it",
 	"ObjectOwnersOutOfScope":    "owners whose role a selector took out of the read, which only a comparison and a plan read",

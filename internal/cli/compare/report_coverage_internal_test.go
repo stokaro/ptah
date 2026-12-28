@@ -36,6 +36,8 @@ import (
 // this replaces named fields that stokaro/ptah#2315 had already retired while
 // the report went on printing the two it did name (stokaro/ptah#2476).
 var nonCategoryFields = map[string]string{
+	"RemovedTableNeeds":          "dependencies used to suppress drops when a table is retained",
+	"RemovedColumnNeeds":         "dependencies used to suppress drops when a column is retained",
 	"ConnectedRole":              "the role that read the live database, carried to prevent a REVOKE from silently leaving another grantor's privilege; it is planning context, not a schema change",
 	"ConnectedRoleSuperuser":     "the PostgreSQL connection's privilege level decides whether it can revoke a grant made by the object's owner; it is planning context, not a schema change",
 	"RolesNotInherited":          "the roles the PostgreSQL connection belongs to without their rights, which decide whether a statement on an object given to one runs under SET ROLE; it is planning context, not a schema change",
