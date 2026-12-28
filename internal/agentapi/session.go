@@ -951,7 +951,8 @@ func (s *Session) recordApply(
 				event.GateFailures = append(event.GateFailures, gate.Gate)
 			}
 		}
-		if applyErr == nil {
+		// A lock release error does not undo a verified patch.
+		if !result.RolledBack && result.RollbackFailure == "" && result.ResultDigest != "" {
 			event.Outcome = agentaudit.OutcomePermitted
 		}
 	}

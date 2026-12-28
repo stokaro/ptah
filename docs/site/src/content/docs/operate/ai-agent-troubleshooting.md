@@ -47,6 +47,7 @@ not the rest of the sentence.
 | `not_regular_file` | The path names a directory, symlink, or device. | Use a regular file inside the artifact directory. |
 | `verification_unavailable` | Verification could not run; nothing was written. | Restore the required verifier or configuration, then preview again. |
 | `write_failed` | The filesystem write failed and was undone. | Inspect filesystem permissions and available space. |
+| `rollback_failed` | Ptah could not finish undoing a write. | Inspect the artifact and checksum file before retrying. |
 | `internal` | Ptah violated its own contract. | Preserve the diagnostic and report a Ptah defect. |
 
 ## First checks

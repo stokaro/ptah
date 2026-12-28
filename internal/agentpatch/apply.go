@@ -82,6 +82,18 @@ type Result struct {
 // lands; a gate whose failure left the write in place would make "verification
 // is mandatory" a description of an event rather than of an outcome.
 func Apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
+	ops := applyOps{write: writeOne, lock: atlasmigrate.WithMigrationDirectoryLock}
+	return ops.apply(ctx, plan, verifier)
+}
+
+// applyOps lets the tests inject errors after a committed replacement or
+// a verified write, without changing process-wide filesystem behavior.
+type applyOps struct {
+	write func(*Plan, FileChange) error
+	lock  func(context.Context, string, time.Duration, func(context.Context) error) error
+}
+
+func (ops applyOps) apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
 	if plan.patch.ExpectedDigest == "" {
 		return nil, fmt.Errorf(
 			"%w: apply requires the artifact digest the patch was composed against",
@@ -94,7 +106,7 @@ func Apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) 
 	var result *Result
 	var applyErr error
 	run := func(ctx context.Context) error {
-		result, applyErr = applyLocked(ctx, plan, verifier)
+		result, applyErr = ops.applyLocked(ctx, plan, verifier)
 		return applyErr
 	}
 
@@ -103,11 +115,12 @@ func Apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) 
 		// touching it honors. Taking it here is what keeps a patch from racing
 		// `ptah migrations generate` running in another terminal; the digest
 		// check alone would report the race, and holding the lock avoids it.
-		lockErr := atlasmigrate.WithMigrationDirectoryLock(ctx, plan.scope.Path(), lockTimeout, run)
-		if applyErr == nil && lockErr != nil {
-			return nil, lockErr
+		lockErr := ops.lock(ctx, plan.scope.Path(), lockTimeout, run)
+		if result != nil && applyErr == nil && lockErr != nil {
+			return result, agentdiag.Errorf(agentdiag.CodeInternal,
+				"patch applied and verified, but could not release the migration directory lock: %w", lockErr)
 		}
-		return result, applyErr
+		return result, lockErr
 	}
 	_ = run(ctx)
 	return result, applyErr
@@ -115,7 +128,7 @@ func Apply(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) 
 
 // applyLocked is the whole transaction, with whatever lock the class needs
 // already held.
-func applyLocked(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
+func (ops applyOps) applyLocked(ctx context.Context, plan *Plan, verifier Verifier) (*Result, error) {
 	if err := plan.scope.Revalidate(); err != nil {
 		return nil, err
 	}
@@ -137,19 +150,19 @@ func applyLocked(ctx context.Context, plan *Plan, verifier Verifier) (*Result, e
 		return nil, err
 	}
 
-	undo, writeErr := writeFiles(plan)
+	undo, writeErr := ops.writeFiles(plan)
 	if writeErr != nil {
-		return nil, errors.Join(writeErr, rollback(plan, undo, nil))
+		return nil, withRollback(writeErr, rollback(plan, undo, nil))
 	}
 
 	refreshed, err := refreshIntegrity(plan)
 	if err != nil {
-		return nil, errors.Join(err, rollback(plan, undo, integrity))
+		return nil, withRollback(err, rollback(plan, undo, integrity))
 	}
 
 	verification, err := verifier.Run(ctx, plan.scope)
 	if err != nil {
-		return nil, errors.Join(
+		return nil, withRollback(
 			agentdiag.Errorf(agentdiag.CodeVerificationUnavailable, "verification: %w", err),
 			rollback(plan, undo, integrity))
 	}
@@ -171,7 +184,7 @@ func applyLocked(ctx context.Context, plan *Plan, verifier Verifier) (*Result, e
 
 	measured, err := plan.scope.Digest()
 	if err != nil {
-		return nil, errors.Join(err, rollback(plan, undo, integrity))
+		return nil, withRollback(err, rollback(plan, undo, integrity))
 	}
 	result.ResultDigest = measured
 	if measured != plan.resultDigest {
@@ -211,14 +224,18 @@ type undoStep struct {
 // The undo list is returned even on failure, and it is why the signature is
 // shaped this way rather than returning an error alone: a partial batch is
 // exactly when the caller needs to know which half happened.
-func writeFiles(plan *Plan) ([]undoStep, error) {
+func (ops applyOps) writeFiles(plan *Plan) ([]undoStep, error) {
 	done := make([]undoStep, 0, len(plan.files))
 	for _, file := range plan.files {
-		if err := writeOne(plan, file); err != nil {
+		err := ops.write(plan, file)
+		// A directory sync can fail after the replacement is visible.
+		if err == nil || errors.Is(err, fsdurable.ErrReplacementCommitted) {
+			done = append(done, undoStep{file: file})
+		}
+		if err != nil {
 			return done, agentdiag.Errorf(agentdiag.CodeWriteFailed,
 				"%s %s: %w", file.Operation, file.Path, err)
 		}
-		done = append(done, undoStep{file: file})
 	}
 	if err := plan.scope.Directory().Sync(); err != nil {
 		return done, agentdiag.Wrap(agentdiag.CodeWriteFailed, err)
@@ -237,7 +254,7 @@ func writeOne(plan *Plan, file FileChange) error {
 	if file.Operation == Delete {
 		return parent.Remove(base)
 	}
-	return publish(parent, base, file)
+	return publish(parent, base, file.content, modeFor(file), destinationFor(file))
 }
 
 // closeParent releases a nested directory handle, leaving the scope's own
@@ -256,7 +273,9 @@ func closeParent(plan *Plan, parent *pathguard.OpenedDirectory) {
 // the conditional renames are same-directory operations, and it is removed on
 // every path that does not publish it -- an abandoned staged file would be a
 // name in the artifact directory that the next digest sees.
-func publish(parent *pathguard.OpenedDirectory, base string, file FileChange) (err error) {
+func publish(
+	parent *pathguard.OpenedDirectory, base string, content []byte, mode fs.FileMode, dest fsdurable.Destination,
+) (err error) {
 	staged, stagedName, err := parent.CreateTemp(".ptah-agent-*")
 	if err != nil {
 		return err
@@ -269,7 +288,7 @@ func publish(parent *pathguard.OpenedDirectory, base string, file FileChange) (e
 		err = errors.Join(err, parent.Remove(stagedName))
 	}()
 
-	if _, err = staged.Write(file.content); err != nil {
+	if _, err = staged.Write(content); err != nil {
 		return errors.Join(err, staged.Close())
 	}
 	if err = staged.Sync(); err != nil {
@@ -283,7 +302,7 @@ func publish(parent *pathguard.OpenedDirectory, base string, file FileChange) (e
 		return err
 	}
 
-	if err = parent.PublishFile(stagedName, base, info, modeFor(file), destinationFor(file)); err != nil {
+	if err = parent.PublishFile(stagedName, base, info, mode, dest); err != nil {
 		// A commit that reported ErrReplacementCommitted did happen, so the
 		// staged name is gone and removing it would report a second, misleading
 		// error.
@@ -297,7 +316,7 @@ func publish(parent *pathguard.OpenedDirectory, base string, file FileChange) (e
 // modeFor is the mode the published file ends up with: the one it already had
 // for an update, and the standard artifact mode for a creation.
 func modeFor(file FileChange) fs.FileMode {
-	if file.Operation == Update && file.beforeMode != 0 {
+	if file.Operation == Update {
 		return file.beforeMode.Perm()
 	}
 	return createdFileMode
@@ -366,17 +385,25 @@ func undoAndReport(
 	result *Result,
 	introduced []agentgate.Diagnostic,
 ) (*Result, error) {
-	result.RolledBack = true
-	// The checksum files are restored by the rollback, from what they held
-	// before the apply. Rehashing them here instead is what left a file behind
-	// on a directory that had none (stokaro/ptah#2066).
-	if err := rollback(plan, undo, integrity); err != nil {
-		result.RollbackFailure = err.Error()
+	rollbackErr := rollback(plan, undo, integrity)
+	result.RolledBack = rollbackErr == nil
+	if rollbackErr != nil {
+		result.RollbackFailure = rollbackErr.Error()
 	}
 	if measured, err := plan.scope.Digest(); err == nil {
 		result.ResultDigest = measured
 	}
-	return result, fmt.Errorf("%w: %s", ErrGateFailed, describe(introduced))
+	return result, withRollback(fmt.Errorf("%w: %s", ErrGateFailed, describe(introduced)), rollbackErr)
+}
+
+// A write error is retryable only when the rollback completed.
+func withRollback(cause, rollbackErr error) error {
+	if rollbackErr == nil {
+		return cause
+	}
+	return agentdiag.Errorf(agentdiag.CodeRollbackFailed,
+		"rollback failed, the artifact may be in neither state. Inspect it before retrying: %w",
+		errors.Join(cause, rollbackErr))
 }
 
 // describe names the first few introduced errors, so the message a model reads
@@ -425,6 +452,7 @@ func rollback(plan *Plan, undo []undoStep, integrity []integrityFile) error {
 type integrityFile struct {
 	name    string
 	content []byte
+	mode    fs.FileMode
 	existed bool
 }
 
@@ -448,7 +476,11 @@ func snapshotIntegrity(plan *Plan) ([]integrityFile, error) {
 		content, err := plan.scope.ReadFile(name)
 		switch {
 		case err == nil:
-			files = append(files, integrityFile{name: name, content: content, existed: true})
+			info, statErr := plan.scope.Stat(name)
+			if statErr != nil {
+				return nil, fmt.Errorf("stat %s: %w", name, statErr)
+			}
+			files = append(files, integrityFile{name: name, content: content, mode: info.Mode().Perm(), existed: true})
 		case errors.Is(err, fs.ErrNotExist):
 			// Recorded rather than skipped: absence is a state to restore.
 			files = append(files, integrityFile{name: name})
@@ -488,7 +520,7 @@ func restoreIntegrityFile(plan *Plan, file integrityFile) error {
 		}
 		return nil
 	}
-	return restoreContent(parent, base, FileChange{before: file.content})
+	return restoreContent(parent, base, file.content, file.mode)
 }
 
 // restore puts one file back to the state the plan recorded.
@@ -502,41 +534,19 @@ func restore(plan *Plan, file FileChange) error {
 	if file.Operation == Create {
 		return parent.Remove(base)
 	}
-	return restoreContent(parent, base, file)
+	return restoreContent(parent, base, file.before, file.beforeMode.Perm())
 }
 
-// restoreContent writes the pre-image back.
-//
-// The destination expectation is deliberately weak here -- whatever is there is
-// being replaced by the bytes that were there before -- because a rollback that
-// refused because the file changed again would leave the failed patch in place,
-// which is the worse of the two outcomes.
-func restoreContent(parent *pathguard.OpenedDirectory, base string, file FileChange) (err error) {
-	staged, stagedName, err := parent.CreateTemp(".ptah-agent-undo-*")
-	if err != nil {
+// A deletion leaves no destination, while an update or a refreshed checksum
+// replaces a file. Restore both through the same mode-aware publication path.
+func restoreContent(parent *pathguard.OpenedDirectory, base string, content []byte, mode fs.FileMode) error {
+	info, err := parent.Lstat(base)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return publish(parent, base, content, mode, fsdurable.ExpectAbsent())
+	case err != nil:
 		return err
+	default:
+		return publish(parent, base, content, mode, fsdurable.ExpectFile(info))
 	}
-	published := false
-	defer func() {
-		if published {
-			return
-		}
-		err = errors.Join(err, parent.Remove(stagedName))
-	}()
-
-	if _, err = staged.Write(file.before); err != nil {
-		return errors.Join(err, staged.Close())
-	}
-	if err = staged.Sync(); err != nil {
-		return errors.Join(err, staged.Close())
-	}
-	if err = staged.Close(); err != nil {
-		return err
-	}
-	if err = parent.ReplaceFile(stagedName, base); err != nil {
-		published = errors.Is(err, fsdurable.ErrReplacementCommitted)
-		return err
-	}
-	published = true
-	return nil
 }

@@ -97,9 +97,14 @@ introduced or resolved by this patch.
 ## 4. Verify the outcome
 
 A successful response has `rolled_back: false` and no introduced errors. If the
-patch introduces a gate error, Ptah restores the previous files, recomputes
-integrity, and returns `rolled_back: true` with the gate, rule, path, line, and
-message. That is a verified rollback, not a refusal.
+patch introduces a gate error, Ptah restores the files and checksum file,
+including their permissions. It returns `rolled_back: true` with the gate,
+rule, path, line, and message.
+
+If you see `rollback_failed`, inspect the files and checksums before retrying.
+A write may have reached disk even if the final directory sync failed.
+If Ptah reports a lock release error after verification, check the result
+digest and audit record. The patch took effect.
 
 Review the domain meaning of the change even when gates pass. Ptah proves path
 containment, artifact integrity, and the configured structural checks. It does
