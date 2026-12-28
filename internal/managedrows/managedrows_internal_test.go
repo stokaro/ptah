@@ -247,3 +247,27 @@ func TestDeclaredWriteShape(t *testing.T) {
 	_, err = datadiff.ComputeWithOptions("", "roles", []string{"id"}, desired, []datadiff.Row{{"id": 2, "label": []byte("Admin")}}, datadiff.ComputeOptions{Dialect: "postgres", UniqueColumns: shape.unique})
 	c.Assert(err, qt.ErrorMatches, `.*id=1.*id=2.*unique constraint.*label.*`)
 }
+
+func TestDeclaredUniqueNames(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Role", Name: "roles"}},
+		Constraints: []schemamodel.Constraint{
+			{StructName: "Role", Type: "UNIQUE", Columns: []string{"label"}},
+			{StructName: "Role", Type: "UNIQUE", Columns: []string{"code", "tenant"}},
+		},
+	}
+	shape := declaredWriteShape(db, schemamodel.ManagedData{Table: "roles"}, nil, "postgres")
+	c.Assert(shape.unique, qt.HasLen, 2)
+	shape.resolveUniqueNames(&catalog.Database{
+		Constraints: []catalog.Constraint{
+			{Name: "other_label_key", TableName: "other", Type: "UNIQUE", ColumnName: "label"},
+			{Name: "roles_label_key", TableName: "roles", Type: "UNIQUE", ColumnName: "label"},
+		},
+		Indexes: []catalog.Index{
+			{Name: "roles_code_tenant", TableName: "roles", IsUnique: true, Columns: []string{"code", "tenant"}},
+			{Name: "roles_unused", TableName: "roles", IsUnique: true, Columns: []string{"unused"}},
+		},
+	}, &catalog.Table{Name: "roles"})
+	c.Assert(shape.unique, qt.DeepEquals, map[string][]string{"roles_label_key": {"label"}, "roles_code_tenant": {"code", "tenant"}})
+}
