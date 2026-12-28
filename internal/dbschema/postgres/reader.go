@@ -2994,26 +2994,14 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 			return nil, fmt.Errorf("failed to scan constraint: %w", err)
 		}
 
-		// Set optional fields
-		constraint.ColumnNames, err = decodePostgresNameList(columnNames)
-		if err != nil {
-			return nil, fmt.Errorf("read columns of constraint %s: %w", constraint.Name, err)
-		}
-		if len(constraint.ColumnNames) > 0 {
-			constraint.ColumnName = constraint.ColumnNames[0]
+		if err := decodeConstraintColumns(&constraint, columnNames, foreignColumns); err != nil {
+			return nil, err
 		}
 		if foreignTable != "" {
 			constraint.ForeignTable = &foreignTable
 		}
 		constraint.Schema = r.outputSchema(constraint.Schema)
 		constraint.ForeignSchema = r.referencedSchema(foreignSchema)
-		constraint.ForeignColumns, err = decodePostgresNameList(foreignColumns)
-		if err != nil {
-			return nil, fmt.Errorf("read referenced columns of constraint %s: %w", constraint.Name, err)
-		}
-		if len(constraint.ForeignColumns) > 0 {
-			constraint.ForeignColumn = &constraint.ForeignColumns[0]
-		}
 		if deleteRule != "" {
 			constraint.DeleteRule = &deleteRule
 		}
@@ -3060,6 +3048,25 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 	}
 
 	return constraints, nil
+}
+
+func decodeConstraintColumns(constraint *catalog.Constraint, columnNames, foreignColumns string) error {
+	var err error
+	constraint.ColumnNames, err = decodePostgresNameList(columnNames)
+	if err != nil {
+		return fmt.Errorf("read columns of constraint %s: %w", constraint.Name, err)
+	}
+	if len(constraint.ColumnNames) > 0 {
+		constraint.ColumnName = constraint.ColumnNames[0]
+	}
+	constraint.ForeignColumns, err = decodePostgresNameList(foreignColumns)
+	if err != nil {
+		return fmt.Errorf("read referenced columns of constraint %s: %w", constraint.Name, err)
+	}
+	if len(constraint.ForeignColumns) > 0 {
+		constraint.ForeignColumn = &constraint.ForeignColumns[0]
+	}
+	return nil
 }
 
 // cockroachUniqueIndexOnly reports whether a UNIQUE constraint CockroachDB
