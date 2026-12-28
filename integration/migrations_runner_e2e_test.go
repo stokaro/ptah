@@ -195,7 +195,7 @@ func TestMigrationsLintRunnerDecidesTheReplayE2E(t *testing.T) {
 			dev, _ := scratchReplayDatabase(c)
 
 			out, err := runPtahInDir(c.Context(), c.TempDir(), binary,
-				append([]string{"migrations", "lint", "--dir", dir, "--dev-url", dev}, test.flags...)...)
+				append([]string{"migrations", "lint", "--migrations-dir", dir, "--dev-url", dev}, test.flags...)...)
 
 			c.Assert(exitStatus(err), qt.Equals, test.wantCode, qt.Commentf("%s", out))
 		})

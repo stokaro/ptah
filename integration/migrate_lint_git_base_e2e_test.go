@@ -137,7 +137,7 @@ func TestMigrateLintGitBaseE2E(t *testing.T) {
 		c := qt.New(t)
 		stdout, stderr, err := runCLIProcess(ctx, dir, nativeBinary,
 			"migrations", "lint",
-			"--dir", "migrations",
+			"--migrations-dir", "migrations",
 			"--dev-url", "sqlite://file?mode=memory&_fk=1",
 			"--git-base", "nosuchbranch",
 		)

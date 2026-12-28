@@ -120,7 +120,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&dir, "dir", "./migrations", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files")
+	cmd.Flags().StringVar(&dir, "migrations-dir", "./migrations", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files")
 	cmd.Flags().StringVar(&dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	dbcli.RegisterRunnerFlag(cmd.Flags(), &runner)
 	cmd.Flags().StringVar(&revisionFormat, dbcli.RevisionTableFormatFlagName, string(migrator.RevisionTableFormatPtah),
@@ -333,7 +333,7 @@ func prepareReportOptions(
 	projectCfg projectconfig.Config,
 	sourceOpts sourceOptions,
 ) (migrationlintreport.Options, *migrationsource.OCI, error) {
-	effectiveDir, err := dbcli.EffectiveMigrationDir(cmd, "dir", opts.Dir, projectCfg)
+	effectiveDir, err := dbcli.EffectiveMigrationDir(cmd, "migrations-dir", opts.Dir, projectCfg)
 	if err != nil {
 		return migrationlintreport.Options{}, nil, err
 	}
@@ -418,7 +418,7 @@ func reportOptions(cmd *cobra.Command, opts runOptions) migrationlintreport.Opti
 		Latest:        opts.latest,
 		Positional:    opts.positional,
 		Changed: migrationlintreport.ChangedOptions{
-			Dir:           cmd.Flags().Changed("dir"),
+			Dir:           cmd.Flags().Changed("migrations-dir"),
 			DirFormat:     cmd.Flags().Changed("dir-format"),
 			Dialect:       cmd.Flags().Changed("dialect"),
 			ServerVersion: cmd.Flags().Changed(serverversion.FlagName),

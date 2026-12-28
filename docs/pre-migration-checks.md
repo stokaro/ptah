@@ -201,7 +201,8 @@ defers those too, and names the versions it deferred on `stderr`.
 - **A dry run defers every postcondition.** A precondition on the first
   migration executed in the run observes exactly the state a real apply would
   give it, so it is evaluated; a postcondition asks about the state the body
-  produces, and a dry run refuses to produce it. The run reports which versions
+  produces, and a dry run refuses to produce it. On rollback only the first
+  down file has its preconditions evaluated. The run reports which versions
   it deferred. The verdict on the text is not deferred: an assertion that is
   malformed or not a `SELECT` is refused in a preview too.
 - **`ptah migrations baseline` evaluates neither phase and says so.** Baseline

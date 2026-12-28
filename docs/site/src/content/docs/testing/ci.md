@@ -304,7 +304,7 @@ directly:
 ```bash
 docker run --rm -v "$PWD:/src" -w /src \
   ghcr.io/stokaro/ptah:0.5.0 \
-  migrations lint --dir ./migrations --dialect postgres --format json
+  migrations lint --migrations-dir ./migrations --dialect postgres --format json
 ```
 
 Pin the image by digest in a pipeline that must be reproducible, the same way
@@ -335,14 +335,14 @@ running.
 
 ```yaml
 - script: |
-    ptah migrations lint --dir ./migrations --dialect postgres \
+    ptah migrations lint --migrations-dir ./migrations --dialect postgres \
       --fail-on none --format sarif > ptah-lint.sarif
   displayName: Write the lint report
 - task: PublishBuildArtifacts@1
   inputs:
     pathToPublish: ptah-lint.sarif
     artifactName: ptah-lint
-- script: ptah migrations lint --dir ./migrations --dialect postgres
+- script: ptah migrations lint --migrations-dir ./migrations --dialect postgres
   displayName: Fail on lint findings
 ```
 
@@ -352,13 +352,13 @@ running.
 - run:
     name: Write the lint report
     command: >
-      ptah migrations lint --dir ./migrations --dialect postgres
+      ptah migrations lint --migrations-dir ./migrations --dialect postgres
       --fail-on none --format json > ptah-lint.json
 - store_artifacts:
     path: ptah-lint.json
 - run:
     name: Fail on lint findings
-    command: ptah migrations lint --dir ./migrations --dialect postgres
+    command: ptah migrations lint --migrations-dir ./migrations --dialect postgres
 ```
 
 ### Bitbucket Pipelines
@@ -368,9 +368,9 @@ running.
     name: Lint migrations
     script:
       - >
-        ptah migrations lint --dir ./migrations --dialect postgres
+        ptah migrations lint --migrations-dir ./migrations --dialect postgres
         --fail-on none --format json > ptah-lint.json
-      - ptah migrations lint --dir ./migrations --dialect postgres
+      - ptah migrations lint --migrations-dir ./migrations --dialect postgres
     artifacts:
       - ptah-lint.json
 ```
@@ -388,8 +388,8 @@ equivalent elsewhere yet.
 The same gate on any CI system, without a container:
 
 ```bash
-ptah migrations validate --dir ./migrations
-ptah migrations lint --dir ./migrations --dialect postgres
+ptah migrations validate --migrations-dir ./migrations
+ptah migrations lint --migrations-dir ./migrations --dialect postgres
 ptah schema render --schema-file schema.sql --dialect postgres >/tmp/ptah-schema.sql
 ```
 
@@ -409,7 +409,7 @@ with stable rule identifiers:
 ```yaml
       - name: Lint migrations
         run: >
-          ptah migrations lint --dir ./migrations --dialect postgres
+          ptah migrations lint --migrations-dir ./migrations --dialect postgres
           --fail-on none --format sarif > ptah-lint.sarif
       - uses: github/codeql-action/upload-sarif@v3
         with:
@@ -433,7 +433,7 @@ a merge request:
 ptah-lint:
   image: alpine:3
   script:
-    - ptah migrations lint --dir ./migrations --dialect postgres
+    - ptah migrations lint --migrations-dir ./migrations --dialect postgres
         --fail-on none --format gitlab > gl-code-quality-report.json
   artifacts:
     reports:

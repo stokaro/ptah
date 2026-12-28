@@ -231,6 +231,8 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 						"exec_order",
 						"format",
 						"lock_timeout",
+						"lock_name",
+						"skip_lock",
 						"revisions_schema",
 						"to_version",
 						"tx_mode",

@@ -42,7 +42,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		stdout, _, err := execute("--dir", dir, "--dialect", "postgres", "--server-version", "16", "--format", "json")
+		stdout, _, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "16", "--format", "json")
 
 		c.Assert(err, qt.IsNil)
 		report := decodeServerVersionReport(c, stdout)
@@ -57,7 +57,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		dir := writeLintableDirectory(c, t)
 		writeLintTestFile(c, dir, ".ptah-lint.yaml", "dialect: postgres\nserver-version: \"16\"\n")
 
-		stdout, _, err := execute("--dir", dir, "--format", "json")
+		stdout, _, err := execute("--migrations-dir", dir, "--format", "json")
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(decodeServerVersionReport(c, stdout).ServerVersion, qt.Equals, "16")
@@ -71,7 +71,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		dir := writeLintableDirectory(c, t)
 		writeLintTestFile(c, dir, ".ptah-lint.yaml", "dialect: postgres\nserver-version: \"16\"\n")
 
-		stdout, _, err := execute("--dir", dir, "--server-version", "18", "--format", "json")
+		stdout, _, err := execute("--migrations-dir", dir, "--server-version", "18", "--format", "json")
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(decodeServerVersionReport(c, stdout).ServerVersion, qt.Equals, "18")
@@ -83,7 +83,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		stdout, _, err := execute("--dir", dir, "--dialect", "postgres", "--format", "json")
+		stdout, _, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--format", "json")
 
 		c.Assert(err, qt.IsNil)
 		report := decodeServerVersionReport(c, stdout)
@@ -98,7 +98,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		stdout, stderr, err := execute("--dir", dir, "--dialect", "postgres", "--server-version", "99")
+		stdout, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "99")
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(stdout, qt.Contains, "No lint findings.")
@@ -111,7 +111,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		stdout, stderr, err := execute("--dir", dir, "--dialect", "postgres", "--server-version", "99", "--format", "json")
+		stdout, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "99", "--format", "json")
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(stderr, qt.Equals, "")
@@ -135,7 +135,7 @@ func TestLintServerVersion_HappyPath(t *testing.T) {
 				dir := writeLintableDirectory(c, t)
 
 				_, stderr, err := execute(
-					"--dir", dir, "--dialect", "postgres", "--server-version", "99", "--format", test.format)
+					"--migrations-dir", dir, "--dialect", "postgres", "--server-version", "99", "--format", test.format)
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(stderr, qt.Contains,
@@ -152,7 +152,7 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		_, stderr, err := execute("--dir", dir, "--dialect", "postgres", "--server-version", "seventeen", "--format", "json")
+		_, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "seventeen", "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 		c.Assert(decodeServerVersionReport(c, stderr).Error,
@@ -163,7 +163,7 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		_, stderr, err := execute("--dir", dir, "--server-version", "16", "--format", "json")
+		_, stderr, err := execute("--migrations-dir", dir, "--server-version", "16", "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 		c.Assert(decodeServerVersionReport(c, stderr).Error,
@@ -175,7 +175,7 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		dir := writeLintableDirectory(c, t)
 		writeLintTestFile(c, dir, ".ptah-lint.yaml", "dialect: postgres\nserver-version: seventeen\n")
 
-		_, stderr, err := execute("--dir", dir, "--format", "json")
+		_, stderr, err := execute("--migrations-dir", dir, "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 		c.Assert(decodeServerVersionReport(c, stderr).Error, qt.Contains, "is not a recognized postgres server version")

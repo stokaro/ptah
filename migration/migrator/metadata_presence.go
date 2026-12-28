@@ -56,6 +56,9 @@ func (m *Migrator) MetadataPresent(ctx context.Context) (bool, error) {
 // to catch would reach the database before the value that was already wrong
 // was read at all.
 func (m *Migrator) validateMetadataInputs() error {
+	if err := m.validateRunSettings(); err != nil {
+		return err
+	}
 	if _, err := allowForeignMetadataTableVar.Resolve(); err != nil {
 		return err
 	}
@@ -906,4 +909,20 @@ func (m *Migrator) tableExistsIn(ctx context.Context, schema, table string) (boo
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// Check before acquiring a lock as well as before an unlocked read. A wrong
+// format could select an empty history and replay the whole directory.
+func (m *Migrator) validateRunSettings() error {
+	switch m.revisionTableFormat {
+	case "", RevisionTableFormatPtah, RevisionTableFormatAtlas:
+	default:
+		return fmt.Errorf("invalid revision format %q: expected ptah or atlas", m.revisionTableFormat)
+	}
+	switch m.execOrder {
+	case "", ExecOrderLinear, ExecOrderLinearSkip, ExecOrderNonLinear:
+	default:
+		return fmt.Errorf("invalid execution order %q: expected linear, linear-skip, or non-linear", m.execOrder)
+	}
+	return nil
 }

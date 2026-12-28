@@ -453,7 +453,7 @@ document.
 Verify the result, then treat the imported files as ordinary Ptah migrations:
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ptah migrations status --db-url "$DATABASE_URL" --migrations-dir ./migrations
 ```
 

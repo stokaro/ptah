@@ -12,7 +12,7 @@ import (
 )
 
 // A dot action cannot start with an ellipsis: prompts can contain literal {{ ... }}.
-var atlasTemplateActionRe = regexp.MustCompile(`{{-?\s*(define|template|if|else|end|range|with|block|\$|\.(?:[^.]|$))\b?`)
+var atlasTemplateActionRe = regexp.MustCompile(`{{-?\s*((?:define|template|if|else|end|range|with|block)\b|\$|\.(?:[^.]|$))`)
 
 // AtlasTemplateData is the default data object used for Atlas SQL templates.
 type AtlasTemplateData struct {

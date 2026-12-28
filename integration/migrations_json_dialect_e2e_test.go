@@ -54,7 +54,7 @@ type migrationsJSONDocument struct {
 
 // assertMigrationsJSONNameDialect runs up, status and down against url, a
 // database of the test's own, and requires every document to name dialect.
-func assertMigrationsJSONNameDialect(c *qt.C, url, dialect string) {
+func assertMigrationsJSONNameDialect(c *qt.C, url, dialect string, flags ...string) {
 	c.Helper()
 	dir := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_widgets.up.sql"),
@@ -62,14 +62,18 @@ func assertMigrationsJSONNameDialect(c *qt.C, url, dialect string) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_widgets.down.sql"),
 		[]byte("DROP TABLE json_dialect_widgets;\n"), 0o600), qt.IsNil)
 
-	up := readMigrationsJSON(c, "migrations", "up", "--db-url", url, "--migrations-dir", dir, "--json")
+	read := func(verb string, extra ...string) migrationsJSONDocument {
+		c.Helper()
+		args := []string{"migrations", verb, "--db-url", url, "--migrations-dir", dir, "--json"}
+		return readMigrationsJSON(c, append(append(args, flags...), extra...)...)
+	}
+	up := read("up")
 	c.Assert(up, qt.DeepEquals, migrationsJSONDocument{Command: "migrations up", Dialect: dialect, Outcome: "applied"})
 
-	status := readMigrationsJSON(c, "migrations", "status", "--db-url", url, "--migrations-dir", dir, "--json")
+	status := read("status")
 	c.Assert(status, qt.DeepEquals, migrationsJSONDocument{Command: "migrations status", Dialect: dialect})
 
-	down := readMigrationsJSON(c, "migrations", "down", "--db-url", url, "--migrations-dir", dir,
-		"--target", "0", "--confirm", "--json")
+	down := read("down", "--target", "0", "--confirm")
 	c.Assert(down, qt.DeepEquals, migrationsJSONDocument{Command: "migrations down", Dialect: dialect, Outcome: "applied"})
 }
 
@@ -82,4 +86,16 @@ func readMigrationsJSON(c *qt.C, args ...string) migrationsJSONDocument {
 	var document migrationsJSONDocument
 	c.Assert(json.Unmarshal([]byte(stdout), &document), qt.IsNil, qt.Commentf("%s", stdout))
 	return document
+}
+
+func TestMigrationsJSONLogFormatKeepsDocumentSeparate(t *testing.T) {
+	t.Run("flag", func(t *testing.T) {
+		c := qt.New(t)
+		assertMigrationsJSONNameDialect(c, "sqlite://"+filepath.ToSlash(filepath.Join(t.TempDir(), "target.db")), "sqlite", "--log-format", "json")
+	})
+	t.Run("environment", func(t *testing.T) {
+		c := qt.New(t)
+		t.Setenv("PTAH_LOG_FORMAT", "json")
+		assertMigrationsJSONNameDialect(c, "sqlite://"+filepath.ToSlash(filepath.Join(t.TempDir(), "target.db")), "sqlite")
+	})
 }

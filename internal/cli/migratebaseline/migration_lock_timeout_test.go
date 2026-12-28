@@ -179,3 +179,26 @@ func fmtBaselineLockRefusal(request, dialect string) string {
 			`only postgres, mysql, mariadb, sqlserver, yugabytedb, oracle take a session advisory lock. ` +
 			`Remove ` + request + ` to run without a lock`)
 }
+
+func TestBaselineUnknownVersionRefusedBeforeConnect(t *testing.T) {
+	for _, format := range []string{"ptah", "atlas"} {
+		for _, flags := range [][]string{{"--force"}, {"--dry-run"}, {"--dry-run", "--force"}} {
+			t.Run(format, func(t *testing.T) {
+				c := qt.New(t)
+				dbPath := filepath.Join(t.TempDir(), "target.db")
+				_, err := runBaseline(append([]string{"--db-url", "sqlite://" + filepath.ToSlash(dbPath), "--migrations-dir", writeBaselineMigrations(c), "--version", "10", "--revision-format", format}, flags...)...)
+				c.Assert(err, qt.ErrorMatches, "migration with version \"10\" not found")
+				_, err = os.Stat(dbPath)
+				c.Assert(err, qt.ErrorIs, fs.ErrNotExist)
+			})
+		}
+	}
+}
+
+func TestBaselinePreviewDisclosesSkippedVerification(t *testing.T) {
+	c := qt.New(t)
+	out, err := runBaseline("--db-url", "sqlite:///:memory:", "--migrations-dir", writeBaselineMigrations(c), "--shadow-db", "sqlite://"+filepath.ToSlash(filepath.Join(t.TempDir(), "shadow.db")), "--dry-run")
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "Target schema not verified")
+	c.Assert(out, qt.Contains, "only checks the connection")
+}

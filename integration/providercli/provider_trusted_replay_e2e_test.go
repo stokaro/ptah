@@ -50,7 +50,7 @@ func (f trustedLint) statement(template string) string {
 func (f trustedLint) native(c *qt.C, statement string, args ...string) (out, diagnostics string, code int) {
 	c.Helper()
 	out, diagnostics, code = executeProviderCLI(c.Context(), append([]string{
-		"migrations", "lint", "--provider-config", f.manifestPath, "--dir", lintMigrations(c, f.statement(statement)),
+		"migrations", "lint", "--provider-config", f.manifestPath, "--migrations-dir", lintMigrations(c, f.statement(statement)),
 		"--dev-url", fixtureAddress("", f.devPath),
 	}, args...))
 	f.started(c, code, out, diagnostics)

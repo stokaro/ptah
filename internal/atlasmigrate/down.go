@@ -245,7 +245,13 @@ func (p DownPlan) Execute(ctx context.Context) (DownResult, error) {
 		result.ErrorText = err.Error()
 		result.Reverted = executionStarted && !p.DryRun
 		if result.Reverted {
-			result.RevertedVersions = p.revertedVersionsAfterError(ctx)
+			reverted, readErr := p.revertedVersionsAfterError(ctx)
+			if readErr != nil {
+				err = errors.Join(err, fmt.Errorf("could not determine which rollbacks committed: %w", readErr))
+				result.DownError = err
+				result.ErrorText = err.Error()
+			}
+			result.RevertedVersions = reverted
 		}
 		return result, fmt.Errorf("error rolling back migrations: %w", err)
 	}
@@ -287,14 +293,18 @@ func newestFirst(versions []int64) []int64 {
 // no longer applied, excluding the dirty revision the failure left behind
 // (a failed rollback drops out of the applied set but was not reverted). When
 // even that read fails, no version is reported as reverted.
-func (p DownPlan) revertedVersionsAfterError(ctx context.Context) []int64 {
+func (p DownPlan) revertedVersionsAfterError(ctx context.Context) ([]int64, error) {
+	// An interrupt stops new work. The report still needs a bounded read of
+	// the committed prefix, even when the last statement was canceled.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	stillApplied, err := p.mig.GetAppliedMigrations(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	status, err := p.mig.GetMigrationStatus(ctx)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	reverted := make([]int64, 0, len(p.PlannedVersions))
 	for _, version := range p.PlannedVersions {
@@ -306,7 +316,7 @@ func (p DownPlan) revertedVersionsAfterError(ctx context.Context) []int64 {
 		}
 		reverted = append(reverted, version)
 	}
-	return reverted
+	return reverted, nil
 }
 
 func validateDownOptions(conn *dbschema.DatabaseConnection, opts DownOptions) error {

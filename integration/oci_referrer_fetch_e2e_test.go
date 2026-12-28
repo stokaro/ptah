@@ -109,7 +109,7 @@ func TestOCIReferrerFetchReadsTheLintReportE2E(t *testing.T) {
 
 	lintOutput, err := runPtahInDir(ctx, repoRoot, binaryPath,
 		"migrations", "lint",
-		"--dir", reference,
+		"--migrations-dir", reference,
 		"--dialect", "postgres",
 		"--attach",
 		"--plain-http",

@@ -257,15 +257,8 @@ func TestCompatMigrateSet_ConvertedFlywayTakesTheSourceToken(t *testing.T) {
 	}
 }
 
-// TestCompatMigrateSet_PlainPrefixLayoutsAreUnchanged is the control that
-// separates "converted directories are addressed by token" (false) from "the
-// Flyway projection is addressed by token" (true).
-//
-// golang-migrate, goose, dbmate and liquibase carry a plain numeric prefix, so
-// their token IS the int64 they convert to and the projection is the identity
-// on them. The single layout gate lives inside
-// atlasmigrateimport.FlywayCoveredSourceVersions, so routing a plain-prefix
-// layout through the token path would show up here as a changed diagnostic.
+// Plain numeric prefixes are matched as written, even when they happen to
+// equal the decimal form of the order key.
 //
 // Measured on the community binary v1.3.0 on the same directory: `migrate set
 // 1` exits 0 with `Current version is 1 (1 set):` and `+ 1 (init)`, and the

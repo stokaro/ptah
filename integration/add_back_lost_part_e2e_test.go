@@ -132,7 +132,7 @@ func TestMigrationsRefuseASQLServerAddBackThatLosesAConstraint_FailurePath(t *te
 			before := sqlServerConstraintCensus(c, database)
 
 			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
 			c.Assert(up.Stdout+up.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
@@ -232,7 +232,7 @@ func TestMigrationsRefuseAPostgresAddBackThatLosesAConstraint_FailurePath(t *tes
 			before := postgresConstraintCensus(c, database)
 
 			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir,
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir,
 				"--dev-url", postgresScratchDevURL(c, "ptah_add_back_part_dev"))
 
 			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
@@ -379,7 +379,7 @@ func TestMigrationsLintReportsAPostgresAddBackAfterAStatementOffTheList_FailureP
 			c := qt.New(t)
 			dir := lintDirectory(c, test.init, test.change)
 
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir,
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir,
 				"--dev-url", postgresScratchDevURL(c, "ptah_add_back_list_dev"))
 
 			c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
@@ -445,7 +445,7 @@ func TestMigrationsLintRefusesToReplayASQLServerSetThatStopsTheSession_FailurePa
 			dir := lintDirectory(c, "CREATE TABLE dbo.t (id int PRIMARY KEY, n int NULL, CONSTRAINT ck_n CHECK (n > 0));\n",
 				"ALTER TABLE t DROP CONSTRAINT ck_n;\nSET "+option+" ON;\nALTER TABLE t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\n")
 
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 			c.Assert(lint.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", lint.Stdout))
 			c.Assert(lint.Stdout+lint.Stderr, qt.Contains, "sqlserver migration replay rejects SET "+option+" ON")

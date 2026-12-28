@@ -37,8 +37,8 @@ migrations and a local SQLite file.
 committed alongside them.
 
 ```bash
-ptah migrations hash --dir ./migrations
-ptah migrations validate --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Expected output includes:
@@ -69,7 +69,7 @@ Any change to a hashed file — a hotfix applied in place, a merge gone wrong �
 makes validation fail and name the file (exit `1`):
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 ```text
@@ -282,7 +282,7 @@ and it takes an `oci://` reference too:
 
 ```bash
 ptah migrations validate \
-  --dir oci://registry.example.com/acme/app-migrations:v1
+  --migrations-dir oci://registry.example.com/acme/app-migrations:v1
 ```
 
 It exits 0 when the artifact matches the sum it carries, 1 when a migration was
@@ -353,19 +353,14 @@ writes. A directory that holds no `.sql` file anywhere in its tree — a freshly
 created or `.gitkeep`-only migrations directory — is not a checksum error: it
 reports `No migration files to execute` and exits `0`, matching Atlas.
 
-That scan reads the top level only, because an Atlas migration directory
-executes exactly what its `atlas.sum` covers: top-level files whose name ends in
-`.sql`, spelled in lower case. A `.sql` file in a subdirectory, or a top-level
-`.SQL`, is not a migration and is not run
-([#976](https://github.com/stokaro/ptah/issues/976)).
+Atlas reads top-level files whose names end in lowercase `.sql`. A
+migration with the header `-- atlas:sum ignore` still runs, but `atlas.sum`
+has no entry for its contents. Both command surfaces name the file on
+standard error. Native `--verify-sum` still verifies the entries in
+`atlas.sum` and permits the ignored file. To verify the contents of every
+migration, remove that directive, regenerate `atlas.sum` and review the diff.
 
-That rule replaced a recursive one. Ptah used to discover and execute nested
-files while hashing only the top level, so a migration in a subdirectory ran
-with no checksum reaching it: `migrate validate` reported the directory clean,
-and editing that file afterwards changed what ran without changing any hash.
-Converging the executed set onto the covered set is what makes `atlas.sum` mean
-something; refusing such directories, which is what the previous release did for
-the unhashed half only, never closed the hashed half at all.
+A `.sql` file in a subdirectory or a top-level `.SQL` file does not run.
 
 Ptah names what it declined. A file it found but did not treat as a migration is
 reported on stderr:
@@ -610,7 +605,7 @@ else the reset would drop is refused before anything is dropped:
 
 ```bash
 ptah migrations validate \
-  --dir ./migrations \
+  --migrations-dir ./migrations \
   --dev-url "sqlite://replay.db"
 ```
 
@@ -621,7 +616,7 @@ OK: migrations directory matches ptah.sum
 OK: migration SQL validated on dev database
 ```
 
-In a project whose config names them, `--dir`, `--dir-format` and `--dev-url`
+In a project whose config names them, `--migrations-dir`, `--dir-format` and `--dev-url`
 default to `migration.dir`, `migration.format` and `dev`. So a bare
 `ptah migrations validate` checks the directory a bare `ptah migrations up`
 applies, and replays it on that dev database.
@@ -960,6 +955,10 @@ bodies, so it evaluates neither phase and warns with the versions whose checks
 it skipped.
 
 ### Checks in a dry run
+
+On `migrations down --dry-run` the first migration is the first one to roll
+back. Ptah validates the text of every check and reports the later versions
+whose checks it defers.
 
 A check is a read, and a dry run intercepts only writes. Evaluating every
 check in a preview would therefore ask each migration's guard about state that

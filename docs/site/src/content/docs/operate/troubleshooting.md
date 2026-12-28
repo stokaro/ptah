@@ -167,7 +167,7 @@ A migration changed, appeared, or disappeared after `ptah.sum` was written.
 Review the version-control diff before changing the checksum. Then run:
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 **Resolve**
@@ -176,7 +176,7 @@ Restore an accidental edit. If the migration change is intentional and
 reviewed, regenerate the checksum:
 
 ```bash
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 :::danger
@@ -189,7 +189,7 @@ which migration bytes were reviewed; replacing it accepts the new bytes.
 Validate the directory again:
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 The command exits `0` and prints that the directory matches `ptah.sum`.

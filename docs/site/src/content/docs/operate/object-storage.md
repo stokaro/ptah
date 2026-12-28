@@ -176,7 +176,7 @@ receipt names.
 
 The verbs that read a migration directory, including `migrations up`,
 `migrations status`, `migrations lint` and `migrations rollout`, take a bucket
-reference as `--migrations-dir` or `--dir`. They pull it with the same
+reference as `--migrations-dir`. They pull it with the same
 artifact checks and integrity provenance an `oci://` source gets:
 
 ```bash

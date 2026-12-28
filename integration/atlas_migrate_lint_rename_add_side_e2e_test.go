@@ -355,7 +355,7 @@ func TestNativeMigrationsLintRenameHasNoAddSideE2E(t *testing.T) {
 	// answers with two diagnostics.
 	stdout, stderr, err := runLintE2EBinary(ctx, nativeBinary,
 		"migrations", "lint",
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", replaceDatabaseName(c, dbURL, testDBName),
 		"--latest", "1",

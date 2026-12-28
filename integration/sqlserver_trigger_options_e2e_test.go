@@ -124,7 +124,7 @@ func TestSQLServerLintReplayBesideATriggerE2E(t *testing.T) {
 		c.Assert(os.WriteFile(filepath.Join(migrations, name), []byte(text), 0o600), qt.IsNil)
 	}
 
-	linted := runPtahIn(c, "migrations", "lint", "--dir", migrations, "--dialect", "sqlserver", "--dev-url", sqlServerTableOf(c), "--trust-replay-sql", "--latest", "1")
+	linted := runPtahIn(c, "migrations", "lint", "--migrations-dir", migrations, "--dialect", "sqlserver", "--dev-url", sqlServerTableOf(c), "--trust-replay-sql", "--latest", "1")
 
 	c.Assert(linted.ExitCode, qt.Equals, 0, historyComment(linted))
 	c.Assert(linted.Stdout, qt.Contains, "No lint findings.")

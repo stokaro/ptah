@@ -80,7 +80,7 @@ func runNativeValidate(dir string) (combined string, err error) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"--dir", dir})
+	cmd.SetArgs([]string{"--migrations-dir", dir})
 	err = cmd.Execute()
 	return out.String(), err
 }

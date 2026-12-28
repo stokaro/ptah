@@ -64,7 +64,7 @@ ptah migrations generate \
   --migrations-dir ./migrations \
   --name add_orders
 
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -57,4 +58,33 @@ func TestMigrateDiffCommand_RoutesDiagnosticsToCobraStderr(t *testing.T) {
 	c.Assert(stdout.String(), qt.Equals,
 		"The migration directory is synced with the desired state, no changes to be made\n",
 	)
+}
+
+func TestMigrateDiffCommand_ProjectLockTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want time.Duration
+	}{
+		{"from the project", nil, 250 * time.Millisecond},
+		{"overridden", []string{"--lock-timeout", "500ms"}, 500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+			c.Assert(os.WriteFile("target.sql", []byte("CREATE TABLE a(id integer);\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("atlas.hcl", []byte("env \"local\" {\n dev=\"sqlite://dev?mode=memory\"\n migration {\n  dir=\"file://migrations\"\n  lock_timeout=\"250ms\"\n }\n}\n"), 0o600), qt.IsNil)
+			var timeout time.Duration
+			cmd := newAtlasMigrateDiffCommandWithRunner(func(_ context.Context, _ *dbschema.DatabaseConnection, opts atlasmigrate.DiffOptions) (atlasmigrate.DiffResult, error) {
+				timeout = opts.LockTimeout
+				return atlasmigrate.DiffResult{Synced: true}, nil
+			})
+			registerAtlasProjectFlags(cmd.Flags(), &atlasProjectFlagValues{})
+			cmd.SetArgs(append([]string{"--env", "local", "--to", "file://target.sql", "probe"}, tc.args...))
+			cmd.SetOut(&bytes.Buffer{})
+			c.Assert(cmd.Execute(), qt.IsNil)
+			c.Assert(timeout, qt.Equals, tc.want)
+		})
+	}
 }

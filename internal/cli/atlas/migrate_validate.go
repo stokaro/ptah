@@ -41,14 +41,12 @@ func atlasMigrateValidateVerb() atlasVerb {
 		short:           "Validate migration directory integrity",
 		native:          "migrations validate",
 		factory:         atlasEnvOffTarget(migratevalidate.NewAtlasMigrateValidateCommand, "atlas-env"),
-		nativeOnlyFlags: []string{"atlas-env"},
+		nativeOnlyFlags: []string{"atlas-env", "migrations-dir"},
 		flags: []atlasargs.Flag{
 			atlasargs.NativeString("dev-url", "", "Dev database URL", "dev-url"),
 			// Same as `migrate hash`: the directory was already defaulted by
 			// the native command, and only the help line failed to say so.
-			atlasargs.NativeLocalDirDefault(
-				"dir", "", "Migration directory", "dir", atlasDefaultMigrationDirURL,
-			),
+			atlasMigrationsDirFlag(),
 			atlasMigrateDirFormatFlag("dir-format"),
 		},
 	}

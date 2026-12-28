@@ -327,7 +327,7 @@ func assertNativeAbsentObject(c *qt.C, row absentObjectRow, dev absentObjectDev)
 	c.Helper()
 	dir := changeCountProject(c, row.files)
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), dev.env...)},
-		"migrations", "lint", "--dir", "migrations", "--dev-url", dev.url(c), "--latest", "1")
+		"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", dev.url(c), "--latest", "1")
 
 	c.Assert(got.ExitCode, qt.Equals, row.nativeExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 	c.Assert(ruleCodes(nativeRuleCode, got.Stdout), qt.DeepEquals, row.nativeCodes, qt.Commentf("stdout:\n%s", got.Stdout))
@@ -536,7 +536,7 @@ func TestMigrateLintMySQLQualifiedDropBesideAViewE2E(t *testing.T) {
 		c := qt.New(t)
 		dir, devURL := mysqlQualifiedDrop(c)
 		got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
-			"migrations", "lint", "--dir", "migrations", "--dev-url", devURL, "--latest", "1")
+			"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", devURL, "--latest", "1")
 
 		c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 		c.Assert(ruleCodes(nativeRuleCode, got.Stdout), qt.DeepEquals, []string{"destructive/drop-table", "rollout/drop-table"})

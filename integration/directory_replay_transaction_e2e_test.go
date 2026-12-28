@@ -213,7 +213,7 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_HappyPath(t *testing.T) {
 			dir, _ := writeDirectoryReplayProject(c, test.files, "")
 			dev, _ := scratchReplayDatabase(c)
 
-			out, err := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dev-url", dev, "--tx-mode", test.txMode)
+			out, err := runPtahNativeWithError("migrations", "validate", "--migrations-dir", dir, "--dev-url", dev, "--tx-mode", test.txMode)
 			upOut, upErr := upOnAFreshDatabase(c, dir, "--tx-mode", test.txMode)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -282,7 +282,7 @@ func TestMigrationsValidateAnswersForTheTxModeE2E_FailurePath(t *testing.T) {
 			dir, _ := writeDirectoryReplayProject(c, test.files, "")
 			dev, _ := scratchReplayDatabase(c)
 
-			out, err := runPtahNativeWithError(append([]string{"migrations", "validate", "--dir", dir, "--dev-url", dev}, test.args...)...)
+			out, err := runPtahNativeWithError(append([]string{"migrations", "validate", "--migrations-dir", dir, "--dev-url", dev}, test.args...)...)
 			upOut, upErr := upOnAFreshDatabase(c, dir, test.args...)
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
@@ -302,7 +302,7 @@ func TestMigrationsValidateNamesTheWayOutOfAServerRefusalE2E_FailurePath(t *test
 	dir, _ := writeDirectoryReplayProject(c, directoryReplayEnumValue, "")
 	dev, _ := scratchReplayDatabase(c)
 
-	out, err := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dev-url", dev)
+	out, err := runPtahNativeWithError("migrations", "validate", "--migrations-dir", dir, "--dev-url", dev)
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "tx-mode file runs migration 20260102000000 in a transaction, which refuses it; "+
@@ -335,7 +335,7 @@ func TestMigrationsValidateReadsTheProjectRunSettingsE2E_HappyPath(t *testing.T)
 			t.Chdir(root)
 			dev, _ := scratchReplayDatabase(c)
 
-			out, err := runPtahNativeWithError("migrations", "validate", "--dir", "migrations", "--dev-url", dev)
+			out, err := runPtahNativeWithError("migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev)
 			upOut, upErr := upOnAFreshDatabase(c, "migrations")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))

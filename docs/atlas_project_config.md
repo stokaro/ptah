@@ -102,7 +102,9 @@ The supported attributes map to Ptah settings as follows:
 | `migration.dir` | `--migrations-dir` or `--dir` default |
 | `migration.format` | `--dir-format` default where the command exposes that flag; safety gate for `ptah-compat migrate apply` |
 | `migration.revisions_schema` | `--migrations-schema` default |
-| `migration.lock_timeout` | `--lock-timeout` default |
+| `migration.lock_timeout` | Default lock timeout for `migrate apply` and `migrate diff`, among other commands. |
+| `migration.lock_name` | Default lock name for `migrate apply` and `migrate drift`. |
+| `migration.skip_lock` | Default for `migrate apply --skip-lock`. `migrate drift` refuses `true`. |
 | `migration.exec_order` | `--exec-order` default |
 | `migration.tx_mode` | `migrations up --tx-mode` and `migrations validate --tx-mode` default |
 | `lint.review` | Review policy for `schema apply`. `ERROR`, `WARNING`, and `ALWAYS` require interactive review |

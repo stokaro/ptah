@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/checkscan"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -35,6 +36,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/migrateops"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
@@ -300,7 +302,7 @@ func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisi
 // validateGenerateReplayMode rejects the target database URL in --replay mode,
 // so the two current-state sources can never silently mix.
 func validateGenerateReplayMode(cmd *cobra.Command) error {
-	if cmd.Flags().Changed(generateDBURLFlag) {
+	if cmdflags.SetOnCommandLine(cmd.Flags(), generateDBURLFlag) {
 		return fmt.Errorf("--%s cannot be combined with --%s: the current state is derived by replaying the migration directory on --%s",
 			generateDBURLFlag, generateReplayFlag, generateDevURLFlag)
 	}
@@ -311,7 +313,7 @@ func validateGenerateReplayMode(cmd *cobra.Command) error {
 // mode.
 func validateGenerateIntrospectMode(cmd *cobra.Command) error {
 	for _, flag := range []string{generateDevURLFlag, generateDirFormatFlag, "atlas-env"} {
-		if cmd.Flags().Changed(flag) {
+		if cmdflags.SetOnCommandLine(cmd.Flags(), flag) {
 			return fmt.Errorf("--%s requires --%s", flag, generateReplayFlag)
 		}
 	}
@@ -737,7 +739,13 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
+	if replay {
+		dbURL = ""
+		devURL = dbcli.EffectiveString(cmd, generateDevURLFlag, devURL, projectCfg.StringValue(projectconfig.StringDevURL))
+	} else {
+		devURL = ""
+		shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
+	}
 	revisionTables, err := revisionTables(cmd, projectCfg)
 	if err != nil {
 		return err
@@ -842,6 +850,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	migrationsDir, err = pathguard.ResolveCLIPath(migrationsDir)
 	if err != nil {
 		return fmt.Errorf("invalid migrations directory: %w", err)
+	}
+	if _, err := migrateops.AppendFormat(migrationsDir, migrationfile.DirFormatPtah); err != nil {
+		return err
 	}
 	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
 	if err != nil {

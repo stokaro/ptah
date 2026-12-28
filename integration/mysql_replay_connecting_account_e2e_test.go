@@ -119,7 +119,7 @@ func (fx connectingAccountFixture) validate(c *qt.C, history string, args ...str
 	_, err := runCompatVerb("migrate", "hash", "--dir", "file://"+dir)
 	c.Assert(err, qt.IsNil)
 	envbooltest.Set(devdocker.DisposableServerEnvVar, "1")(c)
-	return runPtahNativeWithError(append([]string{"migrations", "validate", "--dir", dir, "--dir-format", "atlas",
+	return runPtahNativeWithError(append([]string{"migrations", "validate", "--migrations-dir", dir, "--dir-format", "atlas",
 		"--dev-url", fx.devURL, "--trust-replay-sql"}, args...)...)
 }
 

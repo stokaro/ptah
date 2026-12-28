@@ -114,7 +114,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Directory containing migration files (required)")
 	flags.StringVar(&opts.version, versionFlag, "", "Baseline version. Defaults to the highest version in --migrations-dir")
 	flags.BoolVar(&opts.force, forceFlag, false, "Proceed despite existing migration metadata or verification drift")
-	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show the metadata rows that would be inserted without writing them")
+	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Preview metadata rows without writing or verifying the target schema. For --shadow-db, only check the connection")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Disposable shadow database URL used to verify baselined migrations reproduce the target schema")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Directory of the Ptah-annotated Go entities the target is compared with when --shadow-db is not set; "+
@@ -230,8 +230,8 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		return err
 	}
 	rows := baselineRows(version, provider.Migrations())
-	if len(rows) == 0 {
-		return fmt.Errorf("no migrations found at or below baseline version %s", resolver.VersionLabel(version))
+	if revisionFormat == migrator.RevisionTableFormatAtlas {
+		rows = slices.DeleteFunc(rows, func(row *migrator.Migration) bool { return row.Version != version })
 	}
 
 	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
@@ -278,7 +278,7 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		if _, err := devreach.Server(ctx, conn.Info().Dialect, names, opts.shadowDB, connectTimeout); err != nil {
 			return err
 		}
-		printDryRun(opts.dbURL, opts.migrationsDir, version, mig, lockName, rows)
+		printDryRun(cmd.OutOrStdout(), opts.dbURL, opts.migrationsDir, version, mig, lockName, rows)
 		return nil
 	}
 
@@ -469,6 +469,9 @@ func baselineVersion(value string, resolver *migrator.Migrator, migrations []*mi
 		if version <= 0 {
 			return 0, fmt.Errorf("invalid baseline version %q", value)
 		}
+		if !slices.ContainsFunc(migrations, func(migration *migrator.Migration) bool { return migration.Version == version }) {
+			return 0, fmt.Errorf("migration with version %q not found", value)
+		}
 		return version, nil
 	}
 	var version int64
@@ -494,6 +497,7 @@ func baselineRows(version int64, migrations []*migrator.Migration) []*migrator.M
 }
 
 func printDryRun(
+	out io.Writer,
 	dbURL,
 	migrationsDir string,
 	version int64,
@@ -501,20 +505,21 @@ func printDryRun(
 	lockName migratelock.Name,
 	rows []*migrator.Migration,
 ) {
-	fmt.Println("=== DRY RUN BASELINE ===")
-	fmt.Println("No metadata rows will be written.")
-	fmt.Printf("Database: %s\n", dburldisplay.Format(dbURL))
-	fmt.Printf("Migrations directory: %s\n", migrationsDir)
-	fmt.Printf("Metadata table: %s\n", mig.MigrationsTableIdentifier())
+	fmt.Fprintln(out, "=== DRY RUN BASELINE ===")
+	fmt.Fprintln(out, "No metadata rows will be written.")
+	fmt.Fprintln(out, "Target schema not verified. With --shadow-db this preview only checks the connection.")
+	fmt.Fprintf(out, "Database: %s\n", dburldisplay.Format(dbURL))
+	fmt.Fprintf(out, "Migrations directory: %s\n", migrationsDir)
+	fmt.Fprintf(out, "Metadata table: %s\n", mig.MigrationsTableIdentifier())
 	if lockName.Explicit() {
-		fmt.Printf("Migration lock: %s\n", lockName.Value)
+		fmt.Fprintf(out, "Migration lock: %s\n", lockName.Value)
 	}
 	// The versions the files spell, as the run that writes the rows names
 	// them: in an Atlas directory keyed by file position the order key is a
 	// position, and 00_x.sql runs under 1.
-	fmt.Printf("Baseline version: %s\n", mig.VersionLabel(version))
-	fmt.Println("Rows:")
+	fmt.Fprintf(out, "Baseline version: %s\n", mig.VersionLabel(version))
+	fmt.Fprintln(out, "Rows:")
 	for _, migration := range rows {
-		fmt.Printf("- version=%s description=%q\n", mig.VersionLabel(migration.Version), migration.Description)
+		fmt.Fprintf(out, "- version=%s description=%q\n", mig.VersionLabel(migration.Version), migration.Description)
 	}
 }

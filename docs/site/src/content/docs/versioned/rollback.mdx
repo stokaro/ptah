@@ -90,7 +90,7 @@ CREATE TABLE posts (
 Seal the directory and apply both, so there is something to roll back:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ptah migrations up --db-url "sqlite://app.db" --migrations-dir ./migrations
 ```
 

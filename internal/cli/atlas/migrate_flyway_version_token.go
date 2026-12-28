@@ -32,13 +32,8 @@ import (
 // So the lookup below is a plain string key rather than anything that
 // normalizes, and `1` deliberately fails to reach `V01__a.sql`.
 //
-// It is empty for every layout other than Flyway. The single layout gate lives
-// inside [atlasmigrateimport.FlywayCoveredSourceVersions], which reports nothing
-// for the others, so the plain-numeric-prefix layouts (golang-migrate, goose,
-// dbmate, liquibase) keep resolving and rendering exactly as before — their
-// token IS the int64 they convert to, so routing them through here would be the
-// identity function anyway, and two independent gates for one rule is a rule no
-// test can hold.
+// This translation applies only to Flyway. Other layouts keep the spelling
+// of their version in the converted name and match that spelling directly.
 type flywayVersionTokens struct {
 	// byToken resolves an operator's revision identity to its numeric order key.
 	byToken map[string]int64

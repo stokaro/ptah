@@ -14,6 +14,7 @@ func TestRenderAtlasTemplateSQL_PromptPlaceholdersStayLiteral(t *testing.T) {
 		name string
 		sql  string
 	}{
+		{name: "keyword prefixes", sql: "SELECT '{{ iframe }} {{ else_ }} {{ end_date }} {{ range_start }} {{ without }} {{ blockquote }} {{ define_x }} {{ template_id }}'"},
 		{name: "quoted prompt", sql: "UPDATE prompts SET body = '{{DATE}}; {{ ... }}' WHERE id = 1;"},
 		{name: "dollar quoted prompt", sql: "UPDATE prompts SET body = $prompt${{DATE}}; {{ ... }}$prompt$ WHERE id = 1;"},
 		{name: "comment example", sql: "-- Example: {{ ... }}\nUPDATE prompts SET body = '{{DATE}}' WHERE id = 1;"},

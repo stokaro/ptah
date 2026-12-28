@@ -12,7 +12,7 @@ import (
 )
 
 // This file holds the two halves of stokaro/ptah#1499 that live in this
-// package: the native verb resolves an `oci://` --dir, and the
+// package: the native verb resolves an `oci://` --migrations-dir, and the
 // Atlas-compatible verb built from the same constructor does not.
 //
 // The second half is not symmetry for its own sake. `ptah-compat` may never
@@ -40,7 +40,7 @@ func TestValidate_NativeResolvesTheOCISchemeRatherThanStattingIt(t *testing.T) {
 	c := qt.New(t)
 	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
 
-	_, stderr, err := execute("--dir", reference, "--plain-http")
+	_, stderr, err := execute("--migrations-dir", reference, "--plain-http")
 
 	// The dial happened, which only a value that reached the OCI client can
 	// produce.
@@ -57,7 +57,7 @@ func TestValidate_NativeWithoutPlainHTTPDialsTLS(t *testing.T) {
 	c := qt.New(t)
 	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
 
-	_, stderr, err := execute("--dir", reference)
+	_, stderr, err := execute("--migrations-dir", reference)
 
 	c.Assert(stderr, qt.Contains, "https://")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -67,7 +67,7 @@ func TestValidate_AtlasSurfaceLeavesTheOCISchemeToTheFilesystem(t *testing.T) {
 	c := qt.New(t)
 	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
 
-	_, stderr, err := executeAtlas("--dir", reference)
+	_, stderr, err := executeAtlas("--migrations-dir", reference)
 
 	// Derived: os.Stat renders "stat <ref>: ..." here and names a different
 	// call on Windows, so the Op belongs to the platform rather than to Ptah.

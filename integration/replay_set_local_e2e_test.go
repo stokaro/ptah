@@ -126,7 +126,7 @@ func TestReplayConfinesATransactionScopedSettingToItsMigration(t *testing.T) {
 	out, err := runCompatVerb("migrate", "validate", "--dir", "file://"+dir, "--dev-url", compatDev)
 	c.Assert(err, qt.IsNil, qt.Commentf("migrate validate output:\n%s", out))
 
-	native := runPtahNative(c, "migrations", "validate", "--dir", dir, "--dir-format", "atlas", "--dev-url", nativeDev)
+	native := runPtahNative(c, "migrations", "validate", "--migrations-dir", dir, "--dir-format", "atlas", "--dev-url", nativeDev)
 	c.Assert(native, qt.Contains, "migration SQL validated on dev database")
 }
 

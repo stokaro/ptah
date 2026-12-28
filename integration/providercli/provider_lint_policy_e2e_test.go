@@ -61,7 +61,7 @@ func TestMigrationsLintOfAPolicysDialectReachesTheInstalledProvider(t *testing.T
 	dir := lintDirectory(c, "CREATE TABLE records (id Uint64, PRIMARY KEY (id));\n", "DROP TABLE records;\n")
 	c.Assert(os.WriteFile(filepath.Join(dir, ".ptah-lint.yaml"), []byte("dialect: ydb\n"), 0o600), qt.IsNil)
 
-	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "lint", "--dir", dir, "--format", "json"})
+	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "lint", "--migrations-dir", dir, "--format", "json"})
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("%s", diagnostics))
 	var report policyReport

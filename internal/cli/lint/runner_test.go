@@ -59,7 +59,7 @@ func TestRunLint_RunnerDecidesTX201(t *testing.T) {
 			c := qt.New(t)
 			dir := ownTransactionDirectory(t, c, test.config)
 
-			stdout, stderr, err := execute(append([]string{"--dir", dir, "--dialect", "postgres", "--format", "json"}, test.flags...)...)
+			stdout, stderr, err := execute(append([]string{"--migrations-dir", dir, "--dialect", "postgres", "--format", "json"}, test.flags...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr: %s", stderr))
 			c.Assert(reportRulesOf(decodeReportFindings(c, stdout)), qt.DeepEquals, test.want)
@@ -85,7 +85,7 @@ func TestRunLint_RunnerRefusesAnUnknownTool(t *testing.T) {
 			c := qt.New(t)
 			dir := filepath.Join(filepath.Dir(ownTransactionDirectory(t, c, test.config)), "missing")
 
-			stdout, stderr, err := execute(append([]string{"--dir", dir, "--dialect", "postgres"}, test.flags...)...)
+			stdout, stderr, err := execute(append([]string{"--migrations-dir", dir, "--dialect", "postgres"}, test.flags...)...)
 
 			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 			c.Assert(stdout, qt.Equals, "")

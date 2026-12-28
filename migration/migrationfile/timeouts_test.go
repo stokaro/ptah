@@ -164,3 +164,36 @@ func TestParseTimeouts_ToleratesTheFileDirectiveFamilies(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeoutDirectiveSpacing(t *testing.T) {
+	for _, prefix := range []string{"--+ptah ", "--  +ptah ", "-- +ptah\t"} {
+		t.Run(prefix, func(t *testing.T) {
+			c := qt.New(t)
+			sql := prefix + "no_transaction lock_timeout=5s statement_timeout=1m\nSELECT 1;"
+			got, err := migrationfile.ParseTimeoutsForDialect(sql, "postgres")
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, migrationfile.Timeouts{LockTimeout: 5 * time.Second, StatementTimeout: time.Minute, HasLockTimeout: true, HasStatementTimeout: true})
+		})
+	}
+}
+
+func TestTimeoutDirectiveInvalidSpacingValue(t *testing.T) {
+	for _, key := range []string{"lock_timeout", "statement_timeout"} {
+		t.Run(key, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := migrationfile.ParseTimeoutsForDialect("--+ptah "+key+"=bad\nSELECT 1;", "postgres")
+			c.Assert(err, qt.ErrorMatches, "invalid .ptah "+key+" value: .*")
+		})
+	}
+}
+
+func TestTimeoutDirectiveMySQLRequiresSpace(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := migrationfile.ParseTimeoutsForDialect("--+ptah lock_timeout=5s\nSELECT 1;", dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, migrationfile.Timeouts{})
+		})
+	}
+}

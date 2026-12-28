@@ -248,9 +248,10 @@ func newAtlasProject(cfg projectconfig.Config, root *pathguard.OpenedDirectory) 
 }
 
 func (p *atlasProject) resolveMigrationDirForArgs(
-	flags []atlasargs.Flag,
+	verb atlasVerb,
 	args []string,
 ) error {
+	flags := verb.flags
 	migrationDir := p.StringValue(projectconfig.StringMigrationDir)
 	if !migrationDir.Present ||
 		!atlasFlagRegistered(flags, "dir") ||
@@ -262,6 +263,11 @@ func (p *atlasProject) resolveMigrationDirForArgs(
 		return fmt.Errorf("atlas.hcl migration.dir: %w", err)
 	}
 	if len(dir.Query) > 0 {
+		switch verb.use {
+		case "new", "validate", "hash":
+			// resolveAtlasMigrateSource reads the query on this confined path.
+			return nil
+		}
 		return fmt.Errorf("atlas.hcl migration.dir: migration directory URL query parameters are not supported yet")
 	}
 	return nil

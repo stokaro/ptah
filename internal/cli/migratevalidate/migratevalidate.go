@@ -45,7 +45,7 @@ var (
 
 // NewMigrateValidateCommand returns the migration validation command.
 //
-// The native verb resolves an `oci://` --dir through the same puller
+// The native verb resolves an `oci://` --migrations-dir through the same puller
 // `migrations up`, `down`, `status` and `lint` use, and registers --plain-http
 // so a local registry is reachable. A verb that stat'ed the reference as a path
 // instead would leave the read-only integrity question — "do these artifact
@@ -78,7 +78,7 @@ const txModeFlag = "tx-mode"
 // The flags both verbs register. The native verb reads each from the project
 // config when the flag is not set.
 const (
-	dirFlag       = "dir"
+	dirFlag       = "migrations-dir"
 	dirFormatFlag = "dir-format"
 	devURLFlag    = "dev-url"
 )
@@ -104,7 +104,7 @@ func NewAtlasMigrateValidateCommand() *cobra.Command {
 	return newMigrateValidateCommand(src, runAtlasValidate, "Directory containing migration files")
 }
 
-// source is one --dir together with the flags that decide how it is read.
+// source is one --migrations-dir together with the flags that decide how it is read.
 type source struct {
 	atlasEnv  string
 	dir       string

@@ -251,7 +251,7 @@ func TestRepeatableMigrations_HappyPath(t *testing.T) {
 		conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+dbPath)
 		c.Assert(err, qt.IsNil)
 		c.Cleanup(func() { _ = conn.Close() })
-		mig, err := migrator.NewFSMigrator(conn, repeatableFiles(map[string]string{"R__user_names.sql": repeatableViewUp}))
+		mig, err := migrator.NewFSMigrator(conn, repeatableFiles(map[string]string{"R__user_names.sql": repeatableViewUp}), migrator.WithoutRepeatableMigrations())
 		c.Assert(err, qt.IsNil)
 
 		c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)

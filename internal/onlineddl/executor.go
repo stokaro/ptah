@@ -20,15 +20,16 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/mysqlstored"
+	"ptah.run/internal/ptahdirective"
 )
 
 // DirectiveTool is the per-migration directive key selecting the online-DDL
 // tool, written as `-- +ptah online_ddl_tool=ghost` in a migration file.
-const DirectiveTool = "online_ddl_tool"
+const DirectiveTool = ptahdirective.DirectiveTool
 
 // DirectiveFallback is the per-migration directive key selecting the fallback
 // policy, written as `-- +ptah online_ddl_fallback=error`.
-const DirectiveFallback = "online_ddl_fallback"
+const DirectiveFallback = ptahdirective.DirectiveFallback
 
 // DirectiveNone is the DirectiveTool value that opts a migration out of
 // automatic threshold routing.

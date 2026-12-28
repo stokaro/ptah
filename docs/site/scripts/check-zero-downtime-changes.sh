@@ -133,7 +133,7 @@ SQL
 cat >migrations/0000000002_unsafe.down.sql <<'SQL'
 DROP INDEX idx_users_email;
 SQL
-lint_output=$("$ptah" migrations lint --dir ./migrations --dialect postgres 2>&1)
+lint_output=$("$ptah" migrations lint --migrations-dir ./migrations --dialect postgres 2>&1)
 expect 'locking/drop-index: DROP INDEX without CONCURRENTLY blocks writes' "$lint_output"
 expect 'locking/create-index: CREATE INDEX without CONCURRENTLY blocks writes to the table for the whole build' "$lint_output"
 expect 'locking/set-not-null: SET NOT NULL scans the whole table under an ACCESS EXCLUSIVE lock' "$lint_output"
@@ -143,7 +143,7 @@ expect '3 finding(s).' "$lint_output"
 # The page names --fail-on any as the gate, so the value has to be one the
 # command accepts. An invalid threshold would be a recommendation that exits on
 # the flag rather than on a finding.
-expect '3 finding(s).' "$("$ptah" migrations lint --dir ./migrations --dialect postgres --fail-on any 2>&1 || true)"
+expect '3 finding(s).' "$("$ptah" migrations lint --migrations-dir ./migrations --dialect postgres --fail-on any 2>&1 || true)"
 
 printf 'check-zero-downtime-changes: the rewritten directory has nothing to report\n'
 cat >migrations/0000000002_unsafe.up.sql <<'SQL'
@@ -154,7 +154,7 @@ cat >migrations/0000000002_unsafe.down.sql <<'SQL'
 -- +ptah no_transaction
 DROP INDEX CONCURRENTLY idx_users_email;
 SQL
-expect 'No lint findings.' "$("$ptah" migrations lint --dir ./migrations --dialect postgres 2>&1)"
+expect 'No lint findings.' "$("$ptah" migrations lint --migrations-dir ./migrations --dialect postgres 2>&1)"
 
 printf 'check-zero-downtime-changes: the rewritten migration runs under the lock timeout\n'
 concurrent_output=$("$ptah" migrations up --db-url "$url" --migrations-dir ./migrations --lock-timeout 2s 2>&1)

@@ -81,7 +81,7 @@ func TestMigrationsRmAppliedGuardPostgresE2E(t *testing.T) {
 	}
 
 	_, hashStderr, hashErr := runCLIProcess(ctx, workDir, binary,
-		"migrations", "hash", "--dir", migrationsDir)
+		"migrations", "hash", "--migrations-dir", migrationsDir)
 	c.Assert(exitStatusOf(c, hashErr), qt.Equals, 0, qt.Commentf("stderr:\n%s", hashStderr))
 
 	upStdout, upStderr, upErr := runCLIProcess(ctx, workDir, binary,
@@ -127,7 +127,7 @@ func TestMigrationsRmAppliedGuardPostgresE2E(t *testing.T) {
 		// The refusal is not a rewrite either: the integrity file still
 		// describes the directory it was written for.
 		_, verifyStderr, verifyErr := runCLIProcess(ctx, workDir, binary,
-			"migrations", "validate", "--dir", migrationsDir)
+			"migrations", "validate", "--migrations-dir", migrationsDir)
 		c.Assert(exitStatusOf(c, verifyErr), qt.Equals, 0, qt.Commentf("stderr:\n%s", verifyStderr))
 	})
 

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -72,6 +71,10 @@ func runAtlasMigrateSet(
 	opts atlasMigrateSetOptions,
 	args []string,
 ) (runErr error) {
+	repeatables, err := resolveAtlasRepeatableMigrations()
+	if err != nil {
+		return failAtlasCommand(cmd, err)
+	}
 	migrationsEngine, err := migrationsEngineFromEnv()
 	if err != nil {
 		return failAtlasCommand(cmd, err)
@@ -177,6 +180,15 @@ func runAtlasMigrateSet(
 	version, err := resolveAtlasMigrateSetVersion(tokens, opaque, args[0])
 	if err != nil {
 		return failAtlasCommand(cmd, err)
+	}
+	if atlasReadsRepeatables(repeatables, prepared.format) {
+		files, err := atlasRepeatableFiles(migrationFS)
+		if err != nil {
+			return failAtlasCommand(cmd, err)
+		}
+		if r, ok := opaque.keys["R"]; ok && version >= r && len(files) > 0 {
+			return failAtlasCommand(cmd, fmt.Errorf("cannot set version %q: it would record repeatable migration %s as version R while %s is enabled", args[0], files[0], atlasRepeatableMigrationsEnvVar))
+		}
 	}
 	result, err := atlasmigrate.Set(cmd.Context(), conn, version, setOptions)
 	if err != nil {
@@ -285,83 +297,32 @@ func prepareAtlasMigrateSet(
 	return prepared, nil
 }
 
-// resolveAtlasMigrateSetVersion turns the positional operand into the version
-// the migrator addresses migrations by.
-//
-// On a directory with a version space of its own — today only a converted
-// Flyway directory — the operand is the SOURCE version token, matched byte for
-// byte, and the ordering key it projects to stops being an accepted spelling.
-// That is the decision stokaro/ptah#1206 asks to be made explicitly rather than
-// left to fall out of the implementation, and both halves of it are measured
-// against the pinned community binary v1.3.0 on `V1.sql` + `V2__ok.sql`:
-//
-//	migrate set 1                    community exit 0    here, before: exit 1
-//	migrate set 4611686018427469511  community exit 1    here, before: exit 0
-//
-// The second row is the reason this is not merely a convenience. Accepting a
-// version the binary being mirrored refuses is the one direction parity never
-// allows, and the ordering key was the ONLY spelling that worked here.
-//
-// The not-found message quotes the operand as typed, which is also measured:
-// the community binary answers `migration with version "abc" not found` and
-// `migration with version "0" not found` on that directory, so a token that is
-// not an int64 and a token that is out of range are the same answer as a token
-// that simply names no file. Ptah reported `--version "abc" is not a valid
-// migration version: strconv.ParseInt ...` and `--version must be greater than
-// zero`, which are diagnostics about int64 parsing on a directory that has no
-// int64 versions to parse.
-//
-// A native Atlas directory, and every plain-numeric-prefix converted layout,
-// parses a numeric operand as an int64: their file names ARE the versions, so
-// there is no second spelling to translate, and the golang-migrate control in
-// stokaro/ptah#1206 stays green by construction.
-//
-// A native Atlas directory also has versions that are not numbers, such as the
-// R of R__view.sql or the 00 of 00_x.sql. opaque maps each to the order key it
-// runs under, so `migrate set R` sets what the pinned community binary
-// sets there. Where the directory runs under positions a number is no key, so
-// only a version a file carries resolves. An operand that is neither one of
-// those nor a positive number names no file either, and the binary answers
-// `migration with version "nope" not found` and `migration with version "0"
-// not found` for it on such a directory.
+// resolveAtlasMigrateSetVersion matches the source spelling exactly. Even
+// numeric prefixes may carry significant zeros. Only Flyway uses a separate
+// translation from the original name to the converted order key.
 func resolveAtlasMigrateSetVersion(tokens flywayVersionTokens, opaque atlasIdentities, value string) (int64, error) {
+	version, ok := opaque.keys[value]
 	if tokens.translates() {
-		version, ok := tokens.resolve(value)
-		if !ok {
-			return 0, fmt.Errorf("migration with version %q not found", value)
-		}
-		return version, nil
+		version, ok = tokens.resolve(value)
 	}
-	if version, ok := opaque.keys[value]; ok {
-		return version, nil
-	}
-	if opaque.positions {
-		return 0, fmt.Errorf("migration with version %q not found", value)
-	}
-	version, err := atlasmigrate.ParseMigrationVersionFlag("version", value)
-	if err != nil || version == 0 {
+	if !ok {
 		return 0, fmt.Errorf("migration with version %q not found", value)
 	}
 	return version, nil
 }
 
-// atlasIdentities maps versions of a native Atlas directory to the order keys
-// the migrator runs them under.
 type atlasIdentities struct {
-	// keys holds each version whose order key is not the number it spells,
-	// such as R, 1R or 00, and every version where positions holds.
+	// keys maps exact source versions, including any leading zeros, to order keys.
 	keys map[string]int64
 	// positions reports that every order key is a position in execution
 	// order ([migrationfile.AtlasKeyedByPosition]), so a number names no key.
 	positions bool
 }
 
-// atlasOpaqueVersions reads the versions of a native Atlas directory with the
-// classification the migrator reads them with: the order key discovery gives
-// each file. Other layouts address their versions through
-// [flywayVersionTokens] or by number, and get no keys.
+// atlasOpaqueVersions reads exact file versions from the directory in
+// execution order. Flyway keeps the original names in [flywayVersionTokens].
 func atlasOpaqueVersions(fsys fs.FS, format atlasmigrateimport.Format) (atlasIdentities, error) {
-	if !atlasmigrate.ReadsNativeAtlasDir(format) {
+	if format == atlasmigrateimport.FormatFlyway {
 		return atlasIdentities{}, nil
 	}
 	files, err := migrationfile.Discover(fsys, migrationfile.DirFormatAtlas)
@@ -370,9 +331,7 @@ func atlasOpaqueVersions(fsys fs.FS, format atlasmigrateimport.Format) (atlasIde
 	}
 	identities := atlasIdentities{keys: make(map[string]int64), positions: migrationfile.AtlasKeyedByPosition(files)}
 	for _, file := range files {
-		if version := file.RevisionVersion(); identities.positions || version != strconv.FormatInt(file.OrderKey, 10) {
-			identities.keys[version] = file.OrderKey
-		}
+		identities.keys[file.RevisionVersion()] = file.OrderKey
 	}
 	return identities, nil
 }

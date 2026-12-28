@@ -61,7 +61,7 @@ func checkpointWithRows(c *qt.C, history, shadow, fresh string) (string, clirun.
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.Remove(first), qt.IsNil)
 	c.Assert(os.Remove(filepath.Join(dir, "0000000001_base.down.sql")), qt.IsNil)
-	hashed := clirun.Run(c, clirun.Ptah, options, "migrations", "hash", "--dir", dir)
+	hashed := clirun.Run(c, clirun.Ptah, options, "migrations", "hash", "--migrations-dir", dir)
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 
 	return string(up), clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--migrations-dir", dir, "--db-url", fresh)

@@ -116,7 +116,7 @@ func TestReplayCreatedBuiltinNameE2E_HappyPath(t *testing.T) {
 				"--root-dir", entities, "--name", "builtins")
 			up, down := takeGeneratedPgDumpMigration(c, h, "builtins")
 			writePgDumpMigration(c, h, 1, "builtins", up, down)
-			validated := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+			validated := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 			pgDumpRun(c, h, "migrations", "up", "--db-url", h.target, "--migrations-dir", h.dir)
 			drift := pgDumpRun(c, h, "migrations", "drift", "--db-url", h.target, "--migrations-dir", h.dir,
 				"--shadow-db", h.shadow)
@@ -172,7 +172,7 @@ func TestReplayCreatedNameE2E_HappyPath(t *testing.T) {
 	h, dev := newPgDumpHistory(c, dbtarget.PostgreSQL)
 	writePgDumpMigration(c, h, 1, "created", createdInCatalogType, "DROP TYPE ptah_created_in_catalog;\n")
 
-	got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 
 	c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 	c.Assert(pgDumpQuery[int](c, dev,

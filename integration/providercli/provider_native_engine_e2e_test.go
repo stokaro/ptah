@@ -257,7 +257,7 @@ func TestDocfixMigrations_HappyPath(t *testing.T) {
 			c.Assert(string(up), qt.Contains, `"op": "create"`)
 			c.Assert(f.collections(c), qt.DeepEquals, []string{"app.events=10", "orders=1000"})
 
-			hashed, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+			hashed, _, code := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", dir)
 			c.Assert(code, qt.Equals, 0)
 			c.Assert(hashed, qt.Contains, "2 migration file(s) hashed")
 			sum, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
@@ -341,14 +341,14 @@ func TestDocfixMigrationSum_HappyPath_ALeftoverCopy(t *testing.T) {
 	dir := filepath.Join(f.dir, "migrations")
 	f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
 	f.write(c, "migrations/0000000001_drop.down.docfix.json", `{"format":"docfix.json/1","direction":"down","units":[]}`+"\n")
-	_, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+	_, _, code := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", dir)
 	c.Assert(code, qt.Equals, 0)
 	hashed, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
 	c.Assert(err, qt.IsNil)
 	f.write(c, "migrations/0000000001_drop.up.docfix.json.orig", `{"format":"docfix.json/1","direction":"up","units":[]}`+"\n")
 
 	f.success(c, "migrations", "up", "--db-url", f.address(""), "--migrations-dir", dir, "--allow-destructive")
-	_, _, rehashCode := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+	_, _, rehashCode := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", dir)
 
 	c.Assert(f.collections(c), qt.DeepEquals, []string{"orders=1000"})
 	c.Assert(f.revisions(c), qt.DeepEquals, []string{"1:APPLIED:UP"})
@@ -369,13 +369,13 @@ func TestDocfixMigrationSum_FailurePath_ANearMiss(t *testing.T) {
 			f := newDocfixCLI(c)
 			dir := filepath.Join(f.dir, "migrations")
 			f.write(c, "migrations/0000000001_drop.up.docfix.json", docfixDropEvents)
-			_, _, hashCode := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+			_, _, hashCode := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", dir)
 			c.Assert(hashCode, qt.Equals, 0)
 			hashed, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
 			c.Assert(err, qt.IsNil)
 			f.write(c, "migrations/0000000002_more.docfix.json", docfixDropEvents)
 
-			_, stderr, code := f.runWithoutProvider(c, "migrations", command, "--dir", dir)
+			_, stderr, code := f.runWithoutProvider(c, "migrations", command, "--migrations-dir", dir)
 
 			c.Assert(code, qt.Not(qt.Equals), 0)
 			c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 0000000002_more.docfix.json. ")
@@ -408,11 +408,11 @@ func TestDocfixMigrationSum_FailurePath(t *testing.T) {
 	dir := filepath.Join(f.dir, "migrations")
 	up := f.write(c, "migrations/0000000001_init.up.docfix.json", `{"format":"docfix.json/1","units":[]}`+"\n")
 	f.write(c, "migrations/0000000001_init.down.docfix.json", `{"format":"docfix.json/1","units":[]}`+"\n")
-	_, _, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", dir)
+	_, _, code := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", dir)
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(os.WriteFile(up, []byte(`{"format":"docfix.json/1","units":[] }`+"\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, code := f.runWithoutProvider(c, "migrations", "validate", "--dir", dir)
+	stdout, stderr, code := f.runWithoutProvider(c, "migrations", "validate", "--migrations-dir", dir)
 
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(stdout+stderr, qt.Contains, "changed: 0000000001_init.up.docfix.json")
@@ -462,7 +462,7 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		f := newDocfixCLI(c)
 		f.write(c, "migrations/20260101000000_drop.up.docfix.json", docfixDropEvents)
 
-		_, stderr, code := f.runWithoutProvider(c, "migrations", "hash", "--dir", filepath.Join(f.dir, "migrations"))
+		_, stderr, code := f.runWithoutProvider(c, "migrations", "hash", "--migrations-dir", filepath.Join(f.dir, "migrations"))
 
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, "migration file no migration grammar reads: 20260101000000_drop.up.docfix.json. ")
@@ -519,7 +519,7 @@ func TestDocfixNativeEngine_FailurePath(t *testing.T) {
 		f.write(c, "migrations/0000000001_init.up.sql", "CREATE TABLE t (id int);\n")
 		f.write(c, "migrations/0000000001_init.down.sql", "DROP TABLE t;\n")
 
-		_, stderr, code := f.run(c, "migrations", "lint", "--dev-url", f.address(""), "--dir", filepath.Join(f.dir, "migrations"))
+		_, stderr, code := f.run(c, "migrations", "lint", "--dev-url", f.address(""), "--migrations-dir", filepath.Join(f.dir, "migrations"))
 
 		c.Assert(code, qt.Not(qt.Equals), 0)
 		c.Assert(stderr, qt.Contains, "lint reads SQL statements, and the docfix engine splits none")

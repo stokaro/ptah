@@ -17,6 +17,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/cli/migrate"
+	"ptah.run/internal/cli/root"
 	"ptah.run/internal/migratesum"
 )
 
@@ -367,4 +368,83 @@ func TestMigrateGenerateQualifierRejectsInvalidValue(t *testing.T) {
 	)
 
 	c.Assert(err, qt.ErrorMatches, `invalid --qualifier "a\.b": .*`, qt.Commentf("%s", out))
+}
+
+func TestGenerateUsesProjectDevForReplay(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		flags []string
+	}{{"configured", nil}, {"explicit", []string{"--dev-url", "sqlite://dev.db"}}} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("ptah.yaml", []byte("dev: sqlite://dev.db\n"), 0o600), qt.IsNil)
+			dir, schema := writeReplayFixture(t)
+			out, err := runGenerate(append([]string{"--replay", "--migrations-dir", dir, "--schema-file", schema, "--name", "orders"}, test.flags...)...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "UP:")
+		})
+	}
+}
+
+func TestGenerateIgnoresInactiveEnvironmentDefaults(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"inspect", []string{"generate"}, "UP:"},
+		{"replay", []string{"generate", "--replay"}, "UP:"},
+		{"create", []string{"create", "first"}, "UP:"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			t.Setenv("PTAH_DEV_URL", "sqlite://dev.db")
+			t.Setenv("PTAH_DB_URL", "sqlite://target.db")
+			t.Setenv("PTAH_DIR_FORMAT", "ptah")
+			t.Setenv("PTAH_EDITOR", "unused")
+			dir, schema := writeReplayFixture(t)
+			t.Setenv("PTAH_SCHEMA_FILE", schema)
+			cmd := root.NewRootCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(append(append([]string{"migrations"}, test.args...), "--migrations-dir", dir))
+			c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", out.String()))
+			c.Assert(out.String(), qt.Contains, test.want)
+		})
+	}
+}
+
+func TestGenerateRefusesAtlasDirectory(t *testing.T) {
+	for _, flags := range [][]string{{"--db-url", "sqlite:///:memory:"}, {"--replay", "--dev-url", "sqlite:///:memory:", "--dir-format", "atlas"}} {
+		t.Run(flags[0], func(t *testing.T) {
+			c := qt.New(t)
+			_, schema := writeReplayFixture(t)
+			dir := t.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "20251225000000_users.sql"), []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+			_, err := runGenerate(append([]string{"--migrations-dir", dir, "--schema-file", schema, "--name", "orders"}, flags...)...)
+			c.Assert(err, qt.ErrorMatches, ".*cannot write.*Atlas.*")
+			entries, err := os.ReadDir(dir)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entries, qt.HasLen, 1)
+		})
+	}
+}
+
+func TestCreateDetectsAtlasAndRefreshesAfterEdit(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "20251225000000_users.sql"), []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	installCreateEditor(t, "-- edited")
+	cmd := migrate.NewMigrateCreateCommand()
+	cmd.SetArgs([]string{"orders", "--migrations-dir", dir, "--edit"})
+	c.Assert(cmd.Execute(), qt.IsNil)
+	files, err := filepath.Glob(filepath.Join(dir, "*_orders.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	sum, err := migratesum.VerifyDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sum.OK(), qt.IsTrue)
 }

@@ -2289,8 +2289,8 @@ func TestDevReplayThatReadsNothingBackAcceptsAUserThatCannotReadTheCatalogE2E(t 
 		program clirun.Target
 		args    []string
 	}{
-		{name: "migrations validate", program: clirun.Ptah, args: []string{"migrations", "validate", "--dir", "{dir}", "--dev-url", "{dev}"}},
-		{name: "migrations lint", program: clirun.Ptah, args: []string{"migrations", "lint", "--dir", "{dir}", "--dev-url", "{dev}"}},
+		{name: "migrations validate", program: clirun.Ptah, args: []string{"migrations", "validate", "--migrations-dir", "{dir}", "--dev-url", "{dev}"}},
+		{name: "migrations lint", program: clirun.Ptah, args: []string{"migrations", "lint", "--migrations-dir", "{dir}", "--dev-url", "{dev}"}},
 		{name: "compat migrate validate", program: clirun.Compat, args: []string{"migrate", "validate", "--dir", "file://{dir}", "--dev-url", "{dev}"}},
 	}
 	for _, test := range tests {
@@ -2842,12 +2842,12 @@ func TestMigrationsValidateNamesAColumnLimitAtTheGuardReadE2E(t *testing.T) {
 			c := qt.New(t)
 			shadow := createdDevDialectDatabase(c, dbtarget.URL(c, test.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := writeStepDirectory(c, [][]string{{"CREATE TABLE local_t (s String) ENGINE = MergeTree ORDER BY s"}})
-			hashed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "migrations", "hash", "--dir", dir)
+			hashed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "migrations", "hash", "--migrations-dir", dir)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 				"migrations", "validate",
-				"--dir", dir,
+				"--migrations-dir", dir,
 				"--dev-url", shadow+"?max_columns_to_read=1",
 			)
 

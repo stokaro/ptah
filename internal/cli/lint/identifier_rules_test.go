@@ -46,7 +46,7 @@ func TestRunLint_IdentifierRulesInEveryFormat(t *testing.T) {
 			c := qt.New(t)
 			dir := identifierDirectory(c, "", "")
 
-			stdout, _, err := execute("--dir", dir, "--dir-format", "ptah", "--dialect", "postgres", "--format", row.format)
+			stdout, _, err := execute("--migrations-dir", dir, "--dir-format", "ptah", "--dialect", "postgres", "--format", row.format)
 
 			c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 			for _, want := range row.want {
@@ -87,7 +87,7 @@ func TestRunLint_IdentifierRulesTakeThePolicy(t *testing.T) {
 			c := qt.New(t)
 			dir := identifierDirectory(c, row.config, row.head)
 
-			stdout, _, err := execute(append([]string{"--dir", dir, "--dir-format", "ptah", "--dialect", "postgres"}, row.args...)...)
+			stdout, _, err := execute(append([]string{"--migrations-dir", dir, "--dir-format", "ptah", "--dialect", "postgres"}, row.args...)...)
 
 			c.Assert(exitcode.Code(err, 0), qt.Equals, row.wantCode)
 			c.Assert(identifierVerdicts(stdout), qt.DeepEquals, row.want)

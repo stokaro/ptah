@@ -471,6 +471,15 @@ Pro-surface addition rather than a CE parity row.
 ptah-compat migrate apply --url "$DB" --dir file://migrations --to-version 20240101000002
 ```
 
+Migrator warnings follow `PTAH_LOG_FORMAT` and `PTAH_LOG_LEVEL` on
+`migrate apply`. Set `PTAH_LOG_FORMAT=json` for JSON records on stderr.
+`PTAH_LOG_LEVEL=error` hides warnings.
+
+The `migration` block in `atlas.hcl` supplies `lock_name` and `skip_lock`
+as defaults for `migrate apply`. For `for_each`, each target can name its
+own lock. A flag overrides the corresponding setting. A lock name and
+`skip_lock = true` conflict.
+
 **`--lock-name`** replaces the name of the session advisory lock that
 serializes migration runs (`ptah_migrate` by default). Runs serialize only
 against other runs naming the same lock. A lock another process holds makes the
@@ -628,11 +637,12 @@ version on a repeatable `--version` flag rather than a positional and adds
 
 ### Source directory layouts on the verbs that read a directory
 
-`hash`, `validate`, `lint`, `status`, and `set` read a migration directory
-written by another tool. `ls` and `show` do not: they register no
-`--dir-format`, because the verbs they mirror register none either, and they
-read the directory as the Atlas layout. The layout is selected with either spelling Atlas
-accepts, and `hash` and `validate` agree on the resulting `atlas.sum`:
+`apply`, `diff`, `hash`, `lint`, `new`, `set`, `status` and `validate`
+accept a layout query such as `?format=goose` in either `--dir` or
+`migration.dir` in `atlas.hcl`. The project path stays inside its
+project directory. `ls` and `show` always read the Atlas layout.
+
+Both of these commands select Goose and produce the same `atlas.sum`.
 
 ```bash
 ptah-compat migrate hash --dir "file://migrations?format=goose"
@@ -850,9 +860,14 @@ Moves Atlas revision history to the positional version without executing
 migration SQL, with Atlas revision-table metadata and Atlas-format migration
 directories by default. With `--env`, reads `env.url`, `migration.dir`, and
 `migration.revisions_schema` from `atlas.hcl`; explicit `--dir`, `--url`, and
-`--revisions-schema` flags keep CLI precedence. Flyway operands match exact
-source tokens byte for byte, so `01` and `1` name different migrations. An
-explicit empty positional operand selects a single repeatable's empty token.
+`--revisions-schema` flags keep CLI precedence. All layouts require the
+exact version in the file name. For example, `1` cannot select
+`000001_init.up.sql`. The summary keeps the file's spelling. In an Atlas
+directory `PTAH_ATLAS_REPEATABLE_MIGRATIONS=1` prevents setting a target
+that would record a repeatable file as version `R`.
+
+For Flyway, an explicit empty positional operand selects a single
+repeatable's empty token.
 The success summary renders that identity as `""`, both on the current-version
 line and beside the changed revision, so the present token is not an anonymous
 gap in operator output.
@@ -1041,10 +1056,8 @@ and the output is Ptah's text report.
 Over an env with `for_each`, each target reads the `dir` its instance names.
 The `migration` block's `format`, `revisions_schema` and `lock_timeout` must be
 the same on every target or be given as a flag, because this surface forwards
-each once for the run. `migration.exclude` and `migration.lock_name` are
-refused, because the report does not read them yet; pass `--exclude` and
-`--lock-name`, which take precedence: with the flag or its variable given, the
-setting is not refused and the flag's value is used. The native flags, such as `--db-url`, `--shadow-db` and
+each once for the run. `migration.lock_name` sets the lock name for a
+target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, such as `--db-url`, `--shadow-db` and
 `--json`, are refused, and their variables, such as `PTAH_DB_URL`, are not
 read. `--trust-replay-sql` is refused too, but `PTAH_TRUST_REPLAY_SQL=1` is
 read: it trusts the SQL the replay runs on the dev database, as it does on
@@ -1155,7 +1168,7 @@ each session selected.
 | `--format` | Renders generated SQL over `.Changes` with the `sql` helper, as Atlas does. The default is Atlas's `{{ sql . }}`, each statement on one line; `{{ sql . "  " }}` puts the columns of a new table two spaces in. `.MarshalSQL` and the shared helpers need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
 | `--schema`/`-s` | Narrows the current and desired schemas used for comparison and output. |
 | `--edit` | Opens the generated migrations in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized. |
-| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `env.include`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `migration.lock_timeout`, `env.include`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
 
 `--schema` narrows comparison only: migration replay and cleanup still own the
 complete [dev database realm](../../concepts/database-urls-and-dev-databases/).
@@ -1167,9 +1180,9 @@ transactional file followed by a concurrent-index file. Unsplittable mixes are
 refused.
 
 **`--lock-timeout`** bounds waiting for both Ptah's local migration-directory
-lock and the exclusive dev-database lock. It is a duration that defaults to
-`10s`, and zero or a negative value tries each lock once without waiting, as on
-Atlas:
+lock and the exclusive dev-database lock. The flag overrides
+`migration.lock_timeout` in the selected environment. The default is `10s`.
+Zero or a negative duration tries each lock once without waiting.
 
 - PostgreSQL, YugabyteDB 2025.1 and later, MySQL, MariaDB, and SQL Server use session advisory
   locks;

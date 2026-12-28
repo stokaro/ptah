@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-const ptahDirectivePrefix = "-- +ptah "
-
 // Timeouts configures per-migration database safety timeouts.
 // Empty values mean no timeout is configured.
 type Timeouts struct {
@@ -41,17 +39,8 @@ func ParseTimeouts(sql string) (Timeouts, error) {
 func ParseTimeoutsForDialect(sql, dialect string) (Timeouts, error) {
 	var timeouts Timeouts
 
-	for line := range strings.SplitSeq(directiveRegion(sql, dialect), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		directive, ok := strings.CutPrefix(trimmed, ptahDirectivePrefix)
-		if !ok {
-			continue
-		}
-
-		directive = strings.TrimSpace(directive)
+	for marker := range directiveMarkers(directiveRegion(sql, dialect), dialect) {
+		directive := marker.Body
 		if directive == "" {
 			return Timeouts{}, fmt.Errorf("empty +ptah directive")
 		}
@@ -75,6 +64,19 @@ func ParseTimeoutsForDialect(sql, dialect string) (Timeouts, error) {
 // and folds any timeout key=value pairs into timeouts. Unknown key=value fields
 // belong to other directive families and are skipped; a bare field that is not
 // no_transaction or empty_rollback is a typo'd directive and rejected.
+// Keep the timeout spellings shared by the parser, the misplaced directive
+// checks and the unknown key warnings. The order fixes which error wins.
+var timeoutKeys = [...]string{"lock_timeout", "lock-timeout", "statement_timeout", "statement-timeout"}
+
+func timeoutKey(field string) string {
+	for _, key := range timeoutKeys {
+		if key == field {
+			return strings.ReplaceAll(key, "-", "_")
+		}
+	}
+	return ""
+}
+
 func parseTimeoutDirectiveFields(directive string, timeouts *Timeouts) error {
 	for field := range strings.FieldsSeq(directive) {
 		key, value, ok := strings.Cut(field, "=")
@@ -85,15 +87,15 @@ func parseTimeoutDirectiveFields(directive string, timeouts *Timeouts) error {
 			return fmt.Errorf("invalid +ptah directive %q", field)
 		}
 
-		switch key {
-		case "lock_timeout", "lock-timeout":
+		switch timeoutKey(key) {
+		case "lock_timeout":
 			duration, err := parsePositiveDuration(value)
 			if err != nil {
 				return fmt.Errorf("invalid +ptah %s value: %w", key, err)
 			}
 			timeouts.LockTimeout = duration
 			timeouts.HasLockTimeout = true
-		case "statement_timeout", "statement-timeout":
+		case "statement_timeout":
 			duration, err := parsePositiveDuration(value)
 			if err != nil {
 				return fmt.Errorf("invalid +ptah %s value: %w", key, err)

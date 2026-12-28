@@ -328,7 +328,7 @@ func lintMigrations(c *qt.C, drop string) string {
 	} {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(statement), 0o600), qt.IsNil)
 	}
-	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "hash", "--dir", dir})
+	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "hash", "--migrations-dir", dir})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	return dir
 }
@@ -342,7 +342,7 @@ func lintWithDev(c *qt.C, dir, devPath string, leftover ...string) (out, diagnos
 		createTable(c, devPath, table)
 	}
 	out, diagnostics, code = executeProviderCLI(c.Context(), []string{
-		"migrations", "lint", "--provider-config", f.manifestPath, "--dir", dir, "--dev-url", fixtureAddress("", devPath),
+		"migrations", "lint", "--provider-config", f.manifestPath, "--migrations-dir", dir, "--dev-url", fixtureAddress("", devPath),
 	})
 	f.assertStopped(c)
 	return out, diagnostics, code

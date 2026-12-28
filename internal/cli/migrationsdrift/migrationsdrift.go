@@ -28,6 +28,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/cliobs"
+	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -282,6 +283,14 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 	lockName, err := migratelock.ResolveName(requests.Name, opts.migrationLockName)
 	if err != nil {
 		return settings{}, err
+	}
+	// A single forwarded flag overrides every target. Without one each
+	// target can supply a different lock name in the selected environment.
+	if name := projectCfg.Migration.AtlasLockName; cmdadapter.Forwarded(cmd) && !lockName.Explicit() && name.Present {
+		lockName = migratelock.Name{Value: strings.TrimSpace(name.Value), Spelling: "migration.lock_name"}
+		if lockName.Value == "" {
+			return settings{}, errors.New("migration.lock_name must not be empty")
+		}
 	}
 	return settings{
 		dirFormat:            dirFormat,

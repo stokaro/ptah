@@ -60,7 +60,7 @@ func TestMigrationsAcceptAPostgresPrimaryKeyDroppedByName_HappyPath(t *testing.T
 		"ALTER TABLE n ALTER COLUMN id TYPE bigint;\n"+
 		"ALTER TABLE n ADD CONSTRAINT n_pkey PRIMARY KEY (id);\n")
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir,
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir,
 		"--dev-url", postgresScratchDevURL(c, "ptah_key_add_back_dev"))
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 
@@ -81,7 +81,7 @@ func TestMigrationsRefuseAPostgresPrimaryKeyDroppedWithCascade_FailurePath(t *te
 	dir, database := postgresKeyAddBackDirectory(c, "ALTER TABLE p DROP CONSTRAINT p_pkey CASCADE;\n"+
 		"ALTER TABLE p ADD CONSTRAINT p_pkey PRIMARY KEY (id);\n")
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir,
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir,
 		"--dev-url", postgresScratchDevURL(c, "ptah_key_add_back_dev"))
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 

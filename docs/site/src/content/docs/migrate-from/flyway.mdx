@@ -133,7 +133,7 @@ conversion.
 ### Validate the sealed directory
 
 ```console
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -205,7 +205,7 @@ CREATE VIEW user_count AS SELECT COUNT(*) AS total, MIN(id) AS first_id FROM use
 </Tabs>
 
 ```console exits=1
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Expected output on standard error:
@@ -220,7 +220,7 @@ Ptah checksums every migration, and an applied one is not meant to change.
 ### Re-hashing seals the directory and changes nothing else
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -333,7 +333,7 @@ CREATE VIEW user_count AS SELECT COUNT(*) AS total, MIN(id) AS first_id FROM use
 The file changed, so seal the directory again:
 
 ```console
-ptah migrations hash --dir ./migrations-on-change
+ptah migrations hash --migrations-dir ./migrations-on-change
 ```
 
 Expected output on standard output:

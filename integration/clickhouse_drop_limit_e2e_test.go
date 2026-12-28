@@ -531,11 +531,11 @@ func TestMigrationsValidateCleansTheDevDatabaseUnderAServerDropLimitE2E(t *testi
 	c := qt.New(t)
 	dev := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), limitedDropDatabase, renameInPath)
 	dir := writeStepDirectory(c, dropSizeHistory())
-	hashed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "migrations", "hash", "--dir", dir)
+	hashed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "migrations", "hash", "--migrations-dir", dir)
 	c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
 
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "validate", "--dir", dir, "--dev-url", dev)
+		"migrations", "validate", "--migrations-dir", dir, "--dev-url", dev)
 
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 	c.Assert(catalogReadBack(c, dev, []string{heldTables}), qt.DeepEquals, [][]string{{}})

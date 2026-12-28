@@ -73,7 +73,7 @@ var devURLSourceRows = []devURLSourceRow{
 	{
 		name: "migrations lint",
 		args: func(_, _, dir string) []string {
-			return []string{"migrations", "lint", "--dir", dir, "--dialect", "sqlite"}
+			return []string{"migrations", "lint", "--migrations-dir", dir, "--dialect", "sqlite"}
 		},
 		fromProject: `lint dialect "sqlite" does not match the dialect "postgres" of the dev database named in the project file`,
 		fromFlag:    `lint dialect "sqlite" does not match --dev-url dialect "postgres"`,

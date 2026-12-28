@@ -85,7 +85,7 @@ Import converts the source files into Ptah's native
 rewrites `ptah.sum` itself — validation passes immediately:
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 ```text

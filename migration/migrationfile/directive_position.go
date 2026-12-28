@@ -206,7 +206,7 @@ func validateRecognizedDirectives(directives map[string]string) error {
 	if _, err := parseBoolDirective(directives, DirectiveEmptyRollback); err != nil {
 		return err
 	}
-	for _, key := range []string{"lock_timeout", "lock-timeout", "statement_timeout", "statement-timeout"} {
+	for _, key := range timeoutKeys {
 		value, ok := directives[key]
 		if !ok {
 			continue
@@ -244,14 +244,14 @@ func misplacedDirectiveError(sql, dialect string) error {
 	return nil
 }
 
-// misplacedDirectiveMarkers yields the `-- +ptah` markers to judge, using the
+// directiveMarkers yields the `-- +ptah` markers to judge, using the
 // same marker set the transaction mode itself was decided from.
 //
 // With no target dialect the scan must be conservative, because a marker only
 // one dialect's string rules expose is not yet known to be a directive. Asking
 // a different question here than [ParseFileTxModeForDialect] asked
 // would let load time refuse a file the target dialect reads as string content.
-func misplacedDirectiveMarkers(sql, dialect string) iter.Seq[ptahdirective.Marker] {
+func directiveMarkers(sql, dialect string) iter.Seq[ptahdirective.Marker] {
 	if dialect == "" {
 		return ptahdirective.ConservativeMarkers(sql)
 	}
@@ -283,7 +283,7 @@ func MisplacedDirectives(sql, dialect string) []MisplacedDirective {
 	var found []MisplacedDirective
 
 	headerLength := directiveHeaderLength(sql, dialect)
-	for marker := range misplacedDirectiveMarkers(sql, dialect) {
+	for marker := range directiveMarkers(sql, dialect) {
 		if marker.Start < headerLength {
 			continue
 		}
@@ -352,8 +352,7 @@ func validateMisplacedBareTimeout(body string) error {
 		return nil
 	}
 	for field := range strings.FieldsSeq(body) {
-		switch field {
-		case "lock_timeout", "lock-timeout", "statement_timeout", "statement-timeout":
+		if timeoutKey(field) != "" {
 			return fmt.Errorf("invalid +ptah directive %q", field)
 		}
 	}

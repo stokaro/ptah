@@ -137,7 +137,9 @@ that data block's `vars` scope.
 | `migration.dir` | Default migration directory. |
 | `migration.format` | Default migration directory format where supported; safety gate for `migrate apply`. |
 | `migration.revisions_schema` | Default revision metadata schema. |
-| `migration.lock_timeout` | Default migration lock timeout. |
+| `migration.lock_timeout` | Default lock timeout for `migrate apply` and `migrate diff`, among other commands. |
+| `migration.lock_name` | Default lock name for `migrate apply` and `migrate drift`. |
+| `migration.skip_lock` | Default for `migrate apply --skip-lock`. `migrate drift` refuses `true`. |
 | `migration.exec_order` | Default migration execution order. |
 | `migration.tx_mode` | Default transaction mode for compatible apply paths. |
 | `lint.review` | Review policy for `schema apply`. `ERROR`, `WARNING`, and `ALWAYS` require interactive review. |

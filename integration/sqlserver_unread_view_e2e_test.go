@@ -549,7 +549,7 @@ func TestMigrationsLintSQLServerDropOfAColumnAnEncryptedViewReads_FailurePath(t 
 				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 			}
 
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 			c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
 			c.Assert(lint.Stdout, qt.Contains, "dependency/drop-column-in-use")
@@ -581,7 +581,7 @@ func TestMigrationsLintSQLServerDropBesideABrokenEncryptedView_FailurePath(t *te
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 	}
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 	c.Assert(lint.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", lint.Stdout, lint.Stderr))
 	c.Assert(lint.Stdout, qt.Contains, "dropping m breaks view ve")
@@ -607,7 +607,7 @@ func lintSQLServerHistory(c *qt.C, env []string, init, change string) clirun.Res
 	} {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, "migrations", "lint", "--dir", dir, "--dev-url", dev)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", dev)
 }
 
 // TestMigrationsLintSQLServerDropOfAColumnReadThroughAnotherObject_FailurePath

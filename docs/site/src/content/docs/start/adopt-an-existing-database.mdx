@@ -289,7 +289,7 @@ DOWN: .../<timestamp>_init.down.sql
 Seal the selected result:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -312,7 +312,12 @@ Expected output on standard output:
 ```text
 === DRY RUN BASELINE ===
 No metadata rows will be written.
+Target schema not verified. With --shadow-db this preview only checks the connection.
 ```
+
+If you supply `--version`, choose a version in the directory. Ptah refuses
+a missing version even with `--force` or `--dry-run`. The Atlas revision
+format records a single baseline row at that version.
 
 The rest of that preview names the version it would write, which is the
 timestamp `generate` chose:
@@ -518,7 +523,7 @@ ALTER TABLE "orders" ADD COLUMN "note" TEXT;
 Seal and apply the new pair:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 ```console

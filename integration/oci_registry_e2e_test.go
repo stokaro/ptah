@@ -158,7 +158,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "lint",
-		"--dir", firstDigestReference,
+		"--migrations-dir", firstDigestReference,
 		"--format", "json",
 		"--attach",
 		"--plain-http",
