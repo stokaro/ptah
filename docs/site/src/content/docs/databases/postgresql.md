@@ -1349,9 +1349,12 @@ so the next insert does not collide with a row. A `SERIAL` column and an identit
 generated `BY DEFAULT` compare equal: each draws from a sequence and takes a value
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
+
 On PostgreSQL an existing identity takes `SET` clauses for a changed increment,
 minimum, maximum, cache, cycle or start. `SET START WITH` sets the value for a
-future `RESTART`. It leaves the current counter in place.
+future `RESTART`. It leaves the current counter in place. An explicit bound
+equal to the default for the column type and direction plans no change. An
+ascending `integer` identity, for example, has bounds `1` and `2147483647`.
 
 When replacing `SERIAL` with an identity, Ptah drops the old sequence for
 that schema, table and column before it sets the new counter.
@@ -1659,8 +1662,9 @@ its digits without a plus sign: `0.50`, `1E+03` and `002147483648` stay as
 written, and `+1.5` is `1.5`. A quoted value is a string and is compared as
 written.
 
-The reader records disabled triggers. Ptah refuses a replacement that would
-change the disabled status. A constraint trigger or a trigger set to `ENABLE
+The reader records disabled triggers. Ptah refuses to generate SQL that
+changes a trigger's disabled status, including a replacement that would
+reactivate the trigger. A constraint trigger or a trigger set to `ENABLE
 REPLICA` or `ENABLE ALWAYS` stops the read with its name and firing mode.
 
 A trigger that runs a function declared on its own is read with the function's

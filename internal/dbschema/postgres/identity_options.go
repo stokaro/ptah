@@ -3,13 +3,13 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/pgidentity"
 )
 
 // identityOptionsQuery reads the sequence behind each identity column of one
@@ -147,11 +147,7 @@ type identitySequence struct {
 // v26.4.1 types every identity sequence bigint, and gives a smallint column's
 // sequence the bounds of smallint.
 func (seq identitySequence) options(columnType string, cacheFloor int64) (start, increment, options string) {
-	smallest, largest := integerBounds(columnType)
-	minValue, maxValue := int64(1), largest
-	if seq.increment < 0 {
-		minValue, maxValue = smallest, -1
-	}
+	minValue, maxValue := pgidentity.DefaultBounds(columnType, seq.increment)
 	var clauses []string
 	if seq.start != 1 {
 		start = strconv.FormatInt(seq.start, 10)
@@ -182,17 +178,4 @@ func (seq identitySequence) options(columnType string, cacheFloor int64) (start,
 		return start, increment, ""
 	}
 	return start, increment, strings.Join(clauses, " ")
-}
-
-// integerBounds is the smallest and the largest value of the integer type
-// columnType names, as format_type spells it.
-func integerBounds(columnType string) (smallest, largest int64) {
-	switch columnType {
-	case "smallint":
-		return math.MinInt16, math.MaxInt16
-	case "integer":
-		return math.MinInt32, math.MaxInt32
-	default:
-		return math.MinInt64, math.MaxInt64
-	}
 }

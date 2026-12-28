@@ -4,6 +4,7 @@ package pgidentity
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -11,13 +12,14 @@ import (
 // Options lists only values PostgreSQL accepts in ALTER COLUMN SET.
 // Empty bounds select the type's defaults in the direction of the increment.
 type Options struct {
-	start, increment, min, max, cache string
-	cycle                             bool
+	start, min, max, cache string
+	increment              int64
+	cycle                  bool
 }
 
 // Parse reads the full option list or the separate start and increment
 // supplied by a source that does not carry a list.
-func Parse(options, start, increment string) (Options, error) {
+func Parse(columnType, options, start, increment string) (Options, error) {
 	if strings.TrimSpace(options) == "" {
 		if start != "" {
 			options = "START WITH " + start
@@ -27,7 +29,7 @@ func Parse(options, start, increment string) (Options, error) {
 		}
 	}
 	var o Options
-	o.increment = "1"
+	o.increment = 1
 	o.cache = "1"
 	tokens := strings.Fields(strings.ToUpper(options))
 	for len(tokens) > 0 {
@@ -54,9 +56,16 @@ func Parse(options, start, increment string) (Options, error) {
 			return Options{}, err
 		}
 	}
+	minimum, maximum := DefaultBounds(columnType, o.increment)
+	if o.min == strconv.FormatInt(minimum, 10) {
+		o.min = ""
+	}
+	if o.max == strconv.FormatInt(maximum, 10) {
+		o.max = ""
+	}
 	if o.start == "" {
 		o.start = "1"
-		if strings.HasPrefix(o.increment, "-") {
+		if o.increment < 0 {
 			o.start = "-1"
 			if o.max != "" {
 				o.start = o.max
@@ -84,7 +93,7 @@ func (o Options) clauses() []string {
 	if o.cycle {
 		cycle = "CYCLE"
 	}
-	return []string{"START WITH " + o.start, "INCREMENT BY " + o.increment, minimum, maximum, "CACHE " + o.cache, cycle}
+	return []string{"START WITH " + o.start, "INCREMENT BY " + strconv.FormatInt(o.increment, 10), minimum, maximum, "CACHE " + o.cache, cycle}
 }
 
 // Changes returns the SET clauses that change held into desired. START
@@ -93,7 +102,9 @@ func (o Options) Changes(held Options) []string {
 	var changes []string
 	before := held.clauses()
 	for i, clause := range o.clauses() {
-		if before[i] != clause {
+		// An explicit change of direction also changes both implicit bounds.
+		resetBound := (i == 2 || i == 3) && (o.increment < 0) != (held.increment < 0)
+		if before[i] != clause || resetBound {
 			changes = append(changes, "SET "+clause)
 		}
 	}
@@ -117,7 +128,7 @@ func (o *Options) numericOption(keyword string, tokens []string) ([]string, erro
 	case "START":
 		o.start = value
 	case "INCREMENT":
-		o.increment = value
+		o.increment = n
 	case "MINVALUE":
 		o.min = value
 	case "MAXVALUE":
@@ -128,4 +139,20 @@ func (o *Options) numericOption(keyword string, tokens []string) ([]string, erro
 		return nil, fmt.Errorf("unsupported identity sequence option %q", keyword)
 	}
 	return tokens, nil
+}
+
+// DefaultBounds gives the catalog limits of an identity sequence. Both
+// the reader and comparison omit explicit bounds that equal those limits.
+func DefaultBounds(columnType string, increment int64) (minimum, maximum int64) {
+	minimum, maximum = math.MinInt64, math.MaxInt64
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(columnType)), "pg_catalog.") {
+	case "smallint", "int2":
+		minimum, maximum = math.MinInt16, math.MaxInt16
+	case "integer", "int", "int4":
+		minimum, maximum = math.MinInt32, math.MaxInt32
+	}
+	if increment < 0 {
+		return minimum, -1
+	}
+	return 1, maximum
 }

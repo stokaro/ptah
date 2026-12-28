@@ -2321,11 +2321,11 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 			clauses = append(clauses, "SET GENERATED "+generation)
 		}
 		if op.PreviousIdentityOptions != "" {
-			held, err := pgidentity.Parse(op.PreviousIdentityOptions, "", "")
+			held, err := pgidentity.Parse(cmp.Or(op.PreviousType, column.Type), op.PreviousIdentityOptions, "", "")
 			if err != nil {
 				return err
 			}
-			desired, err := pgidentity.Parse(column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
+			desired, err := pgidentity.Parse(column.Type, column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
 			if err != nil {
 				return err
 			}
