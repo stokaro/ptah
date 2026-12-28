@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -38,9 +40,15 @@ type writer = io.Writer
 // then refuses rather than proceeding.
 type approvalHandler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
 
+func providerOptionsFor(cmd *cobra.Command) assistconfig.Options {
+	return assistconfig.Options{OnRetry: func(delay time.Duration) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: retrying the model provider in %s\n", delay)
+	}}
+}
+
 // resolveProvider selects and builds the model a run talks to.
 func resolveProvider(cmd *cobra.Command, profileName, model string) (aiprovider.Provider, error) {
-	loadOpts := assistconfig.Options{}
+	loadOpts := providerOptionsFor(cmd)
 	config, err := assistconfig.Load(loadOpts)
 	if err != nil {
 		return nil, cmdutil.Fail(cmd, err)
@@ -104,7 +112,7 @@ func connectTools(
 func terminalApprover(cmd *cobra.Command, input prompter) approvalHandler {
 	return func(_ context.Context, request *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 		out := cmd.ErrOrStderr()
-		fmt.Fprintf(out, "\n%s\n\n", request.Params.Message)
+		fmt.Fprintf(out, "\n%s\n\n", terminalText(request.Params.Message))
 
 		// Not remembered: walking Up through "o", "s" and "n" to reach the
 		// last real question is not a history worth having.
@@ -150,10 +158,22 @@ func newLoop(
 	})
 }
 
+// terminalText removes control characters from untrusted text before any
+// terminal styling. Each fragment is safe on its own, even if a sequence
+// spans chunks. Machine-readable output keeps the original text.
+func terminalText(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+}
+
 // streamTo writes the model's answer to out as it arrives.
 func streamTo(out io.Writer) func(string) {
 	return func(fragment string) {
-		fmt.Fprint(out, fragment)
+		fmt.Fprint(out, terminalText(fragment))
 	}
 }
 
@@ -175,7 +195,7 @@ var streamed = map[string]bool{formatText: true, formatJSON: false, formatJSONL:
 // writeTrace prints what Ptah did, one line per tool call.
 func writeTrace(out io.Writer, records []assistloop.ToolRecord) {
 	for _, record := range records {
-		fmt.Fprintf(out, "  %s %s\n", outcomeWord[record.Failed], record.Name)
+		fmt.Fprintf(out, "  %s %s\n", outcomeWord[record.Failed], terminalText(record.Name))
 		fmt.Fprintf(out, "      %s\n", firstResultLine(record.Result))
 	}
 	if len(records) > 0 {
@@ -188,7 +208,7 @@ var outcomeWord = map[bool]string{true: "refused", false: "ok      "}
 
 // firstResultLine renders one line of a tool result for the trace.
 func firstResultLine(result string) string {
-	return clip(firstLine(result), 100)
+	return clip(firstLine(terminalText(result)), 100)
 }
 
 // firstLine is the first line of a value, with the surrounding space gone.
@@ -228,7 +248,7 @@ func clip(line string, width int) string {
 func traceResultLine(result string, width int) string {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(result), &fields); err != nil {
-		return clip(firstLine(result), width)
+		return clip(firstLine(terminalText(result)), width)
 	}
 	delete(fields, "notice")
 	keys := slices.Sorted(maps.Keys(fields))

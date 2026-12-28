@@ -112,10 +112,20 @@ type toolCallWire struct {
 	} `json:"function"`
 }
 
+// A gateway can report a failed upstream request inside an HTTP 200 response.
+type gatewayError struct {
+	Message string `json:"message"`
+}
+
+func (e *gatewayError) description() string {
+	return firstNonEmpty(e.Message, "the endpoint reported an error without a message")
+}
+
 // chatResponse is the wire shape read back.
 type chatResponse struct {
-	ID      string `json:"id"`
-	Model   string `json:"model"`
+	Error   *gatewayError `json:"error"`
+	ID      string        `json:"id"`
+	Model   string        `json:"model"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Message      struct {
@@ -149,6 +159,9 @@ func (p *OpenAICompatible) Chat(ctx context.Context, req Request) (*Response, er
 	var answer chatResponse
 	if err := p.cfg.call(ctx, http.MethodPost, "chat/completions", wire, p.authorize, &answer); err != nil {
 		return nil, err
+	}
+	if answer.Error != nil {
+		return nil, p.cfg.wrap(KindProvider, 0, answer.Error.description(), nil)
 	}
 	if len(answer.Choices) == 0 {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0,
@@ -231,6 +244,12 @@ func rawArguments(arguments string) json.RawMessage {
 	if strings.TrimSpace(arguments) == "" {
 		return json.RawMessage("{}")
 	}
+	if !json.Valid([]byte(arguments)) {
+		// Preserve a partial argument as data so a failed tool call can still
+		// be recorded in the session and in a JSON report.
+		quoted, _ := json.Marshal(arguments)
+		return quoted
+	}
 	return json.RawMessage(arguments)
 }
 
@@ -251,7 +270,7 @@ func stopReasonFor(finish string, toolCalls int) StopReason {
 	case "content_filter":
 		return StopFiltered
 	}
-	if toolCalls > 0 {
+	if finish == "" && toolCalls > 0 {
 		return StopToolCalls
 	}
 	if finish == "" {
@@ -326,12 +345,23 @@ func (p *OpenAICompatible) Probe(ctx context.Context) (Probe, error) {
 		probe.Authenticated = KindOf(err) != KindAuth
 		return probe, nil
 	}
-	probe.ToolCalling = len(answer.Message.ToolCalls) > 0
-	if !probe.ToolCalling {
-		probe.Notes = append(probe.Notes,
-			"the model answered with text where a tool call was the only sensible answer")
-	}
+	probe.checkToolCall(answer)
 	return probe, nil
+}
+
+// checkToolCall reports a provider cutoff even when a partial call arrived.
+func (p *Probe) checkToolCall(answer *Response) {
+	switch answer.StopReason {
+	case StopMaxTokens:
+		p.Notes = append(p.Notes, "the provider cut off the tool-calling check at its output limit")
+	case StopFiltered, StopUnknown:
+		p.Notes = append(p.Notes, "the provider stopped the tool-calling check: "+string(answer.StopReason))
+	default:
+		p.ToolCalling = len(answer.Message.ToolCalls) > 0
+		if !p.ToolCalling {
+			p.Notes = append(p.Notes, "the model answered with text where a tool call was the only sensible answer")
+		}
+	}
 }
 
 // probeRequest is the smallest request that distinguishes a model that can call
@@ -353,7 +383,6 @@ func probeRequest() Request {
 			Schema: json.RawMessage(
 				`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`),
 		}},
-		MaxOutputTokens: 128,
 	}
 }
 
@@ -363,8 +392,9 @@ func probeRequest() Request {
 // every field is optional: an endpoint may send a chunk carrying only a role,
 // only usage, or only a finish reason.
 type chunkResponse struct {
-	ID      string `json:"id"`
-	Model   string `json:"model"`
+	Error   *gatewayError `json:"error"`
+	ID      string        `json:"id"`
+	Model   string        `json:"model"`
 	Choices []struct {
 		FinishReason string `json:"finish_reason"`
 		Delta        struct {
@@ -383,10 +413,9 @@ type chunkResponse struct {
 
 // toolCallDeltaWire is one tool call arriving in pieces.
 //
-// Index is what ties the pieces together: the name comes in one chunk and the
-// arguments in several, and only the index says which call they belong to.
+// An omitted index is distinct from an explicit zero on a parallel call.
 type toolCallDeltaWire struct {
-	Index    int    `json:"index"`
+	Index    *int   `json:"index"`
 	ID       string `json:"id"`
 	Function struct {
 		Name      string `json:"name"`
@@ -421,6 +450,12 @@ func (p *OpenAICompatible) chatStream(
 	if err != nil {
 		return nil, err
 	}
+	if assembled.failure != "" {
+		return nil, p.cfg.wrap(KindProvider, 0, assembled.failure, nil)
+	}
+	if !assembled.done && assembled.finishReason == "" {
+		return nil, p.cfg.wrap(KindMalformedResponse, 0, "the stream ended without a finish reason or [DONE]", nil)
+	}
 	if !assembled.sawAnyChoice {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0,
 			"the endpoint streamed no choices", nil)
@@ -435,24 +470,33 @@ type openAIStreamState struct {
 	finishReason string
 	content      strings.Builder
 	calls        map[int]*toolCallDeltaWire
-	order        []int
+	byID         map[string]*toolCallDeltaWire
+	order        []*toolCallDeltaWire
+	latest       *toolCallDeltaWire
+	failure      string
+	done         bool
 	usage        Usage
 	delivered    bool
 	sawAnyChoice bool
 }
 
 func newOpenAIStreamState() *openAIStreamState {
-	return &openAIStreamState{calls: make(map[int]*toolCallDeltaWire)}
+	return &openAIStreamState{calls: make(map[int]*toolCallDeltaWire), byID: make(map[string]*toolCallDeltaWire)}
 }
 
 // consume folds one event into the answer being assembled.
 func (s *openAIStreamState) consume(event sseEvent, onText func(string)) error {
 	if event.Data == doneSentinel {
+		s.done = true
 		return nil
 	}
 	var chunk chunkResponse
 	if err := json.Unmarshal([]byte(event.Data), &chunk); err != nil {
 		return fmt.Errorf("read a streamed chunk: %w", err)
+	}
+	if chunk.Error != nil {
+		s.failure = chunk.Error.description()
+		return nil
 	}
 	if chunk.ID != "" {
 		s.id = chunk.ID
@@ -484,29 +528,42 @@ func (s *openAIStreamState) consume(event sseEvent, onText func(string)) error {
 	return nil
 }
 
-// foldToolCall merges one tool-call fragment into the call its index names.
+// A distinct ID starts a new call even when the endpoint reuses an index.
+// Anonymous fragments continue the latest call unless they specify an index.
 func (s *openAIStreamState) foldToolCall(delta toolCallDeltaWire) {
-	existing, seen := s.calls[delta.Index]
-	if !seen {
-		copied := delta
-		s.calls[delta.Index] = &copied
-		s.order = append(s.order, delta.Index)
-		return
+	call := s.latest
+	if delta.Index != nil {
+		call = s.calls[*delta.Index]
 	}
 	if delta.ID != "" {
-		existing.ID = delta.ID
+		if known := s.byID[delta.ID]; known != nil {
+			call = known
+		} else if call != nil && call.ID != "" {
+			call = nil
+		}
 	}
+	if call == nil {
+		call = &toolCallDeltaWire{}
+		s.order = append(s.order, call)
+	}
+	if delta.Index != nil {
+		s.calls[*delta.Index] = call
+	}
+	if delta.ID != "" {
+		call.ID = delta.ID
+		s.byID[delta.ID] = call
+	}
+	s.latest = call
 	if delta.Function.Name != "" {
-		existing.Function.Name = delta.Function.Name
+		call.Function.Name = delta.Function.Name
 	}
-	existing.Function.Arguments += delta.Function.Arguments
+	call.Function.Arguments += delta.Function.Arguments
 }
 
 // response is the assembled turn, in the shape an unstreamed one produces.
 func (s *openAIStreamState) response(configured string) *Response {
 	message := Message{Role: RoleAssistant, Content: s.content.String()}
-	for _, index := range s.order {
-		call := s.calls[index]
+	for _, call := range s.order {
 		message.ToolCalls = append(message.ToolCalls, ToolCall{
 			ID:        call.ID,
 			Name:      call.Function.Name,

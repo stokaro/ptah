@@ -319,3 +319,51 @@ func TestReportComparison_ARepairIsReported(t *testing.T) {
 	c.Assert(after.Resolved(baseline), qt.DeepEquals, []agentgate.Diagnostic{fixed})
 	c.Assert(after.Introduced(baseline), qt.HasLen, 0)
 }
+
+func TestSuiteChecksAllCaseFormats(t *testing.T) {
+	const valid = "cases:\n  - name: dup\n    steps:\n      - migrate_to: latest\n"
+	for _, test := range []struct{ name, content, diagnostic string }{
+		{"bad.test.hcl", `test "schema" { this is not hcl (((`, "bad.test.hcl"},
+		{"b.yaml", valid, `duplicate test case "dup"`},
+		{"duplicate.TEST.HCL", "test \"migrate\" \"dup\" {\n  migrate { to = \"20240101000000\" }\n}", `duplicate test case "dup"`},
+		{"c.YAML", "cases: [[[", "c.YAML"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := scopeFor(c, agentpolicy.ClassTests, map[string]string{"a.yaml": valid, test.name: test.content})
+			report, err := runner(c).Run(t.Context(), scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.OK, qt.IsFalse)
+			result := resultFor(c, report, agentgate.GateTestParse)
+			c.Assert(result.Diagnostics[0].Message, qt.Contains, test.diagnostic)
+		})
+	}
+}
+
+func TestMigrationGateChecksEachDirection(t *testing.T) {
+	for _, test := range []struct{ name, missing string }{
+		{"1700000000_init.down.sql", "up"},
+		{"1700000000_init.up.sql", "down"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := scopeFor(c, agentpolicy.ClassMigrations, map[string]string{test.name: "CREATE TABLE t(id INTEGER PRIMARY KEY);\n"})
+			hashMigrations(c, scope)
+			report, err := runner(c).Run(t.Context(), scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.OK, qt.IsFalse)
+			c.Assert(report.Errors(), qt.HasLen, 1)
+			c.Assert(report.Errors()[0].Message, qt.Contains, "1700000000 (missing "+test.missing+" file)")
+		})
+	}
+}
+
+func TestMigrationGateAllowsAtlasSingleFile(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeFor(c, agentpolicy.ClassMigrations, map[string]string{"20261226000000_init.sql": "CREATE TABLE t(id INTEGER PRIMARY KEY);\n"})
+	_, err := migrateops.Rehash(scope.Path(), migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	report, err := runner(c).Run(t.Context(), scope)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.OK, qt.IsTrue, qt.Commentf("%v", report.Errors()))
+}

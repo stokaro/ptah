@@ -25,12 +25,12 @@ overlaps:
 disposition: keep
 ---
 
-A coding agent that is asked to add a column tends to write the `ALTER TABLE`
-itself. The `ptah-schema` skill tells it the Ptah way instead: change the
-desired schema, then let Ptah validate it, plan and generate the migration,
-lint it and apply it to a disposable database. The agent loads the skill when a
-task matches its description, so a schema task starts from the right workflow
-without a prompt that explains it.
+The `ptah-schema` skill asks the agent to edit the desired schema and check
+how the project applies changes. It uses paired migrations for `ptah.sum`
+and the Atlas workflow for `atlas.sum`. For a project file without a migration
+directory, it plans a direct change and asks before starting a history.
+If lint rejects a local, unshared migration, the skill explains how to
+remove the unapplied pair before generating a correction.
 
 The skill is a `SKILL.md` file. Its source is
 `docs/skills/ptah-schema/SKILL.md` in the Ptah repository, and every `ptah`
@@ -96,11 +96,10 @@ remove it.
 
 ## How the skill stays true to the CLI
 
-Every command in the skill runs in CI, on Linux, macOS and Windows, the way the
-quick starts do: from an empty directory, in order, with the output the skill
-shows checked against what the command prints. The example uses SQLite, so it
-needs no server. A change to a verb or a flag that breaks a step fails the pull
-request that makes it.
+CI runs the SQLite examples on Linux, macOS and Windows. Each run starts in
+an empty directory and checks the output of the commands in order. The
+examples cover a dry run of a saved plan, an Atlas migration, and recovery
+from a lint error.
 
 ## Use it with the MCP server
 

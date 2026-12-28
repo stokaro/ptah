@@ -121,6 +121,8 @@ const (
 	// CodeWriteFailed is a filesystem write that did not complete. What the
 	// operation managed to write is undone before the error is returned.
 	CodeWriteFailed Code = "write_failed"
+	// CodeRollbackFailed means the artifact needs inspection before another write.
+	CodeRollbackFailed Code = "rollback_failed"
 	// CodeInternal is a failure with no better code. A caller seeing it has
 	// found a defect in Ptah rather than a mistake of its own.
 	CodeInternal Code = "internal"
@@ -215,6 +217,7 @@ var meaning = map[Code]struct {
 	CodeGateFailed:                 {ActorCaller, false, "The patch was written, failed verification, and was undone."},
 	CodeVerificationUnavailable:    {ActorOperator, false, "Verification could not run, so nothing was written."},
 	CodeWriteFailed:                {ActorEnvironment, true, "A filesystem write did not complete; what was written was undone."},
+	CodeRollbackFailed:             {ActorEnvironment, false, "Rollback failed. Inspect the artifact before retrying."},
 	CodeInternal:                   {ActorPtah, false, "A failure with no better code, which is a defect rather than a decision."},
 }
 
@@ -243,6 +246,7 @@ func Codes() []Code {
 		CodeGateFailed,
 		CodeVerificationUnavailable,
 		CodeWriteFailed,
+		CodeRollbackFailed,
 		CodeInternal,
 	}
 }

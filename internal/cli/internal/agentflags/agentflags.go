@@ -194,6 +194,10 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 		closeWorkspace()
 		return nil, noop, err
 	}
+	if err := workspace.CheckAuditPath(auditPath(opts, workspace.Root())); err != nil {
+		closeWorkspace()
+		return nil, noop, err
+	}
 	audit, closeAudit, err := openRecorder(workspace.Root(), version)
 	if err != nil {
 		closeWorkspace()
@@ -616,10 +620,7 @@ func openAudit(
 	root, version string,
 	surface agentaudit.Surface,
 ) (agentaudit.Recorder, func(), error) {
-	path := opts.AuditLog
-	if path == "" {
-		path = agentaudit.DefaultPath(root)
-	}
+	path := auditPath(opts, root)
 	writer, err := agentaudit.OpenFile(path, agentaudit.Options{
 		SessionID:   newSessionID(),
 		Surface:     surface,
@@ -708,4 +709,11 @@ func Register(cmd *cobra.Command) *Options {
 	_ = cmdflags.DisableEnvBinding(flags, AutoApproveFlag)
 	_ = cmdflags.DisableEnvBinding(flags, AllowDatabaseInspectFlag)
 	return opts
+}
+
+func auditPath(opts *Options, root string) string {
+	if opts.AuditLog != "" {
+		return opts.AuditLog
+	}
+	return agentaudit.DefaultPath(root)
 }

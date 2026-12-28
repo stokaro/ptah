@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -148,6 +149,18 @@ func TestChat_ResumeCarriesTheEarlierExchange(t *testing.T) {
 	c.Assert(second.requests[0], qt.Contains, "The table is called users.")
 	c.Assert(second.requests[0], qt.Not(qt.Contains), "1700000000_init.up.sql",
 		qt.Commentf("tool results are not replayed; the model re-reads instead"))
+	next := slices.DeleteFunc(sessionFiles(c, root), func(name string) bool { return name == files[0] })
+	c.Assert(next, qt.HasLen, 1)
+	third := &scripted{bodies: []string{textAnswer("Still users.")}}
+	config = configHome(c, profileFor(endpoint(c, third.handler())))
+	_, _, err = converse(c, config, "one last time\n/exit\n",
+		"--workspace", root, "--migrations-dir", "./migrations", "--dialect", "postgres",
+		"--resume", strings.TrimSuffix(next[0], ".jsonl"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(third.requests, qt.HasLen, 1)
+	c.Assert(third.requests[0], qt.Contains, "what is the table called?")
+	c.Assert(third.requests[0], qt.Contains, "As I said, users.")
+
 }
 
 func TestChat_DirectivesAreSlashPrefixed(t *testing.T) {

@@ -493,9 +493,13 @@
             },
             "root": {
               "type": "string"
+            },
+            "server_version": {
+              "type": "string"
             }
           },
           "required": [
+            "server_version",
             "root",
             "artifacts"
           ],
@@ -1097,7 +1101,7 @@
   },
   {
     "name": "read_database",
-    "description": "Read the schema one of the operator's configured databases currently holds: its dialect, version and objects. Name a target from describe_session, or omit it when the process has exactly one. Connection details are the operator's and are not accepted here. Opens a connection, reads catalogs, and runs no DDL.",
+    "description": "Read the schema one of the operator's configured databases currently holds: its dialect, version, tables, views and materialized views. Other kinds are omitted. Name a target from describe_session, or omit it when the process has exactly one. Connection details are the operator's and are not accepted here. Opens a connection, reads catalogs, and runs no DDL.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -1121,6 +1125,9 @@
     "output_schema": {
       "additionalProperties": false,
       "properties": {
+        "coverage": {
+          "type": "string"
+        },
         "dialect": {
           "type": "string"
         },
@@ -1158,7 +1165,8 @@
       },
       "required": [
         "dialect",
-        "objects"
+        "objects",
+        "coverage"
       ],
       "type": "object"
     }
@@ -1215,6 +1223,9 @@
         "notice": {
           "type": "string"
         },
+        "server_version": {
+          "type": "string"
+        },
         "statements": {
           "items": {
             "type": "string"
@@ -1226,6 +1237,7 @@
         }
       },
       "required": [
+        "server_version",
         "dialect",
         "statements",
         "notice"
@@ -1517,7 +1529,7 @@
       "additionalProperties": false,
       "properties": {
         "limit": {
-          "description": "maximum passages to return; omit for the default",
+          "description": "maximum passages to return (capped at 50, default 5)",
           "type": "integer"
         },
         "query": {
@@ -1668,11 +1680,15 @@
             "array"
           ]
         },
+        "server_version": {
+          "type": "string"
+        },
         "valid": {
           "type": "boolean"
         }
       },
       "required": [
+        "server_version",
         "dialect",
         "problems",
         "notice",

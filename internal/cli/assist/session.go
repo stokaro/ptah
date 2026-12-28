@@ -2,6 +2,7 @@ package assist
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -95,13 +96,13 @@ func openConversation(
 		return nil, err
 	}
 
-	history := make([]aiprovider.Message, 0)
+	var prior []assistsession.Record
 	if opts.resume != "" {
 		records, readErr := store.Read(opts.resume)
 		if readErr != nil {
 			return nil, readErr
 		}
-		history = assistsession.Messages(records)
+		prior = records
 	}
 
 	id, err := assistsession.NewID(time.Now(), rand.Reader)
@@ -117,9 +118,19 @@ func openConversation(
 	if err != nil {
 		return nil, err
 	}
+	// Each resumed file must stand alone if the operator prunes its parent.
+	// Copy only the conversation, never stale tool responses.
+	for _, r := range prior {
+		if r.Kind != assistsession.KindRequest && r.Kind != assistsession.KindAnswer {
+			continue
+		}
+		if err := writer.Append(r); err != nil {
+			return nil, errors.Join(err, writer.Close())
+		}
+	}
 	return &conversation{
 		recorder: writer,
-		history:  history,
+		history:  assistsession.Messages(prior),
 		notice:   assistsession.Notice,
 	}, nil
 }
@@ -167,7 +178,9 @@ func (c *conversation) finish(request string, result *assistloop.Result, runErr 
 		record.Error = runErr.Error()
 	}
 	c.fail(c.recorder.Append(record))
-	c.continueWith(request, result.Answer)
+	c.history = append(c.history, assistsession.Messages([]assistsession.Record{
+		{Kind: assistsession.KindRequest, Text: request}, record,
+	})...)
 }
 
 // fail keeps the first write failure of a run.
@@ -182,14 +195,6 @@ func (c *conversation) saved() error {
 	err := c.writeErr
 	c.writeErr = nil
 	return err
-}
-
-// continueWith folds one exchange into the history a later turn continues from.
-func (c *conversation) continueWith(request, answer string) {
-	c.history = append(c.history,
-		aiprovider.Message{Role: aiprovider.RoleUser, Content: request},
-		aiprovider.Message{Role: aiprovider.RoleAssistant, Content: answer},
-	)
 }
 
 // announce tells the person where the conversation is being kept, once.

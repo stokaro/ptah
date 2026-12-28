@@ -8,9 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	yaml "go.yaml.in/yaml/v3"
+
+	"ptah.run/internal/dbtestfiles"
 )
 
 // caseFile is the top-level YAML document shape: a single cases: list.
@@ -60,7 +61,7 @@ func LoadCases(dir string) ([]Case, error) {
 		if entry.IsDir() {
 			continue
 		}
-		if !isCaseFile(entry.Name()) {
+		if !dbtestfiles.IsYAML(entry.Name()) {
 			continue
 		}
 		names = append(names, entry.Name())
@@ -93,15 +94,6 @@ func LoadCases(dir string) ([]Case, error) {
 	return cases, nil
 }
 
-func isCaseFile(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".yaml", ".yml":
-		return true
-	default:
-		return false
-	}
-}
-
 // LoadCasesOfKind reads the test cases of one kind from dir, accepting both the
 // native YAML documents [LoadCases] reads and Atlas-format `*.test.hcl` files.
 //
@@ -125,7 +117,7 @@ func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption)
 		if entry.IsDir() {
 			continue
 		}
-		if !isCaseFile(entry.Name()) && !isAtlasCaseFile(entry.Name()) {
+		if !dbtestfiles.IsYAML(entry.Name()) && !dbtestfiles.IsAtlas(entry.Name()) {
 			continue
 		}
 		names = append(names, entry.Name())
@@ -141,7 +133,7 @@ func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption)
 			return nil, fmt.Errorf("read test-case file %s: %w", path, err)
 		}
 		var parsed []Case
-		if isAtlasCaseFile(name) {
+		if dbtestfiles.IsAtlas(name) {
 			// The directory is supplied explicitly: `name` is the basename,
 			// because that is what a diagnostic should print, and deriving the
 			// read directory from it resolved `file()` against the process's
@@ -176,15 +168,4 @@ func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption)
 		return nil, err
 	}
 	return cases, nil
-}
-
-// isAtlasCaseFile reports whether name is an Atlas-format test document.
-//
-// The suffix is `.test.hcl`, not `.hcl`: a bare .hcl file in the same directory
-// is a schema definition, and reading one as a test document would fail on
-// every table block. Matching the compound suffix is what separates the two,
-// and it is why filepath.Ext alone -- which yields ".hcl" for both -- will not
-// do.
-func isAtlasCaseFile(name string) bool {
-	return strings.HasSuffix(strings.ToLower(name), ".test.hcl")
 }

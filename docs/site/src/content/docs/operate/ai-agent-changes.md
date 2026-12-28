@@ -59,6 +59,11 @@ changes:
       "path": "1700000100_users_created_at.up.sql",
       "operation": "create",
       "content": "ALTER TABLE users ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now();\n"
+    },
+    {
+      "path": "1700000100_users_created_at.down.sql",
+      "operation": "create",
+      "content": "ALTER TABLE users DROP COLUMN created_at;\n"
     }
   ]
 }
@@ -81,9 +86,9 @@ Ptah runs gates before and after the write:
 
 | Artifact | Verification |
 | --- | --- |
-| `migrations` | integrity file matches; SQL parses and lints |
+| `migrations` | integrity file matches, the migration runner can load the directory, and SQL parses and lints |
 | `schema` | Go annotations and SQL, HCL, YAML and DBML documents load, validate, and render for the configured dialect |
-| `tests` | every declarative test file parses |
+| `tests` | YAML and Atlas `*.test.hcl` files parse, and case names are unique in each schema and migration test suite |
 
 Ptah manages `ptah.sum` and `atlas.sum` and refreshes the integrity file
 after a migration patch. If a file outside the patch differs from the
@@ -97,9 +102,14 @@ introduced or resolved by this patch.
 ## 4. Verify the outcome
 
 A successful response has `rolled_back: false` and no introduced errors. If the
-patch introduces a gate error, Ptah restores the previous files, recomputes
-integrity, and returns `rolled_back: true` with the gate, rule, path, line, and
-message. That is a verified rollback, not a refusal.
+patch introduces a gate error, Ptah restores the files and checksum file,
+including their permissions. It returns `rolled_back: true` with the gate,
+rule, path, line, and message.
+
+If you see `rollback_failed`, inspect the files and checksums before retrying.
+A write may have reached disk even if the final directory sync failed.
+If Ptah reports a lock release error after verification, check the result
+digest and audit record. The patch took effect.
 
 Review the domain meaning of the change even when gates pass. Ptah proves path
 containment, artifact integrity, and the configured structural checks. It does
@@ -109,7 +119,11 @@ you intended, and it does not analyze destructive SQL on this surface.
 ## Audit the session
 
 With a workspace, Ptah writes one JSON line per decision to
-`.ptah/agent-audit.jsonl` unless `--audit-log` chooses another path. Records
+`.ptah/agent-audit.jsonl` unless `--audit-log` chooses another path.
+Artifact listings and digests exclude `.ptah` and `.git`. Choose a log path
+outside the files included in a digest, or Ptah refuses to start.
+
+Records
 include refusals, capability decisions, approval, paths, before and after
 digests, and gates. `caller_summary` is the model's untrusted text and is
 excluded from the patch identity.

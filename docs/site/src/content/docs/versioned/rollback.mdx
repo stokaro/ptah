@@ -311,12 +311,12 @@ rollback verification failed: shadow database must be distinct from target datab
 
 ## The down-file contract
 
-Every version must have both an up and a down file. Ptah enforces the pair at
-registration, so a directory with a missing half fails every command that
-reads it (exit `2`):
+In a paired migration directory, every version needs an up and a down file.
+Ptah checks the pair at registration. A missing file stops commands such as
+`ptah migrations up` and `ptah migrations status` (exit `2`):
 
 ```text illustration
-error: error registering migrations: incomplete migrations found (missing up or down files): [1]
+error: error registering migrations: incomplete migrations found for version 1 (missing down file)
 ```
 
 - **Write real rollbacks.** A generated down file reverses the generated up

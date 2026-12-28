@@ -111,21 +111,7 @@ func TestServer_AddingAMigrationPair(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 }
 
-// TestServer_AMigrationWithNoDownIsAcceptedAndThenUnrunnable records a gap
-// rather than an endorsement.
-//
-// A model asked to add a column writes the up migration; stopping there is the
-// ordinary way to get half a pair. The agent surface accepts it — both gates
-// report ok and the patch applies — and the product then refuses the directory:
-// migration_provider answers `incomplete migrations found (missing up or down
-// files)` when it loads one. So the write succeeds and `ptah migrations up`
-// meets it later, which is exactly the shape a gate exists to prevent.
-//
-// Both halves are asserted, so this is evidence rather than an opinion. When a
-// gate learns this, the first half flips and this test fails: that is the
-// intended signal, and the fix is to expect the refusal here
-// (stokaro/ptah#1490).
-func TestServer_AMigrationWithNoDownIsAcceptedAndThenUnrunnable(t *testing.T) {
+func TestServer_RefusesAMigrationWithNoDown(t *testing.T) {
 	c := qt.New(t)
 	fixture := newWorkspace(c, agentpolicy.VerdictAllow, nil)
 	session := connect(c, fixture.config, nil)
@@ -149,12 +135,13 @@ func TestServer_AMigrationWithNoDownIsAcceptedAndThenUnrunnable(t *testing.T) {
 		"patch_id":      proposal["patch_id"],
 	})
 
-	c.Assert(applied.IsError, qt.IsFalse,
-		qt.Commentf("the gate now refuses half a pair; flip this test to expect it"))
+	c.Assert(applied.IsError, qt.IsTrue)
+	c.Assert(textOf(c, applied), qt.Contains, "1700000200")
+	response, ok := applied.StructuredContent.(map[string]any)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(response["rolled_back"], qt.IsTrue)
 	_, loadErr := migrator.NewFSMigrationProvider(os.DirFS(fixture.dir))
-	c.Assert(loadErr, qt.IsNotNil,
-		qt.Commentf("the product accepted a directory with no down file; this test's premise is gone"))
-	c.Assert(loadErr.Error(), qt.Contains, "incomplete migrations found")
+	c.Assert(loadErr, qt.IsNil)
 }
 
 // sourceArgs carries the schema source only for a shape that declares one.

@@ -156,10 +156,11 @@ func (s *Session) openInference(
 		return embedspec.Loaded{}, nil, agentdiag.Errorf(
 			agentdiag.CodeInvalidRequest, "spec is required")
 	}
-	if err := s.sources.permit(specPath); err != nil {
+	resolved, err := s.sources.resolve(specPath)
+	if err != nil {
 		return embedspec.Loaded{}, nil, err
 	}
-	loaded, err := embedspec.Load(specPath)
+	loaded, err := embedspec.Load(resolved)
 	if err != nil {
 		return embedspec.Loaded{}, nil, agentdiag.Errorf(
 			agentdiag.CodeInvalidRequest, "load the specification: %w", err)

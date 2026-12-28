@@ -95,6 +95,7 @@ completed.
 | `gate_failed` | caller | no | The patch was written, failed verification, and was undone. |
 | `verification_unavailable` | operator | no | Verification could not run, so nothing was written. |
 | `write_failed` | environment | yes | A filesystem write did not complete; what was written was undone. |
+| `rollback_failed` | environment | no | Rollback failed. Inspect the artifact before retrying. |
 | `internal` | ptah | no | A failure with no better code, which is a defect rather than a decision. |
 
 Two conditions that would lead a caller to do the same thing share a code rather

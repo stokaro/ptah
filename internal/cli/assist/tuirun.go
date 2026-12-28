@@ -89,7 +89,7 @@ type tuiInfo struct {
 // them.
 func tuiReport(result *assistloop.Result, runErr error, show traceSetting) []string {
 	if result == nil {
-		return []string{noticeStyle.Render(fmt.Sprintf("  %s", runErr))}
+		return []string{noticeStyle.Render("  " + terminalText(runErr.Error()))}
 	}
 
 	var lines []string
@@ -99,12 +99,12 @@ func tuiReport(result *assistloop.Result, runErr error, show traceSetting) []str
 			style = traceFailStyle
 		}
 		lines = append(lines,
-			style.Render(fmt.Sprintf("  %s %s", outcomeWord[record.Failed], record.Name)),
-			footerStyle.Render(fmt.Sprintf("      %s", traceResultLine(record.Result, 92))),
+			style.Render(fmt.Sprintf("  %s %s", outcomeWord[record.Failed], terminalText(record.Name))),
+			footerStyle.Render(fmt.Sprintf("      %s", terminalText(traceResultLine(record.Result, 92)))),
 		)
 	}
 	if runErr != nil {
-		lines = append(lines, noticeStyle.Render(fmt.Sprintf("  %s", runErr)))
+		lines = append(lines, noticeStyle.Render("  "+terminalText(runErr.Error())))
 	}
 	lines = append(lines, footerStyle.Render(fmt.Sprintf(
 		"-- %s via %s, %d turn(s), %d tool call(s), %s",

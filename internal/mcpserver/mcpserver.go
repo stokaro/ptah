@@ -243,7 +243,8 @@ func registerReadTools(server *mcp.Server, session *agentapi.Session) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "read_database",
 		Description: "Read the schema one of the operator's configured databases currently holds: its " +
-			"dialect, version and objects. Name a target from describe_session, or omit it when the " +
+			"dialect, version, tables, views and materialized views. Other kinds are omitted. " +
+			"Name a target from describe_session, or omit it when the " +
 			"process has exactly one. Connection details are the operator's and are not accepted " +
 			"here. Opens a connection, reads catalogs, and runs no DDL.",
 		// Open world: it dials whatever address the caller names.
@@ -297,11 +298,9 @@ func registerArtifactTools(server *mcp.Server, session *agentapi.Session) {
 			"artifact has not changed since the preview, asks for approval where policy requires it, " +
 			"writes atomically, refreshes migration integrity metadata, runs its verification gates, " +
 			"and undoes the whole patch if the write introduced an error. The token is single-use.",
-		// Not destructive: it creates and replaces files inside one configured
-		// directory and undoes itself when verification fails. Not idempotent:
-		// the token is spent, and a second call would be a different patch
-		// against a different base.
-		Annotations: writes(false, false),
+		// Replacing a file can remove content, so MCP clients must not
+		// treat this as an additive update. The token can be spent only once.
+		Annotations: writes(true, false),
 	}, wrap(session.ApplyPatch))
 }
 
@@ -323,7 +322,18 @@ func wrap[Req any, Res any](
 		ctx context.Context,
 		call *mcp.CallToolRequest,
 		req Req,
-	) (*mcp.CallToolResult, *Res, error) {
+	) (reply *mcp.CallToolResult, output *Res, callErr error) {
+		// SDK dispatch runs each operation in its own goroutine. Recover here
+		// without sending a panic value that may contain private input.
+		defer func() {
+			if recover() != nil {
+				message := "internal error: Ptah could not complete the tool call"
+				if _, writing := any(req).(agentapi.ApplyPatchRequest); writing {
+					message += ". The write outcome is unknown. Inspect the files before retrying"
+				}
+				callErr = agentdiag.Errorf(agentdiag.CodeInternal, "%s", message)
+			}
+		}()
 		result, err := operation(withCallContext(ctx, call), req)
 		if err != nil {
 			if pending, asked := errors.AsType[*needsInput](err); asked {

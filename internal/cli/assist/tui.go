@@ -275,9 +275,16 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.pump()
 
 	case fragmentMsg:
+		if m.dropDone {
+			return m, nil
+		}
 		return m, m.fragment(msg.text)
 
 	case *approvalRequest:
+		if m.dropDone {
+			msg.reply <- decisionNo
+			return m, nil
+		}
 		return m, m.openForm(msg)
 
 	case formDoneMsg:
@@ -329,7 +336,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // is left is rendered live in the view, which is what makes the answer appear
 // formatted as it is written rather than raw and then replaced.
 func (m *tuiModel) fragment(text string) tea.Cmd {
-	m.answer.WriteString(text)
+	m.answer.WriteString(terminalText(text))
 
 	// Leading blank lines carry nothing, and left in place they jam the whole
 	// stream: a model opens its answer with a newline or two, the block cut
@@ -457,7 +464,8 @@ func (m *tuiModel) finish(msg doneMsg) tea.Cmd {
 }
 
 func (m *tuiModel) key(press tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	if press.Keystroke() == "ctrl+c" && m.phase != awaitingApproval {
+	if (press.Keystroke() == "ctrl+c" && m.phase != awaitingApproval) ||
+		(press.Keystroke() == "esc" && m.phase == thinking) {
 		return m.interrupt()
 	}
 
@@ -512,6 +520,11 @@ func (m *tuiModel) interrupt() (tea.Model, tea.Cmd) {
 
 // submit sends the typed question, or handles a directive.
 func (m *tuiModel) submit() tea.Cmd {
+	// The canceled worker still owns the conversation until it sends doneMsg.
+	// Keep the new question in the input until that worker finishes.
+	if m.dropDone {
+		return nil
+	}
 	request := strings.TrimSpace(m.input.Value())
 	if request == "" {
 		return nil
