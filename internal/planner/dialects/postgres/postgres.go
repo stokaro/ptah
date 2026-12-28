@@ -943,20 +943,7 @@ func (p *Planner) modifyExistingTableColumns(
 		// a NOT NULL constraint rename are written from the diff alone, so they
 		// are emitted above this and reach a column the diff carries no
 		// definition for.
-		changed := columnchange.Properties(colDiff)
-		changed.Default = changed.Default || restatesDefault(colDiff)
-		// The identity left ahead of the sequence that takes its name; see
-		// [identitiesLeavingForSequences].
-		previousIdentity := columnchange.PreviousIdentity(colDiff)
-		previousOptions := ""
-		if options, ok := colDiff.Changes["identity_options"]; ok {
-			previousOptions, _, _ = strings.Cut(options, " -> ")
-			if !changed.Identity {
-				previousIdentity = colDiff.Desired.IdentityGeneration
-			}
-			changed.Identity = true
-		}
-		changed.Identity = changed.Identity && colDiff.SerialSequence == ""
+		changed, previousIdentity, previousOptions := columnPropertiesForAlter(colDiff)
 		_, uniqueChanged := colDiff.Changes["unique"]
 		if (changed.Any() || uniqueChanged) && colDiff.Desired.Name == "" {
 			result = append(result, missingColumnDefinition(tableDiff.TableName, colDiff))
@@ -1010,6 +997,25 @@ func (p *Planner) modifyExistingTableColumns(
 		}
 	}
 	return slices.Concat(result[:columns], narrowed, result[columns:], widened), comments
+}
+
+// An options-only change keeps the generation mode. Pass that mode to
+// the renderer so it changes the existing identity instead of adding one.
+func columnPropertiesForAlter(colDiff difftypes.ColumnDiff) (changed ast.ColumnProperties, previousIdentity, previousOptions string) {
+	changed = columnchange.Properties(colDiff)
+	changed.Default = changed.Default || restatesDefault(colDiff)
+	previousIdentity = columnchange.PreviousIdentity(colDiff)
+	if options, ok := colDiff.Changes["identity_options"]; ok {
+		previousOptions, _, _ = strings.Cut(options, " -> ")
+		if !changed.Identity {
+			previousIdentity = colDiff.Desired.IdentityGeneration
+		}
+		changed.Identity = true
+	}
+	// [identitiesLeavingForSequences] already dropped the identity
+	// before creating the serial sequence that takes its name.
+	changed.Identity = changed.Identity && colDiff.SerialSequence == ""
+	return changed, previousIdentity, previousOptions
 }
 
 // ownedSequenceTypeChange changes the type of the sequence a serial column owns, which

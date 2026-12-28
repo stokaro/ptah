@@ -2308,28 +2308,9 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	column := op.Column
 	table, name := r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name)
 	if op.PreviousIdentity != "" {
-		generation, err := renderIdentityGeneration(column.IdentityGeneration)
+		clauses, err := identityAlterClauses(op)
 		if err != nil {
 			return err
-		}
-		var clauses []string
-		previous, err := renderIdentityGeneration(op.PreviousIdentity)
-		if err != nil {
-			return err
-		}
-		if previous != generation {
-			clauses = append(clauses, "SET GENERATED "+generation)
-		}
-		if op.PreviousIdentityOptions != "" {
-			held, err := pgidentity.Parse(cmp.Or(op.PreviousType, column.Type), op.PreviousIdentityOptions, "", "")
-			if err != nil {
-				return err
-			}
-			desired, err := pgidentity.Parse(column.Type, column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
-			if err != nil {
-				return err
-			}
-			clauses = append(clauses, desired.Changes(held)...)
 		}
 		if len(clauses) > 0 {
 			r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s %s;", table, name, strings.Join(clauses, " "))
@@ -2351,6 +2332,36 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	r.w.WriteLinef("SELECT setval(pg_get_serial_sequence(%s, %s), max(%s)) FROM %s HAVING max(%s) >= %s;",
 		r.escapeValue(table), r.escapeValue(column.Name), name, table, name, start)
 	return nil
+}
+
+// identityAlterClauses changes the generation mode and sequence options
+// together so the sequence keeps its current value.
+func identityAlterClauses(op *ast.ModifyColumnOperation) ([]string, error) {
+	column := op.Column
+	generation, err := renderIdentityGeneration(column.IdentityGeneration)
+	if err != nil {
+		return nil, err
+	}
+	var clauses []string
+	previous, err := renderIdentityGeneration(op.PreviousIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if previous != generation {
+		clauses = append(clauses, "SET GENERATED "+generation)
+	}
+	if op.PreviousIdentityOptions != "" {
+		held, err := pgidentity.Parse(cmp.Or(op.PreviousType, column.Type), op.PreviousIdentityOptions, "", "")
+		if err != nil {
+			return nil, err
+		}
+		desired, err := pgidentity.Parse(column.Type, column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
+		if err != nil {
+			return nil, err
+		}
+		clauses = append(clauses, desired.Changes(held)...)
+	}
+	return clauses, nil
 }
 
 // writeSequenceSeed moves a column's new sequence past the values the column holds. A
