@@ -519,7 +519,7 @@ func ExampleNewFSMigrator_errorHandling() {
 	fmt.Printf("Migrator created successfully: %v\n", m != nil)
 
 	// Output:
-	// Failed to create migrator: incomplete migrations found (missing up or down files): [1]
+	// Failed to create migrator: incomplete migrations found for version 1 (missing down file)
 }
 
 // ExampleVerifyChecks evaluates release requirements against a database that is

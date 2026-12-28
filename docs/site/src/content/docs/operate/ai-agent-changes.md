@@ -59,6 +59,11 @@ changes:
       "path": "1700000100_users_created_at.up.sql",
       "operation": "create",
       "content": "ALTER TABLE users ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now();\n"
+    },
+    {
+      "path": "1700000100_users_created_at.down.sql",
+      "operation": "create",
+      "content": "ALTER TABLE users DROP COLUMN created_at;\n"
     }
   ]
 }
@@ -81,9 +86,9 @@ Ptah runs gates before and after the write:
 
 | Artifact | Verification |
 | --- | --- |
-| `migrations` | integrity file matches; SQL parses and lints |
+| `migrations` | integrity file matches, the migration runner can load the directory, and SQL parses and lints |
 | `schema` | Go annotations and SQL, HCL, YAML and DBML documents load, validate, and render for the configured dialect |
-| `tests` | every declarative test file parses |
+| `tests` | YAML and Atlas `*.test.hcl` files parse, and case names are unique in each schema and migration test suite |
 
 Ptah manages `ptah.sum` and `atlas.sum` and refreshes the integrity file
 after a migration patch. If a file outside the patch differs from the
