@@ -133,3 +133,17 @@ func TestWithoutTablesLeavesGrantsAndRemovesAttachedTriggers(t *testing.T) {
 	c.Assert(got.Grants, qt.DeepEquals, schema.Grants)
 	c.Assert(schema.Triggers, qt.HasLen, 2)
 }
+
+// A PostgreSQL reader can report the apply log as unread after the first
+// apply. Filtering that read must keep the same schema fingerprint.
+func TestWithoutTablesPreservesEmptyCatalogSlices(t *testing.T) {
+	c := qt.New(t)
+	schema := &catalog.Database{Indexes: []catalog.Index{}}
+
+	got := revisiontable.WithoutTables(schema, revisiontable.IsNative)
+
+	c.Assert(got.Tables, qt.IsNil)
+	c.Assert(got.Indexes, qt.DeepEquals, []catalog.Index{})
+	c.Assert(got.Constraints, qt.IsNil)
+	c.Assert(got.Triggers, qt.IsNil)
+}
