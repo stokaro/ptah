@@ -13,6 +13,15 @@ func transactionRules() []lintkit.Rule {
 	return []lintkit.Rule{
 		{
 			Rule: lintext.Rule{
+				Name:     "transaction/requires-autocommit",
+				Title:    "statement requires autocommit",
+				Severity: lintext.Warning,
+				Targets:  []string{platform.Postgres},
+			},
+			File: transactionRefusals(txrequire.ReasonRefusedStatement),
+		},
+		{
+			Rule: lintext.Rule{
 				Name:     "transaction/mixed-statements",
 				Title:    "transactional and non-transactional statements mixed",
 				Severity: lintext.Warning,
@@ -45,22 +54,7 @@ func transactionRules() []lintkit.Rule {
 // golang-migrate's x-multi-statement mode, a setting of the database URL the
 // directory does not carry, sends the statements one by one.
 func checkTransactionMix(file *lintkit.File) []lintext.Violation {
-	if (!file.IsUp && !file.IsDown) || file.NoTransaction {
-		return nil
-	}
-	statements := make([]txrequire.Statement, 0, len(file.Statements))
-	for position := range file.Statements {
-		statement := &file.Statements[position]
-		if isTransactionControlStatement(statement.Words) {
-			continue
-		}
-		statements = append(statements, txrequire.Statement{
-			Index: position,
-			Line:  statement.Line,
-			SQL:   statement.SQL,
-		})
-	}
-	result := txrequire.Analyze(platform.Postgres, transactionMixCapabilities, statements)
+	statements, result := transactionRequirements(file)
 	if !result.RequiresAutocommit() {
 		return nil
 	}
@@ -111,4 +105,37 @@ func isTransactionControlStatement(words []string) bool {
 		lintkit.HasWordPrefix(words, "START", "TRANSACTION") ||
 		lintkit.HasWordPrefix(words, "COMMIT") ||
 		lintkit.HasWordPrefix(words, "ROLLBACK")
+}
+
+func transactionRequirements(file *lintkit.File) ([]txrequire.Statement, txrequire.Result) {
+	if (!file.IsUp && !file.IsDown) || file.NoTransaction {
+		return nil, txrequire.Result{}
+	}
+	statements := make([]txrequire.Statement, 0, len(file.Statements))
+	for position := range file.Statements {
+		statement := &file.Statements[position]
+		if isTransactionControlStatement(statement.Words) {
+			continue
+		}
+		statements = append(statements, txrequire.Statement{
+			Index: position,
+			Line:  statement.Line,
+			SQL:   statement.SQL,
+		})
+	}
+	return statements, txrequire.Analyze(platform.Postgres, transactionMixCapabilities, statements)
+}
+
+// Each finding names the statement and remedy the apply preflight uses.
+func transactionRefusals(reason txrequire.Reason) func(*lintkit.File) []lintext.Violation {
+	return func(file *lintkit.File) []lintext.Violation {
+		_, result := transactionRequirements(file)
+		var findings []lintext.Violation
+		for _, finding := range result.Findings {
+			if finding.Reason == reason {
+				findings = append(findings, lintext.Violation{Statement: finding.Statement.Index, Message: finding.Message + ". " + finding.Remedy})
+			}
+		}
+		return findings
+	}
 }

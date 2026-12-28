@@ -1754,3 +1754,29 @@ func TestLintFS_AddObjectIsNotAColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestLintFS_KeyAttachment(t *testing.T) {
+	for _, tt := range []struct {
+		name, clause, rule string
+		want               int
+	}{
+		{name: "primary key", clause: "ADD CONSTRAINT pk PRIMARY KEY USING INDEX ix", rule: "locking/add-primary-key"},
+		{name: "unique", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix", rule: "locking/add-unique-constraint"},
+		{name: "another primary key", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix, ADD PRIMARY KEY (id)", rule: "locking/add-primary-key", want: 1},
+		{name: "another unique", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix, ADD UNIQUE (other)", rule: "locking/add-unique-constraint", want: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := lintOneDialect(c, "postgres", "ALTER TABLE t "+tt.clause+";")
+			c.Assert(slices.Contains(got, tt.rule), qt.Equals, tt.want > 0)
+		})
+	}
+}
+
+func TestLintFS_ExclusionConstraintHasNoOnlineAttachment(t *testing.T) {
+	c := qt.New(t)
+	analysis := analyzePG(c, "ALTER TABLE orders ADD EXCLUDE USING gist (id WITH =);")
+	message := messageOf(analysis.Findings(), "locking/add-exclusion-constraint")
+	c.Assert(message, qt.Contains, "maintenance window")
+	c.Assert(message, qt.Not(qt.Contains), "USING that index")
+}

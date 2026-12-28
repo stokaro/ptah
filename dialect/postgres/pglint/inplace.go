@@ -68,7 +68,9 @@ func pgInPlaceMessage(file *lintkit.File, index int) (string, bool) {
 		if change.site.Statement != index {
 			continue
 		}
-		if change.transition.Outcome != pgtype.InPlace && change.transition.Outcome != pgtype.Unchanged {
+		// USING can rewrite rows even if the types agree. Keep the
+		// ordinary rewrite warning when the type alone requires one.
+		if change.site.ComputesValue || (change.transition.Outcome != pgtype.InPlace && change.transition.Outcome != pgtype.Unchanged) {
 			return "", false
 		}
 		changes++

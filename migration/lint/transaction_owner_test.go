@@ -34,6 +34,8 @@ func TestLintFS_EmbeddedTransactionFollowsTheTransactionOwner(t *testing.T) {
 		sql   string
 		want  []string
 	}{
+		{"a vacuum the migrator wraps", lintext.TransactionOwnerMigrator, "VACUUM orders;\n", []string{"transaction/requires-autocommit"}},
+		{"a vacuum in a file that opens its own", lintext.TransactionOwnerFile, "VACUUM orders;\n", make([]string, 0)},
 		{"a block the migrator wraps", lintext.TransactionOwnerMigrator, block, []string{"transaction/explicit-transaction"}},
 		{"a block in a file that opens its own", lintext.TransactionOwnerFile, block, make([]string, 0)},
 		{"a mix in a file that opens its own", lintext.TransactionOwnerFile, mix, []string{"transaction/concurrent-index", "transaction/mixed-statements"}},
@@ -97,4 +99,20 @@ func TestLintFS_DownFileFollowsTheTransactionOwner(t *testing.T) {
 			c.Assert(findingSites(findings), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+func TestLintFS_ReportsEachAutocommitStatementWithTheApplyRemedy(t *testing.T) {
+	c := qt.New(t)
+	findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+		"0000000001_a.up.sql":   "VACUUM orders;\nREINDEX INDEX CONCURRENTLY ix;\nDISCARD ALL;\n",
+		"0000000001_a.down.sql": "SELECT 1;\n",
+	}), lint.Options{Dialect: "postgres"})
+	c.Assert(err, qt.IsNil)
+	refused := findingsFor(findings, "transaction/requires-autocommit")
+	c.Assert(refused, qt.HasLen, 3)
+	for i, finding := range refused {
+		c.Assert(finding.Line, qt.Equals, i+1)
+		c.Assert(finding.Message, qt.Contains, "-- +ptah no_transaction")
+	}
+	c.Assert(findingsFor(findings, "transaction/mixed-statements"), qt.HasLen, 0)
 }
