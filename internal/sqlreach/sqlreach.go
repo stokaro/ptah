@@ -702,7 +702,7 @@ func pragmaAssignment(name string) tokenMatcher {
 var nameIntroducingKeywords = []string{
 	"TABLE", "INDEX", "VIEW", "SEQUENCE", "TRIGGER", "FUNCTION", "PROCEDURE",
 	"TYPE", "DOMAIN", "EXTENSION", "SERVER", "SCHEMA", "DATABASE", "CONSTRAINT",
-	"REFERENCES", "INTO", "EXISTS", "ONLY", "ON", "KEY", "COLUMN", "RENAME", "TO", "AS",
+	"REFERENCES", "INTO", "EXISTS", "ONLY", "KEY", "COLUMN", "RENAME", "TO", "AS",
 }
 
 // calledFunction matches an identifier in call position: immediately followed
@@ -766,6 +766,30 @@ func calledFunctionPrefix(prefix string) tokenMatcher {
 	return callPositionMatcher(prefix, true)
 }
 
+// A JOIN condition starts with an expression, even inside CREATE VIEW.
+// Only the first ON of an index declaration introduces its target table.
+func introducesObject(before []lexer.Token) bool {
+	if len(before) == 0 || before[len(before)-1].Type != lexer.TokenIdentifier {
+		return false
+	}
+	word := strings.ToUpper(before[len(before)-1].Value)
+	if word != "ON" {
+		return slices.Contains(nameIntroducingKeywords, word)
+	}
+	if len(before) < 3 || !IsKeyword(before[0], "CREATE") {
+		return false
+	}
+	for i, token := range before[1 : len(before)-1] {
+		switch {
+		case IsKeyword(token, "INDEX"):
+			return !slices.ContainsFunc(before[i+2:len(before)-1], func(t lexer.Token) bool { return IsKeyword(t, "ON") })
+		case !IsKeyword(token, "UNIQUE") && !IsKeyword(token, "FULLTEXT") && !IsKeyword(token, "SPATIAL"):
+			return false
+		}
+	}
+	return false
+}
+
 func callPositionMatcher(name string, prefix bool) tokenMatcher {
 	return func(ctx scanContext) bool {
 		for i, token := range ctx.tokens {
@@ -784,8 +808,7 @@ func callPositionMatcher(name string, prefix bool) tokenMatcher {
 			if !matched {
 				continue
 			}
-			if i > 0 && ctx.tokens[i-1].Type == lexer.TokenIdentifier &&
-				slices.Contains(nameIntroducingKeywords, strings.ToUpper(ctx.tokens[i-1].Value)) {
+			if introducesObject(ctx.tokens[:i]) {
 				continue
 			}
 			return true

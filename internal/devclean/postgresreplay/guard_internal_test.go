@@ -358,6 +358,24 @@ func TestValidatePostgresReplayStatement_FailurePath(t *testing.T) {
 			wantErr:   `postgres migration replay rejects large object operation .*`,
 		},
 		{
+			name:      "logical slot consumption",
+			dialect:   platform.Postgres,
+			statement: `SELECT * FROM pg_logical_slot_get_changes('consumer', NULL, NULL)`,
+			wantErr:   `postgres migration replay rejects replication state operation .*`,
+		},
+		{
+			name:      "binary slot consumption",
+			dialect:   platform.Postgres,
+			statement: `SELECT * FROM pg_logical_slot_get_binary_changes('consumer', NULL, NULL)`,
+			wantErr:   `postgres migration replay rejects replication state operation .*`,
+		},
+		{
+			name:      "standby snapshot",
+			dialect:   platform.Postgres,
+			statement: `SELECT pg_log_standby_snapshot()`,
+			wantErr:   `postgres migration replay rejects cluster control function .*`,
+		},
+		{
 			name:      "replication slot",
 			dialect:   platform.Postgres,
 			statement: `SELECT * FROM pg_create_logical_replication_slot('ptah_leak', 'test_decoding')`,

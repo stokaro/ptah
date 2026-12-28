@@ -172,6 +172,11 @@ func postgresEverywhere() []descriptor.ReachConstruct {
 			Calls:     []string{"PG_READ_FILE"},
 		},
 		{
+			Construct: "pg_stat_file",
+			Reach:     "reads file metadata on the database server host",
+			Calls:     []string{"PG_STAT_FILE"},
+		},
+		{
 			Construct: "pg_read_binary_file",
 			Reach:     "reads a file on the database server host",
 			Calls:     []string{"PG_READ_BINARY_FILE"},

@@ -105,7 +105,11 @@ enforced again while it runs:
 - It names nothing outside the database it is sent to: `dblink`,
   `postgres_fdw`, `INTO OUTFILE`, `LOAD_FILE`, `pg_read_file`, `xp_cmdshell`
   and the rest of that set. No transaction can undo those, because what they
-  touch is not in it.
+  touch is not in it. This applies in join conditions too.
+- PostgreSQL checks cannot consume logical replication slots, write standby
+  snapshots or inspect server files. A read that peeks at a slot can run.
+  ClickHouse checks and replay share the list of external table functions,
+  including `arrowFlight` and the `paimon` family.
 - The session is opened read-only wherever the engine has such a mode.
 
 Both static rules read the assertion under every string-escape interpretation
