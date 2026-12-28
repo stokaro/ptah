@@ -113,15 +113,14 @@ func (p Privileges) union(other Privileges) Privileges {
 }
 
 func (p Privileges) intersect(other Privileges) Privileges {
-	switch {
-	case p.all:
-		return other
-	case other.all:
-		return p
+	// ALL covers every privilege except the grant option. Iterate the
+	// explicit set and require that option on both sides.
+	if p.all {
+		p, other = other, p
 	}
-	common := Privileges{named: make(map[string]struct{}, len(p.named))}
+	common := Privileges{all: p.all && other.all, named: make(map[string]struct{}, len(p.named))}
 	for name := range p.named {
-		if _, held := other.named[name]; held {
+		if _, held := other.named[name]; held || (other.all && name != grantOption) {
 			common.named[name] = struct{}{}
 		}
 	}

@@ -56,12 +56,12 @@ func ValidateRoutineDefinerReplacements(
 
 	modified := make(map[string]difftypes.FunctionDiff, len(diff.FunctionsModified))
 	for _, functionDiff := range diff.FunctionsModified {
-		modified[functionDiff.FunctionName] = functionDiff
+		modified[routineKeyWithKind(functionDiff.Desired.Kind, functionDiff.FunctionName)] = functionDiff
 	}
 
 	semantics = semantics.Normalize("")
 	for _, desired := range desired.Functions {
-		change, ok := modified[desired.Name]
+		change, ok := modified[routineKeyWithKind(desired.Kind, desired.Name)]
 		if !ok {
 			continue
 		}

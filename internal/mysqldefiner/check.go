@@ -17,6 +17,7 @@ import (
 // GRANTS spells them.
 const (
 	privilegeSuper                   = "SUPER"
+	privilegeSystemUser              = "SYSTEM_USER"
 	privilegeSetAnyDefiner           = "SET_ANY_DEFINER"
 	privilegeSetUserID               = "SET_USER_ID"
 	privilegeAllowNonexistentDefiner = "ALLOW_NONEXISTENT_DEFINER"
@@ -35,6 +36,8 @@ const (
 	Exists
 	// Missing means the account is not on the server.
 	Missing
+	// SystemUser means the definer holds SYSTEM_USER on MySQL.
+	SystemUser
 )
 
 // Verdict is what [Decide] answers for one definer.
@@ -119,6 +122,12 @@ func Decide(server mysqlstored.Server, privileges map[string]bool, definerExists
 		default:
 			return Verdict{Decided: true, Missing: privilegeSetUser}
 		}
+	}
+	if definerExists == SystemUser {
+		if !privileges[privilegeSystemUser] {
+			return Verdict{Decided: true, Missing: privilegeSystemUser}
+		}
+		definerExists = Exists
 	}
 	switch {
 	case privileges[privilegeSuper] || privileges[privilegeSetUserID] || privileges[privilegeAll]:
@@ -285,9 +294,9 @@ func showGrants(ctx context.Context, conn *dbschema.DatabaseConnection) ([]strin
 	return lines, rows.Err()
 }
 
-// definerExistence asks whether a definer account exists, only where the
-// answer changes the verdict: on MySQL 8.2 and later, for an account that
-// holds SET_ANY_DEFINER without ALLOW_NONEXISTENT_DEFINER or SUPER.
+// definerExistence reads the definer's grants and existence only where
+// they affect the verdict. An unreadable grants table leaves the SYSTEM_USER
+// requirement to the server, independently of the ordinary definer check.
 func definerExistence(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -295,8 +304,7 @@ func definerExistence(
 	privileges map[string]bool,
 	account string,
 ) Existence {
-	if server.Dialect == platform.MariaDB || beforeSetAnyDefiner(server) ||
-		privileges[privilegeSuper] || privileges[privilegeAllowNonexistentDefiner] {
+	if server.Dialect == platform.MariaDB || (server.VersionID > 0 && server.VersionID < mysql80) {
 		return ExistenceUnknown
 	}
 	at := strings.LastIndexByte(account, '@')
@@ -304,6 +312,18 @@ func definerExistence(
 		return ExistenceUnknown
 	}
 	var count int
+	if !privileges[privilegeSystemUser] {
+		err := conn.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM mysql.global_grants WHERE User = ? AND Host = LOWER(?) AND Priv = 'SYSTEM_USER'",
+			account[:at], account[at+1:],
+		).Scan(&count)
+		if err == nil && count > 0 {
+			return SystemUser
+		}
+	}
+	if beforeSetAnyDefiner(server) || privileges[privilegeSuper] || privileges[privilegeAllowNonexistentDefiner] {
+		return ExistenceUnknown
+	}
 	err := conn.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = LOWER(?)",
 		account[:at], account[at+1:],

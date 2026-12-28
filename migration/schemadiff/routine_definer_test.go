@@ -407,3 +407,31 @@ func TestCompareWithDatabaseInfoRefusesAForeignDefinerBodyAndCharacteristicChang
 	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql procedure "p" with SQL SECURITY DEFINER: catalog definer "owner_a@%".*`)
 	c.Assert(diff, qt.IsNil)
 }
+
+func mysqlDefinerPair(functionOwner, procedureComment string) (*schemamodel.Database, *catalog.Database) {
+	desired := mysqlDefinerDesired("RETURN 2", "DEFINER")
+	current := mysqlDefinerCurrent("RETURN 1", "DEFINER", functionOwner, "deploy@%")
+	desired.Functions = append(desired.Functions, schemamodel.Function{
+		Name: "f", Kind: schemamodel.FunctionKindProcedure, Language: "sql", Security: "DEFINER", Volatility: "VOLATILE", Comment: procedureComment, Body: "SELECT 1",
+	})
+	current.Functions = append(current.Functions, catalog.Function{
+		Name: "f", Schema: "app", Kind: "procedure", Language: "sql", Security: "DEFINER", Volatility: "VOLATILE", Definer: "other@%", Body: "SELECT 1",
+	})
+	return desired, current
+}
+
+func TestCompareWithDatabaseInfoKeepsUnchangedProcedureOfSameName(t *testing.T) {
+	c := qt.New(t)
+	desired, current := mysqlDefinerPair("deploy@%", "")
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.FunctionsModified, qt.HasLen, 1)
+}
+
+func TestCompareWithDatabaseInfoRefusesFunctionDespiteProcedureAlter(t *testing.T) {
+	c := qt.New(t)
+	desired, current := mysqlDefinerPair("owner@%", "changed")
+	diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql function "f" with SQL SECURITY DEFINER: catalog definer "owner@%".*`)
+	c.Assert(diff, qt.IsNil)
+}

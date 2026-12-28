@@ -1898,6 +1898,12 @@ privilege, and neither does `CURRENT_ROLE` on MariaDB, where it is the current
 role. MySQL reads `CURRENT_ROLE` as the account `CURRENT_ROLE@%`, and the check
 treats it as one.
 
+On MySQL, naming a definer that holds `SYSTEM_USER` also requires
+`SYSTEM_USER`. Ptah checks the definer's direct grants in `mysql.global_grants`
+when the connected account lacks that privilege. The server decides this
+part of the check if the table is unreadable, a role supplies the privilege,
+or the run creates or renames an account.
+
 The check reads plain `SHOW GRANTS`, which on both servers includes the
 privileges of an active role and leaves out a role that is granted but not
 active, as the server does. The grants are read on a session of their own,
@@ -2453,7 +2459,10 @@ The `GRANT`s run as the applying account, and the server refuses one from an
 account without the grant option with `ERROR 1370`, after the `DROP` and the
 `CREATE` have run. So the read records whether the account may grant each row
 again: it needs the grant option and the row's privileges on the routine's
-database or on every database. A plan that would replace a routine with a row
+database or on every database. If several database patterns may apply, each
+must allow the grant. `ALL PRIVILEGES` alone does not grant that option.
+The check treats functions and procedures of the same name separately.
+A plan that would replace a routine with a row
 the account may not grant again is refused before anything runs:
 
 ```text

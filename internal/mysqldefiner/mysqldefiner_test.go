@@ -326,6 +326,14 @@ func TestDecide(t *testing.T) {
 		existence  mysqldefiner.Existence
 		want       mysqldefiner.Verdict
 	}{
+		{name: "mysql 8.0 system definer", server: mysql80, privileges: "SET_USER_ID",
+			existence: mysqldefiner.SystemUser, want: mysqldefiner.Verdict{Decided: true, Missing: "SYSTEM_USER"}},
+		{name: "mysql system definer", server: mysql, privileges: "SET_ANY_DEFINER",
+			existence: mysqldefiner.SystemUser, want: mysqldefiner.Verdict{Decided: true, Missing: "SYSTEM_USER"}},
+		{name: "mysql system deployer", server: mysql, privileges: "SET_ANY_DEFINER,SYSTEM_USER",
+			existence: mysqldefiner.SystemUser, want: mysqldefiner.Verdict{Decided: true}},
+		{name: "mysql system deployer lacks definer permission", server: mysql, privileges: "SYSTEM_USER",
+			existence: mysqldefiner.SystemUser, want: mysqldefiner.Verdict{Decided: true, Missing: "SET_ANY_DEFINER"}},
 		{name: "mysql without a privilege", server: mysql, privileges: "USAGE",
 			existence: mysqldefiner.Exists, want: mysqldefiner.Verdict{Decided: true, Missing: "SET_ANY_DEFINER"}},
 		{name: "mysql without a privilege, missing definer", server: mysql, privileges: "USAGE",
