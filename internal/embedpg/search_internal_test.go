@@ -1,5 +1,9 @@
 package embedpg
 
+// White-box testing required: the public search returns only the final keys.
+// A real index cannot control the candidate count on each request or fail
+// exactly when a duplicate requires a wider search.
+
 import (
 	"errors"
 	"testing"
@@ -36,11 +40,16 @@ func TestNearestKeys(t *testing.T) {
 func TestNearestKeysWiderSearchFailure(t *testing.T) {
 	c := qt.New(t)
 	failed := errors.New("search canceled")
+	pages := map[int]struct {
+		keys []string
+		err  error
+	}{
+		2: {keys: []string{"a", "a"}},
+		4: {err: failed},
+	}
 	keys, err := nearestKeys(2, func(limit int) ([]string, error) {
-		if limit == 2 {
-			return []string{"a", "a"}, nil
-		}
-		return nil, failed
+		page := pages[limit]
+		return page.keys, page.err
 	})
 	c.Assert(err, qt.ErrorIs, failed)
 	c.Assert(keys, qt.IsNil)
