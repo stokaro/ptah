@@ -209,6 +209,12 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		source.alias = unquote(rest[0].Value)
 		rest = rest[1:]
 	}
+	return sourceWithClauses(source, rest)
+}
+
+// sourceWithClauses keeps clauses following the table and refuses a
+// second source that would make an unqualified reference ambiguous.
+func sourceWithClauses(source sourceRef, rest []lexer.Token) (sourceRef, error) {
 	clauses := false
 	for i, token := range rest {
 		if !clauses && isPostSourceClause(token) {

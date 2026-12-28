@@ -2397,6 +2397,12 @@ func (r *reader) call(name string) (operation, bool) {
 			}
 		}
 	}
+	return r.ordinaryCall(name)
+}
+
+// ordinaryCall reads a function whose arguments follow the dialect's
+// standard call grammar, including aliases for operators.
+func (r *reader) ordinaryCall(name string) (operation, bool) {
 	arguments, cast, ok := r.arguments(name)
 	switch {
 	case !ok:

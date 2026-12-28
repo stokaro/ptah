@@ -89,13 +89,23 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 			sizes[key] = read[index]
 		}
 	}
+	return recordIndexOptions(dialect, schema, retained, sizes, parsers)
+}
+
+// recordIndexOptions attaches the options to their indexes. A primary
+// key's constraint carries its block size, so return those separately.
+func recordIndexOptions(dialect string, schema *catalog.Database, retained map[string]bool,
+	sizes map[indexKey]uint64, parsers map[indexKey]string,
+) (map[string]schemaext.Facets, error) {
 	primary := make(map[string]schemaext.Facets)
 	for i := range schema.Indexes {
 		index := &schema.Indexes[i]
 		if parser := parsers[indexKey{table: index.TableName, index: index.Name}]; parser != "" {
-			if index.Facets, err = mysqlschema.WithObservedParser(index.Facets, parser); err != nil {
+			facets, err := mysqlschema.WithObservedParser(index.Facets, parser)
+			if err != nil {
 				return nil, fmt.Errorf("read FULLTEXT index %q: %w", index.Name, err)
 			}
+			index.Facets = facets
 		}
 		observed := mysqlschema.ObservedIndexBlockSize{
 			KeyBlockSize: sizes[indexKey{table: index.TableName, index: index.Name}], Retained: retained[index.TableName],
