@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"ptah.run/catalog"
@@ -17,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemascope"
@@ -194,7 +194,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	replayed, err := opts.readReplayedSchema(ctx, shadowConn, targetSchema)
+	replayed, patterns, err := opts.readReplayedSchema(ctx, shadowConn, targetSchema)
 	if err != nil {
 		return AppliedResult{}, err
 	}
@@ -210,7 +210,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		opts.TargetConn,
 		replayed,
 		targetSchema,
-		opts.CompareOptions,
+		compareReplayedPatterns(opts.CompareOptions, patterns),
 		opts.Runtime,
 	)
 	if err != nil {
@@ -250,26 +250,25 @@ func (o AppliedVerifyOptions) readReplayedSchema(
 	ctx context.Context,
 	shadowConn *dbschema.DatabaseConnection,
 	targetSchema *catalog.Database,
-) (*schemamodel.Database, error) {
+) (*schemamodel.Database, []catalog.Grant, error) {
 	schemas, err := o.readSchemas(ctx, shadowConn)
 	if err != nil {
-		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
+		return nil, nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
 	}
 	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
 	if err != nil {
-		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
+		return nil, nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
 	// Where a schema is a database, the replay's grants name the shadow
 	// database. They are the target's own grants, so they are compared under
 	// the target's database.
 	target := o.TargetConn.Info()
 	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
-	matchReplayedGrantPatterns(targetSchema, predicted)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
-		return nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+		return nil, nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
-	return replayed, nil
+	return replayed, replayedGrantPatterns(targetSchema, predicted), nil
 }
 
 func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {
@@ -340,36 +339,35 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 	return nil
 }
 
-// ON * can store a wildcard pattern on each server. Match identical
-// grants after rebinding the shadow name, while both reads still carry
-// the stored pattern. The declarative model can only express literals.
-// Keep unmatched rows so a missing or extra grant still reports drift.
-func matchReplayedGrantPatterns(target, replay *catalog.Database) {
-	type key struct {
-		role, database, privilege string
-		option                    bool
+// A plain shadow database name has no escapes to distinguish ON * from
+// an explicit grant on that database. Treat the unescaped row as ON *
+// when moving it to a target whose name contains a wildcard. An escaped
+// row on a shadow with wildcards still represents one literal database.
+func replayedGrantPatterns(target, replay *catalog.Database) []catalog.Grant {
+	name := target.GrantDatabase
+	if target.LiteralGrantDatabases || replay.LiteralGrantDatabases ||
+		name == mysqlgrants.DatabasePattern(name) || replay.GrantDatabase == "" {
+		return nil
 	}
-	identity := func(g catalog.Grant) key {
-		return key{g.Role, g.ObjectName, g.Privilege, g.WithOption}
-	}
-	patterns := make(map[key]bool)
-	for _, g := range replay.Grants {
-		if g.DatabasePattern != "" {
-			patterns[identity(g)] = false
+	plain := replay.GrantDatabase == mysqlgrants.DatabasePattern(replay.GrantDatabase)
+	var patterns []catalog.Grant
+	for _, grant := range replay.Grants {
+		if grant.ObjectType == "SCHEMA" && grant.ObjectName == name && (plain || grant.DatabasePattern != "") {
+			grant.DatabasePattern = name
+			patterns = append(patterns, grant)
 		}
 	}
+	return patterns
+}
+
+func compareReplayedPatterns(options *config.CompareOptions, patterns []catalog.Grant) *config.CompareOptions {
 	if len(patterns) == 0 {
-		return
+		return options
 	}
-	target.Grants = slices.DeleteFunc(target.Grants, func(g catalog.Grant) bool {
-		k := identity(g)
-		if _, ok := patterns[k]; !ok || g.DatabasePattern == "" {
-			return false
-		}
-		patterns[k] = true
-		return true
-	})
-	replay.Grants = slices.DeleteFunc(replay.Grants, func(g catalog.Grant) bool {
-		return g.DatabasePattern != "" && patterns[identity(g)]
-	})
+	if options == nil {
+		options = config.DefaultCompareOptions()
+	}
+	copied := *options
+	copied.ReplayedGrantPatterns = patterns
+	return &copied
 }
