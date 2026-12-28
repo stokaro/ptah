@@ -1,9 +1,10 @@
 package atlashcl_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"strings"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/hclext"
 	"ptah.run/internal/atlashcl"
@@ -72,12 +73,12 @@ trigger "b" {
 	c.Assert(string(out.Data), qt.Contains, "follows")
 	next, err := atlashcl.ParseWithOptions(c.Context(), out.Data, "copy.hcl", opts)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out.Data))
-	access := map[string]bool{}
+	access := make(map[string]bool)
 	for _, fn := range next.Functions {
 		access[fn.DataAccess] = true
 	}
 	c.Assert(access, qt.DeepEquals, map[string]bool{"MODIFIES SQL DATA": true, "NO SQL": true})
-	order := map[string]string{}
+	order := make(map[string]string)
 	for _, tr := range next.Triggers {
 		order[tr.Name] = tr.Follows
 	}

@@ -110,14 +110,14 @@ func ReadWithoutCasts(expression, scheme string, lexing lexer.Options) (key stri
 	return key, ok
 }
 
-// read is [Read], and with erase, [ReadWithoutCasts].
 // ReadDeclared reads a declaration against the expression the server stored.
 // Only the server's OR spelling can confirm that MySQL read || as logical OR.
 // Read still refuses || on the stored side, where SQL mode is unknown.
-func ReadDeclared(expression, scheme string, lexing lexer.Options) (string, bool, bool) {
+func ReadDeclared(expression, scheme string, lexing lexer.Options) (key string, casts, ok bool) {
 	return read(expression, scheme, lexing, false, true)
 }
 
+// read is [Read], and with erase, [ReadWithoutCasts].
 func read(expression, scheme string, lexing lexer.Options, erase, declared bool) (key string, casts, ok bool) {
 	table, known := schemes[scheme]
 	if !known {

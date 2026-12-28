@@ -187,7 +187,9 @@ func ValidateTriggerDefinerReplacements(database *catalog.Database, diff *diffty
 		}
 		current := database.Triggers[index]
 		if definer.Replace(current.Definer, database.CurrentAccount) != definer.Kept {
-			return fmt.Errorf("%w: cannot safely replace %s trigger %q with catalog definer %q as connected account %q. Connect as the trigger definer or leave the trigger and its firing order unchanged", ptaherr.ErrInvalidSchemaDiff, dialect, current.Name, current.Definer, database.CurrentAccount)
+			return fmt.Errorf("%w: cannot safely replace %s trigger %q with catalog definer %q as connected account %q. "+
+				"Connect as the trigger definer or leave the trigger and its firing order unchanged",
+				ptaherr.ErrInvalidSchemaDiff, dialect, current.Name, current.Definer, database.CurrentAccount)
 		}
 	}
 	return nil
@@ -201,7 +203,9 @@ func validateSourceDefiners(diff *difftypes.SchemaDiff, account string) error {
 		if owner == "" || strings.EqualFold(security, "INVOKER") || definer.Replace(owner, account) == definer.Kept {
 			return nil
 		}
-		return fmt.Errorf("%w: cannot create %s %q with source DEFINER %q as connected account %q. The plan would run the body with the applying account's privileges. Apply the original SQL with its DEFINER clause or remove the clause to accept the change", ptaherr.ErrInvalidSchemaDiff, kind, name, owner, account)
+		return fmt.Errorf("%w: cannot create %s %q with source DEFINER %q as connected account %q. "+
+			"The plan would run the body with the applying account's privileges. Apply the original SQL with its DEFINER clause or remove the clause to accept the change",
+			ptaherr.ErrInvalidSchemaDiff, kind, name, owner, account)
 	}
 	for _, view := range diff.ViewsAdded {
 		if err := check("view", view.Name, view.SourceDefiner, view.Security); err != nil {

@@ -58,15 +58,15 @@ func TestMySQLTableOptions_FollowTheTarget(t *testing.T) {
 	}
 }
 
-// TestMySQLTableOptions_AreNotChangedOnATableThatExists pins the comparison:
-// the options apply when a table is created, so a declaration whose character
-// set differs from the one the table holds plans nothing, as it never has.
-func TestMySQLTableOptions_AreNotChangedOnATableThatExists(t *testing.T) {
+// The starting AUTO_INCREMENT and table character set apply at creation.
+// Neither changes an existing table with the declared engine, even when
+// the server's default supplied that engine.
+func TestMySQLTableOptions_ExistingTableWithMatchingEngine(t *testing.T) {
 	c := qt.New(t)
 	desired := must.Must(goschema.ParseSource(builtintest.Annotations(), "orders.go", mysqlOptionsSource))
 	current := &catalog.Database{
 		Tables: []catalog.Table{{Name: "orders", Columns: []catalog.Column{{Name: "id", DataType: "bigint", ColumnType: "bigint", IsNullable: "NO", IsPrimaryKey: true}},
-			Facets: must.Must(must.Must(schemaext.NewFacets(&mysqlschema.ObservedTable{Charset: "latin1"})).
+			Facets: must.Must(must.Must(schemaext.NewFacets(&mysqlschema.ObservedTable{Charset: "latin1", Engine: "InnoDB", DefaultEngine: true})).
 				WithTargetScope(mysqlschema.TableKind, platform.MySQL, platform.MariaDB))}},
 		Constraints:     []catalog.Constraint{{Name: "PRIMARY", TableName: "orders", Type: "PRIMARY KEY", ColumnName: "id", ColumnNames: []string{"id"}}},
 		FeatureCoverage: must.Must(mysqlschema.TableCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),

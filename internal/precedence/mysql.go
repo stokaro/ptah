@@ -25,15 +25,11 @@ func (r *reader) mysqlCast() (operation, bool) {
 		return operation{}, false
 	}
 	if r.consume(kindOpen) {
-		size, ok := r.peek()
-		if !ok || size.kind != kindLiteral || !allDigits(size.text) {
+		size, ok := r.mysqlCastSize()
+		if !ok {
 			return operation{}, false
 		}
-		r.pos++
-		if !r.consume(kindClose) {
-			return operation{}, false
-		}
-		name += "(" + size.text + ")"
+		name += "(" + size + ")"
 	}
 	// The driver connects with utf8mb4. MySQL prints it for an omitted
 	// character set, even inside a CAST in a functional key.
@@ -97,4 +93,14 @@ func (r *reader) mysqlTrim() (operation, bool) {
 	}
 	value, ok := r.expression(0)
 	return atomOperation("trim(" + side + " " + chars.text + " from " + value.text + ")"), ok && r.consume(kindClose)
+}
+
+// mysqlCastSize reads the length and closing parenthesis of a cast type.
+func (r *reader) mysqlCastSize() (string, bool) {
+	size, ok := r.peek()
+	if !ok || size.kind != kindLiteral || !allDigits(size.text) {
+		return "", false
+	}
+	r.pos++
+	return size.text, r.consume(kindClose)
 }

@@ -333,7 +333,7 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	if err != nil {
 		return fmt.Errorf("failed to read the grant tables: %w", err)
 	}
-	grants, err := r.readGrantsIn(ctx, databases, source, schema.LiteralGrantDatabases)
+	grants, err := r.readGrantsIn(ctx, databases, source)
 	if err == nil {
 		var onRoutines []catalog.Grant
 		onRoutines, err = r.readRoutineGrantsIn(ctx, schema, databases, source)
@@ -823,7 +823,7 @@ func (r *Reader) readConnectedRole(ctx context.Context, schema *catalog.Database
 }
 
 // readGrantsIn reads the grants on each of databases, in that order.
-func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source grantSource, literal bool) ([]catalog.Grant, error) {
+func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source grantSource) ([]catalog.Grant, error) {
 	var grants []catalog.Grant
 	for _, database := range databases {
 		inDatabase, err := r.readGrants(ctx, database, source)
@@ -831,7 +831,7 @@ func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source gr
 			return nil, err
 		}
 		pattern := mysqlgrants.DatabasePattern(database)
-		if !literal && pattern != database {
+		if !source.literalDatabaseNames && pattern != database {
 			for i := range inDatabase {
 				if inDatabase[i].ObjectType == "SCHEMA" {
 					inDatabase[i].DatabasePattern = database
@@ -1004,6 +1004,9 @@ const grantQueryArms = 3
 // MariaDB the grants are read from mysql.db, mysql.tables_priv and
 // mysql.columns_priv, which hold each grantee's own rows.
 type grantSource struct {
+	// literalDatabaseNames records whether MySQL partial revokes disable
+	// wildcard matching in database grants.
+	literalDatabaseNames bool
 	// tables is true where the grants are read from the grant tables.
 	tables bool
 	// databaseColumns are the privilege columns of mysql.db the server has,
@@ -1014,7 +1017,7 @@ type grantSource struct {
 // grantSourceOf is the source of the grants on the server account reads.
 func (r *Reader) grantSourceOf(ctx context.Context, account sessionAccount) (grantSource, error) {
 	if !account.mariaDB {
-		return grantSource{}, nil
+		return grantSource{literalDatabaseNames: account.grants.LiteralDatabaseNames()}, nil
 	}
 	present, err := r.grantTableColumns(ctx, "db")
 	if err != nil {
