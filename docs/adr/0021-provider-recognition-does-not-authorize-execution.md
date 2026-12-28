@@ -35,7 +35,9 @@ release. After startup, negotiated declarations must match the manifest exactly.
 Select one installation and start only that process. The operator supplies the
 manifest path explicitly. No working-directory, PATH, environment, or implicit
 project-file discovery authorizes a binary. A SHA-256 digest pins reviewed bytes
-at the absolute executable path. If an explicit manifest omits the digest, it
+at the absolute executable path. Ptah starts a verified private copy to keep a
+replacement at the source path from changing the program it runs.
+If an explicit manifest omits the digest, it
 trusts the file at that path. Protecting the path and verifying the publisher
 are operator responsibilities. Installed providers always have a digest.
 

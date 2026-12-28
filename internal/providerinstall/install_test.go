@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -472,8 +473,8 @@ func TestInstall_DownloadFailures(t *testing.T) {
 func TestInstall_UnusableAddresses(t *testing.T) {
 	for _, test := range []struct{ name, api, base, text string }{
 		{"unreachable API", "http://127.0.0.1:1", "", `cannot list the releases of .*`},
-		{"mirror that is not http", "", "ftp://example.org/x", `the download base URL "ftp://example.org/x" is not an absolute http or https URL`},
-		{"relative mirror", "", "/relative", `the download base URL "/relative" is not an absolute http or https URL`},
+		{"mirror that is not http", "", "ftp://example.org/x", `the download base URL is invalid: scheme "ftp" is not https`},
+		{"relative mirror", "", "/relative", `the download base URL is invalid: expected an absolute HTTPS URL`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -504,4 +505,43 @@ func TestInstall_DefaultsToTheHostContract(t *testing.T) {
 	result, err := i.Install(c.Context(), "ydb", "")
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Version, qt.Equals, "0.2.0")
+}
+
+func TestMirrorRejectsUnsafeAddresses(t *testing.T) {
+	tests := []struct {
+		name, base, want string
+	}{
+		{name: "remote cleartext", base: "http://mirror.example", want: "loopback"},
+		{name: "credentials", base: "https://user:PRIVATE@mirror.example", want: "credentials"},
+		{name: "signed base", base: "https://mirror.example?token=PRIVATE", want: "query"},
+		{name: "fragment", base: "https://mirror.example#PRIVATE", want: "fragment"},
+		{name: "invalid URL", base: "https://%zz:PRIVATE", want: "absolute HTTPS"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			i := providerinstall.Installer{Root: c.TempDir(), BaseURL: tt.base, Platform: linux, Host: host}
+			_, err := i.Install(t.Context(), "ydb", "0.2.0")
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, tt.want)
+			c.Assert(strings.Contains(err.Error(), "PRIVATE"), qt.IsFalse)
+		})
+	}
+}
+
+func TestMirrorChecksEachRedirectAndHidesSignedQueries(t *testing.T) {
+	c := qt.New(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/next" {
+			http.Redirect(w, r, "http://mirror.example/archive?token=PRIVATE", http.StatusFound)
+			return
+		}
+		http.Redirect(w, r, "/next?token=PRIVATE", http.StatusFound)
+	}))
+	c.Cleanup(srv.Close)
+	i := providerinstall.Installer{Root: c.TempDir(), BaseURL: srv.URL, Client: srv.Client(), Platform: linux, Host: host}
+	_, err := i.Install(t.Context(), "ydb", "0.2.0")
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "loopback")
+	c.Assert(strings.Contains(err.Error(), "PRIVATE"), qt.IsFalse)
 }

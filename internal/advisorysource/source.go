@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/httpguard"
 	"ptah.run/internal/vulnerability"
 )
 
@@ -93,7 +94,7 @@ func ParseLocation(value string) (*url.URL, error) {
 	if location.User != nil || location.RawQuery != "" || location.ForceQuery || location.Fragment != "" {
 		return nil, fmt.Errorf("advisory source %s carries credentials, a query or a fragment, which are not printed", redacted(location))
 	}
-	if err := checkScheme(location); err != nil {
+	if err := httpguard.CheckDownloadScheme(location); err != nil {
 		return nil, fmt.Errorf("advisory source %s: %w", location, err)
 	}
 	if !strings.HasSuffix(location.Path, "/") {
@@ -109,28 +110,6 @@ func redacted(location *url.URL) string {
 	clean.RawQuery, clean.ForceQuery = "", false
 	clean.Fragment, clean.RawFragment = "", ""
 	return clean.String()
-}
-
-func checkScheme(location *url.URL) error {
-	switch location.Scheme {
-	case "https":
-		return nil
-	case "http":
-		if loopback(location.Hostname()) {
-			return nil
-		}
-		return errors.New("http is accepted only for a loopback host; use https")
-	default:
-		return fmt.Errorf("scheme %q is not https", location.Scheme)
-	}
-}
-
-func loopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // Config configures a Source.
@@ -506,7 +485,7 @@ func newClient(timeout time.Duration) *http.Client {
 			if len(via) >= 5 {
 				return errors.New("stopped after 5 redirects")
 			}
-			return checkScheme(request.URL)
+			return httpguard.CheckDownloadScheme(request.URL)
 		},
 	}
 }

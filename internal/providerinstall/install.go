@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/httpguard"
 	"ptah.run/internal/providerarchive"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/providerdiagnostic"
@@ -130,8 +131,8 @@ func (i Installer) Install(ctx context.Context, selector, version string) (Resul
 	if base == "" {
 		base = DefaultDownloadURL
 	}
-	if !validAddress(base) {
-		return Result{}, fail(entry, CodeDownloadFailed, nil, "the download base URL %q is not an absolute http or https URL", i.BaseURL)
+	if err := checkAddress(base); err != nil {
+		return Result{}, fail(entry, CodeDownloadFailed, err, "the download base URL is invalid: %v", err)
 	}
 	owner, repo, found := entry.GitHubRepository()
 	if !found {
@@ -259,6 +260,9 @@ func (i Installer) installChosen(ctx context.Context, entry providercatalog.Entr
 	if !found {
 		return Result{}, fail(entry, CodeAssetMissing, nil, "release %s of %s has no %s asset", choice.release.tag, entry.ProviderID, artifact.Archive)
 	}
+	if err := checkAddress(address); err != nil {
+		return Result{}, fail(entry, CodeDownloadFailed, err, "invalid archive address: %v", err)
+	}
 	digest, err := i.fetchAndPublish(ctx, entry, address, artifact, archiveDigest, target)
 	if err != nil {
 		return Result{}, err
@@ -281,8 +285,8 @@ func (i Installer) fetchAsset(ctx context.Context, entry providercatalog.Entry, 
 	if !found {
 		return nil, "", fail(entry, CodeAssetMissing, nil, "release %s of %s has no %s asset", candidate.tag, entry.ProviderID, name)
 	}
-	if !validAddress(address) {
-		return nil, address, fail(entry, CodeDownloadFailed, nil, "the address %q of %s is not an absolute http or https URL", address, name)
+	if err := checkAddress(address); err != nil {
+		return nil, "", fail(entry, CodeDownloadFailed, err, "invalid address for %s: %v", name, err)
 	}
 	var data []byte
 	err := i.get(ctx, address, func(body io.Reader) error {
@@ -312,7 +316,7 @@ func (i Installer) get(ctx context.Context, address string, read func(io.Reader)
 	}
 	response, err := i.client().Do(request)
 	if err != nil {
-		return err
+		return httpguard.RedactError(err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch response.StatusCode {
@@ -494,16 +498,43 @@ func archiveSuffix(name string) string {
 	return ".tar.gz"
 }
 
-func validAddress(address string) bool {
+// A base or asset address can appear in diagnostics. Reject ambiguous input
+// without echoing any part of an address that might contain credentials.
+func checkAddress(address string) error {
 	parsed, err := url.Parse(address)
-	return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+	if err != nil || parsed.Hostname() == "" || !parsed.IsAbs() {
+		return errors.New("expected an absolute HTTPS URL")
+	}
+	if parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return errors.New("remove credentials, query and fragment")
+	}
+	return httpguard.CheckDownloadScheme(parsed)
 }
 
 func (i Installer) client() *http.Client {
-	if i.Client != nil {
-		return i.Client
+	base := i.Client
+	if base == nil {
+		base = defaultClient()
 	}
-	return defaultClient()
+	client := *base
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Release servers redirect to signed URLs. Their query may be
+		// needed for the request, but must never reach an error message.
+		if req.URL.User != nil || req.URL.Hostname() == "" {
+			return errors.New("invalid provider download redirect")
+		}
+		if err := httpguard.CheckDownloadScheme(req.URL); err != nil {
+			return err
+		}
+		if base.CheckRedirect != nil {
+			return base.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &client
 }
 
 // defaultClient is shared by every Installer that names no client, so the

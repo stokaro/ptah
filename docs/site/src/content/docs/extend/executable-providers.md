@@ -894,6 +894,9 @@ release download layout:
 <base>/<owner>/<repo>/releases/download/v<version>/<archive>
 ```
 
+Use HTTPS for a mirror. HTTP is allowed only on loopback, including after
+a redirect. Omit credentials, query parameters and fragments from the base URL.
+
 A mirror cannot list releases, so `--download-base-url` needs `--version`; without
 it the command fails with `provider_version_required` before it sends a request.
 The mirror changes where the bytes come from and nothing else: the release's
@@ -976,8 +979,11 @@ with the values for the artifact you trust:
 }
 ```
 
-The executable path must be absolute. A checksum detects changed bytes and
-publisher verification is a separate step. Providers run with your
+The executable path must be absolute. When a digest is present, Ptah copies
+the executable to a private temporary directory, verifies the copied bytes
+and starts that copy. The temporary directory must allow execution. Ptah
+removes the copy when it closes the provider. The configured working directory
+still applies. Verify the publisher separately. Providers run with your
 operating-system permissions.
 
 An explicit manifest may omit `sha256` for a provider you rebuild locally. The
