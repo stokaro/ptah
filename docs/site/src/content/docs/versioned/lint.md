@@ -137,7 +137,9 @@ Useful controls:
   Without this state, rules that require it stay silent and rules that can
   use SQL alone report from the text. The report lists both as unmet.
   The informational rule `rewrite/in-place-column-change` identifies
-  changes applied in place and the algorithm that applied them.
+  changes applied in place and the algorithm that applied them. For MySQL,
+  a `COLLATE` clause can select a character set even when `CHARACTER SET`
+  is absent. Changing that character set can require a table rewrite.
 - `--disable destructive/drop-table` (a rule name, or a category such as `locking`)
   skips rules ad hoc; a committed `.ptah-lint.yaml` does it persistently and adds per-rule
   severity and path scoping — see below.

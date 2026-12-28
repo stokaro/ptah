@@ -204,6 +204,11 @@ func (t *Type) parseModifiers(words []string, j int) int {
 		case "COLLATE":
 			if j+1 < len(words) {
 				t.Collate = NormalizeCollation(words[j+1])
+				// COLLATE binary names a character set. The bare BINARY
+				// modifier selects the current character set's _bin collation.
+				if t.Collate == "binary" && t.Charset == "" {
+					t.Charset = "binary"
+				}
 				j++
 			}
 		case "BINARY":
@@ -242,9 +247,15 @@ func (t *Type) finishCharset(defaultCharset string) {
 	case t.National:
 		t.Charset = "utf8mb3"
 	default:
-		t.Charset = NormalizeCharset(defaultCharset)
+		// A collation can select a different character set from the
+		// table's. MariaDB's unqualified UCA names omit that prefix.
+		charset, _, named := strings.Cut(t.Collate, "_")
+		if !named || strings.HasPrefix(charset, "uca") {
+			charset = defaultCharset
+		}
+		t.Charset = NormalizeCharset(charset)
 	}
-	if t.Collate == "binary" && t.Charset != "" {
+	if t.Collate == "binary" && t.Charset != "" && t.Charset != "binary" {
 		t.Collate = t.Charset + "_bin"
 	}
 }

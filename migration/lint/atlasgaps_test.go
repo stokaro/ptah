@@ -386,13 +386,13 @@ func TestAtlasGapRules_SubsumeTheGenericFindingOnly(t *testing.T) {
 		c.Assert(codes, qt.Not(qt.Contains), "locking/add-primary-key")
 	})
 
-	t.Run("locking/add-auto-increment-column replaces locking/blocking-alter-table and keeps data-dependent/add-not-null-column", func(t *testing.T) {
+	t.Run("an auto-increment column needs a lock but supplies its own values", func(t *testing.T) {
 		c := qt.New(t)
 
 		codes := analyzeGap(c, "mysql", "ALTER TABLE orders ADD COLUMN seq int NOT NULL AUTO_INCREMENT, ADD KEY (seq);")
 
 		c.Assert(codes, qt.Contains, "locking/add-auto-increment-column")
-		c.Assert(codes, qt.Contains, "data-dependent/add-not-null-column")
+		c.Assert(codes, qt.Not(qt.Contains), "data-dependent/add-not-null-column")
 		c.Assert(codes, qt.Not(qt.Contains), "locking/blocking-alter-table")
 	})
 }

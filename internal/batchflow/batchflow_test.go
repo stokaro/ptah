@@ -39,6 +39,14 @@ func TestFind_ReportsWhatACutBatchChanges(t *testing.T) {
 		want   []found
 	}{
 		{
+			name:   "end of TRY",
+			script: "BEGIN TRY\n IF EXISTS (SELECT 1 FROM dbo.done) RETURN;\nEND TRY\nBEGIN CATCH\n THROW;\nEND CATCH;\nDROP TABLE dbo.a;",
+			want:   []found{{Kind: batchflow.Return, Line: 2}},
+		}, {
+			name:   "end of IF before ELSE",
+			script: "IF EXISTS (SELECT 1 FROM dbo.done)\nBEGIN\n PRINT 'done';\n RETURN;\nEND\nELSE\nBEGIN\n PRINT 'go';\nEND;\nDROP TABLE dbo.a;",
+			want:   []found{{Kind: batchflow.Return, Line: 4}},
+		}, {
 			name: "a guard RETURN before an ALTER TABLE and an UPDATE",
 			script: "CREATE TABLE dbo.t (id int);\nINSERT INTO dbo.t (id) VALUES (1);\n" +
 				"IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;\nALTER TABLE dbo.t ADD c int;\nUPDATE dbo.t SET c = 0;\n",
@@ -96,6 +104,10 @@ func TestFind_KeepsWhatOnePieceHolds(t *testing.T) {
 		dialect string
 	}{
 		{
+			name:    "statements after ELSE in the enclosing block",
+			script:  "BEGIN IF 1=1 RETURN; ELSE PRINT 'x'; PRINT 'y'; END;\nSELECT 2;",
+			dialect: "sqlserver",
+		}, {
 			name: "the RETURN and the statements it guards in one block",
 			script: "CREATE TABLE dbo.t (id int);\nBEGIN\n  IF COL_LENGTH('dbo.t', 'c') IS NOT NULL RETURN;\n" +
 				"  ALTER TABLE dbo.t ADD c int;\n  EXEC(N'UPDATE dbo.t SET c = 0');\nEND;\n",
