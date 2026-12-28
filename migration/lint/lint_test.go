@@ -452,6 +452,12 @@ func TestLintFS_AtlasAnalyzerCatalogHazards(t *testing.T) {
 		{"mysql inline references", "mysql", "ALTER TABLE t ADD COLUMN p_id INT REFERENCES p (id);", []string{"side-effect/inline-reference"}},
 		{"mysql add foreign key", "mysql", "ALTER TABLE t ADD CONSTRAINT fk FOREIGN KEY (p_id) REFERENCES p (id);", []string{"locking/add-foreign-key"}},
 		{"mysql add primary key", "mysql", "ALTER TABLE t ADD PRIMARY KEY (id);", []string{"rewrite/add-primary-key"}},
+		{"mysql standalone fulltext", "mysql", "CREATE FULLTEXT INDEX ft ON t(c);", []string{"locking/add-fulltext-index"}},
+		{"mysql unnamed fulltext", "mysql", "ALTER TABLE t ADD FULLTEXT (c);", []string{"locking/add-fulltext-index"}},
+		{"mariadb named fulltext", "mariadb", "ALTER TABLE t ADD FULLTEXT ft (c);", []string{"locking/add-fulltext-index"}},
+		{"mysql standalone spatial", "mysql", "CREATE SPATIAL INDEX sp ON geo(pt);", []string{"locking/add-spatial-index"}},
+		{"mariadb unnamed spatial", "mariadb", "ALTER TABLE geo ADD SPATIAL (pt);", []string{"locking/add-spatial-index"}},
+		{"mysql short stored column", "mysql", "ALTER TABLE t ADD COLUMN g INT AS (d+2) STORED;", []string{"rewrite/add-stored-generated-column"}},
 		{"mysql fulltext index", "mysql", "ALTER TABLE t ADD FULLTEXT INDEX ft (c);", []string{"locking/add-fulltext-index"}},
 		{"mysql spatial index", "mysql", "ALTER TABLE t ADD SPATIAL INDEX sp (g);", []string{"locking/add-spatial-index"}},
 		{"sqlite set not null", "sqlite", "ALTER TABLE t ALTER COLUMN c SET NOT NULL;", []string{"rewrite/set-not-null"}},
@@ -1689,4 +1695,62 @@ func TestRules_EveryRuleHasCodeTitleAndOneChecker(t *testing.T) {
 
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o600)
+}
+
+func TestLintFS_IndexesOnNewTables(t *testing.T) {
+	for _, tt := range []struct{ name, sql, rule string }{
+		{name: "fulltext", sql: "CREATE TABLE t(c TEXT); CREATE FULLTEXT INDEX ft ON t(c);", rule: "locking/add-fulltext-index"},
+		{name: "spatial", sql: "CREATE TABLE geo(pt POINT NOT NULL); ALTER TABLE geo ADD SPATIAL INDEX sp (pt);", rule: "locking/add-spatial-index"},
+		{name: "column name", sql: "ALTER TABLE t ADD COLUMN fulltext INT;", rule: "locking/add-fulltext-index"},
+		{name: "virtual column", sql: "ALTER TABLE t ADD COLUMN g INT AS (d+2) VIRTUAL;", rule: "rewrite/add-stored-generated-column"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(lintOneDialect(c, "mysql", tt.sql), qt.Not(qt.Contains), tt.rule)
+		})
+	}
+}
+
+func TestLintFS_AddColumnLists(t *testing.T) {
+	for _, tt := range []struct{ name, dialect, sql string }{
+		{name: "bare", dialect: "sqlserver", sql: "ALTER TABLE t ADD a DECIMAL(6,2) NULL, b INT NOT NULL;"},
+		{name: "parenthesized", dialect: "mysql", sql: "ALTER TABLE t ADD COLUMN (a DECIMAL(6,2), b INT NOT NULL);"},
+		{name: "implicit column", dialect: "mariadb", sql: "ALTER TABLE t ADD (a DECIMAL(6,2), b INT NOT NULL);"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := lintOneDialect(c, tt.dialect, tt.sql+"\nALTER TABLE t DROP COLUMN b;")
+			c.Assert(got, qt.Contains, "data-dependent/add-not-null-column")
+			c.Assert(got, qt.Not(qt.Contains), "destructive/drop-column")
+		})
+	}
+}
+
+func TestLintFS_AddObjectIsNotAColumn(t *testing.T) {
+	for _, tt := range []struct {
+		name, dialect, clause string
+		wantColumns           int
+	}{
+		{name: "exclusion", dialect: "postgres", clause: "EXCLUDE USING gist (r WITH &&) WHERE (r IS NOT NULL)"},
+		{name: "not null", dialect: "postgres", clause: "NOT NULL x"},
+		{name: "partition", dialect: "mysql", clause: "PARTITION (PARTITION p_x VALUES LESS THAN (2000))"},
+		{name: "projection", dialect: "clickhouse", clause: "PROJECTION p (SELECT x ORDER BY x)"},
+		{name: "period", dialect: "mariadb", clause: "PERIOD FOR SYSTEM_TIME(s,e)"},
+		{name: "default", dialect: "sqlserver", clause: "DEFAULT 0 FOR x"},
+		{name: "explicit", dialect: "postgres", clause: "COLUMN EXCLUDE int", wantColumns: 1},
+		{name: "implicit", dialect: "postgres", clause: "EXCLUDE int", wantColumns: 1},
+		{name: "quoted", dialect: "postgres", clause: `"EXCLUDE" int`, wantColumns: 1},
+		{name: "two columns", dialect: "sqlserver", clause: "A int, B int", wantColumns: 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"0000000001_add.up.sql":   "ALTER TABLE t ADD " + tt.clause + ";",
+				"0000000001_add.down.sql": "SELECT 1;",
+			}), lint.Options{Dialect: tt.dialect, Naming: &lint.NamingConfig{Match: "^[a-z_]+$"}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(findingsFor(findings, "naming/column-name"), qt.HasLen, tt.wantColumns)
+			c.Assert(findingsFor(findings, "data-dependent/add-not-null-column"), qt.HasLen, 0)
+		})
+	}
 }

@@ -523,12 +523,12 @@ func MemberKindOf(keyword string) (MemberKind, bool) {
 	return 0, false
 }
 
-// UnquoteMember resolves one single-quoted DDL literal to the value the
-// server stores. MySQL trims trailing spaces from a member when the column is
+// UnquoteMember accepts single and double quotes as MySQL does in its
+// default SQL mode. MySQL trims trailing spaces from a member when the column is
 // created, so the value is compared trimmed the same way; the server's own
 // spelling of the type never carries them.
 func UnquoteMember(word string) (string, bool) {
-	if len(word) < 2 || word[0] != '\'' || word[len(word)-1] != '\'' {
+	if len(word) < 2 || (word[0] != '\'' && word[0] != '"') || word[len(word)-1] != word[0] {
 		return "", false
 	}
 	inner := word[1 : len(word)-1]
@@ -539,9 +539,9 @@ func UnquoteMember(word string) (string, bool) {
 		case c == '\\' && i+1 < len(inner):
 			i++
 			b.WriteByte(inner[i])
-		case c == '\'' && i+1 < len(inner) && inner[i+1] == '\'':
+		case c == word[0] && i+1 < len(inner) && inner[i+1] == c:
 			i++
-			b.WriteByte('\'')
+			b.WriteByte(c)
 		default:
 			b.WriteByte(c)
 		}

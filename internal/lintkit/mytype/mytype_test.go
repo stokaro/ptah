@@ -65,3 +65,10 @@ func TestChangeSitesAndTableCharset(t *testing.T) {
 	c.Assert(sites[0].TableCharset("latin1"), qt.Equals, "latin1")
 	c.Assert(sites[2].TableCharset("latin1"), qt.Equals, "utf8mb3")
 }
+
+func TestUnquoteMember_DoubledDoubleQuote(t *testing.T) {
+	c := qt.New(t)
+	value, ok := mytype.UnquoteMember(`"say ""hello"""`)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(value, qt.Equals, `say "hello"`)
+}

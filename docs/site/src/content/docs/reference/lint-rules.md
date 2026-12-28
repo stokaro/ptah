@@ -237,14 +237,27 @@ itself may be one of the old table's, and so may a column `SELECT *` moves, so
 from the directory's earlier migrations and reports a copy that leaves one
 out; it does not read the `SELECT` list.
 
+On MySQL and MariaDB, the locking rules read both `CREATE FULLTEXT INDEX`
+and `ALTER TABLE ... ADD FULLTEXT`, and both forms of `SPATIAL`. An index
+on a table the same migration created skips these warnings. The stored
+column check accepts `AS (...) STORED` with or without `GENERATED ALWAYS`.
+The `ENUM` and `SET` checks read single and double quotes in member lists,
+as in the default SQL mode.
+
+On ClickHouse, `MODIFY COLUMN` changes the type only when a type follows
+the column name. Changing a setting, a TTL or a column comment leaves the
+type alone. The nullability check reads `Nullable` inside `LowCardinality`
+as well as at the start of the type.
+
 A drop of something that never held data destroys nothing and retires no name a
 deployed client read. The community binary compares the schema a version starts
 from with the one it ends with and reports nothing for it, and the drop rules
 leave it alone on both surfaces:
 
 - `destructive/drop-column` and `rollout/drop-column` skip a column of a table the same migration created, and
-  a column an earlier `ALTER TABLE ... ADD` of the migration added. A column
-  added with `IF NOT EXISTS` may have been there already, and a rename may give
+  a column an earlier `ALTER TABLE ... ADD` of the migration added. This
+  includes each column in `ADD (a INT, b INT)` and SQL Server's
+  `ADD a INT, b INT`. A column added with `IF NOT EXISTS` may have been there already, and a rename may give
   a table or a column a name that held data, so neither is skipped.
 - `destructive/drop-column` and `rollout/drop-column` also skip a generated column the migration drops and
   adds back to the same table as a generated column, `GENERATED ALWAYS AS

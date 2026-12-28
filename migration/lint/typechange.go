@@ -42,6 +42,12 @@ func typeChangeStatements(file *File) []int {
 		if !lintkit.IsAlterTable(stmt.Words) {
 			continue
 		}
+		if lintOf(file.dialect).NotNullByType {
+			if len(typedModifications(stmt)) > 0 {
+				indexes = append(indexes, index)
+			}
+			continue
+		}
 		if lintkit.ScanModifyChange(stmt.Words) || scanAlterColumnType(stmt.Words) || scanRestatedColumn(stmt.Words) {
 			indexes = append(indexes, index)
 		}
@@ -204,4 +210,39 @@ func restatedType(words []string) string {
 
 func foldedSpaces(spelling string) string {
 	return strings.Join(strings.Fields(spelling), "")
+}
+
+// A ClickHouse MODIFY COLUMN changes a type only when the name is
+// followed by a type. A modifier such as REMOVE DEFAULT stands alone.
+type typedModification struct {
+	column   string
+	nullable bool
+}
+
+func typedModifications(stmt *Statement) []typedModification {
+	w := stmt.Words
+	var changes []typedModification
+	for _, i := range lintkit.ClauseStarts(w) {
+		end := lintkit.ClauseEnd(w, i)
+		if !lintkit.HasWordPrefix(w[i:end], "MODIFY", "COLUMN") {
+			continue
+		}
+		name := lintkit.SkipIfExists(w, i+2)
+		if name+1 >= end || !lintkit.IdentLike(w[name]) {
+			continue
+		}
+		target := w[name+1 : end]
+		switch target[0] {
+		case "REMOVE", "COMMENT", "CODEC", "TTL", "DEFAULT", "ALIAS", "MATERIALIZED", "RESET", "MODIFY", "SET", "SETTINGS", "FIRST", "AFTER":
+			continue
+		}
+		if !lintkit.IdentLike(target[0]) {
+			continue
+		}
+		changes = append(changes, typedModification{
+			column:   lintkit.SourceWordAt(w, stmt.sourceWords, name),
+			nullable: lintkit.HasWordPrefix(target, "NULLABLE", "(") || lintkit.HasWordPrefix(target, "LOWCARDINALITY", "(", "NULLABLE", "("),
+		})
+	}
+	return changes
 }

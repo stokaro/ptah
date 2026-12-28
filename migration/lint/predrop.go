@@ -523,7 +523,7 @@ func newColumnDrops(file *File) map[int]map[string]bool {
 		if renames(stmt.Words) {
 			continue
 		}
-		for _, column := range addedColumns(stmt.Words) {
+		for _, column := range addedColumns(stmt.Words, lintOf(file.dialect).BareAddColumnList) {
 			if added[column] == nil {
 				added[column] = make(map[string]int)
 			}
@@ -633,9 +633,8 @@ func addsGeneratedColumnFrom(file *File, index int, owner, column string) bool {
 			!lintkit.IsAlterTable(stmt.Words) || lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized != owner {
 			continue
 		}
-		for _, k := range lintkit.ClauseStarts(stmt.Words) {
-			start, end, ok := lintkit.AddColumnClause(stmt.Words, k)
-			if ok && lintkit.NormalizeIdent(stmt.Words[start-1]) == column && generatedExpressionClause(stmt.Words[start:end]) {
+		for _, added := range lintkit.AddedColumns(stmt.Words, lintOf(file.dialect).BareAddColumnList) {
+			if lintkit.NormalizeIdent(stmt.Words[added.Name]) == column && generatedExpressionClause(stmt.Words[added.Name+1:added.End]) {
 				return true
 			}
 		}
@@ -725,14 +724,12 @@ func addedEarlier(file *File, index int, tables map[string]int, table string) bo
 
 // addedColumns returns the folded names of the columns an ALTER TABLE adds,
 // leaving out a column added with IF NOT EXISTS.
-func addedColumns(w []string) []string {
+func addedColumns(w []string, bareList bool) []string {
 	var columns []string
-	for _, i := range lintkit.ClauseStarts(w) {
-		start, _, ok := lintkit.AddColumnClause(w, i)
-		if !ok || slices.Contains(w[i:start], "EXISTS") {
-			continue
+	for _, column := range lintkit.AddedColumns(w, bareList) {
+		if !column.Guarded {
+			columns = append(columns, lintkit.NormalizeIdent(w[column.Name]))
 		}
-		columns = append(columns, lintkit.NormalizeIdent(w[start-1]))
 	}
 	return columns
 }

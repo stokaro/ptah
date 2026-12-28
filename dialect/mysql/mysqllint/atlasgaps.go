@@ -316,9 +316,9 @@ func atlasGapPlacedColumn(w, sourceWords []string) (string, bool) {
 	if !lintkit.IsAlterTable(w) {
 		return "", false
 	}
-	for _, start := range lintkit.ClauseStarts(w) {
-		definition, end, ok := lintkit.AddColumnClause(w, start)
-		if !ok || end <= definition {
+	for _, column := range lintkit.AddedColumns(w, false) {
+		definition, end := column.Name+1, column.End
+		if end <= definition {
 			continue
 		}
 		if w[end-1] == "FIRST" || end-2 >= definition && w[end-2] == "AFTER" {

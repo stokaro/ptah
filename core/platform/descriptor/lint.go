@@ -42,6 +42,9 @@ type Lint struct {
 	// counters. An insert into it can accompany a rebuild without writing
 	// any row to the rebuilt table.
 	RebuildSequenceTable string `json:"rebuild_sequence_table,omitempty"`
+	// BareAddColumnList allows one ADD to introduce several column
+	// definitions separated by commas without enclosing parentheses.
+	BareAddColumnList bool `json:"bare_add_column_list,omitempty"`
 	// DropListKinds reports that an ALTER TABLE DROP drops a constraint
 	// unless COLUMN is written, and that each name of a DROP list drops what
 	// the item before it drops: `DROP x` drops the constraint x, and `DROP
