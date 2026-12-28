@@ -138,12 +138,12 @@ func TestWithoutTablesLeavesGrantsAndRemovesAttachedTriggers(t *testing.T) {
 // apply. Filtering that read must keep the same schema fingerprint.
 func TestWithoutTablesPreservesEmptyCatalogSlices(t *testing.T) {
 	c := qt.New(t)
-	schema := &catalog.Database{Indexes: []catalog.Index{}}
+	schema := &catalog.Database{Indexes: make([]catalog.Index, 0)}
 
 	got := revisiontable.WithoutTables(schema, revisiontable.IsNative)
 
 	c.Assert(got.Tables, qt.IsNil)
-	c.Assert(got.Indexes, qt.DeepEquals, []catalog.Index{})
+	c.Assert(got.Indexes, qt.DeepEquals, make([]catalog.Index, 0))
 	c.Assert(got.Constraints, qt.IsNil)
 	c.Assert(got.Triggers, qt.IsNil)
 }
