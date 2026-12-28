@@ -487,6 +487,9 @@ func unrestorableSessionRead(statements []string, prefix int, dialect string) in
 		}
 		replay := tokens[0].MatchIdentifierValue("SET")
 		if index < prefix && !replay {
+			if writesUserVariable(tokens) {
+				return index
+			}
 			continue
 		}
 		for i, token := range tokens {
@@ -499,6 +502,35 @@ func unrestorableSessionRead(statements []string, prefix int, dialect string) in
 		}
 	}
 	return -1
+}
+
+// Even a durable INSERT or UPDATE can assign @name inside an expression.
+// The row commits, but replaying only an earlier SET restores the wrong
+// value. Outside SET, = is a comparison and := writes the variable.
+func writesUserVariable(tokens []lexer.Token) bool {
+	var userVariable bool
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		if token.Type == lexer.TokenString {
+			continue
+		}
+		switch token.Value {
+		case "@":
+			if i+1 < len(tokens) && tokens[i+1].Value == "@" {
+				i++
+				continue
+			}
+			if i > 0 && tokens[i-1].MatchIdentifierValue("INTO") {
+				return true
+			}
+			userVariable = true
+		case ":=", ":":
+			if userVariable && (token.Value == ":=" || i+1 < len(tokens) && tokens[i+1].Value == "=") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func restorableVariables(tokens []lexer.Token) bool {
