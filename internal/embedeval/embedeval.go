@@ -32,7 +32,7 @@ type Case struct {
 	// A key absent from the map is irrelevant, which is not the same as
 	// forbidden.
 	Relevant map[string]float64
-	// K is how deep the search goes for this case, zero to use the run's
+	// K counts distinct source keys for this case, zero to use the run's
 	// default.
 	K int
 }
@@ -170,11 +170,11 @@ func Evaluate(subject Subject, policy Policy, cases []Case, results []Result, ba
 		if depth <= 0 {
 			depth = policy.DefaultK
 		}
-		top := truncate(result.Keys, depth)
+		top := TopKeys(result.Keys, depth)
 		missingRequired = append(missingRequired, missingFrom(testCase, top)...)
-		scoreCase(testCase, top, &recalls, &reciprocals, &gains)
+		scoreCase(testCase, top, depth, &recalls, &reciprocals, &gains)
 		if result.ExactRun {
-			agreements = append(agreements, overlap(top, truncate(result.ExactKeys, depth)))
+			agreements = append(agreements, overlap(top, TopKeys(result.ExactKeys, depth)))
 		}
 	}
 
@@ -208,13 +208,13 @@ func missingFrom(testCase Case, top []string) []string {
 // A case with no relevance expectations contributes to none of them. Scoring it
 // as a perfect one would let a corpus of empty cases carry a failing
 // evaluation over the line.
-func scoreCase(testCase Case, top []string, recalls, reciprocals, gains *[]float64) {
+func scoreCase(testCase Case, top []string, depth int, recalls, reciprocals, gains *[]float64) {
 	if len(testCase.Relevant) == 0 {
 		return
 	}
 	*recalls = append(*recalls, recall(testCase, top))
 	*reciprocals = append(*reciprocals, reciprocalRank(testCase, top))
-	*gains = append(*gains, ndcg(testCase, top))
+	*gains = append(*gains, ndcg(testCase, top, depth))
 }
 
 // recall is the share of the case's relevant keys that appear in the top K.
@@ -239,8 +239,10 @@ func reciprocalRank(testCase Case, top []string) float64 {
 }
 
 // ndcg is the discounted cumulative gain over the ideal one.
-func ndcg(testCase Case, top []string) float64 {
-	ideal := idealGain(testCase, len(top))
+func ndcg(testCase Case, top []string, depth int) float64 {
+	// Returning fewer keys leaves the missing ranks empty. Shortening the
+	// ideal ranking here would reward the search for missing documents.
+	ideal := idealGain(testCase, depth)
 	if ideal == 0 {
 		return 0
 	}
@@ -363,12 +365,23 @@ func mean(values []float64) float64 {
 	return total / float64(len(values))
 }
 
-// truncate returns at most depth keys.
-func truncate(keys []string, depth int) []string {
-	if depth <= 0 || len(keys) <= depth {
-		return keys
+// TopKeys keeps the first occurrence of each source key in rank order.
+// Both search and scoring count distinct documents, including when several
+// chunks of one document rank ahead of another. A nonpositive depth keeps all.
+func TopKeys(keys []string, depth int) []string {
+	seen := make(map[string]struct{})
+	var top []string
+	for _, key := range keys {
+		if _, found := seen[key]; found {
+			continue
+		}
+		seen[key] = struct{}{}
+		top = append(top, key)
+		if len(top) == depth {
+			break
+		}
 	}
-	return keys[:depth]
+	return top
 }
 
 // truncateGrades returns at most depth grades.
