@@ -297,6 +297,10 @@ func (r *renderer) renderFunction(function schemamodel.Function) {
 	r.renderFunctionArgs(function)
 	r.stringAttr(1, "security", function.Security)
 	r.stringAttr(1, "volatility", function.Volatility)
+	r.stringAttr(1, "data_access", function.DataAccess)
+	if function.SQLMode != nil {
+		r.warn("functions."+function.Name, "routine sql_mode is omitted from HCL schema output")
+	}
 	owned := r.ownerSlot(slot, function.Facets)
 	r.slotOthers(1, owned, slot.Kind)
 	r.renderRoutineSettings(function.Settings)
@@ -532,7 +536,11 @@ func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 		omit("trigger function arguments cannot be represented in HCL schema output")
 		return
 	}
+	if trigger.SQLMode != nil {
+		r.warn(path, "trigger sql_mode is omitted from HCL schema output")
+	}
 	r.linef(`trigger %s {`, quote(trigger.Name))
+	r.stringAttr(1, "follows", trigger.Follows)
 	// A trigger's target is a relation, not a table: `INSTEAD OF` triggers only
 	// exist on views, and Trigger.Table is where the reader puts one. Measured
 	// on PostgreSQL 17, `CREATE TRIGGER v_ins INSTEAD OF INSERT ON v` inspected

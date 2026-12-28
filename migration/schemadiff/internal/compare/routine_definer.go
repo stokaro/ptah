@@ -56,12 +56,12 @@ func ValidateRoutineDefinerReplacements(
 
 	modified := make(map[string]difftypes.FunctionDiff, len(diff.FunctionsModified))
 	for _, functionDiff := range diff.FunctionsModified {
-		modified[functionDiff.FunctionName] = functionDiff
+		modified[routineKeyWithKind(functionDiff.Desired.Kind, functionDiff.FunctionName)] = functionDiff
 	}
 
 	semantics = semantics.Normalize("")
 	for _, desired := range desired.Functions {
-		change, ok := modified[desired.Name]
+		change, ok := modified[routineKeyWithKind(desired.Kind, desired.Name)]
 		if !ok {
 			continue
 		}
@@ -165,4 +165,77 @@ func findCurrentFunctionForDesired(
 		byName,
 		byQualifiedName,
 	)
+}
+
+// ValidateTriggerDefinerReplacements checks the final replacement list.
+// It includes unchanged triggers recreated to preserve firing order.
+func ValidateTriggerDefinerReplacements(database *catalog.Database, diff *difftypes.SchemaDiff, dialect string, semantics identifier.Semantics) error {
+	if database == nil || diff == nil || !definer.ViewsHaveSQLSecurity(dialect) {
+		return nil
+	}
+	if err := validateSourceDefiners(diff, database.CurrentAccount); err != nil {
+		return err
+	}
+	paired := make([]bool, len(database.Triggers))
+	for _, change := range diff.TriggersModified {
+		if change.StatusOnly() {
+			continue
+		}
+		index := matchingDatabaseTrigger(database.Triggers, paired, change.Desired, semantics)
+		if index < 0 {
+			continue
+		}
+		current := database.Triggers[index]
+		if definer.Replace(current.Definer, database.CurrentAccount) != definer.Kept {
+			return fmt.Errorf("%w: cannot safely replace %s trigger %q with catalog definer %q as connected account %q. Connect as the trigger definer or leave the trigger and its firing order unchanged", ptaherr.ErrInvalidSchemaDiff, dialect, current.Name, current.Definer, database.CurrentAccount)
+		}
+	}
+	return nil
+}
+
+// A CREATE without the requested account executes with the deployer's
+// privileges. Check actual writes only, so comparing a dump with a synced
+// database stays possible.
+func validateSourceDefiners(diff *difftypes.SchemaDiff, account string) error {
+	check := func(kind, name, owner, security string) error {
+		if owner == "" || strings.EqualFold(security, "INVOKER") || definer.Replace(owner, account) == definer.Kept {
+			return nil
+		}
+		return fmt.Errorf("%w: cannot create %s %q with source DEFINER %q as connected account %q. The plan would run the body with the applying account's privileges. Apply the original SQL with its DEFINER clause or remove the clause to accept the change", ptaherr.ErrInvalidSchemaDiff, kind, name, owner, account)
+	}
+	for _, view := range diff.ViewsAdded {
+		if err := check("view", view.Name, view.SourceDefiner, view.Security); err != nil {
+			return err
+		}
+	}
+	for _, change := range diff.ViewsModified {
+		view := change.Desired
+		if err := check("view", view.Name, view.SourceDefiner, view.Security); err != nil {
+			return err
+		}
+	}
+	for _, ref := range diff.TriggersAdded {
+		if err := check("trigger", ref.Desired.Name, ref.Desired.SourceDefiner, ""); err != nil {
+			return err
+		}
+	}
+	for _, change := range diff.TriggersModified {
+		if err := check("trigger", change.Desired.Name, change.Desired.SourceDefiner, ""); err != nil {
+			return err
+		}
+	}
+	for _, fn := range diff.FunctionsAdded.Declarations() {
+		if err := check("routine", fn.Name, fn.SourceDefiner, fn.Security); err != nil {
+			return err
+		}
+	}
+	for _, change := range diff.FunctionsModified {
+		fn := change.Desired
+		if !mysqlroutine.AltersInPlace(change.Changes, fn.Security) {
+			if err := check("routine", fn.Name, fn.SourceDefiner, fn.Security); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

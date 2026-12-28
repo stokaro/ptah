@@ -33,7 +33,7 @@ func installProgramPolicy(root *cobra.Command) {
 		AllowConfigExecFlagName,
 		false,
 		"Allow running programs a project or test file names: an atlas.hcl data \"external\" or data \"external_schema\", "+
-			"a ptah.yaml external_schema, pre_up_hook or pre_down_hook, and a .test.hcl external step",
+			"a ptah.yaml external_schema, online_ddl.args, pre_up_hook or pre_down_hook, and a .test.hcl external step",
 	)
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		allowed, err := configExecAllowed(cmd)

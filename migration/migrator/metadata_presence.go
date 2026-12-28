@@ -643,10 +643,14 @@ func mysqlRelationReference(tokens []lexer.Token, index int) bool {
 }
 
 func mysqlDirectRelationReference(tokens []lexer.Token, index int) bool {
+	// UPDATE (t) and JOIN ((t)) introduce the same target as the bare name.
+	for index > 0 && tokens[index-1].MatchOperatorValue("(") {
+		index--
+	}
 	if index > 0 && matchesAnyKeyword(
 		tokens[index-1],
 		"FROM",
-		"JOIN",
+		"JOIN", "STRAIGHT_JOIN",
 		"INTO",
 		"REFERENCES",
 		"TRUNCATE",
@@ -677,7 +681,7 @@ func mysqlCommaContinuesRelationList(tokens []lexer.Token) bool {
 			depth++
 		case "(":
 			if depth == 0 {
-				return false
+				continue
 			}
 			depth--
 		}

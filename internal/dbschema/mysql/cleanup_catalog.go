@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -278,4 +279,41 @@ func (mysqlCleanupCatalog) ViewDepths(context.Context, dbreset.Querier, string) 
 // transaction, since its DDL commits implicitly.
 func (mysqlCleanupCatalog) LockRelations(context.Context, dbreset.Executor, []dbreset.Relation) error {
 	return nil
+}
+
+// CheckCleanupRelations guards a narrowed cleanup. A foreign key can stop
+// a later DROP after earlier drops committed. MySQL lets a DROP through
+// when a view still needs the table, leaving an unusable view.
+func (w *Writer) CheckCleanupRelations(ctx context.Context, q dbreset.Querier, selected []string) error {
+	query := `SELECT DISTINCT 'table', TABLE_NAME, REFERENCED_TABLE_NAME
+ FROM information_schema.KEY_COLUMN_USAGE
+ WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("REFERENCED_TABLE_SCHEMA", "DATABASE()")
+	if w.dialect == platform.MySQL && hasRoles(w.serverVersion) {
+		query += ` UNION ALL SELECT DISTINCT 'view', VIEW_NAME, TABLE_NAME
+ FROM information_schema.VIEW_TABLE_USAGE
+ WHERE ` + mysqlname.SameDatabase("VIEW_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()")
+	}
+	rows, err := q.QueryContext(ctx, query)
+	if err != nil {
+		return fmt.Errorf("read cleanup dependencies: %w", err)
+	}
+	defer rows.Close()
+	var blocked []string
+	for rows.Next() {
+		var kind, name, source string
+		if err := rows.Scan(&kind, &name, &source); err != nil {
+			return fmt.Errorf("read cleanup dependency: %w", err)
+		}
+		if slices.Contains(selected, source) && !slices.Contains(selected, name) {
+			blocked = append(blocked, fmt.Sprintf("%s %q depends on %s", kind, name, source))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read cleanup dependencies: %w", err)
+	}
+	if len(blocked) == 0 {
+		return nil
+	}
+	slices.Sort(blocked)
+	return fmt.Errorf("scoped cleanup would leave dependents behind: %s. Include the dependent objects or keep their sources", strings.Join(blocked, ", "))
 }

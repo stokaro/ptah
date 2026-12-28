@@ -489,6 +489,9 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	if err != nil {
 		return err
 	}
+	if err := onlineddl.AuthorizeConfig(cmd.Context(), projectCfg.OnlineDDL); err != nil {
+		return err
+	}
 	opts.featureRuntime, err = engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return err

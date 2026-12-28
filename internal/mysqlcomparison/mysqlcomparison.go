@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
@@ -96,7 +97,7 @@ func (Indexes) NeedsIndexKeyParts(index catalog.Index) bool {
 // line up with the declaration, and the shared comparison compares the names
 // it was read with.
 func (i Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
-	if methodChanged(desired, current, i.dialect) || desired.Comment != current.Comment {
+	if methodChanged(desired, current, i.dialect) || desired.Comment != current.Comment || !sameParser(desired.Facets, current.Facets) {
 		return false
 	}
 	if current.KeyPartsIncomplete {
@@ -416,4 +417,23 @@ func uniqueStringsPreserveOrder(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+func sameParser(desired, current schemaext.Facets) bool {
+	var want, have string
+	d, _, err := schemaext.FacetAs[*mysqlschema.DesiredIndex](desired, mysqlschema.IndexKind)
+	if err != nil {
+		return false
+	}
+	if d != nil {
+		want = d.Parser
+	}
+	o, _, err := schemaext.FacetAs[*mysqlschema.ObservedIndex](current, mysqlschema.IndexKind)
+	if err != nil {
+		return false
+	}
+	if o != nil {
+		have = o.Parser
+	}
+	return strings.EqualFold(want, have)
 }

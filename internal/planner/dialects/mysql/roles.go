@@ -91,8 +91,9 @@ func (p *Planner) planGrants(result []ast.Node, diff *difftypes.SchemaDiff) ([]a
 	result = p.grantPrivileges(result, diff, slices.Concat(added, p.columnGrantsDeniesTake(diff)))
 	spellings := newColumnSpellings(diff, p.targetDialect())
 	for _, grant := range diff.GrantOptionsAdded {
-		result = append(result, ast.NewGrantPrivilege(
-			grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege}).
+		node := ast.NewGrantPrivilege(grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege})
+		node.DatabasePattern = grant.DatabasePattern
+		result = append(result, node.
 			SetColumns(spellings.columns(grant)).
 			SetWithOption(true))
 	}
@@ -178,8 +179,9 @@ func (p *Planner) planRevokesFirst(result []ast.Node, diff *difftypes.SchemaDiff
 func (p *Planner) grantPrivileges(result []ast.Node, diff *difftypes.SchemaDiff, grants []difftypes.GrantRef) []ast.Node {
 	spellings := newColumnSpellings(diff, p.targetDialect())
 	for _, grant := range grants {
-		result = append(result, ast.NewGrantPrivilege(
-			grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege}).
+		node := ast.NewGrantPrivilege(grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege})
+		node.DatabasePattern = grant.DatabasePattern
+		result = append(result, node.
 			SetColumns(spellings.columns(grant)).
 			SetWithOption(grant.WithOption))
 	}
@@ -316,8 +318,9 @@ func (p *Planner) revokeGrants(result []ast.Node, diff *difftypes.SchemaDiff, dr
 		result = append(result, revoke)
 	}
 	for _, grant := range removed {
-		result = append(result, ast.NewRevokePrivilege(
-			grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege}).
+		node := ast.NewRevokePrivilege(grant.Role, grant.ObjectType, grant.ObjectName, []string{grant.Privilege})
+		node.DatabasePattern = grant.DatabasePattern
+		result = append(result, node.
 			SetColumns(spellings.columns(grant)).
 			SetGrantedBy(p.revokeGrantor(grant)))
 	}
@@ -593,6 +596,7 @@ func (p *Planner) grantOptionRevocations(refs []difftypes.GrantRef) []*ast.Revok
 	byObject := make(map[grantObject]*ast.RevokePrivilegeNode, len(refs))
 	for _, grant := range refs {
 		object := grantObject{
+			pattern:    grant.DatabasePattern,
 			role:       grant.Role,
 			objectType: grant.ObjectType,
 			objectName: grant.ObjectName,
@@ -618,6 +622,7 @@ func (p *Planner) grantOptionRevocations(refs []difftypes.GrantRef) []*ast.Revok
 			SetColumns(columns).
 			SetGrantOptionFor(true).
 			SetGrantedBy(p.revokeGrantor(grant))
+		node.DatabasePattern = grant.DatabasePattern
 		byObject[object] = node
 		nodes = append(nodes, node)
 	}
@@ -627,6 +632,7 @@ func (p *Planner) grantOptionRevocations(refs []difftypes.GrantRef) []*ast.Revok
 // grantObject is the grantee and object a grant option belongs to on MySQL and
 // MariaDB.
 type grantObject struct {
+	pattern    string
 	role       string
 	objectType string
 	objectName string

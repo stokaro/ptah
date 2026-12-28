@@ -14,14 +14,9 @@ import (
 // ColumnService is the comparison owner of [mysqlschema.ColumnSettingsKind]
 // on columns.
 //
-// It decides that no column settings change is planned: the declared
-// settings stay the effective declaration as written, nothing observed is
-// adopted into it, and no change or undecided diagnostic is reported. A
-// column that changes for another reason is rewritten with MODIFY COLUMN, and
-// that statement writes the declared settings; a column whose only difference
-// is its character set or its ON UPDATE clause keeps what it holds. Adopting
-// the observed character set would instead write the table's inherited one
-// into every such statement.
+// The column comparison records an ON UPDATE change in the same column
+// difference as a type change. Keep the requested settings intact so that
+// one MODIFY COLUMN writes both.
 type ColumnService struct{}
 
 // CompareFacets returns the declared settings unchanged, with no changes. It

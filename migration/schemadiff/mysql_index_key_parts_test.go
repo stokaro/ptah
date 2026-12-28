@@ -127,3 +127,24 @@ func TestCompare_PrimaryKeyDeclaredOnColumnAndAsConstraint(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLExpressionKeyGrouping(t *testing.T) {
+	for _, test := range []struct {
+		name, declared, held string
+		count                int
+	}{
+		{"nested multiplication", "a + b * 2", "(`a` + (`b` * 2))", 0},
+		{"case", "CASE WHEN a>1 THEN b ELSE NULL END", "(case when (`a` > 1) then `b` else NULL end)", 0},
+		{"cast", "CAST(a->>'$.x' AS CHAR(20))", "cast(json_unquote(json_extract(`a`,_utf8mb4'$.x')) as char(20) charset utf8mb4)", 0},
+		{"path", "CAST(a->>'$.x' AS CHAR(20))", "cast(json_unquote(json_extract(`a`,_utf8mb4'$.y')) as char(20) charset utf8mb4)", 1},
+		{"length", "CAST(a AS CHAR(20))", "cast(`a` as char(21) charset utf8mb4)", 1},
+		{"literal", "IF(a=1,b,NULL)", "if((`a` = 2),`b`,NULL)", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := compareForDialect(platform.MySQL, mysqlKeyedTable(schemamodel.IndexPart{Expr: test.declared}), liveMySQLKeyedTable(catalog.IndexPart{Expr: test.held}))
+			c.Assert(diff.IndexesAdded, qt.HasLen, test.count)
+			c.Assert(diff.IndexesRemoved, qt.HasLen, test.count)
+		})
+	}
+}

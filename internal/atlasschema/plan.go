@@ -115,6 +115,10 @@ type PlanStatement struct {
 // state they were computed against, so a stale plan is detectable before
 // execution.
 type PlanFile struct {
+	// HCLMigration keeps the exact SQL until the target session determines
+	// which quotes a backslash escapes. Joining a provisional split loses
+	// semicolons and whitespace inside quoted values.
+	HCLMigration string `json:"-"`
 	// Provider records the provider release and the target facts the plan
 	// binds to. It is required when a plan targets an executable provider.
 	Provider        *PlanProviderBinding `json:"provider,omitempty"`
@@ -846,6 +850,7 @@ func (p PlanFile) withStatementsFromSQL(ctx context.Context, runtime safety.Runt
 	// Keeping positional notes too would duplicate them or attach them to
 	// a different statement after the edit.
 	p.Annotations = nil
+	p.HCLMigration = ""
 	statements, destructive, err := classifyPlanStatements(ctx, runtime, splitPlanStatements(sqlText, p.Dialect, caps), p.Dialect, nil, nil, nil)
 	if err != nil {
 		return PlanFile{}, err
@@ -996,6 +1001,9 @@ func (p PlanFile) HasChanges() bool {
 // statement, because that is where they were written and where every reader
 // that honors one looks; see plandirective.go.
 func (p PlanFile) SQL() string {
+	if p.HCLMigration != "" {
+		return p.HCLMigration
+	}
 	return annotatedSQL(p.Dialect, p.StatementSQL(), p.Annotations)
 }
 

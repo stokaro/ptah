@@ -69,6 +69,7 @@ type Parser struct {
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
+	sourceDefiners  map[ast.Node]string
 	// columnStarts records where a CREATE TABLE column declaration begins.
 	columnStarts map[*ast.ColumnNode]int
 	// columnTypeStarts is where the type of each column definition begins in
@@ -417,6 +418,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 			statements.Statements = append(statements.Statements, stmt)
 		}
 		p.recordStatementStarts(statements.Statements[read:], start)
+		p.recordSourceDefiner(statements.Statements[read:], start)
 		if err := p.carrySessionMode(statements.Statements[read:], start); err != nil {
 			return nil, err
 		}

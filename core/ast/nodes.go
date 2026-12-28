@@ -3474,6 +3474,9 @@ func (n *AlterRoleNode) Accept(visitor Visitor) error { return visitor.VisitNode
 
 // GrantPrivilegeNode represents a PostgreSQL GRANT statement.
 type GrantPrivilegeNode struct {
+	// DatabasePattern is the exact MySQL database-level grant spelling
+	// to preserve when it differs from an escaped literal identifier.
+	DatabasePattern string
 	// DatabasePath binds the target to the database captured by a live plan.
 	// Empty means that rendering has no database binding.
 	DatabasePath string
@@ -3542,6 +3545,9 @@ func (n *GrantPrivilegeNode) Accept(visitor Visitor) error { return visitor.Visi
 
 // RevokePrivilegeNode represents a REVOKE statement.
 type RevokePrivilegeNode struct {
+	// DatabasePattern is the exact MySQL database-level grant spelling
+	// to preserve when it differs from an escaped literal identifier.
+	DatabasePattern string
 	// DatabasePath is the captured target database; see [GrantPrivilegeNode.DatabasePath].
 	DatabasePath string
 	// Role is the role losing the privilege.

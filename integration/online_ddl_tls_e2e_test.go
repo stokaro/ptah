@@ -127,3 +127,26 @@ func checkToolRecords(c *qt.C, logs string, structured bool) {
 		}
 	}
 }
+
+func TestMigrationsUpRefreshesMySQLRowEstimate(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLScratch(c)
+	database, target := scratch.builtAs(c, "online_count", "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY,n INT); INSERT INTO users(n) VALUES (1),(2),(3),(4); ANALYZE TABLE users;")
+	var cached int64
+	c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='users'", database).Scan(&cached), qt.IsNil)
+	for range 14 {
+		_, err := scratch.admin.ExecContext(c.Context(), "INSERT INTO `"+database+"`.users(n) SELECT n FROM `"+database+"`.users")
+		c.Assert(err, qt.IsNil)
+	}
+	started := installOnlineDDLTool(c, "gh-ost")
+	config := filepath.Join(c.TempDir(), "ptah.yaml")
+	c.Assert(os.WriteFile(config, []byte("online_ddl:\n  tool: ghost\n  threshold_rows: 1000\n  fallback: error\n"), 0o600), qt.IsNil)
+	dir := runnerMigrations(c, map[string]string{
+		"0000000001_bio.up.sql":   "-- +ptah no_transaction\nALTER TABLE users ADD COLUMN bio TEXT;\n",
+		"0000000001_bio.down.sql": "ALTER TABLE users DROP COLUMN bio;\n",
+	})
+	got := migrationsUp(c, dir, target, "--config", config)
+	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", got.Stdout, got.Stderr))
+	_, err := os.Stat(started)
+	c.Assert(err, qt.IsNil, qt.Commentf("cached rows %d", cached))
+}

@@ -48,9 +48,12 @@ func mariaDBColumnCheckChange(
 	}
 
 	tableDiff := mariaDBCheckTableDiff(desired, database, diff, declared, observed, dialect, semantics)
-	for _, removed := range tableDiff.ColumnsRemoved {
+	for i, removed := range tableDiff.ColumnsRemoved {
 		if semantics.ColumnIdentityKey(removed.Name) == semantics.ColumnIdentityKey(current.ColumnName) {
-			return true // Dropping the column also drops its CHECK.
+			// The DROP carries the CHECK with it. Its inverse must restore
+			// that check too, including the one a JSON declaration implies.
+			tableDiff.ColumnsRemoved[i].Check = checkClauseText(current)
+			return true
 		}
 	}
 	var field schemamodel.Field

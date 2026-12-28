@@ -19,6 +19,7 @@ import (
 	digest "github.com/opencontainers/go-digest"
 	"github.com/zclconf/go-cty/cty"
 
+	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/atlasreport"
@@ -179,6 +180,7 @@ func decodePlanHCL(ctx context.Context, runtime safety.Runtime, contents []byte,
 	}
 	plan := PlanFile{
 		Name:            block.Labels[0],
+		HCLMigration:    attributes["migration"],
 		FromFingerprint: attributes["from"],
 		ToFingerprint:   attributes["to"],
 		Statements:      statements,
@@ -468,4 +470,20 @@ func validateHCLHeredocLine(line string) error {
 
 func firstAttributeName(attributes hclsyntax.Attributes) string {
 	return slices.Min(slices.Collect(maps.Keys(attributes)))
+}
+
+// ForPlanSession reads an Atlas migration with the target's quoting rules.
+// Native files already record individual statements.
+func (p PlanFile) ForPlanSession(ctx context.Context, runtime safety.Runtime, info catalog.ServerInfo) (PlanFile, error) {
+	if p.HCLMigration == "" {
+		return p, nil
+	}
+	raw := splitPlanStatements(p.HCLMigration, info.Dialect, info.Capabilities)
+	statements, destructive, err := classifyPlanStatements(ctx, runtime, raw, info.Dialect, nil, nil, nil)
+	if err != nil {
+		return PlanFile{}, err
+	}
+	p.Statements, p.Destructive = statements, destructive
+	p.HCLMigration = ""
+	return p, validatePlanHCL(p)
 }

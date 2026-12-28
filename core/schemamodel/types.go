@@ -957,6 +957,10 @@ func (e Enum) QualifiedName() string {
 //	END;
 //	$$ LANGUAGE plpgsql SECURITY DEFINER;
 type Function struct {
+	// SourceDefiner records an explicit account in a MySQL SQL source so
+	// planning can refuse a change of execution privileges.
+	SourceDefiner string `json:"-"`
+
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Name of the Go struct this function is associated with
@@ -1120,6 +1124,10 @@ func (s Sequence) QualifiedName() string {
 //	//ptah:schema:view name="active_users" body="SELECT * FROM users WHERE deleted_at IS NULL" with_check="false"
 //	type User struct{}
 type View struct {
+	// SourceDefiner records an explicit account in a MySQL SQL source so
+	// planning can refuse a change of execution privileges.
+	SourceDefiner string `json:"-"`
+
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Name of the Go struct this view is associated with
@@ -1240,6 +1248,10 @@ type MaterializedView struct {
 //	//ptah:schema:trigger name="set_updated_at" table="users" timing="BEFORE" event="UPDATE" for="ROW" body="NEW.updated_at = NOW(); RETURN NEW;"
 //	type User struct{}
 type Trigger struct {
+	// SourceDefiner records an explicit account in a MySQL SQL source so
+	// planning can refuse a change of execution privileges.
+	SourceDefiner string `json:"-"`
+
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Name of the Go struct this trigger is associated with

@@ -24,6 +24,8 @@ func TestMySQLStorageEngineSelection_Selected(t *testing.T) {
 	}{
 		{name: "create table", statement: "CREATE TABLE jobs (id BIGINT) ENGINE=MyISAM", want: "MyISAM"},
 		{name: "alter table", statement: "ALTER TABLE jobs ENGINE = InnoDB", want: "InnoDB"},
+		{name: "after comment", statement: "ALTER TABLE jobs COMMENT='note' ENGINE = MyISAM", want: "MyISAM"},
+		{name: "after charset", statement: "ALTER TABLE jobs DEFAULT CHARSET utf8mb4 ENGINE MyISAM", want: "MyISAM"},
 		{name: "alter table without equals", statement: "ALTER TABLE jobs ENGINE MyISAM", want: "MyISAM"},
 		{name: "MariaDB alter table storage engine", statement: "ALTER TABLE jobs STORAGE ENGINE=MyISAM", want: "MyISAM"},
 		{name: "MariaDB alter table default storage engine", statement: "ALTER TABLE jobs STORAGE ENGINE=DEFAULT", want: "DEFAULT"},
@@ -884,4 +886,18 @@ func TestMigrationExecutionProgress_RolledBackMySQLBody(t *testing.T) {
 	c.Assert(progress.Applied, qt.Equals, 0)
 	c.Assert(progress.Total, qt.Equals, 3)
 	c.Assert(progress.FailedIndex, qt.Equals, 2)
+}
+
+func TestMySQLIndirectTargets(t *testing.T) {
+	for _, statement := range []string{"UPDATE a STRAIGHT_JOIN b SET b.x=1", "UPDATE (b) SET x=1", "UPDATE ((app.b)) SET x=1", "UPDATE (a,b) SET b.x=1"} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(mysqlReferencesNamedRelation(significantSQLTokens(statement, "mysql"), "app", "app", "b"), qt.IsTrue)
+		})
+	}
+}
+func TestMySQLConversionLockParents(t *testing.T) {
+	c := qt.New(t)
+	sql := "ALTER TABLE prices MODIFY amount decimal(8,1), ADD CONSTRAINT fk1 FOREIGN KEY (pid) REFERENCES parent(id), ADD FOREIGN KEY (tid) REFERENCES `app`.`tenant`(id)"
+	c.Assert(referencedTables(sql, "mysql"), qt.DeepEquals, []string{"parent", "app.tenant"})
 }

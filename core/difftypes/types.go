@@ -4367,6 +4367,9 @@ type RoleMembershipChange struct {
 
 // GrantRef identifies one PostgreSQL privilege grant.
 type GrantRef struct {
+	// DatabasePattern is an exact database grant spelling for a target
+	// with literal grant names or a revoke of an existing pattern.
+	DatabasePattern string `json:"-"`
 	// Role is the role receiving or losing the privilege.
 	Role string `json:"role"`
 

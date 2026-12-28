@@ -214,3 +214,14 @@ func TestSchemaValidateRefusesUnknownTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestSchemaValidateNoSkippedMySQLDefiner(t *testing.T) {
+	c := qt.New(t)
+	file := writeSchemaSQLFile(c, t.TempDir(), "schema.sql", "CREATE TABLE t(n int); CREATE DEFINER='app'@'%' VIEW v AS SELECT n FROM t; CREATE DEFINER='app'@'%' PROCEDURE p() SELECT 1; CREATE DEFINER='app'@'%' TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1;")
+	out, code := validateExitCode(c, "--schema-file", file, "--dialect", "mysql", "--no-skipped")
+	c.Assert(code, qt.Equals, 1, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "app@%")
+	c.Assert(out, qt.Contains, "routine")
+	c.Assert(out, qt.Contains, "view")
+	c.Assert(out, qt.Contains, "trigger")
+}

@@ -720,6 +720,8 @@ A project file can name a program that Ptah would start on your machine:
 - an `atlas.hcl` `data "external"` or `data "external_schema"`, including one
   that a `data "composite_schema"` part or a `local` reaches;
 - a `ptah.yaml` `external_schema` block;
+- `ptah.yaml` `online_ddl.args`, because tool options can start a program.
+  Selecting a built-in tool by name without extra arguments needs no permission;
 - a `ptah.yaml` `migration.pre_up_hook` or `migration.pre_down_hook`, which
   runs through the shell;
 - an `external` step in a `.test.hcl` case.

@@ -910,7 +910,8 @@ engine:
   waits for the first to commit.
 - MySQL and MariaDB take `LOCK TABLES ... WRITE` around the converting
   statement alone, because a session that holds it reaches no other table. One
-  statement locks every table it converts, since a second `LOCK TABLES`
+  statement locks every table it converts and the parent tables its
+  `REFERENCES` clauses name, since a second `LOCK TABLES`
   releases the locks of the first.
 - CockroachDB, YugabyteDB and ClickHouse have no such lock. The check is
   evaluated again right before the statement without one, and the run warns

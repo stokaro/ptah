@@ -216,7 +216,7 @@ func (d *databaseRows) patternGrants(databases []string) []catalog.WideGrant {
 	for _, database := range databases {
 		for _, role := range slices.Sorted(maps.Keys(d.held)) {
 			for _, name := range slices.Sorted(maps.Keys(d.held[role])) {
-				if same.Same(name, database) || !d.options.RoleRowReaches(name, database) {
+				if same.Same(name, database) || (!d.options.LiteralDatabaseNames && same.Same(name, mysqlgrants.DatabasePattern(database))) || !d.options.RoleRowReaches(name, database) {
 					continue
 				}
 				for _, privilege := range d.held[role][name] {

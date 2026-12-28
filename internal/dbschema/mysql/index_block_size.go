@@ -42,9 +42,15 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 		return make(map[string]schemaext.Facets), nil
 	}
 	scope := readscope.Read{Dialect: dialect, Current: current}
+	fulltext := make(map[string]bool)
+	for _, index := range schema.Indexes {
+		if strings.EqualFold(index.Method, "FULLTEXT") {
+			fulltext[index.TableName] = true
+		}
+	}
 	var keeping []catalog.Table
 	for _, table := range schema.Tables {
-		if mysqlindex.KeepsBlockSize(dialect, table.RowFormat) {
+		if fulltext[table.Name] || mysqlindex.KeepsBlockSize(dialect, table.RowFormat) {
 			keeping = append(keeping, table)
 			scope.Objects = append(scope.Objects, readscope.Object{Kind: readscope.Tables, Schema: cmp.Or(table.Schema, dbName), Name: table.Name})
 		}
@@ -56,17 +62,22 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 		known[indexKey{table: index.TableName, index: index.Name}] = true
 	}
 	sizes := make(map[indexKey]uint64)
+	parsers := make(map[indexKey]string)
 	for position, table := range keeping {
 		if !kept[position] {
 			continue
 		}
-		retained[table.Name] = true
+		retained[table.Name] = mysqlindex.KeepsBlockSize(dialect, table.RowFormat)
 		var name, ddl string
 		query := "SHOW CREATE TABLE `" + strings.ReplaceAll(dbName, "`", "``") + "`.`" + strings.ReplaceAll(table.Name, "`", "``") + "`"
 		if err := r.db.QueryRowContext(ctx, query).Scan(&name, &ddl); err != nil {
 			return nil, fmt.Errorf("table %q: %w", table.Name, err)
 		}
-		read, err := mysqlindex.BlockSizes(ddl)
+		plugins := make(map[string]string)
+		read, err := mysqlindex.ReadIndexOptions(ddl, plugins)
+		for index, parser := range plugins {
+			parsers[indexKey{table: table.Name, index: index}] = parser
+		}
 		if err != nil {
 			return nil, fmt.Errorf("table %q: %w", table.Name, err)
 		}
@@ -81,6 +92,11 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 	primary := make(map[string]schemaext.Facets)
 	for i := range schema.Indexes {
 		index := &schema.Indexes[i]
+		if parser := parsers[indexKey{table: index.TableName, index: index.Name}]; parser != "" {
+			if index.Facets, err = mysqlschema.WithObservedParser(index.Facets, parser); err != nil {
+				return nil, fmt.Errorf("read FULLTEXT index %q: %w", index.Name, err)
+			}
+		}
 		observed := mysqlschema.ObservedIndexBlockSize{
 			KeyBlockSize: sizes[indexKey{table: index.TableName, index: index.Name}], Retained: retained[index.TableName],
 		}

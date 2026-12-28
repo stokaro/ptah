@@ -113,15 +113,14 @@ func (p Privileges) union(other Privileges) Privileges {
 }
 
 func (p Privileges) intersect(other Privileges) Privileges {
-	switch {
-	case p.all:
-		return other
-	case other.all:
-		return p
+	// ALL covers every privilege except the grant option. Iterate the
+	// explicit set and require that option on both sides.
+	if p.all {
+		p, other = other, p
 	}
-	common := Privileges{named: make(map[string]struct{}, len(p.named))}
+	common := Privileges{all: p.all && other.all, named: make(map[string]struct{}, len(p.named))}
 	for name := range p.named {
-		if _, held := other.named[name]; held {
+		if _, held := other.named[name]; held || (other.all && name != grantOption) {
 			common.named[name] = struct{}{}
 		}
 	}
@@ -637,3 +636,13 @@ func (s *lineScanner) scope(parsed *row) bool {
 	}
 	return true
 }
+
+// DatabasePattern spells one literal database in a database-level GRANT.
+// Backticks quote identifiers but do not neutralize LIKE metacharacters.
+func DatabasePattern(name string) string {
+	return strings.NewReplacer(`\`, `\\`, "_", `\_`, "%", `\%`).Replace(name)
+}
+
+// LiteralDatabaseNames reports whether the session treats database grant
+// names as literal identifiers under partial_revokes.
+func (g Grants) LiteralDatabaseNames() bool { return g.options.LiteralDatabaseNames }

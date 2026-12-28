@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
+	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/renderdiag"
 )
 
@@ -170,7 +171,7 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if err := r.refuseColumnPrivileges("GRANT", node.ObjectType, node.ObjectName, node.Privileges, node.Columns); err != nil {
 		return err
 	}
-	target, err := r.grantTarget("GRANT", node.ObjectType, node.ObjectName, node.Arguments, node.Privileges)
+	target, err := r.grantTarget("GRANT", node.ObjectType, node.ObjectName, node.Arguments, node.Privileges, node.DatabasePattern)
 	if err != nil {
 		return err
 	}
@@ -213,7 +214,7 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 			return err
 		}
 	}
-	target, err := r.grantTarget("REVOKE", node.ObjectType, node.ObjectName, node.Arguments, node.Privileges)
+	target, err := r.grantTarget("REVOKE", node.ObjectType, node.ObjectName, node.Arguments, node.Privileges, node.DatabasePattern)
 	if err != nil {
 		return err
 	}
@@ -306,13 +307,16 @@ func unsupportedRoleAttribute(node *ast.CreateRoleNode) string {
 // MariaDB 11.8.9 and 12.3.3, `GRANT INSERT ON * TO r` writes the row of that
 // database to mysql.db, and fails with ERROR 1046 where no database is
 // selected.
-func grantScope(objectType, objectName string) string {
+func grantScope(objectType, objectName, pattern string) string {
 	kind := strings.ToUpper(strings.TrimSpace(objectType))
 	if kind == "DATABASE" && objectName == "" {
 		return "*"
 	}
 	if kind == "SCHEMA" || kind == "DATABASE" {
-		return escapeIdentifier(objectName) + ".*"
+		if pattern == "" {
+			pattern = mysqlgrants.DatabasePattern(objectName)
+		}
+		return escapeIdentifier(pattern) + ".*"
 	}
 	return escapeQualifiedIdentifier(objectName)
 }

@@ -505,6 +505,22 @@ rather than silently discarding it. See
 [API schema export](site/src/content/docs/schema/export.mdx) for complete
 contract semantics and YAML/Go equivalents.
 
+On MySQL and MariaDB, routine blocks accept `deterministic` and `data_access`
+(such as `NO_SQL` or `"READS SQL DATA"`). Procedure arguments accept `mode`
+(`IN`, `OUT`, or `INOUT`) and `charset`. Use `params` for arguments with a
+default. A trigger can name its neighbor with `follows` or `precedes`.
+Inspection writes the order with `follows` and warns when HCL omits the
+stored `sql_mode`.
+
+`collation` and `collate` name the same setting on a schema, table, or
+column. `enforced = false` disables a check on a target that supports it.
+A column can declare `default "df_count" { as = 3 }` to name its default
+constraint on SQL Server. Ptah fits derived check names to the target's
+identifier limit and reserves room for a number when names collide.
+
+Use a literal account name or a `role` reference in `to`, `from`, and
+`member_of`. A `user` traversal cannot identify a managed role.
+
 Function, view, materialized-view, and trigger bodies remain raw SQL strings.
 Go annotation export emits them as opaque HCL text and reports a warning for
 each body because Ptah does not structurally parse dialect-specific SQL
