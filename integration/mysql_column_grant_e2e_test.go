@@ -106,6 +106,17 @@ func (r columnGrantRun) apply(c *qt.C, desired string, args ...string) clirun.Re
 // ends.
 func (r columnGrantRun) member(c *qt.C) *sql.Conn {
 	c.Helper()
+	conn := r.activeMember(c)
+	_, err := conn.ExecContext(c.Context(), "USE `"+r.database+"`")
+	c.Assert(err, qt.IsNil)
+	return conn
+}
+
+// activeMember runs with the role active, before selecting a default
+// database. On MySQL 8.0.46 an escaped database grant through a role
+// permits qualified SELECT even when USE refuses the database.
+func (r columnGrantRun) activeMember(c *qt.C) *sql.Conn {
+	c.Helper()
 	user := r.role + "_u"
 	// #nosec G202 -- the user, the role and the password are names this test generates.
 	_, err := r.scratch.admin.ExecContext(c.Context(), "CREATE USER "+user+" IDENTIFIED BY 'ptah_member_pw'")
@@ -128,8 +139,6 @@ func (r columnGrantRun) member(c *qt.C) *sql.Conn {
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(conn.Close(), qt.IsNil) })
 	_, err = conn.ExecContext(c.Context(), "SET ROLE "+r.role)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(c.Context(), "USE `"+r.database+"`")
 	c.Assert(err, qt.IsNil)
 	return conn
 }
