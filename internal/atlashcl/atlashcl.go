@@ -258,6 +258,9 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
 	p.resolveTriggerExecuteFunctions()
+	if err := p.applyTriggerOrder(); err != nil {
+		return nil, err
+	}
 	// After the walk, because a name a later block declares is taken too, and
 	// before the redeclaration check, which would refuse the derived name as a
 	// second declaration of the one it repeats.
@@ -396,6 +399,7 @@ func projectFileError(filename string, block *hclsyntax.Block) error {
 }
 
 type parser struct {
+	triggerOrder []triggerOrder
 	// roleExternal records both declarations so a managed block cannot
 	// override an external reference, in either document order.
 	roleExternal map[string]bool
@@ -615,7 +619,7 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 		Name:    name,
 		Comment: p.optionalString(block.Body.Attributes["comment"]),
 		Charset: p.optionalString(block.Body.Attributes["charset"]),
-		Collate: p.optionalString(block.Body.Attributes["collate"]),
+		Collate: firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
 	})
 	return nil
 }
@@ -738,7 +742,7 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		APIName:     apiName,
 		APINames:    apiNames,
 		Engine:      p.optionalString(block.Body.Attributes["engine"]),
-		Collate:     p.optionalString(block.Body.Attributes["collate"]),
+		Collate:     firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
 		Comment:     p.optionalString(block.Body.Attributes["comment"]),
 		Checks:      checks,
 		CustomSQL:   customSQL,
@@ -1004,12 +1008,25 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		Check:               p.optionalSQLExpression(block.Body.Attributes["check"]),
 		CheckName:           p.optionalString(block.Body.Attributes["check_name"]),
 		IdentityOptions:     identity.options,
-		Collate:             p.optionalString(block.Body.Attributes["collate"]),
+		Collate:             firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
 		Comment:             p.optionalString(block.Body.Attributes["comment"]),
 		Overrides:           overrides,
 	}
 	if attr := block.Body.Attributes["default"]; attr != nil {
 		p.setDefault(&field, attr)
+	}
+	for _, child := range block.Body.Blocks {
+		if child.Type != "default" {
+			continue
+		}
+		if len(child.Labels) != 1 || child.Labels[0] == "" || len(child.Body.Attributes) != 1 || child.Body.Attributes["as"] == nil || len(child.Body.Blocks) != 0 {
+			return schemamodel.Field{}, p.blockError(child, "named default requires one label and an as attribute")
+		}
+		if block.Body.Attributes["default"] != nil || field.DefaultConstraintName != "" {
+			return schemamodel.Field{}, p.blockError(child, "column cannot declare more than one default")
+		}
+		field.DefaultConstraintName = child.Labels[0]
+		p.setDefault(&field, child.Body.Attributes["as"])
 	}
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
@@ -2029,6 +2046,16 @@ func (p *parser) parseCheck(
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	if attr := block.Body.Attributes["enforced"]; attr != nil {
+		if block.Body.Attributes["disabled"] != nil {
+			return schemamodel.Constraint{}, p.attributeError(attr, "cannot combine disabled and enforced")
+		}
+		enforced, err := p.optionalBool(block, "enforced", "check", true)
+		if err != nil {
+			return schemamodel.Constraint{}, err
+		}
+		disabled = !enforced
+	}
 	// An unlabeled block takes a name Ptah derives, so a CHECK the server
 	// named for the same condition answers for it. Taken as written, the name
 	// renames a CHECK the server named, and a description of a SQL Server
@@ -2092,9 +2119,9 @@ func (p *parser) numberUnlabeledChecks() {
 		}
 		used := taken[strings.ToLower(tableSchema(constraint.Table))]
 		leaf := tableLeaf(constraint.Table)
-		name := constraint.Name
+		name := schemaprep.FitCheckName(constraint.Name, "", p.dialect)
 		for ordinal := 2; used[strings.ToLower(name)]; ordinal++ {
-			name = fmt.Sprintf("%s_check_%d", leaf, ordinal)
+			name = schemaprep.FitCheckName(leaf+"_check", fmt.Sprintf("_%d", ordinal), p.dialect)
 		}
 		take(constraint.Table, name)
 		p.db.Constraints[i].Name = name
@@ -2163,14 +2190,18 @@ func (p *parser) parseColumnRefsAttr(block *hclsyntax.Block, attrName string) ([
 }
 
 func (p *parser) rejectUnsupportedSchemaBody(block *hclsyntax.Block) error {
+	if attr := block.Body.Attributes["collation"]; attr != nil && block.Body.Attributes["collate"] != nil {
+		return p.attributeError(attr, "cannot combine collate and collation")
+	}
 	if err := p.rejectNestedBlocks(block, "schema"); err != nil {
 		return err
 	}
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
-		"name":    true,
-		"comment": true,
-		"charset": true,
-		"collate": true,
+		"name":      true,
+		"comment":   true,
+		"charset":   true,
+		"collate":   true,
+		"collation": true,
 	}, "schema")
 }
 
@@ -2186,6 +2217,9 @@ func (p *parser) rejectUnsupportedEnumAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
+	if attr := block.Body.Attributes["collation"]; attr != nil && block.Body.Attributes["collate"] != nil {
+		return p.attributeError(attr, "cannot combine collate and collation")
+	}
 	allowed := map[string]bool{
 		"schema":         true,
 		renameAttribute:  true,
@@ -2197,6 +2231,7 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 		"auto_increment": true,
 		"charset":        true,
 		"collate":        true,
+		"collation":      true,
 		"strict":         true,
 		"without_rowid":  true,
 		"depends_on":     true,
@@ -2234,6 +2269,9 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 // the owner of column attributes reads. An owner attribute named as one of
 // this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
+	if attr := block.Body.Attributes["collation"]; attr != nil && block.Body.Attributes["collate"] != nil {
+		return p.attributeError(attr, "cannot combine collate and collation")
+	}
 	supported := columnAttributeNames()
 	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
 		for _, attribute := range shape.Block.Attributes {
@@ -2270,6 +2308,7 @@ func columnAttributeNames() map[string]bool {
 		"as":             true,
 		"charset":        true,
 		"collate":        true,
+		"collation":      true,
 		"comment":        true,
 		"unsigned":       true,
 	}
@@ -2401,6 +2440,7 @@ func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
 		// A CHECK SQL Server keeps and does not check; see the same
 		// attribute on foreign_key.
 		"disabled": true,
+		"enforced": true,
 	}, "check")
 }
 
@@ -2440,7 +2480,7 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 func (p *parser) rejectUnsupportedColumnBlocks(block *hclsyntax.Block) error {
 	for _, nested := range block.Body.Blocks {
 		switch nested.Type {
-		case "as", "identity", "platform":
+		case "as", "identity", "platform", "default":
 			continue
 		default:
 			if err := p.rejectUnsupportedBlock(nested, "column"); err != nil {

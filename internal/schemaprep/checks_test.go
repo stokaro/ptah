@@ -1,6 +1,7 @@
 package schemaprep_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -194,4 +195,33 @@ func TestTableCheckConstraints_NumberedPastColumnChecks(t *testing.T) {
 			c.Assert(got[0].Name, qt.Equals, test.want)
 		})
 	}
+}
+
+func TestCheckNamesWithinLimit(t *testing.T) {
+	tests := []struct {
+		dialect string
+		limit   int
+	}{
+		{"postgres", 63}, {"mysql", 64}, {"sqlserver", 128},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			base := strings.Repeat("a", test.limit-4)
+			table := schemamodel.Table{Name: base, StructName: "T", Checks: []string{"n>0", "n<3"}}
+			got := schemaprep.TableCheckConstraints(table, nil, nil, test.dialect)
+			c.Assert(got, qt.HasLen, 2)
+			c.Assert(got[0].Name, qt.Equals, base+"_che")
+			c.Assert(got[1].Name, qt.Equals, base+"_ch1")
+		})
+	}
+}
+func TestColumnCheckNameWithinSQLServerLimit(t *testing.T) {
+	c := qt.New(t)
+	table := schemamodel.Table{Name: strings.Repeat("a", 125), StructName: "T"}
+	fields := []schemamodel.Field{{StructName: "T", Name: "first", Check: "first>0"}, {StructName: "T", Name: "final", Check: "final>0"}}
+	got := schemaprep.ColumnCheckNames(table, fields, nil, "sqlserver")
+	c.Assert(got["first"], qt.HasLen, 128)
+	c.Assert(got["final"], qt.HasLen, 128)
+	c.Assert(got["first"], qt.Not(qt.Equals), got["final"])
 }
