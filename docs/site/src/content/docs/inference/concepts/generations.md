@@ -114,8 +114,15 @@ freshness check a rollback rests on.
 
 ## The pointer
 
-Ptah records which generation queries should read, per target table. `cutover`
-moves that pointer; `rollback` moves it back.
+Each target table has one pointer to the generation its queries read.
+`cutover` moves that pointer and `rollback` moves it back.
+
+Use a separate target table for each independent embedding. For example,
+if you search titles and bodies separately, give each search its own target
+table. Different columns on one table hold successive generations of the
+same embedding. Keep the specification name, source table, filter, key
+fields, and input fields the same across those generations. Field order
+matters. You can change the model and the target column.
 
 Moving the pointer changes nothing about your application on its own. Your
 queries name a column, and it is up to you to read the active one — see

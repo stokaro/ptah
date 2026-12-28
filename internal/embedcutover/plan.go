@@ -323,6 +323,9 @@ type Policy struct {
 type Observed struct {
 	// ActivePointer is the generation queries read right now.
 	ActivePointer string
+	// DifferentEmbedding means the table serves an independent corpus
+	// whose queries still need the active generation.
+	DifferentEmbedding bool
 	// ConsistencyWatermark is how far the run's completion proof reaches now.
 	ConsistencyWatermark string
 	// IndexReady reports the index as the catalog reports it now.

@@ -95,6 +95,10 @@ func decideState(plan Plan, policy Policy, observed Observed) Decision {
 	if plan.Generation != "" && plan.Generation == observed.ActivePointer {
 		decision.refusef("queries already read generation %s", plan.Generation)
 	}
+	if observed.DifferentEmbedding {
+		decision.refusef("Ptah supports one embedding per target table. "+
+			"Generation %s has a different name or source. Use a separate target table", observed.ActivePointer)
+	}
 	decideEvidence(&decision, plan, policy)
 	decideDrift(&decision, plan, observed)
 	decideStaleness(&decision, plan, policy, observed)

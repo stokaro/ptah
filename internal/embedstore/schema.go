@@ -196,7 +196,7 @@ func EventFields() []schemamodel.Field {
 func pointerTable() schemamodel.Table {
 	return schemamodel.Table{
 		StructName: PointerTable, Name: PointerTable,
-		Comment: "which generation each target column's queries read",
+		Comment: "which generation each target table's queries read",
 	}
 }
 

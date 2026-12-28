@@ -433,7 +433,9 @@ they do. See [Run in Kubernetes](../../guides/run-in-kubernetes/).
 
 Makes the new generation the one queries read. A repeated cutover to the
 active generation is refused. It preserves the previous generation and both
-maintenance windows.
+maintenance windows. For a replacement, keep the same specification name,
+source table, filter, ordered key fields, and ordered input fields.
+[Each target table serves one embedding](../../concepts/generations/#the-pointer).
 
 | Flag | Meaning |
 | --- | --- |
