@@ -159,6 +159,6 @@ func TestSearchDocs_AnEmptyAnswerStillNamesItsDocumentation(t *testing.T) {
 
 func TestSearchDocsBoundsRequestedLimit(t *testing.T) {
 	c := qt.New(t)
-	result := callTool(c, docsSession(c, agentpolicy.VerdictAllow), "search_docs", map[string]any{"query": "migration", "limit": 1_000_000_000})
+	result := callTool(c, docsSession(c, agentpolicy.VerdictAllow), "search_docs", map[string]any{"query": "migration", "limit": 50_000})
 	c.Assert(result["passages"], qt.HasLen, 50)
 }

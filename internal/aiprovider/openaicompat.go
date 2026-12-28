@@ -350,16 +350,16 @@ func (p *OpenAICompatible) Probe(ctx context.Context) (Probe, error) {
 }
 
 // checkToolCall reports a provider cutoff even when a partial call arrived.
-func (probe *Probe) checkToolCall(answer *Response) {
+func (p *Probe) checkToolCall(answer *Response) {
 	switch answer.StopReason {
 	case StopMaxTokens:
-		probe.Notes = append(probe.Notes, "the provider cut off the tool-calling check at its output limit")
+		p.Notes = append(p.Notes, "the provider cut off the tool-calling check at its output limit")
 	case StopFiltered, StopUnknown:
-		probe.Notes = append(probe.Notes, "the provider stopped the tool-calling check: "+string(answer.StopReason))
+		p.Notes = append(p.Notes, "the provider stopped the tool-calling check: "+string(answer.StopReason))
 	default:
-		probe.ToolCalling = len(answer.Message.ToolCalls) > 0
-		if !probe.ToolCalling {
-			probe.Notes = append(probe.Notes, "the model answered with text where a tool call was the only sensible answer")
+		p.ToolCalling = len(answer.Message.ToolCalls) > 0
+		if !p.ToolCalling {
+			p.Notes = append(p.Notes, "the model answered with text where a tool call was the only sensible answer")
 		}
 	}
 }

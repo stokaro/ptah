@@ -29,11 +29,11 @@ type Names map[string]origin
 
 // Add rejects a repeated name. File may be empty for Go-authored cases.
 // Include both raw names when only the trimmed names match.
-func (names Names) Add(name, file string) error {
+func (n Names) Add(name, file string) error {
 	key := strings.TrimSpace(name)
-	first, seen := names[key]
+	first, seen := n[key]
 	if !seen {
-		names[key] = origin{name, file}
+		n[key] = origin{name, file}
 		return nil
 	}
 	where := ""

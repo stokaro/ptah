@@ -53,23 +53,24 @@ func TestExplainJSONPreservesText(t *testing.T) {
 	c.Assert(report.Answer, qt.Equals, answer)
 }
 
+func (s *scripted) failFirstChat(w http.ResponseWriter, r *http.Request) {
+	if len(s.requests) == 0 {
+		body, _ := io.ReadAll(r.Body)
+		s.requests = append(s.requests, string(body))
+		http.Error(w, `{"error":{"message":"failed\u001b[H"}}`, http.StatusBadRequest)
+		return
+	}
+	s.handler()(w, r)
+}
+
 func TestChatAfterFailureHasNoEmptyAnswer(t *testing.T) {
 	c := qt.New(t)
-	var requests []string
-	chat := func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		requests = append(requests, string(body))
-		if len(requests) == 1 {
-			http.Error(w, `{"error":{"message":"failed\u001b[H"}}`, http.StatusBadRequest)
-			return
-		}
-		writeChatStream(w, textAnswer("okay"))
-	}
-	config := configHome(c, profileFor(endpoint(c, chat)))
+	stub := &scripted{bodies: []string{textAnswer("okay")}}
+	config := configHome(c, profileFor(endpoint(c, stub.failFirstChat)))
 	out, _, err := converse(c, config, "one\ntwo\n/exit\n", "--ephemeral")
 	c.Assert(err, qt.IsNil)
-	c.Assert(requests, qt.HasLen, 2)
-	c.Assert(requests[1], qt.Not(qt.Contains), `"role":"assistant"`)
+	c.Assert(stub.requests, qt.HasLen, 2)
+	c.Assert(stub.requests[1], qt.Not(qt.Contains), `"role":"assistant"`)
 	c.Assert(out, qt.Contains, "failed[H")
 	c.Assert(out, qt.Contains, "okay")
 }

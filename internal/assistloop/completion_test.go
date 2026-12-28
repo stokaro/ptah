@@ -30,7 +30,7 @@ func TestWarningsSurviveStructuredResults(t *testing.T) {
 	}{{"full", 1024, false}, {"truncated", 64, true}} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			p := aiprovider.NewFake(aiprovider.ToolTurn("id", "list_verbs", map[string]string{}), aiprovider.TextTurn("done"))
+			p := aiprovider.NewFake(aiprovider.ToolTurn("id", "list_verbs", make(map[string]string)), aiprovider.TextTurn("done"))
 			loop, err := assistloop.New(assistloop.Options{Provider: p, Tools: warningSession{toolSession(c)}, MaxToolOutputBytes: test.limit})
 			c.Assert(err, qt.IsNil)
 			result, err := loop.Run(t.Context(), "q")
@@ -52,7 +52,7 @@ func TestIncompleteTurnStopsBeforeAnyTool(t *testing.T) {
 	}{{aiprovider.StopFiltered, "filtered"}, {aiprovider.StopUnknown, "unknown"}, {aiprovider.StopMaxTokens, "output limit"}} {
 		t.Run(test.want, func(t *testing.T) {
 			c := qt.New(t)
-			turn := aiprovider.ToolTurn("id", "list_verbs", map[string]string{})
+			turn := aiprovider.ToolTurn("id", "list_verbs", make(map[string]string))
 			turn.StopReason = test.stop
 			turn.Message.Content = "partial"
 			p := aiprovider.NewFake(turn, aiprovider.TextTurn("ignored"))

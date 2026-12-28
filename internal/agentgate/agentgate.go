@@ -548,7 +548,7 @@ func (r *Runner) runTests(scope *agentworkspace.Scope) (Report, error) {
 // the command selected by their kind, just as in dbtest.LoadCasesOfKind.
 type testSuite map[dbtest.AtlasTestKind]dbtestfiles.Names
 
-func (suite testSuite) add(dir, name string, content []byte) (int, error) {
+func (s testSuite) add(dir, name string, content []byte) (int, error) {
 	var cases []dbtest.Case
 	var err error
 	if dbtestfiles.IsYAML(name) {
@@ -562,7 +562,7 @@ func (suite testSuite) add(dir, name string, content []byte) (int, error) {
 			return 0, fmt.Errorf("%s: %w", name, err)
 		}
 		for i := range cases {
-			if err := suite[kind].Add(cases[i].Name, name); err != nil {
+			if err := s[kind].Add(cases[i].Name, name); err != nil {
 				return 0, err
 			}
 		}
