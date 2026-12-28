@@ -235,12 +235,12 @@ func Fetch(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("%w %q: %w", ErrReference, o.Reference.Raw, err)
 	}
-	f := &fetcher{options: o, endpoint: endpoint, budget: MaxFetchBytes}
+	f := &fetcher{options: o, endpoint: endpoint, budget: MaxFetchBytes, decoded: maxDecodedBytes}
 	storage, commit, err := f.commit(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	files, err := read(storage, commit, selected, o.Kind)
+	files, err := read(ctx, storage, commit, selected, o.Kind)
 	if err != nil {
 		return Result{}, err
 	}
@@ -275,6 +275,7 @@ type fetcher struct {
 	options  Options
 	endpoint *transport.Endpoint
 	budget   int64
+	decoded  int64
 }
 
 // commit fetches the commit the options name and returns it with the store
@@ -390,11 +391,15 @@ func (f *fetcher) fetchOne(ctx context.Context, advertised *packp.AdvRefs, want,
 	defer func() { _ = response.Close() }()
 	storage := memory.NewStorage()
 	limited := &budgetReader{reader: demux(request.Capabilities, response), budget: &f.budget}
-	if err := packfile.UpdateObjectStorage(storage, limited); err != nil {
-		if limited.exceeded {
-			return nil, nil, fmt.Errorf("%w: fetching %s received more than %d bytes", ErrTooLarge, f.options.Reference.Raw, MaxFetchBytes)
-		}
+	pack, err := inspectPack(ctx, limited, &f.decoded)
+	if limited.exceeded {
+		return nil, nil, fmt.Errorf("%w: fetching %s received more than %d bytes", ErrTooLarge, f.options.Reference.Raw, MaxFetchBytes)
+	}
+	if err != nil {
 		return nil, nil, fmt.Errorf("read the pack of %s: %w", f.options.Reference.Raw, err)
+	}
+	if err := packfile.UpdateObjectStorage(storage, bytes.NewReader(pack)); err != nil {
+		return nil, nil, fmt.Errorf("decode the pack of %s: %w", f.options.Reference.Raw, err)
 	}
 	commit, err := object.GetCommit(storage, target)
 	if errors.Is(err, plumbing.ErrObjectNotFound) {
@@ -458,7 +463,10 @@ func advertisedValue(advertised *packp.AdvRefs, hash plumbing.Hash) bool {
 }
 
 // read collects the selected files of the commit's tree.
-func read(storage *memory.Storage, commit *object.Commit, selected string, kind Kind) ([]sourcecontent.File, error) {
+func read(ctx context.Context, storage *memory.Storage, commit *object.Commit, selected string, kind Kind) ([]sourcecontent.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tree, err := commit.Tree()
 	if err != nil {
 		return nil, fmt.Errorf("read the tree of commit %s: %w", commit.Hash, err)
@@ -493,13 +501,19 @@ func read(storage *memory.Storage, commit *object.Commit, selected string, kind 
 	budget := &contentBudget{left: MaxContentBytes}
 	walker := object.NewTreeWalker(tree, true, nil)
 	defer walker.Close()
-	for {
+	for entries := 0; ; entries++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		name, entry, err := walker.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return nil, fmt.Errorf("walk %s: %w", selected, err)
+		}
+		if entries >= sourcecontent.MaxFiles {
+			return nil, fmt.Errorf("%w: %s holds more than %d entries including directories", ErrTooLarge, selected, sourcecontent.MaxFiles)
 		}
 		if entry.Mode == filemode.Dir {
 			continue
@@ -510,9 +524,6 @@ func read(storage *memory.Storage, commit *object.Commit, selected string, kind 
 		}
 		file.Path = name
 		files = append(files, file)
-		if len(files) > sourcecontent.MaxFiles {
-			return nil, fmt.Errorf("%w: %s holds more than %d files", ErrTooLarge, selected, sourcecontent.MaxFiles)
-		}
 	}
 	return files, nil
 }

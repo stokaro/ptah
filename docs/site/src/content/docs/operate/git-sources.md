@@ -162,6 +162,9 @@ ptah schema pull git+ssh://git@git.example.com/acme/app.git \
   fetches nothing beyond it;
 - a path with an empty, `.` or `..` element, a backslash or a control
   character, or an element longer than 255 bytes;
-- more than 1,000 files, more than 64 MiB of selected content, or more than
-  64 MiB of pack data fetched across every attempt;
+- more than 1,000 selected entries, including directories, or more than
+  64 MiB of selected file content
+- more than 100,000 objects in one pack, or more than 64 MiB of pack data
+  or 128 MiB of decoded objects across all attempts. Both delta instructions
+  and their reconstructed objects count toward the decoded size
 - an output path that already exists.
