@@ -739,7 +739,13 @@ func acquireOnSession(
 		}
 		if acquireErr == nil && lock.release != nil && services.Exclusion != nil {
 			if verifyErr := verifyExcludes(ctx, services.Exclusion, witness, request); verifyErr != nil {
-				acquireErr = &dblockext.AmbiguousError{Err: verifyErr}
+				// A proxy can keep the backend alive after we close the
+				// client connection. Give back the original claim as well as
+				// the witness's, even if the request has been canceled.
+				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultReleaseTimeout)
+				releaseErr := lock.Release(releaseCtx)
+				cancel()
+				acquireErr = &dblockext.AmbiguousError{Err: errors.Join(verifyErr, releaseErr)}
 			}
 		}
 	case services.Separate != nil:

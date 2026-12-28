@@ -4113,7 +4113,10 @@ second handle        acquired=true  backend=113
 first handle again   acquired=true  backend=113
 ```
 
-So Ptah checks, rather than trusts. After taking the lock it asks a second
+If the check fails, Ptah asks both connections to release their claims.
+A proxy can keep a server session open when a client disconnects.
+
+After taking the lock Ptah asks a second
 connection for the same one; if that succeeds, the lock excludes nothing and the
 command refuses before it changes anything:
 

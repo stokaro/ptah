@@ -366,7 +366,7 @@ func TestAcquire_ThroughAPool_FailurePath(t *testing.T) {
 
 	// A transaction pooler hands the witness the backend the lock was taken
 	// on, where the lock is reentrant, so the lock excludes nobody and the run
-	// is refused, with the witness's claim given back (stokaro/ptah#1029).
+	// is refused, with both claims given back (stokaro/ptah#1029).
 	t.Run("a lock that excludes nobody is refused", func(t *testing.T) {
 		c := qt.New(t)
 		server := &advisoryServer{answers: []bool{true}}
@@ -381,7 +381,7 @@ func TestAcquire_ThroughAPool_FailurePath(t *testing.T) {
 			`PTAH_ALLOW_UNVERIFIED_MIGRATION_LOCK=1 to accept the risk`)
 		c.Assert(dblock.IsTimeout(err), qt.IsFalse)
 		c.Assert(lock, qt.IsNil)
-		c.Assert(server.unlocks.Load(), qt.Equals, int64(1))
+		c.Assert(server.unlocks.Load(), qt.Equals, int64(2))
 	})
 
 	t.Run("a malformed opt-out is refused before the witness is asked", func(t *testing.T) {
