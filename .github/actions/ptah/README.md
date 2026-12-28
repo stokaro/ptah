@@ -126,6 +126,11 @@ where it runs.
 
 ## Linting a changeset rather than all of history
 
+The action reads `ptah migrations lint --help` to select the directory flag
+the installed CLI supports (`--migrations-dir` or `--dir`). When lint is
+enabled, the action stops before planning or generating files if it cannot
+identify a supported flag.
+
 By default the action lints the whole migration directory. On a repository with
 history that reports migrations which shipped long ago and cannot be edited, and
 with the default `lint-fail-on: error` the gate is then permanently red. An

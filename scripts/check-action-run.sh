@@ -32,11 +32,21 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/ptah-action-run-check.XXXXXX")"
 trap 'rm -rf "$work"' EXIT INT TERM
 
 # The stand-in writes one line per invocation, its arguments separated by a
-# tab, and succeeds. It writes the JSON the safety parse expects, so the script
-# runs to its end.
+# tab. Keep help requests separate so they cannot count as lint runs.
 fake="$work/ptah"
 cat >"$fake" <<'FAKE'
 #!/usr/bin/env bash
+if [[ "$*" == "migrations lint --help" ]]; then
+	echo "$*" >>"$PTAH_ACTION_RUN_LOG.help"
+	echo "      --dir-format string      Format for --dir or --migrations-dir"
+	case "${LINT_HELP:-current}" in
+		current) echo "      --migrations-dir string      Migration directory" ;;
+		released) echo "      --dir string                 Migration directory" ;;
+		unknown) echo "      --migrations-directory string    Directory" ;;
+		error) echo "      --dir string                 Migration directory"; exit 1 ;;
+	esac
+	exit 0
+fi
 (IFS=$'\t'; printf '%s\n' "$*") >>"$PTAH_ACTION_RUN_LOG"
 if [[ "$2" == generate && -n "${GENERATE_FAILURE:-}" ]]; then
 	echo "invalid migration name" >&2
@@ -94,7 +104,7 @@ expect() {
 }
 
 # run_refused runs the script with the inputs given, and requires it to exit 2
-# before it runs any command.
+# before it runs any operation. A lint help probe is allowed.
 run_refused() {
 	local name="$1"
 	shift
@@ -110,6 +120,30 @@ run_refused() {
 
 run_case allowed INPUT_ALLOW_VALUE_ROUNDING=true
 run_case default
+run_case "released CLI" LINT_HELP=released
+run_case no-lint INPUT_LINT=false LINT_HELP=unknown
+run_refused unknown-lint LINT_HELP=unknown
+run_refused failed-help LINT_HELP=error
+expect "disabled lint skips the help probe" no "$(test -f "$work/no-lint.log.help" && echo yes || echo no)"
+expect "disabled lint skips lint" 0 "$(count_runs "$work/no-lint.log" "migrations lint")"
+check_lint_dir() {
+	local name="$1" flag="$2"
+	expect "$name: lint gets the requested directory once" 1 "$(
+		awk -F '\t' -v flag="$flag" -v dir="$work/$name-migrations" '
+			$1 == "migrations" && $2 == "lint" {
+				for (i = 3; i <= NF; i++) {
+					if ($i == "--dir" || $i == "--migrations-dir") {
+						if ($i != flag || $(i+1) != dir) bad++
+						n++
+					}
+				}
+			}
+			END { print bad ? -1 : n + 0 }
+		' "$work/$name.log"
+	)"
+}
+check_lint_dir default --migrations-dir
+check_lint_dir "released CLI" --dir
 run_case schemas INPUT_SCHEMAS=app,audit
 run_case unset-schemas "INPUT_SCHEMAS=<from-url>"
 

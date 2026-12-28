@@ -65,6 +65,12 @@ fi
 
 echo
 echo "check-action-run-selftest: removing one hand-off at a time and requiring the check to go red"
+run_mutation "lint always uses the current directory flag" \
+	'lint_dir_flag=--dir' \
+	'lint_dir_flag=--migrations-dir'
+run_mutation "lint always uses the released directory flag" \
+	'lint_dir_flag=--migrations-dir' \
+	'lint_dir_flag=--dir'
 run_mutation "allow-value-rounding no longer reaches the plans" \
 	'	common_args+=(--allow-value-rounding)' \
 	'	:'

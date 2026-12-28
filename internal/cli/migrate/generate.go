@@ -668,6 +668,20 @@ func refuseDestructive(checkFlag, allowFlag string, destructive *generator.Destr
 		"rerun with --%s after review: %s", checkFlag, allowFlag, destructive.Summary())
 }
 
+func resolveGenerateOutputDir(migrationsDir string, projectCfg projectconfig.Config) (string, error) {
+	if migrationsDir == "" {
+		return "", dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
+	}
+	migrationsDir, err := pathguard.ResolveCLIPath(migrationsDir)
+	if err != nil {
+		return "", fmt.Errorf("invalid migrations directory: %w", err)
+	}
+	if _, err := migrateops.AppendFormat(migrationsDir, migrationfile.DirFormatPtah); err != nil {
+		return "", err
+	}
+	return migrationsDir, nil
+}
+
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {
@@ -844,14 +858,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if migrationsDir == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
-	}
-	migrationsDir, err = pathguard.ResolveCLIPath(migrationsDir)
+	migrationsDir, err = resolveGenerateOutputDir(migrationsDir, projectCfg)
 	if err != nil {
-		return fmt.Errorf("invalid migrations directory: %w", err)
-	}
-	if _, err := migrateops.AppendFormat(migrationsDir, migrationfile.DirFormatPtah); err != nil {
 		return err
 	}
 	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
