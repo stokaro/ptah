@@ -454,6 +454,12 @@ func assertCutoverPublishesWhatAuthorizedIt(
 	// report restamped at this instant (stokaro/ptah#2643 findings 1 to 3).
 	c.Assert(record.VerificationDigest, qt.Not(qt.Equals), record.Generation)
 	c.Assert(record.VerificationDigest, qt.HasLen, 64)
+
+	body := pullRecord(c, ctx, repository+":cutover.verification",
+		embedrelease.VerificationArtifactType, embedrelease.VerificationFileName)
+	var verification embedrelease.Verification
+	c.Assert(json.Unmarshal(body, &verification), qt.IsNil)
+	c.Assert(verification.MeasurementDigest(), qt.Equals, record.VerificationDigest)
 }
 
 // assertAnUnreachableRegistryDoesNotUndoTheRun is the other half of the

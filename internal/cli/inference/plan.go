@@ -101,6 +101,9 @@ func runPlan(
 	ctx context.Context, out io.Writer, options commonOptions,
 	current string, evidence evidenceOptions,
 ) error {
+	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
+		return err
+	}
 	opened, err := open(ctx, options)
 	if err != nil {
 		return err

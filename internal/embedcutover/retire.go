@@ -120,3 +120,12 @@ func DecideRetirement(
 
 	return decision.settle()
 }
+
+// DestroyedRows counts the vectors lost at retirement. RowCount also
+// protects an index-only operation against changes since approval.
+func (p RetirementPlan) DestroyedRows() int {
+	if p.DropsTable || p.DropsColumn {
+		return p.RowCount
+	}
+	return 0
+}

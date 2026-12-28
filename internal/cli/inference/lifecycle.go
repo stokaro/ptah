@@ -520,6 +520,9 @@ func runRollback(
 	ctx context.Context, out io.Writer, options commonOptions,
 	toGeneration string, window time.Duration, evidence evidenceOptions,
 ) error {
+	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
+		return err
+	}
 	if toGeneration == "" {
 		return fmt.Errorf("--to is required")
 	}

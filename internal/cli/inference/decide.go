@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
 	"ptah.run/internal/embedverify"
+	"ptah.run/internal/ociartifact"
 )
 
 // newVerifyCommand returns "ptah inference verify".
@@ -61,6 +62,9 @@ others.`,
 func runVerify(
 	ctx context.Context, out io.Writer, options commonOptions, runID string, evidence evidenceOptions,
 ) error {
+	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
+		return err
+	}
 	report, _, err := verify(ctx, options, runID)
 	if err != nil {
 		return err
@@ -149,33 +153,22 @@ func publishVerificationFor(
 	return publishRecord(ctx, out, options, evidence, record, buildErr, swallowed)
 }
 
-// beside moves a record's FILE destination off the one the caller's other record
-// will use, and leaves the registry destinations alone.
-//
-// It is applied at the CUTOVER call site rather than inside
-// [publishVerificationFor], because only that verb writes two records. Putting
-// it in the shared helper moved `verify --evidence-file x.json` to
-// `x.verification.json` as well -- a verb that writes one record, to the path
-// the operator named. CI caught it; the cutover test alone did not, because it
-// never runs `verify`.
-//
-// `--evidence-file` overwrites, and until this change no verb wrote two records
-// in one run, so nothing had to answer the question. A cutover writing its
-// verification and then its cutover record to one path would have left only the
-// second, and the existing evidence test -- which asserts the cutover record --
-// would have passed against exactly that loss.
-//
-// A registry holds both without help: two pushes, two artifacts, and the cutover
-// record's citation picks out the one it rested on. Only the single file needs
-// somewhere else to go, and it says on standard output where that was, so the
-// derived name is discoverable rather than a convention to know.
-func beside(evidence evidenceOptions) evidenceOptions {
-	if evidence.writeTo == "" {
-		return evidence
+// A cutover writes both records. Use a distinct path and tag so a reader
+// can retrieve the verification the cutover cites. Attachments already have
+// distinct digests and must keep the same subject.
+func beside(evidence evidenceOptions) (evidenceOptions, error) {
+	if evidence.writeTo != "" {
+		extension := filepath.Ext(evidence.writeTo)
+		evidence.writeTo = strings.TrimSuffix(evidence.writeTo, extension) + ".verification" + extension
 	}
-	extension := filepath.Ext(evidence.writeTo)
-	evidence.writeTo = strings.TrimSuffix(evidence.writeTo, extension) + ".verification" + extension
-	return evidence
+	if evidence.publishTo != "" {
+		tag, err := ociartifact.SiblingTag(evidence.publishTo, ".verification")
+		if err != nil {
+			return evidenceOptions{}, err
+		}
+		evidence.publishTo = tag
+	}
+	return evidence, nil
 }
 
 // recordVerification writes the pass onto the generation.
@@ -321,6 +314,13 @@ func runCutover(
 	runID string, authorization approvalOptions,
 	stabilizeFor time.Duration, accepting []string, evidence evidenceOptions,
 ) error {
+	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
+		return err
+	}
+	verification, err := beside(evidence)
+	if err != nil {
+		return fmt.Errorf("verification destination: %w", err)
+	}
 	if err := authorization.checkSigner(); err != nil {
 		return err
 	}
@@ -394,7 +394,7 @@ func runCutover(
 	// for the reason publishCutover swallows one -- the pointer has moved, and
 	// failing the verb now would report a cutover that did not happen.
 	if err := publishVerificationFor(
-		ctx, out, options, opened, report, beside(evidence), now); err != nil {
+		ctx, out, options, opened, report, verification, now); err != nil {
 		return err
 	}
 	// The report is not passed: the record cites the value the plan already
@@ -591,6 +591,9 @@ func reachPhase(
 
 // runRetire decides and destroys.
 func runRetire(ctx context.Context, out io.Writer, options retireOptions) error {
+	if err := refuseMixedPlainHTTP(options.commonOptions, options.evidence); err != nil {
+		return err
+	}
 	if err := options.approval.checkSigner(); err != nil {
 		return err
 	}
@@ -677,7 +680,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 	if err := writeLines(out, lines...); err != nil {
 		return err
 	}
-	return publishRetirement(ctx, out, options, plan, identity, approval, rows, retiredAt)
+	return publishRetirement(ctx, out, options, plan, identity, approval, retiredAt)
 }
 
 // retirementSummary says what the retirement actually destroyed.
@@ -730,7 +733,7 @@ func retirementOwnsTable(registered embedstore.Generation) (bool, error) {
 func publishRetirement(
 	ctx context.Context, out io.Writer, options retireOptions,
 	plan embedcutover.RetirementPlan, identity planIdentity,
-	approval *embedcutover.Approval, rows int, at time.Time,
+	approval *embedcutover.Approval, at time.Time,
 ) error {
 	if !options.evidence.destinationNamed() {
 		return nil
@@ -739,7 +742,7 @@ func publishRetirement(
 		Generation: plan.Generation,
 		Target:     plan.Schema + "." + plan.Table + "." + plan.Column,
 		Objects:    retiredObjects(plan),
-		Rows:       int64(rows),
+		Rows:       int64(plan.DestroyedRows()),
 		PlanDigest: identity.digest, Approver: approverName(approval),
 		ApprovalSigned: approvalSigned(approval),
 		RetiredAt:      at,
@@ -897,7 +900,7 @@ func retirementPlanIdentity(plan embedcutover.RetirementPlan) planIdentity {
 			fmt.Sprintf("drops index: %t", plan.DropsIndex),
 			fmt.Sprintf("drops column: %t", plan.DropsColumn),
 			fmt.Sprintf("drops table: %t", plan.DropsTable),
-			fmt.Sprintf("rows destroyed: %d", plan.RowCount),
+			fmt.Sprintf("rows destroyed: %d", plan.DestroyedRows()),
 		},
 	}
 }
