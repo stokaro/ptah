@@ -161,6 +161,11 @@ final answer carries `verified`, `stop_reason`, and any error. Exit `0` means th
 run finished, `1` means a provider or execution limit stopped it, and `2` means
 the configuration was invalid.
 
+An incomplete reply has a stop reason of `output limit`, `filtered`, or
+`unknown`. Ptah skips calls from that turn, records them as failed, and
+exits with code `1`. Tool warnings appear before structured results so you
+can see them in the trace and the model receives them even on long answers.
+
 Use `--ephemeral` when the conversation must not be saved. The separate agent
 audit log still records Ptah's permission decisions. Read
 [Manage Ptah Assist sessions](../ai-assist-sessions/) for storage, resuming, and

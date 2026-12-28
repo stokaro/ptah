@@ -84,6 +84,10 @@ const (
 	StoppedRepeating StopReason = "repeated tool call"
 	// StoppedTruncated is an answer the provider cut off at its output limit.
 	StoppedTruncated StopReason = "output limit"
+	// StoppedFiltered covers both content filters and model refusals.
+	StoppedFiltered StopReason = "filtered"
+	// StoppedUnknown indicates an unrecognized provider stop reason.
+	StoppedUnknown StopReason = "unknown"
 )
 
 // ToolRecord is one tool call and what Ptah answered.
@@ -289,12 +293,12 @@ func (l *Loop) Run(ctx context.Context, request string) (*Result, error) {
 		result.Usage.CachedInputTokens += answer.Usage.CachedInputTokens
 		result.Messages = append(result.Messages, answer.Message)
 
+		if stop := incompleteTurn(answer.StopReason); stop != "" {
+			return result, l.recordIncomplete(result, answer, stop)
+		}
 		if len(answer.Message.ToolCalls) == 0 {
 			result.Answer = answer.Message.Content
 			result.StopReason = StoppedWithAnswer
-			if answer.StopReason == aiprovider.StopMaxTokens {
-				result.StopReason = StoppedTruncated
-			}
 			return result, nil
 		}
 
@@ -311,6 +315,42 @@ func (l *Loop) Run(ctx context.Context, request string) (*Result, error) {
 
 	result.StopReason = StoppedAtTurnLimit
 	return result, fmt.Errorf("%w: %s after %d turns", ErrLimit, StoppedAtTurnLimit, result.Turns)
+}
+
+func incompleteTurn(stop aiprovider.StopReason) StopReason {
+	switch stop {
+	case aiprovider.StopMaxTokens:
+		return StoppedTruncated
+	case aiprovider.StopFiltered:
+		return StoppedFiltered
+	case aiprovider.StopUnknown:
+		return StoppedUnknown
+	}
+	return ""
+}
+
+// Do not run even a well-formed call from a turn the provider cut short.
+// Keep failed calls in the same record stream as ordinary tool refusals.
+func (l *Loop) recordIncomplete(result *Result, answer *aiprovider.Response, stop StopReason) error {
+	result.StopReason = stop
+	result.Answer = answer.Message.Content
+	for _, call := range answer.Message.ToolCalls {
+		if len(result.Tools) >= l.opts.MaxToolCalls {
+			break
+		}
+		record := ToolRecord{Name: call.Name, Args: call.Arguments, Failed: true,
+			Result: "tool skipped because the provider stopped the turn: " + string(stop)}
+		result.Tools = append(result.Tools, record)
+		l.opts.OnTool(record)
+	}
+	if stop == StoppedTruncated {
+		return fmt.Errorf("%w: %s", ErrLimit, stop)
+	}
+	kind := aiprovider.KindMalformedResponse
+	if stop == StoppedFiltered {
+		kind = aiprovider.KindContentFiltered
+	}
+	return &aiprovider.Error{Profile: result.Provider, Model: result.Model, Kind: kind, Message: "provider stopped the turn: " + string(stop)}
 }
 
 // runToolCalls executes one turn's calls, appending each result to the
@@ -423,7 +463,15 @@ func (l *Loop) renderResult(answer *mcp.CallToolResult) (string, bool) {
 	rendered := ""
 	if answer.StructuredContent != nil {
 		if encoded, err := json.Marshal(answer.StructuredContent); err == nil {
-			rendered = string(encoded)
+			// MCP appends warnings after the JSON text block. Put them first
+			// so the model and trace retain them when a long answer is cut.
+			var parts []string
+			for _, content := range answer.Content {
+				if text, ok := content.(*mcp.TextContent); ok && strings.HasPrefix(text.Text, "warning: ") {
+					parts = append(parts, text.Text)
+				}
+			}
+			rendered = strings.Join(append(parts, string(encoded)), "\n")
 		}
 	}
 	if rendered == "" {

@@ -28,7 +28,7 @@ func TestWorkflowsDocumentQuotesTheRunLimits(t *testing.T) {
 		{name: "repeats", quote: fmt.Sprintf("| repeated tool call | %d identical calls |", assistloop.DefaultMaxRepeats)},
 		{
 			name:  "tool output",
-			quote: fmt.Sprintf("| output limit | %d KiB per tool result |", assistloop.DefaultMaxToolOutputBytes>>10),
+			quote: fmt.Sprintf("| tool result | %d KiB per tool result |", assistloop.DefaultMaxToolOutputBytes>>10),
 		},
 	}
 
@@ -41,16 +41,14 @@ func TestWorkflowsDocumentQuotesTheRunLimits(t *testing.T) {
 	}
 }
 
-// TestWorkflowsDocumentNamesEveryStopReason pins the other direction: a run can
-// end for five reasons and the table has to carry all five, so a new one cannot
-// be added without the document noticing.
+// TestWorkflowsDocumentNamesEveryStopReason checks the stop reason table.
 func TestWorkflowsDocumentNamesEveryStopReason(t *testing.T) {
 	reasons := []assistloop.StopReason{
 		assistloop.StoppedWithAnswer,
 		assistloop.StoppedAtTurnLimit,
 		assistloop.StoppedAtToolCallLimit,
 		assistloop.StoppedRepeating,
-		assistloop.StoppedTruncated,
+		assistloop.StoppedTruncated, assistloop.StoppedFiltered, assistloop.StoppedUnknown,
 	}
 
 	document := workflowsDocument(t)

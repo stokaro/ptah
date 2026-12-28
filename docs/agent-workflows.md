@@ -132,7 +132,7 @@ Tool calls in a turn run **serially**: two calls writing to one artifact
 directory would race, and the loop cannot tell a reading call from a writing one
 without knowing more about the tools than an adapter should.
 
-A run ends for one of five reasons, and four of them are limits:
+The stop reason distinguishes a complete answer from an interrupted run.
 
 | stop reason | bound | why it exists |
 | --- | --- | --- |
@@ -140,7 +140,17 @@ A run ends for one of five reasons, and four of them are limits:
 | turn limit | 12 turns | a model that will not stop |
 | tool call limit | 40 calls | a model that calls in a loop |
 | repeated tool call | 3 identical calls | a model stuck on one call |
-| output limit | 32 KiB per tool result | a tool answer that would fill the context |
+| output limit | provider token limit | the provider cut the answer or tool arguments short |
+| filtered | — | the provider filtered or refused the answer |
+| unknown | — | the provider sent an unrecognized stop reason |
+
+Ptah skips tool calls from these incomplete turns and records the failure.
+A large tool result has a separate bound. Ptah marks the result as truncated
+and continues the conversation.
+
+| Record | Bound | What it covers |
+| --- | --- | --- |
+| tool result | 32 KiB per tool result | warnings followed by tool output |
 
 The defaults are `DefaultMaxTurns`, `DefaultMaxToolCalls`, `DefaultMaxRepeats`
 and `DefaultMaxToolOutputBytes` in `internal/assistloop/assistloop.go`. A run
