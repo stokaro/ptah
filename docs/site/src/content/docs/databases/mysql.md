@@ -24,6 +24,10 @@ variant as unreviewed for the other. Differences that show up in generated
 SQL:
 
 - Enums are inline `ENUM` column types, not standalone type objects.
+  `ENUM` and `SET` lists can span lines. Whitespace between values does
+  not affect comparison. A trailing space inside a value still prevents
+  a match when the server strips it. A member such as `'now'` remains a
+  string default even when the list also contains `'at_time'`.
 - MariaDB guards constraint and index drops with `IF EXISTS`; MySQL rejects
   that guard, so the `mysql` renderer strips it.
 - The `DROP CHECK` spelling exists only on MySQL 8.0.16+; MariaDB uses the

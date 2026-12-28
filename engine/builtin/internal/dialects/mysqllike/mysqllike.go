@@ -245,13 +245,11 @@ func mysqlDefaultNeedsLiteralQuotes(columnType, value string) bool {
 
 	normalizedType := strings.ToLower(strings.TrimSpace(columnType))
 	switch {
-	case strings.HasPrefix(normalizedType, "enum("), strings.HasPrefix(normalizedType, "set("):
-		return true
-	case strings.Contains(normalizedType, "char"), strings.Contains(normalizedType, "text"):
+	case defaultlit.MySQLList(normalizedType), strings.Contains(normalizedType, "char"), strings.Contains(normalizedType, "text"):
 		return true
 	case strings.Contains(normalizedType, "binary"), strings.Contains(normalizedType, "blob"), normalizedType == "json":
 		return true
-	case strings.Contains(normalizedType, "date"), strings.Contains(normalizedType, "time"), strings.Contains(normalizedType, "year"):
+	case defaultlit.MySQLTemporal(normalizedType):
 		return true
 	case normalizedType == "uuid", normalizedType == "inet4", normalizedType == "inet6":
 		// MariaDB's own types. A call such as uuid() is the function.
@@ -291,8 +289,7 @@ func isMySQLNullDefault(value string) bool {
 // UPDATE clause of the column after the function, and answers ERROR 1064 to the
 // clause inside parentheses.
 func isMySQLTemporalDefaultExpression(columnType, value string) bool {
-	normalizedType := strings.ToLower(strings.TrimSpace(columnType))
-	if !strings.Contains(normalizedType, "date") && !strings.Contains(normalizedType, "time") && !strings.Contains(normalizedType, "year") {
+	if !defaultlit.MySQLTemporal(columnType) {
 		return false
 	}
 

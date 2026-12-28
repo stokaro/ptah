@@ -113,6 +113,23 @@ func RenderEscaped(value string, quote func(string) string) string {
 	return quote(value)
 }
 
+// MySQLTemporal reports whether the column can take a current-time default.
+// Both the catalog reader and renderer must ignore words in ENUM and SET
+// lists. A member such as "update" cannot make another member a function.
+func MySQLTemporal(columnType string) bool {
+	switch baseTypeName(columnType) {
+	case "date", "datetime", "time", "timestamp", "year":
+		return true
+	}
+	return false
+}
+
+// MySQLList identifies an ENUM or SET regardless of whitespace before its list.
+func MySQLList(columnType string) bool {
+	name := baseTypeName(columnType)
+	return name == "enum" || name == "set"
+}
+
 // StoresText reports whether a column type holds characters, in any dialect's
 // spelling: a char, text, clob or string type, or a MySQL ENUM or SET. A
 // literal default on such a column is a string, which every renderer writes in
@@ -121,7 +138,7 @@ func StoresText(columnType string) bool {
 	name := strings.ToLower(columnType)
 	return strings.Contains(name, "char") || strings.Contains(name, "text") ||
 		strings.Contains(name, "clob") || strings.Contains(name, "string") ||
-		strings.HasPrefix(name, "enum(") || strings.HasPrefix(name, "set(")
+		MySQLList(name)
 }
 
 // AsRead returns a literal default the way a catalog reports it for a column of

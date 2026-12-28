@@ -176,6 +176,12 @@ func TestValidateEnumTrailingSpace_FailurePath(t *testing.T) {
 		want          string
 	}{
 		{
+			name:     "a multiline list on MySQL",
+			dialect:  platform.MySQL,
+			database: enumColumnDatabase(schemamodel.Field{Type: "enum('happy',\n\t'ok ')"}),
+			want:     okOnMySQL,
+		},
+		{
 			name:     "values on MySQL",
 			dialect:  platform.MySQL,
 			database: enumColumnDatabase(schemamodel.Field{Type: "ENUM", Enum: []string{"happy", " sad", "ok "}}),

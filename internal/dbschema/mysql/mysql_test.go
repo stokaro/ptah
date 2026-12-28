@@ -460,6 +460,16 @@ func TestNormalizeMySQLColumnDefaultQuotesCatalogStringLiterals(t *testing.T) {
 			want:         "'(now() + interval 1 day)'",
 		},
 		{
+			name:       "time in a different enum member",
+			columnType: "enum('now','at_time')",
+			dataType:   "enum", defaultValue: "now", want: "'now'",
+		},
+		{
+			name:       "date in a different set member",
+			columnType: "set('now','update')",
+			dataType:   "set", defaultValue: "now", want: "'now'",
+		},
+		{
 			name:         "enum value",
 			columnType:   "enum('draft','active')",
 			dataType:     "enum",
