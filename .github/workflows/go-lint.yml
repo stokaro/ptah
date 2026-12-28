@@ -418,6 +418,20 @@ jobs:
           install-mode: none
           working-directory: examples/orm-loaders/gorm
 
+      - name: Golint (Ent example)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m
+          install-mode: none
+          working-directory: examples/orm-loaders/ent
+
+      - name: Golint (Ent example, tagged contour)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          working-directory: examples/orm-loaders/ent
+
       - name: Golint (minimal provider example)
         uses: golangci/golangci-lint-action@v10.0.0
         with:
@@ -686,6 +700,22 @@ jobs:
           install-mode: none
           skip-cache: true
           working-directory: examples/orm-loaders/gorm
+
+      - name: Golint (Ent example)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/orm-loaders/ent
+
+      - name: Golint (Ent example, tagged contour)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/orm-loaders/ent
 
       - name: Golint (minimal provider example)
         uses: golangci/golangci-lint-action@v10.0.0

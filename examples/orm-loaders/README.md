@@ -31,6 +31,9 @@ ptah schema render \
 Use [`sqlalchemy/README.md`](sqlalchemy/README.md) for the pinned Python virtual
 environment and its equivalent render command.
 
+For Ent, use the [SQLite loader](ent/README.md) with `atlas.hcl` and
+`ptah-compat`. It includes a schema package and an in-memory dry run.
+
 ## Expected result
 
 Both providers produce PostgreSQL DDL for `users` and `pets`. Stable output

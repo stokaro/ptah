@@ -44,22 +44,23 @@ const (
 // written into the schema IR and out as DDL -- issue #926.
 func newEvalContext(
 	body *hclsyntax.Body,
-	vars []string,
-	varValues map[string]string,
-	projectVars map[string]cty.Value,
+	opts Options,
 	printLine func(string),
 ) (*hcl.EvalContext, error) {
-	overrides, err := parseVarOverrides(vars, exactString)
+	if shared := opts.SchemaNames.bindings; shared != nil {
+		return &hcl.EvalContext{Variables: maps.Clone(shared), Functions: documentFunctions(printLine)}, nil
+	}
+	overrides, err := parseVarOverrides(opts.Vars, exactString)
 	if err != nil {
 		return nil, err
 	}
 	// Applied after the flag text, per [Options.VarValues]: a decoded value is
 	// the more specific statement of the two, and it must not be appended to an
 	// existing entry the way a repeated --var occurrence is.
-	for name, value := range varValues {
+	for name, value := range opts.VarValues {
 		overrides[name] = exactString(value)
 	}
-	maps.Copy(overrides, projectVars)
+	maps.Copy(overrides, opts.ProjectVars)
 	ctx := &hcl.EvalContext{
 		Variables: make(map[string]cty.Value),
 		Functions: documentFunctions(printLine),
@@ -245,7 +246,7 @@ func variableFromAttrs(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVari
 			"parse HCL schema: variable %q default: %s", variable.name, hcldiag.Stable(diags).Error(),
 		)
 	}
-	converted, err := convert.Convert(value, variable.typ)
+	converted, err := convertVariable(value, variable.typ)
 	if err != nil {
 		return schemaVariable{}, fmt.Errorf("variable %q: %s", variable.name, err)
 	}
@@ -257,7 +258,7 @@ func variableFromAttrs(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVari
 func variableValue(variable schemaVariable, overrides map[string]cty.Value) (cty.Value, error) {
 	override, ok := overrides[variable.name]
 	if ok {
-		converted, err := convert.Convert(override, variable.typ)
+		converted, err := convertVariable(override, variable.typ)
 		if err != nil {
 			return cty.NilVal, fmt.Errorf("variable %q: %s", variable.name, err)
 		}
@@ -344,11 +345,21 @@ func rootTraversalName(expr hclsyntax.Expression) (string, bool) {
 	return root.Name, true
 }
 
-// bindLocals evaluates every `locals` attribute into the `local.` namespace.
-//
-// Locals may reference each other in any order, so evaluation runs to a fixed
-// point: each pass binds whatever now resolves, and the first pass that binds
-// nothing reports the attribute that is still stuck.
+func localDependencies(expr hclsyntax.Expression) []string {
+	var names []string
+	for _, path := range expr.Variables() {
+		if len(path) < 2 || path.RootName() != localNamespace {
+			continue
+		}
+		if ref, ok := traversalPart(path[1]); ok {
+			names = append(names, ref)
+		}
+	}
+	return names
+}
+
+// A successful try or can says nothing about whether a declared dependency
+// has a value yet. Follow references first, leaving undeclared names for HCL.
 func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, error) {
 	pending := hclsyntax.Attributes{}
 	for _, block := range body.Blocks {
@@ -360,12 +371,35 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 		}
 	}
 	values := make(map[string]cty.Value)
-	for len(pending) > 0 {
-		stuck := sortedAttrNames(pending)[0]
-		if !bindResolvableLocals(ctx, values, pending) {
-			attr := pending[stuck]
-			_, diags := attr.Expr.Value(ctx)
-			return nil, fmt.Errorf("parse HCL schema: local %q: %s", stuck, hcldiag.Stable(diags).Error())
+	var stack []string
+	var bind func(string) error
+	bind = func(name string) error {
+		attr := pending[name]
+		if attr == nil {
+			return nil
+		}
+		if i := slices.Index(stack, name); i >= 0 {
+			return fmt.Errorf("parse HCL schema: local dependency cycle: %s -> %s", strings.Join(stack[i:], " -> "), name)
+		}
+		stack = append(stack, name)
+		for _, ref := range localDependencies(attr.Expr) {
+			if err := bind(ref); err != nil {
+				return err
+			}
+		}
+		stack = stack[:len(stack)-1]
+		value, diags := attr.Expr.Value(ctx)
+		if diags.HasErrors() {
+			return fmt.Errorf("parse HCL schema: local %q: %s", name, hcldiag.Stable(diags).Error())
+		}
+		values[name] = value
+		ctx.Variables[localNamespace] = cty.ObjectVal(values)
+		delete(pending, name)
+		return nil
+	}
+	for _, name := range sortedAttrNames(pending) {
+		if err := bind(name); err != nil {
+			return nil, err
 		}
 	}
 	return ctx, nil
@@ -387,21 +421,6 @@ func collectLocals(block *hclsyntax.Block, pending hclsyntax.Attributes) error {
 	}
 	maps.Copy(pending, block.Body.Attributes)
 	return nil
-}
-
-func bindResolvableLocals(ctx *hcl.EvalContext, values map[string]cty.Value, pending hclsyntax.Attributes) bool {
-	progress := false
-	for _, name := range sortedAttrNames(pending) {
-		value, diags := pending[name].Expr.Value(ctx)
-		if diags.HasErrors() {
-			continue
-		}
-		values[name] = value
-		ctx.Variables[localNamespace] = cty.ObjectVal(values)
-		delete(pending, name)
-		progress = true
-	}
-	return progress
 }
 
 func sortedAttrNames(attrs hclsyntax.Attributes) []string {
@@ -599,3 +618,26 @@ var allTrueFunc = function.New(&function.Spec{
 		return cty.True, nil
 	},
 })
+
+// TestFunctions returns a fresh set for a test document. Test output belongs
+// to log steps, so evaluating an expression cannot write into the report.
+func TestFunctions() map[string]function.Function {
+	return schemaFunctions(func(string) {})
+}
+
+// TypedVariable evaluates a typed test variable with schema conversion rules.
+// The test reader validates the label and permits untyped declarations too.
+func TypedVariable(ctx *hcl.EvalContext, block *hclsyntax.Block, supplied map[string]cty.Value) (cty.Value, error) {
+	declaration, err := parseVariableBlock(ctx, block)
+	if err != nil {
+		return cty.NilVal, err
+	}
+	return variableValue(declaration, supplied)
+}
+
+func convertVariable(value cty.Value, target cty.Type) (cty.Value, error) {
+	if target.IsListType() && value.Type().IsPrimitiveType() && !value.IsNull() {
+		value = cty.TupleVal([]cty.Value{value})
+	}
+	return convert.Convert(value, target)
+}

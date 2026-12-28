@@ -65,7 +65,8 @@ func SchemaFileURL(rawURL, baseDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "file://" + filepath.ToSlash(resolved), nil
+	// Escape the path alone so a Windows drive stays after file://.
+	return "file://" + (&url.URL{Path: filepath.ToSlash(resolved)}).EscapedPath(), nil
 }
 
 func localPath(rawURL, resource string) (path string, query url.Values, err error) {

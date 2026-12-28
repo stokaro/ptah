@@ -3,11 +3,13 @@ package atlas
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
@@ -15,6 +17,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/devdocker"
@@ -96,10 +99,9 @@ executes it, rather than recomputed. A plan file that stopped matching what the
 planner now produces is precisely what this command exists to catch, and
 recomputing would hide it.
 
---dev-url names the throwaway database. Without one a SQLite database is
-provisioned per case and removed afterwards, so a SQLite project needs no
-flag; every other dialect requires it, because there is nothing safe to
-default to. --run filters cases by name.
+--dev-url overrides the dev database of the selected project environment.
+If neither supplies a database, each case gets a temporary SQLite database.
+Use --run to filter cases by name.
 
 ` + "`test \"schema\"`" + ` and ` + "`test \"migrate\"`" + ` cases in the same files are ignored
 here: they are run by ` + "`schema test`" + ` and ` + "`migrate test`" + `, and a kind
@@ -116,6 +118,22 @@ command for.`,
 	return cmd
 }
 
+func loadPlanTestCases(dir, run, dev string, vars []string) ([]dbtest.Case, error) {
+	cases, err := dbtest.LoadCasesOfKind(dir, dbtest.AtlasTestKindPlan,
+		dbtest.WithAtlasTestDevURL(dev), dbtest.WithAtlasTestVars(vars))
+	if err != nil {
+		return nil, fmt.Errorf("load plan test cases: %w", err)
+	}
+	cases, err = dbtest.FilterCases(cases, run)
+	if err != nil || len(cases) != 0 {
+		return cases, err
+	}
+	if run != "" {
+		return nil, fmt.Errorf("no test cases match --run %q", run)
+	}
+	return nil, fmt.Errorf(`no test "plan" cases found in %s`, dir)
+}
+
 func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions) error {
 	dir := "."
 	if len(opts.paths) > 0 {
@@ -126,21 +144,24 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 			"%s takes at most one path, got %d", atlasSchemaPlanTestVerb, len(opts.paths)))
 	}
 
-	// Loaded twice; see the same shape and reason in internal/cli/schema.
-	cases, err := dbtest.LoadCasesOfKind(
-		dir, dbtest.AtlasTestKindPlan, dbtest.WithAtlasTestDevURL(opts.devURL))
-	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("load plan test cases: %w", err))
-	}
-	cases, err = dbtest.FilterCases(cases, opts.run)
+	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if len(cases) == 0 {
-		if opts.run != "" {
-			return cmdutil.Fail(cmd, fmt.Errorf("no test cases match --run %q", opts.run))
-		}
-		return cmdutil.Fail(cmd, fmt.Errorf(`no test "plan" cases found in %s`, dir))
+	if loaded {
+		opts.devURL = dbcli.EffectiveString(cmd, "dev-url", opts.devURL, cfg.StringValue(projectconfig.StringDevURL))
+	}
+	vars, err := atlasVarFlagValues(cmd)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	allowExternal, err := testexternal.Allowed(cmd.Context())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	cases, err := loadPlanTestCases(dir, opts.run, opts.devURL, vars)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 
 	// The dev database is provisioned after the cases are known, so a run that
@@ -154,19 +175,13 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	}
 	defer releaseDev()
 
-	// Resolved here rather than inside the engine, and resolved on every
-	// invocation: a malformed value is a configuration error the operator
-	// already changed, and letting it wait until a run happens to reach an
-	// external step hides it behind every healthy run.
-	cases, err = dbtest.LoadCasesOfKind(
-		dir, dbtest.AtlasTestKindPlan, dbtest.WithAtlasTestDevURL(devURL))
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-
-	allowExternal, err := testexternal.Allowed(cmd.Context())
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
+	// A Docker URL becomes a connection URL. Rebind self.dev_url and
+	// keep the same case filter when reading the resolved address.
+	if devURL != opts.devURL {
+		cases, err = loadPlanTestCases(dir, opts.run, devURL, vars)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 	}
 
 	runtime, err := builtin.New()
@@ -184,7 +199,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 		Cases:                 cases,
 		DBURL:                 devURL,
 		ReportKind:            "PLAN",
-		ResolveSchema:         atlasPlanTestSchemaResolver(dir, runtime),
+		ResolveSchema:         atlasPlanTestSchemaResolver(dir, runtime, vars, cmd.ErrOrStderr()),
 		ApplyPlan:             atlasPlanTestPlanApplier(dir, runtime),
 		AllowExternalCommands: allowExternal,
 	})
@@ -221,6 +236,8 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 func atlasPlanTestSchemaResolver(
 	dir string,
 	runtime *engine.Runtime,
+	vars []string,
+	warnings io.Writer,
 ) func(context.Context, *dbschema.DatabaseConnection, string) (*schemamodel.Database, error) {
 	return func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error) {
 		path, err := atlasPlanTestLocalPath(dir, url, "schema")
@@ -229,6 +246,7 @@ func atlasPlanTestSchemaResolver(
 		}
 		return schemafile.Load(ctx, path, schemafile.Options{
 			Dialect: conn.Info().Dialect, YAML: runtime.YAML(), SQL: runtime.SQL(), CoverageVocabulary: runtime.CoverageVocabulary(),
+			HCL: runtime.HCL(), Vars: vars, IgnoreUnknownHCLNames: true, ReportIgnored: warnings,
 			SQLTypeNames: sqlschema.EngineTypeNames,
 		})
 	}

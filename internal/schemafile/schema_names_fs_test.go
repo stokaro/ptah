@@ -296,3 +296,32 @@ func TestShareSchemaNames_FailurePath(t *testing.T) {
 			`declare the schema block in this file`)
 	c.Assert(db, qt.IsNil)
 }
+
+func TestLoadSourcesSharedVariablesAndLocals(t *testing.T) {
+	c := qt.New(t)
+	dir := writeSchemaFiles(c, map[string]string{
+		"a_table.hcl": `table "t" {
+ schema = schema.s
+ column "x" {
+ type = text
+ default = local.a
+ }
+}`,
+		"b_schema.hcl": `schema "s" { name = var.tenant }
+locals { a = try(local.z, "fallback") }`,
+		"c_vars.hcl": `variable "tenant" { type = string }
+locals { z = upper(var.tenant) }`,
+	})
+	db, err := schemafile.LoadPath(c.Context(), dir, namedSchemaOptions("tenant=west"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Tables[0].Schema, qt.Equals, "west")
+	c.Assert(db.Fields[0].Default, qt.Equals, "WEST")
+	var paths []schemafile.Source
+	for _, file := range []string{"a_table.hcl", "b_schema.hcl", "c_vars.hcl"} {
+		paths = append(paths, schemafile.Source{Path: filepath.Join(dir, file), VarsScoped: true, VarValues: map[string]string{"tenant": "east"}})
+	}
+	scoped, err := schemafile.LoadSources(c.Context(), paths, namedSchemaOptions("tenant=west"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(scoped.Tables[0].Schema, qt.Equals, "east")
+	c.Assert(scoped.Fields[0].Default, qt.Equals, "EAST")
+}

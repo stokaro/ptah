@@ -3,12 +3,15 @@
 package integration_test
 
 import (
+	"bytes"
 	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -196,5 +199,51 @@ func TestMigrationsGenerateReplayFindsEnforcementAndMatchSyncedE2E(t *testing.T)
 			c.Assert(err, qt.IsNil)
 			c.Assert(entries, qt.HasLen, 2)
 		})
+	}
+}
+
+// Inspect writes a machine-readable document on stdout and may report
+// omitted metadata on stderr. Only stdout goes back to the schema reader.
+func inspectHCLFile(c *qt.C, database string, required ...string) string {
+	c.Helper()
+	cmd := atlas.NewCompatCommand("atlas")
+	var doc, warnings bytes.Buffer
+	cmd.SetOut(&doc)
+	cmd.SetErr(&warnings)
+	cmd.SetArgs([]string{"schema", "inspect", "--url", database})
+	c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", warnings.String()))
+	for _, fragment := range required {
+		c.Assert(doc.String(), qt.Contains, fragment)
+	}
+	file := filepath.Join(c.TempDir(), "schema.hcl")
+	c.Assert(os.WriteFile(file, doc.Bytes(), 0o600), qt.IsNil)
+	return "file://" + filepath.ToSlash(file)
+}
+
+func TestHCLInspectionMySQLChecksAndTypesE2E(t *testing.T) {
+	c := qt.New(t)
+	source := mysqlFamilyBuiltDatabase(c, dbtarget.MySQLAdmin, `CREATE TABLE ne (id int, CONSTRAINT c CHECK (id>0) NOT ENFORCED);
+CREATE TABLE p (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, d decimal(10,2) unsigned NOT NULL, e enum('a','b') DEFAULT 'a', s set('x','y'));`)
+	file := inspectHCLFile(c, source, `enforced = false`, `type = sql("bigint unsigned")`, `type = sql("decimal(10,2) unsigned")`, `type = sql("enum('a','b')")`, `type = sql("set('x','y')")`)
+	out, err := runCompatVerb("schema", "apply", "--url", source, "--to", file, "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "Schema is synced")
+}
+
+func TestHCLInspectionPostgresEnumsAndArgumentsE2E(t *testing.T) {
+	c := qt.New(t)
+	source := databaseBuiltFrom(c, `CREATE TYPE "order-status" AS ENUM ('new');
+CREATE TYPE "a.b" AS ENUM ('new');
+CREATE TABLE orders (id int PRIMARY KEY, s "order-status", t "a.b");
+CREATE FUNCTION add(a integer, b integer) RETURNS integer LANGUAGE sql AS 'select a+b';
+CREATE FUNCTION dp(double precision, bit varying) RETURNS integer LANGUAGE sql AS 'select 1';`)
+	file := inspectHCLFile(c, source, `enum["order-status"]`, `enum["a.b"]`, `type = sql("integer")`, `params = "double precision, bit varying"`)
+	target, _ := scratchReplayDatabase(c)
+	out, err := runCompatVerb("schema", "apply", "--url", target, "--to", file, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	for _, url := range []string{source, target} {
+		plan, err := runCompatVerb("schema", "apply", "--url", url, "--to", file, "--dry-run")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", plan))
+		c.Assert(plan, qt.Contains, "Schema is synced")
 	}
 }

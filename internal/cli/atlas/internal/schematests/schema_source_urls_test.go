@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/ociregistrytest"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -289,4 +290,89 @@ func TestSchemaDiffEnvSrcWithoutConfigFails(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches,
 		`--to "env://src": env:// desired-state references require an evaluated atlas.hcl project configuration; pass --config and --env to select one`)
+}
+
+func TestHCLProjectEntNamesLoader(t *testing.T) {
+	c := qt.New(t)
+	_, err := atlastest.RunCompatOutput("schema", "apply", "--url", "sqlite://dev?mode=memory", "--to", "ent://ent/schema", "--dry-run")
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "examples/orm-loaders/ent")
+}
+
+func TestHCLProjectPushWarnsAboutIgnoredNames(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	registry := ociregistrytest.Start(c, "x/app")
+	t.Setenv("PTAH_ATLAS_REGISTRY", registry.Host()+"/x")
+	t.Setenv("PTAH_ATLAS_REGISTRY_PLAIN_HTTP", "1")
+	c.Assert(os.WriteFile("s.hcl", []byte(`schema "main" {}
+table "t" {
+ schema = schema.main
+ frobnicate = true
+ column "id" { type = int }
+}`), 0o600), qt.IsNil)
+	out, err := atlastest.RunCompatOutput("schema", "push", "app:v1", "--url", "file://s.hcl", "--dev-url", "sqlite://dev?mode=memory")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	_, written := registry.Written("v1")
+	c.Assert(written, qt.IsTrue)
+	c.Assert(out, qt.Contains, `schema file attribute "frobnicate"`)
+	c.Assert(out, qt.Contains, "is ignored for Atlas compatibility")
+}
+
+func TestHCLProjectDirectorySources(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.Mkdir("schema", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile("schema/main.hcl", []byte(`schema "main" {}
+table "users" {
+  schema = schema.main
+  column "name" {
+    type = text
+    default = local.d
+  }
+}`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("schema/vars.hcl", []byte(`variable "x" { type = string }
+locals { d = try(var.x, "missing") }`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`data "hcl_schema" "source" {
+  paths = fileset("schema/*.hcl")
+  vars = {x = "tenant"}
+}
+env "files" {
+  src = data.hcl_schema.source.url
+  dev = "sqlite://dev?mode=memory"
+  url = "sqlite://db?mode=memory"
+}
+env "dir" {
+  src = "file://schema"
+  dev = "sqlite://dev?mode=memory"
+  url = "sqlite://db?mode=memory"
+}`), 0o600), qt.IsNil)
+	files, err := atlastest.RunCompatOutput("schema", "apply", "--env", "files", "--dry-run")
+	c.Assert(err, qt.IsNil)
+	dir, err := atlastest.RunCompatOutput("schema", "apply", "--env", "dir", "--dry-run", "--var", "x=tenant")
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.Contains, "DEFAULT 'tenant'")
+	c.Assert(files, qt.Equals, dir)
+}
+
+func TestHCLProjectEscapedSource(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.Mkdir("p%20q", 0o700), qt.IsNil)
+	c.Assert(os.Mkdir("p q", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile("p q/schema.sql", []byte(`CREATE TABLE wrong_table (id int);`), 0o600), qt.IsNil)
+	t.Chdir("p%20q")
+	c.Assert(os.WriteFile("schema.sql", []byte(`CREATE TABLE right_table (id int);`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "x" {
+  src = "file://schema.sql"
+  dev = "sqlite://dev?mode=memory"
+  url = "sqlite://app?mode=memory"
+}`), 0o600), qt.IsNil)
+	for _, extra := range [][]string{nil, {"--to", "env://src"}} {
+		args := []string{"schema", "apply", "--env", "x", "--dry-run"}
+		out, err := atlastest.RunCompatOutput(append(args, extra...)...)
+		c.Assert(err, qt.IsNil)
+		c.Assert(out, qt.Contains, "right_table")
+		c.Assert(out, qt.Not(qt.Contains), "wrong_table")
+	}
 }

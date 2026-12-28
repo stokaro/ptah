@@ -207,10 +207,10 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	if err := classifyProjectFile(body, filename); err != nil {
 		return nil, err
 	}
-	// The evaluation context is built from the file's own variable and locals
+	// The evaluation context is built from the document's variable and locals
 	// blocks, so it has to exist before any attribute is read -- including the
 	// sql() arguments the next guard evaluates.
-	evalCtx, err := newEvalContext(body, opts.Vars, opts.VarValues, opts.ProjectVars, p.printLine)
+	evalCtx, err := newEvalContext(body, opts, p.printLine)
 	if err != nil {
 		return nil, err
 	}
@@ -492,7 +492,20 @@ func (p *parser) parseBody(body *hclsyntax.Body) error {
 	if attr := body.Attributes[renameAttribute]; attr != nil {
 		return misplacedRenameAttribute(attr)
 	}
+	attrs := slices.Collect(maps.Values(body.Attributes))
+	slices.SortFunc(attrs, func(a, b *hclsyntax.Attribute) int {
+		return cmp.Compare(a.NameRange.Start.Byte, b.NameRange.Start.Byte)
+	})
+	// Keep warnings and the first diagnostic in document order, including
+	// attributes placed between blocks.
+	next := 0
 	for _, block := range body.Blocks {
+		for next < len(attrs) && attrs[next].NameRange.Start.Byte < block.TypeRange.Start.Byte {
+			if err := p.topLevelAttribute(attrs[next]); err != nil {
+				return err
+			}
+			next++
+		}
 		if block.Type == dynamicBlockType {
 			if err := p.expandDynamic(block, p.parseTopLevelBlock); err != nil {
 				return err
@@ -503,7 +516,19 @@ func (p *parser) parseBody(body *hclsyntax.Body) error {
 			return err
 		}
 	}
+	for _, attr := range attrs[next:] {
+		if err := p.topLevelAttribute(attr); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (p *parser) topLevelAttribute(attr *hclsyntax.Attribute) error {
+	if !p.tolerant {
+		return p.attributeError(attr, "unsupported top-level attribute %q", attr.Name)
+	}
+	return p.tolerateUnknownAttr(TopLevelScope, attr)
 }
 
 // objectBlockParsers is the one-to-one half of the top-level dispatch: a block
@@ -716,6 +741,10 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		return err
 	}
 
+	dependsOn, err := p.objectRefListAttr(block, "depends_on")
+	if err != nil {
+		return err
+	}
 	table := schemamodel.Table{
 		StructName:  schemamodel.QualifyTableName(labels.schema, labels.name),
 		Name:        labels.name,
@@ -734,7 +763,7 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 			"strict":         strict,
 			"without_rowid":  withoutRowID,
 		}),
-		DependsOn: p.objectRefListAttr(block, "depends_on"),
+		DependsOn: dependsOn,
 	}
 
 	if err := p.parseTableChildren(&table, block); err != nil {
@@ -759,11 +788,8 @@ func (p *parser) parseTableChildren(table *schemamodel.Table, block *hclsyntax.B
 				unlabeledCheckOrdinal++
 			}
 		case "foreign_key":
-			spec, err := p.parseForeignKey(nested)
+			spec, err := p.parseForeignKey(nested, table.QualifiedName())
 			if err != nil {
-				return err
-			}
-			if err := p.requireForeignKeyLocalColumns(fieldsStart, nested, spec); err != nil {
 				return err
 			}
 			p.recordForeignKey(*table, spec.name)
@@ -787,6 +813,9 @@ func (p *parser) parseTableChildren(table *schemamodel.Table, block *hclsyntax.B
 	// Use the same order here, so the shape does not depend on file order.
 	slices.SortStableFunc(foreignKeys, func(a, b foreignKeySpec) int { return strings.Compare(a.name, b.name) })
 	for _, spec := range foreignKeys {
+		if err := p.requireForeignKeyLocalColumns(fieldsStart, spec.block, spec); err != nil {
+			return err
+		}
 		p.applyForeignKey(*table, fieldsStart, spec)
 	}
 	markPrimaryFields(p.db.Fields[fieldsStart:], table.PrimaryKey)
@@ -1804,6 +1833,7 @@ func primaryKeyParts(columns []string) []schemamodel.PrimaryKeyPart {
 }
 
 type foreignKeySpec struct {
+	block          *hclsyntax.Block
 	name           string
 	columns        []string
 	foreignTable   string
@@ -1820,7 +1850,7 @@ type foreignKeySpec struct {
 	disabled bool
 }
 
-func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error) {
+func (p *parser) parseForeignKey(block *hclsyntax.Block, owner string) (foreignKeySpec, error) {
 	if len(block.Labels) != 1 {
 		return foreignKeySpec{}, p.blockError(block, "foreign_key block requires exactly one label")
 	}
@@ -1859,12 +1889,9 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 
 	localColumns := make([]string, 0, len(columns))
 	foreignColumns := make([]string, 0, len(refColumns))
-	foreignTable := refColumns[0].table
+	foreignTable := cmp.Or(refColumns[0].table, owner)
 	for _, refColumn := range refColumns {
-		if refColumn.table == "" || refColumn.column == "" {
-			return foreignKeySpec{}, p.blockError(block, "foreign_key %q requires table-qualified ref_columns", block.Labels[0])
-		}
-		if refColumn.table != foreignTable {
+		if cmp.Or(refColumn.table, owner) != foreignTable {
 			return foreignKeySpec{}, p.blockError(block, "foreign_key %q ref_columns must target one table", block.Labels[0])
 		}
 		foreignColumns = append(foreignColumns, refColumn.column)
@@ -1877,6 +1904,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	}
 
 	spec := foreignKeySpec{
+		block:          block,
 		name:           block.Labels[0],
 		columns:        localColumns,
 		foreignTable:   foreignTable,
@@ -1930,7 +1958,9 @@ func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable 
 
 func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, spec foreignKeySpec) {
 	// A column carries at most one key, with no room for disabled state.
-	if len(spec.columns) == 1 && !spec.disabled {
+	// An anonymous table key has to remain anonymous. Rendering it as a
+	// field declaration would supply a name the schema never declared.
+	if len(spec.columns) == 1 && !spec.disabled && spec.name != "" {
 		for i := fieldsStart; i < len(p.db.Fields); i++ {
 			field := &p.db.Fields[i]
 			if field.Name != spec.columns[0] {
@@ -2015,6 +2045,7 @@ func (p *parser) parseCheck(
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	var notEnforced bool
 	if attr := block.Body.Attributes["enforced"]; attr != nil {
 		if block.Body.Attributes["disabled"] != nil {
 			return schemamodel.Constraint{}, p.attributeError(attr, "cannot combine disabled and enforced")
@@ -2023,7 +2054,12 @@ func (p *parser) parseCheck(
 		if err != nil {
 			return schemamodel.Constraint{}, err
 		}
-		disabled = !enforced
+		target, _ := platform.Lookup(p.dialect)
+		if target.Atlas.HCL.CheckEnforcement {
+			notEnforced = !enforced
+		} else {
+			disabled = !enforced
+		}
 	}
 	// An unlabeled block takes a name Ptah derives, so a CHECK the server
 	// named for the same condition answers for it. Taken as written, the name
@@ -2040,6 +2076,7 @@ func (p *parser) parseCheck(
 		StructName:      structName,
 		Name:            name,
 		NameDerived:     derived,
+		NotEnforced:     notEnforced,
 		Type:            "CHECK",
 		Table:           tableName,
 		CheckExpression: expr,

@@ -177,9 +177,9 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `partition_function` | SQL Server partition boundaries at the top level. |
 | `partition_scheme` | SQL Server mapping from a partition function to filegroups at the top level. |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
-| `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
-| `check` | `expr`, plus optional `disabled`. |
-| `enum` | `values`, plus the `schema` that owns the type. A PostgreSQL enum is created in that schema and a column declared against it is qualified with it. |
+| `foreign_key` | `columns` and `ref_columns` (for example `[table.users.column.id]`, or `[column.id]` on the same table). The block may precede the columns. It accepts optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
+| `check` | `expr`, plus optional `disabled`. On MySQL use `enforced = false` for a `NOT ENFORCED` check. |
+| `enum` | `values`, plus the `schema` that owns the type. Use `enum["order-status"]` or `enum["my schema"]["order-status"]` for names with punctuation or spaces. A PostgreSQL enum is created in that schema and a column declared against it is qualified with it. |
 | `extension` | PostgreSQL installation `schema`, `if_not_exists`, `version`, and comments. |
 | `role` | PostgreSQL role attributes, including `password`. |
 | `permission` | PostgreSQL table, schema, sequence, function and procedure permissions. A routine is `for = function.<name>` or `procedure.<name>`, with its argument types in the Ptah attribute `args`, because PostgreSQL overloads a name by them. The Ptah `columns` attribute limits a privilege to columns of a table. |
@@ -187,7 +187,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `default_privilege` | Ptah block: a PostgreSQL default privilege, with `for_role`, `schema`, `object_type`, `to`, `privileges`, `grantable`, `revoked` (privileges the grantee must not hold by default) and `comment`. Without `schema` it is the global default, which applies in every schema. |
 | `function` | PostgreSQL metadata and raw body, with Atlas-style `arg` blocks or a Ptah raw `params` string. Its `set` holds the [routine's settings](#routine-settings). |
 | `procedure` | The same shape as `function` without `return`, which a procedure does not have. Ptah block: the Atlas community CLI has no procedure block and ignores this one. |
-| `view` / `materialized` | SQL body plus schema and comments. MySQL and MariaDB views accept `security = DEFINER` or `security = INVOKER`. A `materialized` block accepts a ClickHouse `refresh` clause. |
+| `view` / `materialized` | SQL body plus schema and comments. Each view column takes only a name. Write `depends_on` as a list, such as `[view.v, table.t]`. Ptah rejects malformed references. MySQL and MariaDB views accept `security = DEFINER` or `security = INVOKER`. A `materialized` block accepts a ClickHouse `refresh` clause. |
 | `trigger` | Trigger timing and every event its timing block sets (`insert`, `update`, `delete`, `truncate`), target, execution mode, function body, and comments. An `execute` block takes a `function` reference or `sql("name")` and an optional `args` list of strings. |
 | `policy` | PostgreSQL RLS policy fields. |
 | `row_policy` | ClickHouse `on`, `using`, `to`, and `as`. See [row policies](../../databases/clickhouse/#row-policies). |
@@ -404,6 +404,11 @@ that it cannot represent in the schema IR. The Ptah `ops` index attribute
 preserves a Go annotation operator class.
 
 ## Variables, locals, and expressions
+
+The HCL files in a schema directory share declarations. A local may depend
+on a later local, even in a call to `try` or `can`. Ptah rejects cycles.
+A top-level attribute outside a block is an error in native Ptah. The
+compatibility reader warns and ignores its value if the expression is valid.
 
 A schema file may declare `variable` and `locals` blocks and read them back
 through the `var.` and `local.` namespaces:

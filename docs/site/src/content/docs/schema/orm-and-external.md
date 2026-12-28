@@ -44,6 +44,25 @@ ptah migrations plan --schema-cmd "<loader>" --db-url "$DATABASE_URL"
 Primary keys, foreign keys, unique constraints, and indexes in the emitted DDL
 are all captured, so the loaded schema diffs and migrates faithfully.
 
+## Ent schema packages
+
+Ptah refuses direct `ent://ent/schema` references. For SQLite, use the
+[Ent loader](https://github.com/stokaro/ptah/tree/master/examples/orm-loaders/ent)
+to print DDL from your Go schema package. It runs Ent in memory and needs no
+generated client. In `atlas.hcl`, set `src = data.external_schema.ent.url`
+on your environment and add the following block at the top level.
+
+```hcl
+data "external_schema" "ent" {
+  program = ["go", "run", "-mod=readonly", "."]
+}
+```
+
+Run `ptah-compat schema apply --env ent --dry-run` from the example directory
+to see the table and unique index. Review the program first. The compatibility
+command runs it even on a dry run. The strict community profile refuses
+`external_schema`.
+
 ## Run a loader with `--schema-cmd`
 
 `--schema-cmd` takes the program as a single string:

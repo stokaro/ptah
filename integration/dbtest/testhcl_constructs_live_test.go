@@ -102,3 +102,17 @@ test "migrate" "skipped" {
 	c.Assert(report.Cases[1].Name, qt.Equals, "constructs/beta")
 	c.Assert(report.Cases[2].Skipped, qt.IsTrue)
 }
+
+func TestHCLTestDateAndTimestamp(t *testing.T) {
+	c := qt.New(t)
+	cases, err := dbtest.ParseAtlasTestCases([]byte(`test "migrate" "temporal" {
+ exec {
+ sql = "SELECT date '2024-01-23', timestamp '2024-01-23 00:51:54', timestamp '2024-01-23 00:51:54.125'"
+ output = "2024-01-23,2024-01-23 00:51:54,2024-01-23 00:51:54.125"
+ }
+}`), "input.test.hcl", dbtest.AtlasTestKindMigrate)
+	c.Assert(err, qt.IsNil)
+	report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{Runtime: must.Must(builtin.New()), DBURL: dbtarget.URL(c, dbtarget.PostgreSQL), Cases: cases})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}

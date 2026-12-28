@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"ptah.run/internal/fsdurable"
 )
 
 // normalizeProject rewrites the compat-only spellings a report names.
@@ -40,6 +41,10 @@ func normalizeProject(path string, report AdoptionReport) ([]string, error) {
 		return nil, nil
 	}
 
+	original, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat %s: %w", path, err)
+	}
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
@@ -75,7 +80,15 @@ func normalizeProject(path string, report AdoptionReport) ([]string, error) {
 
 	// Written through a temporary file in the same directory and renamed, so a
 	// failure partway leaves the original rather than half a project file.
-	return changed, writeAtomically(path, applyEdits(source, edits))
+	staged, err := fsdurable.StageEdit(path, original, applyEdits(source, edits))
+	if err != nil {
+		return nil, fmt.Errorf("stage %s: %w", path, err)
+	}
+	defer staged.Discard()
+	if err := staged.Commit(); err != nil {
+		return nil, fmt.Errorf("replace %s: %w", path, err)
+	}
+	return changed, nil
 }
 
 // edit is one byte range and what replaces it.
@@ -143,31 +156,6 @@ func literalStringValue(expr hclsyntax.Expression) (string, bool) {
 	return value.AsString(), true
 }
 
-// writeAtomically replaces path's contents without leaving a partial file
-// behind on failure.
-func writeAtomically(path string, contents []byte) error {
-	dir := filepath.Dir(path)
-	temporary, err := os.CreateTemp(dir, filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("create a temporary file beside %s: %w", path, err)
-	}
-	name := temporary.Name()
-	defer os.Remove(name)
-
-	if _, err := temporary.Write(contents); err != nil {
-		temporary.Close()
-		return fmt.Errorf("write %s: %w", name, err)
-	}
-	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", name, err)
-	}
-	if err := os.Rename(name, path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-	return nil
-}
-
-// writeNormalizationText reports what the rewrite changed.
 func writeNormalizationText(out io.Writer, path string, changed []string) {
 	fmt.Fprintf(out, "Rewrote %s:\n", path)
 	for _, line := range changed {

@@ -323,7 +323,10 @@ func (p *parser) parseView(block *hclsyntax.Block) error {
 			return p.attributeError(attr, "view %q security must be DEFINER or INVOKER, got %q", name, value)
 		}
 	}
-	dependsOn := p.objectRefListAttr(block, "depends_on")
+	dependsOn, err := p.objectRefListAttr(block, "depends_on")
+	if err != nil {
+		return err
+	}
 	p.db.Views = append(p.db.Views, schemamodel.View{
 		Name:       tableref.Canonical(schema, name),
 		Body:       body,
@@ -417,41 +420,39 @@ func (p *parser) viewSecurity(block *hclsyntax.Block, name string) ([]string, er
 	return options, nil
 }
 
-// objectRefListAttr reads a list of object references into the names they point
-// at, dropping anything that names no object.
-//
-// The values are references rather than strings -- `[view.v, table.t]` -- so
-// each is read the way every other object-naming attribute in this format is
-// read, through the raw expression rather than through evaluation: the
-// reference roots are not bound in this scope and evaluating them would fail on
-// a document the parser is meant to accept.
-func (p *parser) objectRefListAttr(block *hclsyntax.Block, name string) []string {
+// A well-formed reference may name an object outside this render. A
+// malformed reference must fail before it can silently drop an ordering edge.
+func (p *parser) objectRefListAttr(block *hclsyntax.Block, name string) ([]string, error) {
 	attr := block.Body.Attributes[name]
 	if attr == nil {
-		return nil
+		return nil, nil
 	}
 	list, ok := attr.Expr.(*hclsyntax.TupleConsExpr)
 	if !ok {
-		return nil
+		return nil, p.attributeError(attr, "%s requires a list of object references, got %q", name, p.rawExpr(attr))
 	}
 	refs := make([]string, 0, len(list.Exprs))
 	for _, item := range list.Exprs {
-		if ref := p.objectRefTargetName(p.rawExpr(&hclsyntax.Attribute{Expr: item})); ref != "" {
-			refs = append(refs, ref)
+		raw := p.rawExprNode(item)
+		ref, ok := p.objectRefTargetName(raw)
+		if !ok || ref == "" {
+			return nil, p.expressionError(item, "%s contains unsupported reference %q", name, raw)
 		}
+		refs = append(refs, ref)
 	}
-	return refs
+	return refs, nil
 }
 
-// objectRefTargetName reads the object a reference names, whatever kind root it
-// carries: `view.v`, `table.t` and `materialized.m` all name their second part.
-func (p *parser) objectRefTargetName(raw string) string {
+func (p *parser) objectRefTargetName(raw string) (string, bool) {
+	if name, err := strconv.Unquote(raw); err == nil {
+		return name, true
+	}
 	for _, kind := range []string{"view", "materialized", "table", "function", "schema"} {
-		if name := p.objectRefName(raw, kind); name != "" {
-			return name
+		if name, ok := p.traversalObjectRefName(raw, kind); ok {
+			return name, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // viewColumnBlock is the block naming one of a view's output columns.
@@ -516,7 +517,10 @@ func (p *parser) viewColumnNames(block *hclsyntax.Block, label, name string) ([]
 		if err := p.rejectNestedBlocks(nested, label+" column"); err != nil {
 			return nil, err
 		}
-		if err := p.rejectUnsupportedAttrs(nested, map[string]bool{"comment": true}, label+" column"); err != nil {
+		if attr := nested.Body.Attributes["comment"]; attr != nil {
+			return nil, p.attributeError(attr, "unsupported %s column attribute %q", label, attr.Name)
+		}
+		if err := p.rejectUnsupportedAttrs(nested, nil, label+" column"); err != nil {
 			return nil, err
 		}
 		names = append(names, viewColumnName(p.dialect, nested.Labels[0]))
@@ -553,11 +557,15 @@ func (p *parser) parseMaterializedView(block *hclsyntax.Block) error {
 	if _, declared := block.Body.Attributes[matviewrefresh.Attribute]; declared {
 		return p.blockError(block, "%w", matviewrefresh.Refuse(tableref.Canonical(schema, name)))
 	}
+	dependsOn, err := p.objectRefListAttr(block, "depends_on")
+	if err != nil {
+		return err
+	}
 	p.db.MaterializedViews = append(p.db.MaterializedViews, schemamodel.MaterializedView{
 		Name:      tableref.Canonical(schema, name),
 		Body:      body,
 		Comment:   p.optionalString(block.Body.Attributes["comment"]),
-		DependsOn: p.objectRefListAttr(block, "depends_on"),
+		DependsOn: dependsOn,
 	})
 	// The block has no attribute for the view's storage parameters, so the
 	// document states nothing about them, and the comparison keeps the ones

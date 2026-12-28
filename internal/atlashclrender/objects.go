@@ -334,7 +334,7 @@ func (r *renderer) renderFunctionArgs(function schemamodel.Function) {
 	}
 	for _, arg := range args {
 		r.linef(`  arg %s {`, quote(arg.name))
-		r.rawAttr(2, "type", typeExpr(arg.typ))
+		r.rawAttr(2, "type", sqlCall(arg.typ))
 		r.line("  }")
 	}
 }
@@ -779,7 +779,9 @@ func splitFunctionArgs(value string) ([]functionArg, bool) {
 	rendered := make([]string, 0, len(parts))
 	for _, part := range parts {
 		arg, ok := parseFunctionArg(part)
-		if !ok || typeExpr(arg.typ) != arg.typ {
+		// Preserve the raw signature for unnamed and multiword types.
+		types := routineargs.ArgumentTypes(part)
+		if !ok || len(types) != 1 || types[0] != arg.typ {
 			return nil, false
 		}
 		args = append(args, arg)

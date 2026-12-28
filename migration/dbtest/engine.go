@@ -3,6 +3,7 @@ package dbtest
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1295,6 +1296,10 @@ func (r *runner) scanResultSet(ctx context.Context, query string) ([]string, [][
 	if err != nil {
 		return nil, nil, err
 	}
+	types, err := queried.ColumnTypes()
+	if err != nil {
+		return nil, nil, err
+	}
 	var rows [][]string
 	for queried.Next() {
 		dests := make([]any, len(columns))
@@ -1306,7 +1311,7 @@ func (r *runner) scanResultSet(ctx context.Context, query string) ([]string, [][
 		}
 		row := make([]string, len(columns))
 		for i := range dests {
-			row[i] = normalizeScalar(*(dests[i].(*any)))
+			row[i] = resultCell(*(dests[i].(*any)), types[i].DatabaseTypeName())
 		}
 		rows = append(rows, row)
 	}
@@ -1321,11 +1326,11 @@ func renderResultSet(columns []string, rows [][]string, layout ResultLayout) str
 	if layout == ResultLayoutTable {
 		return renderResultTable(columns, rows)
 	}
-	lines := make([]string, 0, len(rows))
-	for _, row := range rows {
-		lines = append(lines, strings.Join(row, ","))
-	}
-	return strings.Join(lines, "\n")
+	var out strings.Builder
+	writer := csv.NewWriter(&out)
+	// strings.Builder accepts every write.
+	_ = writer.WriteAll(rows)
+	return strings.TrimSuffix(out.String(), "\n")
 }
 
 // renderResultTable lays a result out as a header, a rule, and padded cells.
@@ -1608,4 +1613,23 @@ func openScratch(ctx context.Context, baseURL string) (*scratchdb.Scratch, error
 // portable sentinel, so it is not claimed here.
 func interruptedRatherThanRefused(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// The driver may return the same Go type for DATE and TIMESTAMP. Use the
+// column's SQL type to preserve the precision of the value being compared.
+func resultCell(value any, dbType string) string {
+	stamp, ok := value.(time.Time)
+	if !ok {
+		return normalizeScalar(value)
+	}
+	switch strings.ToUpper(dbType) {
+	case "DATE":
+		return stamp.Format(time.DateOnly)
+	case "TIME", "TIME WITHOUT TIME ZONE":
+		return stamp.Format("15:04:05.999999999")
+	case "TIMESTAMP", "TIMESTAMP WITHOUT TIME ZONE", "DATETIME", "DATETIME2":
+		return stamp.Format("2006-01-02 15:04:05.999999999")
+	default:
+		return normalizeScalar(value)
+	}
 }

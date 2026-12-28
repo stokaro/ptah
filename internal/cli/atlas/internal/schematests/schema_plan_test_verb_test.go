@@ -272,3 +272,53 @@ func TestSchemaPlanTest_RefusesAPlanComputedForAnotherState(t *testing.T) {
 	c.Assert(out, qt.Contains, "stale")
 	c.Assert(out, qt.Contains, "1 cases, 0 passed, 1 failed")
 }
+
+func TestHCLProjectPlanSnapshotAndDev(t *testing.T) {
+	for _, tc := range []struct {
+		name, dev, want string
+		flags           []string
+	}{
+		{"environment", "sqlite://selected?mode=memory", "selected", nil},
+		{"flag", "unused://bad", "explicit", []string{"--dev-url", "sqlite://explicit?mode=memory"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("v1.hcl", []byte(`schema "main" {}
+table "users" {
+ schema = schema.main
+ column "id" { type = int }
+}`), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("test.hcl", []byte(`env "local" { dev = "`+tc.dev+`" }`), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("p.test.hcl", []byte(`test "plan" "snapshot" {
+ schema { url = "file://v1.hcl" }
+ exec {
+ sql = "SELECT count(*) FROM users"
+ output = "0"
+ }
+ log { message = self.dev_url }
+}`), 0o600), qt.IsNil)
+			args := append([]string{"schema", "plan", "test", "--env", "local", "--config", "file://test.hcl"}, tc.flags...)
+			out, err := atlastest.RunCompatOutput(args...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, `PASS  case "snapshot"`)
+			c.Assert(out, qt.Contains, tc.want)
+		})
+	}
+}
+
+func TestHCLProjectPlanRefusesBadSelections(t *testing.T) {
+	for _, tc := range []struct{ config, want string }{
+		{"missing.hcl", "missing.hcl"},
+		{"atlas.hcl", `atlas env "absent" not found`},
+	} {
+		t.Run(tc.config, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" { dev = "sqlite://dev?mode=memory" }`), 0o600), qt.IsNil)
+			_, err := atlastest.RunCompatOutput("schema", "plan", "test", "--env", "absent", "--config", "file://"+tc.config)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, tc.want)
+		})
+	}
+}
