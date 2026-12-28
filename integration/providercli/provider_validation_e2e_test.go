@@ -75,7 +75,6 @@ func TestProviderValidationEmbeddedGoRoots(t *testing.T) {
 				_, diagnostics, code := executeProviderCLI(c.Context(), append(args, roots...))
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%v: %s", roots, diagnostics))
 				cli.assertStopped(c)
-
 			}
 		})
 	}
@@ -105,9 +104,9 @@ type AuditT struct {
 	cli.assertStopped(c)
 }
 
-func embeddedGoRoots(c *qt.C) (string, string) {
+func embeddedGoRoots(c *qt.C) (root, extra string) {
 	c.Helper()
-	root, extra := c.TempDir(), c.TempDir()
+	root, extra = c.TempDir(), c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "users.go"), []byte(`package m
 
 //ptah:schema:table name="users"

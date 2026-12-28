@@ -129,6 +129,8 @@ func TestProviderNamespacesInADownFile(t *testing.T) {
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 			up, down := upMigration(c, dir), downMigration(c, dir)
+			c.Assert(up, qt.Contains, `FIXTURE CREATE SCHEMA "app"`)
+			c.Assert(down, qt.Contains, `DROP TABLE "app.t"`)
 			c.Assert(strings.Index(up, `FIXTURE CREATE SCHEMA "app"`) < strings.Index(up, `CREATE TABLE "app.t"`), qt.IsTrue, qt.Commentf("%s", up))
 			c.Assert(strings.Index(down, `DROP TABLE "app.t"`) < strings.Index(down, `FIXTURE DROP SCHEMA "app"`), qt.IsTrue, qt.Commentf("%s", down))
 			c.Assert(strings.Count(down, `FIXTURE DROP SCHEMA "app"`), qt.Equals, 1)

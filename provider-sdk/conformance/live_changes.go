@@ -79,39 +79,99 @@ func (r *run) applyChange(ctx context.Context, change Change) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	defer func() { _ = r.closeSession(ctx, c, session.GetId()) }()
+	failures := r.executeChange(ctx, c, session, change, false)
+	return r.closeChangeSession(ctx, c, session, failures)
+}
+
+func (r *run) closeChangeSession(ctx context.Context, c *conn, session *protocol.Session, failures []string) []string {
+	if err := r.closeSession(ctx, c, session.GetId()); err != nil {
+		return append(failures, r.cleanupFailure("session", "Close refused: "+errorText(err)))
+	}
+	return failures
+}
+
+func (r *run) cleanupFailure(name, detail string) string {
+	message := "could not confirm cleanup of " + name + ": " + detail
+	r.cleanupFailures = append(r.cleanupFailures, message)
+	return message
+}
+
+// executeChange runs the same change alone or as the prefix of a batch
+// ending with a refused unit. Either can commit before cancellation.
+func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Session, change Change, prefix bool) []string {
 	before, err := r.inspect(ctx, c, session)
 	if err != nil {
 		return []string{"before the change: " + err.Error()}
 	}
-	var failures []string
-	apply, err := r.units(ctx, c, session, change.Apply)
+	units, err := r.units(ctx, c, session, change.Apply)
 	if err != nil {
 		return []string{"apply: " + err.Error()}
 	}
-	if _, err := r.execute(ctx, c, session, "ptah-conformance-apply-"+change.Name, apply); err != nil {
+	if ctx.Err() != nil {
+		return nil
+	}
+	applyID, revertID := "ptah-conformance-apply-"+change.Name, "ptah-conformance-revert-"+change.Name
+	if prefix {
+		applyID, revertID = "ptah-conformance-refused-prefix", "ptah-conformance-refused-revert"
+		units = append(slices.Clone(units), r.config.Live.Refused[0])
+	}
+	result, err := r.execute(ctx, c, session, applyID, units)
+	var failures []string
+	if prefix {
+		failures = checkPrefix(result, len(units))
+	} else if err != nil {
 		failures = append(failures, "apply: "+err.Error())
 	}
-	if applied, err := r.inspect(ctx, c, session); err != nil {
-		failures = append(failures, "after the change: "+err.Error())
-	} else if proto.Equal(applied, before) {
-		failures = append(failures, "the database read the same after the change as before it")
-	}
-	// Even an interrupted Execute may have committed the change. Give
-	// cleanup its own bound while the session and provider are still open.
+
+	// Execute can lose its reply, or never send the request. Read back
+	// under the cleanup deadline before deciding whether to undo anything.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
 	defer cancel()
-	revert, err := r.units(cleanup, c, session, change.Revert)
-	if err != nil {
-		return append(failures, "revert: "+err.Error())
+	after, readErr := r.inspect(cleanup, c, session)
+	unapplied := result.GetOutcome() == protocol.Execution_NOT_APPLIED && result.GetAppliedCount() == 0
+	switch {
+	case readErr != nil:
+		detail := "after the change: " + readErr.Error()
+		if result.GetAppliedCount() == 0 {
+			return append(failures, r.cleanupFailure(change.Name, detail))
+		}
+		failures = append(failures, detail)
+	case proto.Equal(after, before):
+		if !unapplied {
+			failures = append(failures, "the database read the same after the change as before it")
+		}
+		return failures
+	case unapplied:
+		return append(failures, r.cleanupFailure(change.Name, "NOT_APPLIED left the database changed"))
 	}
-	if _, err := r.execute(cleanup, c, session, "ptah-conformance-revert-"+change.Name, revert); err != nil {
+	return append(failures, r.revertChange(cleanup, c, session, before, change, revertID)...)
+}
+
+func checkPrefix(result *protocol.Execution, total int) []string {
+	switch {
+	case result == nil:
+		return []string{"the prefix and a refused unit have no confirmed outcome"}
+	case result.GetOutcome() == protocol.Execution_NOT_APPLIED && result.GetAppliedCount() == 0:
+		return nil
+	case result.GetOutcome() != protocol.Execution_PARTIAL || int(result.GetAppliedCount()) != total-1:
+		return []string{fmt.Sprintf("the prefix and a refused unit answered %s with %d of %d units applied", result.GetOutcome(), result.GetAppliedCount(), total)}
+	}
+	return nil
+}
+
+func (r *run) revertChange(ctx context.Context, c *conn, session *protocol.Session, before *protocol.Schema, change Change, requestID string) []string {
+	revert, err := r.units(ctx, c, session, change.Revert)
+	if err != nil {
+		return []string{r.cleanupFailure(change.Name, "revert: "+err.Error())}
+	}
+	var failures []string
+	if _, err := r.execute(ctx, c, session, requestID, revert); err != nil {
 		failures = append(failures, "revert: "+err.Error())
 	}
-	if after, err := r.inspect(cleanup, c, session); err != nil {
-		failures = append(failures, "after the revert: "+err.Error())
+	if after, err := r.inspect(ctx, c, session); err != nil {
+		failures = append(failures, r.cleanupFailure(change.Name, "after the revert: "+err.Error()))
 	} else if !proto.Equal(after, before) {
-		failures = append(failures, "the database read differently after the revert than before the change")
+		failures = append(failures, r.cleanupFailure(change.Name, "the database read differently after the revert than before the change"))
 	}
 	return failures
 }
@@ -127,9 +187,11 @@ func (r *run) liveRefused(ctx context.Context) {
 		r.add(checkRefused, Failed, err.Error())
 		return
 	}
-	defer func() { _ = r.closeSession(ctx, c, session.GetId()) }()
 	var failures []string
 	for i, unit := range r.config.Live.Refused {
+		if ctx.Err() != nil {
+			break
+		}
 		result, _ := r.execute(ctx, c, session, fmt.Sprintf("ptah-conformance-refused-%d", i), []*protocol.Unit{unit})
 		switch {
 		case result == nil:
@@ -138,54 +200,10 @@ func (r *run) liveRefused(ctx context.Context) {
 			failures = append(failures, fmt.Sprintf("refused unit %d answered %s with %d units applied", i, result.GetOutcome(), result.GetAppliedCount()))
 		}
 	}
-	if len(r.config.Live.Changes) > 0 {
-		failures = append(failures, r.refusedPrefix(ctx, c, session)...)
+	if len(r.config.Live.Changes) > 0 && ctx.Err() == nil {
+		failures = append(failures, r.executeChange(ctx, c, session, r.config.Live.Changes[0], true)...)
 	}
-	r.result(checkRefused, failures)
-}
-
-// refusedPrefix runs the units of the first change followed by the first
-// refused unit, and requires the confirmed prefix to be what the database
-// holds afterwards.
-func (r *run) refusedPrefix(ctx context.Context, c *conn, session *protocol.Session) []string {
-	change := r.config.Live.Changes[0]
-	before, err := r.inspect(ctx, c, session)
-	if err != nil {
-		return []string{"before the prefix: " + err.Error()}
-	}
-	apply, err := r.units(ctx, c, session, change.Apply)
-	if err != nil {
-		return []string{"the prefix: " + err.Error()}
-	}
-	units := append(slices.Clone(apply), r.config.Live.Refused[0])
-	result, _ := r.execute(ctx, c, session, "ptah-conformance-refused-prefix", units)
-	after, err := r.inspect(ctx, c, session)
-	if err != nil {
-		return []string{"after the prefix: " + err.Error()}
-	}
-	switch {
-	case result == nil:
-		return []string{"the prefix and a refused unit have no confirmed outcome"}
-	case result.GetOutcome() == protocol.Execution_NOT_APPLIED && result.GetAppliedCount() == 0:
-		if !proto.Equal(after, before) {
-			return []string{"NOT_APPLIED left the database changed"}
-		}
-		return nil
-	case result.GetOutcome() != protocol.Execution_PARTIAL || int(result.GetAppliedCount()) != len(apply):
-		return []string{fmt.Sprintf("the prefix and a refused unit answered %s with %d of %d units applied", result.GetOutcome(), result.GetAppliedCount(), len(units))}
-	}
-	var failures []string
-	if proto.Equal(after, before) {
-		failures = append(failures, "PARTIAL confirmed the prefix, and the database does not hold it")
-	}
-	revert, err := r.units(ctx, c, session, change.Revert)
-	if err == nil {
-		_, err = r.execute(ctx, c, session, "ptah-conformance-refused-revert", revert)
-	}
-	if err != nil {
-		failures = append(failures, "reverting the confirmed prefix: "+err.Error())
-	}
-	return failures
+	r.result(checkRefused, r.closeChangeSession(ctx, c, session, failures))
 }
 
 // liveRPCFor returns the session-bound read a request addresses.

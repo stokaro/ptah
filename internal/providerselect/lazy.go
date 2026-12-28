@@ -39,6 +39,7 @@ type Lazy struct {
 	resolver   *providerconfig.Resolver
 
 	mu      sync.Mutex
+	command context.Context
 	closed  bool
 	answers map[string]answer
 	running map[string]*Started
@@ -63,8 +64,14 @@ func NewLazy(config providerconfig.Configuration, configured bool, resolver *pro
 type lazyKey struct{}
 
 // With returns a context under which connections and docker dev URLs consult
-// the Lazy, and from which [FromContext] returns it.
+// the Lazy, and from which [FromContext] returns it. The first call
+// sets the command lifetime for providers started by this session.
 func (l *Lazy) With(ctx context.Context) context.Context {
+	l.mu.Lock()
+	if l.command == nil && !l.closed {
+		l.command = ctx
+	}
+	l.mu.Unlock()
 	ctx = dbschema.WithNativeLookup(ctx, l)
 	ctx = devdocker.WithExternal(ctx, l)
 	return context.WithValue(ctx, lazyKey{}, l)
@@ -164,9 +171,12 @@ func (l *Lazy) startLocked(ctx context.Context, choice *Choice) (*Started, error
 	if started, running := l.running[choice.Target]; running {
 		return started, nil
 	}
-	// The provider outlives the connection that asked for it: it is closed with
-	// the command, not with the connect timeout the first caller carried.
-	started, err := choice.Start(context.WithoutCancel(ctx), Additive)
+	// The scanner outlives the first connection deadline. It still needs
+	// the command's cancellation while a scan blocks the caller of Close.
+	if l.command != nil {
+		ctx = l.command
+	}
+	started, err := choice.Start(ctx, Additive)
 	if err != nil {
 		return nil, err
 	}
@@ -317,6 +327,7 @@ func (l *Lazy) Close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
+	l.command = nil
 	for _, name := range l.order {
 		l.running[name].Close()
 	}
