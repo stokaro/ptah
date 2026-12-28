@@ -163,7 +163,8 @@ END`,
 			TypeRestatements: "restated",
 			// Measured on SQL Server 2025: ALTER TABLE dbo.tt DROP c3 removed
 			// the CHECK c3, and DROP COLUMN a, CONSTRAINT ck drops both.
-			DropListKinds: true,
+			BareAddColumnList: true,
+			DropListKinds:     true,
 			// Whether the constraints the statement adds or enables are
 			// checked against the rows the table holds.
 			AlterTableOptions: []string{"WITH CHECK", "WITH NOCHECK"},

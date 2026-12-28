@@ -230,7 +230,7 @@ func namedObjects(file *File) []namedObject {
 				collect(nameIndex, j, "")
 			}
 		case lintkit.IsAlterTable(w):
-			collectAlterTable(w, stmt.sourceWords, collect)
+			collectAlterTable(w, stmt.sourceWords, lintOf(file.dialect).BareAddColumnList, collect)
 		}
 	}
 	return objects
@@ -397,9 +397,15 @@ func collectCreateIndex(w, sourceWords []string, collect func(nameKind, int, str
 
 // collectAlterTable reads the names an ALTER TABLE introduces: added
 // columns, constraints and indexes, and the targets of its renames.
-func collectAlterTable(w, sourceWords []string, collect func(nameKind, int, string)) {
+func collectAlterTable(w, sourceWords []string, bareList bool, collect func(nameKind, int, string)) {
 	owner := bareIdent(lintkit.LastComponent(lintkit.AlterTableReference(w, sourceWords).Name))
+	for _, column := range lintkit.AddedColumns(w, bareList) {
+		collect(nameColumn, column.Name, owner)
+	}
 	for _, i := range lintkit.ClauseStarts(w) {
+		if i >= len(w) {
+			continue
+		}
 		end := lintkit.ClauseEnd(w, i)
 		switch w[i] {
 		case "RENAME":
@@ -462,10 +468,6 @@ func collectAddClause(w []string, i, end int, owner string, collect func(nameKin
 		lintkit.HasWordPrefix(clause, "ADD", "FULLTEXT") || lintkit.HasWordPrefix(clause, "ADD", "SPATIAL"):
 		if j := indexNameAfter(w, i+1); j >= 0 && j < end {
 			collect(nameIndex, j, owner)
-		}
-	default:
-		if start, _, ok := lintkit.AddColumnClause(w, i); ok {
-			collect(nameColumn, start-1, owner)
 		}
 	}
 }

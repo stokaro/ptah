@@ -101,9 +101,9 @@ func TestNullableMadeNotNullRule_StaysQuietOnClickHouseWhereNothingBecomesNotNul
 			column:    notNullColumn("total", "Nullable(Int32)", false),
 		},
 		{
-			name:      "a wrapped type the parser does not read",
+			name:      "the nested element still admits NULL",
 			dialect:   "clickhouse",
-			migration: "ALTER TABLE orders MODIFY COLUMN total LowCardinality(String);",
+			migration: "ALTER TABLE orders MODIFY COLUMN total LowCardinality(Nullable(String));",
 			column:    notNullColumn("total", "Nullable(String)", false),
 		},
 		{
@@ -151,4 +151,51 @@ func TestSetNotNullRule_NamesTheColumnsItSets(t *testing.T) {
 		{Kind: lint.SubjectColumn, Name: "total", Parent: "orders"},
 		{Kind: lint.SubjectColumn, Name: "note", Parent: "orders"},
 	})
+}
+
+func TestClickHouseModifyColumnTypes(t *testing.T) {
+	for _, tt := range []struct {
+		clause           string
+		typeChange, loss int
+	}{
+		{clause: "SETTING index_granularity = 4096"},
+		{clause: "TTL d + INTERVAL 1 DAY"},
+		{clause: "ORDER BY (a,b)"},
+		{clause: "COLUMN total REMOVE DEFAULT"},
+		{clause: "COLUMN total REMOVE TTL"},
+		{clause: "COLUMN total COMMENT 'x'"},
+		{clause: "COLUMN total CODEC(ZSTD)"},
+		{clause: "COLUMN total DEFAULT 1"},
+		{clause: "COLUMN total Int64", typeChange: 1, loss: 1},
+		{clause: "COLUMN total LowCardinality(String)", typeChange: 1, loss: 1},
+		{clause: "COLUMN total Enum8('a' = 1)", typeChange: 1, loss: 1},
+		{clause: "COLUMN total DateTime64(3, 'UTC')", typeChange: 1, loss: 1},
+		{clause: "COLUMN total DateTime('UTC')", typeChange: 1, loss: 1},
+		{clause: "COLUMN total Nullable(Int64)", typeChange: 1},
+		{clause: "COLUMN total LowCardinality(Nullable(String))", typeChange: 1},
+	} {
+		t.Run(tt.clause, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeNotNull(c, "clickhouse", "ALTER TABLE orders MODIFY "+tt.clause+";", notNullColumn("total", "Nullable(Int32)", false))
+			c.Assert(findingsFor(analysis.Findings(), "data-dependent/alter-column-type"), qt.HasLen, tt.typeChange)
+			c.Assert(findingsFor(analysis.Findings(), "data-dependent/set-not-null"), qt.HasLen, tt.loss)
+		})
+	}
+}
+
+func TestMemberListDoubleQuotes(t *testing.T) {
+	for _, tt := range []struct {
+		dialect, initial, replacement, rule string
+	}{
+		{dialect: "mysql", initial: "enum('new','paid','shipped')", replacement: `ENUM("new","paid")`, rule: "rewrite/remove-enum-value"},
+		{dialect: "mysql", initial: "enum('new','paid','shipped')", replacement: `ENUM("paid","new","shipped")`, rule: "rewrite/reorder-enum-values"},
+		{dialect: "mysql", initial: "enum('new','paid')", replacement: `ENUM("new","paid") NOT NULL`, rule: "data-dependent/set-not-null"},
+		{dialect: "mariadb", initial: "set('a','b','c')", replacement: `SET("a","b")`, rule: "rewrite/remove-set-member"},
+	} {
+		t.Run(tt.rule, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeNotNull(c, tt.dialect, "ALTER TABLE orders MODIFY total "+tt.replacement+";", notNullColumn("total", tt.initial, false))
+			c.Assert(rulesOf(analysis.Findings()), qt.Contains, tt.rule)
+		})
+	}
 }

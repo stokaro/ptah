@@ -76,6 +76,9 @@ type notNullSite struct {
 // whose new type is not Nullable, since that engine spells nullability in
 // the type and nowhere else.
 func notNullSites(file *File) []notNullSite {
+	if lintOf(file.dialect).NotNullByType {
+		return notNullTypeSites(file)
+	}
 	var sites []notNullSite
 	for _, site := range mytype.ChangeSites(file.contract) {
 		stmt := &file.Statements[site.Statement]
@@ -87,12 +90,6 @@ func notNullSites(file *File) []notNullSite {
 		clause := "MODIFY COLUMN"
 		if site.OldName != site.NewName {
 			clause = "CHANGE COLUMN"
-		}
-		if lintOf(file.dialect).NotNullByType {
-			if w[site.TypeStart] != "NULLABLE" {
-				sites = append(sites, notNullSite{statement: site.Statement, table: site.Table, column: site.OldName, clause: clause})
-			}
-			continue
 		}
 		if lintkit.HasWordSeq(w[after:lintkit.ClauseEndFrom(w, site.TypeStart)], "NOT", "NULL") {
 			sites = append(sites, notNullSite{statement: site.Statement, table: site.Table, column: site.OldName, clause: clause})
@@ -200,4 +197,21 @@ func costFinding(file *File, statement int, code, title, message string, subject
 		Message:  message,
 		Context:  statementFindingContext(statement, subject),
 	}
+}
+
+func notNullTypeSites(file *File) []notNullSite {
+	var sites []notNullSite
+	for index := range file.Statements {
+		stmt := &file.Statements[index]
+		if !lintkit.IsAlterTable(stmt.Words) {
+			continue
+		}
+		table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
+		for _, change := range typedModifications(stmt) {
+			if !change.nullable {
+				sites = append(sites, notNullSite{statement: index, table: table, column: change.column, clause: "MODIFY COLUMN"})
+			}
+		}
+	}
+	return sites
 }

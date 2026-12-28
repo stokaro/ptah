@@ -35,6 +35,12 @@ type UniqueIndexSite struct {
 // statement, each one its dialect's owner reported as a
 // [lintext.FactUniqueIndex] effect.
 func UniqueIndexSites(statements []lintext.Statement) []UniqueIndexSite {
+	return UniqueIndexSitesFor(statements, false)
+}
+
+// UniqueIndexSitesFor also recognizes inline constraints on later columns
+// when a dialect lets one ADD introduce a bare list.
+func UniqueIndexSitesFor(statements []lintext.Statement, bareList bool) []UniqueIndexSite {
 	var sites []UniqueIndexSite
 	for index := range statements {
 		stmt := &statements[index]
@@ -47,6 +53,14 @@ func UniqueIndexSites(statements []lintext.Statement) []UniqueIndexSite {
 			}
 		case IsAlterTable(w):
 			table := AlterTableReference(w, stmt.SourceWords)
+			for _, column := range AddedColumns(w, bareList) {
+				if inline := column.Constraints(w); inline.RiskyUnique() {
+					sites = append(sites, UniqueIndexSite{
+						Table: table, Statement: index, Columns: []string{SourceWordAt(w, stmt.SourceWords, column.Name)}, Spelled: "ADD COLUMN ... UNIQUE",
+						InlineDefault: inline.DefaultValue, NullsNotDistinct: inline.NullsNotDistinct,
+					})
+				}
+			}
 			for _, i := range ClauseStarts(w) {
 				site, ok := AddUniqueSite(w, stmt.SourceWords, i)
 				if !ok {
@@ -141,13 +155,6 @@ func CreateUniqueIndexSite(w, sourceWords []string) (UniqueIndexSite, bool) {
 func AddUniqueSite(w, sourceWords []string, i int) (UniqueIndexSite, bool) {
 	end := ClauseEnd(w, i)
 	site := UniqueIndexSite{Spelled: "ADD UNIQUE"}
-	if inline := InlineConstraints(w, i); inline.RiskyUnique() {
-		site.Columns = []string{SourceWordAt(w, sourceWords, inline.Column)}
-		site.Spelled = "ADD COLUMN ... UNIQUE"
-		site.InlineDefault = inline.DefaultValue
-		site.NullsNotDistinct = inline.NullsNotDistinct
-		return site, true
-	}
 	j := i
 	if j >= end || w[j] != "ADD" {
 		return site, false

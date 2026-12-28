@@ -1650,7 +1650,7 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 		if !lintkit.IsAlterTable(stmt.Words) {
 			continue
 		}
-		subjects := reportSubjects(lintkit.NonNullableAddedColumnSubjects(stmt.Words, stmt.sourceWords))
+		subjects := reportSubjects(lintkit.NonNullableAddedColumnSubjects(stmt.Words, stmt.sourceWords, lintOf(file.dialect).BareAddColumnList))
 		if len(subjects) == 0 {
 			continue
 		}

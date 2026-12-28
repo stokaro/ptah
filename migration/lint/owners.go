@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ptah.run/core/lintext"
+	"ptah.run/internal/lintkit"
 )
 
 // ownerAnswer is what the engine owners reported for one run: each owned
@@ -110,7 +111,12 @@ func (a ownerAnswer) bind(rules []Rule, dialect string) []Rule {
 			if !reads {
 				return nil
 			}
-			return slices.Clone(a.findings[file.Name][name])
+			findings := slices.Clone(a.findings[file.Name][name])
+			switch name {
+			case "locking/add-fulltext-index", "locking/add-spatial-index":
+				return slices.DeleteFunc(findings, file.indexOnNewTable)
+			}
+			return findings
 		}
 		if bound[i].Input.readsBaseline() {
 			bound[i].BaselineSubjects = func(file *File) []int {
@@ -195,4 +201,22 @@ func reportSubjects(subjects []lintext.Subject) []Subject {
 			DataType: subject.DataType})
 	}
 	return reported
+}
+
+// The host knows which earlier statements created a table, including
+// renames and conditional creates. The engine's index rule sees syntax only.
+func (f *File) indexOnNewTable(finding Finding) bool {
+	if finding.Context == nil {
+		return false
+	}
+	i := finding.Context.StatementIndex
+	if i < 0 || i >= len(f.Statements) {
+		return false
+	}
+	stmt := &f.Statements[i]
+	table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
+	if on := slices.Index(stmt.Words, "ON"); lintkit.CreatesIndex(stmt.Words) && on >= 0 {
+		table, _ = lintkit.TableRefAt(stmt.Words, stmt.sourceWords, on+1)
+	}
+	return table.Normalized != "" && f.ownsTable(i, table)
 }
