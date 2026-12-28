@@ -1623,6 +1623,11 @@ and that the run leaves out stops the drop at the server's error.
 
 ## Function changes
 
+Ptah creates a function before routines that call it in their bodies or
+parameter defaults. It recognizes calls with quoted names and unqualified
+calls to a function declared with its schema. A name inside a string or
+comment does not establish a dependency.
+
 A function the database does not have yet is planned as `CREATE FUNCTION`, and
 a new procedure as `CREATE PROCEDURE`, so a plan says whether it creates a
 routine or replaces one. If a routine of that name and those argument types
@@ -2595,6 +2600,13 @@ own, `REFRESH EVERY|AFTER`, is engine-native DDL and is managed — see
 
 ## Roles and grants
 
+In SQL files, `TO public` and `TO PUBLIC` grant access to every role.
+`TO "Public"` names one role. The same distinction applies to default
+privileges. A table grant to `CURRENT_USER` names the role that runs the
+statement. `"current_user"` names a specific role. Ptah refuses quoted names
+that match the exact uppercase spelling of a role keyword, such as `"PUBLIC"`,
+because the grant model cannot distinguish them from the keyword.
+
 `//ptah:schema:role` and `//ptah:schema:grant` declare roles and their
 privileges next to your entities. Ptah emits `CREATE ROLE` for new roles,
 `ALTER ROLE` for attribute changes, and `GRANT`/`REVOKE` as declared grants
@@ -2715,6 +2727,10 @@ other row, to converge.
 CockroachDB and YugabyteDB refuse a declared membership.
 
 ### Grants between two databases
+
+When each URL selects one schema, a grant on the selected schema is compared
+under the name on the `--from` side. A change to `USAGE` on `b` in the desired
+database therefore targets `a` when the current URL selects `a`.
 
 `schema diff` with a database as `--to` reads every grant that database holds, so
 a grant only `--from` holds is a difference, whoever holds it. The diff prints its

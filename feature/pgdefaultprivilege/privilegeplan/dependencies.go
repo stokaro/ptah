@@ -1,13 +1,12 @@
 package privilegeplan
 
 import (
-	"strings"
-
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/pgprivilege"
 )
 
 func reads(identity pgdefaultprivilege.Identity, semantics identifier.Semantics) []plangraph.Effect {
@@ -15,8 +14,7 @@ func reads(identity pgdefaultprivilege.Identity, semantics identifier.Semantics)
 	var result []plangraph.Effect
 	seen := make(map[objectidentity.Key]bool)
 	for _, role := range []string{identity.Grantor, identity.Grantee} {
-		switch strings.ToUpper(role) {
-		case "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
+		if pgprivilege.RoleKeyword(role) {
 			continue
 		}
 		ref := builder.Role(role)

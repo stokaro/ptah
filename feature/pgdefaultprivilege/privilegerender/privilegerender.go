@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/renderer"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/pgprivilege"
 	"ptah.run/internal/sqlident"
 )
 
@@ -51,12 +52,10 @@ func render(_ renderer.ExtensionContext, operation *pgdefaultprivilege.Operation
 }
 
 func role(name string) string {
-	switch strings.ToUpper(name) {
-	case "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
-		return strings.ToUpper(name)
-	default:
-		return quote(name)
+	if pgprivilege.RoleKeyword(name) {
+		return name
 	}
+	return quote(name)
 }
 
 func quote(name string) string {

@@ -822,6 +822,11 @@ remain under the document's control.
 // ptah:not-described trigger reason=unsupported provenance=derived-from-fact "public.items.audit_update"
 ```
 
+`// ptah:not-described grant` keeps grants the document omits, including
+grants held by roles it declares. To keep omitted grants for just one
+grantee, name it with `// ptah:not-described grant "reader"`. A SQL file
+uses the same directive after `--`. An explicit `REVOKE` still takes effect.
+
 When SQLite replaces a view, the plan restores its omitted triggers from the
 statements the database stored. A rollback of that view change restores the
 same triggers.

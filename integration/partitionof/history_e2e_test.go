@@ -110,3 +110,14 @@ func TestIdentitySequenceOptionsE2E(t *testing.T) {
 	AND seqstart=1002 AND seqincrement=20 AND seqmax=80000 AND seqcache=9 AND NOT seqcycle`), qt.Equals, 1)
 	dev.assertSynced(c, desired)
 }
+
+func TestFunctionCallOrderE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	dev.apply(c, `CREATE FUNCTION public.z_leaf(a int) RETURNS int LANGUAGE sql AS $$ SELECT a $$;
+CREATE FUNCTION "zLeaf"(a int) RETURNS int LANGUAGE sql AS $$ SELECT a $$;
+CREATE FUNCTION a_upper(a int) RETURNS int LANGUAGE sql AS $$ SELECT Z_LEAF(a) $$;
+CREATE FUNCTION a_default(a int DEFAULT z_leaf(2)) RETURNS int LANGUAGE sql AS $$ SELECT a $$;
+CREATE FUNCTION a_quoted(a int) RETURNS int LANGUAGE sql AS $$ SELECT "zLeaf"(a) $$;`)
+	c.Assert(dev.count(c, "SELECT a_upper(1)+a_default()+a_quoted(4)"), qt.Equals, 7)
+}

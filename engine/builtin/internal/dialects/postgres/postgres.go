@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgprivilege"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/rlspolicy"
@@ -622,8 +623,8 @@ func (r *Renderer) escapeFunctionSignature(name, parameters string) string {
 }
 
 func (r *Renderer) escapeRoleTarget(role string) string {
-	if isPostgreSQLRoleKeyword(role) {
-		return strings.ToUpper(role)
+	if pgprivilege.RoleKeyword(role) {
+		return role
 	}
 	return r.escapeIdentifier(role)
 }
@@ -634,15 +635,6 @@ func (r *Renderer) escapeRoleTargetList(roles string) string {
 		parts[i] = r.escapeRoleTarget(strings.TrimSpace(role))
 	}
 	return strings.Join(parts, ", ")
-}
-
-func isPostgreSQLRoleKeyword(role string) bool {
-	switch strings.ToUpper(role) {
-	case "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
-		return true
-	default:
-		return false
-	}
 }
 
 // GetDialect returns the database dialect (alias for Dialect for compatibility)

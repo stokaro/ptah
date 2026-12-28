@@ -197,3 +197,26 @@ func pickDesired(onDesired bool, set coverage.Set) coverage.Set {
 func pickCurrent(onDesired bool, set coverage.Set) coverage.Set {
 	return map[bool]coverage.Set{false: set, true: {}}[onDesired]
 }
+
+func TestGrantCoverageProtectsImplicitRemovals(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		limits  coverage.Set
+		revokes []schemamodel.Grant
+		want    int
+	}{
+		{name: "owned grants", want: 1},
+		{name: "all grants", limits: coverage.Set{}.WithKind(coverage.Grant)},
+		{name: "reader grants", limits: coverage.Set{}.WithObject(coverage.Grant, "reader")},
+		{name: "other role", limits: coverage.Set{}.WithObject(coverage.Grant, "writer"), want: 1},
+		{name: "explicit revoke", limits: coverage.Set{}.WithKind(coverage.Grant), revokes: []schemamodel.Grant{{Role: "reader", OnTable: "docs", Privileges: []string{"SELECT"}}}, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "reader"}}, RevokedGrants: test.revokes, NotDescribed: test.limits}
+			current := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}}, Grants: []catalog.Grant{{Role: "reader", ObjectType: "TABLE", ObjectName: "docs", Privilege: "SELECT"}}}
+			diff := must.Must(schemadiff.Compare(t.Context(), desired, current, must.Must(builtin.New())))
+			c.Assert(diff.GrantsRemoved, qt.HasLen, test.want)
+		})
+	}
+}
