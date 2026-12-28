@@ -154,6 +154,7 @@ func Compare(
 	// A caller whose catalog answers for the database compares against no live
 	// rows wherever that catalog has nothing to read: every declared row is an
 	// insert then, and a read would fail rather than answer.
+	references, columnTypes := declarationShape(req.Desired, declaration)
 	desired := req.Set.Rows
 	var live []map[string]any
 	if !req.CatalogIsComplete || liveTableCarriesTheKeys(liveTable, declaration.Keys, names) {
@@ -164,6 +165,15 @@ func Compare(
 			return nil, err
 		}
 		desired = narrowed
+		// Deletions still need the parent, even if the remaining rows
+		// declare only the key or the declaration empties the table.
+		if req.Intent == Plan && liveTable != nil && len(references) > 0 {
+			for _, reference := range ProjectOntoLive(references, liveTable, names) {
+				if !slices.Contains(columns, reference) {
+					columns = append(columns, reference)
+				}
+			}
+		}
 		live, err = dbschema.ReadKeyedTableRows(ctx, conn, declaration.Schema, declaration.Table, columns, declaration.Keys)
 		if err != nil {
 			return nil, fmt.Errorf("read declared rows of %s: %w", qualified, err)
@@ -176,7 +186,6 @@ func Compare(
 		}
 	}
 
-	references, columnTypes := declarationShape(req.Desired, declaration)
 	if req.Data.Rows != nil {
 		typed, err := req.Data.Rows.TypeRows(ctx, dataext.RowsRequest{
 			Capabilities: conn.Info().Capabilities, Schema: declaration.Schema, Table: declaration.Table,
