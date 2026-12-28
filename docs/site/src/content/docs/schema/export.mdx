@@ -195,9 +195,19 @@ from, or merged into, a hand-authored specification.
 
 ## GraphQL
 
-Each table becomes an object type. Enum columns become enum types, and foreign
-keys become object relations alongside the scalar id column. That is the whole
-default export: no `Query`, no inputs, no connections.
+Each table becomes an object type. Only readable columns contribute relations
+or by-ID query arguments. A foreign key in the primary key gives a non-null
+relation. The default export contains only types.
+
+A value such as `true`, `false`, `null` or `__low` makes the whole enum invalid
+in GraphQL. Ptah warns and uses `String`. It also warns when it adds `field`
+to a derived name that starts with `__`. An explicit name with this prefix
+is an error.
+
+GraphQL and Protobuf use singular type names. For example, `movies` becomes
+`Movie` and `databases` becomes `Database`. Names such as `status`, `analysis`
+and `news` keep their final letter. Check generated names against published
+contracts before replacing a schema.
 
 ```graphql
 scalar DateTime

@@ -278,6 +278,14 @@ func validateDeclaredGraphQLFieldName(table schemamodel.Table, field schemamodel
 	)
 }
 
+func derivedFieldName(name string) string {
+	name = schemaexport.SanitizeGraphQLName(name)
+	if strings.HasPrefix(name, "__") {
+		return "field" + name
+	}
+	return name
+}
+
 func validateDeclaredGraphQLFieldNames(table schemamodel.Table, fields []schemamodel.Field) error {
 	type owner struct {
 		field    schemamodel.Field
@@ -288,7 +296,9 @@ func validateDeclaredGraphQLFieldNames(table schemamodel.Table, fields []schemam
 		targetDeclared := field.APINames.GraphQL != ""
 		authored := targetDeclared || field.APIName != ""
 		name := schemaexport.FieldAPIName(field, schemaexport.TargetGraphQL)
-		if !targetDeclared {
+		if !authored {
+			name = derivedFieldName(name)
+		} else if !targetDeclared {
 			name = schemaexport.SanitizeGraphQLName(name)
 		}
 		if authored && strings.HasPrefix(name, "__") {
@@ -351,6 +361,7 @@ type column struct {
 type tableColumns struct {
 	object         gqlType
 	inputs         []column
+	published      []column
 	usedFieldNames map[string]bool
 }
 
@@ -401,7 +412,7 @@ func (b *builder) addTable(db *schemamodel.Database, table schemamodel.Table, po
 	if err != nil {
 		return err
 	}
-	if err := b.addTableRelations(table, fields, typeName, built.usedFieldNames, &built.object); err != nil {
+	if err := b.addTableRelations(table, built.published, pk, typeName, built.usedFieldNames, &built.object); err != nil {
 		return err
 	}
 
@@ -417,7 +428,7 @@ func (b *builder) addTable(db *schemamodel.Database, table schemamodel.Table, po
 	if err := b.addInputs(table, typeName, built.inputs, pk); err != nil {
 		return err
 	}
-	return b.addQueries(table, typeName, built.inputs, pk)
+	return b.addQueries(table, typeName, built.published, pk)
 }
 
 func (b *builder) buildTableColumns(
@@ -436,7 +447,7 @@ func (b *builder) buildTableColumns(
 		// lookup, and the input projections all read the same answer.
 		field = schemaexport.ProjectedField(field)
 		exported := schemaexport.FieldAPIName(field, schemaexport.TargetGraphQL)
-		name := schemaexport.SanitizeGraphQLName(exported)
+		name := derivedFieldName(exported)
 		if name != exported {
 			b.warn("type "+typeName+"."+field.Name, "column name is not a valid GraphQL name; exported as "+name)
 		}
@@ -452,6 +463,7 @@ func (b *builder) buildTableColumns(
 		}
 		if inObject[field.Name] {
 			built.object.fields = append(built.object.fields, objectField)
+			built.published = append(built.published, column{source: field, field: objectField})
 		}
 		if inInput[field.Name] {
 			built.inputs = append(built.inputs, column{source: field, field: objectField})
@@ -465,12 +477,14 @@ func (b *builder) buildTableColumns(
 // authored names are refused rather than silently changed.
 func (b *builder) addTableRelations(
 	table schemamodel.Table,
-	fields []schemamodel.Field,
+	published []column,
+	pk map[string]bool,
 	typeName string,
 	usedFieldNames map[string]bool,
 	object *gqlType,
 ) error {
-	for _, field := range fields {
+	for _, col := range published {
+		field := col.source
 		ref, ok := schemaexport.ParseForeignRef(field.Foreign)
 		if strings.TrimSpace(field.Foreign) == "" || !ok {
 			continue
@@ -486,7 +500,7 @@ func (b *builder) addTableRelations(
 		if !ok {
 			continue
 		}
-		relName = schemaexport.SanitizeGraphQLName(relName)
+		relName = derivedFieldName(relName)
 		relationAuthored := hasAuthoredGraphQLFieldName(field)
 		if firstAuthored, used := usedFieldNames[relName]; used {
 			if relationAuthored || firstAuthored {
@@ -506,7 +520,7 @@ func (b *builder) addTableRelations(
 			continue
 		}
 		object.fields = append(object.fields, gqlField{
-			name: relName, typ: targetType, nonNull: !field.Nullable,
+			name: relName, typ: targetType, nonNull: !schemaexport.Nullable(field, pk),
 		})
 		usedFieldNames[relName] = relationAuthored
 	}
@@ -796,7 +810,7 @@ func (b *builder) enumType(
 	values []string,
 ) (string, bool, error) {
 	for _, value := range values {
-		if !schemaexport.IsValidGraphQLName(value) {
+		if !schemaexport.IsValidGraphQLName(value) || strings.HasPrefix(value, "__") || value == "true" || value == "false" || value == "null" {
 			return "", false, nil
 		}
 	}
