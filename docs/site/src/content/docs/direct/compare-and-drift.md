@@ -452,25 +452,32 @@ excludes the table from the structural half too.
 [Reference data](../../versioned/reference-data/) declares the rows and
 reconciles them.
 
-In the JSON document, a PostgreSQL row-level-security policy is reported by the
-table that owns it together with its name, because a policy name is scoped to
-its table and two tables may each carry one called `tenant_isolation`. Both
-`diff.rls_policies_added` and `diff.rls_policies_removed` hold objects:
+In PostgreSQL drift JSON, look for a row-level security policy under
+`diff.tables_modified[].feature_changes[]`. Use the table name with the
+policy name because two tables can each have a policy called
+`tenant_isolation`. The following excerpt shows a policy on
+`public.zeta_orders`.
 
 ```json
 {
   "diff": {
-    "rls_policies_added": [
-      { "policy_name": "tenant_isolation", "table_name": "zeta_orders" }
+    "tables_modified": [
+      {
+        "table_name": "public.zeta_orders",
+        "feature_changes": [
+          {
+            "subject": {
+              "kind": "ptah.run/pgpolicy/policy",
+              "name": { "source": "tenant_isolation" }
+            },
+            "value": { "kind": "ptah.run/pgpolicy/policy-change" }
+          }
+        ]
+      }
     ]
   }
 }
 ```
-
-`rls_policies_added` held bare policy-name strings in Ptah v0.2.0 and earlier —
-the v0.2.0 tag itself still declares `RLSPoliciesAdded []string`, so the object
-form has not appeared in a release yet. A consumer reading that field reads
-`.policy_name` now; nothing was removed.
 
 A constraint carries an `identity` beside the name and table it is written with.
 The two are not the same answer: a description leaves a table unqualified where
@@ -508,12 +515,6 @@ A column-level `UNIQUE` is matched the same way on MySQL, MariaDB and
 PostgreSQL, by the name the server gives the column's key. A key over the
 column that the database holds under another name is in `constraints_removed`,
 and the column's change reads `unique: false -> true`.
-
-The same pair identifies a policy everywhere else it is named: the plan resolves
-`rls_policies_added`, `rls_policies_removed` and `rls_policies_modified` by the
-owning table together with the policy name, and the table is matched under the
-target's identifier rules, so `orders` and `public.orders` are one table. A
-reference the target schema cannot resolve is rejected rather than skipped.
 
 ## Plan-only runs
 

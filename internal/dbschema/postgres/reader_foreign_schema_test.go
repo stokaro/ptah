@@ -29,12 +29,12 @@ func foreignSchemaCatalog() dbtest.QueryHandler {
 			},
 			Rows: [][]driver.Value{
 				{
-					"public", "orders", "orders_customer", "FOREIGN KEY", "customer_id",
-					"crm", "customers", "id", "NO ACTION", "NO ACTION", false, false, "", "", "", "",
+					"public", "orders", "orders_customer", "FOREIGN KEY", `["customer,id","line_id"]`,
+					"crm", "customers", `["a,b","id"]`, "NO ACTION", "NO ACTION", false, false, "", "", "", "",
 				},
 				{
-					"public", "orders", "orders_line", "FOREIGN KEY", "line_id",
-					"public", "lines", "id", "NO ACTION", "NO ACTION", false, false, "", "", "", "",
+					"public", "orders", "orders_line", "FOREIGN KEY", `["line_id"]`,
+					"public", "lines", `["id"]`, "NO ACTION", "NO ACTION", false, false, "", "", "", "",
 				},
 			},
 		},
@@ -83,6 +83,8 @@ func TestReadSchemaContext_KeepsTheSchemaOfAReferencedTable_HappyPath(t *testing
 			got, err := reader.ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.IsNil)
+			c.Assert(got.Constraints[0].ColumnNames, qt.DeepEquals, []string{"customer,id", "line_id"})
+			c.Assert(got.Constraints[0].ForeignColumns, qt.DeepEquals, []string{"a,b", "id"})
 			c.Assert(foreignKeyTargets(got), qt.DeepEquals, []string{"orders_customer -> crm.customers", "orders_line -> lines"})
 		})
 	}

@@ -269,3 +269,24 @@ func TestPostgreSQLRenderer_VisitRevokePrivilege(t *testing.T) {
 		c.Assert(legacyPostgresSQL(sql), qt.Equals, "REVOKE GRANT OPTION FOR USAGE ON SCHEMA public FROM app_role;\n")
 	})
 }
+
+func TestPostgreSQLRenderer_DottedGrantTargets(t *testing.T) {
+	for _, test := range []struct {
+		kind, privilege, want string
+	}{
+		{"SCHEMA", "USAGE", `"my.app"`},
+		{"DATABASE", "CONNECT", `"my.app"`},
+		{"TABLE", "SELECT", `"my"."app"`},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			c := qt.New(t)
+			renderer := postgres.New()
+			sql, err := renderer.Render(ast.NewGrantPrivilege("app_role", test.kind, "my.app", []string{test.privilege}))
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "GRANT "+test.privilege+" ON "+test.kind+" "+test.want+" TO ")
+			sql, err = renderer.Render(ast.NewRevokePrivilege("app_role", test.kind, "my.app", []string{test.privilege}))
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "REVOKE "+test.privilege+" ON "+test.kind+" "+test.want+" FROM ")
+		})
+	}
+}

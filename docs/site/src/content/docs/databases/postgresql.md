@@ -215,6 +215,10 @@ such a schema by name rather than plan the drop. Scope the run with
 `--exclude`: the plan never drops a table the run excludes, and compares a key
 into it with the key the server holds.
 
+A column such as `"City, State"` stays one column in a primary key,
+a unique constraint or either side of a foreign key. PostgreSQL reports
+the column names in key order and Ptah keeps punctuation inside each name.
+
 Foreign key columns may use different widths within PostgreSQL's integer
 family (`smallint`, `integer`, `bigint`), or different `varchar` lengths.
 Ptah keeps the declared column types because PostgreSQL can compare these
@@ -2617,6 +2621,10 @@ own, `REFRESH EVERY|AFTER`, is engine-native DDL and is managed — see
 [ClickHouse](../clickhouse/).
 
 ## Roles and grants
+
+For `GRANT` and `REVOKE`, a schema or database name is one identifier.
+For example, `ON SCHEMA "my.app"` refers to a schema with a dot in its
+name. A table name can have a schema qualifier, as in `ON TABLE "my"."app"`.
 
 In SQL files, `TO public` and `TO PUBLIC` grant access to every role.
 `TO "Public"` names one role. The same distinction applies to default
