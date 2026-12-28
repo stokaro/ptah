@@ -636,11 +636,10 @@ func (r *renderer) renderGrants() {
 	// collected schema set exists to avoid in the other direction.
 	grants := r.renderableGrants(r.db.Grants, "grants", "grant")
 	for _, grant := range grants {
-		target := r.grantTarget(grant)
 		r.line("permission {")
 		r.rawAttr(1, "to", r.roleTarget(grant.Role))
-		r.rawAttr(1, "for", target)
-		r.rawAttr(1, "args", routineArgs(grant))
+		r.rawAttr(1, "for", grant.target)
+		r.rawAttr(1, "args", routineArgs(grant.Grant))
 		r.rawAttr(1, "privileges", privilegeList(grant.Privileges))
 		r.rawAttr(1, "columns", optionalPrivilegeList(grant.Columns))
 		if grant.WithOption {
@@ -674,8 +673,8 @@ func (r *renderer) renderRevokedGrants() {
 	for _, grant := range revoked {
 		r.line("revoke {")
 		r.rawAttr(1, "from", r.roleTarget(grant.Role))
-		r.rawAttr(1, "for", r.grantTarget(grant))
-		r.rawAttr(1, "args", routineArgs(grant))
+		r.rawAttr(1, "for", grant.target)
+		r.rawAttr(1, "args", routineArgs(grant.Grant))
 		r.rawAttr(1, "privileges", privilegeList(grant.Privileges))
 		r.rawAttr(1, "columns", optionalPrivilegeList(grant.Columns))
 		r.stringAttr(1, "comment", grant.Comment)
@@ -698,6 +697,11 @@ func (r *renderer) reportDeniedGrants() {
 	}
 }
 
+type renderedGrant struct {
+	schemamodel.Grant
+	target string
+}
+
 // renderableGrants returns the grants a `permission` or `revoke` block can
 // write, sorted, and reports each one it leaves out.
 //
@@ -705,8 +709,8 @@ func (r *renderer) reportDeniedGrants() {
 // [renderer.grantTarget] and rendering a target records the schema reference
 // it writes. Asking it about a grant that is then skipped would declare a
 // `schema` block for a block the document does not contain.
-func (r *renderer) renderableGrants(grants []schemamodel.Grant, path, noun string) []schemamodel.Grant {
-	renderable := make([]schemamodel.Grant, 0, len(grants))
+func (r *renderer) renderableGrants(grants []schemamodel.Grant, path, noun string) []renderedGrant {
+	renderable := make([]renderedGrant, 0, len(grants))
 	for _, grant := range grants {
 		grant.Canonicalize()
 		if grant.Role == "" || r.grantTargetName(grant) == "" || len(grant.Privileges) == 0 {
@@ -714,12 +718,12 @@ func (r *renderer) renderableGrants(grants []schemamodel.Grant, path, noun strin
 				"or an object an owner's block declares, and at least one privilege")
 			continue
 		}
-		renderable = append(renderable, grant)
+		renderable = append(renderable, renderedGrant{Grant: grant, target: r.grantTarget(grant)})
 	}
-	slices.SortFunc(renderable, func(a, b schemamodel.Grant) int {
+	slices.SortFunc(renderable, func(a, b renderedGrant) int {
 		return cmp.Or(
 			cmp.Compare(a.Role, b.Role),
-			cmp.Compare(r.grantTarget(a), r.grantTarget(b)),
+			cmp.Compare(a.target, b.target),
 			cmp.Compare(strings.Join(a.Privileges, ","), strings.Join(b.Privileges, ",")),
 			cmp.Compare(strings.Join(a.Columns, ","), strings.Join(b.Columns, ",")),
 		)
@@ -968,6 +972,15 @@ func routineArgs(grant schemamodel.Grant) string {
 	return privilegeList(routineargs.Split(grant.RoutineArguments))
 }
 
+type routineLabel struct{ schema, name string }
+
+func (r *renderer) routineLabel(qualified string) routineLabel {
+	return routineLabel{
+		schema: r.schemaFor(schemaNameFromQualified(qualified)),
+		name:   objectNameFromQualified(qualified),
+	}
+}
+
 // routineRef renders the routine a `permission` or `revoke` block is about.
 //
 // The traversal `function.<label>` or `procedure.<label>` is written only
@@ -980,19 +993,22 @@ func routineArgs(grant schemamodel.Grant) string {
 // ROUTINE: PostgreSQL resolves GRANT ... ON ROUTINE to a function or a
 // procedure alike.
 func (r *renderer) routineRef(grant schemamodel.Grant) string {
-	schema := r.schemaFor(schemaNameFromQualified(grant.OnRoutine))
-	name := objectNameFromQualified(grant.OnRoutine)
-	var matched []schemamodel.Function
-	for _, function := range r.db.Functions {
-		if objectNameFromQualified(function.Name) == name &&
-			r.schemaFor(schemaNameFromQualified(function.Name)) == schema {
-			matched = append(matched, function)
+	if r.routineBlocks == nil {
+		r.routineBlocks = make(map[routineLabel]string, len(r.db.Functions))
+		for _, function := range r.db.Functions {
+			label := r.routineLabel(function.Name)
+			if _, declared := r.routineBlocks[label]; declared {
+				r.routineBlocks[label] = ""
+				continue
+			}
+			r.routineBlocks[label] = routineBlock(function)
 		}
 	}
-	if len(matched) != 1 {
-		return quote(grant.OnRoutine)
+	label := r.routineLabel(grant.OnRoutine)
+	if block := r.routineBlocks[label]; block != "" {
+		return block + objectRefPart(label.name)
 	}
-	return routineBlock(matched[0]) + objectRefPart(name)
+	return quote(grant.OnRoutine)
 }
 
 // grantTarget renders the object a `permission` block is about.

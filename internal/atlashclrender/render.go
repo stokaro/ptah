@@ -352,6 +352,9 @@ type renderer struct {
 	// distinguishable from "built and empty" because a document with no
 	// relations still answers every lookup. See [renderer.documentDeclares].
 	relationBlocks map[string][]declaredBlock
+	// A grant can reference a routine block only when its label is
+	// unambiguous in the selected schema. An empty value marks an overload.
+	routineBlocks map[routineLabel]string
 	// schemaRefs collects the name of every `schema.<name>` reference the body
 	// wrote, filled by [renderer.schemaRef] as the body is rendered and read
 	// afterwards by [renderer.referencedSchemas].

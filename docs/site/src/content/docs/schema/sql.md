@@ -316,6 +316,9 @@ table or index `WITH` list means `true`. Ptah refuses `toast.` parameters
 because the TOAST table has separate storage settings.
 
 Each `REFERENCES` clause on a column declares a separate foreign key.
+PostgreSQL names an unnamed key on `ALTER TABLE c ADD COLUMN a int REFERENCES p(id)`
+`c_a_fkey`, with a suffix if that name is taken. A later `COMMENT ON CONSTRAINT`
+or `DROP CONSTRAINT` can use that name.
 In `ALTER TABLE ... ADD COLUMN`, write any additional key as a separate
 `ADD FOREIGN KEY`. PostgreSQL allows `ENFORCED` and, on table constraints,
 `NOT VALID` between `DEFERRABLE` and `INITIALLY`. The timing applies to
