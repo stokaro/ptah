@@ -56,6 +56,11 @@ Implemented so far:
 - `ON CONFLICT DO NOTHING` and `ON CONFLICT DO UPDATE`, and `INSERT … SELECT`;
 - YDB's `UPSERT INTO`, built by `UpsertInto` (see [UPSERT](#upsert)).
 
+`query.Over` returns a copy. You can select the same aggregate on its own
+and with different windows in the same statement. For example, passing
+`total := query.Sum("total")` to both `query.Over(total, query.Partition("a"))`
+and `query.Over(total, query.Partition("b"))` keeps the partitions separate.
+
 One thing is deliberately absent: a window **frame** clause. Without one the
 engine applies its default, which is what an unframed window means everywhere,
 and guessing a frame would change results.

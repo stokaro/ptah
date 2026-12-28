@@ -154,7 +154,9 @@ is outside Ptah's knowledge and nothing here claims otherwise.
 ## `plan`
 
 Reports what a generation change would do, and where each answer came from.
-Reads the database; creates nothing in it.
+The command reads the database and creates nothing in it. A runnable plan
+exits with `0`. If a blocker prevents the plan from running, Ptah still
+prints it and publishes or writes any requested record, then exits with `2`.
 
 | Flag | Meaning |
 | --- | --- |
@@ -247,7 +249,7 @@ failed removal is a larger table.
 
 | Flag | Meaning |
 | --- | --- |
-| `--maintain-for` | After catching up, extend this generation's stabilization window by this much |
+| `--maintain-for` | After catching up, extend this generation's stabilization window by this much. Ptah refuses a negative duration before it opens the database. |
 
 `--maintain-for` is what keeps a previous generation a way back during its
 stabilization window: it catches the generation up and extends the promise that
@@ -445,7 +447,7 @@ source table, filter, ordered key fields, and ordered input fields.
 | `--approval` | Path to a plan file signed with `ptah schema approve` |
 | `--allowed-signers` | OpenSSH allowed_signers file listing approvers |
 | `--signer` | Require this principal on a signed plan. Requires `--approval`, including when set through `PTAH_SIGNER` |
-| `--stabilize-for` | How long the previous generation stays a way back; zero leaves no rollback |
+| `--stabilize-for` | How long the previous generation stays a way back; zero leaves no rollback. Ptah refuses a negative duration before it opens the database. |
 | `--publish-evidence` | OCI reference to publish this run's record to |
 | `--attach-to` | OCI reference of the release this record is about |
 | `--evidence-file` | Path to write this run's record to as JSON |
@@ -504,7 +506,7 @@ Puts the previous generation back, while it is still a place to go back to.
 | `--publish-evidence` | OCI reference to publish the rollback record to |
 | `--attach-to` | OCI reference of the release this record is about |
 | `--evidence-file` | Path to write the rollback record to as JSON |
-| `--window` | How long after a cutover the previous generation stays eligible; zero for no limit |
+| `--window` | How long after a cutover the previous generation stays eligible; zero for no limit. Ptah refuses a negative duration before it opens the database. |
 
 Measures the generation before moving anything: present, maintained, complete,
 fresh, indexed. A generation that drifted is refused.

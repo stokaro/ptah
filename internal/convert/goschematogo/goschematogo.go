@@ -1320,7 +1320,11 @@ func exportedIdentifier(name string) string {
 }
 
 func unexportedIdentifier(name string) string {
-	return lowerFirst(identifierFromName(name))
+	result := lowerFirst(identifierFromName(name))
+	if token.Lookup(result).IsKeyword() {
+		result += "Value"
+	}
+	return result
 }
 
 func identifierFromName(name string) string {

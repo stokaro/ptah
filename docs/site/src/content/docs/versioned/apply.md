@@ -411,6 +411,12 @@ not drift. The revision table, its log and the record of repeatable
 migrations, under the names this run is configured with, are left out of the
 comparison.
 
+An applied file can contain SQL that the
+[replay rules](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)
+refuse, such as PostgreSQL `SET search_path` or `SET LOCAL search_path`.
+In that case `--check-drift` exits with `2` before applying pending files.
+`--drift-exclude` filters the comparison and cannot change what runs.
+
 The replay takes no transaction mode from this run. Each applied migration
 replays in a transaction of its own, unless its directive names a mode or a
 transaction refuses it, and then it replays without one;
@@ -774,7 +780,7 @@ way as one that never started:
 | --- | --- |
 | `up-to-date` | Nothing was pending, so nothing was selected |
 | `applied` | Every selected migration is recorded applied, and no row is dirty |
-| `dry-run` | The run was asked to change nothing, and did not |
+| `dry-run` | The preview passed its checks and changed nothing. A refused preview reports `failed` |
 | `failed` | The run stopped, and the migration that failed committed nothing: its dirty row counts no applied statements. A run that stopped before it selected anything, such as one that could not open the target, is `failed` with nothing planned and no `status` |
 | `partial` | The migration that failed committed some of its statements and not the rest |
 | `unknown` | The evidence could not be read, or a dirty row does not say how far it got |

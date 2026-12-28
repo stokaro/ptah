@@ -190,3 +190,14 @@ func TestWindow_AbsentSpecChangesNothing(t *testing.T) {
 	c.Assert(sql, qt.Equals, `SELECT "id", SUM("total") AS "v" FROM "t"`)
 	c.Assert(sql, qt.Not(qt.Contains), "OVER")
 }
+
+func TestOverKeepsSharedCallsIndependent(t *testing.T) {
+	c := qt.New(t)
+	total := query.Sum("total")
+	stmt := query.Select("id").ExprAs(total, "plain").
+		ExprAs(query.Over(total, query.Partition("a")), "by_a").
+		ExprAs(query.Over(total, query.Partition("b")), "by_b").From("t").Build()
+	sql, _, err := query.RenderSelect(stmt, "postgres")
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Equals, `SELECT "id", SUM("total") AS "plain", SUM("total") OVER (PARTITION BY "a") AS "by_a", SUM("total") OVER (PARTITION BY "b") AS "by_b" FROM "t"`)
+}

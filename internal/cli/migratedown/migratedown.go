@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/onlineddl"
 	"ptah.run/internal/preflight"
@@ -1238,7 +1239,7 @@ func connectTarget(
 	defer cancelConnect()
 	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("error connecting to database: %w", err)
+		return nil, fmt.Errorf("error connecting to database: %w", errorkind.TargetConnection(err))
 	}
 	return conn, nil
 }

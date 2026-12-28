@@ -122,3 +122,9 @@ type errorFS struct{}
 func (errorFS) Open(string) (fs.File, error) {
 	return nil, errors.New("boom")
 }
+
+func TestDiscoverRefusesUppercaseSQLExtension(t *testing.T) {
+	c := qt.New(t)
+	_, err := Discover(fstest.MapFS{"001_u.dev.SQL": {Data: []byte("SELECT 1;")}})
+	c.Assert(err, qt.ErrorMatches, `scan seeds: invalid seed filename "001_u\.dev\.SQL": expected NNN_description\.env\.sql`)
+}

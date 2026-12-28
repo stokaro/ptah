@@ -1210,3 +1210,23 @@ func TestConvertDBSchemaToGoSchema_PartialRevokeIsNotDescribedAsAGrant(t *testin
 	c.Assert(converted.Grants[0].OnSchema, qt.Equals, "shop")
 	c.Assert(converted.Grants[0].OnTable, qt.Equals, "")
 }
+
+func TestModelNamesPreserveMultibyteInitials(t *testing.T) {
+	c := qt.New(t)
+	db := &catalog.Database{Tables: []catalog.Table{
+		{Name: "дом", Columns: []catalog.Column{{Name: "имя", DataType: "integer"}}},
+		{Name: "ром", Columns: []catalog.Column{{Name: "ключ", DataType: "integer"}}},
+		{Name: "états", Columns: []catalog.Column{{Name: "Über_maß", DataType: "integer"}}},
+	}}
+	result, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	tables, fields := map[string]string{}, map[string]string{}
+	for _, table := range result.Tables {
+		tables[table.Name] = table.StructName
+	}
+	for _, field := range result.Fields {
+		fields[field.Name] = field.FieldName
+	}
+	c.Assert(tables, qt.DeepEquals, map[string]string{"дом": "Дом", "ром": "Ром", "états": "États"})
+	c.Assert(fields, qt.DeepEquals, map[string]string{"имя": "Имя", "ключ": "Ключ", "Über_maß": "ÜberMaß"})
+}

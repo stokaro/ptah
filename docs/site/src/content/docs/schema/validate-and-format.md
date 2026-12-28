@@ -36,10 +36,10 @@ time a linter takes.
 
 | Source | Selector | Source-specific limitation |
 | --- | --- | --- |
-| SQL file | `--schema-file schema.sql` | Validates the Ptah DDL parser subset for the selected dialect. |
+| SQL file | `--schema-file schema.sql` | Accepts a leading UTF-8 byte order mark. Validates the Ptah DDL parser subset for the selected dialect. |
 | YAML file | `--schema-file schema.yaml` | Validates Ptah YAML schema objects and documented dialect overrides. |
 | HCL file | `--schema-file schema.hcl` | Validates the Atlas-compatible HCL subset plus Ptah extensions. |
-| DBML file | `--schema-file schema.dbml` | DBML cannot express every Ptah object. |
+| DBML file | `--schema-file schema.dbml` | Accepts a leading UTF-8 byte order mark. DBML cannot express every Ptah object. |
 | Go annotations | `--root-dir ./models` | Reads the native Go annotation model from a Go source tree. |
 | OCI artifact | `--schema-file oci://registry.example/app:v1` | Validates the canonical HCL stored in the artifact. |
 | Composite source | repeat `--schema-file` with compatible inputs | Uses the union of the selected formats; conflicting definitions fail. |
@@ -377,6 +377,14 @@ table "customers" {
   }
 }
 ```
+
+Ptah writes each changed file beside its destination and replaces it only
+after the write succeeds. It preserves the file mode and follows a symbolic
+link to its target. The parent directory must be writable. A hard link to
+the old file keeps the old contents.
+
+If you name a linked directory, both modes walk it and print paths under
+the name you gave. They skip links to subdirectories inside that tree.
 
 ## Gate a pipeline on formatting
 

@@ -231,3 +231,17 @@ func TestSignerRequiresSignedPlan_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestNegativeWindowsRefusedBeforeOpeningTheDatabase(t *testing.T) {
+	for _, tc := range []struct{ verb, flag string }{
+		{"cutover", "--stabilize-for"},
+		{"catchup", "--maintain-for"},
+		{"rollback", "--window"},
+	} {
+		t.Run(tc.verb, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runInference(c, tc.verb, tc.flag+"=-1ms")
+			c.Assert(err, qt.ErrorMatches, tc.flag+" must not be negative")
+		})
+	}
+}

@@ -83,6 +83,9 @@ feeding it, and the window moves with the catch-up rather than being promised
 once.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateWindow("maintain-for", options.maintainFor); err != nil {
+				return err
+			}
 			return runCatchUp(cmd.Context(), cmd.OutOrStdout(), options)
 		},
 	}

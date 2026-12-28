@@ -693,3 +693,23 @@ func renderedFieldTags(f *ast.File) []string {
 	})
 	return tags
 }
+
+func TestLowercaseFieldsKeepsGoKeywordsInDirectives(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "Row", Name: "rows"}}}
+	for keyword := token.BREAK; keyword <= token.VAR; keyword++ {
+		name := keyword.String()
+		db.Fields = append(db.Fields, schemamodel.Field{StructName: "Row", FieldName: name, Name: name, Type: "INTEGER"})
+	}
+	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{PackageName: "models", LowercaseFields: true, Annotations: builtintest.Annotations()})
+	c.Assert(err, qt.IsNil)
+	dir := c.TempDir()
+	c.Assert(goschematogo.WriteDir(dir, files), qt.IsNil)
+	parsed, err := goschema.ParseDir(builtintest.Annotations(), dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(parsed.Fields, qt.HasLen, len(db.Fields))
+	for i, field := range parsed.Fields {
+		c.Assert(field.Name, qt.Equals, db.Fields[i].Name)
+		c.Assert(field.FieldName, qt.Equals, field.Name+"Value")
+	}
+}

@@ -688,7 +688,7 @@ func loadDBMLFile(ctx context.Context, resolved string, opts Options) (*schemamo
 	if err != nil {
 		return nil, fmt.Errorf("read schema file %s: %w", resolved, err)
 	}
-	text := string(contents)
+	text := strings.TrimPrefix(string(contents), "\ufeff")
 	header, err := coverage.DecodeHeader(text, coverage.Vocabulary{}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read DBML schema coverage header in %s: %w", resolved, err)

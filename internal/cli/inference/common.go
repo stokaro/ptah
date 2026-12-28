@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -260,4 +261,12 @@ func requireExclusiveOnCommandLine(cmd *cobra.Command, names ...string) {
 		}
 		return cmdflags.ExclusiveOnCommandLine(cmd.Flags(), names...)
 	}
+}
+
+// A negative window must not silently disable a safeguard.
+func validateWindow(name string, window time.Duration) error {
+	if window < 0 {
+		return fmt.Errorf("--%s must not be negative", name)
+	}
+	return nil
 }

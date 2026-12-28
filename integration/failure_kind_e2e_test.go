@@ -107,6 +107,8 @@ func failureKindCommands(c *qt.C, dialect string) []failureKindCommand {
 			after: []string{"--plan", planFile, "--dry-run", "--json"}},
 		{name: "migrations status", command: "migrations status", before: []string{"migrations", "status"},
 			after: []string{"--migrations-dir", migrations, "--json"}},
+		{name: "migrations down", command: "migrations down", before: []string{"migrations", "down"},
+			after: []string{"--migrations-dir", migrations, "--target", "0", "--confirm", "--json"}},
 		{name: "migrations up", command: "migrations up", before: []string{"migrations", "up"},
 			after: []string{"--migrations-dir", migrations, "--json"}},
 	}

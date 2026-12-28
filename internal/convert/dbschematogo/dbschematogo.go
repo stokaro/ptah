@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -339,7 +341,7 @@ func convertTablesAndFields(
 			opts.Default = defaults[columnsemantics.Column{Schema: dbTable.Schema, Table: dbTable.Name, Name: dbColumn.Name}]
 			field := catalogfield.Field(dbColumn, opts)
 			field.StructName = structName
-			field.FieldName = generateFieldName(dbColumn.Name)
+			field.FieldName = modelName(dbColumn.Name)
 			if qualified, ok := qualifiedUserType(dbColumn, typeSchemas); ok {
 				field.Type = qualified
 			}
@@ -414,9 +416,9 @@ func tableNameCounts(tables []catalog.Table) map[string]int {
 
 func dbTableStructName(table catalog.Table, tableNameCounts map[string]int) string {
 	if tableNameCounts[table.Name] > 1 && strings.TrimSpace(table.Schema) != "" {
-		return generateStructName(table.Schema + "_" + table.Name)
+		return modelName(table.Schema + "_" + table.Name)
 	}
-	return generateStructName(table.Name)
+	return modelName(table.Name)
 }
 
 func convertIndexes(
@@ -1224,7 +1226,7 @@ func structNameForTable(tableStructNames map[string]string, qualifiedTableName, 
 	if structName, ok := tableStructNames[qualifiedTableName]; ok {
 		return structName
 	}
-	return generateStructName(fallbackTableName)
+	return modelName(fallbackTableName)
 }
 
 func cloneBoolPtr(value *bool) *bool {
@@ -1534,28 +1536,19 @@ func derefString(s *string) string {
 	return *s
 }
 
-// generateStructName converts a table name to a Go struct name
-func generateStructName(tableName string) string {
-	// Simple conversion: remove underscores and capitalize
-	parts := strings.Split(tableName, "_")
-	for i, part := range parts {
-		if len(part) > 0 {
-			parts[i] = strings.ToUpper(part[:1]) + part[1:]
+// modelName capitalizes each part of a table or column name. Only the
+// first rune changes, so initialisms in the rest of the name stay intact.
+func modelName(name string) string {
+	var result strings.Builder
+	for part := range strings.SplitSeq(name, "_") {
+		if part == "" {
+			continue
 		}
+		first, size := utf8.DecodeRuneInString(part)
+		result.WriteRune(unicode.ToUpper(first))
+		result.WriteString(part[size:])
 	}
-	return strings.Join(parts, "")
-}
-
-// generateFieldName converts a column name to a Go field name
-func generateFieldName(columnName string) string {
-	// Simple conversion: remove underscores and capitalize
-	parts := strings.Split(columnName, "_")
-	for i, part := range parts {
-		if len(part) > 0 {
-			parts[i] = strings.ToUpper(part[:1]) + part[1:]
-		}
-	}
-	return strings.Join(parts, "")
+	return result.String()
 }
 
 // nullsNotDistinct reports whether a UNIQUE treats NULLs as equal.

@@ -37,7 +37,7 @@ const (
 	// revision row is dirty: an up run's migrations are recorded applied, and a
 	// rollback's are no longer recorded applied.
 	RunOutcomeApplied RunOutcome = "applied"
-	// RunOutcomeDryRun means the run was asked to change nothing, and did not.
+	// RunOutcomeDryRun means the preview passed its checks and changed nothing.
 	RunOutcomeDryRun RunOutcome = "dry-run"
 	// RunOutcomeFailed means the run stopped and the database reflects only the
 	// migrations it records as applied. The migration that failed committed
@@ -278,11 +278,11 @@ func runOutcome(evidence RunEvidence, result RunResult) RunOutcome {
 		}
 		return outcome
 	}
-	if evidence.DryRun {
-		return RunOutcomeDryRun
-	}
 	if evidence.Err != nil {
 		return RunOutcomeFailed
+	}
+	if evidence.DryRun {
+		return RunOutcomeDryRun
 	}
 	if len(result.Planned) == 0 && len(result.PlannedRepeatables) == 0 {
 		return RunOutcomeUpToDate

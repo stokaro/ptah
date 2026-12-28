@@ -168,7 +168,7 @@ func Discover(fsys fs.FS) ([]SeedFile, error) {
 		if entry.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(entry.Name(), ".sql") {
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".sql") {
 			return nil
 		}
 
