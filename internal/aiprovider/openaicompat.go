@@ -131,6 +131,7 @@ type chatResponse struct {
 		Message      struct {
 			Role      string         `json:"role"`
 			Content   string         `json:"content"`
+			Refusal   string         `json:"refusal"`
 			ToolCalls []toolCallWire `json:"tool_calls"`
 		} `json:"message"`
 	} `json:"choices"`
@@ -169,7 +170,9 @@ func (p *OpenAICompatible) Chat(ctx context.Context, req Request) (*Response, er
 	}
 
 	choice := answer.Choices[0]
-	message := Message{Role: RoleAssistant, Content: choice.Message.Content}
+	var finish chatFinish
+	finish.observe(choice.FinishReason, choice.Message.Refusal)
+	message := Message{Role: RoleAssistant, Content: choice.Message.Content + choice.Message.Refusal}
 	for _, call := range choice.Message.ToolCalls {
 		message.ToolCalls = append(message.ToolCalls, ToolCall{
 			ID:        call.ID,
@@ -180,7 +183,7 @@ func (p *OpenAICompatible) Chat(ctx context.Context, req Request) (*Response, er
 	return &Response{
 		Model:      firstNonEmpty(answer.Model, p.cfg.Model),
 		Message:    message,
-		StopReason: stopReasonFor(choice.FinishReason, len(message.ToolCalls)),
+		StopReason: finish.stopReason(len(message.ToolCalls)),
 		Usage: Usage{
 			InputTokens:       answer.Usage.PromptTokens,
 			OutputTokens:      answer.Usage.CompletionTokens,
@@ -253,14 +256,28 @@ func rawArguments(arguments string) json.RawMessage {
 	return json.RawMessage(arguments)
 }
 
-// stopReasonFor maps a finish reason, and falls back to what the answer
-// contains.
-//
-// The fallback is not defensive: a local server that returns tool calls with no
-// finish reason at all is a real shape, and reporting that turn as a complete
-// answer would make the loop drop the call.
-func stopReasonFor(finish string, toolCalls int) StopReason {
-	switch finish {
+// A refusal can arrive as text before an ordinary "stop" finish reason.
+// Remember it separately so it cannot hide a missing stream terminator.
+type chatFinish struct {
+	reason  string
+	refused bool
+}
+
+func (f *chatFinish) observe(reason, refusal string) {
+	if reason != "" {
+		f.reason = reason
+	}
+	if refusal != "" {
+		f.refused = true
+	}
+}
+
+// A local server can return tool calls with no finish reason.
+func (f chatFinish) stopReason(toolCalls int) StopReason {
+	if f.refused {
+		return StopFiltered
+	}
+	switch f.reason {
 	case "stop", "end_turn":
 		return StopEnd
 	case "tool_calls", "function_call", "tool_use":
@@ -270,10 +287,10 @@ func stopReasonFor(finish string, toolCalls int) StopReason {
 	case "content_filter":
 		return StopFiltered
 	}
-	if finish == "" && toolCalls > 0 {
+	if f.reason == "" && toolCalls > 0 {
 		return StopToolCalls
 	}
-	if finish == "" {
+	if f.reason == "" {
 		return StopEnd
 	}
 	return StopUnknown
@@ -399,6 +416,7 @@ type chunkResponse struct {
 		FinishReason string `json:"finish_reason"`
 		Delta        struct {
 			Content   string              `json:"content"`
+			Refusal   string              `json:"refusal"`
 			ToolCalls []toolCallDeltaWire `json:"tool_calls"`
 		} `json:"delta"`
 	} `json:"choices"`
@@ -453,7 +471,7 @@ func (p *OpenAICompatible) chatStream(
 	if assembled.failure != "" {
 		return nil, p.cfg.wrap(KindProvider, 0, assembled.failure, nil)
 	}
-	if !assembled.done && assembled.finishReason == "" {
+	if !assembled.done && assembled.finish.reason == "" {
 		return nil, p.cfg.wrap(KindMalformedResponse, 0, "the stream ended without a finish reason or [DONE]", nil)
 	}
 	if !assembled.sawAnyChoice {
@@ -467,7 +485,7 @@ func (p *OpenAICompatible) chatStream(
 type openAIStreamState struct {
 	id           string
 	model        string
-	finishReason string
+	finish       chatFinish
 	content      strings.Builder
 	calls        map[int]*toolCallDeltaWire
 	byID         map[string]*toolCallDeltaWire
@@ -513,13 +531,11 @@ func (s *openAIStreamState) consume(event sseEvent, onText func(string)) error {
 	}
 	for _, choice := range chunk.Choices {
 		s.sawAnyChoice = true
-		if choice.FinishReason != "" {
-			s.finishReason = choice.FinishReason
-		}
-		if choice.Delta.Content != "" {
-			s.content.WriteString(choice.Delta.Content)
+		s.finish.observe(choice.FinishReason, choice.Delta.Refusal)
+		if text := choice.Delta.Content + choice.Delta.Refusal; text != "" {
+			s.content.WriteString(text)
 			s.delivered = true
-			onText(choice.Delta.Content)
+			onText(text)
 		}
 		for _, call := range choice.Delta.ToolCalls {
 			s.foldToolCall(call)
@@ -573,7 +589,7 @@ func (s *openAIStreamState) response(configured string) *Response {
 	return &Response{
 		Model:      firstNonEmpty(s.model, configured),
 		Message:    message,
-		StopReason: stopReasonFor(s.finishReason, len(message.ToolCalls)),
+		StopReason: s.finish.stopReason(len(message.ToolCalls)),
 		Usage:      s.usage,
 		RequestID:  s.id,
 	}
