@@ -23,25 +23,37 @@ import (
 	"ptah.run/internal/embedrelease"
 )
 
-func omitInferenceSchemas(c *qt.C, path string) {
+// Keep each variant separate from the source document, even when one
+// scenario prepares multiple generations.
+func writeInferenceVariant(c *qt.C, body []byte) string {
+	c.Helper()
+	dir := c.TempDir()
+	root, err := os.OpenRoot(dir)
+	c.Assert(err, qt.IsNil)
+	defer root.Close()
+	c.Assert(root.WriteFile("spec.yaml", body, 0o600), qt.IsNil)
+	return filepath.Join(dir, "spec.yaml")
+}
+
+func omitInferenceSchemas(c *qt.C, path string) string {
 	c.Helper()
 	body, err := os.ReadFile(path)
 	c.Assert(err, qt.IsNil)
-	c.Assert(os.WriteFile(path, []byte(strings.ReplaceAll(string(body), "  schema: public\n", "")), 0o600), qt.IsNil)
+	return writeInferenceVariant(c, []byte(strings.ReplaceAll(string(body), "  schema: public\n", "")))
 }
 
 func TestInferencePhysicalSourceOutboxE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	db, url := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_shared")
+	db, address := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_shared")
 	seedCLIArticles(c, ctx, db)
 	first := writeCLISpec(c, "http://localhost:11434")
 	second := writeCLISpecWithMetric(c, "http://localhost:11434", "l2", "v2")
-	omitInferenceSchemas(c, first)
-	omitInferenceSchemas(c, second)
-	runInference(c, ctx, "prepare", "--spec", first, "--db-url", url, "--run-id", "one")
-	runInference(c, ctx, "prepare", "--spec", second, "--db-url", url, "--run-id", "two")
+	first = omitInferenceSchemas(c, first)
+	second = omitInferenceSchemas(c, second)
+	runInference(c, ctx, "prepare", "--spec", first, "--db-url", address, "--run-id", "one")
+	runInference(c, ctx, "prepare", "--spec", second, "--db-url", address, "--run-id", "two")
 	c.Assert(outboxTriggerCount(c, ctx, db), qt.Equals, 2)
 	before := outboxEventCount(c, ctx, db)
 	_, err := db.ExecContext(ctx, `UPDATE articles SET title = 'another' WHERE id = 1`)
@@ -53,7 +65,7 @@ func TestInferenceOutboxTracksInputTextE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	db, url := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_text")
+	db, address := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_text")
 	seedCLIArticles(c, ctx, db)
 	for _, statement := range []string{
 		`CREATE EXTENSION IF NOT EXISTS citext`,
@@ -63,7 +75,7 @@ func TestInferenceOutboxTracksInputTextE2E(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 	}
 	spec := writeCLISpec(c, "http://localhost:11434")
-	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", url, "--run-id", cliRunID)
+	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
 	before := outboxEventCount(c, ctx, db)
 	for _, change := range []string{
 		`UPDATE articles SET title = upper(title) WHERE id = 1`,
@@ -80,33 +92,33 @@ func TestInferencePointerWithImplicitSchemaE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	db, url := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_implicit")
+	db, address := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_implicit")
 	seedCLIArticles(c, ctx, db)
 	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
 	defer endpoint.Close()
 	spec := writeCLISpec(c, endpoint.URL)
-	omitInferenceSchemas(c, spec)
-	prepareAndBackfill(c, ctx, spec, url, cliRunID)
-	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", url, "--run-id", cliRunID)
-	runInference(c, ctx, "verify", "--spec", spec, "--db-url", url, "--run-id", cliRunID)
-	assertUnreadablePointerStopsInference(c, ctx, db, spec, url)
-	generation := activeGenerationFrom(c, ctx, spec, url)
-	assertACutoverWithoutAWindowLeavesNoWayBack(c, ctx, db, spec, url, generation)
-	assertActivePlan(c, ctx, spec, url, generation)
+	spec = omitInferenceSchemas(c, spec)
+	prepareAndBackfill(c, ctx, spec, address, cliRunID)
+	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
+	runInference(c, ctx, "verify", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
+	assertUnreadablePointerStopsInference(c, ctx, db, spec, address)
+	generation := activeGenerationFrom(c, ctx, spec, address)
+	assertACutoverWithoutAWindowLeavesNoWayBack(c, ctx, db, spec, address, generation)
+	assertActivePlan(c, ctx, spec, address, generation)
 	next := writeCLISpecWithMetric(c, endpoint.URL, "l2", "v2")
-	omitInferenceSchemas(c, next)
-	assertMeasuredReplacement(c, ctx, next, url, generation)
-	assertAWindowMakesTheGenerationAWayBack(c, ctx, db, spec, url, generation)
-	assertRollbackMovesThePointerBack(c, ctx, spec, url, generation)
+	next = omitInferenceSchemas(c, next)
+	assertMeasuredReplacement(c, ctx, next, address, generation)
+	assertAWindowMakesTheGenerationAWayBack(c, ctx, db, spec, address, generation)
+	assertRollbackMovesThePointerBack(c, ctx, spec, address, generation)
 }
 
-func assertActivePlan(c *qt.C, ctx context.Context, spec, url, generation string) {
+func assertActivePlan(c *qt.C, ctx context.Context, spec, address, generation string) {
 	c.Helper()
-	output := runInference(c, ctx, "plan", "--spec", spec, "--db-url", url)
+	output := runInference(c, ctx, "plan", "--spec", spec, "--db-url", address)
 	c.Assert(output, qt.Contains, "target.active_generation = "+generation+" (measured)")
 	c.Assert(output, qt.Not(qt.Contains), "[retire]")
 	c.Assert(output, qt.Not(qt.Contains), "[cutover]")
-	_, err := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", url, "--current", "wrong")
+	_, err := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", address, "--current", "wrong")
 	c.Assert(err, qt.ErrorMatches, "(?s).*--current.*")
 }
 
@@ -117,11 +129,11 @@ func inferenceRunImage(c *qt.C, ctx context.Context, db *sql.DB, runID string) s
 	return value
 }
 
-func assertUnreadablePointerStopsInference(c *qt.C, ctx context.Context, db *sql.DB, spec, url string) {
+func assertUnreadablePointerStopsInference(c *qt.C, ctx context.Context, db *sql.DB, spec, address string) {
 	c.Helper()
 	_, err := db.ExecContext(ctx, "ALTER TABLE ptah_embedding_pointer RENAME TO inaccessible_pointer")
 	c.Assert(err, qt.IsNil)
-	args := []string{"--spec", spec, "--db-url", url, "--run-id", cliRunID}
+	args := []string{"--spec", spec, "--db-url", address, "--run-id", cliRunID}
 	for _, command := range [][]string{{"status", "--require-ready"}, {"verify"}, {"cutover"}} {
 		_, readErr := runInferenceExpectingFailure(c, ctx, append(command, args...)...)
 		c.Assert(readErr, qt.ErrorMatches, "(?s).*ptah_embedding_pointer.*", qt.Commentf("%v", command))
@@ -130,10 +142,10 @@ func assertUnreadablePointerStopsInference(c *qt.C, ctx context.Context, db *sql
 	c.Assert(err, qt.IsNil)
 }
 
-func assertMeasuredReplacement(c *qt.C, ctx context.Context, spec, url, generation string) {
+func assertMeasuredReplacement(c *qt.C, ctx context.Context, spec, address, generation string) {
 	c.Helper()
 	path := filepath.Join(c.TempDir(), "release.json")
-	output := runInference(c, ctx, "plan", "--spec", spec, "--db-url", url, "--evidence-file", path)
+	output := runInference(c, ctx, "plan", "--spec", spec, "--db-url", address, "--evidence-file", path)
 	c.Assert(output, qt.Contains, "replacing "+generation)
 	body, err := os.ReadFile(path)
 	c.Assert(err, qt.IsNil)
@@ -176,7 +188,7 @@ func TestInferenceCanonicalPostgreSQLTextE2E(t *testing.T) {
 	body, err := os.ReadFile(path)
 	c.Assert(err, qt.IsNil)
 	body = []byte(strings.Replace(string(body), "key_fields: [id]", "key_fields: ["+keys+"]", 1))
-	c.Assert(os.WriteFile(path, body, 0o600), qt.IsNil)
+	path = writeInferenceVariant(c, body)
 	prepareAndBackfill(c, ctx, path, tokyo, cliRunID)
 	_, err = db.ExecContext(ctx, `UPDATE articles SET body = '3 days', updated_at = '2026-02-02 10:11:12+00'`)
 	c.Assert(err, qt.IsNil)
@@ -241,7 +253,7 @@ func TestInferenceRenamedKeyKeepsItsFreshVectorE2E(t *testing.T) {
 			body, err := os.ReadFile(path)
 			c.Assert(err, qt.IsNil)
 			body = []byte(strings.Replace(string(body), "table: articles\n  column:", test.target+"\n  column:", 1))
-			c.Assert(os.WriteFile(path, body, 0o600), qt.IsNil)
+			path = writeInferenceVariant(c, body)
 			prepareAndBackfill(c, ctx, path, address, cliRunID)
 			_, err = db.ExecContext(ctx, `UPDATE articles SET id = 1.00, title = 'new', updated_at = '2026-01-02T00:00:00Z'`)
 			c.Assert(err, qt.IsNil)
@@ -262,7 +274,7 @@ func TestInferenceImplicitOwnedTargetE2E(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
 	defer endpoint.Close()
 	spec := writeCLISpecOwningItsTable(c, endpoint.URL, ownedTargetTable)
-	omitInferenceSchemas(c, spec)
+	spec = omitInferenceSchemas(c, spec)
 	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
 	prepareAndBackfill(c, ctx, spec, address, cliRunID)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", address, "--run-id", cliRunID)

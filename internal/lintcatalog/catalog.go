@@ -701,9 +701,8 @@ var sqlRuleMeta = map[string]ruleMeta{
 
 // batchControlFlowSummary is the meaning of side-effect/batch-control-flow,
 // which both linters report.
-const batchControlFlowSummary = "a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, including a RETURN at the end of a TRY or before an ELSE, " +
-	"or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN " +
-	"run and the server refuses the GOTO"
+const batchControlFlowSummary = "a SQL Server RETURN that cannot skip later statements sent separately, " +
+	"or a GOTO whose label is in another statement"
 
 // everyDialect is the label for a rule with no dialect restriction.
 const everyDialect = "all"

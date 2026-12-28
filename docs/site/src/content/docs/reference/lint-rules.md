@@ -832,7 +832,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, including a RETURN at the end of a TRY or before an ELSE, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that cannot skip later statements sent separately, or a GOTO whose label is in another statement | native only | — |
 
 </div>
 
@@ -938,7 +938,7 @@ A YDB run reads migrations as YQL. Every rule with no dialect restriction runs t
 | `design/no-primary-key` | the created table declares no primary key | native only | — |
 | `naming/identifier-collision` | a name the server cuts to a name already in use where it refuses the second declaration | native only | — |
 | `naming/identifier-too-long` | a name longer than the identifier limit of a server that cuts long names, which stores the object under its first bytes | native only | — |
-| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, including a RETURN at the end of a TRY or before an ELSE, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that cannot skip later statements sent separately, or a GOTO whose label is in another statement | native only | — |
 
 </div>
 

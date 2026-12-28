@@ -229,7 +229,7 @@ func assertDeclaredIndexFits(c *qt.C, ctx context.Context, endpoint, dbName stri
 	body, err := os.ReadFile(spec)
 	c.Assert(err, qt.IsNil)
 	wide := strings.Replace(string(body), "reported_dimension: 4", "reported_dimension: 3072", 1)
-	c.Assert(os.WriteFile(spec, []byte(wide), 0o600), qt.IsNil)
+	spec = writeInferenceVariant(c, []byte(wide))
 	plan, planErr := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", dbName)
 	c.Assert(planErr, qt.IsNotNil)
 	c.Assert(plan, qt.Contains, "2000 dimensions")
