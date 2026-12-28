@@ -392,6 +392,17 @@ func Classify(rawURL string, databaseTargets map[string]string) (Source, error) 
 	return classifyIn(rawURL, databaseTargets, atlasregistry.Storage{})
 }
 
+// opaqueFileDialect identifies a file-based database URL without "//".
+// SQLite drive paths use this form so a drive letter cannot be read as
+// a URL host. Both flag and environment sources must recognize it.
+func opaqueFileDialect(base string) string {
+	scheme, _, found := strings.Cut(base, ":")
+	if !found {
+		return ""
+	}
+	return fileDialects.Get(scheme)
+}
+
 // classifyIn is [Classify] with the storage an `atlas://` reference resolves
 // beneath: the selected env's `schema.repo` block, or none.
 func classifyIn(rawURL string, databaseTargets map[string]string, storage atlasregistry.Storage) (Source, error) {
@@ -401,11 +412,7 @@ func classifyIn(rawURL string, databaseTargets map[string]string, storage atlasr
 	base, _, hasQuery := strings.Cut(trimmed, "?")
 	scheme, rest, hasScheme := strings.Cut(base, "://")
 	if !hasScheme {
-		// SQLite drive paths use the opaque form on Windows so the drive's
-		// colon cannot be parsed as a URL host port: a dialect that keeps its
-		// databases in files reads a scheme without "//" as a path.
-		opaqueScheme, _, hasOpaqueScheme := strings.Cut(base, ":")
-		if dialect := fileDialects.Get(opaqueScheme); hasOpaqueScheme && dialect != "" {
+		if dialect := opaqueFileDialect(base); dialect != "" {
 			return Source{Raw: trimmed, Kind: KindDatabase, Dialect: dialect}, nil
 		}
 		return classifyLocal(trimmed)
@@ -980,7 +987,10 @@ func (e ProjectEnv) schemaStorage() atlasregistry.Storage {
 // as one (stokaro/ptah#4061).
 func EnvSourceIsLocal(value string) bool {
 	base, _, _ := strings.Cut(strings.TrimSpace(value), "?")
-	return !strings.Contains(base, "://") || fileurl.Is(base)
+	if !strings.Contains(base, "://") {
+		return opaqueFileDialect(base) == ""
+	}
+	return fileurl.Is(base)
 }
 
 func classifyEnvValue(value, baseDir string, databaseTargets map[string]string, storage atlasregistry.Storage) (Source, error) {

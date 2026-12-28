@@ -78,6 +78,12 @@ func TestSchemaVerbsWithoutToReadEveryEnvSourceKind(t *testing.T) {
 			table:   "live_t",
 		},
 		{
+			name:    "an opaque SQLite URL",
+			src:     `"sqlite:file:{dir}/desired.db"`,
+			seedDBs: map[string]string{"desired.db": "CREATE TABLE opaque_t (id INTEGER PRIMARY KEY)"},
+			table:   "opaque_t",
+		},
+		{
 			name: "data.hcl_schema",
 			data: `data "hcl_schema" "app" {
   path = "schema.hcl"

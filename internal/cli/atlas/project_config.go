@@ -1562,7 +1562,10 @@ func atlasExpandedDesiredState(cfg projectconfig.Config) string {
 // directly. It words a message and decides nothing; which values are expanded
 // is [atlasExpandedDesiredState]'s question.
 func atlasEnvSourceName(value string) string {
-	scheme, _, _ := strings.Cut(strings.TrimSpace(value), "://")
+	scheme, rest, _ := strings.Cut(strings.TrimSpace(value), ":")
+	if !strings.HasPrefix(rest, "//") {
+		return scheme + ":"
+	}
 	switch scheme {
 	case projectconfig.CompositeSchemaMarkerScheme:
 		return "data.composite_schema"
