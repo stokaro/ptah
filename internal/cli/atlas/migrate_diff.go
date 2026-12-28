@@ -368,6 +368,7 @@ func runAtlasMigrateDiff(
 	}
 	// The command has no --exclude, and reads the list of the selected env.
 	diffResult, err := run(readscope.LeaveOutWithSetting(cmd.Context(), "the env of atlas.hcl"), conn, atlasmigrate.DiffOptions{
+		AtlasEnv:     projectCfg.EnvName,
 		Runtime:      runtime,
 		Dir:          migrationsDir,
 		ReplaySource: project.replaySource(localDir),

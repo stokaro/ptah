@@ -18,6 +18,8 @@ import (
 )
 
 type ApplyOptions struct {
+	// AtlasEnv selects the SQL template branch for this project.
+	AtlasEnv string
 	// Dir is the resolved migration directory path used for diagnostics.
 	Dir string
 	// FS is the already captured migration filesystem to execute.
@@ -196,6 +198,7 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 
 	conn.SchemaWriter().SetDryRun(opts.DryRun)
 	mig, err := newApplyMigrator(conn, opts.FS, applyMigratorOptions{
+		atlasEnv:             opts.AtlasEnv,
 		execOrder:            opts.ExecOrder,
 		outOfOrderExempt:     opts.OutOfOrderExempt,
 		sourceVersions:       opts.SourceVersions,
@@ -702,6 +705,7 @@ func validateApplyOptions(conn *dbschema.DatabaseConnection, opts ApplyOptions) 
 }
 
 type applyMigratorOptions struct {
+	atlasEnv             string
 	execOrder            migrator.ExecOrder
 	outOfOrderExempt     []int64
 	sourceVersions       map[int64]string
@@ -730,6 +734,7 @@ func newApplyMigrator(
 ) (*migrator.Migrator, error) {
 	providerOptions := []migrator.FSProviderOption{
 		migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
+		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
 		migrator.WithAtlasRevisionVersions(opts.revisionVersions),
 		migrator.WithAtlasRevisionTypes(opts.revisionTypes),
 		migrator.WithAtlasRepeatableVersions(opts.repeatableVersions),

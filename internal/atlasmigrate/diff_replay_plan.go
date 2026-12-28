@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/searchednames"
 	"ptah.run/migration/migrationfile"
@@ -163,7 +164,7 @@ func (p replayedDiffPlanner) plan(
 			planned.contents, err = markFileModeRefusals(ctx, replayConn, opts, files)
 			return err
 		},
-		atlassource.LayoutReplayOptions(opts.DirFormat)...,
+		append(atlassource.LayoutReplayOptions(opts.DirFormat), migrationreplay.AtlasEnv(opts.AtlasEnv))...,
 	)
 	if err != nil {
 		return replayedDiffPlan{}, err

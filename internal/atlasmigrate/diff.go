@@ -61,6 +61,8 @@ import (
 const lockFileName = ".ptah-migrate-diff.lock"
 
 type DiffOptions struct {
+	// AtlasEnv selects the SQL template branch when replaying the directory.
+	AtlasEnv string
 	// Runtime selects conversion, comparison, planning, and rendering for the diff.
 	Runtime engine.SchemaRuntime
 	Dir     string

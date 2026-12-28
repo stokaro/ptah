@@ -219,6 +219,7 @@ func (e ProjectEnv) SuppliedSource(flag, rawURL string) bool {
 // All sources of a set share one concrete kind; env:// references are already
 // expanded.
 type Set struct {
+	atlasEnv string
 	// Flag is the CLI flag the URLs came from, used in error messages.
 	Flag string
 	// Kind is the shared source kind of the set.
@@ -497,7 +498,7 @@ func displayed(rawURL string) string {
 // ClassifySet classifies all URLs of one flag, expands env:// references
 // through env, and enforces the one-kind-per-flag and multiplicity rules.
 func ClassifySet(flag string, rawURLs []string, env ProjectEnv, databaseTargets map[string]string) (Set, error) {
-	set := Set{Flag: flag, Kind: KindLocalFile}
+	set := Set{Flag: flag, Kind: KindLocalFile, atlasEnv: env.Config.EnvName}
 	for _, rawURL := range rawURLs {
 		source, err := classifyIn(rawURL, databaseTargets, env.schemaStorage())
 		if err != nil {

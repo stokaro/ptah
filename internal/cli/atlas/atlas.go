@@ -486,7 +486,7 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 			displayUse:         "checkpoint [flags] [name]",
 			short:              "Squash migration history into a cumulative-schema checkpoint",
 			native:             "migrations checkpoint",
-			factory:            migratecheckpoint.NewMigrateCheckpointCommand,
+			factory:            atlasEnvOffTarget(migratecheckpoint.NewMigrateCheckpointCommand, "atlas-env", "env", "config"),
 			positionals:        []atlasPositionalArg{{name: "name", nativeName: "description"}},
 			positionalOptional: true,
 			// This surface trusts replayed SQL through PTAH_TRUST_REPLAY_SQL
@@ -495,7 +495,7 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 			// reads through the native binding: the community binary has
 			// neither flag.
 			nativeOnlyFlags: []string{
-				dbcli.TrustReplaySQLFlagName, dbcli.RetainClickHouseProfileFlagName, dbcli.MigrationsEngineFlagName,
+				"atlas-env", dbcli.TrustReplaySQLFlagName, dbcli.RetainClickHouseProfileFlagName, dbcli.MigrationsEngineFlagName,
 			},
 			flags: []atlasargs.Flag{
 				atlasAdapterOnlyFlag(atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir")),
@@ -918,12 +918,17 @@ func atlasMigrateTestVerb() atlasVerb {
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative migration tests against a dev database",
 		native:             "migrations test",
-		factory:            atlasTestCaseDirOffTarget(migrationstest.NewMigrationsTestCommand),
+		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(migrationstest.NewMigrationsTestCommand), "atlas-env", "env", "config"),
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
-		nativeOnlyFlags:      testprofile.Names(),
-		nativeOnlyInvocation: testprofile.Invocation,
+		nativeOnlyFlags: append(testprofile.Names(), "atlas-env"),
+		nativeOnlyInvocation: func(name string) string {
+			if name == "atlas-env" {
+				return "--atlas-env"
+			}
+			return testprofile.Invocation(name)
+		},
 		flags: []atlasargs.Flag{
 			atlasMigrationsDirFlag(),
 			atlasMigrateDirFormatFlag("dir-format"),
@@ -1848,6 +1853,11 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 		}
 		mapped = append(quietingLogLevelArgs(verb, args), mapped...)
 		mapped = append(mapped, project.nativeArgs...)
+		if project.projectLoaded && slices.Contains(verb.nativeOnlyFlags, "atlas-env") {
+			// The adapter resolved the directory. Only its SQL template
+			// environment still needs to reach the native replay.
+			mapped = append(mapped, "--atlas-env="+project.project.EnvName)
+		}
 		mapped = append(mapped, nativeTail...)
 		if verb.finishNativeArgs != nil {
 			if mapped, err = verb.finishNativeArgs(mapped); err != nil {
