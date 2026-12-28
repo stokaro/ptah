@@ -233,7 +233,17 @@ func flywayImported(fsys fs.FS, display string) ([]importedMigration, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := rejectDuplicateFlywayVersions(covered); err != nil {
+	// Direct apply records every repeatable under the same empty version.
+	// Import assigns distinct numbers after the versioned files, so only
+	// those files need the duplicate version check.
+	versioned := len(covered)
+	for versioned > 0 && covered[versioned-1].kind == flywaySumRepeatable {
+		versioned--
+	}
+	slices.SortStableFunc(covered[versioned:], func(a, b flywaySumFile) int {
+		return strings.Compare(a.description, b.description)
+	})
+	if err := rejectDuplicateFlywayVersions(covered[:versioned]); err != nil {
 		return nil, err
 	}
 	migrations := make([]importedMigration, 0, len(covered))

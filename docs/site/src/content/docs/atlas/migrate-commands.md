@@ -3345,9 +3345,9 @@ A database whose revision table already records the source versions, because
 holds `02`. `migrate apply` refuses that history and prints the `UPDATE` that
 respells it.
 
-A repeatable migration runs once in the imported directory, in its place after
-the versioned ones. The import does not keep Flyway's rule that an edited
-repeatable runs again.
+Import gives each repeatable a distinct version after the versioned files,
+in description order. Each runs once in the imported directory. Editing a
+repeatable in that directory does not make it run again.
 
 A warning on stderr names every SQL file the import leaves behind, with the reason:
 a file whose name the source tool does not take for a migration, a version that a

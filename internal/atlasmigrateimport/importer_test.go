@@ -98,6 +98,22 @@ func TestImportFlywayConvertsRepeatableMigrations(t *testing.T) {
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
+func TestImportFlywayNumbersRepeatablesByDescription(t *testing.T) {
+	c := qt.New(t)
+	source, target := t.TempDir(), t.TempDir()
+	writeFile(c, source, "V1__t.sql", "CREATE TABLE t(id int);\n")
+	writeFile(c, source, "R__z.sql", "CREATE VIEW z AS SELECT * FROM a;\n")
+	c.Assert(os.Mkdir(filepath.Join(source, "sub"), 0o700), qt.IsNil)
+	writeFile(c, source, "sub/R__a.sql", "CREATE VIEW a AS SELECT * FROM t;\n")
+	result, err := atlasmigrateimport.Import(t.Context(), atlasmigrateimport.Options{
+		FromURL: "file://" + source + "?format=flyway", ToURL: "file://" + target,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{"01_t.sql", "02_a.sql", "03_z.sql"})
+	c.Assert(readFile(c, target, "03_z.sql"), qt.Equals, "CREATE VIEW z AS SELECT * FROM a;\n")
+	assertAtlasSumOK(c, target, result.SumFile)
+}
+
 func TestImportFlywayOrdersDottedAndUnderscoreVersions(t *testing.T) {
 	c := qt.New(t)
 	source := t.TempDir()
