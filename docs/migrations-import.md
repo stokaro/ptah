@@ -36,7 +36,7 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 
 | Tool | Status | Notes |
 | --- | --- | --- |
-| golang-migrate | **Supported** | `<version>_<name>.up.sql` / `.down.sql`; integer or timestamp versions. |
+| golang-migrate | **Supported** | `<version>_<name>.up.sql` / `.down.sql`; Pairs by numeric version and keeps the up name. |
 | Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down`. SQL only; Go-based migrations are rejected. See [Goose specifics](#goose-specifics). |
 | Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). A file with a `${name}` placeholder is refused. |
 | Liquibase | **Supported** | All four serializations: formatted SQL, XML, YAML and JSON. See [Liquibase specifics](#liquibase-specifics). |

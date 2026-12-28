@@ -198,6 +198,8 @@ func TestReadingDiscover_FailurePath_RefusesANearMiss(t *testing.T) {
 		file       string
 		wantFormat string
 	}{
+		{name: "up without extension", reading: declared, file: "0000000002_b.up", wantFormat: `the format "docfix\.json"`},
+		{name: "down without extension", reading: declared, file: "0000000002_b.DoWN", wantFormat: `the format "docfix\.json"`},
 		{name: "a direction in upper case", reading: declared, file: "0000000002_b.UP.docfix.json", wantFormat: `the format "docfix\.json"`},
 		{name: "no direction", reading: declared, file: "0000000002_b.docfix.json", wantFormat: `the format "docfix\.json"`},
 		{name: "no direction, in upper case", reading: declared, file: "0000000002_b.DOCFIX.JSON", wantFormat: `the format "docfix\.json"`},
