@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/foreignkeyscope"
+	"ptah.run/internal/revisiontable"
 )
 
 // refuseUnreadTables refuses a schema that declares a table at a table the
@@ -24,7 +25,7 @@ import (
 // and the reason alone.
 func refuseUnreadTables(desired *schemamodel.Database, current *catalog.Database, target string, semantics identifier.Semantics) error {
 	unread, err := unreadTablesIndex(current, semantics)
-	if err != nil || len(unread) == 0 {
+	if err != nil || len(unread) == 0 && len(desired.Triggers) == 0 {
 		return err
 	}
 	builder := objectidentity.NewBuilder(semantics)
@@ -37,6 +38,15 @@ func refuseUnreadTables(desired *schemamodel.Database, current *catalog.Database
 	}
 	for _, table := range desired.Tables {
 		if err := check(builder.TableParts(table.Schema, table.Name)); err != nil {
+			return err
+		}
+	}
+	for _, trigger := range desired.Triggers {
+		owner := builder.Table(trigger.Table)
+		if revisiontable.IsNative(owner.Name.Source) {
+			return fmt.Errorf("%w: cannot declare trigger %q on bookkeeping table %s", ptaherr.ErrUnsupportedFeature, trigger.Name, trigger.Table)
+		}
+		if err := check(owner); err != nil {
 			return err
 		}
 	}

@@ -3643,8 +3643,8 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if r.refuses(capability.Triggers, "trigger", node.Name) {
 		return nil
 	}
-	// PostgreSQL disables a trigger with ALTER TABLE, which the read does not
-	// report, and has no row aliases: rendering the trigger without them
+	// PostgreSQL disables a trigger with ALTER TABLE and has no row aliases.
+	// Rendering the trigger without them
 	// would create one that fires where the declaration says it does not.
 	if node.StatesRowAliasesOrStatus() {
 		return unsupportedFeaturef("trigger %q names Oracle row aliases or a trigger status, which Ptah does not render for PostgreSQL", node.Name)

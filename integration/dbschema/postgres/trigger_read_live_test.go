@@ -100,3 +100,26 @@ func prepareTriggerReadFixture(c *qt.C, ctx context.Context, engine dbtarget.Eng
 	c.Assert(err, qt.IsNil)
 	return conn, schemaName
 }
+
+func TestTriggerReadFiringState(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, schema := prepareTriggerReadFixture(c, ctx, dbtarget.PostgreSQL)
+	table := `"` + schema + `".w`
+	_, err := conn.ExecContext(ctx, "ALTER TABLE "+table+" DISABLE TRIGGER w_t")
+	c.Assert(err, qt.IsNil)
+	live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schema})
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.Triggers, qt.HasLen, 1)
+	c.Assert(live.Triggers[0].Disabled, qt.IsTrue)
+	for _, mode := range []string{"ENABLE REPLICA", "ENABLE ALWAYS"} {
+		_, err = conn.ExecContext(ctx, "ALTER TABLE "+table+" "+mode+" TRIGGER w_t")
+		c.Assert(err, qt.IsNil)
+		_, err = dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schema})
+		c.Assert(err, qt.ErrorMatches, "(?s).*"+mode+` trigger "w_t".*`)
+	}
+	_, err = conn.ExecContext(ctx, "ALTER TABLE "+table+" ENABLE TRIGGER w_t; CREATE CONSTRAINT TRIGGER ct AFTER INSERT ON "+table+` DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "`+schema+`".wf()`)
+	c.Assert(err, qt.IsNil)
+	_, err = dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schema})
+	c.Assert(err, qt.ErrorMatches, `(?s).*CONSTRAINT trigger "ct".*`)
+}

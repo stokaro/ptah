@@ -1650,6 +1650,10 @@ its digits without a plus sign: `0.50`, `1E+03` and `002147483648` stay as
 written, and `+1.5` is `1.5`. A quoted value is a string and is compared as
 written.
 
+The reader records disabled triggers. Ptah refuses a replacement that would
+change the disabled status. A constraint trigger or a trigger set to `ENABLE
+REPLICA` or `ENABLE ALWAYS` stops the read with its name and firing mode.
+
 A trigger that runs a function declared on its own is read with the function's
 name, and with its schema when that is not the schema the read resolves names
 in: `EXECUTE FUNCTION "audit"."set_updated_at"('updated_at')`. A rehearsal
@@ -3426,9 +3430,12 @@ directions: a table your schema declares that the database has row-level
 security off for gets `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, and a table
 the database secures that your schema does not declare gets the matching
 `DISABLE`. A table that is being dropped is not disabled first. A table that
-declares a policy without declaring enablement is enabled with the table,
-because `CREATE POLICY` on a table whose row-level security is off protects
-nothing.
+declares a policy without declaring enablement gets row-level security when
+Ptah creates the table. On an existing table Ptah keeps its switches. If
+row-level security is off, the policy does not filter rows. The comparison
+warns about the inactive policy and drift includes the warning at the
+default failure threshold. Declare
+`ALTER TABLE ... ENABLE ROW LEVEL SECURITY` to turn it on.
 
 Two attributes select the stronger posture of each pair, and both are read back
 from the catalog so a comparison can see them. `force="true"` on the enablement

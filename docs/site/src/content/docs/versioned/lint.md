@@ -144,7 +144,9 @@ Useful controls:
   the run reads the schema state that version starts from and hands it to
   the rules that ask for it: the columns with their type, nullability,
   default, character set and collation, the indexes with their key parts,
-  and what reads each column. A rule that compares a statement with that
+  and what reads each column. On PostgreSQL, a dev URL without a single
+  selected schema includes every user schema at that version. A qualified
+  source in a view distinguishes tables of the same name. A rule that compares a statement with that
   state stays quiet without it, a rule the state only refines reports from
   the text alone, and the run names both kinds as unmet so the thinner
   report is never mistaken for a clean one. An info-severity rule, `rewrite/in-place-column-change`,

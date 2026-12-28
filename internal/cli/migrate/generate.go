@@ -168,6 +168,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
+	dbcli.RegisterMigrationsSchemaFlag(flags, new(string))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	dbcli.RegisterShadowMigrationsEngineFlag(flags, new(string))
@@ -270,14 +271,19 @@ func shadowFlags(cmd *cobra.Command) (url, migrationsEngine string, err error) {
 // a plan that read a custom or Atlas-format revision table as an ordinary one
 // dropped it, measured on SQLite with `--migrations-table custom_revs` and with
 // `--revision-format atlas` (stokaro/ptah#4029).
-func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) ([]string, error) {
+func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisiontable.Tables, error) {
+	schema, err := cmd.Flags().GetString(dbcli.MigrationsSchemaFlagName)
+	if err != nil {
+		return revisiontable.Tables{}, err
+	}
+	schema = dbcli.EffectiveString(cmd, dbcli.MigrationsSchemaFlagName, schema, projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema))
 	table, err := cmd.Flags().GetString(dbcli.MigrationsTableFlagName)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
 	format, err := cmd.Flags().GetString(dbcli.RevisionTableFormatFlagName)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
 	table = dbcli.EffectiveString(cmd, dbcli.MigrationsTableFlagName, table,
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable))
@@ -285,9 +291,9 @@ func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) ([]stri
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat))
 	parsed, err := migrateflags.ParseRevisionTableFormat(format)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
-	return revisiontable.Configured(string(parsed), table), nil
+	return revisiontable.ConfiguredIn(string(parsed), schema, table), nil
 }
 
 // validateGenerateReplayMode rejects the target database URL in --replay mode,
@@ -877,7 +883,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		MigrationName:          name,
 		OutputDir:              migrationsDir,
 		Schemas:                schemas,
-		RevisionTables:         revisionTables,
+		RevisionTables:         revisionTables.Names,
+		RevisionTableSchemas:   revisionTables.Schemas,
 		CheckDestructive:       checkDestructive,
 		AllowDestructive:       allowDestructive,
 		ReportFormat:           reportFormat,

@@ -160,6 +160,9 @@ func keepDefaultedState(request schemaext.FacetComparisonRequest, subject object
 	if current == nil {
 		current = &pgpolicy.ObservedTableState{}
 	}
+	if !current.Enabled {
+		undecidedState(result, subject, "row-level security is off, so the declared policies do not filter rows. Declare ENABLE ROW LEVEL SECURITY to turn it on")
+	}
 	return adoptTableState(result, subject, current)
 }
 

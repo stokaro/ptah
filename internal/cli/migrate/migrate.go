@@ -145,6 +145,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil, "Schema objects to exclude from planning (Atlas-style selectors)")
 	flags.StringArrayVar(&opts.include, includeFlag, nil,
 		"Schema objects the plan may change, applied after --exclude; it neither creates nor drops anything else (Atlas-style selectors)")
+	dbcli.RegisterMigrationsSchemaFlag(flags, new(string))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	tablerebuild.Register(cmd)
@@ -306,13 +307,14 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	// statements printed here are the ones its file holds. The target is read
 	// as it is, so no environment is left out.
 	states, err := migrationstate.Read(cmd.Context(), conn, loadResult.Database, migrationstate.Request{
-		Selections:     runtime.Selections(),
-		Schemas:        requested,
-		RevisionTables: bookkeeping,
-		Exclusion:      selection.exclusion,
-		ExcludeSources: selection.excludeSources,
-		Inclusion:      selection.inclusion,
-		Diagnostics:    cmd.ErrOrStderr(),
+		Selections:           runtime.Selections(),
+		Schemas:              requested,
+		RevisionTables:       bookkeeping.Names,
+		RevisionTableSchemas: bookkeeping.Schemas,
+		Exclusion:            selection.exclusion,
+		ExcludeSources:       selection.excludeSources,
+		Inclusion:            selection.inclusion,
+		Diagnostics:          cmd.ErrOrStderr(),
 	})
 	if err != nil {
 		return err
