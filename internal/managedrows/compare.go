@@ -168,11 +168,7 @@ func Compare(
 		// Deletions still need the parent, even if the remaining rows
 		// declare only the key or the declaration empties the table.
 		if req.Intent == Plan && liveTable != nil && len(references) > 0 {
-			for _, reference := range ProjectOntoLive(references, liveTable, names) {
-				if !slices.Contains(columns, reference) {
-					columns = append(columns, reference)
-				}
-			}
+			columns = appendReferenceColumns(columns, ProjectOntoLive(references, liveTable, names))
 		}
 		live, err = dbschema.ReadKeyedTableRows(ctx, conn, declaration.Schema, declaration.Table, columns, declaration.Keys)
 		if err != nil {
@@ -415,4 +411,13 @@ func (s writeShape) resolveUniqueNames(db *catalog.Database, table *catalog.Tabl
 			match(index.Name, index.Columns)
 		}
 	}
+}
+
+func appendReferenceColumns(columns, references []string) []string {
+	for _, reference := range references {
+		if !slices.Contains(columns, reference) {
+			columns = append(columns, reference)
+		}
+	}
+	return columns
 }

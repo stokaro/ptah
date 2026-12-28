@@ -89,9 +89,8 @@ func InTargetScope(current *catalog.Database, all *schemamodel.Database, target 
 type omissions[K comparable] map[K]bool
 
 func (m omissions[K]) record(key K, included bool) {
-	if _, seen := m[key]; !seen || included {
-		m[key] = !included
-	}
+	omitted, seen := m[key]
+	m[key] = !included && (!seen || omitted)
 }
 
 func outside[T any](items []T, omitted func(T) bool) []T {

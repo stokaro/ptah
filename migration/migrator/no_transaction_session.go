@@ -126,7 +126,12 @@ func (m *Migrator) restoreSessionPrefix(
 	statements := splitSQLStatementsForConnection(executionConn, migrationSQLForDirection(migration, direction))
 	if implicitCommitDialect(m.connectionDialect()) {
 		if index := unrestorableSessionRead(statements, resumeFrom-1, m.connectionDialect()); index >= 0 {
-			return fmt.Errorf("migration %d cannot reconstruct session state for statement %d because it may depend on session-local state that cannot be restored safely. Inspect the database and choose an explicit metadata repair", m.versionText(migration.Version), index+1)
+			return fmt.Errorf(
+				"migration %d cannot reconstruct session state for statement %d. "+
+					"It may depend on session-local state that cannot be restored safely. "+
+					"Inspect the database and choose an explicit metadata repair",
+				m.versionText(migration.Version), index+1,
+			)
 		}
 	}
 	searchPathKnowledge := postgresSearchPathUnknown
