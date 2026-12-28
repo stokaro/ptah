@@ -236,3 +236,9 @@ func TestParse_RefusesAFormatVersionItDoesNotRead(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `corpus.yaml declares format version 99 and this build reads 1`)
 }
+
+func TestParseRejectsExtraCasesAfterEmptyDocument(t *testing.T) {
+	c := qt.New(t)
+	_, err := embedcorpus.Parse([]byte(complete+"---\n---\ncases: []\n"), "corpus.yaml")
+	c.Assert(err, qt.ErrorMatches, ".*more than one document.*")
+}

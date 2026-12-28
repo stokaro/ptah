@@ -16,7 +16,7 @@ overlaps: []
 disposition: keep
 ---
 
-The specification is a YAML file. It describes the source rows, how they become
+Write the specification as a single YAML document. It describes the source rows, how they become
 text, which model turns that text into vectors, where the vectors go, how source
 changes are accounted for, and what a cutover requires.
 
@@ -152,7 +152,7 @@ for the identity and cardinality model the storage follows.
 | --- | --- | --- | --- |
 | `provider` | yes | | The API shape. `openai-compatible` is what is implemented. |
 | `endpoint_class` | yes | **yes** | `local`, `hosted`, or `gateway`. Your declaration, not a measurement. |
-| `endpoint` | no | | The base URL. A credential in its userinfo is refused. |
+| `endpoint` | no | | The base URL without userinfo, a query string, or a fragment. Ptah appends the embeddings path to it. |
 | `identifier` | yes | | The model name sent to the provider. |
 | `revision` | yes | | The provider's immutable revision, where it has one. |
 | `requested_dimension` | yes | | The dimension asked for, where the provider supports asking. |
@@ -244,8 +244,8 @@ vectors are. See [Consistency modes](../../concepts/consistency/).
 | `require_signed_approval` | That approval has to be a verified signature rather than a name typed beside the digest. Needs `require_exact_approval`, because a signature is given over one exact plan. |
 | `require_consistency_mode` | A cutover is refused when no mode is selected. |
 | `allow_accepted_findings` | Whether `cutover --accept-finding` may name a blocking finding to proceed over. |
-| `max_plan_age` | How old a plan may be when it is approved. |
-| `min_source_rows` | The smallest corpus this environment cuts over to. Omitted or zero is no requirement. |
+| `max_plan_age` | Maximum age of a plan at approval. Use a nonnegative duration. Zero disables the limit. |
+| `min_source_rows` | Minimum source row count for cutover. Use a nonnegative integer. Omitted or zero is no requirement. |
 
 `min_source_rows` is the one refusal here that is about the data rather than
 about authority. A verification over an empty corpus passes every layer, because

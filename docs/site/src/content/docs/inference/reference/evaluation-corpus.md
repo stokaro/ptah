@@ -16,7 +16,7 @@ overlaps: []
 disposition: keep
 ---
 
-An evaluation corpus is a YAML file of questions and the answers a good
+An evaluation corpus is a single YAML document of questions and the answers a good
 generation returns for them. `ptah inference evaluate --corpus` reads it,
 embeds each query with the generation under test, searches, and reports how
 well the results matched.

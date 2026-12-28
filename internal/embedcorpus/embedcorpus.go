@@ -13,10 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedeval"
+	"ptah.run/internal/yamlvalue"
 )
 
 // FormatVersion is the file format this build reads.
@@ -89,10 +88,8 @@ func Load(path string) (Corpus, error) {
 // them: `expected` for `required` produces a corpus that measures something
 // else and reports it as a pass.
 func Parse(body []byte, path string) (Corpus, error) {
-	decoder := yaml.NewDecoder(strings.NewReader(string(body)))
-	decoder.KnownFields(true)
 	var document Document
-	if err := decoder.Decode(&document); err != nil {
+	if err := yamlvalue.DecodeDocument(body, &document); err != nil {
 		return Corpus{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return document.Resolve(path)

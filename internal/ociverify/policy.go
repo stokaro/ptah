@@ -4,14 +4,12 @@
 package ociverify
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"ptah.run/internal/yamlvalue"
 )
 
 // PolicyVersion is the only format version this package reads. A policy file
@@ -71,26 +69,8 @@ func LoadPolicy(path string) (Policy, error) {
 		return Policy{}, fmt.Errorf("read the verification policy: %w", err)
 	}
 	var policy Policy
-	decoder := yaml.NewDecoder(strings.NewReader(string(contents)))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&policy); err != nil {
+	if err := yamlvalue.DecodeDocument(contents, &policy); err != nil {
 		return Policy{}, fmt.Errorf("parse the verification policy %s: %w", path, err)
-	}
-	for {
-		var next yaml.Node
-		err := decoder.Decode(&next)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return Policy{}, fmt.Errorf("parse the verification policy %s: %w", path, err)
-		}
-		for _, node := range next.Content {
-			if node.Kind == yaml.ScalarNode && node.Tag == "!!null" || node.Kind == yaml.MappingNode && len(node.Content) == 0 {
-				continue
-			}
-			return Policy{}, fmt.Errorf("verification policy %s holds more than one document at line %d", path, node.Line)
-		}
 	}
 	if err := policy.Validate(); err != nil {
 		return Policy{}, fmt.Errorf("verification policy %s: %w", path, err)

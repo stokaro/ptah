@@ -338,3 +338,23 @@ func TestParse_KeepsTheTableItNames(t *testing.T) {
 	c.Assert(got.Spec.Source.Table, qt.Equals, "articles ")
 	c.Assert(got.Spec.Target.Table, qt.Equals, "articles ")
 }
+
+func TestParseRejectsAmbiguousInput(t *testing.T) {
+	for _, test := range []struct {
+		name, input, reason string
+	}{
+		{"extra document", complete + "---\n{}\n---\nversion: 1\n", "more than one document"},
+		{"negative age", strings.Replace(complete, "30m", "-1ms", 1), "max_plan_age"},
+		{"negative size", strings.Replace(complete, "48000", "-5", 1), "min_source_rows"},
+		{"query", string(withEndpoint("https://example.test/v1?key=not-for-output")), "model.endpoint"},
+		{"fragment", string(withEndpoint("https://example.test/v1#not-for-output")), "model.endpoint"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := embedspec.Parse([]byte(test.input), "spec.yaml")
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, test.reason)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "not-for-output")
+		})
+	}
+}
