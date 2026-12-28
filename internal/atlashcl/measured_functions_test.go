@@ -90,9 +90,9 @@ func TestSchemaFunctions_MeasuredPresentNamesResolve(t *testing.T) {
 func TestSchemaFunctions_PrintWritesTheValueItReturns(t *testing.T) {
 	c := qt.New(t)
 	var printed strings.Builder
-	atlashcl.SetPrintDestinationForTest(c, &printed)
+	ctx := atlashcl.WithPrintWriter(t.Context(), &printed)
 
-	db, err := atlashcl.Parse(t.Context(), functionDocument(`print("hello")`), "schema.hcl")
+	db, err := atlashcl.Parse(ctx, functionDocument(`print("hello")`), "schema.hcl")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Fields[0].Default, qt.Equals, "hello")

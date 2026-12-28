@@ -70,6 +70,8 @@ Some files no class writes:
   written there either. Test documents kept beside migrations stay writable.
 
 A patch also cannot write through a symbolic link to a directory.
+When a schema source is a directory, the agent tools reject symbolic links
+ending in `.sql` or `.hcl` with `unsafe_path`.
 
 ## Configure database inspection
 
@@ -92,6 +94,10 @@ Without an explicit override, database classes resolve as follows:
 | `target` | ask for each read |
 | `production` | deny; no flag on this surface widens it |
 | `unclassified` | deny |
+
+Ptah refuses to start with `--allow-database-inspect ask` or
+`--allow-database-inspect allow` for a `production` or `unclassified`
+database. Omitting `--database-class` selects `unclassified`.
 
 Ptah does not infer the class from a database or hostname. Approval binds to the
 exact configured target, not to every database with the same class.

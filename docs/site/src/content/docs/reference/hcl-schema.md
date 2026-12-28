@@ -22,6 +22,10 @@ Ptah can read HCL schema files as desired schema input. The parser builds the
 same schema IR as Go annotations and YAML schema files, then uses Ptah's normal
 rendering and planning paths.
 
+In a schema file, `print(value)` returns `value`. Only `ptah-compat` writes it
+to standard output. Native commands and the MCP server keep schema output
+out of JSON documents and protocol messages.
+
 Ptah's HCL schema syntax includes a supported subset of Atlas HCL schema files
 plus Ptah extensions for Go annotation parity. Ptah is an independent
 implementation and is not affiliated with or endorsed by Ariga or Atlas.

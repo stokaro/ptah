@@ -273,9 +273,10 @@ Three inputs stop the command before it listens, each with exit code `2`:
 - **Every path serves the dashboard.** There is no health endpoint and no static
   asset path, so a monitoring probe on `/healthz` receives a full schema render
   at 200, and a reverse proxy cannot route by path.
-- **The server has no authentication.** The default `127.0.0.1:7070` keeps the
-  page on the machine that runs it, and binding wider publishes an
-  unauthenticated read of the schema.
+- **The server has no authentication.** On a loopback address, the server
+  accepts only `localhost`, a loopback IP address or the host in `--addr`.
+  Other `Host` headers receive HTTP 403 before Ptah reads the database.
+  Binding to a wider address accepts any host and exposes the schema.
 - **There is no `--config` or `--env` flag.** A `ptah.yaml` or `atlas.hcl` in the
   working directory is still read, and a malformed one stops the command before
   it listens, but neither can be pointed elsewhere.

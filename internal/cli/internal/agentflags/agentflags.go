@@ -540,6 +540,9 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 	if err != nil {
 		return nil, err
 	}
+	if class == agentpolicy.ClassProduction || class == agentpolicy.ClassUnclassified {
+		return nil, fmt.Errorf("--%s cannot grant inspection of a %s database", AllowDatabaseInspectFlag, class)
+	}
 	return &agentpolicy.Rule{
 		Capability: agentpolicy.DatabaseInspect,
 		Database:   class,
@@ -693,7 +696,7 @@ func Register(cmd *cobra.Command) *Options {
 	flags.StringVar(&opts.DatabaseClass, DatabaseClassFlag, "",
 		"Trust classification of the database: ephemeral, dev, target, production or unclassified")
 	flags.StringVar(&opts.AllowDatabaseInspect, AllowDatabaseInspectFlag, "",
-		"Effective verdict for inspecting the configured database: ask or allow")
+		"Inspection of ephemeral, dev or target databases only: ask or allow")
 	flags.StringSliceVar(&opts.SchemaSourceRoots, SchemaSourceRootFlag, nil,
 		"Directories a declared schema may be read from; the workspace when one is configured")
 	flags.StringVar(&opts.AuditLog, AuditLogFlag, "",

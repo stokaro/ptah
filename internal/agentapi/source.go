@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -103,6 +104,37 @@ func (s sourceScope) permitAll(source SchemaSource) error {
 	for _, file := range source.SchemaFiles {
 		if err := s.permit(file); err != nil {
 			return err
+		}
+		if err := refuseLinkedEntries(file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A schema directory is a flat list. Check the entries the loader can read,
+// including dangling links, before it opens any member of that list.
+func refuseLinkedEntries(path string) error {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil // The loader reports a missing source as a diagnostic.
+	}
+	if err != nil {
+		return fmt.Errorf("inspect schema source %q: %w", path, err)
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("list schema source %q: %w", path, err)
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			switch strings.ToLower(filepath.Ext(entry.Name())) {
+			case ".sql", ".hcl":
+				return fmt.Errorf("%w: symbolic link %q in schema directory", ErrSourceOutsideScope, entry.Name())
+			}
 		}
 	}
 	return nil

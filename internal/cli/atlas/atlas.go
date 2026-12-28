@@ -16,6 +16,7 @@ import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/banner"
@@ -311,6 +312,7 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	// in the tree, so it is the one every compat command reaches.
 	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		ctx := execpolicy.With(cmd.Context(), execpolicy.Policy{Mode: execpolicy.RunAsAtlas})
+		ctx = atlashcl.WithPrintWriter(ctx, cmd.OutOrStdout())
 		cmd.SetContext(dbcli.WithExcludeAdvice(cmd, clisurface.With(ctx, clisurface.Compat)))
 		if !policy.IsStrictCE() {
 			return nil

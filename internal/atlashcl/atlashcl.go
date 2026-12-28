@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -3060,12 +3061,15 @@ func (p *parser) printLine(line string) {
 	if !p.emitting {
 		return
 	}
-	writePrintLine(line)
+	if dst, ok := p.requestCtx.Value(printWriterKey{}).(io.Writer); ok {
+		fmt.Fprintln(dst, line)
+	}
 }
 
-// writePrintLine is the one place a printed line reaches the destination, so
-// the schema evaluator and the project evaluator cannot drift about where it
-// goes.
-func writePrintLine(line string) {
-	fmt.Fprintln(printDestination, line)
+type printWriterKey struct{}
+
+// WithPrintWriter sends schema print calls to dst for this invocation.
+// By default the parser emits nothing. The caller may own a protocol stream.
+func WithPrintWriter(ctx context.Context, dst io.Writer) context.Context {
+	return context.WithValue(ctx, printWriterKey{}, dst)
 }
