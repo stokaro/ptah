@@ -477,34 +477,66 @@ func TestRenderPreservesDerivedOnlyEnumCollisionBehavior(t *testing.T) {
 	c.Assert(string(res.Data), qt.Contains, "enum InvoiceStatus2 {")
 }
 
+func TestRenderListAndByIDForOneSingularName(t *testing.T) {
+	for _, test := range []struct {
+		table, apiName, graphqlName, field, object string
+	}{
+		{"status", "", "", "status", "Status"},
+		{"news", "", "", "news", "News"},
+		{"analysis", "", "", "analysis", "Analysis"},
+		{"records", "status", "", "status", "Status"},
+		{"records", "", "user", "user", "User"},
+	} {
+		t.Run(test.table+"-"+test.field, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Entry", Name: test.table, APIName: test.apiName,
+					APINames: schemamodel.TargetNames{GraphQL: test.graphqlName}}},
+				Fields: []schemamodel.Field{{StructName: "Entry", Name: "id", Type: "BIGINT", Primary: true, APIExpose: "read"}},
+			}
+			result, err := graphqlrender.Render(db, graphqlrender.Options{Operations: graphqlrender.Operations{List: true, ByID: true}})
+			c.Assert(err, qt.IsNil)
+			query := section(string(result.Data), "type Query {")
+			c.Assert(query, qt.Contains, test.field+"(first: Int, after: String): "+test.object+"Connection")
+			c.Assert(query, qt.Contains, test.field+"ById(id: ID!): "+test.object)
+			c.Assert(result.Diagnostics, qt.HasLen, 0)
+			single, err := graphqlrender.Render(db, graphqlrender.Options{Operations: graphqlrender.Operations{ByID: true}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(single.Data), qt.Contains, test.field+"(id: ID!): "+test.object)
+		})
+	}
+}
+
 func TestRenderPreservesDerivedOnlyDuplicateQueryBehavior(t *testing.T) {
 	c := qt.New(t)
-
-	res, err := graphqlrender.Render(&schemamodel.Database{
-		Tables: []schemamodel.Table{{StructName: "User", Name: "user"}},
-		Fields: []schemamodel.Field{{StructName: "User", Name: "id", Type: "BIGINT", Primary: true}},
-	}, graphqlrender.Options{Operations: graphqlrender.Operations{List: true, ByID: true}})
+	res, err := graphqlrender.Render(duplicateQueryFields(""), graphqlrender.Options{Operations: graphqlrender.Operations{List: true, ByID: true}})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(strings.Count(string(res.Data), "  user("), qt.Equals, 1)
+	c.Assert(strings.Count(string(res.Data), "  userById("), qt.Equals, 1)
 	c.Assert(res.Diagnostics, qt.HasLen, 1)
 	c.Assert(res.Diagnostics[0].Message, qt.Equals, "duplicate query field name; omitted")
 }
 
 func TestRenderRefusesAuthoredDuplicateQueryFieldBeforeOutput(t *testing.T) {
 	c := qt.New(t)
-
-	res, err := graphqlrender.Render(&schemamodel.Database{
-		Tables: []schemamodel.Table{{
-			StructName: "User", Name: "user",
-			APINames: schemamodel.TargetNames{GraphQL: "user"},
-		}},
-		Fields: []schemamodel.Field{{StructName: "User", Name: "id", Type: "BIGINT", Primary: true}},
-	}, graphqlrender.Options{Operations: graphqlrender.Operations{List: true, ByID: true}})
+	res, err := graphqlrender.Render(duplicateQueryFields("user"), graphqlrender.Options{Operations: graphqlrender.Operations{List: true, ByID: true}})
 
 	c.Assert(err, qt.ErrorMatches,
-		`table "user" produces GraphQL Query field name "user", which collides with another table; choose a distinct graphql_name`)
+		`table "user_by_id" produces GraphQL Query field name "userById", which collides with another table; choose a distinct graphql_name`)
 	c.Assert(res.Data, qt.HasLen, 0)
+}
+
+func duplicateQueryFields(name string) *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "User", Name: "user", APINames: schemamodel.TargetNames{GraphQL: name}},
+			{StructName: "Lookup", Name: "user_by_id"},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "User", Name: "id", Type: "BIGINT", Primary: true},
+			{StructName: "Lookup", Name: "id", Type: "BIGINT", Primary: true},
+		},
+	}
 }
 
 func TestRenderRefusesAuthoredFieldThatShadowsARelation(t *testing.T) {

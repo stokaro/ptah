@@ -173,7 +173,8 @@ For MySQL and MariaDB, `tinyint` (including `tinyint(1)`) maps to `int8`.
 Unsigned integers and integers with `ZEROFILL` map to unsigned Go types
 wide enough for the column, including `uint64` for `bigint unsigned`.
 Floating-point columns keep a floating-point type. All BLOB sizes map to
-`[]byte`.
+`[]byte`. SQL Server `tinyint` maps to `uint8` so the generated field can
+hold values from 0 through 255.
 
 Table platform properties are written as `platform.<dialect>.<property>`
 attributes, including empty values. For ClickHouse, these attributes retain the

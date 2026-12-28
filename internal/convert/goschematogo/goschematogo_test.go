@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,26 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 )
+
+func TestRenderSQLServerTinyIntRange(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Item", Name: "item"}},
+		Fields: []schemamodel.Field{{StructName: "Item", Name: "amount", Type: "TINYINT"}},
+	}
+	files, err := goschematogo.Render(t.Context(), db, goschematogo.Options{
+		Annotations: builtintest.Annotations(), PackageName: "models", Dialect: "sqlserver",
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	source := string(files[0].Data) + "\nvar _ = []Item{{Amount: 200}, {Amount: 255}}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "item.go", source, 0)
+	c.Assert(err, qt.IsNil)
+	_, err = new(types.Config).Check("models", fset, []*ast.File{file}, nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(source, qt.Contains, "Amount uint8")
+}
 
 func TestRenderMySQLColumnTypes(t *testing.T) {
 	for _, tc := range []struct{ sql, goType string }{

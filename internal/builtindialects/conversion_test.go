@@ -71,7 +71,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		platform.MariaDB:     mysqlFamily,
 		platform.ClickHouse:  {RowPolicyOwned: true},
 		platform.SQLite:      {CurrentTimeWords: []string{"CURRENT_TIMESTAMP"}},
-		platform.SQLServer:   {PrimaryKeyNames: true},
+		platform.SQLServer:   {PrimaryKeyNames: true, TinyIntUnsigned: true},
 		platform.Oracle: {
 			SequenceGrantsByName: true,
 			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},

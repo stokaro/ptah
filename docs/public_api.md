@@ -5939,6 +5939,7 @@ in place of a dialect's name:
   connection selected.
 - `Conversion`: what the schema readers and converters read of the engine,
   such as its property shortcuts and how its row-level security is held.
+  `TinyIntUnsigned` selects `uint8` for a bare `TINYINT` in generated Go code.
 - `Names`, `IndexNaming`, `CheckNaming`, `ConstraintNaming` and
   `ForeignKeyNaming`: how the server resolves a name a schema file writes, and
   the names it gives the indexes, CHECKs, constraints and foreign keys the
