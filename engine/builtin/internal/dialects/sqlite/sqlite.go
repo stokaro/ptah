@@ -722,8 +722,7 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	// stokaro/ptah#1235 group 5.
 	if !column.Nullable {
 		parts = append(parts, "NOT NULL")
-	}
-	if column.Nullable && column.ExplicitNull {
+	} else if column.ExplicitNull {
 		parts = append(parts, "NULL")
 	}
 	if column.Primary {

@@ -84,7 +84,7 @@ func indexOnlineOptions(words []string) (algorithm, lock string) {
 }
 
 // onlineOption reads ALGORITHM and LOCK with an optional equals sign.
-func onlineOption(words []string, i int, algorithm, lock string) (string, string) {
+func onlineOption(words []string, i int, algorithm, lock string) (nextAlgorithm, nextLock string) {
 	if i >= len(words) || (words[i] != "ALGORITHM" && words[i] != "LOCK") {
 		return algorithm, lock
 	}
