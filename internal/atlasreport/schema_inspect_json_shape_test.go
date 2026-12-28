@@ -175,3 +175,29 @@ func TestSchemaInspectJSONReportsABackedUniqueConstraintOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestSchemaInspectJSONIdentifiesColumnNames(t *testing.T) {
+	c := qt.New(t)
+	report := newInspectReport(c, &schemamodel.Database{}, &catalog.Database{
+		Schemas: []catalog.Schema{{Name: "main"}},
+		Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
+			{Name: "a b", DataType: "INT"},
+			{Name: "first name", DataType: "TEXT"},
+			{Name: "total(x)", DataType: "INT"},
+		}}},
+		Indexes: []catalog.Index{
+			{Name: "by_name", TableName: "t", Columns: []string{"first name", "total(x)"}},
+			{Name: "by_expression", TableName: "t", Columns: []string{"lower(`first name`)"}},
+		},
+		Constraints: []catalog.Constraint{
+			{Name: "pk", TableName: "t", Type: "PRIMARY KEY", ColumnNames: []string{"a b"}},
+			{Name: "uq", TableName: "t", Type: "UNIQUE", ColumnNames: []string{"total(x)"}},
+		},
+	}, catalog.ServerInfo{Dialect: "sqlite", Schema: "main"}, nil, atlasreport.SchemaInspectReportOptions{DescribeSchemas: true})
+	output, err := atlasreport.RenderSchemaInspect(`{{ json . }}`, report)
+	c.Assert(err, qt.IsNil)
+	c.Assert(output.Text, qt.Contains, `"primary_key":{"parts":[{"column":"a b"}]}`)
+	c.Assert(output.Text, qt.Contains, `"parts":[{"column":"first name"},{"column":"total(x)"}]`)
+	c.Assert(output.Text, qt.Contains, `"parts":[{"column":"total(x)"}]`)
+	c.Assert(output.Text, qt.Contains, "\"parts\":[{\"expr\":\"lower(`first name`)\"}]")
+}

@@ -1747,7 +1747,10 @@ func columnTypeChange(
 // they are spelled alike to the byte: the values of an ENUM or SET list are
 // compared as written, since a value whose case changed is another value.
 func storedAs(stored, current, dialect string) bool {
-	return stored != "" && (stored == strings.TrimSpace(current) || typeEngineOf(dialect).Same(current, stored))
+	// Use the same width rules as a direct declaration. MariaDB can
+	// report a display width, such as mediumint(9) for INT3.
+	return stored != "" && (stored == strings.TrimSpace(current) ||
+		declaredColumnTypeChange(schemamodel.Field{Type: stored}, current, dialect) == "")
 }
 
 // nationalCharMatchesCatalog recognizes the fixed-width CHAR column a server

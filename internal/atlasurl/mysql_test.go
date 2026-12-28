@@ -42,6 +42,24 @@ func TestParseMySQLURL_HappyPath(t *testing.T) {
 			wantDSN: "app:@tcp(db.internal)/shop",
 		},
 		{
+			name:        "IPv6 default port and a slash in a parameter",
+			rawURL:      "mysql://app@[::1]/shop?loc=Europe/Berlin",
+			wantDialect: "mysql", wantNetwork: "tcp", wantAddress: "[::1]:3306", wantDatabase: "shop",
+			wantUser: "app", wantDSN: "app:@tcp([::1]:3306)/shop?loc=Europe%2FBerlin",
+		},
+		{
+			name:        "explicit IPv6 port and an escaped slash",
+			rawURL:      "mariadb://app@[::1]:3307/shop?loc=Europe%2FBerlin",
+			wantDialect: "mariadb", wantNetwork: "tcp", wantAddress: "[::1]:3307", wantDatabase: "shop",
+			wantUser: "app", wantDSN: "app:@tcp([::1]:3307)/shop?loc=Europe%2FBerlin",
+		},
+		{
+			name:        "driver form keeps the slash in a password and escapes it in a query",
+			rawURL:      "mysql://app:x/y@tcp(localhost:3306)/shop?time_zone='Europe/Berlin'",
+			wantDialect: "mysql", wantNetwork: "tcp", wantAddress: "localhost:3306", wantDatabase: "shop",
+			wantUser: "app", wantPassword: "x/y", wantDSN: "app:x/y@tcp(localhost:3306)/shop?time_zone='Europe%2FBerlin'",
+		},
+		{
 			name:        "URL form with a database that needs escaping",
 			rawURL:      "mysql://app@db.internal/my%2Fshop",
 			wantDialect: "mysql", wantNetwork: "tcp", wantAddress: "db.internal:3306", wantDatabase: "my/shop",

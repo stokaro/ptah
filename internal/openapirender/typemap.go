@@ -34,6 +34,14 @@ func mapOpenAPIType(raw string) openAPIType {
 	if mapped.Type == "integer" && strings.Contains(strings.ToUpper(raw), "UNSIGNED") {
 		zero := 0
 		mapped.Minimum = &zero
+		// OpenAPI's integer formats are signed. A full unsigned 64-bit
+		// value fits neither format.
+		switch base {
+		case "INT", "INTEGER", "INT4", "SERIAL", "SERIAL4":
+			mapped.Format = "int64"
+		case "BIGINT", "BIGSERIAL", "SERIAL8", "INT8":
+			mapped.Format = ""
+		}
 	}
 	return mapped
 }

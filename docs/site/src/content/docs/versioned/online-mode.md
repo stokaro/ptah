@@ -46,9 +46,10 @@ Two rules carry it, each proving a different thing.
   added `NOT VALID`, the `VALIDATE CONSTRAINT` that completes it, and a
   statement that locks nothing that already exists.
 - **`online/unproven`, MySQL and MariaDB**: the statement asked the server to refuse what
-  it cannot do online, by carrying `ALGORITHM=INPLACE, LOCK=NONE` or
-  `ALGORITHM=INSTANT`. That is a stronger answer than a list, because the
-  server decides rather than a model of it.
+  it cannot do online. Use `ALGORITHM=INPLACE, LOCK=NONE` or
+  `ALGORITHM=INSTANT` for `ALTER TABLE`. For `CREATE INDEX` and `DROP INDEX`,
+  use `ALGORITHM=INPLACE LOCK=NONE` without a comma. The equals signs are
+  optional. An index statement without these options still reports a finding.
 
 PostgreSQL takes the strongest lock required by any clause of an
 `ALTER TABLE`. Ptah checks every clause. Keep `VALIDATE CONSTRAINT`

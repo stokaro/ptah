@@ -48,6 +48,11 @@ uses pgx. Ptah removes `pool_max_conns`, `pool_min_conns`, `pool_min_idle_conns`
 `pool_max_conn_lifetime_jitter` and `pool_ping_timeout` before connecting.
 It preserves the other query parameters byte for byte.
 
+MySQL and MariaDB use port `3306` when you omit it, including in IPv6
+URLs such as `mysql://app@[::1]/shop`. A slash in a query value can be
+literal or escaped. For example, `?loc=Europe/Berlin` and
+`?loc=Europe%2FBerlin` set the same location.
+
 A MySQL or MariaDB server behind a Unix socket takes the Atlas CLI socket
 form, `mysql+unix://user:pass@/run/mysqld/mysqld.sock?database=app`, or
 `mariadb+unix://` and `maria+unix://`: the path is the socket, `database`

@@ -75,6 +75,8 @@ func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
 			want: "`c` uuid DEFAULT 'd290f1ee-6c54-4b01-90e6-d701748f0851'"},
 		{name: "a call for a UUID", columnType: "uuid", value: "uuid()", want: "`c` uuid DEFAULT uuid()"},
 		{name: "an IPv4 address", columnType: "INET4", value: "127.0.0.1", want: "`c` INET4 DEFAULT '127.0.0.1'"},
+		{name: "a time name in an enum", columnType: "enum('now','at_time')", value: "now", want: "`c` enum('now','at_time') DEFAULT 'now'"},
+		{name: "a date name in a set", columnType: "set ('now','update')", value: "now", want: "`c` set ('now','update') DEFAULT 'now'"},
 		{name: "an IPv6 address", columnType: "INET6", value: "::1", want: "`c` INET6 DEFAULT '::1'"},
 	}
 	for _, test := range tests {

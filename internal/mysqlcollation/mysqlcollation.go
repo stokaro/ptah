@@ -24,8 +24,10 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/mysqlcharset"
 	"ptah.run/internal/mysqlenum"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/storedtype"
 )
 
 // Server holds the facts a resolution reads from a server: the default
@@ -96,7 +98,7 @@ func Resolve(target string, table schemamodel.Table, fields []schemamodel.Field,
 		result.Default = facts.charsetDefault(charset)
 	}
 	for _, field := range fields {
-		stored, err := facts.storedType(field)
+		stored, err := storedType(field, target)
 		if err != nil {
 			return Table{}, err
 		}
@@ -233,42 +235,35 @@ func (f facts) inheritedCollation(field schemamodel.Field, tableCollation string
 	return tableCollation, nil
 }
 
-// binaryTypes maps a character type to the binary type the server stores it
-// as under the binary character set.
-var binaryTypes = map[string]string{
-	"char": "binary", "character": "binary", "varchar": "varbinary",
-	"tinytext": "tinyblob", "text": "blob", "mediumtext": "mediumblob", "longtext": "longblob",
-}
-
-// storedType is the binary type field is stored as where it declares a
-// character type with the binary character set, keeping the declared
-// arguments, the catalog's spelling of an ENUM or SET type where the
-// declaration spells it another way ([mysqlenum.Spelling]), and empty
-// elsewhere.
-func (f facts) storedType(field schemamodel.Field) (string, error) {
+// storedType returns the type the catalog reports when it differs from
+// the declared spelling. Keep the original type for collation resolution,
+// since NATIONAL VARCHAR implies a character set that VARCHAR alone omits.
+func storedType(field schemamodel.Field, target string) (string, error) {
 	if spelled, listed := mysqlenum.Spelling(field.Type); listed {
 		if spelled == field.Type {
 			return "", nil
 		}
 		return spelled, nil
 	}
-	name, collated := collatedType(field.Type, f.collated)
-	binary, mapped := binaryTypes[name]
-	if !collated || !mapped {
+	if binary, mapped := mysqlcharset.BinaryType(field.Type); mapped {
+		settings, _, err := mysqlschema.Settings(field.Facets)
+		if err != nil {
+			return "", err
+		}
+		if strings.EqualFold(settings.Charset, "binary") {
+			return binary, nil
+		}
+	}
+	// A portable SERIAL can have a dialect override such as INT AUTO_INCREMENT.
+	// Only the type-attribute reader knows when the server's SERIAL applies.
+	if strings.EqualFold(strings.TrimSpace(field.Type), "serial") {
 		return "", nil
 	}
-	settings, _, err := mysqlschema.Settings(field.Facets)
-	if err != nil {
-		return "", err
+	stored := storedtype.Of(target, field.Type)
+	if stored != field.Type {
+		return stored, nil
 	}
-	if !strings.EqualFold(settings.Charset, "binary") {
-		return "", nil
-	}
-	arguments := ""
-	if open := strings.IndexByte(field.Type, '('); open >= 0 {
-		arguments = strings.TrimSpace(field.Type[open:])
-	}
-	return binary + arguments, nil
+	return "", nil
 }
 
 // collatedType returns the name of a declared type that holds a collation,

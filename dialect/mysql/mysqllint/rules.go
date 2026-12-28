@@ -237,23 +237,6 @@ func scanAddIndexKind(w []string, kind string) bool {
 // rebuild, so the lock hazard cannot occur. The = is optional in the MySQL
 // grammar.
 func scanPinnedOnlineDDL(w []string) bool {
-	for _, i := range lintkit.ClauseStarts(w) {
-		if i >= len(w) || (w[i] != "ALGORITHM" && w[i] != "LOCK") {
-			continue
-		}
-		j := i + 1
-		if j < len(w) && w[j] == "=" {
-			j++
-		}
-		if j >= len(w) {
-			continue
-		}
-		if w[i] == "ALGORITHM" && (w[j] == "INPLACE" || w[j] == "INSTANT") {
-			return true
-		}
-		if w[i] == "LOCK" && w[j] == "NONE" {
-			return true
-		}
-	}
-	return false
+	algorithm, lock := alterOnlineOptions(w)
+	return algorithm == "INPLACE" || algorithm == "INSTANT" || lock == "NONE"
 }
