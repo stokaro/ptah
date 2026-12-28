@@ -156,7 +156,10 @@ func (r MigrationRevision) RevisionVersion() string {
 // MayBeRunning identifies a pending checkpoint for which an active runner
 // and an interrupted one leave the same evidence.
 func (r MigrationRevision) MayBeRunning() bool {
-	return r.Error == unknownStatementOutcomeError || r.State == migrationStatePending && r.Error == ""
+	// Atlas has no pending state. A transactional run writes a zero
+	// progress row with no error before it executes the first statement.
+	incompleteAtlas := r.hasAtlasVersion && r.Applied < r.Total
+	return r.Error == unknownStatementOutcomeError || r.Error == "" && (r.State == migrationStatePending || incompleteAtlas)
 }
 
 // StatementOutcomeUnknown reports whether the row cannot say how far the

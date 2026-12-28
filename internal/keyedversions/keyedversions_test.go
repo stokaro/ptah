@@ -16,6 +16,11 @@ func TestStrip_HappyPath(t *testing.T) {
 		want string
 	}{
 		{
+			name: "an active checkpoint and an unconfirmed checkpoint inside a run",
+			doc:  `{"running_revision":{"version":1,"atlas_version":"00"},"status":{"unconfirmed_revision":{"version":2,"atlas_version":"v1"}}}`,
+			want: `{"running_revision":{"atlas_version":"00"},"status":{"unconfirmed_revision":{"atlas_version":"v1"}}}`,
+		},
+		{
 			name: "a list beside its keys, with the member order kept",
 			doc:  `{"planned":[1,2],"planned_keys":["00","1"],"outcome":"applied"}`,
 			want: `{"planned_keys":["00","1"],"outcome":"applied"}`,

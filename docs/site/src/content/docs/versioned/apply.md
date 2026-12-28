@@ -673,15 +673,16 @@ and a revision table from before Ptah recorded durations has no
 | --- | --- |
 | `applied` | A clean revision row whose file still accounts for it |
 | `modified` | A clean revision row whose file no longer accounts for it; nothing may apply while one exists |
+| `running` | The migration lock is held. See `running_revision` for progress. |
+| `unconfirmed` | The lock could not be checked. The migration in `unconfirmed_revision` may still be running. |
 | `dirty` | The version a failed or interrupted run left behind |
 | `pending` | Not applied |
 | `out-of-order` | Pending, below the current version |
 | `checkpoint-covered` | Below the checkpoint that covers it, so it will never run here |
 
-A seventh state, `missing`, never appears in that array: it belongs to a
-revision the database recorded and the directory holds no file for, and there is
-no entry to carry it. Those are listed in `missing_migrations`, in recorded
-order, each with an empty `checksum` because there is nothing to hash.
+The `missing` state belongs to a revision with no file in the directory.
+These revisions appear in `missing_migrations` in recorded order. Each has
+an empty `checksum` because there is nothing to hash.
 
 `checkpoint_version` names that checkpoint: the one a fresh database
 bootstraps from, or the newest one the database has applied. A migration below

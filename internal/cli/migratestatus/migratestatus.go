@@ -378,32 +378,38 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	restore := dbcli.SuppressSchemaWrites(conn)
 	defer restore()
 
-	mig, err := migrator.NewFSMigrator(
-		conn,
-		migrationsFS,
-		migrator.WithMigrationDirFormat(dirFormat),
-		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: atlasEnv}),
-		migrator.WithRepeatableMigrations(),
-	)
-	if err != nil {
-		return fmt.Errorf("error registering migrations: %w", err)
+	newReader := func(conn *dbschema.DatabaseConnection) (*migrator.Migrator, error) {
+		mig, err := migrator.NewFSMigrator(
+			conn,
+			migrationsFS,
+			migrator.WithMigrationDirFormat(dirFormat),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: atlasEnv}),
+			migrator.WithRepeatableMigrations(),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("error registering migrations: %w", err)
+		}
+		return mig.WithMigrationsTable(migrationsSchema, migrationsTable).
+			WithMigrationsEngine(opts.migrationsEngine).
+			WithMigrationLockName(lockName.Value).
+			WithRevisionTableFormat(revisionFormat).
+			WithLogger(slog.New(dbcli.WarnFloor(runtime.Logger().Handler()))).
+			WithObserver(runtime.Observer()), nil
 	}
-	mig = mig.WithMigrationsTable(migrationsSchema, migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
-		WithMigrationLockName(lockName.Value).
-		WithRevisionTableFormat(revisionFormat).
-		WithLogger(slog.New(dbcli.WarnFloor(runtime.Logger().Handler()))).
-		WithObserver(runtime.Observer())
+	mig, err := newReader(conn)
+	if err != nil {
+		return err
+	}
 
 	// Get migration status
 	status, err := mig.GetMigrationStatus(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("error getting migration status: %w", err)
 	}
-	// A dirty row quotes the statement it stopped at and the server's answer.
 	if revision := status.DirtyRevision; revision != nil && revision.MayBeRunning() {
-		markActivity(status, pendingActivity(cmd.Context(), conn, mig.MigrationLockName()))
+		status = pendingActivity(cmd.Context(), conn, mig.MigrationLockName(), status, newReader)
 	}
+	// A dirty row quotes the statement it stopped at and the server's answer.
 	status = reporttext.Status(cmd.Context(), status)
 
 	if opts.jsonOutput {
@@ -712,30 +718,41 @@ func dirtyRepeatables(records []migrator.RepeatableRecord) []migrator.Repeatable
 
 // A pending checkpoint is written before execution. Only a nonblocking
 // probe of the same lock can distinguish an active runner from a stale row.
-func pendingActivity(ctx context.Context, conn *dbschema.DatabaseConnection, name string) string {
-	state := "unconfirmed"
-	if !dblock.Supported(conn.Info().Dialect) && conn.Info().Provider.IsZero() {
-		return state
-	}
-	probeErr, releaseErr := dblock.WithPreviewLockSession(ctx, conn, name, dblock.NoWait, func(_ *dbschema.DatabaseConnection, lock *dblock.Lock) error {
-		if lock.Supported() {
-			state = migrator.MigrationStateDirty
+func pendingActivity(ctx context.Context, conn *dbschema.DatabaseConnection, name string,
+	status *migrator.MigrationStatus, newReader func(*dbschema.DatabaseConnection) (*migrator.Migrator, error),
+) *migrator.MigrationStatus {
+	var fresh *migrator.MigrationStatus
+	state := migrator.MigrationStateUnconfirmed
+	if dblock.Supported(conn.Info().Dialect) || !conn.Info().Provider.IsZero() {
+		acquired := false
+		probeErr, releaseErr := dblock.WithPreviewLockSession(ctx, conn, name, dblock.NoWait, func(session *dbschema.DatabaseConnection, lock *dblock.Lock) error {
+			acquired = true
+			if !lock.Supported() {
+				return nil
+			}
+			// A runner can finish between the first read and acquisition.
+			// Only the snapshot read under the lock can justify repair.
+			restore := dbcli.SuppressSchemaWrites(session)
+			defer restore()
+			reader, err := newReader(session)
+			if err != nil {
+				return err
+			}
+			fresh, err = reader.GetMigrationStatus(ctx)
+			return err
+		})
+		if probeErr == nil && releaseErr == nil && fresh != nil {
+			return fresh
 		}
-		return nil
-	})
-	if dblock.IsTimeout(probeErr) {
-		return "running"
+		if !acquired && dblock.IsTimeout(probeErr) {
+			state = migrator.MigrationStateRunning
+		}
 	}
-	if probeErr != nil || releaseErr != nil {
-		return "unconfirmed"
-	}
-	return state
+	markActivity(status, state)
+	return status
 }
 
 func markActivity(status *migrator.MigrationStatus, state string) {
-	if state == migrator.MigrationStateDirty {
-		return
-	}
 	revision := *status.DirtyRevision
 	revision.Dirty = false
 	revision.Error = ""
@@ -743,7 +760,7 @@ func markActivity(status *migrator.MigrationStatus, state string) {
 	revision.State = state
 	status.DirtyRevision = nil
 	status.HasPendingChanges = true
-	if state == "running" {
+	if state == migrator.MigrationStateRunning {
 		status.RunningRevision = &revision
 	} else {
 		status.UnconfirmedRevision = &revision
