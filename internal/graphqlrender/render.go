@@ -589,6 +589,7 @@ func (b *builder) addInputs(table schemamodel.Table, typeName string, columns []
 // addQueries emits the requested Query root fields and, for the list shape, the
 // connection and edge types they return.
 func (b *builder) addQueries(table schemamodel.Table, typeName string, columns []column, pk map[string]bool) error {
+	lookupName := lowerFirst(typeName)
 	if b.ops.List {
 		desiredEdgeName := typeName + "Edge"
 		edgeName, collision := b.reg.claim(desiredEdgeName, tableNameOwnership(table))
@@ -625,10 +626,17 @@ func (b *builder) addQueries(table schemamodel.Table, typeName string, columns [
 				{name: "pageInfo", typ: pageInfoType, nonNull: true},
 			},
 		})
+		listName := lowerFirst(schemaexport.SanitizeGraphQLName(schemaexport.PascalCase(
+			schemaexport.TableAPIName(table, schemaexport.TargetGraphQL),
+		)))
+		// A singular or uncountable name can give both operations the
+		// same field. Preserve the list name and distinguish this lookup
+		// before checking for collisions with other tables.
+		if lookupName == listName {
+			lookupName += "ById"
+		}
 		if err := b.addQueryField(table, gqlField{
-			name: lowerFirst(schemaexport.SanitizeGraphQLName(schemaexport.PascalCase(
-				schemaexport.TableAPIName(table, schemaexport.TargetGraphQL),
-			))),
+			name: listName,
 			args: "(first: Int, after: String)",
 			typ:  connName,
 		}); err != nil {
@@ -638,11 +646,11 @@ func (b *builder) addQueries(table schemamodel.Table, typeName string, columns [
 	if !b.ops.ByID {
 		return nil
 	}
-	key, ok := b.keyArgument(typeName, columns, pk)
+	key, ok := b.keyArgument(lookupName, columns, pk)
 	if !ok {
 		return nil
 	}
-	return b.addQueryField(table, gqlField{name: lowerFirst(typeName), args: "(" + key + ")", typ: typeName})
+	return b.addQueryField(table, gqlField{name: lookupName, args: "(" + key + ")", typ: typeName})
 }
 
 // keyArgument renders the by-key Query argument for a table. It reports false
@@ -650,11 +658,11 @@ func (b *builder) addQueries(table schemamodel.Table, typeName string, columns [
 // single argument, and a key column that the object type did not publish (a
 // name collision, for instance) would make the argument reference a field that
 // is not there. Either way the operation is omitted rather than emitted broken.
-func (b *builder) keyArgument(typeName string, columns []column, pk map[string]bool) (string, bool) {
+func (b *builder) keyArgument(lookupName string, columns []column, pk map[string]bool) (string, bool) {
 	if len(pk) != 1 {
 		// The shape was asked for by name, so a table that cannot supply it says
 		// so rather than quietly contributing nothing.
-		b.warn("type Query."+lowerFirst(typeName),
+		b.warn("type Query."+lookupName,
 			fmt.Sprintf("by-id query needs a single-column primary key; this table declares %d key column(s), so it is omitted",
 				len(pk)))
 		return "", false
@@ -669,7 +677,7 @@ func (b *builder) keyArgument(typeName string, columns []column, pk map[string]b
 		arg.nonNull = true
 		return col.field.name + ": " + arg.typeRef(), true
 	}
-	b.warn("type Query."+lowerFirst(typeName),
+	b.warn("type Query."+lookupName,
 		"the primary key column is not present in the exported type; by-id query omitted")
 	return "", false
 }
