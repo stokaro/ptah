@@ -14,6 +14,8 @@ import (
 	"slices"
 	"sync"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -163,7 +165,7 @@ func (o *documentOwner) Close(_ context.Context, request *protocol.CloseRequest)
 func (o *documentOwner) lookup(id string) (*session, error) {
 	found := o.sessions[id]
 	if found == nil || found.closed {
-		return nil, errors.New("unknown or closed document session")
+		return nil, status.Error(codes.FailedPrecondition, "unknown or closed document session")
 	}
 	return found, nil
 }
@@ -197,11 +199,11 @@ func (o *documentOwner) BeginTransaction(_ context.Context, request *protocol.Be
 	}
 	id := request.GetTransactionId()
 	if _, reserved := s.transactions[id]; reserved {
-		return nil, errors.New("the transaction ID was used")
+		return nil, status.Error(codes.FailedPrecondition, "the transaction ID was used")
 	}
 	s.transactions[id] = protocol.TransactionResult_NOT_STARTED
 	if s.active != "" {
-		return nil, errors.New("the session runs another transaction")
+		return nil, status.Error(codes.FailedPrecondition, "the session runs another transaction")
 	}
 	staged, err := read(s.path)
 	if err != nil {
