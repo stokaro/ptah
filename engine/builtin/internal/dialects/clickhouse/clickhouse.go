@@ -450,11 +450,7 @@ func splitColumns(expr string) []string {
 	if expr == "" {
 		return nil
 	}
-	// Strip a single layer of outer parens, but only if they wrap the entire
-	// expression, which `(a, b), c` does not.
-	if group := strings.TrimPrefix(expr, "tuple"); wrapsExpression(group) {
-		expr = strings.TrimSpace(group[1 : len(group)-1])
-	}
+	expr, _ = chkey.Ungroup(expr)
 
 	var (
 		out   []string
@@ -480,27 +476,6 @@ func splitColumns(expr string) []string {
 		out = append(out, tail)
 	}
 	return out
-}
-
-// wrapsExpression reports whether expr is one parenthesized group: it opens
-// with a parenthesis whose pair is its last byte.
-func wrapsExpression(expr string) bool {
-	if !strings.HasPrefix(expr, "(") {
-		return false
-	}
-	depth := 0
-	for i, r := range unquotedRunes(expr) {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		}
-		if depth == 0 {
-			return i == len(expr)-1
-		}
-	}
-	return false
 }
 
 // unquotedRunes returns expr with every byte inside a quoted name or a string
@@ -920,10 +895,10 @@ func (r *Renderer) writeEngineSpec(spec tableEngineSpec) {
 		r.w.Writef(" PARTITION BY %s", spec.partitionBy)
 	}
 	if spec.orderBy != "" {
-		r.w.Writef(" ORDER BY %s", parenList(spec.orderBy))
+		r.w.Writef(" ORDER BY %s", chkey.Expression(spec.orderBy))
 	}
 	if spec.primaryKey != "" {
-		r.w.Writef(" PRIMARY KEY %s", parenList(spec.primaryKey))
+		r.w.Writef(" PRIMARY KEY %s", chkey.Expression(spec.primaryKey))
 	}
 	if spec.sampleBy != "" {
 		r.w.Writef(" SAMPLE BY %s", spec.sampleBy)

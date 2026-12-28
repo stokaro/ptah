@@ -1852,14 +1852,15 @@ join the host's complete graph before execution.
 `chast.AddSkippingIndex` carries the index name, SQL expression, type, and
 unsigned 64-bit index granularity. Its explicit codec and `chrender` handler
 work without the bundled runtime. Use the same ALTER envelope and parent as TTL
-operations. An empty type selects `minmax`; zero granularity selects `1`.
+operations.
 `Validate` holds a type to `chschema.ValidateDesiredIndex`.
 `DeclaredFacets` returns the operation's settings as a `chschema.DesiredIndex`
 facet bound to the clickhouse target, stating what the operation renders: an
-empty type and zero granularity request the defaults, minmax and one granule,
-so a SQL statement that left `GRANULARITY` out means one granule, as ClickHouse
-defines it. `SkippingIndexExpression` joins key parts the way ADD INDEX takes
-them: several parts, or one part that is a top-level comma list as the catalog
+empty type selects `minmax`. Zero granularity, including an omitted
+`GRANULARITY` in SQL, selects the type's default of 100000000 for
+`vector_similarity` and `text` or 1 for classic skipping indexes.
+`SkippingIndexExpression` joins key parts in the format `ADD INDEX` takes.
+Several parts, or one part that is a top-level comma list as the catalog
 reports a tuple key, become one tuple.
 
 `chast.DropSkippingIndex` removes an index by name, and its effect reports the

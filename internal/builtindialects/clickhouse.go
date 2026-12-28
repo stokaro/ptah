@@ -417,7 +417,7 @@ func clickHouse() descriptor.Dialect {
 			// creates other.t, and a database is the model's schema.
 			// ClickHouse 26.11 takes CREATE VIEW IF NOT EXISTS, and skips it
 			// over a table or a materialized view.
-			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true},
+			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true, RoleIfNotExists: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chindex"
 )
 
 // IndexRequest resolves data-skipping settings for a common index. Current must
@@ -32,7 +33,7 @@ type IndexResult struct {
 
 // Index resolves omitted settings from captured state on existing indexes and
 // from creation rules on new indexes. An explicit default always selects Ptah's
-// minmax type or granularity 1; it does not inspect server configuration.
+// minmax type or the default granularity for the resolved type.
 // Invalid or contradictory inputs wrap schemaext.ErrInvalidValue. Missing
 // evidence required by an omitted setting wraps ErrUnknownCurrent. Any error
 // returns a zero result, and neither input is changed.
@@ -71,7 +72,7 @@ func Index(request IndexRequest) (IndexResult, error) {
 		result.Prepared.Granularity.Value = current.Granularity
 		result.Origins.Granularity = Observation
 	default:
-		result.Prepared.Granularity.Value = 1
+		result.Prepared.Granularity.Value = chindex.Granularity(result.Prepared.IndexType.Value)
 		result.Origins.Granularity = CreationRule
 	}
 	return result, nil

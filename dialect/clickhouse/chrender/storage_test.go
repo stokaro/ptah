@@ -52,7 +52,7 @@ func TestStorageRenderingOfOneClause(t *testing.T) {
 		change func(*chschema.DesiredTable)
 		want   string
 	}{
-		{name: "a dropped key expression", change: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }, want: "ALTER TABLE `events` MODIFY ORDER BY a;"},
+		{name: "a dropped key expression", change: func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" }, want: "ALTER TABLE `events` MODIFY ORDER BY (a);"},
 		{name: "a removed sampling key", change: func(v *chschema.DesiredTable) { v.SampleBy.Value = "" }, want: "ALTER TABLE `events` REMOVE SAMPLE BY;"},
 		{name: "every setting reset", change: func(v *chschema.DesiredTable) { v.Settings.Value = "" }, want: "ALTER TABLE `events` RESET SETTING a;"},
 	} {

@@ -70,7 +70,7 @@ func TestClickHouseTypedCreationPlansBothDirections(t *testing.T) {
 	}{
 		{"inherited", chschema.Setting{}, "PRIMARY KEY (tenant, id)"},
 		{"default", chschema.Setting{State: chschema.Default}, "PRIMARY KEY (tenant, id)"},
-		{"empty", chschema.Setting{State: chschema.Explicit}, "PRIMARY KEY (tuple())"},
+		{"empty", chschema.Setting{State: chschema.Explicit}, "PRIMARY KEY tuple()"},
 		{"prefix", chschema.Setting{State: chschema.Explicit, Value: "tenant"}, "PRIMARY KEY (tenant)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

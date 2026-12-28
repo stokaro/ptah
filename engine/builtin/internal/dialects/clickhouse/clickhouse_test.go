@@ -867,3 +867,22 @@ func executableLines(output string) []string {
 	}
 	return lines
 }
+
+func TestCreateTable_WrapsTheEntireKey(t *testing.T) {
+	for _, test := range []struct{ key, want string }{
+		{key: "(id % 10), created_at", want: "((id % 10), created_at)"},
+		{key: "(id, created_at), id", want: "((id, created_at), id)"},
+		{key: "tuple(id, created_at)", want: "tuple(id, created_at)"},
+		{key: "(id, created_at)", want: "(id, created_at)"},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			c := qt.New(t)
+			table := makeMergeTreeTable()
+			table.SetOption("ORDER_BY", test.key)
+			table.SetOption("PRIMARY_KEY", test.key)
+			table.SetOption("SAMPLE_BY", "")
+			sql := render(t, table)
+			c.Assert(sql, qt.Contains, "ORDER BY "+test.want+" PRIMARY KEY "+test.want)
+		})
+	}
+}

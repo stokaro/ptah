@@ -47,9 +47,12 @@ Two rules carry it, each proving a different thing.
   statement that locks nothing that already exists.
 - **`online/unproven`, MySQL and MariaDB**: the statement asked the server to refuse what
   it cannot do online. Use `ALGORITHM=INPLACE, LOCK=NONE` or
-  `ALGORITHM=INSTANT` for `ALTER TABLE`. For `CREATE INDEX` and `DROP INDEX`,
-  use `ALGORITHM=INPLACE LOCK=NONE` without a comma. The equals signs are
-  optional. An index statement without these options still reports a finding.
+  `ALGORITHM=INSTANT` for `ALTER TABLE`. For `CREATE INDEX` and MySQL's
+  `DROP INDEX`, use `ALGORITHM=INPLACE LOCK=NONE` without a comma. The
+  equals signs are optional. MariaDB 11.8 rejects the trailing options
+  on `DROP INDEX`. Use `ALTER TABLE t DROP INDEX idx, ALGORITHM INPLACE,
+  LOCK NONE` there. An index statement without these options still
+  reports a finding.
 
 PostgreSQL takes the strongest lock required by any clause of an
 `ALTER TABLE`. Ptah checks every clause. Keep `VALIDATE CONSTRAINT`

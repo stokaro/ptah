@@ -127,3 +127,24 @@ func TestKeyNullabilityReadsDottedNames(t *testing.T) {
 	c.Assert(chkey.ElementNullSources("(id, n.w, n.w[1])", "", types), qt.DeepEquals, []string{"n.w", "n.w[1]"})
 	c.Assert(chkey.KeyHoldsNull("n.v", types), qt.IsTrue)
 }
+
+func TestKeyExpression(t *testing.T) {
+	for _, test := range []struct{ key, want string }{
+		{key: "", want: "tuple()"},
+		{key: "tuple()", want: "tuple()"},
+		{key: "a", want: "(a)"},
+		{key: "(a % 10), id", want: "((a % 10), id)"},
+		{key: "(a, b), id", want: "((a, b), id)"},
+		{key: "tuple(id, a DESC)", want: "tuple(id, a DESC)"},
+		{key: "tuple(id, a), b", want: "(tuple(id, a), b)"},
+		{key: "(id, position(s, ')'))", want: "(id, position(s, ')'))"},
+		{key: "a, b", want: "(a, b)"},
+		{key: " (a, b) ", want: "(a, b)"},
+		{key: "lower(s)", want: "(lower(s))"},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chkey.Expression(test.key), qt.Equals, test.want)
+		})
+	}
+}

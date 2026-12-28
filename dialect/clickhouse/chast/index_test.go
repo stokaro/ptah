@@ -70,8 +70,8 @@ func TestIndexCodecRefusesIncompleteAndInvalidOperands(t *testing.T) {
 
 // TestAddSkippingIndexDeclaredFacetsStateWhatItRenders pins that the declaration
 // read out of an operation is the index the operation builds: an empty type
-// renders minmax and zero granularity renders one granule, so both request the
-// default rather than leaving a setting the statement fixes unmanaged.
+// renders minmax and zero granularity renders the default for the type.
+// Both are managed settings.
 func TestAddSkippingIndexDeclaredFacetsStateWhatItRenders(t *testing.T) {
 	for _, test := range []struct {
 		name string

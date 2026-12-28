@@ -203,3 +203,31 @@ func unquote(name string) string {
 	}
 	return name
 }
+
+// Expression spells a sorting or primary key for both CREATE TABLE and
+// MODIFY ORDER BY. A direction belongs inside the key's own parentheses.
+func Expression(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "tuple()"
+	}
+	if _, grouped := Ungroup(key); grouped {
+		return key
+	}
+	return "(" + key + ")"
+}
+
+// Ungroup strips a single pair of parentheses or a tuple call around a
+// complete key. In (a, b), c the first group encloses only one element.
+func Ungroup(key string) (string, bool) {
+	tokens := significantTokens(key)
+	open := 0
+	if len(tokens) > 0 && tokens[0].MatchIdentifierValue("tuple") {
+		open = 1
+	}
+	last := len(tokens) - 1
+	if last <= open || !tokens[open].MatchOperatorValue("(") || closingParenthesis(tokens, open) != last {
+		return key, false
+	}
+	return strings.TrimSpace(key[tokens[open].Start+1 : tokens[last].Start]), true
+}

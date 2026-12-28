@@ -59,6 +59,12 @@ func TestCanonical_ASpellingAgreesWithTheTypeTheServerStores(t *testing.T) {
 		{written: "Decimal256(5)", stored: "Decimal(76, 5)"},
 		{written: "datetime", stored: "DateTime"},
 		{written: "TIMESTAMP", stored: "DateTime"},
+		{written: "Variant(UInt64, String)", stored: "Variant(String, UInt64)"},
+		{written: "Array(Variant(UInt8,String))", stored: "Array(Variant(String, UInt8))"},
+		{written: "Map(String, Variant(UInt32, Array(Int64)))", stored: "Map(String, Variant(Array(Int64), UInt32))"},
+		{written: "Tuple(x Variant(UInt8, Decimal32(2)), y String)", stored: "Tuple(x Variant(Decimal(9, 2), UInt8), y String)"},
+		{written: "Dynamic(max_types=32)", stored: "Dynamic"},
+		{written: "Array(Dynamic(max_types = 32))", stored: "Array(Dynamic)"},
 		{written: "DateTime32", stored: "DateTime"},
 		{written: "DateTime32('UTC')", stored: "DateTime('UTC')"},
 		{written: "DateTime( 'UTC' )", stored: "DateTime('UTC')"},
@@ -197,6 +203,8 @@ func TestCanonical_DifferentTypesStayApart(t *testing.T) {
 		a    string
 		b    string
 	}{
+		{name: "a different variant member", a: "Variant(String, UInt8)", b: "Variant(UInt64, String)"},
+		{name: "a different dynamic limit", a: "Dynamic(max_types=31)", b: "Dynamic"},
 		{name: "integer width", a: "Int32", b: "Int64"},
 		{name: "the narrowest integer", a: "Int8", b: "Int16"},
 		{name: "unsigned width", a: "UInt8", b: "UInt16"},

@@ -16,7 +16,7 @@ const AddSkippingIndexKind schemaext.Kind = "ptah.run/clickhouse/add-skipping-in
 
 // AddSkippingIndex adds index metadata to a MergeTree table. Expression and
 // IndexType retain their SQL spelling and parameters. Empty IndexType selects
-// minmax; zero Granularity selects one granule. Granularity carries the full
+// minmax. Zero Granularity selects the type's default. Granularity carries the full
 // unsigned 64-bit range ClickHouse accepts. This operation does not
 // materialize the index for existing data.
 type AddSkippingIndex struct {
@@ -75,8 +75,8 @@ func (v *AddSkippingIndex) Validate() error {
 // declaration a common index carries, bound to the clickhouse target. The
 // declaration states what the operation renders: a nonempty type and a nonzero
 // granularity are explicit, and an empty type or zero granularity requests the
-// default the statement renders, minmax and one granule. A SQL statement that
-// leaves GRANULARITY out is therefore one granule, as ClickHouse defines it;
+// default the statement renders. The default type is minmax and the
+// default granularity depends on the resolved index type.
 // Ptah's own source formats keep an omitted setting unmanaged instead. An
 // invalid operation returns its validation error and no facets.
 func (v *AddSkippingIndex) DeclaredFacets() (schemaext.Facets, error) {

@@ -90,7 +90,7 @@ func renderStorage(ctx renderer.ExtensionContext, op *chast.AlterStorage) ([]str
 			definition := chcolumn.Definition(column.Name, column.Type, column.Value, column.Expression, column.Comment)
 			clauses = append(clauses, "ADD COLUMN "+definition+chcolumn.StorageClauses(column.Codec, column.TTL))
 		}
-		clauses = append(clauses, "MODIFY ORDER BY "+chsql.KeyExpression(after.OrderBy))
+		clauses = append(clauses, "MODIFY ORDER BY "+chkey.Expression(after.OrderBy))
 		statements = append(statements, fmt.Sprintf("ALTER TABLE %s %s;", table, strings.Join(clauses, ", ")))
 	}
 	if slices.Contains(changed, chsql.SampleBy) {
