@@ -473,7 +473,8 @@ and say to set it, except in strict mode, which reads no record.
 While the variable is set, `migrate down` refuses a directory that
 holds an `R__` file. In an Atlas directory `migrate set` refuses a target
 that would record such a file as version `R`. Setting a lower target
-removes any existing `R` row. `migrate diff` and `migrate lint` say on
+removes any existing `R` row even when the directory holds several
+repeatable files. `migrate diff` and `migrate lint` say on
 stderr that they read such a file as the version `R`. The community CLI has no
 re-run-on-change semantics, so strict mode refuses the enabled value.
 

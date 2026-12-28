@@ -284,6 +284,28 @@ func convertAtlasApplySource(
 	return converted, nil
 }
 
+func validateAtlasMigrateApplyTarget(opts atlasMigrateApplyOptions, formatOutput bool) error {
+	if formatOutput {
+		if strings.TrimSpace(opts.format) == "" {
+			return fmt.Errorf("--format must not be empty")
+		}
+		if err := atlasreport.ValidateMigrateApplyTemplate(opts.format); err != nil {
+			return err
+		}
+	}
+	// Singular, and the only verb of the family that answers this way. See
+	// internal/cli/atlas/compat_url_diagnostic.go for the measured per-verb table; this
+	// check tests the value rather than cobra's Changed bit because the pinned
+	// binary answers `--url ""` here exactly as it answers an absent one.
+	if opts.url == "" {
+		return atlasRequiredURLError(atlasRequiredURLSingular)
+	}
+	if opts.dir == "" {
+		return fmt.Errorf("migrations directory is required")
+	}
+	return nil
+}
+
 func runAtlasMigrateApplyTarget(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -301,23 +323,8 @@ func runAtlasMigrateApplyTarget(
 	if err != nil {
 		return formatOutput, err
 	}
-	if formatOutput && strings.TrimSpace(opts.format) == "" {
-		return formatOutput, fmt.Errorf("--format must not be empty")
-	}
-	if formatOutput {
-		if err := atlasreport.ValidateMigrateApplyTemplate(opts.format); err != nil {
-			return formatOutput, err
-		}
-	}
-	// Singular, and the only verb of the family that answers this way. See
-	// internal/cli/atlas/compat_url_diagnostic.go for the measured per-verb table; this
-	// check tests the value rather than cobra's Changed bit because the pinned
-	// binary answers `--url ""` here exactly as it answers an absent one.
-	if opts.url == "" {
-		return formatOutput, atlasRequiredURLError(atlasRequiredURLSingular)
-	}
-	if opts.dir == "" {
-		return formatOutput, fmt.Errorf("migrations directory is required")
+	if err := validateAtlasMigrateApplyTarget(opts, formatOutput); err != nil {
+		return formatOutput, err
 	}
 	driftDevURL, err := atlasApplyDriftDevURL(projectCfg)
 	if err != nil {

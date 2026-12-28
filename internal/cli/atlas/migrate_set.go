@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/fsnapshot"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -130,6 +131,10 @@ func runAtlasMigrateSet(
 		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
 	}
 	sourceVersions := linearity.sourceVersions
+	migrationFS, repeatableFiles, err := atlasSetSource(migrationFS, atlasReadsRepeatables(repeatables, prepared.format))
+	if err != nil {
+		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
+	}
 	opaque, err := atlasOpaqueVersions(migrationFS, prepared.format)
 	if err != nil {
 		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
@@ -181,14 +186,9 @@ func runAtlasMigrateSet(
 	if err != nil {
 		return failAtlasCommand(cmd, err)
 	}
-	if atlasReadsRepeatables(repeatables, prepared.format) {
-		files, err := atlasRepeatableFiles(migrationFS)
-		if err != nil {
-			return failAtlasCommand(cmd, err)
-		}
-		if r, ok := opaque.keys["R"]; ok && version >= r && len(files) > 0 {
-			return failAtlasCommand(cmd, fmt.Errorf("cannot set version %q: it would record repeatable migration %s as version R while %s is enabled", args[0], files[0], atlasRepeatableMigrationsEnvVar))
-		}
+	if r, ok := opaque.keys["R"]; ok && version >= r && len(repeatableFiles) > 0 {
+		return failAtlasCommand(cmd, fmt.Errorf("cannot set version %q: it would record repeatable migrations %s as version R while %s is enabled",
+			args[0], strings.Join(repeatableFiles, ", "), atlasRepeatableMigrationsEnvVar))
 	}
 	result, err := atlasmigrate.Set(cmd.Context(), conn, version, setOptions)
 	if err != nil {
@@ -198,6 +198,28 @@ func runAtlasMigrateSet(
 		return failAtlasCommand(cmd, err)
 	}
 	return nil
+}
+
+// atlasSetSource keeps one entry for version R in the verified snapshot so
+// set can locate and remove an existing R row. The provider groups all R__
+// files under that version and would reject a second file as a duplicate.
+// Keep the full list for refusals and never write a row for the retained file.
+func atlasSetSource(fsys fs.FS, repeatables bool) (fs.FS, []string, error) {
+	if !repeatables {
+		return fsys, nil, nil
+	}
+	files, err := atlasRepeatableFiles(fsys)
+	if err != nil || len(files) < 2 {
+		return fsys, files, err
+	}
+	omit := make(map[string]bool, len(files)-1)
+	for _, name := range files[1:] {
+		omit[name] = true
+	}
+	source, err := fsnapshot.CaptureMatching(fsys, func(name string, _ fs.DirEntry) bool {
+		return !omit[name]
+	})
+	return source, files, err
 }
 
 func atlasMigrateSetRevisionVersionComparator(
@@ -345,11 +367,8 @@ func opaqueByVersion(opaque atlasIdentities) map[int64]string {
 	return versions
 }
 
-// writeAtlasMigrateSetResult renders the summary in the version spelling the
-// operand was given in, so a directory addressed by its Flyway tokens is
-// reported back in them: `Current version is 1.5 (2 set)` with `+ 1 (a)` and
-// `+ 1.5 (b)`, measured on the pinned community binary v1.3.0. On every other
-// layout render is the decimal form of the version and the output is unchanged.
+// writeAtlasMigrateSetResult reports source versions, including Flyway
+// tokens, leading zeros and the opaque labels of Atlas files.
 func writeAtlasMigrateSetResult(
 	cmd *cobra.Command,
 	tokens flywayVersionTokens,

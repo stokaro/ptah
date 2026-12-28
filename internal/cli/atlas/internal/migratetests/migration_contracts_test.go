@@ -39,14 +39,14 @@ func TestSetSummaryPreservesFileVersion(t *testing.T) {
 	c.Assert(out, qt.Contains, "Current version is 000001")
 }
 
-func repeatableSetArgs(c *qt.C) ([]string, string) {
+func repeatableSetArgs(c *qt.C) ([]string, string, string) {
 	c.Helper()
 	dir := c.TempDir()
 	atlastest.WriteAtlasApplyProjectMigration(c, dir, "1_a.sql", "CREATE TABLE a(id integer);")
 	atlastest.WriteAtlasApplyProjectMigration(c, dir, "R__v.sql", "CREATE VIEW v AS SELECT * FROM a;")
 	hashConvertedApplyDir(c, dir, "atlas")
 	db := filepath.Join(c.TempDir(), "target.db")
-	return []string{"--url", "sqlite://" + filepath.ToSlash(db), "--dir", "file://" + filepath.ToSlash(dir)}, db
+	return []string{"--url", "sqlite://" + filepath.ToSlash(db), "--dir", "file://" + filepath.ToSlash(dir)}, db, dir
 }
 
 func TestSetRepeatableRefusal(t *testing.T) {
@@ -55,7 +55,7 @@ func TestSetRepeatableRefusal(t *testing.T) {
 	} {
 		t.Run(test.value, func(t *testing.T) {
 			c := qt.New(t)
-			args, db := repeatableSetArgs(c)
+			args, db, _ := repeatableSetArgs(c)
 			t.Setenv("PTAH_ATLAS_REPEATABLE_MIGRATIONS", test.value)
 			_, _, err := runCompatExit(append([]string{"migrate", "set", test.target}, args...)...)
 			c.Assert(err, qt.IsNotNil)
@@ -67,7 +67,7 @@ func TestSetRepeatableRefusal(t *testing.T) {
 
 func TestSetBelowRepeatablesClearsRecordedR(t *testing.T) {
 	c := qt.New(t)
-	args, db := repeatableSetArgs(c)
+	args, db, _ := repeatableSetArgs(c)
 	t.Setenv("PTAH_ATLAS_REPEATABLE_MIGRATIONS", "0")
 	_, _, err := runCompatExit(append([]string{"migrate", "set", "R"}, args...)...)
 	c.Assert(err, qt.IsNil)
@@ -75,6 +75,36 @@ func TestSetBelowRepeatablesClearsRecordedR(t *testing.T) {
 	t.Setenv("PTAH_ATLAS_REPEATABLE_MIGRATIONS", "1")
 	_, _, err = runCompatExit(append([]string{"migrate", "set", "1"}, args...)...)
 	c.Assert(err, qt.IsNil)
+	c.Assert(revisionRows(c, db), qt.DeepEquals, []setFlywayRow{{Version: "1", Description: "a"}})
+}
+
+func TestSetMultipleRepeatables(t *testing.T) {
+	c := qt.New(t)
+	args, db, dir := repeatableSetArgs(c)
+	t.Setenv("PTAH_ATLAS_REPEATABLE_MIGRATIONS", "0")
+	_, _, err := runCompatExit(append([]string{"migrate", "set", "R"}, args...)...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(revisionRows(c, db), qt.HasLen, 2)
+
+	t.Setenv("PTAH_ATLAS_REPEATABLE_MIGRATIONS", "1")
+	atlastest.WriteAtlasApplyProjectMigration(c, dir, "R__w.sql", "CREATE VIEW w AS SELECT * FROM a;")
+	atlastest.WriteAtlasApplyProjectMigration(c, dir, "Z_tail.sql", "CREATE TABLE z(id integer);")
+	hashConvertedApplyDir(c, dir, "atlas")
+	for _, target := range []string{"R", "Z"} {
+		_, _, err = runCompatExit(append([]string{"migrate", "set", target}, args...)...)
+		c.Assert(err, qt.IsNotNil)
+		c.Check(err.Error(), qt.Contains, "R__v.sql, R__w.sql")
+		c.Assert(revisionRows(c, db), qt.HasLen, 2)
+	}
+
+	atlastest.WriteAtlasApplyProjectMigration(c, dir, "R__w.sql", "CREATE VIEW w AS SELECT id FROM a;")
+	_, _, err = runCompatExit(append([]string{"migrate", "set", "1"}, args...)...)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(revisionRows(c, db), qt.HasLen, 2)
+	hashConvertedApplyDir(c, dir, "atlas")
+	out, _, err := runCompatExit(append([]string{"migrate", "set", "1"}, args...)...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "- R")
 	c.Assert(revisionRows(c, db), qt.DeepEquals, []setFlywayRow{{Version: "1", Description: "a"}})
 }
 
