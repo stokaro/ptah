@@ -186,3 +186,28 @@ func TestSessions_ADatabaseURLInTheQuestionHasNoPassword(t *testing.T) {
 	}
 	c.Assert(shown, qt.Contains, "postgres://app:***@db.prod:5432/app matches them.")
 }
+
+func TestSessionsShowFiltersToolNameOnlyForText(t *testing.T) {
+	c := qt.New(t)
+	root := workspace(c)
+	stub := &scripted{bodies: []string{
+		toolAnswer(`read\u001b[H\u009btool`, `{}`),
+		textAnswer("done"),
+	}}
+	home := configHome(c, profileFor(endpoint(c, stub.handler())))
+	_, err := execute(c, home, "explain", "--workspace", root, "--migrations-dir", "./migrations", "--dialect", "postgres", "read")
+	c.Assert(err, qt.IsNil)
+	files := sessionFiles(c, root)
+	c.Assert(files, qt.HasLen, 1)
+	id := strings.TrimSuffix(files[0], ".jsonl")
+	out, err := execute(c, home, "sessions", "show", id, "--workspace", root)
+	c.Assert(err, qt.IsNil)
+	c.Check(out, qt.Contains, "refused read[Htool")
+	c.Check(out, qt.Not(qt.Contains), "\x1b")
+	c.Check(out, qt.Not(qt.Contains), "\u009b")
+	out, err = execute(c, home, "sessions", "show", id, "--workspace", root, "--format", "json")
+	c.Assert(err, qt.IsNil)
+	var records []map[string]any
+	c.Assert(json.Unmarshal([]byte(out), &records), qt.IsNil)
+	c.Assert(records[2]["tool"], qt.Equals, "read\x1b[H\u009btool")
+}

@@ -117,7 +117,8 @@ At a terminal the prompt is an edited line:
 
 Press Esc or Ctrl-C to cancel the current question. At an approval prompt,
 either key declines the request. Ptah removes terminal control characters
-except newlines and tabs from model text and provider errors before display.
+except newlines and tabs from model text, tool names, and provider errors
+before display. This also applies to saved conversations shown as text.
 
 A block pasted from the clipboard arrives as one question, so a schema or an
 error message keeps its line breaks instead of being asked a line at a time.
@@ -162,8 +163,11 @@ run finished, `1` means a provider or execution limit stopped it, and `2` means
 the configuration was invalid.
 
 An incomplete reply has a stop reason of `output limit`, `filtered`, or
-`unknown`. Ptah skips calls from that turn, records them as failed, and
-exits with code `1`. Tool warnings appear before structured results so you
+`unknown`. A provider refusal counts as `filtered` even if the provider reports
+a normal stop. Ptah keeps the refusal text, skips calls from incomplete turns,
+records them as failed, and exits with code `1`.
+
+Tool warnings appear before structured results so you
 can see them in the trace and the model receives them even on long answers.
 
 Use `--ephemeral` when the conversation must not be saved. The separate agent

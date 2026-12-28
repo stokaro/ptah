@@ -127,3 +127,33 @@ func TestRetriesDeclineLongWaits(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamedRefusalOverridesStop(t *testing.T) {
+	c := qt.New(t)
+	base, _ := sseServer(c, `data: {"choices":[{"delta":{"content":null,"refusal":"I cannot "}}]}
+
+data: {"choices":[{"delta":{"refusal":"answer."}}]}
+
+data: {"choices":[{"finish_reason":"stop","delta":{}}]}
+
+data: [DONE]
+
+`)
+	var text strings.Builder
+	req := hello()
+	req.OnText = func(fragment string) { text.WriteString(fragment) }
+	answer, err := aiprovider.NewOpenAICompatible(openAIConfig(base)).Chat(t.Context(), req)
+	c.Assert(err, qt.IsNil)
+	c.Check(answer.StopReason, qt.Equals, aiprovider.StopFiltered)
+	c.Check(answer.Message.Content, qt.Equals, "I cannot answer.")
+	c.Check(text.String(), qt.Equals, answer.Message.Content)
+}
+
+func TestEmptyRefusalKeepsAnswer(t *testing.T) {
+	c := qt.New(t)
+	stub := &recorder{body: `{"choices":[{"finish_reason":"stop","message":{"content":"yes","refusal":null}}]}`}
+	response, err := aiprovider.NewOpenAICompatible(openAIConfig(serve(c, stub.handler()))).Chat(t.Context(), hello())
+	c.Assert(err, qt.IsNil)
+	c.Assert(response.StopReason, qt.Equals, aiprovider.StopEnd)
+	c.Assert(response.Message.Content, qt.Equals, "yes")
+}

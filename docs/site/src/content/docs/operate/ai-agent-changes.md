@@ -86,7 +86,7 @@ Ptah runs gates before and after the write:
 
 | Artifact | Verification |
 | --- | --- |
-| `migrations` | integrity file matches, the migration runner can load the directory, and SQL parses and lints |
+| `migrations` | integrity file matches, the runner can load versioned and repeatable migrations, and SQL parses and lints |
 | `schema` | Go annotations and SQL, HCL, YAML and DBML documents load, validate, and render for the configured dialect |
 | `tests` | YAML and Atlas `*.test.hcl` files parse, and case names are unique in each schema and migration test suite |
 
