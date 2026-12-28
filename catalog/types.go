@@ -54,10 +54,10 @@ import (
 // different fact from an object being absent; see that field.
 type Database struct {
 	// GrantDatabase is the selected database for a MySQL ON * grant.
-	GrantDatabase string `json:",omitempty"`
+	GrantDatabase string `json:"grant_database,omitempty"`
 	// LiteralGrantDatabases reports MySQL partial_revokes, which disables
 	// wildcard matching for database-level grants.
-	LiteralGrantDatabases bool `json:",omitempty"`
+	LiteralGrantDatabases bool `json:"literal_grant_databases,omitempty"`
 
 	// ExtensionRequirements lists the prerequisites of installable extension
 	// versions on this server. These are planning inputs, separate from the
@@ -2236,7 +2236,7 @@ func (v MaterializedView) QualifiedName() string {
 type Trigger struct {
 	// Definer is the account the trigger runs as, in user@host form on
 	// MySQL and MariaDB. Empty means the read did not record it.
-	Definer string `json:",omitempty"`
+	Definer string `json:"definer,omitempty"`
 
 	// Facets carries typed settings owned by feature providers.
 	Facets  schemaext.Facets `json:"facets,omitzero"`
@@ -2562,7 +2562,7 @@ type EveryAccountUnread struct {
 type Grant struct {
 	// DatabasePattern records an unescaped database grant whose name
 	// contains a wildcard. A revoke has to name that exact row.
-	DatabasePattern string `json:",omitempty"`
+	DatabasePattern string `json:"database_pattern,omitempty"`
 	Role            string `json:"role"`                 // Role receiving the privilege; PUBLIC for every role
 	Privilege       string `json:"privilege"`            // Granted privilege, e.g. SELECT or USAGE
 	ObjectType      string `json:"object_type"`          // TABLE, SCHEMA, SEQUENCE, FUNCTION, or PROCEDURE

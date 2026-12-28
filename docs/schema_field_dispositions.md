@@ -79,14 +79,14 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-607 fields are reachable from the desired schema, and each one carries
+612 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
 | `ddl` | 486 | reaches rendered SQL on at least one target |
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
-| `planning` | 8 | read while a change set is assembled or ordered |
+| `planning` | 13 | read while a change set is assembled or ordered |
 | `derived` | 20 | computed from other fields rather than authored |
 | `source` | 25 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
@@ -108,7 +108,7 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-53 known gaps: a conversion or the comparison drops each one on the dialects named.
+49 known gaps: a conversion or the comparison drops each one on the dialects named.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -120,8 +120,6 @@ migration nobody asked for.
 | `mssqlstorage.DesiredFunction.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mssqlstorage.DesiredScheme.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredColumnSettings.Charset` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mysqlschema.DesiredColumnSettings.OnUpdate` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mysqlschema.DesiredIndex.Parser` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `mysqlschema.DesiredIndexBlockSize.KeyBlockSize` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `mysqlschema.DesiredTable.AutoIncrement` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
 | `mysqlschema.DesiredTable.Charset` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
@@ -130,10 +128,9 @@ migration nobody asked for.
 | `schemamodel.Constraint.UsingMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Database.Schemas` | `clickhouse`, `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.EmbeddedField.Type` | `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.Facets` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.GeneratedExpression` | `oracle` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.IdentityIncrement` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.IdentityOptions` | `cockroachdb`, `oracle`, `postgres`, `yugabytedb` | both | both conversions carry it, and the comparison plans nothing when it changes |
+| `schemamodel.Field.IdentityOptions` | `cockroachdb`, `oracle`, `yugabytedb` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.IdentityStart` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Field.TypeRawSQL` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
@@ -141,7 +138,6 @@ migration nobody asked for.
 | `schemamodel.Function.Dialects` | `oracle` | to-catalog | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Grant.Dialects` | `cockroachdb`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Index.Facets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.IndexPart.Expr` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.MaterializedView.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.PrimaryKeyPart.Desc` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
@@ -447,7 +443,9 @@ migration nobody asked for.
 | `pgextension.DesiredExtension.Comment` | `ddl` | — |
 | `pgextension.DesiredExtension.IfNotExists` | `ddl` | — |
 | `pgextension.DesiredExtension.Provides` | `export` | what a read reported the extension supplies; the Atlas-compatible HCL export keeps a block the document names through one, and nothing renders or compares it |
+| `pgextension.DesiredExtension.Requires` | `planning` | the installed or available version's prerequisites determine the order of CREATE EXTENSION and DROP EXTENSION |
 | `pgextension.DesiredExtension.Schema` | `ddl` | — |
+| `pgextension.DesiredExtension.SourceOrder` | `planning` | the order of SQL declarations determines installation order when the server supplies no dependency edges |
 | `pgextension.DesiredExtension.Version` | `ddl` | — |
 | `pgpolicy.DesiredPolicy.Command` | `ddl` | — |
 | `pgpolicy.DesiredPolicy.Comment` | `ddl` | — |
@@ -680,6 +678,7 @@ migration nobody asked for.
 | `schemamodel.Function.SQLMode` | `ddl` | — |
 | `schemamodel.Function.Security` | `ddl` | — |
 | `schemamodel.Function.Settings` | `ddl` | — |
+| `schemamodel.Function.SourceDefiner` | `planning` | prevents creation under a different account from the one stated in a MySQL SQL source |
 | `schemamodel.Function.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.Function.Volatility` | `ddl` | — |
 | `schemamodel.Grant.Columns` | `ddl` | — |
@@ -861,6 +860,7 @@ migration nobody asked for.
 | `schemamodel.Trigger.OldAlias` | `ddl` | — |
 | `schemamodel.Trigger.OldTable` | `ddl` | — |
 | `schemamodel.Trigger.SQLMode` | `ddl` | — |
+| `schemamodel.Trigger.SourceDefiner` | `planning` | prevents creation under a different account from the one stated in a MySQL SQL source |
 | `schemamodel.Trigger.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.Trigger.Table` | `ddl` | — |
 | `schemamodel.Trigger.Timing` | `ddl` | — |
@@ -877,6 +877,7 @@ migration nobody asked for.
 | `schemamodel.View.Options` | `ddl` | — |
 | `schemamodel.View.Owner` | `ddl` | — |
 | `schemamodel.View.Security` | `ddl` | — |
+| `schemamodel.View.SourceDefiner` | `planning` | prevents creation under a different account from the one stated in a MySQL SQL source |
 | `schemamodel.View.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.View.WithCheck` | `ddl` | — |
 | `sqlitetable.DesiredTable.Options` | `ddl` | — |

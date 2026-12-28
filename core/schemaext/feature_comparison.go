@@ -98,8 +98,10 @@ type ComparisonService interface {
 // ExtensionRequirement names one prerequisite for an available version.
 // Default reports which version an unversioned CREATE selects.
 type ExtensionRequirement struct {
-	Name, Version, Required string
-	Default                 bool
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Required string `json:"required"`
+	Default  bool   `json:"default"`
 }
 
 // DeclarationReferences carries references that need resolution by their
