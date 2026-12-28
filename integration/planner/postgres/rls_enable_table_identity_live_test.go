@@ -14,6 +14,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -156,14 +157,26 @@ func withPolicy(db *schemamodel.Database, policySchema, table string) *schemamod
 
 // planFromLiveRead reads the database, compares desired with it, and applies
 // the plan.
-func planFromLiveRead(c *qt.C, dbURL string, desired *schemamodel.Database) []string {
+func planFromLiveRead(c *qt.C, dbURL string, desired *schemamodel.Database, wantWarnings ...string) []string {
 	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(context.Background(), dbURL)
 	c.Assert(err, qt.IsNil)
 	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{"public"})
 	dbschema.CloseAndWarn(conn)
 	c.Assert(err, qt.IsNil)
-	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, live, "postgres", must.Must(builtin.New())))
+	// An inactive policy has a known plan and a separate warning.
+	// Require the precise diagnostic before applying any partial plan.
+	opts := config.DefaultCompareOptions()
+	opts.Dialect = "postgres"
+	diff, diagnostics, err := schemadiff.CompareReportingUndecidedAdditions(c.Context(), desired, live, opts, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diagnostics.Common, qt.HasLen, 0)
+	var warnings []string
+	for _, issue := range diagnostics.Features {
+		c.Assert(issue.Kind, qt.Equals, pgpolicy.TableStateKind)
+		warnings = append(warnings, issue.Reason)
+	}
+	c.Assert(warnings, qt.DeepEquals, wantWarnings)
 	return planAndApply(c, dbURL, diff, desired)
 }
 
@@ -200,6 +213,7 @@ func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t
 		desired         *schemamodel.Database
 		wantPolicies    []string
 		wantRowSecurity []string
+		wantWarnings    []string
 	}{
 		{
 			name:            "the plan creates orders and the policy names public.orders",
@@ -225,6 +239,7 @@ func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t
 			desired:         legacy(),
 			wantPolicies:    []string{"public/legacy/tenant_isolation"},
 			wantRowSecurity: make([]string, 0),
+			wantWarnings:    []string{"row-level security is off, so the declared policies do not filter rows. Declare ENABLE ROW LEVEL SECURITY to turn it on"},
 		},
 		{
 			name: "an existing table with row security on keeps it on",
@@ -244,7 +259,7 @@ func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t
 			c := qt.New(t)
 			dbURL := createRLSEnableDatabase(c, adminURL)
 			executeSQL(c, dbURL, test.seed)
-			planFromLiveRead(c, dbURL, test.desired)
+			planFromLiveRead(c, dbURL, test.desired, test.wantWarnings...)
 			c.Assert(rlsPolicyRelations(c, dbURL), qt.DeepEquals, test.wantPolicies)
 			c.Assert(rowSecurityRelations(c, dbURL), qt.DeepEquals, test.wantRowSecurity)
 		})

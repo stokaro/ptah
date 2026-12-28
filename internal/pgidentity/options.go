@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/pgname"
 )
 
 // Options lists only values PostgreSQL accepts in ALTER COLUMN SET.
@@ -28,6 +30,10 @@ func Parse(columnType, options, start, increment string) (Options, error) {
 		if increment != "" {
 			options += " INCREMENT BY " + increment
 		}
+	}
+	name, options, named := pgname.SplitIdentitySequence(options)
+	if named && name == "" {
+		return Options{}, fmt.Errorf("invalid SEQUENCE NAME in identity options")
 	}
 	var o Options
 	o.increment = 1
