@@ -94,6 +94,21 @@ func (p liquibaseParser) Parse(ctx context.Context, fsys fs.FS) (*ParseResult, e
 	return parseWithContext(ctx, func() (*ParseResult, error) { return p.parse(ctx, fsys) })
 }
 
+func classifyLiquibaseFiles(fsys fs.FS, entries []fs.DirEntry) (sqlFiles, changelogFiles []string) {
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		switch {
+		case liquibaseFormattedSQLFile(fsys, entry.Name()):
+			sqlFiles = append(sqlFiles, entry.Name())
+		case liquibaseChangelogFile(fsys, entry.Name()):
+			changelogFiles = append(changelogFiles, entry.Name())
+		}
+	}
+	return sqlFiles, changelogFiles
+}
+
 func (p liquibaseParser) parse(ctx context.Context, fsys fs.FS) (*ParseResult, error) {
 	result := &ParseResult{}
 	entries, err := topLevelOnly(fsys, p.Name(), result)
@@ -106,18 +121,7 @@ func (p liquibaseParser) parse(ctx context.Context, fsys fs.FS) (*ParseResult, e
 			result.Declined[i].CarriesSQL = true
 		}
 	}
-	var sqlFiles, changelogFiles []string
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		switch {
-		case liquibaseFormattedSQLFile(fsys, entry.Name()):
-			sqlFiles = append(sqlFiles, entry.Name())
-		case liquibaseChangelogFile(fsys, entry.Name()):
-			changelogFiles = append(changelogFiles, entry.Name())
-		}
-	}
+	sqlFiles, changelogFiles := classifyLiquibaseFiles(fsys, entries)
 
 	// A changelog (XML/YAML/JSON) defines the real apply order and may include
 	// the SQL files, so mixing the two sources would reorder or duplicate

@@ -144,22 +144,7 @@ func (s *Store) prepareRunLocked(
 		return embedbackend.PrepareResult{}, err
 	}
 
-	if err := EnsureTarget(ctx, conn, spec); err != nil {
-		return embedbackend.PrepareResult{}, err
-	}
-	// A new owned table has no physical schema at open time. Resolve it
-	// after creation on the connection that applied the search path.
-	if spec.Target.Layout.OwnsTable() && generation.TargetSchema == "" {
-		target, found, err := ResolveRelation(ctx, conn, spec.Target.Schema, spec.Target.Table)
-		if err != nil {
-			return embedbackend.PrepareResult{}, err
-		}
-		if !found {
-			return embedbackend.PrepareResult{}, fmt.Errorf("cannot resolve prepared target %s", spec.Target.Table)
-		}
-		generation.TargetSchema, generation.TargetTable = target.Schema, target.Table
-	}
-	if _, err := registerGeneration(ctx, conn, generation); err != nil {
+	if err := prepareAndRegisterTarget(ctx, conn, spec, generation); err != nil {
 		return embedbackend.PrepareResult{}, err
 	}
 
@@ -188,6 +173,28 @@ func (s *Store) prepareRunLocked(
 		return embedbackend.PrepareResult{}, err
 	}
 	return createdPrepareResult(ctx, conn, run.ID)
+}
+
+func prepareAndRegisterTarget(
+	ctx context.Context, conn *sql.Conn, spec embedgen.Spec, generation embedstore.Generation,
+) error {
+	if err := EnsureTarget(ctx, conn, spec); err != nil {
+		return err
+	}
+	// A new owned table has no physical schema at open time. Resolve it
+	// after creation on the connection that applied the search path.
+	if spec.Target.Layout.OwnsTable() && generation.TargetSchema == "" {
+		target, found, err := ResolveRelation(ctx, conn, spec.Target.Schema, spec.Target.Table)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("cannot resolve prepared target %s", spec.Target.Table)
+		}
+		generation.TargetSchema, generation.TargetTable = target.Schema, target.Table
+	}
+	_, err := registerGeneration(ctx, conn, generation)
+	return err
 }
 
 func createdPrepareResult(

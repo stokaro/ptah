@@ -160,7 +160,6 @@ func TestChat_ResumeCarriesTheEarlierExchange(t *testing.T) {
 	c.Assert(third.requests, qt.HasLen, 1)
 	c.Assert(third.requests[0], qt.Contains, "what is the table called?")
 	c.Assert(third.requests[0], qt.Contains, "As I said, users.")
-
 }
 
 func TestChat_DirectivesAreSlashPrefixed(t *testing.T) {
