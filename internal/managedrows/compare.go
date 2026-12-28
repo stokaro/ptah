@@ -199,6 +199,7 @@ func Compare(
 	var shape writeShape
 	if req.Intent != Report {
 		shape = declaredWriteShape(req.Desired, declaration, liveTable, conn.Info().Dialect)
+		shape.resolveUniqueNames(req.Live, liveTable)
 	}
 	diff, err := datadiff.ComputeWithOptions(declaration.Schema, declaration.Table, declaration.Keys, desired, live,
 		datadiff.ComputeOptions{Dialect: conn.Info().Dialect, ColumnTypes: columnTypes, UniqueColumns: shape.unique})
@@ -352,18 +353,66 @@ func declaredWriteShape(desired *schemamodel.Database, declaration schemamodel.M
 		}
 		remember(catalog.Column{Name: field.Name, IdentityGeneration: field.IdentityGeneration, IsAutoIncrement: field.AutoInc})
 		if field.Unique {
-			shape.unique["UNIQUE ("+field.Name+")"] = []string{field.Name}
+			shape.rememberUnique("", []string{field.Name})
 		}
 	}
 	for _, constraint := range desired.Constraints {
 		if constraint.StructName == table.StructName && strings.EqualFold(constraint.Type, "UNIQUE") {
-			shape.unique[constraint.Name] = constraint.Columns
+			shape.rememberUnique(constraint.Name, constraint.Columns)
 		}
 	}
 	for _, index := range desired.Indexes {
 		if index.StructName == table.StructName && index.Unique && index.Condition == "" {
-			shape.unique[index.Name] = index.Fields
+			shape.rememberUnique(index.Name, index.Fields)
 		}
 	}
 	return shape
+}
+
+// Several unnamed constraints may belong to the same table. Keep each
+// column list distinct even when the server chooses every name.
+func (s writeShape) rememberUnique(name string, columns []string) {
+	if name == "" {
+		name = uniqueColumnsName(columns)
+	}
+	s.unique[name] = columns
+}
+
+func uniqueColumnsName(columns []string) string {
+	return "UNIQUE (" + strings.Join(columns, ", ") + ")"
+}
+
+// Prefer the server's diagnostic name for an unnamed declaration. A
+// live constraint absent from the desired schema may be dropped before
+// these writes, so it cannot add a restriction here.
+func (s writeShape) resolveUniqueNames(db *catalog.Database, table *catalog.Table) {
+	if db == nil || table == nil || len(s.unique) == 0 {
+		return
+	}
+	match := func(name string, columns []string) {
+		key := uniqueColumnsName(columns)
+		declared, ok := s.unique[key]
+		if !ok || name == "" || !slices.Equal(declared, columns) {
+			return
+		}
+		if _, taken := s.unique[name]; !taken {
+			delete(s.unique, key)
+			s.unique[name] = declared
+		}
+	}
+	for _, constraint := range db.Constraints {
+		if constraint.Schema != table.Schema || constraint.TableName != table.Name || !strings.EqualFold(constraint.Type, "UNIQUE") {
+			continue
+		}
+		columns := constraint.ColumnNames
+		if len(columns) == 0 && constraint.ColumnName != "" {
+			columns = []string{constraint.ColumnName}
+		}
+		match(constraint.Name, columns)
+	}
+	for _, index := range db.Indexes {
+		if index.Schema == table.Schema && index.TableName == table.Name && index.IsUnique && index.Condition == "" {
+			match(index.Name, index.Columns)
+		}
+	}
 }
