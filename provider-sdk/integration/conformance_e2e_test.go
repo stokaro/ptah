@@ -228,8 +228,8 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			path := filepath.Join(c.TempDir(), "fixtures.json")
 			c.Assert(os.WriteFile(path, []byte(tc.fixture), 0o600), qt.IsNil)
-			args := []string{"-executable", command, "-provider-id", "example.org/fixture", "-fixtures", path}
-			run := exec.CommandContext(c.Context(), command, append(args, tc.args...)...)
+			args := append([]string{"-executable", command, "-provider-id", "example.org/fixture", "-fixtures", path}, tc.args...)
+			run := exec.CommandContext(c.Context(), command, args...)
 			out, err := run.CombinedOutput()
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(run.ProcessState.ExitCode(), qt.Equals, 2, qt.Commentf("%s", out))

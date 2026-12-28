@@ -79,7 +79,7 @@ func (r *run) applyChange(ctx context.Context, change Change) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	failures := r.executeChange(ctx, c, session, change, false)
+	failures := r.executeChange(ctx, c, session, change, nil)
 	return r.closeChangeSession(ctx, c, session, failures)
 }
 
@@ -98,7 +98,7 @@ func (r *run) cleanupFailure(name, detail string) string {
 
 // executeChange runs the same change alone or as the prefix of a batch
 // ending with a refused unit. Either can commit before cancellation.
-func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Session, change Change, prefix bool) []string {
+func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Session, change Change, refused *protocol.Unit) []string {
 	before, err := r.inspect(ctx, c, session)
 	if err != nil {
 		return []string{"before the change: " + err.Error()}
@@ -111,13 +111,13 @@ func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Sess
 		return nil
 	}
 	applyID, revertID := "ptah-conformance-apply-"+change.Name, "ptah-conformance-revert-"+change.Name
-	if prefix {
+	if refused != nil {
 		applyID, revertID = "ptah-conformance-refused-prefix", "ptah-conformance-refused-revert"
-		units = append(slices.Clone(units), r.config.Live.Refused[0])
+		units = append(slices.Clone(units), refused)
 	}
 	result, err := r.execute(ctx, c, session, applyID, units)
 	var failures []string
-	if prefix {
+	if refused != nil {
 		failures = checkPrefix(result, len(units))
 	} else if err != nil {
 		failures = append(failures, "apply: "+err.Error())
@@ -201,7 +201,7 @@ func (r *run) liveRefused(ctx context.Context) {
 		}
 	}
 	if len(r.config.Live.Changes) > 0 && ctx.Err() == nil {
-		failures = append(failures, r.executeChange(ctx, c, session, r.config.Live.Changes[0], true)...)
+		failures = append(failures, r.executeChange(ctx, c, session, r.config.Live.Changes[0], r.config.Live.Refused[0])...)
 	}
 	r.result(checkRefused, r.closeChangeSession(ctx, c, session, failures))
 }
