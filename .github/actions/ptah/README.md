@@ -71,6 +71,7 @@ jobs:
 | `safety-path` | JSON safety report. |
 | `safety-error-path` | Text stderr captured from the safety report command. |
 | `lint-path` | JSON lint report. |
+| `generate-path` | Path to the combined output of `ptah migrations generate`, or empty when disabled. |
 | `generate-exit-code` | Exit code of `ptah migrations generate`, or `0` when `generate` is off. |
 | `generated-list-path` | File listing the migration files generation wrote, one per line. |
 | `generated-count` | How many migration files generation wrote. |
@@ -79,16 +80,15 @@ jobs:
 
 ## Behavior
 
-The action downloads the requested Ptah release binary by default. If a release
-asset is not available yet, it falls back to:
+With `generate: "true"`, the pull request comment includes the generation
+exit code. If generation fails, the comment includes the command output,
+the check run reports failure, and the action fails after reporting the error.
 
-```bash
-GOPROXY=direct go install github.com/stokaro/ptah/cmd/ptah@master
-```
-
-when `version` is `latest`. Direct module fetch avoids stale Go module proxy
-results for moving refs. Use `binary-path` when a workflow builds Ptah from
-source before invoking the action.
+The action downloads the requested Ptah release. Set `version` to pin a tag
+or `binary-path` to use a binary you built. A failed release lookup stops the
+action. If the release has no archive for the runner, the installer runs
+`go install ptah.run/cmd/ptah@<tag>` with `GOPROXY=direct`. For `latest`,
+it uses the tag returned by the release API.
 
 A downloaded release archive is verified against the release's `checksums.txt`
 before anything is unpacked. The action stops with an error when the digest

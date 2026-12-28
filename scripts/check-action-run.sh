@@ -38,6 +38,10 @@ fake="$work/ptah"
 cat >"$fake" <<'FAKE'
 #!/usr/bin/env bash
 (IFS=$'\t'; printf '%s\n' "$*") >>"$PTAH_ACTION_RUN_LOG"
+if [[ "$2" == generate && -n "${GENERATE_FAILURE:-}" ]]; then
+	echo "invalid migration name" >&2
+	exit "$GENERATE_FAILURE"
+fi
 printf '{"destructive":false}\n'
 FAKE
 chmod +x "$fake"
@@ -142,6 +146,50 @@ run_refused comma-schemas "INPUT_SCHEMAS=,"
 run_refused blank-list-schemas "INPUT_SCHEMAS= , "
 # White space other than a space: a tab and a line break around the comma.
 run_refused tab-list-schemas "INPUT_SCHEMAS=$(printf '\t,\n')"
+
+# Drive the comment, check run and last shell step with the outputs from run.sh.
+run_case refused GENERATE_FAILURE=2
+run_case disabled INPUT_GENERATE=false
+node - "$work" <<'NODE'
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const action = process.cwd() + "/.github/actions/ptah/";
+const yaml = fs.readFileSync(action + "action.yml", "utf8");
+const { buildComment } = require(action + "comment.js");
+const check = require(action + "check-run.js");
+async function verify(name, code, enabled) {
+  const values = new Map(fs.readFileSync(process.argv[2] + "/" + name + ".output", "utf8")
+    .trimEnd().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  const step = title => yaml.split("    - name: " + title + "\n")[1].split("\n    - name:")[0];
+  function env(title) {
+    return Object.fromEntries([...step(title).matchAll(/^\s+(\w+): \$\{\{ steps\.run\.outputs\.([\w-]+) \}\}/gm)]
+      .map(([, key, output]) => [key, values.get(output)]));
+  }
+  assert.equal(values.get("generate-exit-code"), String(code));
+  assert.equal(Boolean(values.get("generate-path")), enabled);
+  const original = process.env;
+  process.env = env("Comment on pull request");
+  const body = buildComment();
+  assert.equal(body.includes("Generate command: exit " + code), enabled);
+  assert.equal(body.includes("invalid migration name"), code !== 0);
+  process.env = env("Set destructive-change check run");
+  let verdict;
+  await check({ context: { repo: {}, sha: "test", payload: {} },
+    github: { rest: { checks: { create: result => { verdict = result; } } } } });
+  assert.equal(verdict.conclusion, code === 0 ? "success" : "failure");
+  process.env = original;
+  const title = "Fail on Ptah errors";
+  const script = step(title).split("      run: |\n")[1];
+  assert.ok(script);
+  assert.equal(spawnSync("bash", ["-ec", script], { env: env(title) }).status, code);
+}
+(async () => {
+  await verify("refused", 2, true);
+  await verify("default", 0, true);
+  await verify("disabled", 0, false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+NODE
 
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run: $failures of $checks checks failed" >&2

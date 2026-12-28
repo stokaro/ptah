@@ -72,12 +72,12 @@ run_mutation "an archive with no checksums.txt entry is accepted" \
 	'if [[ -z "$want" ]]; then' \
 	'if false; then'
 run_mutation "a release with no checksums.txt falls through to the source build" \
-	'	*)
+	'	3)
 		printf '"'"'refusing to install: the release has an archive for %s/%s but no checksums.txt to verify it\n'"'"' "$os" "$arch" >&2
 		exit 1
 		;;' \
-	'	*)
-		install_from_source
+	'	3)
+		install_from_source "v1.0.0"
 		exit 0
 		;;'
 

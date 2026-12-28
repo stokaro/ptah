@@ -1,6 +1,8 @@
 # Release Process
 
-Ptah releases are produced by GoReleaser from annotated version tags.
+GoReleaser builds Ptah releases from annotated version tags. The snapshot,
+macOS signing and release jobs disable the shared Go cache. Each job downloads
+and verifies the modules before building the binaries.
 
 ## When A Release Is Owed
 

@@ -5,21 +5,27 @@
 // Exit status:
 //   0  both were found
 //   2  the release has no archive for this platform, so the caller may build
-//      from source instead
+//      from the release tag printed on stdout
 //   3  the release has an archive but no checksums.txt; the caller must not
 //      install an archive it cannot verify, and must not fall back to a build
 //      from source to get around that
 const fs = require("fs");
 
-const [releasePath, os, arch] = process.argv.slice(2);
+const [releasePath, os, arch, version] = process.argv.slice(2);
 const release = JSON.parse(fs.readFileSync(releasePath, "utf8"));
-const assets = release.assets || [];
+const { assets, tag_name: tag } = release;
+if (!Array.isArray(assets) || !/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag) ||
+    (version !== "latest" && tag !== version)) {
+  console.error("Expected a Ptah release with a matching version tag and an asset list");
+  process.exit(1);
+}
 const suffix = `_${os}_${arch}.tar.gz`;
 const archive = assets.find((candidate) => candidate.name.endsWith(suffix));
 
 if (!archive) {
   const names = assets.map((candidate) => candidate.name).join(", ");
   console.error(`no Ptah release asset ending with ${suffix}; available assets: ${names}`);
+  console.log(tag);
   process.exit(2);
 }
 
