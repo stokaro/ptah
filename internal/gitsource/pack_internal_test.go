@@ -1,5 +1,7 @@
 package gitsource
 
+// White-box testing required: the public fetch path exposes neither the decoded size budget nor individual Git delta headers.
+
 import (
 	"bytes"
 	"context"

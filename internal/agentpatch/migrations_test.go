@@ -281,11 +281,7 @@ func TestApply_RefusesUnrelatedIntegrityChanges(t *testing.T) {
 			c := qt.New(t)
 			scope := migrationScope(c)
 			full := filepath.Join(scope.Path(), tt.path)
-			if tt.name == "remove" {
-				c.Assert(os.Remove(full), qt.IsNil)
-			} else {
-				c.Assert(os.WriteFile(full, []byte("CREATE TABLE extra (id INT);\n"), 0o600), qt.IsNil)
-			}
+			c.Assert(changeUnrelatedFile(full, tt.name), qt.IsNil)
 			base := digestOf(c, scope)
 			plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
 				Class: agentpolicy.ClassMigrations, ExpectedDigest: base, Changes: addStatus(),
@@ -314,4 +310,11 @@ func TestApply_AllowsRepairOfTheEditedMigration(t *testing.T) {
 	result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Verification.OK, qt.IsTrue)
+}
+
+func changeUnrelatedFile(path, operation string) error {
+	if operation == "remove" {
+		return os.Remove(path)
+	}
+	return os.WriteFile(path, []byte("CREATE TABLE extra (id INT);\n"), 0o600)
 }

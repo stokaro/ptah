@@ -716,12 +716,11 @@ func TestSubject_ShowsBoundedDiffForEveryFile(t *testing.T) {
 	})
 	c.Assert(err, qt.IsNil)
 	subject := plan.Subject()
-	var diffs []string
+	byLabel := make(map[string][]string)
 	for _, detail := range subject.Details {
-		if detail.Label == "diff" {
-			diffs = append(diffs, detail.Value)
-		}
+		byLabel[detail.Label] = append(byLabel[detail.Label], detail.Value)
 	}
+	diffs := byLabel["diff"]
 	c.Assert(diffs, qt.HasLen, 2)
 	c.Assert(diffs[0], qt.Contains, "bytes omitted")
 	c.Assert(diffs[0], qt.Contains, "preview_patch")

@@ -1,5 +1,7 @@
 package bootstrap
 
+// White-box testing required: a deterministic stalled shutdown needs the cancellation hook and a synthetic clock.
+
 import (
 	"context"
 	"testing"
@@ -11,12 +13,12 @@ import (
 
 func TestStopProcess(t *testing.T) {
 	tests := []struct {
-		name string
-		wait bool
-		want time.Duration
+		name  string
+		delay time.Duration
+		want  time.Duration
 	}{
 		{name: "provider shuts down"},
-		{name: "provider does not answer", wait: true, want: 2 * time.Second},
+		{name: "provider does not answer", delay: time.Hour, want: 2 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -27,8 +29,9 @@ func TestStopProcess(t *testing.T) {
 				start := time.Now()
 				stopProcess(func() {
 					c.Assert(ctx.Err(), qt.IsNil)
-					if tt.wait {
-						<-ctx.Done()
+					select {
+					case <-ctx.Done():
+					case <-time.After(tt.delay):
 					}
 				}, cancel)
 				c.Assert(ctx.Err(), qt.ErrorIs, context.Canceled)

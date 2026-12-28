@@ -532,13 +532,10 @@ func TestMirrorRejectsUnsafeAddresses(t *testing.T) {
 
 func TestMirrorChecksEachRedirectAndHidesSignedQueries(t *testing.T) {
 	c := qt.New(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/next" {
-			http.Redirect(w, r, "http://mirror.example/archive?token=PRIVATE", http.StatusFound)
-			return
-		}
-		http.Redirect(w, r, "/next?token=PRIVATE", http.StatusFound)
-	}))
+	mux := http.NewServeMux()
+	mux.Handle("/next", http.RedirectHandler("http://mirror.example/archive?token=PRIVATE", http.StatusFound))
+	mux.Handle("/", http.RedirectHandler("/next?token=PRIVATE", http.StatusFound))
+	srv := httptest.NewServer(mux)
 	c.Cleanup(srv.Close)
 	i := providerinstall.Installer{Root: c.TempDir(), BaseURL: srv.URL, Client: srv.Client(), Platform: linux, Host: host}
 	_, err := i.Install(t.Context(), "ydb", "0.2.0")

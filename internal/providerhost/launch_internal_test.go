@@ -1,5 +1,7 @@
 package providerhost
 
+// White-box testing required: only the launcher sees the private executable path before process startup.
+
 import (
 	"crypto/sha256"
 	"encoding/hex"

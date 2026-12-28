@@ -1,5 +1,7 @@
 package runtime
 
+// White-box testing required: the operating system assigns parent PIDs, so a process test cannot choose PID 1.
+
 import (
 	"testing"
 
