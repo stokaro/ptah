@@ -1052,10 +1052,16 @@ func convertConstraints(
 // one column, which the column carries unless another key over it does. A key
 // the server has not validated, or holds disabled, is not: a column's
 // reference has no room for NOT VALID, the disabled state, comments or owner
-// facets, so each keeps it a constraint of the table.
+// facets, so each keeps it a constraint of the table. The column spelling
+// table(column) also uses commas and parentheses as separators. Keep those
+// names in the table constraint's list of identifiers.
 func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
-	return strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") && len(dbConstraint.ColumnNamesOrDefault()) <= 1 &&
-		!dbConstraint.NotValid && !dbConstraint.Disabled && dbConstraint.Comment == "" && dbConstraint.Facets.IsZero()
+	if !strings.EqualFold(dbConstraint.Type, "FOREIGN KEY") || len(dbConstraint.ColumnNamesOrDefault()) > 1 ||
+		dbConstraint.NotValid || dbConstraint.Disabled || dbConstraint.Comment != "" || !dbConstraint.Facets.IsZero() {
+		return false
+	}
+	columns := dbConstraint.ForeignColumnsOrDefault()
+	return len(columns) == 0 || len(columns) == 1 && !strings.ContainsAny(columns[0], ",()")
 }
 
 // uniqueCarriedByItsColumn reports a UNIQUE the column's `unique = true` carries.
