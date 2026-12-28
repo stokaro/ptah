@@ -13,6 +13,7 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/opencontainers/go-digest"
 
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ociregistrytest"
@@ -158,4 +159,47 @@ func TestTransferRenewsTimeoutAndReusesLayers(t *testing.T) {
 	pulled, err := client.Pull(c.Context(), ref, ociartifact.PullOptions{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(pulled.Descriptor.Digest, qt.Equals, first.Descriptor.Digest)
+}
+
+func TestRecursiveCopyIncludesTagOnlyAttachments(t *testing.T) {
+	c := qt.New(t)
+	src := ociregistrytest.Start(c, "team/app")
+	dst := ociregistrytest.Start(c, "team/published")
+	ref := src.Reference("prod")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+	files := fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
+	root, err := client.Push(c.Context(), ref, files, ociartifact.PushOptions{ArtifactType: releaseTestArtifactType})
+	c.Assert(err, qt.IsNil)
+	report, err := client.Attach(c.Context(), ref, files, ociartifact.AttachmentOptions{ArtifactType: releaseTestArtifactType, Policy: ociartifact.ReferrerPolicyTag})
+	c.Assert(err, qt.IsNil)
+	// Only the durable tag names the report when the fallback index is absent.
+	src.RepointReads("sha256-"+root.Descriptor.Digest.Encoded(), digest.FromString("missing"))
+	before, err := client.Referrers(c.Context(), ref, "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(before, qt.HasLen, 1)
+	_, err = client.CopyArtifact(c.Context(), ref, dst.Reference("prod"), ociartifact.ArtifactCopyOptions{Recursive: true})
+	c.Assert(err, qt.IsNil)
+	after, err := client.Referrers(c.Context(), dst.Reference("prod"), "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(after, qt.HasLen, 1)
+	c.Assert(after[0].Digest, qt.Equals, report.Descriptor.Digest)
+}
+
+func TestAttachConfirmsOnlyTheNewReport(t *testing.T) {
+	c := qt.New(t)
+	registry := ociregistrytest.Start(c, "team/app")
+	ref := registry.Reference("prod")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, Limits: ociartifact.Limits{Referrers: 1}})
+	c.Assert(err, qt.IsNil)
+	files := fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
+	_, err = client.Push(c.Context(), ref, files, ociartifact.PushOptions{ArtifactType: releaseTestArtifactType})
+	c.Assert(err, qt.IsNil)
+	for i, policy := range []ociartifact.ReferrerPolicy{ociartifact.ReferrerPolicyTag, ociartifact.ReferrerPolicyTag, ociartifact.ReferrerPolicyAPI} {
+		files["a.sql"].Data = fmt.Appendf(nil, "SELECT %d", i)
+		_, err = client.Attach(c.Context(), ref, files, ociartifact.AttachmentOptions{ArtifactType: releaseTestArtifactType, Policy: policy})
+		c.Assert(err, qt.IsNil)
+	}
+	_, err = client.Referrers(c.Context(), ref, "")
+	c.Assert(err, qt.ErrorIs, ociartifact.ErrArtifactLimit)
 }

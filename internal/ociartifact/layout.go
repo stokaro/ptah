@@ -2,6 +2,7 @@ package ociartifact
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -38,7 +39,16 @@ func LayoutPath(raw string) (path, tag string, err error) {
 	if rest == "" {
 		return "", "", fmt.Errorf("%s reference names no directory", LayoutScheme)
 	}
+	// Base ignores trailing separators. Remove them before using its
+	// length as an offset into the original path, keeping volume roots.
+	rootLen := len(filepath.VolumeName(rest)) + 1
+	for len(rest) > rootLen && os.IsPathSeparator(rest[len(rest)-1]) {
+		rest = rest[:len(rest)-1]
+	}
 	base := filepath.Base(rest)
+	if _, suffix, found := strings.Cut(base, "@"); found && strings.Contains(suffix, ":") {
+		return "", "", fmt.Errorf("an OCI image layout selects by tag, not by digest")
+	}
 	if index := strings.LastIndex(base, ":"); index > 0 {
 		tag = base[index+1:]
 		rest = rest[:len(rest)-len(base)+index]

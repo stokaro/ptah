@@ -48,6 +48,7 @@ This is a native Ptah workflow. It does not implement Atlas Cloud or the
 oci://registry.example/team/repository
 oci://registry.example/team/repository:tag
 oci://registry.example/team/repository@sha256:<64-lowercase-hex-characters>
+oci://registry.example/team/repository:tag@sha256:<64-lowercase-hex-characters>
 ```
 
 A reference without a tag or digest resolves to `:latest`. Tags can
@@ -58,10 +59,11 @@ oci://ghcr.io/acme/app-migrations:stable
 oci://ghcr.io/acme/app-migrations@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-Every push writes `latest`, a collision-resistant generated UTC version tag in
-`vYYYYMMDDhhmmss-<random-base32>` form, the positional reference tag when
-present, and each repeatable `--tag`. `--version` overrides the generated
-version tag.
+When a reference contains both a tag and a digest, the digest selects the
+manifest. A push needs a tag destination. It writes the reference tag, which
+defaults to `latest`. To update `latest` when the reference names a different
+tag, add `--latest`. [Choose additional tags](#decide-which-tags-a-push-writes)
+explicitly.
 
 :::caution[Tags are not immutable]
 Ptah rejects a generated or explicit version tag that already resolves to
@@ -75,7 +77,7 @@ This is a client-side preflight: concurrent writers reusing an explicit
 If a later tag update fails after earlier tags moved, Ptah reports the manifest
 digest, completed tags, and failed tag.
 
-Ptah also rejects references that contain both a tag and digest, embedded
+Ptah rejects references with embedded
 credentials, query strings, fragments, escaped path separators, surrounding
 whitespace, or uppercase repository components.
 
@@ -498,6 +500,8 @@ definitions.
 
 Schema publication fails closed:
 
+- Ptah rejects unread row files and row files outside the project. Each row
+  must have a unique key with a non-null value for each key column.
 - role passwords are rejected, and so is a literal secret in the engine, the
   settings or the view query of a ClickHouse schema: keep it in a named
   collection on the server and declare `MySQL(my_collection, table = 't')`;
@@ -509,15 +513,15 @@ such as in a comment or a default, is published as written.
 
 ### Decide which tags a push writes
 
-A push with no tag flag moves `latest` onto the new digest and writes nothing
-else. Four flags widen that:
+A push to `:rel` writes only `rel` by default. A push to a repository without
+a tag writes `latest`. Choose which tags to add to that set.
 
 | Flag | Writes | Movable |
 | --- | --- | --- |
-| `--version v1.0.0` | that tag, plus `latest` | no — write-once |
-| `--generated-version` | `v<UTC timestamp>-<id>`, plus `latest` | no — write-once |
+| `--version v1.0.0` | that tag | no — write-once |
+| `--generated-version` | `v<UTC timestamp>-<id>` | no — write-once |
 | `--latest` | `latest` | yes |
-| `--tag stable` | that tag, repeatable, plus `latest` | yes |
+| `--tag stable` | that tag, repeatable | yes |
 
 The receipt names every tag the push wrote:
 
@@ -604,6 +608,10 @@ failed to move a tag, so a reference on standard output always names an
 artifact the command published. An `oci-layout://` destination selects by tag
 alone and has no pinned reference, so both machine formats refuse it before
 anything is written.
+
+A layout accepts a tag only. For example, `oci-layout:///tmp/bundle:v1/`
+selects tag `v1` in `/tmp/bundle`. Ptah refuses a digest on a layout read or
+write before opening the directory.
 
 ### Pull an artifact back to a file
 
@@ -725,10 +733,10 @@ OCI schema inputs can be combined with other repeatable `--schema-file` and
 | Lint results and migration plans | `migrations lint --attach` and `migrations plan --attach`; list direct descriptor metadata with `ptah oci referrers` |
 | Cloud UI, promotion, policy, and accounts | Not provided; use registry-native controls |
 
-The native workflow does not make the Atlas-compatible `migrate push` or
-`schema push` implemented commands. Those paths remain Atlas community-edition
-boundary stubs in the `ptah-compat` binary, and the Atlas-compatible apply
-command does not gain native OCI transport flags.
+`ptah-compat migrate push` and `ptah-compat schema push` publish artifacts
+to an OCI registry. Set [`PTAH_ATLAS_REGISTRY`](../../atlas/project-config/#the-repo-block-names-the-storage)
+to the namespace that holds them. `ptah-compat migrate apply` keeps the
+Atlas command flags.
 
 ## Publish to GHCR from GitHub Actions
 

@@ -216,9 +216,9 @@ func attachResolved(
 		subject,
 		result.Descriptor,
 		opts.ArtifactType,
-		opts.Limits.normalized(),
+		opts.Policy,
 	); err != nil {
-		return result, err
+		return result, fmt.Errorf("stored attachment %s but could not confirm discovery: %w", result.Descriptor.Digest, err)
 	}
 	result.Reference = ref
 	return result, nil
@@ -245,7 +245,7 @@ func ensureReferrerVisible(
 	subject,
 	attachment ocispec.Descriptor,
 	artifactType string,
-	limits Limits,
+	policy ReferrerPolicy,
 ) error {
 	visibilityCtx, cancel := context.WithTimeout(ctx, referrerVisibilityTimeout)
 	defer cancel()
@@ -253,16 +253,12 @@ func ensureReferrerVisible(
 	interval := initialReferrerVisibilityInterval
 	var lastErr error
 	for {
-		referrers, err := listDiscoverableReferrers(visibilityCtx, repository, subject, artifactType, limits)
+		visible, err := attachmentVisible(visibilityCtx, repository, subject, attachment, artifactType, policy)
 		if err != nil && permanentReferrerVisibilityError(err) {
 			return fmt.Errorf("verify OCI referrer discovery: %w", err)
 		}
-		if err == nil {
-			for _, referrer := range referrers {
-				if referrer.Digest == attachment.Digest {
-					return nil
-				}
-			}
+		if visible {
+			return nil
 		}
 		lastErr = err
 
@@ -611,4 +607,30 @@ func (c *Client) effectiveReferrerPolicy(attachment ReferrerPolicy) ReferrerPoli
 		return attachment
 	}
 	return c.options.ReferrerPolicy.normalized()
+}
+
+// attachmentVisible confirms the publication using only the mechanism the policy requires.
+// The limit for listing all reports does not apply to a single digest.
+func attachmentVisible(ctx context.Context, repo referrerRepository, subject, attachment ocispec.Descriptor, artifactType string, policy ReferrerPolicy) (bool, error) {
+	if policy.WritesDurableTag() {
+		tag, err := durableReferrerTag(subject, attachment)
+		if err != nil {
+			return false, err
+		}
+		got, err := repo.Resolve(ctx, tag)
+		return err == nil && got.Digest == attachment.Digest, err
+	}
+	found := errors.New("attachment found")
+	err := repo.Referrers(ctx, subject, artifactType, func(page []ocispec.Descriptor) error {
+		for _, ref := range page {
+			if ref.Digest == attachment.Digest {
+				return found
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, found) {
+		return true, nil
+	}
+	return false, err
 }

@@ -101,7 +101,9 @@ ptah oci copy --recursive \
   "oci://registry.internal/acme/app-migrations:production"
 ```
 
-`--recursive` carries the artifact's referrers with it. Without it the copy
+`--recursive` carries the artifact's referrers with it. For each registry
+artifact, it combines the registry index and Ptah's durable tags, just as
+`ptah oci referrers` does. Without it the copy
 arrives with its lint results, plans, deployment reports, and signatures left
 behind in the source repository — the promotion succeeds and silently loses the
 evidence it was promoted on. A digest destination is refused: a digest names
@@ -281,6 +283,11 @@ The index policies deliberately do **not** also write the durable tag. A tag
 written beside an index the operator demanded would make a failed guarantee
 read as a satisfied one on the next listing, which is the failure this policy
 exists to prevent.
+
+To confirm publication, Ptah resolves the new tag or looks for the digest
+in the index. It stops at the matching entry. The limit on listing a whole
+collection does not limit this check. If confirmation fails, the error names
+the stored digest. Check that digest before you retry.
 
 ## Asking the registry what it supports
 
@@ -923,10 +930,10 @@ path as repeatable local `--schema-file` and `--root-dir` inputs.
 | Stored lint results or migration plans | `migrations lint --attach` and `migrations plan --attach`; list direct descriptor metadata with `ptah oci referrers` |
 | Atlas Cloud UI, promotion, policy, and account model | Not provided; use registry-native access control and tooling |
 
-The native OCI commands do not make the Atlas-compatible `migrate push` or
-`schema push` implemented commands. Those paths continue to mirror the Atlas
-community-edition unsupported boundary, and the Atlas-compatible
-`migrate apply` does not gain native OCI transport flags.
+`ptah-compat migrate push` and `ptah-compat schema push` publish artifacts
+to an OCI registry. Set [`PTAH_ATLAS_REGISTRY`](site/src/content/docs/atlas/project-config.md#the-repo-block-names-the-storage)
+to the namespace that holds them. `ptah-compat migrate apply` keeps the
+Atlas command flags.
 
 ## GitHub Actions And GHCR
 
