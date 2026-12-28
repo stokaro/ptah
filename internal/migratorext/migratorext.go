@@ -243,6 +243,9 @@ type HistorySchema interface {
 // Services is what one engine gives the migrator. A nil service, or a false
 // flag, takes the generic behavior the field names.
 type Services struct {
+	// CommitWitness means a locked read of the revision after a failed
+	// commit tells whether the body committed with it.
+	CommitWitness bool
 	// Dialects are the canonical names of the dialects these services serve.
 	Dialects []string
 	// CheckScript refuses scripts that need a client protocol the migration

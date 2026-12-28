@@ -75,6 +75,10 @@ type MigrationStatus struct {
 	// migration operations refuse to continue until the row is repaired; see
 	// [Migrator.RepairMigration].
 	DirtyRevision *MigrationRevision `json:"dirty_revision,omitempty"`
+	// RunningRevision is a pending revision observed with the migration lock held.
+	RunningRevision *MigrationRevision `json:"running_revision,omitempty"`
+	// UnconfirmedRevision is a pending revision whose lock could not be checked.
+	UnconfirmedRevision *MigrationRevision `json:"unconfirmed_revision,omitempty"`
 	// ContractVersion is [StatusContractVersion], so a consumer can refuse a
 	// document it does not understand instead of reading the fields it
 	// recognizes out of a shape that means something else.

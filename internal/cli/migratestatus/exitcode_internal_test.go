@@ -79,3 +79,23 @@ func TestMigrateStatusExitCode_Missing(t *testing.T) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "applied migrations with no file detected")
 }
+
+func TestStatusSeparatesActiveAndUnconfirmedFromDirty(t *testing.T) {
+	for _, state := range []string{"running", "unconfirmed"} {
+		t.Run(state, func(t *testing.T) {
+			c := qt.New(t)
+			status := &migrator.MigrationStatus{
+				DirtyRevision: &migrator.MigrationRevision{Version: 1, State: "pending", Dirty: true},
+				Migrations:    []migrator.MigrationRecord{{Version: 1, State: migrator.MigrationStateDirty}},
+			}
+			markActivity(status, state)
+			c.Assert(status.DirtyRevision, qt.IsNil)
+			c.Assert(status.Migrations[0].State, qt.Equals, state)
+			c.Assert(status.HasPendingChanges, qt.IsTrue)
+			encoded, err := status.MarshalJSON()
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(encoded), qt.Contains, state+"_revision")
+			c.Assert(string(encoded), qt.Not(qt.Contains), "dirty_revision")
+		})
+	}
+}

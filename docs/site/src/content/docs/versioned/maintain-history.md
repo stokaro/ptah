@@ -176,6 +176,18 @@ error: error running migrations: failed to apply migration 5: failed to execute 
 SQL: INSERT INTO missing_table (id) VALUES (1)
 ```
 
+For a pending checkpoint, `ptah migrations status` tries the migration lock
+without waiting. Use the same `--migration-lock-name` as the writer. With
+the lock held, the JSON record has state `running` and the document includes
+`running_revision`. If the lock cannot be checked, `unconfirmed_revision`
+and state `unconfirmed` mean the run may still be active. Neither case
+suggests repair. Check the runner before taking any recovery action.
+
+On PostgreSQL, a failed commit reply triggers a locked read of the revision
+outside the body transaction. An applied row confirms the migration committed.
+If the row cannot be read, Ptah reports an unknown outcome and leaves any
+applied revision intact.
+
 `ptah migrations status` names the dirty version, how far it got, and the
 failing statement:
 
