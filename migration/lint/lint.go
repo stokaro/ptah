@@ -571,8 +571,8 @@ func parseKnownMigrationName(name string, dirFormat migrationfile.DirFormat) (*m
 }
 
 // runRules applies every enabled rule to one prepared file.
-func runRules(file *File, opts Options, rules []Rule) []Finding {
-	return applyFindingPolicy(dropSubsumedFindings(collectFindings(file, opts, rules), rules), opts)
+func runRules(ctx context.Context, file *File, opts Options, rules []Rule) []Finding {
+	return applyFindingPolicy(dropSubsumedFindings(collectFindings(ctx, file, opts, rules), rules), opts)
 }
 
 // applyFindingPolicy runs [Options.FindingPolicy] over findings, in order,
@@ -638,9 +638,12 @@ func subsumptionKey(statement int, code string) string {
 	return strconv.Itoa(statement) + "\x00" + code
 }
 
-func collectFindings(file *File, opts Options, rules []Rule) []Finding {
+func collectFindings(ctx context.Context, file *File, opts Options, rules []Rule) []Finding {
 	var findings []Finding
 	for _, rule := range rules {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if !ruleRunsOnFile(rule, file, opts) {
 			continue
 		}
@@ -660,6 +663,9 @@ func collectFindings(file *File, opts Options, rules []Rule) []Finding {
 			continue
 		}
 		for i := range file.Statements {
+			if ctx.Err() != nil {
+				return nil
+			}
 			if statementSuppressesRule(&file.Statements[i], rule.Name) {
 				continue
 			}
@@ -1031,7 +1037,15 @@ func parseNoLintMarker(
 	marker string,
 	parse func(rest string) ([]noLintTarget, error),
 ) ([]noLintTarget, bool, error) {
-	idx := strings.Index(strings.ToLower(comment), marker)
+	// Case folding the prefix can change its byte length. Search for the
+	// ASCII marker at byte offsets of the original comment.
+	idx := -1
+	for i := 0; i+len(marker) <= len(comment); i++ {
+		if strings.EqualFold(comment[i:i+len(marker)], marker) {
+			idx = i
+			break
+		}
+	}
 	if idx < 0 {
 		return nil, false, nil
 	}

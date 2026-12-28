@@ -64,8 +64,16 @@ const (
 )
 
 type Source struct {
-	Name string
-	SQL  string
+	Name  string
+	SQL   string
+	lines *sourcepos.Lines
+}
+
+func (s Source) locate(offset int) (line, column int) {
+	if s.lines == nil {
+		return sourcepos.Locate(s.SQL, offset)
+	}
+	return s.lines.Locate(offset)
 }
 
 type Options struct {
@@ -195,6 +203,8 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	if err != nil {
 		return nil, err
 	}
+	lines := sourcepos.NewLines(source.SQL)
+	source.lines = &lines
 	if opts.Owner != nil {
 		findings, err := lintOwned(ctx, source, opts, caps)
 		if err != nil {
@@ -396,7 +406,7 @@ func splitSourceStatements(source Source, dialect string) []sourceStatement {
 }
 
 func unsupportedStatementFinding(source Source, statement sourceStatement, opts Options, keyword string, keywordOffset int) Finding {
-	line, column := sourcepos.Locate(source.SQL, statement.offset+keywordOffset)
+	line, column := source.locate(statement.offset + keywordOffset)
 	return Finding{
 		Rule:      RuleUnsupportedStatement,
 		Title:     "Unsupported SQL statement",
@@ -731,7 +741,7 @@ func parseErrorFinding(source Source, statement sourceStatement, opts Options, e
 	if at, ok := errors.AsType[*ptaherr.ParseError](err); ok {
 		offset, message = offset+at.Offset, at.Err.Error()
 	}
-	line, column := sourcepos.Locate(source.SQL, offset)
+	line, column := source.locate(offset)
 	finding := Finding{
 		Rule:      RuleParseError,
 		Title:     "SQL parse error",
@@ -1018,7 +1028,7 @@ func (c Context) unsupportedModeledSQLFinding(label string, offset int) Finding 
 	if offset < 0 {
 		offset = 0
 	}
-	line, column := sourcepos.Locate(c.Source.SQL, c.statement.offset+offset)
+	line, column := c.Source.locate(c.statement.offset + offset)
 	return Finding{
 		Rule:      RuleUnsupportedStatement,
 		Title:     "Unsupported SQL statement",
@@ -1069,5 +1079,5 @@ func (c Context) LineColumn(needle string) (line, column int) {
 	if idx := strings.Index(c.statement.sql, needle); idx >= 0 {
 		pos += idx
 	}
-	return sourcepos.Locate(c.Source.SQL, pos)
+	return c.Source.locate(pos)
 }

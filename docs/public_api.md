@@ -4692,8 +4692,9 @@ refused: the run's target's owner splits the migrations through
 `Runtime.SplitStatements`, all files in one call, and a run that names no
 dialect splits with the dialect-blind scanner. The statements are read with
 the runtime's SQL owners, so an owner's statement counts as the change it
-makes. `AnalyzeFS` captures each
-migration input once: SQL files,
+makes. `AnalyzeFS` checks for cancellation between rules, between files and
+between statements of a statement rule. A canceled analysis returns an
+error. `AnalyzeFS` captures each migration input once, including SQL files,
 integrity metadata, and `.ptah-lint.yaml`. It returns deep-copy views of
 prepared files and findings together with a read-only source snapshot. Capture
 does not apply the lint policy automatically: embedders call `LoadConfigFS`,

@@ -412,7 +412,7 @@ func createsAbsentTable(file *File, index int) bool {
 		return false
 	}
 	lookup, ok := stateRef(file, ref)
-	return ok && unseenBefore(file, index, ref) && file.baseline.LacksTable(lookup)
+	return ok && file.baseline.LacksTable(lookup) && unseenBefore(file, index, ref)
 }
 
 // mayCreateNothing reports a CREATE TABLE that can leave a table the database

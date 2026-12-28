@@ -361,7 +361,7 @@ func resolveColumnChanges(file *lintkit.File) []resolvedColumnChange {
 			continue
 		}
 		stmt := &file.Statements[site.Statement]
-		tableCharset := mytype.TableCharsetBefore(file.Statements, site.Statement, site.Table, column.TableCharset)
+		tableCharset := site.TableCharset(column.TableCharset)
 		updated, _, ok := mytype.ParseAt(stmt.Words, site.TypeStart, tableCharset)
 		if !ok {
 			continue

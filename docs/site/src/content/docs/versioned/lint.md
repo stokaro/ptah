@@ -365,7 +365,8 @@ everywhere else, put a `ptah:nolint` comment directly above it:
 ALTER TABLE users DROP COLUMN archived_note;
 ```
 
-A directive suppresses its named rules only for the following statement.
+Text before the marker may contain non-ASCII characters. A directive
+suppresses its named rules only for the following statement.
 A blank line detaches it. Separate rule names with spaces or commas, name
 a category, or use bare `-- ptah:nolint` to suppress every rule for that
 statement. Unknown rules or categories fail the run, as do rule codes such

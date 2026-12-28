@@ -786,8 +786,9 @@ func columnTypeChangedRule() Rule {
 		BaselineSubjects: typeChangeStatements,
 		CheckFile: func(file *File) []Finding {
 			var findings []Finding
+			changes := mysqlChangesByStatement(file)
 			for _, index := range typeChangeStatements(file) {
-				if typeUnchangedByState(file, index) {
+				if typeUnchangedByState(file, index, changes[index]) {
 					continue
 				}
 				stmt := &file.Statements[index]
