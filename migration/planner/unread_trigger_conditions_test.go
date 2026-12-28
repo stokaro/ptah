@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
@@ -102,4 +103,33 @@ func TestGenerateSchemaDiffAST_RefusesATriggerWithAnUnreadCondition_HappyPath(t 
 			c.Assert(nodes, qt.Not(qt.HasLen), 0)
 		})
 	}
+}
+
+func TestPostgresTriggerStatusDoesNotReplaceTheTrigger(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	diff := &difftypes.SchemaDiff{TriggersModified: []difftypes.TriggerDiff{{
+		TriggerName: "touch_orders", TableName: "public.orders", Desired: unreadTrigger(true),
+		Changes: map[string]string{difftypes.TriggerStatusChange: "DISABLED -> ENABLED"},
+	}}}
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), runtime, diff, platform.Postgres)
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 1)
+	trigger, ok := nodes[0].(*ast.CreateTriggerNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(trigger.StatusOnly, qt.IsTrue)
+	c.Assert(trigger.Replace, qt.IsFalse)
+	_, err = planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.Postgres)
+	c.Assert(err, qt.ErrorMatches, `(?s).*trigger "touch_orders".*trigger status.*`)
+}
+
+func TestPostgresRefusesToReactivateAReplacedTrigger(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{TriggersModified: []difftypes.TriggerDiff{{
+		TriggerName: "touch_orders", TableName: "public.orders", Desired: unreadTrigger(false),
+		Changes: map[string]string{difftypes.TriggerStatusChange: "DISABLED -> ENABLED", "event": "UPDATE -> INSERT"},
+	}}}
+	nodes, err := planner.GenerateSchemaDiffAST(t.Context(), must.Must(builtin.New()), diff, platform.Postgres)
+	c.Assert(err, qt.ErrorMatches, `(?s).*cannot replace trigger "touch_orders".*disabled status.*`)
+	c.Assert(nodes, qt.IsNil)
 }

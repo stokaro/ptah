@@ -2968,5 +2968,4 @@ func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Fiel
 			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
 		}
 	}
-
 }

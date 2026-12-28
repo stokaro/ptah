@@ -1662,8 +1662,9 @@ its digits without a plus sign: `0.50`, `1E+03` and `002147483648` stay as
 written, and `+1.5` is `1.5`. A quoted value is a string and is compared as
 written.
 
-The reader records disabled triggers. Ptah refuses a replacement that would
-change the disabled status. A constraint trigger or a trigger set to `ENABLE
+The reader records disabled triggers. Ptah refuses to generate SQL that
+changes a trigger's disabled status, including a replacement that would
+reactivate the trigger. A constraint trigger or a trigger set to `ENABLE
 REPLICA` or `ENABLE ALWAYS` stops the read with its name and firing mode.
 
 A trigger that runs a function declared on its own is read with the function's

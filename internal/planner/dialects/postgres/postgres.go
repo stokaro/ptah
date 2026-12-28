@@ -2103,7 +2103,7 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	// CREATE OR REPLACE activates a disabled trigger. Do not change its
 	// firing behavior as a side effect of changing the declared events.
 	for _, trigger := range diff.TriggersModified {
-		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus {
+		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus && !trigger.StatusOnly() {
 			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
 		}
 	}
@@ -3526,9 +3526,18 @@ func (p *Planner) addNewTriggers(result []ast.Node, diff *difftypes.SchemaDiff) 
 
 func (p *Planner) modifyExistingTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	for _, triggerDiff := range diff.TriggersModified {
-		if triggerDiff.Desired.Name != "" {
-			result = append(result, modelast.FromTrigger(triggerDiff.Desired).SetReplace())
+		if triggerDiff.Desired.Name == "" {
+			continue
 		}
+		node := modelast.FromTrigger(triggerDiff.Desired)
+		// Restating the trigger would also restate its condition, even
+		// when the read could not report it. Keep status changes distinct
+		// so the renderer can refuse them without emitting a replacement.
+		if triggerDiff.StatusOnly() {
+			result = append(result, node.SetStatusOnly())
+			continue
+		}
+		result = append(result, node.SetReplace())
 	}
 	return result
 }
