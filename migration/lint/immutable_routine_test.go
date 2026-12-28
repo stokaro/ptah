@@ -26,6 +26,36 @@ func TestAnalyzeFS_AnImmutableRoutineThatIsNotIsReported(t *testing.T) {
 		wantRule []string
 	}{
 		{
+			name:     "a date without parentheses",
+			sql:      "CREATE FUNCTION stamp() RETURNS date LANGUAGE SQL IMMUTABLE AS $$ SELECT current_date $$;\n",
+			dialect:  "postgres",
+			wantRule: []string{"correctness/immutable-calls-volatile", "coverage/routine-body"},
+		},
+		{
+			name:     "a type cast",
+			sql:      "CREATE FUNCTION f(a text) RETURNS uuid LANGUAGE SQL IMMUTABLE AS $$ SELECT md5(a)::uuid $$;\n",
+			dialect:  "postgres",
+			wantRule: []string{"coverage/routine-body"},
+		},
+		{
+			name:     "a variable type",
+			sql:      "CREATE FUNCTION f(a text) RETURNS uuid LANGUAGE plpgsql IMMUTABLE AS $$ DECLARE v uuid; BEGIN v := md5(a); RETURN v; END; $$;\n",
+			dialect:  "postgres",
+			wantRule: []string{"coverage/routine-body"},
+		},
+		{
+			name:     "a field",
+			sql:      "CREATE FUNCTION f(t record) RETURNS int LANGUAGE SQL IMMUTABLE AS $$ SELECT t.now $$;\n",
+			dialect:  "postgres",
+			wantRule: []string{"coverage/routine-body"},
+		},
+		{
+			name:     "a parameter",
+			sql:      "CREATE FUNCTION f(uuid varchar(36)) RETURNS binary(16) DETERMINISTIC BEGIN RETURN UNHEX(REPLACE(uuid, '-', '')); END;\n",
+			dialect:  "mysql",
+			wantRule: []string{"coverage/routine-body"},
+		},
+		{
 			name:     "an IMMUTABLE function reading the clock",
 			sql:      "CREATE FUNCTION stamp() RETURNS timestamptz LANGUAGE SQL IMMUTABLE AS $$ SELECT now() $$;\n",
 			dialect:  "postgres",

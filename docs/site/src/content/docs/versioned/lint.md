@@ -56,41 +56,29 @@ default rewrites the table on PostgreSQL 10 and edits the catalog on 11.
 ptah migrations lint --dir ./migrations --dialect postgres --server-version 17
 ```
 
-The value takes the same spellings every other Ptah command accepts — `17`,
-`8.4.6`, `10.11.6-MariaDB`, or a full server banner. It needs a target dialect,
-and the first source that names one wins:
+Use a version such as `17`, `8.4.6`, `10.11.6-MariaDB` or a full server
+banner. Ptah resolves the version and dialect in this order.
 
 1. `--server-version` and `--dialect`.
 2. `server-version` and `dialect` in `.ptah-lint.yaml`.
-3. The dev database, when `--dev-url` is given. Its banner is read off the same
-   connection the replay uses, so no extra round trip and no second answer.
+3. The server banner on the `--dev-url` replay connection.
 
-A run that names no server plans against the dialect's default capability set.
-That is a starting point rather than a measurement, so the report carries no
-version and a machine can tell the two apart. A run that names no dialect
-either is the ordinary offline invocation: every dialect-independent rule
-runs, and there is no version to refine. Naming a version without a dialect
-stops at exit `2`, because a run over every engine has no single target the
-version could describe, and so does a version naming no server or a different
-product than the target.
+The banner identifies the product. A `mysql://` URL can reach MariaDB, and
+`postgres://` can reach CockroachDB or YugabyteDB. An explicit dialect takes
+priority.
 
-The dialect and a declared version both come from the product the connection
-reports, not from the URL's scheme, when nothing else named the dialect. A
-scheme is not a product: MariaDB speaks the MySQL protocol, so its address is a
-`mysql://` URL, and `postgres://` reaches CockroachDB and YugabyteDB.
-The dialect picks the rules, so that server is linted as MariaDB; a dialect the
-run named itself still wins.
+Without a version, Ptah uses the dialect's default capabilities and omits the
+version from reports. Without a dialect, only dialect-independent rules run.
+An invalid version, a product mismatch or a version without a dialect
+exits with code `2`.
 
-`migrations up` and `ptah-compat migrate lint` read the same file. The apply
-gate resolves `server-version` against the dialect its connection reports, and
-still runs its dialect-independent rules on an engine the linter has none for;
-the compatibility command prints the same warning on `stderr`, after its
-report.
+`migrations up` and `ptah-compat migrate lint` read the same policy.
+The apply gate uses the connected engine's dialect, even when it can only
+run dialect-independent rules.
 
-A version Ptah recognizes but has not measured resolves to the nearest release
-line it has, and the run says so. `--format json` carries it as
-`server_version_note`; every other format renders findings and nothing else, so
-there the sentence is printed on stderr, beside the report on stdout:
+For an unmeasured version, Ptah uses the nearest measured release line.
+JSON reports include `server_version_note`. Other formats and
+`ptah-compat migrate lint` send the warning to stderr after the report.
 
 ```text
 warning: postgres 99 is newer than the newest measured release line 19.x; capabilities were planned as 19.x
@@ -98,20 +86,15 @@ warning: postgres 99 is newer than the newest measured release line 19.x; capabi
 
 ## Which direction each rule reads
 
-Most rules describe a forward schema change, so they read the `.up.sql` half
-only: a down file dropping what its up created is the expected shape, not a
-hazard. `data-dependent/alter-column-type` also reports the up file only.
+Most rules, including `data-dependent/alter-column-type`, read only
+`.up.sql`. PostgreSQL enforces these restrictions in both directions.
 
-Rules whose subject is the **cost or the executability** of a statement read
-both halves, because PostgreSQL charges the same lock and enforces the same
-transaction restriction whichever direction asked for it:
-
-- `locking/drop-index` — `DROP INDEX` without `CONCURRENTLY` blocks writes. This is the
-  statement a rollback file is normally made of, including the one Ptah
-  generates whenever the forward statement was not a concurrent build.
-- `transaction/concurrent-index` — a `CONCURRENTLY` statement in a file with no `no_transaction`
-  marker cannot execute at all. A rollback that cannot run is only discovered
-  when someone needs it.
+- `locking/drop-index` reports `DROP INDEX` without `CONCURRENTLY` because it
+  blocks writes.
+- `transaction/concurrent-index` reports a concurrent index operation inside
+  the migration transaction.
+- `transaction/requires-autocommit` reports statements such as `VACUUM` and
+  `REINDEX ... CONCURRENTLY` that need `-- +ptah no_transaction`.
 - `transaction/mixed-statements` — a file mixing autocommit-only statements with transactional DDL.
   The classification is semantic, not keyword-based: a file that adds a value to
   an enum type it creates itself is not a mix, because PostgreSQL allows the new
@@ -131,8 +114,9 @@ Useful controls:
 - `--fail-on error` (default) fails only on error-severity findings;
   `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
 - `--format json`, `--format sarif`, `--format github-actions`, and
-  `--format gitlab` feed code scanners and merge-request annotations. The
-  SARIF output is a SARIF 2.1.0 document that GitHub code scanning ingests,
+  `--format gitlab` feed code scanners and merge-request annotations.
+  A SARIF 2.1.0 report on stderr at exit `2` includes a failed invocation
+  and a notification with the cause. GitHub code scanning reads SARIF,
   and `gitlab` is a GitLab Code Quality report that GitLab CI reads as a
   `codequality` artifact — [CI](../../testing/ci/) shows both upload steps.
 - `--dialect` gates dialect-specific rules; accepted values are `postgres`,
@@ -333,27 +317,15 @@ would leave the report naming a rule that is not running.
 | `file.is_up`, `file.is_down` | which direction the statement belongs to |
 | `dialect` | the dialect being linted |
 
-Prefer `statement.words` for a rule about SQL keywords: a column named `drop`
-or a string literal containing `DROP COLUMN` cannot impersonate a keyword
-there, and a substring match on `statement.sql` has no way to tell them apart.
+Use `statement.words` to distinguish SQL keywords from quoted identifiers
+and literals. `contains` tests list membership. `strcontains(haystack, needle)`
+tests substrings. Expressions support `atlas.hcl` functions such as `lower`,
+`upper`, `join`, `regexall` and `length`. To keep findings reproducible,
+they exclude `file`, `fileset`, `getenv` and `print`.
 
-The functions are the same set `atlas.hcl` evaluates — `lower`, `upper`,
-`join`, `regexall`, `length` and the rest — plus `strcontains(haystack,
-needle)` for substring matching. Note that `contains` tests **list** membership,
-so it belongs on `statement.words`; using it on a string reports the mistake and
-names `strcontains` as the fix.
-
-There is deliberately no `file`, `fileset`, `getenv` or `print`. A rule that
-could read a file or the environment would report findings that depend on the
-machine it ran on, so the same migration would lint clean on one checkout and
-fail in CI with nothing in the migration to explain it. Evaluation is a pure
-function of the statement, which is what makes a finding reproducible.
-
-An expression must evaluate to a boolean; anything else is refused rather than
-coerced, since a coerced value fires on every statement or on none and both
-look like a working rule. A malformed declaration — an empty or unparseable
-expression, an unknown name, a missing message, an unsupported dialect — fails
-the run before any findings are reported.
+Expressions must return a boolean. An empty or invalid expression, an
+unknown name, a missing message or an unsupported dialect fails the run
+before it reports findings.
 
 ## Suppress a single statement inline
 
@@ -529,27 +501,18 @@ The gate uses the same rule configuration and path matching as
 `disabled-rules`, or excluded for a path stops blocking that pattern.
 For example, `rules: {destructive/drop-column: {severity: warning}}`
 allows a column drop without `--allow-destructive`. A `DROP TABLE` in
-another pending file still aborts the apply. `--allow-destructive`
-remains the all-or-nothing per-run override rather than the only way past
-a single warning-grade finding. `--allow-destructive` bypasses the findings
-gate, but it does not bypass loading or validating the lint policy.
+another pending file still aborts the apply. `--allow-destructive` bypasses
+all findings for one run. Ptah still loads and validates the policy.
 
-Lint-policy severities are `warning` and `error`. Generated safety reports use
-the operational vocabulary `safe`, `warning`, and `destructive`; an `error`
-lint assessment and a `destructive` safety assessment are both blocking.
+An `error` lint finding and a `destructive` safety assessment both block
+an apply. Lint also accepts `info` and `warning`. Safety reports use
+`safe`, `warning` and `destructive`.
 
-Know the limits of this gate: the policy file is not tamper-evident.
-
-`ptah.sum` hashes only the migration `*.sql` files, so `ptah migrations
-validate` and `up --verify-sum` still pass when `.ptah-lint.yaml` is added or
-edited out-of-band, and the apply prints no notice when the config suppresses
-a destructive finding — a one-line `disabled-rules: [destructive]` dropped next to the
-migrations at deploy time disables this gate silently.
-
-Loosening the gate is a visible committed change only if your process makes it
-one: commit `.ptah-lint.yaml`, treat any edit to it as an edit to the gate in
-review, and restrict writes to the deployed migration directory, because the
-integrity file does not protect the policy the way it protects the SQL.
+`ptah.sum` covers migration SQL only. An edit to `.ptah-lint.yaml` passes
+`ptah migrations validate` and `up --verify-sum`. An entry such as
+`disabled-rules: [destructive]` can silently disable the destructive
+checks. Commit the policy, review edits as changes to the gate and restrict
+writes to the deployed migration directory.
 
 ## Next steps
 

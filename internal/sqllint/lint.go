@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/routineext"
@@ -18,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lintnames"
@@ -789,6 +791,16 @@ func (tablePrimaryKeyRule) CheckStatement(ctx Context, stmt ast.Node) []Finding 
 	if _, defined := schemaext.DefiningKind(table.Facets); defined {
 		return nil
 	}
+	rationale := "Tables without primary keys are harder to reference, replicate, and migrate safely."
+	fix := "Add a column-level PRIMARY KEY or a table-level PRIMARY KEY constraint."
+	if described, ok := platform.Lookup(ctx.Dialect); ok && described.Lint.MergeTreeKeys {
+		engine := table.Options["ENGINE"]
+		if engine != "" && !chresolve.IsMergeTree(engine) || hasSortingKey(table.Options) {
+			return nil
+		}
+		rationale = "A MergeTree table with an empty primary key cannot use its primary index to skip ranges of rows."
+		fix = "Choose a nonempty ORDER BY expression. A PRIMARY KEY clause can select a prefix of that sorting key."
+	}
 	line, column := ctx.LineColumn(table.Name)
 	return []Finding{{
 		Rule:         RuleTableWithoutPrimaryKey,
@@ -799,9 +811,20 @@ func (tablePrimaryKeyRule) CheckStatement(ctx Context, stmt ast.Node) []Finding 
 		Column:       column,
 		Dialect:      ctx.Dialect,
 		Message:      fmt.Sprintf("table %q has no primary key", table.Name),
-		Rationale:    "Tables without primary keys are harder to reference, replicate, and migrate safely.",
-		SuggestedFix: "Add a column-level PRIMARY KEY or a table-level PRIMARY KEY constraint.",
+		Rationale:    rationale,
+		SuggestedFix: fix,
 	}}
+}
+
+// MergeTree inherits its primary key from ORDER BY only when the
+// statement omits PRIMARY KEY. An explicit empty key remains empty.
+func hasSortingKey(options map[string]string) bool {
+	key, explicit := options["PRIMARY_KEY"]
+	if !explicit {
+		key = options["ORDER_BY"]
+	}
+	compact := strings.Join(strings.Fields(key), "")
+	return compact != "" && compact != "()" && !strings.EqualFold(compact, "tuple()")
 }
 
 func createTableHasPrimaryKey(table *ast.CreateTableNode) bool {

@@ -399,6 +399,9 @@ var migrationRuleMeta = map[string]ruleMeta{
 	"transaction/add-enum-value": {
 		Summary: "ALTER TYPE ... ADD VALUE cannot run inside a transaction before PostgreSQL 12, and the value stays unusable in the same transaction after it",
 	},
+	"transaction/requires-autocommit": {
+		Summary: "PostgreSQL refuses this statement inside a transaction block, including VACUUM and REINDEX CONCURRENTLY",
+	},
 	"transaction/concurrent-index": {
 		Summary: "CONCURRENTLY cannot run inside the migration's transaction",
 	},

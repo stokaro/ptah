@@ -131,6 +131,9 @@ func pgTypesUnchanged(file *File, index, clauses int) bool {
 		if site.Statement != index {
 			continue
 		}
+		if site.ComputesValue {
+			return false
+		}
 		column, ok := file.baseline.Column(site.Table.Normalized, lintkit.NormalizeIdent(site.Column))
 		if !ok {
 			return false

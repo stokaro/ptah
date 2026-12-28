@@ -270,7 +270,18 @@ type sarifReport struct {
 	Runs    []sarifRun `json:"runs"`
 }
 
+type sarifInvocation struct {
+	ExecutionSuccessful bool                `json:"executionSuccessful"`
+	Notifications       []sarifNotification `json:"toolExecutionNotifications"`
+}
+
+type sarifNotification struct {
+	Level   string       `json:"level"`
+	Message sarifMessage `json:"message"`
+}
+
 type sarifRun struct {
+	Invocations        []sarifInvocation                `json:"invocations,omitempty"`
 	Tool               sarifTool                        `json:"tool"`
 	OriginalURIBaseIDs map[string]sarifArtifactLocation `json:"originalUriBaseIds,omitempty"`
 	Results            []sarifResult                    `json:"results"`
@@ -1911,12 +1922,22 @@ func writeSARIF(w io.Writer, report Report) error {
 		})
 	}
 
+	// Error is an operational failure. A completed run can also exit
+	// nonzero when findings meet the requested threshold.
+	var invocations []sarifInvocation
+	if report.Error != "" {
+		invocations = []sarifInvocation{{
+			ExecutionSuccessful: false,
+			Notifications:       []sarifNotification{{Level: "error", Message: sarifMessage{Text: report.Error}}},
+		}}
+	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(sarifReport{
 		Version: "2.1.0",
 		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
 		Runs: []sarifRun{{
+			Invocations: invocations,
 			Tool: sarifTool{Driver: sarifDriver{
 				Name:           "ptah migrations lint",
 				InformationURI: "https://github.com/stokaro/ptah",

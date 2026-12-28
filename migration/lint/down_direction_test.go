@@ -45,6 +45,26 @@ func TestLintFS_DownDirectionHazards(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "both directions need autocommit",
+			up:   "VACUUM orders;\n", down: "REINDEX INDEX CONCURRENTLY orders_total;\n",
+			want: []string{"transaction/requires-autocommit 0000000001_x.down.sql", "transaction/requires-autocommit 0000000001_x.up.sql"},
+		},
+		{
+			name: "no transaction in either direction",
+			up:   "-- +ptah no_transaction\nVACUUM orders;\n", down: "-- +ptah no_transaction\nREINDEX INDEX CONCURRENTLY orders_total;\n",
+			want: make([]string, 0),
+		},
+		{
+			name: "an enum change outside a transaction",
+			up:   "-- +ptah no_transaction\nALTER TYPE status ADD VALUE 'paid';\n", down: "SELECT 1;\n",
+			want: make([]string, 0),
+		},
+		{
+			name: "an enum change in a transaction",
+			up:   "ALTER TYPE status ADD VALUE 'paid';\n", down: "SELECT 1;\n",
+			want: []string{"transaction/add-enum-value 0000000001_x.up.sql"},
+		},
+		{
 			name: "a type change warns on the up migration only",
 			up:   "ALTER TABLE t ALTER COLUMN c TYPE bigint;\n",
 			down: "ALTER TABLE t ALTER COLUMN c TYPE integer;\n",

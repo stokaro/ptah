@@ -83,10 +83,8 @@ func ParseAt(words []string, i, end int) (Type, bool) {
 	t.Mods = mods
 	j = t.parsePGZone(words, next, end)
 	t.parsePGArray(words, j, end)
-	// What follows is read elsewhere or by nobody: the PostgreSQL owner
-	// judges the COLLATE clause against the column's current collation and
-	// indexes, and a USING expression decides for itself, so it is not
-	// claimed either way.
+	// The PostgreSQL owner checks COLLATE against the current collation
+	// and indexes. ChangeSites separates USING from the type.
 	return t.finish(), true
 }
 
@@ -369,6 +367,9 @@ type ChangeSite struct {
 	// TypeStart and TypeEnd bound the new type's words in the statement.
 	TypeStart int
 	TypeEnd   int
+	// ComputesValue reports a USING expression other than the column
+	// itself. The types alone cannot prove that the values stay the same.
+	ComputesValue bool
 }
 
 // ChangeSites finds every ALTER COLUMN ... TYPE clause of a file's
@@ -402,14 +403,26 @@ func ChangeSites(statements []lintext.Statement) []ChangeSite {
 			if k >= len(w) || w[k] != "TYPE" {
 				continue
 			}
+			end := lintkit.ClauseEnd(w, i)
+			typeEnd, computes := usingExpression(w, k+1, end, w[j])
 			sites = append(sites, ChangeSite{
-				Statement: index,
-				Table:     table,
-				Column:    column,
-				TypeStart: k + 1,
-				TypeEnd:   lintkit.ClauseEnd(w, i),
+				Statement:     index,
+				Table:         table,
+				Column:        column,
+				TypeStart:     k + 1,
+				TypeEnd:       typeEnd,
+				ComputesValue: computes,
 			})
 		}
 	}
 	return sites
+}
+
+func usingExpression(words []string, start, end int, column string) (int, bool) {
+	for i := start; i < end; i++ {
+		if words[i] == "USING" {
+			return i, i+2 != end || words[i+1] != column
+		}
+	}
+	return end, false
 }

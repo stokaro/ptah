@@ -51,7 +51,7 @@ var disabledRules = []string{
 	"file-form/missing-down", "file-form/empty-migration", "file-form/refused-file", "file-form/file-name",
 	"data-dependent/add-unique-index", "data-dependent/rebuild-index-as-unique",
 	"rollout/rename", "rollout/drop-table", "rollout/drop-column",
-	"locking/create-index", "transaction/add-enum-value", "transaction/concurrent-index", "transaction/per-chunk-index",
+	"locking/create-index", "transaction/add-enum-value", "transaction/concurrent-index", "transaction/per-chunk-index", "transaction/requires-autocommit",
 	"locking/add-primary-key", "locking/add-unique-constraint", "locking/drop-index", "locking/partitioned-index",
 	"locking/add-exclusion-constraint", "design/column-alignment", "rewrite/alter-column-type",
 	"rewrite/in-place-column-change", "rewrite/volatile-default", "locking/set-not-null",

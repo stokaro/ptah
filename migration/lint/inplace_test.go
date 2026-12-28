@@ -391,3 +391,23 @@ func TestInPlaceRule_IsInformationalAndNamesItsInput(t *testing.T) {
 	}
 	c.Assert(unmet, qt.Contains, "rewrite/in-place-column-change")
 }
+
+func TestInPlaceRule_UsingExpression(t *testing.T) {
+	for _, tt := range []struct {
+		expression       string
+		inPlace, warning int
+	}{
+		{expression: "total", inPlace: 1},
+		{expression: "TOTAL", inPlace: 1},
+		{expression: "total * 100", warning: 1},
+		{expression: "abs(total)", warning: 1},
+		{expression: "other", warning: 1},
+	} {
+		t.Run(tt.expression, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzePG(c, "ALTER TABLE orders ALTER COLUMN total TYPE numeric(10,2) USING "+tt.expression+";", pgColumn("total", "numeric(10,2)", false))
+			c.Assert(findingsFor(analysis.Findings(), "rewrite/in-place-column-change"), qt.HasLen, tt.inPlace)
+			c.Assert(findingsFor(analysis.Findings(), "data-dependent/alter-column-type"), qt.HasLen, tt.warning)
+		})
+	}
+}

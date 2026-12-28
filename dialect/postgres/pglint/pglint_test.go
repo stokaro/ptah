@@ -59,10 +59,11 @@ func TestRules(t *testing.T) {
 		"rewrite/set-access-method", "rewrite/set-persistence", "rewrite/volatile-default",
 		"rollout/weaken-replica-identity", "security/definer-without-search-path", "transaction/add-enum-value",
 		"transaction/concurrent-index", "transaction/mixed-statements", "transaction/per-chunk-index",
+		"transaction/requires-autocommit",
 	})
 	c.Assert(again[0].Targets, qt.DeepEquals, []string{"postgres"})
 	c.Assert(again[len(again)-1:], qt.DeepEquals, []lintext.Rule{
-		{Name: "transaction/per-chunk-index", Title: again[len(again)-1].Title, Severity: lintext.Warning, Targets: []string{"postgres"}},
+		{Name: "transaction/requires-autocommit", Title: again[len(again)-1].Title, Severity: lintext.Warning, Targets: []string{"postgres"}},
 	})
 }
 
