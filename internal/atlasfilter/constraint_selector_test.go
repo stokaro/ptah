@@ -499,3 +499,40 @@ func TestExcludeColumnOfCompositePrimaryKey(t *testing.T) {
 		})
 	}
 }
+
+func TestExcludeInlineConstraint(t *testing.T) {
+	for _, test := range []struct {
+		selector, checkName, foreignName string
+		keepCheck, keepFK                bool
+	}{
+		{"*[type=constraint]", "", "", false, false},
+		{"*[type=check]", "", "", false, true},
+		{"*[type=fk]", "", "", true, false},
+		{"public.child.child_uid_fkey", "", "", true, false},
+		{"public.child.child_n_check", "", "", false, true},
+		{"public.child.positive", "positive", "fk_parent", false, true},
+		{"public.child.fk_parent[type=fk]", "positive", "fk_parent", true, false},
+		{"public.child.child_uid_fkey", "positive", "fk_parent", true, true},
+	} {
+		t.Run(test.selector+" "+test.foreignName, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{Schema: "public", Name: "child", StructName: "Child"}},
+				Fields: []schemamodel.Field{
+					{Name: "n", Type: "int", StructName: "Child", Check: "n > 0", CheckName: test.checkName},
+					{Name: "uid", Type: "int", StructName: "Child", Foreign: "users(id)", ForeignKeyName: test.foreignName, OnDelete: "CASCADE"},
+				},
+			}
+			scope := realmScope(test.selector)
+			scope.Dialect = "postgres"
+			kept, _, err := atlasfilter.ExcludeGeneratedScopeReport(desired, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(kept.Fields, qt.HasLen, 2)
+			c.Assert(kept.Fields[0].Check != "", qt.Equals, test.keepCheck)
+			c.Assert(kept.Fields[1].Foreign != "", qt.Equals, test.keepFK)
+			c.Assert(kept.Fields[1].OnDelete != "", qt.Equals, test.keepFK)
+			c.Assert(desired.Fields[0].Check, qt.Equals, "n > 0")
+			c.Assert(desired.Fields[1].Foreign, qt.Equals, "users(id)")
+		})
+	}
+}
