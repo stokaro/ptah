@@ -276,8 +276,6 @@ var roundTripGaps = []Unreached{
 	{Field: "mssqlstorage.DesiredFunction.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mssqlstorage.DesiredScheme.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mysqlschema.DesiredColumnSettings.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mysqlschema.DesiredColumnSettings.OnUpdate", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mysqlschema.DesiredIndex.Parser", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapComparison},
 	{Field: "mysqlschema.DesiredIndexBlockSize.KeyBlockSize", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{Field: "mysqlschema.DesiredTable.AutoIncrement", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "mysqlschema.DesiredTable.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapComparison},
@@ -293,7 +291,6 @@ var roundTripGaps = []Unreached{
 		Reason:     gapComparison,
 	},
 	{Field: "schemamodel.EmbeddedField.Type", Dialects: []string{"sqlite"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.Facets", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.GeneratedExpression", Dialects: []string{"oracle"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.IdentityIncrement", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
 	{
@@ -319,7 +316,6 @@ var roundTripGaps = []Unreached{
 		Directions: []Direction{ToCatalog},
 		Reason:     gapComparison,
 	},
-	{Field: "schemamodel.Index.Facets", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{
 		Field:      "schemamodel.IndexPart.Expr",
 		Dialects:   []string{"sqlserver"},
