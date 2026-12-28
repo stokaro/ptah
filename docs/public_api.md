@@ -3756,20 +3756,19 @@ on the AST that both entry points converge on and `RenderSQL` refuses the same
 nodes. A blank column name counts as no column, because a structured key part
 carrying only a direction or a prefix length converts to one.
 
-`core/ast` and `engine/builtin` carry the DDL language: the visitor node tree
-and the dialect engines that turn it into schema SQL. `core/query` carries the
-whole DML language: the SELECT / INSERT / UPDATE / DELETE statement and
-expression tree, the fluent builders that produce it, and `RenderSelect`,
-`RenderInsert`, `RenderUpdate`, and `RenderDelete`, which return parameterized
-SQL plus its arguments for a named dialect. `FromSchema`, `FromSchemaAs`,
-`JoinSchema`, and the write builders' `InSchema` take the schema separately
-from the table name. Each renderer has a `WithCapabilities`
-variant that renders for the release line whose capabilities the caller
-passes; on YDB the arguments are `sql.NamedArg` values named after the
-placeholders. `RegisterDialect` adds an engine Ptah does not describe, from a
+`core/ast` models DDL as a tree of nodes. The dialect engines in
+`engine/builtin` turn that tree into schema SQL. `core/query` models DML
+and provides fluent builders for SELECT, INSERT, UPDATE, and DELETE.
+`FromSchema`, `FromSchemaAs`, `JoinSchema`, and the write builders'
+`InSchema` take the schema separately from the table name.
+
+`RenderSelect`, `RenderInsert`, `RenderUpdate`, and `RenderDelete` return
+parameterized SQL and its arguments for a named dialect. Each renderer has
+a `WithCapabilities` variant that takes the capabilities of a release line.
+On YDB the arguments are `sql.NamedArg` values named after the placeholders.
+`RegisterDialect` adds an engine to the query builder alone. It takes a
 `Spelling` with the descriptor's fields, such as the query dialect an
-executable provider declares; the registration reaches the query builder
-alone.
+executable provider declares.
 
 `core/ast.RevokePrivilegeNode.GrantedBy` and `SetGrantedBy` select the catalog
 grantor whose permission row a SQL Server revoke removes. The name is decoded
