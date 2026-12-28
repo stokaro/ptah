@@ -110,6 +110,10 @@ func TestRenderArrayAndUnsigned(t *testing.T) {
 		Fields: []schemamodel.Field{
 			{StructName: "T", Name: "id", Type: "SERIAL", Primary: true},
 			{StructName: "T", Name: "tags", Type: "TEXT[]", Nullable: true},
+			{StructName: "T", Name: "tiny", Type: "TINYINT UNSIGNED"},
+			{StructName: "T", Name: "small", Type: "SMALLINT UNSIGNED"},
+			{StructName: "T", Name: "medium", Type: "MEDIUMINT UNSIGNED"},
+			{StructName: "T", Name: "regular", Type: "INT UNSIGNED AUTO_INCREMENT"},
 			{StructName: "T", Name: "big", Type: "BIGINT UNSIGNED"},
 		},
 	}
@@ -126,6 +130,13 @@ func TestRenderArrayAndUnsigned(t *testing.T) {
 	big := props["big"].(map[string]any)
 	c.Assert(big["type"], qt.Equals, "integer")
 	c.Assert(big["minimum"], qt.Equals, 0)
+	c.Assert(big["format"], qt.IsNil)
+	c.Assert(props["regular"].(map[string]any)["format"], qt.Equals, "int64")
+	c.Assert(props["regular"].(map[string]any)["minimum"], qt.Equals, 0)
+	c.Assert(props["id"].(map[string]any)["format"], qt.Equals, "int32")
+	c.Assert(props["tiny"].(map[string]any)["format"], qt.Equals, "int32")
+	c.Assert(props["small"].(map[string]any)["format"], qt.Equals, "int32")
+	c.Assert(props["medium"].(map[string]any)["format"], qt.Equals, "int32")
 }
 
 func TestRenderTableFilter(t *testing.T) {

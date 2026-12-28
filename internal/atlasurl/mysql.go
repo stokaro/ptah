@@ -175,8 +175,7 @@ func hasMySQLNetwork(rest string) bool {
 	return false
 }
 
-// readDriverForm hands go-sql-driver's own form on as written, without the
-// parameters Ptah reads.
+// readDriverForm keeps the driver address and database as written.
 func (u *MySQLURL) readDriverForm(rest string) mysqlOwnedParams {
 	head, query, ok := splitMySQLDriverQuery(rest)
 	if !ok {
@@ -193,7 +192,7 @@ func (u *MySQLURL) readDriverForm(rest string) mysqlOwnedParams {
 // net/url decodes the credentials and the database, and the database is
 // escaped again for the driver, which unescapes its database segment. Without
 // that, a name carrying "/" or "%" reaches the driver as a different split.
-// The query is handed on as written, without the parameters Ptah reads.
+// Only driver parameters reach the DSN.
 func (u *MySQLURL) readURLForm(rawURL string) (mysqlOwnedParams, error) {
 	parsed, err := dburldisplay.ParseURL(rawURL)
 	if err != nil {
@@ -201,7 +200,13 @@ func (u *MySQLURL) readURLForm(rawURL string) (mysqlOwnedParams, error) {
 	}
 	password, _ := parsed.User.Password()
 	u.parsed = parsed
-	u.dsn = fmt.Sprintf("%s:%s@tcp(%s)/%s", parsed.User.Username(), password, parsed.Host,
+	host := parsed.Host
+	// The driver adds brackets when it supplies the default port. Give it
+	// the complete address so it cannot bracket an IPv6 literal twice.
+	if parsed.Port() == "" && strings.Contains(parsed.Hostname(), ":") {
+		host = net.JoinHostPort(parsed.Hostname(), "3306")
+	}
+	u.dsn = fmt.Sprintf("%s:%s@tcp(%s)/%s", parsed.User.Username(), password, host,
 		url.PathEscape(strings.TrimPrefix(parsed.Path, "/")))
 	kept, owned := cutMySQLOwnedParams(parsed.RawQuery)
 	u.dsn = joinMySQLQuery(u.dsn, kept)

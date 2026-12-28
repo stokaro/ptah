@@ -143,7 +143,8 @@ func joinMySQLQuery(dsn, rawQuery string) string {
 	if rawQuery == "" {
 		return dsn
 	}
-	return dsn + "?" + rawQuery
+	// The driver splits the database at the last slash in the entire DSN.
+	return dsn + "?" + strings.ReplaceAll(rawQuery, "/", "%2F")
 }
 
 // NamesMySQLCABundle reports whether rawURL is a MySQL-family URL whose query
