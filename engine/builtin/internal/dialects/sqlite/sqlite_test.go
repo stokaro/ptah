@@ -244,6 +244,14 @@ func TestRenderAutoIncrementIntegerTypes(t *testing.T) {
 	}
 }
 
+func TestRenderAutoIncrementPreservesIntegerSpelling(t *testing.T) {
+	c := qt.New(t)
+	table := ast.NewCreateTable("items").AddColumn(ast.NewColumn("id", "integer").SetPrimary().SetAutoIncrement())
+	sql, err := builtin.RenderSQL("sqlite", table)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, `"id" integer PRIMARY KEY AUTOINCREMENT`)
+}
+
 func TestRenderAutoIncrementRequiresInteger(t *testing.T) {
 	for _, columnType := range []string{"TEXT", "BOOLEAN", "POINT"} {
 		t.Run(columnType, func(t *testing.T) {

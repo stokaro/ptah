@@ -785,8 +785,10 @@ func mapColumnType(column *ast.ColumnNode) string {
 		// SQLite accepts AUTOINCREMENT only on the exact rowid alias
 		// INTEGER PRIMARY KEY. An integer affinity alone does not suffice.
 		name := strings.ToUpper(strings.TrimSpace(column.Type))
+		// Preserve the spelling of INTEGER when a rebuild carries the
+		// column over. Only its aliases need a different type name.
 		switch name {
-		case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "INT2", "INT8", "UNSIGNED BIG INT":
+		case "INT", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "INT2", "INT8", "UNSIGNED BIG INT":
 			return "INTEGER"
 		}
 		if pgtypename.SerialInteger(name) == "" {
