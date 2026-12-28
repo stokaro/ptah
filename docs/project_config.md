@@ -330,7 +330,11 @@ that drops and recreates an index still runs, including its comment changes.
 
 Skipping `drop_table` also omits the dependent removals (indexes, constraints,
 triggers, RLS policies, table-level grants) that a kept table must retain, so the
-plan stays consistent. A skipped column stays in its table's declaration, so a
+plan stays consistent. When `drop_table` or `drop_column` keeps a PostgreSQL
+table or column, Ptah also skips drops of the enum types, domains, sequences,
+and functions it needs. Each skipped drop names the policy that kept it.
+
+A skipped column stays in its table's declaration, so a
 SQLite table rebuilt for another change keeps it and its rows. A skipped index
 goes back on the rebuilt table in the catalog's own words, and the plan refuses
 an index over a column the rebuild removes. Every planner

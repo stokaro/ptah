@@ -515,6 +515,9 @@ indexes by. A bare table reference reaches a table in a schema only when the
 child names no struct or that table's struct, so same-named tables in two
 schemas keep their own children.
 `difftypes.TableObservationFor` assembles comparison-time observations.
+`SchemaDiff.RemovedTableNeeds` and `SchemaDiff.RemovedColumnNeeds` record
+dependencies for `diffpolicy` when a policy keeps the table or column.
+These fields belong to the in-memory comparison and are absent from JSON.
 
 An observation also holds the grants the read found on the table itself, one
 row for each column of a column privilege, and `GrantsDescribed`, which is

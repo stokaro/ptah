@@ -942,6 +942,12 @@ type SchemaDiff struct {
 	// first, then by kind, then name.
 	RemovalsBlocked []BlockedRemoval `json:"removals_blocked,omitempty"`
 
+	// RemovedTableNeeds and RemovedColumnNeeds name the objects a drop
+	// policy must keep if it retains those tables or columns. Only the
+	// comparison has the catalog and its recorded dependencies.
+	RemovedTableNeeds  []catalog.DependencyObject `json:"-"`
+	RemovedColumnNeeds []catalog.DependencyObject `json:"-"`
+
 	// SchemasModified are the schemas both sides hold whose character set or
 	// collation the desired state declares differently, on a whole-server
 	// comparison of MySQL or MariaDB.

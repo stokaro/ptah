@@ -416,6 +416,7 @@ func compareReportingUndecidedAdditions(
 	if err := refuseComparisonChanges(ctx, runtime, opts.Dialect, identifierSemantics, caps, featureResult.Desired, database, diff); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	compare.RemovalDependencies(diff, database, opts.Dialect, identifierSemantics, cov)
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
 	return diff, Diagnostics{Common: undecided, Features: features}, nil
 }

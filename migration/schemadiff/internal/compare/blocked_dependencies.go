@@ -360,11 +360,7 @@ func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identif
 	}
 	out := *database
 	out.Functions = without(database.Functions, func(function catalog.Function) bool {
-		key := semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))
-		_, called := needs.called[key]
-		_, triggered := needs.functions[key]
-		_, recorded := needs.overloads[overloadKey(key, function)]
-		return called || recorded || triggered && takesNoInput(function)
+		return needs.function(function, semantics)
 	})
 	out.Sequences = without(database.Sequences, func(sequence catalog.Sequence) bool {
 		_, needed := needs.sequences[semantics.QualifiedTableIdentityKey(sequence.QualifiedName())]
@@ -380,4 +376,12 @@ func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identif
 		return needed
 	})
 	return &out
+}
+
+func (n keptNeeds) function(function catalog.Function, semantics identifier.Semantics) bool {
+	key := objectKey(semantics, function.Schema, function.Name)
+	_, called := n.called[key]
+	_, triggered := n.functions[key]
+	_, recorded := n.overloads[overloadKey(key, function)]
+	return called || recorded || triggered && takesNoInput(function)
 }
