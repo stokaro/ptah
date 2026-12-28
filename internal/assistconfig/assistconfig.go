@@ -143,6 +143,8 @@ type Config struct {
 // Options configures loading, so a test does not have to write to the
 // operator's home directory.
 type Options struct {
+	// OnRetry reports the delay before each provider retry.
+	OnRetry func(time.Duration)
 	// Path overrides the file location.
 	Path string
 	// Environ reads an environment variable. A nil value reads the process's.
@@ -361,6 +363,7 @@ func (c *Config) Provider(profile Profile, opts Options) (aiprovider.Provider, e
 	}
 
 	cfg := aiprovider.Config{
+		OnRetry: opts.OnRetry,
 		Profile: profile.Name,
 		BaseURL: profile.BaseURL,
 		Model:   profile.Model,

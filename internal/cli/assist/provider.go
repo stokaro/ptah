@@ -278,7 +278,7 @@ func runTest(cmd *cobra.Command, opts *providerOptions) error {
 	if err := validateFormat(cmd, opts.format); err != nil {
 		return err
 	}
-	loadOpts := assistconfig.Options{}
+	loadOpts := providerOptionsFor(cmd)
 	config, err := assistconfig.Load(loadOpts)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

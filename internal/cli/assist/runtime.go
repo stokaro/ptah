@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -39,9 +40,15 @@ type writer = io.Writer
 // then refuses rather than proceeding.
 type approvalHandler func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error)
 
+func providerOptionsFor(cmd *cobra.Command) assistconfig.Options {
+	return assistconfig.Options{OnRetry: func(delay time.Duration) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: retrying the model provider in %s\n", delay)
+	}}
+}
+
 // resolveProvider selects and builds the model a run talks to.
 func resolveProvider(cmd *cobra.Command, profileName, model string) (aiprovider.Provider, error) {
-	loadOpts := assistconfig.Options{}
+	loadOpts := providerOptionsFor(cmd)
 	config, err := assistconfig.Load(loadOpts)
 	if err != nil {
 		return nil, cmdutil.Fail(cmd, err)

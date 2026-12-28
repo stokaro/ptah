@@ -219,6 +219,8 @@ func TestRetries_HonorTheProvidersOwnRetryAfter(t *testing.T) {
 	waits := make([]time.Duration, 0, 2)
 	cfg := openAIConfig(serve(c, stub.handler()))
 	cfg.MaxRetries = 1
+	var progress []time.Duration
+	cfg.OnRetry = func(delay time.Duration) { progress = append(progress, delay) }
 	cfg.Sleep = func(_ context.Context, delay time.Duration) error {
 		waits = append(waits, delay)
 		return nil
@@ -229,6 +231,7 @@ func TestRetries_HonorTheProvidersOwnRetryAfter(t *testing.T) {
 
 	c.Assert(aiprovider.KindOf(err), qt.Equals, aiprovider.KindRateLimited)
 	c.Assert(waits, qt.DeepEquals, []time.Duration{7 * time.Second})
+	c.Assert(progress, qt.DeepEquals, waits)
 }
 
 func TestBaseURL_JoinsWhicheverWayTheOperatorSpelledIt(t *testing.T) {

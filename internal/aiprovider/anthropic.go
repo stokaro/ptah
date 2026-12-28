@@ -210,7 +210,7 @@ func encodeAnthropicMessages(messages []Message) []anthropicWire {
 				Type:  "tool_use",
 				ID:    call.ID,
 				Name:  call.Name,
-				Input: rawInput(call.Arguments),
+				Input: toolInput(call.Arguments),
 			})
 		}
 		wire = append(wire, anthropicWire{Role: string(message.Role), Content: blocks})
@@ -245,6 +245,15 @@ func encodeAnthropicTools(tools []ToolDefinition) []anthropicTool {
 	return wire
 }
 
+// toolInput keeps malformed tool arguments out of the next provider request.
+// The failed call retains the original input in its diagnostic record.
+func toolInput(raw json.RawMessage) json.RawMessage {
+	if text := strings.TrimSpace(string(raw)); !strings.HasPrefix(text, "{") || !json.Valid(raw) {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
 // rawInput defaults absent JSON to an empty object, which both a tool with no
 // arguments and a schema-less tool definition need.
 func rawInput(raw json.RawMessage) json.RawMessage {
@@ -266,7 +275,7 @@ func anthropicStopReason(reason string, toolCalls int) StopReason {
 	case "refusal":
 		return StopFiltered
 	}
-	if toolCalls > 0 {
+	if reason == "" && toolCalls > 0 {
 		return StopToolCalls
 	}
 	if reason == "" {
@@ -309,11 +318,7 @@ func (p *Anthropic) Probe(ctx context.Context) (Probe, error) {
 
 	probe.Reachable = true
 	probe.Authenticated = true
-	probe.ToolCalling = len(answer.Message.ToolCalls) > 0
-	if !probe.ToolCalling {
-		probe.Notes = append(probe.Notes,
-			"the model answered with text where a tool call was the only sensible answer")
-	}
+	probe.checkToolCall(answer)
 	return probe, nil
 }
 
@@ -385,6 +390,9 @@ func (p *Anthropic) chatStream(
 	if assembled.failure != "" {
 		return nil, p.cfg.wrap(KindProvider, 0, assembled.failure, nil)
 	}
+	if !assembled.done && assembled.stopReason == "" {
+		return nil, p.cfg.wrap(KindMalformedResponse, 0, "the stream ended without a stop reason or message_stop", nil)
+	}
 	return assembled.response(p.cfg.Model), nil
 }
 
@@ -399,6 +407,7 @@ type anthropicStreamState struct {
 	usage      Usage
 	delivered  bool
 	failure    string
+	done       bool
 }
 
 func newAnthropicStreamState() *anthropicStreamState {
@@ -414,6 +423,8 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 	// The event name and the payload's own type agree; the payload is used
 	// because an endpoint proxying this API may drop the name.
 	switch firstNonEmpty(parsed.Type, event.Name) {
+	case "message_stop":
+		s.done = true
 	case "message_start":
 		if parsed.Message != nil {
 			s.id = parsed.Message.ID
@@ -441,7 +452,8 @@ func (s *anthropicStreamState) consume(event sseEvent, onText func(string)) erro
 			s.usage.OutputTokens = parsed.Usage.OutputTokens
 		}
 	case "error":
-		if parsed.Error != nil {
+		s.failure = "the endpoint reported an error without a message"
+		if parsed.Error != nil && parsed.Error.Message != "" {
 			s.failure = parsed.Error.Message
 		}
 	}
