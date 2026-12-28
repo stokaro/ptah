@@ -93,8 +93,9 @@ must isolate and clean it: the objects the run provisions stay there after it. T
 steps mutate schema and data. Reusing it is supported for idempotent cases, but
 concurrent runners are not serialized and arbitrary SQL is not rolled back.
 
-`apply_schema` preserves unrelated objects, uses live dialect capabilities and
-identifier semantics, and can repair supported drift. Roles and grants are
+`apply_schema` preserves unrelated objects, including schemas and stored
+procedures. It applies supported table comment and collation changes
+under the live database's identifier rules and capabilities. Roles and grants are
 rejected because their effects can escape the database-local test lifecycle.
 On MySQL and MariaDB the step runs its plan on a strict session, as
 `schema apply` does, so a change that a row a test stored does not fit fails

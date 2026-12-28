@@ -304,6 +304,7 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 		return err
 	}
 	semantics := diff.EffectiveIdentifierSemantics(dialect)
+	diff.SchemasRemoved = nil
 	diff.TablesRemoved = nil
 	diff.EnumsRemoved = nil
 	enumDiffs := diff.EnumsModified[:0]
@@ -320,6 +321,7 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 	}
 	diff.EnumsModified = enumDiffs
 	diff.IndexesRemoved = matchingIndexRefs(diff.IndexesRemoved, diff.IndexAdditions(), semantics)
+	diff.ProceduresRemoved = nil
 	diff.FunctionsRemoved = nil
 	diff.SequencesRemoved = nil
 	diff.ViewsRemoved = nil
@@ -327,6 +329,7 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 	diff.TriggersRemoved = nil
 	diff.RLSPoliciesRemoved = nil
 	diff.RLSEnabledTablesRemoved = nil
+	diff.RoleMembershipsRemoved = nil
 	diff.RolesRemoved = nil
 	diff.GrantsRemoved = nil
 	diff.GrantOptionsRevoked = nil
@@ -350,12 +353,10 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 			tableDiff.ConstraintsAdded,
 			semantics.IndexIdentityKey,
 		)
-		tableDiff.FeatureChanges = features[i+1]
-		if len(tableDiff.ColumnsAdded) > 0 ||
-			len(tableDiff.ColumnsModified) > 0 ||
-			len(tableDiff.ConstraintsAdded) > 0 ||
-			len(tableDiff.ConstraintsRemoved) > 0 ||
-			slices.ContainsFunc(tableDiff.FeatureChanges, declaresRemoval) {
+		// An opaque feature cannot by itself authorize an additive table change.
+		tableDiff.FeatureChanges = nil
+		if tableDiff.HasChanges() || slices.ContainsFunc(features[i+1], declaresRemoval) {
+			tableDiff.FeatureChanges = features[i+1]
 			tableDiffs = append(tableDiffs, tableDiff)
 		}
 	}

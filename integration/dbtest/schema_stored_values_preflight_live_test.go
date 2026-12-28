@@ -97,3 +97,33 @@ func TestRunSchemaTest_LiveMySQLFamilyRefusesAnUnreadablePlanBeforeSending(t *te
 		})
 	}
 }
+
+func TestRunSchemaTest_LiveMySQLPreservesProcedureAndAppliesTableProperties(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	const model = `package models
+
+//ptah:schema:table name="items" comment="inventory" collate="utf8mb4_bin"
+type Item struct {
+ //ptah:schema:field name="id" type="INTEGER" primary="true"
+ ID int
+}
+`
+	c.Assert(os.WriteFile(filepath.Join(root, "item.go"), []byte(model), 0o600), qt.IsNil)
+	database, dbURL, admin := preflightDatabase(c, dbtarget.MySQLAdmin)
+	_, err := admin.ExecContext(c.Context(), "CREATE TABLE "+database+".items (id INT PRIMARY KEY) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci")
+	c.Assert(err, qt.IsNil)
+	_, err = admin.ExecContext(c.Context(), "CREATE PROCEDURE "+database+".keep_p() SELECT 1")
+	c.Assert(err, qt.IsNil)
+	_, err = dbtest.RunSchemaTest(c.Context(), dbtest.SchemaOptions{
+		Runtime: builtintest.Runtime(), DBURL: dbURL, RootDir: root, Cases: []dbtest.Case{{Name: "apply", Steps: []dbtest.Step{{Exec: "SELECT 1"}}}},
+	})
+	c.Assert(err, qt.IsNil)
+	var count int
+	c.Assert(admin.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema=? AND routine_name='keep_p'", database).Scan(&count), qt.IsNil)
+	c.Assert(count, qt.Equals, 1)
+	var comment, collation string
+	c.Assert(admin.QueryRowContext(c.Context(), "SELECT table_comment,table_collation FROM information_schema.tables WHERE table_schema=? AND table_name='items'", database).Scan(&comment, &collation), qt.IsNil)
+	c.Assert(comment, qt.Equals, "inventory")
+	c.Assert(collation, qt.Equals, "utf8mb4_bin")
+}
