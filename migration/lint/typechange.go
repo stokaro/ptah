@@ -33,6 +33,9 @@ import (
 // typeChangeStatements lists the statements data-dependent/alter-column-type reads, for the baseline
 // request and for the check.
 func typeChangeStatements(file *File) []int {
+	if !file.IsUp {
+		return nil
+	}
 	var indexes []int
 	for index := range file.Statements {
 		stmt := &file.Statements[index]

@@ -597,15 +597,13 @@ lintConfig, err := lint.LoadConfigFS(runtime, fsys, lint.ConfigFileName)
 if err != nil {
 	return err
 }
-dialect := lintConfig.Dialect
-if dialect == "" {
-	dialect = "postgres"
+if lintConfig.Dialect == "" {
+	lintConfig.Dialect = "postgres"
 }
 
-lintOptions := lint.Options{
-	Dialect:     dialect,
-	Disabled:    lintConfig.DisabledRules,
-	RuleConfigs: lintConfig.Rules,
+lintOptions, err := lintConfig.Options()
+if err != nil {
+	return err
 }
 findings, err := lint.LintFS(ctx, runtime, fsys, lintOptions)
 if err != nil {

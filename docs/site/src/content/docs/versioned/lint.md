@@ -100,7 +100,7 @@ warning: postgres 99 is newer than the newest measured release line 19.x; capabi
 
 Most rules describe a forward schema change, so they read the `.up.sql` half
 only: a down file dropping what its up created is the expected shape, not a
-hazard.
+hazard. `data-dependent/alter-column-type` also reports the up file only.
 
 Rules whose subject is the **cost or the executability** of a statement read
 both halves, because PostgreSQL charges the same lock and enforces the same
@@ -137,8 +137,8 @@ Useful controls:
   `codequality` artifact — [CI](../../testing/ci/) shows both upload steps.
 - `--dialect` gates dialect-specific rules; accepted values are `postgres`,
   `mysql`, `mariadb`, `sqlite`, `sqlserver`, `clickhouse`, `cockroachdb` and
-  `yugabytedb`, or an engine a provider serves: [`ydb`](../../extend/providers/ydb/)
-  adds `YD` rules and [`spanner`](../../extend/providers/spanner/) `SP` rules. Aliases resolve to the canonical name —
+  `yugabytedb`, or an engine a provider serves, such as [`ydb`](../../extend/providers/ydb/)
+  or [`spanner`](../../extend/providers/spanner/). Aliases resolve to the canonical name —
   see [Dialects and capabilities](../../concepts/dialects-and-capabilities/). `--dev-url` infers the dialect and replays the
   directory on the dev database. Before each version, rules can read
   column types, nullability, defaults, character sets, collations, index
@@ -181,7 +181,7 @@ disabled-rules:
   - locking
 rules:
   data-dependent/alter-column-type:
-    severity: warning
+    severity: error
   integrity/drop-not-null:
     severity: info
   destructive/drop-column:
@@ -189,6 +189,13 @@ rules:
     exclude:
       - legacy/**
 ```
+
+When `ptah migrations lint` reads a project file and a lint policy together,
+it combines their `disabled-rules` lists and adds any `--disable` flags.
+An empty list adds nothing. It merges `rules` by key, keeping the complete
+policy entry when both files set the same key. The policy's `naming` block
+replaces the project block. A nonempty policy `dialect` overrides the project
+dialect, and `--dialect` takes priority over both.
 
 - `dialect` sets the default lint dialect; `--dialect` overrides it. It takes
   the same spellings as `--dialect`, aliases included, and is stored
@@ -234,8 +241,8 @@ rules:
   into a broader match.
 
 - `gate` names the rules and categories whose error-severity findings refuse
-  `ptah migrations up`, beyond the data-safety rules the apply gate always
-  blocks on. `gate: { rules: [rewrite/alter-column-type] }` with `rules: {
+  `ptah migrations up`, beyond the data-safety rules the apply gate checks
+  by default. You can name a rule declared in the same file. `gate: { rules: [rewrite/alter-column-type] }` with `rules: {
   rewrite/alter-column-type: { severity: error } }` makes a table copy stop a
   deploy; without the section the same finding is reported by `ptah migrations
   lint` and applies. A name or category no rule has, and an empty list, fail
@@ -248,6 +255,10 @@ rules:
 - `naming` and `complexity` turn on rules that are silent without them. See
   [Enforce a naming convention](../lint-conventions/#enforce-a-naming-convention)
   and [Limit routine complexity](../lint-conventions/#limit-routine-complexity).
+
+`message`, `title`, `dialects` and `applies-to-down` declare properties of a new
+rule and require `match` in that entry. This also applies to a `rule` block
+in `atlas.hcl`, which spells the last field `applies_to_down`.
 
 Configuration decoding is strict. Unknown keys, misspelled keys such as
 `severty`, selectors written as codes, whitespace-padded selectors, selectors that match
@@ -508,14 +519,16 @@ it does not select a lint policy. This distinction prevents a project
 configuration path from silently replacing the policy shipped with the
 migration directory.
 
-The gate otherwise uses the same dialect selection, rule configuration, and
-path matching as `ptah migrations lint`. That makes the escape hatch
-proportional: a rule downgraded with
-`severity: warning`, listed under `disabled-rules`, or excluded for a path
-stops blocking exactly that reviewed pattern — a widening
-`ALTER COLUMN ... TYPE` under `rules: {data-dependent/alter-column-type: {severity: warning}}` applies
-without `--allow-destructive` — while a `DROP TABLE` in another pending
-file of the same batch still aborts the apply. `--allow-destructive`
+A type change raises a warning by default. Set
+`rules: {data-dependent/alter-column-type: {severity: error}}` to block
+it during apply.
+
+The gate uses the same rule configuration and path matching as
+`ptah migrations lint`. A rule set to `severity: warning`, listed under
+`disabled-rules`, or excluded for a path stops blocking that pattern.
+For example, `rules: {destructive/drop-column: {severity: warning}}`
+allows a column drop without `--allow-destructive`. A `DROP TABLE` in
+another pending file still aborts the apply. `--allow-destructive`
 remains the all-or-nothing per-run override rather than the only way past
 a single warning-grade finding. `--allow-destructive` bypasses the findings
 gate, but it does not bypass loading or validating the lint policy.

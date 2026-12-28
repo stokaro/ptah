@@ -148,14 +148,16 @@ var migrationRuleMeta = map[string]ruleMeta{
 		NativeOnly: true,
 	},
 	"rollout/drop-table": {
-		Summary: "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
-		YDB:     YDBApplies,
-		YDBNote: "`DROP TABLE`",
+		NativeOnly: true,
+		Summary:    "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
+		YDB:        YDBApplies,
+		YDBNote:    "`DROP TABLE`",
 	},
 	"rollout/drop-column": {
-		Summary: "dropping a column retires a name deployed clients still select and insert, whether or not the column held rows",
-		YDB:     YDBApplies,
-		YDBNote: "`ALTER TABLE ... DROP COLUMN`",
+		NativeOnly: true,
+		Summary:    "dropping a column retires a name deployed clients still select and insert, whether or not the column held rows",
+		YDB:        YDBApplies,
+		YDBNote:    "`ALTER TABLE ... DROP COLUMN`",
 	},
 	"locking/partitioned-index": {
 		Summary: "an index on a partitioned table locks the parent and every partition at once, and CONCURRENTLY is refused there",

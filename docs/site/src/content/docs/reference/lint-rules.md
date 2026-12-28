@@ -583,7 +583,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-132 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+132 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 59 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -632,8 +632,8 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `naming/index-name` | an index or unique key this migration names violates the configured naming convention | both | `NM104` |
 | `naming/schema-name` | a schema this migration creates or renames to violates the configured naming convention | both | `NM101` |
 | `naming/table-name` | a table this migration creates or renames to violates the configured naming convention | both | `NM102` |
-| `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | both | `BC104` |
-| `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | both | `BC103` |
+| `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | native only | `BC104` |
+| `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | native only | `BC103` |
 | `rollout/rename` | a rename retires a name deployed code still refers to | native only | `BC101` |
 | `security/disable-row-level-security` | DISABLE ROW LEVEL SECURITY removes an access-control protection | both | — |
 | `security/dynamic-sql-from-value` | a routine builds and runs a statement from a value it does not quote | both | `SA101` |
@@ -840,7 +840,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 ### What the rules for every dialect do on YDB
 
-A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every rule with no dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement it reads does not exist in YQL, a `YD` rule replaces it, its subject is read by the provider rather than Ptah, or it needs a dev database, and a run without `--dev-url` names it as unmet.
+A YDB run reads migrations as YQL. Every rule with no dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement it reads does not exist in YQL, a YDB-specific rule replaces it, its subject is read by the provider rather than Ptah, or it needs a dev database, and a run without `--dev-url` names it as unmet.
 
 | Rule | On YDB | What it rests on |
 | --- | --- | --- |
@@ -1041,7 +1041,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 
 ## Atlas analyzer checks
 
-Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-09-06), and what Ptah does about it: 73 covered, 2 partial, 0 not implemented, 2 waived, of 77. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101` and `BC102`, whose Ptah rule the compatibility surface does not report.
+Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-09-06), and what Ptah does about it: 73 covered, 2 partial, 0 not implemented, 2 waived, of 77. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101`, `BC102`, `BC103` and `BC104`, whose Ptah rule the compatibility surface does not report.
 
 <div class="ptah-wide-table">
 

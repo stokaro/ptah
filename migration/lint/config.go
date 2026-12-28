@@ -35,10 +35,9 @@ const ConfigFileName = ".ptah-lint.yaml"
 //	server-version: "17"
 //	disabled-rules:
 //	  - file-form/file-name
-//	  - MY
 //	rules:
 //	  data-dependent/alter-column-type:
-//	    severity: warning
+//	    severity: error
 //	    exclude:
 //	      - legacy/**
 type Config struct {
@@ -87,6 +86,32 @@ const OnlineRequire = "require"
 // RequiresOnline reports whether the configuration selected the online mode.
 func (c *Config) RequiresOnline() bool {
 	return c != nil && c.Online == OnlineRequire
+}
+
+// Options resolves the policy's dialect and server version for an offline
+// analysis. Set Dialect first if the policy leaves it to the caller.
+// The apply gate selects which findings block execution separately.
+func (c *Config) Options() (Options, error) {
+	target, err := ResolveTarget(c.Dialect, c.ServerVersion)
+	if err != nil {
+		return Options{}, err
+	}
+	return c.OptionsForTarget(target), nil
+}
+
+// OptionsForTarget applies the policy to a target the caller resolved,
+// for example from a live connection. The target supplies the dialect and
+// version. The returned options share the policy's maps, slices and pointers.
+func (c *Config) OptionsForTarget(target Target) Options {
+	return Options{
+		Dialect:       target.Dialect,
+		Target:        target,
+		Disabled:      c.DisabledRules,
+		RuleConfigs:   c.Rules,
+		RequireOnline: c.RequiresOnline(),
+		Naming:        c.Naming,
+		Complexity:    c.Complexity,
+	}
 }
 
 // GateConfig is the `gate` section of .ptah-lint.yaml: the rules, by name or
@@ -162,6 +187,9 @@ func parseConfig(raw []byte, name string, rules []Rule, served schemaext.TargetR
 			return nil, fmt.Errorf("failed to parse lint config %s: multiple YAML documents are not supported", name)
 		}
 	}
+	if err := validateOverrideFields(raw, cfg.Rules); err != nil {
+		return nil, fmt.Errorf("failed to parse lint config %s: %w", name, err)
+	}
 	if err := validateConfig(&cfg, rules, served); err != nil {
 		return nil, fmt.Errorf("failed to parse lint config %s: %w", name, err)
 	}
@@ -179,6 +207,32 @@ func parseConfig(raw []byte, name string, rules []Rule, served schemaext.TargetR
 // under the target name it selects. A server version beside it must name a
 // release line its provider declares facts for, and is refused rather than
 // dropped where it names none.
+// The typed decoder cannot distinguish an explicit false, empty string
+// or empty list from an omitted declaration field. Read the keys too,
+// after the strict decoder has checked every field and its type.
+func validateOverrideFields(raw []byte, rules map[string]RuleConfig) error {
+	if len(rules) == 0 {
+		return nil
+	}
+	var fields struct {
+		Rules map[string]map[string]any `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(rules)) {
+		if rules[name].Declares() {
+			continue
+		}
+		for _, field := range slices.Sorted(maps.Keys(fields.Rules[name])) {
+			if err := lintnames.ValidateOverrideField(name, field); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func validateConfig(cfg *Config, rules []Rule, served schemaext.TargetResolver) error {
 	canonical, ok := lintdialect.CanonicalIn(cfg.Dialect, served)
 	if !ok {
@@ -211,9 +265,6 @@ func validateConfig(cfg *Config, rules []Rule, served schemaext.TargetResolver) 
 		return err
 	}
 	if err := validateComplexityConfig(cfg.Complexity); err != nil {
-		return err
-	}
-	if err := validateGateConfig(cfg.Gate, rules); err != nil {
 		return err
 	}
 	if err := validateOnlineConfig(cfg); err != nil {
@@ -252,7 +303,7 @@ func validateConfigNames(cfg *Config, rules []Rule) error {
 			return fmt.Errorf("lint rules key %w", err)
 		}
 	}
-	return nil
+	return validateGateConfig(cfg.Gate, disabled)
 }
 
 // validateOnlineConfig refuses a value the mode does not have and a dialect it
@@ -328,14 +379,13 @@ func selectorTouchesOnline(selector string) bool {
 
 // validateGateConfig refuses a gate that names no rule and a rule name or
 // category none of rules holds, so a typo cannot read as a widened gate.
-func validateGateConfig(gate *GateConfig, rules []Rule) error {
+func validateGateConfig(gate *GateConfig, known lintnames.Set) error {
 	if gate == nil {
 		return nil
 	}
 	if len(gate.Rules) == 0 {
 		return fmt.Errorf("gate: rules lists nothing, so the section would widen nothing")
 	}
-	known := knownNames(rules)
 	for _, selector := range gate.Rules {
 		if err := known.ValidateSelector(selector); err != nil {
 			return fmt.Errorf("gate: rule %w", err)
@@ -368,8 +418,8 @@ func (c *Config) GateRules() []string {
 	return rules
 }
 
-// DefaultGateRules are the rules the apply gate always blocks on: the
-// data-safety rules, which destroy or weaken what a database holds.
+// DefaultGateRules lists the data-safety rules the apply gate checks.
+// Only error findings block an apply. A type change warns by default.
 //
 // They are listed by name because no category holds exactly these. The
 // destructive category also holds rules the gate leaves to a lint pass, such
@@ -433,6 +483,17 @@ func validateRuleConfigKey(key string, rule RuleConfig, configs map[string]RuleC
 				key, exampleDeclaredRuleName)
 		}
 		return validateDeclaredCategory(key)
+	}
+	// Embedders can supply overrides directly, without a policy file.
+	switch {
+	case rule.Message != "":
+		return lintnames.ValidateOverrideField(key, "message")
+	case rule.Title != "":
+		return lintnames.ValidateOverrideField(key, "title")
+	case rule.Dialects != nil:
+		return lintnames.ValidateOverrideField(key, "dialects")
+	case rule.AppliesToDown:
+		return lintnames.ValidateOverrideField(key, "applies-to-down")
 	}
 	if err := lintnames.ValidateGrammar(key); err != nil {
 		return fmt.Errorf("lint rules key %w", err)

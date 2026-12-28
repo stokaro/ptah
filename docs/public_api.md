@@ -4696,8 +4696,12 @@ makes. `AnalyzeFS` captures each
 migration input once: SQL files,
 integrity metadata, and `.ptah-lint.yaml`. It returns deep-copy views of
 prepared files and findings together with a read-only source snapshot. Capture
-does not apply the lint policy automatically: embedders call `LoadConfigFS`
-and pass its `Dialect`, `DisabledRules`, and `Rules` through `lint.Options`.
+does not apply the lint policy automatically: embedders call `LoadConfigFS`,
+then `Config.Options` to resolve the target and apply the full policy,
+including the naming, complexity and online checks. Set `Config.Dialect`
+first if only the caller knows the dialect. A caller that has resolved a
+live target can use `Config.OptionsForTarget` instead. `Config.GateRules`
+selects which findings can block an apply.
 
 `lint.Rules` returns the rules a run with a runtime applies: the package's
 own, then those the engine owners publish, which carry no checker because
