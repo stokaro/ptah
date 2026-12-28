@@ -1355,6 +1355,9 @@ minimum, maximum, cache, cycle or start. `SET START WITH` sets the value for a
 future `RESTART`. It leaves the current counter in place. An explicit bound
 equal to the default for the column type and direction plans no change. An
 ascending `integer` identity, for example, has bounds `1` and `2147483647`.
+The default start is the minimum for an ascending sequence and the maximum
+for a descending one. With `MINVALUE 0`, the reader keeps `START WITH 1`
+on an ascending sequence because omitting it would start the sequence at `0`.
 
 When replacing `SERIAL` with an identity, Ptah drops the old sequence for
 that schema, table and column before it sets the new counter.
