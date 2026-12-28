@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -43,17 +44,18 @@ const (
 var reportFormats = []string{"text", "json", "html"}
 
 type options struct {
-	dir              string
-	migrationsDir    string
-	rootDir          string
-	seedDir          string
-	dbURL            string
-	dirFormat        string
-	report           string
-	runPattern       string
-	migrationsSchema string
-	profileFlags     *testprofile.Flags
-	profile          *dbtest.ProfileOptions
+	configPath, atlasEnv string
+	dir                  string
+	migrationsDir        string
+	rootDir              string
+	seedDir              string
+	dbURL                string
+	dirFormat            string
+	report               string
+	runPattern           string
+	migrationsSchema     string
+	profileFlags         *testprofile.Flags
+	profile              *dbtest.ProfileOptions
 }
 
 // NewMigrationsTestCommand returns the "test" command for the migrations
@@ -99,6 +101,12 @@ The command exits non-zero if any case fails.`,
 			if err != nil {
 				return err
 			}
+			project, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+			if err != nil {
+				return err
+			}
+			opts.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, project.StringValue(projectconfig.StringEnvName))
+			opts.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, opts.dirFormat, project.StringValue(projectconfig.StringMigrationFormat))
 			opts.profile = profile
 			return run(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 		},
@@ -119,6 +127,9 @@ The command exits non-zero if any case fails.`,
 	// Nothing is lost by requiring the flag: a throwaway target is a decision,
 	// not a default.
 	_ = cmdflags.DisableEnvBinding(flags, dbURLFlag)
+	dbcli.RegisterConfigFlag(flags, &opts.configPath)
+	dbcli.RegisterProjectEnvFlag(flags)
+	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatPtah), "Migration directory format: auto, ptah, or atlas")
 	flags.StringVar(&opts.report, reportFlag, reportFormatText, "Report format: text, json, or html")
 	flags.StringVar(&opts.runPattern, runFlag, "", "Run only case names matching this Go regular expression")
@@ -228,6 +239,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
+		AtlasEnv:        opts.atlasEnv,
 		Runtime:         runtime,
 		Cases:           cases,
 		MigrationsDir:   opts.migrationsDir,

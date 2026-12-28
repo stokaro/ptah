@@ -175,14 +175,7 @@ func TestPreserveUnmanagedObjects_AllRemovalsAndTableProperties(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 	fields := reflect.ValueOf(diff).Elem()
-	var removals []int
-	for i := range fields.NumField() {
-		if strings.HasSuffix(fields.Type().Field(i).Name, "Removed") {
-			field := fields.Field(i)
-			field.Set(reflect.MakeSlice(field.Type(), 1, 1))
-			removals = append(removals, i)
-		}
-	}
+	removals := populateRemovalSlices(fields)
 	diff.TablesModified = []difftypes.TableDiff{
 		{TableName: "notes", CommentChange: &difftypes.CommentChange{}},
 		{TableName: "codes", CollationChange: &difftypes.CollationChange{}},
@@ -195,4 +188,17 @@ func TestPreserveUnmanagedObjects_AllRemovalsAndTableProperties(t *testing.T) {
 	c.Assert(diff.TablesModified, qt.HasLen, 2)
 	c.Assert(diff.TablesModified[0].CommentChange, qt.IsNotNil)
 	c.Assert(diff.TablesModified[1].CollationChange, qt.IsNotNil)
+}
+
+// Exercise each removal category, including categories added to SchemaDiff later.
+func populateRemovalSlices(fields reflect.Value) []int {
+	var removals []int
+	for i := range fields.NumField() {
+		if strings.HasSuffix(fields.Type().Field(i).Name, "Removed") {
+			field := fields.Field(i)
+			field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+			removals = append(removals, i)
+		}
+	}
+	return removals
 }

@@ -466,7 +466,7 @@ func inspectOnDev(
 				rendered, err = renderInspectStartingPoint(ctx, schema, nil, replayConn.Info(), baseline, validatedOpts)
 				return err
 			},
-			atlassource.LayoutReplayOptions(set.Sources[0].Layout)...,
+			append(atlassource.LayoutReplayOptions(set.Sources[0].Layout), migrationreplay.AtlasEnv(opts.ProjectEnv.Config.EnvName))...,
 		)
 		if err != nil {
 			return InspectResult{}, fmt.Errorf("--url %q: %w", set.Sources[0].Raw, err)

@@ -53,7 +53,13 @@ ptah migrations create add_orders --migrations-dir ./migrations
 a schema source, and nothing later asks for one.
 
 Ptah-format SQL files keep literal text such as `{{ .Env }}`. Only
-Atlas-format SQL migrations can render Go templates with `--atlas-env`.
+Atlas-format SQL migrations can render Go templates. The `.Env` value
+comes from `--atlas-env` or, when omitted, the selected project
+environment. The same choice applies when `migrations validate` replays
+on a dev database, `migrations generate --replay` builds the starting
+schema, `migrations checkpoint` writes a snapshot and `migrations test`
+runs a case. In `ptah-compat`, `--env` selects the template branch.
+Checksum verification alone reads the original file bytes.
 
 ### Ptah derives them from a desired schema
 
