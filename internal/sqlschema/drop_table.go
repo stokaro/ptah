@@ -20,7 +20,7 @@ import (
 // applyDropTable removes each table a DROP TABLE names, with what the server
 // removes along with it: its columns, indexes, constraints and triggers, its
 // row security, its grants, comments and declared rows, and the sequences its
-// columns own.
+// columns own. The drop reaches every partition in the tree.
 //
 // A schema file is a script the server runs in order, so a table created and
 // then dropped is not in the schema, and a comparison plans it away. Measured
@@ -86,6 +86,7 @@ func applyDropTable(
 			targets = append(targets, target)
 		}
 	}
+	targets = withDroppedPartitions(targets)
 	dropped := func(structName string) bool {
 		return slices.ContainsFunc(targets, func(target alterTarget) bool { return target.structName == structName })
 	}
@@ -117,6 +118,44 @@ func applyDropTable(
 
 // refuseDropOfRenameDeclaration checks the table and its columns, including
 // declarations from earlier files, before any part of the table is removed.
+// withDroppedPartitions includes descendants before checking references. A
+// reference between partitions of the same dropped tree leaves with the tree,
+// but a view of one leaf still prevents the drop.
+func withDroppedPartitions(targets []alterTarget) []alterTarget {
+	if len(targets) == 0 {
+		return targets
+	}
+	root := targets[0]
+	tables := declaredTables(root.databases)
+	children := make(map[string][]*schemamodel.Table)
+	for i := range tables {
+		table := &tables[i]
+		if _, defined := schemaext.DefiningKind(table.Facets); !defined {
+			continue
+		}
+		if name, ok := schemamodel.FacetParentTable(tables, *table); ok {
+			children[name] = append(children[name], table)
+		}
+	}
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		seen[target.structName] = true
+	}
+	for i := 0; i < len(targets); i++ {
+		for _, child := range children[targets[i].qualified] {
+			if seen[child.StructName] {
+				continue
+			}
+			seen[child.StructName] = true
+			targets = append(targets, alterTarget{
+				written: child.QualifiedName(), qualified: child.QualifiedName(), structName: child.StructName,
+				table: child, databases: root.databases, sourcePlatform: root.sourcePlatform,
+			})
+		}
+	}
+	return targets
+}
+
 func refuseDropOfRenameDeclaration(target alterTarget) error {
 	if target.table.RenamedFrom != "" {
 		return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration",
@@ -255,6 +294,17 @@ func removeTable(target alterTarget) {
 			table, _ := ownerOf(target.databases, sequence, target.sourcePlatform)
 			return table != nil && table.QualifiedName() == target.qualified
 		})
+	}
+	attached := &target.document.attached
+	attached.only = slices.DeleteFunc(attached.only, func(index onlyIndex) bool {
+		if index.table != target.qualified {
+			return false
+		}
+		delete(attached.copies, index.key)
+		return true
+	})
+	for key, copies := range attached.copies {
+		attached.copies[key] = slices.DeleteFunc(copies, func(table string) bool { return table == target.qualified })
 	}
 	target.keys.forgetTable(target.qualified)
 	maps.DeleteFunc(target.document.serialSequences, func(column serialColumn, _ string) bool {

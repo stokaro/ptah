@@ -418,6 +418,10 @@ an undeclared object without `IF EXISTS`, a table a foreign key or a PostgreSQL
 view still reads, a view another view reads there, the index behind a
 constraint, and the last index a MySQL or MariaDB foreign key needs.
 
+On PostgreSQL, dropping a partitioned table removes all its partitions,
+including subpartitions. A reference from outside that tree, such as a view
+of a partition, can prevent the drop.
+
 On ClickHouse, `DROP TABLE` also removes a declared view or materialized view.
 The SQL schema reader removes that view from the desired schema.
 
@@ -696,7 +700,9 @@ CREATE TABLE events_rest PARTITION OF events DEFAULT;
 
 The partition takes its columns from its parent, so it declares none. `ALTER TABLE
 parent ATTACH PARTITION partition bound`, which `pg_dump` writes after the partition's
-own `CREATE TABLE`, declares the same partition. [PostgreSQL table
+own `CREATE TABLE`, declares the same partition. Include the parent in the
+dump so the reader can check the partition's columns against it.
+[PostgreSQL table
 partitions](../../databases/postgresql/#table-partitions) has the bound forms, how a
 bound is compared, how a dump reads, and the forms that are refused. Every other
 target refuses the statement by name.

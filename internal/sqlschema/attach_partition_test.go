@@ -115,6 +115,16 @@ func TestReadWith_AttachPartition_FailurePath(t *testing.T) {
 		name, source, wantErr string
 	}{
 		{
+			name:    "a parent nothing declares",
+			source:  "CREATE TABLE c (id int); ALTER TABLE p ATTACH PARTITION c DEFAULT;",
+			wantErr: `the schema model has no place for this statement: partition c names parent table p, which this schema does not declare`,
+		},
+		{
+			name:    "a view of a dropped partition",
+			source:  parent + "CREATE TABLE c PARTITION OF p DEFAULT;\nCREATE VIEW v AS SELECT * FROM c;\nDROP TABLE p;",
+			wantErr: `line 4, column 1: DROP TABLE c: view v still refers to the table`,
+		},
+		{
 			name:    "a column the parent lacks",
 			source:  parent + "CREATE TABLE c (id int NOT NULL, note text, extra int);\nALTER TABLE p ATTACH PARTITION c DEFAULT;",
 			wantErr: `the schema model has no place for this statement: partition c of p declares column extra, which its parent does not; Ptah takes a partition's columns from its parent`,
@@ -209,4 +219,25 @@ func attachedIndexNames(database schemamodel.Database) []string {
 		names = append(names, index.Name)
 	}
 	return names
+}
+
+func TestReadWith_DropPartitionTree_HappyPath(t *testing.T) {
+	const parent = "CREATE TABLE p (id int) PARTITION BY LIST (id);\n"
+	for _, test := range []struct {
+		name, source string
+	}{
+		{name: "inline", source: "CREATE TABLE c PARTITION OF p DEFAULT;"},
+		{name: "attached", source: "CREATE TABLE c (id int); ALTER TABLE p ATTACH PARTITION c DEFAULT;"},
+		{name: "subpartition", source: "CREATE TABLE m PARTITION OF p DEFAULT PARTITION BY LIST (id); CREATE TABLE c PARTITION OF m DEFAULT;"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, err := readWithBuiltinOwners(c, parent+test.source+
+				"\nCREATE INDEX c_id ON c (id); DROP TABLE p; CREATE TABLE keep (id int);", "postgres")
+			c.Assert(err, qt.IsNil)
+			c.Assert(tableNames(database), qt.DeepEquals, []string{"keep"})
+			c.Assert(database.Indexes, qt.HasLen, 0)
+			c.Assert(database.Fields, qt.HasLen, 1)
+		})
+	}
 }
