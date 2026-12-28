@@ -142,15 +142,9 @@ func TimestampPlanName(now time.Time) string {
 // the migration SQL, because the Atlas format does not record them; the
 // dialect and format_version fields stay empty for the same reason.
 //
-// The derived severity and Destructive values are ADVISORY, not authoritative.
-// The Atlas format records no dialect, and reading happens before any database
-// connection exists, so the split here is dialect-blind and can differ — in
-// statement count, for MySQL-family backslash SQL — from the dialect-aware
-// split the apply path executes. Nothing on the compat apply path consumes
-// them, deliberately. Any future gate that acts on severity (an approval
-// prompt, a destructive-change refusal) must recompute it from the
-// dialect-aware statement list that [ApplyStatements] runs, never from these
-// fields.
+// Until a connection supplies its quoting rules the statement list and
+// severity are provisional. A command that verifies, lints or runs the
+// statements first calls [PlanFile.ForPlanSession] on the original SQL.
 func decodePlanHCL(ctx context.Context, runtime safety.Runtime, contents []byte, path string) (PlanFile, error) {
 	// HCL plan files can acquire CRLF line endings during a Windows checkout.
 	// Normalize document separators before parsing; the writer still rejects

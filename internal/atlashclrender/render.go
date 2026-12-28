@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitekey"
@@ -43,6 +44,12 @@ var keyNullability = descriptortable.New(func(described descriptor.Dialect) desc
 		PrimaryKeyNullable: described.Comparison.PrimaryKeyNullable,
 		RowidTables:        described.Comparison.RowidTables,
 	}
+})
+
+// postgresConstraintNames identifies the table-column-key naming rule
+// that gives an inline UNIQUE a name Atlas HCL can retain.
+var postgresConstraintNames = descriptortable.New(func(d descriptor.Dialect) bool {
+	return d.ConstraintNaming == descriptor.ConstraintNamingTableColumnsSuffix
 })
 
 // primaryKeyNames reports whether the target's description retains a
@@ -125,6 +132,9 @@ type Result struct {
 
 // Options configures a render.
 type Options struct {
+	// AtlasConstraints selects the constraint blocks Atlas reads, independently
+	// of whether the operator keeps top-level blocks Atlas refuses.
+	AtlasConstraints bool
 	// HCL selects the feature owners whose objects the document writes as
 	// their own blocks, usually the HCL set of the caller's runtime. It is
 	// required: the zero value is refused with [hclext.ErrUnselected], and
@@ -200,7 +210,7 @@ func RenderInspected(db *schemamodel.Database, defaultSchema string, opts Option
 // else in the document names the object -- and reporting every decision as a
 // loss diagnostic.
 //
-// It differs from [RenderInspected] in nothing else. The omission is a property
+// It also selects Atlas constraint blocks. The omission is a property
 // of the reader the compatibility binary stands in for, not of the database and
 // not of Ptah, so the native surface keeps describing everything Ptah models;
 // see [atlasRefusedBlockTypes] for the list and the measurement behind it, and
@@ -261,6 +271,7 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 		defaultSchema:          defaultSchema,
 		inspected:              inspected,
 		omitAtlasRefusedBlocks: omitAtlasRefusedBlocks,
+		atlasConstraints:       opts.AtlasConstraints || omitAtlasRefusedBlocks,
 		carryStorageParams:     carryStorageParams,
 		owners:                 opts.HCL,
 		target:                 opts.Target,
@@ -311,6 +322,7 @@ type renderer struct {
 	// surface, which leaves out the block types the pinned binary refuses
 	// unless the document names the object; see [renderer.omitRefusedBlock].
 	omitAtlasRefusedBlocks bool
+	atlasConstraints       bool
 	// carryStorageParams is PTAH_POSTGRES_INDEX_STORAGE_PARAMS, resolved once
 	// at the boundary in [render] so a malformed value fails the export rather
 	// than reading as the default.
@@ -921,6 +933,7 @@ func (r *renderer) renderTable(
 	// that is not the table it read. Replaying such a document reorders every
 	// column, which changes what `SELECT *` returns and what a positional
 	// INSERT binds (stokaro/ptah#2085).
+	constraints = slices.Clip(constraints) // Append inline keys without changing the source slice.
 	for _, field := range fields {
 		// A key column is written NOT NULL only where the engine makes it so.
 		// SQLite does not on a rowid table, and writing `null = false` there
@@ -930,6 +943,14 @@ func (r *renderer) renderTable(
 		// dialect. See stokaro/ptah#1235.
 		if fieldIsPrimary(table, field) && r.keyColumnIsNotNull(table, fields, field) {
 			field.Nullable = false
+		}
+		if field.Unique && r.atlasConstraints && postgresConstraintNames.Get(r.dialect) {
+			// The column attribute is a Ptah extension. Atlas reads a
+			// UNIQUE only as a table-level block. A chosen name is already
+			// a constraint in the model and does not set Field.Unique.
+			columns := []string{field.Name}
+			constraints = append(constraints, schemamodel.Constraint{Table: table.Name, Type: "UNIQUE", Name: pgname.Unique(table.Name, columns, nil, nil), Columns: columns})
+			field.Unique = false
 		}
 		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field)
 	}
@@ -1144,12 +1165,20 @@ func (r *renderer) renderConstraint(slot ownerSlot, constraint schemamodel.Const
 	if r.renderAtlasConstraint(slot, constraint) {
 		return
 	}
+	if r.atlasConstraints {
+		r.warn(constraintPath(constraint), "Atlas ignores this Ptah constraint block. The Atlas form cannot represent all its settings. Keep the block for Ptah and review the constraint before applying the file with Atlas.")
+	}
 	r.renderPtahConstraint(slot, constraint)
 }
 
 func (r *renderer) renderAtlasConstraint(slot ownerSlot, constraint schemamodel.Constraint) bool {
 	switch strings.ToUpper(constraint.Type) {
 	case "CHECK":
+		if r.atlasConstraints && postgresConstraintNames.Get(r.dialect) {
+			// PostgreSQL reports the columns the expression depends on.
+			// CHECK's expression already names every one of them.
+			constraint.Columns = nil
+		}
 		if !atlasCheckConstraint(constraint) {
 			return false
 		}

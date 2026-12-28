@@ -240,6 +240,12 @@ convert it; SQL source loading refuses this metadata instead of discarding it.
 
 ### The `constraint` block
 
+For PostgreSQL, `ptah-compat schema inspect` writes ordinary checks as
+`check` blocks and single-column unique constraints as named `unique`
+blocks. Atlas reads both forms. If a constraint needs a Ptah `constraint`
+block to retain its settings, the command warns that Atlas ignores it.
+Review those constraints before using the file with Atlas.
+
 An inspection writes a constraint as this Ptah block where the Atlas-native one
 has no room for a part of it, such as the comment of a multi-column foreign key.
 `type` names the kind, and the columns are strings:

@@ -367,10 +367,13 @@ func TestMySQLViewDefinerSavedPlan_SystemUser(t *testing.T) {
 	accounts := newDefinerAccounts(c, scratch, target.database, target.owner, "SET_ANY_DEFINER")
 	plan := savedDefinerPlan(c, target, accounts)
 	definition := target.definition(c)
-	_, err := scratch.admin.ExecContext(c.Context(), "GRANT SELECT ON mysql.global_grants TO '"+strings.TrimSuffix(accounts.deployer, "@%")+"'@'%'")
-	c.Assert(err, qt.IsNil)
-	_, err = scratch.admin.ExecContext(c.Context(), "GRANT SYSTEM_USER ON *.* TO '"+strings.TrimSuffix(target.owner, "@%")+"'@'%'")
-	c.Assert(err, qt.IsNil)
+	for _, statement := range []string{
+		"GRANT SELECT ON mysql.global_grants TO '" + strings.TrimSuffix(accounts.deployer, "@%") + "'@'%'",
+		"GRANT SYSTEM_USER ON *.* TO '" + strings.TrimSuffix(target.owner, "@%") + "'@'%'",
+	} {
+		_, err := scratch.admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
+	}
 
 	got := runPtahIn(c, "schema", "apply", "--db-url", accounts.deployerURL, "--plan", plan, "--auto-approve", "--json")
 

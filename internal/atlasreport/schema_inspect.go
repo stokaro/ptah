@@ -510,7 +510,7 @@ func (r *SchemaInspectReport) renderHCL() (atlashclrender.Result, error) {
 // hclOptions writes the document for the inspected target: its column types,
 // and the owners' blocks scoped to it without a dialect selector.
 func (r *SchemaInspectReport) hclOptions() atlashclrender.Options {
-	return atlashclrender.Options{HCL: r.runtime.HCL(), CoverageVocabulary: r.coverageVocabulary(), Dialect: r.info.Dialect,
+	return atlashclrender.Options{HCL: r.runtime.HCL(), CoverageVocabulary: r.coverageVocabulary(), Dialect: r.info.Dialect, AtlasConstraints: r.compatibilityHCLFraming,
 		Target: r.info.Dialect}
 }
 

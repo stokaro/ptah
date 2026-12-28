@@ -25,11 +25,9 @@ import (
 // UPDATE clause of a column. Every stage is registered together, so no stage
 // can accept a value another would refuse or ignore.
 //
-// The column settings and the index options have no change or reversal
-// services: their comparison never reports a change. A column that changes
-// for another reason carries its settings in its own statement, and an index
-// is created with its options. A changed block-size hint is planned as a
-// replacement of its index, and reversed by another.
+// The common column and index changes carry automatic updates and
+// FULLTEXT parsers. A changed block-size hint has its own change
+// service and replaces the index in either direction.
 func registerMySQLServices(provider *engine.Provider) {
 	provider.Targets[0].Creations = mysqlconvert.CreationService{}
 	provider.Targets[0].ReadBack = mysqlconvert.ReadBack{}
