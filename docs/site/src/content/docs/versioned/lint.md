@@ -140,19 +140,15 @@ Useful controls:
   `yugabytedb`, or an engine a provider serves: [`ydb`](../../extend/providers/ydb/)
   adds `YD` rules and [`spanner`](../../extend/providers/spanner/) `SP` rules. Aliases resolve to the canonical name —
   see [Dialects and capabilities](../../concepts/dialects-and-capabilities/). `--dev-url` infers the dialect and replays the
-  directory on the dev database. Before each analyzed version
-  the run reads the schema state that version starts from and hands it to
-  the rules that ask for it: the columns with their type, nullability,
-  default, character set and collation, the indexes with their key parts,
-  and what reads each column. On PostgreSQL, a dev URL without a single
-  selected schema includes every user schema at that version. A qualified
-  source in a view distinguishes tables of the same name. A rule that compares a statement with that
-  state stays quiet without it, a rule the state only refines reports from
-  the text alone, and the run names both kinds as unmet so the thinner
-  report is never mistaken for a clean one. An info-severity rule, `rewrite/in-place-column-change`,
-  says where the state shows a column change applied in place,
-  and by which algorithm, so quiet cost rules read as a judgment rather than
-  as a rule that did not look.
+  directory on the dev database. Before each version, rules can read
+  column types, nullability, defaults, character sets, collations, index
+  keys, and column dependencies. PostgreSQL includes every user schema unless
+  the URL selects one. A view's qualified references distinguish tables
+  with the same name.
+  Without this state, rules that require it stay silent and rules that can
+  use SQL alone report from the text. The report lists both as unmet.
+  The informational rule `rewrite/in-place-column-change` identifies
+  changes applied in place and the algorithm that applied them.
 - `--disable destructive/drop-table` (a rule name, or a category such as `locking`)
   skips rules ad hoc; a committed `.ptah-lint.yaml` does it persistently and adds per-rule
   severity and path scoping — see below.
