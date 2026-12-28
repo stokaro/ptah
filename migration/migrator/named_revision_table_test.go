@@ -92,11 +92,7 @@ func TestRecoveryRefusals_NameTheSchemaAndTableTheMigratorWasGiven(t *testing.T)
 	})
 }
 
-// TestWithRevisionTableFormat_DropsADefaultTableName names the Ptah default
-// table and then selects the Atlas format, which replaces the name with its
-// own default. The refusal names no --migrations-table, since the table it
-// would name is not the one the migrator reads.
-func TestWithRevisionTableFormat_DropsADefaultTableName(t *testing.T) {
+func TestWithRevisionTableFormat_PreservesAnExplicitDefaultTableName(t *testing.T) {
 	c := qt.New(t)
 	dbPath := filepath.Join(c.TempDir(), "restructured.db")
 	_, failing := newDirtyRetryMigrator(
@@ -112,5 +108,5 @@ func TestWithRevisionTableFormat_DropsADefaultTableName(t *testing.T) {
 		MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: .*then use `+
-		`'ptah migrations repair --version 2 --force --revision-format atlas'$`)
+		`'ptah migrations repair --version 2 --force --revision-format atlas --migrations-table schema_migrations'$`)
 }

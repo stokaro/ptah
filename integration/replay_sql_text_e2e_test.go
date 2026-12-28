@@ -68,7 +68,7 @@ func TestReplaySQLTextE2E_HappyPath(t *testing.T) {
 	h, dev := newPgDumpHistory(c, dbtarget.PostgreSQL)
 	writePgDumpMigration(c, h, 1, "texts", harmlessSQLTexts, "SELECT 1;\n")
 
-	got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 
 	c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 }

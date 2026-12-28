@@ -1732,6 +1732,18 @@ func (p atlasParser) parseMigrationAttr(
 		}
 		migration.RevisionsSchema = value
 		cfg.presence.mark(fieldMigrationRevisionsSchema)
+	case "lock_name":
+		value, err := p.stringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.AtlasLockName = Value[string]{Value: value, Present: true}
+	case "skip_lock":
+		value, err := p.configBoolAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.SkipLock = value
 	case "lock_timeout":
 		value, err := p.stringAttr(attrName, attr)
 		if err != nil {

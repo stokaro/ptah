@@ -109,6 +109,9 @@ func (m *Migrator) HoldMigrationLock(ctx context.Context, operation string, fn f
 func (m *Migrator) withMigrationLock(ctx context.Context, operation string, fn func(context.Context) error) error {
 	// Every run goes through here, with the lock or without it, so the
 	// statements it executes are rewritten as the run's validator says.
+	if err := m.validateRunSettings(); err != nil {
+		return err
+	}
 	ctx = withStatementRewriter(ctx, m.statementValidator)
 	if m.conn == nil || m.conn.Writer().IsDryRun() || m.migrationLockSkipped {
 		return m.withLocatedHistory(ctx, fn)

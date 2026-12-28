@@ -114,8 +114,8 @@ func TestNativeVerbsRefuseADevDatabaseThatHoldsATableE2E(t *testing.T) {
 		name string
 		args []string
 	}{
-		{name: "migrations validate", args: []string{"migrations", "validate", "--dir", "{rawdir}", "--dev-url", "{dev}"}},
-		{name: "migrations lint", args: []string{"migrations", "lint", "--dir", "{rawdir}", "--dev-url", "{dev}"}},
+		{name: "migrations validate", args: []string{"migrations", "validate", "--migrations-dir", "{rawdir}", "--dev-url", "{dev}"}},
+		{name: "migrations lint", args: []string{"migrations", "lint", "--migrations-dir", "{rawdir}", "--dev-url", "{dev}"}},
 		{
 			name: "schema apply",
 			args: []string{"schema", "apply", "--db-url", "{target}", "--schema-file", "{rawschema}", "--dev-url", "{dev}", "--auto-approve"},

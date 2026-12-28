@@ -85,7 +85,7 @@ func TestDevDatabaseArtifactsE2E_VerbsKeepThem(t *testing.T) {
 		{name: "ptah-compat schema apply", run: runCompatVerb,
 			args: []string{"schema", "apply", "-u", "{target}", "--to", "{schema}", "--dev-url", "{dev}", "--auto-approve"}},
 		{name: "ptah migrations validate", run: runPtahNativeWithError,
-			args: []string{"migrations", "validate", "--dir", "{rawdir}", "--dev-url", "{dev}"}},
+			args: []string{"migrations", "validate", "--migrations-dir", "{rawdir}", "--dev-url", "{dev}"}},
 	}
 
 	for _, verb := range verbs {

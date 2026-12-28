@@ -143,8 +143,8 @@ ptah migrations generate \
 Then seal and check the migration directory:
 
 ```bash
-ptah migrations hash --dir ./migrations
-ptah migrations validate --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 ## Next steps

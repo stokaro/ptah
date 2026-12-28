@@ -236,7 +236,7 @@ func statusProject(c *qt.C) {
   project = "ignored"
   migration {
     dir       = "file://migrations"
-    skip_lock = true
+    skip_probe = true
   }
 }
 `), 0o600), qt.IsNil)

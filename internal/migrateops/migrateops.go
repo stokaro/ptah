@@ -8,6 +8,7 @@
 package migrateops
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -426,4 +427,28 @@ func checkRebaseCheckpoints(dir string, files []migrationfile.File, version stri
 		crossed = file.Path
 	}
 	return crossed, nil
+}
+
+// AppendFormat follows the directory layout, including an empty directory
+// governed by a checksum file. New directories default to paired Ptah files.
+func AppendFormat(dir string, requested migrationfile.DirFormat) (migrationfile.DirFormat, error) {
+	// Explicit Atlas writers use Atlas discovery and its checksum gate.
+	// In particular an uppercase .SQL file is not an Atlas migration.
+	if requested == migrationfile.DirFormatAtlas {
+		return requested, nil
+	}
+	actual, err := resolveFormat(dir, migrationfile.DirFormatAuto)
+	if errors.Is(err, os.ErrNotExist) {
+		if requested == migrationfile.DirFormatAuto {
+			return migrationfile.DirFormatPtah, nil
+		}
+		return requested, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if requested == migrationfile.DirFormatAuto || requested == actual {
+		return actual, nil
+	}
+	return "", fmt.Errorf("cannot write Ptah migration files into an Atlas directory")
 }

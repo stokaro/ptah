@@ -15,7 +15,7 @@ import (
 
 // TestRunLint_RejectsAnUnopenableDirectoryBeforeOpeningDevDatabase pins the
 // ordering claim: whatever makes a migrations directory unusable is found
-// before the dev database is created, so a bad --dir does not leave a file
+// before the dev database is created, so a bad --migrations-dir does not leave a file
 // behind.
 //
 // A directory symlink leaving the working directory cannot serve as the
@@ -23,7 +23,7 @@ import (
 // it refused "migrations" and accepted the identical destination spelled
 // absolutely, so it filtered a spelling rather than an escape -- and the
 // symlink is followed, which the companion test below pins. A regular file
-// named as --dir is not a directory on any spelling, so the ordering claim
+// named as --migrations-dir is not a directory on any spelling, so the ordering claim
 // keeps a fixture that cannot be respelled away.
 func TestRunLint_RejectsAnUnopenableDirectoryBeforeOpeningDevDatabase(t *testing.T) {
 	c := qt.New(t)
@@ -33,7 +33,7 @@ func TestRunLint_RejectsAnUnopenableDirectoryBeforeOpeningDevDatabase(t *testing
 	devDBPath := filepath.Join(root, "must-not-exist.db")
 
 	_, stderr, err := execute(
-		"--dir", "migrations",
+		"--migrations-dir", "migrations",
 		"--dev-url", "sqlite://"+devDBPath,
 	)
 
@@ -62,7 +62,7 @@ func TestRunLint_ReadsADirectorySymlinkThatLeavesTheWorkingDirectory(t *testing.
 	t.Chdir(root)
 
 	_, stderr, err := execute(
-		"--dir", "migrations",
+		"--migrations-dir", "migrations",
 		"--dev-url", "sqlite://"+filepath.Join(root, "dev.db"),
 	)
 

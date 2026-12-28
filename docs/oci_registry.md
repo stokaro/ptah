@@ -18,8 +18,8 @@ boundary of the `ptah-compat` binary.
 | Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull`, and every `--schema-file` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
 | Apply directly from OCI | `ptah migrations up --migrations-dir <oci-reference>` |
 | Inspect or roll back against OCI migrations | `ptah migrations status` / `down --migrations-dir <oci-reference>` |
-| Lint and optionally attach the report | `ptah migrations lint --dir <oci-reference> [--attach]` |
-| Verify artifact integrity without a database | `ptah migrations validate --dir <oci-reference>` |
+| Lint and optionally attach the report | `ptah migrations lint --migrations-dir <oci-reference> [--attach]` |
+| Verify artifact integrity without a database | `ptah migrations validate --migrations-dir <oci-reference>` |
 | Publish a desired-schema artifact | `ptah schema push <oci-reference>` |
 | Write a canonical schema file | `ptah schema pull <oci-reference> --out schema.hcl` |
 | Compare or check drift from OCI | `ptah schema compare` / `drift --schema-file <oci-reference>` |
@@ -263,7 +263,7 @@ of them carry is a guarantee with holes in it. Export it once:
 
 ```bash
 export PTAH_OCI_REFERRER_POLICY=required-api
-ptah migrations lint --dir "$MIGRATIONS" --attach
+ptah migrations lint --migrations-dir "$MIGRATIONS" --attach
 ```
 
 `required-api` is the setting an audit trail needs, and the difference between
@@ -513,7 +513,7 @@ schema and migrations.
 Create and verify the integrity file before publishing:
 
 ```bash
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 
 ptah migrations push \
   oci://ghcr.io/acme/app-migrations \
@@ -648,7 +648,7 @@ Lint directly from an OCI migration artifact:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json
 ```
@@ -658,13 +658,13 @@ exact migration manifest digest resolved by the command:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json \
   --attach
 ```
 
-`--attach` requires an OCI `--dir`. OCI lint sources do not support
+`--attach` requires an OCI `--migrations-dir`. OCI lint sources do not support
 `--git-base`, because the registry artifact has no local Git history.
 The attachment is published before the command applies its normal lint failure
 threshold, so a report with findings can be stored even when lint subsequently

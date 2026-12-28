@@ -125,7 +125,7 @@ func TestAppliedHistoryRepeatables_HappyPath(t *testing.T) {
 		conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+dbPath)
 		c.Assert(err, qt.IsNil)
 		c.Cleanup(func() { _ = conn.Close() })
-		mig, err := migrator.NewFSMigrator(conn, fsys)
+		mig, err := migrator.NewFSMigrator(conn, fsys, migrator.WithoutRepeatableMigrations())
 		c.Assert(err, qt.IsNil)
 
 		history, err := mig.AppliedHistory(c.Context())

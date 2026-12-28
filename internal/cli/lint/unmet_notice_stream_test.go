@@ -20,7 +20,7 @@ import (
 func TestRunLint_AFailingReportStaysOnStdout(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", "testdata/bad", "--format", "json")
+	stdout, stderr, err := execute("--migrations-dir", "testdata/bad", "--format", "json")
 
 	// The fixture carries DS errors, so this is the failing report.
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -43,7 +43,7 @@ func TestRunLint_ThePassingReportKeepsTheNoticeOffStdout(t *testing.T) {
 
 	// destructive/drop-column is the error the same statement raises, and disabling it is what
 	// leaves a passing report that still has a rule asking for the baseline.
-	stdout, stderr, err := execute("--dir", dir, "--format", "json", "--disable", "destructive/drop-column")
+	stdout, stderr, err := execute("--migrations-dir", dir, "--format", "json", "--disable", "destructive/drop-column")
 
 	c.Assert(err, qt.IsNil)
 	var report map[string]any

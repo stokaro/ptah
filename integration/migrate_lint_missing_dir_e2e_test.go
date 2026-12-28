@@ -108,7 +108,7 @@ func TestMigrateLintMissingDirectoryDiagnosticsE2E(t *testing.T) {
 	t.Run("native missing directory keeps native diagnostic", func(t *testing.T) {
 		c := qt.New(t)
 		stdout, stderr, err := runCLIProcess(ctx, c.TempDir(), nativeBinary,
-			"migrations", "lint", "--dir", "nope",
+			"migrations", "lint", "--migrations-dir", "nope",
 		)
 
 		c.Assert(exitStatusOf(c, err), qt.Equals, 2)

@@ -1,4 +1,4 @@
-package dbcli_test
+package rundiag_test
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/rundiag"
 )
 
 // TestWarnFloor passes a record at Warn and above to the wrapped handler and
@@ -36,7 +36,7 @@ func TestWarnFloor(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			var out bytes.Buffer
-			floor := slog.New(dbcli.WarnFloor(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			floor := slog.New(rundiag.WarnFloor(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			derived := map[string]*slog.Logger{
 				"":      floor,
 				"attrs": floor.With("k", "v"),

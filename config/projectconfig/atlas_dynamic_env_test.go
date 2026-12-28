@@ -381,7 +381,7 @@ func TestParseAtlasCollectionKeepsSchemaVariablesForEachInstance(t *testing.T) {
 }
 
 // An ignored attribute carries its value where it is a boolean or a number,
-// so a command can tell `skip_lock = false` from `skip_lock = true`. The
+// so a command can tell `skip_probe = false` from `skip_probe = true`. The
 // instances of an env share one record, so a value they disagree on is left
 // out, as a string is. Disagrees marks a disagreement where a value is a
 // boolean or a number; two strings that differ leave it unset.
@@ -397,12 +397,12 @@ func TestParseAtlasCollectionRecordsTheValueOfAnIgnoredAttribute(t *testing.T) {
   text     = "secret"
   values   = each.value
   migration {
-    skip_lock = true
+    skip_probe = true
   }
 }
 env "other" {
   migration {
-    skip_lock = false
+    skip_probe = false
   }
 }
 `)
@@ -414,8 +414,8 @@ env "other" {
 	c.Assert(err, qt.IsNil)
 	c.Assert(configs, qt.HasLen, 2)
 	want := []projectconfig.IgnoredAtlasConstruct{
-		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 11},
-		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", Filename: "atlas.hcl", Line: 16},
+		{Name: "skip_probe", Kind: "attribute", Path: "migration.skip_probe", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 11},
+		{Name: "skip_probe", Kind: "attribute", Path: "migration.skip_probe", Filename: "atlas.hcl", Line: 16},
 	}
 	c.Assert(configs[0].IgnoredConstructs, qt.DeepEquals, want)
 	c.Assert(configs[1].IgnoredConstructs, qt.DeepEquals, want)

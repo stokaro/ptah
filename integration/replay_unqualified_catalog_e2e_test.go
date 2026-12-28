@@ -117,7 +117,7 @@ func TestReplayUnqualifiedCatalogNameE2E_HappyPath(t *testing.T) {
 			h, dev := newPgDumpHistory(c, engine.engine)
 			writePgDumpMigration(c, h, 1, "user_tables", unqualifiedCatalogUserTables, "DROP TABLE notes;\nDROP SCHEMA app CASCADE;\n")
 
-			got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+			got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 
 			c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 			c.Assert(pgDumpQuery[int](c, dev, "SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = 'app'"), qt.Equals, 0)

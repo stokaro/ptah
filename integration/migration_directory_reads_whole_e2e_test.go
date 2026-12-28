@@ -47,7 +47,7 @@ func readsWholePtah(c *qt.C, dir, verb string, args ...string) clirun.Result {
 func refusedByLint(c *qt.C, dir string, args ...string) ([]string, int) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
-		append([]string{"migrations", "lint", "--dir", "migrations", "--format", "json"}, args...)...)
+		append([]string{"migrations", "lint", "--migrations-dir", "migrations", "--format", "json"}, args...)...)
 	var report struct {
 		Findings []struct {
 			Rule string `json:"rule"`

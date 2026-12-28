@@ -43,7 +43,7 @@ func TestMigrateUp_PostgresLockTimeoutIntegration(t *testing.T) {
 
 	fsys := fstest.MapFS{
 		"0000000001_add_blocked_column.up.sql": &fstest.MapFile{
-			Data: []byte("-- +ptah lock_timeout=200ms\nALTER TABLE ptah_lock_timeout_items ADD COLUMN blocked_value TEXT;"),
+			Data: []byte("--+ptah lock_timeout=200ms\nALTER TABLE ptah_lock_timeout_items ADD COLUMN blocked_value TEXT;"),
 		},
 		"0000000001_add_blocked_column.down.sql": &fstest.MapFile{
 			Data: []byte("ALTER TABLE ptah_lock_timeout_items DROP COLUMN blocked_value;"),

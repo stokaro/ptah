@@ -70,7 +70,7 @@ func TestGeneratedRoleChangeReplaysE2E(t *testing.T) {
 	run := func(binary clirun.Target, args ...string) clirun.Result {
 		return clirun.Run(c, binary, clirun.Options{Dir: target.dir}, args...)
 	}
-	c.Assert(run(clirun.Ptah, "migrations", "hash", "--dir", native).ExitCode, qt.Equals, 0)
+	c.Assert(run(clirun.Ptah, "migrations", "hash", "--migrations-dir", native).ExitCode, qt.Equals, 0)
 	c.Assert(run(clirun.Compat, "migrate", "hash", "--dir", "file://"+filepath.ToSlash(atlas)).ExitCode, qt.Equals, 0)
 
 	for _, test := range []struct {
@@ -79,8 +79,8 @@ func TestGeneratedRoleChangeReplaysE2E(t *testing.T) {
 		args   []string
 		exit   int
 	}{
-		{name: "migrations validate", binary: clirun.Ptah, args: []string{"migrations", "validate", "--dir", native, "--dev-url", dev}},
-		{name: "migrations lint", binary: clirun.Ptah, args: []string{"migrations", "lint", "--dir", native, "--dev-url", dev, "--fail-on", "none"}},
+		{name: "migrations validate", binary: clirun.Ptah, args: []string{"migrations", "validate", "--migrations-dir", native, "--dev-url", dev}},
+		{name: "migrations lint", binary: clirun.Ptah, args: []string{"migrations", "lint", "--migrations-dir", native, "--dev-url", dev, "--fail-on", "none"}},
 		{name: "migrations checkpoint", binary: clirun.Ptah, args: []string{"migrations", "checkpoint", "--migrations-dir", native, "--shadow-db", dev, "--dry-run"}},
 		{name: "migrate validate", binary: clirun.Compat, args: []string{"migrate", "validate", "--dir", "file://" + filepath.ToSlash(atlas), "--dev-url", dev}},
 		{name: "migrate lint", binary: clirun.Compat, args: []string{"migrate", "lint", "--dir", "file://" + filepath.ToSlash(atlas), "--dev-url", dev, "--latest", "1"}, exit: 1},

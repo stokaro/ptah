@@ -30,7 +30,7 @@ func TestMigrationsLintReadsPastAGoLineFS(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(dir, "0001_init.up.sql"), []byte(test.sql), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "0001_init.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 
-			out, _ := runPtahNativeWithError("migrations", "lint", "--dir", dir, "--dialect", "sqlserver",
+			out, _ := runPtahNativeWithError("migrations", "lint", "--migrations-dir", dir, "--dialect", "sqlserver",
 				"--format", "json", "--fail-on", "none")
 
 			c.Assert(lintedFindings(c, out), qt.DeepEquals, []string{"destructive/drop-table@3 users", "rollout/drop-table@3 users"})

@@ -1983,7 +1983,7 @@ func resolveAtlasVerbProject(
 	if err := compatibilityPolicy.ValidateProjectConfig(loadedProject.Config); err != nil {
 		return atlasVerbArgs{}, err
 	}
-	if err := loadedProject.resolveMigrationDirForArgs(verb.flags, resolved.args); err != nil {
+	if err := loadedProject.resolveMigrationDirForArgs(verb, resolved.args); err != nil {
 		return atlasVerbArgs{}, err
 	}
 	resolved.project = loadedProject

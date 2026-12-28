@@ -169,7 +169,7 @@ func TestDevDockerImageURLReachesEveryReplayingVerbE2E(t *testing.T) {
 		{
 			name: "ptah migrations validate",
 			run:  runPtahNativeWithError,
-			args: []string{"migrations", "validate", "--dir", "{dir}", "--dir-format", "atlas", "--dev-url", "{dev}"},
+			args: []string{"migrations", "validate", "--migrations-dir", "{dir}", "--dir-format", "atlas", "--dev-url", "{dev}"},
 		},
 	}
 	for _, test := range tests {

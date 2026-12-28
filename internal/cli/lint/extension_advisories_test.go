@@ -18,7 +18,7 @@ func TestRunLint_AnExtensionWithoutADevDatabaseNamesBothRules(t *testing.T) {
 	writeLintTestFile(c, dir, "0000000001_crypto.up.sql", "CREATE EXTENSION pgcrypto;\n")
 	writeLintTestFile(c, dir, "0000000001_crypto.down.sql", "DROP EXTENSION pgcrypto;\n")
 
-	stdout, stderr, err := execute("--dir", dir, "--dialect", "postgres", "--advisory-source", "bundled")
+	stdout, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--advisory-source", "bundled")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(stdout, qt.Contains, "No lint findings.")
@@ -33,7 +33,7 @@ func TestRunLint_AMalformedAdvisorySourceIsRefused(t *testing.T) {
 	dir := c.TempDir()
 	writeLintTestFile(c, dir, "0000000001_crypto.up.sql", "CREATE EXTENSION pgcrypto;\n")
 
-	stdout, stderr, err := execute("--dir", dir, "--dialect", "postgres", "--advisory-source", "http://mirror.example.org/")
+	stdout, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--advisory-source", "http://mirror.example.org/")
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "--advisory-source: advisory source http://mirror.example.org/: http is accepted only for a loopback host; use https")

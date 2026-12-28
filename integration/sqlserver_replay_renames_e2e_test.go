@@ -116,8 +116,8 @@ func TestSQLServerReplaysTheRenamesAndTheDefaultDropPtahWritesE2E(t *testing.T) 
 	c.Assert(sqlServerStrings(c, db, sqlServerRenameDefault), qt.DeepEquals, []string{"status"})
 	runSQLServerRename(c, work, "migrations", "generate", "--db-url", target, "--migrations-dir", "migrations",
 		"--schema-file", "desired.sql", "--shadow-db", generateShadow, "--name", "drop_default")
-	runSQLServerRename(c, work, "migrations", "hash", "--dir", "migrations")
-	runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", validateDev)
+	runSQLServerRename(c, work, "migrations", "hash", "--migrations-dir", "migrations")
+	runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", validateDev)
 	runSQLServerRename(c, work, "migrations", "up", "--db-url", target, "--migrations-dir", "migrations")
 	runSQLServerRename(c, work, "migrations", "drift", "--db-url", target, "--migrations-dir", "migrations",
 		"--shadow-db", driftShadow)
@@ -365,7 +365,7 @@ func writeSQLServerEscape(c *qt.C, work, header, statement string) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_items.up.sql"), []byte(up), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_items.down.sql"), []byte("DROP TABLE dbo.items;\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(work, "desired.sql"), []byte(sqlServerEscapeDesired), 0o600), qt.IsNil)
-	runSQLServerRename(c, work, "migrations", "hash", "--dir", "migrations")
+	runSQLServerRename(c, work, "migrations", "hash", "--migrations-dir", "migrations")
 }
 
 // sqlServerOtherDatabase is what the tests read back from the other
@@ -396,7 +396,7 @@ func readSQLServerOtherDatabase(c *qt.C, db *sql.DB, name string) sqlServerOther
 // which replays it on a shadow database before it plans.
 func sqlServerEscapeCommands(dev, target, shadow string) [][]string {
 	return [][]string{
-		{"migrations", "validate", "--dir", "migrations", "--dev-url", dev},
+		{"migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev},
 		{"migrations", "generate", "--db-url", target, "--migrations-dir", "migrations", "--schema-file", "desired.sql",
 			"--shadow-db", shadow, "--name", "more"},
 	}
@@ -476,7 +476,7 @@ func TestSQLServerReplayRunsATrustedEXECThatReachesPastTheDevDatabaseE2E(t *test
 			declaredSQLServerExec(c, other, "CREATE TABLE dbo.kept (id int PRIMARY KEY)")
 			writeSQLServerEscape(c, work, "", fmt.Sprintf(test.statement, name))
 
-			runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
+			runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
 
 			c.Assert(sqlServerStrings(c, other, "SELECT name FROM sys.tables ORDER BY name"), qt.DeepEquals, []string{"escaped", "kept"})
 		})
@@ -497,7 +497,7 @@ func TestSQLServerReplayRunsATrustedWriteIntoAnotherDatabaseE2E(t *testing.T) {
 			declaredSQLServerExec(c, other, "CREATE TABLE dbo.kept (id int PRIMARY KEY)", "INSERT dbo.kept VALUES (1)")
 			writeSQLServerEscape(c, work, "", strings.ReplaceAll(write.statement, "{other}", name))
 
-			runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
+			runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
 
 			c.Assert(readSQLServerOtherDatabase(c, devDB, name), qt.DeepEquals, sqlServerOtherDatabase{
 				Names: []string{name}, Tables: write.tables, Columns: write.columns, Rows: write.rows,

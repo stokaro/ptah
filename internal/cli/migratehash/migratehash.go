@@ -35,7 +35,7 @@ an already-committed migration.`,
 			return runHash(cmd, dir, dirFormatValue)
 		},
 	}
-	cmd.Flags().StringVar(&dir, "dir", "./migrations", "Directory containing migration files")
+	cmd.Flags().StringVar(&dir, "migrations-dir", "./migrations", "Directory containing migration files")
 	cmd.Flags().StringVar(&dirFormatValue, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	cmd.SetFlagErrorFunc(cmdutil.FlagErrorFunc)
 	return cmd

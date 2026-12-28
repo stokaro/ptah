@@ -65,7 +65,7 @@ func newLintProvider(c *qt.C, command, providerID, engineID string, environment 
 func (f lintProvider) lint(c *qt.C, dir string, args ...string) ([]lintedFinding, string, int) {
 	c.Helper()
 	out, diagnostics, code := executeProviderCLI(c.Context(),
-		append([]string{"migrations", "lint", "--provider-config", f.manifest, "--dir", dir, "--format", "json"}, args...))
+		append([]string{"migrations", "lint", "--provider-config", f.manifest, "--migrations-dir", dir, "--format", "json"}, args...))
 	providerCLI{pidPath: f.pidPath}.assertStopped(c)
 	var report struct {
 		Findings []lintedFinding `json:"findings"`
@@ -136,7 +136,7 @@ func TestMigrationsLintThroughAProviderOfTheNamedDialect_FailurePath(t *testing.
 	dir := lintDirectory(c, "CREATE TABLE records (id Uint64, PRIMARY KEY (id));\n", "ALTER TABLE records ADD COLUMN note Utf8;\n")
 
 	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "lint", "--provider-config", f.manifest,
-		"--dir", dir, "--format", "json", "--dialect", "ydb", "--server-version", "26.2"})
+		"--migrations-dir", dir, "--format", "json", "--dialect", "ydb", "--server-version", "26.2"})
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 	var report struct {
@@ -232,7 +232,7 @@ func TestMigrationsLintReportsAProviderThatDoesNotStart(t *testing.T) {
 	c.Assert(os.WriteFile(f.manifest, data, 0o600), qt.IsNil)
 
 	out, diagnostics, code := executeProviderCLI(c.Context(),
-		[]string{"migrations", "lint", "--provider-config", f.manifest, "--dir", c.TempDir(), "--format", "json"})
+		[]string{"migrations", "lint", "--provider-config", f.manifest, "--migrations-dir", c.TempDir(), "--format", "json"})
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(out, qt.Equals, "")

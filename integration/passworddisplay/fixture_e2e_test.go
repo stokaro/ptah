@@ -70,7 +70,7 @@ test "schema" "smoke" {
 	}
 	got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "migrate", "hash", "--dir", "file://migrations")
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s", got.Stderr))
-	got = clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--dir", "native")
+	got = clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--migrations-dir", "native")
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s", got.Stderr))
 	return dir
 }

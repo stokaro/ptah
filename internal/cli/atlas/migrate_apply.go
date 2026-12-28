@@ -209,10 +209,6 @@ func runAtlasMigrateApply(
 	if err != nil {
 		return err
 	}
-	lockRequest, err := resolveAtlasLockRequest(cmd, opts.lock)
-	if err != nil {
-		return err
-	}
 	skipChecks, err := resolveAtlasApplySkipChecks(cmd)
 	if err != nil {
 		return err
@@ -234,7 +230,6 @@ func runAtlasMigrateApply(
 		amount:             amount,
 		baselineSource:     atlasMigrateApplyFlagSource(cmd, "baseline"),
 		toVersionSource:    atlasMigrateApplyFlagSource(cmd, "to-version"),
-		lockRequest:        lockRequest,
 		skipChecks:         skipChecks,
 		allowValueRounding: allowValueRounding,
 		serverDetails:      serverDetails,
@@ -302,6 +297,10 @@ func runAtlasMigrateApplyTarget(
 	}
 	loaded := project.root != nil
 	projectCfg := project.Config
+	runOpts.lockRequest, err = resolveAtlasLockRequest(cmd, opts.lock)
+	if err != nil {
+		return formatOutput, err
+	}
 	if formatOutput && strings.TrimSpace(opts.format) == "" {
 		return formatOutput, fmt.Errorf("--format must not be empty")
 	}
@@ -655,15 +654,19 @@ func resolveAtlasMigrateApplyProjectOptions(
 		opts.revisionsSchema,
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema),
 	)
-	if projectLockTimeout := projectCfg.StringValue(projectconfig.StringMigrationLockTimeout); projectLockTimeout.Present &&
-		!cmd.Flags().Changed("lock-timeout") {
-		timeout, set, err := atlasLockTimeoutFromProject(projectLockTimeout.Value)
-		if err != nil {
-			return opts, formatOutput, err
+	if !cmd.Flags().Changed(atlasLockNameFlag) {
+		if name := projectCfg.Migration.AtlasLockName; name.Present {
+			if strings.TrimSpace(name.Value) == "" {
+				return opts, formatOutput, fmt.Errorf("migration.lock_name must not be empty")
+			}
+			opts.lock.name = name.Value
 		}
-		if set {
-			opts.lockTimeout = timeout
-		}
+	}
+	if !cmd.Flags().Changed(atlasSkipLockFlag) && projectCfg.Migration.SkipLock.Set {
+		opts.lock.skip = projectCfg.Migration.SkipLock.Value
+	}
+	if err := applyProjectLockTimeout(cmd, projectCfg, &opts.lockTimeout); err != nil {
+		return opts, formatOutput, err
 	}
 	formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateApply)
 	opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)

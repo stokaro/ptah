@@ -355,17 +355,7 @@ func TestOCISchemaSourceVerbs_WithoutPlainHTTPUseTLS(t *testing.T) {
 	}
 }
 
-// migrationDirFlags names every spelling a command uses for the migration
-// DIRECTORY it reads.
-//
-// Two spellings exist and neither is going away: `--dir` on the verbs that only
-// ever look at a directory, `--migrations-dir` on the verbs that also take a
-// schema or a database. The walk below covers both, because a census of one
-// spelling is how `migrations validate` — a `--dir` verb sitting beside
-// `migrations up`, a `--migrations-dir` verb — went a full release resolving no
-// scheme at all while the gate above reported every row green
-// (stokaro/ptah#1499). That gate walks `--schema-file`, which validate does not
-// register, so the defect was outside every set anything was counting.
+// migrationDirFlags includes --dir because the test commands read a directory of local cases.
 func migrationDirFlags() []string {
 	return []string{"dir", "migrations-dir"}
 }
@@ -380,13 +370,13 @@ func ociMigrationDirVerbs() []ociSourceVerb {
 		{
 			verb: "migrations validate",
 			args: func(reference string) []string {
-				return []string{"migrations", "validate", "--dir", reference, "--plain-http"}
+				return []string{"migrations", "validate", "--migrations-dir", reference, "--plain-http"}
 			},
 		},
 		{
 			verb: "migrations lint",
 			args: func(reference string) []string {
-				return []string{"migrations", "lint", "--dir", reference, "--plain-http"}
+				return []string{"migrations", "lint", "--migrations-dir", reference, "--plain-http"}
 			},
 		},
 		{
@@ -560,7 +550,7 @@ func TestOCIMigrationDirVerbs_EveryDirectoryFlagIsAccountedFor(t *testing.T) {
 // gate for migration directories, and it is the one that would have caught
 // stokaro/ptah#1499.
 //
-// `migrations validate --dir oci://…` did not fail at the dial: it failed at
+// `migrations validate --migrations-dir oci://…` did not fail at the dial: it failed at
 // `stat oci://…: no such file or directory`, because the reference never
 // reached a registry client at all. Requiring the dial distinguishes the three
 // dispositions — resolves it, refuses the scheme, treats it as a path — without
@@ -690,7 +680,7 @@ func appendOCIReferenceRow(census, match []string) []string {
 //
 // The walk above gates what the binary does, and by itself nothing gates what
 // the page says about it. A reference describing `migrations validate` as
-// taking "a local --dir only, so an artifact must be pulled before it can be
+// taking "a local --migrations-dir only, so an artifact must be pulled before it can be
 // validated on its own", once the verb is wired to the puller, leaves every row
 // above green while telling a reader to do a pull the verb does not need. This
 // census is what closes that gap.

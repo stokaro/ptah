@@ -230,14 +230,14 @@ func TestExtract_HappyPath(t *testing.T) {
 		},
 		{
 			name:   "a literal block continues a command with a backslash",
-			source: "```yaml\n- script: |\n    ptah migrations lint --dir ./m \\\n      --format sarif > out.sarif\n  displayName: Lint\n```\n",
-			want:   []string{`3 ptah ["migrations" "lint" "--dir" "./m" "--format" "sarif"] inline=false`},
+			source: "```yaml\n- script: |\n    ptah migrations lint --migrations-dir ./m \\\n      --format sarif > out.sarif\n  displayName: Lint\n```\n",
+			want:   []string{`3 ptah ["migrations" "lint" "--migrations-dir" "./m" "--format" "sarif"] inline=false`},
 		},
 		{
 			name: "script list items, folded and plain over several lines",
-			source: "```yaml\nscript:\n  - >\n    ptah migrations lint --dir ./m\n    --format json\n  - ptah migrations lint --dir ./m\n      --format gitlab > report.json\n" +
+			source: "```yaml\nscript:\n  - >\n    ptah migrations lint --migrations-dir ./m\n    --format json\n  - ptah migrations lint --migrations-dir ./m\n      --format gitlab > report.json\n" +
 				"  - echo done\n```\n",
-			want: []string{`4 ptah ["migrations" "lint" "--dir" "./m" "--format" "json"] inline=false`, `6 ptah ["migrations" "lint" "--dir" "./m" "--format" "gitlab"] inline=false`},
+			want: []string{`4 ptah ["migrations" "lint" "--migrations-dir" "./m" "--format" "json"] inline=false`, `6 ptah ["migrations" "lint" "--migrations-dir" "./m" "--format" "gitlab"] inline=false`},
 		},
 		{
 			name:   "control operators, substitution and a pipe",

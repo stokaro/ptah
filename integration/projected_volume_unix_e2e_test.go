@@ -49,7 +49,7 @@ func TestProjectedVolumes_HappyPathReadsStablePathsE2E(t *testing.T) {
 		"0000000001_init.up.sql":   schema,
 		"0000000001_init.down.sql": "DROP TABLE contacts;\n",
 	})
-	hash := clirun.Run(c, clirun.Ptah, run, "migrations", "hash", "--dir", generation)
+	hash := clirun.Run(c, clirun.Ptah, run, "migrations", "hash", "--migrations-dir", generation)
 	c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", hash.Stdout, hash.Stderr))
 	publishProjectedFile(c, migrations, "ptah.sum")
 	apply := clirun.Run(c, clirun.Ptah, run, "migrations", "up", "--migrations-dir", migrations, "--db-url", dbURL)

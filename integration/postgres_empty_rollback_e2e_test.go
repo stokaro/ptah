@@ -71,7 +71,7 @@ func (r emptyRollbackRun) up(c *qt.C) clirun.Result {
 func (r emptyRollbackRun) writeDown(c *qt.C, name, content string) {
 	c.Helper()
 	c.Assert(os.WriteFile(filepath.Join(r.dir, "migrations", name), []byte(content), 0o600), qt.IsNil)
-	sealed := r.ptah(c, "migrations", "hash", "--dir", "migrations")
+	sealed := r.ptah(c, "migrations", "hash", "--migrations-dir", "migrations")
 	c.Assert(sealed.ExitCode, qt.Equals, 0, emptyRollbackComment(sealed))
 }
 
@@ -280,7 +280,7 @@ CREATE INDEX subscriptions_plan_idx ON public.subscriptions (plan);
 		"--schema-file", "schema.sql", "--migrations-dir", "migrations")
 
 	c.Assert(generated.ExitCode, qt.Equals, 0, emptyRollbackComment(generated))
-	sealed := run.ptah(c, "migrations", "hash", "--dir", "migrations")
+	sealed := run.ptah(c, "migrations", "hash", "--migrations-dir", "migrations")
 	c.Assert(sealed.ExitCode, qt.Equals, 0, emptyRollbackComment(sealed))
 	applied := run.up(c)
 	c.Assert(applied.ExitCode, qt.Equals, 0, emptyRollbackComment(applied))

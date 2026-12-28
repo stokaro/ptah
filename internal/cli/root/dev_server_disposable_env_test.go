@@ -23,11 +23,11 @@ var disposableDeclarationNativeCases = []struct {
 }{
 	{
 		name: "migrations lint",
-		args: func(missing string) []string { return []string{"migrations", "lint", "--dir", missing} },
+		args: func(missing string) []string { return []string{"migrations", "lint", "--migrations-dir", missing} },
 	},
 	{
 		name: "migrations validate",
-		args: func(missing string) []string { return []string{"migrations", "validate", "--dir", missing} },
+		args: func(missing string) []string { return []string{"migrations", "validate", "--migrations-dir", missing} },
 	},
 	{
 		name: "migrations generate",
@@ -97,7 +97,7 @@ func TestNativeCommandsThatDoNotReplayIgnoreTheDisposableDeclaration(t *testing.
 	envbooltest.Set(devdocker.DisposableServerEnvVar, "maybe")(t)
 	dir := t.TempDir()
 
-	stdout, stderr, err := executeRootCommand("migrations", "hash", "--dir", dir)
+	stdout, stderr, err := executeRootCommand("migrations", "hash", "--migrations-dir", dir)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 }

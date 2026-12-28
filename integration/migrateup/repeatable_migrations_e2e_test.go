@@ -295,7 +295,7 @@ func TestRepeatableMigrationsE2E_HappyPath(t *testing.T) {
 		result, _ := r.up(c)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 		c.Assert(os.Remove(filepath.Join(r.dir, "R__account_names.sql")), qt.IsNil)
-		result = r.ptah(c, "migrations", "hash", "--dir", r.dir)
+		result = r.ptah(c, "migrations", "hash", "--migrations-dir", r.dir)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 
 		result = r.ptah(c, "migrations", "repair", "--db-url", r.url, "--migrations-dir", r.dir,
@@ -355,13 +355,13 @@ func TestRepeatableMigrationsE2E_FailurePath(t *testing.T) {
 	t.Run("an edited applied versioned migration is refused after ptah.sum is regenerated", func(t *testing.T) {
 		c := qt.New(t)
 		r := newRepeatableE2ETarget(c)
-		result := r.ptah(c, "migrations", "hash", "--dir", r.dir)
+		result := r.ptah(c, "migrations", "hash", "--migrations-dir", r.dir)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 		result, _ = r.up(c)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 		r.write(c, "0000000001_accounts.up.sql", repeatableE2EVersioned+"-- edited after it applied\n")
 		r.write(c, "R__account_names.sql", repeatableE2EView("v2", "name, id"))
-		result = r.ptah(c, "migrations", "hash", "--dir", r.dir)
+		result = r.ptah(c, "migrations", "hash", "--migrations-dir", r.dir)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 
 		result, document := r.up(c)
@@ -401,7 +401,7 @@ func TestRepeatableMigrationsE2E_FailurePath(t *testing.T) {
 		result, _ := r.up(c)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 		c.Assert(os.Remove(filepath.Join(r.dir, "R__account_names.sql")), qt.IsNil)
-		result = r.ptah(c, "migrations", "hash", "--dir", r.dir)
+		result = r.ptah(c, "migrations", "hash", "--migrations-dir", r.dir)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 
 		result = r.ptah(c, "migrations", "down", "--target", "0", "--db-url", r.url, "--migrations-dir", r.dir, "--confirm")

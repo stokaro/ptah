@@ -38,19 +38,13 @@ func newSilentNativeMigrateHashCommand() *cobra.Command {
 
 func atlasMigrateHashVerb() atlasVerb {
 	return atlasVerb{
-		use:     "hash",
-		short:   "Write or update the migration directory checksum",
-		native:  "migrations hash",
-		factory: newSilentNativeMigrateHashCommand,
+		use:             "hash",
+		short:           "Write or update the migration directory checksum",
+		native:          "migrations hash",
+		factory:         newSilentNativeMigrateHashCommand,
+		nativeOnlyFlags: []string{"migrations-dir"},
 		flags: []atlasargs.Flag{
-			// Measured: this verb already READ ./migrations without --dir,
-			// because the native `ptah migrations hash` defaults its own --dir
-			// to the same directory. Only the help line was silent about it,
-			// so `--help` and the runtime disagreed. Declaring the value here
-			// makes the printed default the one that is used.
-			atlasargs.NativeLocalDirDefault(
-				"dir", "", "Migration directory", "dir", atlasDefaultMigrationDirURL,
-			),
+			atlasMigrationsDirFlag(),
 			atlasMigrateDirFormatFlag("dir-format"),
 		},
 	}

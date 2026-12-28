@@ -129,7 +129,7 @@ fi
 
 lint_status="0"
 if [[ "${INPUT_LINT:-true}" == "true" ]]; then
-	lint_args=(migrations lint --dir "${INPUT_MIGRATION_DIR:-migrations}" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
+	lint_args=(migrations lint --migrations-dir "${INPUT_MIGRATION_DIR:-migrations}" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
 	if [[ -n "${INPUT_DIALECT:-}" ]]; then
 		lint_args+=(--dialect "$INPUT_DIALECT")
 	fi

@@ -59,10 +59,10 @@ func TestPgDump18RestrictLinesE2E(t *testing.T) {
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
 		"migrations", "up", "--db-url", databases["target"], "--migrations-dir", migrations)
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
-	hash := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--dir", migrations)
+	hash := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--migrations-dir", migrations)
 	c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hash.Stdout, hash.Stderr))
 	validate := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "validate", "--dev-url", databases["dev"], "--dir", migrations)
+		"migrations", "validate", "--dev-url", databases["dev"], "--migrations-dir", migrations)
 	c.Assert(validate.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", validate.Stdout, validate.Stderr))
 	c.Assert(validate.Stdout, qt.Contains, "OK: migration SQL validated on dev database")
 	generate := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},

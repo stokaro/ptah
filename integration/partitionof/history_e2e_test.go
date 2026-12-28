@@ -74,7 +74,7 @@ func TestLintReadsSchemasCreatedByReplayE2E(t *testing.T) {
 	} {
 		c.Assert(os.WriteFile(filepath.Join(dir, file.name), []byte(file.sql), 0o600), qt.IsNil)
 	}
-	out, err := ptah("migrations", "lint", "--dir", dir, "--dev-url", dev.url)
+	out, err := ptah("migrations", "lint", "--migrations-dir", dir, "--dev-url", dev.url)
 	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "dependency/drop-column-in-use")
 	c.Assert(out, qt.Contains, "v_n")

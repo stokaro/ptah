@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/migrateops"
+	"ptah.run/internal/rundiag"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -169,7 +170,7 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format
 	mig = mig.WithMigrationsTable(o.MigrationsSchema, o.MigrationsTable).
 		WithMigrationsEngine(o.MigrationsEngine).
 		WithRevisionTableFormat(revisionFormat).
-		WithLogger(slog.New(dbcli.WarnFloor(slog.Default().Handler())))
+		WithLogger(slog.New(rundiag.WarnFloor(slog.Default().Handler())))
 
 	revisions, err := mig.GetRevisions(ctx)
 	if err != nil {

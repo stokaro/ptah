@@ -83,8 +83,8 @@ var devDefaultDatabaseVerbs = []struct {
 	{name: "schema inspect", run: runCompatVerb, args: []string{"schema", "inspect", "-u", "{schema}", "--dev-url", "{dev}"}},
 	{name: "schema diff", run: runCompatVerb, args: []string{"schema", "diff", "--from", "{schema}", "--to", "{target}", "--dev-url", "{dev}"}},
 	{name: "schema apply", run: runCompatVerb, args: []string{"schema", "apply", "-u", "{target}", "--to", "{schema}", "--dev-url", "{dev}", "--auto-approve"}},
-	{name: "ptah migrations validate", run: runPtahNativeWithError, args: []string{"migrations", "validate", "--dir", "{rawdir}", "--dir-format", "atlas", "--dev-url", "{dev}"}},
-	{name: "ptah migrations lint", run: runPtahNativeWithError, args: []string{"migrations", "lint", "--dir", "{rawdir}", "--dir-format", "atlas", "--dev-url", "{dev}"}},
+	{name: "ptah migrations validate", run: runPtahNativeWithError, args: []string{"migrations", "validate", "--migrations-dir", "{rawdir}", "--dir-format", "atlas", "--dev-url", "{dev}"}},
+	{name: "ptah migrations lint", run: runPtahNativeWithError, args: []string{"migrations", "lint", "--migrations-dir", "{rawdir}", "--dir-format", "atlas", "--dev-url", "{dev}"}},
 	{name: "ptah schema apply", run: runPtahNativeWithError, args: []string{"schema", "apply", "--db-url", "{target}", "--schema-file", "{rawschema}", "--dev-url", "{dev}", "--auto-approve"}},
 }
 
@@ -135,7 +135,7 @@ func TestDevDefaultDatabaseOfANamedServerIsRefusedE2E(t *testing.T) {
 	_, dir := writeDevIdentitySources(c)
 
 	_, err := runCompatVerb("migrate", "validate", "--dir", "file://"+dir, "--dev-url", dev)
-	native, nativeErr := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dir-format", "atlas", "--dev-url", dev)
+	native, nativeErr := runPtahNativeWithError("migrations", "validate", "--migrations-dir", dir, "--dir-format", "atlas", "--dev-url", dev)
 
 	refusal := `refusing to clean protected PostgreSQL-family database "postgres": ` +
 		`it is the server's default database, which is reset only on a server the run owns; ` +
@@ -154,7 +154,7 @@ func TestDevDefaultDatabaseOfADeclaredServerIsCleanedE2E(t *testing.T) {
 	envbooltest.Set(devdocker.DisposableServerEnvVar, "1")(t)
 
 	output, err := runCompatVerb("migrate", "validate", "--dir", "file://"+dir, "--dev-url", dev)
-	native, nativeErr := runPtahNativeWithError("migrations", "validate", "--dir", dir, "--dir-format", "atlas", "--dev-url", dev)
+	native, nativeErr := runPtahNativeWithError("migrations", "validate", "--migrations-dir", dir, "--dir-format", "atlas", "--dev-url", dev)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
 	c.Assert(nativeErr, qt.IsNil, qt.Commentf("%s", native))

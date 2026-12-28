@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"ptah.run/internal/atlashash"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/projectedvolume"
@@ -37,7 +38,9 @@ import (
 // A directory that cannot be walked raises nothing: there is nothing
 // trustworthy to report, and the verbs that call this read it again at once.
 func ReportUncovered(ctx context.Context, out io.Writer, fsys fs.FS) {
-	uncovered, err := uncoveredFiles(fsys)
+	uncovered, err := uncoveredFiles(fsys, func(name string) {
+		_ = rundiag.Warn(ctx, out, ignoredMigration, rundiag.Record{Key: name, Line: name + " carries atlas:sum ignore and can run without a checksum in atlas.sum", Attrs: []slog.Attr{slog.String("file", name)}})
+	})
 	if err != nil {
 		return
 	}
@@ -66,7 +69,7 @@ func ReportUncoveredIn(ctx context.Context, out io.Writer, fsys fs.FS, format mi
 // uncoveredFiles returns, in walk order, the SQL files fsys holds that the
 // Atlas file selection leaves out: anything below the top level, and any
 // top-level name whose extension is spelled other than ".sql".
-func uncoveredFiles(fsys fs.FS) ([]string, error) {
+func uncoveredFiles(fsys fs.FS, ignored func(string)) ([]string, error) {
 	visible, err := projectedvolume.Visible(fsys)
 	if err != nil {
 		return nil, err
@@ -78,6 +81,9 @@ func uncoveredFiles(fsys fs.FS) ([]string, error) {
 	covered := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		covered[name] = struct{}{}
+		if data, readErr := fs.ReadFile(visible, name); readErr == nil && atlashash.IsSumIgnored(data) {
+			ignored(name)
+		}
 	}
 
 	var uncovered []string
@@ -99,3 +105,5 @@ func uncoveredFiles(fsys fs.FS) ([]string, error) {
 	}
 	return uncovered, nil
 }
+
+var ignoredMigration = &rundiag.Category{Name: "ignored migration checksum", Each: true}

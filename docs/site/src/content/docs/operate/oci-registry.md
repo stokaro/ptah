@@ -135,7 +135,7 @@ and generated SQL statements, so protect it like schema and migration content.
 Hash and verify the directory before publishing:
 
 ```bash
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 
 MIGRATIONS=$(ptah migrations push \
   oci://ghcr.io/acme/app-migrations \
@@ -201,15 +201,15 @@ pulled files are internally consistent, not that they are the reviewed ones.
 Pin a digest to fix which bytes a later pull gets; that section also explains
 why pinning one is not by itself a statement about who published them.
 
-`ptah migrations lint --dir oci://...` also reads an OCI migration artifact
+`ptah migrations lint --migrations-dir oci://...` also reads an OCI migration artifact
 directly. See [Attach lint and plan reports](#attach-lint-and-plan-reports) for
 the optional referrer output.
 
-`ptah migrations validate --dir oci://...` answers the integrity question on its
+`ptah migrations validate --migrations-dir oci://...` answers the integrity question on its
 own, without a database and without executing anything:
 
 ```bash
-ptah migrations validate --dir "$MIGRATIONS"
+ptah migrations validate --migrations-dir "$MIGRATIONS"
 ```
 
 It exits 0 when the artifact matches the sum it carries, 1 when a migration was
@@ -289,7 +289,7 @@ Lint directly from an OCI migration artifact:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json
 ```
@@ -299,13 +299,13 @@ exact migration manifest digest:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json \
   --attach
 ```
 
-`--attach` requires an OCI `--dir`. `--git-base` is not supported with an OCI
+`--attach` requires an OCI `--migrations-dir`. `--git-base` is not supported with an OCI
 lint source because the artifact has no local Git history. Ptah publishes the
 report before applying the normal lint failure threshold, so findings can be
 stored even when lint then returns its negative-result code.

@@ -112,7 +112,7 @@ func TestDevDockerReplayRunsServerWideStatements(t *testing.T) {
 
 	native := runPtahNative(c,
 		"migrations", "validate",
-		"--dir", dir,
+		"--migrations-dir", dir,
 		"--dir-format", "atlas",
 		"--dev-url", devReplayDockerURL,
 	)
@@ -134,7 +134,7 @@ func TestDevReplayOnANamedServerRefusesServerWideStatements(t *testing.T) {
 
 	_, err := runCompatVerb("migrate", "validate", "--dir", "file://"+dir, "--dev-url", devURL)
 	native, nativeErr := runPtahNativeWithError(
-		"migrations", "validate", "--dir", dir, "--dir-format", "atlas", "--dev-url", devURL,
+		"migrations", "validate", "--migrations-dir", dir, "--dir-format", "atlas", "--dev-url", devURL,
 	)
 
 	refusal := `postgres migration replay rejects DO sublanguage because its effects cannot be confined to the disposable database realm; ` +
@@ -338,13 +338,13 @@ var serverWideReplayNativeCommands = []struct {
 	{
 		name: "migrations validate",
 		args: func(fx serverWideReplayFixture) []string {
-			return []string{"migrations", "validate", "--dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
+			return []string{"migrations", "validate", "--migrations-dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
 		},
 	},
 	{
 		name: "migrations lint",
 		args: func(fx serverWideReplayFixture) []string {
-			return []string{"migrations", "lint", "--dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
+			return []string{"migrations", "lint", "--migrations-dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
 		},
 	},
 	{

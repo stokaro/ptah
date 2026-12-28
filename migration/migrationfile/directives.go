@@ -140,3 +140,29 @@ func isCheckDirectiveBody(body string) bool {
 	_, ok := CheckDirectiveArgs(body)
 	return ok
 }
+
+// UnknownDirectiveKeys yields the line and key of each header assignment
+// Ptah does not interpret, in file order. Embedders can still read these
+// assignments through [ParseDirectivesForDialect].
+func UnknownDirectiveKeys(sql, dialect string) iter.Seq2[int, string] {
+	return func(yield func(int, string) bool) {
+		for marker := range directiveMarkers(directiveRegion(sql, dialect), dialect) {
+			if isCheckDirectiveBody(marker.Body) {
+				continue
+			}
+			for field := range strings.FieldsSeq(marker.Body) {
+				key, _, ok := strings.Cut(field, "=")
+				if !ok || timeoutKey(key) != "" {
+					continue
+				}
+				switch key {
+				case DirectiveNoTransaction, DirectiveEmptyRollback, ptahdirective.DirectiveTool, ptahdirective.DirectiveFallback:
+					continue
+				}
+				if !yield(lineNumberAt(sql, marker.Start), key) {
+					return
+				}
+			}
+		}
+	}
+}

@@ -90,7 +90,7 @@ func TestMigrateValidateDirectoryDiagnosticsE2E(t *testing.T) {
 		dir := c.TempDir()
 
 		stdout, stderr, err := runCLIProcess(ctx, dir, nativeBinary,
-			"migrations", "validate", "--dir", "migrations",
+			"migrations", "validate", "--migrations-dir", "migrations",
 		)
 
 		c.Assert(exitStatusOf(c, err), qt.Equals, 2)

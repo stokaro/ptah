@@ -41,7 +41,7 @@ func TestRunLint_AttachesCleanOCIReportBeforeSuccess(t *testing.T) {
 	})
 
 	stdout, stderr, err := execute(
-		"--dir",
+		"--migrations-dir",
 		testOCIReference,
 		"--plain-http",
 		"--attach",
@@ -64,7 +64,7 @@ func TestRunLint_AttachesFailedOCIReportBeforeLintExit(t *testing.T) {
 	})
 
 	stdout, stderr, err := execute(
-		"--dir",
+		"--migrations-dir",
 		testOCIReference,
 		"--plain-http",
 		"--attach",
@@ -88,7 +88,7 @@ func TestRunLint_AttachmentFailureIsCommandErrorWithCleanJSONStdout(t *testing.T
 	registry.rejectAttachments = true
 
 	stdout, stderr, err := execute(
-		"--dir",
+		"--migrations-dir",
 		testOCIReference,
 		"--plain-http",
 		"--attach",
@@ -137,7 +137,7 @@ func TestRunLint_WaitsForDelayedOCIReferrerVisibility(t *testing.T) {
 	registry.hideAttachmentsFor = 5
 
 	stdout, stderr, err := execute(
-		"--dir",
+		"--migrations-dir",
 		testOCIReference,
 		"--plain-http",
 		"--attach",

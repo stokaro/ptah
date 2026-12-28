@@ -52,10 +52,10 @@ var retainedProfileVerbs = []struct {
 		return []string{"migrations", "down", "--db-url", run.target, "--migrations-dir", run.dir, "--target", "0", "--confirm", "--shadow-db", run.dev}
 	}},
 	{"migrations lint", func(run retainedProfileRun) []string {
-		return []string{"migrations", "lint", "--dir", run.dir, "--dev-url", run.dev}
+		return []string{"migrations", "lint", "--migrations-dir", run.dir, "--dev-url", run.dev}
 	}},
 	{"migrations validate", func(run retainedProfileRun) []string {
-		return []string{"migrations", "validate", "--dir", run.dir, "--dev-url", run.dev}
+		return []string{"migrations", "validate", "--migrations-dir", run.dir, "--dev-url", run.dev}
 	}},
 	{"migrations generate, replay", func(run retainedProfileRun) []string {
 		return []string{"migrations", "generate", "--migrations-dir", run.dir, "--schema-file", run.schema, "--replay", "--dev-url", run.dev}
@@ -114,7 +114,7 @@ func TestEveryReplayKeepsAChosenProfileSettingE2E(t *testing.T) {
 			} {
 				c.Assert(os.WriteFile(name, []byte(body), 0o600), qt.IsNil)
 			}
-			hashed := runPtahIn(c, "migrations", "hash", "--dir", run.dir)
+			hashed := runPtahIn(c, "migrations", "hash", "--migrations-dir", run.dir)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
 			applied := runPtahIn(c, "migrations", "up", "--db-url", run.target, "--migrations-dir", run.dir)
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))

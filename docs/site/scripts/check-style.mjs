@@ -1156,7 +1156,7 @@ function selftest() {
     '/>',
     '<ProductPreview',
     '  reproduce={`ptah migrations generate --report html',
-    'ptah migrations validate --dir ./migrations`}',
+    'ptah migrations validate --migrations-dir ./migrations`}',
     '/>',
     '',
     // Same prose words, different code spans: different capabilities, and the

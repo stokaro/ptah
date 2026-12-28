@@ -36,9 +36,9 @@ panic returns `2`. The Ptah extension `ptah-compat migrate drift` also returns
 Common gates:
 
 ```bash
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ptah migrations status --db-url "$DATABASE_URL" --migrations-dir ./migrations --exit-code
-ptah migrations lint --dir ./migrations --dialect postgres
+ptah migrations lint --migrations-dir ./migrations --dialect postgres
 ```
 
 For native Ptah commands, do not collapse all non-zero outcomes into the same

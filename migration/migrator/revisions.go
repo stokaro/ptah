@@ -3204,11 +3204,10 @@ func (m *Migrator) migrationsForBaseline(version int64) ([]*Migration, error) {
 		return []*Migration{migration}, nil
 	}
 
-	migrations := m.migrationsAtOrBelow(version)
-	if len(migrations) == 0 {
-		return nil, fmt.Errorf("no migrations found at or below baseline version %d", m.versionText(version))
+	if m.migrationByVersion(version) == nil {
+		return nil, fmt.Errorf("migration with version %q not found", m.VersionLabel(version))
 	}
-	return migrations, nil
+	return m.migrationsAtOrBelow(version), nil
 }
 
 func (m *Migrator) migrationsAtOrBelow(version int64) []*Migration {

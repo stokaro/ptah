@@ -197,6 +197,7 @@ func resolveAtlasMigrateSource(
 	// resolved path unbounded.
 	if project.project.migrationDirResolved && localDir.Path == project.project.migrationDir.Path {
 		localDir.AllowedRoot = project.project.migrationDir.AllowedRoot
+		localDir.Query = project.project.migrationDir.Query
 	}
 	// A verb that writes into the directory cannot run against one pulled from a
 	// registry: the write would land in a temporary filesystem nobody reads back
@@ -251,7 +252,7 @@ func resolveAtlasMigrateSource(
 		projectArgs: project.args,
 	}
 	// Any query at all is dropped before forwarding, not just one carrying
-	// ?format=. The forwarded native command's --dir mapper is query-free by
+	// ?format=. The forwarded native command's directory mapper is query-free by
 	// construction, so leaving an ignored key such as ?nonsense=1 on the URL
 	// would resurrect the blanket refusal one layer down — exit 1 where the
 	// community binary exits 0 (stokaro/ptah#1013 section 2).

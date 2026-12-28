@@ -70,7 +70,7 @@ func TestOCIRegistryMigrationsPushJSONNamesTheArtifactE2E(t *testing.T) {
 
 	output, err := runPtahInDir(ctx, e2eRepoRoot(t), binaryPath,
 		"migrations", "validate",
-		"--dir", record.PinnedReference,
+		"--migrations-dir", record.PinnedReference,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("validate output:\n%s", output))

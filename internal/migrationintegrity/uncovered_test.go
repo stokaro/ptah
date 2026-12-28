@@ -180,3 +180,13 @@ func TestGateWithPolicy_HappyPathSkipsProjectedBackingFiles(t *testing.T) {
 	c.Assert(executed, qt.DeepEquals, []string{"1_init.sql"})
 	c.Assert(warned, qt.Equals, "warning: sub/2_other.sql is not covered by atlas.sum and will not run; Atlas migrations are top-level files named *.sql\n")
 }
+
+func TestGateWithPolicy_ReportsIgnoredMigration(t *testing.T) {
+	c := qt.New(t)
+	files := hashedAtlas(c, fstest.MapFS{"1_a.sql": {Data: []byte("SELECT 1;")}})
+	files["2_b.sql"] = &fstest.MapFile{Data: []byte("-- atlas:sum ignore\nSELECT 2;")}
+	warned, executed := gateInRun(c, files, migrationfile.DirFormatAuto)
+	c.Assert(warned, qt.Contains, "2_b.sql")
+	c.Assert(warned, qt.Contains, "atlas:sum ignore")
+	c.Assert(executed, qt.DeepEquals, []string{"1_a.sql", "2_b.sql"})
+}

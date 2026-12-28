@@ -108,7 +108,7 @@ func TestMigrationsUpRefusesAFileEndingInsideABlockCommentE2E(t *testing.T) {
 				[][]string{{"schema_migrations"}, {"0"}})
 			c.Assert(got.Stderr, qt.Matches, test.wantErr)
 
-			linted := runPtahIn(c, "migrations", "lint", "--dialect", test.dialect, "--dir", dir)
+			linted := runPtahIn(c, "migrations", "lint", "--dialect", test.dialect, "--migrations-dir", dir)
 
 			c.Assert(linted.ExitCode, qt.Equals, 1, historyComment(linted))
 			c.Assert(linted.Stdout, qt.Matches, test.wantLint)
@@ -159,7 +159,7 @@ func TestSQLiteOpenBlockCommentRefusesSchemaAndMigrationE2E(t *testing.T) {
 	c.Assert(up.Stderr, qt.Contains, "the script ends inside a block comment that begins at line 2, column 1")
 	c.Assert(catalogReadBack(c, target, []string{"SELECT CAST(COUNT(*) AS TEXT) FROM sqlite_schema WHERE name IN ('c', 'd')",
 		"SELECT CAST(COUNT(*) AS TEXT) FROM schema_migrations"}), qt.DeepEquals, [][]string{{"0"}, {"0"}})
-	linted := runPtahIn(c, "migrations", "lint", "--dialect", "sqlite", "--dir", dir)
+	linted := runPtahIn(c, "migrations", "lint", "--dialect", "sqlite", "--migrations-dir", dir)
 	c.Assert(linted.ExitCode, qt.Equals, 1, historyComment(linted))
 	c.Assert(linted.Stdout, qt.Contains, "0000000001_step.up.sql:2 [error] correctness/syntax-error")
 }

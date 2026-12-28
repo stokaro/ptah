@@ -76,7 +76,7 @@ func TestMigrationsLintSQLiteTempTableE2E(t *testing.T) {
 		t.Run(scope.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := sqliteTempTableProject(c)
-			args := append([]string{"migrations", "lint", "--dir", "migrations", "--dev-url", "sqlite://dev?mode=memory"}, scope.args...)
+			args := append([]string{"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory"}, scope.args...)
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
 

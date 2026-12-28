@@ -285,7 +285,7 @@ env "local" {
   dev        = "docker://postgres/17/dev"
   project = "this does nothing"
   migration {
-    skip_lock = true
+    skip_probe = true
   }
 }
 `)

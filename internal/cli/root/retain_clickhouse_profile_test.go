@@ -98,7 +98,7 @@ func TestReplayingCommandRefusesARetainedSettingWithoutADatabase_FailurePath(t *
 		{"migrations baseline", []string{"migrations", "baseline", "--db-url", target}, "with --shadow-db"},
 		{"migrations up", []string{"migrations", "up", "--db-url", target}, "by --check-drift: no other step of the run replays SQL"},
 		{"migrations down", []string{"migrations", "down", "--db-url", target, "--target", "0", "--confirm"}, "with --shadow-db"},
-		{"migrations lint", []string{"migrations", "lint", "--dir", "."}, "with --dev-url"},
+		{"migrations lint", []string{"migrations", "lint", "--migrations-dir", "."}, "with --dev-url"},
 		{"migrations validate", []string{"migrations", "validate"}, "with --dev-url"},
 		{"migrations generate", []string{"migrations", "generate", "--db-url", target}, "with --shadow-db or --dev-url"},
 		{"schema apply", []string{"schema", "apply", "--db-url", target, "--schema-file", "schema.sql"}, "with --dev-url"},

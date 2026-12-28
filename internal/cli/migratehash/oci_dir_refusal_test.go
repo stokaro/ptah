@@ -52,7 +52,7 @@ func TestHash_RefusesOCIDirectoryByName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			stdout, err := execute("--dir", tt.dir)
+			stdout, err := execute("--migrations-dir", tt.dir)
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "cannot hash "+tt.dir)
@@ -89,7 +89,7 @@ func TestHash_OCIRefusalLeavesLocalDirectoriesAlone(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"),
 				[]byte("CREATE TABLE t (id INT);\n"), 0o600), qt.IsNil)
 
-			stdout, err := execute("--dir", dir)
+			stdout, err := execute("--migrations-dir", dir)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", stdout))
 			c.Assert(stdout, qt.Contains, "1 migration file(s) hashed")

@@ -200,7 +200,7 @@ var rebaseShapedValidations = []struct {
 		name: "ptah migrations validate",
 		run:  runPtahNativeWithError,
 		args: func(fx serverWideReplayFixture) []string {
-			return []string{"migrations", "validate", "--dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
+			return []string{"migrations", "validate", "--migrations-dir", fx.dir, "--dir-format", "atlas", "--dev-url", fx.devURL}
 		},
 	},
 }

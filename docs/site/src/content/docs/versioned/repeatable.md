@@ -206,7 +206,7 @@ entry for each. Editing a repeatable migration is the normal way to change it,
 and like any other edit it needs a new `ptah.sum`:
 
 ```bash
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Without it, the integrity check of `ptah migrations up` refuses the directory

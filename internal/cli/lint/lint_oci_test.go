@@ -21,7 +21,7 @@ func TestNewLintCommand_OCIFlags(t *testing.T) {
 func TestRunLint_AttachRejectsLocalInput(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", "testdata/clean", "--attach", "--format", "json")
+	stdout, stderr, err := execute("--migrations-dir", "testdata/clean", "--attach", "--format", "json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -32,7 +32,7 @@ func TestRunLint_AttachRejectsLocalInput(t *testing.T) {
 func TestRunLint_AttachRejectsObjectStorageInput(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", "s3://bucket/app:prod?region=us-east-1", "--attach", "--format", "json")
+	stdout, stderr, err := execute("--migrations-dir", "s3://bucket/app:prod?region=us-east-1", "--attach", "--format", "json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -43,7 +43,7 @@ func TestRunLint_AttachRejectsObjectStorageInput(t *testing.T) {
 func TestRunLint_GitBaseRejectsObjectStorageInput(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", "s3://bucket/app:prod?region=us-east-1", "--git-base", "main", "--format", "json")
+	stdout, stderr, err := execute("--migrations-dir", "s3://bucket/app:prod?region=us-east-1", "--git-base", "main", "--format", "json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -54,7 +54,7 @@ func TestRunLint_GitBaseRejectsObjectStorageInput(t *testing.T) {
 func TestRunLint_OCIInputValidation(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", "oci://", "--plain-http", "--format", "json")
+	stdout, stderr, err := execute("--migrations-dir", "oci://", "--plain-http", "--format", "json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -66,7 +66,7 @@ func TestRunLint_OCIInputRejectsGitBase(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := execute(
-		"--dir",
+		"--migrations-dir",
 		"oci://registry.example/acme/migrations:latest",
 		"--git-base",
 		"main",

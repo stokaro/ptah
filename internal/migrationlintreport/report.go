@@ -543,7 +543,7 @@ func normalizeOptions(opts Options, projectCfg projectconfig.Config) (Options, e
 	}
 	opts.Dialect = dialect
 	if len(opts.Positional) > 0 {
-		msg := fmt.Sprintf("unexpected positional arguments %q: pass the migrations directory via --dir", opts.Positional)
+		msg := fmt.Sprintf("unexpected positional arguments %q: pass the migrations directory via --migrations-dir", opts.Positional)
 		return Options{}, errors.New(msg)
 	}
 	opts.Dir = opts.effectiveDir(projectCfg)

@@ -3165,8 +3165,10 @@ rows through the target, inserts missing rows as manually set, keeps dirty-row
 diagnostics with the combined applied and manually-set type, and removes rows
 above the target. The version is one the directory holds, spelled as its file
 names spell it: in an Atlas-format directory that includes a version that is
-not a number, so `migrate set R` sets the history through `R__view.sql`. A
-version no file holds, `0` included, is refused as the pinned binary refuses
+not a number, so `migrate set R` sets the history through `R__view.sql` by
+default. With `PTAH_ATLAS_REPEATABLE_MIGRATIONS=1`, a target that would
+record the file as version `R` is refused. A lower target removes any
+existing `R` row. A version no file holds, `0` included, is refused as the pinned binary refuses
 it, with `migration with version "0" not found`.
 
 In an Atlas-format directory both binaries order the versions as text, byte for
@@ -3511,6 +3513,10 @@ on `migrate lint`, and `default` on `migrate status`.
 
 - `.Env`, `.Planned`, `.Reverted`, `.Current`, `.Target`, `.Total`, `.Start`,
   `.End`, and `.Error`.
+
+After an interrupted rollback, `.Reverted` lists committed reversals
+followed by the failed migration and its error. If Ptah cannot read the
+remaining history, the report includes that error.
 
 The shared report shape and URL redaction rules are in
 [Atlas-compatible output and redaction](../output-and-redaction/).

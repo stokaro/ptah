@@ -384,7 +384,7 @@ func TestNativeMigrationsLintIgnoresTheDevURLSchemaScopeE2E(t *testing.T) {
 	// with "no diagnostics found" and exit 0.
 	stdout, stderr, err := runLintE2EBinary(ctx, nativeBinary,
 		"migrations", "lint",
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", devURL,
 		"--latest", "1",
