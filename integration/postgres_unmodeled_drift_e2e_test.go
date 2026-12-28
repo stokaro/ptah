@@ -48,8 +48,8 @@ func TestPostgreSQLDriftNamesUnmodeledObjectsE2E(t *testing.T) {
 
 func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	c := qt.New(t)
+	// historyDatabase supplies the subscriptions table for introspection.
 	database := historyDatabase(c,
-		"CREATE TABLE kept (id integer PRIMARY KEY)",
 		"CREATE AGGREGATE ag1(integer) (SFUNC = int4pl, STYPE = integer)",
 		"CREATE COLLATION c1 (provider = libc, locale = 'C')",
 	)
