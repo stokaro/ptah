@@ -1221,7 +1221,7 @@ func structTags(field schemamodel.Field, opts Options) string {
 	return " `" + tag + "`"
 }
 
-func sqlTypeToGoType(sqlType, dialect string) string {
+func sqlTypeAndSign(sqlType, dialect string) (string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(sqlType))
 	// A display width precedes the sign modifiers. ZEROFILL implies UNSIGNED.
 	unsigned := false
@@ -1243,6 +1243,11 @@ func sqlTypeToGoType(sqlType, dialect string) string {
 		engine, _ := platform.Lookup(dialect)
 		unsigned = engine.Conversion.TinyIntUnsigned
 	}
+	return normalized, unsigned
+}
+
+func sqlTypeToGoType(sqlType, dialect string) string {
+	normalized, unsigned := sqlTypeAndSign(sqlType, dialect)
 	if unsigned {
 		switch normalized {
 		case "tinyint":
