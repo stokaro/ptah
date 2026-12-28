@@ -363,7 +363,9 @@ snapshot instead of letting that command reopen either project file. This
 currently applies to `migrate down`; other adapters evaluate Atlas project
 configuration once and map supported values to explicit native command
 arguments. An explicit YAML or HCL `--config` path must exist. The conventional
-`./ptah.yaml` and `./atlas.hcl` paths are optional.
+`./ptah.yaml` and `./atlas.hcl` paths are optional. If only `ptah.yml` exists,
+Ptah stops. Rename it to `ptah.yaml` or pass `--config ptah.yml` to a command
+that accepts a project file.
 
 A `ptah.yaml` that sets nothing is an empty
 configuration, as a missing one is: a file of zero bytes, one holding only

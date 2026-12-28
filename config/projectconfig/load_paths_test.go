@@ -97,3 +97,18 @@ env "prod" {
 	c.Assert(err, qt.IsNil)
 	c.Assert(dir, qt.Equals, config.Migration.Dir)
 }
+
+func TestLoadRejectsAnUndiscoveredYMLFile(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("ptah.yml", []byte("exclude: [customers]"), 0o600), qt.IsNil)
+	_, err := projectconfig.Load(projectconfig.LoadOptions{})
+	c.Assert(err, qt.ErrorMatches, ".*ptah.yml.*ptah.yaml.*--config.*")
+	explicit, err := projectconfig.Load(projectconfig.LoadOptions{PtahPath: "ptah.yml"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(explicit.Exclude, qt.DeepEquals, []string{"customers"})
+	c.Assert(os.WriteFile("ptah.yaml", []byte("exclude: [orders]"), 0o600), qt.IsNil)
+	cfg, err := projectconfig.Load(projectconfig.LoadOptions{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(cfg.Exclude, qt.DeepEquals, []string{"orders"})
+}

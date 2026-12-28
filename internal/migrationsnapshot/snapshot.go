@@ -18,6 +18,7 @@ var ErrChangedDuringCapture = errors.New("migration directory changed during sna
 
 var metadataFiles = map[string]struct{}{
 	".ptah-lint.yaml": {},
+	".ptah-lint.yml":  {}, // Preserve a misspelling for the policy loader to diagnose.
 	"atlas.sum":       {},
 	"ptah.sum":        {},
 }

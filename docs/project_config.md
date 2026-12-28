@@ -23,6 +23,10 @@ setting the adapter did not select, a top-level `ptah.yaml` `url` among them.
 An explicit
 `--config` path must exist; the conventional `./ptah.yaml` remains optional.
 
+If only `ptah.yml` exists,
+Ptah stops. Rename it to `ptah.yaml` or pass `--config ptah.yml` to a command
+that accepts a project file.
+
 A relative path that `ptah.yaml` declares, such as `migration.dir`,
 `migration.pg_dump_to` or `external_schema.working_dir`, resolves against the
 process working directory, not the directory that holds the file, so a

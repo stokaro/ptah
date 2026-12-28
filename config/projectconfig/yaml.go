@@ -8,12 +8,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"ptah.run/core/planext"
+	"ptah.run/internal/configpath"
 	"ptah.run/migration/diffpolicy"
 )
 
@@ -143,6 +145,9 @@ func loadPtahFile(path, envName string, source ptahConfigSource, selection ptahE
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && source == discoveredPtahConfig:
+		if filepath.Base(path) == PtahFileName {
+			return Config{}, configpath.CheckYML(os.DirFS(filepath.Dir(path)), PtahFileName)
+		}
 		return Config{}, nil
 	case err != nil:
 		return Config{}, fmt.Errorf("failed to read ptah config %s: %w", path, err)

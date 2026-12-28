@@ -162,7 +162,10 @@ the check or foreign key separately with `NOT VALID`.
 Commit a `.ptah-lint.yaml` next to the migration files to make lint policy
 part of the reviewed migration directory. `ptah migrations lint --config`
 selects an explicit lint policy; without that flag, lint loads
-`<dir>/.ptah-lint.yaml` when present:
+`<dir>/.ptah-lint.yaml` when present. If only `.ptah-lint.yml` exists, the
+command stops. Rename the file or specify its path with `--config`.
+
+For example, set the dialect in the policy file.
 
 ```yaml
 dialect: postgres
