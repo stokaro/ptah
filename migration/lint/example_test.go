@@ -85,9 +85,7 @@ func ExampleAnalyzeFS() {
 }
 
 // ExampleLoadConfigFS loads .ptah-lint.yaml ([lint.ConfigFileName]) from the
-// migrations filesystem and threads Config.Dialect, Config.DisabledRules, and
-// Config.Rules into [lint.Options] — the wiring an embedder does itself,
-// because capture does not apply the lint policy automatically. Loading also
+// migrations filesystem and applies it with [lint.Config.Options]. Loading
 // canonicalizes the dialect ("postgresql" becomes "postgres"), which
 // [lint.Options.Dialect] requires. Here the configuration disables locking/create-index and
 // downgrades destructive/drop-column to a warning.
@@ -110,11 +108,8 @@ func ExampleLoadConfigFS() {
 	cfg := must.Must(lint.LoadConfigFS(builtintest.Runtime(), fsys, lint.ConfigFileName))
 	fmt.Println("dialect:", cfg.Dialect)
 
-	findings := must.Must(lint.LintFS(context.Background(), builtintest.Runtime(), fsys, lint.Options{
-		Dialect:     cfg.Dialect,
-		Disabled:    cfg.DisabledRules,
-		RuleConfigs: cfg.Rules,
-	}))
+	opts := must.Must(cfg.Options())
+	findings := must.Must(lint.LintFS(context.Background(), builtintest.Runtime(), fsys, opts))
 	for _, finding := range findings {
 		fmt.Println(finding.Severity, finding.Rule)
 	}

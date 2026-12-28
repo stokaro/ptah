@@ -64,6 +64,8 @@ func TestReplayGuardSetting_HappyPath(t *testing.T) {
 		`SET idle_session_timeout = 0`,
 		`SET XML OPTION DOCUMENT`,
 		`SET default_tablespace = pg_default`,
+		`SET default_with_oids = false`,
+		`SET default_with_oids TO 'off'`,
 		`SELECT set_config('lock_timeout', '5s', false)`,
 	}, postgresDumpHeader...)
 	for _, dialect := range []string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB} {
@@ -102,6 +104,7 @@ func TestReplayGuardSetting_FailurePath(t *testing.T) {
 		{name: "set_config of a schema path", statement: `SELECT set_config('search_path', 'other', false)`, wantErr: `.*rejects cluster control function .*`},
 		{name: "set_config of a computed path", statement: `SELECT set_config('search_path', '' || 'pg_catalog', false)`, wantErr: `.*rejects cluster control function .*`},
 		{name: "set_config of a NULL path", statement: `SELECT set_config('search_path', NULL, false)`, wantErr: `.*rejects cluster control function .*`},
+		{name: "tables with OIDs", statement: `SET default_with_oids = true`, wantErr: `.*rejects SET .*`},
 		{name: "standard_conforming_strings off", statement: `SET standard_conforming_strings = off`, wantErr: `.*rejects SET standard_conforming_strings .*`},
 		{name: "standard_conforming_strings off for a transaction", statement: `SET LOCAL standard_conforming_strings = off`, wantErr: `.*rejects SET standard_conforming_strings .*`},
 		{name: "standard_conforming_strings default", statement: `SET standard_conforming_strings TO DEFAULT`, wantErr: `.*rejects SET standard_conforming_strings .*`},

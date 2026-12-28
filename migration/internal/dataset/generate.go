@@ -143,6 +143,8 @@ func valueGenerator(spec columnSpec, column Column, stream *rand.Rand) (func(int
 // round, and in the shortest exact form otherwise.
 func formatNumeric(value float64, column Column) string {
 	switch {
+	case column.Float32:
+		return strconv.FormatFloat(value, 'g', -1, 32)
 	case !column.Bounded:
 		return strconv.FormatFloat(value, 'g', -1, 64)
 	case column.Scale >= 0:

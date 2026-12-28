@@ -42,6 +42,12 @@ type Lint struct {
 	// counters. An insert into it can accompany a rebuild without writing
 	// any row to the rebuilt table.
 	RebuildSequenceTable string `json:"rebuild_sequence_table,omitempty"`
+	// MergeTreeKeys checks for an explicit table primary key or its
+	// sorting key fallback on MergeTree-family engines.
+	MergeTreeKeys bool `json:"merge_tree_keys,omitempty"`
+	// BareAddColumnList allows one ADD to introduce several column
+	// definitions separated by commas without enclosing parentheses.
+	BareAddColumnList bool `json:"bare_add_column_list,omitempty"`
 	// DropListKinds reports that an ALTER TABLE DROP drops a constraint
 	// unless COLUMN is written, and that each name of a DROP list drops what
 	// the item before it drops: `DROP x` drops the constraint x, and `DROP

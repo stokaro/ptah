@@ -116,6 +116,10 @@ not the helper's bare name, renders HCL, SQL, or JSON:
 | `--format ' json '` | literal ` json ` (hex `20 6a 73 6f 6e 20`, no line feed) |
 | `--format ' hcl '` | literal ` hcl ` (hex `20 68 63 6c 20`, no line feed) |
 
+In the JSON output, a key part names a column with `column`, including
+names such as `first name` or `total(x)`. A functional index uses `expr`
+for its expression.
+
 The literal rows match Atlas CE for empty and populated SQLite databases.
 Native `ptah schema inspect --format hcl|sql|json` keeps its rendered
 shorthands.

@@ -20,7 +20,7 @@ import (
 // spelling is precisely the rule ADR 0002 §1.2 used, and it put `schema test`
 // in the wrong row.
 var (
-	targetFlags  = []string{"db-url"}
+	targetFlags  = []string{"db-url", "database-url", "source-db-url"}
 	scratchFlags = []string{"dev-url", "shadow-db"}
 )
 
@@ -238,7 +238,7 @@ func Walk(root *cobra.Command) []Leaf {
 func newLeaf(node Node) Leaf {
 	leaf := Leaf{Name: node.Name, Summary: node.Summary, ScratchUsage: make(map[string]string)}
 	for _, flag := range node.Flags {
-		if slices.Contains(targetFlags, flag.Name) {
+		if namesTarget(node.Name, flag.Name) {
 			leaf.TargetFlags = append(leaf.TargetFlags, flag.Name)
 		}
 		if slices.Contains(scratchFlags, flag.Name) {
@@ -259,4 +259,17 @@ func NamesOf(leaves []Leaf) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// namesTarget distinguishes database sources from flags for a generation,
+// a migration format or an export format that share the same spelling.
+func namesTarget(verb, flag string) bool {
+	switch flag {
+	case "from":
+		return verb == "schema diff"
+	case "to":
+		return verb == "schema diff" || verb == "schema apply"
+	default:
+		return slices.Contains(targetFlags, flag)
+	}
 }

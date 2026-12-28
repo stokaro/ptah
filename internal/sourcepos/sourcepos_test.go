@@ -50,6 +50,10 @@ func TestLocate(t *testing.T) {
 
 			c.Assert(line, qt.Equals, test.wantLine)
 			c.Assert(column, qt.Equals, test.wantColumn)
+
+			indexLine, indexColumn := sourcepos.NewLines(test.text).Locate(test.offset)
+			c.Assert(indexLine, qt.Equals, test.wantLine)
+			c.Assert(indexColumn, qt.Equals, test.wantColumn)
 		})
 	}
 }

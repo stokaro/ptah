@@ -194,12 +194,17 @@ func createIndexTarget(w, sourceWords []string) (lintkit.TableReference, bool) {
 }
 
 func postgresEnumAddValueRule() lintkit.Rule {
-	return postgresStatementRule("transaction/add-enum-value", "enum value added inside a transaction", func(stmt *lintext.Statement) (bool, string) {
-		if !lintkit.HasWordPrefix(stmt.Words, "ALTER", "TYPE") || !lintkit.HasWordSeq(stmt.Words, "ADD", "VALUE") {
-			return false, ""
-		}
-		return true, "ALTER TYPE ... ADD VALUE cannot run inside a transaction block before PostgreSQL 12, and the new value stays unusable within the same transaction on newer versions; run it in its own non-transactional migration"
-	})
+	return lintkit.Rule{
+		Rule: lintext.Rule{
+			Name: "transaction/add-enum-value", Title: "enum value added inside a transaction", Severity: lintext.Warning, Targets: []string{"postgres"},
+		},
+		Statement: func(file *lintkit.File, stmt *lintext.Statement) (bool, string) {
+			if file.NoTransaction || !lintkit.HasWordPrefix(stmt.Words, "ALTER", "TYPE") || !lintkit.HasWordSeq(stmt.Words, "ADD", "VALUE") {
+				return false, ""
+			}
+			return true, "ALTER TYPE ... ADD VALUE cannot run inside a transaction block before PostgreSQL 12, and the new value stays unusable within the same transaction on newer versions; run it in its own non-transactional migration"
+		},
+	}
 }
 
 func postgresConcurrentIndexRule() lintkit.Rule {
@@ -210,20 +215,7 @@ func postgresConcurrentIndexRule() lintkit.Rule {
 			Severity: lintext.Warning,
 			Targets:  []string{"postgres"},
 		},
-		File: func(file *lintkit.File) []lintext.Violation {
-			if (!file.IsUp && !file.IsDown) || file.NoTransaction {
-				return nil
-			}
-			var findings []lintext.Violation
-			for i := range file.Statements {
-				stmt := &file.Statements[i]
-				if !scanConcurrentIndexOperation(stmt.Words) {
-					continue
-				}
-				findings = append(findings, lintext.Violation{Statement: i, Message: "CONCURRENTLY cannot run inside PostgreSQL's normal migration transaction; mark the migration non-transactional before applying"})
-			}
-			return findings
-		},
+		File: transactionRefusals(txrequire.ReasonConcurrentIndex),
 	}
 }
 
@@ -270,7 +262,7 @@ func postgresPerChunkIndexInTransactionRule() lintkit.Rule {
 }
 
 func postgresAddPrimaryKeyRule() lintkit.Rule {
-	return postgresAlterRule("locking/add-primary-key", "primary key added with an access-exclusive lock", lintkit.ScanAddPrimaryKey,
+	return postgresAlterRule("locking/add-primary-key", "primary key added with an access-exclusive lock", scanNewPrimaryKey,
 		"adding a primary key takes an ACCESS EXCLUSIVE lock and can scan existing rows; build a supporting unique index concurrently first, then attach it")
 }
 
@@ -440,16 +432,25 @@ func isVolatilePostgresDefault(word string) bool {
 	}
 }
 
-func scanConcurrentIndexOperation(w []string) bool {
-	if lintkit.IsCreateIndex(w) {
-		return slices.Contains(w, "CONCURRENTLY")
-	}
-	return lintkit.HasWordPrefix(w, "DROP", "INDEX") && slices.Contains(w, "CONCURRENTLY")
+// An attachment names the index directly after PRIMARY KEY or UNIQUE.
+// USING INDEX TABLESPACE after a column list still builds a new index.
+// The baseline rule checks the separate scan for nullable columns.
+func scanNewPrimaryKey(w []string) bool {
+	return lintkit.AnyAlterClause(w, func(clause []string) bool {
+		if lintkit.HasWordSeq(clause, "PRIMARY", "KEY", "USING", "INDEX") {
+			return false
+		}
+		return lintkit.HasWordPrefix(clause, "ADD", "PRIMARY", "KEY") ||
+			lintkit.HasWordPrefix(clause, "ADD", "CONSTRAINT") && lintkit.HasWordSeq(clause, "PRIMARY", "KEY")
+	})
 }
 
 func scanAddUniqueConstraint(w []string) bool {
 	for _, i := range lintkit.ClauseStarts(w) {
 		clause := w[i:lintkit.ClauseEnd(w, i)]
+		if lintkit.HasWordSeq(clause, "UNIQUE", "USING", "INDEX") {
+			continue
+		}
 		if lintkit.InlineConstraints(clause, 0).RiskyUnique() || lintkit.HasWordPrefix(clause, "ADD", "UNIQUE") ||
 			lintkit.HasWordPrefix(clause, "ADD", "CONSTRAINT") && slices.Contains(clause, "UNIQUE") {
 			return true

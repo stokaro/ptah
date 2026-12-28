@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/routineext"
@@ -18,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lintnames"
@@ -64,8 +66,16 @@ const (
 )
 
 type Source struct {
-	Name string
-	SQL  string
+	Name  string
+	SQL   string
+	lines *sourcepos.Lines
+}
+
+func (s Source) locate(offset int) (line, column int) {
+	if s.lines == nil {
+		return sourcepos.Locate(s.SQL, offset)
+	}
+	return s.lines.Locate(offset)
 }
 
 type Options struct {
@@ -195,6 +205,8 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	if err != nil {
 		return nil, err
 	}
+	lines := sourcepos.NewLines(source.SQL)
+	source.lines = &lines
 	if opts.Owner != nil {
 		findings, err := lintOwned(ctx, source, opts, caps)
 		if err != nil {
@@ -396,7 +408,7 @@ func splitSourceStatements(source Source, dialect string) []sourceStatement {
 }
 
 func unsupportedStatementFinding(source Source, statement sourceStatement, opts Options, keyword string, keywordOffset int) Finding {
-	line, column := sourcepos.Locate(source.SQL, statement.offset+keywordOffset)
+	line, column := source.locate(statement.offset + keywordOffset)
 	return Finding{
 		Rule:      RuleUnsupportedStatement,
 		Title:     "Unsupported SQL statement",
@@ -731,7 +743,7 @@ func parseErrorFinding(source Source, statement sourceStatement, opts Options, e
 	if at, ok := errors.AsType[*ptaherr.ParseError](err); ok {
 		offset, message = offset+at.Offset, at.Err.Error()
 	}
-	line, column := sourcepos.Locate(source.SQL, offset)
+	line, column := source.locate(offset)
 	finding := Finding{
 		Rule:      RuleParseError,
 		Title:     "SQL parse error",
@@ -779,6 +791,16 @@ func (tablePrimaryKeyRule) CheckStatement(ctx Context, stmt ast.Node) []Finding 
 	if _, defined := schemaext.DefiningKind(table.Facets); defined {
 		return nil
 	}
+	rationale := "Tables without primary keys are harder to reference, replicate, and migrate safely."
+	fix := "Add a column-level PRIMARY KEY or a table-level PRIMARY KEY constraint."
+	if described, ok := platform.Lookup(ctx.Dialect); ok && described.Lint.MergeTreeKeys {
+		engine := table.Options["ENGINE"]
+		if engine != "" && !chresolve.IsMergeTree(engine) || hasSortingKey(table.Options) {
+			return nil
+		}
+		rationale = "A MergeTree table with an empty primary key cannot use its primary index to skip ranges of rows."
+		fix = "Choose a nonempty ORDER BY expression. A PRIMARY KEY clause can select a prefix of that sorting key."
+	}
 	line, column := ctx.LineColumn(table.Name)
 	return []Finding{{
 		Rule:         RuleTableWithoutPrimaryKey,
@@ -789,9 +811,20 @@ func (tablePrimaryKeyRule) CheckStatement(ctx Context, stmt ast.Node) []Finding 
 		Column:       column,
 		Dialect:      ctx.Dialect,
 		Message:      fmt.Sprintf("table %q has no primary key", table.Name),
-		Rationale:    "Tables without primary keys are harder to reference, replicate, and migrate safely.",
-		SuggestedFix: "Add a column-level PRIMARY KEY or a table-level PRIMARY KEY constraint.",
+		Rationale:    rationale,
+		SuggestedFix: fix,
 	}}
+}
+
+// MergeTree inherits its primary key from ORDER BY only when the
+// statement omits PRIMARY KEY. An explicit empty key remains empty.
+func hasSortingKey(options map[string]string) bool {
+	key, explicit := options["PRIMARY_KEY"]
+	if !explicit {
+		key = options["ORDER_BY"]
+	}
+	compact := strings.Join(strings.Fields(key), "")
+	return compact != "" && compact != "()" && !strings.EqualFold(compact, "tuple()")
 }
 
 func createTableHasPrimaryKey(table *ast.CreateTableNode) bool {
@@ -1018,7 +1051,7 @@ func (c Context) unsupportedModeledSQLFinding(label string, offset int) Finding 
 	if offset < 0 {
 		offset = 0
 	}
-	line, column := sourcepos.Locate(c.Source.SQL, c.statement.offset+offset)
+	line, column := c.Source.locate(c.statement.offset + offset)
 	return Finding{
 		Rule:      RuleUnsupportedStatement,
 		Title:     "Unsupported SQL statement",
@@ -1069,5 +1102,5 @@ func (c Context) LineColumn(needle string) (line, column int) {
 	if idx := strings.Index(c.statement.sql, needle); idx >= 0 {
 		pos += idx
 	}
-	return sourcepos.Locate(c.Source.SQL, pos)
+	return c.Source.locate(pos)
 }

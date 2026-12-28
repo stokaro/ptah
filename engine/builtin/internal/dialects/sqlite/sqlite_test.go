@@ -230,3 +230,36 @@ func TestSQLiteRenderer_DefaultIsRenderedInTheFormItsAffinityTakes(t *testing.T)
 		})
 	}
 }
+
+func TestRenderAutoIncrementIntegerTypes(t *testing.T) {
+	for _, columnType := range []string{"INT", "BIGINT", "SMALLINT", "INTEGER", "BIGSERIAL"} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+			table := ast.NewCreateTable("items").AddColumn(ast.NewColumn("id", columnType).SetPrimary().SetAutoIncrement())
+			sql, err := builtin.RenderSQL("sqlite", table)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, `"id" INTEGER`)
+			c.Assert(sql, qt.Contains, `PRIMARY KEY AUTOINCREMENT`)
+		})
+	}
+}
+
+func TestRenderAutoIncrementPreservesIntegerSpelling(t *testing.T) {
+	c := qt.New(t)
+	table := ast.NewCreateTable("items").AddColumn(ast.NewColumn("id", "integer").SetPrimary().SetAutoIncrement())
+	sql, err := builtin.RenderSQL("sqlite", table)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, `"id" integer PRIMARY KEY AUTOINCREMENT`)
+}
+
+func TestRenderAutoIncrementRequiresInteger(t *testing.T) {
+	for _, columnType := range []string{"TEXT", "BOOLEAN", "POINT"} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+			table := ast.NewCreateTable("bad").AddColumn(ast.NewColumn("id", columnType).SetPrimary().SetAutoIncrement())
+			_, err := builtin.RenderSQL("sqlite", table)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err.Error(), qt.Contains, `AUTOINCREMENT requires an INTEGER PRIMARY KEY column`)
+		})
+	}
+}

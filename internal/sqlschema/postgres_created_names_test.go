@@ -57,6 +57,25 @@ func TestRead_PostgresCreatedConstraintNames_HappyPath(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "an added foreign key takes the server name",
+			sql:  "CREATE TABLE p (id int PRIMARY KEY); CREATE TABLE c (id int PRIMARY KEY);\nALTER TABLE c ADD COLUMN a int REFERENCES p(id);",
+			want: []string{"c_a_fkey: REFERENCES p(id)"},
+		},
+		{
+			name: "the name of an added foreign key is taken",
+			sql:  "CREATE TABLE p (id int PRIMARY KEY); CREATE TABLE c (id int, CONSTRAINT c_a_fkey CHECK (id > 0));\nALTER TABLE c ADD COLUMN a int REFERENCES p(id);",
+			want: []string{"c_a_fkey1: REFERENCES p(id)", "c_a_fkey: CHECK (id > 0)"},
+		},
+		{
+			name: "a later statement drops the added foreign key",
+			sql:  "CREATE TABLE p (id int PRIMARY KEY); CREATE TABLE c (id int);\nALTER TABLE c ADD COLUMN a int REFERENCES p(id);\nALTER TABLE c DROP CONSTRAINT c_a_fkey;",
+		},
+		{
+			name: "an explicit foreign key name stays",
+			sql:  "CREATE TABLE p (id int PRIMARY KEY); CREATE TABLE c (id int);\nALTER TABLE c ADD COLUMN a int CONSTRAINT chosen REFERENCES p(id);",
+			want: []string{"chosen: REFERENCES p(id)"},
+		},
+		{
 			name: "a UNIQUE names its INCLUDE columns",
 			sql:  "CREATE TABLE i1 (x int, y int, UNIQUE (x) INCLUDE (y));",
 			want: []string{"i1_x_y_key: UNIQUE (x) INCLUDE (y)"},

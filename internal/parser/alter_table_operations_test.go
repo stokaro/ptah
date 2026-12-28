@@ -42,6 +42,14 @@ func TestParse_AlterTableOperations_HappyPath(t *testing.T) {
 			},
 		},
 		{
+			name: "USING array followed by another operation", dialect: "postgres",
+			sql: "ALTER TABLE t ALTER COLUMN a TYPE text[] USING ARRAY[a, b], ALTER COLUMN b TYPE int USING b::int;",
+			want: []ast.AlterOperation{
+				&ast.AlterColumnOperation{ColumnName: "a", Action: ast.AlterColumnSetType, Type: "text[]", Using: "ARRAY[a, b]"},
+				&ast.AlterColumnOperation{ColumnName: "b", Action: ast.AlterColumnSetType, Type: "int", Using: "b::int"},
+			},
+		},
+		{
 			name: "TYPE and SET DATA TYPE", dialect: "postgres",
 			sql: "ALTER TABLE t ALTER COLUMN a TYPE bigint, ALTER COLUMN b SET DATA TYPE varchar(20) USING trim(b, 'x');",
 			want: []ast.AlterOperation{
@@ -197,6 +205,11 @@ func TestParse_AlterTableOperations_FailurePath(t *testing.T) {
 			name: "a collation in a type change", dialect: "postgres",
 			sql:     `ALTER TABLE t ALTER COLUMN a TYPE text COLLATE "C";`,
 			wantErr: `line \d+, column \d+: unsupported COLLATE in ALTER COLUMN a TYPE: declare the collation on the column itself`,
+		},
+		{
+			name: "second column reference in ADD COLUMN", dialect: "postgres",
+			sql:     "ALTER TABLE t ADD COLUMN a int REFERENCES p(id) REFERENCES q(id);",
+			wantErr: `line 1, column \d+: column a carries a second REFERENCES clause: .*`,
 		},
 		{
 			name: "USING with nothing after it", dialect: "postgres",

@@ -5,7 +5,7 @@
 The GORM and SQLAlchemy fixtures let an external schema provider turn framework
 models into SQL that Ptah reads through `external_schema`. Ptah executes the
 configured provider only when the caller opts in with
-`--allow-external-schema`.
+`--allow-config-exec`.
 
 ## Prerequisites
 
@@ -24,7 +24,7 @@ cd examples/orm-loaders/gorm
 go mod download
 ptah schema render \
   --config ptah.yaml \
-  --allow-external-schema \
+  --allow-config-exec \
   --dialect postgres
 ```
 

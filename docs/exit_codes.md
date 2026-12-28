@@ -41,6 +41,7 @@ says it:
 - `ptah migrations status --json`
 - `ptah migrations drift --json`
 - `ptah migrations up --json`
+- `ptah migrations down --json`
 
 The document carries an `error` object with a `message`, the sentence the
 command prints on standard error, and a `kind` from this list:
@@ -82,7 +83,8 @@ code is `2` for every kind.
 
 ## Where a Run Stopped
 
-`ptah schema apply --json` and `ptah migrations up --json` carry a `failure`
+`ptah schema apply --json`, `ptah migrations up --json` and
+`ptah migrations down --json` carry a `failure`
 object when a statement reached the database and failed, or the commit that ends
 the statements did. `error.message` can quote a row of data and ends with the
 statement, so a caller that must not publish data reads this object instead. It
@@ -102,14 +104,14 @@ holds no text from the statement or from what the server said.
 | `commit` | Present and `true` when the statements ran and the commit that ends them failed, as a deferred constraint does |
 | `sqlstate` | The SQLSTATE the server answered with |
 | `error_number` | The server's error number. It means something only on the engine that gave it: `1205` is a deadlock on SQL Server and a lock wait timeout on MySQL |
-| `version`, `version_key` | `migrations up` only: the migration that failed |
+| `version`, `version_key` | The migration that failed in `migrations up` or `migrations down` |
 
 The positions of `schema apply` count the entries of the document's `units`, so
 `units[statement - 1]` is the one that failed. One entry goes to the server as one
 request, whatever the planner merged into it or split out of it: a merged `ALTER
 TABLE` is one position, and each statement of a SQLite table rebuild is its own. A
 statement of a plan file that holds only comments is not sent and is still counted,
-because `units` lists it. The positions of `migrations up` count the statements of
+because `units` lists it. In `migrations up` and `migrations down`, positions count the statements of
 the migration's body. An executable provider's split of a body into units decides
 what its statements are.
 
@@ -140,7 +142,7 @@ These runs carry no `failure`:
   on a dev database, a transaction that could not begin. `outcome` already says
   that nothing reached the database.
 - A run that stopped at something other than a statement or that commit: a lock lost
-  after every statement succeeded, and for `migrations up` a write to the revision
+  after every statement succeeded, and for `migrations up` or `migrations down` a write to the revision
   table or a failed check.
 
 `failure` says where the run stopped, not what the database holds.
@@ -301,7 +303,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah migrations rm` | Migration deleted and the integrity file rewritten. | Not used. | Usage error, invalid directory or version, missing migration, refused because already applied without `--force`, database connection failure, or write error. |
 | `ptah inference describe` | What the specification says, printed as text or JSON. | Not used. | Usage error, no `--spec` or `--release`, an unreadable or invalid specification, an unreachable release, or a release whose specification is not the one it records. |
 | `ptah inference probe` | Every provider check passed. | One or more provider checks did not pass. | Usage error, an invalid `--format` value, no `--spec` or `--release`, an unreadable specification, or a credential reference that cannot be resolved. |
-| `ptah inference plan` | Plan printed, including a plan that is blocked. | Not used. | Usage error, connection failure, specification failure, schema-read failure, or a record that could not be left where `--publish-evidence` or `--evidence-file` named. |
+| `ptah inference plan` | Plan printed with no blockers. | Not used. | A blocked plan still prints and Ptah publishes or writes the requested record before it exits with `2`. A usage, connection, specification, schema read or record failure also exits with `2`. |
 | `ptah inference prepare` | Target column, run state and outbox created, or already there. | Not used. | Usage error, connection failure, specification failure, or a create failure. |
 | `ptah inference backfill` | Source embedded into the generation, or the run resumed and finished. | Not used. | Usage error, connection failure, lease loss, provider failure, or target write failure. |
 | `ptah inference catchup` | Source changes processed into the generation. | Not used. | Usage error, connection failure, a consistency mode that records no boundary, provider failure, or target write failure. |

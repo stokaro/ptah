@@ -141,25 +141,22 @@ func takenBy(name string) string {
 // WriteFile writes the one selected file's exact bytes to a new file at out,
 // and returns its absolute path.
 func WriteFile(files []sourcecontent.File, out string) (string, error) {
+	return writeFile(files, out, create)
+}
+
+func writeFile(files []sourcecontent.File, out string, write func(*os.Root, string, []byte) error) (string, error) {
 	if len(files) != 1 {
 		return "", fmt.Errorf("a schema pull selects one file, and %d arrived", len(files))
 	}
-	output, err := absent(out)
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
-		return "", fmt.Errorf("create the output's directory: %w", err)
-	}
-	root, err := os.OpenRoot(filepath.Dir(output))
-	if err != nil {
-		return "", fmt.Errorf("open the output's directory: %w", err)
-	}
-	defer func() { _ = root.Close() }()
-	if err := create(root, filepath.Base(output), files[0].Data); err != nil {
-		return "", err
-	}
-	return output, nil
+	// Only the requested output name matters. The remote path never selects
+	// a location on disk for this single file.
+	staged := []sourcecontent.File{{Path: "schema", Data: files[0].Data}}
+	return stageOutput(staged, out, write, func(staging, output string) error {
+		if err := fsdurable.MoveFileNoReplace(filepath.Join(staging, "schema"), output); err != nil {
+			return fmt.Errorf("install the output file: %w", err)
+		}
+		return nil
+	})
 }
 
 // WriteDirectory writes the selected files under a new directory at out, at
@@ -169,7 +166,16 @@ func WriteDirectory(files []sourcecontent.File, out string) (string, error) {
 	return writeDirectory(files, out, create)
 }
 
-func writeDirectory(files []sourcecontent.File, out string, write func(*os.Root, string, []byte) error) (written string, err error) {
+func writeDirectory(files []sourcecontent.File, out string, write func(*os.Root, string, []byte) error) (string, error) {
+	return stageOutput(files, out, write, func(staging, output string) error {
+		if err := fsdurable.MoveDirNoReplace(staging, output); err != nil {
+			return fmt.Errorf("install the output directory: %w", err)
+		}
+		return nil
+	})
+}
+
+func stageOutput(files []sourcecontent.File, out string, write func(*os.Root, string, []byte) error, install func(string, string) error) (string, error) {
 	output, err := absent(out)
 	if err != nil {
 		return "", err
@@ -194,8 +200,8 @@ func writeDirectory(files []sourcecontent.File, out string, write func(*os.Root,
 	if err := root.Close(); err != nil {
 		return "", fmt.Errorf("close the staging directory: %w", err)
 	}
-	if err := fsdurable.MoveDirNoReplace(staging, output); err != nil {
-		return "", fmt.Errorf("install the output directory: %w", err)
+	if err := install(staging, output); err != nil {
+		return "", err
 	}
 	return output, nil
 }

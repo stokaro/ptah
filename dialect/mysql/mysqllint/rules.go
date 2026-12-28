@@ -89,7 +89,7 @@ func mysqlRules() []lintkit.Rule {
 				Targets:  []string{"mysql", "mariadb"},
 			},
 			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-				if !lintkit.IsAlterTable(stmt.Words) || !scanAddIndexKind(stmt.Words, "FULLTEXT") {
+				if !scanAddIndexKind(stmt.Words, "FULLTEXT") {
 					return false, ""
 				}
 				return true, "adding a FULLTEXT index can rebuild the table and block writes on MySQL/MariaDB; use an online-DDL strategy for populated tables"
@@ -103,7 +103,7 @@ func mysqlRules() []lintkit.Rule {
 				Targets:  []string{"mysql", "mariadb"},
 			},
 			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-				if !lintkit.IsAlterTable(stmt.Words) || !scanAddIndexKind(stmt.Words, "SPATIAL") {
+				if !scanAddIndexKind(stmt.Words, "SPATIAL") {
 					return false, ""
 				}
 				return true, "adding a SPATIAL index can rebuild the table and block writes on MySQL/MariaDB; use an online-DDL strategy for populated tables"
@@ -126,7 +126,7 @@ func scanConvertCharset(w []string) bool {
 }
 
 func scanAddColumnNotNullWithoutDefault(w []string) bool {
-	return len(lintkit.NonNullableAddedColumnSubjects(w, w)) > 0
+	return len(lintkit.NonNullableAddedColumnSubjects(w, w, false)) > 0
 }
 
 // scanInlineColumnReference reports a column-level REFERENCES clause in either
@@ -199,8 +199,8 @@ func inlineReferenceElement(w []string, start, end int) bool {
 }
 
 func scanAddColumnInlineReference(w []string) bool {
-	for _, i := range lintkit.ClauseStarts(w) {
-		if lintkit.InlineConstraints(w, i).References {
+	for _, column := range lintkit.AddedColumns(w, false) {
+		if column.Constraints(w).References {
 			return true
 		}
 	}
@@ -208,10 +208,12 @@ func scanAddColumnInlineReference(w []string) bool {
 }
 
 func scanAddCheckConstraint(w []string) bool {
-	return lintkit.AnyAlterClause(w, func(clause []string) bool {
-		inline := lintkit.InlineConstraints(clause, 0)
-		return inline.DefaultValue && inline.Check || lintkit.AddsCheckConstraint(clause)
-	})
+	for _, column := range lintkit.AddedColumns(w, false) {
+		if inline := column.Constraints(w); inline.DefaultValue && inline.Check {
+			return true
+		}
+	}
+	return lintkit.AnyAlterClause(w, lintkit.AddsCheckConstraint)
 }
 
 func scanAddForeignKey(w []string) bool {
@@ -219,16 +221,15 @@ func scanAddForeignKey(w []string) bool {
 }
 
 func scanAddIndexKind(w []string, kind string) bool {
-	for _, i := range lintkit.ClauseStarts(w) {
-		clause := w[i:lintkit.ClauseEnd(w, i)]
-		if !lintkit.HasWordPrefix(clause, "ADD") || !slices.Contains(clause, kind) {
-			continue
-		}
-		if slices.Contains(clause, "INDEX") || slices.Contains(clause, "KEY") {
-			return true
-		}
+	if lintkit.HasWordPrefix(w, "CREATE", kind, "INDEX") {
+		return true
 	}
-	return false
+	if !lintkit.IsAlterTable(w) {
+		return false
+	}
+	return lintkit.AnyAlterClause(w, func(clause []string) bool {
+		return lintkit.HasWordPrefix(clause, "ADD", kind) && slices.Contains(clause, "(")
+	})
 }
 
 // scanPinnedOnlineDDL reports whether an ALTER TABLE statement pins a
@@ -237,23 +238,6 @@ func scanAddIndexKind(w []string, kind string) bool {
 // rebuild, so the lock hazard cannot occur. The = is optional in the MySQL
 // grammar.
 func scanPinnedOnlineDDL(w []string) bool {
-	for _, i := range lintkit.ClauseStarts(w) {
-		if i >= len(w) || (w[i] != "ALGORITHM" && w[i] != "LOCK") {
-			continue
-		}
-		j := i + 1
-		if j < len(w) && w[j] == "=" {
-			j++
-		}
-		if j >= len(w) {
-			continue
-		}
-		if w[i] == "ALGORITHM" && (w[j] == "INPLACE" || w[j] == "INSTANT") {
-			return true
-		}
-		if w[i] == "LOCK" && w[j] == "NONE" {
-			return true
-		}
-	}
-	return false
+	algorithm, lock := alterOnlineOptions(w)
+	return algorithm == "INPLACE" || algorithm == "INSTANT" || lock == "NONE"
 }

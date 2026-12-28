@@ -18,8 +18,9 @@ go run ./cmd/ptah schema render --schema-file schema.yaml --dialect postgres
 `--schema-file` accepts `.yaml`, `.yml`, `.hcl`, `.sql`, and `.dbml` files and is
 repeatable. It can be combined with repeatable `--root-dir` values; Ptah merges
 all inputs into one desired schema, deduplicates identical named objects, and
-rejects conflicting definitions. If `--dialect` is omitted, Ptah renders every
-supported dialect. This page documents Ptah's YAML format only.
+rejects conflicting definitions. Without `--dialect`, Ptah tries every supported dialect.
+If one target refuses the schema, the command prints no SQL. Select
+`--dialect postgres` for the examples below. ClickHouse refuses `SERIAL`.
 
 The keys below that declare a YDB object or setting are claimed by the YDB
 provider, stokaro/ptah-ydb-plugin. Ptah reads them only when a command selects
@@ -43,6 +44,7 @@ tables:
         type: VARCHAR(255)
         not_null: true
         unique: true
+      deleted_at: {type: TIMESTAMPTZ}
       email_lc:
         type: TEXT
         generated: lower(email)
@@ -55,7 +57,7 @@ tables:
         where: deleted_at IS NULL
 ```
 
-This is equivalent to:
+The equivalent Go model uses `time.Time` from the standard library.
 
 ```go
 //ptah:schema:table name="users"
@@ -65,6 +67,9 @@ type User struct {
 
     //ptah:schema:field name="email" type="VARCHAR(255)" not_null="true" unique="true"
     Email string
+
+    //ptah:schema:field name="deleted_at" type="TIMESTAMPTZ"
+    DeletedAt *time.Time
 
     //ptah:schema:field name="email_lc" type="TEXT" generated="lower(email)" stored="true"
     EmailLC string
@@ -81,6 +86,10 @@ type User struct {
 
 Top-level objects are maps. Their keys are used as default object names when a
 `name` field is not provided.
+
+For this PostgreSQL example, create the role `app_owner` before you
+apply the schema. Use an account that can set default privileges for
+that role, create roles and install `pg_trgm`.
 
 ```yaml
 enums:
@@ -150,6 +159,7 @@ tables:
         platform:
           mysql:
             type: VARCHAR(191)
+      deleted_at: {type: TIMESTAMPTZ}
       email_lc:
         type: TEXT
         generated: lower(email)
@@ -180,6 +190,7 @@ Each entry under `tables` declares one table.
 
 | Key | Meaning |
 |---|---|
+| `schema` | Database schema that contains the table. |
 | `name` | Database table name. Defaults to the map key. |
 | `struct_name` | Internal goschema owner name. Defaults to the map key. |
 | `api_name` | Shared OpenAPI, GraphQL, and Protobuf table-name fallback. |
@@ -189,6 +200,7 @@ Each entry under `tables` declares one table.
 | `engine` | Table engine value used by dialects that support it. |
 | `comment` | Table comment. |
 | `primary_key` | Table-level primary key column list. Scalar comma-separated values and YAML sequences are both accepted. |
+| `primary_key_without_overlaps` | On PostgreSQL 18, set to `true` for `WITHOUT OVERLAPS` on the last column of `primary_key`. |
 | `checks` | Table-level check expressions. |
 | `custom_sql` | Custom SQL attached to the table. |
 | `columns` / `fields` | Ordered column map. Use one or the other; duplicate names across both are rejected. |
@@ -218,6 +230,7 @@ Columns support the same information as field annotations:
 | `api_type` | Contract-only type override shared by all three export targets. It must name a type Ptah maps or a declared enum. |
 | `api_expose` | Contract exposure: `read`, `write`, `read-write`, or `none`. |
 | `type` | SQL type or enum type name. |
+| `collate` | Collation for the column. |
 | `nullable` | Explicit nullability. Columns are nullable by default. |
 | `not_null` | Marks the column `NOT NULL`. |
 | `primary` | Marks the column as a primary key. |
@@ -370,8 +383,21 @@ Supported `type` values are `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY` and `CHECK`.
 |---|---|
 | `PRIMARY KEY` | `columns` |
 | `UNIQUE` | `columns` |
-| `FOREIGN KEY` | `columns`, `foreign_table`, `foreign_column` |
+| `FOREIGN KEY` | `columns`, `foreign_table` and either `foreign_column` or `foreign_columns` |
 | `CHECK` | `check` |
+
+Use `foreign_column` for one referenced column. For a composite foreign
+key, use `foreign_columns` with one name for each local column, in the same
+order. For example, combine `columns: [tenant_id, user_id]` with
+`foreign_table: users` and `foreign_columns: [tenant_id, id]`. Set
+`on_delete` and `on_update` to specify referential actions.
+
+A constraint can specify `name` and `comment`. PostgreSQL 18 accepts
+`without_overlaps: true` on a primary or unique key ending in a range or
+multirange column, and `period: true` on a foreign key to mark the last
+column on both sides. Both forms require at least two columns. A temporal
+foreign key only supports `NO ACTION`. On SQL Server, `disabled: true`
+keeps a named check or foreign key without enforcing it.
 
 Top-level constraints also require `table`. The table is one the schema
 declares, in this file or in another source of the same command, and it is
@@ -456,32 +482,40 @@ such as `EXECUTE` on functions from `PUBLIC`.
 
 ## Schema Objects
 
-YAML input supports these schema objects. Extensions, functions, RLS and
-default privileges are PostgreSQL-specific. Roles and grants render on the
-PostgreSQL family, ClickHouse and YDB, where a role is a user or a group.
-Materialized views also render on ClickHouse; views and triggers are also
-rendered for MySQL/MariaDB with dialect-specific trigger bodies.
+Extensions and default privileges use PostgreSQL syntax. Functions
+render on the PostgreSQL family, MySQL, MariaDB and SQL Server. Roles
+and grants also render on Oracle, ClickHouse and YDB, where a role
+represents a user or group. Use a body that matches the target for a
+function, view or trigger.
 
+- `enums` maps names to lists of values, such as `[active, suspended]`.
+  To add a comment, use a mapping with `values` and `comment` instead.
 - `extensions`: `name`, `schema`, `if_not_exists`, `version`, `comment`
 - `functions`: `name`, `params` or `parameters`, `returns`, `language`,
-  `security`, `volatility`, `body`, `comment`
-- `views`: `name`, `body`, `with_check`, `options`, `owner`, `comment`.
+  `security`, `volatility`, `settings`, `body`, `comment`
+- `views`: `name`, `body`, `with_check`, `security`, `options`, `owner`,
+  `comment`. On MySQL and MariaDB, `security` takes `DEFINER` or `INVOKER`.
   `with_check` is the view's check option: `true` or `cascaded` for `WITH CHECK
   OPTION`, `local` for `WITH LOCAL CHECK OPTION`, `false` for none. `options`
   is a list of PostgreSQL view options, each `name=value`, such as
   `security_invoker=true`. `owner` is the role that owns the view on the
   PostgreSQL family; without it the owner is not managed.
-- `matviews`: `name`, `body`, `options`, `owner`, `comment`. `options` is a
+- `matviews` or `materialized_views`: `name`, `body`, `options`, `owner`,
+  `comment` and `refresh` on ClickHouse. `options` is a
   list of PostgreSQL storage parameters, such as `fillfactor=70`, and `owner`
   is the role that owns the materialized view, as for `views`.
-- `triggers`: `name`, `table`, `timing`, `event`, `for`, `body`, `comment`
+- `triggers`: `name`, `table`, `timing`, `event`, `for`, `when`, `old_table`,
+  `new_table`, `body`, `comment`
 - `rls_enabled_tables` or `rls_enabled`: map of tables with optional `table`,
   `struct_name`, `comment` and `dialects`
-- `rls_policies`: `name`, `table`, `for`, `to`, `using`, `with_check`,
-  `comment` and `dialects`. Without `dialects`, or scoped to PostgreSQL,
-  CockroachDB and YugabyteDB, an entry is PostgreSQL row-level security and
-  is refused on any other target; scoped to SQL Server or ClickHouse it is
-  that target's policy. A scope naming both families is refused.
+- `rls_policies`: `name`, `table`, `as`, `for`, `to`, `using`, `with_check`,
+  `comment` and `dialects`. Unscoped policies and those scoped to the
+  PostgreSQL family declare PostgreSQL row-level security. A YAML schema
+  cannot declare a SQL Server security policy. With `dialects: sqlserver`,
+  rendering warns and skips the policy, leaving the rows unfiltered.
+  Use the Go annotation `//ptah:schema:rls:policy` for SQL Server.
+- `row_policies` declares ClickHouse row policies. A ClickHouse entry under
+  `rls_policies` is refused. See [ClickHouse row policies](site/src/content/docs/databases/clickhouse.mdx#row-policies).
 - `roles`: `name`, `login`, `password`, `superuser`, `create_db`,
   `create_role`, `inherit`, `replication`, `comment`, on PostgreSQL `settings`
   and `reset_settings`, `member_of` and on YDB `group`. `member_of` lists the
@@ -501,6 +535,8 @@ rendered for MySQL/MariaDB with dialect-specific trigger bodies.
   `on_external_data_source`, `on_external_table`, `on_async_replication`,
   `on_transfer`, `on_streaming_query`, `on_resource_pool` (YDB),
   `with_option`, `comment`
+- `revokes`: `role`, `privilege` or `privileges`, one target as for a
+  grant, and `comment`. List the privileges the role must not hold.
 - `default_privileges`: `for_role`, `schema`, `object_type`, `grantee`,
   `privileges`, `grantable`, `comment`, `dialects`
 - `topics` (YDB only): `name`, `schema`, `min_active_partitions`,
@@ -539,29 +575,21 @@ rendered for MySQL/MariaDB with dialect-specific trigger bodies.
   `schema`, `data_source`, `location`, `columns` (each a `name`, a `type` and
   `not_null`) and `options`.
 
-`matviews` accepts no refresh strategy. Ptah does not refresh materialized
-views: one is populated when it is created, a changed body is reconciled as a
-drop and a create that populates it again, and it goes stale only when its
-source data changes, which schema reconciliation cannot observe. A `matviews`
-entry that declares `refresh_strategy` is refused while the document is parsed,
-with the reason, on every dialect and whether or not a target has been chosen.
-Refresh from your own scheduler. See [Materialized View Refresh](#materialized-view-refresh).
+Functions, views, materialized views, triggers, row-level security
+policies, roles, grants and revokes also accept `struct_name`.
 
 ## Materialized View Refresh
 
-A refresh is an operation, not schema state, so Ptah neither declares nor
-performs one. What that means per family:
+PostgreSQL, CockroachDB and YugabyteDB treat `REFRESH MATERIALIZED VIEW`
+as an operation. Run it from your own scheduler. Ptah does not run it
+during schema reconciliation. The YAML parser refuses `refresh_strategy`
+on every dialect.
 
-- PostgreSQL, CockroachDB, YugabyteDB: `REFRESH MATERIALIZED VIEW` is a
-  statement someone runs, `CONCURRENTLY` is an option of that statement, and no
-  catalog records a refresh policy. Ptah emits no such statement and reads
-  back no such policy.
-- ClickHouse: a materialized view maintains itself from inserts into its source.
-  ClickHouse also has a scheduled form, `REFRESH EVERY|AFTER ...`, which the
-  server owns and records. It is a ClickHouse setting of the view, declared
-  with the Go annotation's `refresh` attribute. A YAML schema cannot state it,
-  so Ptah keeps whatever schedule the server holds for a view the YAML schema
-  declares, and plans no change to it.
+ClickHouse stores a schedule as part of the view. A `matviews` entry
+can specify `refresh: EVERY 1 HOUR`, for example. Omitting `refresh`
+or setting `refresh: ""` requests a view without a schedule. **Removing
+an existing schedule replaces the view and discards its stored rows.**
+See [ClickHouse materialized views](site/src/content/docs/databases/clickhouse.mdx#views-and-materialized-views).
 
 ## Validation
 

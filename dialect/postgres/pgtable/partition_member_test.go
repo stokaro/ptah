@@ -92,6 +92,11 @@ func TestPartitionBoundKey_FoldsSpellingAndKeepsValues(t *testing.T) {
 		name, a, b string
 		same       bool
 	}{
+		{name: "list order", a: "FOR VALUES IN ('a','b')", b: "FOR VALUES IN ('b','a')", same: true},
+		{name: "commas inside values", a: "FOR VALUES IN ('a,b', f(1,2), ARRAY[3,4])", b: "for values in (ARRAY[3,4], F(1, 2), 'a,b')", same: true},
+		{name: "function argument order", a: "FOR VALUES IN (f(1,2), 3)", b: "FOR VALUES IN (f(2,1), 3)"},
+		{name: "added value", a: "FOR VALUES IN (1, 2)", b: "FOR VALUES IN (2, 1, 3)"},
+		{name: "range order", a: "FOR VALUES FROM (1,2) TO (3,4)", b: "FOR VALUES FROM (2,1) TO (3,4)"},
 		{name: "keyword case", a: "FOR VALUES WITH (MODULUS 2, REMAINDER 0)", b: "FOR VALUES WITH (modulus 2, remainder 0)", same: true},
 		{name: "whitespace", a: "FOR VALUES IN ('a','b')", b: "FOR VALUES IN ('a', 'b')", same: true},
 		{name: "minvalue", a: "FOR VALUES FROM (minvalue) TO (1)", b: "FOR VALUES FROM (MINVALUE) TO (1)", same: true},

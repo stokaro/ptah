@@ -148,14 +148,16 @@ var migrationRuleMeta = map[string]ruleMeta{
 		NativeOnly: true,
 	},
 	"rollout/drop-table": {
-		Summary: "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
-		YDB:     YDBApplies,
-		YDBNote: "`DROP TABLE`",
+		NativeOnly: true,
+		Summary:    "dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate",
+		YDB:        YDBApplies,
+		YDBNote:    "`DROP TABLE`",
 	},
 	"rollout/drop-column": {
-		Summary: "dropping a column retires a name deployed clients still select and insert, whether or not the column held rows",
-		YDB:     YDBApplies,
-		YDBNote: "`ALTER TABLE ... DROP COLUMN`",
+		NativeOnly: true,
+		Summary:    "dropping a column retires a name deployed clients still select and insert, whether or not the column held rows",
+		YDB:        YDBApplies,
+		YDBNote:    "`ALTER TABLE ... DROP COLUMN`",
 	},
 	"locking/partitioned-index": {
 		Summary: "an index on a partitioned table locks the parent and every partition at once, and CONCURRENTLY is refused there",
@@ -396,6 +398,9 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"transaction/add-enum-value": {
 		Summary: "ALTER TYPE ... ADD VALUE cannot run inside a transaction before PostgreSQL 12, and the value stays unusable in the same transaction after it",
+	},
+	"transaction/requires-autocommit": {
+		Summary: "PostgreSQL refuses this statement inside a transaction block, including VACUUM and REINDEX CONCURRENTLY",
 	},
 	"transaction/concurrent-index": {
 		Summary: "CONCURRENTLY cannot run inside the migration's transaction",

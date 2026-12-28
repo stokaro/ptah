@@ -361,7 +361,35 @@ func rewrite(tokens []token, i int) (out []token, last int) {
 		return parenthesized("Decimal", tokens[i+2], punct(","), number("0")), i + 3
 	case decimalPrecision[tok.text] != "" && hasSingleNumber(tokens, i+1):
 		return parenthesized("Decimal", number(decimalPrecision[tok.text]), punct(","), tokens[i+2]), i + 3
-	case (tok.text == "Enum" || tok.text == "Enum8" || tok.text == "Enum16") && hasArgs:
+	case hasArgs:
+		return rewriteParameters(tokens, i)
+	}
+	return []token{tok}, i
+}
+
+// rewriteParameters normalizes explicit type arguments. For unrecognized
+// parameter lists, consume only the name so nested types are still read.
+func rewriteParameters(tokens []token, i int) (out []token, last int) {
+	tok := tokens[i]
+	switch tok.text {
+	case "Dynamic":
+		if i+5 < len(tokens) &&
+			tokens[i+2].kind == wordToken && tokens[i+2].text == "max_types" &&
+			tokens[i+3].is("=") && tokens[i+4].kind == numberToken && tokens[i+4].text == "32" && tokens[i+5].is(")") {
+			return []token{tok}, i + 5
+		}
+	case "Variant":
+		if end := closingParen(tokens, i+1); end > 0 {
+			members := splitArguments(tokens[i+2 : end])
+			// The catalog orders alternatives by their stored type names.
+			// Resolve aliases and nested types before sorting.
+			for j, member := range members {
+				members[j] = canonicalTokens(member)
+			}
+			slices.SortFunc(members, func(a, b []token) int { return strings.Compare(join(a), join(b)) })
+			return parenthesized("Variant", slices.Concat(separated(members)...)...), end
+		}
+	case "Enum", "Enum8", "Enum16":
 		if enum, end, ok := canonicalEnum(tokens, i); ok {
 			return enum, end
 		}

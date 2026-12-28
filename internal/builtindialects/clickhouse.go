@@ -164,6 +164,7 @@ func clickHouse() descriptor.Dialect {
 				"stays unfinished while the column is already declared non-Nullable, so every read of the table fails with the same " +
 				"error until the mutation is killed and the column modified back to Nullable; a DEFAULT in the clause does not rescue the NULL",
 			NotNullByType: true,
+			MergeTreeKeys: true,
 			// The change runs on every server of the cluster.
 			AlterTableOptions: []string{"ON CLUSTER ?"},
 		},
@@ -416,7 +417,7 @@ func clickHouse() descriptor.Dialect {
 			// creates other.t, and a database is the model's schema.
 			// ClickHouse 26.11 takes CREATE VIEW IF NOT EXISTS, and skips it
 			// over a table or a materialized view.
-			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true},
+			Statements: descriptor.StatementGrammar{EngineArguments: true, UseSelectsDatabase: true, ViewIfNotExists: true, RoleIfNotExists: true},
 			Forms:      clickHouseStatementForms(),
 		},
 

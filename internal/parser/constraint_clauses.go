@@ -223,6 +223,8 @@ func applyColumnEnforcement(
 	switch {
 	case last.foreignKey:
 		column.ForeignKey.NotEnforced = enforced.notEnforced
+	case last.onTable && last.key == foreignKeyElement:
+		table.Constraints[len(table.Constraints)-1].Reference.NotEnforced = enforced.notEnforced
 	case last.onTable && last.key == checkElement:
 		table.Constraints[len(table.Constraints)-1].NotEnforced = enforced.notEnforced
 	default:

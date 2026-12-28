@@ -58,7 +58,7 @@ func TestTypedPrimaryKeyIntentControlsInheritance(t *testing.T) {
 	}{
 		{"omitted", chschema.Setting{}, "ORDER BY (tenant, id)", false},
 		{"default", chschema.Setting{State: chschema.Default}, "ORDER BY (tenant, id)", false},
-		{"explicit empty", chschema.Setting{State: chschema.Explicit}, "PRIMARY KEY (tuple())", true},
+		{"explicit empty", chschema.Setting{State: chschema.Explicit}, "PRIMARY KEY tuple()", true},
 		{"explicit prefix", chschema.Setting{State: chschema.Explicit, Value: "tenant"}, "PRIMARY KEY (tenant)", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -80,7 +80,7 @@ func TestTypedSortKeyIntentControlsCommonKeyFallback(t *testing.T) {
 	}{
 		{"omitted", chschema.Setting{}, "ORDER BY (`id`)"},
 		{"default", chschema.Setting{State: chschema.Default}, "ORDER BY (`id`)"},
-		{"explicit empty", chschema.Setting{State: chschema.Explicit}, "ORDER BY (tuple())"},
+		{"explicit empty", chschema.Setting{State: chschema.Explicit}, "ORDER BY tuple()"},
 		{"explicit order", chschema.Setting{State: chschema.Explicit, Value: "tenant, id"}, "ORDER BY (tenant, id)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

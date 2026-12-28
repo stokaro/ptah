@@ -46,19 +46,27 @@ func Locate(text string, offset int) (line, column int) {
 // offsets are found without reading the text again for each. A line ends at
 // LF, at CRLF or at a lone CR, as [Locate] counts them.
 type Lines struct {
-	length int
+	text   string
 	starts []int
 }
 
 // NewLines indexes the lines of text.
 func NewLines(text string) Lines {
-	lines := Lines{length: len(text), starts: []int{0}}
+	lines := Lines{text: text, starts: []int{0}}
 	for i := range len(text) {
 		if ch := text[i]; ch == '\n' || ch == '\r' && !strings.HasPrefix(text[i+1:], "\n") {
 			lines.starts = append(lines.starts, i+1)
 		}
 	}
 	return lines
+}
+
+// Locate returns the line and character column of an offset, as [Locate]
+// does. Only the part of the current line before offset needs decoding.
+func (l Lines) Locate(offset int) (line, column int) {
+	line, byteColumn := l.LocateBytes(offset)
+	start := l.starts[line-1]
+	return line, utf8.RuneCountInString(l.text[start:start+byteColumn-1]) + 1
 }
 
 // LocateBytes returns the 1-based line of offset, counted as [Locate] counts
@@ -68,7 +76,7 @@ func NewLines(text string) Lines {
 // where a multi-byte character comes before it. An offset before the text is
 // its start, and one past it is its end.
 func (l Lines) LocateBytes(offset int) (line, column int) {
-	offset = max(0, min(offset, l.length))
+	offset = max(0, min(offset, len(l.text)))
 	line, _ = slices.BinarySearch(l.starts, offset+1)
 	return line, offset - l.starts[line-1] + 1
 }

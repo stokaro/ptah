@@ -828,23 +828,10 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	}
 	rules = owners.bind(rules, opts.Dialect)
 
-	var findings []Finding
-	for i := range files {
-		if !files[i].Selected {
-			continue
-		}
-		file := cloneFile(files[i])
-		findings = append(findings, fileFindings(&file, opts, rules, scope)...)
+	findings, err := findingsForFiles(ctx, files, opts, rules, scope)
+	if err != nil {
+		return Analysis{}, err
 	}
-	sort.SliceStable(findings, func(i, j int) bool {
-		if findings[i].File != findings[j].File {
-			return findings[i].File < findings[j].File
-		}
-		if findings[i].Line != findings[j].Line {
-			return findings[i].Line < findings[j].Line
-		}
-		return findings[i].Rule < findings[j].Rule
-	})
 
 	analyzed := analyzedFiles(files)
 	requests, requestVersions := extensionRequests(analyzed, opts, rules)
@@ -1483,4 +1470,29 @@ func orderKeysOf(fsys fs.FS, format migrationfile.DirFormat) map[string]int64 {
 		keys[file.Path] = file.OrderKey
 	}
 	return keys
+}
+
+func findingsForFiles(ctx context.Context, files []File, opts Options, rules []Rule, scope schemaScope) ([]Finding, error) {
+	var findings []Finding
+	for i := range files {
+		if !files[i].Selected {
+			continue
+		}
+		file := cloneFile(files[i])
+		findings = append(findings, fileFindings(ctx, &file, opts, rules, scope)...)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	sort.SliceStable(findings, func(i, j int) bool {
+		if findings[i].File != findings[j].File {
+			return findings[i].File < findings[j].File
+		}
+		if findings[i].Line != findings[j].Line {
+			return findings[i].Line < findings[j].Line
+		}
+		return findings[i].Rule < findings[j].Rule
+	})
+
+	return findings, nil
 }

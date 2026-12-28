@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/dialect/clickhouse/internal/chindex"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/lexer"
@@ -108,9 +110,8 @@ func otherElement(element string) int {
 	})
 }
 
-// sameOtherElement compares an index by its parts, a missing GRANULARITY as the
-// 1 the server stores for it, a constraint by its name and its condition, and a
-// projection by its tokens.
+// sameOtherElement compares an index with its type's default granularity,
+// a constraint by its name and condition, and a projection by its tokens.
 func sameOtherElement(declared, held string) bool {
 	if want, readWant := readListIndex(declared); readWant {
 		have, readHave := readListIndex(held)
@@ -156,11 +157,13 @@ func readListIndex(element string) (listIndex, bool) {
 	}
 	index := listIndex{
 		name: spelledName(tokens[1]), expression: element[tokens[2].Start:tokens[typed-1].End],
-		indexType: element[tokens[typed+1].Start:], granularity: "1",
+		indexType: element[tokens[typed+1].Start:],
 	}
 	if last := len(tokens) - 1; last > typed+2 && tokens[last-1].MatchIdentifierValue("GRANULARITY") {
 		index.indexType = element[tokens[typed+1].Start:tokens[last-2].End]
 		index.granularity = tokens[last].Value
+	} else {
+		index.granularity = strconv.FormatUint(chindex.Granularity(index.indexType), 10)
 	}
 	return index, true
 }

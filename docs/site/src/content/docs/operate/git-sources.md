@@ -32,6 +32,10 @@ so what a pull reports here is what the operator binds a plan to.
 
 ## Pull a schema file
 
+Ptah writes the file in a temporary directory beside `--out`. A failed
+write leaves the output path free for a retry. If another process creates
+the destination first, Ptah refuses to overwrite it.
+
 ```sh
 ptah schema pull git+https://git.example.com/acme/app.git \
   --branch main --path db/schema.hcl --out schema.hcl

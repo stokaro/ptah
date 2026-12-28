@@ -32,7 +32,7 @@ func commentedConstraintCatalog(comment string) dbtest.QueryHandler {
 					"deferrable", "deferred", "check_clause", "definition", "comment", "referenced_index",
 				},
 				Rows: [][]driver.Value{{
-					"public", "orders", "ck_total", "CHECK", "total", "", "", "", "", "",
+					"public", "orders", "ck_total", "CHECK", `["total"]`, "", "", "", "", "",
 					false, false, "total > 0", "CHECK ((total > 0))", comment, "",
 				}},
 			}, nil

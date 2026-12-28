@@ -73,9 +73,12 @@ func WithoutTupleGroups(expression, scheme string, lexing lexer.Options) string 
 		}
 		var out strings.Builder
 		at := 0
-		// The groups of one pass never nest: a group that holds such a
-		// group holds no comma of its own.
+		// A tuple item can contain a grouped tuple. The outer rewrite
+		// copies the whole item, so leave its group for the next pass.
 		for _, group := range groups {
+			if group.open.Start < at {
+				continue
+			}
 			out.WriteString(expression[at:group.open.Start])
 			out.WriteString(expression[group.open.End:group.close.Start])
 			at = group.close.End

@@ -61,14 +61,15 @@ before executing it.
 
 ## What it costs
 
-The live database is the only record of what happened. Run `ptah migrations
-status` against a database changed this way and it reports `Current Version: 0`
-and `Applied Migrations: 0`, whatever the schema now holds. No migration wrote a
-revision row. Rolling back means computing a new difference toward the schema
-you want back, rather than replaying a committed down file.
+A direct apply writes no migration history and creates no down files.
+To roll back, compute a new difference toward the schema you want back.
 
-Three surfaces stand in for that history, and they are the whole of the audit
-trail:
+By default, `ptah schema apply` records each run in `ptah_schema_apply_log`
+in the target database. The [apply log](../apply-log/) shows who ran a plan,
+how it ended and where it stopped. To disable it, set `schema_apply.log`
+to `false` in `ptah.yaml`.
+
+You can also review a change before applying it and check the result later.
 
 - `--dry-run` prints the SQL and changes nothing.
 - A saved plan file records a fingerprint of the state it was computed against,

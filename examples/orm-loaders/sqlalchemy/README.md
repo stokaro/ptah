@@ -12,11 +12,11 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install --requirement requirements.lock.txt
 ptah schema render \
   --config ptah.yaml \
-  --allow-external-schema \
+  --allow-config-exec \
   --dialect postgres
 ```
 
-`--allow-external-schema` is required because the configuration executes a
+`--allow-config-exec` is required because the configuration executes a
 local program. Review `ptah.yaml` before opting in.
 
 The rendered schema contains:

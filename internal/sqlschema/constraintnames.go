@@ -267,6 +267,16 @@ func isForeignKey(constraint schemamodel.Constraint) bool {
 	return strings.EqualFold(constraint.Type, "FOREIGN KEY")
 }
 
+// nameAddedColumnReference uses the same namespace as ADD FOREIGN KEY.
+// A later DROP or COMMENT can name the key the server derives.
+func nameAddedColumnReference(field *schemamodel.Field, target alterTarget) {
+	if field.Foreign == "" || field.ForeignKeyName != "" || !namesConstraintsLikePostgres(target.sourcePlatform) {
+		return
+	}
+	schema, table := splitQualifiedTable(target.qualified)
+	field.ForeignKeyName = claimDerivedName(table, []string{field.Name}, foreignKeyLabel, constraintNamesInSchema(target.databases, schema))
+}
+
 // nameAddedColumnCheck names the unnamed CHECK a column added by ALTER TABLE
 // carries, by the rule [nameCreatedConstraints] follows. columns are the table's
 // columns with the added one among them: `ALTER TABLE t ADD COLUMN d int CHECK

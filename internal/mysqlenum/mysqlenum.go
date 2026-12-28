@@ -150,14 +150,14 @@ func literals(columnType, keyword string) (values []string, attributes string) {
 	if len(columnType) < len(keyword) || !strings.EqualFold(columnType[:len(keyword)], keyword) {
 		return nil, ""
 	}
-	body, ok := strings.CutPrefix(strings.TrimLeft(columnType[len(keyword):], " "), "(")
+	body, ok := strings.CutPrefix(strings.TrimLeft(columnType[len(keyword):], " \t\n\r\v\f"), "(")
 	if !ok {
 		return nil, ""
 	}
 	lexing := dialectlexer.Options(platform.MySQL)
 	for i := 0; i < len(body); i++ {
 		switch quote := body[i]; quote {
-		case ' ', ',':
+		case ' ', '\t', '\n', '\r', '\v', '\f', ',':
 			continue
 		case ')':
 			return values, strings.TrimSpace(body[i+1:])

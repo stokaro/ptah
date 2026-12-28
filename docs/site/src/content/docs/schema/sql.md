@@ -310,6 +310,20 @@ CREATE TABLE lines (
 );
 ```
 
+A PostgreSQL function header can set a custom parameter with
+`SET app.tenant = 'x'` or `SET "app.tenant" = 'x'`. A bare parameter in a
+table or index `WITH` list means `true`. Ptah refuses `toast.` parameters
+because the TOAST table has separate storage settings.
+
+Each `REFERENCES` clause on a column declares a separate foreign key.
+PostgreSQL names an unnamed key on `ALTER TABLE c ADD COLUMN a int REFERENCES p(id)`
+`c_a_fkey`, with a suffix if that name is taken. A later `COMMENT ON CONSTRAINT`
+or `DROP CONSTRAINT` can use that name.
+In `ALTER TABLE ... ADD COLUMN`, write any additional key as a separate
+`ADD FOREIGN KEY`. PostgreSQL allows `ENFORCED` and, on table constraints,
+`NOT VALID` between `DEFERRABLE` and `INITIALLY`. The timing applies to
+that same key.
+
 `INITIALLY DEFERRED` alone makes the constraint deferrable, as on
 PostgreSQL. The reader refuses what PostgreSQL 18.6 refuses: `DEFERRABLE`
 beside `NOT DEFERRABLE`, two timings, `INITIALLY DEFERRED` beside `NOT
@@ -394,6 +408,10 @@ ALTER TABLE items ALTER COLUMN note TYPE varchar(200);
 ALTER TABLE items DROP COLUMN legacy;
 ```
 
+A PostgreSQL `ALTER COLUMN ... TYPE` can include an array in its `USING`
+expression. In `USING ARRAY[a, b], ALTER COLUMN b TYPE int`, only the comma
+after the array begins another operation.
+
 A statement finds a table with or without the engine's default schema: on
 PostgreSQL, `ALTER TABLE public.items` changes the table `CREATE TABLE items`
 created, and `DROP TABLE items` drops one created as `public.items`. A
@@ -417,6 +435,14 @@ object and what the server drops with it. A drop the server refuses is refused:
 an undeclared object without `IF EXISTS`, a table a foreign key or a PostgreSQL
 view still reads, a view another view reads there, the index behind a
 constraint, and the last index a MySQL or MariaDB foreign key needs.
+
+PostgreSQL requires each enum name to be unique in its schema. Declaring
+the same enum twice fails even if the labels match. A table creates a row
+type, so its name also conflicts with an enum in the same schema.
+
+On PostgreSQL, dropping a partitioned table removes all its partitions,
+including subpartitions. A reference from outside that tree, such as a view
+of a partition, can prevent the drop.
 
 On ClickHouse, `DROP TABLE` also removes a declared view or materialized view.
 The SQL schema reader removes that view from the desired schema.
@@ -576,7 +602,9 @@ within its table, and two tables of one schema may each have an index of one
 name. `COMMENT ON INDEX notes@notes_idx` names the index of one table there.
 
 After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
-along the path, as the server finds it; see
+along the path. For example, after `SET search_path TO app`, `COMMENT ON
+TYPE mood` comments on the enum `app.mood`. Qualify the type when the path
+lists multiple schemas. See
 [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
 On the PostgreSQL family a constraint is also found by the name the server
@@ -696,7 +724,9 @@ CREATE TABLE events_rest PARTITION OF events DEFAULT;
 
 The partition takes its columns from its parent, so it declares none. `ALTER TABLE
 parent ATTACH PARTITION partition bound`, which `pg_dump` writes after the partition's
-own `CREATE TABLE`, declares the same partition. [PostgreSQL table
+own `CREATE TABLE`, declares the same partition. Include the parent in the
+dump so the reader can check the partition's columns against it.
+[PostgreSQL table
 partitions](../../databases/postgresql/#table-partitions) has the bound forms, how a
 bound is compared, how a dump reads, and the forms that are refused. Every other
 target refuses the statement by name.
@@ -1438,8 +1468,9 @@ A `CREATE EXTENSION IF NOT EXISTS` of an extension a statement before it
 declared is skipped whole, as PostgreSQL skips it with a notice, in one file
 or in a later file of a schema directory. The extension stays in the schema
 and at the version the first statement gave it, and a `COMMENT ON EXTENSION`
-after the repeat comments on it. Without the guard, a second declaration that
-differs from the first is refused.
+after the repeat comments on it. `COMMENT ON EXTENSION pg_trgm IS NULL`
+clears the comment. Without the guard, a second declaration that differs from
+the first is refused.
 
 Role names differ on CockroachDB, which lowers every role name, quoted or not:
 read with `--dialect cockroachdb`, `"App_Reader"` names the role `app_reader`,
@@ -1602,7 +1633,9 @@ CREATE TABLE "pets" (
   `_temporary_and_external_tables`, which the server keeps for temporary and
   external tables: a table created there is hidden from every read and leaves
   when the server restarts. A table, view or sequence named in such a
-  schema is refused, and so is an index or a trigger on one of its tables. A
+  schema is refused, and so is an index or a trigger on one of its tables.
+  On PostgreSQL the refusal also covers routines, materialized views,
+  enums, domains, composite types and range types. A
   SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
   ON t` is refused too. On SQL Server a table whose name begins with `#`, as
   `#t` and `##t` do, is created in `tempdb`, and it is refused with any index

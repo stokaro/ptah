@@ -44,6 +44,7 @@ func TestRelativeTimeLiteral_Matches(t *testing.T) {
 		{name: "braces around the word", value: "'{now}'"},
 		{name: "arithmetic on the word", value: "'tomorrow'::date + 1"},
 		{name: "an expression around the string", value: "('now')::timestamptz + interval '1 day'"},
+		{name: "a CAST to date inside a call", value: "coalesce(NULL, CAST('now' AS date))"},
 		{name: "a function argument", value: "coalesce(NULL, 'now'::timestamp)"},
 	}
 	for _, row := range rows {
@@ -67,6 +68,8 @@ func TestRelativeTimeLiteral_DoesNotMatch(t *testing.T) {
 		{name: "a function", value: "now()", literals: relativeTimeLiterals},
 		{name: "a bare word", value: "now", literals: relativeTimeLiterals},
 		{name: "a word inside a longer word", value: "'nowhere'", literals: relativeTimeLiterals},
+		{name: "a CAST to text inside a call", value: "coalesce(NULL, CAST('now' AS text))::date", literals: relativeTimeLiterals},
+		{name: "a CAST to qualified text", value: "coalesce(NULL, cast('now' as pg_catalog.text))::date", literals: relativeTimeLiterals},
 		{name: "a text cast inside an expression", value: "'now'::text::timestamp + interval '1 day'", literals: relativeTimeLiterals},
 		{name: "a function-style text cast", value: "text('now')::date", literals: relativeTimeLiterals},
 		{name: "a typed text literal inside an expression", value: "text 'now' || ''", literals: relativeTimeLiterals},
@@ -171,6 +174,7 @@ func TestRelativeTimeArrayLiteral_Matches(t *testing.T) {
 		{name: "a dimension decoration", value: "'[1:1]={now}'"},
 		{name: "a cast", value: "'{now}'::timestamptz[]"},
 		{name: "parentheses and a cast", value: "('{now}')::timestamp(3)[]"},
+		{name: "a longer expression in an array", value: "ARRAY['tomorrow'::date + 1]"},
 		{name: "an ARRAY constructor with a cast element", value: "ARRAY['today'::date]"},
 		{name: "an ARRAY constructor with a cast", value: "ARRAY['epoch', 'today']::date[]"},
 		{name: "an array literal with a cast", value: "'{now}'::date[]"},

@@ -4082,8 +4082,8 @@ func (r *Renderer) renderRevokeRoleMembership(node *ast.RevokeRoleMembershipNode
 // spelled them, which PostgreSQL reads back either way.
 func (r *Renderer) grantTarget(objectType, objectName, arguments string) string {
 	switch strings.ToUpper(objectType) {
-	case "SCHEMA":
-		// A schema is one stored name: a dot or a quote in it is part of it.
+	case "SCHEMA", "DATABASE", "TABLESPACE", "LANGUAGE", "FOREIGN DATA WRAPPER", "FOREIGN SERVER", "PARAMETER":
+		// These targets take a single name. A dot belongs to that name.
 		return r.escapeIdentifier(objectName)
 	case "FUNCTION", "PROCEDURE", "ROUTINE":
 		return r.escapeQualifiedIdentifier(objectName) + "(" + strings.TrimSpace(arguments) + ")"

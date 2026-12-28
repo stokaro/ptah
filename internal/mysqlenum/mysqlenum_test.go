@@ -162,6 +162,8 @@ func TestSpelling_HappyPath(t *testing.T) {
 	}{
 		{name: "an HCL enum", columnType: `enum("ok","x")`, want: "enum('ok','x')"},
 		{name: "an HCL set", columnType: `set("a", "b")`, want: "set('a','b')"},
+		{name: "line breaks inside an enum", columnType: "ENUM('x',\r\n'y',\t'z') CHARACTER SET utf8mb4", want: "enum('x','y','z')"},
+		{name: "a tab before a set", columnType: "SET\t(\n'a',\n'b'\n)", want: "set('a','b')"},
 		{name: "spaces after the commas", columnType: "ENUM('ok', 'x')", want: "enum('ok','x')"},
 		{name: "a space before the list", columnType: "SET ('a','b')", want: "set('a','b')"},
 		{name: "the catalog's own spelling", columnType: "enum('ok','x')", want: "enum('ok','x')"},

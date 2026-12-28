@@ -58,7 +58,7 @@ import (
 func uniqueIndexStatements(file *File) []int {
 	var indexes []int
 	seen := -1
-	for _, site := range lintkit.UniqueIndexSites(file.contract) {
+	for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
 		if site.Statement == seen {
 			continue
 		}
@@ -117,12 +117,9 @@ func columnsAddedBefore(file *File, index int, table lintkit.TableReference) map
 		if !lintkit.IsAlterTable(w) || lintkit.AlterTableReference(w, stmt.sourceWords).Normalized != table.Normalized {
 			continue
 		}
-		for _, j := range lintkit.ClauseStarts(w) {
-			start, end, ok := lintkit.AddColumnClause(w, j)
-			if !ok {
-				continue
-			}
-			clause := w[start:end]
+		for _, column := range lintkit.AddedColumns(w, lintOf(file.dialect).BareAddColumnList) {
+			start := column.Name + 1
+			clause := w[start:column.End]
 			added[lintkit.NormalizeIdent(w[start-1])] = addedColumn{
 				hasDefault: slices.Contains(clause, "DEFAULT") || slices.Contains(clause, "GENERATED"),
 			}
@@ -291,7 +288,7 @@ func uniqueIndexAddedRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSites(file.contract) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
 				risk := classifyUniqueRisk(file, site)
 				if riskIsSettled(risk) {
 					continue
@@ -320,7 +317,7 @@ func indexMadeUniqueRule() Rule {
 				return nil
 			}
 			var findings []Finding
-			for _, site := range lintkit.UniqueIndexSites(file.contract) {
+			for _, site := range lintkit.UniqueIndexSitesFor(file.contract, lintOf(file.dialect).BareAddColumnList) {
 				replaced, renamed, ok := replacedIndex(file, site)
 				if !ok {
 					continue

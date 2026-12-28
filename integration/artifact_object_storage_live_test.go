@@ -3,9 +3,11 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +22,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/cli/schemapull"
+	"ptah.run/internal/cli/schemapush"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/migration/migrationfile"
@@ -197,14 +201,43 @@ func TestObjectStorageArtifactsLive(t *testing.T) {
 	t.Run("S3", func(t *testing.T) {
 		c := qt.New(t)
 		endpoint := requiredTestService(t, s3EndpointEnv)
-		exerciseObjectStore(c, s3TestRoot(c, endpoint)+"/app", s3Query(endpoint))
+		root := s3TestRoot(c, endpoint)
+		exerciseObjectStore(c, root+"/app", s3Query(endpoint))
+		exerciseSchemaReceipt(c, root+"/schema:v1"+s3Query(endpoint), "s3")
 	})
 	t.Run("Google Cloud Storage", func(t *testing.T) {
 		c := qt.New(t)
-		exerciseObjectStore(c, gcsTestRoot(c, requiredTestService(t, gcsEmulatorEnv))+"/app", "")
+		root := gcsTestRoot(c, requiredTestService(t, gcsEmulatorEnv))
+		exerciseObjectStore(c, root+"/app", "")
+		exerciseSchemaReceipt(c, root+"/schema:v1", "gs")
 	})
 	t.Run("Azure Blob Storage", func(t *testing.T) {
 		c := qt.New(t)
-		exerciseObjectStore(c, azureTestRoot(c, requiredTestService(t, azureConnectionEnv))+"/app", "")
+		root := azureTestRoot(c, requiredTestService(t, azureConnectionEnv))
+		exerciseObjectStore(c, root+"/app", "")
+		exerciseSchemaReceipt(c, root+"/schema:v1", "azureblob")
 	})
+}
+
+// exerciseSchemaReceipt verifies the store reported to scripts after a pull.
+func exerciseSchemaReceipt(c *qt.C, ref, store string) {
+	c.Helper()
+	dir := c.TempDir()
+	path := filepath.Join(dir, "input.sql")
+	c.Assert(os.WriteFile(path, []byte("CREATE TABLE t(id int);"), 0o600), qt.IsNil)
+	var output bytes.Buffer
+	push := schemapush.NewSchemaPushCommand()
+	push.SetOut(&output)
+	push.SetArgs([]string{ref, "--schema-file", path, "--dialect", "postgres"})
+	c.Assert(push.ExecuteContext(c.Context()), qt.IsNil)
+	output.Reset()
+	pull := schemapull.NewSchemaPullCommand()
+	pull.SetOut(&output)
+	pull.SetArgs([]string{ref, "--out", filepath.Join(dir, "schema.hcl"), "--json"})
+	c.Assert(pull.ExecuteContext(c.Context()), qt.IsNil)
+	var receipt struct {
+		Source string `json:"source"`
+	}
+	c.Assert(json.Unmarshal(output.Bytes(), &receipt), qt.IsNil)
+	c.Assert(receipt.Source, qt.Equals, store)
 }

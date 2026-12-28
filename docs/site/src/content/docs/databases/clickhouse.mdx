@@ -1435,6 +1435,13 @@ the same columns. The engine is taken with its parameters — a
 is the one that changes what the data does rather than how fast it is read: a
 table replayed without it keeps rows it was configured to delete.
 
+Ptah encloses a key as a whole in `ORDER BY` and
+`PRIMARY KEY`. For example, `(a % 10), id` becomes `((a % 10), id)`.
+A key already enclosed by parentheses or `tuple(...)` keeps its grouping.
+The comparison recognizes equivalent casts in `SAMPLE BY` as well as in
+the sorting and primary keys. For example, `id::UInt64` agrees with
+`CAST(id, 'UInt64')`.
+
 A SQL schema file states the engine's parameters in its `ENGINE` clause, as
 `SHOW CREATE TABLE` prints them: `ENGINE = ReplacingMergeTree(ver)`. An empty
 list, `ENGINE = MergeTree()`, is the engine's name alone, which is how the server
@@ -1695,6 +1702,17 @@ answer rather than from the declaration's text:
 - **A clause keyword is a legal column name, and the two are told apart by
   position.** A table sorted by a column named `settings` or `ttl` is read as
   what it is; the clause is only recognized where a clause can start.
+
+### Variant, Dynamic and tuple defaults
+
+A `Variant` column compares by its member types, including inside
+`Array`, `Map` and `Tuple`. The server may reorder those members.
+`Dynamic(max_types=32)` matches `Dynamic` because 32 is the default.
+An explicit limit that differs from the default remains part of the type.
+
+When a database read finds redundant groups in a tuple default,
+Ptah removes them at each level. For example, `((a, ((b, c))))`
+becomes `(a, (b, c))`.
 
 ### JSON and Time columns
 
@@ -2383,9 +2401,11 @@ separate from the table's `index_granularity` setting, which controls rows per
 granule. In Go annotations, YAML and HCL, a setting left out of the declaration
 of an existing index keeps the value the server reports. A `.state` suffix with
 the value `default`, such as `platform.clickhouse.granularity.state="default"`,
-asks for the creation default instead. A SQL source is read as ClickHouse reads
-it: an `INDEX ... TYPE ...` clause without `GRANULARITY` means one granule, so
-comparing it with an index that has another granularity plans a change.
+asks for the creation default instead. In SQL, omitting `GRANULARITY`
+selects the default for the index type. For `vector_similarity` and
+`text` that is 100000000 granules per index block. For classic types
+such as `minmax` and `set` it is one granule. An explicit value wins,
+including `GRANULARITY 1` on a vector index.
 
 ClickHouse changes neither setting in place. A changed type or granularity is
 planned as `ALTER TABLE ... DROP INDEX`, then `ADD INDEX` with the declared key
@@ -2414,10 +2434,10 @@ The comparison matches skipping indexes by name, and compares the key
 expression as well as the settings. A changed key is planned the same way, as
 `DROP INDEX` then `ADD INDEX`. ClickHouse stores a key in its own formatting:
 `b * 2 + 1` reads back as `(b * 2) + 1`, `LOWER(a)` as `lower(a)`, and
-`tuple(a, b)` as `a, b`. So spacing, case outside string literals, and
-parentheses that only group are not read as a change; a change that only
-regroups an expression or only changes the case of a name plans nothing. A key
-written in a spelling the server stores another way, listed under the defaults
+`tuple(a, b)` as `a, b`. These spellings agree. A change to operator
+grouping that affects the result, such as `(a + b) * 2` to `a + b * 2`,
+replaces the index. So does changing `Ab` to `ab`, since these can be
+different columns. A key written in a spelling the server stores another way, listed under the defaults
 below, is compared in the server's spelling, so `CAST(a AS Int32)` and the
 stored `CAST(a, 'Int32')` are one key.
 
@@ -3311,6 +3331,9 @@ DBML cannot declare roles or grants. Rendering the selected source emits:
 CREATE ROLE IF NOT EXISTS `ptah_reader`;
 GRANT SELECT ON `ptah_test`.`events` TO `ptah_reader`;
 ```
+
+A SQL schema file can declare a role with or without `IF NOT EXISTS`.
+Both forms declare the same role.
 
 Roles are always planned before grants, because ClickHouse refuses a grant to a
 role it does not know. `GRANT ... WITH GRANT OPTION` is emitted when the

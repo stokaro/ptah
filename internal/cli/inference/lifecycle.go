@@ -496,6 +496,9 @@ for the second in a list of the first finds a pointer move with nothing attached
 to it.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateWindow("window", window); err != nil {
+				return err
+			}
 			return runRollback(cmd.Context(), cmd.OutOrStdout(), options,
 				toGeneration, window, evidence)
 		},

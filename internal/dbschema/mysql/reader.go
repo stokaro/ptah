@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/dbschema/mysql/catalogtext"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlenum"
 	"ptah.run/internal/mysqlindex"
@@ -872,7 +873,7 @@ func applyMySQLColumnMetadata(
 	// binary and SHOW CREATE TABLE prints CHARACTER SET binary COLLATE binary.
 	// It is the character set that keeps the trailing spaces of the values,
 	// so a description without it would build a column that removes them.
-	if !charset.Valid && !collate.Valid && enumOrSetType(col.ColumnType) {
+	if !charset.Valid && !collate.Valid && defaultlit.MySQLList(col.ColumnType) {
 		charset = sql.NullString{String: "binary", Valid: true}
 		collate = charset
 	}
@@ -904,13 +905,6 @@ func applyMySQLColumnMetadata(
 	var err error
 	col.Facets, err = mysqlschema.WithObservedColumnSettings(col.Facets, settings)
 	return err
-}
-
-// enumOrSetType reports whether columnType, as COLUMN_TYPE reports it, is an
-// ENUM or a SET type.
-func enumOrSetType(columnType string) bool {
-	lowered := strings.ToLower(columnType)
-	return strings.HasPrefix(lowered, "enum(") || strings.HasPrefix(lowered, "set(")
 }
 
 // mysqlUpdateExpression reads the `ON UPDATE` clause out of a column's EXTRA.
@@ -1087,9 +1081,9 @@ func isQuotedMySQLDefault(value string) bool {
 func mysqlDefaultNeedsLiteralQuotes(col *catalog.Column, value string) bool {
 	typeName := mysqlColumnType(col)
 	switch {
-	case strings.Contains(typeName, "date"), strings.Contains(typeName, "time"), strings.Contains(typeName, "year"):
+	case defaultlit.MySQLTemporal(typeName):
 		return !isMySQLCurrentTime(value)
-	case strings.HasPrefix(typeName, "enum("), strings.HasPrefix(typeName, "set("):
+	case defaultlit.MySQLList(typeName):
 		return true
 	case strings.Contains(typeName, "char"), strings.Contains(typeName, "text"):
 		return true

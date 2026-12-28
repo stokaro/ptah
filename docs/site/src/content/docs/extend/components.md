@@ -315,8 +315,7 @@ reader among them.
 ### Inspect a live database and diff
 
 Use this when a tool needs to compare a desired schema against a live database.
-The block below is pseudo-code because the URL must point to a database you
-control.
+Use a database you control. Import `ptah.run/core/planext` for the planner options.
 
 ```go
 ctx := context.Background()
@@ -350,7 +349,7 @@ sql, err := planner.GenerateSchemaDiffSQLWithOptions(
 	runtime,
 	diff,
 	info.Dialect,
-	planner.Options{Capabilities: info.Capabilities},
+	planext.Options{Capabilities: info.Capabilities},
 )
 if err != nil {
 	return err
@@ -577,13 +576,13 @@ one behind its ORM, connect with `dbschema.ConnectWithPool`; see
 ### Build a CI gate
 
 Use this when a repository wants integrity and policy checks before merging
-migration files. The integrity and lint calls are compile-checked in
-`examples/reusable_components`.
+migration files. Import `ptah.run/migration/migrationfile` for the directory format. See
+`examples/reusable_components` for a complete test of integrity and lint checks.
 
 ```go
 fsys := os.DirFS("./migrations")
 
-sum, err := atlascompat.ComputeSum(fsys, migrator.MigrationDirFormatPtah)
+sum, err := atlascompat.ComputeSum(fsys, migrationfile.DirFormatPtah)
 if err != nil {
 	return err
 }
@@ -597,15 +596,13 @@ lintConfig, err := lint.LoadConfigFS(runtime, fsys, lint.ConfigFileName)
 if err != nil {
 	return err
 }
-dialect := lintConfig.Dialect
-if dialect == "" {
-	dialect = "postgres"
+if lintConfig.Dialect == "" {
+	lintConfig.Dialect = "postgres"
 }
 
-lintOptions := lint.Options{
-	Dialect:     dialect,
-	Disabled:    lintConfig.DisabledRules,
-	RuleConfigs: lintConfig.Rules,
+lintOptions, err := lintConfig.Options()
+if err != nil {
+	return err
 }
 findings, err := lint.LintFS(ctx, runtime, fsys, lintOptions)
 if err != nil {
@@ -805,8 +802,9 @@ measured compatibility.
 **Dialect extension research** — start from [Use capabilities](#use-capabilities).
 Stable packages: `core/platform/capability`, `core/ast`, `engine/builtin`,
 `migration/planner`, `migration/safety`.
-The host tool keeps unsupported-feature handling; create a design issue before
-relying on out-of-tree extension points.
+A separate module can implement `engine.Provider`. Use `core/planext` for
+planning, `core/renderer` for rendering and `core/lintext` for lint rules.
+The host tool decides how to handle unsupported features.
 
 **Application embedded migrations** — start from
 [Embed the migrator](#embed-the-migrator).
@@ -837,9 +835,6 @@ changes.
 
 ## Follow-up gaps
 
-Unsupported public APIs stay out of this reference. Create a follow-up issue
-before exposing:
-
-- a stable Atlas HCL renderer package beyond `atlascompat` wrappers;
-- snippet validation that extracts docs code blocks automatically;
-- out-of-tree dialect, planner, renderer, or lint-rule extension points.
+The public API covers the Atlas HCL operations in `atlascompat`. A separate
+stable HCL renderer and automatic extraction of guide snippets for testing
+remain open work.

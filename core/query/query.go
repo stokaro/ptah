@@ -356,7 +356,8 @@ func arith(left Expression, op ArithmeticOperator, right Expression) Expression 
 	return &Arithmetic{Left: left, Operator: op, Right: right}
 }
 
-// Over turns a function call into a window function.
+// Over returns a windowed copy of a function call. The same call can
+// appear plain or with other windows in the same statement.
 //
 // The call is whatever this package builds -- an aggregate such as Sum, or a
 // ranking function through Func -- and the spec says which rows it is computed
@@ -382,8 +383,9 @@ func Over(call Expression, options ...WindowOption) Expression {
 	for _, option := range options {
 		option(spec)
 	}
-	fn.Over = spec
-	return fn
+	windowed := *fn
+	windowed.Over = spec
+	return &windowed
 }
 
 // WindowOption configures the OVER clause built by [Over].

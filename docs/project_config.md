@@ -149,6 +149,11 @@ env:
 `migrate.generate.shadow_db` is also accepted as the older spelling for `dev`.
 When both are present, `dev` wins.
 
+For `migration.pre_up_hook` or `migration.pre_down_hook` in a project file,
+native Ptah requires `--allow-config-exec` or `PTAH_ALLOW_CONFIG_EXEC=1`.
+Review the program first. A hook you supply directly with `--pre-up-hook`
+or `--pre-down-hook` needs no further permission.
+
 Custom pre-flight hook commands receive the raw `PTAH_DB_URL`, `PTAH_DIALECT`,
 `PTAH_CURRENT_VERSION`, and `PTAH_TARGET_VERSION` environment variables.
 `pg_dump_to` writes files named `ptah_pre_v{from}_to_v{to}_{ts}.dump`, and
@@ -276,10 +281,10 @@ external source. All commands honor `--config` and `--env` for this source.
 
 Because `./ptah.yaml` is auto-discovered, merely entering a repository and
 running a schema command must not execute repository-controlled code. Pass
-`--allow-external-schema` to execute a config-sourced program:
+`--allow-config-exec` or set `PTAH_ALLOW_CONFIG_EXEC=1` after reviewing the program.
 
 ```bash
-ptah schema render --allow-external-schema --dialect postgres
+ptah schema render --allow-config-exec --dialect postgres
 ```
 
 Supplying `--schema-cmd` is already an explicit opt-in and does not require the

@@ -220,7 +220,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		// The switches read ClickHouse's USE as nothing; the descriptor
 		// selects the database with it, as internal/sqlschema/use_test.go
 		// pins.
-		Statements: descriptor.StatementGrammar{UseSelectsDatabase: true},
+		Statements: descriptor.StatementGrammar{UseSelectsDatabase: true, RoleIfNotExists: true},
 	},
 	platform.SQLite: {
 		Constraints: descriptor.ConstraintGrammar{

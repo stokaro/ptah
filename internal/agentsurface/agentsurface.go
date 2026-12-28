@@ -58,7 +58,7 @@ const (
 // PROJECT FILE rather than through a flag.
 //
 // [Walk] checks the hand-written classification against each command's flags,
-// on the premise that a verb registering no `--db-url` cannot touch a target.
+// on the premise that a verb without a target flag cannot touch a target.
 // That premise holds for every verb which is given a database; it runs out for
 // a verb which is given a PROJECT and finds the database inside it.
 //

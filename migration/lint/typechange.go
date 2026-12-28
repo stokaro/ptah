@@ -33,10 +33,19 @@ import (
 // typeChangeStatements lists the statements data-dependent/alter-column-type reads, for the baseline
 // request and for the check.
 func typeChangeStatements(file *File) []int {
+	if !file.IsUp {
+		return nil
+	}
 	var indexes []int
 	for index := range file.Statements {
 		stmt := &file.Statements[index]
 		if !lintkit.IsAlterTable(stmt.Words) {
+			continue
+		}
+		if lintOf(file.dialect).NotNullByType {
+			if len(typedModifications(stmt)) > 0 {
+				indexes = append(indexes, index)
+			}
 			continue
 		}
 		if lintkit.ScanModifyChange(stmt.Words) || scanAlterColumnType(stmt.Words) || scanRestatedColumn(stmt.Words) {
@@ -46,10 +55,22 @@ func typeChangeStatements(file *File) []int {
 	return indexes
 }
 
+func mysqlChangesByStatement(file *File) map[int][]mytype.ChangeSite {
+	described, _ := platform.Lookup(file.dialect)
+	if file.baseline.Unread() || !file.IsUp || described.Lint.TypeRestatements != "mytype" {
+		return nil
+	}
+	changes := make(map[int][]mytype.ChangeSite)
+	for _, site := range mytype.ChangeSites(file.contract) {
+		changes[site.Statement] = append(changes[site.Statement], site)
+	}
+	return changes
+}
+
 // typeUnchangedByState reports that the state the version starts from
 // establishes every type clause of the statement as a restatement of the
 // column's current type.
-func typeUnchangedByState(file *File, index int) bool {
+func typeUnchangedByState(file *File, index int, changes []mytype.ChangeSite) bool {
 	if file.baseline.Unread() {
 		return false
 	}
@@ -60,7 +81,7 @@ func typeUnchangedByState(file *File, index int) bool {
 	case "pgtype":
 		return pgTypesUnchanged(file, index, clauses)
 	case "mytype":
-		return mysqlTypesUnchanged(file, index, clauses)
+		return mysqlTypesUnchanged(file, index, clauses, changes)
 	case "restated":
 		return restatedTypesUnchanged(file, index, clauses)
 	default:
@@ -110,6 +131,9 @@ func pgTypesUnchanged(file *File, index, clauses int) bool {
 		if site.Statement != index {
 			continue
 		}
+		if site.ComputesValue {
+			return false
+		}
 		column, ok := file.baseline.Column(site.Table.Normalized, lintkit.NormalizeIdent(site.Column))
 		if !ok {
 			return false
@@ -131,12 +155,9 @@ func pgTypesUnchanged(file *File, index, clauses int) bool {
 // against the column's current storage type, the way rewrite/alter-column-type does: the same
 // base, parameters, sign, character set and member list. The collation is
 // not compared, because it is not a type.
-func mysqlTypesUnchanged(file *File, index, clauses int) bool {
+func mysqlTypesUnchanged(file *File, index, clauses int, changes []mytype.ChangeSite) bool {
 	resolved := 0
-	for _, site := range mytype.ChangeSites(file.contract) {
-		if site.Statement != index {
-			continue
-		}
+	for _, site := range changes {
 		column, ok := file.baseline.Column(site.Table.Normalized, lintkit.NormalizeIdent(site.OldName))
 		if !ok {
 			return false
@@ -145,7 +166,7 @@ func mysqlTypesUnchanged(file *File, index, clauses int) bool {
 		if !ok {
 			return false
 		}
-		tableCharset := mytype.TableCharsetBefore(file.contract, index, site.Table, column.TableCharset)
+		tableCharset := site.TableCharset(column.TableCharset)
 		updated, _, ok := mytype.ParseAt(file.Statements[index].Words, site.TypeStart, tableCharset)
 		if !ok || old.Spell() != updated.Spell() || old.Charset != updated.Charset {
 			return false
@@ -192,4 +213,39 @@ func restatedType(words []string) string {
 
 func foldedSpaces(spelling string) string {
 	return strings.Join(strings.Fields(spelling), "")
+}
+
+// A ClickHouse MODIFY COLUMN changes a type only when the name is
+// followed by a type. A modifier such as REMOVE DEFAULT stands alone.
+type typedModification struct {
+	column   string
+	nullable bool
+}
+
+func typedModifications(stmt *Statement) []typedModification {
+	w := stmt.Words
+	var changes []typedModification
+	for _, i := range lintkit.ClauseStarts(w) {
+		end := lintkit.ClauseEnd(w, i)
+		if !lintkit.HasWordPrefix(w[i:end], "MODIFY", "COLUMN") {
+			continue
+		}
+		name := lintkit.SkipIfExists(w, i+2)
+		if name+1 >= end || !lintkit.IdentLike(w[name]) {
+			continue
+		}
+		target := w[name+1 : end]
+		switch target[0] {
+		case "REMOVE", "COMMENT", "CODEC", "TTL", "DEFAULT", "ALIAS", "MATERIALIZED", "RESET", "MODIFY", "SET", "SETTINGS", "FIRST", "AFTER":
+			continue
+		}
+		if !lintkit.IdentLike(target[0]) {
+			continue
+		}
+		changes = append(changes, typedModification{
+			column:   lintkit.SourceWordAt(w, stmt.sourceWords, name),
+			nullable: lintkit.HasWordPrefix(target, "NULLABLE", "(") || lintkit.HasWordPrefix(target, "LOWCARDINALITY", "(", "NULLABLE", "("),
+		})
+	}
+	return changes
 }

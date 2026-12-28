@@ -165,7 +165,10 @@ ptah introspect \
 ```
 
 Expected output includes `Generated 2 Go file(s)` and `Imported 2 table(s)`.
-This path requires Go source because the generated files are annotated structs.
+Ptah keeps the first letter of each name, including non-ASCII letters.
+For example, `états` becomes `États`. With `--lowercase-fields`, a Go
+keyword gains a suffix. A column named `type` becomes `typeValue` and
+its annotation keeps `name="type"`.
 Table platform properties are written as `platform.<dialect>.<property>`
 attributes, including empty values. For ClickHouse, these attributes retain the
 engine and storage clauses supplied by the schema reader.
@@ -425,10 +428,11 @@ column "note" {
 <TabItem label="DBML">
 
 ```text illustration
-note text
+"note" text
 ```
 
-Place the column inside `Table orders { ... }`.
+Place the column inside `Table orders { ... }`. Quote `"note"` because a bare
+`note` starts a table note in DBML.
 
 </TabItem>
 <TabItem label="Go annotations">

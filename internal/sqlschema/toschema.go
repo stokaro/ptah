@@ -721,13 +721,13 @@ func appendStatement(
 	}
 	switch node := stmt.(type) {
 	case *ast.EnumNode:
-		database.Enums = append(database.Enums, ToEnum(node, sourcePlatform))
+		return appendEnum(database, document.base, ToEnum(node, sourcePlatform), sourcePlatform)
 	case *ast.CreateTableNode:
 		return appendGuardedCreateTable(database, document, node, sourcePlatform)
 	case *ast.IndexNode:
 		return appendIndex(database, document, node, sourcePlatform)
 	case *ast.CreateTypeNode:
-		appendCreateType(database, node, sourcePlatform)
+		return appendCreateType(database, document.base, node, sourcePlatform)
 	case *ast.CreateFunctionNode:
 		appendFunction(database, document, node, sourcePlatform)
 	case *ast.CreateTriggerNode:
@@ -981,6 +981,9 @@ func appendCreateTable(
 	declared := []*schemamodel.Database{database}
 	if base != nil {
 		declared = append(declared, base)
+	}
+	if err := refuseExistingEnum(declared, tableSchema.QualifiedName(), sourcePlatform); err != nil {
+		return err
 	}
 	tableSchema.StructName = uniqueStructName(declared, tableSchema)
 	database.Tables = append(database.Tables, tableSchema)
@@ -1457,6 +1460,7 @@ func applyAlterTableAddColumn(
 		return err
 	}
 	nameAddedColumnCheck(&field, target, append(names, field.Name))
+	nameAddedColumnReference(&field, target)
 	if field.Check != "" {
 		if err := nameAddedMySQLFamilyCheck(&field.CheckName, &field, target); err != nil {
 			return err

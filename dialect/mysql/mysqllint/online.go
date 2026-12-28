@@ -1,8 +1,6 @@
 package mysqllint
 
 import (
-	"strings"
-
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
 )
@@ -43,31 +41,62 @@ func mysqlStatementIsOnline(words []string) bool {
 	if len(words) == 0 {
 		return true
 	}
-	if !lintkit.IsAlterTable(words) {
+	switch {
+	case lintkit.IsAlterTable(words):
+		algorithm, lock := alterOnlineOptions(words)
+		return algorithm == "INSTANT" || algorithm == "INPLACE" && lock == "NONE"
+	case lintkit.CreatesIndex(words), lintkit.HasWordPrefix(words, "DROP", "INDEX"):
+		algorithm, lock := indexOnlineOptions(words)
+		return algorithm == "INPLACE" && lock == "NONE"
+	default:
 		return lintkit.HasWordPrefix(words, "CREATE", "TABLE") ||
 			lintkit.HasWordPrefix(words, "CREATE", "DATABASE") ||
 			lintkit.HasWordPrefix(words, "CREATE", "SCHEMA")
 	}
-	algorithm := mysqlClauseValue(words, "ALGORITHM")
-	if algorithm == "INSTANT" {
-		// INSTANT touches the catalog and nothing else, so it needs no lock
-		// level beside it.
-		return true
-	}
-	return algorithm == "INPLACE" && mysqlClauseValue(words, "LOCK") == "NONE"
 }
 
-// mysqlClauseValue reads the value of a trailing `NAME=VALUE` clause, upper
-// cased, and is empty when the statement carries no such clause.
-//
-// The words arrive with punctuation as its own entry, so the value sits two
-// positions after the name.
-func mysqlClauseValue(words []string, name string) string {
-	for index, word := range words {
-		if word != name || index+2 >= len(words) || words[index+1] != "=" {
-			continue
-		}
-		return strings.ToUpper(words[index+2])
+// alterOnlineOptions only reads options at clause boundaries. A column
+// or a subexpression can contain the same words.
+func alterOnlineOptions(words []string) (algorithm, lock string) {
+	for _, i := range lintkit.ClauseStarts(words) {
+		algorithm, lock = onlineOption(words, i, algorithm, lock)
 	}
-	return ""
+	return algorithm, lock
+}
+
+// indexOnlineOptions skips the key list, including functional key parts.
+// Index options can follow each other without commas.
+func indexOnlineOptions(words []string) (algorithm, lock string) {
+	depth := 0
+	for i, word := range words {
+		switch word {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+			if depth == 0 {
+				algorithm, lock = onlineOption(words, i, algorithm, lock)
+			}
+		}
+	}
+	return algorithm, lock
+}
+
+// onlineOption reads ALGORITHM and LOCK with an optional equals sign.
+func onlineOption(words []string, i int, algorithm, lock string) (nextAlgorithm, nextLock string) {
+	if i >= len(words) || (words[i] != "ALGORITHM" && words[i] != "LOCK") {
+		return algorithm, lock
+	}
+	j := i + 1
+	if j < len(words) && words[j] == "=" {
+		j++
+	}
+	if j >= len(words) {
+		return algorithm, lock
+	}
+	if words[i] == "ALGORITHM" {
+		return words[j], lock
+	}
+	return algorithm, words[j]
 }

@@ -617,7 +617,7 @@ func TestGenerateMigrationAST_CreatesAndDropsATableWithItsChecks(t *testing.T) {
 	got := checkStatements(c, desired, current)
 
 	c.Assert(got, qt.DeepEquals, []string{
-		"CREATE TABLE `t` (\n  `id` Int32,\n  `v` Int32,\n  CONSTRAINT `t_v_check` CHECK (v != 7),\n  CONSTRAINT `t_check` CHECK (v > 0)\n) ENGINE = MergeTree ORDER BY (tuple()) PRIMARY KEY (tuple())",
+		"CREATE TABLE `t` (\n  `id` Int32,\n  `v` Int32,\n  CONSTRAINT `t_v_check` CHECK (v != 7),\n  CONSTRAINT `t_check` CHECK (v > 0)\n) ENGINE = MergeTree ORDER BY tuple() PRIMARY KEY tuple()",
 		"-- WARNING: dropping table will delete all data\nDROP TABLE IF EXISTS `gone`",
 	})
 }

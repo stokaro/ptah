@@ -524,7 +524,7 @@ once on its concept page and link; do not re-define them per page.
   annotations as one supported source.
 - Name the exact selector for each source: `--schema-file` for SQL, YAML, HCL,
   DBML, and OCI artifacts; `--root-dir` for Go annotations; `--schema-cmd` for
-  an explicit external program; and `--config ... --allow-external-schema` for
+  an explicit external program; and `--config ... --allow-config-exec` for
   configured external execution. Do not imply that one flag covers every
   transport.
 - For `ptah schema test`, use `--schema-file` for static files and OCI

@@ -282,9 +282,8 @@ var verbs = map[string]Verb{
 		"reads the target and reports the difference; on Oracle alone it creates a probe table " +
 			"in the dev database and drops it again, to learn how that engine spells a declared " +
 			"generated-column expression"},
-	"schema diff": {TargetNone, ScratchRewrites,
-		"diffs two arbitrary schema states; a non-database source is materialized by replaying " +
-			"it into the dev database"},
+	"schema diff": {TargetReads, ScratchRewrites,
+		"reads live databases named by `--from` or `--to` and can replay other sources into the dev database"},
 	"schema drift": {TargetReads, ScratchNone,
 		"reads the target and reports how it differs from the desired schema"},
 	"schema export": {TargetNone, ScratchNone,

@@ -52,10 +52,7 @@ func (p *Parser) parseSchemaAttributes(statement string) (schemaAttributes, erro
 			return attributes, err
 		}
 		p.skipWhitespace()
-		if p.current.MatchOperatorValue("=") {
-			p.advance()
-			p.skipWhitespace()
-		}
+		p.skipOptionEquals()
 		name, ok := collatedkey.CollationName(p.current)
 		if !ok {
 			return attributes, ptaherr.At(p.current.Start, fmt.Errorf("expected a name after %s in %s, got %s",

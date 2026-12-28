@@ -5,7 +5,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintkit/mytype"
 	"ptah.run/internal/lintscan"
 )
@@ -63,7 +62,13 @@ func TestChangeSitesAndTableCharset(t *testing.T) {
 	c.Assert(sites, qt.HasLen, 3)
 	c.Assert([]any{sites[0].OldName, sites[0].NewName, sites[1].OldName, sites[1].NewName, sites[2].Statement}, qt.DeepEquals,
 		[]any{"a", "a", "b", "c", 2})
-	table := lintkit.TableReference{Name: "t", Normalized: "T"}
-	c.Assert(mytype.TableCharsetBefore(statements, 0, table, "latin1"), qt.Equals, "latin1")
-	c.Assert(mytype.TableCharsetBefore(statements, 2, table, "latin1"), qt.Equals, "utf8mb3")
+	c.Assert(sites[0].TableCharset("latin1"), qt.Equals, "latin1")
+	c.Assert(sites[2].TableCharset("latin1"), qt.Equals, "utf8mb3")
+}
+
+func TestUnquoteMember_DoubledDoubleQuote(t *testing.T) {
+	c := qt.New(t)
+	value, ok := mytype.UnquoteMember(`"say ""hello"""`)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(value, qt.Equals, `say "hello"`)
 }

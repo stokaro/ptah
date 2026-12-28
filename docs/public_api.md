@@ -1852,14 +1852,15 @@ join the host's complete graph before execution.
 `chast.AddSkippingIndex` carries the index name, SQL expression, type, and
 unsigned 64-bit index granularity. Its explicit codec and `chrender` handler
 work without the bundled runtime. Use the same ALTER envelope and parent as TTL
-operations. An empty type selects `minmax`; zero granularity selects `1`.
+operations.
 `Validate` holds a type to `chschema.ValidateDesiredIndex`.
 `DeclaredFacets` returns the operation's settings as a `chschema.DesiredIndex`
 facet bound to the clickhouse target, stating what the operation renders: an
-empty type and zero granularity request the defaults, minmax and one granule,
-so a SQL statement that left `GRANULARITY` out means one granule, as ClickHouse
-defines it. `SkippingIndexExpression` joins key parts the way ADD INDEX takes
-them: several parts, or one part that is a top-level comma list as the catalog
+empty type selects `minmax`. Zero granularity, including an omitted
+`GRANULARITY` in SQL, selects the type's default of 100000000 for
+`vector_similarity` and `text` or 1 for classic skipping indexes.
+`SkippingIndexExpression` joins key parts in the format `ADD INDEX` takes.
+Several parts, or one part that is a top-level comma list as the catalog
 reports a tuple key, become one tuple.
 
 `chast.DropSkippingIndex` removes an index by name, and its effect reports the
@@ -4692,12 +4693,20 @@ refused: the run's target's owner splits the migrations through
 `Runtime.SplitStatements`, all files in one call, and a run that names no
 dialect splits with the dialect-blind scanner. The statements are read with
 the runtime's SQL owners, so an owner's statement counts as the change it
-makes. `AnalyzeFS` captures each
-migration input once: SQL files,
+makes.
+
+`AnalyzeFS` checks for cancellation between rules, between files and
+between statements of a statement rule. A canceled analysis returns an
+error. `AnalyzeFS` captures each migration input once, including SQL files,
 integrity metadata, and `.ptah-lint.yaml`. It returns deep-copy views of
-prepared files and findings together with a read-only source snapshot. Capture
-does not apply the lint policy automatically: embedders call `LoadConfigFS`
-and pass its `Dialect`, `DisabledRules`, and `Rules` through `lint.Options`.
+prepared files and findings together with a read-only source snapshot.
+
+To apply the policy, call `LoadConfigFS`,
+then `Config.Options` to resolve the target and apply the full policy,
+including the naming, complexity and online checks. Set `Config.Dialect`
+first if only the caller knows the dialect. A caller that has resolved a
+live target can use `Config.OptionsForTarget` instead. `Config.GateRules`
+selects which findings can block an apply.
 
 `lint.Rules` returns the rules a run with a runtime applies: the package's
 own, then those the engine owners publish, which carry no checker because

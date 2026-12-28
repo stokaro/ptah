@@ -237,14 +237,44 @@ itself may be one of the old table's, and so may a column `SELECT *` moves, so
 from the directory's earlier migrations and reports a copy that leaves one
 out; it does not read the `SELECT` list.
 
+PostgreSQL can attach a primary key or a unique constraint with `USING INDEX`.
+Lint checks each clause separately. Attaching an index skips the build
+warning. Nullable key columns can still require a scan. An `EXCLUDE`
+constraint has no online form. Plan a maintenance window or use a new
+table. In an `ALTER COLUMN ... TYPE` clause, a `USING` expression other than
+the column name can change stored values even when the type stays the same.
+Lint keeps the type warning in that case.
+
+The immutable routine check distinguishes calls such as `now()` from
+a field named `now` or a cast to `uuid`. SQL keywords such as `CURRENT_DATE`
+can read the clock without parentheses.
+
+On MySQL and MariaDB, the locking rules read both `CREATE FULLTEXT INDEX`
+and `ALTER TABLE ... ADD FULLTEXT`, and both forms of `SPATIAL`. An index
+on a table the same migration created skips these warnings. The stored
+column check accepts `AS (...) STORED` with or without `GENERATED ALWAYS`.
+The `ENUM` and `SET` checks read single and double quotes in member lists,
+as in the default SQL mode.
+
+On ClickHouse, `MODIFY COLUMN` changes the type only when a type follows
+the column name. Changing a setting, a TTL or a column comment leaves the
+type alone. The nullability check reads `Nullable` inside `LowCardinality`
+as well as at the start of the type.
+
+For ClickHouse SQL files, `design/no-primary-key` checks MergeTree-family
+tables. An explicit `PRIMARY KEY` supplies the key. If omitted, the key
+comes from `ORDER BY`. The empty key `tuple()` raises a warning.
+Engines such as Log have no primary key to check.
+
 A drop of something that never held data destroys nothing and retires no name a
 deployed client read. The community binary compares the schema a version starts
 from with the one it ends with and reports nothing for it, and the drop rules
 leave it alone on both surfaces:
 
 - `destructive/drop-column` and `rollout/drop-column` skip a column of a table the same migration created, and
-  a column an earlier `ALTER TABLE ... ADD` of the migration added. A column
-  added with `IF NOT EXISTS` may have been there already, and a rename may give
+  a column an earlier `ALTER TABLE ... ADD` of the migration added. This
+  includes each column in `ADD (a INT, b INT)` and SQL Server's
+  `ADD a INT, b INT`. A column added with `IF NOT EXISTS` may have been there already, and a rename may give
   a table or a column a name that held data, so neither is skipped.
 - `destructive/drop-column` and `rollout/drop-column` also skip a generated column the migration drops and
   adds back to the same table as a generated column, `GENERATED ALWAYS AS
@@ -399,8 +429,10 @@ itself, and rolls a down file back the same way. `transaction/explicit-transacti
 same way. It reports a form the migrator refuses before any migration runs or
 is rolled back, such as `ROLLBACK` or a block the file leaves open, and a
 `BEGIN` inside an open block, which PostgreSQL ignores. A block the file opens
-and closes is not reported. `transaction/concurrent-index` passes over a file of one statement, which
-runs without a transaction.
+and closes is not reported. A single statement runs without a transaction,
+so `transaction/concurrent-index`, `transaction/requires-autocommit` and
+`transaction/add-enum-value` skip it. The same rules skip a file marked
+`-- +ptah no_transaction` in Ptah's layout.
 
 On every other engine the migrator keeps its transaction around the file, so
 `transaction/explicit-transaction` reports a block there as in any other layout. A run that names no
@@ -578,14 +610,14 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `rollout` | 4 | the change breaks a client or a consumer deployed against the current schema |
 | `security` | 8 | the statement weakens access control, writes a secret or an unquoted value into SQL, or installs an extension a published advisory affects |
 | `side-effect` | 16 | the statement resets, ignores or leaves behind something its text does not show; silenced, a migration can succeed and leave the database different from what it says |
-| `transaction` | 6 | the statement cannot run, or runs differently, inside the migration's transaction or query |
+| `transaction` | 7 | the statement cannot run, or runs differently, inside the migration's transaction or query |
 | `ydb` | 1 | a statement form only YDB refuses |
 
 ## Migration lint rules
 
-132 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+133 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
-Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 59 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
+Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
 `ptah-compat schema apply` runs only the rules an `atlas.hcl` `lint` block names, which means a project without such a block gets no lint pass there at all. The tables are grouped by the dialects each rule applies to, which is why they carry no dialect column.
 
@@ -632,8 +664,8 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `naming/index-name` | an index or unique key this migration names violates the configured naming convention | both | `NM104` |
 | `naming/schema-name` | a schema this migration creates or renames to violates the configured naming convention | both | `NM101` |
 | `naming/table-name` | a table this migration creates or renames to violates the configured naming convention | both | `NM102` |
-| `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | both | `BC104` |
-| `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | both | `BC103` |
+| `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | native only | `BC104` |
+| `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | native only | `BC103` |
 | `rollout/rename` | a rename retires a name deployed code still refers to | native only | `BC101` |
 | `security/disable-row-level-security` | DISABLE ROW LEVEL SECURITY removes an access-control protection | both | — |
 | `security/dynamic-sql-from-value` | a routine builds and runs a statement from a value it does not quote | both | `SA101` |
@@ -749,6 +781,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `transaction/concurrent-index` | CONCURRENTLY cannot run inside the migration's transaction | both | `PG103` |
 | `transaction/mixed-statements` | the migration mixes statements that cannot share one transaction | both | `TX101` |
 | `transaction/per-chunk-index` | a TimescaleDB per-chunk index build cannot run inside the migration's transaction | both | — |
+| `transaction/requires-autocommit` | PostgreSQL refuses this statement inside a transaction block, including VACUUM and REINDEX CONCURRENTLY | both | — |
 
 </div>
 
@@ -840,7 +873,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 ### What the rules for every dialect do on YDB
 
-A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every rule with no dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement it reads does not exist in YQL, a `YD` rule replaces it, its subject is read by the provider rather than Ptah, or it needs a dev database, and a run without `--dev-url` names it as unmet.
+A YDB run reads migrations as YQL. Every rule with no dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement it reads does not exist in YQL, a YDB-specific rule replaces it, its subject is read by the provider rather than Ptah, or it needs a dev database, and a run without `--dev-url` names it as unmet.
 
 | Rule | On YDB | What it rests on |
 | --- | --- | --- |
@@ -957,7 +990,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 99 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 100 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 
@@ -1041,7 +1074,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 
 ## Atlas analyzer checks
 
-Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-09-06), and what Ptah does about it: 73 covered, 2 partial, 0 not implemented, 2 waived, of 77. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101` and `BC102`, whose Ptah rule the compatibility surface does not report.
+Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-09-06), and what Ptah does about it: 73 covered, 2 partial, 0 not implemented, 2 waived, of 77. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101`, `BC102`, `BC103` and `BC104`, whose Ptah rule the compatibility surface does not report.
 
 <div class="ptah-wide-table">
 

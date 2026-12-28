@@ -54,6 +54,26 @@ func TestParse_ForeignKeyDeferral_HappyPath(t *testing.T) {
 		want    ast.ForeignKeyRef
 	}{
 		{
+			name: "column enforcement between deferral and timing", dialect: platform.Postgres,
+			sql:  "CREATE TABLE c (a int REFERENCES p(id) DEFERRABLE ENFORCED INITIALLY IMMEDIATE);",
+			want: ast.ForeignKeyRef{Deferrable: true, Initially: "immediate"},
+		},
+		{
+			name: "table enforcement between deferral and timing", dialect: platform.Postgres,
+			sql:  "CREATE TABLE c (a int, FOREIGN KEY (a) REFERENCES p(id) DEFERRABLE ENFORCED INITIALLY DEFERRED);",
+			want: ast.ForeignKeyRef{Deferrable: true, Initially: "deferred"},
+		},
+		{
+			name: "NOT VALID between deferral and timing", dialect: platform.Postgres,
+			sql:  "CREATE TABLE c (a int, FOREIGN KEY (a) REFERENCES p(id) DEFERRABLE NOT VALID INITIALLY DEFERRED);",
+			want: ast.ForeignKeyRef{Deferrable: true, Initially: "deferred"},
+		},
+		{
+			name: "NOT VALID in an added key", dialect: platform.Postgres,
+			sql:  "ALTER TABLE c ADD CONSTRAINT f FOREIGN KEY (a) REFERENCES p(id) DEFERRABLE NOT VALID INITIALLY DEFERRED;",
+			want: ast.ForeignKeyRef{Deferrable: true, Initially: "deferred"},
+		},
+		{
 			name:    "a table-level key, deferred",
 			dialect: platform.Postgres,
 			sql:     "CREATE TABLE c (a int, FOREIGN KEY (a) REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED);",
@@ -175,6 +195,16 @@ func TestParse_Deferral_FailurePath(t *testing.T) {
 		sql     string
 		wantErr string
 	}{
+		{
+			name: "split contradictory column clauses", dialect: platform.Postgres,
+			sql:     "CREATE TABLE c (a int REFERENCES p(id) DEFERRABLE ENFORCED NOT DEFERRABLE);",
+			wantErr: `line 1, column \d+: deferral clause: conflicting constraint properties`,
+		},
+		{
+			name: "split contradictory table timings", dialect: platform.Postgres,
+			sql:     "CREATE TABLE c (a int, FOREIGN KEY (a) REFERENCES p(id) INITIALLY DEFERRED NOT VALID INITIALLY IMMEDIATE);",
+			wantErr: `line 1, column \d+: INITIALLY: conflicting constraint properties`,
+		},
 		{
 			name:    "a column's deferrable UNIQUE, added by ALTER TABLE",
 			dialect: platform.Postgres,

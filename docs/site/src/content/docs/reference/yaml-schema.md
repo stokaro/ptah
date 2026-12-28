@@ -54,6 +54,8 @@ tables:
         type: VARCHAR(255)
         not_null: true
         unique: true
+      deleted_at:
+        type: TIMESTAMPTZ
       email_lc:
         type: TEXT
         generated: lower(email)
@@ -129,11 +131,15 @@ Top-level objects are maps. Their keys are used as default object names when a
 | Object | Purpose |
 | --- | --- |
 | `tables` | Tables, columns, indexes, constraints, checks, and table-local RLS enablement. |
+| `indexes` | [Indexes](#indexes) on named tables. |
+| `constraints` | [Constraints](#constraints) on named tables. |
+| `exclusions` | [PostgreSQL exclusion constraints](#exclusion-constraints). |
+| `rls_enabled_tables` / `rls_enabled` | Enable row-level security on named tables. |
 | `enums` | Standalone enum types and values. |
 | `extensions` | PostgreSQL extension declarations. |
 | `functions` | PostgreSQL-style function metadata and SQL bodies. |
 | `views` | View definitions, with PostgreSQL `options` and `owner`, a check option in `with_check` (`true`, `cascaded`, `local`, or `false`), and MySQL/MariaDB `security` (`DEFINER` or `INVOKER`). |
-| `matviews` / `materialized_views` | Materialized view definitions, with PostgreSQL storage parameters in `options`, a PostgreSQL `owner` and a ClickHouse `refresh` clause. |
+| `matviews` | Materialized view definitions, with PostgreSQL storage parameters in `options`, a PostgreSQL `owner` and a ClickHouse `refresh` clause. |
 | `triggers` | Trigger definitions. |
 | `rls_policies` | Row-level security policies, with the attributes of `//ptah:schema:rls:policy`, `as` included. An entry and an `rls_enabled_tables` entry take `dialects`: without it, or scoped to the PostgreSQL family, it is PostgreSQL row-level security and other targets refuse it. An entry scoped to ClickHouse is refused. |
 | `row_policies` | ClickHouse row policies, keyed by name, with the attributes of `//ptah:schema:rowpolicy`; `struct_name` may name the table instead. See [row policies](../../databases/clickhouse/#row-policies). |
@@ -157,6 +163,10 @@ are outside the supported schema.
 
 ### What this format has no key for
 
+YAML cannot declare a SQL Server security policy. Setting `dialects` to
+SQL Server on `rls_policies` does not create one. Use `row_policies` for
+ClickHouse policies.
+
 A sequence, a domain, a composite type and a range have no top-level key here,
 and neither has a SQL Server synonym or extended property, nor a TimescaleDB
 hypertable or continuous aggregate. **Silence about one of them is not a request to remove it**: a YAML
@@ -178,6 +188,49 @@ eight, so an HCL document that omits one is still asking for it to go; a `.sql`
 document has the syntax for the first four and a Go schema for every one of
 them. What a document can say is a property of its format, and each loader
 records only its own limits.
+
+## Fields by object
+
+Each row lists the keys inside one entry. Use the top-level map key to
+identify the entry. Where a `name` field is available it can supply the
+database name. A `struct_name` identifies the model in the Go schema.
+
+| Object | Fields |
+| --- | --- |
+| `enums` | `values`, `comment` |
+| `functions` | `struct_name`, `name`, `parameters` or `params`, `returns`, `language`, `security`, `volatility`, `settings`, `body`, `comment` |
+| `views` | `struct_name`, `name`, `body`, `with_check`, `security`, `options`, `owner`, `comment` |
+| `matviews` | `struct_name`, `name`, `body`, `options`, `owner`, `comment` and ClickHouse `refresh`. Use [refresh schedules](#materialized-view-refresh-schedules) for ClickHouse. Ptah refuses `refresh_strategy`. |
+| `triggers` | `struct_name`, `name`, `table`, `timing`, `event`, `for`, `when`, `old_table`, `new_table`, `body`, `comment` |
+| `rls_enabled_tables` or `rls_enabled` | `struct_name`, `table`, `comment`, `dialects` |
+| `rls_policies` | `struct_name`, `name`, `table`, `for`, `to`, `using`, `with_check`, `as`, `comment`, `dialects` |
+| `row_policies` | `struct_name`, `name`, `table`, `using`, `to`, `as` |
+| `roles` | `struct_name`, `name`, `login`, `password`, `superuser`, `create_db`, `create_role`, `inherit`, `replication`, `comment`, `member_of`, YDB `group`, PostgreSQL `settings` and `reset_settings` |
+| `grants` | `struct_name`, `role`, `privilege` or `privileges`, one target, `with_option`, `comment` |
+| `revokes` | `struct_name`, `role`, `privilege` or `privileges`, one target, `comment` |
+
+For a grant or revoke, choose one of `on_table`, `on_schema`, `on_sequence`,
+`on_function`, `on_procedure` or `on_database`. YDB also accepts `on_topic`,
+`on_coordination_node`, `on_secret`, `on_external_data_source`,
+`on_external_table`, `on_async_replication`, `on_transfer`, `on_streaming_query`
+and `on_resource_pool`.
+
+### YDB objects
+
+| Object | Fields |
+| --- | --- |
+| `topics` | `name`, `schema`, `min_active_partitions`, `max_active_partitions`, `auto_partitioning_strategy`, `auto_partitioning_up_utilization_percent`, `auto_partitioning_down_utilization_percent`, `auto_partitioning_stabilization_window` |
+| Storage and consumers in `topics` | `retention_period`, `partition_write_speed_bytes_per_second`, `partition_write_burst_bytes`, `supported_codecs`, `consumers` |
+| `consumers` inside a topic | `important`, `read_from`, `supported_codecs`, `availability_period` |
+| `streaming_queries` | `schema`, `text`, `run`, `resource_pool`, `allow_state_reset` |
+| `resource_pools` | `concurrent_query_limit`, `queue_size`, `database_load_cpu_threshold`, `query_memory_limit_percent_per_node`, `query_cpu_limit_percent_per_node`, `total_cpu_limit_percent_per_node`, `resource_weight` |
+| `resource_pool_classifiers` | `resource_pool`, `member_name`, `rank` |
+| `coordination_nodes` | `name`, `schema`, `self_check_period`, `session_grace_period`, `read_consistency_mode`, `attach_consistency_mode`, `rate_limiter_counters_mode` |
+| `async_replications` | `name`, `schema`, `connection_string`, `token_secret_name`, `token_secret_path`, `user`, `password_secret_name`, `password_secret_path`, `consistency_level`, `commit_interval`, `items`. Each item takes `source` and `target`. |
+| `transfers` | `name`, `schema`, `source`, `target`, `using`, `consumer`, `batch_size_bytes`, `flush_interval` and the connection settings of `async_replications` |
+| `secrets` | `name`, `schema`, `value_env` |
+| `external_data_sources` | `name`, `schema`, `source_type`, `location`, `auth_method`, `options` |
+| `external_tables` | `name`, `schema`, `data_source`, `location`, `columns`, `options`. Each column takes `name`, `type` and `not_null`. |
 
 ## Extensions
 
@@ -263,6 +316,7 @@ Each entry under `tables` declares one table.
 
 | Key | Meaning |
 | --- | --- |
+| `schema` | Database schema that contains the table. |
 | `name` | Database table name. Defaults to the map key. See [names with spaces](#names-with-spaces) for a name that begins or ends with white space. |
 | `struct_name` | Internal Go-schema owner name. Defaults to the map key. |
 | `api_name` | Shared OpenAPI, GraphQL, and Protobuf table-name fallback. |
@@ -353,6 +407,7 @@ name as one quoted identifier, `'"app.orders"'`.
 | `enum` | Inline enum values. |
 | `check` | Column check expression. |
 | `check_name` | Explicit column check constraint name. |
+| `collate` | Collation for the column. |
 | `comment` | Column comment. |
 | `platform` / `overrides` | Dialect-specific overrides. |
 
@@ -446,6 +501,26 @@ A target whose capability set does not carry `disabled_constraints` refuses
 A target whose capability set does not carry `temporal_keys` refuses
 `without_overlaps` and `period`; see
 [Temporal keys](../../databases/postgresql/#temporal-keys).
+
+## Exclusion constraints
+
+Each entry under `exclusions` describes one PostgreSQL exclusion constraint.
+Name the table with `table` or `struct_name`. Use `elements` for the indexed
+expressions and their comparison operators. An entry also accepts `name`,
+`using`, `condition`, `deferrable`, `initially`, `comment`, `requires`
+and `dialects`.
+
+```yaml
+tables:
+  reservations:
+    columns:
+      slot: {type: tstzrange}
+exclusions:
+  no_overlap:
+    table: reservations
+    using: gist
+    elements: "slot WITH &&"
+```
 
 ## Indexes
 

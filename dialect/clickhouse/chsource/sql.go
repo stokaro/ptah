@@ -450,7 +450,7 @@ const (
 // rebuilt from tokens. TYPE ends the expression only where an operand has ended,
 // so a column named type is a column: `INDEX i type TYPE minmax`. GRANULARITY is
 // optional and, when present, a positive unsigned 64-bit number; a missing one
-// is zero here, which the operation reads as ClickHouse defines it: one granule.
+// is zero here, which asks for the default of the declared index type.
 func (t *sqlTokens) skippingIndex(clause indexClause) (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
 	if err := t.ifNotExists(clause); err != nil {

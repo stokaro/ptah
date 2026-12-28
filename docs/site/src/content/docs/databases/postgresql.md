@@ -215,6 +215,10 @@ such a schema by name rather than plan the drop. Scope the run with
 `--exclude`: the plan never drops a table the run excludes, and compares a key
 into it with the key the server holds.
 
+A column such as `"City, State"` stays one column in a primary key,
+a unique constraint or either side of a foreign key. PostgreSQL reports
+the column names in key order and Ptah keeps punctuation inside each name.
+
 Foreign key columns may use different widths within PostgreSQL's integer
 family (`smallint`, `integer`, `bigint`), or different `varchar` lengths.
 Ptah keeps the declared column types because PostgreSQL can compare these
@@ -328,7 +332,8 @@ and inside a longer expression, as `'tomorrow'::date + 1`; write `now()`, `CURRE
   is a type somebody created;
 - on a column of a domain the schema declares over such a type;
 - on an array of such a type, with an array default that holds one of the
-  words, as `'{now}'`, `ARRAY['today']::date[]` or `ARRAY['today', CURRENT_DATE]`.
+  words, as `'{now}'`, `ARRAY['today']::date[]`, `ARRAY['today', CURRENT_DATE]` or
+  `ARRAY['tomorrow'::date + 1]`.
   An `ARRAY['today']` with no cast and no element of another type is a
   `text[]`, which the server refuses with its own type error;
 - as a domain's own default, as `CREATE DOMAIN moment AS timestamp DEFAULT 'now'`;
@@ -339,8 +344,9 @@ and inside a longer expression, as `'tomorrow'::date + 1`; write `now()`, `CURRE
 The refusal covers a SQL schema file's `CREATE TABLE`, `CREATE DOMAIN` and
 `ALTER COLUMN ... SET DEFAULT`, and a `default` or `default_expr` in a Go
 struct or a YAML schema. A word cast to a string type first, as
-`('now'::text)::date`, is not refused: the server keeps that cast in the
-default and converts the text for each row. On a column of any other type the
+`('now'::text)::date` or `coalesce(NULL, CAST('now' AS text))::date`, is
+allowed. The server keeps that cast in the default and converts the text
+for each row. On a column of any other type the
 string is the value it spells, so `'today'` on an enum that has the value `today` is that value,
 whatever the enum is named.
 
@@ -1511,6 +1517,11 @@ trigger. An object the partition holds for itself is compared as usual: a table
 comment, an index, a trigger, a grant, row security, and a constraint declared with
 `ALTER TABLE`.
 
+In a `LIST` partition, `FOR VALUES IN ('a', 'b')` and `FOR VALUES IN ('b', 'a')`
+compare equal. In `RANGE` bounds, each position belongs to a key column, so
+the order matters. Ptah removes SQL line comments from partition expressions
+and `EXCLUDE` clauses before rendering them. It keeps `--` inside strings.
+
 The reader takes a partition's parent from `pg_inherits` and its bound from
 `pg_get_expr`, which prints values in the server's spelling. Connected comparison
 normalizes a declared bound through a temporary copy of the parent in a rolled-back
@@ -2611,6 +2622,10 @@ own, `REFRESH EVERY|AFTER`, is engine-native DDL and is managed — see
 
 ## Roles and grants
 
+For `GRANT` and `REVOKE`, a schema or database name is one identifier.
+For example, `ON SCHEMA "my.app"` refers to a schema with a dot in its
+name. A table name can have a schema qualifier, as in `ON TABLE "my"."app"`.
+
 In SQL files, `TO public` and `TO PUBLIC` grant access to every role.
 `TO "Public"` names one role. The same distinction applies to default
 privileges. A table grant to `CURRENT_USER` names the role that runs the
@@ -3695,7 +3710,7 @@ its files in order, as the server would. A later file may declare an
 extension an earlier file declared only with `IF NOT EXISTS` and the same
 definition, `IF NOT EXISTS` included; any other second declaration is refused.
 `COMMENT ON EXTENSION` in a later file sets the comment of the extension an
-earlier file created.
+earlier file created. `COMMENT ON EXTENSION pg_trgm IS NULL` clears a comment.
 
 ## Logical replication publications
 

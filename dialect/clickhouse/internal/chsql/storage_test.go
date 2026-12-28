@@ -135,22 +135,6 @@ func TestSettingsChange_FailurePath(t *testing.T) {
 	}
 }
 
-func TestKeyExpression(t *testing.T) {
-	for _, test := range []struct{ key, want string }{
-		{key: "", want: "tuple()"},
-		{key: "tuple()", want: "tuple()"},
-		{key: "a", want: "a"},
-		{key: "a, b", want: "(a, b)"},
-		{key: " (a, b) ", want: "(a, b)"},
-		{key: "lower(s)", want: "lower(s)"},
-	} {
-		t.Run(test.key, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(chsql.KeyExpression(test.key), qt.Equals, test.want)
-		})
-	}
-}
-
 func TestMergesByKey(t *testing.T) {
 	for _, test := range []struct {
 		engine string
@@ -260,4 +244,23 @@ func TestValidateStorageChange_InPlaceChangeIsNotRecreateRequired(t *testing.T) 
 	err := chsql.ValidateStorageChange(&chdiff.Table{Before: before, After: after})
 
 	c.Assert(err, qt.IsNil)
+}
+
+func TestChangedSampleKey(t *testing.T) {
+	for _, test := range []struct {
+		declared, stored string
+		want             []chsql.Clause
+	}{
+		{declared: "id::UInt64", stored: "CAST(id, 'UInt64')"},
+		{declared: "CAST(id AS UInt64)", stored: "CAST(id, 'UInt64')"},
+		{declared: "(intHash32(id))", stored: "intHash32(id)"},
+		{declared: "intHash32(id)", stored: "intHash32(other)", want: []chsql.Clause{chsql.SampleBy}},
+	} {
+		t.Run(test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			before := &chschema.ObservedTable{Engine: "MergeTree", SampleBy: test.stored}
+			after := &chschema.ObservedTable{Engine: "MergeTree", SampleBy: test.declared}
+			c.Assert(chsql.Changed(before, after), qt.DeepEquals, test.want)
+		})
+	}
 }

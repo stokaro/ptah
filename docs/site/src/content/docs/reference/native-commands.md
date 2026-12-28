@@ -154,7 +154,7 @@ rather than a person.
 | `ptah schema apply` | Applies a desired schema to the target; the dev database is where "the plan is rehearsed on before touching the target" | — |
 | `ptah schema approve` | Signs a saved plan file with an SSH key and writes the signature beside it | — |
 | `ptah schema compare` | Reads the target and reports the difference; on Oracle alone it creates a probe table in the dev database and drops it again, to learn how that engine spells a declared generated-column expression | — |
-| `ptah schema diff` | Diffs two arbitrary schema states; a non-database source is materialized by replaying it into the dev database | — |
+| `ptah schema diff` | Reads live databases named by `--from` or `--to` and can replay other sources into the dev database | — |
 | `ptah schema drift` | Reads the target and reports how it differs from the desired schema | — |
 | `ptah schema export` | Converts one desired-schema source format into another on disk; no database is opened | — |
 | `ptah schema fmt` | Rewrites HCL schema files in the repository into canonical form; no database is opened | — |

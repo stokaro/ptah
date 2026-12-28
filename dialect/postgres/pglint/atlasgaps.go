@@ -119,8 +119,8 @@ func atlasGapPostgresRules() []lintkit.Rule {
 				}
 				return true, "adding an EXCLUDE constraint holds an ACCESS EXCLUSIVE lock while it builds the " +
 					"backing index and checks every existing row against it, so reads and writes both stop for the " +
-					"whole scan; there is no CONCURRENTLY form for it, so build the index separately with " +
-					"CREATE INDEX CONCURRENTLY and add the constraint USING that index"
+					"whole scan. PostgreSQL has no online form for EXCLUDE. Schedule a maintenance window " +
+					"or create a new table with the constraint"
 			},
 		},
 		{

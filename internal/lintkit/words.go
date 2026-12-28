@@ -239,13 +239,104 @@ func ScanDropPrimaryKey(w []string) bool { return ScanDropClause(w, "DROP", "PRI
 // ScanAddStoredGeneratedColumn reports whether an ALTER TABLE adds a column
 // GENERATED ALWAYS AS ... STORED.
 func ScanAddStoredGeneratedColumn(w []string) bool {
-	for _, i := range ClauseStarts(w) {
-		start, end, ok := AddColumnClause(w, i)
-		if ok && HasWordSeq(w[start:end], "GENERATED", "ALWAYS", "AS") && slices.Contains(w[start:end], "STORED") {
+	for _, column := range AddedColumns(w, false) {
+		definition := w[column.Name+1 : column.End]
+		if HasWordSeq(definition, "AS", "(") && slices.Contains(definition, "STORED") {
 			return true
 		}
 	}
 	return false
+}
+
+// AddedColumn identifies a column name and the exclusive end of its
+// definition. Guarded columns may exist when the file starts.
+type AddedColumn struct {
+	Name    int
+	End     int
+	Guarded bool
+}
+
+// AddedColumns reads both ADD [COLUMN] (a ..., b ...) and, on engines
+// that support it, ADD a ..., b ... . ClauseEnd skips nested type and
+// expression commas. A new ADD starts its own group.
+func AddedColumns(w []string, bareList bool) []AddedColumn {
+	var out []AddedColumn
+	continued := false
+	for _, i := range ClauseStarts(w) {
+		if i >= len(w) {
+			continue
+		}
+		end := ClauseEnd(w, i)
+		if w[i] != "ADD" {
+			if continued && columnAt(w[i:end], false) {
+				out = append(out, AddedColumn{Name: i, End: end})
+			}
+			continue
+		}
+		continued = bareList
+		j, explicit, guarded := addTarget(w, i)
+		if j >= end {
+			continue
+		}
+		if w[j] == "(" {
+			continued = false
+			for k := j + 1; k < end && w[k] != ")"; {
+				next := ClauseEnd(w, k)
+				if columnAt(w[k:next], false) {
+					out = append(out, AddedColumn{Name: k, End: next, Guarded: guarded})
+				}
+				if next >= end || w[next] != "," {
+					break
+				}
+				k = next + 1
+			}
+		} else if columnAt(w[j:end], explicit) {
+			out = append(out, AddedColumn{Name: j, End: end, Guarded: guarded})
+		}
+	}
+	return out
+}
+
+func addTarget(w []string, i int) (name int, explicit, guarded bool) {
+	j := i + 1
+	explicit = j < len(w) && w[j] == "COLUMN"
+	if explicit {
+		j++
+	}
+	name = SkipIfNotExists(w, j)
+	return name, explicit, name != j
+}
+
+// An explicit COLUMN or a quoted identifier disambiguates a name.
+// Otherwise use the following words to distinguish e.g. EXCLUDE int
+// from an exclusion constraint.
+func columnAt(part []string, explicit bool) bool {
+	if len(part) == 0 || !IdentLike(part[0]) {
+		return false
+	}
+	return explicit || implicitColumn(part)
+}
+
+func implicitColumn(part []string) bool {
+	// SQLite accepts ADD name without a type.
+	if len(part) == 1 {
+		return !AddConstraintTargets[part[0]]
+	}
+	switch part[0] {
+	case "EXCLUDE":
+		return part[1] != "USING" && part[1] != "("
+	case "PARTITION":
+		return part[1] != "("
+	case "PROJECTION":
+		return len(part) < 3 || part[2] != "("
+	case "PERIOD":
+		return part[1] != "FOR"
+	case "NOT":
+		return part[1] != "NULL"
+	case "DEFAULT":
+		return !slices.Contains(part[1:], "FOR")
+	}
+	return !AddConstraintTargets[part[0]]
 }
 
 // AddColumnClause reads the ADD [COLUMN] [IF NOT EXISTS] name clause that
@@ -255,18 +346,12 @@ func AddColumnClause(w []string, i int) (start, end int, ok bool) {
 	if i >= len(w) || w[i] != "ADD" {
 		return 0, 0, false
 	}
-	j := i + 1
-	if j < len(w) && w[j] == "COLUMN" {
-		j++
-	}
-	if j < len(w) && AddConstraintTargets[w[j]] {
+	j, explicit, _ := addTarget(w, i)
+	end = ClauseEnd(w, i)
+	if j >= end || !columnAt(w[j:end], explicit) {
 		return 0, 0, false
 	}
-	j = SkipIfNotExists(w, j)
-	if j >= len(w) || !IdentLike(w[j]) {
-		return 0, 0, false
-	}
-	return j + 1, ClauseEnd(w, i), true
+	return j + 1, end, true
 }
 
 // AddConstraintTargets are the words after ADD that start a constraint or an
@@ -698,14 +783,11 @@ func ScanModifyChange(w []string) bool {
 
 // NonNullableAddedColumnSubjects are the columns an ALTER TABLE adds NOT NULL
 // without a DEFAULT, each with the table and the type as written.
-func NonNullableAddedColumnSubjects(w, sourceWords []string) []lintext.Subject {
+func NonNullableAddedColumnSubjects(w, sourceWords []string, bareList bool) []lintext.Subject {
 	table := AlterTableReference(w, sourceWords)
 	var subjects []lintext.Subject
-	for _, i := range ClauseStarts(w) {
-		start, end, ok := AddColumnClause(w, i)
-		if !ok {
-			continue
-		}
+	for _, column := range AddedColumns(w, bareList) {
+		start, end := column.Name+1, column.End
 		clause := w[start:end]
 		if HasWordSeq(clause, "NOT", "NULL") && !slices.Contains(clause, "DEFAULT") {
 			subjects = append(subjects, lintext.Subject{
@@ -791,6 +873,12 @@ func InlineConstraints(w []string, i int) ColumnConstraints {
 	if !ok {
 		return ColumnConstraints{}
 	}
+	return AddedColumn{Name: start - 1, End: end}.Constraints(w)
+}
+
+// Constraints reads inline constraints on this column only.
+func (a AddedColumn) Constraints(w []string) ColumnConstraints {
+	start, end := a.Name+1, a.End
 	shape := ColumnConstraints{Column: start - 1}
 	depth := 0
 	for j := start; j < end; j++ {

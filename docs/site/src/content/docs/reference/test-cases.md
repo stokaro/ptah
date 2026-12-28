@@ -392,6 +392,10 @@ on a nullable column. A column left out takes its default.
 | `uuid` | A random version 4 UUID | UUID |
 | `reference` | A value the parent table holds, `uniform` or `zipf` with skew `s`; `zipf` ranks the parent values by value, or by the bytes of their text for a type with a collation, whatever the server's locale | The column of a single-column foreign key |
 
+For a PostgreSQL `real` column, `uniform` and `normal` round each draw to
+single precision and write a decimal that reads back as that value. A file
+value that the column would round to a different number is refused.
+
 Generated values come from the seed and the table and column names, so a
 manifest generates the same rows on every run. A key needs a `sequence` or
 `uuid` column, or an identity column left to the server. A foreign key column

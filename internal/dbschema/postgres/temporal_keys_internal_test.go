@@ -102,9 +102,9 @@ func TestReadBasicConstraintsForSchema_ReadsTemporalKeys(t *testing.T) {
 	}
 	db := dbtest.Open(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
 		return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{
-			{"public", "p", "p_pkey", "PRIMARY KEY", "id,valid_at", "", "", "", "", "", false, false, "",
+			{"public", "p", "p_pkey", "PRIMARY KEY", `["id","valid_at"]`, "", "", "", "", "", false, false, "",
 				"PRIMARY KEY (id, valid_at WITHOUT OVERLAPS)", "", ""},
-			{"public", "c", "c_fk", "FOREIGN KEY", "pid,valid_at", "public", "p", "id,valid_at", "NO ACTION", "NO ACTION",
+			{"public", "c", "c_fk", "FOREIGN KEY", `["pid","valid_at"]`, "public", "p", `["id","valid_at"]`, "NO ACTION", "NO ACTION",
 				false, false, "", "FOREIGN KEY (pid, PERIOD valid_at) REFERENCES p(id, PERIOD valid_at)", "", "p_pkey"},
 		}}, nil
 	})

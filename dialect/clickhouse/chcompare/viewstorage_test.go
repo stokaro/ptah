@@ -561,6 +561,7 @@ func TestViewStorageComparisonReadsTheSpellingOfTheAuthor(t *testing.T) {
 		{"a constraint in lower case", "k UInt64, constraint c check k>0 AND k<>5", "`k` UInt64, CONSTRAINT c CHECK (k > 0) AND (k != 5)"},
 		{"EPHEMERAL without a value", "k UInt64, e Int64 EPHEMERAL", "`k` UInt64, `e` Int64 EPHEMERAL defaultValueOfTypeName('Int64')"},
 		{"a value that names a column like a clause", "ttl DateTime, d DateTime DEFAULT ttl TTL d + INTERVAL 1 DAY", "`ttl` DateTime, `d` DateTime DEFAULT ttl TTL d + toIntervalDay(1)"},
+		{"the default vector granularity", "v Array(Float32), INDEX i v TYPE vector_similarity('hnsw','L2Distance',3)", "`v` Array(Float32), INDEX i v TYPE vector_similarity('hnsw','L2Distance',3) GRANULARITY 100000000"},
 		{"an index in front of the columns, without GRANULARITY", "INDEX i k TYPE minmax, k UInt64", "`k` UInt64, INDEX i k TYPE minmax GRANULARITY 1"},
 		{"a Nested column the server splits", "k UInt64, tags Nested(name String, `a b` UInt8) COMMENT 'pairs'", "`k` UInt64, `tags.name` Array(String) COMMENT 'pairs', `tags.a b` Array(UInt8) COMMENT 'pairs'"},
 		{"a Nested column the server keeps whole", "k UInt64, tags Nested(name String, v UInt8)", "`k` UInt64, `tags` Nested(name String, v UInt8)"},

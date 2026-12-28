@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/pgeffects"
 	pgplanner "ptah.run/internal/planner/dialects/postgres"
+	"ptah.run/internal/typeorder"
 )
 
 // ForTarget binds the explicit runtime to local common-object metadata. Missing
@@ -38,12 +39,13 @@ func ForTarget(ctx context.Context, runtime featureplan.DeclarationRuntime, targ
 // that use it.
 func postgresMetadata(target string) func(context.Context, []ast.Node, []schemaext.DefinedType) ([]featureplan.CommonStep, error) {
 	return func(ctx context.Context, nodes []ast.Node, types []schemaext.DefinedType) ([]featureplan.CommonStep, error) {
+		readTypes := typeorder.NewReadResolver(types)
 		effects := pgeffects.Sequence(objectidentity.NewBuilder(identifier.ForDialect(target)), nodes)
 		result := make([]featureplan.CommonStep, len(nodes))
 		for i, node := range nodes {
 			result[i].Effects = effects[i]
 			if effects[i] != nil {
-				result[i].Effects = slices.Concat(effects[i], pgeffects.TypeReads(node, types))
+				result[i].Effects = slices.Concat(effects[i], readTypes(pgeffects.TypeSpellings(node)))
 			}
 		}
 		return result, ctx.Err()

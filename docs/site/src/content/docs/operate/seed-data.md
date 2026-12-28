@@ -34,8 +34,8 @@ directory (default `./seeds`):
 - `NNN` is a numeric version; files apply in version order.
 - `env` selects the environment: `002_demo_users.dev.sql` applies only with
   `--env dev`, and `001_countries.all.sql` applies in every environment.
-- A `.sql` file in the directory that does not match the convention fails the
-  run before anything is applied.
+- Use lowercase `.sql`. A malformed seed name, including a suffix such as
+  `.SQL` or `.Sql`, stops the run before Ptah applies any seed.
 
 For a Kubernetes ConfigMap or Secret volume, pass the mount directory as
 `--seeds-dir`. Ptah tracks each seed under its published path, so rotating

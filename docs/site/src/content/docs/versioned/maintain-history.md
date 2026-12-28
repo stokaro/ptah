@@ -52,9 +52,13 @@ ptah.sum
 
 ## Edit a migration
 
-`ptah migrations edit` opens the up/down pair in `--editor`, `$VISUAL`
-or `$EDITOR`, in that order. In scripts, replace either half with
-`--up-file` or `--down-file`. Both methods update `ptah.sum`.
+`ptah migrations edit` uses `--editor`, `$VISUAL` or `$EDITOR`, in that order.
+Windows preserves backslashes. Quote paths with spaces, as in
+`"C:\Program Files\vim\vim.exe" --wait`.
+
+Ptah prepares all `--up-file` and `--down-file` replacements before writing.
+Missing files or a shared target stop the edit. Renames commit separately.
+Successful edits update the checksum.
 
 ```bash
 ptah migrations edit \
@@ -78,9 +82,8 @@ error: migration version 1 is already applied; refusing to modify applied histor
 ```
 
 :::caution
-When `--db-url` is omitted, the applied-state check is skipped entirely.
-Pass the database URL whenever one exists, and treat `--force` as a
-deliberate decision to make the directory disagree with deployed databases.
+Pass `--db-url` to check applied versions. Using `--force` can make local
+history disagree with deployed databases.
 :::
 
 ## Move a migration to the end (rebase)

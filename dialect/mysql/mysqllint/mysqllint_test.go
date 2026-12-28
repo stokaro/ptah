@@ -63,6 +63,16 @@ func TestService_CheckMigrations_Online(t *testing.T) {
 			[]lintext.Finding{{Name: "online/unproven", File: 0, Statement: 0, Message: message}}},
 		{"a down file", file("1.down.sql", false, "ALTER TABLE t DROP COLUMN c, ALGORITHM=INPLACE, LOCK=SHARED;\n"),
 			[]lintext.Finding{{Name: "online/unproven", File: 0, Statement: 0, Message: message}}},
+		{"optional equals", file("1.up.sql", true, "ALTER TABLE t ADD COLUMN c int, ALGORITHM INPLACE, LOCK NONE;\n"), nil},
+		{"pinned index", file("1.up.sql", true, "CREATE INDEX i ON t(c) ALGORITHM=INPLACE LOCK=NONE;\n"), nil},
+		{"pinned unique index", file("1.up.sql", true, "CREATE UNIQUE INDEX i ON t(c) LOCK NONE ALGORITHM INPLACE;\n"), nil},
+		{"pinned index drop", file("1.up.sql", true, "DROP INDEX i ON t ALGORITHM INPLACE LOCK NONE;\n"), nil},
+		{"unpinned index", file("1.up.sql", true, "CREATE INDEX i ON t(c);\n"),
+			[]lintext.Finding{{Name: "online/unproven", File: 0, Statement: 0, Message: message}}},
+		{"unpinned index drop", file("1.up.sql", true, "DROP INDEX i ON t;\n"),
+			[]lintext.Finding{{Name: "online/unproven", File: 0, Statement: 0, Message: message}}},
+		{"options in an expression", file("1.up.sql", true, "CREATE INDEX i ON t((algorithm = inplace AND lock = none));\n"),
+			[]lintext.Finding{{Name: "online/unproven", File: 0, Statement: 0, Message: message}}},
 		{"online", file("1.up.sql", true, "ALTER TABLE t ADD INDEX i (c), ALGORITHM=INPLACE, LOCK=NONE;\n"), nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {

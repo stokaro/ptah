@@ -270,7 +270,18 @@ type sarifReport struct {
 	Runs    []sarifRun `json:"runs"`
 }
 
+type sarifInvocation struct {
+	ExecutionSuccessful bool                `json:"executionSuccessful"`
+	Notifications       []sarifNotification `json:"toolExecutionNotifications"`
+}
+
+type sarifNotification struct {
+	Level   string       `json:"level"`
+	Message sarifMessage `json:"message"`
+}
+
 type sarifRun struct {
+	Invocations        []sarifInvocation                `json:"invocations,omitempty"`
 	Tool               sarifTool                        `json:"tool"`
 	OriginalURIBaseIDs map[string]sarifArtifactLocation `json:"originalUriBaseIds,omitempty"`
 	Results            []sarifResult                    `json:"results"`
@@ -401,50 +412,40 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 			findingPolicy = opts.Atlas.Findings
 		}
 	}
-	outcome, err := lintDirectory(ctx, opts, snapshot, prepared.dirFormat, declared.deferred, lint.Options{
-		Compatibility: opts.Compatibility,
-		Dialect:       dialect,
-		Target:        declared.resolved,
-		Disabled:      disabled,
-		PathPrefix:    filepath.ToSlash(opts.Dir),
-		Unparsed:      unparsedScope(opts),
-		// Scoped on the Atlas-compatible surface ONLY, where the pinned
-		// community binary is the contract and it reviews just what the dev URL
-		// covers.
-		//
-		// The native surface keeps reviewing everything, deliberately. The
-		// argument for scoping — "an object outside the dev URL's reach is never
-		// in the before-state the run compares against" — describes a diff-based
-		// analyzer. Ptah's is a SQL-text analyzer, which is why it reports
-		// TRUNCATE and DROP SCHEMA, neither of which produces a diff. Applying
-		// the boundary there turned `DROP TABLE app."Users", app.audit_log;`
-		// from two error-grade destructive/drop-table findings and exit 1 into "No lint findings"
-		// and exit 0, on a surface with no comparison binary to justify it.
-		SchemaScope: compatSchemaScope(opts.Compatibility, opts.DevURL),
-		Selection: lint.VersionSelection{
-			Versions:    selection.versions,
-			VersionKeys: selection.versionKeys,
-			Repeatables: selection.repeatables,
-			Restricted:  selection.restricted,
-		},
-		DirFormat:         prepared.dirFormat,
-		AtlasTemplateData: migrationfile.AtlasTemplateData{Env: opts.AtlasEnv},
-		RuleConfigs:       ruleConfigs,
-		AtlasSelectors:    atlasNoLint,
-		FindingPolicy:     findingPolicy,
-		Naming:            cfg.Naming,
-		Complexity:        cfg.Complexity,
-		// The same policy decides the standalone lint and the apply gate, or
-		// the two disagree about the same directory: a `migrations lint` that
-		// reported a blocking migration clean, and a `migrations up` that
-		// refused it, is the pair an operator cannot act on.
-		RequireOnline: cfg.RequiresOnline(),
-		// The directory reaches this layer in Ptah's or Atlas's layout, so
-		// only the caller knows which tool the files were written for.
-		TransactionOwner:   opts.TransactionOwner,
-		ChangeCount:        opts.ChangeCount,
-		AtlasRevisionTable: opts.AtlasRevisionTable,
-	})
+	run := cfg.OptionsForTarget(declared.resolved)
+	run.Compatibility = opts.Compatibility
+	run.Dialect = dialect
+	run.Disabled = disabled
+	run.RuleConfigs = ruleConfigs
+	run.PathPrefix = filepath.ToSlash(opts.Dir)
+	run.Unparsed = unparsedScope(opts)
+	// Scoped on the Atlas-compatible surface ONLY, where the pinned
+	// community binary is the contract and it reviews just what the dev URL
+	// covers.
+	//
+	// The native surface keeps reviewing everything, deliberately. The
+	// argument for scoping — "an object outside the dev URL's reach is never
+	// in the before-state the run compares against" — describes a diff-based
+	// analyzer. Ptah's is a SQL-text analyzer, which is why it reports
+	// TRUNCATE and DROP SCHEMA, neither of which produces a diff. Applying
+	// the boundary there turned `DROP TABLE app."Users", app.audit_log;`
+	// from two error-grade destructive/drop-table findings and exit 1 into "No lint findings"
+	// and exit 0, on a surface with no comparison binary to justify it.
+	run.SchemaScope = compatSchemaScope(opts.Compatibility, opts.DevURL)
+	run.Selection = lint.VersionSelection{
+		Versions:    selection.versions,
+		VersionKeys: selection.versionKeys,
+		Repeatables: selection.repeatables,
+		Restricted:  selection.restricted,
+	}
+	run.DirFormat = prepared.dirFormat
+	run.AtlasTemplateData = migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}
+	run.AtlasSelectors = atlasNoLint
+	run.FindingPolicy = findingPolicy
+	run.TransactionOwner = opts.TransactionOwner
+	run.ChangeCount = opts.ChangeCount
+	run.AtlasRevisionTable = opts.AtlasRevisionTable
+	outcome, err := lintDirectory(ctx, opts, snapshot, prepared.dirFormat, declared.deferred, run)
 	analysis, schemas := outcome.analysis, outcome.schemas
 	findings := analysis.Findings()
 	reported := analysis.Target()
@@ -617,9 +618,7 @@ func loadEffectiveConfig(
 	if cfg.Dialect == "" {
 		cfg.Dialect = projectCfg.Lint.Dialect
 	}
-	if len(cfg.DisabledRules) == 0 {
-		cfg.DisabledRules = append(make([]string, 0), projectCfg.Lint.DisabledRules...)
-	}
+	cfg.DisabledRules = slices.Concat(projectCfg.Lint.DisabledRules, cfg.DisabledRules)
 	cfg.Rules = effectiveLintRuleConfigs(projectCfg.Lint.RuleConfigs, cfg.Rules)
 	if cfg.Naming == nil {
 		cfg.Naming = lintNamingFromProject(projectCfg.Lint.Naming)
@@ -1923,12 +1922,22 @@ func writeSARIF(w io.Writer, report Report) error {
 		})
 	}
 
+	// Error is an operational failure. A completed run can also exit
+	// nonzero when findings meet the requested threshold.
+	var invocations []sarifInvocation
+	if report.Error != "" {
+		invocations = []sarifInvocation{{
+			ExecutionSuccessful: false,
+			Notifications:       []sarifNotification{{Level: "error", Message: sarifMessage{Text: report.Error}}},
+		}}
+	}
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(sarifReport{
 		Version: "2.1.0",
 		Schema:  "https://json.schemastore.org/sarif-2.1.0.json",
 		Runs: []sarifRun{{
+			Invocations: invocations,
 			Tool: sarifTool{Driver: sarifDriver{
 				Name:           "ptah migrations lint",
 				InformationURI: "https://github.com/stokaro/ptah",

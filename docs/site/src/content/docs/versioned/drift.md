@@ -215,13 +215,19 @@ so the replay does not run a refused file a second time, and the report fails
 with the server's refusal. Such a file replays only if it carried
 `-- atlas:txmode none` when it was applied.
 
-A file that a transaction accepts but changes is the other class, and the
-replay cannot reproduce it from the file. Applied with `--tx-mode none`, it
-behaved as it did only because no transaction surrounded it, and it replays in
-a transaction. PostgreSQL ignores `SET LOCAL` outside a transaction, so
-`SET LOCAL search_path TO s2; CREATE TABLE t2 (id int);` creates `public.t2`
-under `--tx-mode none` and `s2.t2` in a transaction, and the report finds an
-extra table `t2` that is not drift.
+A transaction can also change the result of a statement that succeeds
+either way. Consider a PostgreSQL session in UTC and this migration.
+
+```sql
+SET LOCAL TimeZone TO 'Asia/Tokyo';
+CREATE TABLE t2 (id int, at timestamptz DEFAULT '2020-01-01 00:00:00'::timestamptz);
+```
+
+Under `--tx-mode none`, PostgreSQL ignores `SET LOCAL` outside a transaction.
+The default is midnight UTC. In a transaction the setting lasts until commit,
+so the replay reads midnight in Tokyo, or 15:00 UTC on the preceding day.
+The report finds a different default for `t2.at` and exits with `1` even
+though nobody changed the table.
 
 Give such a file `-- atlas:txmode none` before it is applied, and the apply and
 the replay both run it without a transaction. A file that is already applied
@@ -350,6 +356,11 @@ script reads the same document however many targets the env holds.
 A comparison that cannot decide is never reported as a match. The report names
 the `stage` and `reason` it stopped at and exits with status 2, when:
 
+- a statement cannot run in the shadow database. For example, PostgreSQL
+  accepts `SET search_path` and `SET LOCAL search_path` during a migration,
+  but [the replay rules](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)
+  refuse both. Neither `--trust-replay-sql` nor `--exclude` permits them.
+  An exclusion applies only after the history has run.
 - the history cannot be replayed: an applied revision whose file is gone, an
   applied file that changed after it ran, a revision that is not cleanly
   applied, or a history that applied a lower version after a higher one. A

@@ -56,6 +56,16 @@ func TestNewRunResult_ClassifiesFromTheEvidence(t *testing.T) {
 			outcome: migrator.RunOutcomeApplied,
 		},
 		{
+			name: "refused preview after migration selection",
+			evidence: migrator.RunEvidence{
+				Direction: migrator.MigrationDirectionUp,
+				Plan:      &migrator.MigrationPlan{Versions: []int64{1, 2}},
+				After:     &migrator.MigrationStatus{},
+				DryRun:    true, Err: runErr,
+			},
+			outcome: migrator.RunOutcomeFailed,
+		},
+		{
 			name: "dry run changes nothing",
 			evidence: migrator.RunEvidence{
 				Direction: migrator.MigrationDirectionUp,

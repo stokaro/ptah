@@ -702,6 +702,12 @@ The lookup is dialect-agnostic: Postgres and MySQL spellings (`SERIAL`,
 | enum column | `string` + `enum` | enum type |
 | single-column primary key | as above, in `required` | `ID!` |
 
+OpenAPI gives unsigned integers `minimum: 0`. MySQL and MariaDB
+`TINYINT UNSIGNED`, `SMALLINT UNSIGNED` and `MEDIUMINT UNSIGNED` fit
+in `int32`. `INT UNSIGNED` needs `int64`. `BIGINT UNSIGNED` can exceed
+both signed formats, so its schema omits `format`. Choose a client type
+that can hold the full range.
+
 An unrecognized column type maps to `string`/`String` and emits a warning, so an
 unresolved custom type is visible rather than silently wrong.
 

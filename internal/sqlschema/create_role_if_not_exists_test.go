@@ -13,13 +13,13 @@ import (
 // holds.
 const createRoleIfNotExists = "CREATE ROLE IF NOT EXISTS `probe_role`;\nCREATE TABLE t (id int PRIMARY KEY);"
 
-// TestRead_CreateRoleIfNotExists_HappyPath reads the guarded role where MySQL
-// and MariaDB accept it, and in a document read with no dialect. It declares
+// TestRead_CreateRoleIfNotExists_HappyPath reads the guarded role where MySQL,
+// MariaDB and ClickHouse accept it, and in a document read with no dialect. It declares
 // the role, since the role exists after the statement either way. Read as a
 // role named IF, the file Ptah wrote could not be read back
 // (stokaro/ptah#3902).
 func TestRead_CreateRoleIfNotExists_HappyPath(t *testing.T) {
-	for _, dialect := range []string{"mysql", "mariadb", ""} {
+	for _, dialect := range []string{"mysql", "mariadb", "clickhouse", ""} {
 		t.Run("dialect "+dialect, func(t *testing.T) {
 			c := qt.New(t)
 

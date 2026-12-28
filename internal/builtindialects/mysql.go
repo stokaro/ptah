@@ -15,6 +15,9 @@ import (
 // ASCII the equivalence class is unknown and is reported as a possible
 // conflict rather than guessed at in either direction (stokaro/ptah#2768).
 func mysql() descriptor.Dialect {
+	// MariaDB reports the full GEOMETRYCOLLECTION spelling in its catalog.
+	rounding := mysqlFamilyRounding()
+	rounding.Synonyms["geometrycollection"] = "geomcollection"
 	return descriptor.Dialect{
 		Name:              "mysql",
 		VulnerabilityScan: "supported",
@@ -224,7 +227,7 @@ func mysql() descriptor.Dialect {
 		// Measured on MySQL 8.4 under a strict sql_mode: MODIFY COLUMN rounds a
 		// decimal, a decimal under an integer, and a datetime, timestamp or time to
 		// the new digits, with a note at most.
-		Rounding: mysqlFamilyRounding,
+		Rounding: rounding,
 		// Comparison: what comparing a declaration with a catalog reads; see
 		// mysqlComparison.
 		Comparison: mysqlComparison(),
@@ -700,44 +703,47 @@ func mysqlFamilyQuery() descriptor.Query {
 // nor FLOAT(p), so REAL, which is DOUBLE without REAL_AS_FLOAT, is cast as
 // DOUBLE, FLOAT(p) up to 24 as FLOAT, and FLOAT(p) from 25 as DOUBLE, the type
 // the server stores it as.
-var mysqlFamilyRounding = descriptor.Rounding{
-	Decimal:   "{column} <> CAST({column} AS {type})",
-	Temporal:  "{column} <> CAST({column} AS {type})",
-	RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
-	// A time under a number reads back as NULL where the number names no
-	// time, which <> would leave uncounted. Measured on MySQL 26.10, a
-	// DATETIME(6) of 2024-01-01 10:00:01.123456 casts to FLOAT as
-	// 20240100000000, and that number casts back to DATETIME(6) as NULL;
-	// MariaDB 12.3 reads it back as NULL too, and a DATE under FLOAT as
-	// 2024-01-00. Under DOUBLE the same value reads back as 10:00:01.125000,
-	// and a DATETIME of whole seconds reads back as itself.
-	TimeAndNumber: "NOT ({column} <=> CAST(CAST({column} AS {type}) AS {held}))",
-	CastTypes: map[string]string{
-		"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
-		"bigint": "SIGNED", "serial": "UNSIGNED",
-		"tinyint unsigned": "UNSIGNED", "smallint unsigned": "UNSIGNED", "mediumint unsigned": "UNSIGNED",
-		"int unsigned": "UNSIGNED", "integer unsigned": "UNSIGNED", "bigint unsigned": "UNSIGNED",
-		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
-		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
-		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
-	},
-	Domains: map[string]string{
-		"tinyint": "DECIMAL(65,0)", "smallint": "DECIMAL(65,0)", "mediumint": "DECIMAL(65,0)", "int": "DECIMAL(65,0)",
-		"integer": "DECIMAL(65,0)", "bigint": "DECIMAL(65,0)", "serial": "DECIMAL(65,0)",
-		"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
-		"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
-		"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
-	},
-	// Measured on MySQL 26.10 and MariaDB 12.3 under the default sql_mode, each
-	// of these names stores the type it maps to: DEC(8,1) and FIXED(8,1) as
-	// decimal(8,1), MIDDLEINT as mediumint, BOOL as tinyint(1), REAL as double.
-	Synonyms: map[string]string{
-		"dec": "decimal", "fixed": "decimal", "numeric": "decimal",
-		"int1": "tinyint", "bool": "tinyint", "boolean": "tinyint", "int2": "smallint",
-		"int3": "mediumint", "middleint": "mediumint", "int4": "int", "integer": "int", "int8": "bigint",
-		"serial": "bigint unsigned", "float4": "float", "float8": "double", "real": "double",
-		"double precision": "double", "long": "mediumtext",
-	},
+func mysqlFamilyRounding() descriptor.Rounding {
+	return descriptor.Rounding{
+		Decimal:   "{column} <> CAST({column} AS {type})",
+		Temporal:  "{column} <> CAST({column} AS {type})",
+		RoundTrip: "{column} <> CAST(CAST({column} AS {type}) AS {held})",
+		// A time under a number reads back as NULL where the number names no
+		// time, which <> would leave uncounted. Measured on MySQL 26.10, a
+		// DATETIME(6) of 2024-01-01 10:00:01.123456 casts to FLOAT as
+		// 20240100000000, and that number casts back to DATETIME(6) as NULL;
+		// MariaDB 12.3 reads it back as NULL too, and a DATE under FLOAT as
+		// 2024-01-00. Under DOUBLE the same value reads back as 10:00:01.125000,
+		// and a DATETIME of whole seconds reads back as itself.
+		TimeAndNumber: "NOT ({column} <=> CAST(CAST({column} AS {type}) AS {held}))",
+		CastTypes: map[string]string{
+			"tinyint": "SIGNED", "smallint": "SIGNED", "mediumint": "SIGNED", "int": "SIGNED", "integer": "SIGNED",
+			"bigint": "SIGNED", "serial": "UNSIGNED",
+			"tinyint unsigned": "UNSIGNED", "smallint unsigned": "UNSIGNED", "mediumint unsigned": "UNSIGNED",
+			"int unsigned": "UNSIGNED", "integer unsigned": "UNSIGNED", "bigint unsigned": "UNSIGNED",
+			"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
+			"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
+			"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
+		},
+		Domains: map[string]string{
+			"tinyint": "DECIMAL(65,0)", "smallint": "DECIMAL(65,0)", "mediumint": "DECIMAL(65,0)", "int": "DECIMAL(65,0)",
+			"integer": "DECIMAL(65,0)", "bigint": "DECIMAL(65,0)", "serial": "DECIMAL(65,0)",
+			"decimal": "DECIMAL{args}", "dec": "DECIMAL{args}", "numeric": "DECIMAL{args}", "fixed": "DECIMAL{args}",
+			"float": "FLOAT", "double": "DOUBLE", "real": "DOUBLE",
+			"datetime": "DATETIME{args}", "timestamp": "DATETIME{args}", "time": "TIME{args}",
+		},
+		// Measured on MySQL 26.10 and MariaDB 12.3 under the default sql_mode, each
+		// of these names stores the type it maps to: DEC(8,1) and FIXED(8,1) as
+		// decimal(8,1), MIDDLEINT as mediumint, BOOL as tinyint(1), REAL as double.
+		Synonyms: map[string]string{
+			"dec": "decimal", "fixed": "decimal", "numeric": "decimal",
+			"int1": "tinyint", "bool": "tinyint", "boolean": "tinyint", "int2": "smallint",
+			"int3": "mediumint", "middleint": "mediumint", "int4": "int", "integer": "int", "int8": "bigint",
+			"serial": "bigint unsigned", "float4": "float", "float8": "double", "real": "double",
+			"double precision": "double", "long": "mediumtext",
+			"national varchar": "varchar", "national char": "char", "nchar": "char", "nvarchar": "varchar",
+		},
+	}
 }
 
 // mysqlComparison is what comparing a declaration with a catalog reads.

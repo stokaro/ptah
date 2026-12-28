@@ -46,7 +46,7 @@ func TestDescriptors_PreparationAgreesWithTheRetiredSwitches(t *testing.T) {
 			JSONHeldAsText:          true,
 		},
 		platform.ClickHouse: {Enums: descriptor.EnumNumbered, OwnTypeNames: []string{"JSON", "Time"}},
-		platform.SQLite:     {Enums: descriptor.EnumCheck, EnumCheckType: "TEXT"},
+		platform.SQLite:     {Enums: descriptor.EnumCheck, EnumCheckType: "TEXT", EnumCheckQuotesColumn: true},
 		platform.SQLServer: {
 			Enums:                   descriptor.EnumCheck,
 			EnumCheckType:           "NVARCHAR(255)",

@@ -68,9 +68,22 @@ func mysqlInPlaceRule() lintkit.Rule {
 			if !file.IsUp {
 				return nil
 			}
+			indexes := mysqlInPlaceStatements(file)
+			if len(indexes) == 0 {
+				return nil
+			}
+			changes := make(map[int][]resolvedColumnChange)
+			for _, change := range resolveColumnChanges(file) {
+				index := change.site.Statement
+				changes[index] = append(changes[index], change)
+			}
+			conversions := make(map[int]resolvedCharsetConversion)
+			for _, conversion := range resolveCharsetConversions(file) {
+				conversions[conversion.site.statement] = conversion
+			}
 			var findings []lintext.Violation
-			for _, index := range mysqlInPlaceStatements(file) {
-				message, ok := mysqlInPlaceMessage(file, index)
+			for _, index := range indexes {
+				message, ok := mysqlInPlaceMessage(file, index, changes[index], conversions)
 				if !ok {
 					continue
 				}
@@ -85,18 +98,15 @@ func mysqlInPlaceRule() lintkit.Rule {
 // clause must be a MODIFY or CHANGE whose type change is in place or absent
 // and whose attributes are all in the measured set, or the statement must
 // be one CONVERT TO CHARACTER SET whose every column converts in place.
-func mysqlInPlaceMessage(file *lintkit.File, index int) (string, bool) {
+func mysqlInPlaceMessage(file *lintkit.File, index int, changes []resolvedColumnChange, conversions map[int]resolvedCharsetConversion) (string, bool) {
 	stmt := &file.Statements[index]
 	w := stmt.Words
 	clauses := lintkit.ClauseStarts(w)
-	if conversion, ok := mysqlInPlaceConversion(file, index); ok && len(clauses) == 1 {
-		return conversion, true
+	if conversion, ok := conversions[index]; ok && len(clauses) == 1 {
+		return mysqlInPlaceConversion(conversion)
 	}
 	var sentences []string
-	for _, change := range resolveColumnChanges(file) {
-		if change.site.Statement != index {
-			continue
-		}
+	for _, change := range changes {
 		sentence, ok := mysqlInPlaceClause(file, change)
 		if !ok {
 			return "", false
@@ -111,26 +121,20 @@ func mysqlInPlaceMessage(file *lintkit.File, index int) (string, bool) {
 
 // mysqlInPlaceConversion judges a CONVERT TO CHARACTER SET: every character
 // column must convert in place, or the table must hold none.
-func mysqlInPlaceConversion(file *lintkit.File, index int) (string, bool) {
-	for _, conversion := range resolveCharsetConversions(file) {
-		if conversion.site.statement != index {
-			continue
+func mysqlInPlaceConversion(conversion resolvedCharsetConversion) (string, bool) {
+	var reasons []string
+	for _, column := range conversion.columns {
+		if column.transition.outcome != typeInPlace {
+			return "", false
 		}
-		var reasons []string
-		for _, column := range conversion.columns {
-			if column.transition.outcome != typeInPlace {
-				return "", false
-			}
-			reasons = append(reasons, column.name+" ("+column.transition.why+")")
-		}
-		head := fmt.Sprintf("CONVERT TO CHARACTER SET %s on %s ", conversion.site.target, conversion.site.table.Name)
-		if len(reasons) == 0 {
-			return head + "re-encodes no column, so both servers apply it as a metadata change (ALGORITHM=INSTANT)", true
-		}
-		return head + fmt.Sprintf("converts %d column%s in place, with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB): %s",
-			len(reasons), lintkit.Plural(len(reasons)), strings.Join(reasons, "; ")), true
+		reasons = append(reasons, column.name+" ("+column.transition.why+")")
 	}
-	return "", false
+	head := fmt.Sprintf("CONVERT TO CHARACTER SET %s on %s ", conversion.site.target, conversion.site.table.Name)
+	if len(reasons) == 0 {
+		return head + "re-encodes no column, so both servers apply it as a metadata change (ALGORITHM=INSTANT)", true
+	}
+	return head + fmt.Sprintf("converts %d column%s in place, with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB): %s",
+		len(reasons), lintkit.Plural(len(reasons)), strings.Join(reasons, "; ")), true
 }
 
 // mysqlAttributes is what a MODIFY or CHANGE clause says after the type,

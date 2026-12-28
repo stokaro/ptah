@@ -171,7 +171,11 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
 | `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |
 | `index` | `columns`, `on { column = ... }`, `on { expr = ... }`, `desc`, `on { nulls_first = ... }` or `on { nulls_last = ... }`, `unique`, `type`, `where`, `comment`, PostgreSQL include/storage options, and Ptah `platform` blocks for provider-owned source properties, such as a ClickHouse data-skipping index's `type` and `granularity`. |
-| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints; see [the `constraint` block](#the-constraint-block). |
+| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks. See [the `constraint` block](#the-constraint-block). |
+| `exclude` | PostgreSQL exclusion constraint inside a table. Set `name`, `using`, `elements` and an optional `condition`. |
+| `publication` | PostgreSQL publication at the top level. |
+| `partition_function` | SQL Server partition boundaries at the top level. |
+| `partition_scheme` | SQL Server mapping from a partition function to filegroups at the top level. |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
 | `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
 | `check` | `expr`, plus optional `disabled`. |
@@ -285,14 +289,14 @@ block grants it without one. Conflicting comments and declarations that both
 grant and revoke a privilege are refused. An omitted `schema` means the global
 default, even when the export names a default schema.
 
-An export preserves an unread default ACL with a `ptah:notdescribed` header.
+An export preserves an unread default ACL with a `ptah:not-described` header.
 An unnamed limit covers the whole default privilege namespace. A named limit
 uses a JSON tuple of grantor, schema, object type, and grantee. A tuple without
 the grantee covers one ACL class; an empty grantor in that tuple means
 CockroachDB's `FOR ALL ROLES`. An empty schema means global defaults.
 
 ```hcl
-// ptah:notdescribed default_privilege "[\"owner\",\"app\",\"TABLES\",\"reader\"]"
+// ptah:not-described default_privilege "[\"owner\",\"app\",\"TABLES\",\"reader\"]"
 ```
 
 Reading this source leaves that ACL unmanaged. The limit does not declare an
@@ -488,8 +492,8 @@ table "users" {
     }
   }
 
-  constraint "users_no_overlap" {
-    type      = "EXCLUDE"
+  exclude {
+    name      = "users_no_overlap"
     using     = "gist"
     elements  = "id WITH ="
     condition = "id > 0"

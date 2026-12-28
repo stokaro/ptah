@@ -30,6 +30,7 @@ var removesTrailingSpaces = descriptortable.New(func(described descriptor.Dialec
 // writes that this pipeline replaces with a DIFFERENT constraint, which is
 // worse than dropping it.
 func validateDeclaredColumns(dialect string, database *schemamodel.Database) error {
+	defaults := newRelativeTimeCheck(dialect, database)
 	for _, field := range database.Fields {
 		if err := validateUniqueExpression(dialect, field); err != nil {
 			return err
@@ -37,14 +38,14 @@ func validateDeclaredColumns(dialect string, database *schemamodel.Database) err
 		if err := validateUndeclaredEnum(dialect, database, field); err != nil {
 			return err
 		}
-		if err := validateRelativeTimeDefault(dialect, database, field); err != nil {
+		if err := defaults.validateRelativeTimeDefault(dialect, database, field); err != nil {
 			return err
 		}
 		if err := validateBareGeneratedKind(dialect, field); err != nil {
 			return err
 		}
 	}
-	return validateRelativeTimeDomainDefaults(dialect, database)
+	return defaults.validateRelativeTimeDomainDefaults(dialect, database)
 }
 
 // validateBareGeneratedKind refuses a generated kind declared without the

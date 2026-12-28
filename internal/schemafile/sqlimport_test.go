@@ -213,3 +213,44 @@ func TestLoadPathRefusesAnUnusableImport_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadPathReadsLeadingByteOrderMark(t *testing.T) {
+	for _, tc := range []struct {
+		name, path string
+		files      map[string]string
+		want       []string
+	}{
+		{name: "SQL", path: "single.sql", files: map[string]string{"single.sql": "CREATE TABLE t(id int);"}, want: []string{"t"}},
+		{name: "DBML", path: "single.dbml", files: map[string]string{"single.dbml": "Table t {\n id int\n}\n"}, want: []string{"t"}},
+		{name: "directory", path: ".", files: map[string]string{"directory.sql": "CREATE TABLE t(id int);"}, want: []string{"t"}},
+		{name: "imports", path: "main.sql", files: map[string]string{"main.sql": "-- atlas:import ./tables/a.sql\nCREATE TABLE t(id int);", "tables/a.sql": "CREATE TABLE a(id int);"}, want: []string{"a", "t"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			for name, body := range tc.files {
+				writeImportTree(c, dir, name, "\ufeff"+body)
+			}
+			path := filepath.Join(dir, tc.path)
+			db, err := schemafile.LoadPath(t.Context(), path, schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL()})
+			c.Assert(err, qt.IsNil)
+			c.Assert(tableNames(db), qt.DeepEquals, tc.want)
+		})
+	}
+}
+
+func TestLoadPathRefusesExtraByteOrderMarks(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"double.sql", "\ufeff\ufeffCREATE TABLE t(id int);"},
+		{"inside.sql", "CREATE \ufeffTABLE t(id int);"},
+		{"double.dbml", "\ufeff\ufeffTable t {\n id int\n}\n"},
+		{"inside.dbml", "Table \ufefft {\n id int\n}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeImportTree(c, c.TempDir(), tc.name, tc.body)
+			_, err := schemafile.LoadPath(t.Context(), path, schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL()})
+			c.Assert(err, qt.IsNotNil)
+		})
+	}
+}

@@ -186,7 +186,7 @@ func printOCIReport(cmd *cobra.Command, opts *options, pulled pulledArtifact, wr
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(ociReport{
-			Source: "oci", Reference: pulled.reference.String(), Digest: pulled.descriptor.Digest.String(), Written: written,
+			Source: pulled.reference.StoreKind(), Reference: pulled.reference.String(), Digest: pulled.descriptor.Digest.String(), Written: written,
 			Unparsed: opts.skipParse, ServedBy: dbcli.ServedBy(opts.backups, pulled.backup), Backup: pulled.backup,
 		})
 	}

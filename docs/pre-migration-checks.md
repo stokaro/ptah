@@ -365,8 +365,9 @@ It is an environment variable rather than a flag because Atlas registers no
 does not have. Measured, not assumed: Atlas CE v1.2.0 answers
 `migrate apply --skip-checks` with `unknown flag: --skip-checks`, identically to
 a nonsense flag, and Atlas's own help surface registers `--skip-checks`
-only on `migrate down`. This is the same mechanism `PTAH_ALLOW_EXTERNAL_SCHEMA`
-uses for `atlas.hcl` `data "external_schema"`.
+only on `migrate down`. For `data "external_schema"`, `ptah-compat` runs the selected
+program without a prompt. Native `ptah` requires `--allow-config-exec` or
+`PTAH_ALLOW_CONFIG_EXEC=1` for a program in a project file.
 
 `PTAH_SKIP_CHECKS` bypasses pre-migration checks and nothing else. In particular
 `atlas.sum` verification still refuses a tampered or unhashed migration

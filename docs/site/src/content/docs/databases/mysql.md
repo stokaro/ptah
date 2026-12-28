@@ -24,6 +24,10 @@ variant as unreviewed for the other. Differences that show up in generated
 SQL:
 
 - Enums are inline `ENUM` column types, not standalone type objects.
+  `ENUM` and `SET` lists can span lines. Whitespace between values does
+  not affect comparison. A trailing space inside a value still prevents
+  a match when the server strips it. A member such as `'now'` remains a
+  string default even when the list also contains `'at_time'`.
 - MariaDB guards constraint and index drops with `IF EXISTS`; MySQL rejects
   that guard, so the `mysql` renderer strips it.
 - The `DROP CHECK` spelling exists only on MySQL 8.0.16+; MariaDB uses the
@@ -848,7 +852,13 @@ database, where the server names the key `PRIMARY`, and applies that; see
 
 A table's storage engine, the first value of its auto-increment column and its
 default character set are the options `CREATE TABLE` takes as `ENGINE=`,
-`AUTO_INCREMENT=` and `CHARSET=`. A Go annotation declares the engine with the
+`AUTO_INCREMENT=` and `CHARSET=`. In a SQL file the equals sign is
+optional for these options, `COLLATE` and `ROW_FORMAT`. You can write
+`DEFAULT CHARACTER SET utf8mb4` or `DEFAULT CHARSET utf8mb4` and
+`DEFAULT COLLATE utf8mb4_bin`. The engine, character set and collation
+names may be bare, backquoted or single-quoted.
+
+A Go annotation declares the engine with the
 table's `engine` attribute and the others as platform properties of the
 target:
 
@@ -1105,9 +1115,13 @@ says they are not meant for it. A value bound to no target is refused there.
 
 Adding, changing or removing `ON UPDATE` plans a `MODIFY COLUMN`. Equivalent
 spellings such as `NOW()` and `CURRENT_TIMESTAMP` agree. The fractional
-precision matters. A database read reports a character
-set for every text column, inherited ones included, and an export writes what
-it read.
+precision matters.
+
+Ptah compares a character set through the [column collation](#column-collations)
+it selects. A change from `utf8mb4` to `latin1` alone plans a destructive
+`MODIFY COLUMN` because the server converts every value. A database read
+reports a character set for every text column, inherited ones included,
+and an export writes what it read.
 
 ## Column collations
 
@@ -1210,11 +1224,20 @@ for `utf8mb4`. The `--to` file is resolved from the same defaults, so a file
 compared with itself plans nothing, and a changed table default or column
 character set is planned as it is against a server.
 
+MySQL and MariaDB compare `DEC` and `FIXED` as `DECIMAL`, `INT1` as
+`TINYINT`, `INT3` and `MIDDLEINT` as `MEDIUMINT`, and `LONG` as
+`MEDIUMTEXT`. MySQL reports `GEOMETRYCOLLECTION` as `GEOMCOLLECTION`.
+Precision, scale and integer width still matter.
+
+`NATIONAL CHAR` and `NCHAR` select `CHAR` in the national character set.
+`NATIONAL VARCHAR` and `NVARCHAR` do the same for `VARCHAR`. Ptah compares
+the resulting column with the national character set's default collation.
+
 A character type with `CHARACTER SET binary` is stored as the binary type of
 the same length: `varchar(10) CHARACTER SET binary` as `varbinary(10)`,
 `char(4) CHARACTER SET binary` as `binary(4)`, and `text CHARACTER SET binary`
-as `blob`. The comparison accepts the stored type, so such a column is not
-planned again, and a `MODIFY COLUMN` that changes it restates it as declared.
+as `blob`. This also applies when a Go field or a platform override includes
+the character set in its type. The comparison accepts the stored type.
 A `--from` schema file holds its columns at the stored type too, so two files
 that spell one column both ways diff as synced in either direction.
 
@@ -3408,9 +3431,23 @@ changed, is judged by that change instead.
 ## Online DDL for large tables
 
 For large tables, `ptah migrations up` and `down` can route `ALTER TABLE`
-statements through gh-ost or pt-online-schema-change, either per migration
-with a `-- +ptah online_ddl_tool=ghost` directive or automatically above a
-configured row-count threshold:
+through gh-ost or pt-online-schema-change. Both tools use their own
+connections, so the default `--tx-mode file` refuses a statement that
+might go to a tool. Put `-- +ptah no_transaction` in each affected up
+and down file, or run with `--tx-mode none`.
+
+```sql
+-- +ptah no_transaction
+-- +ptah online_ddl_tool=ghost
+ALTER TABLE users ADD COLUMN bio TEXT;
+```
+
+You can also configure automatic routing in `ptah.yaml`. With
+`online_ddl.tool` set, **every** file with an eligible `ALTER TABLE`
+needs the same transaction setting, even on an empty table. Ptah checks
+the transaction mode before it estimates the row count. To keep file
+mode, put `-- +ptah online_ddl_tool=none` in that file to run a plain
+`ALTER TABLE`.
 
 ```yaml
 online_ddl:

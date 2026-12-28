@@ -208,7 +208,7 @@ func mariaDB() descriptor.Dialect {
 		// Measured on MariaDB 11.8 under a strict sql_mode: MODIFY COLUMN rounds a
 		// decimal and a decimal under an integer, and cuts a datetime, timestamp or
 		// time to the new digits.
-		Rounding: mysqlFamilyRounding,
+		Rounding: mysqlFamilyRounding(),
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: mariaDBComparison(),
 

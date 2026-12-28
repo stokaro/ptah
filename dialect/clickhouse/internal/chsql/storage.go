@@ -41,7 +41,7 @@ func Changed(a, b *chschema.ObservedTable) []Clause {
 		{PartitionBy, SameKey(a.PartitionBy, b.PartitionBy)},
 		{PrimaryKey, SameKey(a.PrimaryKey, b.PrimaryKey)},
 		{OrderBy, SameKey(a.OrderBy, b.OrderBy)},
-		{SampleBy, SameExpression(a.SampleBy, b.SampleBy)},
+		{SampleBy, SameKey(a.SampleBy, b.SampleBy)},
 		{TTL, SameTTL(a.TTL, b.TTL)},
 		{Settings, sameSettings(a.Settings, b.Settings) || onlyUnprintedSettings(a, b)},
 	} {
@@ -206,21 +206,6 @@ func SampleKey(sample, primaryKey string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: ClickHouse requires the sampling key %s to be an expression of the primary key %s", ptaherr.ErrUnsupportedFeature, sample, primaryKey)
-}
-
-// KeyExpression spells a key for MODIFY ORDER BY: an empty key as tuple(), a
-// key of several expressions inside one pair of parentheses, and anything else
-// as written.
-func KeyExpression(key string) string {
-	items := keyItems(key)
-	switch {
-	case len(items) == 0:
-		return "tuple()"
-	case len(items) > 1 && keyGrouping(expressionTokens(key)) == 0:
-		return "(" + strings.TrimSpace(key) + ")"
-	default:
-		return strings.TrimSpace(key)
-	}
 }
 
 // MergesByKey reports whether a MergeTree-family engine combines rows that

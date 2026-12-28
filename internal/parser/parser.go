@@ -1991,10 +1991,16 @@ func (p *Parser) parseFunctionSetting(function *ast.CreateFunctionNode) error {
 	}
 	p.skipWhitespace()
 
-	name, err := p.expectIdentifier()
+	parts, err := p.parseIdentifierParts("a routine setting name")
 	if err != nil {
-		return fmt.Errorf("expected a routine setting name: %w", err)
+		return err
 	}
+	for i, part := range parts {
+		if strings.HasPrefix(part, `"`) {
+			parts[i] = sqlident.UnquoteDoubleQuoted(part)
+		}
+	}
+	name := strings.Join(parts, ".")
 	p.skipWhitespace()
 
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "FROM") {
@@ -3420,7 +3426,8 @@ func (p *Parser) refuseModifyReferences() error {
 			"ALTER TABLE ... ADD FOREIGN KEY", p.dialect))
 }
 
-func (p *Parser) handleReferences(column *ast.ColumnNode) error {
+func (p *Parser) handleReferences(table *ast.CreateTableNode, column *ast.ColumnNode, name string) error {
+	position := p.current.Start
 	// Handle REFERENCES
 	p.advance()
 	at := p.current.Start
@@ -3432,7 +3439,21 @@ func (p *Parser) handleReferences(column *ast.ColumnNode) error {
 		return ptaherr.At(at, errPeriodOnColumn)
 	}
 
-	column.ForeignKey = fkRef
+	if column.ForeignKey == nil {
+		fkRef.Name = name
+		column.ForeignKey = fkRef
+		return nil
+	}
+	if table == nil {
+		return ptaherr.At(position, fmt.Errorf("column %s carries a second REFERENCES clause: add the next key with ALTER TABLE ... ADD FOREIGN KEY", column.Name))
+	}
+	// Keep the first key on the column. Additional keys have their own
+	// names, referential actions and deferral clauses.
+	table.AddConstraint(&ast.ConstraintNode{
+		Type: ast.ForeignKeyConstraint, Name: name, Columns: []string{column.Name}, Reference: fkRef, Facets: fkRef.Facets,
+	})
+	fkRef.Facets = schemaext.Facets{}
+	table.Elements[len(table.Elements)-1].OfColumn = column
 	return nil
 }
 
@@ -3723,9 +3744,10 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 			continue
 		}
 		if keyword == "DEFERRABLE" || keyword == "INITIALLY" || (keyword == "NOT" && p.nextIsDeferrable()) {
-			if err := p.parseColumnDeferral(table, column, last); err != nil {
+			if err := p.parseColumnDeferral(table, column, last, &enforced); err != nil {
 				return err
 			}
+			applyColumnEnforcement(table, column, last, enforced)
 			continue
 		}
 		if last.key != "" && (keyword == "USING" || keyword == "WITH") {
@@ -3820,14 +3842,14 @@ func columnClauseReader(keyword string) (func(p *Parser, table *ast.CreateTableN
 
 // readColumnReferences reads a column's REFERENCES clause where the statement
 // and the dialect take one.
-func (p *Parser) readColumnReferences(_ *ast.CreateTableNode, column *ast.ColumnNode) error {
+func (p *Parser) readColumnReferences(table *ast.CreateTableNode, column *ast.ColumnNode) error {
 	if err := p.refuseModifyReferences(); err != nil {
 		return err
 	}
 	if err := p.refuseColumnReferences(); err != nil {
 		return err
 	}
-	return p.handleReferences(column)
+	return p.handleReferences(table, column, "")
 }
 
 // columnClauseStart reports whether word opens a column constraint or
@@ -4005,11 +4027,7 @@ func (p *Parser) handleColumnConstraint(table *ast.CreateTableNode, column *ast.
 	case p.current.MatchIdentifierValue("CHECK"):
 		return p.handleColumnCheck(table, column, name)
 	case p.current.MatchIdentifierValue("REFERENCES"):
-		if err := p.handleReferences(column); err != nil {
-			return err
-		}
-		column.ForeignKey.Name = name
-		return nil
+		return p.handleReferences(table, column, name)
 	case p.current.MatchIdentifierValue("UNIQUE"):
 		return p.namedSingleColumnConstraint(table, column, name, ast.UniqueConstraint)
 	case p.current.MatchIdentifierValue("NOT"):
@@ -4295,7 +4313,7 @@ func (p *Parser) handleMultiWordType(typeName string) (string, error) {
 
 // appendNationalType consumes the words behind NATIONAL: `national character
 // varying(20)`, `national char(5)` and `national text`, which SQL Server reads
-// as nvarchar(20), nchar(5) and ntext.
+// as nvarchar(20), nchar(5) and ntext. The MySQL family also accepts NATIONAL VARCHAR.
 func (p *Parser) appendNationalType(typeName string) string {
 	switch strings.ToUpper(p.current.Value) {
 	case "CHARACTER", "CHAR":
@@ -4306,7 +4324,7 @@ func (p *Parser) appendNationalType(typeName string) string {
 			typeName += " " + p.current.Value
 			p.advance()
 		}
-	case "TEXT":
+	case "TEXT", "VARCHAR":
 		typeName += " " + p.current.Value
 		p.advance()
 	}
@@ -7364,6 +7382,43 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 	return constraint, nil, nil
 }
 
+// skipOptionEquals consumes the optional separator before a table option value.
+func (p *Parser) skipOptionEquals() {
+	if p.current.MatchOperatorValue("=") {
+		p.advance()
+		p.skipWhitespace()
+	}
+}
+
+// tableOptionEquals keeps the required separator on other dialects.
+// In particular, ClickHouse expects ENGINE = before an engine name.
+func (p *Parser) tableOptionEquals(option string) error {
+	if p.target.schemaAttributes {
+		p.skipOptionEquals()
+		return nil
+	}
+	if err := p.expect(lexer.TokenOperator, "="); err != nil {
+		return fmt.Errorf("expected '=' after %s: %w", option, err)
+	}
+	p.skipWhitespace()
+	return nil
+}
+
+// tableOptionName reads the engine, character set or collation the same
+// way CREATE DATABASE reads its names. Store the name without its quotes
+// so it can be compared with the catalog entry.
+func (p *Parser) tableOptionName() (string, error) {
+	if !p.target.schemaAttributes {
+		return p.expectIdentifier()
+	}
+	name, ok := collatedkey.CollationName(p.current)
+	if !ok || name == "" {
+		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected a name, got %s", abbreviatedToken(p.current.Value)))
+	}
+	p.advance()
+	return name, nil
+}
+
 // handleTableEngine reads `ENGINE = name`. On an engine whose grammar takes
 // engine arguments, an argument list after the name is read with it, the
 // arguments as written between the parentheses, as ClickHouse prints
@@ -7376,11 +7431,10 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after ENGINE: %w", err)
+	if err := p.tableOptionEquals("ENGINE"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
-	value, err := p.expectIdentifier()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected engine value: %w", err)
 	}
@@ -7410,11 +7464,8 @@ func (p *Parser) handleTableCharset(table *ast.CreateTableNode, option string) e
 		}
 		p.skipWhitespace()
 	}
-	if p.current.MatchOperatorValue("=") {
-		p.advance()
-		p.skipWhitespace()
-	}
-	value, err := p.expectIdentifier()
+	p.skipOptionEquals()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected charset value: %w", err)
 	}
@@ -7426,11 +7477,8 @@ func (p *Parser) handleTableCollate(table *ast.CreateTableNode) error {
 	// Handle COLLATE
 	p.advance()
 	p.skipWhitespace()
-	if p.current.MatchOperatorValue("=") {
-		p.advance()
-		p.skipWhitespace()
-	}
-	value, err := p.expectIdentifier()
+	p.skipOptionEquals()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected collate value: %w", err)
 	}
@@ -7459,10 +7507,9 @@ func (p *Parser) handleTableAutoIncrement(table *ast.CreateTableNode) error {
 	// Handle AUTO_INCREMENT
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after AUTO_INCREMENT: %w", err)
+	if err := p.tableOptionEquals("AUTO_INCREMENT"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
 	// Handle numeric values which might be tokenized as operators
 	var value string
 	switch {
@@ -7481,38 +7528,25 @@ func (p *Parser) handleTableAutoIncrement(table *ast.CreateTableNode) error {
 }
 
 func (p *Parser) handleTableDefault(table *ast.CreateTableNode) error {
-	// Handle DEFAULT CHARSET
-	// Handle DEFAULT CHARSET syntax
 	p.advance()
 	p.skipWhitespace()
-
-	if !p.current.MatchIdentifierValue("CHARSET") {
-		// Unknown DEFAULT option, stop parsing
+	switch option := strings.ToUpper(p.current.Value); option {
+	case "CHARSET", "CHARACTER":
+		return p.handleTableCharset(table, option)
+	case "COLLATE":
+		return p.handleTableCollate(table)
+	default:
 		return ptaherr.At(p.current.Start, fmt.Errorf("unsupported DEFAULT option: %s", p.current.Value))
 	}
-
-	p.advance()
-	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after DEFAULT CHARSET: %w", err)
-	}
-	p.skipWhitespace()
-	value, err := p.expectIdentifier()
-	if err != nil {
-		return fmt.Errorf("expected charset value: %w", err)
-	}
-	table.SetOption("CHARSET", value)
-	return nil
 }
 
 func (p *Parser) handleRowFormat(table *ast.CreateTableNode) error {
 	// Handle ROW_FORMAT
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after ROW_FORMAT: %w", err)
+	if err := p.tableOptionEquals("ROW_FORMAT"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
 	value, err := p.expectIdentifier()
 	if err != nil {
 		return fmt.Errorf("expected row format value: %w", err)
@@ -7575,7 +7609,6 @@ func (p *Parser) parseTableOptions(table *ast.CreateTableNode) error {
 		case "AUTO_INCREMENT":
 			err = p.handleTableAutoIncrement(table)
 		case "DEFAULT":
-			// Handle DEFAULT CHARSET syntax
 			err = p.handleTableDefault(table)
 		case "WITH":
 			// Handle PostgreSQL WITH clause
@@ -7847,24 +7880,25 @@ func (p *Parser) parsePostgreSQLWithClause(table *ast.CreateTableNode) error {
 		if p.current.Type != lexer.TokenIdentifier {
 			return ptaherr.At(p.current.Start, fmt.Errorf("expected option name in WITH clause, got %s", p.current.Type))
 		}
-		optionName := p.current.Value
-		p.advance()
-
-		p.skipWhitespace()
-
-		// Expect equals sign
-		if err := p.expect(lexer.TokenOperator, "="); err != nil {
-			return fmt.Errorf("expected '=' after option name '%s': %w", optionName, err)
+		start := p.current.Start
+		optionName, err := p.parseQualifiedIdentifier("option name in WITH clause")
+		if err != nil {
+			return err
 		}
-
+		if strings.HasPrefix(strings.ToLower(optionName), "toast.") {
+			return ptaherr.At(start, fmt.Errorf("table option %s: the TOAST table has separate storage parameters that a schema file cannot represent", optionName))
+		}
 		p.skipWhitespace()
-
-		// The value is stored as the statement means it: a string literal
-		// by its content, as a YAML or Go declaration states the same
-		// option, and a word or a number as written.
-		optionValue := sqlStringContent(p.collectRelationOptionPart(endsRelationOption))
-		if optionValue == "" {
-			return ptaherr.At(p.current.Start, fmt.Errorf("expected a value after '%s =' in WITH clause", optionName))
+		optionValue := "true"
+		if !endsRelationOption(&p.current) {
+			if err := p.expect(lexer.TokenOperator, "="); err != nil {
+				return fmt.Errorf("expected '=' after option name '%s': %w", optionName, err)
+			}
+			p.skipWhitespace()
+			optionValue = sqlStringContent(p.collectRelationOptionPart(endsRelationOption))
+			if optionValue == "" {
+				return ptaherr.At(p.current.Start, fmt.Errorf("expected a value after '%s =' in WITH clause", optionName))
+			}
 		}
 		table.SetOption(optionName, optionValue)
 
@@ -8370,7 +8404,7 @@ func (p *Parser) parseAlterConstraintOperation() (ast.AlterOperation, error) {
 	if err != nil {
 		return nil, fmt.Errorf("expected constraint name: %w", err)
 	}
-	clauses, err := p.parseDeferral()
+	clauses, err := p.parseDeferral(nil)
 	if err != nil {
 		return nil, err
 	}
@@ -9263,22 +9297,13 @@ func (p *Parser) parseAlterColumnType(columnName string) (ast.AlterOperation, er
 		return operation, nil
 	}
 	p.advance()
-	p.skipWhitespace()
-	start := p.current.Start
-	end := start
-	var groups openGroups
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		if groups.depth == 0 && p.current.MatchOperatorValue(",") {
-			break
-		}
-		groups.see(p.current)
-		end = p.current.End
-		p.advance()
-	}
-	if err := groups.unclosed("USING expression"); err != nil {
+	tokens, start, err := p.captureTokens(func() bool {
+		return p.current.MatchOperatorValue(",") || p.current.Type == lexer.TokenSemicolon
+	}, "USING expression")
+	if err != nil {
 		return nil, err
 	}
-	operation.Using = strings.TrimSpace(p.input[start:end])
+	operation.Using = lexer.SourceText(tokens)
 	if operation.Using == "" {
 		return nil, ptaherr.At(start, fmt.Errorf("expected an expression after USING"))
 	}
@@ -9588,13 +9613,16 @@ func (p *Parser) parseCreateIndexStorageParams() (map[string]string, error) {
 			return nil, fmt.Errorf("expected index storage parameter name: %w", err)
 		}
 		p.skipWhitespace()
-		if err := p.expect(lexer.TokenOperator, "="); err != nil {
-			return nil, fmt.Errorf("expected '=' after index storage parameter %q: %w", key, err)
-		}
-		p.skipWhitespace()
-		value, err := p.parseCreateIndexStorageParamValue()
-		if err != nil {
-			return nil, err
+		value := "true"
+		if !endsRelationOption(&p.current) {
+			if err := p.expect(lexer.TokenOperator, "="); err != nil {
+				return nil, fmt.Errorf("expected '=' after index storage parameter %q: %w", key, err)
+			}
+			p.skipWhitespace()
+			value, err = p.parseCreateIndexStorageParamValue()
+			if err != nil {
+				return nil, err
+			}
 		}
 		params[key] = value
 		p.skipWhitespace()

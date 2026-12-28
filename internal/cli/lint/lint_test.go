@@ -1347,3 +1347,42 @@ func TestRunLint_DisableByName_FailurePath(t *testing.T) {
 		`rule selector "destructive/drop" is not the name of a migration lint rule; `+
 			`a name is a category and a rule joined by a slash, such as locking/add-foreign-key`)
 }
+
+func TestRunLint_SARIFCommandFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		reason string
+	}{
+		{name: "missing directory", args: []string{"--dir", "testdata/does-not-exist"}, reason: "migrations directory testdata/does-not-exist"},
+		{name: "invalid threshold", args: []string{"--fail-on", "bogus"}, reason: "invalid --fail-on"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			stdout, stderr, err := execute(append([]string{"--format", "sarif"}, tt.args...)...)
+			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
+			c.Assert(stdout, qt.Equals, "")
+			assertSARIFSchemaValid(c, stderr)
+			var report struct {
+				Runs []struct {
+					Invocations []struct {
+						ExecutionSuccessful *bool `json:"executionSuccessful"`
+						Notifications       []struct {
+							Message struct {
+								Text string `json:"text"`
+							} `json:"message"`
+						} `json:"toolExecutionNotifications"`
+					} `json:"invocations"`
+				} `json:"runs"`
+			}
+			c.Assert(json.Unmarshal([]byte(stderr), &report), qt.IsNil)
+			c.Assert(report.Runs, qt.HasLen, 1)
+			c.Assert(report.Runs[0].Invocations, qt.HasLen, 1)
+			invocation := report.Runs[0].Invocations[0]
+			c.Assert(invocation.ExecutionSuccessful, qt.IsNotNil)
+			c.Assert(*invocation.ExecutionSuccessful, qt.IsFalse)
+			c.Assert(invocation.Notifications, qt.HasLen, 1)
+			c.Assert(invocation.Notifications[0].Message.Text, qt.Contains, tt.reason)
+		})
+	}
+}

@@ -18,11 +18,11 @@ From this directory:
 go mod download
 ptah schema render \
   --config ptah.yaml \
-  --allow-external-schema \
+  --allow-config-exec \
   --dialect postgres
 ```
 
-`--allow-external-schema` is required because the configuration executes a
+`--allow-config-exec` is required because the configuration executes a
 local program. Review both `ptah.yaml` and `load-schema.sh` before opting in.
 
 The rendered schema contains:

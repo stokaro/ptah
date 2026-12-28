@@ -151,3 +151,30 @@ func TestReadWith_KeepsAStatementTheOwnerAnswered(t *testing.T) {
 	c.Assert(nodeTypes(statements), qt.DeepEquals, []string{"ExtensionStatement", "ExtensionStatement"})
 	c.Assert(statements.Statements[1], qt.DeepEquals, ast.Node(&ast.ExtensionStatement{Payload: &shapeStatement{Text: "COMMENT ON TYPE addr IS 'where'"}}))
 }
+
+func TestReadWith_DeclinedEnumCommentOnSearchPath(t *testing.T) {
+	for _, test := range []struct {
+		path, target string
+	}{
+		{"app", "mood"},
+		{"app, public", "app.mood"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			c := qt.New(t)
+			database, err := readWithBuiltinOwners(c, `CREATE SCHEMA app;
+CREATE TYPE mood AS ENUM ('a');
+SET search_path TO app;
+CREATE TYPE mood AS ENUM ('b');
+SET search_path TO `+test.path+`;
+COMMENT ON TYPE `+test.target+` IS 'app mood';
+SET search_path TO public;`, "postgres")
+			c.Assert(err, qt.IsNil)
+			c.Assert(database.Enums, qt.HasLen, 2)
+			comments := make(map[string]string)
+			for _, enum := range database.Enums {
+				comments[enum.Name] = enum.Comment
+			}
+			c.Assert(comments, qt.DeepEquals, map[string]string{"mood": "", "app.mood": "app mood"})
+		})
+	}
+}

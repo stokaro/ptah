@@ -132,11 +132,11 @@ func column(field schemamodel.Field, key primaryKey, dialect string) string {
 }
 
 // columnType quotes an enum name, and a type DBML does not read back whole
-// without quotes: one with whitespace, with quoted text in its arguments, or
-// with a type among them. A bare type ends at its first closing parenthesis, so
+// without quotes. A type may include a schema, spaces, quoted arguments or
+// nested types. A bare type ends at a dot or its first closing parenthesis, so
 // LowCardinality(Nullable(String)) written bare is a document no reader takes.
 func columnType(field schemamodel.Field) string {
-	if len(field.Enum) > 0 || strings.ContainsAny(field.Type, " \t\r\n'`\"") || strings.Count(field.Type, "(") > 1 {
+	if len(field.Enum) > 0 || strings.ContainsAny(field.Type, ". \t\r\n'`\"") || strings.Count(field.Type, "(") > 1 {
 		return quote(field.Type)
 	}
 	return field.Type

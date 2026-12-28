@@ -2858,12 +2858,12 @@ func (r *Reader) basicConstraintsQuery() string {
 				tc.table_name,
 				tc.constraint_name,
 				tc.constraint_type,
-				COALESCE(string_agg(local_column.attname, ',' ORDER BY local_key_columns.ordinality)
-					FILTER (WHERE local_column.attname IS NOT NULL` + r.visibleKeyColumn("local_column") + `), ''),
+				COALESCE((json_agg(local_column.attname ORDER BY local_key_columns.ordinality)
+					FILTER (WHERE local_column.attname IS NOT NULL` + r.visibleKeyColumn("local_column") + `))::text, '[]'),
 				COALESCE(max(foreign_schema.nspname), ''),
 				COALESCE(max(foreign_table.relname), ''),
-				COALESCE(string_agg(foreign_column.attname, ',' ORDER BY local_key_columns.ordinality)
-					FILTER (WHERE foreign_column.attname IS NOT NULL), ''),
+				COALESCE((json_agg(foreign_column.attname ORDER BY local_key_columns.ordinality)
+					FILTER (WHERE foreign_column.attname IS NOT NULL))::text, '[]'),
 				COALESCE(max(CASE pc.confdeltype
 					WHEN 'a' THEN 'NO ACTION'
 					WHEN 'r' THEN 'RESTRICT'
@@ -2994,20 +2994,14 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 			return nil, fmt.Errorf("failed to scan constraint: %w", err)
 		}
 
-		// Set optional fields
-		if columnNames != "" {
-			constraint.ColumnNames = strings.Split(columnNames, ",")
-			constraint.ColumnName = constraint.ColumnNames[0]
+		if err := decodeConstraintColumns(&constraint, columnNames, foreignColumns); err != nil {
+			return nil, err
 		}
 		if foreignTable != "" {
 			constraint.ForeignTable = &foreignTable
 		}
 		constraint.Schema = r.outputSchema(constraint.Schema)
 		constraint.ForeignSchema = r.referencedSchema(foreignSchema)
-		if foreignColumns != "" {
-			constraint.ForeignColumns = strings.Split(foreignColumns, ",")
-			constraint.ForeignColumn = &constraint.ForeignColumns[0]
-		}
 		if deleteRule != "" {
 			constraint.DeleteRule = &deleteRule
 		}
@@ -3054,6 +3048,25 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 	}
 
 	return constraints, nil
+}
+
+func decodeConstraintColumns(constraint *catalog.Constraint, columnNames, foreignColumns string) error {
+	var err error
+	constraint.ColumnNames, err = decodePostgresNameList(columnNames)
+	if err != nil {
+		return fmt.Errorf("read columns of constraint %s: %w", constraint.Name, err)
+	}
+	if len(constraint.ColumnNames) > 0 {
+		constraint.ColumnName = constraint.ColumnNames[0]
+	}
+	constraint.ForeignColumns, err = decodePostgresNameList(foreignColumns)
+	if err != nil {
+		return fmt.Errorf("read referenced columns of constraint %s: %w", constraint.Name, err)
+	}
+	if len(constraint.ForeignColumns) > 0 {
+		constraint.ForeignColumn = &constraint.ForeignColumns[0]
+	}
+	return nil
 }
 
 // cockroachUniqueIndexOnly reports whether a UNIQUE constraint CockroachDB

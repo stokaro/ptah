@@ -33,7 +33,7 @@ func TestClassification_NamesEveryVerbTheBinaryHas(t *testing.T) {
 //
 // What a verb DOES to a database cannot be read off its flag set — that is why
 // the classification is written down. Which databases it can be POINTED AT can:
-// a verb that takes no `--db-url` cannot touch a target, and one that takes no
+// a verb that takes no target flag cannot touch a target, and one that takes no
 // `--dev-url` or `--shadow-db` has no second database to rewrite. So the two
 // have to agree in both directions, and a classification that drifts from the
 // command it describes fails here rather than in a document nobody re-reads.
@@ -48,7 +48,11 @@ func TestClassification_AgreesWithTheFlagsEachVerbRegisters(t *testing.T) {
 			// Walk can see, or by the project file it was given, which it
 			// cannot. The second is enumerated rather than inferred, so the
 			// check stays bidirectional for everything else.
-			pointable := len(leaf.TargetFlags) > 0 || agentsurface.TargetFromProject(leaf.Name)
+			// Only these verbs accept a URL without opening the database.
+			// The MCP server and the model pass it to separately classified
+			// tools. The context preview only describes those tools.
+			delegated := leaf.Name == "mcp" || leaf.Name == "assist explain" || leaf.Name == "assist context"
+			pointable := (len(leaf.TargetFlags) > 0 && !delegated) || agentsurface.TargetFromProject(leaf.Name)
 			c.Check(verb.Target != agentsurface.TargetNone, qt.Equals, pointable,
 				qt.Commentf("target flags %v against target class %q", leaf.TargetFlags, verb.Target))
 			c.Check(verb.Scratch != agentsurface.ScratchNone, qt.Equals, len(leaf.ScratchFlags) > 0,
@@ -254,4 +258,20 @@ func TestNodes_RecordsWhatAFlagCarries(t *testing.T) {
 			c.Assert(flag.Environment, qt.Equals, test.wantEnv)
 		})
 	}
+}
+
+func TestWalkRecordsDatabaseFlagsByCommand(t *testing.T) {
+	c := qt.New(t)
+	targets := make(map[string][]string)
+	for _, leaf := range agentsurface.Walk(root.NewRootCommand()) {
+		targets[leaf.Name] = leaf.TargetFlags
+	}
+	c.Assert(targets["schema diff"], qt.DeepEquals, []string{"from", "to"})
+	c.Assert(targets["schema apply"], qt.DeepEquals, []string{"db-url", "to"})
+	c.Assert(targets["schema test"], qt.DeepEquals, []string{"db-url", "source-db-url"})
+	for _, verb := range []string{"mcp", "assist context", "assist explain"} {
+		c.Assert(targets[verb], qt.DeepEquals, []string{"database-url"}, qt.Commentf("%s", verb))
+	}
+	c.Assert(targets["schema export"], qt.HasLen, 0)
+	c.Assert(targets["inference rollback"], qt.DeepEquals, []string{"db-url"})
 }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"ptah.run/core/ast"
-	"ptah.run/internal/sourcepos"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -130,5 +129,5 @@ func namePosition(source Source, statement sourceStatement, opts Options, writte
 	if !found {
 		_, offset = firstKeyword(statement.sql, opts.Dialect)
 	}
-	return sourcepos.Locate(source.SQL, statement.offset+offset)
+	return source.locate(statement.offset + offset)
 }

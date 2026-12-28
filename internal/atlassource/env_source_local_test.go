@@ -26,6 +26,7 @@ func TestEnvSourceIsLocal(t *testing.T) {
 		{name: "a file URL with a query", value: "file://schema.sql?format=sql", want: true},
 		{name: "surrounding space", value: "  file://schema.sql ", want: true},
 		{name: "a separator only inside the query", value: "schema.sql?from=a://b", want: true},
+		{name: "an opaque SQLite URL", value: "sqlite:file:C:/project/src.db?mode=ro", want: false},
 		{name: "a database URL", value: "postgres://localhost:5432/app", want: false},
 		{name: "a registry reference", value: "atlas://app?tag=prod", want: false},
 		{name: "a nested env reference", value: "env://src", want: false},
@@ -68,6 +69,11 @@ func TestEnvSourceIsLocal_AgreesWithEnvSrcExpansion(t *testing.T) {
 			src:      `"migrations"`,
 			files:    map[string]string{"migrations/atlas.sum": "h1:x=\n"},
 			wantKind: atlassource.KindMigrationDir,
+		},
+		{
+			name:     "an opaque SQLite URL",
+			src:      `"sqlite:file:/project/src.db"`,
+			wantKind: atlassource.KindDatabase,
 		},
 		{
 			name:     "a database URL",

@@ -161,3 +161,47 @@ func TestMySQLRenderDatabasePrivileges(t *testing.T) {
 		})
 	}
 }
+
+func TestCompare_MySQLStoredColumnTypes(t *testing.T) {
+	tests := []struct {
+		declared, stored, collate string
+		changed                   bool
+	}{
+		{declared: "DEC(8,3)", stored: "decimal(8,3)"},
+		{declared: "DEC(8,2)", stored: "decimal(8,3)", changed: true},
+		{declared: "FIXED(8,3)", stored: "decimal(8,3)"},
+		{declared: "INT1", stored: "tinyint"},
+		{declared: "INT1", stored: "tinyint(4)"},
+		{declared: "INT3", stored: "mediumint(9)"},
+		{declared: "INT3", stored: "int(11)", changed: true},
+		{declared: "INT3", stored: "mediumint"},
+		{declared: "MIDDLEINT", stored: "mediumint"},
+		{declared: "MIDDLEINT", stored: "int", changed: true},
+		{declared: "LONG", stored: "mediumtext"},
+		{declared: "GEOMETRYCOLLECTION", stored: "geomcollection"},
+		{declared: "CHAR(10) CHARACTER SET binary", stored: "binary(10)"},
+		{declared: "VARCHAR(10) CHARACTER SET binary", stored: "varbinary(10)"},
+		{declared: "VARCHAR(11) CHARACTER SET binary", stored: "varbinary(10)", changed: true},
+		{declared: "TEXT CHARACTER SET binary", stored: "blob"},
+		{declared: "NATIONAL VARCHAR(20)", stored: "varchar(20)", collate: "utf8mb3_general_ci"},
+		{declared: "NATIONAL CHAR(20)", stored: "char(20)", collate: "utf8mb3_general_ci"},
+		{declared: "NCHAR(20)", stored: "char(20)", collate: "utf8mb3_general_ci"},
+		{declared: "NVARCHAR(20)", stored: "varchar(20)", collate: "utf8mb3_general_ci"},
+		{declared: "NATIONAL VARCHAR(20)", stored: "varchar(20)", collate: "latin1_swedish_ci", changed: true},
+	}
+	for _, test := range tests {
+		t.Run(test.declared+" against "+test.stored+" "+test.collate, func(t *testing.T) {
+			c := qt.New(t)
+			desired := mysqlSettingsDesired(test.declared)
+			desired.Fields[1].Facets = schemaext.Facets{}
+			current := mysqlSettingsCurrent()
+			current.CharsetDefaultCollations = map[string]string{"utf8mb3": "utf8mb3_general_ci", "binary": "binary"}
+			col := &current.Tables[0].Columns[1]
+			col.Facets = schemaext.Facets{}
+			col.ColumnType, col.DataType, col.Collate = test.stored, test.stored, test.collate
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "mysql", must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
+		})
+	}
+}

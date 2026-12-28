@@ -7,11 +7,14 @@ package atlashclfmt
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclwrite"
+
+	"ptah.run/internal/fsdurable"
 )
 
 // fileFunc processes one file and reports whether its content changed (or,
@@ -63,7 +66,10 @@ func processPath(path string, process fileFunc) ([]string, error) {
 	}
 
 	changed := make([]string, 0)
-	err = filepath.WalkDir(path, func(file string, entry os.DirEntry, walkErr error) error {
+	// DirFS follows a link at the explicit root. WalkDir still skips linked
+	// subdirectories, including links back to a parent.
+	err = fs.WalkDir(os.DirFS(path), ".", func(name string, entry os.DirEntry, walkErr error) error {
+		file := filepath.Join(path, filepath.FromSlash(name))
 		if walkErr != nil {
 			return walkErr
 		}
@@ -91,7 +97,12 @@ func FormatFile(path string) (bool, error) {
 	if err != nil || !canonical.changed {
 		return false, err
 	}
-	if err := os.WriteFile(path, canonical.formatted, canonical.info.Mode().Perm()); err != nil {
+	edit, err := fsdurable.StageEdit(path, canonical.info, canonical.formatted)
+	if err != nil {
+		return false, fmt.Errorf("schema fmt %s: %w", path, err)
+	}
+	defer edit.Discard()
+	if err := edit.Commit(); err != nil {
 		return false, fmt.Errorf("schema fmt %s: %w", path, err)
 	}
 	return true, nil

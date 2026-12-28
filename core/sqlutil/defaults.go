@@ -1,6 +1,10 @@
 package sqlutil
 
-import "strings"
+import (
+	"strings"
+
+	"ptah.run/internal/defaultlit"
+)
 
 // DefaultLooksLikeExpression reports whether a DEFAULT a catalog reported is an
 // EXPRESSION rather than a literal value.
@@ -26,13 +30,9 @@ func DefaultLooksLikeExpression(defaultSQL string) bool {
 	if value == "" {
 		return false
 	}
-	if wholeDoubleQuoted(value) {
-		return false
-	}
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-		return false
-	}
-	return true
+	// SQLite reports DEFAULT ('a'||'b') without the outer parentheses.
+	// Only a single quoted token is a literal.
+	return !wholeDoubleQuoted(value) && !defaultlit.IsQuotedString(value)
 }
 
 // wholeDoubleQuoted reports whether value is one double-quoted token: it

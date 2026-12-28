@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/dialect/clickhouse/internal/chindex"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/sqlident"
 )
@@ -30,7 +31,10 @@ func renderIndex(ctx renderer.ExtensionContext, op *chast.AddSkippingIndex) ([]s
 	if indexType == "" {
 		indexType = "minmax"
 	}
-	granularity := max(op.Granularity, 1)
+	granularity := op.Granularity
+	if granularity == 0 {
+		granularity = chindex.Granularity(indexType)
+	}
 	return []string{fmt.Sprintf("ALTER TABLE %s ADD INDEX %s %s TYPE %s GRANULARITY %d;",
 		quoteTable(ctx.Parent.Name), quoteIndex(op.Name), op.Expression, indexType, granularity)}, nil
 }

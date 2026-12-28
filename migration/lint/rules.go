@@ -786,8 +786,9 @@ func columnTypeChangedRule() Rule {
 		BaselineSubjects: typeChangeStatements,
 		CheckFile: func(file *File) []Finding {
 			var findings []Finding
+			changes := mysqlChangesByStatement(file)
 			for _, index := range typeChangeStatements(file) {
-				if typeUnchangedByState(file, index) {
+				if typeUnchangedByState(file, index, changes[index]) {
 					continue
 				}
 				stmt := &file.Statements[index]
@@ -1197,8 +1198,7 @@ func enumValueRemovedRule() Rule {
 // These are resolvable from tokens alone.
 var nonDeterministicCalls = []string{
 	"NOW", "RANDOM", "CLOCK_TIMESTAMP", "TIMEOFDAY", "STATEMENT_TIMESTAMP",
-	"CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "LOCALTIME",
-	"LOCALTIMESTAMP", "NEXTVAL", "UUID_GENERATE_V4", "GEN_RANDOM_UUID",
+	"NEXTVAL", "UUID_GENERATE_V4", "GEN_RANDOM_UUID",
 	"SYSDATE", "RAND", "UUID", "GETDATE", "SYSDATETIME", "NEWID",
 }
 
@@ -1276,8 +1276,12 @@ func declaresImmutability(w []string) bool {
 // token and a comment is gone, so `EXECUTE 'SELECT now()'` and a commented-out
 // call do not fire it.
 func firstNonDeterministicCall(bodyWords []string) (string, bool) {
-	for _, word := range bodyWords {
-		if slices.Contains(nonDeterministicCalls, word) {
+	for i, word := range bodyWords {
+		switch word {
+		case "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "LOCALTIME", "LOCALTIMESTAMP":
+			return strings.ToLower(word), true
+		}
+		if i+1 < len(bodyWords) && bodyWords[i+1] == "(" && slices.Contains(nonDeterministicCalls, word) {
 			return strings.ToLower(word), true
 		}
 	}
@@ -1649,7 +1653,7 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 		if !lintkit.IsAlterTable(stmt.Words) {
 			continue
 		}
-		subjects := reportSubjects(lintkit.NonNullableAddedColumnSubjects(stmt.Words, stmt.sourceWords))
+		subjects := reportSubjects(lintkit.NonNullableAddedColumnSubjects(stmt.Words, stmt.sourceWords, lintOf(file.dialect).BareAddColumnList))
 		if len(subjects) == 0 {
 			continue
 		}

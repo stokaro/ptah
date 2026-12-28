@@ -23,6 +23,14 @@ func TestParse_RoutineSettings(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "dotted name", sql: "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET app.tenant = 'x' AS $$ SELECT 1 $$;",
+			want: []string{"app.tenant='x'"},
+		},
+		{
+			name: "quoted dotted name", sql: `CREATE FUNCTION f() RETURNS int LANGUAGE sql SET "app.tenant" = 'x' AS $$ SELECT 1 $$;`,
+			want: []string{"app.tenant='x'"},
+		},
+		{
 			name: "name = value",
 			sql:  "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path = pg_catalog AS $$ SELECT 1 $$;",
 			want: []string{"search_path=pg_catalog"},

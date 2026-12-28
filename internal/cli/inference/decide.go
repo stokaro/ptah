@@ -294,6 +294,9 @@ writes the refused plan, "ptah schema approve" signs it with an SSH key, and
 specification setting policy.require_signed_approval refuses the typed form.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateWindow("stabilize-for", stabilizeFor); err != nil {
+				return err
+			}
 			return runCutover(cmd.Context(), cmd.OutOrStdout(), options,
 				runID, approval, stabilizeFor, accepting, evidence)
 		},

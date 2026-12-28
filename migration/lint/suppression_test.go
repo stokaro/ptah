@@ -49,6 +49,8 @@ func TestAnalyzeFS_AtlasProfileReadsAtlasNoLintThroughTheResolver(t *testing.T) 
 		want      []string
 	}{
 		{name: "no directive", directive: "", resolver: atlasStub, want: []string{"destructive/drop-column"}},
+		{name: "longer lowercase prefix", directive: "-- ȺȺȺȺȺȺ AtLas:NoLint\n", resolver: atlasStub, want: make([]string, 0)},
+		{name: "shorter lowercase prefix", directive: "-- İptal İİİ atlas:nolint DS103\n", resolver: atlasStub, want: make([]string, 0)},
 		{name: "a code the resolver knows", directive: "-- atlas:nolint DS103\n", resolver: atlasStub, want: make([]string, 0)},
 		{name: "a code in lower case", directive: "-- atlas:nolint ds103\n", resolver: atlasStub, want: make([]string, 0)},
 		{name: "an analyzer name", directive: "-- atlas:nolint destructive\n", resolver: atlasStub, want: make([]string, 0)},
@@ -154,6 +156,26 @@ func TestAnalyzeFS_NativeRefusesAtlasNoLint(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches,
 				`0000000001_drop.up.sql: the comment above line 2: atlas:nolint is an Atlas directive that ptah-compat reads; `+
 					`native Ptah reads ptah:nolint with a rule name, such as ptah:nolint locking/add-foreign-key`)
+		})
+	}
+}
+
+func TestAnalyzeFS_NativeNoLintAfterUnicode(t *testing.T) {
+	for _, tt := range []struct {
+		name, directive string
+		want            int
+	}{
+		{name: "longer lowercase prefix", directive: "-- ȺȺȺȺȺȺ Ptah:Nolint", want: 0},
+		{name: "shorter lowercase prefix", directive: "-- İptal İİİ ptah:nolint destructive/drop-table", want: 0},
+		{name: "wrong suffix", directive: "-- İ ptah:nolinting", want: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{
+				"1_drop.sql": tt.directive + "\nDROP TABLE users;\n",
+			}), lint.Options{Dialect: "postgres", DirFormat: migrationfile.DirFormatAtlas})
+			c.Assert(err, qt.IsNil)
+			c.Assert(findingsFor(findings, "destructive/drop-table"), qt.HasLen, tt.want)
 		})
 	}
 }

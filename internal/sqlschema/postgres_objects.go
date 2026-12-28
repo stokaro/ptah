@@ -225,14 +225,50 @@ func storedTriggerColumn(sourcePlatform, column string) string {
 // appendCreateType routes a CREATE TYPE node to the bucket its type definition
 // belongs in. An enum is the one definition the node carries; a type owner
 // reads a domain or a composite type.
-func appendCreateType(database *schemamodel.Database, node *ast.CreateTypeNode, sourcePlatform string) {
+// An enum and the row type PostgreSQL creates for a table share a name.
+func refuseExistingEnum(databases []*schemamodel.Database, qualified, sourcePlatform string) error {
+	if !factsOf(sourcePlatform).createdTypeNames {
+		return nil
+	}
+	for _, holder := range databases {
+		if len(holder.Enums) == 0 {
+			continue
+		}
+		key := storedQualifiedName(sourcePlatform, unqualified(qualified, sourcePlatform))
+		for _, enum := range holder.Enums {
+			if storedQualifiedName(sourcePlatform, unqualified(enum.QualifiedName(), sourcePlatform)) == key {
+				return fmt.Errorf("type %q already exists", qualified)
+			}
+		}
+	}
+	return nil
+}
+
+func appendEnum(database, base *schemamodel.Database, enum schemamodel.Enum, sourcePlatform string) error {
+	qualified := enum.QualifiedName()
+	databases := declaringDatabases(database, base)
+	// A second CREATE in this script always fails. Definitions supplied by
+	// other sources are merged separately, where identical declarations
+	// agree and conflicting labels name both sources.
+	if err := refuseExistingEnum([]*schemamodel.Database{database}, qualified, sourcePlatform); err != nil {
+		return err
+	}
+	if factsOf(sourcePlatform).createdTypeNames && resolveTable(databases, qualified, sourcePlatform) != nil {
+		return fmt.Errorf("type %q already exists", qualified)
+	}
+	database.Enums = append(database.Enums, enum)
+	return nil
+}
+
+func appendCreateType(database, base *schemamodel.Database, node *ast.CreateTypeNode, sourcePlatform string) error {
 	schema, name := normalizeSQLTableIdentifier(sourcePlatform, node.Name)
 	if definition, ok := node.TypeDef.(*ast.EnumTypeDef); ok {
-		database.Enums = append(database.Enums, schemamodel.Enum{
+		return appendEnum(database, base, schemamodel.Enum{
 			Name:   schemamodel.QualifyTableName(schema, name),
 			Values: definition.Values,
-		})
+		}, sourcePlatform)
 	}
+	return nil
 }
 
 func unquoteSQLStringLiteral(value string) string {
