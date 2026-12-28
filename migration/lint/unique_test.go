@@ -338,14 +338,20 @@ func TestInlineColumnConstraints(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			actual := analyzeUnique(c, test.dialect, "ALTER TABLE orders ADD "+test.clause+";")
-			var constraints []string
-			for _, rule := range rulesOf(actual.Findings()) {
-				switch rule {
-				case "data-dependent/add-unique-index", "locking/add-unique-constraint", "locking/add-check", "locking/add-foreign-key":
-					constraints = append(constraints, rule)
-				}
-			}
+			constraints := inlineConstraintRules(rulesOf(actual.Findings()))
 			c.Assert(constraints, qt.DeepEquals, test.rules)
 		})
 	}
+}
+
+// Ignore independent findings on the addition of the column itself.
+func inlineConstraintRules(rules []string) []string {
+	var constraints []string
+	for _, rule := range rules {
+		switch rule {
+		case "data-dependent/add-unique-index", "locking/add-unique-constraint", "locking/add-check", "locking/add-foreign-key":
+			constraints = append(constraints, rule)
+		}
+	}
+	return constraints
 }
