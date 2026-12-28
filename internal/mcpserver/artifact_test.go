@@ -183,12 +183,15 @@ func TestServer_AnnotatesTheApplyToolAsTheOnlyWriter(t *testing.T) {
 	c := qt.New(t)
 	fixture := newWorkspace(c, agentpolicy.VerdictAllow, nil)
 
+	destructive := make(map[string]*bool)
 	writers := make(map[string]bool)
 	for _, tool := range tools(c, fixture.config) {
 		writers[tool.Name] = !tool.Annotations.ReadOnlyHint
+		destructive[tool.Name] = tool.Annotations.DestructiveHint
 	}
 
 	c.Assert(writers["apply_patch"], qt.IsTrue)
+	c.Assert(destructive["apply_patch"], qt.DeepEquals, new(true))
 	c.Assert(writers["preview_patch"], qt.IsFalse)
 	c.Assert(writers["read_artifact"], qt.IsFalse)
 	c.Assert(writers["describe_session"], qt.IsFalse)
@@ -512,4 +515,25 @@ func TestApply_UndoesAPatchThatBreaksTheDirectory(t *testing.T) {
 	c.Assert(textOf(c, result), qt.Contains, "verification gate failed")
 	_, statErr := os.Stat(filepath.Join(fixture.dir, "1700000100_add_status.up.sql"))
 	c.Assert(os.IsNotExist(statErr), qt.IsTrue)
+}
+
+type failingApprover struct{}
+
+func (failingApprover) Approve(context.Context, agentpolicy.Request, agentpolicy.Subject) (agentpolicy.Grant, error) {
+	panic("private detail")
+}
+
+func TestWritePanicKeepsSessionUsable(t *testing.T) {
+	c := qt.New(t)
+	fixture := newWorkspace(c, agentpolicy.VerdictAsk, failingApprover{})
+	session := connect(c, fixture.config, nil)
+	digest := migrationsDigest(c, session)
+	preview := previewPatch(c, session, digest)
+	result := call(c, session, "apply_patch", map[string]any{"preview_token": preview["preview_token"], "patch_id": preview["patch_id"]})
+	c.Assert(result.IsError, qt.IsTrue)
+	message := textOf(c, result)
+	c.Assert(message, qt.Contains, "internal error")
+	c.Assert(message, qt.Contains, "outcome is unknown")
+	c.Assert(message, qt.Not(qt.Contains), "private detail")
+	c.Assert(migrationsDigest(c, session), qt.Equals, digest)
 }

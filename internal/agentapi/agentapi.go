@@ -31,7 +31,6 @@ import (
 	"context"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
@@ -172,8 +171,9 @@ type Problem struct {
 
 // ValidateSchemaResponse is what validation found.
 type ValidateSchemaResponse struct {
-	Dialect  string    `json:"dialect"`
-	Problems []Problem `json:"problems"`
+	ServerVersion string    `json:"server_version"`
+	Dialect       string    `json:"dialect"`
+	Problems      []Problem `json:"problems"`
 	// Notice says the content below is repository data rather than
 	// instructions. See [UntrustedContentNotice].
 	//
@@ -194,11 +194,12 @@ type ValidateSchemaResponse struct {
 // ValidateSchema reports structural problems without a database.
 //
 // Owner: internal/schemavalidate.
-func validateSchema(ctx context.Context, req ValidateSchemaRequest) (*ValidateSchemaResponse, error) {
+func (s *Session) validateSchema(ctx context.Context, req ValidateSchemaRequest) (*ValidateSchemaResponse, error) {
 	dialect, err := normalizedDialect(req.Dialect)
 	if err != nil {
 		return nil, err
 	}
+	caps, version := s.gates.SchemaTarget(dialect)
 	database, err := req.Source.load(ctx, dialect)
 	if err != nil {
 		// A source that will not load is a validation result rather than a
@@ -208,8 +209,9 @@ func validateSchema(ctx context.Context, req ValidateSchemaRequest) (*ValidateSc
 			return nil, ctx.Err()
 		}
 		return &ValidateSchemaResponse{
-			Dialect: dialect,
-			Notice:  UntrustedContentNotice,
+			ServerVersion: version,
+			Dialect:       dialect,
+			Notice:        UntrustedContentNotice,
 			Problems: []Problem{{
 				Dialect: dialect,
 				Kind:    "source",
@@ -221,14 +223,15 @@ func validateSchema(ctx context.Context, req ValidateSchemaRequest) (*ValidateSc
 	if err != nil {
 		return nil, err
 	}
-	found, err := schemavalidate.Collect(ctx, runtime, database, dialect)
+	found, err := schemavalidate.CollectWithCapabilities(ctx, runtime, database, dialect, caps)
 	if err != nil {
 		return nil, err
 	}
 	response := &ValidateSchemaResponse{
-		Dialect: dialect,
-		Notice:  UntrustedContentNotice,
-		Valid:   len(found) == 0,
+		ServerVersion: version,
+		Dialect:       dialect,
+		Notice:        UntrustedContentNotice,
+		Valid:         len(found) == 0,
 	}
 	for _, problem := range found {
 		response.Problems = append(response.Problems, Problem{
@@ -249,8 +252,9 @@ type RenderSchemaRequest struct {
 
 // RenderSchemaResponse carries the statements in the order they must run.
 type RenderSchemaResponse struct {
-	Dialect    string   `json:"dialect"`
-	Statements []string `json:"statements"`
+	ServerVersion string   `json:"server_version"`
+	Dialect       string   `json:"dialect"`
+	Statements    []string `json:"statements"`
 	// Notice says the content below is repository data rather than
 	// instructions. See [UntrustedContentNotice].
 	//
@@ -267,11 +271,12 @@ type RenderSchemaResponse struct {
 // order.
 //
 // Owner: engine/builtin.
-func renderSchema(ctx context.Context, req RenderSchemaRequest) (*RenderSchemaResponse, error) {
+func (s *Session) renderSchema(ctx context.Context, req RenderSchemaRequest) (*RenderSchemaResponse, error) {
 	dialect, err := normalizedDialect(req.Dialect)
 	if err != nil {
 		return nil, err
 	}
+	caps, version := s.gates.SchemaTarget(dialect)
 	database, err := req.Source.load(ctx, dialect)
 	if err != nil {
 		return nil, err
@@ -280,7 +285,7 @@ func renderSchema(ctx context.Context, req RenderSchemaRequest) (*RenderSchemaRe
 	if err != nil {
 		return nil, err
 	}
-	caps, semantics := capability.ForDialect(dialect), identifier.ForDialect(dialect)
+	semantics := identifier.ForDialect(dialect)
 	// The source is a declaration, so it is validated before it is rendered,
 	// as `ptah schema render` validates it: the render alone also describes
 	// what a server holds, and leaves the rules about what an author writes
@@ -301,9 +306,10 @@ func renderSchema(ctx context.Context, req RenderSchemaRequest) (*RenderSchemaRe
 		return nil, agentdiag.Errorf(agentdiag.CodeRenderFailed, "render %s: %w", dialect, err)
 	}
 	return &RenderSchemaResponse{
-		Dialect:    dialect,
-		Statements: rendered.Statements,
-		Notice:     UntrustedContentNotice,
+		ServerVersion: version,
+		Dialect:       dialect,
+		Statements:    rendered.Statements,
+		Notice:        UntrustedContentNotice,
 	}, nil
 }
 
@@ -501,7 +507,7 @@ type SearchDocsRequest struct {
 	// finds more than describing one.
 	Query string `json:"query" jsonschema:"a question about Ptah's behavior, flags, commands or concepts"`
 	// Limit caps how many passages come back. Zero takes the default.
-	Limit int `json:"limit,omitempty" jsonschema:"maximum passages to return; omit for the default"`
+	Limit int `json:"limit,omitempty" jsonschema:"maximum passages to return (capped at 50, default 5)"`
 }
 
 // DocPassage is one answer: what the documentation says, and where it says it.
@@ -548,7 +554,8 @@ const defaultDocsLimit = 5
 //
 // Owner: internal/docsembed.
 func searchDocs(_ context.Context, req SearchDocsRequest) (*SearchDocsResponse, error) {
-	limit := req.Limit
+	const maximumPassages = 50
+	limit := min(req.Limit, maximumPassages)
 	if limit <= 0 {
 		limit = defaultDocsLimit
 	}
@@ -596,6 +603,8 @@ type ReadDatabaseResponse struct {
 	Dialect string           `json:"dialect"`
 	Version string           `json:"version,omitempty"`
 	Objects []DatabaseObject `json:"objects"`
+	// Coverage states the limits of this summary even for an empty database.
+	Coverage string `json:"coverage"`
 }
 
 // ReadDatabase reads a live database's schema.
@@ -612,10 +621,9 @@ func readDatabase(
 	}
 	defer dbschema.CloseAndWarn(conn)
 
-	// The response lists tables and views by name, so it answers for those and
-	// not for what it does not report.
+	// Ask only for the object kinds the response describes.
 	live, err := dbschema.ReadSchemaWithSchemasContext(
-		readscope.Without(readscope.Report(ctx), readscope.Views, readscope.Constraints, readscope.Triggers, readscope.Routines, readscope.Events),
+		readscope.Without(readscope.Report(ctx), readscope.Constraints, readscope.Triggers, readscope.Routines, readscope.Events),
 		conn, req.Schemas,
 	)
 	if err != nil {
@@ -623,9 +631,10 @@ func readDatabase(
 	}
 	info := conn.Info()
 	response := &ReadDatabaseResponse{
-		Dialect: info.Dialect,
-		Version: info.Version,
-		Objects: make([]DatabaseObject, 0, len(live.Tables)+len(live.Views)),
+		Dialect:  info.Dialect,
+		Version:  info.Version,
+		Objects:  make([]DatabaseObject, 0, len(live.Tables)+len(live.Views)+len(live.MatViews)),
+		Coverage: "Only tables, views and materialized views are listed. Enums, sequences, routines and other object kinds are omitted.",
 	}
 	for _, table := range live.Tables {
 		response.Objects = append(response.Objects, DatabaseObject{
@@ -636,6 +645,11 @@ func readDatabase(
 	for _, view := range live.Views {
 		response.Objects = append(response.Objects, DatabaseObject{
 			Kind: "view", Schema: view.Schema, Name: view.Name,
+		})
+	}
+	for _, view := range live.MatViews {
+		response.Objects = append(response.Objects, DatabaseObject{
+			Kind: "materialized_view", Schema: view.Schema, Name: view.Name,
 		})
 	}
 	return response, nil

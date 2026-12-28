@@ -62,11 +62,19 @@ Nothing on this surface applies a migration to a database.
 | `dialect` | string | Required. One dialect accepted by the running server. |
 | `source` | object | Required. `root_dirs` and `schema_files`; at least one entry across both. |
 
-Schema paths resolve inside the configured schema source roots. Sources with a
-scheme are refused.
+Ptah resolves relative schema and inference specification paths against the
+workspace first, then the configured source roots in the order shown by
+`describe_session`. The resolved path must stay inside the permitted roots.
+Ptah refuses sources with a URL scheme.
+
+The workspace section of `describe_session` reports `server_version`.
+For the workspace dialect, `validate_schema` and `render_schema` use the same
+server version as patch verification. For another dialect or an unpinned
+workspace, `server_version` is `default`.
 
 `search_docs` accepts the query defined by the running tool schema and returns
-the matching Ptah document and heading with its answer.
+the matching Ptah document and heading with its answer. It returns up to
+five passages by default and caps `limit` at 50.
 
 ## Database and inference tools
 
@@ -76,6 +84,10 @@ the matching Ptah document and heading with its answer.
 | --- | --- | --- |
 | `target` | string | A configured database name; omit only when exactly one exists. |
 | `schemas` | array | Schemas to inspect; empty uses the connection default. |
+
+The result lists tables, views, and materialized views (`materialized_view`).
+The `coverage` field explains which objects it omits. A missing enum,
+sequence, or routine tells you nothing about whether it exists.
 
 There is no URL argument. The operator configures the connection when starting
 the process, and for an engine an executable provider serves, the provider too.
@@ -87,6 +99,10 @@ the running server. Their responses distinguish measured state, inferred state,
 unsupported behavior, and text that would leave the database.
 
 ## Artifact tool arguments
+
+`apply_patch` has `destructiveHint: true` because it can replace an entire
+file. If a tool panics, the server reports an internal error for that call.
+The outcome of a write may be unknown. Inspect the files before retrying.
 
 `read_artifact` accepts:
 

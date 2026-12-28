@@ -572,3 +572,16 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 	}
 	return diagnostics, nil
 }
+
+// SchemaTarget shares the gate's selected release with schema tools. A request
+// for another dialect always uses that dialect's own default capabilities.
+func (r *Runner) SchemaTarget(dialect string) (capability.Capabilities, string) {
+	if r != nil && dialect == r.opts.Dialect {
+		version := r.opts.Version
+		if version == "" {
+			version = "default"
+		}
+		return r.capabilities(), version
+	}
+	return capability.ForDialect(dialect), "default"
+}

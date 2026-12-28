@@ -109,7 +109,11 @@ you intended, and it does not analyze destructive SQL on this surface.
 ## Audit the session
 
 With a workspace, Ptah writes one JSON line per decision to
-`.ptah/agent-audit.jsonl` unless `--audit-log` chooses another path. Records
+`.ptah/agent-audit.jsonl` unless `--audit-log` chooses another path.
+Artifact listings and digests exclude `.ptah` and `.git`. Choose a log path
+outside the files included in a digest, or Ptah refuses to start.
+
+Records
 include refusals, capability decisions, approval, paths, before and after
 digests, and gates. `caller_summary` is the model's untrusted text and is
 excluded from the patch identity.

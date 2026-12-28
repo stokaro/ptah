@@ -34,7 +34,8 @@
 // That is what a patch binds to, what an approval refers to, and what makes a
 // concurrent edit between preview and apply a refusal rather than a surprise.
 //
-// The manifest covers every entry, including files nobody expected to matter.
+// The manifest excludes the reserved .ptah and .git paths. Ptah writes its
+// own audit log under .ptah during each call. Every other entry counts.
 // A digest that skipped, say, dotfiles would answer "unchanged" for a directory
 // that changed, and the whole value of the digest is that it does not.
 package agentworkspace
@@ -388,6 +389,12 @@ func (s *Scope) List() ([]Entry, error) {
 		if walkErr != nil {
 			return walkErr
 		}
+		if _, reserved := reservedDirectory(entry.Name()); reserved {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if name == "." || entry.IsDir() {
 			return nil
 		}
@@ -504,6 +511,11 @@ func (s *Scope) ReadFile(relative string) ([]byte, error) {
 	clean, err := validateRelativePath(relative)
 	if err != nil {
 		return nil, err
+	}
+	for segment := range strings.SplitSeq(clean, "/") {
+		if _, reserved := reservedDirectory(segment); reserved {
+			return nil, fmt.Errorf("path %q names a reserved entry: %w", clean, ErrUnsafePath)
+		}
 	}
 	info, err := s.dir.Lstat(clean)
 	if err != nil {
@@ -624,4 +636,48 @@ func (s *Scope) Parent(clean string) (*pathguard.OpenedDirectory, string, error)
 		return nil, "", err
 	}
 	return opened, base, nil
+}
+
+// CheckAuditPath refuses an audit log that would invalidate the artifact digest
+// whenever a tool runs. Follow real ancestors even if the log does not exist.
+func (w *Workspace) CheckAuditPath(logPath string) error {
+	absolute, err := filepath.Abs(logPath)
+	if err != nil {
+		return err
+	}
+	current := absolute
+	for {
+		resolved, resolveErr := filepath.EvalSymlinks(current)
+		if resolveErr == nil {
+			suffix, relErr := filepath.Rel(current, absolute)
+			if relErr != nil {
+				return relErr
+			}
+			absolute = filepath.Join(resolved, suffix)
+			break
+		}
+		parent := filepath.Dir(current)
+		if !os.IsNotExist(resolveErr) || parent == current {
+			return resolveErr
+		}
+		current = parent
+	}
+	for _, class := range w.Classes() {
+		scope := w.scopes[class]
+		dir, resolveErr := filepath.EvalSymlinks(scope.Path())
+		if resolveErr != nil {
+			return resolveErr
+		}
+		rel, relErr := filepath.Rel(dir, absolute)
+		if relErr != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		for segment := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+			if _, reserved := reservedDirectory(segment); reserved {
+				return nil
+			}
+		}
+		return fmt.Errorf("--audit-log %q conflicts with the %s artifact directory %q", logPath, class, dir)
+	}
+	return nil
 }

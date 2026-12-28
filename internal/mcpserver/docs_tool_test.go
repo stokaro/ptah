@@ -156,3 +156,9 @@ func TestSearchDocs_AnEmptyAnswerStillNamesItsDocumentation(t *testing.T) {
 	c.Assert(result["passages"], qt.HasLen, 0)
 	c.Assert(result["documentation"].(map[string]any)["version"], qt.Not(qt.Equals), "")
 }
+
+func TestSearchDocsBoundsRequestedLimit(t *testing.T) {
+	c := qt.New(t)
+	result := callTool(c, docsSession(c, agentpolicy.VerdictAllow), "search_docs", map[string]any{"query": "migration", "limit": 1_000_000_000})
+	c.Assert(result["passages"], qt.HasLen, 50)
+}

@@ -13,7 +13,10 @@ package agentapi_test
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -79,4 +82,30 @@ func TestReadDatabase_TheErrorCarriesNoCredentialLive(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Not(qt.Contains), dbURL)
+}
+
+func TestReadDatabase_ReportsMaterializedViewsLive(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	c := qt.New(t)
+	db, err := sql.Open("pgx", dbURL)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
+	name := fmt.Sprintf("ptah_agent_mv_%d", time.Now().UnixNano())
+	_, err = db.ExecContext(t.Context(), "CREATE MATERIALIZED VIEW public."+name+" AS SELECT 1 AS id")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, dropErr := db.ExecContext(ctx, "DROP MATERIALIZED VIEW public."+name)
+		c.Check(dropErr, qt.IsNil)
+	})
+	session := liveSession(c, dbURL, agentpolicy.ClassEphemeral)
+	response, err := session.ReadDatabase(t.Context(), agentapi.ReadDatabaseRequest{Schemas: []string{"public"}})
+	c.Assert(err, qt.IsNil)
+	kinds := make(map[string]string)
+	for _, object := range response.Objects {
+		kinds[object.Name] = object.Kind
+	}
+	c.Assert(kinds[name], qt.Equals, "materialized_view")
+	c.Assert(response.Coverage, qt.Contains, "Enums, sequences, routines")
 }
