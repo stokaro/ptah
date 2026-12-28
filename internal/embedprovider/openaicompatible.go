@@ -24,6 +24,8 @@ import (
 // provider test is what turns "it looked right" into "it answered correctly"
 // (stokaro/ptah#2068).
 type OpenAICompatibleOptions struct {
+	// Cosine requires a vector with at least one nonzero component.
+	Cosine bool
 	// Name is the operator's name for this configuration.
 	Name string
 	// BaseURL is the endpoint root, for example http://localhost:11434/v1.
@@ -131,8 +133,8 @@ type embeddingRequest struct {
 // may return inside a 200.
 type embeddingResponse struct {
 	Data []struct {
-		Index     int       `json:"index"`
-		Embedding []float32 `json:"embedding"`
+		Index     int             `json:"index"`
+		Embedding json.RawMessage `json:"embedding"`
 	} `json:"data"`
 	Model string `json:"model"`
 	// A pointer so an absent `usage` object is distinguishable from one
@@ -261,7 +263,9 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 				"%w: %s answered with index %d where %d was expected; the association is not stable",
 				ErrInvalidResponse, p.host, entry.Index, position)
 		}
-		result.Vectors = append(result.Vectors, entry.Embedding)
+		if err := result.appendEmbedding(entry.Embedding); err != nil {
+			return Result{}, fmt.Errorf("%w: %s: decode vector %d: %w", ErrInvalidResponse, p.host, position, err)
+		}
 	}
 	if decoded.Usage != nil {
 		result.Usage = Usage{
@@ -278,7 +282,7 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 	if p.options.RawAnswers {
 		return result, nil
 	}
-	if err := ValidateResult(result, inputs, p.options.Dimension); err != nil {
+	if err := ValidateResult(result, inputs, p.options.Dimension, p.options.Cosine); err != nil {
 		return Result{}, fmt.Errorf("%s: %w", p.host, err)
 	}
 	return result, nil
@@ -318,4 +322,21 @@ func firstLine(body string) string {
 		return line[:bound] + "…"
 	}
 	return line
+}
+
+// appendEmbedding preserves the distinction between zero and null. After
+// decoding a numeric array, the only nonnumeric token it can contain is null.
+// Checking the original bytes avoids a pointer allocation for every float.
+func (r *Result) appendEmbedding(raw json.RawMessage) error {
+	var vector Vector
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &vector); err != nil {
+			return err
+		}
+		if len(vector) > 0 && bytes.Contains(raw, []byte("null")) {
+			r.shapeErr = fmt.Errorf("%w: vector %d has a null component", ErrInvalidResponse, len(r.Vectors))
+		}
+	}
+	r.Vectors = append(r.Vectors, vector)
+	return nil
 }

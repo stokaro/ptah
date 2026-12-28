@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedengine"
+	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedrun"
@@ -390,6 +391,7 @@ func buildProvider(
 		return nil, err
 	}
 	return embedprovider.NewOpenAICompatible(embedprovider.OpenAICompatibleOptions{
+		Cosine:             opened.loaded.Spec.Target.Metric == embedgen.MetricCosine,
 		Name:               opened.loaded.Spec.Model.Provider,
 		BaseURL:            opened.loaded.Endpoint,
 		Model:              opened.loaded.Spec.Model.Identifier,

@@ -199,3 +199,23 @@ policy:
 	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
 	return path
 }
+
+func TestProbeRejectsUnusableCosineVectors(t *testing.T) {
+	for _, test := range []struct{ name, vector, reason string }{
+		{"null", "[1,null]", "null component"},
+		{"zero", "[0,0]", "zero vector"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":` + test.vector + `}]}`))
+			}))
+			defer server.Close()
+			output, _, err := runInferenceCommand(c, "probe", "--spec", writeProbeSpec(c, server.URL, 2))
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(output, qt.Contains, "fail shape")
+			c.Assert(output, qt.Contains, test.reason)
+			c.Assert(output, qt.Contains, "ok   dimension: 2 dimensions")
+		})
+	}
+}

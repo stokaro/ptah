@@ -55,8 +55,11 @@ type Usage struct {
 // Result is one provider answer: the vectors, in the order of the inputs, and
 // what the provider said about the request.
 type Result struct {
-	Vectors []Vector
-	Usage   Usage
+	// A probe needs the vector width and batch size even when a component
+	// was null. Keep the decoding failure until shape validation.
+	shapeErr error
+	Vectors  []Vector
+	Usage    Usage
 	// RequestID is the provider's own identifier for the call, kept for a
 	// diagnostic. It is not part of any identity or hash -- see the epic's list
 	// of what must NOT change a generation.
@@ -130,7 +133,10 @@ var (
 // Every rule here exists because its absence produces a corpus that is wrong
 // rather than a run that fails, and the two are not equally recoverable
 // (stokaro/ptah#2068).
-func ValidateResult(result Result, inputs, dimension int) error {
+func ValidateResult(result Result, inputs, dimension int, cosine bool) error {
+	if result.shapeErr != nil {
+		return result.shapeErr
+	}
 	if len(result.Vectors) != inputs {
 		// A partial batch is not a partial success. The caller cannot tell
 		// which input was skipped, so attributing the vectors it did get would
@@ -139,7 +145,7 @@ func ValidateResult(result Result, inputs, dimension int) error {
 			ErrInvalidResponse, inputs, len(result.Vectors))
 	}
 	for index, vector := range result.Vectors {
-		if err := validateVector(vector, index, dimension); err != nil {
+		if err := validateVector(vector, index, dimension, cosine); err != nil {
 			return err
 		}
 	}
@@ -147,7 +153,7 @@ func ValidateResult(result Result, inputs, dimension int) error {
 }
 
 // validateVector checks one vector's shape and values.
-func validateVector(vector Vector, index, dimension int) error {
+func validateVector(vector Vector, index, dimension int, cosine bool) error {
 	if dimension > 0 && len(vector) != dimension {
 		return fmt.Errorf("%w: vector %d has %d dimensions and the generation expects %d",
 			ErrInvalidResponse, index, len(vector), dimension)
@@ -155,7 +161,9 @@ func validateVector(vector Vector, index, dimension int) error {
 	if len(vector) == 0 {
 		return fmt.Errorf("%w: vector %d is empty", ErrInvalidResponse, index)
 	}
+	nonzero := false
 	for position, value := range vector {
+		nonzero = nonzero || value != 0
 		// NaN and the infinities are the values that make a distance
 		// meaningless: an index built over them answers queries with an order
 		// that has no relation to similarity, and nothing downstream can tell.
@@ -165,6 +173,9 @@ func validateVector(vector Vector, index, dimension int) error {
 		if math.IsInf(float64(value), 0) {
 			return fmt.Errorf("%w: vector %d component %d is infinite", ErrInvalidResponse, index, position)
 		}
+	}
+	if cosine && !nonzero {
+		return fmt.Errorf("%w: vector %d is a zero vector, which has no cosine distance", ErrInvalidResponse, index)
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/embedspec"
 )
@@ -111,6 +112,7 @@ func probeSubject(
 		return embedprovider.ProbeSubject{}, err
 	}
 	return embedprovider.ProbeSubject{
+		Cosine:    loaded.Spec.Target.Metric == embedgen.MetricCosine,
 		Provider:  configured,
 		Dimension: loaded.Spec.Model.ReportedDimension,
 		Absent:    absent,
