@@ -242,6 +242,12 @@ func addSQLView(database *schemamodel.Database, view *protocol.SQLView) error {
 // do not qualify a schema there.
 func sqlGrant(declared *protocol.SQLGrant, selections *scopeSelections) (schemamodel.Grant, error) {
 	target := declared.GetTarget()
+	if declared.GetRevoked() && declared.GetWithGrantOption() {
+		return schemamodel.Grant{}, unsupported(fmt.Sprintf("REVOKE GRANT OPTION FOR on %q", target.GetName()))
+	}
+	if len(declared.GetColumns()) != 0 && !strings.EqualFold(target.GetKind(), "table") {
+		return schemamodel.Grant{}, unsupported(fmt.Sprintf("a column list on a %q grant target", target.GetKind()))
+	}
 	grant := schemamodel.Grant{Role: declared.GetRole(), Privileges: slices.Clone(declared.GetPrivileges()), WithOption: declared.GetWithGrantOption(), Comment: declared.GetComment()}
 	if target.GetDatabase() != "" || target.GetCatalog() != "" || len(target.GetPath()) != 0 {
 		return schemamodel.Grant{}, unsupported(fmt.Sprintf("a grant target %q qualified by a database, catalog or path", target.GetName()))
@@ -253,6 +259,7 @@ func sqlGrant(declared *protocol.SQLGrant, selections *scopeSelections) (schemam
 	switch kind := strings.ToLower(target.GetKind()); {
 	case kind == "table":
 		grant.OnTable = qualified
+		grant.Columns = slices.Clone(declared.GetColumns())
 	case kind == "schema":
 		grant.OnSchema = target.GetName()
 	case kind == "sequence":

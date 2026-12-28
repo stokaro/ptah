@@ -594,3 +594,39 @@ func TestSQLCoverageRefusesNamespaceRegions(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(claim.Representation(), qt.Equals, schemaext.Representation(""))
 }
+
+func TestSQLSchemaColumnGrants(t *testing.T) {
+	c := qt.New(t)
+	table := &protocol.Reference{Kind: "table", Name: "items"}
+	read := &protocol.SQLGrant{Target: table, Role: "reader", Privileges: []string{"SELECT"}, Columns: []string{"id"}}
+	write := &protocol.SQLGrant{Target: table, Role: "reader", Privileges: []string{"UPDATE"}, Columns: []string{"name"}, Revoked: true}
+	model, err := sqlSchemaCommon(&protocol.SQLSchema{Grants: []*protocol.SQLGrant{read, write}}, nil)
+	c.Assert(err, qt.IsNil)
+	read.Columns[0], write.Columns[0] = "changed", "changed"
+	c.Assert(model.Grants, qt.HasLen, 1)
+	c.Assert(model.RevokedGrants, qt.HasLen, 1)
+	c.Assert(model.Grants[0].Columns, qt.DeepEquals, []string{"id"})
+	c.Assert(model.RevokedGrants[0].Columns, qt.DeepEquals, []string{"name"})
+	declared, err := commonObjectTarget(everyCommonKind...).declaredCommonObjects(&model)
+	c.Assert(err, qt.IsNil)
+	c.Assert(declared.GetGrants()[0].GetColumns(), qt.DeepEquals, []string{"id"})
+	c.Assert(declared.GetGrants()[1].GetColumns(), qt.DeepEquals, []string{"name"})
+	c.Assert(declared.GetGrants()[1].GetRevoked(), qt.IsTrue)
+}
+
+func TestSQLSchemaGrantRefusals(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		grant *protocol.SQLGrant
+		want  string
+	}{
+		{name: "non-table columns", grant: &protocol.SQLGrant{Target: &protocol.Reference{Kind: "schema"}, Columns: []string{"id"}}, want: ".*column list.*schema.*"},
+		{name: "option only", grant: &protocol.SQLGrant{Target: &protocol.Reference{Kind: "table"}, Revoked: true, WithGrantOption: true}, want: ".*REVOKE GRANT OPTION FOR.*"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := sqlGrant(tt.grant, nil)
+			c.Assert(err, qt.ErrorMatches, tt.want)
+		})
+	}
+}

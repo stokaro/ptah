@@ -15,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/coverage"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -454,4 +455,47 @@ func TestSchemaValidationCarriesCommonObjects(t *testing.T) {
 			c.Assert(captured.GetCommonObjects(), qt.CmpEquals(protocmp.Transform()), test.want)
 		})
 	}
+}
+
+func TestProviderRefusesStatedMembershipOptions(t *testing.T) {
+	on, off := true, false
+	tests := []struct {
+		name    string
+		options schemamodel.RoleMembershipOptions
+	}{
+		{name: "admin", options: schemamodel.RoleMembershipOptions{Admin: &on}},
+		{name: "inherit", options: schemamodel.RoleMembershipOptions{Inherit: &off}},
+		{name: "set", options: schemamodel.RoleMembershipOptions{Set: &off}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := commonObjectTarget(everyCommonKind...)
+			opts := tt.options
+			const want = `.*role membership options for member "app".*`
+			_, err := target.declaredCommonObjects(&schemamodel.Database{Roles: []schemamodel.Role{{
+				Name: "app", MemberOf: []string{"readers"},
+				MemberOptions: map[string]schemamodel.RoleMembershipOptions{"readers": opts},
+			}}})
+			c.Assert(err, qt.ErrorMatches, want)
+			_, _, err = target.principalOperation(ast.NewGrantRoleMembership("readers", "app").SetOptions(opts.Admin, opts.Inherit, opts.Set))
+			c.Assert(err, qt.ErrorMatches, want)
+			_, err = (commonPlanner{}).planCommonObjects(&difftypes.SchemaDiff{
+				RoleMembershipsAdded: []difftypes.RoleMembershipRef{{Role: "readers", Member: "app", Options: opts}},
+			})
+			c.Assert(err, qt.ErrorMatches, want)
+		})
+	}
+}
+
+func TestProviderRefusesMembershipOptionChanges(t *testing.T) {
+	c := qt.New(t)
+	const want = `.*role membership options for member "app".*`
+	_, _, err := commonObjectTarget(everyCommonKind...).principalOperation(
+		ast.NewRevokeRoleMembership("readers", "app").SetAdminOptionFor(true))
+	c.Assert(err, qt.ErrorMatches, want)
+	_, err = (commonPlanner{}).planCommonObjects(&difftypes.SchemaDiff{
+		RoleMembershipsModified: []difftypes.RoleMembershipChange{{Role: "readers", Member: "app"}},
+	})
+	c.Assert(err, qt.ErrorMatches, want)
 }

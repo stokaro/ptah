@@ -46,6 +46,16 @@ type commonObjectPlan struct {
 // with the read; this orders their steps and refuses what the common nodes
 // cannot say.
 func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObjectPlan, error) {
+	// A diff may reach the planner without a declared schema. Check the
+	// options before reducing its memberships to group and member names.
+	if len(diff.RoleMembershipsModified) != 0 {
+		return commonObjectPlan{}, membershipOptionsError(diff.RoleMembershipsModified[0].Member)
+	}
+	for _, membership := range diff.RoleMembershipsAdded {
+		if !membership.Options.IsZero() {
+			return commonObjectPlan{}, membershipOptionsError(membership.Member)
+		}
+	}
 	var plan commonObjectPlan
 	views := viewReplacement{inPlace: p.options.Capabilities.Has(capability.CreateOrReplaceView), dialect: p.target}
 	semantics := diff.EffectiveIdentifierSemantics(p.target)

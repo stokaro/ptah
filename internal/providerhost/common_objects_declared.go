@@ -124,6 +124,11 @@ func (t *target) declaredCommonObjects(source *schemamodel.Database) (*protocol.
 		if !role.Facets.IsZero() {
 			return nil, unsupported(fmt.Sprintf("settings of role %q", role.Name))
 		}
+		for _, options := range role.MemberOptions {
+			if !options.IsZero() {
+				return nil, membershipOptionsError(role.Name)
+			}
+		}
 		declared.Roles = append(declared.Roles, declaredRole(role))
 	}
 	for _, grants := range []struct {
@@ -283,4 +288,10 @@ func spelledCommonObjects(source *schemamodel.Database, prepared *protocol.Decla
 	spelled.Grants = grants(source.Grants, 0)
 	spelled.RevokedGrants = grants(source.RevokedGrants, len(source.Grants))
 	return &spelled
+}
+
+// RoleMembership carries only the group and member. An engine capability
+// cannot supply an option missing from the provider message.
+func membershipOptionsError(member string) error {
+	return unsupported(fmt.Sprintf("role membership options for member %q", member))
 }
