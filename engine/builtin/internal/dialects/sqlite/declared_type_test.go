@@ -33,6 +33,22 @@ func TestRender_ATypeTheCatalogStoredIsWrittenAsItStands(t *testing.T) {
 			columnType: "MY_OWN_TYPE", want: `"c" MY_OWN_TYPE`,
 		},
 		{
+			name: "a comma belongs to the type", declaredText: true,
+			columnType: "weird,type", want: `"c" "weird,type"`,
+		},
+		{
+			name: "a quote and punctuation belong to the type", declaredText: true,
+			columnType: `a"); b`, want: `"c" "a""); b"`,
+		},
+		{
+			name: "a constraint is part of the name", declaredText: true,
+			columnType: "TEXT UNIQUE", want: `"c" "TEXT UNIQUE"`,
+		},
+		{
+			name: "a signed scale", declaredText: true,
+			columnType: "NUMERIC(10, -2)", want: `"c" NUMERIC(10, -2)`,
+		},
+		{
 			name: "a boolean the catalog stored", declaredText: true,
 			columnType: "BOOLEAN", want: `"c" BOOLEAN`,
 		},

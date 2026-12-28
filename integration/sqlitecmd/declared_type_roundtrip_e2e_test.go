@@ -33,6 +33,7 @@ const declaredTypeDDL = `CREATE TABLE probe (
 	c_char CHARACTER(4),
 	c_clob CLOB,
 	c_custom MY_OWN_TYPE,
+	c_comma "custom,type",
 	c_dbl DOUBLE PRECISION,
 	c_bool BOOLEAN,
 	c_none
@@ -65,6 +66,7 @@ func TestSQLiteDeclaredTypesSurviveAReadE2E(t *testing.T) {
 		"c_char":   "CHARACTER(4)",
 		"c_clob":   "CLOB",
 		"c_custom": "MY_OWN_TYPE",
+		"c_comma":  "custom,type",
 		"c_dbl":    "DOUBLE PRECISION",
 		// The row that needs the description to say the type was STORED
 		// rather than declared. Ptah's renderer turns a declared BOOLEAN into
@@ -208,6 +210,7 @@ func TestSQLiteDeclaredTypesSurviveTheDocumentE2E(t *testing.T) {
 		`sql("CHARACTER(4)")`,
 		`sql("CLOB")`,
 		`sql("MY_OWN_TYPE")`,
+		`sql("custom,type")`,
 		`sql("DOUBLE PRECISION")`,
 		`sql("BOOLEAN")`,
 	} {
