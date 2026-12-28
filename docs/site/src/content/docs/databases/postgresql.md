@@ -1537,7 +1537,9 @@ ALTER TABLE "public"."events" ATTACH PARTITION "public"."e1" FOR VALUES FROM ('2
 ```
 
 The table keeps its rows. Both statements run in the plan's transaction, so a move
-that fails leaves the tree as it was. `DETACH ... CONCURRENTLY` cannot run in a
+that fails leaves the tree as it was. With `--tx-mode none`, Ptah refuses a move
+that needs both statements before running either. A single attachment or detachment
+can run in either mode. `DETACH ... CONCURRENTLY` cannot run in a
 transaction, and Ptah does not write it. Every detachment of a plan runs before every
 attachment, so two partitions can trade bounds. A detachment runs before the table's
 other changes, which a partition refuses, and an attachment runs after them.

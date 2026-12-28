@@ -485,7 +485,10 @@ func TestPartitionMoveRefusalsE2E(t *testing.T) {
 	const partition = "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n"
 	for _, test := range []struct {
 		name, desired, want string
+		flags               []string
 	}{
+		{name: "no transaction", desired: parent + other + "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');\n",
+			flags: []string{"--tx-mode", "none"}, want: "requires a transaction for its complete operation"},
 		{name: "a parent left out", desired: other + partition,
 			want: `is declared a partition of public.events, which the database holds and the desired schema does not declare; dropping a partitioned table drops its partitions`},
 		{name: "a row outside the declared bound", desired: parent + other + "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');\n",
@@ -498,11 +501,13 @@ func TestPartitionMoveRefusalsE2E(t *testing.T) {
 			dev.exec(c, "INSERT INTO events VALUES (1, '2026-06-01')")
 			before := dev.partitions(c)
 
-			out, err := ptah("schema", "apply", "--db-url", dev.url, "--schema-file", writeSchema(c, test.desired), "--schemas", "public", "--auto-approve")
+			args := []string{"schema", "apply", "--db-url", dev.url, "--schema-file", writeSchema(c, test.desired), "--schemas", "public", "--auto-approve"}
+			out, err := ptah(append(args, test.flags...)...)
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
 			c.Assert(err.Error()+out, qt.Contains, test.want)
 			c.Assert(dev.partitions(c), qt.DeepEquals, before)
+			c.Assert(dev.count(c, "SELECT count(*) FROM events"), qt.Equals, 1)
 		})
 	}
 }
