@@ -16,6 +16,12 @@ func TestRebind(t *testing.T) {
 		want    string
 	}{
 		{
+			name:    "array constructor and subscript use parameters",
+			dialect: "postgres",
+			query:   "SELECT tags[?] FROM t WHERE id = ANY(ARRAY[?, ?]) AND a = ?",
+			want:    "SELECT tags[$1] FROM t WHERE id = ANY(ARRAY[$2, $3]) AND a = $4",
+		},
+		{
 			name:    "postgres simple",
 			dialect: "postgres",
 			query:   "SELECT * FROM t WHERE a = ? AND b = ?",

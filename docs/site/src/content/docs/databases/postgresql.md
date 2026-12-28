@@ -3695,7 +3695,7 @@ its files in order, as the server would. A later file may declare an
 extension an earlier file declared only with `IF NOT EXISTS` and the same
 definition, `IF NOT EXISTS` included; any other second declaration is refused.
 `COMMENT ON EXTENSION` in a later file sets the comment of the extension an
-earlier file created.
+earlier file created. `COMMENT ON EXTENSION pg_trgm IS NULL` clears a comment.
 
 ## Logical replication publications
 

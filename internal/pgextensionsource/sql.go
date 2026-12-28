@@ -372,9 +372,14 @@ func (t *statementTokens) comment(known map[string]schemaext.Object) (sqlext.Val
 		return sqlext.Value{}, ptaherr.At(t.position(t.current()), fmt.Errorf("expected IS after COMMENT ON EXTENSION %s", name))
 	}
 	t.pos++
-	text, err := t.stringConstant("the extension comment")
-	if err != nil {
-		return sqlext.Value{}, err
+	var text string
+	if t.keyword("NULL") {
+		t.pos++
+	} else {
+		text, err = t.stringConstant("the extension comment")
+		if err != nil {
+			return sqlext.Value{}, err
+		}
 	}
 	if token := t.current(); token.Type != lexer.TokenEOF {
 		return sqlext.Value{}, ptaherr.At(t.position(token), fmt.Errorf("unexpected %q after COMMENT ON EXTENSION %s", token.Value, name))

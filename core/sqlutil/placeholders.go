@@ -25,7 +25,7 @@ import (
 // literals (where a single quote inside is escaped by doubling it, per the
 // SQL standard), double-quoted identifiers, and SQL Server bracket-quoted
 // identifiers, so a literal question mark in user data is not mistaken for a
-// placeholder.
+// placeholder. PostgreSQL array elements and subscripts accept placeholders.
 //
 // Rebind does NOT understand PostgreSQL E-strings (E'...'), dollar-quoted
 // string literals ($$...$$ or $tag$...$tag$), or SQL comments (-- or /* */).
@@ -36,11 +36,11 @@ func Rebind(dialect, query string) string {
 	described := placeholderStyles.Get(dialect)
 	switch described.style {
 	case descriptor.PlaceholderDollar:
-		return rebindToOrdinal(query, "$")
+		return rebindToOrdinal(query, "$", described.brackets)
 	case descriptor.PlaceholderAtP:
-		return rebindToOrdinal(query, "@p")
+		return rebindToOrdinal(query, "@p", described.brackets)
 	case descriptor.PlaceholderColon:
-		return rebindToOrdinal(query, ":")
+		return rebindToOrdinal(query, ":", described.brackets)
 	case descriptor.PlaceholderDollarNamed:
 		return rebindNamed(query, described.dialect)
 	default:
@@ -53,16 +53,17 @@ func Rebind(dialect, query string) string {
 // than rebinding a short statement. An unknown dialect gets the zero
 // descriptor's empty style, which no case of [Rebind] matches.
 var placeholderStyles = descriptortable.New(func(described descriptor.Dialect) placeholderStyle {
-	return placeholderStyle{dialect: described.Name, style: described.Placeholder}
+	return placeholderStyle{dialect: described.Name, style: described.Placeholder, brackets: described.Lexical.BracketIdentifiers}
 })
 
 // placeholderStyle is what [placeholderStyles] holds for one dialect.
 type placeholderStyle struct {
-	dialect string
-	style   descriptor.Placeholder
+	dialect  string
+	style    descriptor.Placeholder
+	brackets bool
 }
 
-func rebindToOrdinal(query, prefix string) string {
+func rebindToOrdinal(query, prefix string, brackets bool) string {
 	var b strings.Builder
 	b.Grow(len(query) + 8)
 
@@ -112,7 +113,7 @@ func rebindToOrdinal(query, prefix string) string {
 		case c == '"':
 			inDouble = true
 			b.WriteByte(c)
-		case c == '[':
+		case c == '[' && brackets:
 			inBracket = true
 			b.WriteByte(c)
 		case c == '?':

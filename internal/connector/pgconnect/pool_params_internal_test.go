@@ -42,7 +42,13 @@ func TestRemovePostgresPoolParams_KeepsEveryOtherParameterByte(t *testing.T) {
 			want: "postgres://h:5432/d?options=-c%20search_path%3Dextra",
 		},
 		{
-			name: "both pool parameters go",
+			name: "pool limits go while a server parameter with a similar name stays",
+			url: "postgres://h:5432/d?pool_min_idle_conns=2&pool_max_conn_lifetime=1h&pool_max_conn_idle_time=5m&" +
+				"pool_health_check_period=30s&pool_max_conn_lifetime_jitter=1m&pool_ping_timeout=5s&pool_custom=1&sslmode=disable",
+			want: "postgres://h:5432/d?pool_custom=1&sslmode=disable",
+		},
+		{
+			name: "pool size parameters go",
 			url:  "postgres://h:5432/d?pool_max_conns=4&sslmode=disable&pool_min_conns=1",
 			want: "postgres://h:5432/d?sslmode=disable",
 		},
