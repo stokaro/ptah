@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/dbexprprobe"
@@ -914,11 +915,16 @@ func (c *applyComputation) planStatements(
 	// removed from diff, and the plan opens with a comment for each of
 	// them, as a generated migration does. Every review before this one
 	// decided on diff.
+	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
+	drops, policyErr := concurrency.Resolve(diff, desired, current, info.Dialect)
+	if policyErr != nil {
+		return policyErr
+	}
 	planOptions := planext.Options{
-		Capabilities:         info.Capabilities,
-		ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
-		OnlineAlter:          opts.Policy.OnlineAlter,
-		ConcurrentIndexDrops: opts.Policy.ConcurrentIndexDrop,
+		Capabilities:            info.Capabilities,
+		ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
+		OnlineAlter:             opts.Policy.OnlineAlter,
+		ConcurrentIndexDropRefs: drops,
 		ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 			opts.Policy, diff, desired, current, info.Dialect, info.Capabilities,
 		),

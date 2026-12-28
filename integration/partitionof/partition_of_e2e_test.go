@@ -784,3 +784,33 @@ CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO (
 // first of them.
 const checkDestructiveRefusal = `the generated migration holds destructive statements, and --check-destructive refuses them; ` +
 	`rerun with --allow-destructive after review: .+`
+
+func TestDeclaredPartitionIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const parent = "CREATE TABLE public.events (id integer, day date) PARTITION BY RANGE(day);"
+	const desired = parent + " CREATE INDEX CONCURRENTLY events_id ON public.events(id);"
+	out := dev.apply(c, desired)
+	c.Assert(out, qt.Not(qt.Contains), "CONCURRENTLY")
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_class WHERE relname='events_id' AND relkind='I'"), qt.Equals, 1)
+	dev.assertSynced(c, desired)
+}
+
+func TestUniqueIndexBeforeForeignKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const parent = "CREATE TABLE p(id int PRIMARY KEY, code int);"
+	dev.exec(c, parent+"INSERT INTO p SELECT g,g FROM generate_series(1,1000) g; ANALYZE p;")
+	const desired = parent + "CREATE UNIQUE INDEX p_code ON p(code); CREATE TABLE c(id int PRIMARY KEY,pcode int,CONSTRAINT c_fk FOREIGN KEY(pcode) REFERENCES p(code));"
+	dir := t.TempDir()
+	out, err := ptah("migrations", "generate", "--db-url", dev.url, "--schema-file", writeSchema(c, desired), "--migrations-dir", dir, "--name", "fk")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	out, err = ptah("migrations", "up", "--db-url", dev.url, "--migrations-dir", dir)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_constraint WHERE conname='c_fk'"), qt.Equals, 1)
+	down := root.NewRootCommand()
+	down.SetArgs([]string{"migrations", "down", "--db-url", dev.url, "--migrations-dir", dir, "--target", "0"})
+	down.SetIn(strings.NewReader("YES\n"))
+	c.Assert(down.Execute(), qt.IsNil)
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_class WHERE relname IN ('c','p_code')"), qt.Equals, 0)
+}

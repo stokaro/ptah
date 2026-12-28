@@ -435,10 +435,14 @@ func concurrentIndexCreateRefs(
 ) ([]difftypes.IndexRef, error) {
 	switch mode {
 	case ConcurrentIndexAutomatic:
-		return concurrentindex.MergeRefs(
-			concurrentIndexRefsForPopulatedTables(diff, current, info),
-			concurrentindex.DeclaredRefs(diff, desired, current, info),
-		), nil
+		automatic, _ := concurrentindex.OrderedBuilds(diff, desired, info.Dialect,
+			concurrentIndexRefsForPopulatedTables(diff, current, info), concurrentindex.Automatic)
+		declared, err := concurrentindex.OrderedBuilds(diff, desired, info.Dialect,
+			concurrentindex.DeclaredRefs(diff, desired, current, info), concurrentindex.Requested)
+		if err != nil {
+			return nil, err
+		}
+		return concurrentindex.MergeRefs(automatic, declared), nil
 	case ConcurrentIndexDisabled:
 		return nil, nil
 	case ConcurrentIndexAll:
@@ -451,7 +455,7 @@ func concurrentIndexCreateRefs(
 			)
 		}
 		refs := diff.IndexAdditions()
-		if err := refusePartitionedConcurrentIndexRefs(refs, current, concurrentIndexCreatePolicy); err != nil {
+		if err := concurrentindex.CheckCreates(diff, desired, current, info.Dialect); err != nil {
 			return nil, err
 		}
 		return refs, nil

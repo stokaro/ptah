@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/clickhouserbac"
+	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
@@ -1024,15 +1025,20 @@ func diffResolvedStates(
 	if err != nil {
 		return comparedDiff{}, err
 	}
+	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
+	drops, policyErr := concurrency.Resolve(diff, to, fromSide.database, dialect)
+	if policyErr != nil {
+		return comparedDiff{}, policyErr
+	}
 	return comparedDiff{
 		compared: compared,
 		diff:     diff,
 		desired:  to,
 		planOptions: planext.Options{
-			Capabilities:         capabilities,
-			ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
-			OnlineAlter:          opts.Policy.OnlineAlter,
-			ConcurrentIndexDrops: opts.Policy.ConcurrentIndexDrop,
+			Capabilities:            capabilities,
+			ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
+			OnlineAlter:             opts.Policy.OnlineAlter,
+			ConcurrentIndexDropRefs: drops,
 			ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 				opts.Policy, diff, to, fromSide.database, dialect, capabilities,
 			),

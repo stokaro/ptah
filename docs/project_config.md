@@ -370,7 +370,13 @@ standalone index removals, under the same bidirectional capability gate and the
 same `-- +ptah no_transaction` split. The explicit request fails when the target
 lacks concurrent drop support. An index that is dropped and recreated under the
 same identity is a redefinition rather than a standalone removal, and keeps the
-blocking drop the planner pairs with the rebuild.
+blocking drop the planner pairs with the rebuild. A removal that depends on a
+table or column being dropped stays in the same transaction as that change.
+
+When a new foreign key needs a new unique index, automatic selection keeps the
+index in the transaction ahead of the foreign key. An explicit concurrent build
+would run too late. For that request, generate a separate migration to build
+the index first.
 
 Each setting governs the up direction only. The rollback uses the matching
 concurrent operation when the target supports it and otherwise uses an ordinary
@@ -379,7 +385,7 @@ and a blocking reverse drop because its measured capability set lacks `DROP
 INDEX CONCURRENTLY`. Only the direction carrying `CONCURRENTLY` requires
 `no_transaction` execution.
 
-Both settings **fail generation** when the index they name belongs to a
+Both settings **stop schema apply, schema diff and generation** when the index they name belongs to a
 PostgreSQL declaratively partitioned parent. PostgreSQL has no concurrent form
 of either statement for `relkind = 'p'` and refuses it with SQLSTATE `0A000` at
 execution time, so honoring the request is impossible and downgrading it

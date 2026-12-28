@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/definer"
@@ -746,23 +747,28 @@ func planDiffFileContents(
 	// a session nobody knows yet, so it is planned and written for the default
 	// sql_mode; see [backslashmode.ForLater].
 	info.Capabilities = backslashmode.ForLater(info.Capabilities)
+	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
+	drops, policyErr := concurrency.Resolve(diff, desired, current, info.Dialect)
+	if policyErr != nil {
+		return nil, policyErr
+	}
 	var planned BidirectionalPlan
 	if opts.PlanBidirectional == nil {
 		upNodes, err := planner.GenerateSchemaDiffASTWithOptions(
 			ctx, opts.Runtime,
 			diff, info.Dialect, planext.Options{
-				Capabilities:         info.Capabilities,
-				ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
-				OnlineAlter:          opts.Policy.OnlineAlter,
-				ConcurrentIndexDrops: opts.Policy.ConcurrentIndexDrop,
-				OmitNullBackfill:     opts.OmitNullBackfill,
-				AllowTableRebuild:    opts.Policy.AllowsTableRebuild(info.Dialect),
-				RecreateMovedTables:  opts.Policy.RecreateMovedTables,
-				MovedTablesRequest:   opts.Policy.MovedTablesRequest,
-				TableRebuildRequest:  opts.Policy.TableRebuildRequest,
-				SkipCheckScan:        opts.Policy.SkipCheckScan,
-				Statements:           planstyle.Statements,
-				Shape:                planext.StatementShapeCatalog,
+				Capabilities:            info.Capabilities,
+				ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
+				OnlineAlter:             opts.Policy.OnlineAlter,
+				ConcurrentIndexDropRefs: drops,
+				OmitNullBackfill:        opts.OmitNullBackfill,
+				AllowTableRebuild:       opts.Policy.AllowsTableRebuild(info.Dialect),
+				RecreateMovedTables:     opts.Policy.RecreateMovedTables,
+				MovedTablesRequest:      opts.Policy.MovedTablesRequest,
+				TableRebuildRequest:     opts.Policy.TableRebuildRequest,
+				SkipCheckScan:           opts.Policy.SkipCheckScan,
+				Statements:              planstyle.Statements,
+				Shape:                   planext.StatementShapeCatalog,
 			},
 		)
 

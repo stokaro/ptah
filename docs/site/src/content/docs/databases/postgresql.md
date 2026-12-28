@@ -4027,9 +4027,11 @@ parent: both `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` are
 refused on `relkind = 'p'` with SQLSTATE `0A000`, and they are refused at
 execution time — after the migration file, its checksum and its commit exist.
 
-Ptah reads the partitioned flag from the catalog (`information_schema` reports
-a partitioned parent as an ordinary `BASE TABLE`, so it cannot carry this) and
-handles the two cases differently:
+Ptah checks both the catalog and the desired partition key. A new parent and
+one found through `search_path` follow the same rules.
+
+- **A schema declaration** of `CREATE INDEX CONCURRENTLY` on a partitioned
+  parent produces a plain `CREATE INDEX`.
 
 - **The populated-table heuristic** excludes a partitioned parent and generates
   the plain, transactional statement. Nothing asked for a concurrent build, and
@@ -4038,7 +4040,7 @@ handles the two cases differently:
   sequence below, when the same migration creates the parent or `--dev-url`
   shows it partitioned, and as `locking/create-index` otherwise.
 - **An explicit `diff.concurrent_index.create` / `diff.concurrent_index.drop`**
-  fails generation before any file is written, naming the index and the
+  stops schema apply, schema diff and migration generation before any change, naming the index and the
   partitioned table. Silently downgrading an explicit request would hand a
   project that asked for a non-blocking build a blocking one without saying so.
 
