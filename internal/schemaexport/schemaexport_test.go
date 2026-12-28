@@ -9,6 +9,19 @@ import (
 	"ptah.run/internal/schemaexport"
 )
 
+func TestCommonTypeNames(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"courses", "Course"}, {"databases", "Database"}, {"purchases", "Purchase"}, {"responses", "Response"},
+		{"caches", "Cache"}, {"movies", "Movie"}, {"cookies", "Cookie"}, {"status", "Status"}, {"analysis", "Analysis"}, {"news", "News"},
+		{"buses", "Bus"}, {"batches", "Batch"}, {"statuses", "Status"}, {"categories", "Category"}, {"home_movies", "HomeMovie"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(schemaexport.TypeName(tc.source), qt.Equals, tc.want)
+		})
+	}
+}
+
 func fixture() *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"strings"
 
 	"ptah.run/internal/embedeval"
@@ -13,8 +14,8 @@ import (
 
 // Searcher runs an evaluation corpus against a live generation.
 //
-// It asks the database twice per case: once the way an application would, and
-// once with the index switched off. The second is what separates a bad corpus
+// It runs each search the way an application would, then repeats the search
+// with the index switched off. The second is what separates a bad corpus
 // from a bad index -- if an exhaustive scan finds the right documents and the
 // index does not, the vectors are fine and the recall setting is not
 // (stokaro/ptah#2068).
@@ -133,13 +134,35 @@ func (s *Searcher) nearest(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := search(ctx, query, vectorLiteral(vector), depth, generation)
-	if err != nil {
-		return nil, fmt.Errorf("search %s: %w", s.spec.Target.Table, err)
-	}
-	defer rows.Close()
+	literal := vectorLiteral(vector)
+	return nearestKeys(depth, func(limit int) ([]string, error) {
+		rows, err := search(ctx, query, literal, limit, generation)
+		if err != nil {
+			return nil, fmt.Errorf("search %s: %w", s.spec.Target.Table, err)
+		}
+		defer rows.Close()
+		return scanKeys(rows, len(s.spec.Source.KeyFields))
+	})
+}
 
-	return scanKeys(rows, len(s.spec.Source.KeyFields))
+// Widen the distance-ordered prefix when duplicate chunks fill it. Grouping
+// before ORDER BY would prevent a vector index scan and make the comparison
+// against the exhaustive scan meaningless. A short page ends the search
+// even when the index returns fewer candidates than requested.
+func nearestKeys(depth int, search func(int) ([]string, error)) ([]string, error) {
+	for limit := depth; ; limit *= 2 {
+		rows, err := search(limit)
+		if err != nil {
+			return nil, err
+		}
+		keys := embedeval.TopKeys(rows, depth)
+		if len(keys) == depth || len(rows) < limit {
+			return keys, nil
+		}
+		if limit > math.MaxInt/2 {
+			return nil, fmt.Errorf("cannot increase the search limit beyond %d candidates", limit)
+		}
+	}
 }
 
 // forceExhaustive discourages all index scans, including bitmap scans.
@@ -159,7 +182,7 @@ func forceExhaustive(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// nearestQuery renders the nearest-neighbour search.
+// nearestQuery renders the nearest-neighbor search.
 func (s *Searcher) nearestQuery() (string, error) {
 	operator, err := distanceOperator(s.spec.Target.Metric)
 	if err != nil {

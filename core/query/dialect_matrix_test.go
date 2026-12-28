@@ -65,6 +65,22 @@ type dmlVerb struct {
 	render func(dialect string) (string, []any, error)
 }
 
+func TestDialectMatrixOracleRemainder(t *testing.T) {
+	c := qt.New(t)
+	statement, args, err := query.RenderSelect(query.Select().From("users").Exprs(query.Mod(query.ColExpr("id"), query.Value(2))).Build(), "oracle")
+	c.Assert(err, qt.IsNil)
+	c.Assert(statement, qt.Equals, "SELECT MOD(id, :1) FROM users")
+	c.Assert(args, qt.DeepEquals, []any{2})
+}
+
+func TestDialectMatrixOracleMultipleRows(t *testing.T) {
+	c := qt.New(t)
+	statement, args, err := query.RenderInsert(query.InsertInto("users").Columns("id", "name").Values(1, "a").Values(2, "b").Build(), "oracle")
+	c.Assert(err, qt.IsNil)
+	c.Assert(statement, qt.Equals, "INSERT INTO users (id, name) SELECT :1, :2 FROM dual UNION ALL SELECT :3, :4 FROM dual")
+	c.Assert(args, qt.DeepEquals, []any{1, "a", 2, "b"})
+}
+
 func dmlVerbs() []dmlVerb {
 	return []dmlVerb{
 		{

@@ -209,7 +209,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 	} else {
 		r.buf.WriteString("INSERT INTO ")
 	}
-	r.writeTableRef(stmt.Table, "")
+	r.writeTableRef(stmt.Schema, stmt.Table, "")
 	r.buf.WriteString(" (")
 	if err := r.writeInsertColumns(stmt.Columns); err != nil {
 		return err
@@ -220,7 +220,6 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 			return err
 		}
 	} else {
-		r.buf.WriteString(" VALUES ")
 		if err := r.writeInsertRows(stmt.Columns, stmt.Rows); err != nil {
 			return err
 		}
@@ -430,14 +429,18 @@ func (r *selectRenderer) writeInsertColumns(columns []string) error {
 // not match the column count is rejected rather than emitted, so ragged input
 // fails cleanly instead of producing a mismatched INSERT.
 func (r *selectRenderer) writeInsertRows(columns []string, rows [][]Expression) error {
+	prefix, separator, suffix := " VALUES (", ", (", ")"
+	if len(rows) > 1 && r.query.InsertRowsFromDual {
+		prefix, separator, suffix = " SELECT ", " UNION ALL SELECT ", " FROM dual"
+	}
+	r.buf.WriteString(prefix)
 	for i, row := range rows {
 		if len(row) != len(columns) {
 			return fmt.Errorf("renderer: insert row %d has %d values but there are %d columns", i+1, len(row), len(columns))
 		}
 		if i > 0 {
-			r.buf.WriteString(", ")
+			r.buf.WriteString(separator)
 		}
-		r.buf.WriteString("(")
 		for j, value := range row {
 			if j > 0 {
 				r.buf.WriteString(", ")
@@ -446,7 +449,7 @@ func (r *selectRenderer) writeInsertRows(columns []string, rows [][]Expression) 
 				return err
 			}
 		}
-		r.buf.WriteString(")")
+		r.buf.WriteString(suffix)
 	}
 	return nil
 }
@@ -463,7 +466,7 @@ func (r *selectRenderer) renderUpdate(stmt *UpdateStatement) error {
 	}
 
 	r.buf.WriteString("UPDATE ")
-	r.writeTableRef(stmt.Table, "")
+	r.writeTableRef(stmt.Schema, stmt.Table, "")
 	r.buf.WriteString(" SET ")
 	if err := r.writeAssignments(stmt.Set); err != nil {
 		return err
@@ -508,7 +511,7 @@ func (r *selectRenderer) renderDelete(stmt *DeleteStatement) error {
 	}
 
 	r.buf.WriteString("DELETE FROM ")
-	r.writeTableRef(stmt.Table, "")
+	r.writeTableRef(stmt.Schema, stmt.Table, "")
 	if stmt.Where != nil {
 		r.buf.WriteString(" WHERE ")
 		if err := r.renderExpr(stmt.Where); err != nil {

@@ -12,7 +12,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -280,10 +279,10 @@ func (s *schemaParseState) parseFieldComment(
 		fieldType := kv["type"]
 		if len(enumRaw) > 0 && kv["type"] == "ENUM" {
 			enumName := "enum_" + strings.ToLower(structName) + "_" + strings.ToLower(name.Name)
-			s.globalEnumsMap[enumName] = schemamodel.Enum{
+			s.enums = append(s.enums, schemamodel.Enum{
 				Name:   enumName,
 				Values: enum,
-			}
+			})
 			// Update the field type to use the generated enum name
 			fieldType = enumName
 		}
@@ -944,7 +943,7 @@ type schemaParseState struct {
 	featureCoverage   schemaext.Coverage
 	filename          string
 	fset              *token.FileSet
-	globalEnumsMap    map[string]schemamodel.Enum
+	enums             []schemamodel.Enum
 	embeddedFields    []schemamodel.EmbeddedField
 	schemaFields      []schemamodel.Field
 	schemaIndexes     []schemamodel.Index
@@ -968,7 +967,7 @@ type schemaParseState struct {
 
 type structDeclaration struct {
 	name       string
-	genDecl    *ast.GenDecl
+	doc        *ast.CommentGroup
 	structType *ast.StructType
 }
 
@@ -982,13 +981,12 @@ type schemaCommentTarget struct {
 
 func newSchemaParseState(filename string, fset *token.FileSet, selection parseSelection) *schemaParseState {
 	return &schemaParseState{
-		annotations:    selection.annotations,
-		owners:         selection.annotations.Reader(),
-		catalog:        selection.catalog,
-		kv:             parseutils.NewKeyValueParser(selection.catalog),
-		filename:       filename,
-		fset:           fset,
-		globalEnumsMap: make(map[string]schemamodel.Enum),
+		annotations: selection.annotations,
+		owners:      selection.annotations.Reader(),
+		catalog:     selection.catalog,
+		kv:          parseutils.NewKeyValueParser(selection.catalog),
+		filename:    filename,
+		fset:        fset,
 	}
 }
 
@@ -1018,28 +1016,28 @@ func (s *schemaParseState) annotationContext(
 // same function; see [schemaattr.Read].
 func (s *schemaParseState) attributes(comment *ast.Comment) (map[string]string, error) {
 	kv, err := s.kv.ParseKeyValueComment(comment.Text)
-	var bare *parseutils.BareValueError
-	if !errors.As(err, &bare) {
+	var invalid *parseutils.AttributeError
+	if !errors.As(err, &invalid) {
 		directive, _ := s.catalog.MatchCommentDirective(comment.Text)
 		if spacedErr := schemaattr.Read(directive.Name, kv); spacedErr != nil {
 			return nil, s.spacedSchemaError(comment, spacedErr)
 		}
 		return kv, err
 	}
-	ctx := s.annotationContext(comment, "//"+bare.Directive, "")
-	slog.Error("bare annotation attribute that takes a value",
+	ctx := s.annotationContext(comment, "//"+invalid.Directive, "")
+	slog.Error("invalid annotation attribute",
 		"directive", ctx.directive,
-		"attribute", bare.Attribute,
+		"attribute", invalid.Attribute,
 		"file", ctx.file,
 		"line", ctx.line,
 	)
 	return nil, &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
-		Directive: bare.Directive,
-		Attribute: bare.Attribute,
+		Directive: invalid.Directive,
+		Attribute: invalid.Attribute,
 		Err:       ptaherr.ErrInvalidAttributeValue,
-		Message:   fmt.Sprintf("%s at %s:%d", bare.Error(), ctx.file, ctx.line),
+		Message:   fmt.Sprintf("%s at %s:%d", invalid.Error(), ctx.file, ctx.line),
 	}
 }
 
@@ -1274,21 +1272,21 @@ func (s *schemaParseState) parseEnumComment(comment *ast.Comment) error {
 		return err
 	}
 
-	s.globalEnumsMap[kv["name"]] = schemamodel.Enum{
+	s.enums = append(s.enums, schemamodel.Enum{
 		Name:    kv["name"],
 		Values:  splitCommaList(kv["values"]),
 		Comment: kv["comment"],
-	}
+	})
 	return nil
 }
 
 func (s *schemaParseState) processStructComments(structDecl structDeclaration) error {
-	if structDecl.genDecl.Doc == nil {
+	if structDecl.doc == nil {
 		return nil
 	}
 
-	target := schemaCommentTarget{structName: structDecl.name, group: structDecl.genDecl.Doc}
-	for _, comment := range structDecl.genDecl.Doc.List {
+	target := schemaCommentTarget{structName: structDecl.name, group: structDecl.doc}
+	for _, comment := range structDecl.doc.List {
 		if err := s.parseStructComment(comment, target); err != nil {
 			return err
 		}
@@ -1435,15 +1433,8 @@ func parseFileAST(filename string, fset *token.FileSet, f *ast.File, selection p
 		return schemamodel.Database{}, err
 	}
 
-	enums := make([]schemamodel.Enum, 0, len(state.globalEnumsMap))
-	keys := make([]string, 0, len(state.globalEnumsMap))
-	for k := range state.globalEnumsMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		enums = append(enums, state.globalEnumsMap[k])
-	}
+	// Keep every definition for conflict validation during finalization.
+	slices.SortStableFunc(state.enums, func(a, b schemamodel.Enum) int { return strings.Compare(a.Name, b.Name) })
 
 	result := schemamodel.Database{
 		FeatureObjects:    state.featureObjects,
@@ -1453,7 +1444,7 @@ func parseFileAST(filename string, fset *token.FileSet, f *ast.File, selection p
 		Fields:            state.schemaFields,
 		Indexes:           state.schemaIndexes,
 		Constraints:       state.schemaConstraints,
-		Enums:             enums,
+		Enums:             state.enums,
 		EmbeddedFields:    state.embeddedFields,
 		Functions:         state.functions,
 		Sequences:         state.sequences,
@@ -1510,7 +1501,7 @@ func collectStructDeclarations(f *ast.File) []structDeclaration {
 			}
 			structDecls = append(structDecls, structDeclaration{
 				name:       typeSpec.Name.Name,
-				genDecl:    genDecl,
+				doc:        annotationmeta.StructDoc(genDecl, typeSpec),
 				structType: structType,
 			})
 		}

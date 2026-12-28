@@ -286,6 +286,10 @@ schema, version, comment and creation guard; row-security policies retain their
 roles, clauses and composition, and table switches retain enablement and force.
 An owner without this verification cannot authorize annotation cleanup.
 
+Cleanup compares privileges in their canonical form, so `select` and `SELECT`
+match. It checks generated columns for named embedded fields and resolves
+managed data files relative to the Go source and the HCL output.
+
 Comments that only share a prefix with a directive, such as
 `//ptah:schema:tableau`, are never removed. Such a comment names an unknown
 directive, on a struct, on a field or in a comment of its own, so the parse the

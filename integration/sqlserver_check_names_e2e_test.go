@@ -821,7 +821,7 @@ func TestMigrationsReclaimASQLServerNameAfterTheConstraintThatHoldsIt_HappyPath(
 		{
 			name: "zfks: a foreign key nobody named beside a synonym the file keeps", synonym: "fk_t_n_check", keep: true,
 			table:       "CREATE TABLE t (id int PRIMARY KEY, n_check int REFERENCES u (id));\n",
-			constraints: []string{"t.fk_t_n_check_c4743e2c F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
+			constraints: []string{"t.fk_t_n_check_f3860456 F -> u (id)", "t.t_pkey PK (id)", "u.* PK (id)"},
 			holders:     []string{"SYNONYM dbo.fk_t_n_check"},
 		},
 		{

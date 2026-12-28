@@ -364,8 +364,8 @@ func TestSQLServerForeignKeyBesideASynonymThePlanKeeps_HappyPath(t *testing.T) {
 
 	plan := planBothWays(c, platform.SQLServer, desired, current)
 
-	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create table t", "add fk_t_n_check_c4743e2c"})
-	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop fk_t_n_check_c4743e2c", "drop table t"})
+	c.Assert(holderStatements(plan.Forward.Nodes), qt.DeepEquals, []string{"create table t", "add fk_t_n_check_f3860456"})
+	c.Assert(holderStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{"drop fk_t_n_check_f3860456", "drop table t"})
 }
 
 // synonymsOf declares a synonym of each name for dbo.u, in a declaration that

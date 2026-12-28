@@ -250,12 +250,23 @@ func (b *builder) reconcileEnum(de enum, prev *previousSet) (enum, error) {
 		out.Values = append(out.Values, enumValue{Name: dv.Name, Number: number, Comment: dv.Comment})
 	}
 
+	var retired []string
 	for name, number := range state.Numbers {
 		if live[name] || number == 0 {
 			continue
 		}
 		out.Reserved.addNumber(number)
 		out.Reserved.addName(name)
+		retired = append(retired, name)
+	}
+	if len(retired) > 0 {
+		sort.Strings(retired)
+		if b.opts.OnFieldRemoval != FieldRemovalReserve {
+			return enum{}, fmt.Errorf("enum values removed from %s: %s; use --proto-on-field-removal=reserve to reserve their names and numbers", de.Name, strings.Join(retired, ", "))
+		}
+		for _, name := range retired {
+			b.warn(de.Name, fmt.Sprintf("enum value %q was removed from %s and retired; its number and name are reserved", name, de.Name))
+		}
 	}
 	return out, nil
 }

@@ -208,6 +208,16 @@ type RoutineChange struct {
 	Signature *string
 }
 
+// String names the routine and its arguments for schema comparison reports.
+// It prefers the established overload signature to the declared parameters.
+func (r RoutineChange) String() string {
+	args := r.Parameters
+	if r.Signature != nil {
+		args = *r.Signature
+	}
+	return r.Name + "(" + args + ")"
+}
+
 // FunctionChanges is a set of routines one change applies to, carrying each
 // one's declaration and drop identity and not only its name.
 //

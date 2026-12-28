@@ -93,6 +93,13 @@ The default export is types-only. Each table produces:
   and gains `author: Author`); and
 - **enum types** for enum columns whose values are valid GraphQL names.
 
+GraphQL reserves the enum values `true`, `false` and `null`, and all names
+starting with `__`. For an invalid enum, Ptah emits `String` and reports a
+warning. It prefixes a derived field such as `__meta` with `field` and warns.
+Authored reserved names are refused. Relations and by-ID queries use only
+columns published for reading. A foreign key that is also a primary key
+produces a non-null relation.
+
 Primary keys are rendered as `ID`, and `DateTime`/`JSON` are declared as custom
 scalars when used. Type names are singularized and PascalCased
 (`simplified_users` → `SimplifiedUser`); collisions are disambiguated with a

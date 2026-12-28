@@ -419,7 +419,7 @@ part of the compatibility state, so all of them must be committed together.`,
 	flags.StringVar(&protoOnNameReuse, protoOnNameReuseFlag, string(protobufrender.NameReuseError),
 		"Behavior when a reserved field or enum value name comes back: error or release (protobuf only)")
 	flags.StringVar(&protoOnFieldRemoval, protoOnFieldRemovalFlag, string(protobufrender.FieldRemovalError),
-		"Behavior when a field disappears from a retained message: error or reserve (protobuf only)")
+		"Behavior when a field or enum value disappears from a retained type: error or reserve (protobuf only)")
 	flags.StringVar(&protoSplit, protoSplitFlag, string(protobufrender.SplitNone),
 		"How many files to write: none for a single file at --out, or table for one file per exported table next to it (protobuf only)")
 	flags.StringVar(&protoOnTypeMove, protoOnTypeMoveFlag, string(protobufrender.MoveError),

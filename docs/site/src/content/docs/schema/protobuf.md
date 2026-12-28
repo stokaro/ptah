@@ -303,6 +303,10 @@ Once declared, the published type is independent of the column: re-typing the
 column underneath a pinned `api_type` is invisible on the wire, while changing
 the `api_type` is a wire-incompatible change and is handled by the policy below.
 
+An inline enum takes its name from the generated message and field names.
+For example, the `status` columns of `a.users` and `b.users` produce
+`AUserStatus` and `BUserStatus` when both tables are exported.
+
 ## What the projection loses
 
 Protobuf describes a message on the wire, not a table in a database. Four
@@ -567,9 +571,15 @@ With `tombstone`, the file stays and holds the tombstone instead.
 
 ## Handle removals and incompatible changes
 
-Three schema edits cannot be projected safely without a decision. Each has a
-policy flag that defaults to `error`, so Ptah refuses and names the flag rather
-than choosing your compatibility trade-off for you.
+Ptah refuses changes that need a compatibility decision and names the
+policy flag in the error.
+
+### An enum value disappears
+
+Removing or renaming an enum value retires its name and number. Ptah
+refuses the export by default. Pass `--proto-on-field-removal=reserve` to
+reserve both and print a warning naming the enum and the retired value.
+A renamed value gets a new number.
 
 ### A table or enum disappears
 

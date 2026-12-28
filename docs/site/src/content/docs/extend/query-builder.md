@@ -60,6 +60,10 @@ Implemented so far:
 and with different windows in the same statement. For example, passing
 `total := query.Sum("total")` to both `query.Over(total, query.Partition("a"))`
 and `query.Over(total, query.Partition("b"))` keeps the partitions separate.
+Rendering fails if `Over` receives anything other than a function call, or
+if `InQuery`, `Exists`, `NotExists`, or `With` receives a nil query.
+The renderer groups predicate operands in arithmetic and comparisons, so
+`Add(Eq("a", 1), Value(1))` renders as `(("a" = ?) + ?)` on SQLite.
 
 One thing is deliberately absent: a window **frame** clause. Without one the
 engine applies its default, which is what an unframed window means everywhere,
@@ -98,6 +102,8 @@ provider registers:
   with `ORA-00923`. Identifiers are bare because a table created as `ora_posts`
   is `ORA_POSTS` in the catalog, and a query naming `"ora_posts"` would look for
   a table nobody created — the same decision the Oracle DDL renderer makes.
+  `Mod` renders as `MOD(a, b)`. For a multi-row insert, the renderer joins
+  `SELECT … FROM dual` rows with `UNION ALL` on every Oracle release line.
 - **Spanner** renders while its [provider](../providers/spanner/) is
   selected, with the spelling the provider declares: `$1`, `$2`, … placeholders,
   `"id"` quoting, `ON CONFLICT` for an upsert, and `RETURNING`.
@@ -240,6 +246,12 @@ total := query.Select("id").From("commodities").
 ```
 
 ## Joins
+
+Pass the schema separately to reach tables outside the default schema.
+For example, `FromSchemaAs("app", "users", "u")` renders as
+`FROM "app"."users" "u"` on PostgreSQL. `From("app.users")` names one
+literal table, `"app.users"`. Use `JoinSchema` to qualify a joined table
+and `InSchema` for write targets, as in `Update("users").InSchema("app")`.
 
 Alias the source table with `FromAs`, add joins with `InnerJoin`, `LeftJoin`,
 `RightJoin`, or `FullJoin`, and qualify columns with `Col` so they render as
@@ -563,6 +575,8 @@ write statements.
 | `.ExprAs(expr, alias)` | Append one expression projection with an `AS` alias. |
 | `.From(table)` | Set the source table (required); clears any alias. |
 | `.FromAs(table, alias)` | Set the source table with an alias. |
+| `.FromSchema(schema, table)` / `.FromSchemaAs(schema, table, alias)` | Set the qualified source table. |
+| `.JoinSchema(kind, schema, table, alias, on)` | Join a qualified table with a join type such as `query.JoinInner`. |
 | `.InnerJoin` / `.LeftJoin` / `.RightJoin` / `.FullJoin` `(table, alias, on)` | Append a join with an `ON` condition. |
 | `.Where(expr)` | Set the filter expression; a later call replaces the earlier one. |
 | `.GroupBy(cols ...Column)` | Append `GROUP BY` columns across calls. |
@@ -577,6 +591,7 @@ Write builders:
 | --- | --- |
 | `InsertInto(table)` | Start an `INSERT`. |
 | `UpsertInto(table)` | Start an `UPSERT`, for an engine that spells one. |
+| `.InSchema(schema)` | Set the target schema for any write builder. |
 | `.Columns(cols ...string)` | Declare the inserted column list. |
 | `.Values(vals ...any)` | Append one row of bound values; call once per row. |
 | `Update(table)` | Start an `UPDATE`. |

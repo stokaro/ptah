@@ -44,6 +44,11 @@ space-separated `key="value"` attributes.
 //ptah:schema:table name="products"
 ```
 
+Write each attribute once. Double-quoted values use Go string escapes.
+Write `\\d` for a literal `\d` in a regular expression and `\\b` for a word
+boundary. A single `\b` escape inserts a backspace. Single quotes around
+a value, unclosed quotes and unknown escapes are errors.
+
 - A boolean attribute, marked "bare form allowed", takes exactly `true` or
   `false`, and may be written without a value: `primary` is equivalent to
   `primary="true"`. Any other value, `TRUE`, `1` and an empty value included,
@@ -112,6 +117,9 @@ Each directive attaches to one of three places in Go source:
 - **struct** — the comment lines directly above a `type ... struct`
   declaration. Any struct works, including empty marker structs declared only
   to carry directives, and one struct can carry several directives.
+  In a grouped `type (...)` declaration, place directives above each struct.
+  A directive above the group can describe a struct only when that struct
+  is the sole declaration in the group.
 - **field** — the comment line directly above a struct field. Directives that
   allow both struct and field placement (`index`, `constraint`) can use a
   blank `_ int` placeholder field inside the struct.
@@ -119,6 +127,9 @@ Each directive attaches to one of three places in Go source:
   declarations by blank lines (row-level security directives only). The named
   `table` must be declared in the same file. A detached policy also needs a
   `name`. Ptah reports missing attributes and tables with the file and line.
+
+If several roots contain the same file name, use the root in the error
+message and the file's relative path and line to find the annotation.
 
 A blank line between a comment and the field below it detaches the comment, and
 so does writing it after a field on the field's line, inside a struct nested in
@@ -161,6 +172,14 @@ type StatusEnumMarker struct{}
 | [`ptah:embedded`](#ptahembedded) | Columns or relations from an embedded Go field | field |
 | [`ptah:schema:index`](#ptahschemaindex) | An index | struct or field |
 | [`ptah:schema:constraint`](#ptahschemaconstraint) | A table constraint | struct or field |
+| [`ptah:schema:exclude`](#ptahschemaexclude) | A PostgreSQL exclusion constraint | struct |
+| [`ptah:schema:hypertable`](../../databases/postgresql/#hypertables) | A TimescaleDB hypertable | struct |
+| [`ptah:schema:continuousaggregate`](../../databases/postgresql/#continuous-aggregates) | A TimescaleDB continuous aggregate | struct |
+| [`ptah:schema:synonym`](../../databases/sqlserver/#synonyms) | A SQL Server or [Oracle synonym](../../databases/oracle/#synonyms) | struct |
+| [`ptah:schema:extendedproperty`](../../databases/sqlserver/#extended-properties) | A SQL Server extended property | struct |
+| [`ptah:schema:filegroup`](../../databases/sqlserver/#filegroups-and-partition-schemes) | A SQL Server filegroup | struct |
+| [`ptah:schema:partition_function`](../../databases/sqlserver/#filegroups-and-partition-schemes) | A SQL Server partition function | struct |
+| [`ptah:schema:partition_scheme`](../../databases/sqlserver/#filegroups-and-partition-schemes) | A SQL Server partition scheme | struct |
 | [`ptah:schema:enum`](#ptahschemaenum) | A reusable enum type | struct |
 | [`ptah:schema:domain`](#ptahschemadomain) | A PostgreSQL domain type | struct |
 | [`ptah:schema:composite`](#ptahschemacomposite) | A PostgreSQL composite type | struct |
@@ -245,7 +264,8 @@ Rules:
   annotation whose scope the exported file would not preserve.
 
 `dialects` is accepted on `extension`, `sequence`, `domain`, `composite`,
-`range`, `function`, `trigger`, `view`, `matview`, `role`, `grant`, `revoke`,
+`range`, `function`, `procedure`, `trigger`, `view`, `matview`, `role`, `grant`, `revoke`,
+`defaultprivilege`,
 `rls:enable` and `rls:policy`. Directives that describe table structure —
 `table`, `field`, `index`, `constraint`, `embedded`, `enum` and `schema` — do
 not accept it.
@@ -281,6 +301,10 @@ Maps a Go struct to a database table.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
+| `api_name` | No | Default name for API exports. A target-specific name takes precedence. |
+| `graphql_name` | No | GraphQL type name stem. |
+| `openapi_name` | No | OpenAPI schema name. |
+| `proto_name` | No | Protobuf message name stem. |
 | `checks` | No | Comma-separated table-level check expressions. Commas in parentheses or quoted text stay in the expression. |
 | `collate` | No | MySQL/MariaDB table default collation; see the note below the table. |
 | `comment` | No | Table comment. |
@@ -332,6 +356,9 @@ other's. See
 [Spanner row deletion policies](../../extend/providers/spanner/declarations/#row-deletion-policies)
 and [YDB TTL](https://github.com/stokaro/ptah-ydb-plugin#ttl).
 
+For a YDB column table, the provider reads `store`, `column_shards`,
+`partition_by_hash` and `column_ttl`. See [YDB declarations](../../extend/providers/ydb/declarations/).
+
 A YDB row table also takes its partitioning, its read replicas and its key bloom
 filter, in attributes spelled as YDB names the settings, in lower case. A
 setting the table leaves out keeps what the table holds. Every other dialect
@@ -362,6 +389,12 @@ use the columns of the existing table named by `//ptah:schema:data`.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
+| `api_name` | No | Default name for API exports. A target-specific name takes precedence. |
+| `graphql_name` | No | GraphQL field name. |
+| `openapi_name` | No | OpenAPI property name. |
+| `proto_name` | No | Protobuf field name. |
+| `api_type` | No | Contract type override. The database type stays the same. |
+| `api_expose` | No | Export visibility. Use `read`, `write`, `read-write` or `none`. |
 | `auto_increment` | No | Marks the column as auto-incrementing. Exactly `true` or `false`; bare form allowed. |
 | `check` | No | Column CHECK expression. |
 | `check_name` | No | Explicit CHECK constraint name. |
@@ -370,7 +403,7 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `default_expr` | No | SQL default expression. |
 | `enum` | No | Comma-separated enum values. |
 | `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
-| `foreign_key_name` | No | Explicit foreign key constraint name. |
+| `foreign_key_name` | No | Explicit foreign key constraint name. If omitted, Ptah derives a name from the database definition. A Go struct rename leaves shortened names unchanged. |
 | `collate` | No | Column collation. |
 | `generated` | No | Generated column expression. |
 | `generated_kind` | No | Generated column kind: STORED or VIRTUAL, on SQL Server also PERSISTED, and on ClickHouse MATERIALIZED, ALIAS or EPHEMERAL. Only ClickHouse's EPHEMERAL stands without `generated`; any other kind without an expression is refused. |
@@ -481,6 +514,13 @@ declares one, rather than build it with the server's defaults. See
 | `auto_partitioning_max_partitions_count` | at least 1 |
 | `read_replicas_settings` | `PER_AZ:<n>` or `ANY_AZ:<n>` |
 
+For full-text and bloom filter indexes, the YDB provider reads `tokenizer`,
+`language`, `case_sensitive`, `ngram_size`, `false_positive_probability`,
+`use_filter_edge_ngram`, `use_filter_length`, `use_filter_lowercase`,
+`use_filter_ngram`, `use_filter_snowball`, `use_filter_stopwords`,
+`filter_length_min`, `filter_length_max`, `filter_ngram_min_length` and
+`filter_ngram_max_length`. See [YDB declarations](../../extend/providers/ydb/declarations/).
+
 A YDB vector index, `type="vector_kmeans_tree"`, takes its settings in
 attributes spelled as YDB names them. It names one of `distance` and
 `similarity`, and every other one. Every other dialect refuses an index that
@@ -566,7 +606,7 @@ comparison matches the key without its name.
 
 Declares a named PostgreSQL exclusion constraint on the annotated struct's
 table. An explicit `table` selects another table. Other targets refuse the
-declaration; use `dialects="postgres"` to limit its scope.
+declaration. The Go directive does not accept `dialects`.
 
 ```go
 //ptah:schema:exclude name="no_overlap" using="gist" elements="room WITH =, during WITH &&" requires="btree_gist"
@@ -582,7 +622,6 @@ declaration; use `dialects="postgres"` to limit its scope.
 | `initially` | No | `immediate` or `deferred`. Deferred timing requires `deferrable`. |
 | `comment` | No | Constraint comment. |
 | `table` | No | Explicit target table. |
-| `dialects` | No | Comma-separated target names. |
 | `requires` | No | Comma-separated extension dependencies. |
 
 Each name declares a separate constraint, including when definitions match.
@@ -594,7 +633,8 @@ index belongs to the constraint and is omitted from independent index exports.
 
 ### `//ptah:schema:enum`
 
-Declares a reusable enum type.
+Declares a reusable enum type. Repeated definitions of the same name must
+agree, even within a single file.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
@@ -882,6 +922,7 @@ type ArchiveTenant struct{}
 | `params` | No | Procedure parameter list. |
 | `schema` | No | Target schema/namespace. |
 | `security` | No | Security mode: DEFINER or INVOKER. Omitted means the target's own: INVOKER on PostgreSQL and SQL Server, DEFINER on MySQL, MariaDB and Oracle. |
+| `settings` | No | Routine configuration settings, written as `name=value` pairs separated by semicolons. |
 | `sql_mode` | No | The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `volatility` | No | Volatility class. |
 
@@ -944,7 +985,8 @@ type OrderReport struct{}
 
 ### `//ptah:schema:matview`
 
-Declares a materialized view.
+Declares a materialized view. An index on the same struct belongs to this
+view even if another package declares a struct with the same Go name.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
@@ -1187,9 +1229,7 @@ named role creates, in a named schema or in every schema. It is
 | `revoked` | No | Comma-separated privileges the grantee must not hold by default, such as `INSERT,UPDATE`; `ALL` names every privilege of the object type. A name also in `privileges` is refused. |
 | `schema` | No | Schema the default applies in. Left out, the directive is the global default, which applies in every schema. |
 
-The directive needs a holder struct. Written at file level, below the closing
-brace of the declaration above it, it contributes no object and reports
-nothing, the same trap index annotations carry. Give it a struct of its own:
+Put this directive on a holder struct. Ptah refuses it at file level.
 
 ```go
 //ptah:schema:defaultprivilege for_role="app_owner" schema="app" object_type="TABLES" grantee="app_reader" privileges="SELECT,INSERT" grantable="INSERT"
@@ -1240,7 +1280,9 @@ emits two statements.
 
 ### `//ptah:schema:rls:policy`
 
-Declares a row-level security policy.
+Declares a row-level security policy. A bare table name on a policy or an
+enablement directive refers to the declaring struct's table if its name
+matches. Otherwise the name must identify a single table in the file.
 
 | Attribute | Required | Description |
 | --- | --- | --- |

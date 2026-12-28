@@ -98,8 +98,8 @@ func TestAssignConstraintNamesBeside_ForeignKeyPastAHolder(t *testing.T) {
 		held    schemaprep.HeldNamesBesideChecks
 		want    string
 	}{
-		{name: "a declared synonym", objects: []schemaext.Object{synonymObject("dbo", "fk_t_n_check")}, want: "fk_t_n_check_c4743e2c"},
-		{name: "a synonym left to the database", held: liveNamesPairing{names: map[string][]string{"": {"fk_t_n_check"}}}, want: "fk_t_n_check_c4743e2c"},
+		{name: "a declared synonym", objects: []schemaext.Object{synonymObject("dbo", "fk_t_n_check")}, want: "fk_t_n_check_f3860456"},
+		{name: "a synonym left to the database", held: liveNamesPairing{names: map[string][]string{"": {"fk_t_n_check"}}}, want: "fk_t_n_check_f3860456"},
 		{name: "control: no holder", want: "fk_t_n_check"},
 	}
 	for _, test := range tests {

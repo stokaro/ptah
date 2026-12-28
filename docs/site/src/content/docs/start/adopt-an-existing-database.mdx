@@ -169,6 +169,12 @@ Ptah keeps the first letter of each name, including non-ASCII letters.
 For example, `états` becomes `États`. With `--lowercase-fields`, a Go
 keyword gains a suffix. A column named `type` becomes `typeValue` and
 its annotation keeps `name="type"`.
+For MySQL and MariaDB, `tinyint` (including `tinyint(1)`) maps to `int8`.
+Unsigned integers and integers with `ZEROFILL` map to unsigned Go types
+wide enough for the column, including `uint64` for `bigint unsigned`.
+Floating-point columns keep a floating-point type. All BLOB sizes map to
+`[]byte`.
+
 Table platform properties are written as `platform.<dialect>.<property>`
 attributes, including empty values. For ClickHouse, these attributes retain the
 engine and storage clauses supplied by the schema reader.

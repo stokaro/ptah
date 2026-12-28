@@ -425,11 +425,13 @@ func resolveRelationReference(tables []Table, views map[string]bool, structName,
 // declares keeps the index: `table="items"` on a field of a struct declaring
 // app.items names that table beside a view items.
 func normalizeIndexTableNames(r *Database) {
+	owners := make(map[string]indexTableMatch, len(r.MaterializedViews))
 	views := make(map[string]bool, len(r.Views)+len(r.MaterializedViews))
 	for _, view := range r.Views {
 		views[view.Name] = true
 	}
 	for _, view := range r.MaterializedViews {
+		addIndexTableMatch(owners, view.StructName, view.Name)
 		views[view.Name] = true
 	}
 	for i := range r.Indexes {
@@ -440,6 +442,12 @@ func normalizeIndexTableNames(r *Database) {
 		}
 		if table != nil {
 			index.TableName = table.QualifiedName()
+		} else if index.TableName == "" && index.StructName != "" {
+			// Resolve while the file still identifies the view. Another package can
+			// declare a different view on a struct of the same name.
+			if match := owners[index.StructName]; !match.ambiguous {
+				index.TableName = match.qualifiedName
+			}
 		}
 	}
 }

@@ -37,6 +37,8 @@ type Assignment struct {
 // no columns, no rows, or a row whose length does not match Columns, rather than
 // emit invalid SQL or panic on ragged input.
 type InsertStatement struct {
+	// Schema optionally qualifies Table. Each identifier is quoted separately.
+	Schema string
 	// Table is the target table, rendered as a quoted identifier. Required.
 	Table string
 	// Columns is the inserted column list, each a quoted identifier. Required and
@@ -115,6 +117,8 @@ type OnConflict struct {
 // rejects it unless Unconditional is set, turning an accidental whole-table
 // update into a render-time error rather than silent data loss.
 type UpdateStatement struct {
+	// Schema optionally qualifies Table. Each identifier is quoted separately.
+	Schema string
 	// Table is the target table, rendered as a quoted identifier. Required.
 	Table string
 	// Set is the list of column assignments. Required and non-empty; the renderer
@@ -138,6 +142,8 @@ type UpdateStatement struct {
 // Like UpdateStatement, a DELETE with no WHERE clause removes every row, so the
 // renderer rejects it unless Unconditional is set.
 type DeleteStatement struct {
+	// Schema optionally qualifies Table. Each identifier is quoted separately.
+	Schema string
 	// Table is the target table, rendered as a quoted identifier. Required.
 	Table string
 	// Where is the optional filter expression tree; nil means no WHERE clause. A

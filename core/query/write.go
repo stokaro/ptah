@@ -17,6 +17,7 @@ import (
 // InsertBuilder builds an *InsertStatement through a fluent, chainable API.
 // Start with InsertInto. A builder is not safe for concurrent use.
 type InsertBuilder struct {
+	schema       string
 	table        string
 	columns      []string
 	rows         [][]Expression
@@ -24,6 +25,27 @@ type InsertBuilder struct {
 	onConflict   *OnConflict
 	selectSource *SelectStatement
 	upsert       bool
+}
+
+// InSchema qualifies the INSERT target with a separate schema name.
+// An empty string clears the schema.
+func (b *InsertBuilder) InSchema(schema string) *InsertBuilder {
+	b.schema = schema
+	return b
+}
+
+// InSchema qualifies the UPDATE target with a separate schema name.
+// An empty string clears the schema.
+func (b *UpdateBuilder) InSchema(schema string) *UpdateBuilder {
+	b.schema = schema
+	return b
+}
+
+// InSchema qualifies the DELETE target with a separate schema name.
+// An empty string clears the schema.
+func (b *DeleteBuilder) InSchema(schema string) *DeleteBuilder {
+	b.schema = schema
+	return b
 }
 
 // InsertInto starts an INSERT INTO the given table. Follow it with Columns to
@@ -135,6 +157,7 @@ func (b *InsertBuilder) Returning(columns ...string) *InsertBuilder {
 // RenderInsert.
 func (b *InsertBuilder) Build() *InsertStatement {
 	return &InsertStatement{
+		Schema:     b.schema,
 		Table:      b.table,
 		Columns:    b.columns,
 		Rows:       b.rows,
@@ -148,6 +171,7 @@ func (b *InsertBuilder) Build() *InsertStatement {
 // UpdateBuilder builds an *UpdateStatement through a fluent, chainable API.
 // Start with Update. A builder is not safe for concurrent use.
 type UpdateBuilder struct {
+	schema        string
 	table         string
 	set           []Assignment
 	where         Expression
@@ -196,6 +220,7 @@ func (b *UpdateBuilder) Returning(columns ...string) *UpdateBuilder {
 // RenderUpdate.
 func (b *UpdateBuilder) Build() *UpdateStatement {
 	return &UpdateStatement{
+		Schema:        b.schema,
 		Table:         b.table,
 		Set:           b.set,
 		Where:         b.where,
@@ -207,6 +232,7 @@ func (b *UpdateBuilder) Build() *UpdateStatement {
 // DeleteBuilder builds a *DeleteStatement through a fluent, chainable API.
 // Start with DeleteFrom. A builder is not safe for concurrent use.
 type DeleteBuilder struct {
+	schema        string
 	table         string
 	where         Expression
 	unconditional bool
@@ -243,6 +269,7 @@ func (b *DeleteBuilder) Returning(columns ...string) *DeleteBuilder {
 // RenderDelete.
 func (b *DeleteBuilder) Build() *DeleteStatement {
 	return &DeleteStatement{
+		Schema:        b.schema,
 		Table:         b.table,
 		Where:         b.where,
 		Unconditional: b.unconditional,

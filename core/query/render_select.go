@@ -225,8 +225,8 @@ func (r *selectRenderer) writeQualifiedIdent(qualifier, name string) {
 // as in "t" or "t" "a". The bare "table alias" form is used rather than "table
 // AS alias" because every supported dialect accepts it. Both the table and the
 // alias are trimmed before quoting, matching sqlident.Qualified.
-func (r *selectRenderer) writeTableRef(table, alias string) {
-	r.buf.WriteString(r.quote(strings.TrimSpace(table)))
+func (r *selectRenderer) writeTableRef(schema, table, alias string) {
+	r.writeQualifiedIdent(schema, strings.TrimSpace(table))
 	if a := strings.TrimSpace(alias); a != "" {
 		r.buf.WriteString(" ")
 		r.buf.WriteString(r.quote(a))
@@ -255,7 +255,7 @@ func (r *selectRenderer) render(stmt *SelectStatement) error {
 	}
 
 	r.buf.WriteString(" FROM ")
-	r.writeTableRef(stmt.From, stmt.FromAlias)
+	r.writeTableRef(stmt.FromSchema, stmt.From, stmt.FromAlias)
 
 	if err := r.renderJoins(stmt.Joins); err != nil {
 		return err
@@ -445,7 +445,7 @@ func (r *selectRenderer) renderJoin(join *JoinClause) error {
 	r.buf.WriteString(" ")
 	r.buf.WriteString(keyword)
 	r.buf.WriteString(" ")
-	r.writeTableRef(join.Table, join.Alias)
+	r.writeTableRef(join.Schema, join.Table, join.Alias)
 	r.buf.WriteString(" ON ")
 	return r.renderExpr(join.On)
 }
@@ -507,6 +507,8 @@ func (r *selectRenderer) renderExpr(expr Expression) error {
 		return r.renderFuncCall(e)
 	case *Arithmetic:
 		return r.renderArithmetic(e)
+	case *invalidWindow:
+		return errors.New("renderer: OVER requires a function call")
 	default:
 		return fmt.Errorf("renderer: unsupported expression type %T", expr)
 	}
@@ -526,14 +528,17 @@ func (r *selectRenderer) renderArithmetic(expr *Arithmetic) error {
 	if symbol == "" {
 		return fmt.Errorf("renderer: unknown arithmetic operator %d", expr.Operator)
 	}
+	if expr.Operator == OpModulo && r.query.ModuloFunction {
+		return r.renderFuncCall(&FuncCall{Name: "MOD", Args: []Expression{expr.Left, expr.Right}})
+	}
 	r.buf.WriteString("(")
-	if err := r.renderExpr(expr.Left); err != nil {
+	if err := r.renderOperand(expr.Left); err != nil {
 		return err
 	}
 	r.buf.WriteString(" ")
 	r.buf.WriteString(symbol)
 	r.buf.WriteString(" ")
-	if err := r.renderExpr(expr.Right); err != nil {
+	if err := r.renderOperand(expr.Right); err != nil {
 		return err
 	}
 	r.buf.WriteString(")")
@@ -559,6 +564,22 @@ func (r *selectRenderer) renderColumnRef(ref *ColumnRef) error {
 	return nil
 }
 
+// A predicate binds more weakly than arithmetic. Comparison operators
+// also need explicit grouping when one side is another predicate.
+func (r *selectRenderer) renderOperand(expr Expression) error {
+	switch expr.(type) {
+	case *Comparison, *InExpr, *NullTest, *NotExpr, *ExistsExpr:
+		r.buf.WriteString("(")
+		if err := r.renderExpr(expr); err != nil {
+			return err
+		}
+		r.buf.WriteString(")")
+		return nil
+	default:
+		return r.renderExpr(expr)
+	}
+}
+
 func (r *selectRenderer) renderComparison(cmp *Comparison) error {
 	if cmp == nil {
 		return errors.New("renderer: nil comparison")
@@ -567,13 +588,13 @@ func (r *selectRenderer) renderComparison(cmp *Comparison) error {
 	if symbol == "" {
 		return fmt.Errorf("renderer: unknown comparison operator %d", cmp.Operator)
 	}
-	if err := r.renderExpr(cmp.Left); err != nil {
+	if err := r.renderOperand(cmp.Left); err != nil {
 		return err
 	}
 	r.buf.WriteString(" ")
 	r.buf.WriteString(symbol)
 	r.buf.WriteString(" ")
-	return r.renderExpr(cmp.Right)
+	return r.renderOperand(cmp.Right)
 }
 
 // renderNested renders one statement inside another, inside parentheses, under

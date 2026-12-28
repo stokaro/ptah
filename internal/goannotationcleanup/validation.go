@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -227,6 +228,7 @@ func revokeRepresented(removal removedLine, _, exportedDB *schemamodel.Database)
 // kind, function or procedure, are part of it.
 func privilegeRepresented(removal removedLine, grants []schemamodel.Grant) bool {
 	declared := schemamodel.Grant{
+		Privileges: splitGrantPrivileges(removal.values),
 		OnTable:    removal.values["on_table"],
 		OnSchema:   removal.values["on_schema"],
 		OnSequence: removal.values["on_sequence"],
@@ -244,19 +246,36 @@ func privilegeRepresented(removal removedLine, grants []schemamodel.Grant) bool 
 			declared.OnObject, declared.ObjectKind = value, kind.Kind
 		}
 	}
+	declared.Canonicalize()
 	return slices.ContainsFunc(grants, func(grant schemamodel.Grant) bool {
 		return grant.Role == removal.values["role"] &&
-			slices.Equal(grant.Privileges, splitGrantPrivileges(removal.values)) &&
+			slices.Equal(grant.Privileges, declared.Privileges) &&
 			grant.SameTarget(declared)
 	})
 }
 
-func dataRepresented(removal removedLine, _, exportedDB *schemamodel.Database) bool {
-	return slices.ContainsFunc(exportedDB.ManagedData, func(data schemamodel.ManagedData) bool {
-		return sameSchemaObject(data.Schema, data.Table, removal.values["schema"], removal.values["table"]) &&
-			slices.Equal(data.Keys, splitAnnotationList(removal.values["key"])) &&
-			data.File == removal.values["file"]
-	})
+func dataRepresented(removal removedLine, sourceDB, exportedDB *schemamodel.Database) bool {
+	// The HCL path is relative to the output directory. Recover the file
+	// the annotation names and require that exact rebased entry in the export.
+	want := managedPath(filepath.Dir(removal.annotation.Path), removal.values["file"])
+	keys := splitAnnotationList(removal.values["key"])
+	for _, source := range sourceDB.ManagedData {
+		if !sameSchemaObject(source.Schema, source.Table, removal.values["schema"], removal.values["table"]) ||
+			!slices.Equal(source.Keys, keys) || managedPath(source.SourceDir, source.File) != want {
+			continue
+		}
+		return slices.ContainsFunc(exportedDB.ManagedData, func(data schemamodel.ManagedData) bool {
+			return sameSchemaObject(data.Schema, data.Table, source.Schema, source.Table) && slices.Equal(data.Keys, source.Keys) && data.File == source.File
+		})
+	}
+	return false
+}
+
+func managedPath(dir, file string) string {
+	if filepath.IsAbs(file) {
+		return filepath.Clean(file)
+	}
+	return filepath.Join(dir, file)
 }
 
 func tableRepresented(removal removedLine, sourceDB, exportedDB *schemamodel.Database) bool {

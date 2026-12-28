@@ -83,11 +83,8 @@ type Tables []Table
 // struct maps to. part names what the declaration declares, such as "a
 // changefeed", as the refusal reads it.
 //
-// A name without a schema matches a table of that name in any schema of the
-// file, and is refused when the file declares it in more than one: attaching
-// the part to whichever came first would act on a table the author may not
-// have meant. A table the file does not declare is refused too, because a
-// part of a table nobody declares has no effect.
+// A bare name prefers the declaring struct's own table. Otherwise it must
+// identify a unique table in this file.
 func (t Tables) Owning(structName, table, part string) (int, error) {
 	if table == "" {
 		for index, declared := range t {
@@ -104,6 +101,9 @@ func (t Tables) Owning(structName, table, part string) (int, error) {
 	var matches []int
 	for index, declared := range t {
 		if declared.Name == tableName && (schemaName == "" || declared.Schema == schemaName) {
+			if schemaName == "" && structName != "" && declared.Struct == structName {
+				return index, nil
+			}
 			matches = append(matches, index)
 		}
 	}
@@ -152,8 +152,11 @@ func (t Tables) Reference(structName, table, part string) (schemaName, tableName
 	case 1:
 		return matches[0].Schema, matches[0].Name, nil
 	}
-	_, err = t.Owning(structName, table, part)
-	return "", "", err
+	index, err := t.Owning(structName, table, part)
+	if err != nil {
+		return "", "", err
+	}
+	return t[index].Schema, t[index].Name, nil
 }
 
 // Reader reads the owner declarations of one Go file for the frontend.

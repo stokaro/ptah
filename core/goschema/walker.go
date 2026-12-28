@@ -3,11 +3,14 @@ package goschema
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"ptah.run/core/annotation"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/goannotationsource"
 )
@@ -119,7 +122,7 @@ func ParseDirRaw(annotations annotation.Set, root string) (*schemamodel.Database
 	}
 	result := schemamodel.NewDatabase()
 	if err := accumulateGoFiles(result, os.DirFS(absoluteRoot), ".", selection); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read Go schema from %s: %w", absoluteRoot, err)
 	}
 	bindManagedDataSourceRoot(result, absoluteRoot)
 	return result, nil
@@ -166,6 +169,12 @@ func accumulateGoFiles(result *schemamodel.Database, fsys fs.FS, rootDir string,
 
 		database, err := parseDatabaseFile(fsys, path, selection)
 		if err != nil {
+			if pe, ok := errors.AsType[*ptaherr.ParseError](err); ok && pe.File != "" && pe.Line > 0 && pe.Column == 0 {
+				location := fmt.Sprintf("%s:%d", pe.File, pe.Line)
+				if !strings.Contains(pe.Message, location) {
+					pe.Message = location + ": " + pe.Message
+				}
+			}
 			parseErrors = append(parseErrors, err)
 			return nil
 		}

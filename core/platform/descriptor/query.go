@@ -13,6 +13,10 @@ import (
 // bare OFFSET where the caller gave no limit, no upsert, and every construct
 // decided by the dialect rather than by the target's capabilities.
 type Query struct {
+	// ModuloFunction renders the remainder as MOD(left, right).
+	ModuloFunction bool `json:"modulo_function,omitempty"`
+	// InsertRowsFromDual uses SELECT FROM dual for each row in a multi-row insert.
+	InsertRowsFromDual bool `json:"insert_rows_from_dual,omitempty"`
 	// ChecksCapabilities makes the renderer decide a WITH clause, a correlated
 	// subquery, a join condition other than column equalities and an OFFSET
 	// without a LIMIT by the target's capabilities, and refuse the one the
