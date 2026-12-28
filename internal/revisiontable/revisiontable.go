@@ -298,11 +298,8 @@ func WithoutTables(schema *catalog.Database, named func(table string) bool) *cat
 
 // keep returns the values keep answers true for, in order, in a new slice.
 func keep[T any](values []T, keep func(T) bool) []T {
-	// The catalog fingerprint distinguishes null from []. Filtering a
-	// read only when bookkeeping is present must preserve that distinction.
-	if values == nil {
-		return nil
-	}
+	// A read with no tables and one with only the apply log must both
+	// encode as []. The plan fingerprint distinguishes null from [].
 	out := make([]T, 0, len(values))
 	for _, value := range values {
 		if keep(value) {

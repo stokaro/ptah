@@ -332,10 +332,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// Enhance tables with primary key information from indexes
 	r.enhanceTablesWithIndexes(schema.Tables, schema.Indexes)
 
-	if len(schema.UnreadTables) > 0 {
-		return revisiontable.WithoutTables(schema, revisiontable.IsNative), nil
-	}
-	return schema, nil
+	// Filter every read, including the one before the first apply creates
+	// its log. Empty catalog lists must encode alike on both reads.
+	return revisiontable.WithoutTables(schema, revisiontable.IsNative), nil
 }
 
 // readTablesInto checks that the table columns can be represented, then reads

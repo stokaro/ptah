@@ -134,16 +134,22 @@ func TestWithoutTablesLeavesGrantsAndRemovesAttachedTriggers(t *testing.T) {
 	c.Assert(schema.Triggers, qt.HasLen, 2)
 }
 
-// A PostgreSQL reader can report the apply log as unread after the first
-// apply. Filtering that read must keep the same schema fingerprint.
-func TestWithoutTablesPreservesEmptyCatalogSlices(t *testing.T) {
+// An apply can create the log even if the plan fails. Its presence must
+// leave the same empty lists in the catalog the next plan check reads.
+func TestWithoutTablesKeepsTheCatalogStableWhenOnlyTheLogAppears(t *testing.T) {
 	c := qt.New(t)
-	schema := &catalog.Database{Indexes: make([]catalog.Index, 0)}
+	read := &catalog.Database{
+		Tables:      []catalog.Table{{Name: revisiontable.ApplyLog}},
+		Indexes:     []catalog.Index{{TableName: revisiontable.ApplyLog}},
+		Constraints: []catalog.Constraint{{TableName: revisiontable.ApplyLog}},
+		Triggers:    []catalog.Trigger{{Table: revisiontable.ApplyLog}},
+	}
 
-	got := revisiontable.WithoutTables(schema, revisiontable.IsNative)
+	before := revisiontable.WithoutTables(&catalog.Database{}, revisiontable.IsNative)
+	after := revisiontable.WithoutTables(read, revisiontable.IsNative)
 
-	c.Assert(got.Tables, qt.IsNil)
-	c.Assert(got.Indexes, qt.DeepEquals, make([]catalog.Index, 0))
-	c.Assert(got.Constraints, qt.IsNil)
-	c.Assert(got.Triggers, qt.IsNil)
+	c.Assert(after.Tables, qt.DeepEquals, before.Tables)
+	c.Assert(after.Indexes, qt.DeepEquals, before.Indexes)
+	c.Assert(after.Constraints, qt.DeepEquals, before.Constraints)
+	c.Assert(after.Triggers, qt.DeepEquals, before.Triggers)
 }
