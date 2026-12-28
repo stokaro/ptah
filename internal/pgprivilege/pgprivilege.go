@@ -105,7 +105,8 @@ func RoleKeyword(name string) bool {
 // SQLRole keeps a role name distinct from a keyword after SQL identifier
 // folding. The grant model has no quote marker, so a quoted name identical
 // to the stored keyword cannot be represented safely.
-func SQLRole(name string, quoted bool) (string, error) {
+func SQLRole(name, spelling string) (string, error) {
+	quoted := strings.HasPrefix(strings.TrimSpace(spelling), `"`)
 	if quoted && RoleKeyword(name) {
 		return "", fmt.Errorf("%w: quoted role %q matches a PostgreSQL role keyword", ptaherr.ErrUnsupportedFeature, name)
 	}

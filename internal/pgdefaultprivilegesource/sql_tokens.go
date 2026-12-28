@@ -110,7 +110,7 @@ func (t *privilegeTokens) endOfStatement() error {
 // roleName folds quoted roles on CockroachDB too. Schema names still follow
 // the ordinary identifier rules, so this normalization belongs at role sites.
 func (t *privilegeTokens) roleName(label string) (string, error) {
-	quoted := t.current().Type == lexer.TokenString
+	spelling := t.current().Value
 	name, err := t.singleName(label)
 	if err != nil {
 		return "", err
@@ -118,5 +118,5 @@ func (t *privilegeTokens) roleName(label string) (string, error) {
 	if t.target == platform.CockroachDB {
 		name = identifier.ComparisonUnicodeInsensitive.IdentityKey(name)
 	}
-	return pgprivilege.SQLRole(name, quoted)
+	return pgprivilege.SQLRole(name, spelling)
 }

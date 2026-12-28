@@ -2312,7 +2312,7 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 		if err != nil {
 			return err
 		}
-		clauses := []string{}
+		var clauses []string
 		previous, err := renderIdentityGeneration(op.PreviousIdentity)
 		if err != nil {
 			return err

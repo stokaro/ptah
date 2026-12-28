@@ -82,8 +82,8 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 		contribution.Steps = append(contribution.Steps, steps.steps...)
 		contribution.Dependencies = append(contribution.Dependencies, steps.edges...)
 	}
-	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, false)...)
-	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, true)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, plangraph.Create)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, plangraph.Drop)...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
@@ -124,8 +124,8 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref,
 			Strategy: "install the extension before the objects that may use what it supplies", Steps: steps.plan.Steps})
 	}
-	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, false)...)
-	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, true)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, plangraph.Create)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, plangraph.Drop)...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
@@ -312,14 +312,14 @@ type installation struct {
 // installationOrder connects prerequisites to their dependents. Creation
 // follows dependency order. A removal reverses it, including in the down
 // file for extensions that the server does not hold yet.
-func installationOrder(steps []installation, drop bool) []plangraph.Dependency {
+func installationOrder(steps []installation, action plangraph.Action) []plangraph.Dependency {
 	ids := make(map[string]plangraph.StepID, len(steps))
 	for _, step := range steps {
 		ids[step.name] = step.step
 	}
 	var edges []plangraph.Dependency
 	link := func(before, after plangraph.StepID) {
-		if drop {
+		if action == plangraph.Drop {
 			before, after = after, before
 		}
 		edges = append(edges, plangraph.Dependency{Before: before, After: after})

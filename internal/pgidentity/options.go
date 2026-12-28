@@ -48,31 +48,10 @@ func Parse(options, start, increment string) (Options, error) {
 			o.max = ""
 			continue
 		}
-		if len(tokens) > 0 && (keyword == "START" && tokens[0] == "WITH" || keyword == "INCREMENT" && tokens[0] == "BY") {
-			tokens = tokens[1:]
-		}
-		if len(tokens) == 0 {
-			return Options{}, fmt.Errorf("missing value for identity sequence option %q", keyword)
-		}
-		n, err := strconv.ParseInt(tokens[0], 10, 64)
+		var err error
+		tokens, err = o.numericOption(keyword, tokens)
 		if err != nil {
-			return Options{}, fmt.Errorf("unsupported identity sequence option %q: %w", keyword, err)
-		}
-		value := strconv.FormatInt(n, 10)
-		tokens = tokens[1:]
-		switch keyword {
-		case "START":
-			o.start = value
-		case "INCREMENT":
-			o.increment = value
-		case "MINVALUE":
-			o.min = value
-		case "MAXVALUE":
-			o.max = value
-		case "CACHE":
-			o.cache = value
-		default:
-			return Options{}, fmt.Errorf("unsupported identity sequence option %q", keyword)
+			return Options{}, err
 		}
 	}
 	if o.start == "" {
@@ -119,4 +98,34 @@ func (o Options) Changes(held Options) []string {
 		}
 	}
 	return changes
+}
+
+func (o *Options) numericOption(keyword string, tokens []string) ([]string, error) {
+	if len(tokens) > 0 && (keyword == "START" && tokens[0] == "WITH" || keyword == "INCREMENT" && tokens[0] == "BY") {
+		tokens = tokens[1:]
+	}
+	if len(tokens) == 0 {
+		return nil, fmt.Errorf("missing value for identity sequence option %q", keyword)
+	}
+	n, err := strconv.ParseInt(tokens[0], 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("unsupported identity sequence option %q: %w", keyword, err)
+	}
+	value := strconv.FormatInt(n, 10)
+	tokens = tokens[1:]
+	switch keyword {
+	case "START":
+		o.start = value
+	case "INCREMENT":
+		o.increment = value
+	case "MINVALUE":
+		o.min = value
+	case "MAXVALUE":
+		o.max = value
+	case "CACHE":
+		o.cache = value
+	default:
+		return nil, fmt.Errorf("unsupported identity sequence option %q", keyword)
+	}
+	return tokens, nil
 }
