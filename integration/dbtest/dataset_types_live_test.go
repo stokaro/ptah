@@ -631,3 +631,25 @@ func TestDataset_ReadsTheCatalog_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestDataset_GeneratesRealValues(t *testing.T) {
+	const manifest = `tables:
+  - table: samples
+    generate:
+      rows: 50
+      columns:
+        - {column: id, sequence: {}}
+        - {column: weight, uniform: {min: "0", max: "10"}}
+        - {column: score, normal: {mean: 5, stddev: 1}}
+`
+	for _, server := range profiledServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			testCase := datasetCase(c, "generated real", "CREATE TABLE samples (id int PRIMARY KEY, weight real NOT NULL, score real NOT NULL)",
+				map[string]string{"dataset.yaml": manifest},
+				scalar("both distributions fill real columns", "SELECT count(*) FROM samples WHERE weight BETWEEN 0 AND 10 AND score IS NOT NULL", "50"))
+			report := runDataset(c, dbtarget.URL(c, server.engine), nil, testCase)
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+		})
+	}
+}

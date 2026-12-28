@@ -98,9 +98,9 @@ func TestReadBasicConstraintsForSchema_ReadsEnforcementAndMatch(t *testing.T) {
 	// The constraint read sends one query, so every query gets these rows.
 	db := dbtest.Open(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
 		return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{
-			{"public", "c", "c_a_check", "CHECK", "a", "", "", "", "", "", false, false, "(a > 0)",
+			{"public", "c", "c_a_check", "CHECK", `["a"]`, "", "", "", "", "", false, false, "(a > 0)",
 				"CHECK ((a > 0)) NOT ENFORCED", "", ""},
-			{"public", "c", "c_p_fkey", "FOREIGN KEY", "p", "public", "p", "id", "NO ACTION", "NO ACTION", true, false, "",
+			{"public", "c", "c_p_fkey", "FOREIGN KEY", `["p"]`, "public", "p", `["id"]`, "NO ACTION", "NO ACTION", true, false, "",
 				"FOREIGN KEY (p) REFERENCES p(id) MATCH FULL DEFERRABLE NOT ENFORCED", "", ""},
 		}}, nil
 	})

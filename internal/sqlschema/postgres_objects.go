@@ -247,7 +247,10 @@ func refuseExistingEnum(databases []*schemamodel.Database, qualified, sourcePlat
 func appendEnum(database, base *schemamodel.Database, enum schemamodel.Enum, sourcePlatform string) error {
 	qualified := enum.QualifiedName()
 	databases := declaringDatabases(database, base)
-	if err := refuseExistingEnum(databases, qualified, sourcePlatform); err != nil {
+	// A second CREATE in this script always fails. Definitions supplied by
+	// other sources are merged separately, where identical declarations
+	// agree and conflicting labels name both sources.
+	if err := refuseExistingEnum([]*schemamodel.Database{database}, qualified, sourcePlatform); err != nil {
 		return err
 	}
 	if factsOf(sourcePlatform).createdTypeNames && resolveTable(databases, qualified, sourcePlatform) != nil {

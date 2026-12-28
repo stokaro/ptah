@@ -375,6 +375,7 @@ func columns(ctx context.Context, tx *sql.Tx, oid int64) ([]dataset.Column, erro
 		}
 		if !element {
 			column.Kind = kinds[base]
+			column.Float32 = base == "float4"
 		}
 		column.Bounded = typmod >= 0
 		column.BlankPadded = base == "bpchar" && !element

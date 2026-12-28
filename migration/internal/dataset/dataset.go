@@ -119,6 +119,9 @@ type Column struct {
 	// negative for one that rounds to tens or beyond. It means nothing for a
 	// column that is not Bounded.
 	Scale int
+	// Float32 marks a single-precision column. The numeric generators
+	// write its shortest round-trip decimal before the loader checks it.
+	Float32 bool
 	// Bounded reports a length, precision or scale that can make the stored
 	// value differ from the written one: a numeric scale or a fractional
 	// second precision rounds, and a character or bit length cuts or pads.
