@@ -1762,6 +1762,8 @@ func TestLintFS_KeyAttachment(t *testing.T) {
 	}{
 		{name: "primary key", clause: "ADD CONSTRAINT pk PRIMARY KEY USING INDEX ix", rule: "locking/add-primary-key"},
 		{name: "unique", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix", rule: "locking/add-unique-constraint"},
+		{name: "new primary key in a tablespace", clause: "ADD CONSTRAINT pk PRIMARY KEY (id) USING INDEX TABLESPACE fast", rule: "locking/add-primary-key", want: 1},
+		{name: "new unique in a tablespace", clause: "ADD CONSTRAINT uq UNIQUE (email) USING INDEX TABLESPACE fast", rule: "locking/add-unique-constraint", want: 1},
 		{name: "another primary key", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix, ADD PRIMARY KEY (id)", rule: "locking/add-primary-key", want: 1},
 		{name: "another unique", clause: "ADD CONSTRAINT uq UNIQUE USING INDEX ix, ADD UNIQUE (other)", rule: "locking/add-unique-constraint", want: 1},
 	} {

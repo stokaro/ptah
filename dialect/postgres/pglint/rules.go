@@ -432,11 +432,12 @@ func isVolatilePostgresDefault(word string) bool {
 	}
 }
 
-// An attached index is already built. The baseline rule still checks
-// whether a primary key must scan nullable columns.
+// An attachment names the index directly after PRIMARY KEY or UNIQUE.
+// USING INDEX TABLESPACE after a column list still builds a new index.
+// The baseline rule checks the separate scan for nullable columns.
 func scanNewPrimaryKey(w []string) bool {
 	return lintkit.AnyAlterClause(w, func(clause []string) bool {
-		if lintkit.HasWordSeq(clause, "USING", "INDEX") {
+		if lintkit.HasWordSeq(clause, "PRIMARY", "KEY", "USING", "INDEX") {
 			return false
 		}
 		return lintkit.HasWordPrefix(clause, "ADD", "PRIMARY", "KEY") ||
@@ -447,7 +448,7 @@ func scanNewPrimaryKey(w []string) bool {
 func scanAddUniqueConstraint(w []string) bool {
 	for _, i := range lintkit.ClauseStarts(w) {
 		clause := w[i:lintkit.ClauseEnd(w, i)]
-		if lintkit.HasWordSeq(clause, "USING", "INDEX") {
+		if lintkit.HasWordSeq(clause, "UNIQUE", "USING", "INDEX") {
 			continue
 		}
 		if lintkit.InlineConstraints(clause, 0).RiskyUnique() || lintkit.HasWordPrefix(clause, "ADD", "UNIQUE") ||
