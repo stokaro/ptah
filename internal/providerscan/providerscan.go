@@ -7,6 +7,7 @@ package providerscan
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"sync"
 
@@ -85,7 +86,8 @@ var kinds = map[protocol.SQLToken_Kind]lexer.TokenType{
 // text[start:], scanned at the head of the text when head is set, with
 // offsets in the whole text.
 func (s *Scanner) Scan(text string, start int, head bool) lexer.TokenReader {
-	return &reader{text: text, start: start, tokens: s.tokens(text[start:], head)}
+	tokens, err := s.tokens(text[start:], head)
+	return &reader{text: text, start: start, tokens: tokens, err: err}
 }
 
 // StringValue answers the text a string token stands for, as the provider
@@ -111,7 +113,7 @@ func (s *Scanner) valueOf(kind lexer.TokenType, written string) (string, bool) {
 	if found {
 		return known.text, known.read
 	}
-	tokens := s.tokens(written, false)
+	tokens, _ := s.tokens(written, false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	known, found = s.values[key]
@@ -122,20 +124,20 @@ func (s *Scanner) valueOf(kind lexer.TokenType, written string) (string, bool) {
 }
 
 // tokens returns the tokens of text, from the cache or from the provider.
-func (s *Scanner) tokens(text string, head bool) []token {
+func (s *Scanner) tokens(text string, head bool) ([]token, error) {
 	if text == "" {
-		return nil
+		return nil, nil
 	}
 	key := textKey{text: text, head: head}
 	s.mu.Lock()
 	cached, found := s.texts[key]
 	s.mu.Unlock()
 	if found {
-		return cached
+		return cached, nil
 	}
-	scanned, values, ok := s.ask(text, head)
-	if !ok {
-		return scanned
+	scanned, values, err := s.ask(text, head)
+	if err != nil {
+		return scanned, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -145,17 +147,17 @@ func (s *Scanner) tokens(text string, head bool) []token {
 	}
 	s.texts[key] = scanned
 	maps.Copy(s.values, values)
-	return scanned
+	return scanned, nil
 }
 
 // ask scans text with the provider, and reports whether the scan succeeded.
 // A failed scan is one unknown token over the whole text and reads no value,
 // and it is not cached, so a later reader of the text asks again.
-func (s *Scanner) ask(text string, head bool) ([]token, map[valueKey]value, bool) {
+func (s *Scanner) ask(text string, head bool) ([]token, map[valueKey]value, error) {
 	unknown := []token{{kind: lexer.TokenUnknown, end: len(text)}}
 	result, err := s.scan(context.Background(), text, head)
 	if err != nil {
-		return unknown, nil, false
+		return unknown, nil, err
 	}
 	tokens := make([]token, 0, len(result.GetTokens()))
 	values := make(map[valueKey]value)
@@ -164,7 +166,7 @@ func (s *Scanner) ask(text string, head bool) ([]token, map[valueKey]value, bool
 		kind, known := kinds[scanned.GetKind()]
 		end := int(scanned.GetEnd())
 		if !known || end <= begin || end > len(text) {
-			return unknown, nil, false
+			return unknown, nil, errors.New("provider SQL token ranges do not cover the source")
 		}
 		if kind == lexer.TokenString || kind == lexer.TokenIdentifier {
 			values[valueKey{kind: kind, token: text[begin:end]}] = value{text: scanned.GetValue(), read: scanned.Value != nil}
@@ -173,13 +175,14 @@ func (s *Scanner) ask(text string, head bool) ([]token, map[valueKey]value, bool
 		begin = end
 	}
 	if begin != len(text) {
-		return unknown, nil, false
+		return unknown, nil, errors.New("provider SQL token ranges do not cover the source")
 	}
-	return tokens, values, true
+	return tokens, values, nil
 }
 
 // reader returns the tokens of one scan in order, then lexer.TokenEOF.
 type reader struct {
+	err    error
 	text   string
 	start  int
 	tokens []token
@@ -200,3 +203,6 @@ func (r *reader) NextToken() lexer.Token {
 	end := r.start + current.end
 	return lexer.Token{Type: current.kind, Value: r.text[begin:end], Start: begin, End: end}
 }
+
+// Err reports a failure on this scan only. A shared scanner may serve concurrent readers.
+func (r *reader) Err() error { return r.err }

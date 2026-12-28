@@ -74,3 +74,9 @@ func TestOrderByDependency(t *testing.T) {
 		c.Assert(names(diffs), qt.DeepEquals, []string{"t", "z.t"})
 	})
 }
+
+func TestSubDiffPreservesIdentityColumns(t *testing.T) {
+	c := qt.New(t)
+	diff := &datadiff.DataDiff{IdentityColumns: []string{"id"}}
+	c.Assert(subDiff(diff, nil, nil, nil).IdentityColumns, qt.DeepEquals, []string{"id"})
+}

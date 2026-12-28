@@ -293,10 +293,16 @@ func (m *Migrator) refuseUnsplittableMigrations(ctx context.Context, migrations 
 	grammar := m.grammar()
 	for _, migration := range migrations {
 		if err := grammar.refuseMisread(migration.body(direction)); err != nil {
+			if migration.repeatablePath != "" {
+				return fmt.Errorf("repeatable migration %s: %w", migration.repeatablePath, err)
+			}
 			return fmt.Errorf("migration %d cannot run %s on %s: %s: %w", m.versionText(migration.Version), direction,
 				m.connectionDialect(), migrationSourceName(migration, direction), err)
 		}
 		if err := grammar.refuse(migration.body(direction)); err != nil {
+			if migration.repeatablePath != "" {
+				return fmt.Errorf("repeatable migration %s cannot run on %s: %w", migration.repeatablePath, m.connectionDialect(), err)
+			}
 			return fmt.Errorf("migration %d cannot run %s on %s: %w",
 				m.versionText(migration.Version), direction, m.connectionDialect(), err)
 		}

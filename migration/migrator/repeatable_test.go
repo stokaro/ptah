@@ -545,3 +545,20 @@ func TestRepeatableMigrationsUnsupportedError_Error(t *testing.T) {
 		})
 	}
 }
+
+func TestRepeatableRefusalPrecedesVersionedSQL(t *testing.T) {
+	for _, test := range []struct{ name, sql, reason string }{
+		{"managed rollback", "SELECT 1; ROLLBACK;", "controls transaction state"},
+		{"unmanaged begin", "-- +ptah no_transaction\nBEGIN; SELECT 1;", "controls transaction state"},
+		{"unsupported timeout", "-- +ptah statement_timeout=5s\nSELECT 1;", "migration timeouts are not supported"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbPath := filepath.Join(c.TempDir(), "app.db")
+			_, err := runRepeatableUp(c, dbPath, repeatableFiles(map[string]string{"R__unsafe.sql": test.sql}), migrator.MigrateUpOptions{})
+			c.Assert(err, qt.ErrorMatches, "(?s).*R__unsafe.sql.*"+test.reason+".*")
+			c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 0)
+			c.Assert(repeatableTableCount(c, dbPath, "schema_migrations_repeatable"), qt.Equals, 0)
+		})
+	}
+}

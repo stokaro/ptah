@@ -1911,3 +1911,13 @@ func (w *transactionWriter) RolledBackByCancellation() bool {
 	defer w.mu.Unlock()
 	return w.canceledRollback
 }
+
+// SchemaQueryRunner binds schema and data reads to this live transaction.
+func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dryRun || w.tx == nil {
+		return nil
+	}
+	return sqlrunner.NewTx(w.tx)
+}

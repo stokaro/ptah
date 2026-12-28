@@ -108,7 +108,7 @@ var remoteTableFunctions = map[string]bool{
 // sendsToAnotherServer reports a table function, by its lower-case name, that
 // sends a query to another server.
 func sendsToAnotherServer(lower string, _ bool) bool {
-	return remoteTableFunctions[lower] || externalTableFunctions[lower] && strings.HasSuffix(lower, "cluster")
+	return remoteTableFunctions[lower] || externalTableFunctions()[lower] && strings.HasSuffix(lower, "cluster")
 }
 
 // unclassifiedTableFunction reports a call where a table expression begins
@@ -120,7 +120,7 @@ func sendsToAnotherServer(lower string, _ bool) bool {
 // SELECT * FROM pv(p = 1) as a read of the view pv of the current database.
 func unclassifiedTableFunction(known map[string]bool) func(string, bool) bool {
 	return func(lower string, inTableExpression bool) bool {
-		if !inTableExpression || localTableFunctions[lower] || externalTableFunctions[lower] ||
+		if !inTableExpression || localTableFunctions[lower] || externalTableFunctions()[lower] ||
 			remoteTableFunctions[lower] {
 			return false
 		}

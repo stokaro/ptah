@@ -534,15 +534,9 @@ func composeByPhase(
 // each phase can be rendered independently while keeping d's schema, table, and
 // key columns.
 func subDiff(d *datadiff.DataDiff, inserts []datadiff.Row, updates []datadiff.RowUpdate, deletes []datadiff.Row) *datadiff.DataDiff {
-	return &datadiff.DataDiff{
-		Schema:      d.Schema,
-		Table:       d.Table,
-		Keys:        d.Keys,
-		ColumnTypes: d.ColumnTypes,
-		Inserts:     inserts,
-		Updates:     updates,
-		Deletes:     deletes,
-	}
+	phase := *d
+	phase.Inserts, phase.Updates, phase.Deletes = inserts, updates, deletes
+	return &phase
 }
 
 // appendBlock appends a phase's rendered statements for a table, prefixed with a

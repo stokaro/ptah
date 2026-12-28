@@ -46,6 +46,7 @@ const (
 	atlasSetMaxAttempts          = 3
 	revisionWriteTimeout         = 10 * time.Second
 	atlasIdentityCollationBlock  = 200
+	unknownCommitOutcomeError    = "the migration transaction commit outcome is unknown"
 	unknownStatementOutcomeError = "statement execution outcome is unknown after process interruption"
 	// providerUnknownOutcomePrefix begins the error of a row whose unit the
 	// provider answered with an unknown outcome and a reason; the reason
@@ -152,6 +153,12 @@ func (r MigrationRevision) RevisionVersion() string {
 	return strconv.FormatInt(r.Version, 10)
 }
 
+// MayBeRunning identifies a pending checkpoint for which an active runner
+// and an interrupted one leave the same evidence.
+func (r MigrationRevision) MayBeRunning() bool {
+	return r.Error == unknownStatementOutcomeError || r.State == migrationStatePending && r.Error == ""
+}
+
 // StatementOutcomeUnknown reports whether the row cannot say how far the
 // migration got: the run was interrupted while a statement was executing, so
 // whether that statement committed was never recorded; the server answered the
@@ -211,7 +218,7 @@ func hasFailureNote(recorded string) bool {
 // migrator writes before it runs one, or the reason of the provider or of the
 // server that replaced the mark when the answer left the outcome unknown.
 func inFlightOutcomeUnknown(recorded string) bool {
-	return recorded == unknownStatementOutcomeError ||
+	return recorded == unknownCommitOutcomeError || recorded == unknownStatementOutcomeError ||
 		strings.HasPrefix(recorded, providerUnknownOutcomePrefix) ||
 		strings.HasPrefix(recorded, serverUnknownOutcomePrefix)
 }
@@ -2880,6 +2887,13 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		return err
 	}
 	query, args := m.failedRevisionStatement(failed, applied)
+	if m.services().CommitWitness && direction == MigrationDirectionUp {
+		if m.revisionTableFormat.isAtlas() {
+			query += " AND " + atlasDirtyRevisionPredicateFor(m.connectionDialect())
+		} else {
+			query += " AND state <> 'applied'"
+		}
+	}
 	return executeSQLOn(recordCtx, m.conn, query, args...)
 }
 

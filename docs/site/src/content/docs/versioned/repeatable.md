@@ -80,6 +80,9 @@ content changed, in byte order of the identities, under the same migration
 lock. A repeatable migration whose content is unchanged sends no statement.
 
 What a run checks before it changes anything covers its repeatable work too.
+A split error, transaction control, or an unsupported timeout in a selected
+repeatable file stops the run before the first versioned statement. Ptah
+checks definers and evaluates workload drops in the order the files run.
 The [destructive-change gate](../lint/#the-destructive-change-gate) judges each
 repeatable migration the run executes because its file is new, changed or
 retried, and not one whose content already applied. `--pre-up-hook`,

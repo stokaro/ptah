@@ -160,7 +160,7 @@ type checkGroup struct {
 // list: multiple checks per migration run in the order written.
 //
 // The scan reuses the lexer-driven, line-anchored approach of
-// [migrationfile.ParseDirectives] (through [ptahdirective.Bodies]), so a
+// [migrationfile.ParseDirectives] (through [ptahdirective.ReadBodies]), so a
 // `-- +ptah check` sequence inside a string literal, a block comment, or a
 // trailing comment is never mistaken for a check. Each check's arguments are
 // parsed with a quote-aware tokenizer so an assert predicate can contain spaces
@@ -171,7 +171,11 @@ type checkGroup struct {
 // available.
 func ParseChecks(source, dialect string) ([]Check, error) {
 	var checks []Check
-	for body := range ptahdirective.Bodies(source, checkLexerOptions(dialect)) {
+	bodies, scanErr := ptahdirective.ReadBodies(source, checkLexerOptions(dialect))
+	if scanErr != nil {
+		return nil, fmt.Errorf("scan migration check directives: %w", scanErr)
+	}
+	for _, body := range bodies {
 		args, ok := migrationfile.CheckDirectiveArgs(body)
 		if !ok {
 			continue // a +ptah directive, but not a check
@@ -708,16 +712,25 @@ func validateCheckAssertion(effectiveSQL, dialect string) error {
 // Duplicates are dropped, so a dialect with no executable comments and no
 // backslash ambiguity still produces one form and every rule runs once.
 func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, error) {
+	// MySQL 8.0 reads five guard digits and treats any following digits as
+	// SQL. Check both readings on a five-digit server. On a six-digit
+	// server the sixth digit belongs to the guard.
+	widths := []int{6}
+	if server, ok := mysqlExecutableCommentServerVersion(serverVersion); ok && server < 100000 && checkLexerOptions(dialect).ExecutableComments == lexer.ExecutableCommentsMySQL {
+		widths = append(widths, 5)
+	}
 	forms := make([]string, 0, 2)
-	for _, backslashEscapes := range []bool{false, true} {
-		options := checkLexerOptions(dialect)
-		options.BackslashEscapes = backslashEscapes
-		form, err := effectiveCheckSQLWithOptions(source, options, dialect, serverVersion)
-		if err != nil {
-			return nil, err
-		}
-		if !slices.Contains(forms, form) {
-			forms = append(forms, form)
+	for _, width := range widths {
+		for _, backslashEscapes := range []bool{false, true} {
+			options := checkLexerOptions(dialect)
+			options.BackslashEscapes = backslashEscapes
+			form, err := effectiveCheckSQLWithOptions(source, options, width, serverVersion)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.Contains(forms, form) {
+				forms = append(forms, form)
+			}
 		}
 	}
 	return forms, nil
@@ -726,7 +739,7 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 func effectiveCheckSQLWithOptions(
 	source string,
 	options lexer.Options,
-	dialect, serverVersion string,
+	width int, serverVersion string,
 ) (string, error) {
 	lexr := lexer.NewLexerWithOptions(source, options)
 	var effective strings.Builder
@@ -739,7 +752,7 @@ func effectiveCheckSQLWithOptions(
 			effective.WriteByte(' ')
 			continue
 		case lexer.TokenUnknown:
-			comment, ok := parseExecutableComment(tok.Value)
+			comment, ok := parseExecutableComment(tok.Value, width)
 			if !ok {
 				return "", fmt.Errorf("check assertion contains an unrecognized SQL token")
 			}
@@ -751,7 +764,7 @@ func effectiveCheckSQLWithOptions(
 				effective.WriteByte(' ')
 				continue
 			}
-			expanded, err := effectiveCheckSQLWithOptions(comment.body, options, dialect, serverVersion)
+			expanded, err := effectiveCheckSQLWithOptions(comment.body, options, width, serverVersion)
 			if err != nil {
 				return "", err
 			}
@@ -770,7 +783,7 @@ type executableComment struct {
 	guardDigits int
 }
 
-func parseExecutableComment(source string) (executableComment, bool) {
+func parseExecutableComment(source string, width int) (executableComment, bool) {
 	prefixLength := 0
 	switch {
 	case strings.HasPrefix(source, "/*!"):
@@ -782,7 +795,7 @@ func parseExecutableComment(source string) (executableComment, bool) {
 	}
 	rawBody := source[prefixLength:]
 	comment := executableComment{body: rawBody}
-	for len(comment.body) > 0 && comment.body[0] >= '0' && comment.body[0] <= '9' {
+	for comment.guardDigits < width && len(comment.body) > 0 && comment.body[0] >= '0' && comment.body[0] <= '9' {
 		comment.guard = comment.guard*10 + int(comment.body[0]-'0')
 		comment.body = comment.body[1:]
 		comment.guardDigits++
@@ -966,4 +979,11 @@ func unquoteCheckValue(raw string) (string, error) {
 		return "", fmt.Errorf("unterminated quote in +ptah check value %q", raw)
 	}
 	return strings.ReplaceAll(raw[1:len(raw)-1], `""`, `"`), nil
+}
+
+// ValidateReadOnlyQuery applies the static rules for a migration assertion
+// to one operator query. Run the query in an isolated read-only session too.
+// Static checks cannot determine the effects of stored functions.
+func ValidateReadOnlyQuery(query, dialect, serverVersion string) error {
+	return validateCheckAssertionStatically(query, dialect, serverVersion)
 }

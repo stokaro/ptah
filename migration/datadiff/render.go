@@ -156,7 +156,7 @@ func renderStatements(
 func renderUp(t target, table string, diff *DataDiff) ([]string, error) {
 	stmts := make([]string, 0, len(diff.Inserts)+len(diff.Updates)+len(diff.Deletes))
 	for _, row := range diff.Inserts {
-		s, err := insertStmt(t, table, diff.ColumnTypes, row)
+		s, err := insertStmt(t, table, diff, row)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +185,7 @@ func renderUp(t target, table string, diff *DataDiff) ([]string, error) {
 func renderDown(t target, table string, diff *DataDiff) ([]string, error) {
 	stmts := make([]string, 0, len(diff.Inserts)+len(diff.Updates)+len(diff.Deletes))
 	for _, row := range slices.Backward(diff.Deletes) {
-		s, err := insertStmt(t, table, diff.ColumnTypes, row)
+		s, err := insertStmt(t, table, diff, row)
 		if err != nil {
 			return nil, err
 		}
@@ -210,7 +210,20 @@ func renderDown(t target, table string, diff *DataDiff) ([]string, error) {
 
 // insertStmt renders an INSERT for every column of row, columns sorted so the
 // output is deterministic. A row with no columns is an error.
-func insertStmt(t target, table string, types map[string]string, row Row) (string, error) {
+func insertStmt(t target, table string, diff *DataDiff, row Row) (string, error) {
+	types := diff.ColumnTypes
+	override := ""
+	for _, column := range diff.IdentityColumns {
+		if _, present := row[column]; !present {
+			continue
+		}
+		described, _ := platform.Lookup(t.dialect)
+		if !described.ManagedData.OverrideSystemValue {
+			return "", fmt.Errorf("datadiff: identity column %q of %s rejects explicit inserts", column, table)
+		}
+		override = " OVERRIDING SYSTEM VALUE"
+		break
+	}
 	cols := sortedColumns(row)
 	if len(cols) == 0 {
 		return "", errors.New("datadiff: cannot render INSERT for a row with no columns")
@@ -226,8 +239,8 @@ func insertStmt(t target, table string, types map[string]string, row Row) (strin
 		literals[i] = lit
 	}
 	return fmt.Sprintf(
-		"INSERT INTO %s (%s) VALUES (%s);",
-		table, strings.Join(quotedCols, ", "), strings.Join(literals, ", "),
+		"INSERT INTO %s (%s)%s VALUES (%s);",
+		table, strings.Join(quotedCols, ", "), override, strings.Join(literals, ", "),
 	), nil
 }
 

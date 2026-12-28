@@ -162,6 +162,12 @@ For OCI-distributed directories, `lint --dir oci://...` lints the published
 artifact, and `--attach` stores the canonical report next to it — see
 [OCI registry artifacts](../../operate/oci-registry/).
 
+The constraint rules also read `ADD COLUMN`. With a non-null default,
+an inline `UNIQUE`, `CHECK` or PostgreSQL `REFERENCES` constraint can
+reject existing rows. PostgreSQL also locks the referenced table when
+new values are null. To stage validation, add the column first and add
+the check or foreign key separately with `NOT VALID`.
+
 ## Configure rules with `.ptah-lint.yaml`
 
 Commit a `.ptah-lint.yaml` next to the migration files to make lint policy

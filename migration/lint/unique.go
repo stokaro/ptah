@@ -159,6 +159,9 @@ func classifyUniqueRisk(file *File, site lintkit.UniqueIndexSite) uniqueRisk {
 	if provenUnique(file, site) {
 		return uniqueProven
 	}
+	if site.InlineDefault {
+		return uniqueSameDefault
+	}
 	added := columnsAddedBefore(file, site.Statement, site.Table)
 	allNull := !site.NullsNotDistinct
 	for _, column := range site.Columns {

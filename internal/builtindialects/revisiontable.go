@@ -8,18 +8,22 @@ import "ptah.run/core/platform/descriptor"
 
 // createRevisions is the revision table in Ptah's layout, as an engine with
 // BIGINT, TEXT and an inline PRIMARY KEY spells it.
-const createRevisions = `CREATE TABLE IF NOT EXISTS {table} (
+var createRevisions = revisionDDL("TEXT")
+
+func revisionDDL(diagnosticType string) string {
+	return `CREATE TABLE IF NOT EXISTS {table} (
     version BIGINT PRIMARY KEY,
     description TEXT NOT NULL,
     applied_at TIMESTAMP NOT NULL,
     state VARCHAR(32) NOT NULL DEFAULT 'applied',
     applied INTEGER NOT NULL DEFAULT 1,
     total INTEGER NOT NULL DEFAULT 1,
-    error TEXT NULL,
-    error_stmt TEXT NULL,
+    error ` + diagnosticType + ` NULL,
+    error_stmt ` + diagnosticType + ` NULL,
     execution_time_ms BIGINT NOT NULL DEFAULT 0,
     checksum VARCHAR(64) NOT NULL DEFAULT ''
 ){engine}`
+}
 
 // createAtlasRevisions is the revision table in Atlas's layout, with a JSON
 // partial_hashes column.

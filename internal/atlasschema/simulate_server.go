@@ -9,7 +9,6 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/devclean"
-	"ptah.run/internal/devlock"
 	"ptah.run/internal/sqlident"
 )
 
@@ -44,15 +43,12 @@ func claimSimulationDevServer(
 	server *dbschema.DatabaseConnection,
 	serverURL string,
 	target catalog.ServerInfo,
-	protected []devlock.Protected,
 ) (simulationDev, error) {
 	serverBaseline, err := devclean.Claim(ctx, server)
 	if err != nil {
 		return simulationDev{}, err
 	}
-	if err := devlock.EnsureDistinct(ctx, server, protected...); err != nil {
-		return simulationDev{}, err
-	}
+
 	if target.WholeServer {
 		return simulationDev{conn: server, baseline: serverBaseline, release: func() {}}, nil
 	}

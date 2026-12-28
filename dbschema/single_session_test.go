@@ -1,11 +1,14 @@
 package dbschema_test
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	sqliteurl "ptah.run/internal/dburlext/sqlite"
@@ -161,6 +164,59 @@ func TestConnectToDatabase_FailurePathRefusesARepeatedMode(t *testing.T) {
 
 			c.Assert(err, qt.ErrorIs, sqliteurl.ErrRepeatedMode)
 			c.Assert(conn, qt.IsNil)
+		})
+	}
+}
+
+func TestSessionBeginTxPreservesRestrictions(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := dbschema.ConnectToDatabase(ctx, "sqlite://:memory:")
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	err = conn.WithUntrustedSQLSession(ctx, func(session *dbschema.DatabaseConnection) error {
+		tx, beginErr := session.BeginTx(ctx, nil)
+		c.Assert(beginErr, qt.IsNil)
+		_, attachErr := tx.ExecContext(ctx, "ATTACH DATABASE ':memory:' AS other")
+		c.Assert(attachErr, qt.ErrorMatches, "(?s).*too many attached databases.*")
+		return tx.Rollback()
+	})
+	c.Assert(err, qt.IsNil)
+}
+
+func TestWithExecutorBorrowsPoolAndReadsTransaction(t *testing.T) {
+	for _, test := range []struct{ name, url string }{
+		{"memory", "sqlite://:memory:"},
+		{"file", atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "file.db"))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+			defer cancel()
+			conn, err := dbschema.ConnectToDatabase(ctx, test.url)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(conn)
+			tx, err := conn.SchemaWriter().BeginTransaction(ctx)
+			c.Assert(err, qt.IsNil)
+			scoped := conn.WithExecutor(tx)
+			_, err = scoped.ExecContext(ctx, "CREATE TABLE tx_rows(id INTEGER)")
+			c.Assert(err, qt.IsNil)
+			_, err = scoped.ExecContext(ctx, "INSERT INTO tx_rows VALUES(7)")
+			c.Assert(err, qt.IsNil)
+			var id int
+			c.Assert(scoped.QueryRowContext(ctx, "SELECT id FROM tx_rows").Scan(&id), qt.IsNil)
+			c.Assert(id, qt.Equals, 7)
+			schema, err := scoped.Reader().ReadSchemaContext(ctx)
+			c.Assert(err, qt.IsNil)
+			c.Assert(schema.Tables, qt.HasLen, 1)
+			hidden := conn.WithExecutor(struct{ catalog.SchemaTransaction }{tx})
+			c.Assert(hidden.QueryRow("SELECT 1").Scan(&id), qt.ErrorMatches, ".*does not provide a query runner")
+			_, err = hidden.Reader().ReadSchemaContext(ctx)
+			c.Assert(err, qt.ErrorMatches, ".*does not provide a query runner")
+			c.Assert(scoped.Close(), qt.IsNil)
+			c.Assert(tx.Commit(), qt.IsNil)
+			c.Assert(conn.QueryRowContext(ctx, "SELECT id FROM tx_rows").Scan(&id), qt.IsNil)
 		})
 	}
 }

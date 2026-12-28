@@ -219,3 +219,13 @@ func TestAtlasScript_BatchConditionAfterCommit_FailurePath(t *testing.T) {
 	c.Assert(stderr, qt.Contains, "batch 2")
 	c.Assert(stderr, qt.Not(qt.Contains), "Nothing to do.")
 }
+
+func TestAtlasScript_QueryRefusesReturning(t *testing.T) {
+	c := qt.New(t)
+	url, file := scriptFixture(c, `script "query" "report" {
+ query "rows" { sql = "DELETE FROM users RETURNING id" }
+}`)
+	_, stderr, code := runScript(c, "script", "query", "--url", url, "--file", file, "--quiet")
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(stderr, qt.Contains, "read-only SELECT")
+}

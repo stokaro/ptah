@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	mssql "github.com/microsoft/go-mssqldb"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 )
@@ -402,4 +403,44 @@ func TestPlanUpRetry_ReadNoRow(t *testing.T) {
 	unread, err := legacy.planUpRetry(context.Background(), migration)
 	c.Assert(err, qt.IsNil)
 	c.Assert(unread.readNoRow, qt.IsFalse)
+}
+
+type lostCommitReply struct {
+	catalog.SchemaTransaction
+}
+
+func (tx lostCommitReply) Commit() error {
+	if err := tx.SchemaTransaction.Commit(); err != nil {
+		return err
+	}
+	return errors.New("commit reply lost")
+}
+
+func TestCommitReplyReadback(t *testing.T) {
+	for _, format := range []RevisionTableFormat{RevisionTableFormatPtah, RevisionTableFormatAtlas} {
+		t.Run(string(format), func(t *testing.T) {
+			c := qt.New(t)
+			m := claimMigrator(c, format)
+			execOn(c, m, "CREATE TABLE repairs (id INTEGER)")
+			migration := m.migrationByVersion(1)
+			started := time.Now()
+			c.Assert(m.beginMigrationRevisionOn(c.Context(), m.conn, migration, started, upRetryPlan{resumeFrom: 1}), qt.IsNil)
+			tx, err := m.conn.SchemaWriter().BeginTransaction(c.Context())
+			c.Assert(err, qt.IsNil)
+			session := m.conn.WithExecutor(tx)
+			_, err = session.ExecContext(c.Context(), "INSERT INTO repairs VALUES (1)")
+			c.Assert(err, qt.IsNil)
+			c.Assert(m.completeMigrationRevisionOn(c.Context(), session, migration, started), qt.IsNil)
+			failure := m.commitMigrationTransaction(lostCommitReply{tx}, migration.body(MigrationDirectionUp))
+			c.Assert(failure, qt.ErrorMatches, "(?s)commit reply lost.*")
+			resolved, err := m.resolveCommitError(c.Context(), migration, MigrationDirectionUp, failure)
+			c.Assert(resolved, qt.IsTrue)
+			c.Assert(err, qt.IsNil)
+			c.Assert(m.markUncertainCommit(c.Context(), migration), qt.IsNil)
+			c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
+			var count int
+			c.Assert(m.conn.QueryRow("SELECT COUNT(*) FROM repairs").Scan(&count), qt.IsNil)
+			c.Assert(count, qt.Equals, 1)
+		})
+	}
 }

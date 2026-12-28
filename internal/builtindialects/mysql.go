@@ -455,7 +455,7 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
 
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
-		Create: createRevisions + " DEFAULT CHARSET=utf8mb4",
+		Create: revisionDDL("LONGTEXT") + " DEFAULT CHARSET=utf8mb4",
 		CreateAtlas: `CREATE TABLE IF NOT EXISTS {table} (
     version VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
     description TEXT NOT NULL,
@@ -464,8 +464,8 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
     total BIGINT NOT NULL DEFAULT 0,
     executed_at TIMESTAMP NOT NULL,
     execution_time BIGINT NOT NULL,
-    error TEXT NULL,
-    error_stmt TEXT NULL,
+    error LONGTEXT NULL,
+    error_stmt LONGTEXT NULL,
     hash VARCHAR(255) NOT NULL,
     partial_hashes JSON NULL,
     operator_version VARCHAR(255) NOT NULL

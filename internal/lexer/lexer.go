@@ -1328,3 +1328,12 @@ func (l *Lexer) scanAlternativeQuote() Token {
 	}
 	return l.emit(TokenString)
 }
+
+// Err reports a provider scan failure. Readers that enforce directives must
+// distinguish a failed scan from a file without directives.
+func (l *Lexer) Err() error {
+	if reader, ok := l.own.(interface{ Err() error }); ok {
+		return reader.Err()
+	}
+	return nil
+}

@@ -1,16 +1,19 @@
 package atlasschema_test
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/devlock"
 	"ptah.run/migration/migrator"
 )
 
@@ -419,4 +422,22 @@ func TestSimulateOnDev_RefusesADevDatabaseThatHoldsAView(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `connected database is not clean: found view "sim_stale"; .*`)
 	c.Assert(sqliteObjectCount(c, devPath, "sim_stale"), qt.Equals, 1)
 	c.Assert(sqliteTableExists(c, devPath, "sim_existing"), qt.IsFalse)
+}
+
+func TestSimulateOnDevWaitsForRealmLock(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	target, dev := filepath.Join(dir, "target.db"), filepath.Join(dir, "dev.db")
+	plan := prepareSimulationPlan(c, target)
+	owner := connectSQLite(c, dev)
+	defer dbschema.CloseAndWarn(owner)
+	lock, err := devlock.Acquire(c.Context(), owner, 0)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(lock.Release(), qt.IsNil) }()
+	ctx, cancel := context.WithTimeout(c.Context(), 300*time.Millisecond)
+	defer cancel()
+	err = plan.SimulateOnDev(ctx, atlasschema.SimulateOptions{DevURL: atlasurl.SQLiteURLFromPath(dev), TargetURL: atlasurl.SQLiteURLFromPath(target)})
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	c.Assert(err, qt.ErrorMatches, "(?s).*dev database realm lock.*")
+	c.Assert(sqliteTableExists(c, dev, "sim_existing"), qt.IsFalse)
 }

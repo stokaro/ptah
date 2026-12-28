@@ -2,6 +2,7 @@ package clickhousereplay
 
 import (
 	"strings"
+	"sync"
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
@@ -43,26 +44,20 @@ var localTableFunctions = map[string]bool{
 // so on every run the guard refuses it while the session bounds a limit a mode
 // cuts ([refuseRemoteRead]).
 //
-// externalTableFunctions are the other table functions of 26.11 and 24.10,
-// lower-cased: object storage, file systems, other servers and databases,
-// programs, and the few whose reach the guard has not measured (eval,
-// obfuscate and traceView). The *Cluster forms read on every node of a
-// cluster.
-var externalTableFunctions = map[string]bool{
-	"arrowflight": true, "azureblobstorage": true, "azureblobstoragecluster": true, "bigquery": true,
-	"cluster": true, "clusterallreplicas": true, "cosn": true, "deltalake": true, "deltalakeazure": true,
-	"deltalakeazurecluster": true, "deltalakecluster": true, "deltalakelocal": true, "deltalakes3": true,
-	"deltalakes3cluster": true, "elasticsearch": true, "eval": true, "executable": true, "file": true,
-	"filecluster": true, "filesystem": true, "gcs": true, "hdfs": true, "hdfscluster": true, "hive": true,
-	"hudi": true, "hudicluster": true, "iceberg": true, "icebergazure": true, "icebergazurecluster": true,
-	"icebergcluster": true, "iceberghdfs": true, "iceberghdfscluster": true, "iceberglocal": true,
-	"iceberglocalcluster": true, "icebergs3": true, "icebergs3cluster": true, "jdbc": true, "mongodb": true,
-	"mysql": true, "obfuscate": true, "odbc": true, "oss": true, "paimon": true, "paimonazure": true,
-	"paimonazurecluster": true, "paimoncluster": true, "paimonhdfs": true, "paimonhdfscluster": true,
-	"paimonlocal": true, "paimons3": true, "paimons3cluster": true, "postgresql": true, "redis": true,
-	"remote": true, "remotesecure": true, "s3": true, "s3cluster": true, "sqlite": true, "traceview": true,
-	"url": true, "urlcluster": true, "ytsaurus": true,
-}
+// The descriptor owns the measured names for both assertions and replay.
+// Assertions also reject input and fuzzJSON. These are local sources that
+// replay accepts, so keep its explicit local classification.
+var externalTableFunctions = sync.OnceValue(func() map[string]bool {
+	described, _ := platform.Lookup(platform.ClickHouse)
+	external := make(map[string]bool)
+	for _, name := range described.Reach.TableFunctions.Names {
+		lower := strings.ToLower(name)
+		if !localTableFunctions[lower] {
+			external[lower] = true
+		}
+	}
+	return external
+})
 
 // externalTableFunction names the first table function call in tokens that
 // reaches outside the server, or returns "" when none does. A name is read as
@@ -92,7 +87,7 @@ var externalTableFunctions = map[string]bool{
 // in any other format are data.
 func externalTableFunction(tokens []lexer.Token) string {
 	return tableFunctionCall(tokens, func(lower string, inTableExpression bool) bool {
-		return externalTableFunctions[lower] || !localTableFunctions[lower] && inTableExpression
+		return externalTableFunctions()[lower] || !localTableFunctions[lower] && inTableExpression
 	})
 }
 

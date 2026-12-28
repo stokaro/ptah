@@ -127,7 +127,7 @@ func RehearsePlanStatements(
 	statements []string,
 	desired *schemamodel.Database,
 	opts PlanRehearsalOptions,
-) error {
+) (resultErr error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return err
 	}
@@ -184,6 +184,8 @@ func RehearsePlanStatements(
 	devConn := dev.conn
 	// Registered before the close so it runs after it: a provisioned container
 	// is removed only once the connection to it is gone.
+	ctx = dev.guarded
+	defer func() { resultErr = dev.finish(resultErr) }()
 	defer dev.release()
 	defer dbschema.CloseAndWarn(devConn)
 	// Registered after the close so it runs before it, and after the

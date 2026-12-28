@@ -11,14 +11,15 @@ import (
 	"github.com/hashicorp/hcl/v2"
 
 	"ptah.run/internal/connector"
+	"ptah.run/migration/migrator"
 )
 
 // Querier is the read half of a database connection.
 //
 // An interface rather than the connection type, because a query script needs
 // nothing else and a narrow dependency is what lets the executor be tested
-// without a server. It is also the boundary that keeps this file read-only:
-// there is no Exec here, so a query script cannot change data even by mistake.
+// without a server. QueryContext accepts writes too. The caller must supply
+// an isolated read-only session as well as validating the statement.
 type Querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
@@ -48,6 +49,11 @@ type Driver interface {
 
 // RunOptions configures a run.
 type RunOptions struct {
+	// Dialect and ServerVersion select the query and rollback rules.
+	Dialect       string
+	ServerVersion string
+	// ProviderReadOnly delegates query validation to a provider's read-only handle.
+	ProviderReadOnly bool
 	// Report receives the per-step report. Nil discards it, which is --quiet.
 	Report io.Writer
 	// Out receives the script's product -- the rows a query step returned.
@@ -103,6 +109,11 @@ func RunQuery(ctx context.Context, db Querier, script Script, opts RunOptions) (
 				step.Range.Filename, step.Range.Start.Line, step.Message)
 			continue
 		case StepQuery:
+			if !opts.ProviderReadOnly {
+				if err := migrator.ValidateReadOnlyQuery(step.SQL, opts.Dialect, opts.ServerVersion); err != nil {
+					return nil, fmt.Errorf("query %q (%s:%d): %w", step.Name, step.Range.Filename, step.Range.Start.Line, err)
+				}
+			}
 			result, err := runQueryStep(ctx, db, step, opts, now, constantContext())
 			if err != nil {
 				return nil, err

@@ -2,9 +2,13 @@ package migrator
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/migration/migrationfile"
@@ -83,8 +87,67 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	evidence := m.rollbackEvidence(ctx, transaction, nil, sqlText, bodyFinished)
 	if err := m.commitMigrationTransaction(tx, migration.body(run.direction)); err != nil {
 		failure := migrationFailureAfterCommit(migration.Version, err, tx)
+		if _, confirmed := migrationTransactionRollbackVersion(failure); !confirmed && m.services().CommitWitness {
+			if resolved, result := m.resolveCommitError(ctx, migration, run.direction, failure); resolved {
+				return result
+			}
+		}
 		return fail(m.withRollbackSurvivors(ctx, failure, evidence), fmt.Sprintf("failed to commit transaction for migration %d", m.versionText(migration.Version)))
 	}
 	m.logger.Info(run.success, "version", m.logVersion(migration.Version), "description", migration.Description)
 	return nil
+}
+
+// resolveCommitError returns false only when it is safe to record a
+// failed revision. A read error must keep the original checkpoint.
+func (m *Migrator) resolveCommitError(ctx context.Context, migration *Migration, direction MigrationDirection, failure error) (bool, error) {
+	committed, readErr := m.transactionCommitted(ctx, migration, direction)
+	if readErr != nil {
+		return true, newFailedMigrationError(migration, errors.Join(failure, fmt.Errorf("%w: cannot confirm transaction outcome from the revision: %w", ptaherr.ErrOutcomeUnknown, readErr)))
+	}
+	if !committed {
+		return false, nil
+	}
+	m.logger.Warn("Migration transaction committed despite a lost commit reply", "version", m.logVersion(migration.Version), "direction", direction)
+	return true, nil
+}
+
+// transactionCommitted reads through the metadata pool, outside the body
+// session whose commit failed. FOR UPDATE waits for the server to finish
+// that commit before returning a pending row. An up transaction completes
+// its revision and a down transaction removes it.
+func (m *Migrator) transactionCommitted(ctx context.Context, migration *Migration, direction MigrationDirection) (bool, error) {
+	readCtx, cancel := durableRevisionWriteContext(ctx)
+	defer cancel()
+	query := m.getRevisionSQL()
+	if m.revisionTable().RowLock == "for-update" {
+		query += " FOR UPDATE"
+	}
+	key := m.migrationRevisionVersionArg(migration)
+	row, err := m.scanRevisionRow(m.conn.QueryRowContext(readCtx, sqlutil.Rebind(m.connectionDialect(), query), key))
+	if direction == MigrationDirectionDown {
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	if err != nil {
+		return false, errors.Join(err, m.markUncertainCommit(ctx, migration))
+	}
+	return row.State == migrationStateApplied, nil
+}
+
+// markUncertainCommit cannot overwrite the applied row even if the server
+// finishes the commit after the read times out.
+func (m *Migrator) markUncertainCommit(ctx context.Context, migration *Migration) error {
+	writeCtx, cancel := durableRevisionWriteContext(ctx)
+	defer cancel()
+	dialect := m.connectionDialect()
+	query := revisionUpdateSQL(dialect, m.qualifiedMigrationsTable(), "error = ?")
+	if m.revisionTableFormat.isAtlas() {
+		query += " AND " + atlasDirtyRevisionPredicateFor(dialect)
+	} else {
+		query += " AND state = 'pending'"
+	}
+	return executeSQLOn(writeCtx, m.conn, sqlutil.Rebind(dialect, query), unknownCommitOutcomeError, m.migrationRevisionVersionArg(migration))
 }

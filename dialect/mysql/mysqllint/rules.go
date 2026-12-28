@@ -200,8 +200,7 @@ func inlineReferenceElement(w []string, start, end int) bool {
 
 func scanAddColumnInlineReference(w []string) bool {
 	for _, i := range lintkit.ClauseStarts(w) {
-		start, end, ok := lintkit.AddColumnClause(w, i)
-		if ok && slices.Contains(w[start:end], "REFERENCES") {
+		if lintkit.InlineConstraints(w, i).References {
 			return true
 		}
 	}
@@ -209,7 +208,10 @@ func scanAddColumnInlineReference(w []string) bool {
 }
 
 func scanAddCheckConstraint(w []string) bool {
-	return lintkit.AnyAlterClause(w, lintkit.AddsCheckConstraint)
+	return lintkit.AnyAlterClause(w, func(clause []string) bool {
+		inline := lintkit.InlineConstraints(clause, 0)
+		return inline.DefaultValue && inline.Check || lintkit.AddsCheckConstraint(clause)
+	})
 }
 
 func scanAddForeignKey(w []string) bool {

@@ -34,6 +34,10 @@ type Literals struct {
 
 // ManagedData states how an engine's managed rows are compared and changed.
 type ManagedData struct {
+	// OverrideSystemValue permits explicit ALWAYS identity values with
+	// OVERRIDING SYSTEM VALUE on an INSERT.
+	OverrideSystemValue bool `json:"override_system_value,omitempty"`
+
 	// AlterTableUpdate writes a row change as `ALTER TABLE ... UPDATE`, the
 	// engine's mutation, rather than as an UPDATE statement.
 	AlterTableUpdate bool `json:"alter_table_update,omitempty"`

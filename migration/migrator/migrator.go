@@ -75,6 +75,10 @@ type MigrationStatus struct {
 	// migration operations refuse to continue until the row is repaired; see
 	// [Migrator.RepairMigration].
 	DirtyRevision *MigrationRevision `json:"dirty_revision,omitempty"`
+	// RunningRevision is a pending revision observed with the migration lock held.
+	RunningRevision *MigrationRevision `json:"running_revision,omitempty"`
+	// UnconfirmedRevision is a pending revision whose lock could not be checked.
+	UnconfirmedRevision *MigrationRevision `json:"unconfirmed_revision,omitempty"`
 	// ContractVersion is [StatusContractVersion], so a consumer can refuse a
 	// document it does not understand instead of reading the fields it
 	// recognizes out of a shape that means something else.
@@ -1534,6 +1538,12 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 		}
 	}
 
+	if columns := m.services().RevisionErrors; columns != nil {
+		if err := columns.Widen(ctx, m.conn, m.metadataTable(m.migrationsTableName())); err != nil {
+			return fmt.Errorf("failed to widen migration checkpoint columns: %w", err)
+		}
+	}
+
 	// Mark as initialized
 	m.initialized = true
 	m.initializedDryRun = false
@@ -1654,6 +1664,10 @@ func (m *Migrator) inspectDryRunMetadata(ctx context.Context) (available, legacy
 }
 
 func (m *Migrator) ensureMigrationsRevisionColumns(ctx context.Context) error {
+	errorColumn := "TEXT NULL"
+	if columns := m.services().RevisionErrors; columns != nil {
+		errorColumn = columns.Definition()
+	}
 	columns := []struct {
 		name       string
 		definition string
@@ -1661,8 +1675,8 @@ func (m *Migrator) ensureMigrationsRevisionColumns(ctx context.Context) error {
 		{name: "state", definition: "VARCHAR(32) NOT NULL DEFAULT 'applied'"},
 		{name: "applied", definition: "INTEGER NOT NULL DEFAULT 1"},
 		{name: "total", definition: "INTEGER NOT NULL DEFAULT 1"},
-		{name: "error", definition: "TEXT NULL"},
-		{name: "error_stmt", definition: "TEXT NULL"},
+		{name: "error", definition: errorColumn},
+		{name: "error_stmt", definition: errorColumn},
 		{name: "execution_time_ms", definition: "BIGINT NOT NULL DEFAULT 0"},
 		{name: "checksum", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
 	}
@@ -3418,6 +3432,16 @@ func (m *Migrator) runBatchPreMigrationChecks(ctx context.Context, migrations []
 }
 
 func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*Migration) error {
+	if err := m.validateUpBodies(ctx, migrations); err != nil {
+		return err
+	}
+	return m.validateVersionedUpModes(ctx, migrations)
+}
+
+// validateUpBodies enforces the same checks on versioned and repeatable SQL.
+// The latter runs after all versioned work, so a workload drop must take
+// into account everything that runs before it.
+func (m *Migrator) validateUpBodies(ctx context.Context, migrations []*Migration) error {
 	if err := m.refuseUnsplittableMigrations(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
@@ -3430,6 +3454,10 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 	if err := m.refuseWorkloadDropsThatOrphan(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (m *Migrator) validateVersionedUpModes(ctx context.Context, migrations []*Migration) error {
 	if err := m.refuseUpPlacements(migrations); err != nil {
 		return err
 	}

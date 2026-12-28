@@ -264,6 +264,7 @@ func (p *FSMigrationProvider) newRepeatable(identity, name string, data []byte) 
 	}
 	migration := &Migration{
 		Description:     "Repeatable " + identity,
+		repeatablePath:  name,
 		Up:              NoopMigrationFunc,
 		Down:            NoopMigrationFunc,
 		ownTransactions: p.ownTransactions,

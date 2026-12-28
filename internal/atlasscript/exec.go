@@ -12,6 +12,10 @@ import (
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
+
+	"ptah.run/core/sqlutil"
+	"ptah.run/internal/ddltx"
+	"ptah.run/internal/txcontrol"
 )
 
 // Execer is the write half of a database connection: a transaction, or
@@ -52,11 +56,8 @@ type ExecOutcome struct {
 
 // RunExec runs an exec script inside one transaction.
 //
-// Everything or nothing: a step that fails, a condition that does not hold, or
-// an expect_rows that is not met rolls the whole script back. A data operation
-// that half-ran is the outcome this shape exists to prevent -- it leaves a
-// database in a state no script describes, and the report would say which steps
-// succeeded without saying that the rest did not (stokaro/ptah#1017).
+// A failed script attempts rollback. Engines that can retain changes
+// report each attempted step so the operator can check it before retrying.
 func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions) ([]ExecOutcome, error) {
 	if script.Kind != KindExec {
 		return nil, fmt.Errorf(
@@ -82,7 +83,6 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 
 	outcomes, err := runExecSteps(ctx, tx, script, opts, now, constantContext())
 	if err != nil {
-		reportf(opts.Report, "-- tx rollback\n")
 		return nil, err
 	}
 
@@ -97,23 +97,23 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 // runExecSteps runs a script's steps in order. evaluation is what their args
 // read: nothing in an exec script, and the page in a loop's do body.
 func runExecSteps(
-	ctx context.Context, tx Execer, script Script, opts RunOptions, now func() time.Time,
+	ctx context.Context, tx *sql.Tx, script Script, opts RunOptions, now func() time.Time,
 	evaluation *hcl.EvalContext,
 ) ([]ExecOutcome, error) {
 	outcomes := make([]ExecOutcome, 0, len(script.Steps))
-	for _, step := range script.Steps {
+	for index, step := range script.Steps {
 		switch step.Kind {
 		case StepOutput:
 			reportf(opts.Report, "-- output (%s:%d): %s\n",
 				step.Range.Filename, step.Range.Start.Line, step.Message)
 		case StepCondition:
 			if err := runCondition(ctx, tx, step, opts, evaluation); err != nil {
-				return nil, err
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
 			}
 		case StepExec:
 			outcome, err := runExecStep(ctx, tx, step, opts, now, evaluation)
 			if err != nil {
-				return nil, err
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
 			}
 			outcomes = append(outcomes, outcome)
 		case StepQuery:
@@ -121,7 +121,7 @@ func runExecSteps(
 			// report on. It runs, and its rows go to the product like a query
 			// script's do.
 			if _, err := runQueryStep(ctx, tx, step, opts, now, evaluation); err != nil {
-				return nil, err
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
 			}
 		}
 	}
@@ -274,4 +274,38 @@ func describeAffected(affected int64) string {
 		return "row count not reported"
 	}
 	return fmt.Sprintf("%d rows affected", affected)
+}
+
+// A successful driver rollback says nothing about implicit commits or a
+// statement that ended the transaction. Include the failing step because
+// expect_rows is checked only after execution.
+func failedSteps(tx *sql.Tx, attempted []Step, opts RunOptions, cause error) error {
+	rollbackErr := tx.Rollback()
+	uncertain := rollbackErr != nil || opts.Dialect != "" && ddltx.ClassOf(opts.Dialect) != ddltx.Transactional
+	var names []string
+	for _, step := range attempted {
+		if step.Kind == StepOutput {
+			continue
+		}
+		names = append(names, fmt.Sprintf("%s %q", step.Kind, step.Name))
+		for _, statement := range sqlutil.SplitSQLStatementsForDialect(step.SQL, opts.Dialect) {
+			if txcontrol.Controls(statement, opts.Dialect) {
+				uncertain = true
+			}
+		}
+	}
+	if !uncertain {
+		reportf(opts.Report, "-- tx rollback\n")
+		return cause
+	}
+	if rollbackErr != nil {
+		cause = errors.Join(cause, fmt.Errorf("rollback failed: %w", rollbackErr))
+	}
+	warning := fmt.Sprintf("changes may remain from %s. Check these steps before retrying", strings.Join(names, ", "))
+	reportf(opts.Report, "-- %s\n", warning)
+	// A condition failure with possible changes must not print "Nothing to do."
+	if errors.Is(cause, ErrConditionFalse) {
+		return fmt.Errorf("%v. %s", cause, warning)
+	}
+	return fmt.Errorf("%w. %s", cause, warning)
 }

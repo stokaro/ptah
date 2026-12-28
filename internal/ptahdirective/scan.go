@@ -72,8 +72,11 @@ func Markers(sql string, options lexer.Options) iter.Seq[Marker] {
 // directive", so the `+ptah` and `atlas:` families answer the position question
 // against one scan of the file rather than two hand-rolled line loops.
 func LineComments(sql string, options lexer.Options) iter.Seq[LineComment] {
+	return func(yield func(LineComment) bool) { lineComments(sql, lexer.NewLexerWithOptions(sql, options))(yield) }
+}
+
+func lineComments(sql string, lexr *lexer.Lexer) iter.Seq[LineComment] {
 	return func(yield func(LineComment) bool) {
-		lexr := lexer.NewLexerWithOptions(sql, options)
 		for {
 			tok := lexr.NextToken()
 			if tok.Type == lexer.TokenEOF {
@@ -173,8 +176,27 @@ func keepMarkers(candidates []marker, present map[marker]struct{}) []marker {
 }
 
 func scan(sql string, options lexer.Options) []marker {
+	return readMarkers(sql, lexer.NewLexerWithOptions(sql, options))
+}
+
+// ReadBodies returns the directives from one scan, or the provider's error.
+// A guard must never interpret an unavailable scan as an empty list.
+func ReadBodies(sql string, options lexer.Options) ([]string, error) {
+	lexr := lexer.NewLexerWithOptions(sql, options)
+	markers := readMarkers(sql, lexr)
+	if err := lexr.Err(); err != nil {
+		return nil, err
+	}
+	bodies := make([]string, 0, len(markers))
+	for _, found := range markers {
+		bodies = append(bodies, found.body)
+	}
+	return bodies, nil
+}
+
+func readMarkers(sql string, lexr *lexer.Lexer) []marker {
 	var markers []marker
-	for comment := range LineComments(sql, options) {
+	for comment := range lineComments(sql, lexr) {
 		body := strings.TrimPrefix(comment.Text, "--")
 		body, ok := strings.CutPrefix(strings.TrimSpace(body), prefix)
 		if !ok || (body != "" && body[0] != ' ' && body[0] != '\t') {
