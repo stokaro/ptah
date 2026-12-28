@@ -138,6 +138,10 @@ serves a version the primary does not hold, and never hides a configuration
 error.
 Every layer is checked against its digest, whichever store served it.
 
+With a backup available, Ptah waits up to 30 seconds for a response from
+each store. It shortens this wait when needed to leave time for the other
+stores. A shorter caller deadline or a cancellation stops the whole pull.
+
 A backup is opened only when a pull reaches it, so a backup the machine has no
 credential for does not fail a pull the primary serves. A push opens every
 backup before it writes anything.

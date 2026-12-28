@@ -131,6 +131,7 @@ func (l Limits) normalized() Limits {
 
 // PushOptions describes an OCI artifact to create.
 type PushOptions struct {
+	progress       func()
 	ArtifactType   string
 	LayerMediaType string
 	// LayerMediaTypes names the media type of individual files by path, for an
@@ -151,6 +152,7 @@ type PushOptions struct {
 
 // PullOptions constrains the artifact accepted from a registry.
 type PullOptions struct {
+	progress              func()
 	ExpectedArtifactTypes []string
 	LayerMediaType        string
 	// AcceptedLayerMediaTypes is the whole set a multi-layer artifact admits.
@@ -237,7 +239,7 @@ func PushTo(ctx context.Context, target oras.Target, fsys fs.FS, opts PushOption
 	}
 	tags = moveTagLast(tags, DefaultTag)
 
-	layers, err := pushFileLayers(ctx, target, fsys, opts.LayerMediaType, opts.LayerMediaTypes, opts.Limits)
+	layers, err := pushFileLayers(ctx, target, fsys, opts.LayerMediaType, opts.LayerMediaTypes, opts.Limits, opts.progress)
 	if err != nil {
 		return PushResult{}, err
 	}
@@ -301,7 +303,7 @@ func PullFrom(ctx context.Context, target oras.ReadOnlyTarget, selector string, 
 	if len(accepted) == 0 {
 		accepted = acceptedLayerMediaTypes(opts.LayerMediaType, manifest.ArtifactType)
 	}
-	files, err := fetchFileLayers(ctx, target, manifest.Layers, accepted, opts.Limits)
+	files, err := fetchFileLayers(ctx, target, manifest.Layers, accepted, opts.Limits, opts.progress)
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -384,6 +386,7 @@ func pushFileLayers(
 	mediaType string,
 	mediaTypes map[string]string,
 	limits Limits,
+	progress layerProgress,
 ) ([]ocispec.Descriptor, error) {
 	var layers []ocispec.Descriptor
 	var total int64
@@ -431,11 +434,11 @@ func pushFileLayers(
 		}
 		layer := content.NewDescriptorFromBytes(fileMediaType, contents)
 		layer.Annotations = map[string]string{ocispec.AnnotationTitle: name}
-		if err := target.Push(ctx, layer, bytes.NewReader(contents)); err != nil &&
-			!errors.Is(err, errdef.ErrAlreadyExists) {
+		if err := pushMissingLayer(ctx, target, layer, contents); err != nil {
 			return fmt.Errorf("push artifact file %q: %w", name, err)
 		}
 		layers = append(layers, layer)
+		progress.record()
 		return nil
 	})
 	if err != nil {
@@ -490,6 +493,7 @@ func fetchFileLayers(
 	layers []ocispec.Descriptor,
 	accepted []string,
 	limits Limits,
+	progress layerProgress,
 ) (map[string][]byte, error) {
 	if len(layers) > limits.Files {
 		return nil, fmt.Errorf("%w: manifest contains %d files, maximum is %d", ErrArtifactLimit, len(layers), limits.Files)
@@ -522,6 +526,7 @@ func fetchFileLayers(
 			return nil, fmt.Errorf("fetch artifact file %q: %w", name, err)
 		}
 		files[name] = contents
+		progress.record()
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("artifact must contain at least one file")
@@ -642,4 +647,24 @@ func acceptedLayerMediaTypes(requested, artifactType string) []string {
 		return []string{FileMediaType, mediaType}
 	}
 	return []string{FileMediaType}
+}
+
+type layerProgress func()
+
+func (p layerProgress) record() {
+	if p != nil {
+		p()
+	}
+}
+
+func pushMissingLayer(ctx context.Context, target oras.Target, layer ocispec.Descriptor, contents []byte) error {
+	exists, err := target.Exists(ctx, layer)
+	if err != nil || exists {
+		return err
+	}
+	err = target.Push(ctx, layer, bytes.NewReader(contents))
+	if errors.Is(err, errdef.ErrAlreadyExists) {
+		return nil
+	}
+	return err
 }

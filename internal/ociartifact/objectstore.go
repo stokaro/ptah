@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
@@ -157,7 +158,9 @@ func (c *Client) withBackups(ctx context.Context, primary copyEndpoint, use back
 		backups = append(backups, artifactstore.Store{Name: name, Target: target})
 	}
 	mirrored := primary
-	mirrored.target = artifactstore.NewMirror(artifactstore.Store{Name: primary.display, Target: primary.target}, backups...)
+	mirror := artifactstore.NewMirror(artifactstore.Store{Name: primary.display, Target: primary.target}, backups...)
+	mirror.AttemptTimeout = min(defaultResponseHeaderTimeout, c.options.OperationTimeout/time.Duration(len(backups)+1))
+	mirrored.target = mirror
 	return mirrored, nil
 }
 

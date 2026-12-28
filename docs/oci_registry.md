@@ -66,6 +66,12 @@ one fact the other verbs cannot show. See
 [Referrer discovery guarantees](#referrer-discovery-guarantees) for what the
 `durable-tag` value means for clients other than Ptah.
 
+On push, Ptah checks each file by digest and skips blobs the destination
+already holds. Retry an interrupted push with the same files to send only
+the missing blobs. Push and pull allow two minutes per step. Each completed
+file starts a fresh interval. A deadline set by the caller still applies to
+the entire transfer.
+
 ## Promotion
 
 `build -> staging -> production` does not need a rebuild, and should not have

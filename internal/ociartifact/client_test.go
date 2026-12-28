@@ -1,17 +1,21 @@
 package ociartifact_test
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/ociregistrytest"
 	"ptah.run/internal/testutils"
 )
 
@@ -89,4 +93,69 @@ func registryHost(c *qt.C, rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	c.Assert(err, qt.IsNil)
 	return parsed.Host
+}
+
+func TestPullFromASilentPrimary(t *testing.T) {
+	c := qt.New(t)
+	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	c.Cleanup(primary.Close)
+	backup := ociregistrytest.Start(c, "team/app")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+	pushed, err := client.Push(c.Context(), backup.Reference("prod"), fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}, ociartifact.PushOptions{ArtifactType: releaseTestArtifactType})
+	c.Assert(err, qt.IsNil)
+	reader, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, OperationTimeout: 2 * time.Second, Backups: []string{"oci://" + backup.Host() + "/team/app"}})
+	c.Assert(err, qt.IsNil)
+	ref := "oci://" + registryHost(c, primary.URL) + "/team/app:prod"
+
+	pulled, err := reader.Pull(c.Context(), ref, ociartifact.PullOptions{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(pulled.Descriptor.Digest, qt.Equals, pushed.Descriptor.Digest)
+	c.Assert(pulled.Backup, qt.Equals, backup.Reference("prod"))
+}
+
+func TestPullHonorsAnEarlierCallerDeadline(t *testing.T) {
+	c := qt.New(t)
+	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	c.Cleanup(primary.Close)
+	backup := ociregistrytest.Start(c, "team/app")
+	reader, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, Backups: []string{"oci://" + backup.Host() + "/team/app"}})
+	c.Assert(err, qt.IsNil)
+	ctx, cancel := context.WithTimeout(c.Context(), 200*time.Millisecond)
+	defer cancel()
+
+	_, err = reader.Pull(ctx, "oci://"+registryHost(c, primary.URL)+"/team/app:prod", ociartifact.PullOptions{})
+
+	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+	c.Assert(backup.Requests(), qt.Equals, int64(0))
+}
+
+func TestTransferRenewsTimeoutAndReusesLayers(t *testing.T) {
+	c := qt.New(t)
+	registry := ociregistrytest.Start(c, "team/app")
+	registry.DelayBlobs(90 * time.Millisecond)
+	ref := registry.Reference("dev")
+	files := fstest.MapFS{}
+	for i := range 12 {
+		files[fmt.Sprintf("%02d.sql", i)] = &fstest.MapFile{Data: fmt.Appendf(nil, "SELECT %d", i)}
+	}
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, OperationTimeout: time.Second})
+	c.Assert(err, qt.IsNil)
+	options := ociartifact.PushOptions{ArtifactType: releaseTestArtifactType}
+
+	first, err := client.Push(c.Context(), ref, files, options)
+	c.Assert(err, qt.IsNil)
+	uploaded := registry.Uploads()
+	c.Assert(uploaded >= int64(len(files)), qt.IsTrue)
+	_, err = client.Push(c.Context(), ref, files, options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(registry.Uploads(), qt.Equals, uploaded)
+	pulled, err := client.Pull(c.Context(), ref, ociartifact.PullOptions{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(pulled.Descriptor.Digest, qt.Equals, first.Descriptor.Digest)
 }

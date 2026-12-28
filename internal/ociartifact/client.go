@@ -130,7 +130,8 @@ func Pull(ctx context.Context, rawRef string, opts PullOptions) (Artifact, error
 
 // Push stores fsys using this client's transport and credentials.
 func (c *Client) Push(ctx context.Context, rawRef string, fsys fs.FS, opts PushOptions) (PushResult, error) {
-	ctx, cancel := c.operationContext(ctx)
+	ctx, progress, cancel := c.transferContext(ctx)
+	opts.progress = progress
 	defer cancel()
 
 	// The same resolution the copy verb uses, for the reason stated at
@@ -163,7 +164,8 @@ func (c *Client) Push(ctx context.Context, rawRef string, fsys fs.FS, opts PushO
 
 // Pull retrieves an artifact using this client's transport and credentials.
 func (c *Client) Pull(ctx context.Context, rawRef string, opts PullOptions) (Artifact, error) {
-	ctx, cancel := c.operationContext(ctx)
+	ctx, progress, cancel := c.transferContext(ctx)
+	opts.progress = progress
 	defer cancel()
 
 	// A layout is readable here for the same reason it is writable above.
@@ -265,4 +267,13 @@ func mergeLimits(specific, fallback Limits) Limits {
 		return fallback
 	}
 	return specific.normalized()
+}
+
+// transferContext limits the time between completed layers. A parent
+// deadline still bounds the entire command, including all retries.
+func (c *Client) transferContext(parent context.Context) (context.Context, func(), context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(parent)
+	limit := c.options.OperationTimeout
+	timer := time.AfterFunc(limit, func() { cancel(context.DeadlineExceeded) })
+	return ctx, func() { timer.Reset(limit) }, func() { timer.Stop(); cancel(nil) }
 }
