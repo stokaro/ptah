@@ -368,3 +368,60 @@ func TestDeclaredRule_SuppressionIsPerStatementNotPerLine(t *testing.T) {
 	// Exactly one: the suppressed statement is silent and the other is not.
 	c.Assert(findings, qt.HasLen, 1)
 }
+
+func TestLoadConfigFS_DeclarationFieldsNeedMatch(t *testing.T) {
+	for _, tt := range []struct {
+		field, value string
+	}{
+		{field: "message", value: "custom message"},
+		{field: "title", value: "name"},
+		{field: "dialects", value: "[postgres]"},
+		{field: "applies-to-down", value: "false"},
+	} {
+		t.Run(tt.field, func(t *testing.T) {
+			c := qt.New(t)
+			fsys := fstest.MapFS{lint.ConfigFileName: {Data: []byte("rules:\n  destructive/drop-table:\n    " + tt.field + ": " + tt.value + "\n")}}
+			_, err := lint.LoadConfigFS(builtintest.Runtime(), fsys, lint.ConfigFileName)
+			c.Assert(err, qt.ErrorMatches, ".*"+tt.field+".*needs match.*")
+		})
+	}
+}
+
+func TestConfig_Options(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		lint.ConfigFileName: {Data: []byte(`dialect: postgres
+server-version: "17"
+online: require
+naming:
+  match: '^[a-z_]+$'
+  severity: error
+complexity:
+  nesting-depth: 3
+disabled-rules: [file-form/file-name]
+rules:
+  destructive/drop-column:
+    severity: warning
+`)},
+		"0000000001_add.up.sql": {Data: []byte("CREATE TABLE BadName (id int);\n")},
+	}
+	cfg, err := lint.LoadConfigFS(builtintest.Runtime(), fsys, lint.ConfigFileName)
+	c.Assert(err, qt.IsNil)
+	opts, err := cfg.Options()
+	c.Assert(err, qt.IsNil)
+	c.Assert(opts.Target.Version, qt.Equals, "17")
+	c.Assert(opts.Dialect, qt.Equals, "postgres")
+	c.Assert(opts.RequireOnline, qt.IsTrue)
+	c.Assert(opts.Complexity, qt.Equals, cfg.Complexity)
+	c.Assert(opts.Disabled, qt.DeepEquals, cfg.DisabledRules)
+	c.Assert(opts.RuleConfigs, qt.DeepEquals, cfg.Rules)
+	findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fsys, opts)
+	c.Assert(err, qt.IsNil)
+	names := findingsFor(findings, "naming/table-name")
+	c.Assert(names, qt.HasLen, 1)
+	c.Assert(names[0].Severity, qt.Equals, lint.SeverityError)
+
+	cfg.Dialect = ""
+	_, err = cfg.Options()
+	c.Assert(err, qt.ErrorMatches, ".*needs a dialect.*")
+}

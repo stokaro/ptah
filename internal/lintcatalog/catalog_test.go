@@ -288,10 +288,8 @@ func TestCommandTableMatchesTheScopesTheCodeDefines(t *testing.T) {
 }
 
 // TestSurfaceColumnMatchesWhatEachProfileReports measures the claim the surface
-// column makes rather than repeating it. rollout/rename is the one rule the
-// compatibility profile does not report -- it classifies a rename as a
-// destructive change instead -- and a rule the catalog calls reachable from
-// both has to appear under both profiles on the same input.
+// column makes. The compatibility profile reports renames and drops as
+// destructive changes. Only the native profile reports rollout hazards.
 func TestSurfaceColumnMatchesWhatEachProfileReports(t *testing.T) {
 	c := qt.New(t)
 
@@ -308,17 +306,31 @@ func TestSurfaceColumnMatchesWhatEachProfileReports(t *testing.T) {
 	c.Assert(compat, qt.Contains, "destructive/drop-table")
 
 	dropped := map[string]string{
-		"0000000001_drop.up.sql":   "DROP TABLE users;",
+		"0000000001_drop.up.sql":   "DROP TABLE users; ALTER TABLE accounts DROP COLUMN email;",
 		"0000000001_drop.down.sql": "CREATE TABLE users (id INTEGER);",
 	}
-	c.Assert(findingCodes(c, dropped, lint.CompatibilityProfileNative), qt.Contains, "destructive/drop-table")
-	c.Assert(findingCodes(c, dropped, lint.CompatibilityProfileAtlas), qt.Contains, "destructive/drop-table")
+	nativeDrops := findingCodes(c, dropped, lint.CompatibilityProfileNative)
+	compatDrops := findingCodes(c, dropped, lint.CompatibilityProfileAtlas)
+	c.Assert(nativeDrops, qt.Contains, "rollout/drop-table")
+	c.Assert(nativeDrops, qt.Contains, "rollout/drop-column")
+	c.Assert(compatDrops, qt.Contains, "destructive/drop-table")
+	c.Assert(compatDrops, qt.Contains, "destructive/drop-column")
 
 	entries, err := lintcatalog.Entries()
 	c.Assert(err, qt.IsNil)
+	surfaces := make(map[string]lintcatalog.Entry)
 	var nativeOnly []string
 	for _, entry := range entries {
+		surfaces[entry.Name] = entry
 		nativeOnly = append(nativeOnly, entry.Name+"="+entry.SurfaceLabel())
+	}
+	for _, name := range nativeDrops {
+		c.Assert(surfaces[name].Native, qt.IsTrue, qt.Commentf("%s", name))
+		c.Assert(surfaces[name].Compat, qt.Equals, slices.Contains(compatDrops, name), qt.Commentf("%s", name))
+	}
+	for _, name := range compatDrops {
+		c.Assert(surfaces[name].Compat, qt.IsTrue, qt.Commentf("%s", name))
+		c.Assert(surfaces[name].Native, qt.Equals, slices.Contains(nativeDrops, name), qt.Commentf("%s", name))
 	}
 	c.Assert(nativeOnly, qt.Contains, "rollout/rename=native only")
 	c.Assert(nativeOnly, qt.Contains, "destructive/drop-table=both")

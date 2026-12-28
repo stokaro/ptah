@@ -205,3 +205,28 @@ env "local" {
 	c.Assert(rules["GLOBALRULE"].Match, qt.Equals, `contains(statement.words, "DROP")`)
 	c.Assert(rules["GLOBALRULE"].Message, qt.Equals, "global")
 }
+
+func TestParseAtlas_LintDeclarationFieldsNeedMatch(t *testing.T) {
+	for _, tt := range []struct {
+		field, value string
+	}{
+		{field: "message", value: `"custom message"`},
+		{field: "title", value: `"name"`},
+		{field: "dialects", value: `["postgres"]`},
+		{field: "applies_to_down", value: "false"},
+	} {
+		t.Run(tt.field, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := projectconfig.ParseAtlas([]byte(`env "local" {
+  url = "sqlite://app.db"
+  lint {
+    rule "destructive/drop-table" {
+      `+tt.field+" = "+tt.value+`
+    }
+  }
+}
+`), "atlas.hcl", "local")
+			c.Assert(err, qt.ErrorMatches, ".*"+tt.field+".*needs match.*")
+		})
+	}
+}

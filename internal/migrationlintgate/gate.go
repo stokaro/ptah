@@ -83,24 +83,11 @@ func DisabledRules() []string {
 
 // Policy is a validated apply-time lint policy resolved for a live database.
 type Policy struct {
-	dialect string
-	// target is the server the analysis plans against, resolved from the
-	// policy's server-version against the dialect the connection reported.
-	target   lint.Target
-	disabled []string
-	rules    map[string]lint.RuleConfig
+	base lint.Options
 	// blocking are the rule names and categories whose blocking findings
 	// refuse the apply: [ReportedRules] and whatever the policy's gate
 	// section adds.
 	blocking []string
-	// online is the online mode, selected by the policy's `online` key.
-	online bool
-	// naming and complexity are the policy's naming convention and routine
-	// complexity limits. The rules that read them are silent without them,
-	// so a gate that named those rules and dropped these sections would
-	// refuse nothing that `migrations lint` reports at error severity.
-	naming     *lint.NamingConfig
-	complexity *lint.ComplexityConfig
 	// transactionOwner is who opens the transaction each file runs in, as
 	// the apply runs the files.
 	transactionOwner lintext.TransactionOwner
@@ -151,7 +138,7 @@ type Pending struct {
 // so would have gated on a release nobody named, which reads exactly like a
 // gate that planned for the server in front of it.
 func (p Policy) ServerVersionNote() string {
-	return p.target.Note
+	return p.base.Target.Note
 }
 
 // BlockingRules returns the rule names and categories this policy refuses an
@@ -213,16 +200,10 @@ func LoadPolicy(runtime lintext.Runtime, fsys fs.FS, databaseDialect string) (Po
 	if err != nil {
 		return Policy{}, err
 	}
-	policy := Policy{
-		dialect:    databaseDialect,
-		target:     target,
-		disabled:   append(disabled, cfg.DisabledRules...),
-		rules:      cfg.Rules,
-		blocking:   blocking,
-		online:     cfg.RequiresOnline(),
-		naming:     cfg.Naming,
-		complexity: cfg.Complexity,
-	}
+	base := cfg.OptionsForTarget(target)
+	base.Dialect = databaseDialect
+	base.Disabled = append(disabled, base.Disabled...)
+	policy := Policy{base: base, blocking: blocking}
 	if err := validateOnlineDialect(cfg, databaseDialect); err != nil {
 		return Policy{}, err
 	}
@@ -381,21 +362,14 @@ func (p Policy) gatesOn(rule string) bool {
 }
 
 func (p Policy) options(pathPrefix string) lint.Options {
-	return lint.Options{
-		Dialect:            p.dialect,
-		Target:             p.target,
-		Disabled:           p.disabled,
-		PathPrefix:         pathPrefix,
-		RuleConfigs:        p.rules,
-		RequireOnline:      p.online,
-		Naming:             p.naming,
-		Complexity:         p.complexity,
-		TransactionOwner:   p.transactionOwner,
-		DirFormat:          p.dirFormat,
-		MigrationFormats:   p.migrationFormats,
-		AtlasRevisionTable: p.atlasRevisionTable,
-		SessionSchema:      p.sessionSchema,
-	}
+	opts := p.base
+	opts.PathPrefix = pathPrefix
+	opts.TransactionOwner = p.transactionOwner
+	opts.DirFormat = p.dirFormat
+	opts.MigrationFormats = p.migrationFormats
+	opts.AtlasRevisionTable = p.atlasRevisionTable
+	opts.SessionSchema = p.sessionSchema
+	return opts
 }
 
 // WithAtlasRevisionTable returns the policy for an apply that records versions
@@ -454,7 +428,7 @@ func (p Policy) WithTransactionOwner(owner lintext.TransactionOwner) Policy {
 // somebody else's SELECT runs, and the only defense is a lock timeout that
 // turns the wait into a retry.
 func (p Policy) RequiresOnline() bool {
-	return p.online
+	return p.base.RequireOnline
 }
 
 // validateOnlineDialect refuses the online mode on a database the mode has no

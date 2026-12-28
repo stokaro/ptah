@@ -2,7 +2,6 @@ package sqllint
 
 import (
 	"ptah.run/internal/batchflow"
-	"ptah.run/internal/sourcepos"
 )
 
 // RuleBatchControlFlow reports a T-SQL RETURN or GOTO whose effect changes
@@ -18,7 +17,7 @@ const batchControlFlowTitle = "RETURN or GOTO acts on one statement of the batch
 func batchFlowFindings(source Source, opts Options) []Finding {
 	var findings []Finding
 	for _, found := range batchflow.Find(source.SQL, opts.Dialect) {
-		line, column := sourcepos.Locate(source.SQL, found.Offset)
+		line, column := source.locate(found.Offset)
 		findings = append(findings, Finding{
 			Rule:     RuleBatchControlFlow,
 			Title:    batchControlFlowTitle,

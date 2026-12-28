@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"context"
 	"slices"
 
 	"ptah.run/core/lintext"
@@ -221,10 +222,10 @@ func analyzedFiles(files []File) []File {
 // outside one, and never a pass over the file for each of them. A finding on a
 // statement in a carrier names the carrier's index in the file, with the line
 // of the statement.
-func fileFindings(file *File, opts Options, rules []Rule, scope schemaScope) []Finding {
+func fileFindings(ctx context.Context, file *File, opts Options, rules []Rule, scope schemaScope) []Finding {
 	expanded := file.expanded
 	if expanded == nil {
-		return scope.keepFindings(file.scopeExcluded, runRules(file, opts, rules))
+		return scope.keepFindings(file.scopeExcluded, runRules(ctx, file, opts, rules))
 	}
 	var whole, each []Rule
 	for _, rule := range rules {
@@ -234,8 +235,8 @@ func fileFindings(file *File, opts Options, rules []Rule, scope schemaScope) []F
 			each = append(each, rule)
 		}
 	}
-	findings := renumbered(collectFindings(file, opts, whole), expanded.places)
-	judged := collectFindings(&expanded.file, opts, each)
+	findings := renumbered(collectFindings(ctx, file, opts, whole), expanded.places)
+	judged := collectFindings(ctx, &expanded.file, opts, each)
 	reported := make(map[reportedOn]bool)
 	for _, finding := range judged {
 		if finding.Context != nil {
@@ -257,9 +258,9 @@ func fileFindings(file *File, opts Options, rules []Rule, scope schemaScope) []F
 func renumbered(findings []Finding, indexes []int) []Finding {
 	for i := range findings {
 		if findings[i].Context != nil {
-			context := *findings[i].Context
-			context.StatementIndex = indexes[context.StatementIndex]
-			findings[i].Context = &context
+			place := *findings[i].Context
+			place.StatementIndex = indexes[place.StatementIndex]
+			findings[i].Context = &place
 		}
 	}
 	return findings

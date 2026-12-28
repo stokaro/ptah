@@ -277,7 +277,8 @@ func addBackDropStatements(file *File) []int {
 // table, and [laterAdds] keys them once the state says so.
 func addsToTheTableLater(file *File, index int, table string) []constraintRef {
 	var adds []constraintRef
-	for i := index + 1; i < tableBarrier(file, index, table); i++ {
+	end := tableBarrier(file, index, table)
+	for i := index + 1; i < end; i++ {
 		later := &file.Statements[i]
 		if lintkit.IsAlterTable(later.Words) &&
 			lastComponent(lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized) == lastComponent(table) {
@@ -313,7 +314,8 @@ type laterAdd struct {
 func laterAdds(file *File, index int, scope addBackScope, table string) []laterAdd {
 	key := scope.tableKey(table)
 	var adds []laterAdd
-	for i := index + 1; i < tableBarrier(file, index, table); i++ {
+	end := tableBarrier(file, index, table)
+	for i := index + 1; i < end; i++ {
 		later := &file.Statements[i]
 		if !lintkit.IsAlterTable(later.Words) {
 			continue

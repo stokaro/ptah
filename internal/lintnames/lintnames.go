@@ -344,3 +344,13 @@ func ValidateGrammar(selector string) error {
 	}
 	return nil
 }
+
+// ValidateOverrideField refuses declaration fields on a rule override.
+// The Atlas project file spells applies-to-down with underscores.
+func ValidateOverrideField(name, field string) error {
+	switch field {
+	case "title", "message", "dialects", "applies-to-down", "applies_to_down":
+		return fmt.Errorf("lint rule %q: %s needs match to declare a rule", name, field)
+	}
+	return nil
+}

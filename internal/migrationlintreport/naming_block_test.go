@@ -77,3 +77,24 @@ func TestBuild_WithoutANamingBlockTheRulesStaySilent(t *testing.T) {
 	c.Assert(messagesOf(report, "naming/table-name"), qt.HasLen, 0)
 	c.Assert(messagesOf(report, "naming/column-name"), qt.HasLen, 0)
 }
+
+func TestBuild_CombinesDisabledRulesFromBothFilesAndFlags(t *testing.T) {
+	c := qt.New(t)
+	report, err := migrationlintreport.Build(c.Context(), migrationlintreport.Options{
+		Runtime: selectedRuntime(c),
+		Dir:     "unused",
+		FS: fstest.MapFS{
+			"1_drop.sql":                 {Data: []byte("DROP TABLE widgets;\nCREATE INDEX idx_id ON t (id);\n")},
+			migrationlint.ConfigFileName: {Data: []byte("disabled-rules: [rollout/drop-table]\n")},
+		},
+		DirFormat: string(migrationfile.DirFormatAtlas),
+		Disabled:  []string{"locking/create-index"},
+		FailOn:    migrationlintreport.FailOnNone,
+	}, projectconfig.Config{Lint: projectconfig.LintConfig{Dialect: "postgres", DisabledRules: []string{"destructive/drop-table"}}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.DisabledRules, qt.ContentEquals, []string{"destructive/drop-table", "rollout/drop-table", "locking/create-index"})
+	c.Assert(messagesOf(report, "destructive/drop-table"), qt.HasLen, 0)
+	c.Assert(messagesOf(report, "rollout/drop-table"), qt.HasLen, 0)
+	c.Assert(messagesOf(report, "locking/create-index"), qt.HasLen, 0)
+}

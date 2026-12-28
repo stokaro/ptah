@@ -116,3 +116,36 @@ func TestLoadPolicy_GateRefusesARuleNobodyHas(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyze_GateSelectsDeclaredRuleByName(t *testing.T) {
+	c := qt.New(t)
+	fsys := gateFS(`rules:
+  design/no-alter:
+    match: 'statement.words[0] == "ALTER"'
+    message: create a new table
+    severity: error
+gate:
+  rules: [design/no-alter]
+`)
+	findings, err := migrationlintgate.Analyze(c.Context(), builtintest.Runtime(), fsys, migrationlintgate.Pending{Versions: []int64{1}}, "mysql", "")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(gateRules(findings), qt.DeepEquals, []string{"design/no-alter"})
+}
+
+func TestAnalyze_TypeChangesBlockOnlyAtErrorSeverity(t *testing.T) {
+	for _, tt := range []struct {
+		name, policy string
+		want         []string
+	}{
+		{name: "default", policy: "dialect: mysql\n", want: make([]string, 0)},
+		{name: "error", policy: "rules:\n  data-dependent/alter-column-type:\n    severity: error\n", want: []string{"data-dependent/alter-column-type"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			findings, err := migrationlintgate.Analyze(c.Context(), builtintest.Runtime(), gateFS(tt.policy), migrationlintgate.Pending{Versions: []int64{1}}, "mysql", "")
+			c.Assert(err, qt.IsNil)
+			c.Assert(gateRules(findings), qt.DeepEquals, tt.want)
+		})
+	}
+}

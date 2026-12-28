@@ -17,6 +17,7 @@
 package mytype
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -349,13 +350,21 @@ type ChangeSite struct {
 	OldName string
 	NewName string
 	// TypeStart is the word index of the new type.
-	TypeStart int
+	TypeStart    int
+	priorCharset string
+}
+
+// TableCharset returns the table default at the start of this statement.
+// An earlier ALTER on the same table takes precedence over the baseline.
+func (s ChangeSite) TableCharset(baseline string) string {
+	return cmp.Or(s.priorCharset, baseline)
 }
 
 // ChangeSites finds every MODIFY or CHANGE clause of a file's
 // statements that spells a type.
 func ChangeSites(statements []lintext.Statement) []ChangeSite {
 	var sites []ChangeSite
+	charsets := make(map[string]string)
 	for index := range statements {
 		stmt := &statements[index]
 		w := stmt.Words
@@ -363,62 +372,55 @@ func ChangeSites(statements []lintext.Statement) []ChangeSite {
 			continue
 		}
 		table := lintkit.AlterTableReference(w, stmt.SourceWords)
+		before := charsets[table.Normalized]
 		for _, i := range lintkit.ClauseStarts(w) {
-			if i >= len(w) || (w[i] != "MODIFY" && w[i] != "CHANGE") {
+			if target, ok := TableCharsetClause(w, i); ok {
+				charsets[table.Normalized] = target
 				continue
 			}
-			change := w[i] == "CHANGE"
-			j := i + 1
-			if j < len(w) && w[j] == "COLUMN" {
-				j++
+			if site, ok := changeSiteAt(stmt, i); ok {
+				site.Table = table
+				site.Statement = index
+				site.priorCharset = before
+				sites = append(sites, site)
 			}
-			j = lintkit.SkipIfExists(w, j)
-			if j >= len(w) || !lintkit.IdentLike(w[j]) {
-				continue
-			}
-			oldName := lintkit.SourceWordAt(w, stmt.SourceWords, j)
-			newName := oldName
-			j++
-			if change {
-				if j >= len(w) || !lintkit.IdentLike(w[j]) {
-					continue
-				}
-				newName = lintkit.SourceWordAt(w, stmt.SourceWords, j)
-				j++
-			}
-			if _, _, ok := ParseAt(w, j, ""); !ok {
-				continue
-			}
-			sites = append(sites, ChangeSite{
-				Statement: index,
-				Table:     table,
-				OldName:   oldName,
-				NewName:   newName,
-				TypeStart: j,
-			})
 		}
 	}
 	return sites
 }
 
-// TableCharsetBefore is the default character set a table has when the
-// statement at index runs: the baseline's answer, unless an earlier
-// statement of the same file changed it.
-func TableCharsetBefore(statements []lintext.Statement, index int, table lintkit.TableReference, baseline string) string {
-	charset := baseline
-	for i := range index {
-		stmt := &statements[i]
-		w := stmt.Words
-		if !lintkit.IsAlterTable(w) || lintkit.AlterTableReference(w, stmt.SourceWords).Normalized != table.Normalized {
-			continue
-		}
-		for _, j := range lintkit.ClauseStarts(w) {
-			if target, ok := TableCharsetClause(w, j); ok {
-				charset = target
-			}
-		}
+func changeSiteAt(stmt *lintext.Statement, i int) (ChangeSite, bool) {
+	w := stmt.Words
+	if i >= len(w) || (w[i] != "MODIFY" && w[i] != "CHANGE") {
+		return ChangeSite{}, false
 	}
-	return charset
+	change := w[i] == "CHANGE"
+	j := i + 1
+	if j < len(w) && w[j] == "COLUMN" {
+		j++
+	}
+	j = lintkit.SkipIfExists(w, j)
+	if j >= len(w) || !lintkit.IdentLike(w[j]) {
+		return ChangeSite{}, false
+	}
+	oldName := lintkit.SourceWordAt(w, stmt.SourceWords, j)
+	newName := oldName
+	j++
+	if change {
+		if j >= len(w) || !lintkit.IdentLike(w[j]) {
+			return ChangeSite{}, false
+		}
+		newName = lintkit.SourceWordAt(w, stmt.SourceWords, j)
+		j++
+	}
+	if _, _, ok := ParseAt(w, j, ""); !ok {
+		return ChangeSite{}, false
+	}
+	return ChangeSite{
+		OldName:   oldName,
+		NewName:   newName,
+		TypeStart: j,
+	}, true
 }
 
 // TableCharsetClause reads the character set a clause assigns to the table:

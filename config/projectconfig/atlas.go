@@ -2043,6 +2043,11 @@ func (p atlasParser) parseLintRuleBlock(block *hclsyntax.Block, cfg *Config) err
 	code := block.Labels[0]
 	rule := LintRuleConfig{}
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
+		if block.Body.Attributes["match"] == nil {
+			if err := lintnames.ValidateOverrideField(code, attrName); err != nil {
+				return err
+			}
+		}
 		if err := p.parseLintRuleAttr(code, attrName, block.Body.Attributes[attrName], &rule); err != nil {
 			return err
 		}

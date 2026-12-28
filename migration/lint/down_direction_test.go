@@ -45,6 +45,12 @@ func TestLintFS_DownDirectionHazards(t *testing.T) {
 		want []string
 	}{
 		{
+			name: "a type change warns on the up migration only",
+			up:   "ALTER TABLE t ALTER COLUMN c TYPE bigint;\n",
+			down: "ALTER TABLE t ALTER COLUMN c TYPE integer;\n",
+			want: []string{"data-dependent/alter-column-type 0000000001_x.up.sql"},
+		},
+		{
 			name: "blocking drop is reported in either direction",
 			up:   "CREATE INDEX CONCURRENTLY idx ON t (id);\n",
 			down: "DROP INDEX idx;\n",
