@@ -196,7 +196,7 @@ func (b *azureBucket) Get(ctx context.Context, key string, maxBytes int64) ([]by
 		return nil, classifyAzure(err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	return readBounded(response.Body, maxBytes, key)
+	return readBounded(ctx, response.Body, maxBytes, key)
 }
 
 func (b *azureBucket) Exists(ctx context.Context, key string) (bool, error) {

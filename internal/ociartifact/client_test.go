@@ -98,7 +98,16 @@ func registryHost(c *qt.C, rawURL string) string {
 
 func TestPullFromASilentPrimary(t *testing.T) {
 	c := qt.New(t)
-	primary := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	c.Run("direct", func(c *qt.C) { pullFromSilentPrimary(c, "") })
+	c.Run("redirect", func(c *qt.C) { pullFromSilentPrimary(c, "/silent") })
+}
+
+func pullFromSilentPrimary(c *qt.C, redirect string) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if redirect != "" && r.URL.Path != redirect {
+			http.Redirect(w, r, redirect, http.StatusTemporaryRedirect)
+			return
+		}
 		<-r.Context().Done()
 	}))
 	c.Cleanup(primary.Close)

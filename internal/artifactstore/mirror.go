@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http/httptrace"
 	"sync"
 	"time"
 
@@ -126,11 +125,9 @@ func (m *Mirror) attempt(ctx context.Context, index int, op readAttempt) (io.Rea
 	}
 	first, cancel := context.WithCancelCause(ctx)
 	timer := time.AfterFunc(m.AttemptTimeout, func() { cancel(context.DeadlineExceeded) })
-	body, err := op(httptrace.WithClientTrace(first, &httptrace.ClientTrace{
-		// A bucket can read the entire layer inside Fetch. Stop the
-		// shorter wait as soon as the server starts sending a response.
-		GotFirstResponseByte: func() { timer.Stop() },
-	}), store)
+	// Redirects, authentication challenges and retries are part of the wait.
+	// Only a requested object can switch to the full transfer budget.
+	body, err := op(context.WithValue(first, attemptTimerKey{}, timer), store)
 	timer.Stop()
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(first), context.DeadlineExceeded) && !isRefusal(err) {
 		err = fmt.Errorf("no response within %s: %w", m.AttemptTimeout, context.DeadlineExceeded)
@@ -141,6 +138,10 @@ func (m *Mirror) attempt(ctx context.Context, index int, op readAttempt) (io.Rea
 	}
 	return &mirrorBody{ReadCloser: body, cancel: cancel}, nil
 }
+
+// attemptTimerKey lets a bucket that buffers a layer inside Fetch signal
+// when it has received the response headers for that layer.
+type attemptTimerKey struct{}
 
 type mirrorBody struct {
 	io.ReadCloser

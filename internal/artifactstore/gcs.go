@@ -89,7 +89,7 @@ func (b *gcsBucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte
 		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
-	return readBounded(response.Body, maxBytes, key)
+	return readBounded(ctx, response.Body, maxBytes, key)
 }
 
 func (b *gcsBucket) Exists(ctx context.Context, key string) (bool, error) {

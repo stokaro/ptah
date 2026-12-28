@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -69,7 +70,7 @@ func (b *s3Bucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte,
 		return nil, classifyS3Read(err)
 	}
 	defer func() { _ = output.Body.Close() }()
-	return readBounded(output.Body, maxBytes, key)
+	return readBounded(ctx, output.Body, maxBytes, key)
 }
 
 func (b *s3Bucket) Exists(ctx context.Context, key string) (bool, error) {
@@ -180,7 +181,10 @@ func classifyS3(err error) error {
 
 // readBounded reads at most maxBytes from r and refuses an object larger than
 // that without reading the rest.
-func readBounded(r io.Reader, maxBytes int64, key string) ([]byte, error) {
+func readBounded(ctx context.Context, r io.Reader, maxBytes int64, key string) ([]byte, error) {
+	if timer, ok := ctx.Value(attemptTimerKey{}).(*time.Timer); ok {
+		timer.Stop()
+	}
 	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", key, err)
