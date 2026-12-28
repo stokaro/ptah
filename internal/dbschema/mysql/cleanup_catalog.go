@@ -10,6 +10,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/mysqlsystemdb"
@@ -288,7 +289,7 @@ func (w *Writer) CheckCleanupRelations(ctx context.Context, q dbreset.Querier, s
 	query := `SELECT DISTINCT 'table', TABLE_NAME, REFERENCED_TABLE_NAME
  FROM information_schema.KEY_COLUMN_USAGE
  WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("REFERENCED_TABLE_SCHEMA", "DATABASE()")
-	if w.dialect == platform.MySQL && hasRoles(w.serverVersion) {
+	if w.capabilities().Has(capability.CatalogViewDependencies) {
 		query += ` UNION ALL SELECT DISTINCT 'view', VIEW_NAME, TABLE_NAME
  FROM information_schema.VIEW_TABLE_USAGE
  WHERE ` + mysqlname.SameDatabase("VIEW_SCHEMA", "DATABASE()") + " AND " + mysqlname.SameDatabase("TABLE_SCHEMA", "DATABASE()")

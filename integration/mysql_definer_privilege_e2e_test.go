@@ -364,7 +364,12 @@ func TestMySQLViewDefinerSavedPlan_SystemUser(t *testing.T) {
 	c := qt.New(t)
 	target := newViewDefinerTarget(c, dbtarget.MySQLAdmin, "DEFINER", foreignOwner)
 	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
-	accounts := newDefinerAccounts(c, scratch, target.database, target.owner, "SET_ANY_DEFINER")
+	// Both MySQL 8.0 and newer servers enforce SYSTEM_USER. Grant the
+	// available privilege for preserving someone else's definer first.
+	var privilege string
+	c.Assert(scratch.admin.QueryRowContext(c.Context(),
+		"SELECT Priv FROM mysql.global_grants WHERE Priv IN ('SET_ANY_DEFINER','SET_USER_ID') ORDER BY Priv LIMIT 1").Scan(&privilege), qt.IsNil)
+	accounts := newDefinerAccounts(c, scratch, target.database, target.owner, privilege)
 	plan := savedDefinerPlan(c, target, accounts)
 	definition := target.definition(c)
 	for _, statement := range []string{

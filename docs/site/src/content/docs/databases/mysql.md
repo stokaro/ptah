@@ -1943,7 +1943,9 @@ A database grant names one literal database. Ptah escapes `_`, `%` and
 backslash in that name unless MySQL has `partial_revokes` enabled. A live
 plan also spells out the selected database for `ON *` when its name contains
 a wildcard. A revoke uses the spelling the server stores, including an
-unescaped pattern that can reach other databases.
+unescaped pattern that can reach other databases. On MySQL 8.0.46 a role
+with an escaped database grant can read a qualified table even when
+`USE` refuses the database. Qualify the table with its database name.
 
 The grant reader matches an account by both its user name and its host. A
 privilege of `reader@localhost` is not a privilege of the MySQL role
