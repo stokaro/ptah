@@ -90,6 +90,11 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 // sources may themselves be the two halves of the pair.
 func replacePair(upPath, downPath string, inputs *editInputs) error {
 	var edits []*fsdurable.Edit
+	defer func() {
+		for _, edit := range edits {
+			edit.Discard()
+		}
+	}()
 	for _, part := range []struct{ direction, target, src string }{
 		{"up", upPath, inputs.upFile},
 		{"down", downPath, inputs.downFile},
@@ -112,7 +117,6 @@ func replacePair(upPath, downPath string, inputs *editInputs) error {
 		if err != nil {
 			return fmt.Errorf("prepare %s migration: %w", part.direction, err)
 		}
-		defer edit.Discard()
 		edits = append(edits, edit)
 	}
 	for i, edit := range edits {

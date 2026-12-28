@@ -151,7 +151,7 @@ func TestSplitCommandPreservesWindowsPaths(t *testing.T) {
 		{`"C:\Program Files\vim\vim.exe" --wait ''`, []string{`C:\Program Files\vim\vim.exe`, "--wait", ""}},
 		{`'\\server\tools\vim.exe' "C:\work dir\"`, []string{`\\server\tools\vim.exe`, `C:\work dir\`}},
 	} {
-		fields, err := editor.SplitCommand(tc.command, true)
+		fields, err := editor.SplitCommand(tc.command, "windows")
 		c.Assert(err, qt.IsNil)
 		c.Assert(fields, qt.DeepEquals, tc.want)
 	}
@@ -159,7 +159,7 @@ func TestSplitCommandPreservesWindowsPaths(t *testing.T) {
 
 func TestSplitCommandPreservesPOSIXEscapes(t *testing.T) {
 	c := qt.New(t)
-	fields, err := editor.SplitCommand(`/my\ editor --wait`, false)
+	fields, err := editor.SplitCommand(`/my\ editor --wait`, "linux")
 	c.Assert(err, qt.IsNil)
 	c.Assert(fields, qt.DeepEquals, []string{"/my editor", "--wait"})
 }

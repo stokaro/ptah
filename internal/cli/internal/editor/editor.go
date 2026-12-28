@@ -119,7 +119,7 @@ func Open(ctx context.Context, editorCmd string, paths ...string) error {
 	if err != nil {
 		return err
 	}
-	fields, err := SplitCommand(editorCmd, runtime.GOOS == "windows")
+	fields, err := SplitCommand(editorCmd, runtime.GOOS)
 	if err != nil {
 		return fmt.Errorf("parse editor command %q: %w", editorCmd, err)
 	}
@@ -159,8 +159,8 @@ func firstNonEmpty(values ...string) string {
 
 // SplitCommand groups quoted arguments without starting a shell. Windows
 // paths use backslashes as separators even inside double quotes.
-func SplitCommand(command string, windows bool) ([]string, error) {
-	if !windows {
+func SplitCommand(command, goos string) ([]string, error) {
+	if goos != "windows" {
 		return shlex.Split(command)
 	}
 	var quoted strings.Builder

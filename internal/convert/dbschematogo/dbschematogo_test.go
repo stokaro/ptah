@@ -1220,7 +1220,7 @@ func TestModelNamesPreserveMultibyteInitials(t *testing.T) {
 	}}
 	result, err := dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", must.Must(builtin.New()))
 	c.Assert(err, qt.IsNil)
-	tables, fields := map[string]string{}, map[string]string{}
+	tables, fields := make(map[string]string), make(map[string]string)
 	for _, table := range result.Tables {
 		tables[table.Name] = table.StructName
 	}

@@ -262,7 +262,7 @@ func TestNodes_RecordsWhatAFlagCarries(t *testing.T) {
 
 func TestWalkRecordsDatabaseFlagsByCommand(t *testing.T) {
 	c := qt.New(t)
-	targets := map[string][]string{}
+	targets := make(map[string][]string)
 	for _, leaf := range agentsurface.Walk(root.NewRootCommand()) {
 		targets[leaf.Name] = leaf.TargetFlags
 	}
