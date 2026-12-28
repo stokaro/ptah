@@ -26,7 +26,7 @@ func escapedLiteralModel(attributes, fields string) declaredModel {
 			"\tID int\n" +
 			"\t//ptah:schema:field name=\"a\" type=\"VARCHAR(30)\" default=\"a\\\\b\"" + attributes + "\n" +
 			"\tA string\n" +
-			"\t//ptah:schema:field name=\"q\" type=\"VARCHAR(30)\" default=\"it\\'s;x\"\n" +
+			"\t//ptah:schema:field name=\"q\" type=\"VARCHAR(30)\" default=\"it\\\\'s;x\"\n" +
 			"\tQ string\n" +
 			"\t//ptah:schema:field name=\"r\" type=\"VARCHAR(30)\" default=\"it's;x\"\n" +
 			"\tR string\n" +

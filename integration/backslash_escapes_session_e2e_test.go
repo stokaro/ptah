@@ -553,7 +553,7 @@ var quoteBackslashModel = declaredModel{
 		"type Note struct {\n" +
 		"\t//ptah:schema:field name=\"id\" type=\"INT\" primary=\"true\"\n" +
 		"\tID int\n" +
-		"\t//ptah:schema:field name=\"q\" type=\"VARCHAR(30)\" default=\"it\\'s;x\" comment=\"it\\'s;y\"\n" +
+		"\t//ptah:schema:field name=\"q\" type=\"VARCHAR(30)\" default=\"it\\\\'s;x\" comment=\"it\\\\'s;y\"\n" +
 		"\tQ string\n" +
 		"\t//ptah:schema:field name=\"t\" type=\"VARCHAR(30)\" default=\"x\\\\\" comment=\"z\\\\\"\n" +
 		"\tT string\n" +
