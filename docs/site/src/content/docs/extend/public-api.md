@@ -749,16 +749,16 @@ The observer composes with `StatementInterceptor`: a statement handled by an
 external executor is observed once after that executor reports success.
 
 Programmatic migrations set `Migration.UpTxMode` and `Migration.DownTxMode`
-with `MigrationFileTxModeUnspecified`, `MigrationFileTxModeFile`, or
-`MigrationFileTxModeNone`. Use `ParseMigrationUp` when a tool needs the
+with `migrationfile.FileTxModeUnspecified`, `migrationfile.FileTxModeFile`, or
+`migrationfile.FileTxModeNone`. Use `migrationfile.ParseUp` when a tool needs the
 executable up-direction SQL, explicit mode, and source-line offset from plain
 SQL or Atlas txtar content. Up and down values remain independent.
 
 Atlas transaction-mode directive validation errors expose
-`migrator.AtlasTxModeDirectiveError` through `errors.As`; the leaf error keeps
+`migrationfile.AtlasTxModeDirectiveError` through `errors.As`; the leaf error keeps
 the source file and transaction-mode details in its message.
 
-This pre-GA API replaces the former Boolean transaction fields. Use
+Use
 `NewFSMigrationProvider` (with `WithStatementInterceptor` when an external
 executor takes over statements) to load up/down pairs: loaded migrations carry
 transaction modes, timeouts, source paths, and functions attached, so

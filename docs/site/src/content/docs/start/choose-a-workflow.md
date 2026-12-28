@@ -100,12 +100,12 @@ With `--dry-run`, `ptah schema apply` prints the planned SQL under a `Planned sc
 | --- | --- | --- |
 | Whether a desired schema is required | No, except for `generate` and `plan` | Yes |
 | What gets reviewed | Migration SQL committed to the repository | Planned SQL at apply time, or a saved plan file |
-| What records history | Migration directory, `ptah.sum`, revision table | Nothing; the live database is the only state |
+| What records history | Migration directory, `ptah.sum`, revision table | The [apply log](../../direct/apply-log/) in the target database records runs by default. There is no migration history or down file. |
 | How rollback works | `ptah migrations down` replays committed down files | A new diff toward the schema you want back |
 | Where it fits | Shared and production databases, teams, CI gates | Prototypes, local development, single-owner databases |
 | Main commands | `ptah migrations ...` | `ptah schema drift`, `ptah schema apply` |
 
-The versioned workflow costs you a migration directory to maintain and the discipline of hashing and reviewing it. In exchange, changes are auditable, rollback is a committed file rather than an improvisation, and hashed directories verify integrity before anything touches a database, and `--verify-sum` additionally requires the sum file to exist. The direct workflow removes the file overhead and iterates fastest, but the apply-time approval is its only gate, and there is no history to replay or audit.
+The versioned workflow costs you a migration directory to maintain and the discipline of hashing and reviewing it. In exchange, changes are auditable, rollback is a committed file rather than an improvisation, and hashed directories verify integrity before anything touches a database, and `--verify-sum` additionally requires the sum file to exist. The direct workflow saves you the work of maintaining migration files. You can audit runs in the apply log, but you cannot replay a migration history from it.
 
 A common hybrid uses both: iterate with `ptah schema apply` against a disposable local database, then run `ptah migrations generate` against a database at the released state so the reviewed migration file — not the ad-hoc changes — is what reaches shared environments. In either model, `ptah schema drift` works as a pipeline guard that fails when a database no longer matches the desired schema.
 

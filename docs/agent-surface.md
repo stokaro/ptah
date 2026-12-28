@@ -10,8 +10,9 @@ come from walking the command tree of the binary this repository builds, joined
 with a classification written down in
 [`internal/agentsurface`](../internal/agentsurface). Neither half may drift from
 the other: a verb the classification does not name fails the build, and so does
-one whose class says it touches no database while it registers a flag that names
-one.
+one that registers a target flag without accounting for it. The check allows
+`mcp` and `assist explain` to pass a URL to separately classified tools.
+`assist context` only previews the context.
 
 It exists because the previous inventory could not be kept true. ADR 0002 §1.1
 enumerated the surface from the built binary on 2026-08-21 and §1.2 classified
@@ -23,7 +24,9 @@ here and what the classification is measured against.
 
 ## The two axes
 
-**Target** is the database the verb is pointed at, by `--db-url`.
+**Target** is a database the verb can open through a project or a flag
+such as `--db-url`, `--source-db-url`, `--database-url`, `--from` or `--to`.
+For `schema diff`, either input can be a live database.
 
 | value | meaning |
 | --- | --- |
@@ -82,8 +85,8 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 <!-- BEGIN GENERATED AGENT SURFACE -->
 | verb | target | second database | flags | what it does |
 | --- | --- | --- | --- | --- |
-| `assist context` | none | none | — | prints what a question would send to a model provider and sends nothing; it opens neither a database nor an endpoint, and writes no file |
-| `assist explain` | none | none | — | opens no connection of its own; it asks a model a question and lets the model call Ptah's own tools, each of which carries its own classification |
+| `assist context` | none | none | `--database-url` | prints what a question would send to a model provider and sends nothing; it opens neither a database nor an endpoint, and writes no file |
+| `assist explain` | none | none | `--database-url` | opens no connection of its own; it asks a model a question and lets the model call Ptah's own tools, each of which carries its own classification |
 | `assist provider list` | none | none | — | lists the provider profiles configured locally, and opens neither a database nor an endpoint |
 | `assist provider test` | none | none | — | measures a provider profile by calling the model endpoint it names; no database is involved |
 | `assist sessions delete` | none | none | — | removes one saved conversation file from the project; no database is opened, and the audit log is a separate file it does not touch |
@@ -118,7 +121,7 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `inference verify` | reads | none | `--db-url` | reads the source and the generation and reports what a cutover would rest on; it writes nothing |
 | `introspect` | reads | none | `--db-url` | reads a live database and writes annotated Go models to disk; the database is only read |
 | `license` | none | none | — | prints license and attribution text compiled into the binary |
-| `mcp` | none | none | — | opens no connection of its own; it serves other operations to an MCP client, and each of those carries its own classification |
+| `mcp` | none | none | `--database-url` | opens no connection of its own; it serves other operations to an MCP client, and each of those carries its own classification |
 | `migrations baseline` | **writes** | **rewrites** | `--db-url`, `--shadow-db` | records existing migrations as applied in the target's tracking table, and replays the directory into a disposable shadow database to verify it reproduces the schema |
 | `migrations checkpoint` | none | **rewrites** | `--shadow-db` | squashes history into a checkpoint, replaying the directory into an ephemeral shadow database; the target is not touched |
 | `migrations create` | none | none | — | writes an empty up and down migration file pair for someone to fill in by hand |
@@ -166,10 +169,10 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `providers install` | none | none | — | downloads an official provider release whose minimum contract this Ptah meets, checks it against the release's checksums.txt and stores the executable in the user cache; it opens no database and never runs the downloaded file |
 | `providers list` | none | none | — | lists official provider identities and checks configured executable bytes without starting a process or opening a database |
 | `schema annotations` | none | none | — | exports the Go annotation metadata compiled into the binary, as JSON or a JSON Schema |
-| `schema apply` | **writes** | **rewrites** | `--db-url`, `--dev-url` | applies a desired schema to the target; the dev database is where "the plan is rehearsed on before touching the target" |
+| `schema apply` | **writes** | **rewrites** | `--db-url`, `--to`, `--dev-url` | applies a desired schema to the target; the dev database is where "the plan is rehearsed on before touching the target" |
 | `schema approve` | none | none | — | signs a saved plan file with an SSH key and writes the signature beside it |
 | `schema compare` | reads | probes | `--db-url`, `--dev-url` | reads the target and reports the difference; on Oracle alone it creates a probe table in the dev database and drops it again, to learn how that engine spells a declared generated-column expression |
-| `schema diff` | none | **rewrites** | `--dev-url` | diffs two arbitrary schema states; a non-database source is materialized by replaying it into the dev database |
+| `schema diff` | reads | **rewrites** | `--from`, `--to`, `--dev-url` | reads live databases named by `--from` or `--to` and can replay other sources into the dev database |
 | `schema drift` | reads | none | `--db-url` | reads the target and reports how it differs from the desired schema |
 | `schema export` | none | none | — | converts one desired-schema source format into another on disk; no database is opened |
 | `schema fmt` | none | none | — | rewrites HCL schema files in the repository into canonical form; no database is opened |
@@ -182,7 +185,7 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `schema security` | reads | none | `--db-url` | reads the target's roles, grants and policies and reports security findings |
 | `schema serve` | reads | none | `--db-url` | serves a live read-only view of the schema over HTTP; it opens a listener, which is an exposure of its own even though the database is only read |
 | `schema stats` | reads | none | `--db-url` | counts the objects in the target and emits them as OpenMetrics |
-| `schema test` | **writes** | none | `--db-url` | runs declarative test cases against the database named by `--db-url`, whose own help calls it a "Throwaway database URL": measured on PostgreSQL 17.11, a case with an apply_schema step created a table there and an exec step inserted into it |
+| `schema test` | **writes** | none | `--db-url`, `--source-db-url` | runs declarative test cases against the database named by `--db-url`, whose own help calls it a "Throwaway database URL": measured on PostgreSQL 17.11, a case with an apply_schema step created a table there and an exec step inserted into it |
 | `schema validate` | none | none | — | reports structural problems in a desired schema without a database |
 | `schema verify-approval` | none | none | — | checks a saved plan's signature against an allowed-signers file |
 | `seed` | **writes** | none | `--db-url` | applies environment-scoped SQL seed files to the database it is given |

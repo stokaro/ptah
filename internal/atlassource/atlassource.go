@@ -14,8 +14,8 @@
 //   - Database-URL, migration-directory, and external-schema sources accept
 //     exactly one URL per flag; local schema files accept many.
 //   - An env whose desired state is a declared atlas.hcl data.external_schema
-//     source expands to an external-schema program source, gated on the
-//     PTAH_ALLOW_EXTERNAL_SCHEMA environment variable.
+//     source selects a program. Like Atlas, ptah-compat runs it without a
+//     prompt. Native commands require --allow-config-exec or PTAH_ALLOW_CONFIG_EXEC=1.
 //   - A local file:// or plain-path directory that contains an atlas.sum file
 //     is a migration directory; any other directory keeps the pre-resolver
 //     local-file behavior.

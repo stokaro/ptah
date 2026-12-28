@@ -181,17 +181,14 @@ work. Relative CLI `--dir` paths remain rooted at the process working
 directory, symlink escapes are rejected, and explicit absolute CLI paths remain
 supported.
 
-Ptah's `ptah.yaml external_schema` block is a separate native configuration
-surface. It supplies an explicit external-program argument list and SQL, HCL,
-or YAML stdout to `ptah schema render`, `ptah schema compare`,
-`ptah schema drift`, `ptah migrations plan`, and
-`ptah migrations generate`; executing that config-sourced program requires
-`--allow-external-schema`. Atlas HCL `data "external_schema"` is part of the
-supported subset: a block declares `program` (argv, no shell) plus the Ptah
-extensions `format`, `working_dir`, and `env`, and its `.url` value is
-consumed when an env `src` selects it. Execution stays gated: native commands
-require `--allow-external-schema`, and `ptah-compat` requires
-`PTAH_ALLOW_EXTERNAL_SCHEMA=1` because the compat flag surface mirrors Atlas.
+An Atlas HCL `data "external_schema"` block names a `program` as an argument
+list. Ptah runs it directly and reads its output when an environment's `src`
+selects the block's `.url`. Ptah also accepts `format`, `working_dir` and `env`.
+
+**Review the project before running `ptah-compat`.** Like Atlas, it runs
+the selected program without asking for permission. Native `ptah` requires
+`--allow-config-exec` or `PTAH_ALLOW_CONFIG_EXEC=1`. The same permission
+applies to a native `external_schema` program in `ptah.yaml`.
 
 Ptah parses Atlas's `atlas`, `golang-migrate`, `goose`, `flyway`, `liquibase`,
 and `dbmate` migration format values so the project file can be evaluated
