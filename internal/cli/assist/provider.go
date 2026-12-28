@@ -361,7 +361,7 @@ func writeTestText(out io.Writer, report testReport) {
 	fmt.Fprintf(out, "  tool calling:  %s\n", measured[report.ToolCalling])
 	fmt.Fprintf(out, "  round trip:    %d ms\n", report.LatencyMillis)
 	for _, note := range report.Notes {
-		fmt.Fprintf(out, "  note:          %s\n", note)
+		fmt.Fprintf(out, "  note:          %s\n", terminalText(note))
 	}
 }
 

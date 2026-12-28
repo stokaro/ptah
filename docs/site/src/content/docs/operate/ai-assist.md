@@ -115,6 +115,10 @@ At a terminal the prompt is an edited line:
 | Tab | Complete a directive, where one matches |
 | Ctrl-L | Clear the screen |
 
+Press Esc or Ctrl-C to cancel the current question. At an approval prompt,
+either key declines the request. Ptah removes terminal control characters
+except newlines and tabs from model text and provider errors before display.
+
 A block pasted from the clipboard arrives as one question, so a schema or an
 error message keeps its line breaks instead of being asked a line at a time.
 
@@ -148,6 +152,9 @@ ptah assist explain "what changed?" \
   --workspace . --migrations-dir ./migrations --dialect postgres \
   --format jsonl
 ```
+
+Approval prompts go to standard error. JSON retains the model text,
+including escaped control characters.
 
 JSONL writes session, request, tool, and answer records as each completes. The
 final answer carries `verified`, `stop_reason`, and any error. Exit `0` means the

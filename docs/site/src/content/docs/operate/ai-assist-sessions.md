@@ -40,6 +40,11 @@ An ID may be abbreviated to a unique prefix. Resuming replays the conversation
 but not old tool results: those described an earlier project state, so the model
 must call the tool again for a current answer.
 
+Ptah copies past request and answer records into the new session and its JSONL
+stream. You can resume that session even if you delete the earlier file.
+Delete each copy when you want to remove the conversation. A failed question
+with no answer adds no empty assistant message to the next request.
+
 The JSONL schema is the same one `ptah assist explain --format jsonl` writes.
 Each record carries `schema_version`; tool records are appended when the tool
 answers, and a failed run still ends with an answer record carrying
