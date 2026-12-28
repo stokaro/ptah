@@ -121,3 +121,41 @@ CREATE FUNCTION a_default(a int DEFAULT z_leaf(2)) RETURNS int LANGUAGE sql AS $
 CREATE FUNCTION a_quoted(a int) RETURNS int LANGUAGE sql AS $$ SELECT "zLeaf"(a) $$;`)
 	c.Assert(dev.count(c, "SELECT a_upper(1)+a_default()+a_quoted(4)"), qt.Equals, 7)
 }
+
+func TestHCLTriggerAndDomainE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const source = `schema "public" {}
+domain "quantity" {
+  schema = schema.public
+  type = integer
+  check "positive" { expr = "VALUE > 0" }
+}
+table "items" {
+  schema = schema.public
+  column "id" { type = int }
+  primary_key { columns = [column.id] }
+}
+function "apply_value" {
+  schema = schema.public
+  lang = PLpgSQL
+  return = trigger
+  as = "BEGIN NEW.id := TG_ARGV[0]::int; RETURN NEW; END;"
+}
+trigger "on_insert" {
+  on = table.items
+  before { insert = true }
+  for = ROW
+  execute {
+    function = function.apply_value
+    args = ["42"]
+  }
+}`
+	path := filepath.Join(t.TempDir(), "schema.hcl")
+	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
+	out, err := ptah("schema", "apply", "--schema-file", path, "--db-url", dev.url, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	dev.exec(c, "INSERT INTO items VALUES(1);")
+	c.Assert(dev.count(c, "SELECT id FROM items"), qt.Equals, 42)
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_constraint WHERE contypid='quantity'::regtype AND conname='positive'"), qt.Equals, 1)
+}
