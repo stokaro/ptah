@@ -57,7 +57,7 @@ Windows preserves backslashes. Quote paths with spaces, as in
 `"C:\Program Files\vim\vim.exe" --wait`.
 
 Ptah prepares all `--up-file` and `--down-file` replacements before writing.
-A missing file leaves both directions intact. Each rename commits separately.
+Missing files or a shared target stop the edit. Renames commit separately.
 Successful edits update the checksum.
 
 ```bash

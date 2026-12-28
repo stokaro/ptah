@@ -89,6 +89,21 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 // replacePair prepares both directions before it changes either file. The
 // sources may themselves be the two halves of the pair.
 func replacePair(upPath, downPath string, inputs *editInputs) error {
+	// Even a one-sided edit changes both bodies if one path links to the
+	// other. For a pair edit the second rename would also lose its target.
+	if upPath != "" && downPath != "" {
+		up, err := os.Stat(upPath)
+		if err != nil {
+			return err
+		}
+		down, err := os.Stat(downPath)
+		if err != nil {
+			return err
+		}
+		if os.SameFile(up, down) {
+			return errors.New("cannot edit the migration: the up and down paths name the same file")
+		}
+	}
 	var edits []*fsdurable.Edit
 	defer func() {
 		for _, edit := range edits {
