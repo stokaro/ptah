@@ -1,16 +1,17 @@
 package migrationlintreport
 
+// White-box testing required: the public report groups readers by name.
+// Only the baseline exposes duplicate edges from a single routine.
+
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
 	"ptah.run/internal/builtintest"
 )
 
-// The public report reads this catalog from a replay database. The fixture
-// isolates routine lineage and makes duplicate output edges observable
-// before the report groups readers by name.
 func TestBaselineDependents_MultipleResultsOfOneRoutine(t *testing.T) {
 	c := qt.New(t)
 	schema := &catalog.Database{

@@ -1,6 +1,7 @@
 package migratetests_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -336,17 +337,18 @@ Summary: 2 targets: 2 without drift, 0 with drift, 0 not compared.
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }
 
-// --url over an env without for_each is the one database the run reads, so
-// it is not refused. The env's own url names the drifted database.
 func TestCompatMigrateDrift_EmptyHistoryAdvice(t *testing.T) {
 	c := qt.New(t)
 	c.Setenv(driftVariable, "1")
 	c.Chdir(c.TempDir())
 	writeMigrations(c, "migrations", map[string]string{"20240101000000_a.sql": "CREATE TABLE a(id INTEGER PRIMARY KEY);\n"})
 	atlastest.SqliteExec(c, "plain.db", "CREATE TABLE extra(id integer)")
+	var setup bytes.Buffer
 	up := migrateup.NewMigrateUpCommand()
+	up.SetOut(&setup)
+	up.SetErr(&setup)
 	up.SetArgs([]string{"--db-url", "sqlite://native.db", "--migrations-dir", "migrations", "--dir-format", "atlas", "--revision-format", "ptah"})
-	c.Assert(up.Execute(), qt.IsNil)
+	c.Assert(up.Execute(), qt.IsNil, qt.Commentf("%s", setup.String()))
 	for _, test := range []struct{ name, want string }{
 		{"plain", "--revisions-schema"}, {"native", "ptah migrations drift --revision-format ptah"},
 	} {
@@ -361,6 +363,8 @@ func TestCompatMigrateDrift_EmptyHistoryAdvice(t *testing.T) {
 	}
 }
 
+// --url over an env without for_each is the one database the run reads, so
+// it is not refused. The env's own url names the drifted database.
 func TestCompatMigrateDrift_HappyPathTakesAURLFlagForOneEnv(t *testing.T) {
 	c := qt.New(t)
 	c.Setenv(driftVariable, "1")

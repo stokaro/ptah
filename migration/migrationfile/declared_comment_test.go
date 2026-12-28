@@ -40,9 +40,6 @@ func readsAnything(c *qt.C, sql string) bool {
 		len(checks) > 0 || checkErr != nil || delimited
 }
 
-// TestDeclaredComment_IsNotADirective writes each directive as declared text
-// through the comment writer and reads the file back. No reader finds an
-// instruction in it.
 func TestDeclaredComment_Liquibase(t *testing.T) {
 	for _, directive := range []string{"rollback DROP TABLE t;", "  Changeset a:2", "PRÉ-formatted text", "preconditions onFail:WARN", "precondition-sql-check expectedResult:1 SELECT 1;", "ignoreLines:1", "ignore:true"} {
 		t.Run(directive, func(t *testing.T) {
@@ -59,6 +56,9 @@ func TestDeclaredComment_Liquibase(t *testing.T) {
 	qt.New(t).Assert(sqlutil.LineComment("plan the rollback carefully"), qt.Equals, "-- plan the rollback carefully")
 }
 
+// TestDeclaredComment_IsNotADirective writes each directive as declared text
+// through the comment writer and reads the file back. No reader finds an
+// instruction in it.
 func TestDeclaredComment_IsNotADirective(t *testing.T) {
 	for _, directive := range declaredDirectives {
 		t.Run(directive, func(t *testing.T) {

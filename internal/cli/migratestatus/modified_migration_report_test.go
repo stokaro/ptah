@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/migratestatus"
 	"ptah.run/internal/cli/migrateup"
 )
@@ -37,7 +38,7 @@ func TestMigrateStatusReport_FailurePath(t *testing.T) {
 func TestMigrateStatusReport_AtlasVersion(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
-	url := "sqlite://" + filepath.Join(c.TempDir(), "atlas.db")
+	url := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "atlas.db"))
 	file := filepath.Join(dir, "v2_a.sql")
 	c.Assert(os.WriteFile(file, []byte("CREATE TABLE widgets(id INT);"), 0o600), qt.IsNil)
 	args := []string{"--db-url", url, "--migrations-dir", dir, "--dir-format", "atlas", "--revision-format", "atlas"}

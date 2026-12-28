@@ -14,8 +14,6 @@ import (
 	"ptah.run/internal/migrationrollout"
 )
 
-// tenantURL is a fixture URL whose password is the tenant's name, so a test
-// can tell one target's credentials from another's.
 func TestRolloutStatusUsesExitCodeForErrorsOnly(t *testing.T) {
 	c := qt.New(t)
 	e := &processExecutor{}
@@ -23,6 +21,8 @@ func TestRolloutStatusUsesExitCodeForErrorsOnly(t *testing.T) {
 	c.Assert(e.arguments("up", migrationrollout.Target{}), qt.Not(qt.Contains), "--exit-code=false")
 }
 
+// tenantURL is a fixture URL whose password is the tenant's name, so a test
+// can tell one target's credentials from another's.
 func tenantURL(tenant string) string {
 	return "postgres://" + tenant + ":secret-" + tenant + "@db/" + tenant
 }

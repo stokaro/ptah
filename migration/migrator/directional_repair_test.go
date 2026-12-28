@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/migration/migrator"
 )
 
@@ -169,13 +170,9 @@ func TestDirectionalRepair_ResumeBoundIsDownStatementCount(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `resume-from must be between 1 and 4`)
 }
 
-// TestDirectionalRepair_PartialRollbackRefusesToRecordApplied pins the refusal
-// to guess. Reverted, RepairMigration returns nil and rewrites the row to
-// state applied, applied=3, total=3 over a schema whose objects the rollback
-// already dropped.
 func TestDirectionalRepair_SelectedHistory(t *testing.T) {
 	c := qt.New(t)
-	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+filepath.Join(c.TempDir(), "custom.db"))
+	conn, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "custom.db")))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
 	mig, err := migrator.NewFSMigrator(conn, directionalRepairFixture())
@@ -187,6 +184,10 @@ func TestDirectionalRepair_SelectedHistory(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `.*ptah migrations set --version <previous> --migrations-table ops_hist.*`)
 }
 
+// TestDirectionalRepair_PartialRollbackRefusesToRecordApplied pins the refusal
+// to guess. Reverted, RepairMigration returns nil and rewrites the row to
+// state applied, applied=3, total=3 over a schema whose objects the rollback
+// already dropped.
 func TestDirectionalRepair_PartialRollbackRefusesToRecordApplied(t *testing.T) {
 	c := qt.New(t)
 	mig, conn := directionalRepairMigrator(c, "refuse-applied.db")

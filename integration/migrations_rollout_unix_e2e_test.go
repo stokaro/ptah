@@ -402,7 +402,7 @@ func TestMigrationsRolloutMixedOutcomeAndResumeE2E(t *testing.T) {
 
 	c.Assert(os.WriteFile(approval,
 		[]byte(`{"migrations": [{"version": 1, "version_key": "1"}, {"version": 2, "version_key": "2"}]}`), 0o600), qt.IsNil)
-	retried := ws.rollout(c, nil, "resume", "--retry-failed")
+	retried := ws.rollout(c, []string{"PTAH_EXIT_CODE=true"}, "resume", "--retry-failed")
 
 	c.Assert(retried.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", retried.Stdout, retried.Stderr))
 	c.Assert(ranTargets(retried.Stderr), qt.DeepEquals, []string{"t2", "t3", "t4", "t5"})
