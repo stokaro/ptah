@@ -12,6 +12,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
@@ -742,6 +743,20 @@ func heldNameTable() (*schemamodel.Database, *catalog.Database) {
 	return desired, current
 }
 
+func TestLongDerivedCheckNameSurvivesColumnChange(t *testing.T) {
+	c := qt.New(t)
+	desired, current := longNamedTable()
+	column := strings.Repeat("c", 50)
+	name := strings.Repeat("t", 90) + "_" + column[:37]
+	plan := planBothWays(c, platform.SQLServer, desired, current)
+	c.Assert(columnChangeStatements(plan.Forward.Nodes), qt.DeepEquals, []string{
+		"drop CK__tttttttt__ccccc__4AB81AF0", "alter " + column, "add " + name,
+	})
+	c.Assert(columnChangeStatements(plan.Reverse.Nodes), qt.DeepEquals, []string{
+		"drop " + name, "alter " + column, "add (unnamed)",
+	})
+}
+
 // TestColumnTypeChangeUnderAServerNamedCheck_FailurePath refuses to change
 // the type of a column under a CHECK the server named where the name of the
 // declaration it answers for is not one the plan can add it back under:
@@ -758,13 +773,20 @@ func heldNameTable() (*schemamodel.Database, *catalog.Database) {
 // back unnamed, the CHECK would take a name the rollback cannot know.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	tests := []struct {
-		name    string
-		fixture func() (*schemamodel.Database, *catalog.Database)
-		message string
+		name         string
+		fixture      func() (*schemamodel.Database, *catalog.Database)
+		overridePair func(*difftypes.SchemaDiff)
+		message      string
 	}{
 		{
-			name:    "a name longer than 128 characters",
+			name:    "a diff with an oversized name",
 			fixture: longNamedTable,
+			overridePair: func(diff *difftypes.SchemaDiff) {
+				// The comparison fits derived names. A caller can also
+				// supply a diff with its own pairing to the planner.
+				diff.TablesModified[0].ServerNamedChecks["CK__tttttttt__ccccc__4AB81AF0"] =
+					strings.Repeat("t", 90) + "_" + strings.Repeat("c", 50) + "_check"
+			},
 			message: `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it: ` +
 				`it comes back as "t{90}_c{50}_check", which is longer than the 128 characters SQL Server takes for a constraint; ` +
 				`give the CHECK a shorter name in the same change`,
@@ -852,6 +874,9 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
 			c.Assert(err, qt.IsNil)
 
+			if test.overridePair != nil {
+				test.overridePair(diff)
+			}
 			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
 			})

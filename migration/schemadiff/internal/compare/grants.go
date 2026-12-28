@@ -277,6 +277,20 @@ func GrantsWithOptions(
 	read.grantsDeniesTake(generatedGrantMap, databaseGrantMapForAdditions, diff)
 	read.replacedRows(diff)
 
+	nameGrantDatabases(database, diff)
+	sortGrantRefs(diff.GrantsAdded)
+	sortGrantRefs(diff.GrantsRemoved)
+	sortGrantRefs(diff.GrantOptionsAdded)
+	sortGrantRefs(diff.GrantOptionsRevoked)
+	sortGrantRefs(diff.DeniesAdded)
+	sortGrantRefs(diff.DeniesRemoved)
+	sortGrantRefs(diff.GrantsDeniesTake)
+	sortGrantRefs(diff.GrantsReplaced)
+	sortGrantRefs(diff.DeniesReplaced)
+	sortGrantRefs(diff.UnmanagedDenies)
+}
+
+func nameGrantDatabases(database *catalog.Database, diff *difftypes.SchemaDiff) {
 	// ON * stores the selected name as a pattern too. Make that
 	// database explicit whenever it contains a wildcard.
 	for _, refs := range [][]difftypes.GrantRef{diff.GrantsAdded, diff.GrantsRemoved, diff.GrantOptionsAdded, diff.GrantOptionsRevoked} {
@@ -290,16 +304,6 @@ func GrantsWithOptions(
 			}
 		}
 	}
-	sortGrantRefs(diff.GrantsAdded)
-	sortGrantRefs(diff.GrantsRemoved)
-	sortGrantRefs(diff.GrantOptionsAdded)
-	sortGrantRefs(diff.GrantOptionsRevoked)
-	sortGrantRefs(diff.DeniesAdded)
-	sortGrantRefs(diff.DeniesRemoved)
-	sortGrantRefs(diff.GrantsDeniesTake)
-	sortGrantRefs(diff.GrantsReplaced)
-	sortGrantRefs(diff.DeniesReplaced)
-	sortGrantRefs(diff.UnmanagedDenies)
 }
 
 // planDenies compares the privileges desired denies

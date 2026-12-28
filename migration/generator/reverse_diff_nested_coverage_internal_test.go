@@ -49,7 +49,8 @@ var nestedCoverageExempt = map[string]string{
 	"ConstraintAdditionInfo.Replaces": "a rollback adds the removed index ahead of this removal, so no statement has to carry both",
 	// Set only on the read's partial revokes, which a rollback carries as the
 	// forward diff holds them: it runs against the same database.
-	"GrantRef.Denied": "the read's partial revokes reach a rollback as they are, marker included",
+	"GrantRef.DatabasePattern": "reversal swaps whole grant references, including the exact database pattern (TestReverseSchemaDiff_GrantDatabasePatterns)",
+	"GrantRef.Denied":          "the read's partial revokes reach a rollback as they are, marker included",
 	// The holders of the name a CHECK the server named comes back under are
 	// read only for such a CHECK. A rollback adds the CHECK back unnamed, so
 	// the server names it again, or under the name the server gave it before,

@@ -2924,6 +2924,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// the comparison reads a declared utf8 through it.
 		CharsetDefaultCollations: maps.Clone(schema.CharsetDefaultCollations),
 		CharsetAliases:           maps.Clone(schema.CharsetAliases),
+		GrantDatabase:            schema.GrantDatabase,
+		LiteralGrantDatabases:    schema.LiteralGrantDatabases,
 		ConnectedRole:            schema.ConnectedRole,
 		ConnectedDatabase:        schema.ConnectedDatabase,
 		ConnectedRoleSuperuser:   schema.ConnectedRoleSuperuser,

@@ -2100,13 +2100,6 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 // refuseUnplannedChanges validates the diff before any statements are planned.
 func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
-	// CREATE OR REPLACE activates a disabled trigger. Do not change its
-	// firing behavior as a side effect of changing the declared events.
-	for _, trigger := range diff.TriggersModified {
-		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus {
-			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
-		}
-	}
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
 	}
@@ -2138,6 +2131,13 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 		diff,
 	); err != nil {
 		return err
+	}
+	// CREATE OR REPLACE activates a disabled trigger. Do not change its
+	// firing behavior as a side effect of changing the declared events.
+	for _, trigger := range diff.TriggersModified {
+		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus {
+			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
+		}
 	}
 	// Row-level security belongs to its feature owner on this family, which
 	// plans it through the runtime. A shared row-security entry reaches this
