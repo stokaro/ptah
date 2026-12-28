@@ -262,7 +262,7 @@ func insertableColumns(
 		if column.GeneratedKind != "" {
 			continue
 		}
-		if rejectsExplicitInsert(dialect, column) {
+		if described, _ := platform.Lookup(dialect); !described.ManagedData.OverrideSystemValue && rejectsExplicitInsert(dialect, column) {
 			rejected = append(rejected, column.Name)
 			continue
 		}

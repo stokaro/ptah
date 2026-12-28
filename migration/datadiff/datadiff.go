@@ -52,6 +52,8 @@ type RowUpdate struct {
 // in both whose managed columns differ. Inserts, Updates, and Deletes are each
 // sorted by their composite key so the output is deterministic and testable.
 type DataDiff struct {
+	// IdentityColumns names columns that reject ordinary explicit inserts.
+	IdentityColumns []string
 	// Schema is the database schema the table belongs to, or empty for the
 	// connection's default schema. It does not affect the diff computation (rows
 	// are matched by key regardless of schema); it identifies the target table so
@@ -104,8 +106,10 @@ func Compute(schema, table string, keys []string, desired, live []Row) (*DataDif
 // A MySQL-family DATETIME has no time zone: its wall clock is compared even
 // when the driver reads it as text or assigns a connection location to it.
 type ComputeOptions struct {
-	Dialect     string
-	ColumnTypes map[string]string
+	// UniqueColumns maps a unique constraint or index to its ordered columns.
+	UniqueColumns map[string][]string
+	Dialect       string
+	ColumnTypes   map[string]string
 }
 
 // ComputeWithOptions computes the same row diff as [Compute], using the
@@ -158,6 +162,11 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 		}
 	}
 
+	for _, name := range sortedKeys(options.UniqueColumns) {
+		if err := diff.refuseKeyConflict(name, options.UniqueColumns[name], comparison); err != nil {
+			return nil, err
+		}
+	}
 	return diff, nil
 }
 
@@ -400,4 +409,34 @@ func normalizeValue(v any) string {
 	default:
 		return "V" + fmt.Sprintf("%v", value)
 	}
+}
+
+// A delete before inserts can break foreign keys. Refuse an overlapping
+// rename while both rows are known and before either statement can run.
+func (d *DataDiff) refuseKeyConflict(name string, columns []string, comparison columnComparison) error {
+	if len(columns) == 0 || len(d.Inserts) == 0 || len(d.Deletes) == 0 {
+		return nil
+	}
+	key := func(row Row) (string, bool) {
+		for _, column := range columns {
+			if row[column] == nil {
+				return "", false
+			}
+		}
+		value, err := keyString(columns, row, comparison)
+		return value, err == nil
+	}
+	removed := make(map[string]Row, len(d.Deletes))
+	for _, row := range d.Deletes {
+		if value, ok := key(row); ok {
+			removed[value] = row
+		}
+	}
+	for _, row := range d.Inserts {
+		value, ok := key(row)
+		if old := removed[value]; ok && old != nil {
+			return fmt.Errorf("datadiff: cannot insert row %s before deleting row %s on %s. Both use the same value for unique constraint %q (%s)", describeKey(d.Keys, row), describeKey(d.Keys, old), d.Table, name, strings.Join(columns, ", "))
+		}
+	}
+	return nil
 }

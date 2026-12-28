@@ -241,12 +241,24 @@ Auto-increment and serial columns that accept explicit inserts (MySQL
 BY DEFAULT AS IDENTITY` on PostgreSQL and Oracle) are re-inserted with their
 original values preserved.
 
+For PostgreSQL `GENERATED ALWAYS AS IDENTITY`, Ptah writes
+`OVERRIDING SYSTEM VALUE` when an insert supplies that column. The clause
+also applies when restoring a deleted row. On an engine without this form,
+an explicit identity value that the engine rejects stops planning.
+
 If the table has an identity column that *rejects* explicit inserts — SQL
-Server `IDENTITY`, or `GENERATED ALWAYS AS IDENTITY` on PostgreSQL and Oracle —
+Server `IDENTITY`, or `GENERATED ALWAYS AS IDENTITY` on Oracle —
 the full row cannot be restored, so this case is refused with an error naming
 the column; keep at least one desired row for such a table. The all-delete change is
 destructive, so it still requires `--allow-destructive`, and
 `--protected-table` still applies.
+
+A single-column foreign key to the same table orders inserts parent first
+and deletes child first. A null reference has no parent. This applies to
+field references and table constraints. If a key change would insert a row
+while the old row still holds the same declared unique value, planning
+stops and identifies both keys. Write a separate migration to move the key
+and its references together.
 
 ## Reference rows in a schema plan
 
