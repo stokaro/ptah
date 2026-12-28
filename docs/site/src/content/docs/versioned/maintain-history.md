@@ -330,8 +330,11 @@ and record it with `--force`.
 
 On MySQL and MariaDB, Ptah refuses a resume that would read
 `LAST_INSERT_ID()`, `ROW_COUNT()`, or `FOUND_ROWS()` from another session.
-It also refuses to recompute a user variable from an expression in the
-committed prefix. A literal or a copy of a system setting can be replayed.
+It also refuses a committed statement that writes a user variable outside
+`SET`, such as `INSERT INTO parent(id) VALUES (@pid := 42)`. Replaying a
+prior `SET @pid = 1` would restore the wrong key. Ptah can replay `SET`
+with a literal or a copy of a system setting. It refuses to recompute a
+user variable from an expression in the committed prefix.
 
 Both revision layouts store checkpoints in `LONGTEXT` on these engines.
 If `error` or `error_stmt` is narrower, initialization requires permission
