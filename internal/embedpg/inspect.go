@@ -286,8 +286,8 @@ func verificationSubject(spec embedgen.Spec) string {
 func oneRelationVerificationQuery(spec embedgen.Spec, source *Source) string {
 	keys := quoteAll(spec.Source.KeyFields)
 	columns := append([]string(nil), castToText(keys)...)
-	columns = append(columns, quoteAll(spec.Source.InputFields)...)
-	columns = append(columns, quoteAll(source.versionColumns())...)
+	columns = append(columns, castToText(quoteAll(spec.Source.InputFields))...)
+	columns = append(columns, castToText(quoteAll(source.versionColumns()))...)
 	column := spec.Target.Column
 	columns = append(columns,
 		quoteIdentifier(column+GenerationSuffix),
@@ -387,11 +387,8 @@ func coalescedKeys(keys []string) []string {
 // unmatched target side would answer that a generation is clean by not looking
 // at the rows that are not.
 //
-// The join is on the keys AS TEXT, which is exactly how the write path
-// addresses a target row: `Target.upsertStatement` renders
-// `<key>::text = $n` against values the scan produced the same way. A join that
-// matched rows the writer cannot address would report coverage for vectors that
-// could never have been written there.
+// Compare the text key stored in each verification pair. An outbox event
+// and the source scan must identify the same row by exactly these bytes.
 func joinedVerificationQuery(spec embedgen.Spec, source *Source) string {
 	keys := coalescedKeys(spec.Source.KeyFields)
 	columns := append([]string(nil), keys...)
@@ -482,11 +479,11 @@ func verificationSourceSide(spec embedgen.Spec, source *Source) string {
 	}
 	for index, field := range spec.Source.InputFields {
 		selected = append(selected,
-			quoteIdentifier(field)+" AS "+aliasAt(inputFieldPrefix, index))
+			quoteIdentifier(field)+"::text AS "+aliasAt(inputFieldPrefix, index))
 	}
 	for index, field := range source.versionColumns() {
 		selected = append(selected,
-			quoteIdentifier(field)+" AS "+aliasAt(sourceVersionPrefix, index))
+			quoteIdentifier(field)+"::text AS "+aliasAt(sourceVersionPrefix, index))
 	}
 	scope := "TRUE"
 	if filter := strings.TrimSpace(spec.Source.Filter); filter != "" {

@@ -130,11 +130,11 @@ func (s *Source) scanQuery(after []string, limit int) (string, []any, error) {
 		return "", nil, fmt.Errorf("a scan limit of %d would read the whole table into memory", limit)
 	}
 	keys := quoteAll(s.spec.Source.KeyFields)
-	// Only the returned key is text. Keep native ordering and cursor
+	// Return text to the provider. Keep native ordering and cursor
 	// comparison, even when the projection has the same column name.
 	columns := castToText(keys)
-	columns = append(columns, quoteAll(s.spec.Source.InputFields)...)
-	columns = append(columns, quoteAll(s.versionColumns())...)
+	columns = append(columns, castToText(quoteAll(s.spec.Source.InputFields))...)
+	columns = append(columns, castToText(quoteAll(s.versionColumns()))...)
 
 	var conditions []string
 	var arguments []any
@@ -257,8 +257,8 @@ func (s *Source) Current(ctx context.Context, keys [][]string) ([]embedgen.Row, 
 func (s *Source) currentQuery(keys [][]string) (string, []any, error) {
 	keyColumns := quoteAll(s.spec.Source.KeyFields)
 	columns := castToText(keyColumns)
-	columns = append(columns, quoteAll(s.spec.Source.InputFields)...)
-	columns = append(columns, quoteAll(s.versionColumns())...)
+	columns = append(columns, castToText(quoteAll(s.spec.Source.InputFields))...)
+	columns = append(columns, castToText(quoteAll(s.versionColumns()))...)
 
 	var arguments []any
 	tuples := make([]string, 0, len(keys))
@@ -275,7 +275,7 @@ func (s *Source) currentQuery(keys [][]string) (string, []any, error) {
 		tuples = append(tuples, "("+strings.Join(placeholders, ", ")+")")
 	}
 	conditions := []string{fmt.Sprintf("(%s) IN (%s)",
-		strings.Join(castToText(keyColumns), ", "), strings.Join(tuples, ", "))}
+		strings.Join(keyColumns, ", "), strings.Join(tuples, ", "))}
 	if filter := strings.TrimSpace(s.spec.Source.Filter); filter != "" {
 		conditions = append(conditions, "("+filter+")")
 	}
@@ -299,7 +299,8 @@ func (s *Source) keyOrder(keys []string) string {
 	return strings.Join(order, ", ")
 }
 
-// castToText renders keys the same way in scans, writes and outbox events.
+// castToText asks PostgreSQL for a stable spelling in projections. Leave
+// predicates in the native type so they can use the key index.
 func castToText(columns []string) []string {
 	cast := make([]string, len(columns))
 	for index, column := range columns {

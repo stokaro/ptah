@@ -215,7 +215,7 @@ func (t *Target) removeSurplus(
 	for index, field := range t.spec.Source.KeyFields {
 		arguments = append(arguments, key[index])
 		conditions = append(conditions,
-			fmt.Sprintf("%s::text = $%d", quoteIdentifier(field), len(arguments)))
+			fmt.Sprintf("%s = $%d", quoteIdentifier(field), len(arguments)))
 	}
 	arguments = append(arguments, length)
 	conditions = append(conditions, fmt.Sprintf("%s >= $%d",
@@ -271,10 +271,6 @@ func (t *Target) existingWrites(
 		selected = append(selected, quoteIdentifier(column+suffix))
 	}
 	selected = append(selected, quoteIdentifier(column)+" IS NOT NULL")
-	casted := make([]string, 0, len(keys))
-	for _, key := range keys {
-		casted = append(casted, quoteIdentifier(key)+"::text")
-	}
 	// Under a layout that can hold a set, only its first member is read. The
 	// rules the resolution applies are about the source row, and every member
 	// carries the same generation, version and hash -- so reading the rest
@@ -288,7 +284,7 @@ func (t *Target) existingWrites(
 	// #nosec G201 -- identifiers from the specification, through quoteIdentifier.
 	query := fmt.Sprintf("SELECT %s FROM %s WHERE (%s) IN (%s)%s FOR UPDATE",
 		strings.Join(selected, ", "), t.qualifiedTable(),
-		strings.Join(casted, ", "), strings.Join(tuples, ", "), representative)
+		strings.Join(quoteAll(keys), ", "), strings.Join(tuples, ", "), representative)
 
 	rows, err := transaction.QueryContext(ctx, query, arguments...)
 	if err != nil {
@@ -377,7 +373,7 @@ func (t *Target) upsertStatement(write embedrun.TargetWrite) (string, []any) {
 	conditions := make([]string, 0, len(t.spec.Source.KeyFields))
 	for index, key := range t.spec.Source.KeyFields {
 		arguments = append(arguments, write.Key[index])
-		conditions = append(conditions, fmt.Sprintf("%s::text = $%d", quoteIdentifier(key), len(arguments)))
+		conditions = append(conditions, fmt.Sprintf("%s = $%d", quoteIdentifier(key), len(arguments)))
 	}
 	query := fmt.Sprintf("UPDATE %s SET %s WHERE %s",
 		t.qualifiedTable(), strings.Join(t.stateAssignments(), ", "),
@@ -394,8 +390,8 @@ func (t *Target) upsertStatement(write embedrun.TargetWrite) (string, []any) {
 // a domain, or with a collation would need Ptah to know how to cast text into
 // whichever of those it is. The source column already holds the value in its
 // own type, so the row's key is taken from there and no mapping exists to be
-// wrong. The same `::text` comparison the UPDATE above uses is what finds it,
-// so the two paths address a row identically.
+// wrong. Comparing native columns with parameters lets PostgreSQL infer
+// the key types and use the same indexes as the in-place update.
 //
 // A source row that is gone inserts nothing, which is the right answer twice
 // over: the foreign key would refuse the row anyway, and a write arriving for
@@ -422,7 +418,7 @@ func (t *Target) insertStatement(write embedrun.TargetWrite, arguments []any) (s
 	for index, key := range keys {
 		arguments = append(arguments, write.Key[index])
 		conditions = append(conditions,
-			fmt.Sprintf("source.%s::text = $%d", quoteIdentifier(key), len(arguments)))
+			fmt.Sprintf("source.%s = $%d", quoteIdentifier(key), len(arguments)))
 	}
 	// The ordinal is a written column and part of the conflict target, which is
 	// the whole of what lets one source row hold several vectors: without it in

@@ -8,14 +8,10 @@ import (
 	"ptah.run/internal/embedgen"
 )
 
-// identityBeforeTheLayoutFieldExisted is baseSpec's identity measured on the
-// commit before Target.Layout was declared.
-//
-// A literal rather than a second computation, because the thing it has to
-// disagree with is a change to how the identity is computed. It was taken by
-// running the same fixture in a worktree of origin/master, so it is a
-// measurement rather than a value copied out of the code it is guarding.
-const identityBeforeTheLayoutFieldExisted = "f795a4fd294cf12fdcde88ae075ba40ccec57d9321bcce6e5738049129403c7a"
+// baseIdentityV2 pins the complete digest for the version 2 input format.
+// Comparing two computed identities alone cannot catch an extra component
+// shared by both layouts.
+const baseIdentityV2 = "2eef93f366c0adda1d87492caee85b80afb8a24df823601a4093d0987bd2ea66"
 
 // ownTableSpec is baseSpec with its vectors in a relation of their own, which
 // is the only configuration LayoutOwnTable accepts: the relation Ptah creates
@@ -142,15 +138,6 @@ func TestKnownLayout(t *testing.T) {
 	c.Assert(embedgen.KnownLayout(embedgen.TargetLayout("source_columns")), qt.IsFalse)
 }
 
-// TestTargetLayout_IsOutsideTheIdentity is the measurement the exclusion in
-// excludedFromIdentity claims.
-//
-// Two assertions, and the second is the one that matters. The first says the
-// layout does not move a digest. The second says adding the field moved NO
-// existing digest: baseSpec carries the zero layout, so its identity is what it
-// was before the field existed, and the literal below is that value. A field
-// silently joining identityComponents would redden this while every test that
-// merely compares two live digests to each other stayed green.
 func TestTargetLayout_IsOutsideTheIdentity(t *testing.T) {
 	c := qt.New(t)
 
@@ -159,5 +146,5 @@ func TestTargetLayout_IsOutsideTheIdentity(t *testing.T) {
 	ownTable.Target.Layout = embedgen.LayoutOwnTable
 
 	c.Assert(ownTable.Identity().Digest, qt.Equals, sourceColumns.Identity().Digest)
-	c.Assert(sourceColumns.Identity().Digest, qt.Equals, identityBeforeTheLayoutFieldExisted)
+	c.Assert(sourceColumns.Identity().Digest, qt.Equals, baseIdentityV2)
 }

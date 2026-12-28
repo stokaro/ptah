@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // the driver the PostgreSQL vertical connects with
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
@@ -33,17 +35,32 @@ type Backend struct {
 	store *Store
 }
 
-// Open connects to the PostgreSQL database a URL names and checks that it
-// answers.
-//
-// The two failures are worded apart because they send an operator to
-// different places: a URL the driver cannot parse is a string to fix, and a
-// server that does not answer is a network or a server.
+// textSettings fixes the bytes PostgreSQL sends for keys, source versions
+// and inputs. The outbox runs in the application's session, so it needs
+// the same settings on its trigger function.
+var textSettings = map[string]string{
+	"timezone": "UTC", "datestyle": "ISO, MDY", "intervalstyle": "postgres",
+	"extra_float_digits": "3", "bytea_output": "hex",
+}
+
+// Open connects to the PostgreSQL database and pins the text format on
+// every physical connection in the pool.
 func Open(ctx context.Context, dbURL string) (*Backend, error) {
-	db, err := sql.Open("pgx", dbURL)
+	config, err := pgx.ParseConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
+		return nil, fmt.Errorf("connect to %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
 	}
+	// GUC names in a DSN are case-insensitive. Remove other spellings so
+	// map iteration cannot choose which value reaches the server.
+	for key := range config.RuntimeParams {
+		if _, fixed := textSettings[strings.ToLower(key)]; fixed {
+			delete(config.RuntimeParams, key)
+		}
+	}
+	for name, value := range textSettings {
+		config.RuntimeParams[name] = value
+	}
+	db := stdlib.OpenDB(*config)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("connect to %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
