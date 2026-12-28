@@ -5623,3 +5623,33 @@ func TestParser_DirectiveAfterAPostgresBackslashLiteral_HappyPath(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements.Statements, qt.HasLen, 3)
 }
+
+func TestParser_MySQLTableOptions(t *testing.T) {
+	tests := []struct {
+		name, dialect, options string
+	}{
+		{name: "optional equals", dialect: platform.MySQL, options: "ENGINE InnoDB DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_bin ROW_FORMAT DYNAMIC AUTO_INCREMENT 5"},
+		{name: "quoted names", dialect: platform.MySQL, options: "ENGINE=`InnoDB` CHARACTER SET=`utf8mb4` COLLATE=`utf8mb4_bin` ROW_FORMAT=DYNAMIC AUTO_INCREMENT=5"},
+		{name: "string names", dialect: platform.MariaDB, options: "ENGINE='InnoDB' DEFAULT CHARSET 'utf8mb4' COLLATE 'utf8mb4_bin' ROW_FORMAT DYNAMIC AUTO_INCREMENT 5"},
+		{name: "mixed separators", dialect: platform.MariaDB, options: "ENGINE=InnoDB DEFAULT CHARACTER SET = utf8mb4 COLLATE = utf8mb4_bin ROW_FORMAT=DYNAMIC AUTO_INCREMENT=5"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			doc, err := parser.NewParser("CREATE TABLE t(id INT PRIMARY KEY AUTO_INCREMENT) "+test.options+";", parser.WithDialect(test.dialect)).Parse()
+			c.Assert(err, qt.IsNil)
+			table := doc.Statements[0].(*ast.CreateTableNode)
+			c.Assert(table.Options["ENGINE"], qt.Equals, "InnoDB")
+			c.Assert(table.Options["CHARSET"], qt.Equals, "utf8mb4")
+			c.Assert(table.Options["COLLATE"], qt.Equals, "utf8mb4_bin")
+			c.Assert(table.Options["ROW_FORMAT"], qt.Equals, "DYNAMIC")
+			c.Assert(table.Options["AUTO_INCREMENT"], qt.Equals, "5")
+		})
+	}
+}
+
+func TestParser_MySQLUnknownTableDefault(t *testing.T) {
+	c := qt.New(t)
+	_, err := parser.NewParser("CREATE TABLE t(id INT) DEFAULT FRESH;", parser.WithDialect(platform.MySQL)).Parse()
+	c.Assert(err, qt.ErrorMatches, ".*unsupported DEFAULT option: FRESH.*")
+}

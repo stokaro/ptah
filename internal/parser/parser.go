@@ -7364,6 +7364,43 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 	return constraint, nil, nil
 }
 
+// skipOptionEquals consumes the optional separator before a table option value.
+func (p *Parser) skipOptionEquals() {
+	if p.current.MatchOperatorValue("=") {
+		p.advance()
+		p.skipWhitespace()
+	}
+}
+
+// tableOptionEquals keeps the required separator on other dialects.
+// In particular, ClickHouse expects ENGINE = before an engine name.
+func (p *Parser) tableOptionEquals(option string) error {
+	if p.target.schemaAttributes {
+		p.skipOptionEquals()
+		return nil
+	}
+	if err := p.expect(lexer.TokenOperator, "="); err != nil {
+		return fmt.Errorf("expected '=' after %s: %w", option, err)
+	}
+	p.skipWhitespace()
+	return nil
+}
+
+// tableOptionName reads the engine, character set or collation the same
+// way CREATE DATABASE reads its names. Store the name without its quotes
+// so it can be compared with the catalog entry.
+func (p *Parser) tableOptionName() (string, error) {
+	if !p.target.schemaAttributes {
+		return p.expectIdentifier()
+	}
+	name, ok := collatedkey.CollationName(p.current)
+	if !ok || name == "" {
+		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected a name, got %s", abbreviatedToken(p.current.Value)))
+	}
+	p.advance()
+	return name, nil
+}
+
 // handleTableEngine reads `ENGINE = name`. On an engine whose grammar takes
 // engine arguments, an argument list after the name is read with it, the
 // arguments as written between the parentheses, as ClickHouse prints
@@ -7376,11 +7413,10 @@ func (p *Parser) parseKeyUsingIndex(constraint *ast.ConstraintNode) (*ast.Constr
 func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after ENGINE: %w", err)
+	if err := p.tableOptionEquals("ENGINE"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
-	value, err := p.expectIdentifier()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected engine value: %w", err)
 	}
@@ -7410,11 +7446,8 @@ func (p *Parser) handleTableCharset(table *ast.CreateTableNode, option string) e
 		}
 		p.skipWhitespace()
 	}
-	if p.current.MatchOperatorValue("=") {
-		p.advance()
-		p.skipWhitespace()
-	}
-	value, err := p.expectIdentifier()
+	p.skipOptionEquals()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected charset value: %w", err)
 	}
@@ -7426,11 +7459,8 @@ func (p *Parser) handleTableCollate(table *ast.CreateTableNode) error {
 	// Handle COLLATE
 	p.advance()
 	p.skipWhitespace()
-	if p.current.MatchOperatorValue("=") {
-		p.advance()
-		p.skipWhitespace()
-	}
-	value, err := p.expectIdentifier()
+	p.skipOptionEquals()
+	value, err := p.tableOptionName()
 	if err != nil {
 		return fmt.Errorf("expected collate value: %w", err)
 	}
@@ -7459,10 +7489,9 @@ func (p *Parser) handleTableAutoIncrement(table *ast.CreateTableNode) error {
 	// Handle AUTO_INCREMENT
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after AUTO_INCREMENT: %w", err)
+	if err := p.tableOptionEquals("AUTO_INCREMENT"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
 	// Handle numeric values which might be tokenized as operators
 	var value string
 	switch {
@@ -7481,38 +7510,25 @@ func (p *Parser) handleTableAutoIncrement(table *ast.CreateTableNode) error {
 }
 
 func (p *Parser) handleTableDefault(table *ast.CreateTableNode) error {
-	// Handle DEFAULT CHARSET
-	// Handle DEFAULT CHARSET syntax
 	p.advance()
 	p.skipWhitespace()
-
-	if !p.current.MatchIdentifierValue("CHARSET") {
-		// Unknown DEFAULT option, stop parsing
+	switch option := strings.ToUpper(p.current.Value); option {
+	case "CHARSET", "CHARACTER":
+		return p.handleTableCharset(table, option)
+	case "COLLATE":
+		return p.handleTableCollate(table)
+	default:
 		return ptaherr.At(p.current.Start, fmt.Errorf("unsupported DEFAULT option: %s", p.current.Value))
 	}
-
-	p.advance()
-	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after DEFAULT CHARSET: %w", err)
-	}
-	p.skipWhitespace()
-	value, err := p.expectIdentifier()
-	if err != nil {
-		return fmt.Errorf("expected charset value: %w", err)
-	}
-	table.SetOption("CHARSET", value)
-	return nil
 }
 
 func (p *Parser) handleRowFormat(table *ast.CreateTableNode) error {
 	// Handle ROW_FORMAT
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenOperator, "="); err != nil {
-		return fmt.Errorf("expected '=' after ROW_FORMAT: %w", err)
+	if err := p.tableOptionEquals("ROW_FORMAT"); err != nil {
+		return err
 	}
-	p.skipWhitespace()
 	value, err := p.expectIdentifier()
 	if err != nil {
 		return fmt.Errorf("expected row format value: %w", err)
@@ -7575,7 +7591,6 @@ func (p *Parser) parseTableOptions(table *ast.CreateTableNode) error {
 		case "AUTO_INCREMENT":
 			err = p.handleTableAutoIncrement(table)
 		case "DEFAULT":
-			// Handle DEFAULT CHARSET syntax
 			err = p.handleTableDefault(table)
 		case "WITH":
 			// Handle PostgreSQL WITH clause

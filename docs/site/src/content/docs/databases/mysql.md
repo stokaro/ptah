@@ -852,7 +852,13 @@ database, where the server names the key `PRIMARY`, and applies that; see
 
 A table's storage engine, the first value of its auto-increment column and its
 default character set are the options `CREATE TABLE` takes as `ENGINE=`,
-`AUTO_INCREMENT=` and `CHARSET=`. A Go annotation declares the engine with the
+`AUTO_INCREMENT=` and `CHARSET=`. In a SQL file the equals sign is
+optional for these options, `COLLATE` and `ROW_FORMAT`. You can write
+`DEFAULT CHARACTER SET utf8mb4` or `DEFAULT CHARSET utf8mb4` and
+`DEFAULT COLLATE utf8mb4_bin`. The engine, character set and collation
+names may be bare, backquoted or single-quoted.
+
+A Go annotation declares the engine with the
 table's `engine` attribute and the others as platform properties of the
 target:
 
