@@ -446,16 +446,10 @@ func TestParseKeyValueComment_StrayWordsReachValidation(t *testing.T) {
 	})
 }
 
-func TestParseKeyValueComment_PrecedenceRules(t *testing.T) {
+func TestParseKeyValueComment_RejectsContradictoryBoolean(t *testing.T) {
 	c := qt.New(t)
-
-	// Test that explicit key=value takes precedence over standalone boolean
-	comment := `//ptah:schema:field not_null not_null="false"`
-	result, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(comment)
-	c.Assert(err, qt.IsNil)
-
-	// The explicit not_null="false" should take precedence over standalone not_null
-	c.Assert(result["not_null"], qt.Equals, "false")
+	_, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(`//ptah:schema:field not_null not_null="false"`)
+	c.Assert(err, qt.ErrorMatches, "not_null on //ptah:schema:field is repeated")
 }
 
 func TestParseFile_EnumHandling(t *testing.T) {

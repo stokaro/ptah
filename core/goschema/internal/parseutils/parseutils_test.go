@@ -130,8 +130,8 @@ func TestParseKeyValueComment_BareWord_HappyPath(t *testing.T) {
 			want:    map[string]string{"name": "v", "body": "SELECT 1", "refresh_strategy": "true"},
 		},
 		{
-			name:    "a value wins over the bare word",
-			comment: `//ptah:schema:sequence name="s" cycle cycle="false"`,
+			name:    "an explicit false",
+			comment: `//ptah:schema:sequence name="s" cycle="false"`,
 			want:    map[string]string{"name": "s", "cycle": "false"},
 		},
 		{
@@ -201,7 +201,7 @@ func TestParseKeyValueComment_BareWord_FailurePath(t *testing.T) {
 			kv, err := parseutils.NewKeyValueParser(annotationmeta.Common()).ParseKeyValueComment(test.comment)
 
 			c.Assert(err, qt.ErrorMatches, test.wantMessage)
-			var bare *parseutils.BareValueError
+			var bare *parseutils.AttributeError
 			c.Assert(err, qt.ErrorAs, &bare)
 			c.Assert(bare.Directive, qt.Equals, test.wantDirective)
 			c.Assert(bare.Attribute, qt.Equals, test.wantAttribute)

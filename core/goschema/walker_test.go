@@ -307,7 +307,7 @@ type User struct {
 
 	result, err := goschema.ParseDir(rowSecurityOwners, rootDir)
 	c.Assert(result, qt.IsNil)
-	c.Assert(err, qt.ErrorMatches, `unknown annotation attribute "bogus" on //ptah:schema:field at User.ID`)
+	c.Assert(err, qt.ErrorMatches, `read Go schema from .+: user\.go:5: unknown annotation attribute "bogus" on //ptah:schema:field at User\.ID`)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnknownAttribute)
 
 	var parseErr *ptaherr.ParseError

@@ -29,53 +29,60 @@ func NewKeyValueParser(catalog annotationmeta.Catalog) KeyValueParser {
 	return KeyValueParser{catalog: catalog}
 }
 
-// BareValueError reports a bare word that names an attribute taking a value.
-// Dropping the word would discard what its author wrote, and reading it as
-// true would give the attribute a value nobody wrote.
-type BareValueError struct {
-	// Directive is the directive of the comment, without its leading slashes.
+// AttributeError identifies an attribute whose value cannot be read.
+type AttributeError struct {
 	Directive string
-	// Attribute is the attribute the bare word names.
 	Attribute string
+	reason    string
 }
 
-func (e *BareValueError) Error() string {
-	return fmt.Sprintf("%s on //%s takes a value and is written bare; write %s=\"...\"", e.Attribute, e.Directive, e.Attribute)
+func (e *AttributeError) Error() string {
+	return fmt.Sprintf("%s on //%s %s", e.Attribute, e.Directive, e.reason)
 }
 
-// ParseKeyValueComment splits comment into its attributes. A quoted value is
-// unquoted, and a key written with a value wins over the same key written
-// bare. A bare word after the directive name reads as true when the directive
-// declares it a bare boolean, and also when the directive does not declare it
-// or retired it, so that validation sees and refuses the last two by name. A
-// bare word naming any other attribute the directive accepts is refused with
-// a *BareValueError.
+func readValue(value string) (string, error) {
+	if strings.HasPrefix(value, "'") {
+		return "", fmt.Errorf("uses single quotes, use double quotes")
+	}
+	if !strings.HasPrefix(value, `"`) {
+		return value, nil
+	}
+	v, err := strconv.Unquote(value)
+	if err != nil {
+		return "", fmt.Errorf(`needs a valid double-quoted Go string (write \\d for a literal \d)`)
+	}
+	return v, nil
+}
+
+// ParseKeyValueComment reads each attribute once. A bare boolean means true.
+// Unknown and retired attributes reach validation for a specific diagnostic.
 func (p KeyValueParser) ParseKeyValueComment(comment string) (map[string]string, error) {
 	result := make(map[string]string)
+	directive, matched := p.catalog.MatchCommentDirective(comment)
+	invalid := func(key, reason string) error {
+		return &AttributeError{Directive: directive.Name, Attribute: key, reason: reason}
+	}
 	for _, match := range keyValuePairRe.FindAllStringSubmatch(comment, -1) {
 		key := match[1]
-		value := match[2]
-		if strings.HasPrefix(value, `"`) {
-			unquoted, err := strconv.Unquote(value)
-			if err == nil {
-				value = unquoted
-			} else {
-				value = strings.Trim(value, `"`)
-			}
+		if _, exists := result[key]; exists {
+			return nil, invalid(key, "is repeated")
+		}
+		value, err := readValue(match[2])
+		if err != nil {
+			return nil, invalid(key, err.Error())
 		}
 		result[key] = value
 	}
-
-	directive, matched := p.catalog.MatchCommentDirective(comment)
 	bare := withoutDirectiveName(keyValuePairRe.ReplaceAllString(comment, ""))
 	for _, match := range bareWordRe.FindAllStringSubmatch(bare, -1) {
 		word := match[1]
 		if matched && p.takesValue(directive.Name, word) {
-			return nil, &BareValueError{Directive: directive.Name, Attribute: word}
+			return nil, invalid(word, fmt.Sprintf("takes a value and is written bare; write %s=\"...\"", word))
 		}
-		if _, exists := result[word]; !exists {
-			result[word] = "true"
+		if _, exists := result[word]; exists {
+			return nil, invalid(word, "is repeated")
 		}
+		result[word] = "true"
 	}
 	return result, nil
 }

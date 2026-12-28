@@ -11,6 +11,15 @@ type Placement struct {
 	EmbeddedTypeName string
 }
 
+// StructDoc selects the same directive owner for parsing and cleanup.
+// A comment on a group cannot describe several types.
+func StructDoc(group *ast.GenDecl, spec *ast.TypeSpec) *ast.CommentGroup {
+	if spec.Doc != nil || len(group.Specs) != 1 {
+		return spec.Doc
+	}
+	return group.Doc
+}
+
 // CommentPlacements classifies every comment in file using the attachment
 // scopes shared by the Go parser and destructive annotation cleanup.
 func CommentPlacements(file *ast.File) map[*ast.Comment]Placement {
@@ -33,7 +42,7 @@ func CommentPlacements(file *ast.File) map[*ast.Comment]Placement {
 				continue
 			}
 			structName := typeSpec.Name.Name
-			setCommentGroupPlacement(general.Doc, Placement{
+			setCommentGroupPlacement(StructDoc(general, typeSpec), Placement{
 				Scope:      ScopeStruct,
 				StructName: structName,
 			}, placements)
