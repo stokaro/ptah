@@ -595,7 +595,7 @@ func TestFromField_EnumConversion(t *testing.T) {
 			},
 			targetPlatform: "sqlite",
 			expectedType:   "TEXT",
-			expectedCheck:  "status IN ('active', 'inactive', 'suspended')",
+			expectedCheck:  `"status" IN ('active', 'inactive', 'suspended')`,
 		},
 		{
 			name: "SQLite preserves explicit check when adding enum check",
@@ -609,7 +609,7 @@ func TestFromField_EnumConversion(t *testing.T) {
 			},
 			targetPlatform: "sqlite",
 			expectedType:   "TEXT",
-			expectedCheck:  "(status <> 'suspended') AND status IN ('active', 'inactive', 'suspended')",
+			expectedCheck:  `(status <> 'suspended') AND "status" IN ('active', 'inactive', 'suspended')`,
 		},
 		{
 			name: "Non-enum field unchanged",
@@ -1893,7 +1893,7 @@ func TestCollectDatabase_InlineEnumDialectsOmitStandaloneEnumStatements(t *testi
 		{
 			dialect:       platform.SQLite,
 			expectedType:  "TEXT",
-			expectedCheck: "status IN ('active', 'suspended', 'deleted')",
+			expectedCheck: `"status" IN ('active', 'suspended', 'deleted')`,
 		},
 		{
 			dialect:       platform.SQLServer,
@@ -3204,7 +3204,7 @@ func TestFromField_EnumConversion_SQLInjectionPrevention(t *testing.T) {
 			platform:      "sqlite",
 			enumValues:    []string{"normal", "'; DROP TABLE users; --"},
 			expectedType:  "TEXT",
-			expectedCheck: "status IN ('normal', '''; DROP TABLE users; --')",
+			expectedCheck: `"status" IN ('normal', '''; DROP TABLE users; --')`,
 		},
 	}
 
