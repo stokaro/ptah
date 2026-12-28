@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/google/shlex"
@@ -118,7 +119,7 @@ func Open(ctx context.Context, editorCmd string, paths ...string) error {
 	if err != nil {
 		return err
 	}
-	fields, err := shlex.Split(editorCmd)
+	fields, err := SplitCommand(editorCmd, runtime.GOOS == "windows")
 	if err != nil {
 		return fmt.Errorf("parse editor command %q: %w", editorCmd, err)
 	}
@@ -154,4 +155,32 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// SplitCommand groups quoted arguments without starting a shell. Windows
+// paths use backslashes as separators even inside double quotes.
+func SplitCommand(command string, windows bool) ([]string, error) {
+	if !windows {
+		return shlex.Split(command)
+	}
+	var quoted strings.Builder
+	var quote rune
+	for _, ch := range command {
+		switch ch {
+		case '\'', '"':
+			switch quote {
+			case 0:
+				quote = ch
+			case ch:
+				quote = 0
+			}
+		case '\\':
+			// shlex already treats backslashes literally inside single quotes.
+			if quote != '\'' {
+				quoted.WriteRune(ch)
+			}
+		}
+		quoted.WriteRune(ch)
+	}
+	return shlex.Split(quoted.String())
 }

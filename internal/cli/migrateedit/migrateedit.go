@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/cli/internal/migratemaint"
+	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/migrateops"
 )
 
@@ -68,10 +69,7 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 	}
 
 	if inputs.upFile != "" || inputs.downFile != "" {
-		if err := replaceFrom(upPath, inputs.upFile, "up"); err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
-		if err := replaceFrom(downPath, inputs.downFile, "down"); err != nil {
+		if err := replacePair(upPath, downPath, inputs); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
 	} else if err := openEditor(cmd.Context(), inputs.editor, upPath, downPath); err != nil {
@@ -88,22 +86,42 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 	return nil
 }
 
-// replaceFrom overwrites target with the contents of src. A nil src (empty
-// string) leaves the direction untouched; a request to replace a direction that
-// has no file is an error.
-func replaceFrom(target, src, direction string) error {
-	if src == "" {
-		return nil
+// replacePair prepares both directions before it changes either file. The
+// sources may themselves be the two halves of the pair.
+func replacePair(upPath, downPath string, inputs *editInputs) error {
+	var edits []*fsdurable.Edit
+	for _, part := range []struct{ direction, target, src string }{
+		{"up", upPath, inputs.upFile},
+		{"down", downPath, inputs.downFile},
+	} {
+		if part.src == "" {
+			continue
+		}
+		if part.target == "" {
+			return fmt.Errorf("cannot replace the %s migration: it does not exist", part.direction)
+		}
+		data, err := os.ReadFile(part.src)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", part.src, err)
+		}
+		info, err := os.Stat(part.target)
+		if err != nil {
+			return err
+		}
+		edit, err := fsdurable.StageEdit(part.target, info, data)
+		if err != nil {
+			return fmt.Errorf("prepare %s migration: %w", part.direction, err)
+		}
+		defer edit.Discard()
+		edits = append(edits, edit)
 	}
-	if target == "" {
-		return fmt.Errorf("cannot replace the %s migration: it does not exist", direction)
-	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", src, err)
-	}
-	if err := os.WriteFile(target, data, 0o600); err != nil { // #nosec G703 -- migration files are shared, 0600 is fine here
-		return fmt.Errorf("write %s: %w", target, err)
+	for i, edit := range edits {
+		if err := edit.Commit(); err != nil {
+			if i > 0 {
+				return fmt.Errorf("the up migration changed but the pair could not be completed: %w", err)
+			}
+			return err
+		}
 	}
 	return nil
 }

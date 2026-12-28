@@ -33,6 +33,10 @@ so what a pull reports here is what the operator binds a plan to.
 
 ## Pull a schema file
 
+The downloaded schema appears at `--out` only after Ptah finishes writing
+it. You can retry a failed write without deleting a partial schema. Ptah
+never replaces an existing destination.
+
 ```sh
 ptah schema pull https://artifacts.example.com/inventory/1.4.0/schema \
   --format file --path schema.hcl \

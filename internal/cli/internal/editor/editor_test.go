@@ -140,3 +140,26 @@ func TestOpen_StopsEditorWhenContextExpires(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
 }
+
+func TestSplitCommandPreservesWindowsPaths(t *testing.T) {
+	c := qt.New(t)
+	for _, tc := range []struct {
+		command string
+		want    []string
+	}{
+		{`C:\Windows\notepad.exe`, []string{`C:\Windows\notepad.exe`}},
+		{`"C:\Program Files\vim\vim.exe" --wait ''`, []string{`C:\Program Files\vim\vim.exe`, "--wait", ""}},
+		{`'\\server\tools\vim.exe' "C:\work dir\"`, []string{`\\server\tools\vim.exe`, `C:\work dir\`}},
+	} {
+		fields, err := editor.SplitCommand(tc.command, true)
+		c.Assert(err, qt.IsNil)
+		c.Assert(fields, qt.DeepEquals, tc.want)
+	}
+}
+
+func TestSplitCommandPreservesPOSIXEscapes(t *testing.T) {
+	c := qt.New(t)
+	fields, err := editor.SplitCommand(`/my\ editor --wait`, false)
+	c.Assert(err, qt.IsNil)
+	c.Assert(fields, qt.DeepEquals, []string{"/my editor", "--wait"})
+}

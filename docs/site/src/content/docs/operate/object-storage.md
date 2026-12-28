@@ -92,7 +92,11 @@ ptah migrations pull "s3://acme-migrations/team/app:prod?region=eu-west-1" \
 ```
 
 `ptah schema push` and `ptah schema pull` take the same references for a
-desired schema. A version tag is created with the provider's conditional
+desired schema. With `--json`, both pull commands report the store in
+`source`. Its value is `s3`, `gs` or `azureblob` for a bucket and `oci` for
+a registry or an image layout.
+
+A version tag is created with the provider's conditional
 write, so a second push of different content under the same version is
 refused, as a registry refuses it. A moving tag such as `prod` is overwritten.
 

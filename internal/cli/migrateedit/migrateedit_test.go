@@ -67,3 +67,46 @@ func TestEdit_NoEditorConfigured(t *testing.T) {
 	_, err := execute("--migrations-dir", dir, "--version", "1")
 	c.Assert(err, qt.ErrorMatches, `no editor configured.*`)
 }
+
+func TestEdit_MissingDownSourceLeavesPairValid(t *testing.T) {
+	c := qt.New(t)
+	dir := fixture(t)
+	down := filepath.Join(dir, "0000000001_first.down.sql")
+	_, err := execute("--migrations-dir", dir, "--version", "1", "--up-file", down, "--down-file", filepath.Join(dir, "missing.sql"))
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	res, err := migratesum.VerifyDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(res.OK(), qt.IsTrue)
+}
+
+func TestEdit_MissingDownTargetLeavesAtlasMigrationValid(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "1_a.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	src := filepath.Join(t.TempDir(), "new.sql")
+	c.Assert(os.WriteFile(src, []byte("SELECT 2;\n"), 0o600), qt.IsNil)
+	_, err = execute("--dir-format", "atlas", "--migrations-dir", dir, "--version", "1", "--up-file", src, "--down-file", src)
+	c.Assert(err, qt.ErrorMatches, "cannot replace the down migration: it does not exist")
+	res, err := migratesum.VerifyDirWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	c.Assert(res.OK(), qt.IsTrue)
+}
+
+func TestEdit_SwapsDirectionsFromOriginalBytes(t *testing.T) {
+	c := qt.New(t)
+	dir := fixture(t)
+	up, down := filepath.Join(dir, "0000000001_first.up.sql"), filepath.Join(dir, "0000000001_first.down.sql")
+	_, err := execute("--migrations-dir", dir, "--version", "1", "--up-file", down, "--down-file", up)
+	c.Assert(err, qt.IsNil)
+	body, err := os.ReadFile(down)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(body), qt.Equals, "CREATE TABLE t (id int);\n")
+	body, err = os.ReadFile(up)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(body), qt.Equals, "DROP TABLE t;\n")
+	res, err := migratesum.VerifyDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(res.OK(), qt.IsTrue)
+}
