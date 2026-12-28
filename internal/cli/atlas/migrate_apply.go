@@ -284,15 +284,14 @@ func convertAtlasApplySource(
 	return converted, nil
 }
 
-func validateAtlasMigrateApplyTarget(opts atlasMigrateApplyOptions, formatOutput bool) error {
-	if formatOutput {
-		if strings.TrimSpace(opts.format) == "" {
-			return fmt.Errorf("--format must not be empty")
-		}
-		if err := atlasreport.ValidateMigrateApplyTemplate(opts.format); err != nil {
-			return err
-		}
+func validateAtlasMigrateApplyFormat(format string) error {
+	if strings.TrimSpace(format) == "" {
+		return fmt.Errorf("--format must not be empty")
 	}
+	return atlasreport.ValidateMigrateApplyTemplate(format)
+}
+
+func validateAtlasMigrateApplyTarget(opts atlasMigrateApplyOptions) error {
 	// Singular, and the only verb of the family that answers this way. See
 	// internal/cli/atlas/compat_url_diagnostic.go for the measured per-verb table; this
 	// check tests the value rather than cobra's Changed bit because the pinned
@@ -323,7 +322,12 @@ func runAtlasMigrateApplyTarget(
 	if err != nil {
 		return formatOutput, err
 	}
-	if err := validateAtlasMigrateApplyTarget(opts, formatOutput); err != nil {
+	if formatOutput {
+		if err := validateAtlasMigrateApplyFormat(opts.format); err != nil {
+			return formatOutput, err
+		}
+	}
+	if err := validateAtlasMigrateApplyTarget(opts); err != nil {
 		return formatOutput, err
 	}
 	driftDevURL, err := atlasApplyDriftDevURL(projectCfg)

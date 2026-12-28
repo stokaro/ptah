@@ -131,9 +131,12 @@ func runAtlasMigrateSet(
 		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
 	}
 	sourceVersions := linearity.sourceVersions
-	migrationFS, repeatableFiles, err := atlasSetSource(migrationFS, atlasReadsRepeatables(repeatables, prepared.format))
-	if err != nil {
-		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
+	var repeatableFiles []string
+	if atlasReadsRepeatables(repeatables, prepared.format) {
+		migrationFS, repeatableFiles, err = atlasSetSource(migrationFS)
+		if err != nil {
+			return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
+		}
 	}
 	opaque, err := atlasOpaqueVersions(migrationFS, prepared.format)
 	if err != nil {
@@ -204,10 +207,7 @@ func runAtlasMigrateSet(
 // set can locate and remove an existing R row. The provider groups all R__
 // files under that version and would reject a second file as a duplicate.
 // Keep the full list for refusals and never write a row for the retained file.
-func atlasSetSource(fsys fs.FS, repeatables bool) (fs.FS, []string, error) {
-	if !repeatables {
-		return fsys, nil, nil
-	}
+func atlasSetSource(fsys fs.FS) (fs.FS, []string, error) {
 	files, err := atlasRepeatableFiles(fsys)
 	if err != nil || len(files) < 2 {
 		return fsys, files, err

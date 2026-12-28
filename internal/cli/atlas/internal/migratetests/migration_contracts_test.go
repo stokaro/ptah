@@ -39,13 +39,13 @@ func TestSetSummaryPreservesFileVersion(t *testing.T) {
 	c.Assert(out, qt.Contains, "Current version is 000001")
 }
 
-func repeatableSetArgs(c *qt.C) ([]string, string, string) {
+func repeatableSetArgs(c *qt.C) (args []string, db, dir string) {
 	c.Helper()
-	dir := c.TempDir()
+	dir = c.TempDir()
 	atlastest.WriteAtlasApplyProjectMigration(c, dir, "1_a.sql", "CREATE TABLE a(id integer);")
 	atlastest.WriteAtlasApplyProjectMigration(c, dir, "R__v.sql", "CREATE VIEW v AS SELECT * FROM a;")
 	hashConvertedApplyDir(c, dir, "atlas")
-	db := filepath.Join(c.TempDir(), "target.db")
+	db = filepath.Join(c.TempDir(), "target.db")
 	return []string{"--url", "sqlite://" + filepath.ToSlash(db), "--dir", "file://" + filepath.ToSlash(dir)}, db, dir
 }
 
