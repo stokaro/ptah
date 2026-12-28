@@ -52,7 +52,7 @@ func CommentPlacements(file *ast.File) map[*ast.Comment]Placement {
 					StructName:       structName,
 					FieldNames:       fieldNames(field),
 					NamedField:       len(field.Names) > 0,
-					EmbeddedTypeName: embeddedFieldTypeName(field),
+					EmbeddedTypeName: embeddedTypeName(field.Type),
 				}, placements)
 			}
 		}
@@ -69,13 +69,6 @@ func fieldNames(field *ast.Field) []string {
 		names[i] = name.Name
 	}
 	return names
-}
-
-func embeddedFieldTypeName(field *ast.Field) string {
-	if len(field.Names) > 0 {
-		return ""
-	}
-	return embeddedTypeName(field.Type)
 }
 
 func embeddedTypeName(expr ast.Expr) string {
