@@ -187,8 +187,9 @@ a directory.
 ## Gate a deployment on the state
 
 `ptah inference status --require-ready` exits 1 until the generation is verified
-and ready to cut over, and 0 when it is. That is the whole of a rollout gate: a
-CI step or an init container that keeps failing until the corpus is there.
+and ready to cut over, and 0 when it is. Use a CI step or a Job before
+rollout. A check in every application pod could block restarts whenever a
+source change is waiting for catch-up.
 
 It does not wait for the approval, which is reported separately with the digest
 to approve — a gate that waited for a signature given in the same breath as the
@@ -201,8 +202,9 @@ cutover would never open. See
   under load than it did in your evaluation.
 - **Result quality complaints.** The evaluation measured the questions you wrote;
   your users ask different ones.
-- **The maintenance job.** If it stops, your rollback stops being possible, and
-  nothing will tell you until you try.
+- **Catch-up lag.** Schedule `catchup` for the active `outbox` run as long
+  as the application searches it. Alert on failures and rising backlog.
+  Run a separate job for the previous generation during the rollback window.
 
 ## Retiring
 

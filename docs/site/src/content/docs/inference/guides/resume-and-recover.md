@@ -86,19 +86,21 @@ Read which layer:
   - [freshness/blocking] 12 target rows were computed from a source state that
     has since changed
       keys: 4471, 4472, 4480, ...
-  - [coverage/blocking] 3 rows have no vector and are not marked skipped or deleted
+  - [coverage/blocking] 3 in-scope source rows have no vector in this generation
+  - [vector_validity/blocking] 3 rows carry no vector and are not marked skipped or deleted
 ```
 
 | Layer | Usual cause | Usual fix |
 | --- | --- | --- |
 | `freshness` | Writes happened after those rows were embedded | Run `catchup` again |
-| `coverage` | The backfill did not finish, or rows arrived after it | Run `backfill`, then `catchup` |
+| `coverage` | The backfill did not finish, or rows arrived after it | Resume an unfinished backfill. Run `catchup` for new rows in `outbox` mode |
 | `structural` | The index is missing or invalid | Run `index` |
 | `consistency` | Backfill unfinished, catch-up behind, or no consistency mode | Finish the phase, or declare a mode |
-| `vector_validity` | The stored vectors are not the declared shape | The dimension in the specification does not match the model |
+| `vector_validity` | A new row has no vector yet, or a stored vector is invalid | Catch up pending changes. If the finding remains, check the stored values and provider output |
 
-Only the last one needs the specification changed. The rest are a phase that has
-more to do.
+For `immutable`, a completed run cannot rescan changed rows. Follow
+[recovery for a paused source](../migrate-a-paused-source/#if-writes-turn-out-to-have-happened)
+before starting another backfill.
 
 ## The run does not exist
 

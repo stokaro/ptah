@@ -87,9 +87,10 @@ promise.
 If nothing writes to the source during the migration, there is nothing to catch
 up on. This mode says so.
 
-Ptah does not enforce it. It is a declaration you make, and the run refuses to
-declare itself ready if the source is not actually paused —
-see [Migrate a paused source](../../guides/migrate-a-paused-source/).
+Declare `source.mutable: false` for an immutable source. If you have paused
+a mutable source, set `consistency.paused: true`. Ptah checks the declaration.
+Verification can reveal writes through missing or stale vectors. See
+[Migrate a paused source](../../guides/migrate-a-paused-source/).
 
 Use it when you genuinely control the writes: a batch-loaded table, a read
 replica, a table behind a feature flag you turned off.

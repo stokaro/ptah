@@ -69,14 +69,19 @@ changed row through the same condition — so a row that stops matching is
 tombstoned on the next catch-up rather than kept, and a row that never matched
 is never sent to the provider even when a write to it produced an outbox event.
 
-On PostgreSQL the outbox watches columns the filter references. If the row
+On PostgreSQL the outbox watches columns the filter references. The filter
+must be valid in a `CHECK` constraint. For example, `prepare` refuses a
+subquery. You do not need to include filter columns in the embedding text. If the row
 matches again, catch-up restores its vector even when the version has not
 changed or the strategy is `input_hash`. An answer from a backfill that was
 already in flight cannot override the tombstone without a newer version.
 
-PostgreSQL renders key values as text for the outbox, backfill, catch-up and
-verification. The scan still orders keys by their column types. A date key, for
-example, uses the database's date spelling throughout.
+PostgreSQL renders keys, inputs and versions as text. Ptah uses UTC, ISO
+dates, PostgreSQL interval format, `extra_float_digits = 3` and hexadecimal
+`bytea`. Key comparisons and ordering use the native column types so the
+database can use a key index. The input format is part of the generation
+identity. A different format requires a new generation even when the YAML
+document is identical. Keep `version: 1` in the document.
 
 `version_strategy` accepts:
 

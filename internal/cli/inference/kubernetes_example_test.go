@@ -114,8 +114,7 @@ func argsInDocuments(c *qt.C, body []byte) [][]string {
 // argsIn collects every `args` list whose first element is "inference".
 //
 // A recursive walk rather than a path, because the same list appears at four
-// depths -- a Job's containers, its initContainers, a Deployment's
-// initContainers, and a CronJob's jobTemplate -- and a walk that named each
+// depths -- a Job's containers, its initContainers, and a CronJob's jobTemplate -- and a walk that named each
 // would report nothing for a shape somebody adds next.
 func argsIn(node any) [][]string {
 	switch value := node.(type) {
@@ -167,7 +166,7 @@ func stringList(node any) ([]string, bool) {
 // the reader above.
 //
 // A walk that returned nothing would make both tests pass over an empty list.
-// This pins the four shapes the manifests actually use, so a reader that
+// This checks the verbs the manifests use, so a reader that
 // stopped descending into one of them fails here rather than reporting a clean
 // run.
 func TestKubernetesExample_TheWalkFindsTheShapesTheManifestsUse(t *testing.T) {
@@ -180,5 +179,26 @@ func TestKubernetesExample_TheWalkFindsTheShapesTheManifestsUse(t *testing.T) {
 	for _, verb := range []string{"prepare", "backfill", "catchup", "index", "verify", "status", "cutover"} {
 		c.Assert(verbs, qt.Contains, verb,
 			qt.Commentf("the manifests carry no %s container, or the walk did not find it", verb))
+	}
+}
+
+func TestKubernetesExample_ReadinessAndActiveMaintenanceAreSeparateJobs(t *testing.T) {
+	c := qt.New(t)
+	for _, test := range []struct {
+		file, kind string
+		want       []string
+	}{
+		{"30-rollout-gate.yaml", "Job", []string{"inference", "status", "--require-ready", "--format", "json"}},
+		{"50-catchup-active.yaml", "CronJob", []string{"inference", "catchup"}},
+	} {
+		body, err := os.ReadFile(filepath.Join(exampleDir, test.file))
+		c.Assert(err, qt.IsNil)
+		var resource struct {
+			Kind string `yaml:"kind"`
+		}
+		c.Assert(yaml.Unmarshal(body, &resource), qt.IsNil)
+		c.Assert(resource.Kind, qt.Equals, test.kind)
+		c.Assert(argsInDocuments(c, body), qt.DeepEquals, [][]string{test.want})
+		c.Assert(string(body), qt.Contains, "value: articles-v2")
 	}
 }

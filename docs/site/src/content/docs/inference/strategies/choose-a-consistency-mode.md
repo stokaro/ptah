@@ -79,14 +79,11 @@ consequence.
 
 ## Changing your mind
 
-The consistency mode is not part of the generation identity, so switching does
-not invalidate vectors already written. What it does need is a fresh `prepare`,
-because the boundary and the triggers are installed there.
-
-Switching from `immutable` to `outbox` partway through is the common case — it
-happens the first time someone discovers the source was not as paused as
-believed. The vectors already computed stay; the boundary is recorded again, and
-catch-up covers what happened after.
+The registry binds each generation to its consistency mode. Changing only
+the mode leaves the generation identity unchanged, so `prepare` refuses it
+even with a new run ID. For `outbox` on PostgreSQL, use a separate target
+column, a new generation and a fresh run. Schedule a full backfill. See
+[Migrate a paused source](../../guides/migrate-a-paused-source/).
 
 ## A note on `version_strategy`
 

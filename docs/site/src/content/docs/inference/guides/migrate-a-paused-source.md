@@ -39,6 +39,17 @@ consistency:
   mode: immutable
 ```
 
+For a normally writable table, stop writes first and keep them paused
+through cutover. Declare the pause explicitly.
+
+```yaml
+source:
+  mutable: true
+consistency:
+  mode: immutable
+  paused: true
+```
+
 No triggers are installed, no companion table is created, and no catch-up is
 needed. It is also the path a generation on YDB takes, because YDB has no row
 triggers for the outbox mode to use.
@@ -65,32 +76,36 @@ nothing would be a run reporting itself caught up on a source it never watched.
 
 ## What Ptah checks about the claim
 
-`plan` says what the mode means before anything runs:
+For `mutable: false`, `plan` reports the declaration.
 
 ```text
 Consistency mode: immutable
-  - this requires writes to be paused for the duration, and the run refuses to
-    declare itself ready if they are not
+  - the source is declared immutable, so no changes have to be accounted for
 ```
 
-Verification's freshness layer is what catches a broken promise: a row whose
-source version moved after its vector was computed is reported. If writes
-happened during the backfill despite the declaration, that is where it surfaces.
+For `mutable: true` with `consistency.paused: true`, it reports the condition.
 
-What Ptah cannot do is prevent the writes. `mutable: false` is your statement
-about your system, and Ptah takes it and then measures the result.
+```text
+Consistency mode: immutable
+  - this requires writes to be paused for the duration, and the run refuses to declare itself ready if they are not
+```
+
+Ptah checks your declaration. It cannot stop or observe every write.
+Without `paused: true` a mutable source fails the consistency check even if
+the backfill finished. Run `verify` to find missing or stale vectors.
 
 ## If writes turn out to have happened
 
-You have three options, in increasing cost:
+Stop writes and inspect the findings. A completed backfill has reached its
+last checkpoint. Repeating it under the same run ID does not rescan the table.
 
-1. **Re-run the backfill.** It is resumable and it re-embeds what changed only
-   if your `version_strategy` can see the change. With `input_hash` it can.
-2. **Switch the specification to `outbox` and start over.** The generation
-   identity does not include the consistency mode, so this does not invalidate
-   the vectors already written — but the boundary and the triggers have to be
-   installed by a fresh `prepare`.
-3. **Stop the writes properly and repeat.**
+If all affected rows are still in scope, use a new run ID and repeat
+`prepare` and `backfill` with the same mode. Budget for embedding the whole
+corpus again. Verify before cutover. A row outside `source.filter` cannot
+be repaired by a scan that excludes it. Build a fresh target and verify its
+coverage before switching.
 
-The second is what most people want after discovering the source was not as
-paused as they thought.
+If writes must continue on PostgreSQL, choose `outbox` for a **new
+generation** with a separate target column. Start a new run and prepare
+it before backfill so the triggers capture concurrent changes. A different
+run ID alone cannot change a registered generation's consistency mode.

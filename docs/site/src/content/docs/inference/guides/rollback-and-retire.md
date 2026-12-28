@@ -41,14 +41,10 @@ A cutover run without it leaves no rollback at all, and says so:
 
 ### The maintenance
 
-This is the part people miss.
-
-The previous generation stops receiving changes the moment your queries stop
-reading it. An hour later it is behind your source; a day later it may be far
-behind. Rolling back to it would answer queries from a corpus that no longer
-matches your data — which is worse than not rolling back.
-
-So the window has to be kept, not merely declared:
+Each `outbox` generation needs its own scheduled `catchup` while it serves
+queries. A generation falls behind when writes continue and its job stops.
+Keep the active schedule running and add a separate job for the previous
+generation during the rollback window.
 
 ```bash
 ptah inference catchup --spec previous-spec.yaml --db-url "$DB" \

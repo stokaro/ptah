@@ -99,8 +99,9 @@ place.
 **Fix.** There is nothing to catch up on under those modes, and the run does not
 need one: a completed `backfill` is what carries it to `caught_up`, so `index`,
 `verify` and `cutover` follow directly. If the source is changing after all,
-switch to `outbox` and run `prepare` again to install the triggers and record a
-fresh boundary.
+prepare a new `outbox` generation on a separate target column with a new
+run ID. The registered generation's mode is fixed. See
+[Migrate a paused source](../guides/migrate-a-paused-source/).
 
 ## `catch-up needs a backfill that reached the end of its snapshot`
 

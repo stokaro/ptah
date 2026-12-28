@@ -110,9 +110,16 @@ ptah inference cutover --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
 
 ## Keep catching up afterwards
 
-The generation you switched *away* from stops receiving changes the moment your
-queries stop reading it. If you want a rollback to be possible, it has to keep
-being caught up:
+Schedule `catchup` for the active `outbox` run as long as the application
+searches it. Cutover moves the pointer. The triggers record changes, and
+only a catch-up run embeds new text or clears a deleted row's vector.
+Choose an interval that meets your search freshness needs.
+
+```bash
+ptah inference catchup --spec spec.yaml --db-url "$DB" --run-id "$RUN"
+```
+
+During the rollback window, also schedule the previous run separately.
 
 ```bash
 ptah inference catchup --spec previous-spec.yaml --db-url "$DB" \

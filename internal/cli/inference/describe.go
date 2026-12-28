@@ -22,14 +22,11 @@ func newDescribeCommand() *cobra.Command {
 		Short: "Show what a specification says, without a database",
 		Long: `Read a specification and report what it says on its own.
 
-Every other verb needs a live database, and two readers need the file's own
-answer and have no server to hand: an author writing a specification, and a CI
-job asking whether an edit changed the corpus.
+Use this command without a database to check a specification or compare
+generation identities. Use probe to check the embedding endpoint.
 
-The engine the target objects describe is the one --provider-engine selects,
-whose provider describes them. Without one, it is the built-in engine the
-representation names: vector, halfvec and sparsevec are pgvector's types, and
-float is YDB's.
+Without --provider-engine, the built-in PostgreSQL engine describes vector,
+halfvec and sparsevec. For a YDB float target, select --provider-engine ydb.
 
 What it reports is the generation identity, whether that generation can be
 rebuilt and why not, what running it would send out of the database, what the

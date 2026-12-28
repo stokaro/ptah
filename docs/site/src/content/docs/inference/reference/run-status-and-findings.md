@@ -34,7 +34,7 @@ run 2026-08-articles: caught_up, running
 | `caught_up, running` | The phase reached, and the run's state: `running`, `paused`, `failed`, `abandoned`, or `complete` after its generation was retired |
 | `generation` | The identity this run is building |
 | `scanned / embedded / skipped / deleted` | Rows read, rows given a vector, rows deliberately skipped, rows tombstoned |
-| `batches committed` | How many provider round trips landed |
+| `batches committed` | Committed batches, including checkpoints that needed no provider request |
 | `prompt tokens` | What the provider said it charged for, which is the number to compare against an invoice. Ptah counts none of its own |
 | `the provider reported no token usage` | Stands in place of the line above when no answer carried a usage object. A provider that charged zero and one that said nothing both leave the counts at zero, and this is which |
 | `snapshot boundary` | The point the backfill embeds the source as of |
@@ -147,10 +147,9 @@ $ ptah inference verify --spec spec.yaml --db-url "$DB" --run-id 2026-08-article
 generation 31122cc8...: 48231 source rows, 48200 target rows
   - [freshness/blocking] 12 target rows were computed from a source state that has since changed
       keys: 4471, 4472, 4480, ...
-  - [structural/advisory] the index uses ivfflat and the generation expects hnsw
+  - [structural/blocking] the index uses ivfflat and the generation expects hnsw
   - not measured: the stored vectors were not read back, so their dimension was
     checked and their values were not
-error: verification found 1 blocking findings
 ```
 
 The header's two numbers are the shape the report was taken on: in-scope source
@@ -180,19 +179,16 @@ Each finding names its **layer** and its **severity**.
 
 | Layer | Asks | Typical finding |
 | --- | --- | --- |
-| `structural` | Does the column exist with the right type and dimension? Is the index there and valid? | `the generation's vector column does not exist` |
-| `coverage` | Does every in-scope row have a vector, a skip, or a tombstone, and does anything else carry one? | rows with no vector and not marked skipped or deleted; `N target rows are outside the generation's source scope` |
+| `structural` | Does the column exist with the right type and dimension? Is the index there and valid? | `the column holds N dimensions and the generation expects M` |
+| `coverage` | Does every in-scope row have a vector, a skip, or a tombstone, and does anything else carry one? | `N in-scope source rows have no vector in this generation`; `N target rows are outside the generation's source scope` |
 | `freshness` | Was each vector computed from the source as it is now? | rows computed from a source state that has since changed |
-| `vector_validity` | Are the stored vectors the shape the generation declares? | `the column holds N dimensions and the generation expects M` |
+| `vector_validity` | Does each row have a usable vector or an explicit skip or deletion? | `N rows carry no vector and are not marked skipped or deleted` |
 | `consistency` | Has the backfill finished, has catch-up reached the barrier, does the run have a consistency mode? | `catch-up has not reached the barrier, so changes after the snapshot are unprocessed` |
 
-A held lease is **reported, not judged.** Where one is live, `verify` says so
-among its unmeasured entries and names the holder — it does not raise a finding.
-Whether that worker could still write is not answerable from what a run records:
-every command claims under the one name `ptah-cli`, and no verb releases its
-lease, so a live lease is the ordinary state immediately after a `backfill`.
-A finding there would refuse the sequence these guides publish, on every healthy
-run.
+`verify` lists a live lease under `not measured` and names the holder.
+The lease alone does not establish that a worker is still writing. Check
+`status` for the current holder. For example, `index` releases its lease
+when it finishes.
 
 ### Severity
 
