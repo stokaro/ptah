@@ -1,8 +1,6 @@
 package builtindialects
 
 import (
-	"strings"
-
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/capabilityline"
 )
@@ -457,7 +455,7 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
 
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
-		Create: strings.ReplaceAll(createRevisions, " TEXT NULL", " LONGTEXT NULL") + " DEFAULT CHARSET=utf8mb4",
+		Create: revisionDDL("LONGTEXT") + " DEFAULT CHARSET=utf8mb4",
 		CreateAtlas: `CREATE TABLE IF NOT EXISTS {table} (
     version VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
     description TEXT NOT NULL,
