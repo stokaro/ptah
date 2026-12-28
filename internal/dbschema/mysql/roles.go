@@ -314,20 +314,7 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	}
 	roles = withoutPublic(roles, account.mariaDB)
 	schema.Roles = roles
-	names := &mysqlgrants.Names{MariaDB: account.mariaDB}
-	for _, role := range roles {
-		names.Name(mysqlgrants.Account{User: role.Name, Host: mysqlgrants.Options{MariaDB: account.mariaDB}.RoleHost()})
-	}
-	// A role on another host is a role all the same, so it is named before any
-	// login, and a role whose own name reads as it collides with it. The
-	// description leaves it out and says so, under the name a grant to it
-	// reads as: without the record, `schema inspect` drops 'r'@'localhost'
-	// with no word, and a database built from the file has no such role.
-	for _, account := range elsewhere {
-		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
-			Kind: coverage.Role, Name: names.Name(account), Reason: coverage.Unsupported, Provenance: coverage.Observed,
-		})
-	}
+	names := registerRoleNames(schema, account, elsewhere)
 
 	source, err := r.grantSourceOf(ctx, account)
 	if err != nil {
@@ -820,6 +807,26 @@ func (r *Reader) readConnectedRole(ctx context.Context, schema *catalog.Database
 	}
 	schema.ConnectedRole = names.Name(mysqlgrants.SplitAccount(account))
 	return nil
+}
+
+// registerRoleNames gives roles priority over logins when two accounts
+// would otherwise be displayed under the same name.
+func registerRoleNames(schema *catalog.Database, account sessionAccount, elsewhere []mysqlgrants.Account) *mysqlgrants.Names {
+	names := &mysqlgrants.Names{MariaDB: account.mariaDB}
+	for _, role := range schema.Roles {
+		names.Name(mysqlgrants.Account{User: role.Name, Host: mysqlgrants.Options{MariaDB: account.mariaDB}.RoleHost()})
+	}
+	// A role on another host is a role all the same, so it is named before any
+	// login, and a role whose own name reads as it collides with it. The
+	// description leaves it out and says so, under the name a grant to it
+	// reads as: without the record, `schema inspect` drops 'r'@'localhost'
+	// with no word, and a database built from the file has no such role.
+	for _, account := range elsewhere {
+		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
+			Kind: coverage.Role, Name: names.Name(account), Reason: coverage.Unsupported, Provenance: coverage.Observed,
+		})
+	}
+	return names
 }
 
 // readGrantsIn reads the grants on each of databases, in that order.
