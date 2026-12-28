@@ -102,7 +102,7 @@ ptah oci copy --recursive \
 ```
 
 `--recursive` carries the artifact's referrers with it. For each registry
-artifact, it combines the registry index and Ptah's durable tags, just as
+artifact, it combines the registry index and Ptah's durable tags, as
 `ptah oci referrers` does. Without it the copy
 arrives with its lint results, plans, deployment reports, and signatures left
 behind in the source repository — the promotion succeeds and silently loses the

@@ -17,6 +17,10 @@ close the gate again while existing pods continue serving requests.
 - A PostgreSQL database with the pgvector extension, reachable from the cluster.
 - An OCI registry holding a release published by
   `ptah inference plan --publish-evidence`.
+- Registry credentials for the release repository. Give
+  `ptah-inference-registry-reader` pull access and
+  `ptah-inference-registry-publisher` pull and push access. Both Secrets
+  scope the credentials to the host in `PTAH_OCI_REGISTRY`.
 - An embedding endpoint the cluster can reach.
 
 Nothing here needs a Ptah account, a hosted control plane, or a Ptah-run
@@ -24,7 +28,7 @@ endpoint.
 
 ## Run
 
-Replace the two secret values, the release digests, and the registry
+Replace the example Secret values, the release digests, and the registry
 references, then apply the files in order. Each step is a decision, so they are
 applied one at a time rather than as a directory:
 
@@ -41,6 +45,8 @@ kubectl wait --for=condition=complete job/ptah-inference-rollout-gate --timeout=
 kubectl logs job/ptah-inference-rollout-gate
 ```
 
+The status Job reads `PTAH_DB_URL` through `secretKeyRef`. Keep the URL out
+of `kubectl run --env`, which copies the value into the pod specification.
 Read `readiness.plan_digest` in the log. Ask the approver to check the plan,
 then enter the approved digest and the approver in `40-cutover-job.yaml`.
 This example replaces `articles-v1`. For a first generation, omit the
@@ -61,8 +67,10 @@ give up rollback. Avoid running two schedules for the same run.
 
 The build Job completes when the corpus is embedded, caught up and indexed. The
 verify Job completes when every deterministic layer passes, and fails with exit
-1 when one does not — the report is in its logs either way, and attached to the
-release in the registry.
+1 when one does not. Verify and cutover try to attach a record to the release.
+A failed attachment does not fail either Job. Check both logs for
+`the record was not published` before relying on registry evidence. The
+verification file is on a temporary volume. Save it before removing the pod.
 
 The gate Job exits 0 when the generation is verified and ready. Approval
 is separate. If the Job fails, read its logs, fix the blockers and recreate
@@ -73,6 +81,7 @@ Job from another rollout cannot authorize this one.
 
 ```bash
 kubectl logs job/ptah-inference-verify
+kubectl logs job/ptah-inference-cutover
 kubectl logs job/ptah-inference-rollout-gate
 kubectl get cronjob ptah-inference-catchup-active
 ```

@@ -17,6 +17,9 @@ spec:
             - name: catchup
               image: ghcr.io/stokaro/ptah:latest
               args: ["inference", "catchup"]
+              envFrom:
+                - secretRef:
+                    name: ptah-inference-registry-reader
               env:
                 - name: PTAH_RELEASE
                   value: oci://ghcr.io/example/search-embeddings@sha256:0000000000000000000000000000000000000000000000000000000000000000

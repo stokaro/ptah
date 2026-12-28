@@ -23,11 +23,7 @@ The matrix below maps the reviewed Atlas documentation areas to Ptah pages,
 implementation status and conformance coverage. It measures documentation
 coverage, not full parity.
 
-Research date: July 28, 2026.
-
-Every status field below was re-measured against the built binaries on
-2026-09-09. A section reading `Partial` names what remains and links the issue
-that owns it, so the field points at something a reader can follow. The
+A `Partial` section describes the remaining limits of that workflow. The
 [feature matrix](../feature-matrix/) is generated per capability and is the
 maintained answer for anything it covers. Update this page when the conformance
 assets it cites change, and re-measure a status field rather than re-tensing
@@ -83,8 +79,8 @@ sections carry the detail.
 | --- | --- |
 | [Top-level docs structure and getting started](#top-level-docs-structure-and-getting-started) | Documented |
 | [Installation and CLI entry points](#installation-and-cli-entry-points) | Documented |
-| [CLI command and flag reference](#cli-command-and-flag-reference) | Partial |
-| [Schema inspection](#schema-inspection) | Partial |
+| [CLI command and flag reference](#cli-command-and-flag-reference) | Documented |
+| [Schema inspection](#schema-inspection) | Documented |
 | [Declarative schema apply](#declarative-schema-apply) | Documented |
 | [Declarative schema diff](#declarative-schema-diff) | Documented |
 | [Desired-state sources](#desired-state-sources) | Documented |
@@ -139,9 +135,12 @@ sections carry the detail.
 
 **Ptah documentation.** [Native commands](../../reference/native-commands/), [Atlas-compatible commands](../../reference/atlas-commands/), [Exit codes](../../reference/exit-codes/)
 
-**Implementation status.** Partial. Core command paths are documented and the flag reference is generated from the command tree, so it cannot drift from what Ptah registers. Nothing measures that surface against the Atlas CE flag reference, so a CE flag Ptah does not register stays invisible; [`stokaro/ptah#3109`](https://github.com/stokaro/ptah/issues/3109) owns it.
+**Implementation status.** Documented. Ptah generates the flag reference
+from the command tree. The [conformance suite](../conformance/) compares the
+strict compatibility surface with the pinned Atlas CE binary in `cli-surface`.
 
-**Conformance status.** Measured for selected command paths and flags only.
+**Conformance status.** The flag comparison measures registration. Runtime
+probes cover selected invocations.
 
 ### Schema inspection
 
@@ -149,7 +148,11 @@ sections carry the detail.
 
 **Ptah documentation.** [Atlas-compatible commands](../../reference/atlas-commands/), [Capabilities](../../reference/capabilities/), [Feature matrix](../feature-matrix/)
 
-**Implementation status.** Partial. `ptah db read` remains the native Ptah schema-read path, and `ptah-compat schema inspect` reads `atlas.hcl` exporter blocks and the documented `--exclude` field selectors. The split `--out-dir` export writes no entry point, so it does not round-trip the way Atlas documents; [`stokaro/ptah#3110`](https://github.com/stokaro/ptah/issues/3110) owns it.
+**Implementation status.** Documented. `ptah db read` reads the live
+schema natively. `ptah-compat schema inspect` supports the documented
+`--exclude` field selectors and renders a configured `exporter` through
+`--export`. The default split SQL export writes a `main.sql` entry point
+with `atlas:import` directives to read the exported files together.
 
 `ptah-compat schema inspect` emits Atlas-shaped output without Ptah status
 banners: HCL by default, or HCL, SQL, and JSON through their explicit helper
@@ -164,7 +167,7 @@ command also supports OSS `--exclude` resource filters, including the
 Atlas-documented `*[type=extension].version` field selector with
 schema-qualified globs.
 
-Local schema files, migration directories, and `env://` references are inspected through required `--dev-url` dev-database evaluation (reset, materialize, introspect). Other field-level exclude selectors fail explicitly; exporter blocks remain tracked gaps.
+Local schema files, migration directories, and `env://` references are inspected through required `--dev-url` dev-database evaluation (reset, materialize, introspect). Other field-level exclude selectors fail explicitly.
 
 `ptah-compat schema inspect --include` positively selects which top-level resources the output keeps, through the same selector engine as `schema apply` and `schema diff`: `--schema` names the universe for schema-owned resources, `--include` picks resources, and `--exclude` subtracts. Database-wide extensions remain visible across schema selection. An extension-only include controls which extension identities inspection renders; when a non-extension resource matches, all extensions ride as support even beside extension selectors. On comparison verbs that support is non-removing, while schema-only and extension-only scopes remain authoritative. Exclusions still subtract afterward. The pinned Atlas CE binary does not register the flag on this command and rejects it as an unknown flag, so this is a Pro-surface spelling Ptah implements openly rather than a CE parity target.
 
@@ -185,7 +188,8 @@ planned SQL, and applies after interactive confirmation or explicit
 
 - can take defaults from evaluated local `atlas.hcl` env expressions including `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy
 - supports `--dry-run`
-- supports Atlas transaction modes `file`, `all`, and `none` for the generated plan
+- accepts `--tx-mode file` (default) or `none` for a generated plan. Only
+  a saved plan applied with `--plan` accepts `all` as well
 - supports `--exclude` and disabled `schema.mode` resource filters for the local-file comparison
 - can use PostgreSQL concurrent index creation when `--tx-mode none` is set
 - supports `--edit` to open the planned SQL in `$VISUAL`/`$EDITOR` before approval so the edited SQL is what gets applied
@@ -215,7 +219,7 @@ a synced schema.
 
 `--from` and `--to` also accept one directly connectable database URL, one migration directory replayed on the required `--dev-url` dev database, or one `env://` reference resolved through the evaluated `atlas.hcl` env, with the dialect pinned by `--dev-url` first and then by database URLs.
 
-`--schema` and `--include` positively scope both diff sides with the same selection semantics as `schema apply`. Dev-database simulation and export remain incomplete. The pinned Atlas CE flag surface does not register `schema diff --web`. Ptah registers it and writes a self-contained HTML ERD of the compared schemas locally, marking each table added, changed or removed; nothing is published.
+`--schema` and `--include` positively scope both diff sides with the same selection semantics as `schema apply`. `schema diff --export` renders the named exporter template. The pinned Atlas CE flag surface does not register `schema diff --web`. Ptah registers it and writes a self-contained HTML ERD of the compared schemas locally, marking each table added, changed or removed; nothing is published.
 
 **Conformance status.** Partially measured with local schema-file default, custom-template, no-op-template, invalid-template, exclude, config-driven skip-drop probes, and CLI-surface flag probes.
 
@@ -227,9 +231,10 @@ a synced schema.
 
 **Implementation status.** Documented. Native Ptah reads YAML, Go annotations, supported HCL, SQL, live databases, external programs and canonical desired-schema artifacts from a bring-your-own OCI registry, and the same `ptah.yaml external_schema` block feeds render, compare, drift and migration generation. `--schema-file` is repeatable on every verb that takes it, `schema inspect` included, and repeated values merge into one composite schema.
 
-The native OCI source is available to `schema compare` and `drift` through
-`--schema-file`; it is not Atlas Registry parity or an `atlas://` source for
-Atlas-compatible commands. Atlas HCL `data "external_schema"` is implemented
+Native `schema compare` and `drift` read an OCI artifact through
+`--schema-file`.
+
+Atlas HCL `data "external_schema"` is implemented
 for both binaries: `ptah-compat` runs the program as Atlas does, and native
 `ptah` runs it only with `--allow-config-exec`. The native `ptah.yaml
 external_schema` block, `data "external"` and the configured migration hooks
@@ -237,8 +242,11 @@ meet the same permission; without it a render refuses with `ptah.yaml
 external_schema runs <program>: a program named in a project file does not run
 without permission; pass --allow-config-exec to run it`. The Atlas OSS `data "sql"`,
 `data "external"`, `data "runtimevar"`, and `data "template_dir"` project
-sources are also implemented. Registry-backed desired-state sources remain
-outside the supported compatibility subset.
+sources are also implemented.
+
+`data "remote_schema"` and `atlas://` sources read
+desired state from the configured repository. Set `PTAH_ATLAS_REGISTRY` for
+an OCI namespace. See [Project configuration](../project-config/#remote-schema-data-source).
 
 **Conformance status.** Native external programs are measured by a deterministic 20-observation SQL/HCL/YAML workflow through render, compare, drift, plan, generate, apply, live SQLite facts, and convergence. A separate zero-gap tier exercises pinned GORM and SQLAlchemy providers. The native OCI round trip remains covered by Ptah's own command and integration tests rather than Atlas conformance.
 
@@ -279,11 +287,14 @@ evaluated lazily in dependency order from selected settings, global policy,
 top-level attributes, and locals; valid unreferenced sources are not opened or
 executed.
 
+`data "remote_dir"` reads a published migration directory through the
+[configured repository](../project-config/#the-repo-block-names-the-storage).
+
 Cloud and registry data sources beyond the recognized lazy subset, variable
 `validation` blocks, other variable type constraints such as `object(...)`,
 Atlas check-level lint policy, custom rules in Atlas `rule "hcl"` files,
-unsupported lint analyzer options, unsupported format blocks, unsupported diff
-policy fields, and remote directory behavior are not implemented.
+unsupported lint analyzer options, unsupported format blocks and unsupported diff
+policy fields are outside this subset.
 
 **Conformance status.** The committed companion reports do not yet measure
 dynamic env expansion. Main-repository parser, adapter, command, and live SQLite
@@ -317,7 +328,15 @@ multi-target apply with partial failure and retry, and ignored-name warnings.
 
 **Ptah documentation.** [Apply migrations](../../versioned/apply/), [Atlas migrate commands](../migrate-commands/), [Configuration](../../reference/configuration/)
 
-**Implementation status.** Documented. `ptah migrations up` is the native path and `ptah-compat migrate apply` the Atlas spelling. Both run under a session advisory lock where the dialect has one, record revisions, honor `--dry-run`, `--tx-mode`, `--baseline` and `--allow-dirty`, and refuse pending migrations carrying destructive statements until reviewed.
+**Implementation status.** Documented. `ptah migrations up` and
+`ptah-compat migrate apply` record revisions, use a session advisory lock
+where supported and honor `--dry-run`, `--tx-mode`, `--baseline` and
+`--allow-dirty`.
+
+Only `ptah migrations up` requires `--allow-destructive` for pending
+statements that trigger its destructive change check. `ptah-compat migrate
+apply` can execute a pending `DROP TABLE` without review. Run lint and require
+review in your pipeline before that command.
 
 `ptah-compat migrate apply` executes Atlas-format migration directories with Atlas revision-table metadata by default, reads `env.url`, `migration`, and `format.migrate.apply` from `atlas.hcl`, and supports positional `amount`, `--baseline`, `--allow-dirty`, `--tx-mode`, `--exec-order`, `--revisions-schema`, `--lock-timeout`, `--lock-name`, `--skip-lock`, `--to-version`, `--dry-run`, and Go-template `--format` output over a Ptah apply result that mirrors Atlas's public apply-template fields.
 
@@ -337,7 +356,7 @@ Behavior below was executed against a `ptah-compat` build from this repository, 
 
 ### Migration down and rollback
 
-**Atlas availability.** Open
+**Atlas availability.** Atlas Pro. The pinned community binary has no `migrate down` command.
 
 **Ptah documentation.** [Roll back migrations](../../versioned/rollback/), [Atlas migrate commands](../migrate-commands/), [Feature matrix](../feature-matrix/)
 
@@ -372,7 +391,7 @@ writes Atlas-style migration files. It:
 - supports `--schema` scoping for the resolved desired state plus the replayed dev database state
 - supports `--edit` to open the generated migration in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized
 
-`--qualifier` applies Atlas's single-schema custom qualifier to every object in the generated statements on PostgreSQL, CockroachDB, YugabyteDB, MySQL, and MariaDB dev databases, failing explicitly before any file or checksum write for invalid values, unsupported dialects, multi-schema plans, and not-yet-qualifiable statement kinds. Docker dev databases remain incomplete.
+`--qualifier` applies Atlas's single-schema custom qualifier to every object in the generated statements on PostgreSQL, CockroachDB, YugabyteDB, MySQL, and MariaDB dev databases, failing explicitly before any file or checksum write for invalid values, unsupported dialects, multi-schema plans, and not-yet-qualifiable statement kinds.
 
 **Conformance status.** Partially measured with local SQLite dev DB, local schema-file, schema-filter, custom-format, config-driven format/env defaults, dry-run, invalid-format, lock-timeout, qualifier, and txmode-split coverage, CLI-surface flag probes, and a real-PostgreSQL end-to-end test for database desired-state scoping, concurrent-index metadata, and qualifier artifacts, plus real MySQL and MariaDB source-preservation and convergence tests.
 
@@ -405,7 +424,7 @@ Atlas check-level policy (`check` blocks), custom rules in Atlas `rule "hcl"` fi
 
 **Ptah documentation.** [Integrity and safety](../../versioned/integrity-and-safety/), [Atlas migrate commands](../migrate-commands/), [Exit codes](../../reference/exit-codes/)
 
-**Implementation status.** Partial. Ptah supports `ptah.sum`, Atlas-compatible `atlas.sum`, hash, validate and `migrate validate --dev-url` SQL replay. `ptah-compat migrate hash` and `validate` register Atlas `--dir-format` with default `atlas`; external migration-tool formats are read directly, and `migrate new` plus `migrate diff` write them. A Flyway migration that has to run outside a transaction publishes its `<migration>.sql.conf` sidecar beside the migration; the integrity snapshot counts that sidecar on both sides of its own comparison, so such a directory does not read as changed. `atlas.sum` covers the migration files, as it does for a Flyway directory Flyway itself wrote.
+**Implementation status.** Documented. Ptah supports `ptah.sum`, Atlas-compatible `atlas.sum`, hash, validate and `migrate validate --dev-url` SQL replay. `ptah-compat migrate hash` and `validate` register Atlas `--dir-format` with default `atlas`; external migration-tool formats are read directly, and `migrate new` plus `migrate diff` write them. A Flyway migration that has to run outside a transaction publishes its `<migration>.sql.conf` sidecar beside the migration; the integrity snapshot counts that sidecar on both sides of its own comparison, so such a directory does not read as changed. `atlas.sum` covers the migration files, as it does for a Flyway directory Flyway itself wrote.
 
 **Conformance status.** Measured for selected directory fixtures, Atlas-default hash output, and live SQLite dev-database replay.
 
@@ -467,7 +486,10 @@ Checkpoint output covers both conventions. `--dir-format=atlas` — the default 
 
 **Ptah documentation.** [Feature matrix](../feature-matrix/), [Conformance](../conformance/)
 
-**Implementation status.** Implemented natively and free. `ptah migrations test` and `ptah schema test` run declarative test cases against a throwaway database, a workflow Atlas keeps in its Pro build. Input variables are not supplied from outside the test files; [`stokaro/ptah#3119`](https://github.com/stokaro/ptah/issues/3119) owns that.
+**Implementation status.** Implemented natively and free. `ptah migrations
+test` and `ptah schema test` run declarative tests against a disposable
+database. Supply a test document's declared variables with repeatable
+`--var name=value` arguments. See [Test cases](../../reference/test-cases/).
 
 The Atlas-compatible `ptah-compat migrate test` and `ptah-compat schema test` verbs forward to the native runners with Atlas-shaped flags (`--dir`/`-u --url`, `--dev-url`, `--run`, project flags) and the native exit-code contract; either a Ptah-native YAML/Go file or an Atlas `.test.hcl` file is the executable payload; and the language surface is implemented — iteration, the restricted evaluation context, expected failures, boolean assertions, logging, cleanup, authorized external steps and parallel isolation.
 
@@ -581,8 +603,7 @@ and project config parity,
 [`stokaro/ptah#498`](https://github.com/stokaro/ptah/issues/498) for the
 documentation revision, and
 [`stokaro/ptah-atlas-conformance#167`](https://github.com/stokaro/ptah-atlas-conformance/issues/167)
-for conformance breadth. The remainders those trackers carried are now owned
-per section, by the issues each `Partial` field links.
+for conformance breadth.
 
 When a future Atlas docs audit finds a concrete unsupported OSS behavior, file
 a focused implementation or conformance issue before claiming the area as

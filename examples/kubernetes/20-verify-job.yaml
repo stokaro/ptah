@@ -1,15 +1,5 @@
-# Measure the generation, and keep what was measured.
-#
-# Separate from the build because it is a separate decision. A backfill
-# finishing does not mean the corpus is right, and the report is the thing
-# somebody reads six months later when they ask why a corpus was replaced --
-# so it goes to a registry, attached to the release it is about, and to a file
-# for whoever has no registry.
-#
-# The verb exits 1 on a blocking finding, so the Job fails and the report is in
-# the pod's logs. That is the intended outcome of a verification that found
-# something: nothing downstream should proceed, and the evidence is published
-# either way.
+# A blocking finding fails the Job. A failed attachment leaves a warning in
+# the log. The evidence file lives only for the lifetime of the pod.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -34,6 +24,9 @@ spec:
             - oci://ghcr.io/example/search-embeddings:release
             - --evidence-file
             - /evidence/verification.json
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-publisher
           env:
             - name: PTAH_RELEASE
               value: oci://ghcr.io/example/search-embeddings@sha256:0000000000000000000000000000000000000000000000000000000000000000

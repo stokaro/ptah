@@ -54,13 +54,23 @@ with `ptah oci copy oci://... oci-layout://./release`, carry it across, and poin
 ## Secrets stay out of argv
 
 `kubectl get pod -o yaml` prints a container's command line in full, and anything
-that can read the namespace can read it. So the two values that must not be
-there are not:
+that can read the namespace can read it. Use Secret references. A literal
+`--env` value on `kubectl run` also appears in the pod specification.
 
-- the database URL, which carries a password, arrives as `PTAH_DB_URL`;
-- the provider token arrives as whatever variable the specification's
+- Every Job, including the status check, reads `PTAH_DB_URL` through
+  `secretKeyRef`.
+- A registry Secret supplies `PTAH_OCI_REGISTRY`, `PTAH_OCI_USERNAME` and
+  `PTAH_OCI_PASSWORD` through `envFrom`. Set the registry host to match the
+  release. Give verify and cutover pull and push access. The other pods
+  need pull access only.
+- The provider token arrives as whatever variable the specification's
   `credential:` names — `env:PTAH_EMBED_TOKEN`, say — and the specification
   records the reference rather than the value.
+
+A completed Job does not guarantee a published record. Verify and cutover
+report a failed attachment in the Job logs and keep their operation's result.
+Check `kubectl logs job/ptah-inference-verify` and
+`kubectl logs job/ptah-inference-cutover` for `the record was not published`.
 
 Check `--help` for the environment variable beside each flag. Pass
 `--provider-config`, `--provider-engine` and `--provider-exchanges` on the

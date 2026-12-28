@@ -13,6 +13,9 @@ spec:
         - name: wait-for-embeddings
           image: ghcr.io/stokaro/ptah:latest
           args: ["inference", "status", "--require-ready", "--format", "json"]
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-reader
           env:
             - name: PTAH_RELEASE
               value: oci://ghcr.io/example/search-embeddings@sha256:0000000000000000000000000000000000000000000000000000000000000000

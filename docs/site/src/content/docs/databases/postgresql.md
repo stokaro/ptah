@@ -3459,9 +3459,9 @@ privileges attached to roles that are still declared in the desired schema,
 and privileges a revoke declaration names.
 :::
 
-Do not put plaintext passwords in `password` attributes. Ptah recognizes
-common encrypted formats (MD5, SCRAM-SHA-256, bcrypt, SHA-256/512) and adds a
-warning comment to generated SQL when a value looks like a plaintext password.
+Keep plaintext passwords out of `password` attributes. Ptah writes a
+placeholder to generated SQL and does not warn about a plaintext value.
+See [Role passwords](#role-passwords).
 
 ## Row-level security
 

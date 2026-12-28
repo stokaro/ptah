@@ -59,11 +59,9 @@ oci://ghcr.io/acme/app-migrations:stable
 oci://ghcr.io/acme/app-migrations@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ```
 
-When a reference contains both a tag and a digest, the digest selects the
-manifest. A push needs a tag destination. It writes the reference tag, which
-defaults to `latest`. To update `latest` when the reference names a different
-tag, add `--latest`. [Choose additional tags](#decide-which-tags-a-push-writes)
-explicitly.
+With both a tag and a digest, the digest selects the manifest. A push writes
+the reference tag. [Add `--latest`](#decide-which-tags-a-push-writes) to move
+`latest` alongside a named tag.
 
 :::caution[Tags are not immutable]
 Ptah rejects a generated or explicit version tag that already resolves to
@@ -77,8 +75,7 @@ This is a client-side preflight: concurrent writers reusing an explicit
 If a later tag update fails after earlier tags moved, Ptah reports the manifest
 digest, completed tags, and failed tag.
 
-Ptah rejects references with embedded
-credentials, query strings, fragments, escaped path separators, surrounding
+Ptah rejects embedded credentials, query strings, fragments, escaped path separators, surrounding
 whitespace, or uppercase repository components.
 
 ## Authenticate securely
@@ -596,22 +593,16 @@ The same push with `--format json` prints a document like this one:
 The first five fields have the names and meanings of
 `ptah oci resolve --format json`. Every field is present on every push.
 
-The pinned reference comes from the manifest the push wrote, never from reading
-a tag back afterwards. A tag can move between the push and that read, and the
-reference would then name an artifact this push did not publish. Resolving a tag
-with `ptah oci resolve` answers a different question: what the tag names now.
+The pinned reference identifies the manifest this push wrote. A later
+`ptah oci resolve` reads the current tag, which may have moved.
 
-In both machine formats standard output carries the result and nothing else,
-and errors go to standard error. A push that fails prints nothing on standard
-output and exits nonzero, including a push that stored the manifest and then
-failed to move a tag, so a reference on standard output always names an
-artifact the command published. An `oci-layout://` destination selects by tag
-alone and has no pinned reference, so both machine formats refuse it before
-anything is written.
+Both machine formats reserve standard output for a successful result.
+Failures exit nonzero with only standard error, even if a tag update fails
+after the manifest was stored.
 
-A layout accepts a tag only. For example, `oci-layout:///tmp/bundle:v1/`
-selects tag `v1` in `/tmp/bundle`. Ptah refuses a digest on a layout read or
-write before opening the directory.
+An `oci-layout://` directory selects by tag alone. For example,
+`oci-layout:///tmp/bundle:v1/` selects `v1` in `/tmp/bundle`. Ptah refuses
+digest selectors and both machine output formats before opening a layout.
 
 ### Pull an artifact back to a file
 
