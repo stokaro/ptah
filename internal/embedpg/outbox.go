@@ -136,7 +136,13 @@ func (o *Outbox) installForSpecs(ctx context.Context, specs []embedgen.Spec) err
 		return fmt.Errorf("begin outbox installation for %s: %w", o.spec.Source.Table, err)
 	}
 	defer func() { _ = transaction.Rollback() }()
-	for _, statement := range o.installStatements(watched) {
+	// Resolve the installation schema once, under the same transaction as
+	// the DDL. Application connections can have another search path.
+	var schema string
+	if err := transaction.QueryRowContext(ctx, "SELECT pg_catalog.current_schema()").Scan(&schema); err != nil {
+		return fmt.Errorf("resolve outbox schema: %w", err)
+	}
+	for _, statement := range o.installStatements(schema, watched) {
 		if _, err := transaction.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("install outbox for %s: %w", o.spec.Source.Table, err)
 		}
@@ -295,10 +301,15 @@ const filterColumnsSQL = `SELECT a.attname
 	ORDER BY a.attnum`
 
 // installStatements renders what Install runs.
-func (o *Outbox) installStatements(filtered []string) []string {
-	statements := []string{o.createTable(), o.createFunction()}
+func (o *Outbox) installStatements(schema string, filtered []string) []string {
+	table := qualify(schema, o.TableName())
+	function := qualify(schema, o.FunctionName())
+	// Only the installer needs EXECUTE to attach a trigger. The function
+	// runs as its owner, so other roles must not attach it to their tables.
+	statements := []string{o.createTable(table), o.createFunction(function, table),
+		"REVOKE EXECUTE ON FUNCTION " + function + "() FROM PUBLIC"}
 	statements = append(statements, o.dropTriggers()...)
-	return append(statements, o.createWriteTrigger(), o.createUpdateTrigger(filtered))
+	return append(statements, o.createWriteTrigger(function), o.createUpdateTrigger(function, filtered))
 }
 
 // createTable renders the outbox table.
@@ -308,7 +319,7 @@ func (o *Outbox) installStatements(filtered []string) []string {
 // inserted and a transaction becomes visible when it commits, so two events
 // routinely commit out of sequence order -- a reader advancing a sequence cursor
 // past a committed event steps over an earlier one still in flight.
-func (o *Outbox) createTable() string {
+func (o *Outbox) createTable(table string) string {
 	return fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 		xact BIGINT NOT NULL,
@@ -316,7 +327,7 @@ func (o *Outbox) createTable() string {
 		operation TEXT NOT NULL,
 		source_version TEXT,
 		at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
-	)`, quoteIdentifier(o.TableName()))
+	)`, table)
 	// `at` is for a person reading the trail and is never the ordering key.
 	// clock_timestamp() is taken at the write like the sequence is, so the two
 	// agree on any tidy machine -- and it has microsecond resolution, so two
@@ -330,7 +341,7 @@ func (o *Outbox) createTable() string {
 // the outbox a second copy of the corpus, with its own retention and its own
 // set of people who can read it -- and it would be tempting, because rereading
 // the source costs a query and the row is right there in NEW.
-func (o *Outbox) createFunction() string {
+func (o *Outbox) createFunction(function, table string) string {
 	return fmt.Sprintf(`CREATE OR REPLACE FUNCTION %s() RETURNS trigger AS $ptah$
 		DECLARE
 			captured_key jsonb;
@@ -351,13 +362,13 @@ func (o *Outbox) createFunction() string {
 			VALUES (pg_current_xact_id()::text::bigint, captured_key::text, lower(TG_OP), captured_version);
 			RETURN NULL;
 		END;
-	$ptah$ LANGUAGE plpgsql`,
-		quoteIdentifier(o.FunctionName()),
+	$ptah$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp`,
+		function,
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		o.keyExpression("NEW"), o.versionExpression("NEW"),
-		o.keyExpression("OLD"), quoteIdentifier(o.TableName()),
+		o.keyExpression("OLD"), table,
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
-		quoteIdentifier(o.TableName()))
+		table)
 }
 
 // keyExpression renders the key components as text, from OLD or NEW.
@@ -396,11 +407,11 @@ func (o *Outbox) dropTriggers() []string {
 //
 // AFTER, so a change the statement itself rolls back leaves no event, and FOR
 // EACH ROW, because the events are about rows.
-func (o *Outbox) createWriteTrigger() string {
+func (o *Outbox) createWriteTrigger(function string) string {
 	return fmt.Sprintf(
 		"CREATE TRIGGER %s AFTER INSERT OR DELETE ON %s FOR EACH ROW EXECUTE FUNCTION %s()",
 		quoteIdentifier(o.TriggerNames()[0]), o.qualifiedSourceTable(),
-		quoteIdentifier(o.FunctionName()))
+		function)
 }
 
 // createUpdateTrigger records an update only when it touched something the
@@ -416,13 +427,13 @@ func (o *Outbox) createWriteTrigger() string {
 // fields, and the version. An application update to an unrelated column
 // produces no event for the same reason -- the vector it would recompute is the
 // vector already there.
-func (o *Outbox) createUpdateTrigger(filtered []string) string {
+func (o *Outbox) createUpdateTrigger(function string, filtered []string) string {
 	return fmt.Sprintf(
 		"CREATE TRIGGER %s AFTER UPDATE ON %s FOR EACH ROW WHEN ((%s) IS DISTINCT FROM (%s)) "+
 			"EXECUTE FUNCTION %s()",
 		quoteIdentifier(o.TriggerNames()[1]), o.qualifiedSourceTable(),
 		o.watchedColumns("OLD", filtered), o.watchedColumns("NEW", filtered),
-		quoteIdentifier(o.FunctionName()))
+		function)
 }
 
 // watchedColumns renders the columns whose change decides a vector, or whether
