@@ -32,15 +32,15 @@ const relativeTimeAdvice = "write a function the server calls for each row, such
 // A type name more than one domain answers to, in different schemas, is
 // refused when any of them holds a moment: which one the server takes depends
 // on its search path, which the model does not know.
-func (check relativeTimeCheck) validateRelativeTimeDefault(dialect string, database *schemamodel.Database, field schemamodel.Field) error {
-	if len(check.literals) == 0 || field.DefaultExpr == "" && field.Default == "" && !field.DefaultSet {
+func (rt relativeTimeCheck) validateRelativeTimeDefault(dialect string, database *schemamodel.Database, field schemamodel.Field) error {
+	if len(rt.literals) == 0 || field.DefaultExpr == "" && field.Default == "" && !field.DefaultSet {
 		return nil
 	}
 	value := field.DefaultExpr
 	if field.Default != "" || field.DefaultSet {
 		value = sqlLiteral(field.Default)
 	}
-	verdict := check.relativeTimeDefaultOn(field.Type, value)
+	verdict := rt.relativeTimeDefaultOn(field.Type, value)
 	if verdict == relativeTimeKept {
 		return nil
 	}
@@ -57,8 +57,8 @@ func (check relativeTimeCheck) validateRelativeTimeDefault(dialect string, datab
 // Measured on PostgreSQL 18, CREATE DOMAIN d AS timestamp DEFAULT 'now'
 // stores the moment the domain was created, and a domain over d inherits it,
 // so every column typed by either takes that moment for every row.
-func (check relativeTimeCheck) validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Database) error {
-	if len(check.literals) == 0 || database.FeatureObjects.IsZero() {
+func (rt relativeTimeCheck) validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Database) error {
+	if len(rt.literals) == 0 || database.FeatureObjects.IsZero() {
 		return nil
 	}
 	objects, err := database.FeatureObjects.All()
@@ -74,7 +74,7 @@ func (check relativeTimeCheck) validateRelativeTimeDomainDefaults(dialect string
 		if value == "" && domain.Default != "" {
 			value = sqlLiteral(domain.Default)
 		}
-		verdict := check.relativeTimeDefaultOn(domain.BaseType, value)
+		verdict := rt.relativeTimeDefaultOn(domain.BaseType, value)
 		if verdict == relativeTimeKept {
 			continue
 		}
@@ -123,13 +123,13 @@ const (
 // relative time default ([defaultlit.RelativeTimeDefault]) on a base type
 // columnType resolves to, and whether an ambiguous name took part in every
 // such resolution.
-func (check relativeTimeCheck) relativeTimeDefaultOn(columnType, value string) relativeTimeVerdict {
+func (rt relativeTimeCheck) relativeTimeDefaultOn(columnType, value string) relativeTimeVerdict {
 	if value == "" {
 		return relativeTimeKept
 	}
 	verdict := relativeTimeKept
-	for _, base := range check.resolveDomains(columnType) {
-		if !defaultlit.RelativeTimeDefault(base.spelling, value, check.literals) {
+	for _, base := range rt.resolveDomains(columnType) {
+		if !defaultlit.RelativeTimeDefault(base.spelling, value, rt.literals) {
 			continue
 		}
 		if !base.ambiguous {
@@ -172,7 +172,7 @@ type resolvedType struct {
 //
 // Each domain is entered once for each way of reaching it, so a cycle and a
 // chain each end within the definitions.
-func (check relativeTimeCheck) resolveDomains(columnType string) []resolvedType {
+func (rt relativeTimeCheck) resolveDomains(columnType string) []resolvedType {
 	// suffix is "[]" once the resolution has passed through an array.
 	type step struct {
 		spelling, suffix string
@@ -193,7 +193,7 @@ func (check relativeTimeCheck) resolveDomains(columnType string) []resolvedType 
 			queue = append(queue, step{spelling: element, suffix: "[]", ambiguous: current.ambiguous})
 			continue
 		}
-		domains := check.declaredDomains(current.spelling)
+		domains := rt.declaredDomains(current.spelling)
 		if len(domains) == 0 {
 			resolved = append(resolved, resolvedType{spelling: current.spelling + current.suffix, ambiguous: current.ambiguous})
 			continue
@@ -205,7 +205,7 @@ func (check relativeTimeCheck) resolveDomains(columnType string) []resolvedType 
 				continue
 			}
 			seen[key] = true
-			queue = append(queue, step{spelling: check.defined[i].References[0], suffix: current.suffix, ambiguous: ambiguous})
+			queue = append(queue, step{spelling: rt.defined[i].References[0], suffix: current.suffix, ambiguous: ambiguous})
 		}
 	}
 	return resolved
@@ -220,39 +220,39 @@ type relativeTimeCheck struct {
 }
 
 func newRelativeTimeCheck(dialect string, database *schemamodel.Database) relativeTimeCheck {
-	check := relativeTimeCheck{literals: relativeTimeLiterals(dialect)}
-	if len(check.literals) == 0 || database.FeatureObjects.IsZero() {
-		return check
+	rt := relativeTimeCheck{literals: relativeTimeLiterals(dialect)}
+	if len(rt.literals) == 0 || database.FeatureObjects.IsZero() {
+		return rt
 	}
-	check.defined = schemaext.DefinedTypes(database.FeatureObjects)
-	check.domains = make(map[string][]int)
-	for i, definition := range check.defined {
+	rt.defined = schemaext.DefinedTypes(database.FeatureObjects)
+	rt.domains = make(map[string][]int)
+	for i, definition := range rt.defined {
 		if definition.ID.Kind != objectidentity.KindDomain || len(definition.References) == 0 {
 			continue
 		}
 		if name, named := tableref.Parse(definition.ID.Name.Source); named {
 			key := strings.ToUpper(name.Name)
-			check.domains[key] = append(check.domains[key], i)
+			rt.domains[key] = append(rt.domains[key], i)
 		}
 	}
-	return check
+	return rt
 }
 
-func (check relativeTimeCheck) declaredDomains(spelling string) []int {
-	if len(check.domains) == 0 {
+func (rt relativeTimeCheck) declaredDomains(spelling string) []int {
+	if len(rt.domains) == 0 {
 		return nil
 	}
 	ref, ok := tableref.Parse(spelling)
 	if !ok {
 		return nil
 	}
-	candidates := check.domains[strings.ToUpper(ref.Name)]
+	candidates := rt.domains[strings.ToUpper(ref.Name)]
 	if !ref.Qualified {
 		return candidates
 	}
 	var matches []int
 	for _, i := range candidates {
-		schema, _ := tableref.Parse(check.defined[i].ID.Schema.Source)
+		schema, _ := tableref.Parse(rt.defined[i].ID.Schema.Source)
 		if strings.EqualFold(schema.Name, ref.Schema) {
 			matches = append(matches, i)
 		}
