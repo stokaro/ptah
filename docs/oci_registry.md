@@ -83,9 +83,9 @@ ptah oci tag "$DIGEST" staging
 ptah oci tag "oci://ghcr.io/acme/app-migrations:staging" production
 ```
 
-Aliases move one at a time. If a later one fails, the ones already applied are
-named, because an operator told only that the command failed still has to go
-and find out which environment now points at the new build.
+Aliases move one at a time. If a later one fails, the error lists the tags
+that already moved. For `ptah oci copy`, this includes the destination tag
+and each successful `--tag` in order. Check that list before you retry.
 
 Crossing a repository boundary is `copy`:
 

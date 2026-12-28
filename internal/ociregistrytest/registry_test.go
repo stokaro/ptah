@@ -120,3 +120,27 @@ func TestRegistry_CountsRequests(t *testing.T) {
 
 	c.Assert(registry.Requests() > 0, qt.IsTrue)
 }
+
+func TestRegistry_CopyReportsEveryAppliedTagOnPartialFailure(t *testing.T) {
+	c := qt.New(t)
+	isolateCredentials(c)
+	registry := ociregistrytest.Start(c, repository)
+	result := push(c, registry.Reference("v1"), "SELECT 1;\n")
+	registry.RefuseTag("bad")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+
+	_, err = client.CopyArtifact(c.Context(), registry.Reference("v1"), registry.Reference("rel"),
+		ociartifact.ArtifactCopyOptions{Tags: []string{"good1", "good2", "bad"}})
+	var partial *ociartifact.PartialPushError
+	c.Assert(err, qt.ErrorAs, &partial)
+	c.Assert(partial.FailedTag, qt.Equals, "bad")
+	c.Assert(partial.AppliedTags, qt.DeepEquals, []string{"rel", "good1", "good2"})
+	for _, tag := range partial.AppliedTags {
+		written, ok := registry.Written(tag)
+		c.Assert(ok, qt.IsTrue, qt.Commentf("%s", tag))
+		c.Assert(written, qt.Equals, result.Descriptor.Digest)
+	}
+	_, ok := registry.Written("bad")
+	c.Assert(ok, qt.IsFalse)
+}

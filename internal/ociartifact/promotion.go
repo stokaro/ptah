@@ -255,14 +255,22 @@ func (c *Client) CopyArtifact(
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("copy %s to %s: %w", source.display, destination.display, err)
 	}
+	// Copy already moved the destination tag. Record it even if the
+	// registry refuses the first extra alias.
+	applied := []string{destination.selector}
 	for _, tag := range extra {
+		if tag == destination.selector {
+			continue
+		}
 		if err := destination.target.Tag(ctx, descriptor, tag); err != nil {
 			return descriptor, &PartialPushError{
-				Descriptor: descriptor,
-				FailedTag:  tag,
-				Err:        err,
+				Descriptor:  descriptor,
+				AppliedTags: applied,
+				FailedTag:   tag,
+				Err:         err,
 			}
 		}
+		applied = append(applied, tag)
 	}
 	return descriptor, nil
 }
