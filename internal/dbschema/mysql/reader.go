@@ -574,10 +574,9 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read functions: %w", err)
 	}
 	schema.Functions = routines.functions
-	// Both reads ask CURRENT_USER() on this connection, so they agree, and
-	// either one records the account when the database holds a routine or a
-	// view whose definer a replacement could change.
-	schema.CurrentAccount = cmp.Or(routines.currentAccount, views.currentAccount)
+	// An empty database still needs the account to check an explicit
+	// DEFINER on the first trigger, routine or view.
+	schema.CurrentAccount = cmp.Or(routines.currentAccount, views.currentAccount, account.name)
 
 	// Read only where the preset claims the object. MySQL answers a sequence
 	// question with a syntax error rather than an empty result, so asking
@@ -665,7 +664,7 @@ func (r *Reader) readTables(
 
 	query := `
 		SELECT TABLE_NAME, TABLE_TYPE, COALESCE(TABLE_COMMENT, ''), COALESCE(TABLE_COLLATION, ''), COALESCE(ROW_FORMAT, ''),
-		       CASE WHEN LOWER(ENGINE) <> LOWER(@@default_storage_engine) THEN ENGINE ELSE '' END,
+		       COALESCE(ENGINE, ''), @@default_storage_engine,
 		       COALESCE(CREATE_OPTIONS, '')
 		FROM information_schema.TABLES
 		WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "?") + `
@@ -682,12 +681,12 @@ func (r *Reader) readTables(
 	result := tableRead{columns: columnsByTable}
 	for rows.Next() {
 		var table catalog.Table
-		var engine, options string
-		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat, &engine, &options); err != nil {
+		var engine, fallback, options string
+		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat, &engine, &fallback, &options); err != nil {
 			return tableRead{}, err
 		}
 		table.Charset = charsetOfCollation(table.Collate)
-		if table.Facets, err = mysqlschema.WithObservedStorage(table.Facets, table.Charset, engine); err != nil {
+		if table.Facets, err = mysqlschema.ObserveStorage(table.Facets, table.Charset, engine, fallback); err != nil {
 			return tableRead{}, fmt.Errorf("table %s: %w", table.Name, err)
 		}
 		result.storageNotes = append(result.storageNotes, noteTableStorage(&table, options)...)
@@ -1620,7 +1619,7 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			ACTION_STATEMENT,
 			SQL_MODE,
 			@@SESSION.sql_mode,
-			ACTION_ORDER
+			ACTION_ORDER, COALESCE(DEFINER, '')
 		FROM information_schema.TRIGGERS
 		WHERE ` + mysqlname.SameDatabase("TRIGGER_SCHEMA", "?") + `
 		ORDER BY EVENT_OBJECT_TABLE, TRIGGER_NAME`
@@ -1647,10 +1646,13 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 			&body,
 			&storedMode,
 			&sessionMode,
-			&order,
+			&order, &trigger.Definer,
 		)
 		if err != nil {
 			return nil, err
+		}
+		if revisiontable.IsNative(trigger.Table) {
+			continue
 		}
 		if readscope.Needs(ctx, readscope.Triggers) {
 			if err := refuseStoredProgramMode("trigger", dbName, trigger.Name, storedMode, sessionMode); err != nil {

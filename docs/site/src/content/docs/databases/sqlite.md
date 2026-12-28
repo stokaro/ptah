@@ -136,7 +136,9 @@ the `--to` document of `schema diff` refuse such a key.
 A column's type is compared by the affinity it gives the column, so `VARCHAR(80)` and
 `TEXT` are one type. A portable name such as `boolean` or `bytea` writes `INTEGER` or
 `BLOB`. A column built by hand under that same word plans nothing either, since SQLite
-keeps the word as the column's type.
+keeps the word as the column's type. When Ptah copies a declared type from
+SQLite, it quotes names that contain punctuation or SQL keywords. A type
+such as `"custom,type"` stays on one column.
 
 A rebuild of a table that other tables reference drops the original table,
 which is a foreign-key violation while enforcement is on. The plan therefore

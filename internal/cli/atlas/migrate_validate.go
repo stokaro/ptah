@@ -37,10 +37,11 @@ func newAtlasMigrateValidateCommand(policy atlascompatpolicy.Policy) *cobra.Comm
 
 func atlasMigrateValidateVerb() atlasVerb {
 	return atlasVerb{
-		use:     "validate",
-		short:   "Validate migration directory integrity",
-		native:  "migrations validate",
-		factory: migratevalidate.NewAtlasMigrateValidateCommand,
+		use:             "validate",
+		short:           "Validate migration directory integrity",
+		native:          "migrations validate",
+		factory:         atlasEnvOffTarget(migratevalidate.NewAtlasMigrateValidateCommand, "atlas-env"),
+		nativeOnlyFlags: []string{"atlas-env"},
 		flags: []atlasargs.Flag{
 			atlasargs.NativeString("dev-url", "", "Dev database URL", "dev-url"),
 			// Same as `migrate hash`: the directory was already defaulted by
@@ -178,6 +179,7 @@ func replayAtlasMigrateSource(
 		return cmdutil.Fail(cmd, err)
 	}
 	err = migrationreplay.Replay(cmd.Context(), migrationreplay.Options{
+		AtlasTemplateData:   migrationfile.AtlasTemplateData{Env: source.project.EnvName},
 		Dir:                 source.dir,
 		DirFormat:           migrationfile.DirFormatAtlas,
 		DevURL:              source.devURL,

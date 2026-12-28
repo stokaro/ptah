@@ -235,7 +235,7 @@ func ConfiguredIn(format, schema, table string) Tables {
 }
 
 // Without returns a copy of schema with the tables named in names removed,
-// together with their indexes, constraints, feature objects, and feature
+// together with their indexes, constraints, triggers, feature objects, and feature
 // coverage. Kind-wide knowledge and non-table feature subjects remain. Names compare
 // without regard to case, as the engines that fold unquoted names do.
 //
@@ -290,6 +290,7 @@ func WithoutTables(schema *catalog.Database, named func(table string) bool) *cat
 		return !named(table)
 	})
 	out.Tables = keep(out.Tables, func(table catalog.Table) bool { return !named(table.Name) })
+	out.Triggers = keep(out.Triggers, func(trigger catalog.Trigger) bool { return !named(trigger.Table) })
 	out.Indexes = keep(out.Indexes, func(index catalog.Index) bool { return !named(index.TableName) })
 	out.Constraints = keep(out.Constraints, func(constraint catalog.Constraint) bool { return !named(constraint.TableName) })
 	return &out
@@ -297,6 +298,8 @@ func WithoutTables(schema *catalog.Database, named func(table string) bool) *cat
 
 // keep returns the values keep answers true for, in order, in a new slice.
 func keep[T any](values []T, keep func(T) bool) []T {
+	// A read with no tables and one with only the apply log must both
+	// encode as []. The plan fingerprint distinguishes null from [].
 	out := make([]T, 0, len(values))
 	for _, value := range values {
 		if keep(value) {

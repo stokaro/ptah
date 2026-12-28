@@ -4,6 +4,7 @@ package migratelock_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -491,4 +492,60 @@ func TestMigrationsUpOmittedLockNameReportsNoLockE2E_HappyPath(t *testing.T) {
 
 	c.Assert(got.ExitCode, qt.Equals, 0, described(got))
 	c.Assert(got.Stdout, qt.Not(qt.Contains), "Migration lock:")
+}
+
+// A second advisory lock pauses a transaction after the runner writes the
+// checkpoint. The status command probes only the migration lock.
+func TestStatusDuringAtlasTransactionE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newLockNameTarget(c)
+	release := holdLock(c, target, lockNameB)
+	statement := fmt.Sprintf("SELECT pg_advisory_xact_lock(%d);\n", pglock.Key(lockNameB))
+	c.Assert(os.WriteFile(filepath.Join(target.dir[lockNameHistoryA], "0000000001_items.up.sql"), []byte(statement), 0o600), qt.IsNil)
+	args := func(verb string) []string {
+		return target.verb(lockNameHistoryA, verb, "--migration-lock-name", lockNameA, "--revision-format", "atlas")
+	}
+	runner := start(c, cleanEnv(), args("up")...)
+	conn, err := pgx.Connect(c.Context(), target.url)
+	c.Assert(err, qt.IsNil)
+	defer func() { _ = conn.Close(context.Background()) }()
+	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	var blocked bool
+	for !blocked {
+		select {
+		case early := <-runner.done:
+			c.Fatalf("runner ended before the checkpoint: exit %d: %s", early.ExitCode, early.Stderr)
+		case <-ticker.C:
+		}
+		err = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE database = (SELECT oid FROM pg_database WHERE datname=current_database())
+			AND locktype = 'advisory' AND NOT granted)`).Scan(&blocked)
+		c.Assert(err, qt.IsNil)
+	}
+
+	got := runPtah(c, cleanEnv(), args("status")...)
+	c.Assert(got.Stdout, qt.Contains, "is running", described(got))
+	c.Assert(got.Stdout, qt.Not(qt.Contains), "repair")
+	got = runPtah(c, cleanEnv(), append(args("status"), "--json")...)
+	var doc struct {
+		Running    *struct{ Applied, Total int } `json:"running_revision"`
+		Dirty      json.RawMessage               `json:"dirty_revision"`
+		Migrations []struct{ State string }
+	}
+	c.Assert(json.Unmarshal([]byte(got.Stdout), &doc), qt.IsNil, described(got))
+	c.Assert(doc.Dirty, qt.IsNil, described(got))
+	c.Assert(doc.Running, qt.IsNotNil, described(got))
+	c.Assert(doc.Running.Applied, qt.Equals, 0)
+	c.Assert(doc.Running.Total, qt.Equals, 1)
+	c.Assert(doc.Migrations, qt.HasLen, 1)
+	c.Assert(doc.Migrations[0].State, qt.Equals, "running")
+	release()
+	done := runner.finished(c)
+	c.Assert(done.ExitCode, qt.Equals, 0, described(done))
+	final := runPtah(c, cleanEnv(), args("status")...)
+	c.Assert(final.ExitCode, qt.Equals, 0, described(final))
+	c.Assert(final.Stdout, qt.Contains, "up to date")
 }

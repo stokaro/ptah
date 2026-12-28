@@ -675,8 +675,10 @@ unit.
 
 The context passed to `Start` bounds startup. The returned client owns the process
 until `Close`, which is safe to call repeatedly. Session handles become invalid
-when the process exits. The provider also watches its parent and exits when the
-parent dies, including when the parent cannot run deferred cleanup.
+when the process exits. The host gives the provider two seconds to answer a
+shutdown request before it cancels the process. This does not imply a rollback.
+The provider verifies the parent ID against its actual parent, including PID 1
+in a container. It watches that parent and exits when the parent dies.
 
 ## Bootstrap specification
 

@@ -829,9 +829,10 @@ func NoopMigrationFunc(_ctx context.Context, _conn *dbschema.DatabaseConnection)
 
 // Migration represents a database migration
 type Migration struct {
-	Version     int64
-	Description string
-	Checksum    string
+	repeatablePath string
+	Version        int64
+	Description    string
+	Checksum       string
 	// sourceRevisionHash is the h1 the SOURCE directory's atlas.sum recorded
 	// for the file this migration was converted from, accepted as a valid
 	// stored revision checksum so a history the Atlas community binary wrote

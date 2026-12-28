@@ -174,6 +174,7 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 	// flag does not say which one that turned out to be.
 	fmt.Fprintf(cmd.OutOrStdout(), "Serving a read-only schema view on http://%s\n", listener.Addr())
 
+	handler = schemaserve.GuardHost(listener.Addr(), opts.addr, handler)
 	return serveUntilDone(cmd.Context(), listener, handler)
 }
 

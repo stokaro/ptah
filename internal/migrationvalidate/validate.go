@@ -14,6 +14,8 @@ import (
 
 // Options configures a migration validation run.
 type Options struct {
+	// AtlasEnv selects the same SQL template branch as migrations up.
+	AtlasEnv string
 	// Dir names the directory being validated. When FS is nil it is also the
 	// path the directory is read from; when FS is set it is display only, so a
 	// caller that resolved an `oci://` reference can keep the reference in the
@@ -69,6 +71,7 @@ func Validate(ctx context.Context, opts Options) (Result, error) {
 	}
 
 	if err := migrationreplay.Replay(ctx, migrationreplay.Options{
+		AtlasTemplateData:   migrationfile.AtlasTemplateData{Env: opts.AtlasEnv},
 		Dir:                 opts.Dir,
 		FS:                  opts.FS,
 		DirFormat:           migrationFormatForSum(integrity),

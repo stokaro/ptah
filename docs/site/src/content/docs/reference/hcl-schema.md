@@ -22,6 +22,10 @@ Ptah can read HCL schema files as desired schema input. The parser builds the
 same schema IR as Go annotations and YAML schema files, then uses Ptah's normal
 rendering and planning paths.
 
+In a schema file, `print(value)` returns `value`. Only `ptah-compat` writes it
+to standard output. Native commands and the MCP server keep schema output
+out of JSON documents and protocol messages.
+
 Ptah's HCL schema syntax includes a supported subset of Atlas HCL schema files
 plus Ptah extensions for Go annotation parity. Ptah is an independent
 implementation and is not affiliated with or endorsed by Ariga or Atlas.
@@ -180,7 +184,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `function` | PostgreSQL metadata and raw body, with Atlas-style `arg` blocks or a Ptah raw `params` string. Its `set` holds the [routine's settings](#routine-settings). |
 | `procedure` | The same shape as `function` without `return`, which a procedure does not have. Ptah block: the Atlas community CLI has no procedure block and ignores this one. |
 | `view` / `materialized` | SQL body plus schema and comments. MySQL and MariaDB views accept `security = DEFINER` or `security = INVOKER`. A `materialized` block accepts a ClickHouse `refresh` clause. |
-| `trigger` | Trigger timing and every event its timing block sets (`insert`, `update`, `delete`, `truncate`), target, execution mode, function body, and comments. |
+| `trigger` | Trigger timing and every event its timing block sets (`insert`, `update`, `delete`, `truncate`), target, execution mode, function body, and comments. An `execute` block takes a `function` reference or `sql("name")` and an optional `args` list of strings. |
 | `policy` | PostgreSQL RLS policy fields. |
 | `row_policy` | ClickHouse `on`, `using`, `to`, and `as`. See [row policies](../../databases/clickhouse/#row-policies). |
 | `sequence` | PostgreSQL `type`, `start`, `increment`, `min_value`, `max_value`, `cache`, `cycle`, `owned_by`, and `if_not_exists`. |
@@ -235,6 +239,12 @@ The header belongs to HCL sources. Renaming the document to `.sql` does not
 convert it; SQL source loading refuses this metadata instead of discarding it.
 
 ### The `constraint` block
+
+For PostgreSQL, `ptah-compat schema inspect` writes ordinary checks as
+`check` blocks and single-column unique constraints as named `unique`
+blocks. Atlas reads both forms. If a constraint needs a Ptah `constraint`
+block to retain its settings, the command warns that Atlas ignores it.
+Review those constraints before using the file with Atlas.
 
 An inspection writes a constraint as this Ptah block where the Atlas-native one
 has no room for a part of it, such as the comment of a multi-column foreign key.

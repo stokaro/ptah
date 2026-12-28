@@ -73,3 +73,33 @@ func TestMCPCallCarriesTheWarningsItRaisedE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(written), qt.Not(qt.Contains), "warning:")
 }
+
+// Each call must return a single protocol response even if the HCL contains
+// a debugging expression. A second call also checks that the session survives.
+func TestMCPHCLPrintKeepsTheProtocolStreamCleanE2E(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	path := filepath.Join(dir, "schema.hcl")
+	c.Assert(os.WriteFile(path, []byte(`schema "main" {}
+table "t" {
+  schema = schema.main
+  column "id" { type = int }
+  comment = print("hello from HCL")
+}
+`), 0o600), qt.IsNil)
+	// #nosec G204 -- clirun builds the binary from this checkout.
+	cmd := exec.Command(clirun.Build(c, clirun.Ptah), "mcp", "--schema-source-root", dir)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	client := mcp.NewClient(&mcp.Implementation{Name: "hcl-e2e", Version: "1"}, nil)
+	session, err := client.Connect(c.Context(), &mcp.CommandTransport{Command: cmd}, nil)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(session.Close(), qt.IsNil) })
+	for range 2 {
+		result, err := session.CallTool(c.Context(), &mcp.CallToolParams{Name: "validate_schema", Arguments: map[string]any{
+			"dialect": "postgres",
+			"source":  map[string]any{"schema_files": []string{path}},
+		}})
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.IsError, qt.IsFalse)
+	}
+}

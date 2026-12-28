@@ -198,7 +198,16 @@ func (p *Process) Exited() bool { return p.client.Exited() }
 // rolled back.
 func (p *Process) Kill() {
 	p.killOnce.Do(func() {
-		defer p.cancel()
-		p.client.Kill()
+		stopProcess(p.client.Kill, p.cancel)
 	})
+}
+
+// The transport waits for a shutdown reply. Canceling the command context
+// ends the process and unblocks that wait even if the provider stops serving.
+func stopProcess(shutdown func(), cancel context.CancelFunc) {
+	const grace = 2 * time.Second
+	timer := time.AfterFunc(grace, cancel)
+	defer timer.Stop()
+	defer cancel()
+	shutdown()
 }

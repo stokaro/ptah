@@ -217,6 +217,11 @@ desired state. It is not skipped and not refused: nothing compares it, nothing
 plans it, and `ptah schema render` prints a note on stderr naming what was left
 out and which dialects it was declared for.
 
+The comparison identifies a routine by its input types, a trigger by its
+table and name, and a grant by its role, object, privilege and columns.
+It uses the target's identifier rules. A scope on one overload or grant
+leaves the others under comparison.
+
 Absence is what makes a shared schema converge. Without a scope, a
 PostgreSQL-only object on a MySQL target is either passed over with a comment —
 in which case `schema apply` exits 0 having created nothing and the next

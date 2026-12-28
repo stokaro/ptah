@@ -65,6 +65,7 @@ func NewMigrateValidateCommand() *cobra.Command {
 		"Transaction mode of the migrations up run the --dev-url replay answers for: file, all, or none. "+
 			"The replay refuses and runs each file as that run does")
 	dbcli.RegisterRunnerFlag(cmd.Flags(), &src.runnerFlag)
+
 	dbcli.RegisterConfigFlag(cmd.Flags(), &src.configPath)
 	dbcli.RegisterEnvFlag(cmd.Flags(), &src.envName)
 	return cmd
@@ -105,6 +106,7 @@ func NewAtlasMigrateValidateCommand() *cobra.Command {
 
 // source is one --dir together with the flags that decide how it is read.
 type source struct {
+	atlasEnv  string
 	dir       string
 	dirFormat string
 	devURL    string
@@ -214,6 +216,7 @@ Run it in CI to guarantee already-committed migrations are never changed.`,
 	cmd.Flags().StringVar(&src.dir, dirFlag, "./migrations", dirUsage)
 	cmd.Flags().StringVar(&src.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	cmd.Flags().StringVar(&src.devURL, devURLFlag, "", "Dev database URL used to clean and replay migrations for SQL validation")
+	cmd.Flags().StringVar(&src.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	cmd.SetFlagErrorFunc(cmdutil.FlagErrorFunc)
 	return cmd
 }
@@ -256,6 +259,7 @@ func resolveRunSettings(cmd *cobra.Command, src *source) error {
 	if err != nil {
 		return err
 	}
+	src.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", src.atlasEnv, projectCfg.StringValue(projectconfig.StringEnvName))
 	src.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, src.dirFormat, projectCfg.StringValue(projectconfig.StringMigrationFormat))
 	src.devURL = dbcli.EffectiveString(cmd, devURLFlag, src.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
 	if err := src.replay.RequireDatabase(devURLFlag, src.devURL); err != nil {
@@ -428,6 +432,7 @@ func validate(ctx context.Context, src *source) (checkedSource, error) {
 	}
 
 	result, err := migrationvalidate.Validate(ctx, migrationvalidate.Options{
+		AtlasEnv:            src.atlasEnv,
 		Dir:                 src.dir,
 		DirFormat:           dirFormat,
 		DevURL:              src.devURL,
@@ -463,6 +468,7 @@ func validateArtifact(ctx context.Context, src *source) (checkedSource, error) {
 	}
 
 	result, err := migrationvalidate.Validate(ctx, migrationvalidate.Options{
+		AtlasEnv:            src.atlasEnv,
 		Dir:                 resolved.Display,
 		FS:                  resolved.FileSystem,
 		DirFormat:           resolved.DirFormat,

@@ -77,14 +77,15 @@ type Spec struct {
 // Host owns one provider process and its frozen target declarations. Close it
 // after all application commands and their sessions have finished.
 type Host struct {
-	client      *providerruntime.Client
-	description *protocol.Description
-	artifact    string
-	targets     map[string]*target
-	models      map[modelKey]*modelContract
-	modelCodecs []schemaext.Codec
-	goSource    *goSource
-	selections  *scopeSelections
+	removeExecutable func()
+	client           *providerruntime.Client
+	description      *protocol.Description
+	artifact         string
+	targets          map[string]*target
+	models           map[modelKey]*modelContract
+	modelCodecs      []schemaext.Codec
+	goSource         *goSource
+	selections       *scopeSelections
 	// splits keeps the provider's split of each migration body it was asked
 	// for; see session.SplitMigration.
 	splits migrationSplits
@@ -480,9 +481,23 @@ var ErrStartupTimeout = errors.New("provider startup timed out")
 // not finish its handshake within [StartupTimeout] is refused with
 // [ErrStartupTimeout], naming the provider, its executable and how long it ran.
 func Start(ctx context.Context, spec Spec) (*Host, error) {
+	executable, remove, err := launchExecutable(spec)
+	if err != nil {
+		return nil, err
+	}
+	host, err := startExecutable(ctx, spec, executable)
+	if err != nil {
+		remove()
+		return nil, err
+	}
+	host.removeExecutable = remove
+	return host, nil
+}
+
+func startExecutable(ctx context.Context, spec Spec, executable string) (*Host, error) {
 	started := time.Now()
 	client, err := providerruntime.Start(ctx, providerruntime.Options{
-		Executable: spec.Executable, SHA256: spec.SHA256, ProviderID: spec.ProviderID,
+		Executable: executable, SHA256: spec.SHA256, ProviderID: spec.ProviderID,
 		AllowUnpinned:    spec.SHA256 == "" && spec.ObservedSHA256 != "",
 		Args:             slices.Clone(spec.Args),
 		WorkingDirectory: spec.WorkingDirectory,
@@ -576,6 +591,9 @@ func (h *Host) Close() {
 		release()
 	}
 	h.client.Close()
+	if h.removeExecutable != nil {
+		h.removeExecutable()
+	}
 }
 
 // Connections returns private scheme bindings for every declared target and

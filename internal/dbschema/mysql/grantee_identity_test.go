@@ -34,7 +34,8 @@ func TestReader_MatchesGrantsToTheCompleteAccount(t *testing.T) {
 	grants := slices.DeleteFunc(queries, func(query string) bool {
 		return !strings.Contains(query, "JOIN mysql.user AS u") || !strings.Contains(query, "FROM information_schema.")
 	})
-	c.Assert(grants, qt.HasLen, 2)
+	// Global privileges and the selected name in its literal and pattern spellings.
+	c.Assert(grants, qt.HasLen, 3)
 	for _, query := range grants {
 		c.Assert(query, qt.Contains, "SELECT u.user AS role_name")
 		c.Assert(query, qt.Contains, "AS BINARY) = CAST(CONCAT('''', u.user, '''@''', u.host, '''') AS BINARY)")

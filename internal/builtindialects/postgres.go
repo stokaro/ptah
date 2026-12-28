@@ -99,6 +99,7 @@ func postgres() descriptor.Dialect {
 		ManagedData: descriptor.ManagedData{
 			FlexibleUUID:          true,
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
+			OverrideSystemValue:   true,
 			SequenceSeed:          postgresFamilySequenceSeed,
 			SharedSequenceSeed:    postgresFamilySharedSequenceSeed,
 		},
@@ -232,6 +233,7 @@ func postgres() descriptor.Dialect {
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			PrimaryKeyRenames:              true,
 			IdentityColumns:                true,
+			IdentitySequenceOptions:        true,
 			SerialOwnsSequence:             true,
 			ExpressionProbes:               "pg-catalog",
 			RolePasswords:                  true,

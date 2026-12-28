@@ -82,10 +82,21 @@ func Derive(db *schemamodel.Database) Result {
 // that directory goes by too, so a view over a view links up. Every other
 // dialect reads as [Derive] does.
 func DeriveForDialect(db *schemamodel.Database, dialect string) Result {
+	return deriveForReading(db, readingFor(dialect))
+}
+
+// DeriveQualified keeps schema qualifiers on a view's source tables so a
+// catalog read of several schemas can tell their namesakes apart.
+func DeriveQualified(db *schemamodel.Database, dialect string) Result {
+	reading := readingFor(dialect)
+	reading.qualified = true
+	return deriveForReading(db, reading)
+}
+
+func deriveForReading(db *schemamodel.Database, reading bodyReading) Result {
 	if db == nil {
 		return Result{}
 	}
-	reading := readingFor(dialect)
 	columns := columnsByTable(db)
 	var result Result
 	for _, view := range db.Views {
@@ -138,7 +149,11 @@ func columnsByTable(db *schemamodel.Database) map[string][]string {
 	}
 	columns := make(map[string][]string, len(db.Tables))
 	for _, table := range db.Tables {
-		columns[strings.ToLower(table.Name)] = byStruct[table.StructName]
+		name := strings.ToLower(table.Name)
+		if _, seen := columns[name]; !seen || table.Schema == "" {
+			columns[name] = byStruct[table.StructName]
+		}
+		columns[strings.ToLower(table.QualifiedName())] = byStruct[table.StructName]
 	}
 	return columns
 }

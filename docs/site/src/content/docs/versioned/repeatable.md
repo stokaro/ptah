@@ -74,22 +74,20 @@ migration when asked; see [The compatibility surface](#the-compatibility-surface
 
 ## What an up run does
 
-`ptah migrations up` runs the selected versioned migrations first. Once all of
-them have succeeded, it runs every repeatable migration that is new or whose
-content changed, in byte order of the identities, under the same migration
-lock. A repeatable migration whose content is unchanged sends no statement.
+Under one migration lock, `ptah migrations up` runs selected versioned
+migrations first. On success it runs new and changed repeatable migrations
+in byte order of their identities. It skips unchanged files.
 
-What a run checks before it changes anything covers its repeatable work too.
-The [destructive-change gate](../lint/#the-destructive-change-gate) judges each
-repeatable migration the run executes because its file is new, changed or
-retried, and not one whose content already applied. `--pre-up-hook`,
-`--webhook`, `--pg-dump-to` and `--mysqldump-to` run before a run whose only
-work is a repeatable migration.
+A split error, transaction control, or an unsupported timeout in a selected
+repeatable stops the run before the first versioned statement. Ptah checks
+definers and workload drops in execution order. The
+[destructive-change gate](../lint/#the-destructive-change-gate) checks new,
+changed, and retried files. `--pre-up-hook`, `--webhook`, `--pg-dump-to`
+and `--mysqldump-to` run even for repeatable work alone.
 
-`ptah migrations lint` reads a repeatable migration as an up migration that has
-no down file, so `file-form/missing-down` and `file-form/file-name` do not report it. `--latest N` never
-selects one, because it has no version; `--git-base` selects one whose file
-changed.
+`ptah migrations lint` treats repeatable files as unversioned up migrations.
+`file-form/missing-down` and `file-form/file-name` skip them. `--latest N`
+excludes them and `--git-base` selects changed files.
 
 Byte order puts digits before upper case and upper case before lower case, and
 compares character by character: `10` runs before `9`. Pad a numeric prefix,

@@ -121,7 +121,8 @@ const (
 	// views capability. Every YDB line Ptah measured has it, and there the
 	// reader describes each view instead.
 	View Kind = "view"
-	// Grant is a permission granted on an object. A YDB read records the
+	// Grant is a permission granted on an object. A named record protects
+	// grants held by that grantee from implicit removal. A YDB read records the
 	// whole kind, since it does not read the access model.
 	Grant Kind = "grant"
 	// ObjectOwner is an object's ownership and its owner's login knowledge.

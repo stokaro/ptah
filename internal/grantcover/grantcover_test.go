@@ -1035,3 +1035,28 @@ func TestValidate_HappyPathUnread(t *testing.T) {
 		})
 	}
 }
+
+func TestFind_DatabaseGrantSpelling(t *testing.T) {
+	for _, test := range []struct {
+		name, pattern, want string
+		literal             bool
+	}{
+		{"escaped grant", "", "SELECT ON `my\\_app`.*", false},
+		{"unescaped grant", "my_app", "SELECT ON my_app.*", false},
+		{"partial revokes", "", "SELECT ON my_app.*", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			grant := catalog.Grant{Role: "r2", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: "my_app", DatabasePattern: test.pattern}
+			read := readHolding([]catalog.Grant{grant})
+			read.CurrentDatabase = "my_app"
+			read.GrantDatabase = "my_app"
+			read.LiteralGrantDatabases = test.literal
+
+			covers, known := grantcover.Find(nil, read, "r2", []string{"SELECT"}, "t3", grantcover.Target{Memberships: plannedOn("mysql", nil)})
+
+			c.Assert(known, qt.IsTrue)
+			c.Assert(covers, qt.DeepEquals, []grantcover.Cover{{Grantee: "r2", Grant: test.want}})
+		})
+	}
+}

@@ -93,7 +93,7 @@ func TestReader_ReadsGrantsOnADatabasePattern(t *testing.T) {
 			},
 			want: []catalog.WideGrant{
 				everywhere,
-				{Role: "lc2_r", Privilege: "UPDATE", Grant: "UPDATE ON `R\\_LC`.*", Schema: "R_LC"},
+				// The escaped row names exactly R_LC. The ordinary grant read owns it.
 			},
 		},
 		{

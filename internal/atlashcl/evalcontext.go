@@ -4,9 +4,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -510,10 +508,8 @@ func schemaMeasuredExtraFunctions(printLine func(string)) map[string]function.Fu
 	}
 }
 
-// printFunc is the debug tap: it returns its argument unchanged and writes the
-// value to standard output, which is where that binary writes it -- measured
-// with the streams separated, `print("hello")` puts `hello` on stdout and
-// nothing on stderr.
+// printFunc returns its argument unchanged. Only the compatibility command
+// requests the debug output that the community binary sends to stdout.
 //
 // Returning the argument is what makes it usable inside an expression being
 // debugged rather than beside it, and it is what keeps a schema file that calls
@@ -535,10 +531,6 @@ func printFunc(printLine func(string)) function.Function {
 		},
 	})
 }
-
-// printDestination is where a printed line ends up. It is a variable so a test
-// can read what one call produced without capturing the process's own stdout.
-var printDestination io.Writer = os.Stdout
 
 // printValueText renders one value the way that binary prints it: a string
 // unquoted, everything else through cty's own formatting.

@@ -46,6 +46,7 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 	}
 	postgres := postgresFamily
 	postgres.managedData.FlexibleUUID = true
+	postgres.managedData.OverrideSystemValue = true
 	mysql := mysqlFamily
 	mysql.managedData.CanonicalJSON = true
 	want := map[string]data{

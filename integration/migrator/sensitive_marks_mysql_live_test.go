@@ -49,3 +49,39 @@ func allocatedOnMySQL(t *testing.T, head string, count int) uint64 {
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
 }
+
+func TestMigrateUpLongCheckpointMySQLFamilyLive(t *testing.T) {
+	for _, test := range []struct {
+		dialect string
+		admin   dbtarget.Engine
+	}{
+		{"mysql", dbtarget.MySQLAdmin}, {"mariadb", dbtarget.MariaDBAdmin},
+	} {
+		for _, format := range []migrator.RevisionTableFormat{migrator.RevisionTableFormatPtah, migrator.RevisionTableFormatAtlas} {
+			t.Run(test.dialect+"/"+string(format), func(t *testing.T) {
+				c := qt.New(t)
+				conn, err := dbschema.ConnectToDatabase(c.Context(), mySQLFamilyScratchDatabaseURL(t, test.dialect, test.admin, "ptah_long"))
+				c.Assert(err, qt.IsNil)
+				defer dbschema.CloseAndWarn(conn)
+				payload := strings.Repeat("x", 70000)
+				fsys := fstest.MapFS{
+					"1_long.up.sql":   {Data: []byte("CREATE TABLE payload (v LONGTEXT); INSERT INTO payload VALUES ('" + payload + "');")},
+					"1_long.down.sql": {Data: []byte("DROP TABLE payload;")},
+				}
+				old, err := migrator.NewFSMigrator(conn, fsys)
+				c.Assert(err, qt.IsNil)
+				old = old.WithRevisionTableFormat(format)
+				c.Assert(old.Initialize(c.Context()), qt.IsNil)
+				_, err = conn.ExecContext(c.Context(), "ALTER TABLE "+old.MigrationsTableIdentifier()+" MODIFY COLUMN error TEXT NULL, MODIFY COLUMN error_stmt TEXT NULL")
+				c.Assert(err, qt.IsNil)
+				run, err := migrator.NewFSMigrator(conn, fsys)
+				c.Assert(err, qt.IsNil)
+				run = run.WithRevisionTableFormat(format)
+				c.Assert(run.MigrateUp(c.Context()), qt.IsNil)
+				var length int
+				c.Assert(conn.QueryRowContext(c.Context(), "SELECT LENGTH(v) FROM payload").Scan(&length), qt.IsNil)
+				c.Assert(length, qt.Equals, len(payload))
+			})
+		}
+	}
+}

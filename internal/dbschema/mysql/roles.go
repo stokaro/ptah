@@ -296,6 +296,10 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	// listing another grantee. SELECT on mysql.user, or even on every grant
 	// table separately, proves no such visibility. Keep the roles and grants
 	// unknown together instead of accepting a filtered empty result.
+	schema.LiteralGrantDatabases = account.grants.LiteralDatabaseNames()
+	if len(databases) == 1 {
+		schema.GrantDatabase = databases[0]
+	}
 	if !account.grants.OnDatabase("mysql").Holds("SELECT") {
 		schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role))
 		return nil
@@ -310,20 +314,7 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	}
 	roles = withoutPublic(roles, account.mariaDB)
 	schema.Roles = roles
-	names := &mysqlgrants.Names{MariaDB: account.mariaDB}
-	for _, role := range roles {
-		names.Name(mysqlgrants.Account{User: role.Name, Host: mysqlgrants.Options{MariaDB: account.mariaDB}.RoleHost()})
-	}
-	// A role on another host is a role all the same, so it is named before any
-	// login, and a role whose own name reads as it collides with it. The
-	// description leaves it out and says so, under the name a grant to it
-	// reads as: without the record, `schema inspect` drops 'r'@'localhost'
-	// with no word, and a database built from the file has no such role.
-	for _, account := range elsewhere {
-		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
-			Kind: coverage.Role, Name: names.Name(account), Reason: coverage.Unsupported, Provenance: coverage.Observed,
-		})
-	}
+	names := registerRoleNames(schema, account, elsewhere)
 
 	source, err := r.grantSourceOf(ctx, account)
 	if err != nil {
@@ -818,6 +809,26 @@ func (r *Reader) readConnectedRole(ctx context.Context, schema *catalog.Database
 	return nil
 }
 
+// registerRoleNames gives roles priority over logins when two accounts
+// would otherwise be displayed under the same name.
+func registerRoleNames(schema *catalog.Database, account sessionAccount, elsewhere []mysqlgrants.Account) *mysqlgrants.Names {
+	names := &mysqlgrants.Names{MariaDB: account.mariaDB}
+	for _, role := range schema.Roles {
+		names.Name(mysqlgrants.Account{User: role.Name, Host: mysqlgrants.Options{MariaDB: account.mariaDB}.RoleHost()})
+	}
+	// A role on another host is a role all the same, so it is named before any
+	// login, and a role whose own name reads as it collides with it. The
+	// description leaves it out and says so, under the name a grant to it
+	// reads as: without the record, `schema inspect` drops 'r'@'localhost'
+	// with no word, and a database built from the file has no such role.
+	for _, account := range elsewhere {
+		schema.NotDescribed = schema.NotDescribed.With(coverage.Object{
+			Kind: coverage.Role, Name: names.Name(account), Reason: coverage.Unsupported, Provenance: coverage.Observed,
+		})
+	}
+	return names
+}
+
 // readGrantsIn reads the grants on each of databases, in that order.
 func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source grantSource) ([]catalog.Grant, error) {
 	var grants []catalog.Grant
@@ -825,6 +836,24 @@ func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source gr
 		inDatabase, err := r.readGrants(ctx, database, source)
 		if err != nil {
 			return nil, err
+		}
+		pattern := mysqlgrants.DatabasePattern(database)
+		if !source.literalDatabaseNames && pattern != database {
+			for i := range inDatabase {
+				if inDatabase[i].ObjectType == "SCHEMA" {
+					inDatabase[i].DatabasePattern = database
+				}
+			}
+			escaped, err := r.readGrants(ctx, pattern, source)
+			if err != nil {
+				return nil, err
+			}
+			for _, grant := range escaped {
+				if grant.ObjectType == "SCHEMA" {
+					grant.ObjectName = database
+					inDatabase = append(inDatabase, grant)
+				}
+			}
 		}
 		grants = append(grants, inDatabase...)
 	}
@@ -982,6 +1011,9 @@ const grantQueryArms = 3
 // MariaDB the grants are read from mysql.db, mysql.tables_priv and
 // mysql.columns_priv, which hold each grantee's own rows.
 type grantSource struct {
+	// literalDatabaseNames records whether MySQL partial revokes disable
+	// wildcard matching in database grants.
+	literalDatabaseNames bool
 	// tables is true where the grants are read from the grant tables.
 	tables bool
 	// databaseColumns are the privilege columns of mysql.db the server has,
@@ -992,7 +1024,7 @@ type grantSource struct {
 // grantSourceOf is the source of the grants on the server account reads.
 func (r *Reader) grantSourceOf(ctx context.Context, account sessionAccount) (grantSource, error) {
 	if !account.mariaDB {
-		return grantSource{}, nil
+		return grantSource{literalDatabaseNames: account.grants.LiteralDatabaseNames()}, nil
 	}
 	present, err := r.grantTableColumns(ctx, "db")
 	if err != nil {

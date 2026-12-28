@@ -74,8 +74,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          # Keep the snapshot and signed builds independent of other workflows.
+          cache: false
+
+      - name: Verify the build modules
+        run: go mod download && go mod verify
 
       - name: Check GoReleaser config
         uses: goreleaser/goreleaser-action@v7
@@ -197,8 +200,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          # Keep the snapshot and signed builds independent of other workflows.
+          cache: false
+
+      - name: Verify the build modules
+        run: go mod download && go mod verify
 
       # Use the same build definitions and version as the publishing job.
       # The release's post-build hook checks the unsigned digest of every
@@ -350,8 +356,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+          # Keep the snapshot and signed builds independent of other workflows.
+          cache: false
+
+      - name: Verify the build modules
+        run: go mod download && go mod verify
 
       - uses: docker/setup-qemu-action@v4
 

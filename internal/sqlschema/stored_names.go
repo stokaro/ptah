@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -1110,7 +1109,7 @@ func (s *storedNames) column(table relation, column *ast.ColumnNode, rule onExis
 func (s *storedNames) claimColumnSequence(table relation, column *ast.ColumnNode) {
 	stored := s.storedColumn(column.Name)
 	owned := ownership{table: table.tableKey(), columns: []string{stored}}
-	if written, named := identitySequenceName(column.IdentityOptions); named {
+	if written, _, named := pgname.SplitIdentitySequence(column.IdentityOptions); named {
 		if written == "" {
 			return
 		}
@@ -1128,34 +1127,6 @@ func (s *storedNames) claimColumnSequence(table relation, column *ast.ColumnNode
 		}
 	}
 }
-
-// identitySequenceName reads the SEQUENCE NAME an identity column's options
-// write. named reports the clause; name is empty for one it cannot read.
-func identitySequenceName(options string) (name string, named bool) {
-	at := sequenceNameClause.FindStringIndex(options)
-	if at == nil {
-		return "", false
-	}
-	rest := strings.TrimSpace(options[at[1]:])
-	end, quoted := 0, false
-	for end < len(rest) {
-		character := rest[end]
-		switch {
-		case character == '"':
-			quoted = !quoted
-		case !quoted && (character == ' ' || character == '\t' || character == '\n' || character == ')' || character == ','):
-			return rest[:end], true
-		}
-		end++
-	}
-	if quoted {
-		return "", true
-	}
-	return rest, true
-}
-
-// sequenceNameClause is the SEQUENCE NAME clause of identity options.
-var sequenceNameClause = regexp.MustCompile(`(?i)\bSEQUENCE\s+NAME\s+`)
 
 // claimColumnKeys enters the names of the keys a column ALTER TABLE ADD
 // COLUMN adds writes for itself. One column's PRIMARY KEY and UNIQUE build one

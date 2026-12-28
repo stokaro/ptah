@@ -7,6 +7,8 @@ package dbtest
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -167,4 +169,36 @@ func TestPreserveUnmanagedObjects_KeepsAdditionsFromMixedDefaultPrivileges(t *te
 		Before: snapshot.Before, Granted: []pgdefaultprivilege.Grant{{Privilege: "SELECT"}}, GrantOptionsAdded: []string{"UPDATE"},
 	}}})
 	c.Assert(mixed, qt.DeepEquals, snapshot)
+}
+
+func TestPreserveUnmanagedObjects_AllRemovalsAndTableProperties(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{}
+	fields := reflect.ValueOf(diff).Elem()
+	removals := populateRemovalSlices(fields)
+	diff.TablesModified = []difftypes.TableDiff{
+		{TableName: "notes", CommentChange: &difftypes.CommentChange{}},
+		{TableName: "codes", CollationChange: &difftypes.CollationChange{}},
+	}
+	c.Assert(preserveUnmanagedObjects(c.Context(), diff, "postgres", must.Must(builtin.New()).Selections()), qt.IsNil)
+	c.Assert(removals, qt.Not(qt.HasLen), 0)
+	for _, i := range removals {
+		c.Assert(fields.Field(i).Len(), qt.Equals, 0, qt.Commentf("%s", fields.Type().Field(i).Name))
+	}
+	c.Assert(diff.TablesModified, qt.HasLen, 2)
+	c.Assert(diff.TablesModified[0].CommentChange, qt.IsNotNil)
+	c.Assert(diff.TablesModified[1].CollationChange, qt.IsNotNil)
+}
+
+// Exercise each removal category, including categories added to SchemaDiff later.
+func populateRemovalSlices(fields reflect.Value) []int {
+	var removals []int
+	for i := range fields.NumField() {
+		if strings.HasSuffix(fields.Type().Field(i).Name, "Removed") {
+			field := fields.Field(i)
+			field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+			removals = append(removals, i)
+		}
+	}
+	return removals
 }

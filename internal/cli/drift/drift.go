@@ -397,7 +397,7 @@ func assessDrift(
 		NotCompared:      result.NotCompared(),
 		NotPlanned:       slices.Concat(enumrebuild.KeptOrders(result.Diff), atlasschema.UndecidedExpressionReasons(result.Diff.UndecidedExpressions)),
 		ManagedData:      driftedManagedData(result.DataDrift),
-		Diff:             result.Diff,
+		Diff:             reportDiff(result.Diff),
 		UnmatchedExclude: result.UnmatchedExclude,
 	}
 }
@@ -526,12 +526,9 @@ func shouldFailDrift(highest safety.Severity, severity string) bool {
 func writeReport(ctx context.Context, w io.Writer, format string, report driftReport, codecs schemaext.Registry) error {
 	switch format {
 	case formatJSON:
-		document, err := featurejson.MarshalIndent(ctx, codecs, schemaext.Desired, report, "", "  ")
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(append(document, '\n'))
-		return err
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return featurejson.Encode(ctx, codecs, schemaext.Desired, encoder, report)
 	case formatGitHubActions:
 		return writeGitHubActionsReport(w, report)
 	default:
@@ -787,4 +784,32 @@ func escapeWorkflowCommand(s string) string {
 		"\n", "%0A",
 	)
 	return replacer.Replace(s)
+}
+
+// reportDiff keeps the role names a report publishes and leaves execution
+// inputs in the plan. A formatter or log writer must never receive the
+// password a role declaration carries, even if it bypasses MarshalJSON.
+func reportDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
+	if diff == nil {
+		return nil
+	}
+	report := *diff
+	report.RolesAdded = reportRoleNames(diff.RolesAdded)
+	report.RolesRemoved = reportRoleNames(diff.RolesRemoved)
+	report.RolesModified = slices.Clone(diff.RolesModified)
+	for i := range report.RolesModified {
+		report.RolesModified[i].Desired = schemamodel.Role{}
+	}
+	return &report
+}
+
+func reportRoleNames(roles difftypes.RoleChanges) difftypes.RoleChanges {
+	if roles == nil {
+		return nil
+	}
+	out := make(difftypes.RoleChanges, len(roles))
+	for i := range roles {
+		out[i].Name = roles[i].Name
+	}
+	return out
 }

@@ -27,7 +27,9 @@ import (
 	"ptah.run/internal/notnullfill"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgprivilege"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/rlspolicy"
@@ -621,8 +623,8 @@ func (r *Renderer) escapeFunctionSignature(name, parameters string) string {
 }
 
 func (r *Renderer) escapeRoleTarget(role string) string {
-	if isPostgreSQLRoleKeyword(role) {
-		return strings.ToUpper(role)
+	if pgprivilege.RoleKeyword(role) {
+		return role
 	}
 	return r.escapeIdentifier(role)
 }
@@ -633,15 +635,6 @@ func (r *Renderer) escapeRoleTargetList(roles string) string {
 		parts[i] = r.escapeRoleTarget(strings.TrimSpace(role))
 	}
 	return strings.Join(parts, ", ")
-}
-
-func isPostgreSQLRoleKeyword(role string) bool {
-	switch strings.ToUpper(role) {
-	case "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
-		return true
-	default:
-		return false
-	}
 }
 
 // GetDialect returns the database dialect (alias for Dialect for compatibility)
@@ -2315,11 +2308,13 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	column := op.Column
 	table, name := r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name)
 	if op.PreviousIdentity != "" {
-		generation, err := renderIdentityGeneration(column.IdentityGeneration)
+		clauses, err := identityAlterClauses(op)
 		if err != nil {
 			return err
 		}
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s SET GENERATED %s;", table, name, generation)
+		if len(clauses) > 0 {
+			r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s %s;", table, name, strings.Join(clauses, " "))
+		}
 		return nil
 	}
 	identity, err := r.renderIdentity(column)
@@ -2337,6 +2332,36 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	r.w.WriteLinef("SELECT setval(pg_get_serial_sequence(%s, %s), max(%s)) FROM %s HAVING max(%s) >= %s;",
 		r.escapeValue(table), r.escapeValue(column.Name), name, table, name, start)
 	return nil
+}
+
+// identityAlterClauses changes the generation mode and sequence options
+// together so the sequence keeps its current value.
+func identityAlterClauses(op *ast.ModifyColumnOperation) ([]string, error) {
+	column := op.Column
+	generation, err := renderIdentityGeneration(column.IdentityGeneration)
+	if err != nil {
+		return nil, err
+	}
+	var clauses []string
+	previous, err := renderIdentityGeneration(op.PreviousIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if previous != generation {
+		clauses = append(clauses, "SET GENERATED "+generation)
+	}
+	if op.PreviousIdentityOptions != "" {
+		held, err := pgidentity.Parse(cmp.Or(op.PreviousType, column.Type), op.PreviousIdentityOptions, "", "")
+		if err != nil {
+			return nil, err
+		}
+		desired, err := pgidentity.Parse(column.Type, column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
+		if err != nil {
+			return nil, err
+		}
+		clauses = append(clauses, desired.Changes(held)...)
+	}
+	return clauses, nil
 }
 
 // writeSequenceSeed moves a column's new sequence past the values the column holds. A
@@ -3643,8 +3668,8 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if r.refuses(capability.Triggers, "trigger", node.Name) {
 		return nil
 	}
-	// PostgreSQL disables a trigger with ALTER TABLE, which the read does not
-	// report, and has no row aliases: rendering the trigger without them
+	// PostgreSQL disables a trigger with ALTER TABLE and has no row aliases.
+	// Rendering the trigger without them
 	// would create one that fires where the declaration says it does not.
 	if node.StatesRowAliasesOrStatus() {
 		return unsupportedFeaturef("trigger %q names Oracle row aliases or a trigger status, which Ptah does not render for PostgreSQL", node.Name)

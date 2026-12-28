@@ -27,6 +27,7 @@ function buildCheckRun(headSha) {
   const planExitCode = process.env.PTAH_PLAN_EXIT_CODE || "unknown";
   const safetyExitCode = process.env.PTAH_SAFETY_EXIT_CODE || "unknown";
   const lintExitCode = process.env.PTAH_LINT_EXIT_CODE || "unknown";
+  const generateExitCode = process.env.PTAH_GENERATE_EXIT_CODE || "unknown";
   const safety = readJSON(process.env.PTAH_SAFETY_PATH);
   const lint = readJSON(process.env.PTAH_LINT_PATH);
   const destructive = safety ? safety.destructive === true : process.env.PTAH_DESTRUCTIVE === "true";
@@ -37,23 +38,24 @@ function buildCheckRun(headSha) {
     name: "Ptah destructive-change verdict",
     head_sha: headSha,
     status: "completed",
-    conclusion: conclusion({ planExitCode, safetyExitCode, lintExitCode, destructive }),
+    conclusion: conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode, destructive }),
     output: {
-      title: title({ destructive, highest }),
+      title: generateExitCode === "0" ? title({ destructive, highest }) : "Ptah migration generation failed",
       summary: [
         `Safety verdict: ${highest}.`,
         `Destructive changes: ${destructive ? "yes" : "no"}.`,
         `Plan command exit code: ${planExitCode}.`,
         `Safety command exit code: ${safetyExitCode}.`,
         `Lint command exit code: ${lintExitCode}.`,
+        ...(process.env.PTAH_GENERATE_PATH ? [`Generate command exit code: ${generateExitCode}.`] : []),
         `Lint findings: ${lintFindings}.`,
       ].join("\n"),
     },
   };
 }
 
-function conclusion({ planExitCode, safetyExitCode, lintExitCode, destructive }) {
-  if (planExitCode !== "0" || lintExitCode !== "0") {
+function conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode, destructive }) {
+  if (planExitCode !== "0" || lintExitCode !== "0" || generateExitCode !== "0") {
     return "failure";
   }
   if (safetyExitCode !== "0") {

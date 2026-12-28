@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 // A plan that keeps a view's definer names it with DEFINER=, and a migration
@@ -357,4 +358,36 @@ func definerStepBody(c *qt.C, dir, suffix string) string {
 	}
 	c.Assert(bodies, qt.HasLen, 1)
 	return bodies[0]
+}
+
+func TestMySQLViewDefinerSavedPlan_SystemUser(t *testing.T) {
+	c := qt.New(t)
+	target := newViewDefinerTarget(c, dbtarget.MySQLAdmin, "DEFINER", foreignOwner)
+	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
+	// Both MySQL 8.0 and newer servers enforce SYSTEM_USER. Grant the
+	// available privilege for preserving someone else's definer first.
+	var privilege string
+	c.Assert(scratch.admin.QueryRowContext(c.Context(),
+		"SELECT Priv FROM mysql.global_grants WHERE Priv IN ('SET_ANY_DEFINER','SET_USER_ID') ORDER BY Priv LIMIT 1").Scan(&privilege), qt.IsNil)
+	accounts := newDefinerAccounts(c, scratch, target.database, target.owner, privilege)
+	plan := savedDefinerPlan(c, target, accounts)
+	definition := target.definition(c)
+	for _, statement := range []string{
+		"GRANT SELECT ON mysql.global_grants TO '" + strings.TrimSuffix(accounts.deployer, "@%") + "'@'%'",
+		"GRANT SYSTEM_USER ON *.* TO '" + strings.TrimSuffix(target.owner, "@%") + "'@'%'",
+	} {
+		_, err := scratch.admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
+	}
+
+	got := runPtahIn(c, "schema", "apply", "--db-url", accounts.deployerURL, "--plan", plan, "--auto-approve", "--json")
+
+	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", got.Stdout))
+	var document definerRefusalDocument
+	c.Assert(json.Unmarshal([]byte(got.Stdout), &document), qt.IsNil, qt.Commentf("%s", got.Stdout))
+	c.Assert(document.Refusal.Code, qt.Equals, "definer-privilege")
+	c.Assert(document.Refusal.DefinerPrivileges, qt.HasLen, 1)
+	c.Assert(document.Refusal.DefinerPrivileges[0].Privilege, qt.Equals, "SYSTEM_USER")
+	c.Assert(target.definition(c), qt.Equals, definition)
+	c.Assert(target.definer(c), qt.Equals, target.owner)
 }

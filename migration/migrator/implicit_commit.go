@@ -530,6 +530,7 @@ func mysqlAlterTableStorageEngine(tokens []lexer.Token) (string, bool) {
 	}
 	depth := 0
 	atOptionStart := true
+	tableOptions := false
 	for i := optionStart; i < len(tokens); i++ {
 		token := tokens[i]
 		switch token.Value {
@@ -545,7 +546,16 @@ func mysqlAlterTableStorageEngine(tokens []lexer.Token) (string, bool) {
 			}
 			continue
 		}
-		if depth != 0 || !atOptionStart {
+		if depth != 0 {
+			continue
+		}
+		// Adjacent table options need no comma. An ADD, CHANGE or
+		// MODIFY clause, on the other hand, can name a column engine.
+		if atOptionStart {
+			tableOptions = !matchesAnyKeyword(token, "ADD", "ALTER", "CHANGE", "CONVERT", "DISABLE", "DISCARD", "DROP", "ENABLE", "IMPORT", "MODIFY", "ORDER", "RENAME")
+			atOptionStart = false
+		}
+		if !tableOptions {
 			continue
 		}
 		if token.MatchIdentifierValue("ENGINE") {
@@ -556,7 +566,6 @@ func mysqlAlterTableStorageEngine(tokens []lexer.Token) (string, bool) {
 			tokens[i+1].MatchIdentifierValue("ENGINE") {
 			return mysqlStorageEngineValue(tokens, i+2)
 		}
-		atOptionStart = false
 	}
 	return "", false
 }

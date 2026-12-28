@@ -70,3 +70,29 @@ func writeAtlasMigration(c *qt.C, dir, name, sql string) {
 	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 }
+
+func TestAtlasTemplateValidateProjectEnv(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(c.TempDir())
+	c.Assert(os.Mkdir("history", 0o700), qt.IsNil)
+	writeAtlasMigration(c, "history", "20240101000001_a.sql", `{{ if eq .Env "prod" }}
+INSERT INTO prod_missing VALUES(1);
+{{ else }}
+SELECT 1;
+{{ end }}
+`)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "prod" {
+  dev = "sqlite://dev.db"
+  migration {
+   dir = "file://history"
+  }
+}
+`), 0o600), qt.IsNil)
+	cmd := atlas.NewCompatCommand("atlas")
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"migrate", "validate", "--env", "prod"})
+	c.Assert(cmd.Execute(), qt.IsNotNil)
+	c.Assert(out.String(), qt.Contains, "prod_missing")
+}

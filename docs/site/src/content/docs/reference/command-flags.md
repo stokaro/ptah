@@ -743,6 +743,8 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--data-table` | `stringArray` | `[]` | `PTAH_DATA_TABLE` | — |
 | `--description` | `string` | `checkpoint` | `PTAH_DESCRIPTION` | — |
@@ -751,6 +753,7 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--editor` | `string` | — | `PTAH_EDITOR` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | — | — |
 | `--migration-lock-timeout` | `string` | — | `PTAH_MIGRATION_LOCK_TIMEOUT` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
@@ -763,6 +766,7 @@ Read the columns as follows.
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 | `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
 | `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>
@@ -932,6 +936,7 @@ Read the columns as follows.
 | `--allow-external-schema` | `bool` | `false` | `PTAH_ALLOW_EXTERNAL_SCHEMA` | — |
 | `--allow-table-rebuild` | `bool` | `false` | — | — |
 | `--allow-value-rounding` | `bool` | `false` | — | — |
+| `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
 | `--check-destructive` | `bool` | `false` | `PTAH_CHECK_DESTRUCTIVE` | — |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
@@ -945,6 +950,7 @@ Read the columns as follows.
 | `--migration-format` | `string` | — | `PTAH_MIGRATION_FORMAT` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
+| `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--migrations-table` | `string` | — | `PTAH_MIGRATIONS_TABLE` | — |
 | `--name` | `string` | `migration` | `PTAH_NAME` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
@@ -1096,6 +1102,7 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
+| `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--migrations-table` | `string` | — | `PTAH_MIGRATIONS_TABLE` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -1339,6 +1346,7 @@ Read the columns as follows.
 | `--log-format` | `string` | `text` | `PTAH_LOG_FORMAT` | — |
 | `--log-level` | `string` | `info` | `PTAH_LOG_LEVEL` | — |
 | `--metrics-addr` | `string` | — | `PTAH_METRICS_ADDR` | — |
+| `--migration-lock-name` | `string` | — | `PTAH_MIGRATION_LOCK_NAME` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
@@ -1383,9 +1391,12 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--db-url` | `string` | — | — | — |
 | `--dir` | `string` | `./tests` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `ptah` | `PTAH_DIR_FORMAT` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--profile` | `bool` | `false` | — | — |
@@ -1403,6 +1414,7 @@ Read the columns as follows.
 | `--root-dir` | `string` | `./models` | `PTAH_ROOT_DIR` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
 | `--seed-dir` | `string` | — | `PTAH_SEED_DIR` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 
@@ -1472,6 +1484,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--dir` | `string` | `./migrations` | `PTAH_DIR` | — |

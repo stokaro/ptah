@@ -485,7 +485,10 @@ func TestPartitionMoveRefusalsE2E(t *testing.T) {
 	const partition = "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n"
 	for _, test := range []struct {
 		name, desired, want string
+		flags               []string
 	}{
+		{name: "no transaction", desired: parent + other + "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');\n",
+			flags: []string{"--tx-mode", "none"}, want: "requires a transaction for its complete operation"},
 		{name: "a parent left out", desired: other + partition,
 			want: `is declared a partition of public.events, which the database holds and the desired schema does not declare; dropping a partitioned table drops its partitions`},
 		{name: "a row outside the declared bound", desired: parent + other + "CREATE TABLE e1 PARTITION OF events FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');\n",
@@ -498,11 +501,13 @@ func TestPartitionMoveRefusalsE2E(t *testing.T) {
 			dev.exec(c, "INSERT INTO events VALUES (1, '2026-06-01')")
 			before := dev.partitions(c)
 
-			out, err := ptah("schema", "apply", "--db-url", dev.url, "--schema-file", writeSchema(c, test.desired), "--schemas", "public", "--auto-approve")
+			args := []string{"schema", "apply", "--db-url", dev.url, "--schema-file", writeSchema(c, test.desired), "--schemas", "public", "--auto-approve"}
+			out, err := ptah(append(args, test.flags...)...)
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("%s", out))
 			c.Assert(err.Error()+out, qt.Contains, test.want)
 			c.Assert(dev.partitions(c), qt.DeepEquals, before)
+			c.Assert(dev.count(c, "SELECT count(*) FROM events"), qt.Equals, 1)
 		})
 	}
 }
@@ -779,3 +784,33 @@ CREATE TABLE events_2026 PARTITION OF events FOR VALUES FROM ('2026-01-01') TO (
 // first of them.
 const checkDestructiveRefusal = `the generated migration holds destructive statements, and --check-destructive refuses them; ` +
 	`rerun with --allow-destructive after review: .+`
+
+func TestDeclaredPartitionIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const parent = "CREATE TABLE public.events (id integer, day date) PARTITION BY RANGE(day);"
+	const desired = parent + " CREATE INDEX CONCURRENTLY events_id ON public.events(id);"
+	out := dev.apply(c, desired)
+	c.Assert(out, qt.Not(qt.Contains), "CONCURRENTLY")
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_class WHERE relname='events_id' AND relkind='I'"), qt.Equals, 1)
+	dev.assertSynced(c, desired)
+}
+
+func TestUniqueIndexBeforeForeignKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const parent = "CREATE TABLE p(id int PRIMARY KEY, code int);"
+	dev.exec(c, parent+"INSERT INTO p SELECT g,g FROM generate_series(1,1000) g; ANALYZE p;")
+	const desired = parent + "CREATE UNIQUE INDEX p_code ON p(code); CREATE TABLE c(id int PRIMARY KEY,pcode int,CONSTRAINT c_fk FOREIGN KEY(pcode) REFERENCES p(code));"
+	dir := t.TempDir()
+	out, err := ptah("migrations", "generate", "--db-url", dev.url, "--schema-file", writeSchema(c, desired), "--migrations-dir", dir, "--name", "fk")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	out, err = ptah("migrations", "up", "--db-url", dev.url, "--migrations-dir", dir)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_constraint WHERE conname='c_fk'"), qt.Equals, 1)
+	down := root.NewRootCommand()
+	down.SetArgs([]string{"migrations", "down", "--db-url", dev.url, "--migrations-dir", dir, "--target", "0"})
+	down.SetIn(strings.NewReader("YES\n"))
+	c.Assert(down.Execute(), qt.IsNil)
+	c.Assert(dev.count(c, "SELECT count(*) FROM pg_class WHERE relname IN ('c','p_code')"), qt.Equals, 0)
+}

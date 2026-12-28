@@ -20,7 +20,7 @@ import (
 func TestDescriptors_EverywhereAgreesWithTheRulesItReplaces(t *testing.T) {
 	postgresFamily := []string{
 		"CREATE SERVER", "COPY ... PROGRAM", "COPY with a file path", "dblink", "postgres_fdw", "file_fdw",
-		"pg_read_file", "pg_read_binary_file", "adminpack file function", "pg_ls_ directory listing",
+		"pg_read_file", "pg_stat_file", "pg_read_binary_file", "adminpack file function", "pg_ls_ directory listing",
 		"lo_import", "lo_export",
 	}
 	want := map[string][]string{

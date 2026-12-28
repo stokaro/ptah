@@ -209,6 +209,11 @@ type Consumer func(conn *dbschema.DatabaseConnection, baseline devclean.Baseline
 // [WithReplayedSnapshotLocked] load the snapshot they replay.
 type SnapshotOption func(*replayHooks)
 
+// AtlasEnv supplies the selected project environment to SQL templates.
+func AtlasEnv(env string) SnapshotOption {
+	return func(hooks *replayHooks) { hooks.atlasEnv = env }
+}
+
 // OwnTransactions loads the snapshot as a directory written for a runner that
 // opens no transaction around a file; see [Options.OwnTransactions].
 func OwnTransactions() SnapshotOption {
@@ -243,7 +248,8 @@ func WithReplayedSnapshot(
 	if err != nil {
 		return fmt.Errorf("capture migration snapshot: %w", err)
 	}
-	return replayOnConnection(ctx, conn, snapshot, dirFormat, nil, nil, snapshotHooks(consume, options))
+	hooks := snapshotHooks(consume, options)
+	return replayOnConnection(ctx, conn, snapshot, dirFormat, migrationfile.AtlasTemplateData{Env: hooks.atlasEnv}, nil, hooks)
 }
 
 // WithReplayedSnapshotLocked performs the same replay as
@@ -264,7 +270,8 @@ func WithReplayedSnapshotLocked(
 	if err != nil {
 		return fmt.Errorf("capture migration snapshot: %w", err)
 	}
-	return replayOnLockedConnection(ctx, conn, snapshot, dirFormat, nil, nil, snapshotHooks(consume, options))
+	hooks := snapshotHooks(consume, options)
+	return replayOnLockedConnection(ctx, conn, snapshot, dirFormat, migrationfile.AtlasTemplateData{Env: hooks.atlasEnv}, nil, hooks)
 }
 
 // snapshotHooks are the hooks of a snapshot replay that consumes the replayed
@@ -292,6 +299,7 @@ func (h replayHooks) sessionOptions() []devclean.SessionOption {
 // migrations, and how it loads them. The zero value replays and observes
 // nothing.
 type replayHooks struct {
+	atlasEnv string
 	// observeVersion runs before each migration, with the connection bound to
 	// the state that migration starts from.
 	observeVersion func(context.Context, *migrator.Migration, *dbschema.DatabaseConnection) error

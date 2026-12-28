@@ -140,6 +140,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	flags.String(generateShadowDBFlag, "", "Shadow database URL used to verify generated migrations before writing files")
 	flags.Bool(generateReplayFlag, false, "Derive the current state by replaying --migrations-dir on the --dev-url database instead of introspecting --db-url")
 	flags.String(generateDevURLFlag, "", "Disposable dev database URL the migration directory is replayed on with --replay; it is reset destructively")
+	flags.String("atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.String(generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format used by --replay: auto, ptah, or atlas")
 	flags.String(generateQualifierFlag, "", "Qualify every object in the generated statements with a custom schema qualifier (single-schema plans only)")
 	flags.String(generateMigrationFormatFlag, "",
@@ -168,6 +169,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
+	dbcli.RegisterMigrationsSchemaFlag(flags, new(string))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))
 	dbcli.RegisterRevisionTableFormatFlag(flags, new(string))
 	dbcli.RegisterShadowMigrationsEngineFlag(flags, new(string))
@@ -270,14 +272,19 @@ func shadowFlags(cmd *cobra.Command) (url, migrationsEngine string, err error) {
 // a plan that read a custom or Atlas-format revision table as an ordinary one
 // dropped it, measured on SQLite with `--migrations-table custom_revs` and with
 // `--revision-format atlas` (stokaro/ptah#4029).
-func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) ([]string, error) {
+func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisiontable.Tables, error) {
+	schema, err := cmd.Flags().GetString(dbcli.MigrationsSchemaFlagName)
+	if err != nil {
+		return revisiontable.Tables{}, err
+	}
+	schema = dbcli.EffectiveString(cmd, dbcli.MigrationsSchemaFlagName, schema, projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema))
 	table, err := cmd.Flags().GetString(dbcli.MigrationsTableFlagName)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
 	format, err := cmd.Flags().GetString(dbcli.RevisionTableFormatFlagName)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
 	table = dbcli.EffectiveString(cmd, dbcli.MigrationsTableFlagName, table,
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable))
@@ -285,9 +292,9 @@ func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) ([]stri
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat))
 	parsed, err := migrateflags.ParseRevisionTableFormat(format)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
-	return revisiontable.Configured(string(parsed), table), nil
+	return revisiontable.ConfiguredIn(string(parsed), schema, table), nil
 }
 
 // validateGenerateReplayMode rejects the target database URL in --replay mode,
@@ -303,7 +310,7 @@ func validateGenerateReplayMode(cmd *cobra.Command) error {
 // validateGenerateIntrospectMode rejects replay-only flags outside --replay
 // mode.
 func validateGenerateIntrospectMode(cmd *cobra.Command) error {
-	for _, flag := range []string{generateDevURLFlag, generateDirFormatFlag} {
+	for _, flag := range []string{generateDevURLFlag, generateDirFormatFlag, "atlas-env"} {
 		if cmd.Flags().Changed(flag) {
 			return fmt.Errorf("--%s requires --%s", flag, generateReplayFlag)
 		}
@@ -427,6 +434,7 @@ func captureAndAuthorizeGeneratePriorMigrations(
 // generateReplayOptions carries what the locked replay path needs beyond the
 // generator options it plans with.
 type generateReplayOptions struct {
+	atlasEnv       string
 	migrationsDir  string
 	devURL         string
 	dirFormat      migrationfile.DirFormat
@@ -558,7 +566,7 @@ func planGeneratedMigrationByReplay(
 					// [readscope.Built].
 					plan, planErr = generator.PlanMigration(readscope.Built(readscope.Qualified(lockedCtx)), replayOpts)
 					return planErr
-				},
+				}, migrationreplay.AtlasEnv(opts.atlasEnv),
 			)
 		},
 	)
@@ -734,18 +742,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
-	if err != nil {
-		return err
-	}
-	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
-		return fmt.Errorf("unsupported safety report format %q", reportFormat)
-	}
-	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
-	if err != nil {
-		return err
-	}
-	allowDestructive, err := cmd.Flags().GetBool(generateAllowDestructiveFlag)
+	safetyFlags, err := generateSafetyFlags(cmd)
 	if err != nil {
 		return err
 	}
@@ -760,6 +757,11 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	atlasEnv, err := cmd.Flags().GetString("atlas-env")
+	if err != nil {
+		return err
+	}
+	atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", atlasEnv, projectCfg.StringValue(projectconfig.StringEnvName))
 	dirFormatValue, err := cmd.Flags().GetString(generateDirFormatFlag)
 	if err != nil {
 		return err
@@ -877,10 +879,11 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		MigrationName:          name,
 		OutputDir:              migrationsDir,
 		Schemas:                schemas,
-		RevisionTables:         revisionTables,
-		CheckDestructive:       checkDestructive,
-		AllowDestructive:       allowDestructive,
-		ReportFormat:           reportFormat,
+		RevisionTables:         revisionTables.Names,
+		RevisionTableSchemas:   revisionTables.Schemas,
+		CheckDestructive:       safetyFlags.checkDestructive,
+		AllowDestructive:       safetyFlags.allowDestructive,
+		ReportFormat:           safetyFlags.reportFormat,
 		ShadowDatabaseURL:      shadowDB,
 		ShadowTrust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		ShadowMigrationsEngine: shadowMigrationsEngine,
@@ -900,6 +903,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		outcome.current = "the replayed migration directory"
 		var plan *generator.MigrationPlan
 		plan, err = planGeneratedMigrationByReplay(cmd, generateOpts, generateReplayOptions{
+			atlasEnv:          atlasEnv,
 			migrationsDir:     migrationsDir,
 			devURL:            devURL,
 			dirFormat:         dirFormat,
@@ -1128,4 +1132,29 @@ func replayedCompareOptions(opts *config.CompareOptions) *config.CompareOptions 
 	}
 	replayed.ReplayedCurrent = true
 	return replayed
+}
+
+type generationSafety struct {
+	reportFormat                       string
+	checkDestructive, allowDestructive bool
+}
+
+func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
+	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
+	if err != nil {
+		return generationSafety{}, err
+	}
+	if reportFormat != "" && reportFormat != "html" && reportFormat != "json" {
+		return generationSafety{}, fmt.Errorf("unsupported safety report format %q", reportFormat)
+	}
+	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
+	if err != nil {
+		return generationSafety{}, err
+	}
+	allowDestructive, err := cmd.Flags().GetBool(generateAllowDestructiveFlag)
+	if err != nil {
+		return generationSafety{}, err
+	}
+
+	return generationSafety{reportFormat: reportFormat, checkDestructive: checkDestructive, allowDestructive: allowDestructive}, nil
 }

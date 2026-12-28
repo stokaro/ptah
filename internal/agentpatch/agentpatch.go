@@ -53,6 +53,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -256,6 +257,33 @@ func (p *Plan) Requests() []agentpolicy.Request {
 	return requests
 }
 
+// Share the budget so a large first file cannot hide a later change.
+// Quote each line separately. Newlines and the margin belong to the prompt,
+// while the file cannot emit terminal escapes or impersonate a prompt field.
+func approvalDiff(diff string, files int) string {
+	const budget = 32 << 10
+	limit := budget / files
+	var out strings.Builder
+	remaining := len(diff)
+	for line := range strings.SplitAfterSeq(diff, "\n") {
+		if line == "" {
+			continue
+		}
+		quoted := strconv.Quote(strings.TrimSuffix(line, "\n"))
+		const margin = "\n    | "
+		if out.Len()+len(margin)+len(quoted) > limit {
+			break
+		}
+		out.WriteString(margin)
+		out.WriteString(quoted)
+		remaining -= len(line)
+	}
+	if remaining > 0 {
+		fmt.Fprintf(&out, "\n  [%d bytes omitted. Read this file's diff in the preview_patch result before approving.]", remaining)
+	}
+	return out.String()
+}
+
 // Subject describes the plan for an approval prompt.
 //
 // Every field is Ptah's own text derived from the plan's facts. The patch's own
@@ -264,15 +292,15 @@ func (p *Plan) Requests() []agentpolicy.Request {
 func (p *Plan) Subject() agentpolicy.Subject {
 	details := []agentpolicy.Detail{
 		{Label: "artifact", Value: string(p.patch.Class)},
-		{Label: "directory", Value: p.scope.Path()},
+		{Label: "directory", Value: strconv.Quote(p.scope.Path())},
 		{Label: "base digest", Value: p.baseDigest},
 		{Label: "result digest", Value: p.resultDigest},
 	}
 	for _, file := range p.files {
-		details = append(details, agentpolicy.Detail{
-			Label: string(file.Operation),
-			Value: file.Path,
-		})
+		details = append(details,
+			agentpolicy.Detail{Label: string(file.Operation), Value: strconv.Quote(file.Path)},
+			agentpolicy.Detail{Label: "diff", Value: approvalDiff(file.Diff, len(p.files))},
+		)
 	}
 	return agentpolicy.Subject{
 		Summary: fmt.Sprintf("apply a %d-file patch to the %s artifact", len(p.files), p.patch.Class),

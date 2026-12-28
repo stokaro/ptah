@@ -1178,6 +1178,11 @@ trigger body can contain `*/`. An unresolved guarded definition reports its
 object and position. The stand-in is dropped and the view after it stays.
 
 A plan creates a trigger, view or routine as the account that runs the plan.
+If the file names another `DEFINER`, the body could run with broader privileges.
+Ptah refuses a live plan that would create such an object with definer rights
+unless it can match the accounts. `schema validate --no-skipped` reports the
+omitted account even without a connection. To retain the explicit account,
+apply the SQL with its `DEFINER` clause in a migration.
 `ALGORITHM=UNDEFINED` lets the server choose, as a view without the clause does.
 The reader refuses another algorithm or a guard it cannot resolve, such as a
 trigger guarded on MySQL version 50700 or later.

@@ -331,3 +331,20 @@ func checkClauseBytes(c *qt.C, scratch mysqlScratch, database string) string {
 	c.Assert(err, qt.IsNil)
 	return clause
 }
+
+func TestMySQLJSONExpressionsConvergeE2E(t *testing.T) {
+	c := qt.New(t)
+	_, target := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin).database(c, "json_expr")
+	file := quotedTextSchemaFile(c, `CREATE TABLE t (
+ id INT PRIMARY KEY,
+ j JSON,
+ n VARCHAR(30) AS (j->>'$.n') STORED,
+ KEY kj ((CAST(j->>'$.k' AS CHAR(20)))),
+ CONSTRAINT valid CHECK (j->>'$.a' = 'x')
+);`)
+	applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	again := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
+	c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}

@@ -461,12 +461,10 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "mariadb:10.11",
 	},
 
-	// ClickHouse has a ladder of three steps: CHECK GRANT and the workload
-	// entities arrived in 24.11, 25.10 is the first release that evaluates the
-	// null-safe comparison in a table's stored expressions, and 26.11 the
-	// first that keeps a quoted not quoted in a stored definition. 24.10
-	// receives ClickHouse24, 25.8 ClickHouse2411, every line from 26.3 to
-	// 26.10 ClickHouse2510, and 26.11 and 26.12 ClickHouse2611.
+	// CHECK GRANT and workload entities start at 24.11. Stored null-safe
+	// comparisons work from 25.10. MODIFY REFRESH resolves a dependency
+	// without a database from 26.6. Preserving a quoted column named not
+	// in stored definitions requires 26.11.
 	//
 	// The vendor states a duration rather than a date (docs: three latest
 	// stable releases are supported; LTS releases are supported for a year
@@ -499,53 +497,39 @@ var Cells = []Cell{
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.11",
 		Note: "certified because the probe fan-out runs this line. Measured on 26.11.9.22 against " +
 			"ClickHouse2611: 166 rows, 107 agreements, 0 disagreements, and this cell's floor of 107 met. " +
-			"ClickHouse2611 differs from ClickHouse2510 in stored_quoted_not and refresh_dependency_database: 26.11.9 keeps `not` " +
+			"ClickHouse2611 differs from ClickHouse266 in stored_quoted_not: 26.11.9 keeps `not` " +
 			"quoted in a sorting key it reads back, where 26.10.23 stores the bare word and fails SHOW " +
 			"CREATE TABLE",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.10",
-		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
+		Preset: capability.ClickHouse266, PresetName: "ClickHouse266",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.10",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.10.3.7 against " +
-			"ClickHouse2411: 149 rows, 99 agreements, 0 disagreements, and this cell's floor of 99 met. " +
-			"ClickHouse2510 differs from that preset in stored_null_safe_comparison alone, which the " +
-			"probe asks this line by creating a table that stores <=> and inserting a row",
+		Note: "certified because the probe fan-out runs this line. The server stores an unqualified " +
+			"MODIFY REFRESH dependency with the database of the changed view",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.9",
-		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
+		Preset: capability.ClickHouse266, PresetName: "ClickHouse266",
 		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.9",
 		Unprobed: "upstream support ended on 2026-12-19 (endoflife.date/clickhouse)",
-		Note: "upstream support ended 2026-12-19, and the integration suite starts 26.12 and 24.10 " +
-			"rather than this line, so it declares best-effort and no probe job is spent on it. The " +
-			"preset stands on the last live measurement, taken on 26.9.59.12 by probe run 51178610133: " +
-			"167 rows, 107 agreements, 0 disagreements, and the cell's floor of 107 met against " +
-			"ClickHouse2510. A server on this line is operated exactly as any other, and what it loses " +
-			"is the guarantee -- nothing here measures it against the code as that moves",
+		Note: "the probe fan-out skips this line. On 26.9.59.12, MODIFY REFRESH stores the database " +
+			"of the view with the dependency, even when the statement gives only the view name",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.8",
-		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
+		Preset: capability.ClickHouse266, PresetName: "ClickHouse266",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "clickhouse/clickhouse-server:26.8",
-		Note: "certified because the probe fan-out runs this line. Measured on 26.8.2.7 against " +
-			"ClickHouse2411: 54 rows, 34 agreements, 0 disagreements, and this cell's floor of 34 met " +
-			"(stokaro/ptah#2802). ClickHouse2510 differs from that preset in stored_null_safe_comparison " +
-			"alone, which the probe asks this line by creating a table that stores <=> and inserting a row",
+		Note: "certified because the probe fan-out runs this line. The server stores an unqualified " +
+			"MODIFY REFRESH dependency with the database of the changed view",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.7",
-		Preset: capability.ClickHouse2510, PresetName: "ClickHouse2510",
+		Preset: capability.ClickHouse266, PresetName: "ClickHouse266",
 		Refinement: RefinedByVersion, Support: capability.BestEffort, Image: "clickhouse/clickhouse-server:26.7",
 		Unprobed: "upstream support ended on 2026-10-24 (endoflife.date/clickhouse)",
-		Note: "upstream support ended 2026-10-24, and the integration suite starts 26.12 and 24.10 " +
-			"rather than this line, so it declares best-effort and no probe job is spent on it. The " +
-			"preset stands on the last live measurement, taken on 26.7.38.18 by probe run 41297894105: " +
-			"147 rows, 97 agreements, 0 disagreements, and the cell's floor of 97 met against " +
-			"ClickHouse2411. ClickHouse2510 differs from that preset in stored_null_safe_comparison " +
-			"alone, which releases from 25.10 measure true. A server on this line is operated exactly " +
-			"as any other, and what it loses is the guarantee -- nothing here measures it against the " +
-			"code as that moves",
+		Note: "the probe fan-out skips this line. On 26.7.38.18, MODIFY REFRESH stores the database " +
+			"of the view with the dependency, even when the statement gives only the view name",
 	},
 	{
 		Dialect: platform.ClickHouse, Line: "26.3",

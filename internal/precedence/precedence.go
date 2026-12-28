@@ -93,7 +93,7 @@ func Canonical(expression, scheme string, lexing lexer.Options) (string, bool) {
 // caller that compares such keys only where neither holds a cast reads no
 // difference into one.
 func Read(expression, scheme string, lexing lexer.Options) (key string, casts, ok bool) {
-	return read(expression, scheme, lexing, false)
+	return read(expression, scheme, lexing, false, false)
 }
 
 // ReadWithoutCasts is [Read] with every cast taken away: x::T and CAST(x AS T)
@@ -106,12 +106,19 @@ func Read(expression, scheme string, lexing lexer.Options) (key string, casts, o
 // difference; the server adds no such cast, only casts to the type of the
 // column.
 func ReadWithoutCasts(expression, scheme string, lexing lexer.Options) (key string, ok bool) {
-	key, _, ok = read(expression, scheme, lexing, true)
+	key, _, ok = read(expression, scheme, lexing, true, false)
 	return key, ok
 }
 
+// ReadDeclared reads a declaration against the expression the server stored.
+// Only the server's OR spelling can confirm that MySQL read || as logical OR.
+// Read still refuses || on the stored side, where SQL mode is unknown.
+func ReadDeclared(expression, scheme string, lexing lexer.Options) (key string, casts, ok bool) {
+	return read(expression, scheme, lexing, false, true)
+}
+
 // read is [Read], and with erase, [ReadWithoutCasts].
-func read(expression, scheme string, lexing lexer.Options, erase bool) (key string, casts, ok bool) {
+func read(expression, scheme string, lexing lexer.Options, erase, declared bool) (key string, casts, ok bool) {
 	table, known := schemes[scheme]
 	if !known {
 		return "", false, false
@@ -120,7 +127,7 @@ func read(expression, scheme string, lexing lexer.Options, erase bool) (key stri
 	if !read || len(tokens) == 0 {
 		return "", false, false
 	}
-	r := reader{tokens: tokens, table: table, lexing: lexing, eraseCasts: erase}
+	r := reader{tokens: tokens, table: table, lexing: lexing, eraseCasts: erase, declared: declared}
 	op, read := r.expression(0)
 	if !read || r.pos != len(r.tokens) {
 		return "", false, false
@@ -174,6 +181,7 @@ const atomPrecedence = 100
 // table is one scheme's operators. A binary operator groups to the left, as
 // every binary operator in MySQL's grammar does.
 type table struct {
+	mysqlForms bool
 	// binary maps a binary operator, a keyword in upper case, to its
 	// precedence. A higher number binds tighter.
 	binary map[string]int
@@ -439,7 +447,10 @@ var schemes = map[string]*table{
 	// (1, 2) is a BETWEEN 0 AND (b IN (1, 2)). MySQL refuses a IN (1, 2) IN (3,
 	// 4), which MariaDB groups to the left.
 	MySQLOperators: {
+		mysqlForms: true,
+		cases:      true,
 		binary: map[string]int{
+			"->": 18, "->>": 18, "COLLATE": 17, "||": 1, "&&": 3,
 			"OR":  1,
 			"XOR": 2,
 			"AND": 3,
@@ -474,9 +485,10 @@ var schemes = map[string]*table{
 		// Both store a AND b AND c, with AND, OR and XOR each joining all its
 		// operands at one level.
 		associative: wordSet("AND", "OR", "XOR"),
-		spelling:    map[string]string{"MOD": "%", "!=": "<>"},
+		spelling:    map[string]string{"MOD": "%", "!=": "<>", "||": "OR", "&&": "AND"},
 		binaryCalls: map[string]string{"mod": "%"},
 		symbols: []string{
+			"->>", "->", "||", "&&",
 			"<=>",
 			"<=", ">=", "<>", "!=", "<<", ">>",
 			"=", "<", ">", "|", "&", "+", "-", "*", "/", "%", "^", "~", "!",
@@ -507,7 +519,7 @@ var schemes = map[string]*table{
 		synonyms: map[string]string{
 			"current_timestamp": "now", "localtime": "now", "localtimestamp": "now",
 			"current_date": "curdate", "current_time": "curtime",
-			"day": "dayofmonth",
+			"day": "dayofmonth", "substring": "substr", "mid": "substr",
 		},
 		units: wordSet(
 			"MICROSECOND", "SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH",
@@ -1038,8 +1050,10 @@ func punctuation(value string) (token, bool) {
 // operation is what the reader read: the text the key prints for it, the
 // precedence of its outermost operator, and how it reads under NOT.
 type operation struct {
-	text       string
-	precedence int
+	// truthOperand is the value of a comparison with zero in a Boolean context.
+	truthOperand *operation
+	text         string
+	precedence   int
 	// truth reports that the operation answers true, false or NULL, as a
 	// comparison does, so that NOT over NOT over it is the operation itself.
 	truth bool
@@ -1097,9 +1111,10 @@ var truthOperators = wordSet("=", "<>", "!=", "<", ">", "<=", ">=", "<=>", "AND"
 // closes, so a parenthesized group adds nothing of its own: the printer adds
 // the parentheses an operand needs.
 type reader struct {
-	tokens []token
-	pos    int
-	table  *table
+	declared bool
+	tokens   []token
+	pos      int
+	table    *table
 	// lexing reads the type a string names in CAST(x, 'T') the way the
 	// expression was read.
 	lexing lexer.Options
@@ -1272,6 +1287,23 @@ func (r *reader) arrayCast(elements []string) ([]string, bool) {
 // binaryOperation writes left operator right, where operator, as spelled,
 // binds at bound.
 func (r *reader) binaryOperation(operator string, bound int, left, right operation) operation {
+	if r.table.mysqlForms {
+		switch operator {
+		case "->", "->>":
+			call := "json_extract(" + left.text + ", " + right.text + ")"
+			if operator == "->>" {
+				call = "json_unquote(" + call + ")"
+			}
+			return atomOperation(call)
+		case "AND", "OR", "XOR":
+			if left.truthOperand != nil {
+				left = *left.truthOperand
+			}
+			if right.truthOperand != nil {
+				right = *right.truthOperand
+			}
+		}
+	}
 	if r.table.pushesNot && (operator == "=" || operator == "<>") && left.text == "0" {
 		// MySQL 26.10 stores NOT a as 0 = a, where MariaDB 12.3 stores
 		// a = 0, so 0 compared for equality is written on the right.
@@ -1285,6 +1317,9 @@ func (r *reader) binaryOperation(operator string, bound int, left, right operati
 		text:       left.enclosed(bound) + " " + operator + " " + right.enclosed(rightLeast),
 		precedence: bound,
 		truth:      truthOperators[operator],
+	}
+	if r.table.mysqlForms && operator == "<>" && right.text == "0" {
+		op.truthOperand = &left
 	}
 	if complement, found := complements[operator]; found {
 		op.negation = func() operation { return r.binaryOperation(complement, bound, left, right) }
@@ -1332,6 +1367,9 @@ func (r *reader) binary() (operator string, precedence int, found bool) {
 	case kindWord:
 		operator = strings.ToUpper(tok.text)
 	default:
+		return "", 0, false
+	}
+	if r.table.mysqlForms && operator == "||" && !r.declared {
 		return "", 0, false
 	}
 	precedence, found = r.table.binary[operator]
@@ -2161,6 +2199,9 @@ func (r *reader) caseCall() (operation, bool) {
 	if branches == 0 || !r.consumeWord("END") {
 		return operation{}, false
 	}
+	if r.table.mysqlForms {
+		name = "CASE:" + name
+	}
 	return atomOperation(name + "(" + strings.Join(append(arguments, otherwise.text), ", ") + ")"), true
 }
 
@@ -2342,6 +2383,26 @@ func (r *reader) word(word string) (operation, bool) {
 // call reads the arguments of a call of the function name, whose opening
 // parenthesis the reader has consumed.
 func (r *reader) call(name string) (operation, bool) {
+	if r.table.mysqlForms {
+		switch name {
+		case "cast":
+			return r.mysqlCast()
+		case "json_value":
+			return r.mysqlJSONValue()
+		case "position":
+			return r.mysqlPosition()
+		case "trim":
+			if r.atWord("LEADING") || r.atWord("TRAILING") || r.atWord("BOTH") {
+				return r.mysqlTrim()
+			}
+		}
+	}
+	return r.ordinaryCall(name)
+}
+
+// ordinaryCall reads a function whose arguments follow the dialect's
+// standard call grammar, including aliases for operators.
+func (r *reader) ordinaryCall(name string) (operation, bool) {
 	arguments, cast, ok := r.arguments(name)
 	switch {
 	case !ok:

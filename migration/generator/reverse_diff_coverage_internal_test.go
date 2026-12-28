@@ -69,6 +69,13 @@ func assertReverseCoverageField(
 	fieldIndex int,
 ) {
 	c.Helper()
+	if field.Name == "RemovedTableNeeds" || field.Name == "RemovedColumnNeeds" {
+		// The forward policy uses these dependencies only to suppress
+		// drops. Reversing the remaining operations must not turn them
+		// into dependencies of objects the rollback removes.
+		c.Assert(reflect.ValueOf(*baseline).Field(fieldIndex).IsZero(), qt.IsTrue)
+		return
+	}
 	if field.Name == "ForeignKeysRemovedWithTables" {
 		// This collection is supplemental metadata for ordering the forward
 		// removals already present in ConstraintsRemoved. It must not
@@ -1319,4 +1326,14 @@ func TestReverseSchemaDiff_ARolledBackDenyLeavesTheForwardColumnGrants(t *testin
 
 	c.Assert(reversed.DeniesRemoved, qt.DeepEquals, []difftypes.GrantRef{on("dbo.t", "")})
 	c.Assert(reversed.GrantsDeniesTake, qt.IsNil)
+}
+
+func TestReverseSchemaDiff_GrantDatabasePatterns(t *testing.T) {
+	c := qt.New(t)
+	schema, current := reverseCoverageContext()
+	granted := []difftypes.GrantRef{{Role: "r", ObjectType: "DATABASE", ObjectName: "app_db", DatabasePattern: `app\_db`, Privilege: "SELECT"}}
+	revoked := []difftypes.GrantRef{{Role: "r", ObjectType: "DATABASE", ObjectName: "app_db", DatabasePattern: "app_db", Privilege: "SELECT"}}
+	reverse := reverseCoveragePlan(c, &difftypes.SchemaDiff{GrantsAdded: granted, GrantsRemoved: revoked}, schema, current)
+	c.Assert(reverse.GrantsAdded, qt.DeepEquals, revoked)
+	c.Assert(reverse.GrantsRemoved, qt.DeepEquals, granted)
 }

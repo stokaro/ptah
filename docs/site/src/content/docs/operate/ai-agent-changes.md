@@ -82,11 +82,14 @@ Ptah runs gates before and after the write:
 | Artifact | Verification |
 | --- | --- |
 | `migrations` | integrity file matches; SQL parses and lints |
-| `schema` | schema loads, validates, and renders for the configured dialect |
+| `schema` | Go annotations and SQL, HCL, YAML and DBML documents load, validate, and render for the configured dialect |
 | `tests` | every declarative test file parses |
 
-No patch can write `ptah.sum` or `atlas.sum`; Ptah refreshes the integrity file
-after a migration patch.
+Ptah manages `ptah.sum` and `atlas.sum` and refreshes the integrity file
+after a migration patch. If a file outside the patch differs from the
+recorded directory, Ptah stops before writing. Review the files in the error
+and run `ptah migrations hash` only if those changes should be kept.
+A directory without an integrity file can still receive its first patch.
 
 The apply response reports baseline and verification results plus diagnostics
 introduced or resolved by this patch.

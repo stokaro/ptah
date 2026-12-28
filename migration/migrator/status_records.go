@@ -34,6 +34,10 @@ const (
 	// behind. Whether its statements reached the database is what the row's
 	// own progress and partial digest answer.
 	MigrationStateDirty = "dirty"
+	// MigrationStateRunning reports a checkpoint while the migration lock is held.
+	MigrationStateRunning = "running"
+	// MigrationStateUnconfirmed reports a checkpoint whose lock could not be verified.
+	MigrationStateUnconfirmed = "unconfirmed"
 	// MigrationStatePending is a migration the database has not applied.
 	MigrationStatePending = "pending"
 	// MigrationStateOutOfOrder is a pending migration below the current

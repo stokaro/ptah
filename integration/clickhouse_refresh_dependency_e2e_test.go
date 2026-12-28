@@ -31,7 +31,7 @@ func hyphenatedDatabase(c *qt.C, engine dbtarget.Engine) (string, *dbschema.Data
 
 // A refreshable view that depends on another one keeps waiting for it after
 // its schedule changes. The declaration names the other view without a
-// database. Below 26.11 the server stores that name as MODIFY REFRESH writes
+// database. Below 26.6 the server stores that name as MODIFY REFRESH writes
 // it and matches it to no view, so the changed view never refreshes again. The
 // database here needs quotes, which an unquoted qualifier breaks on every
 // line.

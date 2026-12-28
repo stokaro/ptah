@@ -806,7 +806,7 @@ their answer depends on where the file being evaluated lives: `file` and
 process environment. Everything else is shared.
 
 `print` is not available here, unlike in a schema file. It returns its argument
-and writes the value to stdout, and `atlas.hcl` is the one place a
+and writes the value to stdout under `ptah-compat`. The project file is where a
 `sensitive = true` variable exists — so `print(var.token)` would put a
 credential in the command's output and in CI logs.
 

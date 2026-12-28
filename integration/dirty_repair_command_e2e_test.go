@@ -46,9 +46,10 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 		// reconcile is what the operator runs by hand before the repair.
 		reconcile string
 		want      string
-		// status is the command `ptah migrations status` names for the row, the
-		// one the refusal names.
+		// SQLite cannot tell a running pending row from an interrupted one.
+		// Only the confirmed failures can carry repair advice in status.
 		status string
+		absent []string
 	}{
 		{
 			name: "unknown statement outcome",
@@ -58,7 +59,8 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 			reconcile: "SELECT 1",
 			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown; inspect the database: " +
 				"if it kept nothing of statement 1, use " + again + " to run the statement again",
-			status: again,
+			status: "Status: Migration 1 is running or was interrupted. The migration lock could not be checked.",
+			absent: []string{"migrations repair", "--force"},
 		},
 		{
 			name: "rollback may have left statements in place",
@@ -119,6 +121,9 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 			c.Assert(refused.Stderr, qt.Contains, tt.want)
 			c.Assert(plain.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", plain.Stdout))
 			c.Assert(status.Stdout, qt.Contains, tt.status)
+			for _, advice := range tt.absent {
+				c.Assert(status.Stdout, qt.Not(qt.Contains), advice)
+			}
 			c.Assert(repaired.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", repaired.Stderr))
 			c.Assert(sqliteRevisionState(c, database), qt.Equals, "applied")
 		})

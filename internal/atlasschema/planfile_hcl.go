@@ -19,6 +19,7 @@ import (
 	digest "github.com/opencontainers/go-digest"
 	"github.com/zclconf/go-cty/cty"
 
+	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/atlasreport"
@@ -141,15 +142,9 @@ func TimestampPlanName(now time.Time) string {
 // the migration SQL, because the Atlas format does not record them; the
 // dialect and format_version fields stay empty for the same reason.
 //
-// The derived severity and Destructive values are ADVISORY, not authoritative.
-// The Atlas format records no dialect, and reading happens before any database
-// connection exists, so the split here is dialect-blind and can differ — in
-// statement count, for MySQL-family backslash SQL — from the dialect-aware
-// split the apply path executes. Nothing on the compat apply path consumes
-// them, deliberately. Any future gate that acts on severity (an approval
-// prompt, a destructive-change refusal) must recompute it from the
-// dialect-aware statement list that [ApplyStatements] runs, never from these
-// fields.
+// Until a connection supplies its quoting rules the statement list and
+// severity are provisional. A command that verifies, lints or runs the
+// statements first calls [PlanFile.ForPlanSession] on the original SQL.
 func decodePlanHCL(ctx context.Context, runtime safety.Runtime, contents []byte, path string) (PlanFile, error) {
 	// HCL plan files can acquire CRLF line endings during a Windows checkout.
 	// Normalize document separators before parsing; the writer still rejects
@@ -179,6 +174,7 @@ func decodePlanHCL(ctx context.Context, runtime safety.Runtime, contents []byte,
 	}
 	plan := PlanFile{
 		Name:            block.Labels[0],
+		HCLMigration:    attributes["migration"],
 		FromFingerprint: attributes["from"],
 		ToFingerprint:   attributes["to"],
 		Statements:      statements,
@@ -468,4 +464,20 @@ func validateHCLHeredocLine(line string) error {
 
 func firstAttributeName(attributes hclsyntax.Attributes) string {
 	return slices.Min(slices.Collect(maps.Keys(attributes)))
+}
+
+// ForPlanSession reads an Atlas migration with the target's quoting rules.
+// Native files already record individual statements.
+func (p PlanFile) ForPlanSession(ctx context.Context, runtime safety.Runtime, info catalog.ServerInfo) (PlanFile, error) {
+	if p.HCLMigration == "" {
+		return p, nil
+	}
+	raw := splitPlanStatements(p.HCLMigration, info.Dialect, info.Capabilities)
+	statements, destructive, err := classifyPlanStatements(ctx, runtime, raw, info.Dialect, nil, nil, nil)
+	if err != nil {
+		return PlanFile{}, err
+	}
+	p.Statements, p.Destructive = statements, destructive
+	p.HCLMigration = ""
+	return p, validatePlanHCL(p)
 }

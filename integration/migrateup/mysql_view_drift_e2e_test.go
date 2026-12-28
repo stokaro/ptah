@@ -61,8 +61,15 @@ func mysqlViewDriftRun(
 ) (clirun.Result, migrator.RunResult) {
 	c.Helper()
 	suffix := time.Now().UnixNano()
-	target := mysqlViewDriftDatabase(c, engine.admin, fmt.Sprintf("ptah_view_drift_%d", suffix))
-	shadow := mysqlViewDriftDatabase(c, engine.shadowServer, fmt.Sprintf("ptah_view_drift_%d_shadow", suffix))
+	return mysqlViewDriftRunOn(c, engine, files, fmt.Sprintf("ptah_view_drift_%d", suffix), fmt.Sprintf("ptah_view_drift_%d_shadow", suffix), outOfBand...)
+}
+
+func mysqlViewDriftRunOn(
+	c *qt.C, engine mysqlViewDriftEngine, files map[string]string, targetName, shadowName string, outOfBand ...string,
+) (clirun.Result, migrator.RunResult) {
+	c.Helper()
+	target := mysqlViewDriftDatabase(c, engine.admin, targetName)
+	shadow := mysqlViewDriftDatabase(c, engine.shadowServer, shadowName)
 	dir := c.TempDir()
 	for name, body := range files {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)

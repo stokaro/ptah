@@ -592,7 +592,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	if err != nil {
 		return err
 	}
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := authorizedProject(cmd, opts.configPath)
 	if err != nil {
 		return err
 	}
@@ -1697,4 +1697,15 @@ func verifyChecksumsWithoutInitializing(
 	defer restore()
 	_, err := mig.VerifyAppliedChecksums(ctx)
 	return err
+}
+
+func authorizedProject(cmd *cobra.Command, path string) (projectconfig.Config, error) {
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, path)
+	if err != nil {
+		return projectconfig.Config{}, err
+	}
+	if err := onlineddl.AuthorizeConfig(cmd.Context(), projectCfg.OnlineDDL); err != nil {
+		return projectconfig.Config{}, err
+	}
+	return projectCfg, nil
 }

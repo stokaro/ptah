@@ -86,6 +86,7 @@ func TestInferencePreviousGenerationE2E(t *testing.T) {
 		"--spec", first, "--db-url", dbName, "--run-id", "prevgen-1",
 		"--approve", cutoverDigestFor(c, ctx, first, dbName, "prevgen-1"),
 		"--approver", "an operator")
+	assertIndependentEmbeddingRefused(c, ctx, db, endpoint.URL, dbName, older)
 	runInference(c, ctx, "cutover",
 		"--spec", second, "--db-url", dbName, "--run-id", "prevgen-2",
 		"--approve", cutoverDigestFor(c, ctx, second, dbName, "prevgen-2"),
@@ -190,6 +191,11 @@ func cutoverDigestFor(c *qt.C, ctx context.Context, specPath, dbURL, runID strin
 // writeRevisionSpec writes a specification at one model revision and column.
 func writeRevisionSpec(c *qt.C, endpoint, revision, column string) string {
 	c.Helper()
+	return writeEmbeddingSpec(c, endpoint, revision, column, "title, body")
+}
+
+func writeEmbeddingSpec(c *qt.C, endpoint, revision, column, inputs string) string {
+	c.Helper()
 	document := fmt.Sprintf(`
 version: 1
 name: cli articles
@@ -197,7 +203,7 @@ source:
   schema: public
   table: articles
   key_fields: [id]
-  input_fields: [title, body]
+  input_fields: [%s]
   version_strategy: updated_at
   version_field: updated_at
   mutable: true
@@ -226,8 +232,27 @@ consistency:
 policy:
   require_exact_approval: true
   require_consistency_mode: true
-`, endpoint, revision, column)
+`, inputs, endpoint, revision, column)
 	path := filepath.Join(c.TempDir(), "spec-"+revision+".yaml")
 	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
 	return path
+}
+
+// A second corpus can be prepared before the first one goes live. Cutover
+// must compare the sources even when both specifications use the same name.
+func assertIndependentEmbeddingRefused(
+	c *qt.C, ctx context.Context, db *sql.DB, endpoint, dbName, older string,
+) {
+	c.Helper()
+	path := writeEmbeddingSpec(c, endpoint, "body", "body_embedding", "body")
+	buildGeneration(c, ctx, path, dbName, "body-only")
+	output, err := runInferenceExpectingFailure(c, ctx, "cutover",
+		"--spec", path, "--db-url", dbName, "--run-id", "body-only")
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(output, qt.Contains, "one embedding per target table")
+	var active string
+	err = db.QueryRowContext(ctx, `SELECT active_generation FROM ptah_embedding_pointer
+		WHERE target_schema = 'public' AND target_table = 'articles'`).Scan(&active)
+	c.Assert(err, qt.IsNil)
+	c.Assert(active, qt.Equals, older)
 }

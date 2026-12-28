@@ -942,6 +942,12 @@ type SchemaDiff struct {
 	// first, then by kind, then name.
 	RemovalsBlocked []BlockedRemoval `json:"removals_blocked,omitempty"`
 
+	// RemovedTableNeeds and RemovedColumnNeeds name the objects a drop
+	// policy must keep if it retains those tables or columns. Only the
+	// comparison has the catalog and its recorded dependencies.
+	RemovedTableNeeds  []catalog.DependencyObject `json:"-"`
+	RemovedColumnNeeds []catalog.DependencyObject `json:"-"`
+
 	// SchemasModified are the schemas both sides hold whose character set or
 	// collation the desired state declares differently, on a whole-server
 	// comparison of MySQL or MariaDB.
@@ -4367,6 +4373,9 @@ type RoleMembershipChange struct {
 
 // GrantRef identifies one PostgreSQL privilege grant.
 type GrantRef struct {
+	// DatabasePattern is an exact database grant spelling for a target
+	// with literal grant names or a revoke of an existing pattern.
+	DatabasePattern string `json:"-"`
 	// Role is the role receiving or losing the privilege.
 	Role string `json:"role"`
 

@@ -740,13 +740,18 @@ func applyPlanChanges(
 	executor catalog.SchemaExecutor,
 	changes []Change,
 ) error {
+	var dropped []Change
 	for _, change := range changes {
 		if strings.TrimSpace(change.Cmd) == "" {
 			continue
 		}
 		if err := executor.ExecuteSQL(ctx, change.Cmd); err != nil {
+			if len(dropped) > 0 {
+				return fmt.Errorf("drop schema object %s %q: %w. Already dropped: %s", change.Type, change.Name, err, droppedObjects(dropped))
+			}
 			return fmt.Errorf("drop schema object %s %q: %w", change.Type, change.Name, err)
 		}
+		dropped = append(dropped, change)
 	}
 	return nil
 }
@@ -1769,6 +1774,21 @@ type cleanupSessionWriter interface {
 // an object the plan keeps; see [refuseCollateralDrops] and
 // [refuseBrokenReferences].
 func refuseKeptObjects(ctx context.Context, writer catalog.SchemaWriter, q dbreset.Querier, changes []Change) error {
+	if guard, ok := writer.(interface {
+		CheckCleanupRelations(context.Context, dbreset.Querier, []string) error
+	}); ok {
+		var tables []string
+		for _, change := range changes {
+			if change.Type == ObjectTypeTable || change.Type == ObjectTypeView {
+				tables = append(tables, change.Name)
+			}
+		}
+		if len(tables) > 0 {
+			if err := guard.CheckCleanupRelations(ctx, q, tables); err != nil {
+				return err
+			}
+		}
+	}
 	if err := refuseCollateralDrops(ctx, writer, q, changes); err != nil {
 		return err
 	}

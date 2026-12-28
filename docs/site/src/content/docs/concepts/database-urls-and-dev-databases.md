@@ -165,6 +165,11 @@ URL whose engine is not the target's is refused. A `sqlite://` URL or a file
 path is not opened, since opening it would create the file, so a SQLite dev
 path that does not exist is not refused there.
 
+Schema apply and plan rehearsals acquire the same realm lock as a replay.
+They wait for an earlier run to finish and hold the lock through cleanup.
+If the lock is lost, Ptah skips destructive cleanup. A dev server that relies
+on a local file lock must use a loopback endpoint.
+
 A dev database must hold nothing the reset would drop when a command starts.
 Ptah refuses a table before anything is dropped, as the Atlas CLI does, and
 any other such object too. Ptah then cleans the

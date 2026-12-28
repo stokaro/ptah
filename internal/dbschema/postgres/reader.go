@@ -332,7 +332,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// Enhance tables with primary key information from indexes
 	r.enhanceTablesWithIndexes(schema.Tables, schema.Indexes)
 
-	return schema, nil
+	// Filter every read, including the one before the first apply creates
+	// its log. Empty catalog lists must encode alike on both reads.
+	return revisiontable.WithoutTables(schema, revisiontable.IsNative), nil
 }
 
 // readTablesInto checks that the table columns can be represented, then reads
@@ -345,7 +347,19 @@ func (r *Reader) readTablesInto(ctx context.Context, schema *catalog.Database) e
 	if err != nil {
 		return fmt.Errorf("failed to read tables: %w", err)
 	}
-	schema.Tables = tables
+	semantics := identifier.ForDialect(r.dialect)
+	semantics.DefaultSchema = r.schema
+	builder := objectidentity.NewBuilder(semantics)
+	for _, table := range tables {
+		if revisiontable.IsNative(table.Name) {
+			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
+				Identity: builder.TablePartsVerbatim(table.Schema, table.Name),
+				Reason:   "Ptah leaves its bookkeeping tables out of schema comparisons",
+			})
+			continue
+		}
+		schema.Tables = append(schema.Tables, table)
+	}
 	if err := r.readTableParents(ctx, schema); err != nil {
 		return err
 	}
@@ -601,7 +615,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 		return nil, fmt.Errorf("failed to read columns for schema %s: %w", schemaName, err)
 	}
 
-	// Read tables, excluding system tables like schema_migrations.
+	// Keep bookkeeping names until readTablesInto records them as unread.
 	//
 	// row_stats_unknown is the tri-state EstimatedRows cannot carry on its own.
 	// PostgreSQL 14 and later store pg_class.reltuples = -1 for a relation that
@@ -640,7 +654,6 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 			` + r.rowStatisticsJoin() + `
 			WHERE t.table_schema = $1
 			AND t.table_type = 'BASE TABLE'
-			AND t.table_name NOT IN (` + revisiontable.NativeSQLNames + `)
 			ORDER BY table_schema, table_name`
 
 	rows, err := r.db.QueryContext(ctx, tablesQuery, schemaName)
@@ -4080,7 +4093,12 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 	// read through to_jsonb because the PostgreSQL 11 that YugabyteDB 2024.2 speaks
 	// does not have it, and marks such a copy tgisinternal instead.
 	notCopy := ""
+	// A server without PostgreSQL's trigger catalog does not expose
+	// constraint triggers or replication firing modes.
+	state := "'O'"
 	if r.readsPartitionCopies() {
+		state = `CASE WHEN COALESCE(to_jsonb(trg)->>'tgconstraint','0') <> '0'
+			THEN 'CONSTRAINT' ELSE COALESCE(to_jsonb(trg)->>'tgenabled','O') END`
 		notCopy = "AND COALESCE(to_jsonb(trg) ->> 'tgparentid', '0') = '0'"
 	}
 	triggersQuery := `
@@ -4111,7 +4129,8 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 			COALESCE(obj_description(trg.oid, 'pg_trigger'), '') AS comment,
 			` + definition + ` AS definition,
 			COALESCE(trg.tgoldtable, '') AS old_table,
-			COALESCE(trg.tgnewtable, '') AS new_table
+			COALESCE(trg.tgnewtable, '') AS new_table,
+			` + state + ` AS trigger_state
 		FROM pg_trigger trg
 		JOIN pg_class tbl ON tbl.oid = trg.tgrelid
 		JOIN pg_namespace n ON n.oid = tbl.relnamespace
@@ -4133,6 +4152,7 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 		var trigger catalog.Trigger
 		var definition string
 		var argumentsHex string
+		var triggerState string
 		var functionSchema string
 		err := rows.Scan(
 			&trigger.Schema,
@@ -4149,9 +4169,24 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 			&definition,
 			&trigger.OldTable,
 			&trigger.NewTable,
+			&triggerState,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan trigger: %w", err)
+		}
+		if revisiontable.IsNative(trigger.Table) {
+			continue
+		}
+		switch triggerState {
+		case "O":
+		case "D":
+			trigger.Disabled = true
+		default:
+			mode := map[string]string{"R": "ENABLE REPLICA", "A": "ENABLE ALWAYS", "CONSTRAINT": "CONSTRAINT"}[triggerState]
+			if mode == "" {
+				mode = triggerState
+			}
+			return nil, fmt.Errorf("cannot represent %s trigger %q on %s", mode, trigger.Name, catalog.QualifyTableName(trigger.Schema, trigger.Table))
 		}
 		arguments, err := hex.DecodeString(argumentsHex)
 		if err != nil || len(arguments) > 0 && arguments[len(arguments)-1] != 0 {

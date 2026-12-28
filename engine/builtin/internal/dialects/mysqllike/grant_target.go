@@ -38,7 +38,7 @@ var routineOnlyPrivileges = map[string]bool{"EXECUTE": true, "ALTER ROUTINE": tr
 //
 // A privilege only a routine or a database holds is refused on a table, since
 // the server answers it with ERROR 1144 after the statements before it ran.
-func (r *Renderer) grantTarget(statement, objectType, objectName, arguments string, privileges []string) (string, error) {
+func (r *Renderer) grantTarget(statement, objectType, objectName, arguments string, privileges []string, pattern string) (string, error) {
 	kind := strings.ToUpper(strings.TrimSpace(objectType))
 	switch kind {
 	case "ROUTINE":
@@ -55,7 +55,7 @@ func (r *Renderer) grantTarget(statement, objectType, objectName, arguments stri
 					ptaherr.ErrUnsupportedFeature, statement, normalized, kind, objectName, r.dialect)
 			}
 		}
-		return kind + " " + grantScope(kind, objectName), nil
+		return kind + " " + grantScope(kind, objectName, pattern), nil
 	case "", "TABLE", "VIEW":
 		for _, privilege := range privileges {
 			if normalized := strings.ToUpper(strings.TrimSpace(privilege)); routineOnlyPrivileges[normalized] {
@@ -66,5 +66,5 @@ func (r *Renderer) grantTarget(statement, objectType, objectName, arguments stri
 			}
 		}
 	}
-	return grantScope(kind, objectName), nil
+	return grantScope(kind, objectName, pattern), nil
 }

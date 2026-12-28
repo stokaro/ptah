@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlasfilter"
 )
 
@@ -196,6 +197,17 @@ func clonedCollectionRows() []clonedCollectionRow {
 				s.Grants = append(s.Grants, catalog.Grant{
 					Role: "app_role", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "users",
 				})
+			},
+		},
+		{
+			// Available versions are planning inputs. Only the installed
+			// prerequisite answers its selector. The extension that could
+			// be installed does not exist in this database.
+			field: "ExtensionRequirements", present: "cube", absent: "earthdistance",
+			seed: func(s *catalog.Database) {
+				s.ExtensionRequirements = []schemaext.ExtensionRequirement{{Name: "earthdistance", Version: "1.1", Default: true, Required: "cube"}}
+				cube := must.Must(pgextension.ObservedObject(pgextension.Ref("cube"), pgextension.ObservedExtension{Schema: "public", Version: "1.5"}))
+				s.FeatureObjects = must.Must(s.FeatureObjects.With(cube))
 			},
 		},
 		{
@@ -628,4 +640,15 @@ func TestExcludeDatabaseReport_WideAccessNotReadStaysNotRead(t *testing.T) {
 	c.Assert(filteredNotRead.WideAccess, qt.IsNil)
 	c.Assert(filteredNone.WideAccess, qt.IsNotNil)
 	c.Assert(filteredNone.WideAccess, qt.HasLen, 0)
+}
+
+func TestExcludeDatabaseReport_CopiesInstallationRequirements(t *testing.T) {
+	c := qt.New(t)
+	input := sweptCollectionFixture()
+	filtered, _, err := atlasfilter.ExcludeDatabaseReport(ownerSelections(), input, []string{"cube"}, "public")
+	c.Assert(err, qt.IsNil)
+	c.Assert(filtered.ExtensionRequirements, qt.HasLen, 1)
+	c.Assert(filtered.ExtensionRequirements, qt.DeepEquals, input.ExtensionRequirements)
+	filtered.ExtensionRequirements[0].Required = "modified"
+	c.Assert(input.ExtensionRequirements[0].Required, qt.Equals, "cube")
 }

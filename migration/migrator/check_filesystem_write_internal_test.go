@@ -816,6 +816,10 @@ func TestValidateCheckAssertionStatically_RefusesMoreServerControl(t *testing.T)
 		name      string
 		assertion string
 	}{
+		{name: "logical slot consumption", assertion: `SELECT count(*) = 0 FROM pg_logical_slot_get_changes('consumer', NULL, NULL)`},
+		{name: "binary slot consumption", assertion: `SELECT count(*) = 0 FROM pg_logical_slot_get_binary_changes('consumer', NULL, NULL)`},
+		{name: "standby snapshot", assertion: `SELECT pg_log_standby_snapshot() IS NOT NULL`},
+		{name: "join condition", assertion: `SELECT count(*) = 0 FROM a JOIN b ON set_config('app.x', '1', false) = '1'`},
 		{
 			name:      "a replication slot advanced",
 			assertion: `SELECT end_lsn IS NOT NULL FROM pg_replication_slot_advance('consumer', '0/5000000')`,
@@ -929,6 +933,25 @@ func TestValidateCheckAssertionStatically_AcceptsAColumnNamedQ(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(validateCheckAssertionStatically(test.assertion, "oracle", ""), qt.IsNil)
+		})
+	}
+}
+
+func TestValidateCheckAssertionStatically_LogicalSlotPeek(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(validateCheckAssertionStatically(`SELECT count(*) = 0 FROM pg_logical_slot_peek_changes('consumer', NULL, NULL)`, "postgres", ""), qt.IsNil)
+}
+
+func TestValidateCheckAssertionStatically_ClickHouseTableFunctions(t *testing.T) {
+	for _, name := range []string{
+		"arrowFlight", "bigquery", "deltaLakeLocal", "elasticsearch", "filesystem", "hive", "ytsaurus",
+		"paimon", "paimonAzure", "paimonAzureCluster", "paimonCluster", "paimonHDFS", "paimonHDFSCluster",
+		"paimonLocal", "paimonS3", "paimonS3Cluster", "eval", "obfuscate", "traceView",
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(validateCheckAssertionStatically("SELECT count() > 0 FROM "+name+"('fixture')", "clickhouse", ""),
+				qt.ErrorMatches, `check assertion must not use ClickHouse remote table function, which .*`)
 		})
 	}
 }

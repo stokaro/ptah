@@ -2180,6 +2180,10 @@ the image's extensions are created by a migration that needs them.
 extension here, and strict compatibility refuses it as Atlas CE does, with
 `unsupported docker image "ydb"`.
 
+For a dev database that includes routines, Ptah identifies each overload by
+its schema, name, kind and argument signature. A migration can add an overload
+without taking ownership of the one the image provides.
+
 A `docker+<driver>://` URL starts the image it names instead, such as an image
 with an extension installed, or one that carries a provider's roles and
 schemas:

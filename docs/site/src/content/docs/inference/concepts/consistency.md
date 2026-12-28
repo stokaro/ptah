@@ -41,6 +41,11 @@ consistency:
 a row changes, the trigger writes a row into that table **in the same
 transaction as the change itself**.
 
+The capture function writes as its owner (`SECURITY DEFINER`) with a fixed
+search path and a schema-qualified outbox table. Writers need only their usual
+source table permissions. Ptah revokes public execution of this function so
+other roles cannot attach it to their own tables.
+
 That is the whole guarantee, and it is worth stating precisely: a change that
 committed has an event, because a transaction that committed committed both. A
 change that rolled back has no event, for the same reason.

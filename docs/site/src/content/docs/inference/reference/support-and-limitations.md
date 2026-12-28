@@ -71,6 +71,11 @@ float vector functions read; see
 
 ## What is not
 
+**Independent embeddings on one target table.** Each target table has one
+[active generation](../../concepts/generations/#the-pointer). You can prepare
+several candidates, but `cutover` refuses a different embedding even if
+the target column is free. Give independent embeddings separate tables.
+
 **No other database engine.** MySQL, SQLite, ClickHouse, SQL Server, Oracle and
 the rest are not supported, and a URL naming one is refused by name:
 

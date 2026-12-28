@@ -83,7 +83,7 @@ func normalizeGrantee(sourcePlatform, role string) (string, error) {
 		if name == "public" {
 			return "PUBLIC", nil
 		}
-		return name, nil
+		return pgprivilege.SQLRole(name, role)
 	}
 	normalized := normalizeSQLIdentifier(sourcePlatform, role)
 	if names.TrailingSpacesIgnored {

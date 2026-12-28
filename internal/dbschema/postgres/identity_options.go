@@ -3,13 +3,13 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/pgidentity"
 )
 
 // identityOptionsQuery reads the sequence behind each identity column of one
@@ -46,9 +46,8 @@ const yugabyteSequenceCacheFloor = 100
 
 // readIdentityOptions fills in the options of the sequence behind each
 // identity column of columnsByTable, the columns of schemaName keyed by
-// table: [catalog.Column.IdentityStart] and [catalog.Column.IdentityIncrement]
-// where each is not 1, and [catalog.Column.IdentityOptions] where the
-// sequence differs from a default one in more than those two.
+// table. [identitySequence.options] decides which options the declaration
+// needs to reproduce the sequence.
 //
 // Without them, a description of the table renders a bare GENERATED ... AS
 // IDENTITY, and a table built from it numbers its rows differently: an
@@ -136,10 +135,10 @@ type identitySequence struct {
 
 // options spells seq the way an identity column declares it, for a
 // column of columnType on a server whose sequences cache cacheFloor values by
-// default. start and increment are each empty where it is 1. options is
-// empty where nothing else differs from the default; otherwise it is the
-// whole option list, start and increment included, as GENERATED ... AS
-// IDENTITY (...) takes it.
+// default. An increment of 1 is omitted. A start of 1 is omitted only
+// when the sequence would start there by default. If any other option
+// differs from its default, options carries the whole list for
+// GENERATED ... AS IDENTITY (...), including the start and increment.
 //
 // An ascending sequence takes 1 and the type's largest value as its bounds
 // by default, and a descending one the type's smallest value and -1. The
@@ -147,13 +146,9 @@ type identitySequence struct {
 // v26.4.1 types every identity sequence bigint, and gives a smallint column's
 // sequence the bounds of smallint.
 func (seq identitySequence) options(columnType string, cacheFloor int64) (start, increment, options string) {
-	smallest, largest := integerBounds(columnType)
-	minValue, maxValue := int64(1), largest
-	if seq.increment < 0 {
-		minValue, maxValue = smallest, -1
-	}
+	minValue, maxValue := pgidentity.DefaultBounds(columnType, seq.increment)
 	var clauses []string
-	if seq.start != 1 {
+	if seq.start != 1 || seq.start != pgidentity.DefaultStart(seq.increment, seq.minValue, seq.maxValue) {
 		start = strconv.FormatInt(seq.start, 10)
 		clauses = append(clauses, "START WITH "+start)
 	}
@@ -182,17 +177,4 @@ func (seq identitySequence) options(columnType string, cacheFloor int64) (start,
 		return start, increment, ""
 	}
 	return start, increment, strings.Join(clauses, " ")
-}
-
-// integerBounds is the smallest and the largest value of the integer type
-// columnType names, as format_type spells it.
-func integerBounds(columnType string) (smallest, largest int64) {
-	switch columnType {
-	case "smallint":
-		return math.MinInt16, math.MaxInt16
-	case "integer":
-		return math.MinInt32, math.MaxInt32
-	default:
-		return math.MinInt64, math.MaxInt64
-	}
 }

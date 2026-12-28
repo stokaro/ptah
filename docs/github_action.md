@@ -41,12 +41,11 @@ Use `stokaro/ptah/.github/actions/ptah@master` only when validating changes to
 the in-repository composite action before they are published to
 `stokaro/ptah-action`.
 
-The action downloads the requested Ptah release binary by default. Use
-`version` to pin a release tag, or `binary-path` when a workflow builds Ptah
-from source before invoking the action. If a release asset is not available yet,
-the installer falls back to `go install ptah.run/cmd/ptah@...`
-using `master` for `version: latest`. Source fallback uses direct module fetch
-to avoid stale Go module proxy results for moving refs.
+The action downloads the requested Ptah release. Set `version` to pin a tag
+or `binary-path` to use a binary you built. A failed release lookup stops the
+action. If the release has no archive for the runner, the installer runs
+`go install ptah.run/cmd/ptah@<tag>` with `GOPROXY=direct`. For `latest`,
+it uses the tag returned by the release API.
 
 The installer verifies a downloaded archive against the release's
 `checksums.txt` before it unpacks anything, and stops when the digest differs,
@@ -82,6 +81,8 @@ local Ptah validation path.
 | `lint-git-base` | empty | Base Git ref for lint, passed through as `--git-base`: only the migrations the pull request adds are linted. Needs `fetch-depth: 0`. Empty lints the whole directory. |
 | `lint-latest` | empty | Lint only the newest N migrations, passed through as `--latest`. Ignored when `lint-git-base` is set. |
 | `allow-destructive` | `false` | Allows destructive plans after review. |
+| `generate` | `false` | Write migrations into `migration-dir`. |
+| `generate-name` | empty | Name to pass to `ptah migrations generate`. |
 | `output-dir` | temporary | Directory for generated reports. |
 
 ## Outputs
@@ -93,9 +94,17 @@ local Ptah validation path.
 | `safety-error-path` | Text stderr captured from the safety report command. |
 | `lint-path` | JSON lint report. |
 | `lint-error-path` | Text stderr captured from the lint command. |
+| `generate-path` | Path to the combined output of `ptah migrations generate`, or empty when disabled. |
+| `generate-exit-code` | Exit code of `ptah migrations generate`, or `0` when disabled. |
+| `generated-list-path` | File listing the migration files written by this run. |
+| `generated-count` | Number of migration files written by this run. |
 | `destructive` | `true`, `false`, or `unknown`. |
 
 ## Behavior
+
+With `generate: "true"`, the pull request comment includes the generation
+exit code. If generation fails, the comment includes the command output,
+the check run reports failure, and the action fails after reporting the error.
 
 The action sets up Go by default, downloads the selected Ptah release unless
 `binary-path` is provided, and then runs:

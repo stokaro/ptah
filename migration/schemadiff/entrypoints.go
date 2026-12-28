@@ -375,6 +375,9 @@ func recordDefiners(
 	); err != nil {
 		return err
 	}
+	if err := compare.ValidateTriggerDefinerReplacements(database, diff, info.Dialect, semantics); err != nil {
+		return err
+	}
 	diff.ConnectedAccount = new(database.CurrentAccount)
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/servercode"
 )
@@ -250,6 +251,9 @@ func NewRunResult(evidence RunEvidence) RunResult {
 }
 
 func runOutcome(evidence RunEvidence, result RunResult) RunOutcome {
+	if _, commit := errors.AsType[*failedCommitError](evidence.Err); commit && errors.Is(evidence.Err, ptaherr.ErrOutcomeUnknown) {
+		return RunOutcomeUnknown
+	}
 	if evidence.NotStarted && evidence.Err != nil {
 		return RunOutcomeFailed
 	}

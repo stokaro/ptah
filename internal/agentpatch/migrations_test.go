@@ -267,3 +267,54 @@ func checksumFileName(c *qt.C, scope *agentworkspace.Scope) string {
 	c.Fatalf("no checksum file in %+v", entries)
 	return ""
 }
+
+func TestApply_RefusesUnrelatedIntegrityChanges(t *testing.T) {
+	tests := []struct {
+		name, path string
+	}{
+		{name: "change", path: "1700000000_init.up.sql"},
+		{name: "remove", path: "1700000000_init.down.sql"},
+		{name: "add", path: "1700000001_extra.up.sql"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := migrationScope(c)
+			full := filepath.Join(scope.Path(), tt.path)
+			c.Assert(changeUnrelatedFile(full, tt.name), qt.IsNil)
+			base := digestOf(c, scope)
+			plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+				Class: agentpolicy.ClassMigrations, ExpectedDigest: base, Changes: addStatus(),
+			})
+			c.Assert(err, qt.IsNil)
+
+			result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+			c.Assert(err, qt.ErrorIs, agentpatch.ErrGateFailed)
+			c.Assert(err.Error(), qt.Contains, tt.path)
+			c.Assert(result, qt.IsNil)
+			c.Assert(digestOf(c, scope), qt.Equals, base)
+		})
+	}
+}
+
+func TestApply_AllowsRepairOfTheEditedMigration(t *testing.T) {
+	c := qt.New(t)
+	scope := migrationScope(c)
+	const name = "1700000000_init.up.sql"
+	c.Assert(os.WriteFile(filepath.Join(scope.Path(), name), []byte("CRATE TABLE users (id INT);"), 0o600), qt.IsNil)
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassMigrations, ExpectedDigest: digestOf(c, scope),
+		Changes: []agentpatch.Change{{Path: name, Operation: agentpatch.Update, Content: "CREATE TABLE users (id INT PRIMARY KEY);\n"}},
+	})
+	c.Assert(err, qt.IsNil)
+	result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Verification.OK, qt.IsTrue)
+}
+
+func changeUnrelatedFile(path, operation string) error {
+	if operation == "remove" {
+		return os.Remove(path)
+	}
+	return os.WriteFile(path, []byte("CREATE TABLE extra (id INT);\n"), 0o600)
+}

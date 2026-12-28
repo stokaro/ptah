@@ -136,3 +136,16 @@ func TestRows_FailurePath(t *testing.T) {
 		c.Assert(codes(dataorder.Rows(rows, []string{"code"}, nil)), qt.DeepEquals, []string{"b", "a"})
 	})
 }
+
+func TestRowsNumericAndConstraintReferences(t *testing.T) {
+	c := qt.New(t)
+	db := hierarchy()
+	db.Fields = nil
+	db.Constraints = []schemamodel.Constraint{{StructName: "Node", Type: "FOREIGN KEY", Columns: []string{"parent"}, ForeignTable: "nodes", ForeignColumn: "id"}}
+	refs := dataorder.SelfReferences(db, db.Tables[0])
+	c.Assert(refs, qt.DeepEquals, []string{"parent"})
+	rows := []map[string]any{{"id": 3, "parent": int64(2)}, {"id": 2, "parent": []byte("1")}, {"id": 1, "parent": nil}}
+	c.Assert(dataorder.Rows(rows, []string{"id"}, refs), qt.DeepEquals, []map[string]any{rows[2], rows[1], rows[0]})
+	roots := []map[string]any{{"id": "root", "parent": nil}, {"id": ""}}
+	c.Assert(dataorder.Rows(roots, []string{"id"}, refs), qt.DeepEquals, roots)
+}

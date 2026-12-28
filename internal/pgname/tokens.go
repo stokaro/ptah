@@ -88,6 +88,36 @@ func (t tokenList) skipQualifiedName(position int) int {
 	return position
 }
 
+// SplitIdentitySequence separates the SEQUENCE NAME clause from identity
+// options. SQL replay needs the name to resolve guarded declarations. An
+// ALTER COLUMN SET plan needs only the remaining sequence options. A
+// clause without a readable name returns an empty name and named=true.
+func SplitIdentitySequence(options string) (name, remaining string, named bool) {
+	if !strings.Contains(strings.ToUpper(options), "SEQUENCE") {
+		return "", options, false
+	}
+	tokens := significantTokens(options)
+	for i, token := range tokens {
+		if !tokens.keywordAt(i, "sequence") || !tokens.keywordAt(i+1, "name") {
+			continue
+		}
+		first := i + 2
+		end := tokens.skipQualifiedName(first)
+		if end == first || tokens.operatorAt(end, ".") {
+			return "", options, true
+		}
+		var written strings.Builder
+		for _, part := range tokens[first:end] {
+			if part.Value == `""` || strings.Count(part.Value, `"`)%2 != 0 {
+				return "", options, true
+			}
+			written.WriteString(part.Value)
+		}
+		return written.String(), options[:token.Start] + " " + options[tokens[end-1].End:], true
+	}
+	return "", options, false
+}
+
 // skipBalanced returns the position after the closer that balances the opener
 // at position.
 func (t tokenList) skipBalanced(position int, opener, closer string) int {

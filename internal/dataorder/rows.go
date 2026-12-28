@@ -1,7 +1,9 @@
 package dataorder
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaprep"
@@ -43,8 +45,14 @@ func SelfReferences(db *schemamodel.Database, table schemamodel.Table) []string 
 		}
 		columns = append(columns, field.Name)
 	}
+	for _, constraint := range db.Constraints {
+		if !referencesSelf(constraint, table) {
+			continue
+		}
+		columns = append(columns, constraint.Columns[0])
+	}
 	slices.Sort(columns)
-	return columns
+	return slices.Compact(columns)
 }
 
 // ColumnTypes returns the declared type of each column of one table, keyed by
@@ -89,7 +97,9 @@ func Rows(rows []map[string]any, keys, references []string) []map[string]any {
 	key := keys[0]
 	position := make(map[string]int, len(rows))
 	for index, row := range rows {
-		position[rowKeyText(row, key)] = index
+		if value, present := rowKeyText(row, key); present {
+			position[value] = index
+		}
 	}
 
 	ordered := make([]map[string]any, 0, len(rows))
@@ -113,7 +123,11 @@ func Rows(rows []map[string]any, keys, references []string) []map[string]any {
 		}
 		state[index] = open
 		for _, reference := range references {
-			parent, ok := position[rowKeyText(rows[index], reference)]
+			value, present := rowKeyText(rows[index], reference)
+			if !present {
+				continue
+			}
+			parent, ok := position[value]
 			if !ok || parent == index {
 				continue
 			}
@@ -132,20 +146,26 @@ func Rows(rows []map[string]any, keys, references []string) []map[string]any {
 	return ordered
 }
 
-// rowKeyText renders a cell as the text the pairing compares. A key and the
-// reference that names it are the same value in the same column type, so the
-// comparison is on the rendered form rather than on the Go type: a declaration
-// carries text, and a row read back from a driver may carry bytes.
-func rowKeyText(row map[string]any, column string) string {
-	value, ok := row[column]
-	if !ok || value == nil {
-		return ""
+// A missing or NULL reference has no parent. The driver may return the
+// same scalar as an integer, text or bytes.
+func rowKeyText(row map[string]any, column string) (string, bool) {
+	value := row[column]
+	if value == nil {
+		return "", false
 	}
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case []byte:
-		return string(typed)
+	if raw, ok := value.([]byte); ok {
+		return string(raw), raw != nil
 	}
-	return ""
+	return fmt.Sprint(value), true
+}
+
+func referencesSelf(constraint schemamodel.Constraint, table schemamodel.Table) bool {
+	if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || len(constraint.Columns) != 1 || len(constraint.ForeignColumns) > 1 {
+		return false
+	}
+	if constraint.StructName != table.StructName && (constraint.StructName != "" || constraint.Table != table.Name) {
+		return false
+	}
+	reference, ok := tableref.Parse(constraint.ForeignTable)
+	return ok && reference.Name == table.Name && (!reference.Qualified || reference.Schema == table.Schema)
 }

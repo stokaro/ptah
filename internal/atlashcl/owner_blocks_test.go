@@ -649,10 +649,10 @@ func TestParseWithOptions_RefusesAReferenceToNoSchema(t *testing.T) {
 func TestParseWithOptions_EvaluatesTheNamingsSchemaOnce(t *testing.T) {
 	c := qt.New(t)
 	var printed strings.Builder
-	atlashcl.SetPrintDestinationForTest(c, &printed)
+	ctx := atlashcl.WithPrintWriter(t.Context(), &printed)
 	var requests []hclext.Request
 
-	_, err := atlashcl.ParseWithOptions(t.Context(), []byte("probe \"p\" {\n  schema = \"${print(\"app\")}\"\n}\n"), "schema.hcl",
+	_, err := atlashcl.ParseWithOptions(ctx, []byte("probe \"p\" {\n  schema = \"${print(\"app\")}\"\n}\n"), "schema.hcl",
 		atlashcl.Options{HCL: probeOwners(&requests)})
 
 	c.Assert(err, qt.IsNil)

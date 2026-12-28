@@ -738,3 +738,32 @@ func TestOptions_MatchesDatabase(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantable_OverlappingDatabaseGrants(t *testing.T) {
+	tests := []struct {
+		name, first, second string
+		want                bool
+	}{
+		{"first lacks option", "GRANT ALL PRIVILEGES ON `qa%`.* TO `a`@`%`", "GRANT EXECUTE ON `qa_`.* TO `a`@`%` WITH GRANT OPTION", false},
+		{"second lacks option", "GRANT EXECUTE ON `qa_`.* TO `a`@`%` WITH GRANT OPTION", "GRANT ALL PRIVILEGES ON `qa%`.* TO `a`@`%`", false},
+		{"both hold all", "GRANT ALL PRIVILEGES ON `qa%`.* TO `a`@`%`", "GRANT ALL PRIVILEGES ON `qa_`.* TO `a`@`%` WITH GRANT OPTION", false},
+		{"both grantable", "GRANT ALL PRIVILEGES ON `qa%`.* TO `a`@`%` WITH GRANT OPTION", "GRANT EXECUTE ON `qa_`.* TO `a`@`%` WITH GRANT OPTION", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := mysqlgrants.Parse([]string{test.first, test.second}, mysqlgrants.Options{}).OnDatabase("qac")
+			c.Assert(held.Holds("EXECUTE"), qt.IsTrue)
+			c.Assert(held.Grantable("EXECUTE"), qt.Equals, test.want)
+		})
+	}
+}
+
+func TestLiteralDatabasePattern(t *testing.T) {
+	c := qt.New(t)
+	pattern := mysqlgrants.DatabasePattern(`a_b%c\d`)
+	c.Assert(pattern, qt.Equals, `a\_b\%c\\d`)
+	options := mysqlgrants.Options{}
+	c.Assert(options.MatchesDatabase(pattern, `a_b%c\d`), qt.IsTrue)
+	c.Assert(options.MatchesDatabase(pattern, `axb%c\d`), qt.IsFalse)
+}

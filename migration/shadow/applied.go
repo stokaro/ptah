@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemascope"
@@ -193,7 +194,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	replayed, err := opts.readReplayedSchema(ctx, shadowConn)
+	replayed, patterns, err := opts.readReplayedSchema(ctx, shadowConn, targetSchema)
 	if err != nil {
 		return AppliedResult{}, err
 	}
@@ -209,7 +210,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		opts.TargetConn,
 		replayed,
 		targetSchema,
-		opts.CompareOptions,
+		compareReplayedPatterns(opts.CompareOptions, patterns),
 		opts.Runtime,
 	)
 	if err != nil {
@@ -245,14 +246,18 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	return result, nil
 }
 
-func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
+func (o AppliedVerifyOptions) readReplayedSchema(
+	ctx context.Context,
+	shadowConn *dbschema.DatabaseConnection,
+	targetSchema *catalog.Database,
+) (*schemamodel.Database, []catalog.Grant, error) {
 	schemas, err := o.readSchemas(ctx, shadowConn)
 	if err != nil {
-		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
+		return nil, nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
 	}
 	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
 	if err != nil {
-		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
+		return nil, nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
 	// Where a schema is a database, the replay's grants name the shadow
 	// database. They are the target's own grants, so they are compared under
@@ -261,9 +266,9 @@ func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn
 	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
-		return nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+		return nil, nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
-	return replayed, nil
+	return replayed, replayedGrantPatterns(targetSchema, predicted), nil
 }
 
 func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {
@@ -332,4 +337,37 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 		return wrapAppliedError(err)
 	}
 	return nil
+}
+
+// A plain shadow database name has no escapes to distinguish ON * from
+// an explicit grant on that database. Treat the unescaped row as ON *
+// when moving it to a target whose name contains a wildcard. An escaped
+// row on a shadow with wildcards still represents one literal database.
+func replayedGrantPatterns(target, replay *catalog.Database) []catalog.Grant {
+	name := target.GrantDatabase
+	if target.LiteralGrantDatabases || replay.LiteralGrantDatabases ||
+		name == mysqlgrants.DatabasePattern(name) || replay.GrantDatabase == "" {
+		return nil
+	}
+	plain := replay.GrantDatabase == mysqlgrants.DatabasePattern(replay.GrantDatabase)
+	var patterns []catalog.Grant
+	for _, grant := range replay.Grants {
+		if grant.ObjectType == "SCHEMA" && grant.ObjectName == name && (plain || grant.DatabasePattern != "") {
+			grant.DatabasePattern = name
+			patterns = append(patterns, grant)
+		}
+	}
+	return patterns
+}
+
+func compareReplayedPatterns(options *config.CompareOptions, patterns []catalog.Grant) *config.CompareOptions {
+	if len(patterns) == 0 {
+		return options
+	}
+	if options == nil {
+		options = config.DefaultCompareOptions()
+	}
+	copied := *options
+	copied.ReplayedGrantPatterns = patterns
+	return &copied
 }

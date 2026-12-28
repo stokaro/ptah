@@ -515,6 +515,9 @@ indexes by. A bare table reference reaches a table in a schema only when the
 child names no struct or that table's struct, so same-named tables in two
 schemas keep their own children.
 `difftypes.TableObservationFor` assembles comparison-time observations.
+`SchemaDiff.RemovedTableNeeds` and `SchemaDiff.RemovedColumnNeeds` record
+dependencies for `diffpolicy` when a policy keeps the table or column.
+These fields belong to the in-memory comparison and are absent from JSON.
 
 An observation also holds the grants the read found on the table itself, one
 row for each column of a column privilege, and `GrantsDescribed`, which is
@@ -5037,6 +5040,16 @@ rolled-back failure that applied nothing, as it does after a failed statement,
 instead of keeping a revision whose statement outcome is unknown. A
 database/sql transaction does not implement it, and an uncertain cleanup result
 still prevents the inference.
+
+`BeginTx` uses the pinned session, including its restrictions on untrusted
+SQL. `WithExecutor` borrows the caller's pool. Closing the copy leaves the
+pool open. To support reads inside a transaction, an executor wrapper must
+expose `SchemaQueryRunner() dbschema.SchemaQueryRunner` bound to that
+transaction. Otherwise SQL and schema reads on the copy fail.
+
+`migrator.ValidateReadOnlyQuery` checks a statement against the static rules
+for migration assertions. Use it with `WithIsolatedQuerySession` and a
+read-only transaction to guard against effects inside stored functions.
 
 `dbschema.DatabaseConnection.WithSession` pins one physical database session
 for a callback and rebinds the dialect reader, writer, and SQL runner to it.

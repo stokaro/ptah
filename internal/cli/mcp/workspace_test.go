@@ -48,3 +48,22 @@ func TestWorkspaceFlags_FailurePath_OverlappingDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseInspectionClass_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, class, verdict, want string
+	}{
+		{name: "production", class: "production", verdict: "allow", want: "production"},
+		{name: "production with a prompt", class: "production", verdict: "ask", want: "production"},
+		{name: "unclassified", class: "unclassified", verdict: "allow", want: "unclassified"},
+		{name: "no class", verdict: "ask", want: "unclassified"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runMCP(c, "--database-url", "sqlite://test.db", "--database-class", tt.class,
+				"--allow-database-inspect", tt.verdict)
+			c.Assert(err, qt.ErrorMatches, ".*--allow-database-inspect.*"+tt.want+".*")
+		})
+	}
+}

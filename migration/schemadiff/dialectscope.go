@@ -1,14 +1,13 @@
 package schemadiff
 
 import (
-	"slices"
-
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // suppressScopedAway removes from the current schema every object a scope kept
@@ -36,28 +35,13 @@ import (
 // The current schema is cloned rather than filtered in place. Callers hand over
 // a snapshot they may still be holding, and a comparison is not entitled to
 // edit it.
-func suppressScopedAway(current *catalog.Database, omitted []schemamodel.ScopedObject, target string, semantics identifier.Semantics) *catalog.Database {
+func suppressScopedAway(current *catalog.Database, all *schemamodel.Database, omitted []schemamodel.ScopedObject, target schemaext.TargetSelection, semantics identifier.Semantics) *catalog.Database {
 	if current == nil || len(omitted) == 0 {
 		return current
 	}
 
-	names := make(map[string]map[string]bool, len(omitted))
-	for _, object := range omitted {
-		if names[object.Kind] == nil {
-			names[object.Kind] = make(map[string]bool)
-		}
-		names[object.Kind][object.Name] = true
-	}
-
-	filtered := *current
-	filtered.Functions = keepUnscoped(current.Functions, names["function"], func(v catalog.Function) (string, string) { return v.Schema, v.Name })
-	filtered.Sequences = keepUnscoped(current.Sequences, names["sequence"], func(v catalog.Sequence) (string, string) { return v.Schema, v.Name })
-	filtered.Views = keepUnscoped(current.Views, names["view"], func(v catalog.View) (string, string) { return v.Schema, v.Name })
-	filtered.MatViews = keepUnscoped(current.MatViews, names["matview"], func(v catalog.MaterializedView) (string, string) { return v.Schema, v.Name })
-	filtered.Triggers = keepUnscoped(current.Triggers, names["trigger"], func(v catalog.Trigger) (string, string) { return v.Schema, v.Name })
-	filtered.Roles = keepUnscoped(current.Roles, names["role"], func(v catalog.Role) (string, string) { return "", v.Name })
-	filtered.Grants = keepUnscoped(current.Grants, names["grant"], func(v catalog.Grant) (string, string) { return "", v.Role })
-	filtered.FeatureObjects = keepUnscopedObjects(current, omitted, target, semantics)
+	filtered := compare.InTargetScope(current, all, target, semantics)
+	filtered.FeatureObjects = keepUnscopedObjects(current, omitted, target.Name(), semantics)
 	return &filtered
 }
 
@@ -76,57 +60,4 @@ func keepUnscopedObjects(current *catalog.Database, omitted []schemamodel.Scoped
 	return current.FeatureObjects.Select(func(ref objectidentity.ID) bool {
 		return !scopedAway[tableidentity.BindRef(ref, target, semantics).Key()]
 	})
-}
-
-// keepUnscoped returns the values whose identity is not among the scoped-away
-// names, sharing the original slice when nothing is dropped.
-func keepUnscoped[T any](values []T, scopedAway map[string]bool, identityOf func(T) (schema, name string)) []T {
-	if len(scopedAway) == 0 || len(values) == 0 {
-		return values
-	}
-	kept := make([]T, 0, len(values))
-	for _, value := range values {
-		schema, name := identityOf(value)
-		if !matchesScopedAway(schema, name, scopedAway) {
-			kept = append(kept, value)
-		}
-	}
-	if len(kept) == len(values) {
-		return values
-	}
-	return slices.Clip(kept)
-}
-
-// matchesScopedAway reports whether an object identifies one that was scoped
-// away, across the two spellings the sides use for one object.
-//
-// The declaration spells a sequence, domain, composite or range as schema.name,
-// while a reader blanks the schema for the connection's own -- so comparing the
-// strings whole would suppress nothing for exactly the objects most likely to
-// be present. The unqualified halves must match, and a qualifier only has to
-// agree when both sides carry one. Matching on the tail alone would let a
-// scoped-away app.seq suppress an unrelated other.seq, which is a drop this
-// function exists to prevent going missing.
-func matchesScopedAway(schema, name string, scopedAway map[string]bool) bool {
-	for away := range scopedAway {
-		awaySchema, awayName := splitQualified(away)
-		if awayName != name {
-			continue
-		}
-		if awaySchema == "" || schema == "" || awaySchema == schema {
-			return true
-		}
-	}
-	return false
-}
-
-// splitQualified separates a schema.name spelling into its two halves, leaving
-// the schema empty when the name carries no qualifier.
-func splitQualified(qualified string) (schema, name string) {
-	for i := len(qualified) - 1; i >= 0; i-- {
-		if qualified[i] == '.' {
-			return qualified[:i], qualified[i+1:]
-		}
-	}
-	return "", qualified
 }

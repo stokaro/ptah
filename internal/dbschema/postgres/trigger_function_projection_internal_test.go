@@ -72,15 +72,15 @@ func answeringTriggerFunctions(query string, _ []driver.NamedValue) (dbtest.Quer
 		Columns: []string{
 			"schema_name", "table_name", "trigger_name",
 			"timing", "event", "for_each", "body", "execute_function", "function_schema", "function_arguments_hex",
-			"comment", "definition", "old_table", "new_table",
+			"comment", "definition", "old_table", "new_table", "trigger_state",
 		},
 		Rows: [][]driver.Value{
 			{"public", "a", "trg_a", "AFTER", "INSERT", "ROW", body, "audit_fn", "public", "757064617465645f617400", "",
-				"CREATE TRIGGER trg_a AFTER INSERT ON public.a FOR EACH ROW EXECUTE FUNCTION audit_fn()", "", ""},
+				"CREATE TRIGGER trg_a AFTER INSERT ON public.a FOR EACH ROW EXECUTE FUNCTION audit_fn()", "", "", "O"},
 			{"public", "b", "trg_b", "AFTER", "INSERT", "ROW", body, "audit_fn", "public", "", "",
-				"CREATE TRIGGER trg_b AFTER INSERT ON public.b FOR EACH ROW EXECUTE FUNCTION audit_fn()", "", ""},
+				"CREATE TRIGGER trg_b AFTER INSERT ON public.b FOR EACH ROW EXECUTE FUNCTION audit_fn()", "", "", "O"},
 			{"public", "c", "trg_c", "BEFORE", "UPDATE", "ROW", body, "stamp_fn", "audit", "", "",
-				"CREATE TRIGGER trg_c BEFORE UPDATE ON public.c FOR EACH ROW EXECUTE FUNCTION audit.stamp_fn()", "", ""},
+				"CREATE TRIGGER trg_c BEFORE UPDATE ON public.c FOR EACH ROW EXECUTE FUNCTION audit.stamp_fn()", "", "", "O"},
 		},
 	}, nil
 }

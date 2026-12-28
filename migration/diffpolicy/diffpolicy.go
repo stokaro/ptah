@@ -221,6 +221,12 @@ func apply(
 		filtered.EnumsRemoved = nil
 	}
 
+	if skip.Has(planext.DropTable) {
+		skipped = keepRequiredObjects(&filtered, filtered.RemovedTableNeeds, planext.DropTable, dialect, skipped)
+	}
+	if skip.Has(planext.DropColumn) {
+		skipped = keepRequiredObjects(&filtered, filtered.RemovedColumnNeeds, planext.DropColumn, dialect, skipped)
+	}
 	return &filtered, skipped
 }
 

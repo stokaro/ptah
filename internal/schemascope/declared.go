@@ -46,6 +46,15 @@ func DeclaredSchemaNames(desired *schemamodel.Database) ([]string, error) {
 	for _, table := range desired.Tables {
 		add(table.Schema)
 	}
+	for _, view := range desired.Views {
+		add(qualifier(view.Name))
+	}
+	for _, view := range desired.MaterializedViews {
+		add(qualifier(view.Name))
+	}
+	for _, routine := range desired.Functions {
+		add(qualifier(routine.Name))
+	}
 	for _, sequence := range desired.Sequences {
 		add(sequence.Schema)
 	}

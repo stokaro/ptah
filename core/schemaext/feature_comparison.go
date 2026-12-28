@@ -57,6 +57,9 @@ type ComparisonRequest struct {
 	// DeclaredColumns are the columns the desired schema declares, for an
 	// owner whose objects a common column may depend on; see [DeclaredColumn].
 	DeclaredColumns []DeclaredColumn
+	// References identifies types, expressions and operator classes that
+	// may need an installed extension and the server's install prerequisites.
+	References DeclarationReferences
 	// DesiredConstraints and CurrentConstraints supply common constraint
 	// definitions to attached-setting comparisons; see ConstraintContext.
 	DesiredConstraints []ConstraintContext
@@ -90,4 +93,30 @@ type ComparisonResult struct {
 // attached settings into synthetic named objects.
 type ComparisonService interface {
 	CompareFeatures(context.Context, ComparisonRequest) (ComparisonResult, error)
+}
+
+// ExtensionRequirement names one prerequisite for an available version.
+// Default reports which version an unversioned CREATE selects.
+type ExtensionRequirement struct {
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Required string `json:"required"`
+	Default  bool   `json:"default"`
+}
+
+// DeclarationReferences carries references that need resolution by their
+// feature owner. An operator class or a default function may be installed by
+// an extension that the schema leaves implicit.
+type DeclarationReferences struct {
+	Types                 []string
+	Expressions           []string
+	OperatorClasses       []string
+	ExtensionRequirements []ExtensionRequirement
+}
+
+// ExtensionDependency lets a feature owner identify a removed extension
+// that supplies members a retained declaration uses. It also reports the
+// prerequisites of the installation so the policy can keep those too.
+type ExtensionDependency interface {
+	ExtensionDependency(DeclarationReferences) (used bool, prerequisites []string)
 }

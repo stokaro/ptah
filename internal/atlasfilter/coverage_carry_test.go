@@ -58,6 +58,8 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 				CurrentCollate:           "latin1_bin",
 				CharsetDefaultCollations: map[string]string{"utf8mb4": "utf8mb4_uca1400_ai_ci"},
 				CharsetAliases:           map[string]string{"utf8": "utf8mb4"},
+				GrantDatabase:            "app_db",
+				LiteralGrantDatabases:    true,
 				ConnectedRole:            "app",
 				ConnectedRoleSuperuser:   true,
 				RolesNotInherited:        []string{"own"},
@@ -86,6 +88,8 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 			c.Assert(got.CharsetDefaultCollations, qt.DeepEquals, map[string]string{"utf8mb4": "utf8mb4_uca1400_ai_ci"})
 			c.Assert(got.CharsetAliases, qt.DeepEquals, map[string]string{"utf8": "utf8mb4"})
 			c.Assert(got.ConnectedRole, qt.Equals, "app")
+			c.Assert(got.GrantDatabase, qt.Equals, "app_db")
+			c.Assert(got.LiteralGrantDatabases, qt.IsTrue)
 			c.Assert(got.ConnectedRoleSuperuser, qt.IsTrue)
 			c.Assert(got.RolesNotInherited, qt.DeepEquals, []string{"own"})
 			c.Assert(got.PublicIsRole, qt.IsTrue)

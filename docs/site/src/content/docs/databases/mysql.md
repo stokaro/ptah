@@ -209,7 +209,7 @@ SQL:
   `LIKE` and `REGEXP` are read the way the server writes them back: MySQL
   stores `(NOT 1 + 1)` as `(0 = (1 + 1))`, and the two are one default. An
   expression that holds
-  `CASE`, `LIKE ... ESCAPE`, `IS UNKNOWN` or a qualified name is compared as
+  `LIKE ... ESCAPE`, `IS UNKNOWN` or a qualified name is compared as
   written.
 - MySQL wraps date and time functions on `DATE`, `TIME` and `YEAR` in
   parentheses. It also wraps non-NULL defaults on `TEXT`, `BLOB`, `JSON`
@@ -565,7 +565,7 @@ SQL:
   another character set, such as `_latin1 x'e9'`, is reported with one layer
   and read as reported. MariaDB reports each character as it is, apart from
   the `CHECK_CLAUSE` case below.
-- A `CHECK` condition and a generated column's expression are compared as
+- A `CHECK` condition, a generated expression and a functional index key are compared as
   written first, and where the text differs, as the operations their
   operators group, by the precedence an expression default is read with.
   MySQL 26.10 stores `CHECK (id between 1 and 10 and c is not null)` as
@@ -575,7 +575,10 @@ SQL:
   ``(`b` <> 0x41)``. MariaDB 12.3 writes `NOT a` as `` `a` = 0 `` and keeps
   `X'41'` compared with a `varbinary` column. Each pair is one condition, so a
   second apply plans nothing, and a
-  changed value is still a change. A condition holding `CASE` or
+  changed value is still a change. The comparison recognizes `CASE`,
+  `->`, `->>`, `JSON_VALUE` with its default return type, `SUBSTRING`,
+  `POSITION`, `TRIM`, `DATE` and `TIME`. A JSON path, a cast length or an
+  argument that differs still changes the expression. A condition holding
   `LIKE ... ESCAPE` is compared as written, and so is one the server rewrites
   further: MariaDB stores `CHECK (NOT TRUE)` as `0`. Each of these plans the
   condition again on every run.
@@ -861,7 +864,9 @@ not a name of letters, digits and underscores, and an auto-increment value
 that is not a whole number, is refused where it is written.
 
 The engine and the starting auto-increment value apply when a table is
-created. Inspection keeps a non-default engine and an explicitly set
+created. A declared engine that differs from the live one produces a
+diagnostic because the planner cannot convert a table to another engine.
+Inspection keeps a non-default engine and an explicitly set
 `ROW_FORMAT` so a copy uses the same storage. A read also keeps the default
 collation and the character set it names. HCL table blocks omit a character
 set or collation already stated by their schema block.
@@ -1077,6 +1082,10 @@ operands stand: `write DEFAULT (CONCAT('a', 'b'))`, and
 `write DEFAULT (coalesce(CONCAT('a', 'b'), 'c'))` for
 `(coalesce('a' || 'b', 'c'))`. Write `OR` where a logical or is meant.
 
+On MariaDB, a rollback that restores a dropped column also restores its
+column check. This includes `json_valid` on a `JSON` column stored as
+`LONGTEXT`.
+
 ## Column character set and ON UPDATE
 
 A column's `CHARACTER SET` and its `ON UPDATE` clause, such as
@@ -1094,10 +1103,9 @@ family:
 Another target leaves the settings out without a report, because the binding
 says they are not meant for it. A value bound to no target is refused there.
 
-The comparison does not compare these settings. A column whose only difference
-is its character set or its `ON UPDATE` clause is not changed. A column that
-changes for another reason is rewritten with `MODIFY COLUMN`, and that
-statement writes the declared settings. A database read reports a character
+Adding, changing or removing `ON UPDATE` plans a `MODIFY COLUMN`. Equivalent
+spellings such as `NOW()` and `CURRENT_TIMESTAMP` agree. The fractional
+precision matters. A database read reports a character
 set for every text column, inherited ones included, and an export writes what
 it read.
 
@@ -1233,9 +1241,8 @@ and YAML state it for each target that should write it:
 An HCL index block takes `parser`, as Atlas writes it, for MySQL and MariaDB
 alike, and a schema file's `WITH PARSER` reads the same way. A parser that is
 not a name of letters, digits and underscores is refused where it is written.
-The parser applies when the index is created. A read does not report it, so a
-plan never changes it on an index that exists, and another target leaves it
-out.
+Ptah reads the parser from `SHOW CREATE TABLE`. Adding, changing or
+removing a parser rebuilds the index. Another target leaves it out.
 
 ## TLS with a private certificate authority
 
@@ -1754,8 +1761,16 @@ shadow database and compare it with the target. A view, a routine, or on MariaDB
 sequence that the migrations create there is the target's own object, whatever the
 two databases are named, and a changed view body is still reported. So is a grant the
 migrations write there: `GRANT SELECT ON t` compares as the target's grant on its own
-table, and `GRANT SHOW VIEW ON *` as the target's grant on its own database. An object
-a migration creates in another database is compared under that database's name. A
+table, and `GRANT SHOW VIEW ON *` as the target's grant on its own database.
+Drift checks distinguish a stored pattern from an escaped grant on the
+same database. Replacing `ON *` on `my_app` with ``ON `my\_app`.*`` changes
+which databases the privilege covers. The check reports the missing
+pattern and the extra literal grant. A shadow name without wildcards
+stores both spellings alike, so the check treats a grant on that name
+as `ON *` under the target name.
+
+An object a migration creates in another database is compared under
+that database's name. A
 `schema apply --dev-url` rehearsal writes the target's grants onto the dev database's
 objects in the same way.
 
@@ -1898,6 +1913,12 @@ privilege, and neither does `CURRENT_ROLE` on MariaDB, where it is the current
 role. MySQL reads `CURRENT_ROLE` as the account `CURRENT_ROLE@%`, and the check
 treats it as one.
 
+On MySQL, naming a definer that holds `SYSTEM_USER` also requires
+`SYSTEM_USER`. Ptah checks the definer's direct grants in `mysql.global_grants`
+when the connected account lacks that privilege. The server decides this
+part of the check if the table is unreadable, a role supplies the privilege,
+or the run creates or renames an account.
+
 The check reads plain `SHOW GRANTS`, which on both servers includes the
 privileges of an active role and leaves out a role that is granted but not
 active, as the server does. The grants are read on a session of their own,
@@ -1925,6 +1946,18 @@ The plan records the mode before and after each statement on a view, as the
 [`sql_security` effect](../../reference/statement-effects/).
 
 ### Roles and grants
+
+A database grant names one literal database. Ptah escapes `_`, `%` and
+backslash in that name unless MySQL has `partial_revokes` enabled. A live
+plan also spells out the selected database for `ON *` when its name contains
+a wildcard. A revoke uses the spelling the server stores, including an
+unescaped pattern that can reach other databases. A migration can revoke
+that pattern with `ON *` when it represents the selected database.
+In a SQL schema file, ``ON `my\_app`.*`` names the literal database `my_app`,
+so the grants in `ptah db read` output round-trip without a second escape.
+On MySQL 8.0.46 a role with an escaped database grant can read a qualified
+table even when
+`USE` refuses the database. Qualify the table with its database name.
 
 The grant reader matches an account by both its user name and its host. A
 privilege of `reader@localhost` is not a privilege of the MySQL role
@@ -2146,10 +2179,10 @@ the session selected, whatever its name, and the server answers it with ERROR
 1046 where none is selected. The read reports it as a grant on that database by
 name, so a schema that declares `ON *`, or `on_database` in an annotation, is
 synced with a database holding ``GRANT INSERT ON `app`.* `` when the connection
-selected `app`. A migration planned against a dev database, and a checkpoint,
-write such a grant as `ON *`, and a grant on a table or a routine of the
-database by its name alone, so the file grants on the database it is applied
-to. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
+selected `app`. For names without wildcards, a migration planned against a dev
+database and a checkpoint write such a grant as `ON *`, and a grant on a table
+or a routine of the database by its name alone. The file grants privileges on the
+database where it runs. Measured on MySQL 8.4.13 and 26.10.0 and MariaDB 11.8.9 and 12.3.3.
 `migrations plan` prints such grants the same way, since it shows the SQL
 `migrations generate` writes; measured on MySQL 26.10.
 
@@ -2453,7 +2486,10 @@ The `GRANT`s run as the applying account, and the server refuses one from an
 account without the grant option with `ERROR 1370`, after the `DROP` and the
 `CREATE` have run. So the read records whether the account may grant each row
 again: it needs the grant option and the row's privileges on the routine's
-database or on every database. A plan that would replace a routine with a row
+database or on every database. If several database patterns may apply, each
+must allow the grant. `ALL PRIVILEGES` alone does not grant that option.
+The check treats functions and procedures of the same name separately.
+A plan that would replace a routine with a row
 the account may not grant again is refused before anything runs:
 
 ```text
@@ -3088,6 +3124,12 @@ NOW()`, is a column. So is any word after a dot or an `@`: `t.end`, `@case` and
 
 ## Replacing a trigger
 
+A trigger runs with its definer's privileges. Ptah refuses to replace it
+when a live read shows a different definer from the connected account or
+cannot establish that they match. This includes an unchanged trigger that
+must be created again to keep its firing order. Connect as its definer or
+leave the group unchanged.
+
 A plan runs every trigger change in one block, after the columns a new trigger
 body uses are added and before the columns an old body reads are dropped. Both
 servers accept a trigger whose body writes a column that does not exist yet,
@@ -3375,6 +3417,10 @@ online_ddl:
   tool: ghost
   threshold_rows: 1000000
 ```
+
+On MySQL 8 and later, Ptah reads an uncached row estimate for routing.
+If the count falls below the threshold, the log states both values.
+Project-supplied `online_ddl.args` require `--allow-config-exec`.
 
 Comments between the keywords or around the table name do not change routing.
 With an explicit tool directive, an unreadable target or missing clause stops the

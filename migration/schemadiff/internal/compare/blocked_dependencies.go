@@ -17,6 +17,9 @@ import (
 // whose drop the selection blocks, or one such a table needs.
 type keptTable struct {
 	table catalog.Table
+	// columnsOnly confines the walk to the retained columns. Table-wide
+	// edges also cover triggers and columns that can still be removed.
+	columnsOnly bool
 	// name is the table as the plan would name it in its DROP.
 	name string
 	// blocker is the blocker of the drop that keeps the table.
@@ -134,11 +137,14 @@ func neededByKept(
 	}
 	for queue := kept; len(queue) > 0; {
 		owner := queue[0]
-		queue = append(queue[1:], walk.referencedTables(owner)...)
-		walk.triggerFunctions(owner)
+		queue = queue[1:]
+		if !owner.columnsOnly {
+			queue = append(queue, walk.referencedTables(owner)...)
+			walk.triggerFunctions(owner)
+		}
 		walk.columnTypes(owner)
 		walk.columnDomains(owner)
-		if walk.recorded != nil {
+		if !owner.columnsOnly && walk.recorded != nil {
 			queue = append(queue, walk.recordedNeeds(owner)...)
 			continue
 		}
@@ -360,11 +366,7 @@ func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identif
 	}
 	out := *database
 	out.Functions = without(database.Functions, func(function catalog.Function) bool {
-		key := semantics.QualifiedTableIdentityKey(catalog.QualifyTableName(function.Schema, function.Name))
-		_, called := needs.called[key]
-		_, triggered := needs.functions[key]
-		_, recorded := needs.overloads[overloadKey(key, function)]
-		return called || recorded || triggered && takesNoInput(function)
+		return needs.function(function, semantics)
 	})
 	out.Sequences = without(database.Sequences, func(sequence catalog.Sequence) bool {
 		_, needed := needs.sequences[semantics.QualifiedTableIdentityKey(sequence.QualifiedName())]
@@ -380,4 +382,12 @@ func withoutNeeds(database *catalog.Database, needs keptNeeds, semantics identif
 		return needed
 	})
 	return &out
+}
+
+func (n keptNeeds) function(function catalog.Function, semantics identifier.Semantics) bool {
+	key := objectKey(semantics, function.Schema, function.Name)
+	_, called := n.called[key]
+	_, triggered := n.functions[key]
+	_, recorded := n.overloads[overloadKey(key, function)]
+	return called || recorded || triggered && takesNoInput(function)
 }

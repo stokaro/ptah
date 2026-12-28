@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/internal/httpguard"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/providerrelease"
 )
@@ -84,6 +85,9 @@ func (i Installer) list(ctx context.Context, entry providercatalog.Entry, owner,
 	if api == "" {
 		api = DefaultAPIURL
 	}
+	if err := checkAddress(api); err != nil {
+		return listing{}, fail(entry, CodeDownloadFailed, err, "invalid release API URL: %v", err)
+	}
 	var all []listedRelease
 	for page := 1; page <= maxReleasePages; page++ {
 		address := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=%d&page=%d",
@@ -126,6 +130,7 @@ func (i Installer) listPage(ctx context.Context, entry providercatalog.Entry, ad
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	response, err := i.client().Do(request)
 	if err != nil {
+		err = httpguard.RedactError(err)
 		return nil, fail(entry, CodeDownloadFailed, err, "cannot list the releases of %s: %v", entry.ProviderID, err)
 	}
 	defer func() { _ = response.Body.Close() }()

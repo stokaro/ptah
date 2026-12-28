@@ -943,11 +943,7 @@ func (p *Planner) modifyExistingTableColumns(
 		// a NOT NULL constraint rename are written from the diff alone, so they
 		// are emitted above this and reach a column the diff carries no
 		// definition for.
-		changed := columnchange.Properties(colDiff)
-		changed.Default = changed.Default || restatesDefault(colDiff)
-		// The identity left ahead of the sequence that takes its name; see
-		// [identitiesLeavingForSequences].
-		changed.Identity = changed.Identity && colDiff.SerialSequence == ""
+		changed, previousIdentity, previousOptions := columnPropertiesForAlter(colDiff)
 		_, uniqueChanged := colDiff.Changes["unique"]
 		if (changed.Any() || uniqueChanged) && colDiff.Desired.Name == "" {
 			result = append(result, missingColumnDefinition(tableDiff.TableName, colDiff))
@@ -979,19 +975,20 @@ func (p *Planner) modifyExistingTableColumns(
 			result = append(result, &ast.AlterTableNode{
 				Name: tableDiff.TableName,
 				Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
-					Column:                columnNode,
-					PreviousType:          previousType,
-					TypeNarrows:           colDiff.TypeNarrows,
-					TypeNarrowingKnown:    colDiff.PreviousType != "",
-					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
-					HasPreviousNullable:   colDiff.Changes["nullable"] != "",
-					PreviousIdentity:      columnchange.PreviousIdentity(colDiff),
-					SeedsSequence:         serialSequencePath(tableDiff.TableName, colDiff),
-					SharesSeededSequence:  seeded.shared(tableDiff.TableName, colDiff),
-					DropsSequence:         sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences, seeded.semantics.DefaultSchema),
-					Changed:               changed,
-					HasChanged:            true,
-					NotNullConstraintName: p.addedNotNullName(colDiff),
+					Column:                  columnNode,
+					PreviousType:            previousType,
+					TypeNarrows:             colDiff.TypeNarrows,
+					TypeNarrowingKnown:      colDiff.PreviousType != "",
+					PreviousNullable:        previousColumnNullable(colDiff.Changes["nullable"]),
+					HasPreviousNullable:     colDiff.Changes["nullable"] != "",
+					PreviousIdentity:        previousIdentity,
+					PreviousIdentityOptions: previousOptions,
+					SeedsSequence:           serialSequencePath(tableDiff.TableName, colDiff),
+					SharesSeededSequence:    seeded.shared(tableDiff.TableName, colDiff),
+					DropsSequence:           sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences, seeded.semantics.DefaultSchema),
+					Changed:                 changed,
+					HasChanged:              true,
+					NotNullConstraintName:   p.addedNotNullName(colDiff),
 				}},
 			})
 		}
@@ -1000,6 +997,25 @@ func (p *Planner) modifyExistingTableColumns(
 		}
 	}
 	return slices.Concat(result[:columns], narrowed, result[columns:], widened), comments
+}
+
+// An options-only change keeps the generation mode. Pass that mode to
+// the renderer so it changes the existing identity instead of adding one.
+func columnPropertiesForAlter(colDiff difftypes.ColumnDiff) (changed ast.ColumnProperties, previousIdentity, previousOptions string) {
+	changed = columnchange.Properties(colDiff)
+	changed.Default = changed.Default || restatesDefault(colDiff)
+	previousIdentity = columnchange.PreviousIdentity(colDiff)
+	if options, ok := colDiff.Changes["identity_options"]; ok {
+		previousOptions, _, _ = strings.Cut(options, " -> ")
+		if !changed.Identity {
+			previousIdentity = colDiff.Desired.IdentityGeneration
+		}
+		changed.Identity = true
+	}
+	// [identitiesLeavingForSequences] already dropped the identity
+	// before creating the serial sequence that takes its name.
+	changed.Identity = changed.Identity && colDiff.SerialSequence == ""
+	return changed, previousIdentity, previousOptions
 }
 
 // ownedSequenceTypeChange changes the type of the sequence a serial column owns, which
@@ -2121,6 +2137,13 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 		diff,
 	); err != nil {
 		return err
+	}
+	// CREATE OR REPLACE activates a disabled trigger. Do not change its
+	// firing behavior as a side effect of changing the declared events.
+	for _, trigger := range diff.TriggersModified {
+		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus && !trigger.StatusOnly() {
+			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
+		}
 	}
 	// Row-level security belongs to its feature owner on this family, which
 	// plans it through the runtime. A shared row-security entry reaches this
@@ -3509,9 +3532,18 @@ func (p *Planner) addNewTriggers(result []ast.Node, diff *difftypes.SchemaDiff) 
 
 func (p *Planner) modifyExistingTriggers(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	for _, triggerDiff := range diff.TriggersModified {
-		if triggerDiff.Desired.Name != "" {
-			result = append(result, modelast.FromTrigger(triggerDiff.Desired).SetReplace())
+		if triggerDiff.Desired.Name == "" {
+			continue
 		}
+		node := modelast.FromTrigger(triggerDiff.Desired)
+		// Restating the trigger would also restate its condition, even
+		// when the read could not report it. Keep status changes distinct
+		// so the renderer can refuse them without emitting a replacement.
+		if triggerDiff.StatusOnly() {
+			result = append(result, node.SetStatusOnly())
+			continue
+		}
+		result = append(result, node.SetReplace())
 	}
 	return result
 }

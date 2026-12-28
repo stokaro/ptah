@@ -36,7 +36,7 @@ way, at the top of the file.
 | Field | Meaning |
 | --- | --- |
 | `version` | The specification format version. `1`. |
-| `name` | A human-readable name for the migration. Not the generation identity. |
+| `name` | A name for the migration. Keep it across generations of one embedding. It does not enter the generation identity. |
 | `description` | Free text. |
 | `source` | Which rows are read. |
 | `preprocessing` | How a row becomes text. |

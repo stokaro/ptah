@@ -189,7 +189,11 @@ provider takes part on one or more of these paths:
 - **Common objects.** Under `schema.common-objects`, views, materialized views,
   sequences, roles, grants and comments travel as common messages. The provider
   reads them, spells declared objects as the engine stores them, and renders
-  each change.
+  each change. A column list on a grant or revocation limits it to those table
+  columns. Ptah refuses column lists on other targets and rejects
+  `REVOKE GRANT OPTION FOR` in a SQL document. A role membership carries only
+  the group and member. Ptah refuses explicit `ADMIN`, `INHERIT` or `SET`
+  options even when the engine supports them.
 
 A planning reply accounts for every change and every table it was given: each
 contributed operation has a receipt, and a refusal carries diagnostics and no

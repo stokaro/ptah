@@ -2858,7 +2858,7 @@ before adopting them:
   That drop empties the view, and the plan reports it as destructive.
 
   A dependency declared without a database stays that way in the statement from
-  26.11, so a migration applies to a database of any name. An older server
+  26.6, so a migration applies to a database of any name. An older server
   stores the name as `MODIFY REFRESH` writes it and matches it to no view, and
   the changed view then waits for good. For such a server the statement names
   the database it was planned against, and a comment above it says so. Change

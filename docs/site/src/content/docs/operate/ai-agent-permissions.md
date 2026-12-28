@@ -70,6 +70,8 @@ Some files no class writes:
   written there either. Test documents kept beside migrations stay writable.
 
 A patch also cannot write through a symbolic link to a directory.
+When a schema source is a directory, the agent tools reject symbolic links
+ending in `.sql` or `.hcl` with `unsafe_path`.
 
 ## Configure database inspection
 
@@ -92,6 +94,10 @@ Without an explicit override, database classes resolve as follows:
 | `target` | ask for each read |
 | `production` | deny; no flag on this surface widens it |
 | `unclassified` | deny |
+
+Ptah refuses to start with `--allow-database-inspect ask` or
+`--allow-database-inspect allow` for a `production` or `unclassified`
+database. Omitting `--database-class` selects `unclassified`.
 
 Ptah does not infer the class from a database or hostname. Approval binds to the
 exact configured target, not to every database with the same class.
@@ -137,6 +143,10 @@ process or choose the one that serves it.
 A client that cannot present a prompt treats `ask` as a refusal. It never
 promotes the operation to `allow`. An approval prompt identifies the capability,
 artifact, paths, before and after digests, and patch content address.
+The prompt shows a diff for each file. Ptah quotes each line and escapes
+control characters. If the prompt reports omitted bytes, read the matching
+`preview_patch` result before approving. Decline if you cannot see the
+full change.
 
 ## Narrow authority from the repository
 

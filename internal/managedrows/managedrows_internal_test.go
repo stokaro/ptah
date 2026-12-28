@@ -12,8 +12,10 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/dataext"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/migration/datadiff"
 )
 
 func TestRejectsExplicitInsert(t *testing.T) {
@@ -76,6 +78,10 @@ func TestInsertableColumns_HappyPath(t *testing.T) {
 			wantCols: []string{"CODE", "ID"},
 		},
 		{
+			name:    "postgres identity-always non-key with override",
+			dialect: "postgres", columns: []catalog.Column{{Name: "code"}, {Name: "n", IsAutoIncrement: true, IdentityGeneration: "ALWAYS"}},
+			keys: []string{"code"}, wantCols: []string{"code", "n"},
+		}, {
 			name:     "postgres serial non-key kept",
 			dialect:  "postgres",
 			columns:  []catalog.Column{{Name: "code"}, {Name: "n", IsAutoIncrement: true}},
@@ -116,13 +122,6 @@ func TestInsertableColumns_FailurePath(t *testing.T) {
 		keys    []string
 		wantErr string
 	}{
-		{
-			name:    "postgres identity-always non-key refused",
-			dialect: "postgres",
-			columns: []catalog.Column{{Name: "code"}, {Name: "seq", IdentityGeneration: "ALWAYS"}},
-			keys:    []string{"code"},
-			wantErr: `reject explicit inserts`,
-		},
 		{
 			name:    "sqlserver identity non-key refused",
 			dialect: "sqlserver",
@@ -227,4 +226,48 @@ func TestReadBack_AMigrationBodyRefusesTheColumnItCannotWrite(t *testing.T) {
 		"postgres", identifier.ForDialect("postgres"), &table, declaration, rows, Write, "settings")
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*note.*`)
+}
+
+func TestDeclaredWriteShape(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "Role", Name: "roles"}}, Fields: []schemamodel.Field{
+		{StructName: "Role", Name: "id", IdentityGeneration: "ALWAYS"}, {StructName: "Role", Name: "label", Unique: true},
+	}}
+	shape := declaredWriteShape(db, schemamodel.ManagedData{Table: "roles"}, nil, "postgres")
+	c.Assert(shape.identities, qt.DeepEquals, []string{"id"})
+	desired := []datadiff.Row{{"id": 1, "label": "Admin"}}
+	diff, err := datadiff.ComputeWithOptions("", "roles", []string{"id"}, desired, nil, datadiff.ComputeOptions{Dialect: "postgres", UniqueColumns: shape.unique})
+	c.Assert(err, qt.IsNil)
+	diff.IdentityColumns = shape.identities
+	up, _, err := datadiff.Render(diff, "postgres", dataext.Services{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(up, qt.Contains, `OVERRIDING SYSTEM VALUE VALUES (1, 'Admin')`)
+	_, _, err = datadiff.Render(diff, "sqlite", dataext.Services{})
+	c.Assert(err, qt.ErrorMatches, `.*identity column "id".*rejects explicit inserts`)
+	_, err = datadiff.ComputeWithOptions("", "roles", []string{"id"}, desired, []datadiff.Row{{"id": 2, "label": []byte("Admin")}}, datadiff.ComputeOptions{Dialect: "postgres", UniqueColumns: shape.unique})
+	c.Assert(err, qt.ErrorMatches, `.*id=1.*id=2.*unique constraint.*label.*`)
+}
+
+func TestDeclaredUniqueNames(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Role", Name: "roles"}},
+		Constraints: []schemamodel.Constraint{
+			{StructName: "Role", Type: "UNIQUE", Columns: []string{"label"}},
+			{StructName: "Role", Type: "UNIQUE", Columns: []string{"code", "tenant"}},
+		},
+	}
+	shape := declaredWriteShape(db, schemamodel.ManagedData{Table: "roles"}, nil, "postgres")
+	c.Assert(shape.unique, qt.HasLen, 2)
+	shape.resolveUniqueNames(&catalog.Database{
+		Constraints: []catalog.Constraint{
+			{Name: "other_label_key", TableName: "other", Type: "UNIQUE", ColumnName: "label"},
+			{Name: "roles_label_key", TableName: "roles", Type: "UNIQUE", ColumnName: "label"},
+		},
+		Indexes: []catalog.Index{
+			{Name: "roles_code_tenant", TableName: "roles", IsUnique: true, Columns: []string{"code", "tenant"}},
+			{Name: "roles_unused", TableName: "roles", IsUnique: true, Columns: []string{"unused"}},
+		},
+	}, &catalog.Table{Name: "roles"})
+	c.Assert(shape.unique, qt.DeepEquals, map[string][]string{"roles_label_key": {"label"}, "roles_code_tenant": {"code", "tenant"}})
 }

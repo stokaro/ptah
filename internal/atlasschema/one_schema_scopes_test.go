@@ -353,3 +353,29 @@ func TestWithCurrentPlacement_ExtensionColumnTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestPlaceInCurrentScope_GrantTargets(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB, platform.ClickHouse, platform.Postgres} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			current := pinned("app_a")
+			current.Dialect = dialect
+			desired := atlassource.State{
+				Kind: atlassource.KindDatabase, DB: &catalog.Database{}, DefaultSchema: "app_b",
+				Schema: &schemamodel.Database{Grants: []schemamodel.Grant{
+					{Role: "reader", OnTable: "app_b.t", Privileges: []string{"SELECT"}},
+					{Role: "reader", OnSchema: "app_b", Privileges: []string{"USAGE"}},
+					{Role: "reader", OnTable: "audit.t", Privileges: []string{"SELECT"}},
+				}},
+			}
+			got, err := atlasschema.PlaceInCurrentScope(current, desired)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Schema.Grants, qt.DeepEquals, []schemamodel.Grant{
+				{Role: "reader", OnTable: "app_a.t", Privileges: []string{"SELECT"}},
+				{Role: "reader", OnSchema: "app_a", Privileges: []string{"USAGE"}},
+				{Role: "reader", OnTable: "audit.t", Privileges: []string{"SELECT"}},
+			})
+			c.Assert(desired.Schema.Grants[0].OnTable, qt.Equals, "app_b.t")
+		})
+	}
+}

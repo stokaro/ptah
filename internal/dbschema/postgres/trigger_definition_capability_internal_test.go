@@ -82,11 +82,11 @@ func oneTrigger(definition string) dbtest.QueryResult {
 		Columns: []string{
 			"schema_name", "table_name", "trigger_name",
 			"timing", "event", "for_each", "body", "execute_function", "function_schema", "function_arguments_hex",
-			"comment", "definition", "old_table", "new_table",
+			"comment", "definition", "old_table", "new_table", "trigger_state",
 		},
 		Rows: [][]driver.Value{
 			{"public", "a", "trg_a", "BEFORE", "INSERT OR UPDATE", "ROW", "BEGIN RETURN NEW; END", "f", "public", "", "",
-				definition, "", "new_rows"},
+				definition, "", "new_rows", "O"},
 		},
 	}
 }

@@ -5228,3 +5228,49 @@ func TestCompatCommand_RootRejectsVersionFlag(t *testing.T) {
 func ownerSelections() selectext.Set {
 	return builtintest.Runtime().Selections()
 }
+
+func TestCompatCommand_AtlasTemplateEnvironment(t *testing.T) {
+	for _, test := range []struct{ env, want string }{{"prod", "prod_only"}, {"dev", "dev_only"}} {
+		t.Run(test.env, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(c.TempDir())
+			c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+			writeAtlasApplyMigration(c, "migrations", "20240101000001_a.sql", `{{ if eq .Env "prod" }}
+CREATE TABLE prod_only (id INTEGER PRIMARY KEY);
+{{ else }}
+CREATE TABLE dev_only (id INTEGER PRIMARY KEY);
+{{ end }}
+`)
+			c.Assert(os.WriteFile("atlas.hcl", []byte(`env "`+test.env+`" {
+ url = "sqlite://target.db"
+ dev = "sqlite://dev.db"
+ migration {
+   dir = "file://migrations"
+ }
+}
+`), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("schema.sql", []byte("CREATE TABLE "+test.want+" (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+			command := func(verb string, args ...string) string {
+				c.Helper()
+				cmd := NewCompatCommand("atlas")
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetErr(&out)
+				cmd.SetArgs(append([]string{"migrate", verb, "--env", test.env}, args...))
+				err := cmd.Execute()
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+				return out.String()
+			}
+			command("apply")
+			assertSQLiteTableExists(c, "target.db", test.want)
+			c.Assert(command("diff", "--to", "file://schema.sql", "probe"), qt.Contains, "synced")
+			command("checkpoint", "snapshot")
+			files, err := filepath.Glob(filepath.Join("migrations", "*_snapshot.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(files, qt.HasLen, 1)
+			body, err := os.ReadFile(files[0])
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(body), qt.Contains, test.want)
+		})
+	}
+}

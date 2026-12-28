@@ -76,6 +76,12 @@ python3 - "$site" "$port_file" <<'PY' &
 import http.server, os, socketserver, sys
 os.chdir(sys.argv[1])
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        for status in (403, 503):
+            if self.path.startswith(f"/{status}/"):
+                self.send_error(status)
+                return
+        super().do_GET()
     def log_message(self, *args): pass
 with socketserver.TCPServer(("127.0.0.1", 0), Handler) as httpd:
     open(sys.argv[2], "w").write(str(httpd.server_address[1]))
@@ -101,6 +107,14 @@ release_json() {
 	printf '{"tag_name":"v1.0.0","assets":[%s]}\n' "$assets" >"$site/api/releases/tags/v1.0.0"
 }
 
+# Block real module downloads even when testing a broken installer.
+mkdir "$work/bin"
+cat >"$work/bin/go" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$RUNNER_TEMP/go-call"
+touch "$GOBIN/ptah"
+STUB
+chmod +x "$work/bin/go"
 runner=""
 bindir=""
 status=0
@@ -114,7 +128,7 @@ run_install() {
 	: >"$runner/output"
 	status=0
 	env -u GITHUB_TOKEN \
-		PTAH_VERSION=v1.0.0 PTAH_ACTION_API_URL="$base/api" \
+		PATH="$work/bin:$PATH" PTAH_VERSION="${1:-v1.0.0}" PTAH_ACTION_API_URL="${2:-$base/api}" \
 		GITHUB_ACTION_PATH="$action_path" RUNNER_TEMP="$runner" \
 		GITHUB_PATH="$runner/path" GITHUB_OUTPUT="$runner/output" \
 		bash "$script" >"$work/out" 2>&1 || status=$?
@@ -175,6 +189,34 @@ if expect "a release without checksums.txt is refused" [ "$status" -ne 0 ] &&
 	expect "nothing was installed" not test -e "$bindir/ptah"; then
 	pass "a release without checksums.txt is refused, not built from source"
 fi
+
+release_json "ptah_other_platform.tar.gz" yes
+cp "$site/api/releases/tags/v1.0.0" "$site/api/releases/latest"
+run_install latest
+if expect "a missing archive permits a source build" [ "$status" -eq 0 ] &&
+	expect "the build uses the release tag" grep -Fxq 'install ptah.run/cmd/ptah@v1.0.0' "$runner/go-call"; then
+	pass "the source build uses the release tag"
+fi
+
+check_lookup_failure() {
+	run_install "$1" "$2"
+	if expect "$1 $3: failed lookup stops the installer" [ "$status" -ne 0 ] &&
+		expect "$1 $3: the error names the release lookup" grep -q 'could not read' "$work/out" &&
+		expect "$1 $3: no source build" not test -f "$runner/go-call" &&
+		expect "$1 $3: no binary" not test -e "$bindir/ptah"; then
+		pass "$1 $3: release lookup failed closed"
+	fi
+}
+printf '{}\n' >"$site/api/releases/latest"
+check_lookup_failure latest "$base/api" "missing assets"
+for code in 403 404 503; do
+	check_lookup_failure latest "$base/$code" "$code"
+	check_lookup_failure v1.0.0 "$base/$code" "$code"
+done
+kill "$server_pid"
+wait "$server_pid" 2>/dev/null || true
+server_pid=""
+check_lookup_failure latest "$base/api" "refused connection"
 
 echo
 if [ "$failures" -ne 0 ]; then

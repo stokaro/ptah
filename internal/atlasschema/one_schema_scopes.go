@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -203,12 +202,12 @@ func createdRightsLeftOut(desired *schemamodel.Database, current *catalog.Databa
 	}
 	declared := func(privilege string) bool {
 		return slices.ContainsFunc(slices.Concat(desired.Grants, desired.RevokedGrants), func(grant schemamodel.Grant) bool {
-			return grant.OnSchema == scope && strings.EqualFold(grant.Role, publicRole) && slices.Contains(grant.Privileges, privilege)
+			return grant.OnSchema == scope && grant.Role == publicRole && slices.Contains(grant.Privileges, privilege)
 		})
 	}
 	var left []schemamodel.Grant
 	for _, grant := range current.Grants {
-		if grant.ObjectType == "SCHEMA" && grant.ObjectName == scope && strings.EqualFold(grant.Role, publicRole) && !grant.WithOption &&
+		if grant.ObjectType == "SCHEMA" && grant.ObjectName == scope && grant.Role == publicRole && !grant.WithOption &&
 			createdRight(described.Conversion, grant.Privilege) && !declared(grant.Privilege) {
 			left = append(left, schemamodel.Grant{Role: publicRole, OnSchema: scope, Privileges: []string{grant.Privilege}})
 		}
@@ -248,7 +247,7 @@ func withoutCreatedState(database *schemamodel.Database, read, dialect string) *
 	}
 	kept.Grants = nil
 	for _, grant := range database.Grants {
-		if grant.OnSchema == read && !grant.WithOption && strings.EqualFold(grant.Role, publicRole) {
+		if grant.OnSchema == read && !grant.WithOption && grant.Role == publicRole {
 			grant.Privileges = slices.DeleteFunc(slices.Clone(grant.Privileges), func(privilege string) bool {
 				return createdRight(given, privilege)
 			})

@@ -23,8 +23,10 @@ import (
 	"ptah.run/internal/cli/internal/dirtyhint"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/reporttext"
+	"ptah.run/internal/dblock"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/keyedversions"
@@ -47,6 +49,7 @@ const (
 )
 
 type options struct {
+	migrationLockName   string
 	dbURL               string
 	migrationsDir       string
 	dirFormat           string
@@ -190,6 +193,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterAtlasProjectInternalFlags(flags)
 	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
+	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
 	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
 	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
 	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
@@ -214,6 +218,12 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		dbURL,
 		projectCfg.StringValue(projectconfig.StringDatabaseURL),
 	)
+	lockConfig := projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName)
+	lockRequest := migratelock.NameRequest(cmd, lockConfig.Present, dbURL)
+	lockName, err := migratelock.ResolveName(lockRequest, dbcli.EffectiveString(cmd, migratelock.NameFlag, opts.migrationLockName, lockConfig))
+	if err != nil {
+		return err
+	}
 	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, migrationsDir, projectCfg)
 	if err != nil {
 		return err
@@ -355,6 +365,9 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	}
 	defer dbschema.CloseAndWarn(conn)
 	document.dialect = conn.Info().Dialect
+	if err := lockRequest.DecideSession(conn); err != nil {
+		return err
+	}
 	// A status is a read, and an account that may only read the database has
 	// to be able to ask for one. With the writer in dry-run mode the migrator
 	// inspects the migrations table instead of creating it, and an absent
@@ -365,26 +378,36 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	restore := dbcli.SuppressSchemaWrites(conn)
 	defer restore()
 
-	mig, err := migrator.NewFSMigrator(
-		conn,
-		migrationsFS,
-		migrator.WithMigrationDirFormat(dirFormat),
-		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: atlasEnv}),
-		migrator.WithRepeatableMigrations(),
-	)
-	if err != nil {
-		return fmt.Errorf("error registering migrations: %w", err)
+	newReader := func(conn *dbschema.DatabaseConnection) (*migrator.Migrator, error) {
+		mig, err := migrator.NewFSMigrator(
+			conn,
+			migrationsFS,
+			migrator.WithMigrationDirFormat(dirFormat),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: atlasEnv}),
+			migrator.WithRepeatableMigrations(),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("error registering migrations: %w", err)
+		}
+		return mig.WithMigrationsTable(migrationsSchema, migrationsTable).
+			WithMigrationsEngine(opts.migrationsEngine).
+			WithMigrationLockName(lockName.Value).
+			WithRevisionTableFormat(revisionFormat).
+			WithLogger(slog.New(dbcli.WarnFloor(runtime.Logger().Handler()))).
+			WithObserver(runtime.Observer()), nil
 	}
-	mig = mig.WithMigrationsTable(migrationsSchema, migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
-		WithRevisionTableFormat(revisionFormat).
-		WithLogger(slog.New(dbcli.WarnFloor(runtime.Logger().Handler()))).
-		WithObserver(runtime.Observer())
+	mig, err := newReader(conn)
+	if err != nil {
+		return err
+	}
 
 	// Get migration status
 	status, err := mig.GetMigrationStatus(cmd.Context())
 	if err != nil {
 		return fmt.Errorf("error getting migration status: %w", err)
+	}
+	if revision := status.DirtyRevision; revision != nil && revision.MayBeRunning() {
+		status = pendingActivity(cmd.Context(), conn, mig.MigrationLockName(), status, newReader)
 	}
 	// A dirty row quotes the statement it stopped at and the server's answer.
 	status = reporttext.Status(cmd.Context(), status)
@@ -505,6 +528,14 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 	emit.Printf("Pending Migrations: %d\n", len(status.PendingMigrations))
 	emit.Printf("Out-of-order Migrations: %d\n", len(status.OutOfOrderMigrations))
 	writeRepeatables(emit, status.Repeatables)
+	if running := status.RunningRevision; running != nil {
+		emit.Printf("Status: Migration %s is running (%s, %d/%d statements applied). The migration lock is held.\n", mig.VersionLabel(running.Version), running.Direction, running.Applied, running.Total)
+		return nil
+	}
+	if pending := status.UnconfirmedRevision; pending != nil {
+		emit.Printf("Status: Migration %s is running or was interrupted. The migration lock could not be checked.\n", mig.VersionLabel(pending.Version))
+		return nil
+	}
 
 	if status.DirtyRevision != nil {
 		emit.Println("Status: ❌ Dirty migration state detected")
@@ -683,4 +714,60 @@ func dirtyRepeatables(records []migrator.RepeatableRecord) []migrator.Repeatable
 		}
 	}
 	return dirty
+}
+
+// A pending checkpoint is written before execution. Only a nonblocking
+// probe of the same lock can distinguish an active runner from a stale row.
+func pendingActivity(ctx context.Context, conn *dbschema.DatabaseConnection, name string,
+	status *migrator.MigrationStatus, newReader func(*dbschema.DatabaseConnection) (*migrator.Migrator, error),
+) *migrator.MigrationStatus {
+	var fresh *migrator.MigrationStatus
+	state := migrator.MigrationStateUnconfirmed
+	if dblock.Supported(conn.Info().Dialect) || !conn.Info().Provider.IsZero() {
+		acquired := false
+		probeErr, releaseErr := dblock.WithPreviewLockSession(ctx, conn, name, dblock.NoWait, func(session *dbschema.DatabaseConnection, lock *dblock.Lock) error {
+			acquired = true
+			if !lock.Supported() {
+				return nil
+			}
+			// A runner can finish between the first read and acquisition.
+			// Only the snapshot read under the lock can justify repair.
+			restore := dbcli.SuppressSchemaWrites(session)
+			defer restore()
+			reader, err := newReader(session)
+			if err != nil {
+				return err
+			}
+			fresh, err = reader.GetMigrationStatus(ctx)
+			return err
+		})
+		if probeErr == nil && releaseErr == nil && fresh != nil {
+			return fresh
+		}
+		if !acquired && dblock.IsTimeout(probeErr) {
+			state = migrator.MigrationStateRunning
+		}
+	}
+	markActivity(status, state)
+	return status
+}
+
+func markActivity(status *migrator.MigrationStatus, state string) {
+	revision := *status.DirtyRevision
+	revision.Dirty = false
+	revision.Error = ""
+	revision.ErrorStatement = ""
+	revision.State = state
+	status.DirtyRevision = nil
+	status.HasPendingChanges = true
+	if state == migrator.MigrationStateRunning {
+		status.RunningRevision = &revision
+	} else {
+		status.UnconfirmedRevision = &revision
+	}
+	for i, record := range status.Migrations {
+		if record.Version == revision.Version && record.State == migrator.MigrationStateDirty {
+			status.Migrations[i].State = state
+		}
+	}
 }

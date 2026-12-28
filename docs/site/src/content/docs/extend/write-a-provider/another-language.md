@@ -59,7 +59,9 @@ from `PTAH_PROVIDER_PARENT_PID`, and the PEM client certificate from
 `PLUGIN_CLIENT_CERT`. Use the supplied certificate to authenticate Ptah
 and generate the server certificate. Serve the Provider RPCs, gRPC health,
 and go-plugin's controller, broker, and standard-I/O services over the
-authenticated loopback listener. Watch the parent and exit when it dies.
+authenticated loopback listener. Verify that the supplied PID identifies the actual
+parent. Accept PID 1 when the host runs as the container entry point. Watch
+the parent and exit when it dies.
 
 For a TCP listener, write one newline-terminated handshake line and flush
 it after the listener is ready. Here, `PORT` is the bound port and

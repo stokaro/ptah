@@ -99,7 +99,8 @@ type bodyReading struct {
 	dialect string
 	// paths reports that a FROM source is one identifier holding a table's
 	// path, as sqlident.NamesArePaths answers for the dialect.
-	paths bool
+	paths     bool
+	qualified bool
 }
 
 // readingFor is the reading of dialect's view bodies. A dialect with a lexer
@@ -189,6 +190,10 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		return sourceRef{}, err
 	}
 	source := sourceRef{table: table, alias: table, columnsKey: table}
+	if reading.qualified && consumed >= 3 {
+		source.table = tableref.Canonical(unquote(rest[consumed-3].Value), table)
+		source.columnsKey = source.table
+	}
 	if reading.paths {
 		source = pathSource(rest[0], reading.dialect)
 		consumed = 1
@@ -204,6 +209,12 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		source.alias = unquote(rest[0].Value)
 		rest = rest[1:]
 	}
+	return sourceWithClauses(source, rest)
+}
+
+// sourceWithClauses keeps clauses following the table and refuses a
+// second source that would make an unqualified reference ambiguous.
+func sourceWithClauses(source sourceRef, rest []lexer.Token) (sourceRef, error) {
 	clauses := false
 	for i, token := range rest {
 		if !clauses && isPostSourceClause(token) {
@@ -228,7 +239,7 @@ type sourceRef struct {
 	table string
 	alias string
 	// columnsKey is the name the table's declared columns are found under,
-	// its bare name: the schema's tables are indexed without their schema.
+	// qualified for a read across schemas.
 	columnsKey string
 	clauses    []lexer.Token
 }

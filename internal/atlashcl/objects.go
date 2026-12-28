@@ -111,6 +111,9 @@ func (p *parser) parseRoutine(block *hclsyntax.Block, blockType, kind string) er
 		Body:       body,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
+	if err := p.routineCharacteristics(block, &function); err != nil {
+		return err
+	}
 	function.Canonicalize()
 	p.db.Functions = append(p.db.Functions, function)
 	return p.claimOwnerRoutine(block, len(p.db.Functions)-1)
@@ -275,7 +278,11 @@ func (p *parser) parseRoutineArgs(block *hclsyntax.Block, blockType string) ([]s
 		// keyword (`type = bigint`) so it has no string value to evaluate, but
 		// it can also be written with Atlas's sql() escape hatch, and the raw
 		// source of that call is not a type -- issue #1106.
-		args = append(args, nested.Labels[0]+" "+p.functionArgType(typeAttr))
+		arg, err := p.routineArgument(nested, blockType, p.functionArgType(typeAttr))
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
 	}
 	return args, nil
 }
@@ -579,7 +586,7 @@ func (p *parser) parseTrigger(block *hclsyntax.Block) error {
 		return p.blockError(block, "trigger %q requires on", name)
 	}
 	body := p.optionalString(block.Body.Attributes["as"])
-	executeFunction, err := p.parseTriggerExecute(block, name)
+	executeFunction, args, err := p.parseTriggerExecute(block, name)
 	if err != nil {
 		return err
 	}
@@ -589,15 +596,19 @@ func (p *parser) parseTrigger(block *hclsyntax.Block) error {
 	if body != "" && executeFunction != "" {
 		return p.blockError(block, "trigger %q cannot declare both as and an execute block", name)
 	}
+	if err := p.readTriggerOrder(block); err != nil {
+		return err
+	}
 	p.db.Triggers = append(p.db.Triggers, schemamodel.Trigger{
-		Name:            name,
-		Table:           table,
-		Timing:          eventSpec.timing,
-		Event:           eventSpec.event,
-		ForEach:         firstNonEmpty(p.optionalString(block.Body.Attributes["for"]), p.optionalString(block.Body.Attributes["foreach"])),
-		Body:            body,
-		ExecuteFunction: executeFunction,
-		Comment:         p.optionalString(block.Body.Attributes["comment"]),
+		Name:              name,
+		Table:             table,
+		Timing:            eventSpec.timing,
+		Event:             eventSpec.event,
+		ForEach:           firstNonEmpty(p.optionalString(block.Body.Attributes["for"]), p.optionalString(block.Body.Attributes["foreach"])),
+		Body:              body,
+		ExecuteFunction:   executeFunction,
+		FunctionArguments: args,
+		Comment:           p.optionalString(block.Body.Attributes["comment"]),
 	})
 	return nil
 }
@@ -614,37 +625,47 @@ const triggerExecuteBlock = "execute"
 // an execute block binds the trigger to a function the schema declares
 // separately and several triggers may share. Accepting both on one trigger
 // would describe a routine no server creates (stokaro/ptah#3113).
-func (p *parser) parseTriggerExecute(block *hclsyntax.Block, name string) (string, error) {
+func (p *parser) parseTriggerExecute(block *hclsyntax.Block, name string) (string, []string, error) {
 	var executeBlock *hclsyntax.Block
 	for _, nested := range block.Body.Blocks {
 		if nested.Type != triggerExecuteBlock {
 			continue
 		}
 		if executeBlock != nil {
-			return "", p.blockError(nested, "trigger %q contains multiple execute blocks", name)
+			return "", nil, p.blockError(nested, "trigger %q contains multiple execute blocks", name)
 		}
 		executeBlock = nested
 	}
 	if executeBlock == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if err := p.rejectNestedBlocks(executeBlock, "trigger execute"); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if err := p.rejectUnsupportedAttrs(executeBlock, map[string]bool{"function": true}, "trigger execute"); err != nil {
-		return "", err
+	if err := p.rejectUnsupportedAttrs(executeBlock, map[string]bool{"function": true, "args": true}, "trigger execute"); err != nil {
+		return "", nil, err
 	}
 	attr := executeBlock.Body.Attributes["function"]
 	if attr == nil {
-		return "", p.blockError(executeBlock, "trigger %q execute requires function", name)
+		return "", nil, p.blockError(executeBlock, "trigger %q execute requires function", name)
+	}
+	args, err := p.stringListAttr(executeBlock, "args")
+	if err != nil {
+		return "", nil, err
+	}
+	if function, ok := p.sqlExpression(attr); ok {
+		if strings.TrimSpace(function) == "" {
+			return "", nil, p.blockError(executeBlock, "trigger %q execute function names no function", name)
+		}
+		return strings.TrimSpace(function), args, nil
 	}
 	if function := p.objectRefName(p.rawExpr(attr), "function"); function != "" {
-		return function, nil
+		return function, args, nil
 	}
 	if function := strings.TrimSpace(p.optionalString(attr)); function != "" {
-		return function, nil
+		return function, args, nil
 	}
-	return "", p.blockError(executeBlock, "trigger %q execute function names no function", name)
+	return "", nil, p.blockError(executeBlock, "trigger %q execute function names no function", name)
 }
 
 type triggerEventSpec struct {
@@ -719,9 +740,6 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 	memberOf, err := p.rawListAttr(block, "member_of")
 	if err != nil {
 		return err
-	}
-	for i, group := range memberOf {
-		memberOf[i] = p.roleTargetName(group)
 	}
 	memberOf, memberOptions, err := p.parseRoleMemberships(block, memberOf)
 	if err != nil {
@@ -826,7 +844,10 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 	if target == nil {
 		return "", schemamodel.RoleMembershipOptions{}, p.blockError(block, "membership block requires a role attribute")
 	}
-	group := p.roleTargetName(p.rawExprNode(target.Expr))
+	group, err := p.roleReference(target, target.Expr)
+	if err != nil {
+		return "", schemamodel.RoleMembershipOptions{}, err
+	}
 	if group == "" {
 		return "", schemamodel.RoleMembershipOptions{}, p.blockError(block, "membership block role must name a role")
 	}
@@ -910,8 +931,12 @@ func (p *parser) parsePermission(block *hclsyntax.Block) error {
 		return p.blockError(block, "permission requires privileges")
 	}
 	target := p.optionalRawExpr(block.Body.Attributes["for"])
+	role, err := p.roleAttribute(block, "to")
+	if err != nil {
+		return err
+	}
 	grant := schemamodel.Grant{
-		Role:       p.roleTargetName(p.optionalRawExpr(block.Body.Attributes["to"])),
+		Role:       role,
 		Privileges: privileges,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -960,8 +985,12 @@ func (p *parser) parseRevoke(block *hclsyntax.Block) error {
 	if len(privileges) == 0 {
 		return p.blockError(block, "revoke requires privileges")
 	}
+	role, err := p.roleAttribute(block, "from")
+	if err != nil {
+		return err
+	}
 	revoked := schemamodel.Grant{
-		Role:       p.roleTargetName(p.optionalRawExpr(block.Body.Attributes["from"])),
+		Role:       role,
 		Privileges: privileges,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -1182,6 +1211,14 @@ func (p *parser) rawListAttr(block *hclsyntax.Block, attrName string) ([]string,
 	}
 	values := make([]string, 0, len(exprs))
 	for _, expr := range exprs {
+		if attrName == "member_of" {
+			member, err := p.roleReference(attr, expr)
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, member)
+			continue
+		}
 		values = append(values, rawIdentifierOrString(p.rawExprNode(expr)))
 	}
 	return values, nil
@@ -1193,17 +1230,19 @@ func (p *parser) rawListAttr(block *hclsyntax.Block, attrName string) ([]string,
 // reason the blocks are separate: a procedure returns nothing.
 func (p *parser) rejectUnsupportedRoutineAttrs(block *hclsyntax.Block, blockType string) error {
 	supported := map[string]bool{
-		"schema":       true,
-		"params":       true,
-		"lang":         true,
-		"return":       blockType == routineBlockFunction,
-		"return_set":   blockType == routineBlockFunction,
-		"return_table": blockType == routineBlockFunction,
-		"security":     true,
-		"volatility":   true,
-		"set":          true,
-		"as":           true,
-		"comment":      true,
+		"schema":        true,
+		"params":        true,
+		"lang":          true,
+		"return":        blockType == routineBlockFunction,
+		"return_set":    blockType == routineBlockFunction,
+		"return_table":  blockType == routineBlockFunction,
+		"security":      true,
+		"volatility":    true,
+		"deterministic": true,
+		"data_access":   true,
+		"set":           true,
+		"as":            true,
+		"comment":       true,
 	}
 	if shape, found := p.owners.Lookup(hclext.RoutineAttributes, blockType); found {
 		for _, attribute := range shape.Block.Attributes {
@@ -1214,11 +1253,14 @@ func (p *parser) rejectUnsupportedRoutineAttrs(block *hclsyntax.Block, blockType
 }
 
 func (p *parser) rejectUnsupportedRoutineArgAttrs(block *hclsyntax.Block, blockType string) error {
+	if attr := block.Body.Attributes["default"]; attr != nil {
+		return p.attributeError(attr, "%s arg default cannot be represented, use params", blockType)
+	}
 	if err := p.rejectNestedBlocks(block, blockType+" arg"); err != nil {
 		return err
 	}
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
-		"type": true,
+		"type": true, "mode": true, "charset": true,
 	}, blockType+" arg")
 }
 
@@ -1261,9 +1303,10 @@ func (p *parser) rejectUnsupportedMaterializedAttrs(block *hclsyntax.Block) erro
 
 func (p *parser) rejectUnsupportedTriggerAttrs(block *hclsyntax.Block) error {
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
-		"on":      true,
-		"for":     true,
-		"foreach": true,
+		"on":       true,
+		"for":      true,
+		"foreach":  true,
+		"precedes": true, "follows": true,
 		"as":      true,
 		"comment": true,
 	}, "trigger")
@@ -1441,20 +1484,32 @@ func traversalPart(step hcl.Traverser) (string, bool) {
 	}
 }
 
-func (p *parser) roleTargetName(raw string) string {
-	if name, ok := p.traversalObjectRefName(raw, "role"); ok {
-		if ref, parsed := tableref.Parse(name); parsed && !ref.Qualified {
-			return ref.Name
+func (p *parser) roleAttribute(block *hclsyntax.Block, name string) (string, error) {
+	attr := block.Body.Attributes[name]
+	if attr == nil {
+		return "", nil
+	}
+	return p.roleReference(attr, attr.Expr)
+}
+
+// A traversal names an object. Treating its source text as an account
+// would grant privileges to a different principal.
+func (p *parser) roleReference(attr *hclsyntax.Attribute, expr hclsyntax.Expression) (string, error) {
+	if value, ok, _ := p.evaluatedText(expr); ok {
+		if _, literal := expr.(*hclsyntax.TemplateExpr); literal || p.mustEvaluate(expr) {
+			return value, nil
 		}
 	}
-	raw = rawIdentifierOrString(raw)
-	if name, ok := strings.CutPrefix(raw, "role."); ok {
-		return name
+	traversal, diags := hcl.AbsTraversalForExpr(expr)
+	if !diags.HasErrors() && len(traversal) == 1 && traversal.RootName() == "PUBLIC" {
+		return "PUBLIC", nil
 	}
-	if name, ok := bracketObjectRefName(raw, "role"); ok {
-		return name
+	if !diags.HasErrors() && len(traversal) == 2 && traversal.RootName() == "role" {
+		if name, ok := traversalPart(traversal[1]); ok {
+			return name, nil
+		}
 	}
-	return raw
+	return "", p.attributeError(attr, "%s requires a string or role reference, got %s", attr.Name, p.rawExprNode(expr))
 }
 
 func rawIdentifierOrString(raw string) string {

@@ -14,6 +14,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
+	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/migration/safety"
 )
@@ -703,6 +705,37 @@ func TestIsAtlasFingerprint(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(atlasschema.IsAtlasFingerprint(tt.fingerprint), qt.Equals, tt.want)
+		})
+	}
+}
+
+func TestHCLPlanMySQLSession(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		sql  []string
+	}{
+		{"escaped apostrophe", []string{`ALTER TABLE t ADD a varchar(20) DEFAULT 'user\'s'`, "ALTER TABLE t ADD b int"}},
+		{"quoted semicolon", []string{`ALTER TABLE t COMMENT "say \"hi; there\""`}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			plan := goldenPlan()
+			plan.Dialect = "mysql"
+			plan.Statements = nil
+			for _, sql := range test.sql {
+				plan.Statements = append(plan.Statements, atlasschema.PlanStatement{SQL: sql})
+			}
+			data, err := atlasschema.MarshalPlanFileHCL(plan)
+			c.Assert(err, qt.IsNil)
+			path := filepath.Join(t.TempDir(), "change.plan.hcl")
+			c.Assert(os.WriteFile(path, data, 0o600), qt.IsNil)
+			read, _, err := readPlanDocument(c, path)
+			c.Assert(err, qt.IsNil)
+			runtime, err := builtin.New()
+			c.Assert(err, qt.IsNil)
+			bound, err := read.ForPlanSession(t.Context(), runtime, catalog.ServerInfo{Dialect: "mysql"})
+			c.Assert(err, qt.IsNil)
+			c.Assert(bound.StatementSQL(), qt.DeepEquals, test.sql)
 		})
 	}
 }

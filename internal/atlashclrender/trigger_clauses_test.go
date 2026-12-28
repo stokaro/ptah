@@ -73,11 +73,11 @@ func TestRender_LeavesOutATriggerItCannotSpell(t *testing.T) {
 			},
 		},
 		{
-			name:    "a trigger function argument",
+			name:    "an argument on a trigger with a body",
 			trigger: schemamodel.Trigger{Event: "UPDATE", ExecuteFunction: "app.audit", FunctionArguments: []string{"x"}},
 			want: atlashclrender.Diagnostic{
 				Severity: atlashclrender.SeverityWarning, Path: `triggers["t"]["trg"]`,
-				Message: "trigger function arguments cannot be represented in HCL schema output",
+				Message: "trigger function arguments require an execute block in HCL schema output",
 			},
 		},
 	}
@@ -109,7 +109,7 @@ func TestRenderInspected_TriggerFunctionBinding(t *testing.T) {
 	db := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "t", StructName: "T"}},
 		Triggers: []schemamodel.Trigger{{
-			Name: "trg", Table: "t", Timing: "AFTER", Event: "INSERT", ExecuteFunction: "app.audit",
+			Name: "trg", Table: "t", Timing: "AFTER", Event: "INSERT", ExecuteFunction: "app.audit", FunctionArguments: []string{"updated_at", "it\x27s", ""},
 		}},
 	}
 	result, err := atlashclrender.RenderInspected(db, "public", atlashclrender.Options{
@@ -122,4 +122,5 @@ func TestRenderInspected_TriggerFunctionBinding(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.Triggers, qt.HasLen, 1)
 	c.Assert(read.Triggers[0].ExecuteFunction, qt.Equals, "app.audit")
+	c.Assert(read.Triggers[0].FunctionArguments, qt.DeepEquals, db.Triggers[0].FunctionArguments)
 }

@@ -1,7 +1,6 @@
 package schemaprep
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -102,7 +101,7 @@ func ColumnCheckNames(
 			names[field.Name] = name
 		case target.constraintNaming == descriptor.ConstraintNamingServerHash:
 			// Without case, as [takenNames] compares names on this server.
-			name := numberedName(DefaultCheckName(table.Name, field.Name), func(candidate string) bool {
+			name := numberedName(DefaultCheckName(table.Name, field.Name), dialect, func(candidate string) bool {
 				return heldWithoutCase(taken, candidate)
 			})
 			taken[name] = struct{}{}
@@ -115,7 +114,12 @@ func ColumnCheckNames(
 			taken[name] = struct{}{}
 			names[field.Name] = name
 		default:
-			names[field.Name] = DefaultCheckName(table.Name, field.Name)
+			name := numberedName(DefaultCheckName(table.Name, field.Name), dialect, func(candidate string) bool {
+				_, used := taken[candidate]
+				return used
+			})
+			taken[name] = struct{}{}
+			names[field.Name] = name
 		}
 	}
 	return names
@@ -183,13 +187,13 @@ func TableCheckConstraints(
 		if _, superseded := spelled[expression]; superseded {
 			continue
 		}
-		name := tableCheckConstraintName(table.Name, ordinal)
+		name := tableCheckConstraintName(table.Name, ordinal, dialect)
 		for {
 			if _, used := taken[name]; !used {
 				break
 			}
 			ordinal++
-			name = tableCheckConstraintName(table.Name, ordinal)
+			name = tableCheckConstraintName(table.Name, ordinal, dialect)
 		}
 		taken[name] = struct{}{}
 		ordinal++
@@ -230,20 +234,27 @@ func declaredCheckExpressions(table schemamodel.Table, declared []schemamodel.Co
 	return spelled
 }
 
-func tableCheckConstraintName(tableName string, ordinal int) string {
-	leaf := tableLeaf(tableName)
-	if ordinal == 0 {
-		return leaf + "_check"
+func tableCheckConstraintName(tableName string, ordinal int, dialect string) string {
+	suffix := ""
+	if ordinal > 0 {
+		suffix = strconv.Itoa(ordinal)
 	}
-	return fmt.Sprintf("%s_check%d", leaf, ordinal)
+	return FitCheckName(tableLeaf(tableName)+"_check", suffix, dialect)
+}
+
+// FitCheckName reserves space for the number before truncating a derived
+// CHECK name. The first entry keeps the server's own truncation, so it
+// still matches a constraint PostgreSQL stored under that spelling.
+func FitCheckName(base, suffix, dialect string) string {
+	return identifierWithSuffix(base, suffix, dialect)
 }
 
 // numberedName answers base, or base followed by 1, 2 and on, the first that
 // taken answers false for.
-func numberedName(base string, taken func(string) bool) string {
-	name := base
+func numberedName(base, dialect string, taken func(string) bool) string {
+	name := FitCheckName(base, "", dialect)
 	for number := 1; taken(name); number++ {
-		name = base + strconv.Itoa(number)
+		name = FitCheckName(base, strconv.Itoa(number), dialect)
 	}
 	return name
 }

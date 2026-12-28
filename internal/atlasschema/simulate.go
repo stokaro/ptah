@@ -117,7 +117,7 @@ type SimulateOptions struct {
 // recreated there; it must have the target plan's operations, in order, and
 // it executes through the same executor the apply uses. See
 // [nativeRehearsal].
-func (p ApplyRuntimePlan) SimulateOnDev(ctx context.Context, opts SimulateOptions) error {
+func (p ApplyRuntimePlan) SimulateOnDev(ctx context.Context, opts SimulateOptions) (resultErr error) {
 	if err := schemaext.RequireRuntime(ctx, p.runtime); err != nil {
 		return err
 	}
@@ -155,13 +155,9 @@ func (p ApplyRuntimePlan) SimulateOnDev(ctx context.Context, opts SimulateOption
 	if err != nil {
 		return err
 	}
-	// Registered before the close so it runs after it: a provisioned container
-	// is removed only once the connection to it is gone.
-	defer dev.release()
-	defer dbschema.CloseAndWarn(dev.conn)
-	// Registered after the close, so it runs before it: the dev database is
-	// handed back with nothing the rehearsal put in it, whether the rehearsal
-	// succeeded or failed.
+	ctx = dev.guarded
+	// Empty the dev database while the connection and realm lock are live.
+	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
 	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err
@@ -199,7 +195,7 @@ func refuseRehearsalAcrossBackslashModes(target, dev catalog.ServerInfo, stateme
 // Failure to clean is reported rather than returned: it must not replace the
 // rehearsal's own verdict, which is what the caller acts on.
 func discardDevRehearsalArtifacts(ctx context.Context, devConn *dbschema.DatabaseConnection, baseline devclean.Baseline) {
-	if devConn == nil {
+	if devConn == nil || !devlock.MayClean(ctx) {
 		return
 	}
 	// A canceled command still returns the dev database empty instead of
@@ -217,9 +213,11 @@ func discardDevRehearsalArtifacts(ctx context.Context, devConn *dbschema.Databas
 // the baseline every reset of it hands to [devclean.Reset], and the release of
 // a container the connection may run in.
 type simulationDev struct {
-	conn     *dbschema.DatabaseConnection
-	baseline devclean.Baseline
-	release  func()
+	guarded        context.Context
+	finish         func(err error) error
+	conn           *dbschema.DatabaseConnection
+	baseline       devclean.Baseline
+	removeDatabase func()
 }
 
 // connectSimulationDev validates the dev database URL against the target and
@@ -232,8 +230,8 @@ type simulationDev struct {
 // disposable is the operator's declaration that the server it names is the
 // run's own, which [devdocker.Resolve] records for the realm decision.
 //
-// The caller owns the returned [simulationDev]: its connection must be closed,
-// and its release called to remove a container this call may have started.
+// Call finish after cleaning the rehearsal schema. It releases the realm
+// lock before closing the session and removing any provisioned container.
 // On an error return nothing is left open or running.
 func connectSimulationDev(
 	ctx context.Context,
@@ -316,44 +314,54 @@ func connectSimulationDev(
 		release()
 		return simulationDev{}, err
 	}
-	if serverDev {
-		dev, err := claimSimulationDevServer(ctx, devConn, strings.TrimSpace(resolved), targetInfo, protected)
-		if err != nil {
+	// A pooler can serve a target under another database name. A whole
+	// server checks for aliases after it checks for user databases so a
+	// dirty target reports the same error as Atlas.
+	if !serverDev {
+		if err := devlock.EnsureDistinct(ctx, devConn, protected...); err != nil {
 			dbschema.CloseAndWarn(devConn)
 			release()
 			return simulationDev{}, err
 		}
-		releaseDev := dev.release
-		dev.release = func() {
-			releaseDev()
-			release()
-		}
-		return dev, nil
 	}
-	// The URL comparisons above cannot see every alias: a connection pooler
-	// can serve the target under another database name. Each server is asked
-	// which database the session selected, and the dev connection is handed
-	// to the caller only when that answer differs. The caller registers the
-	// cleanup of the rehearsal after this returns, so a refusal here leaves
-	// both databases as they were (stokaro/ptah#3769).
-	if err := devlock.EnsureDistinct(ctx, devConn, protected...); err != nil {
-		dbschema.CloseAndWarn(devConn)
-		release()
-		return simulationDev{}, err
-	}
-	// A dev database that holds tables, or other objects the reset drops, was
-	// not left by a rehearsal: each one hands back what it claimed, over the
-	// scope it claimed. The reset before the rehearsal and the cleanup after it
-	// would drop them, so they are refused here, for the same reason and at the same point as the
-	// identity check above. The claim records what the resets keep and which
-	// scope they empty; see [devclean.Reset].
-	baseline, err := devclean.Claim(ctx, devConn)
+	lock, err := devlock.Acquire(ctx, devConn, 0)
 	if err != nil {
 		dbschema.CloseAndWarn(devConn)
 		release()
 		return simulationDev{}, err
 	}
-	return simulationDev{conn: devConn, baseline: baseline, release: release}, nil
+	guarded, settle := lock.Guard(ctx)
+	finish := func(err error) error {
+		err = errors.Join(settle(err), lock.Release())
+		dbschema.CloseAndWarn(devConn)
+		release()
+		return err
+	}
+	// No other rehearsal can change the realm between the emptiness
+	// check, replay and cleanup. Server-wide claims cover any database
+	// the rehearsal creates on that server.
+	dev := simulationDev{conn: devConn}
+	if serverDev {
+		dev, err = claimSimulationDevServer(guarded, devConn, strings.TrimSpace(resolved), targetInfo, protected)
+	} else {
+		dev.baseline, err = devclean.Claim(guarded, devConn)
+	}
+	if err != nil {
+		return simulationDev{}, finish(err)
+	}
+	dev.guarded = guarded
+	dev.finish = finish
+	if dev.removeDatabase != nil {
+		// Close the child database before dropping it. The server
+		// connection owns the lock and stays open through the drop.
+		child, drop := dev.conn, dev.removeDatabase
+		dev.finish = func(err error) error {
+			dbschema.CloseAndWarn(child)
+			drop()
+			return finish(err)
+		}
+	}
+	return dev, nil
 }
 
 // refuseDevURLAliases refuses a dev URL whose text names the target or a

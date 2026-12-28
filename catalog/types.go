@@ -53,6 +53,17 @@ import (
 // NotDescribed records what the read deliberately did not look at, which is a
 // different fact from an object being absent; see that field.
 type Database struct {
+	// GrantDatabase is the selected database for a MySQL ON * grant.
+	GrantDatabase string `json:"grant_database,omitempty"`
+	// LiteralGrantDatabases reports MySQL partial_revokes, which disables
+	// wildcard matching for database-level grants.
+	LiteralGrantDatabases bool `json:"literal_grant_databases,omitempty"`
+
+	// ExtensionRequirements lists the prerequisites of installable extension
+	// versions on this server. These are planning inputs, separate from the
+	// dependencies the installed extensions hold.
+	ExtensionRequirements []schemaext.ExtensionRequirement `json:"-"`
+
 	// ReservedNames preserves provider-owned storage exclusions during comparison.
 	ReservedNames []ReservedName `json:"reserved_names,omitempty"`
 	// FeatureObjects holds individually named feature objects, including table-owned children.
@@ -2223,6 +2234,10 @@ func (v MaterializedView) QualifiedName() string {
 
 // Trigger represents a database trigger read from the database.
 type Trigger struct {
+	// Definer is the account the trigger runs as, in user@host form on
+	// MySQL and MariaDB. Empty means the read did not record it.
+	Definer string `json:"definer,omitempty"`
+
 	// Facets carries typed settings owned by feature providers.
 	Facets  schemaext.Facets `json:"facets,omitzero"`
 	Name    string           `json:"name"`    // Trigger name
@@ -2545,13 +2560,16 @@ type EveryAccountUnread struct {
 
 // Grant represents a privilege grant read from the database.
 type Grant struct {
-	Role       string `json:"role"`                 // Role receiving the privilege; PUBLIC for every role
-	Privilege  string `json:"privilege"`            // Granted privilege, e.g. SELECT or USAGE
-	ObjectType string `json:"object_type"`          // TABLE, SCHEMA, SEQUENCE, FUNCTION, or PROCEDURE
-	Schema     string `json:"schema,omitempty"`     // Schema containing the target object
-	ObjectName string `json:"object_name"`          // Target table, schema, or routine name
-	WithOption bool   `json:"with_option"`          // Whether the grant has WITH GRANT OPTION
-	GrantedBy  string `json:"granted_by,omitempty"` // Grantor role
+	// DatabasePattern records an unescaped database grant whose name
+	// contains a wildcard. A revoke has to name that exact row.
+	DatabasePattern string `json:"database_pattern,omitempty"`
+	Role            string `json:"role"`                 // Role receiving the privilege; PUBLIC for every role
+	Privilege       string `json:"privilege"`            // Granted privilege, e.g. SELECT or USAGE
+	ObjectType      string `json:"object_type"`          // TABLE, SCHEMA, SEQUENCE, FUNCTION, or PROCEDURE
+	Schema          string `json:"schema,omitempty"`     // Schema containing the target object
+	ObjectName      string `json:"object_name"`          // Target table, schema, or routine name
+	WithOption      bool   `json:"with_option"`          // Whether the grant has WITH GRANT OPTION
+	GrantedBy       string `json:"granted_by,omitempty"` // Grantor role
 	// ObjectOwner is the owner observed for this grant's target. It is reading
 	// context: a PostgreSQL read names it to decide which grantor a superuser
 	// can revoke, and a SQL Server read to tell the row a GRANT or a DENY run

@@ -37,10 +37,7 @@ trap 'rm -rf "$tmp_dir"' EXIT
 install_dir="${RUNNER_TEMP:-$tmp_dir}/ptah-action-bin"
 
 install_from_source() {
-	local ref="$version"
-	if [[ "$ref" == "latest" ]]; then
-		ref="master"
-	fi
+	local ref="$1"
 	printf 'No Ptah release asset found for %s; installing from source at %s.\n' "$version" "$ref" >&2
 	GOPROXY=direct GOBIN="$install_dir" go install "ptah.run/cmd/ptah@$ref"
 	chmod +x "$install_dir/ptah"
@@ -61,8 +58,8 @@ if [[ -n "${GITHUB_TOKEN:-}" ]]; then
 	curl_args+=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
 if ! curl "${curl_args[@]}" "$release_url" -o "$tmp_dir/release.json"; then
-	install_from_source
-	exit 0
+	printf 'could not read the Ptah release for %s\n' "$version" >&2
+	exit 1
 fi
 
 # Exit 2 means the release has no archive for this runner, which is the one case
@@ -71,16 +68,20 @@ fi
 # checksum file into a different, unreviewed install.
 selection_status=0
 selection="$(
-	node "$GITHUB_ACTION_PATH/select-asset.js" "$tmp_dir/release.json" "$os" "$arch"
+	node "$GITHUB_ACTION_PATH/select-asset.js" "$tmp_dir/release.json" "$os" "$arch" "$version"
 )" || selection_status=$?
 case "$selection_status" in
 	0) ;;
 	2)
-		install_from_source
+		install_from_source "$selection"
 		exit 0
 		;;
-	*)
+	3)
 		printf 'refusing to install: the release has an archive for %s/%s but no checksums.txt to verify it\n' "$os" "$arch" >&2
+		exit 1
+		;;
+	*)
+		printf 'could not read the Ptah release for %s\n' "$version" >&2
 		exit 1
 		;;
 esac

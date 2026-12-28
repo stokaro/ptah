@@ -71,11 +71,18 @@ function buildComment() {
     `Plan command: exit ${process.env.PTAH_PLAN_EXIT_CODE || "unknown"}.`,
     `Safety command: exit ${process.env.PTAH_SAFETY_EXIT_CODE || "unknown"}.`,
     `Lint command: exit ${process.env.PTAH_LINT_EXIT_CODE || "unknown"}.`,
-    "",
-    details("Migration SQL and safety text", "sql", plan),
-    "",
-    details("Safety JSON", "json", safetyText),
   ];
+
+  if (process.env.PTAH_GENERATE_PATH) {
+    const status = process.env.PTAH_GENERATE_EXIT_CODE || "unknown";
+    lines.push(`Generate command: exit ${status}.`);
+    if (status !== "0") {
+      lines.push("", details("Generate command output", "text", readText(process.env.PTAH_GENERATE_PATH)));
+    }
+  }
+
+  lines.push("", details("Migration SQL and safety text", "sql", plan),
+    "", details("Safety JSON", "json", safetyText));
 
   if (safetyErrorText.trim()) {
     lines.push("", details("Safety command stderr", "text", safetyErrorText));

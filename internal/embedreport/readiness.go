@@ -2,6 +2,7 @@ package embedreport
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -280,7 +281,10 @@ func BuildCutoverPlan(
 	if err != nil {
 		return embedcutover.Plan{}, embedcutover.Observed{}, err
 	}
-	active := ActivePointer(ctx, backend.Store(), physical.Target.Schema, physical.Target.Table)
+	active, different, err := cutoverPredecessor(ctx, backend.Store(), physical)
+	if err != nil {
+		return embedcutover.Plan{}, embedcutover.Observed{}, err
+	}
 	structure, err := backend.ReadStructure(ctx, spec, active)
 	if err != nil {
 		return embedcutover.Plan{}, embedcutover.Observed{}, err
@@ -351,7 +355,7 @@ func BuildCutoverPlan(
 	// executes it later. Supplying two separate reads here would be a second
 	// answer to a question with one.
 	return plan, embedcutover.Observed{
-		ActivePointer: active, ConsistencyWatermark: run.CatchUpWatermark,
+		ActivePointer: active, DifferentEmbedding: different, ConsistencyWatermark: run.CatchUpWatermark,
 		IndexReady:  ready,
 		Permissions: []embedcutover.Permission{embedcutover.PermissionCutover},
 		Now:         now.UTC(),
@@ -456,4 +460,33 @@ func ActivePointer(ctx context.Context, store embedstore.Store, schema, table st
 		return ""
 	}
 	return pointer.Active
+}
+
+// cutoverPredecessor checks the same pointer the store will compare when
+// moving it. Preparation alone cannot enforce this rule: two independent
+// generations can both be ready before either becomes active.
+func cutoverPredecessor(ctx context.Context, store embedstore.Store, next embedgen.Spec) (string, bool, error) {
+	pointer, err := store.Pointer(ctx, next.Target.Schema, next.Target.Table)
+	if errors.Is(err, embedstore.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	active, err := store.Generation(ctx, pointer.Active)
+	if err != nil {
+		return "", false, fmt.Errorf("read active generation %s: %w", pointer.Active, err)
+	}
+	previous, err := embedspec.ParsePublished([]byte(active.SpecDocument), active.Identity, active.SpecDigest)
+	if err != nil {
+		return "", false, fmt.Errorf("check the active embedding on %s: %w", next.Target.Table, err)
+	}
+	// The registry holds the physical source. Resolve the incoming source too
+	// so an omitted schema and an explicit schema can name the same rows.
+	source := previous.Spec.Source
+	different := previous.Spec.Name != next.Name || active.SourceSchema != next.Source.Schema ||
+		active.SourceTable != next.Source.Table || source.Filter != next.Source.Filter ||
+		!slices.Equal(source.KeyFields, next.Source.KeyFields) ||
+		!slices.Equal(source.InputFields, next.Source.InputFields)
+	return pointer.Active, different, nil
 }

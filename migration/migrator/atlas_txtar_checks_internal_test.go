@@ -205,6 +205,8 @@ func TestValidateCheckAssertion_Rejected(t *testing.T) {
 		serverVersion string
 		wantErr       string
 	}{
+		{name: "MySQL 8.0 reads five digits and treats the sixth as SQL", assertion: "/*!500009 SELECT 1 */ SELECT 1", dialect: platform.MySQL, serverVersion: "8.0.46", wantErr: "check assertion must be a read-only SELECT statement"},
+		{name: "MariaDB caps a guard at six digits", assertion: "/*M!1000009 SELECT 1 */ SELECT 1", dialect: platform.MariaDB, serverVersion: "10.11.14-MariaDB", wantErr: "check assertion must be a read-only SELECT statement"},
 		{name: "MySQL executable DELETE", assertion: "/*! DELETE FROM users */ SELECT 1", dialect: platform.MySQL, serverVersion: "8.4.6", wantErr: "check assertion must be a read-only SELECT statement"},
 		{name: "MariaDB executable DELETE", assertion: "/*M! DELETE FROM users */ SELECT 1", dialect: platform.MariaDB, serverVersion: "10.11.14-MariaDB", wantErr: "check assertion must be a read-only SELECT statement"},
 		{name: "MariaDB pre-50700 executable DELETE", assertion: "/*!50699 DELETE FROM users */ SELECT 1", dialect: platform.MariaDB, serverVersion: "10.11.14-MariaDB", wantErr: "check assertion must be a read-only SELECT statement"},

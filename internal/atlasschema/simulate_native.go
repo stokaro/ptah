@@ -55,7 +55,7 @@ func (p ApplyRuntimePlan) hasNativeExecution() bool {
 // reset and given the target's current schema as for a plan of SQL text; the
 // plan is then made again for the dev database and executed there through
 // the same executor the apply uses.
-func (p ApplyRuntimePlan) simulateNativeOnDev(ctx context.Context, opts SimulateOptions) error {
+func (p ApplyRuntimePlan) simulateNativeOnDev(ctx context.Context, opts SimulateOptions) (resultErr error) {
 	if len(opts.Statements) != 0 {
 		return fmt.Errorf("%w: edited SQL cannot stand in for a plan that holds native operations or approved inputs", ptaherr.ErrUnsupportedFeature)
 	}
@@ -75,8 +75,8 @@ func (p ApplyRuntimePlan) simulateNativeOnDev(ctx context.Context, opts Simulate
 	}
 	// The cleanups run in the order a rehearsal of SQL text runs them: the dev
 	// database is emptied, its connection closed, and its server released.
-	defer dev.release()
-	defer dbschema.CloseAndWarn(dev.conn)
+	ctx = dev.guarded
+	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
 	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err

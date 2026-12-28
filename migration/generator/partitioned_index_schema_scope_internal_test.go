@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 )
 
@@ -237,4 +238,26 @@ func runConcurrentIndexSelectors(
 		DiffPolicy{ConcurrentIndexDrop: true},
 	)
 	return out
+}
+
+func TestConcurrentBuildDoesNotFollowItsForeignKey(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{Tables: []catalog.Table{{Name: "p", EstimatedRows: 100}}}
+	desired := &schemamodel.Database{
+		Tables:      []schemamodel.Table{{Name: "p", StructName: "P"}, {Name: "c", StructName: "C"}},
+		Constraints: []schemamodel.Constraint{{Table: "c", StructName: "C", Name: "c_fk", Type: "FOREIGN KEY", Columns: []string{"pcode"}, ForeignTable: "p", ForeignColumn: "code"}},
+	}
+	diff := &difftypes.SchemaDiff{
+		TablesAdded: difftypes.TableChanges{{Name: "c", Table: desired.Tables[1]}},
+		IndexesAdded: difftypes.IndexChanges{
+			{TableName: "p", Index: schemamodel.Index{Name: "p_code", Unique: true, Fields: []string{"code"}}},
+			{TableName: "p", Index: schemamodel.Index{Name: "p_other", Unique: true, Fields: []string{"other"}}},
+		},
+	}
+	info := catalog.ServerInfo{Dialect: "postgres", Capabilities: capability.ForDialect("postgres")}
+	refs, err := concurrentIndexCreateRefs(diff, desired, current, info, ConcurrentIndexAutomatic)
+	c.Assert(err, qt.IsNil)
+	c.Assert(refs, qt.DeepEquals, []difftypes.IndexRef{{TableName: "p", Name: "p_other"}})
+	_, err = concurrentIndexCreateRefs(diff, desired, current, info, ConcurrentIndexAll)
+	c.Assert(err, qt.ErrorMatches, `.*p_code.*foreign key.*`)
 }

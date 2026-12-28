@@ -176,6 +176,15 @@ error: error running migrations: failed to apply migration 5: failed to execute 
 SQL: INSERT INTO missing_table (id) VALUES (1)
 ```
 
+For a pending checkpoint, `ptah migrations status` checks the writer's
+`--migration-lock-name` without waiting. A held lock gives JSON state
+`running` and `running_revision`. An unavailable check gives `unconfirmed`
+and `unconfirmed_revision`. In either case check the runner before repair.
+
+After a failed PostgreSQL commit reply, Ptah reads the revision under lock
+outside the transaction. An applied row confirms success. If the read fails,
+Ptah reports an unknown outcome and preserves the revision.
+
 `ptah migrations status` names the dirty version, how far it got, and the
 failing statement:
 
@@ -305,24 +314,31 @@ have committed. Inspect the database before you change the revision row. Ptah re
 `--resume-from` without `--force` while the unknown-outcome marker is present,
 because a replay could repeat committed SQL.
 
-Fix the migration file (it is unapplied, so `edit` applies), re-hash, and
-repair. On a `direction=up` row, `--resume-from` executes the remaining up
-statements — here starting at the second — before marking the migration
-applied. Before any resume skips committed statements, Ptah verifies their
-source prefix. Editing the unapplied suffix is allowed, and a changed prefix is
-refused. Where the row has no hash of the prefix and the file changed, compare the
-statements that the row counts with the ones that ran, and add `--force`. Resumed SQL marks and counts each
-statement as the original `no_transaction` run does, so a second failure records its absolute progress instead
-of replaying statements that already committed.
+Edit the unapplied suffix, re-hash, and repair. For `direction=up`,
+`--resume-from` runs the remaining up statements before marking the
+migration applied. Ptah verifies the committed prefix and rejects changes.
+If the file changed and the row lacks a prefix hash, compare the counted
+statements with what ran before adding `--force`. Each resumed statement
+records its absolute position, so a second failure keeps the full count.
 
-The resumed SQL runs on one fresh pinned database session. Ptah replays
-recognized session-control statements such as `SET search_path` from the
-verified committed prefix before it runs the unapplied suffix; recognized
-durable DDL and DML remain skipped. It refuses a resume when the prefix created a temporary object, or when a
-statement of it may have set session state that Ptah cannot restore, as a `CALL`
-can. A `CALL` that failed and that you resume after is not one of them: its work
-is done, and only a statement whose own text sets session state is refused. After
-such a refusal, run the rest of the file yourself and record it with `--force`.
+On a fresh pinned session, Ptah replays recognized session controls such as
+`SET search_path` from the verified prefix. It skips durable DDL and DML.
+Temporary objects and session effects Ptah cannot restore block a resume.
+This includes a committed `CALL` that may set session state, but excludes a
+failed `CALL` you resume past. If Ptah refuses, finish the file yourself
+and record it with `--force`.
+
+On MySQL and MariaDB, Ptah refuses a resume that would read
+`LAST_INSERT_ID()`, `ROW_COUNT()`, or `FOUND_ROWS()` from another session.
+It also refuses a committed statement that writes a user variable outside
+`SET`, such as `INSERT INTO parent(id) VALUES (@pid := 42)`. Replaying a
+prior `SET @pid = 1` would restore the wrong key. Ptah can replay `SET`
+with a literal or a copy of a system setting. It refuses to recompute a
+user variable from an expression in the committed prefix.
+
+Both revision layouts store checkpoints in `LONGTEXT` on these engines.
+If `error` or `error_stmt` is narrower, initialization requires permission
+to widen those columns. A dry run leaves the table unchanged.
 
 Repair also refuses a migration whose selected recovery body contains
 top-level transaction-control statements. Recovery executes resumed SQL as

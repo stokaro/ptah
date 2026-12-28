@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -49,6 +50,7 @@ const (
 )
 
 type options struct {
+	configPath, atlasEnv string
 	migrationsDir        string
 	shadowDB             string
 	replay               dbcli.ReplayFlags
@@ -106,6 +108,9 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.description, descriptionFlag, "checkpoint", "Checkpoint description used in the file name")
 	flags.StringVar(&opts.version, versionFlag, "", "Checkpoint version; defaults to one above the newest migration")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Print the checkpoint SQL instead of writing files")
+	dbcli.RegisterConfigFlag(flags, &opts.configPath)
+	dbcli.RegisterProjectEnvFlag(flags)
+	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatPtah), "Migration directory format")
 	flags.StringVar(&opts.qualifier, qualifierFlag, "", "Qualify every object in the checkpoint with a custom schema qualifier (single-schema checkpoints only)")
 	flags.BoolVar(&opts.edit, editFlag, false, "Open the written checkpoint files in an editor before reporting them (the directory checksum is refreshed afterwards)")
@@ -128,6 +133,12 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 	if err := opts.replay.Attach(cmd); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	project, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	if err != nil {
+		return err
+	}
+	opts.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, project.StringValue(projectconfig.StringEnvName))
+	opts.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, opts.dirFormat, project.StringValue(projectconfig.StringMigrationFormat))
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 	integrityPolicy, err := migrationintegrity.Resolve()
@@ -239,7 +250,7 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 		Dialect:              opts.dialect,
 		DataTables:           opts.dataTables,
 		Schemas:              schemas,
-		ProviderOptions:      []migrator.FSProviderOption{migrator.WithMigrationDirFormat(dirFormat)},
+		ProviderOptions:      []migrator.FSProviderOption{migrator.WithMigrationDirFormat(dirFormat), migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv})},
 		ConnectTimeout:       connectTimeout,
 		MigrationLockTimeout: migrationLockTimeout,
 		SchemaQualifier:      opts.qualifier,

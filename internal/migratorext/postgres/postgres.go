@@ -37,6 +37,7 @@ import (
 func Postgres() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.Postgres}
+	services.CommitWitness = true
 	services.Indexes = postgresIndexGuard
 	services.OwnTransactions = filetx.ReadUnwrapped
 	services.RollbackResidue = rollbackResidue{}

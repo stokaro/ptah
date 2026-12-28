@@ -17,8 +17,8 @@ import (
 // plainTable and versionedTable are rows of the table list a MariaDB server
 // answers: the ordinary table plain and the system-versioned table sv.
 var (
-	plainTable     = []driver.Value{"plain", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", ""}
-	versionedTable = []driver.Value{"sv", "SYSTEM VERSIONED", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", ""}
+	plainTable     = []driver.Value{"plain", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", "", ""}
+	versionedTable = []driver.Value{"sv", "SYSTEM VERSIONED", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", "", ""}
 )
 
 // readVersioned reads, under ctx, a fake MariaDB server whose selected
@@ -33,7 +33,7 @@ func readVersioned(c *qt.C, ctx context.Context, tables ...[]driver.Value) error
 			return dbtest.QueryResult{Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{dbtest.MariaDBVersion}}}, nil
 		case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 			return dbtest.QueryResult{
-				Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"},
+				Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "DEFAULT_ENGINE", "CREATE_OPTIONS"},
 				Rows:    tables,
 			}, nil
 		case strings.Contains(query, "FROM information_schema.STATISTICS s"):

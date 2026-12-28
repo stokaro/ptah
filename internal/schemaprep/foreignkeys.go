@@ -382,14 +382,14 @@ func allocateForeignKeyName(
 		return candidate
 	}
 	suffix := foreignKeyNameHashSuffix(base, identity)
-	candidate = foreignKeyNameWithSuffix(base, suffix, targetPlatform)
+	candidate = identifierWithSuffix(base, suffix, targetPlatform)
 	for ordinal := 2; ; ordinal++ {
 		reservationKey = foreignKeyNameReservationKey(candidate, targetPlatform)
 		if _, conflict := allocated[reservationKey]; !conflict {
 			allocated[reservationKey] = struct{}{}
 			return candidate
 		}
-		candidate = foreignKeyNameWithSuffix(base, suffix+fmt.Sprintf("_%d", ordinal), targetPlatform)
+		candidate = identifierWithSuffix(base, suffix+fmt.Sprintf("_%d", ordinal), targetPlatform)
 	}
 }
 
@@ -407,7 +407,7 @@ func generatedForeignKeyName(base, identity, targetPlatform string) string {
 	if foreignKeyNameFits(base, targetPlatform) {
 		return base
 	}
-	return foreignKeyNameWithSuffix(base, foreignKeyNameHashSuffix(base, identity), targetPlatform)
+	return identifierWithSuffix(base, foreignKeyNameHashSuffix(base, identity), targetPlatform)
 }
 
 func foreignKeyNameHashSuffix(base, identity string) string {
@@ -430,9 +430,9 @@ func foreignKeyNameFits(name, targetPlatform string) bool {
 	}
 }
 
-// foreignKeyNameWithSuffix appends suffix to base, truncating base so the
+// identifierWithSuffix appends suffix to base, truncating base so the
 // result is within targetPlatform's identifier limit.
-func foreignKeyNameWithSuffix(base, suffix, targetPlatform string) string {
+func identifierWithSuffix(base, suffix, targetPlatform string) string {
 	limit := describe(targetPlatform).identifiers
 	switch limit.Unit {
 	case "bytes":

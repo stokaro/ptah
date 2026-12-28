@@ -178,6 +178,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"Postgres13":     capability.Postgres13(),
 		"ClickHouse24":   capability.ClickHouse24(),
 		"ClickHouse2510": capability.ClickHouse2510(),
+		"ClickHouse266":  capability.ClickHouse266(),
 		"SQLite3":        capability.SQLite3(),
 		"CockroachDB23":  capability.CockroachDB23(),
 		"CockroachDB25":  capability.CockroachDB25(),
@@ -657,7 +658,7 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 			"postgres", "PostgreSQL 15.12-YB-2027.1.0.0-b0 on x86_64-pc-linux-gnu",
 			capability.YugabyteDB25(), false, true, "2026.1",
 		},
-		// ClickHouse HAS a ladder now, of one step at 24.11. 25.3 is above the
+		// The ClickHouse ladder starts at 24.11. The 25.3 line is above the
 		// step and below the newest measured line, so it climbs to the upper
 		// arm, is not attributable to a declared line (25.3 is not one), and is
 		// not saturated either.
@@ -667,10 +668,10 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// blind replace when one of them moves corrupts the other
 		// (stokaro/ptah#2802).
 		{"clickhouse between the two steps, on no declared line", "clickhouse", "25.3.1.100", capability.ClickHouse2411(), false, false, capabilityline.ClickHouse2612},
-		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
-		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
-		{"clickhouse three measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
-		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse2510(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse on a measured line below the newest", "clickhouse", capabilityline.ClickHouse267 + ".3.19", capability.ClickHouse266(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse on a nearer measured line below the newest", "clickhouse", capabilityline.ClickHouse268 + ".2.7", capability.ClickHouse266(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse three measured lines below the newest", "clickhouse", capabilityline.ClickHouse269 + ".1.1629", capability.ClickHouse266(), true, false, capabilityline.ClickHouse2612},
+		{"clickhouse two measured lines below the newest", "clickhouse", capabilityline.ClickHouse2610 + ".3.7", capability.ClickHouse266(), true, false, capabilityline.ClickHouse2612},
 		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
 		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2612 + ".4.14", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
 		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2611(), false, true, capabilityline.ClickHouse2612},
@@ -1109,7 +1110,7 @@ func TestBannerPlatform(t *testing.T) {
 // The two "on another dialect" rows are the ones with teeth. The two rows on
 // each product's own dialect are the control: adding a token must not change
 // the answer a matching pair already got.
-// ClickHouse has a ladder of three steps. CHECK GRANT is a statement on
+// ClickHouse resolves MODIFY REFRESH dependencies from 26.6. CHECK GRANT is a statement on
 // 26.7.3.19 and a syntax error on 24.10.4.191 -- measured on both live servers
 // (stokaro/ptah#916) -- a table that stores the null-safe comparison takes
 // rows on 25.10.7 and refuses every row on 25.9.7, and a sorting key over
@@ -1143,15 +1144,25 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 		{
 			name:    "a line above the second step",
 			version: "26.7.3.19",
+			want:    capability.ClickHouse266(),
+		},
+		{
+			name:    "MODIFY REFRESH stores a bare dependency",
+			version: "26.5.7.64",
 			want:    capability.ClickHouse2510(),
 		},
 		{
-			name:    "the last release line below the third step",
+			name:    "MODIFY REFRESH resolves an unqualified dependency",
+			version: "26.6.8.7",
+			want:    capability.ClickHouse266(),
+		},
+		{
+			name:    "a dependency resolves but a quoted not loses its quotes",
 			version: "26.10.23.6",
-			want:    capability.ClickHouse2510(),
+			want:    capability.ClickHouse266(),
 		},
 		{
-			name:    "the third step itself",
+			name:    "a stored expression keeps a quoted not",
 			version: "26.11.9.22",
 			want:    capability.ClickHouse2611(),
 		},
@@ -1169,7 +1180,7 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 			// prints and what the probe reads.
 			name:    "a banner naming the product and the version",
 			version: clickHouseVersionFull,
-			want:    capability.ClickHouse2510(),
+			want:    capability.ClickHouse266(),
 		},
 	}
 
@@ -1184,6 +1195,8 @@ func TestResolveServerVersion_ClickHouseLadder(t *testing.T) {
 				qt.Equals, tt.want.Has(capability.CheckGrantStatement))
 			c.Assert(resolution.Capabilities.Has(capability.StoredNullSafeComparison),
 				qt.Equals, tt.want.Has(capability.StoredNullSafeComparison))
+			c.Assert(resolution.Capabilities.Has(capability.RefreshDependencyDatabase),
+				qt.Equals, tt.want.Has(capability.RefreshDependencyDatabase))
 			c.Assert(resolution.Capabilities.Has(capability.StoredQuotedNot),
 				qt.Equals, tt.want.Has(capability.StoredQuotedNot))
 		})
@@ -1199,7 +1212,7 @@ func TestResolveServerVersion_ClickHouseBannerOverridesTheDeclaredDialect(t *tes
 	resolution := capability.ResolveServerVersion(platform.MySQL, clickHouseBinaryBanner)
 
 	c.Assert(resolution.ResolvedDialect, qt.Equals, platform.ClickHouse)
-	c.Assert(resolution.Capabilities, qt.DeepEquals, capability.ClickHouse2510())
+	c.Assert(resolution.Capabilities, qt.DeepEquals, capability.ClickHouse266())
 }
 
 func TestResolveServerVersionSQLServerBannersAnswerFromTheProductTheyName(t *testing.T) {

@@ -606,7 +606,10 @@ func excludeGenerated(
 	var removedKeys map[string]map[string]bool
 	filtered.Tables, removedKeys = state.excludeGeneratedPrimaryKeys(filtered.Tables, filtered.Fields)
 	tableByStruct := generatedTableByStruct(filtered.Tables)
-	filtered.Fields = state.filterGeneratedFields(tableByStruct, filtered.Fields, removedKeys)
+	// Resolve names with every declaration still present so an exclusion
+	// cannot change the name another constraint would have received.
+	named := schemaprep.AssignDefaultConstraintNames(schema, dialect)
+	filtered.Fields = state.filterGeneratedFields(tableByStruct, filtered.Fields, named.Fields, removedKeys)
 	state.excludeGeneratedColumnSequences(schema.Tables, schema.Fields)
 	filtered.Tables = state.stripGeneratedTableColumnReferences(filtered.Tables)
 	state.noteOwnedObjectSelectors(filtered.FeatureObjects)
@@ -2020,11 +2023,11 @@ func (s *exclusionState) noteGeneratedColumn(structName, column string) {
 // selector named; see [exclusionState.leaveKey].
 func (s *exclusionState) filterGeneratedFields(
 	tables map[string]schemamodel.Table,
-	fields []schemamodel.Field,
+	fields, named []schemamodel.Field,
 	removedKeys map[string]map[string]bool,
 ) []schemamodel.Field {
 	result := make([]schemamodel.Field, 0, len(fields))
-	for _, field := range fields {
+	for i, field := range fields {
 		table, ok := tables[field.StructName]
 		if !ok {
 			s.noteGeneratedColumn(field.StructName, field.Name)
@@ -2040,6 +2043,7 @@ func (s *exclusionState) filterGeneratedFields(
 			}
 			continue
 		}
+		field = s.filterInlineConstraints(table, field, named[i])
 		if s.generatedForeignTableExcluded(table.Schema, field.Foreign) {
 			field = stripGeneratedFieldForeignKey(field)
 		}
@@ -2067,6 +2071,34 @@ func (s *exclusionState) filterGeneratedFields(
 		}
 	}
 	return result
+}
+
+func (s *exclusionState) filterInlineConstraints(table schemamodel.Table, field, named schemamodel.Field) schemamodel.Field {
+	if field.Check != "" && s.inlineConstraintExcluded(table, field.Name, "CHECK", named) {
+		field.Check, field.CheckName = "", ""
+		field.CheckNameDerived, field.CheckNotEnforced = false, false
+	}
+	if field.Foreign != "" && s.inlineConstraintExcluded(table, field.Name, "FOREIGN KEY", named) {
+		field = stripGeneratedFieldForeignKey(field)
+	}
+	return field
+}
+
+// Ptah may assign a portable name to an unnamed constraint. PostgreSQL
+// also has its own names for constraints created directly from SQL.
+func (s *exclusionState) inlineConstraintExcluded(table schemamodel.Table, column, kind string, named schemamodel.Field) bool {
+	name, derived, label := named.CheckName, named.CheckNameDerived, "check"
+	if kind == "FOREIGN KEY" {
+		name, derived, label = named.ForeignKeyName, named.ForeignKeyNameDerived, "fkey"
+	}
+	candidates := s.childNameCandidates(table.Schema, table.Name, name)
+	if postgresChecks.Get(s.dialect) && (derived || name == "") {
+		server := pgname.Constraint(table.Name, []string{column}, label, nil)
+		if server != name {
+			candidates = append(candidates, s.childNameCandidates(table.Schema, table.Name, server)...)
+		}
+	}
+	return s.matchesAny(constraintTypes(kind), candidates...)
 }
 
 var postgresChecks = descriptortable.New(func(d descriptor.Dialect) bool {
@@ -2806,6 +2838,7 @@ func (s *exclusionState) generatedForeignColumnsExcluded(localSchema, reference 
 func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
 	field.Foreign = ""
 	field.ForeignKeyName = ""
+	field.ForeignKeyNameDerived = false
 	field.OnDelete = ""
 	field.OnUpdate = ""
 	return field
@@ -2813,15 +2846,16 @@ func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
 
 func cloneDatabase(schema *catalog.Database) *catalog.Database {
 	return &catalog.Database{
-		ReservedNames:   slices.Clone(schema.ReservedNames),
-		FeatureObjects:  schema.FeatureObjects,
-		FeatureCoverage: schema.FeatureCoverage,
-		Schemas:         slices.Clone(schema.Schemas),
-		Tables:          slices.Clone(schema.Tables),
-		Enums:           slices.Clone(schema.Enums),
-		Indexes:         slices.Clone(schema.Indexes),
-		Constraints:     slices.Clone(schema.Constraints),
-		Functions:       slices.Clone(schema.Functions),
+		ExtensionRequirements: slices.Clone(schema.ExtensionRequirements),
+		ReservedNames:         slices.Clone(schema.ReservedNames),
+		FeatureObjects:        schema.FeatureObjects,
+		FeatureCoverage:       schema.FeatureCoverage,
+		Schemas:               slices.Clone(schema.Schemas),
+		Tables:                slices.Clone(schema.Tables),
+		Enums:                 slices.Clone(schema.Enums),
+		Indexes:               slices.Clone(schema.Indexes),
+		Constraints:           slices.Clone(schema.Constraints),
+		Functions:             slices.Clone(schema.Functions),
 		// What the database records that an object needs does not change
 		// with what a filter keeps: a table the filter keeps still needs
 		// the function an excluded index calls.
@@ -2890,6 +2924,8 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// the comparison reads a declared utf8 through it.
 		CharsetDefaultCollations: maps.Clone(schema.CharsetDefaultCollations),
 		CharsetAliases:           maps.Clone(schema.CharsetAliases),
+		GrantDatabase:            schema.GrantDatabase,
+		LiteralGrantDatabases:    schema.LiteralGrantDatabases,
 		ConnectedRole:            schema.ConnectedRole,
 		ConnectedDatabase:        schema.ConnectedDatabase,
 		ConnectedRoleSuperuser:   schema.ConnectedRoleSuperuser,

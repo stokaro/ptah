@@ -794,6 +794,12 @@ its ordinary read. Unknown state stays unknown. Observations grant no write
 authority: validate the entire generated baseline against its execution scope
 before applying any statement.
 
+`BeginTx` uses the pinned session, including its restrictions on untrusted
+SQL. `WithExecutor` borrows the caller's pool. Closing the copy leaves the
+pool open. To support reads inside a transaction, an executor wrapper must
+expose `SchemaQueryRunner() dbschema.SchemaQueryRunner` bound to that
+transaction. Otherwise SQL and schema reads on the copy fail.
+
 `dbschema.DatabaseConnection.WithSession` pins one physical database session
 for the duration of a callback and rebinds the dialect reader, writer, and SQL
 runner to that session. Use it for cleanup, replay, and inspection workflows

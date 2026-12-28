@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/precedence"
@@ -559,6 +560,11 @@ func columnsWithDesiredTypes(
 			generatedNotNullName(dialect, ctx.table, genCol.Name)),
 	}
 
+	heldUpdate, wantedUpdate := updateExpression(dbCol.Facets, dialect), updateExpression(genCol.Facets, dialect)
+	if heldUpdate != wantedUpdate {
+		colDiff.Changes["on_update"] = heldUpdate + " -> " + wantedUpdate
+	}
+
 	dbRawType := dbCol.RawType()
 
 	// The default comparison below asks what CATEGORY each side's type is, so it
@@ -620,6 +626,7 @@ func columnsWithDesiredTypes(
 	if change := identityChange(genCol, dbCol, dialect); change != "" {
 		colDiff.Changes["identity"] = change
 	}
+	applyIdentityOptions(&colDiff, declared, dbCol, dialect)
 
 	// Compare primary key
 	genPrimary := genCol.Primary
@@ -2951,4 +2958,34 @@ func applyDefaultNameChange(changes map[string]string, genCol schemamodel.Field,
 		return
 	}
 	changes["default_name"] = dbCol.DefaultConstraintName + " -> " + declared
+}
+
+// updateExpression lets a target describe its automatic update clause.
+// The ordinary column change carries the full declaration to MODIFY COLUMN.
+func updateExpression(facets schemaext.Facets, dialect string) string {
+	values, err := facets.Values()
+	if err != nil {
+		return ""
+	} // The facet owner rejects invalid values.
+	for _, v := range values {
+		if source, ok := v.(interface{ UpdateExpression(string) string }); ok {
+			return source.UpdateExpression(dialect)
+		}
+	}
+	return ""
+}
+
+func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
+	if comparisonOf(dialect).IdentitySequenceOptions && genCol.IdentityGeneration != "" && dbCol.IdentityGeneration != "" {
+		held, heldErr := pgidentity.Parse(dbCol.RawType(), dbCol.IdentityOptions, dbCol.IdentityStart, dbCol.IdentityIncrement)
+		desired, desiredErr := pgidentity.Parse(genCol.Type, genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
+		switch {
+		case heldErr != nil || desiredErr != nil:
+			if dbCol.IdentityOptions != genCol.IdentityOptions {
+				colDiff.Changes["identity_options"] = cmp.Or(dbCol.IdentityOptions, held.String()) + " -> " + genCol.IdentityOptions
+			}
+		case held != desired:
+			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
+		}
+	}
 }

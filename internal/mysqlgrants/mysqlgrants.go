@@ -113,15 +113,15 @@ func (p Privileges) union(other Privileges) Privileges {
 }
 
 func (p Privileges) intersect(other Privileges) Privileges {
-	switch {
-	case p.all:
-		return other
-	case other.all:
-		return p
+	// ALL covers every privilege except the grant option. Iterate the
+	// explicit set and require that option on both sides.
+	explicit, peer := p, other
+	if p.all {
+		explicit, peer = other, p
 	}
-	common := Privileges{named: make(map[string]struct{}, len(p.named))}
-	for name := range p.named {
-		if _, held := other.named[name]; held {
+	common := Privileges{all: p.all && other.all, named: make(map[string]struct{}, len(explicit.named))}
+	for name := range explicit.named {
+		if _, held := peer.named[name]; held || (peer.all && name != grantOption) {
 			common.named[name] = struct{}{}
 		}
 	}
@@ -636,4 +636,20 @@ func (s *lineScanner) scope(parsed *row) bool {
 		parsed.level, parsed.database, parsed.table = levelTable, first, second
 	}
 	return true
+}
+
+// DatabasePattern spells one literal database in a database-level GRANT.
+// Backticks quote identifiers but do not neutralize LIKE metacharacters.
+func DatabasePattern(name string) string {
+	return strings.NewReplacer(`\`, `\\`, "_", `\_`, "%", `\%`).Replace(name)
+}
+
+// LiteralDatabaseNames reports whether the session treats database grant
+// names as literal identifiers under partial_revokes.
+func (g Grants) LiteralDatabaseNames() bool { return g.options.LiteralDatabaseNames }
+
+// LiteralDatabaseName decodes the escapes DatabasePattern adds to a
+// database grant. Unescaped characters name the requested database.
+func LiteralDatabaseName(pattern string) string {
+	return strings.NewReplacer(`\\`, `\`, `\_`, "_", `\%`, "%").Replace(pattern)
 }

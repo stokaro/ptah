@@ -45,5 +45,5 @@ func scopeComparison(desired *schemamodel.Database, current *catalog.Database, t
 	if err != nil {
 		return nil, nil, err
 	}
-	return scoped, suppressScopedAway(current, omitted, target.Name(), semantics.Normalize(target.Name())), nil
+	return scoped, suppressScopedAway(current, desired, omitted, target, semantics.Normalize(target.Name())), nil
 }

@@ -79,6 +79,8 @@ type Options struct {
 	// the Ptah directory format (not the migrator's own "auto" default), so a
 	// direct caller that wants format auto-detection must set it explicitly.
 	DirFormat migrationfile.DirFormat
+	// AtlasEnv is the .Env value for Atlas SQL template migrations.
+	AtlasEnv string
 	// RevisionsSchema places the revision table a migrate_to step writes in a
 	// named schema instead of the connection's default one. It matters when the
 	// throwaway database already holds a revision table the run must not touch,
@@ -539,6 +541,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 			migrationsDir:   opts.MigrationsDir,
 			migrationsFS:    opts.MigrationsFS,
 			dirFormat:       dirFormat,
+			atlasEnv:        opts.AtlasEnv,
 			desiredSchema:   desiredSchema,
 			seedDir:         opts.SeedDir,
 			revisionsSchema: opts.RevisionsSchema,
@@ -802,6 +805,7 @@ type runner struct {
 	migrationsDir   string
 	migrationsFS    fs.FS
 	dirFormat       migrationfile.DirFormat
+	atlasEnv        string
 	desiredSchema   *schemamodel.Database
 	seedDir         string
 	// externalTimeout bounds one external step. Zero selects
@@ -1094,6 +1098,7 @@ func (r *runner) newMigrator() (*migrator.Migrator, error) {
 		fsys = os.DirFS(r.migrationsDir)
 	}
 	provider, err := migrator.NewFSMigrationProvider(fsys,
+		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: r.atlasEnv}),
 		migrator.WithMigrationDirFormat(r.dirFormat), migrator.WithMigrationFormats(migrator.MigrationFormatsOf(r.conn)...),
 	)
 	if err != nil {

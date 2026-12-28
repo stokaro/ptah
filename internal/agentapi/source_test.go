@@ -175,3 +175,19 @@ func denyEverySchemaCapability() []agentpolicy.Rule {
 	}
 	return rules
 }
+
+func TestSchemaSource_LinkedDirectoryMembersAreRefused(t *testing.T) {
+	for _, tool := range schemaCalls() {
+		for _, ext := range []string{".sql", ".hcl"} {
+			t.Run(tool.name+ext, func(t *testing.T) {
+				c := qt.New(t)
+				permitted := c.TempDir()
+				outside := filepath.Join(c.TempDir(), "schema"+ext)
+				c.Assert(os.WriteFile(outside, []byte("unread"), 0o600), qt.IsNil)
+				c.Assert(os.Symlink(outside, filepath.Join(permitted, "linked"+ext)), qt.IsNil)
+				err := tool.call(openSession(c, permitted), agentapi.SchemaSource{SchemaFiles: []string{permitted}})
+				c.Assert(err, qt.ErrorIs, agentapi.ErrSourceOutsideScope)
+			})
+		}
+	}
+}

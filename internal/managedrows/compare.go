@@ -154,6 +154,7 @@ func Compare(
 	// A caller whose catalog answers for the database compares against no live
 	// rows wherever that catalog has nothing to read: every declared row is an
 	// insert then, and a read would fail rather than answer.
+	references, columnTypes := declarationShape(req.Desired, declaration)
 	desired := req.Set.Rows
 	var live []map[string]any
 	if !req.CatalogIsComplete || liveTableCarriesTheKeys(liveTable, declaration.Keys, names) {
@@ -164,6 +165,11 @@ func Compare(
 			return nil, err
 		}
 		desired = narrowed
+		// Deletions still need the parent, even if the remaining rows
+		// declare only the key or the declaration empties the table.
+		if req.Intent == Plan && liveTable != nil && len(references) > 0 {
+			columns = appendReferenceColumns(columns, ProjectOntoLive(references, liveTable, names))
+		}
 		live, err = dbschema.ReadKeyedTableRows(ctx, conn, declaration.Schema, declaration.Table, columns, declaration.Keys)
 		if err != nil {
 			return nil, fmt.Errorf("read declared rows of %s: %w", qualified, err)
@@ -176,7 +182,6 @@ func Compare(
 		}
 	}
 
-	references, columnTypes := declarationShape(req.Desired, declaration)
 	if req.Data.Rows != nil {
 		typed, err := req.Data.Rows.TypeRows(ctx, dataext.RowsRequest{
 			Capabilities: conn.Info().Capabilities, Schema: declaration.Schema, Table: declaration.Table,
@@ -187,8 +192,13 @@ func Compare(
 		}
 		columnTypes, desired, live = typed.ColumnTypes, typed.Desired, typed.Live
 	}
+	var shape writeShape
+	if req.Intent != Report {
+		shape = declaredWriteShape(req.Desired, declaration, liveTable, conn.Info().Dialect)
+		shape.resolveUniqueNames(req.Live, liveTable)
+	}
 	diff, err := datadiff.ComputeWithOptions(declaration.Schema, declaration.Table, declaration.Keys, desired, live,
-		datadiff.ComputeOptions{Dialect: conn.Info().Dialect, ColumnTypes: columnTypes})
+		datadiff.ComputeOptions{Dialect: conn.Info().Dialect, ColumnTypes: columnTypes, UniqueColumns: shape.unique})
 	if err != nil {
 		return nil, fmt.Errorf("compare declared rows of %s from %s: %w", qualified, strings.Join(req.Set.Sources, ", "), err)
 	}
@@ -196,6 +206,7 @@ func Compare(
 	// reference a row of its own table -- a category tree, an org chart -- and
 	// that order is inside one table, so it is decided here: parents first to
 	// write, children first to remove (stokaro/ptah#3266).
+	diff.IdentityColumns = shape.identities
 	diff.Inserts = dataorder.Rows(diff.Inserts, declaration.Keys, references)
 	diff.Deletes = dataorder.Rows(diff.Deletes, declaration.Keys, references)
 	slices.Reverse(diff.Deletes)
@@ -305,4 +316,108 @@ func declarationShape(
 	}
 	table := desired.Tables[rank]
 	return dataorder.SelfReferences(desired, table), dataorder.ColumnTypes(desired, table)
+}
+
+type writeShape struct {
+	identities []string
+	unique     map[string][]string
+}
+
+func declaredWriteShape(desired *schemamodel.Database, declaration schemamodel.ManagedData, live *catalog.Table, dialect string) writeShape {
+	shape := writeShape{unique: make(map[string][]string)}
+	remember := func(column catalog.Column) {
+		if rejectsExplicitInsert(dialect, column) && !slices.Contains(shape.identities, column.Name) {
+			shape.identities = append(shape.identities, column.Name)
+		}
+	}
+	if live != nil {
+		for _, column := range live.Columns {
+			remember(column)
+		}
+	}
+	if desired == nil {
+		return shape
+	}
+	rank := dataorder.New(desired).Rank(declaration.Schema, declaration.Table)
+	if rank == dataorder.Unknown {
+		return shape
+	}
+	table := desired.Tables[rank]
+	for _, field := range desired.Fields {
+		if field.StructName != table.StructName {
+			continue
+		}
+		remember(catalog.Column{Name: field.Name, IdentityGeneration: field.IdentityGeneration, IsAutoIncrement: field.AutoInc})
+		if field.Unique {
+			shape.rememberUnique("", []string{field.Name})
+		}
+	}
+	for _, constraint := range desired.Constraints {
+		if constraint.StructName == table.StructName && strings.EqualFold(constraint.Type, "UNIQUE") {
+			shape.rememberUnique(constraint.Name, constraint.Columns)
+		}
+	}
+	for _, index := range desired.Indexes {
+		if index.StructName == table.StructName && index.Unique && index.Condition == "" {
+			shape.rememberUnique(index.Name, index.Fields)
+		}
+	}
+	return shape
+}
+
+// Several unnamed constraints may belong to the same table. Keep each
+// column list distinct even when the server chooses every name.
+func (s writeShape) rememberUnique(name string, columns []string) {
+	if name == "" {
+		name = uniqueColumnsName(columns)
+	}
+	s.unique[name] = columns
+}
+
+func uniqueColumnsName(columns []string) string {
+	return "UNIQUE (" + strings.Join(columns, ", ") + ")"
+}
+
+// Prefer the server's diagnostic name for an unnamed declaration. A
+// live constraint absent from the desired schema may be dropped before
+// these writes, so it cannot add a restriction here.
+func (s writeShape) resolveUniqueNames(db *catalog.Database, table *catalog.Table) {
+	if db == nil || table == nil || len(s.unique) == 0 {
+		return
+	}
+	match := func(name string, columns []string) {
+		key := uniqueColumnsName(columns)
+		declared, ok := s.unique[key]
+		if !ok || name == "" || !slices.Equal(declared, columns) {
+			return
+		}
+		if _, taken := s.unique[name]; !taken {
+			delete(s.unique, key)
+			s.unique[name] = declared
+		}
+	}
+	for _, constraint := range db.Constraints {
+		if constraint.Schema != table.Schema || constraint.TableName != table.Name || !strings.EqualFold(constraint.Type, "UNIQUE") {
+			continue
+		}
+		columns := constraint.ColumnNames
+		if len(columns) == 0 && constraint.ColumnName != "" {
+			columns = []string{constraint.ColumnName}
+		}
+		match(constraint.Name, columns)
+	}
+	for _, index := range db.Indexes {
+		if index.Schema == table.Schema && index.TableName == table.Name && index.IsUnique && index.Condition == "" {
+			match(index.Name, index.Columns)
+		}
+	}
+}
+
+func appendReferenceColumns(columns, references []string) []string {
+	for _, reference := range references {
+		if !slices.Contains(columns, reference) {
+			columns = append(columns, reference)
+		}
+	}
+	return columns
 }

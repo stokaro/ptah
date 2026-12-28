@@ -8,6 +8,7 @@ import (
 
 // UniqueIndexSite is one unique index or constraint a statement builds.
 type UniqueIndexSite struct {
+	InlineDefault bool
 	// Statement is the position of the statement in its file.
 	Statement int
 	// Name is the index or constraint name as written, empty when the
@@ -140,6 +141,13 @@ func CreateUniqueIndexSite(w, sourceWords []string) (UniqueIndexSite, bool) {
 func AddUniqueSite(w, sourceWords []string, i int) (UniqueIndexSite, bool) {
 	end := ClauseEnd(w, i)
 	site := UniqueIndexSite{Spelled: "ADD UNIQUE"}
+	if inline := InlineConstraints(w, i); inline.RiskyUnique() {
+		site.Columns = []string{SourceWordAt(w, sourceWords, inline.Column)}
+		site.Spelled = "ADD COLUMN ... UNIQUE"
+		site.InlineDefault = inline.DefaultValue
+		site.NullsNotDistinct = inline.NullsNotDistinct
+		return site, true
+	}
 	j := i
 	if j >= end || w[j] != "ADD" {
 		return site, false

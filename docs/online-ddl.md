@@ -60,6 +60,15 @@ reaches `threshold_rows`. Smaller tables get a plain `ALTER`.
 `args` are appended verbatim to every tool invocation — this is where
 deployment-specific switches belong.
 
+Native `ptah migrations up` and `down` require `--allow-config-exec` or
+`PTAH_ALLOW_CONFIG_EXEC=1` when `online_ddl.args` supplies tool arguments.
+An option can run a program. Selecting a tool by name alone, including
+with a migration directive, needs no extra permission.
+
+MySQL 8 and later bypass the cached `information_schema` statistics for
+the row estimate. InnoDB can still return an approximate count. When the
+estimate is below the threshold, the log reports both values.
+
 `online_ddl` can also live inside a named `ptah.yaml` environment selected
 with `--env`. Environment-specific values override top-level defaults. Explicit
 empty values clear inherited settings, so an environment can disable automatic

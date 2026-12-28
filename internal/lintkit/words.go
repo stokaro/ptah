@@ -776,3 +776,51 @@ func DroppedTables(w, sourceWords []string) ([]TableReference, bool) {
 		j = next + 1
 	}
 }
+
+// ColumnConstraints describes top-level constraints on an added column.
+// A DEFAULT expression or CHECK predicate may contain the same words.
+type ColumnConstraints struct {
+	Column                                                    int
+	DefaultValue, Unique, Check, References, NullsNotDistinct bool
+}
+
+// InlineConstraints recognizes a single ADD COLUMN clause. A missing
+// default or explicit DEFAULT NULL leaves existing rows null.
+func InlineConstraints(w []string, i int) ColumnConstraints {
+	start, end, ok := AddColumnClause(w, i)
+	if !ok {
+		return ColumnConstraints{}
+	}
+	shape := ColumnConstraints{Column: start - 1}
+	depth := 0
+	for j := start; j < end; j++ {
+		switch w[j] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+			if depth != 0 {
+				continue
+			}
+			switch w[j] {
+			case "DEFAULT":
+				shape.DefaultValue = j+1 == end || w[j+1] != "NULL"
+			case "UNIQUE":
+				shape.Unique = true
+				shape.NullsNotDistinct = HasWordPrefix(w[j+1:end], "NULLS", "NOT", "DISTINCT")
+			case "CHECK":
+				shape.Check = true
+			case "REFERENCES":
+				shape.References = true
+			}
+		}
+	}
+	return shape
+}
+
+// RiskyUnique reports whether building the inline index can reject
+// existing rows. Ordinary unique indexes admit multiple nulls.
+func (s ColumnConstraints) RiskyUnique() bool {
+	return s.Unique && (s.DefaultValue || s.NullsNotDistinct)
+}

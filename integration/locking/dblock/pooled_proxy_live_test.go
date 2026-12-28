@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/dblock"
+	"ptah.run/internal/dblockext/postgres"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -42,6 +43,17 @@ func TestAdvisoryLock_RefusedThroughATransactionPooler(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "excludes nothing on this connection")
 	c.Assert(err.Error(), qt.Contains, "PTAH_ALLOW_UNVERIFIED_MIGRATION_LOCK")
 	c.Assert(lock, qt.IsNil)
+	direct, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(t, dbtarget.PostgreSQL))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(direct)
+	var held int
+	c.Assert(direct.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory'
+ AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+ AND classid=0 AND objid::bigint=$1 AND objsubid=1 AND granted`, postgres.Key(name)).Scan(&held), qt.IsNil)
+	c.Assert(held, qt.Equals, 0)
+	acquired, err := dblock.Acquire(ctx, direct, name, dblock.NoWait)
+	c.Assert(err, qt.IsNil)
+	c.Assert(acquired.Release(ctx), qt.IsNil)
 }
 
 // TestAdvisoryLock_AcquiredDirectlyAgainstTheSameDatabase is the control the

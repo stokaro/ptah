@@ -89,3 +89,19 @@ func TestCompatSchemaInspect_OpaqueSQLiteURL_HappyPath(t *testing.T) {
 	c.Assert(run.stdout, qt.Contains, `schema "main" {`)
 	c.Assert(run.stderr, qt.Equals, "")
 }
+
+func TestCompatSchemaInspect_HCLPrintUsesCommandOutput(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("schema.hcl", []byte(`schema "main" {}
+table "t" {
+  schema = schema.main
+  column "id" { type = int }
+  comment = print("hello")
+}
+`), 0o600), qt.IsNil)
+	run := runTree(atlas.NewCompatCommand("atlas"),
+		"schema", "inspect", "--url", "file://schema.hcl", "--dev-url", "sqlite://dev?mode=memory")
+	c.Assert(run.code, qt.Equals, 0, qt.Commentf("%s", run.stderr))
+	c.Assert(run.stdout, qt.Matches, `(?s)hello\n.*table "t".*`)
+}

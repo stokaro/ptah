@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
+	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/testutils"
 )
 
@@ -255,7 +256,7 @@ func TestExecuteStatement_GhostAppendsConfigArgsBeforeExecute(t *testing.T) {
 	var ran []invocation
 	e := testExecutor(Config{Args: []string{"--allow-on-master", "--max-load=Threads_running=25"}}, &ran, nil, 0, nil)
 
-	handled, err := e.executeStatement(context.Background(), mysqlConn(),
+	handled, err := e.executeStatement(execpolicy.With(t.Context(), execpolicy.Policy{Mode: execpolicy.RunSelected}), mysqlConn(),
 		"ALTER TABLE users ADD COLUMN bio TEXT",
 		map[string]string{DirectiveTool: ToolGhost})
 
@@ -284,7 +285,7 @@ func TestExecuteStatement_UserGhostConfSuppressesGeneratedCredential(t *testing.
 	var ran []invocation
 	e := testExecutor(Config{Args: []string{"--conf=/etc/gh-ost.cnf"}}, &ran, nil, 0, nil)
 
-	handled, err := e.executeStatement(context.Background(), mysqlConn(),
+	handled, err := e.executeStatement(execpolicy.With(t.Context(), execpolicy.Policy{Mode: execpolicy.RunSelected}), mysqlConn(),
 		"ALTER TABLE users ADD COLUMN bio TEXT",
 		map[string]string{DirectiveTool: ToolGhost})
 
@@ -479,7 +480,7 @@ func TestExecuteStatement_UserPTOSCCredentialsSuppressGeneratedCredential(t *tes
 			// #nosec G101 -- fixture URL with a made-up password, not a credential
 			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app:ptah-password@db:3306/shop"}}
 
-			handled, err := e.executeStatement(context.Background(), conn,
+			handled, err := e.executeStatement(execpolicy.With(t.Context(), execpolicy.Policy{Mode: execpolicy.RunSelected}), conn,
 				"ALTER TABLE users ADD COLUMN a INT",
 				map[string]string{DirectiveTool: ToolPTOSC})
 
@@ -646,7 +647,7 @@ func TestExecuteStatement_DirectiveRoutesThroughPTOSC(t *testing.T) {
 	var ran []invocation
 	e := testExecutor(Config{Args: []string{"--max-lag=5"}}, &ran, nil, 0, nil)
 
-	handled, err := e.executeStatement(context.Background(), mysqlConn(),
+	handled, err := e.executeStatement(execpolicy.With(t.Context(), execpolicy.Policy{Mode: execpolicy.RunSelected}), mysqlConn(),
 		"ALTER TABLE users MODIFY COLUMN bio VARCHAR(500)",
 		map[string]string{DirectiveTool: ToolPTOSC})
 
@@ -1087,4 +1088,31 @@ func TestAlterTable_ExecutableClause(t *testing.T) {
 			c.Assert(target.Clause, qt.Equals, test.clause)
 		})
 	}
+}
+
+func TestOnlineDDLArgsNeedPermissionAtExecution(t *testing.T) {
+	for _, tool := range []string{ToolGhost, ToolPTOSC} {
+		t.Run(tool, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{Args: []string{"--verbose"}}, &ran, nil, 0, nil)
+			ctx := execpolicy.With(t.Context(), execpolicy.Policy{Mode: execpolicy.Refuse})
+			_, err := e.executeStatement(ctx, mysqlConn(), "ALTER TABLE users ADD COLUMN bio TEXT", map[string]string{DirectiveTool: tool})
+			c.Assert(err, qt.ErrorIs, execpolicy.ErrRefused)
+			c.Assert(err.Error(), qt.Contains, "ptah.yaml online_ddl.args")
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestThresholdReportsPlainAlter(t *testing.T) {
+	c := qt.New(t)
+	var output bytes.Buffer
+	var ran []invocation
+	e := testExecutor(Config{Tool: ToolPTOSC, ThresholdRows: 55}, &ran, nil, 4, nil).WithLogger(slog.New(slog.NewTextHandler(&output, nil)))
+	handled, err := e.executeStatement(t.Context(), mysqlConn(), "ALTER TABLE users ADD COLUMN bio TEXT", nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(handled, qt.IsFalse)
+	c.Assert(output.String(), qt.Contains, "rows=4")
+	c.Assert(output.String(), qt.Contains, "threshold=55")
 }

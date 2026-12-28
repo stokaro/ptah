@@ -30,6 +30,11 @@ type DesiredExtension struct {
 	// tell an extension a document still depends on from one nothing uses.
 	// An authored declaration leaves it empty.
 	Provides []string `json:"provides,omitempty"`
+	// Requires lists extensions that must be installed first.
+	Requires []string `json:"requires,omitempty"`
+	// SourceOrder preserves the SQL declaration order when the catalog
+	// cannot establish an installation dependency.
+	SourceOrder int `json:"source_order,omitempty"`
 }
 
 // ObservedExtension is an installed extension as the catalog reports it.
@@ -57,6 +62,11 @@ type ObservedExtension struct {
 	// keyword when a type of the extension in its signature answers for it.
 	// Empty means the read did not measure it.
 	Provides []string `json:"provides,omitempty"`
+	// Requires lists extensions that must be installed first.
+	Requires []string `json:"requires,omitempty"`
+	// SourceOrder preserves the SQL declaration order when the catalog
+	// cannot establish an installation dependency.
+	SourceOrder int `json:"source_order,omitempty"`
 	// DependentForeignTables names foreign tables using a server whose foreign
 	// data wrapper belongs to this extension. Ptah cannot drop these tables,
 	// so a removal must refuse before PostgreSQL rejects DROP EXTENSION.
@@ -94,6 +104,7 @@ func (v *DesiredExtension) Copy() *DesiredExtension {
 	}
 	copied := *v
 	copied.Provides = slices.Clone(v.Provides)
+	copied.Requires = slices.Clone(v.Requires)
 	return &copied
 }
 
@@ -121,6 +132,7 @@ func (v *ObservedExtension) Copy() *ObservedExtension {
 		copied.Comment = new(*v.Comment)
 	}
 	copied.Provides = slices.Clone(v.Provides)
+	copied.Requires = slices.Clone(v.Requires)
 	copied.DependentForeignTables = slices.Clone(v.DependentForeignTables)
 	return &copied
 }
@@ -134,6 +146,7 @@ func (v *DesiredExtension) Equal(other schemaext.Value) bool {
 		return ok && v == nil && w == nil
 	}
 	return v.Schema == w.Schema && v.Version == w.Version && v.Comment == w.Comment && v.IfNotExists == w.IfNotExists &&
+		slices.Equal(sortedMembers(v.Requires), sortedMembers(w.Requires)) &&
 		slices.Equal(sortedMembers(v.Provides), sortedMembers(w.Provides))
 }
 
@@ -146,7 +159,8 @@ func (v *ObservedExtension) Equal(other schemaext.Value) bool {
 		return ok && v == nil && w == nil
 	}
 	return v.Schema == w.Schema && v.Version == w.Version && v.Relocatable == w.Relocatable &&
-		equalComment(v.Comment, w.Comment) && slices.Equal(sortedMembers(v.Provides), sortedMembers(w.Provides)) &&
+		equalComment(v.Comment, w.Comment) && slices.Equal(sortedMembers(v.Requires), sortedMembers(w.Requires)) &&
+		slices.Equal(sortedMembers(v.Provides), sortedMembers(w.Provides)) &&
 		slices.Equal(sortedMembers(v.DependentForeignTables), sortedMembers(w.DependentForeignTables))
 }
 
@@ -173,7 +187,7 @@ func (v *ObservedExtension) Desired() *DesiredExtension {
 	if v == nil {
 		return nil
 	}
-	declared := &DesiredExtension{Schema: v.Schema, Version: v.Version, IfNotExists: true, Provides: slices.Clone(v.Provides)}
+	declared := &DesiredExtension{Schema: v.Schema, Version: v.Version, IfNotExists: true, Provides: slices.Clone(v.Provides), Requires: slices.Clone(v.Requires), SourceOrder: v.SourceOrder}
 	if v.Comment != nil {
 		declared.Comment = *v.Comment
 	}
@@ -188,7 +202,7 @@ func (v *DesiredExtension) Observed() *ObservedExtension {
 	if v == nil {
 		return nil
 	}
-	observed := &ObservedExtension{Schema: v.Schema, Version: v.Version, Provides: slices.Clone(v.Provides)}
+	observed := &ObservedExtension{Schema: v.Schema, Version: v.Version, Provides: slices.Clone(v.Provides), Requires: slices.Clone(v.Requires), SourceOrder: v.SourceOrder}
 	if v.Comment != "" {
 		observed.Comment = new(v.Comment)
 	}
@@ -228,7 +242,7 @@ func ValidateDesired(v *DesiredExtension) error {
 	if err := validTexts("schema", v.Schema, "version", v.Version, "comment", v.Comment); err != nil {
 		return modelError(ExtensionKind, schemaext.Desired, err)
 	}
-	if err := validMembers(v.Provides); err != nil {
+	if err := validMembers(slices.Concat(v.Provides, v.Requires)); err != nil {
 		return modelError(ExtensionKind, schemaext.Desired, err)
 	}
 	return nil
@@ -248,7 +262,7 @@ func ValidateObserved(v *ObservedExtension) error {
 	if err := validTexts("schema", v.Schema, "version", v.Version, "comment", comment); err != nil {
 		return modelError(ExtensionKind, schemaext.Observed, err)
 	}
-	if err := validMembers(v.Provides); err != nil {
+	if err := validMembers(slices.Concat(v.Provides, v.Requires)); err != nil {
 		return modelError(ExtensionKind, schemaext.Observed, err)
 	}
 	if err := validMembers(v.DependentForeignTables); err != nil {

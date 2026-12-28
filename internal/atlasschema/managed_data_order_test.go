@@ -191,3 +191,27 @@ func countryRow(code, name, region string) schemamodel.ManagedRow {
 		"region_code": {Tag: "str", Text: region},
 	}
 }
+
+func TestPreparePlanFile_SelfReferenceDeletionOrder(t *testing.T) {
+	c := qt.New(t)
+	conn := managedDataConnection(c, "self-reference.db")
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Node", Name: "nodes"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Node", Name: "id", Type: "INTEGER", Primary: true},
+			{StructName: "Node", Name: "parent_id", Type: "INTEGER", Nullable: true},
+		},
+		Constraints: []schemamodel.Constraint{{StructName: "Node", Name: "fk_p", Type: "FOREIGN KEY", Columns: []string{"parent_id"}, ForeignTable: "nodes", ForeignColumn: "id"}},
+		ManagedData: []schemamodel.ManagedData{{StructName: "Node", Table: "nodes", Keys: []string{"id"}, File: "nodes.yaml", Rows: []schemamodel.ManagedRow{
+			{"id": {Tag: "int", Text: "1"}},
+			{"id": {Tag: "int", Text: "2"}, "parent_id": {Tag: "int", Text: "3"}},
+			{"id": {Tag: "int", Text: "3"}, "parent_id": {Tag: "int", Text: "1"}},
+		}}},
+	}
+	schemamodel.Finalize(db)
+	applyPlan(c, conn, db)
+	db.ManagedData[0].Rows = make([]schemamodel.ManagedRow, 0)
+	plan, err := atlasschema.PreparePlanFile(c.Context(), conn, atlasschema.PlanFileOptions{Desired: db, Runtime: must.Must(builtin.New())})
+	c.Assert(err, qt.IsNil)
+	c.Assert(planSQL(plan), qt.Matches, `(?s).*DELETE FROM "nodes" WHERE "id" = 2.*DELETE FROM "nodes" WHERE "id" = 3.*DELETE FROM "nodes" WHERE "id" = 1.*`)
+}

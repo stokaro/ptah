@@ -151,7 +151,8 @@ func TestProviderLostCleanupLeavesTheDevDatabaseNotClean(t *testing.T) {
 }
 
 // Both docker URL forms reach the provider, which provisions a dev database
-// and removes it when the run ends.
+// and removes it when the run ends. The fixture keeps the SQLite file
+// for the realm lock beside the leased database after the lock is free.
 func TestProviderProvisionsADevDatabaseForEitherDockerForm(t *testing.T) {
 	for _, devURL := range []string{"docker+fixture://_/example.org/fixture:2.0", "docker://fixture/2.0"} {
 		t.Run(devURL, func(t *testing.T) {
@@ -160,7 +161,9 @@ func TestProviderProvisionsADevDatabaseForEitherDockerForm(t *testing.T) {
 			diagnostics, code := f.applyWithDev(c, devURL)
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 			c.Assert(tables(c, f.databasePath), qt.DeepEquals, []string{"items", "second"})
-			c.Assert(entries(c, f.dir), qt.HasLen, 0)
+			files := entries(c, f.dir)
+			c.Assert(files, qt.HasLen, 1)
+			c.Assert(files[0], qt.Matches, `fixture-[0-9]+-lease-[0-9]+\.db\.lock-[0-9a-f]{64}`)
 		})
 	}
 }
@@ -177,7 +180,20 @@ func TestProviderRehearsesInARealmOfTheOperatorsDatabase(t *testing.T) {
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	c.Assert(tables(c, f.databasePath), qt.DeepEquals, []string{"items", "second"})
 	c.Assert(tables(c, operator), qt.DeepEquals, []string{"kept"})
-	c.Assert(entries(c, f.dir), qt.DeepEquals, []string{"operator.db"})
+	assertReleasedRealm(c, f.dir)
+}
+
+// The fixture keeps the transaction file for the realm lock. The lease
+// itself must be gone and the operator's metadata must still be present.
+func assertReleasedRealm(c *qt.C, dir string, metadata ...string) {
+	c.Helper()
+	files := entries(c, dir)
+	c.Assert(files, qt.HasLen, 2+len(metadata))
+	c.Assert(files[0], qt.Equals, "operator.db")
+	c.Assert(files[1], qt.Matches, `operator\.db\.lease-[0-9]+\.lock-[0-9a-f]{64}`)
+	for i, name := range metadata {
+		c.Assert(files[2+i], qt.Equals, name)
+	}
 }
 
 // The provider judges each statement a run replays on its dev database. A

@@ -54,7 +54,7 @@ func claimSimulationDevServer(
 		return simulationDev{}, err
 	}
 	if target.WholeServer {
-		return simulationDev{conn: server, baseline: serverBaseline, release: func() {}}, nil
+		return simulationDev{conn: server, baseline: serverBaseline}, nil
 	}
 	return openRehearsalDatabase(ctx, server, serverURL, serverBaseline, target.Schema)
 }
@@ -64,9 +64,8 @@ func claimSimulationDevServer(
 //
 // The name is the target's, so the plan re-scopes onto a database of the same
 // name and the check that every statement stays in it runs unchanged. The
-// server was claimed empty, so the name is free. The returned release drops it
-// by resetting the server, and then closes the server connection; the caller
-// closes the database connection before it releases.
+// server was claimed empty, so the name is free. The caller closes the child
+// connection and calls removeDatabase before releasing the server lock.
 func openRehearsalDatabase(
 	ctx context.Context,
 	server *dbschema.DatabaseConnection,
@@ -97,12 +96,9 @@ func openRehearsalDatabase(
 		return simulationDev{}, err
 	}
 	return simulationDev{
-		conn:     conn,
-		baseline: baseline,
-		release: func() {
-			dropCreated()
-			dbschema.CloseAndWarn(server)
-		},
+		conn:           conn,
+		baseline:       baseline,
+		removeDatabase: dropCreated,
 	}, nil
 }
 

@@ -128,10 +128,16 @@ func (t *target) principalOperation(node ast.Node) (*protocol.CommonObjectChange
 		object := &protocol.Reference{Engine: engine, Kind: principalKinds[typed.Group], Name: typed.Name}
 		return &protocol.CommonObjectChange{Operation: &protocol.CommonObjectChange_DropRole{DropRole: object}}, object, nil
 	case *ast.GrantRoleMembershipNode:
+		if typed.Admin != nil || typed.Inherit != nil || typed.Set != nil {
+			return nil, nil, membershipOptionsError(typed.Member)
+		}
 		object := &protocol.Reference{Engine: engine, Kind: "group", Name: typed.Role}
 		membership := &protocol.RoleMembership{Group: typed.Role, Member: typed.Member}
 		return &protocol.CommonObjectChange{Operation: &protocol.CommonObjectChange_AddMember{AddMember: membership}}, object, nil
 	case *ast.RevokeRoleMembershipNode:
+		if typed.AdminOptionFor {
+			return nil, nil, membershipOptionsError(typed.Member)
+		}
 		object := &protocol.Reference{Engine: engine, Kind: "group", Name: typed.Role}
 		membership := &protocol.RoleMembership{Group: typed.Role, Member: typed.Member}
 		return &protocol.CommonObjectChange{Operation: &protocol.CommonObjectChange_RemoveMember{RemoveMember: membership}}, object, nil

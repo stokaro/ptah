@@ -197,3 +197,51 @@ func TestLoadAll_DirectoryRefusesRevokesHiddenByGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLGrantRecipientKeywords(t *testing.T) {
+	for _, test := range []struct {
+		source, want string
+	}{
+		{source: `"Public"`, want: `"Public"`},
+		{source: `"current_user"`, want: `"current_user"`},
+		{source: "public", want: "PUBLIC"},
+		{source: "PUBLIC", want: "PUBLIC"},
+		{source: "CURRENT_USER", want: "CURRENT_USER"},
+		{source: "current_role", want: "CURRENT_ROLE"},
+	} {
+		t.Run(test.source, func(t *testing.T) {
+			c := qt.New(t)
+			db := loadRoleCaseSchema(c, platform.Postgres, fmt.Sprintf(`CREATE TABLE docs (id integer PRIMARY KEY);
+GRANT SELECT ON docs TO %[1]s;`, test.source))
+			rendered := strings.Join(renderPostgres(c, db), "\n")
+			c.Assert(rendered, qt.Contains, `GRANT SELECT ON TABLE "docs" TO `+test.want+";")
+		})
+	}
+}
+
+func TestSQLDefaultPrivilegesQuotedPublic(t *testing.T) {
+	c := qt.New(t)
+	db := loadRoleCaseSchema(c, platform.Postgres, `ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA public GRANT SELECT ON TABLES TO "Public";`)
+	c.Assert(strings.Join(renderPostgres(c, db), "\n"), qt.Contains, `GRANT SELECT ON TABLES TO "Public";`)
+}
+
+func TestSQLGrantAmbiguousQuotedKeyword(t *testing.T) {
+	for _, stmt := range []string{
+		`GRANT SELECT ON docs TO "PUBLIC";`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA public GRANT SELECT ON TABLES TO "PUBLIC";`,
+	} {
+		t.Run(stmt, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeSchemaFile(c, c.TempDir(), "schema.sql", stmt)
+			_, err := schemafile.LoadAll(t.Context(), []string{path}, schemafile.Options{SQL: builtintest.Runtime().SQL(), Dialect: platform.Postgres})
+			c.Assert(err, qt.ErrorMatches, `(?s).*quoted role "PUBLIC".*`)
+		})
+	}
+}
+
+func TestRenderExtensionsInSQLOrder(t *testing.T) {
+	c := qt.New(t)
+	db := loadRoleCaseSchema(c, platform.Postgres, "CREATE EXTENSION postgis;\nCREATE EXTENSION pgrouting;")
+	sql := strings.Join(renderPostgres(c, db), "\n")
+	c.Assert(sql, qt.Matches, `(?s).*CREATE EXTENSION .*"postgis".*CREATE EXTENSION .*"pgrouting".*`)
+}

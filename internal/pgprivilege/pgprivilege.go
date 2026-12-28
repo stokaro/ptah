@@ -13,7 +13,12 @@
 // [Portable] names the ones every supported release grants.
 package pgprivilege
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"ptah.run/core/ptaherr"
+)
 
 // all is what ALL names for each target kind on PostgreSQL 17 and later. The
 // plural keys are the object classes of ALTER DEFAULT PRIVILEGES, which name
@@ -83,4 +88,30 @@ func NamesAll(objectType string, privileges []string) bool {
 		}
 	}
 	return true
+}
+
+// RoleKeyword reports whether a decoded grantee names a PostgreSQL keyword.
+// SQL readers canonicalize unquoted keywords. Folding a decoded name here
+// would turn a grant to "Public" into a grant to every role.
+func RoleKeyword(name string) bool {
+	switch name {
+	case "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
+		return true
+	default:
+		return false
+	}
+}
+
+// SQLRole keeps a role name distinct from a keyword after SQL identifier
+// folding. The grant model has no quote marker, so a quoted name identical
+// to the stored keyword cannot be represented safely.
+func SQLRole(name, spelling string) (string, error) {
+	quoted := strings.HasPrefix(strings.TrimSpace(spelling), `"`)
+	if quoted && RoleKeyword(name) {
+		return "", fmt.Errorf("%w: quoted role %q matches a PostgreSQL role keyword", ptaherr.ErrUnsupportedFeature, name)
+	}
+	if key := strings.ToUpper(name); !quoted && RoleKeyword(key) {
+		return key, nil
+	}
+	return name, nil
 }

@@ -296,6 +296,57 @@ func TestSchemaApplyHonorsDiffSkipOnPostgreSQLE2E(t *testing.T) {
 	t.Cleanup(cancel)
 	binaries := buildDiffSkipBinaries(c, ctx, e2eRepoRoot(t))
 
+	t.Run("a retained column keeps its dependencies", func(t *testing.T) {
+		c := qt.New(t)
+		url := databaseBuiltFrom(c, `
+CREATE TYPE mood AS ENUM ('happy', 'sad');
+CREATE TYPE unused AS ENUM ('gone');
+CREATE EXTENSION citext;
+CREATE EXTENSION "uuid-ossp";
+CREATE EXTENSION pg_trgm;
+CREATE DOMAIN email AS citext;
+CREATE DOMAIN positive AS integer CHECK (VALUE > 0);
+CREATE FUNCTION get_answer() RETURNS integer LANGUAGE sql AS 'SELECT 42';
+CREATE SEQUENCE ticket_seq;
+CREATE TABLE t (id integer PRIMARY KEY, a text, state mood, quantity positive, addr email,
+    token uuid DEFAULT uuid_generate_v4(),
+    answer integer DEFAULT get_answer(), ticket bigint DEFAULT nextval('ticket_seq'));
+`)
+		dir := diffSkipProjectDir(c, "ptah.yaml", "diff:\n  skip: [drop_column]\n")
+		out, stderr, err := runCLIProcess(ctx, dir, binaries.native, "schema", "apply",
+			"--db-url", url, "--schema-file", "schema.sql", "--config", "ptah.yaml", "--auto-approve")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s\n%s", out, stderr))
+		for _, name := range []string{"TYPE of public.mood", "DOMAIN of public.positive", "DOMAIN of public.email", "EXTENSION of citext", "EXTENSION of uuid-ossp", "FUNCTION of public.get_answer", "SEQUENCE of public.ticket_seq"} {
+			c.Assert(out, qt.Contains, "SKIP: DROP "+name)
+		}
+		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_type WHERE typname='unused'"), qt.Equals, 0)
+		c.Assert(countIn(c, url, "SELECT get_answer()"), qt.Equals, 42)
+		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_extension WHERE extname='pg_trgm'"), qt.Equals, 0)
+		c.Assert(countIn(c, url, "SELECT count(*) FROM pg_extension WHERE extname IN ('citext','uuid-ossp')"), qt.Equals, 2)
+		c.Assert(countIn(c, url, postgresColumnC), qt.Equals, 1)
+	})
+
+	t.Run("a retained table keeps its trigger and defaults", func(t *testing.T) {
+		c := qt.New(t)
+		url := databaseBuiltFrom(c, `
+CREATE TYPE mood AS ENUM ('happy', 'sad');
+CREATE SEQUENCE ticket_seq;
+CREATE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE EXTENSION pg_trgm;
+CREATE TABLE other (id integer PRIMARY KEY, state mood, ticket bigint DEFAULT nextval('ticket_seq'),
+    name text CHECK (similarity(name, 'abc') > 0.1));
+CREATE TRIGGER stamp_row BEFORE INSERT ON other FOR EACH ROW EXECUTE FUNCTION stamp();
+`)
+		dir := diffSkipProjectDir(c, "ptah.yaml", "diff:\n  skip: [drop_table]\n")
+		out, stderr, err := runCLIProcess(ctx, dir, binaries.native, "schema", "apply",
+			"--db-url", url, "--schema-file", "schema.sql", "--config", "ptah.yaml", "--auto-approve")
+		c.Assert(err, qt.IsNil, qt.Commentf("%s\n%s", out, stderr))
+		for _, name := range []string{"TYPE of public.mood", "FUNCTION of public.stamp", "SEQUENCE of public.ticket_seq", "EXTENSION of pg_trgm"} {
+			c.Assert(out, qt.Contains, "SKIP: DROP "+name)
+		}
+		c.Assert(countIn(c, url, "INSERT INTO other(id) VALUES (1) RETURNING ticket"), qt.Equals, 1)
+	})
+
 	t.Run("native with the policy", func(t *testing.T) {
 		c := qt.New(t)
 		dir := diffSkipProjectDir(c, "ptah.yaml", diffSkipNativePolicy)

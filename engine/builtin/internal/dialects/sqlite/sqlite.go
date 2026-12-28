@@ -4,6 +4,7 @@ package sqlite
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -771,7 +772,7 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 
 // mapColumnType is the type SQLite's renderer writes for a declared column.
 //
-// A type a catalog stored VERBATIM is written as it stands. SQLite keeps the
+// Keep the type the catalog stores as a single name. SQLite keeps the
 // declaration and derives an affinity from it at use time, so a description of
 // a `VARCHAR(80)` column that rendered `TEXT` would replay as a different
 // table -- and the comparison then planned a rebuild that copied every row to
@@ -785,8 +786,8 @@ func mapColumnType(column *ast.ColumnNode) string {
 	// call rather than as a catalog fact -- there is nowhere else for it to
 	// land. For SQLite the two mean one thing: this text is the declaration,
 	// so write it (stokaro/ptah#2040).
-	if (column.TypeIsDeclaredText || column.TypeRawSQL) && strings.TrimSpace(column.Type) != "" {
-		return column.Type
+	if column.TypeIsDeclaredText || column.TypeRawSQL {
+		return declaredType(column.Type)
 	}
 	upper := strings.ToUpper(strings.TrimSpace(column.Type))
 	base := upper
@@ -806,8 +807,31 @@ func mapColumnType(column *ast.ColumnNode) string {
 	case "DOUBLE PRECISION":
 		return "REAL"
 	default:
+		// A portable declaration can still carry column attributes such
+		// as NOT NULL. Only catalog and raw HCL names need quoting above.
 		return column.Type
 	}
+}
+
+// A catalog or an HCL sql() call gives us the name without its quotes.
+// Keep ordinary type names and numeric parameters bare. Quote everything
+// else as one identifier so punctuation and constraints stay in the name.
+var plainType = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z_0-9]*(?: [a-zA-Z_][a-zA-Z_0-9]*)*)(?:\([ ]*[+-]?[0-9]+[ ]*(?:,[ ]*[+-]?[0-9]+[ ]*)?\))?$`)
+
+func declaredType(name string) string {
+	if name == "" {
+		return ""
+	}
+	parts := plainType.FindStringSubmatch(name)
+	if parts == nil {
+		return escapeIdentifier(name)
+	}
+	for word := range strings.SplitSeq(parts[1], " ") {
+		if sqlident.BareOrQuoted(DialectName, word) != word {
+			return escapeIdentifier(name)
+		}
+	}
+	return name
 }
 
 // sqliteDefaultExpression writes an expression default in the parentheses

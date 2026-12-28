@@ -449,3 +449,23 @@ func inspectedReferenceGrantOnlyDocument(schema string) *schemamodel.Database {
 		},
 	}
 }
+
+// A successful read alone proves nothing about constraints. Atlas silently
+// ignores a column's unique attribute and a Ptah constraint block.
+func TestReferenceRetainsInspectedPostgresConstraints(t *testing.T) {
+	c := qt.New(t)
+	reference := requireTypeReference(t)
+	devURL := requireDevURL(t, platform.Postgres)
+	schema := schemaNameByDialect[platform.Postgres]
+	db := &schemamodel.Database{
+		Tables:      []schemamodel.Table{{StructName: "A", Name: "a", Schema: schema}},
+		Fields:      []schemamodel.Field{{StructName: "A", Name: "x", Type: "integer", Nullable: true}, {StructName: "A", Name: "u", Type: "integer", Nullable: true, Unique: true}},
+		Constraints: []schemamodel.Constraint{{StructName: "A", Table: "a", Name: "a_x_check", Type: "CHECK", Columns: []string{"x"}, CheckExpression: "(x > 0)"}},
+	}
+	result, err := atlashclrender.RenderInspectedForAtlasCLI(db, schema, atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres})
+	c.Assert(err, qt.IsNil)
+	out, code := runReference(c, reference, devURL, string(result.Data))
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, `check "a_x_check" {`)
+	c.Assert(out, qt.Contains, `unique "a_u_key" {`)
+}

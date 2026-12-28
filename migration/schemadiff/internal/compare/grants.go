@@ -145,6 +145,9 @@ type GrantOptions struct {
 	// DesiredRead is the grants of the read the desired state was made from;
 	// see [ptah.run/config.CompareOptions.DesiredReadGrants].
 	DesiredRead []catalog.Grant
+	// ReplayedPatterns preserves the identity of database grants during
+	// drift checks. See [ptah.run/config.CompareOptions.ReplayedGrantPatterns].
+	ReplayedPatterns []catalog.Grant
 	// ColumnsBySpelling compares the column of a column privilege by its
 	// spelling, where the target compares column names without case
 	// elsewhere; see [ptah.run/core/platform.ColumnPrivilegeIsBySpelling].
@@ -210,12 +213,16 @@ func GrantsWithOptions(
 	diff.RolesNotInherited = slices.Clone(database.RolesNotInherited)
 	sequences := newColumnSequences(desired, database, semantics)
 	sequences.routineKindsApart = options.RoutineKindsApart
+	patterns := storedGrantPatterns(options.ReplayedPatterns)
 	generatedGrantMap := make(map[grantIdentity]difftypes.GrantRef)
 	generatedGrantRoles := make(map[string]bool)
 	for _, grant := range desired.Grants {
 		generatedGrantRoles[roleKey(grant.Role, semantics)] = true
 		for _, ref := range grantRefsFromGenerated(grant) {
-			generatedGrantMap[sequences.desiredKey(newGrantIdentity(ref, semantics))] = ref
+			key := sequences.desiredKey(newGrantIdentity(ref, semantics))
+			ref.DatabasePattern = patterns.take(ref)
+			key.databasePattern = ref.DatabasePattern
+			generatedGrantMap[key] = ref
 			if respellings != nil && ref.Column != "" {
 				respellings[sequences.desiredKey(newGrantIdentity(ref, target))] = ref
 			}
@@ -250,7 +257,7 @@ func GrantsWithOptions(
 	databaseGrantMapForAdditions, databaseGrantMapForRemovals := read.maps()
 
 	planGrantAdditions(generatedGrantMap, databaseGrantMapForAdditions, managedRoles,
-		takenOptions{revoked: revokedGrants, options: revokedOptions}, lists, diff)
+		takenOptions{revoked: revokedGrants, options: revokedOptions, described: read.coverage.Desired}, lists, diff)
 	diff.GrantsAdded = append(diff.GrantsAdded, ownerPrivilegesToGrantBack(options.DesiredRead, database, sequences, semantics)...)
 	if options.DesiredRead == nil {
 		diff.UnmanagedOwnerPrivileges = unmanagedOwnerPrivileges(desired, database, generatedGrantMap, revokedGrants, lists, sequences, semantics)
@@ -277,6 +284,7 @@ func GrantsWithOptions(
 	read.grantsDeniesTake(generatedGrantMap, databaseGrantMapForAdditions, diff)
 	read.replacedRows(diff)
 
+	nameGrantDatabases(database, diff)
 	sortGrantRefs(diff.GrantsAdded)
 	sortGrantRefs(diff.GrantsRemoved)
 	sortGrantRefs(diff.GrantOptionsAdded)
@@ -287,6 +295,53 @@ func GrantsWithOptions(
 	sortGrantRefs(diff.GrantsReplaced)
 	sortGrantRefs(diff.DeniesReplaced)
 	sortGrantRefs(diff.UnmanagedDenies)
+}
+
+// A role can hold the same privilege on a pattern and on an escaped
+// version of the same name. The model describes both with identical
+// names. Match a stored pattern at most once, after scope selection.
+type grantPatternKey struct {
+	role, database, privilege string
+	option                    bool
+}
+
+type grantPatterns map[grantPatternKey]struct{}
+
+func storedGrantPatterns(grants []catalog.Grant) grantPatterns {
+	patterns := make(grantPatterns, len(grants))
+	for _, grant := range grants {
+		patterns[grantPatternKey{grant.Role, grant.ObjectName, grant.Privilege, grant.WithOption}] = struct{}{}
+	}
+	return patterns
+}
+
+func (p grantPatterns) take(ref difftypes.GrantRef) string {
+	if len(p) == 0 || ref.ObjectType != grantObjectTypeSchema {
+		return ""
+	}
+	key := grantPatternKey{ref.Role, ref.ObjectName, ref.Privilege, ref.WithOption}
+	if _, found := p[key]; !found {
+		return ""
+	}
+	delete(p, key)
+	return ref.ObjectName
+}
+
+func nameGrantDatabases(database *catalog.Database, diff *difftypes.SchemaDiff) {
+	// ON * stores the selected name as a pattern. Name the database
+	// explicitly to grant or revoke a literal. A portable revoke of
+	// that exact pattern must keep ON * to match the row at replay.
+	for _, refs := range [][]difftypes.GrantRef{diff.GrantsAdded, diff.GrantsRemoved, diff.GrantOptionsAdded, diff.GrantOptionsRevoked} {
+		for i := range refs {
+			ref := &refs[i]
+			if ref.ObjectType == grantObjectTypeDatabase && ref.ObjectName == "" && ref.DatabasePattern == "" && strings.ContainsAny(database.GrantDatabase, `_%\`) {
+				ref.ObjectName = database.GrantDatabase
+			}
+			if database.LiteralGrantDatabases && (ref.ObjectType == grantObjectTypeDatabase || ref.ObjectType == grantObjectTypeSchema) {
+				ref.DatabasePattern = ref.ObjectName
+			}
+		}
+	}
 }
 
 // planDenies compares the privileges desired denies
@@ -555,6 +610,7 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 		ref := grantRefFromDatabase(grant)
 		key := read.sequences.databaseKey(newGrantIdentity(ref, read.semantics))
 		targetKey := read.sequences.databaseKey(newGrantIdentity(ref, read.target))
+		key.databasePattern = ref.DatabasePattern
 		if read.managedRoles[key.role] || read.generatedRoles[key.role] {
 			previous, exists := additions[key]
 			if !exists || (ref.WithOption && !previous.WithOption) ||
@@ -613,7 +669,7 @@ func (read grantRead) removes(grant catalog.Grant, ref difftypes.GrantRef, targe
 	if read.revoked.covers(targetKey) {
 		return true
 	}
-	return ref.Column != "" && read.lists.declared(targetKey, read.respellings)
+	return ref.Column != "" && grantRemovalPlanned(read.coverage, grant) && read.lists.declared(targetKey, read.respellings)
 }
 
 // publicExecuteByDefault reports whether the grant ref is PUBLIC's EXECUTE on a
@@ -762,7 +818,8 @@ func planGrantAdditions(
 		if ref.WithOption && slices.ContainsFunc(held, func(held difftypes.GrantRef) bool { return !held.WithOption }) {
 			diff.GrantOptionsAdded = append(diff.GrantOptionsAdded, ref)
 		}
-		if ref.WithOption || (!managedRoles[key.role] && !taken.covers(key)) {
+		implicit := managedRoles[key.role] && taken.described.Describes(coverage.Grant, ref.Role)
+		if ref.WithOption || (!implicit && !taken.covers(key)) {
 			continue
 		}
 		for _, databaseRef := range lists.optionRows(key, held, database) {
@@ -970,11 +1027,12 @@ func (r revokedIdentities) covers(key grantIdentity) bool {
 // takenOptions says where the desired schema takes a grant option the
 // database holds from a role it does not manage: where it revokes the
 // privilege, and where it revokes the option alone
-// ([schemamodel.Grant.GrantOptionRevoked]). For a managed role every option the
-// schema does not declare is taken anyway.
+// ([schemamodel.Grant.GrantOptionRevoked]). A managed role also loses
+// omitted options when the declaration describes its grants.
 type takenOptions struct {
-	revoked revokedIdentities
-	options map[grantIdentity]bool
+	described coverage.Set
+	revoked   revokedIdentities
+	options   map[grantIdentity]bool
 }
 
 // covers reports whether the desired schema takes the option on the privilege
@@ -1281,15 +1339,16 @@ func grantRefFromDatabase(grant catalog.Grant) difftypes.GrantRef {
 		objectName = grant.ObjectName
 	}
 	return difftypes.GrantRef{
-		Role:        grant.Role,
-		Privilege:   strings.ToUpper(strings.TrimSpace(grant.Privilege)),
-		ObjectType:  objectType,
-		ObjectName:  objectName,
-		Arguments:   grant.Arguments,
-		Column:      strings.TrimSpace(grant.Column),
-		WithOption:  grant.WithOption,
-		GrantedBy:   grant.GrantedBy,
-		ObjectOwner: grant.ObjectOwner,
+		Role:            grant.Role,
+		Privilege:       strings.ToUpper(strings.TrimSpace(grant.Privilege)),
+		ObjectType:      objectType,
+		ObjectName:      objectName,
+		DatabasePattern: grant.DatabasePattern,
+		Arguments:       grant.Arguments,
+		Column:          strings.TrimSpace(grant.Column),
+		WithOption:      grant.WithOption,
+		GrantedBy:       grant.GrantedBy,
+		ObjectOwner:     grant.ObjectOwner,
 	}
 }
 
@@ -1309,6 +1368,9 @@ func preferForeignGrantor(previous, next difftypes.GrantRef, connectedRole strin
 // state does not describe, or is that schema. A grant on the database itself
 // lives in no schema.
 func grantRemovalPlanned(cov Coverage, grant catalog.Grant) bool {
+	if !cov.Desired.Describes(coverage.Grant, grant.Role) {
+		return false
+	}
 	switch strings.ToUpper(strings.TrimSpace(grant.ObjectType)) {
 	case grantObjectTypeDatabase:
 		return true
@@ -1337,11 +1399,13 @@ var grantRoutineKinds = map[string]bool{"FUNCTION": true, "PROCEDURE": true, "RO
 // A routine is named by its schema, its name and its argument types, and the
 // types go in a field of their own: PostgreSQL overloads a name by them.
 type grantIdentity struct {
-	role       string
-	privilege  string
-	objectType string
-	object     tableIdentity
-	arguments  string
+	// Keep the revoke of a legacy wildcard separate from a literal grant.
+	databasePattern string
+	role            string
+	privilege       string
+	objectType      string
+	object          tableIdentity
+	arguments       string
 	// routineKind is FUNCTION or PROCEDURE where the target keeps a function
 	// and a procedure of one name apart, and empty otherwise; see
 	// [GrantOptions.RoutineKindsApart]. [newGrantIdentity] fills it for every
@@ -1397,6 +1461,9 @@ func sortGrantRefs(refs []difftypes.GrantRef) {
 		}
 		if refs[i].ObjectName != refs[j].ObjectName {
 			return refs[i].ObjectName < refs[j].ObjectName
+		}
+		if refs[i].DatabasePattern != refs[j].DatabasePattern {
+			return refs[i].DatabasePattern < refs[j].DatabasePattern
 		}
 		if refs[i].Arguments != refs[j].Arguments {
 			return refs[i].Arguments < refs[j].Arguments

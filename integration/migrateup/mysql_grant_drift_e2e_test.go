@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,19 @@ func TestMySQLGrantDriftCheckE2E_FailurePath(t *testing.T) {
 			c.Assert(document.DriftCheck.Findings[0].Kind, qt.Equals, "missing_grant")
 			c.Assert(document.DriftCheck.Findings[0].Object, qt.Matches, role+` SELECT ON TABLE ptah_view_drift_\d+\.items`)
 		})
+		t.Run(engine.name+"/a database grant revoked on the target", func(t *testing.T) {
+			c := qt.New(t)
+			role := mysqlGrantDriftRole(c, engine)
+
+			result, document := mysqlViewDriftRun(c, engine, mysqlGrantDriftFiles(role), "REVOKE SHOW VIEW ON * FROM "+role)
+
+			c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(document.DriftCheck, qt.IsNotNil)
+			c.Assert(document.DriftCheck.Outcome, qt.Equals, migrator.DriftDrifted)
+			c.Assert(document.DriftCheck.Findings, qt.HasLen, 1, qt.Commentf("%+v", document.DriftCheck.Findings))
+			c.Assert(document.DriftCheck.Findings[0].Kind, qt.Equals, "missing_grant")
+			c.Assert(document.DriftCheck.Findings[0].Object, qt.Matches, role+` SHOW VIEW ON SCHEMA ptah_view_drift_\d+`)
+		})
 		t.Run(engine.name+"/a grant added on the target", func(t *testing.T) {
 			c := qt.New(t)
 			role := mysqlGrantDriftRole(c, engine)
@@ -126,4 +140,39 @@ func TestMariaDBSequenceGrantDriftCheckE2E_HappyPath(t *testing.T) {
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s\nstdout:\n%s", result.Stderr, result.Stdout))
 	c.Assert(document.DriftCheck, qt.IsNotNil)
 	c.Assert(document.DriftCheck.Outcome, qt.Equals, migrator.DriftClean, qt.Commentf("%+v", document.DriftCheck.Findings))
+}
+
+func TestMySQLGrantDriftCheckE2E_DatabasePatterns(t *testing.T) {
+	for _, engine := range mysqlViewDriftEngines {
+		t.Run(engine.name+"/a shadow name without wildcards", func(t *testing.T) {
+			c := qt.New(t)
+			role := mysqlGrantDriftRole(c, engine)
+			suffix := time.Now().UnixNano()
+			target := fmt.Sprintf("ptah_drift_%d", suffix)
+			shadow := fmt.Sprintf("ptahdrift%d", suffix)
+
+			result, document := mysqlViewDriftRunOn(c, engine, mysqlGrantDriftFiles(role), target, shadow)
+
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stdout))
+			c.Assert(document.DriftCheck, qt.IsNotNil)
+			c.Assert(document.DriftCheck.Outcome, qt.Equals, migrator.DriftClean)
+		})
+		t.Run(engine.name+"/a pattern replaced by a literal", func(t *testing.T) {
+			c := qt.New(t)
+			role := mysqlGrantDriftRole(c, engine)
+			target := fmt.Sprintf("ptah_drift_%d", time.Now().UnixNano())
+			literal := strings.ReplaceAll(target, "_", `\_`)
+
+			result, document := mysqlViewDriftRunOn(c, engine, mysqlGrantDriftFiles(role), target, target+"_shadow",
+				"REVOKE SHOW VIEW ON * FROM "+role,
+				"GRANT SHOW VIEW ON `"+literal+"`.* TO "+role)
+
+			c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(document.DriftCheck, qt.IsNotNil)
+			c.Assert(document.DriftCheck.Outcome, qt.Equals, migrator.DriftDrifted, qt.Commentf("%s", result.Stdout))
+			c.Assert(document.DriftCheck.Findings, qt.HasLen, 2, qt.Commentf("%+v", document.DriftCheck.Findings))
+			c.Assert(document.DriftCheck.Findings[0].Kind, qt.Equals, "missing_grant")
+			c.Assert(document.DriftCheck.Findings[1].Kind, qt.Equals, "extra_grant")
+		})
+	}
 }

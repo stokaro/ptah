@@ -513,14 +513,20 @@ func TestReadSchemaMarksAGrantOnAPrefix(t *testing.T) {
 	tests := []struct {
 		name           string
 		marksWildcards bool
+		row            grantRow
 		want           catalog.Grant
 	}{
 		{
-			name: "a server that marks wildcard grants", marksWildcards: true,
+			name: "a server that marks wildcard grants", marksWildcards: true, row: prefix,
 			want: catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: rbacDatabase, ObjectName: "logs_", Wildcard: true},
 		},
 		{
-			name: "24.10, which does not",
+			name: "a marked database prefix", marksWildcards: true,
+			row:  grantRow{roleName: "reader", privilege: "SELECT", database: rbacDatabase, wildcard: true},
+			want: catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: rbacDatabase, Wildcard: true},
+		},
+		{
+			name: "24.10, which does not", row: prefix,
 			want: catalog.Grant{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: rbacDatabase, ObjectName: "logs_", UndescribedObject: true},
 		},
 	}
@@ -529,7 +535,7 @@ func TestReadSchemaMarksAGrantOnAPrefix(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, rbacServer{
 				roles:  []roleRow{{name: "reader", storage: "local_directory"}},
-				grants: []grantRow{prefix}, marksWildcards: test.marksWildcards,
+				grants: []grantRow{test.row}, marksWildcards: test.marksWildcards,
 			}, withRoleManagement())
 
 			schema, err := reader.ReadSchemaContext(t.Context())

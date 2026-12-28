@@ -115,6 +115,7 @@ func managedDataStatements(
 		return managedDataTableName(left) < managedDataTableName(right)
 	})
 	phases := make([][]dataStatement, len(dataPhases))
+	var deletes [][]dataStatement
 	var fenced []string
 	// covered names every row set this plan read, in the order it read them. A
 	// saved plan records it, so applying the plan can read the same rows again
@@ -144,9 +145,15 @@ func managedDataStatements(
 				continue
 			}
 		}
+		var removed []dataStatement
 		for _, statement := range planned {
+			if statement.phase == phaseDelete {
+				removed = append(removed, statement)
+				continue
+			}
 			phases[statement.phase] = append(phases[statement.phase], statement)
 		}
+		deletes = append(deletes, removed)
 	}
 	if len(fenced) > 0 {
 		slices.Sort(fenced)
@@ -155,7 +162,11 @@ func managedDataStatements(
 	// A deletion runs against the constraint from the other side: the row that
 	// references has to go before the row it references, so this phase alone
 	// reads the declaration order backwards.
-	slices.Reverse(phases[phaseDelete])
+	// Reverse the table order only. Compare already orders the rows
+	// within each table with children before parents.
+	for _, group := range slices.Backward(deletes) {
+		phases[phaseDelete] = append(phases[phaseDelete], group...)
+	}
 	statements := make([]dataStatement, 0, len(sets))
 	for _, phase := range dataPhases {
 		statements = append(statements, phases[phase]...)

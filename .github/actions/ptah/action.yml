@@ -138,6 +138,9 @@ outputs:
   destructive:
     description: "true when the safety report contains destructive statements."
     value: ${{ steps.run.outputs.destructive }}
+  generate-path:
+    description: Path to the combined output of migrations generate, or empty when disabled.
+    value: ${{ steps.run.outputs.generate-path }}
   generate-exit-code:
     description: Exit code of ptah migrations generate, or 0 when generate is off.
     value: ${{ steps.run.outputs.generate-exit-code }}
@@ -244,6 +247,8 @@ runs:
         PTAH_LINT_ERROR_PATH: ${{ steps.run.outputs.lint-error-path }}
         PTAH_PLAN_EXIT_CODE: ${{ steps.run.outputs.plan-exit-code }}
         PTAH_SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}
+        PTAH_GENERATE_PATH: ${{ steps.run.outputs.generate-path }}
+        PTAH_GENERATE_EXIT_CODE: ${{ steps.run.outputs.generate-exit-code }}
         PTAH_LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
         PTAH_DESTRUCTIVE: ${{ steps.run.outputs.destructive }}
         PTAH_GENERATED_LIST_PATH: ${{ steps.run.outputs.generated-list-path }}
@@ -262,6 +267,8 @@ runs:
         PTAH_LINT_ERROR_PATH: ${{ steps.run.outputs.lint-error-path }}
         PTAH_PLAN_EXIT_CODE: ${{ steps.run.outputs.plan-exit-code }}
         PTAH_SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}
+        PTAH_GENERATE_PATH: ${{ steps.run.outputs.generate-path }}
+        PTAH_GENERATE_EXIT_CODE: ${{ steps.run.outputs.generate-exit-code }}
         PTAH_LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
         PTAH_DESTRUCTIVE: ${{ steps.run.outputs.destructive }}
         PTAH_ACTION_PATH: ${{ github.action_path }}
@@ -275,6 +282,7 @@ runs:
       env:
         PLAN_EXIT_CODE: ${{ steps.run.outputs.plan-exit-code }}
         SAFETY_EXIT_CODE: ${{ steps.run.outputs.safety-exit-code }}
+        GENERATE_EXIT_CODE: ${{ steps.run.outputs.generate-exit-code }}
         LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
       run: |
         if [[ "$PLAN_EXIT_CODE" != "0" ]]; then
@@ -282,6 +290,9 @@ runs:
         fi
         if [[ "$SAFETY_EXIT_CODE" != "0" ]]; then
           exit "$SAFETY_EXIT_CODE"
+        fi
+        if [[ "$GENERATE_EXIT_CODE" != "0" ]]; then
+          exit "$GENERATE_EXIT_CODE"
         fi
         if [[ "$LINT_EXIT_CODE" != "0" ]]; then
           exit "$LINT_EXIT_CODE"

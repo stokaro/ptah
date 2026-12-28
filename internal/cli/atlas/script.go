@@ -1,6 +1,7 @@
 package atlas
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -40,11 +41,10 @@ func newAtlasScriptCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		Long: `Run a data operation declared in HCL: a masked report, a transactional
 mutation, or a batched loop.
 
-The three kinds are the block's first label. A query script reads and reports
-and writes nothing. An exec script runs inside one transaction, and a failed
-step, an unmet condition or an unmet expect_rows rolls all of it back. A loop
-script walks an iterator and runs its body once per batch, each batch in its own
-transaction, so a failure undoes that batch and leaves the earlier ones standing.
+A query script runs checked SELECT statements in an isolated session.
+An exec script opens one transaction. A loop opens one per batch. If a
+step fails, check the reported steps before retrying. MySQL and MariaDB
+can commit before DDL and ClickHouse cannot undo statements.
 
 Masks rewrite values on the way out: REDACT, PARTIAL, HASH and REPLACE, applied
 in declaration order with the first match winning.
@@ -110,15 +110,7 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 		return failAtlasCommand(cmd, fmt.Errorf("connect to --url: %w", err))
 	}
 	defer func() { _ = conn.Close() }()
-	// A script runs SQL the operator wrote: on a provider's engine it goes
-	// through the provider's statement service.
-	statements, release, err := conn.OperatorStatements()
-	if err != nil {
-		return failAtlasCommand(cmd, err)
-	}
-	defer func() { _ = release() }()
-
-	runOpts := atlasscript.RunOptions{
+	runOpts := atlasscript.RunOptions{Dialect: conn.Info().Dialect, ServerVersion: conn.Info().Version,
 		Out:                 cmd.OutOrStdout(),
 		RowCountsUnreported: rowCountsUnreported(conn.Info().Dialect),
 		Driver:              scriptDriver(conn.Info().Dialect),
@@ -126,6 +118,19 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 	if !opts.quiet {
 		runOpts.Report = cmd.ErrOrStderr()
 	}
+	if script.Kind == atlasscript.KindQuery {
+		runOpts.ProviderReadOnly = !conn.Info().Provider.IsZero()
+		err := conn.WithIsolatedQuerySession(cmd.Context(), &sql.TxOptions{ReadOnly: true}, func(q dbschema.IsolatedQueryer) error {
+			_, err := atlasscript.RunQuery(cmd.Context(), q, script, runOpts)
+			return err
+		})
+		return reportScriptResult(cmd, err)
+	}
+	statements, release, err := conn.OperatorStatements()
+	if err != nil {
+		return failAtlasCommand(cmd, err)
+	}
+	defer func() { _ = release() }()
 	return runSelectedScript(cmd, statements, script, runOpts)
 }
 
@@ -159,9 +164,6 @@ func runSelectedScript(
 ) error {
 	ctx := cmd.Context()
 	switch script.Kind {
-	case atlasscript.KindQuery:
-		_, err := atlasscript.RunQuery(ctx, conn, script, runOpts)
-		return reportScriptResult(cmd, err)
 	case atlasscript.KindExec:
 		_, err := atlasscript.RunExec(ctx, conn, script, runOpts)
 		return reportScriptResult(cmd, err)

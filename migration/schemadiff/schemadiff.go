@@ -340,6 +340,7 @@ func compareReportingUndecidedAdditions(
 		Objects:           compare.OwnedObjects{Names: grantObjectNames(runtime), Desired: authoredFeatures, Effective: desired.FeatureObjects},
 		DesiredComplete:   opts.DesiredGrantsComplete,
 		DesiredRead:       opts.DesiredReadGrants,
+		ReplayedPatterns:  opts.ReplayedGrantPatterns,
 		ColumnsBySpelling: platform.ColumnPrivilegeIsBySpelling(opts.Dialect),
 		// A revoke on a table the plan creates fails on a target where a
 		// REVOKE on a table takes only a grant on that table.
@@ -416,6 +417,7 @@ func compareReportingUndecidedAdditions(
 	if err := refuseComparisonChanges(ctx, runtime, opts.Dialect, identifierSemantics, caps, featureResult.Desired, database, diff); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	compare.RemovalDependencies(diff, database, opts.Dialect, identifierSemantics, cov)
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
 	return diff, Diagnostics{Common: undecided, Features: features}, nil
 }

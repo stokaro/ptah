@@ -288,3 +288,18 @@ func TestParseDomain_NoOwnerReadsIt_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestDomainNamedCheckBlocks(t *testing.T) {
+	c := qt.New(t)
+	db, err := parseTypeHCL(t.Context(), []byte(`domain "quantity" {
+      type = integer
+      check "positive" { expr = "VALUE > 0" }
+      check "bounded" { expr = "VALUE < 999" }
+    }`), "schema.hcl")
+	c.Assert(err, qt.IsNil)
+	checks := typeObjects(db, pgtype.DomainKind)[0].Value.(*pgtype.DesiredDomain).Checks
+	c.Assert(checks, qt.ContentEquals, []pgtype.DomainCheck{
+		{Name: "positive", Expression: "VALUE > 0"},
+		{Name: "bounded", Expression: "VALUE < 999"},
+	})
+}

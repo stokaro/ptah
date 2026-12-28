@@ -293,3 +293,31 @@ func (p *Parser) parseCreateAlgorithmView(statementStart int) (ast.Node, error) 
 	}
 	return p.parseCreateView()
 }
+
+// SourceDefiner names the account in a MySQL schema statement. It is
+// independent of SQL SECURITY, which decides whose rights the body uses.
+func (p *Parser) SourceDefiner(node ast.Node) string { return p.sourceDefiners[node] }
+
+func (p *Parser) recordSourceDefiner(nodes []ast.Node, start int) {
+	if !p.readsSessionSQLMode() || len(nodes) != 1 {
+		return
+	}
+	switch nodes[0].(type) {
+	case *ast.CreateViewNode, *ast.CreateFunctionNode, *ast.RoutineNode, *ast.CreateTriggerNode:
+	default:
+		return
+	}
+	text := p.input[start:min(p.current.Start, len(p.input))]
+	def, ok, err := mysqlstored.Statement(mysqlstored.Server{Dialect: p.dialect}, text)
+	if err != nil || !ok || def.Definer == nil || def.Definer.User.MatchIdentifierValue("CURRENT_USER") {
+		return
+	}
+	host := "%"
+	if def.Definer.Host != nil {
+		host = mysqlstored.Unquote(*def.Definer.Host)
+	}
+	if p.sourceDefiners == nil {
+		p.sourceDefiners = make(map[ast.Node]string)
+	}
+	p.sourceDefiners[nodes[0]] = mysqlstored.Unquote(def.Definer.User) + "@" + host
+}

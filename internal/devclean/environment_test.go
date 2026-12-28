@@ -211,3 +211,26 @@ func declaredBaselineACL(ref objectidentity.ID, value *pgdefaultprivilege.Observ
 	}
 	return &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgdefaultprivilege.ObservedObject(ref, *value))))}
 }
+
+func TestWithoutKeptStateRoutineOverloads(t *testing.T) {
+	integer := catalog.Function{Schema: "public", Name: "f", Parameters: "a integer"}
+	text := catalog.Function{Schema: "public", Name: "f", Parameters: "a text"}
+	procedure := catalog.Function{Schema: "public", Name: "f", Kind: "PROCEDURE", Parameters: "a integer"}
+	env := &catalog.Database{Functions: []catalog.Function{integer}}
+	current := &catalog.Database{Functions: []catalog.Function{integer, text, procedure}}
+	for _, test := range []struct {
+		name           string
+		declared, want []catalog.Function
+	}{
+		{"no declaration", nil, []catalog.Function{text, procedure}},
+		{"new overload", []catalog.Function{text}, []catalog.Function{text, procedure}},
+		{"matching input type", []catalog.Function{{Name: "f", Parameters: "a int4"}}, current.Functions},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := devclean.WithoutKeptState(t.Context(), current, env, &catalog.Database{Functions: test.declared}, "public", must.Must(builtin.New()).Selections())
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Functions, qt.DeepEquals, test.want)
+		})
+	}
+}

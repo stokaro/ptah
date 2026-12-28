@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
@@ -16,26 +17,42 @@ import (
 // value is ready for concurrent use.
 type TableService struct{}
 
-// CompareFacets returns a complete comparison with no change and the
-// declarations as they were. The options apply when a table is created: the
-// engine and the next auto-increment value are not read, and a table that
-// exists keeps the character set it holds, so no plan changes them, as no
-// plan ever has. Each value is validated. Invalid input and cancellation
-// return a zero result.
+// CompareFacets refuses to report agreement when a storage engine
+// change would require a table rebuild that the planner cannot express.
 func (TableService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	return creationOptions[*mysqlschema.DesiredTable, *mysqlschema.ObservedTable]{
+	result, err := creationOptions[*mysqlschema.DesiredTable, *mysqlschema.ObservedTable]{
 		name: "MySQL table options", kind: mysqlschema.TableKind, owner: objectidentity.KindTable,
 	}.compare(ctx, request)
+	if err != nil {
+		return schemaext.FacetComparisonResult{}, err
+	}
+	for _, owner := range request.Owners {
+		if !owner.Desired || !owner.Current || !request.Includes(mysqlschema.TableKind, owner.Subject) {
+			continue
+		}
+		desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredTable](facetsOf(request.Desired, owner.Subject), mysqlschema.TableKind)
+		if err != nil {
+			return schemaext.FacetComparisonResult{}, err
+		}
+		if desired == nil || desired.Engine == "" {
+			continue
+		}
+		current, _, err := schemaext.FacetAs[*mysqlschema.ObservedTable](facetsOf(request.Current, owner.Subject), mysqlschema.TableKind)
+		if err != nil {
+			return schemaext.FacetComparisonResult{}, err
+		}
+		if current == nil || !strings.EqualFold(current.Engine, desired.Engine) {
+			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: mysqlschema.TableKind, Subject: owner.Subject, Reason: fmt.Sprintf("cannot plan a change to ENGINE=%s on an existing table", desired.Engine)})
+		}
+	}
+	return result, ctx.Err()
 }
 
 // IndexService compares the options of MySQL and MariaDB indexes. Its zero
 // value is ready for concurrent use.
 type IndexService struct{}
 
-// CompareFacets returns a complete comparison with no change and the
-// declarations as they were. The options apply when an index is created and
-// the parser is not read, so no plan changes them, as no plan ever has. Each
-// value is validated. Invalid input and cancellation return a zero result.
+// CompareFacets preserves parser settings for the index comparison.
 func (IndexService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
 	return creationOptions[*mysqlschema.DesiredIndex, *mysqlschema.ObservedIndex]{
 		name: "MySQL index options", kind: mysqlschema.IndexKind, owner: objectidentity.KindIndex,

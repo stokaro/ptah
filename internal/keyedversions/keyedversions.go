@@ -57,10 +57,14 @@ var paths = map[string]members{
 	"migrations[]":                entryMembers,
 	"missing_migrations[]":        entryMembers,
 	"dirty_revision":              revisionMembers,
+	"running_revision":            revisionMembers,
+	"unconfirmed_revision":        revisionMembers,
 	"status":                      statusMembers,
 	"status.migrations[]":         entryMembers,
 	"status.missing_migrations[]": entryMembers,
 	"status.dirty_revision":       revisionMembers,
+	"status.running_revision":     revisionMembers,
+	"status.unconfirmed_revision": revisionMembers,
 }
 
 func merged(sets ...members) members {

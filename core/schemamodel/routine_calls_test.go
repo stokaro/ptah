@@ -87,3 +87,26 @@ func TestFinalize_FindsACallAnyEngineReadsAsCode(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalize_CallSpellingAndDefaults(t *testing.T) {
+	for _, test := range []struct {
+		name, callee, body, params string
+	}{
+		{name: "case", callee: "z_leaf", body: "SELECT Z_LEAF()"},
+		{name: "schema", callee: "public.z_leaf", body: "SELECT z_leaf()"},
+		{name: "default", callee: "z_leaf", body: "SELECT a", params: "a int DEFAULT z_leaf()"},
+		{name: "quoted", callee: "zLeaf", body: `SELECT "zLeaf"()`},
+		{name: "qualified", callee: "app.zLeaf", body: `SELECT app."zLeaf" /* call */ ()`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{Functions: []schemamodel.Function{
+				{Name: "a_caller", Returns: "int", Body: test.body, Parameters: test.params},
+				{Name: test.callee, Returns: "int", Body: "SELECT 1"},
+			}}
+			schemamodel.Finalize(db)
+			c.Assert(db.FunctionDependencies["a_caller"], qt.DeepEquals, []string{test.callee})
+			c.Assert(db.Functions[0].Name, qt.Equals, test.callee)
+		})
+	}
+}

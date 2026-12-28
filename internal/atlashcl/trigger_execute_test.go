@@ -149,3 +149,25 @@ func TestParseTriggerExecute_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestTriggerExecuteArguments(t *testing.T) {
+	for _, test := range []struct {
+		name, fn, want string
+	}{
+		{name: "external", fn: `sql("suppress_redundant_updates_trigger")`, want: "suppress_redundant_updates_trigger"},
+		{name: "declared", fn: "function.shared_touch", want: "public.shared_touch"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := atlashcl.Parse(t.Context(), triggerDocument(`execute {
+    function = `+test.fn+`
+    args = ["updated_at","it's",""]
+  }`), "schema.hcl")
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Triggers, qt.HasLen, 1)
+			c.Assert(db.Triggers[0].ExecuteFunction, qt.Equals, test.want)
+			c.Assert(db.Triggers[0].FunctionArguments, qt.DeepEquals, []string{"updated_at", "it's", ""})
+			c.Assert(strings.Join(renderStatements(c, db, "postgres"), "\n"), qt.Contains, `('updated_at', 'it''s', '')`)
+		})
+	}
+}

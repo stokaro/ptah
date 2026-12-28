@@ -147,3 +147,103 @@ func TestGrantsWithOptions_MySQLRoutineGrant(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantsWithOptions_MySQLDatabasePatterns(t *testing.T) {
+	literal := catalog.Grant{Role: "app", Privilege: "INSERT", ObjectType: "SCHEMA", ObjectName: "my_app"}
+	legacy := literal
+	legacy.DatabasePattern = "my_app"
+	for _, test := range []struct {
+		name        string
+		rows        []catalog.Grant
+		add, remove int
+	}{
+		{"replace wildcard", []catalog.Grant{legacy}, 1, 1},
+		{"keep escaped", []catalog.Grant{literal}, 0, 0},
+		{"remove only wildcard", []catalog.Grant{literal, legacy}, 0, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := managedGrant(schemamodel.Grant{Role: "app", Privileges: []string{"INSERT"}, OnDatabase: true})
+			database := &catalog.Database{CurrentDatabase: "my_app", GrantDatabase: "my_app", Roles: []catalog.Role{{Name: "app"}}, Grants: test.rows}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+			compare.GrantsWithOptions(&desired, database, diff, semantics, mysqlGrantOptions())
+			c.Assert(diff.GrantsAdded, qt.HasLen, test.add)
+			c.Assert(diff.GrantsRemoved, qt.HasLen, test.remove)
+		})
+	}
+}
+
+func TestGrantsWithOptions_PortableDatabaseRevoke(t *testing.T) {
+	for _, test := range []struct{ name, pattern, object string }{
+		{"literal needs an explicit name", "", "my_app"},
+		{"pattern follows the selected database", "my_app", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := schemamodel.Database{Roles: []schemamodel.Role{{Name: "app"}}}
+			database := &catalog.Database{
+				CurrentDatabase: "my_app", GrantDatabase: "my_app",
+				Roles:  []catalog.Role{{Name: "app"}},
+				Grants: []catalog.Grant{{Role: "app", Privilege: "INSERT", ObjectType: "DATABASE", DatabasePattern: test.pattern}},
+			}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+
+			compare.GrantsWithOptions(&desired, database, diff, semantics, mysqlGrantOptions())
+
+			c.Assert(diff.GrantsRemoved, qt.HasLen, 1)
+			c.Assert(diff.GrantsRemoved[0].ObjectName, qt.Equals, test.object)
+			c.Assert(diff.GrantsRemoved[0].DatabasePattern, qt.Equals, test.pattern)
+		})
+	}
+}
+
+func TestGrantsWithOptions_ReplayedDatabasePatterns(t *testing.T) {
+	literal := catalog.Grant{Role: "app", Privilege: "INSERT", ObjectType: "SCHEMA", ObjectName: "my_app"}
+	pattern := literal
+	pattern.DatabasePattern = "my_app"
+	written := schemamodel.Grant{Role: "app", Privileges: []string{"INSERT"}, OnSchema: "my_app"}
+	for _, test := range []struct {
+		name           string
+		rows           []catalog.Grant
+		desired        []schemamodel.Grant
+		added, removed []string
+	}{
+		{"same pattern", []catalog.Grant{pattern}, []schemamodel.Grant{written}, nil, nil},
+		{"literal replaced pattern", []catalog.Grant{literal}, []schemamodel.Grant{written}, []string{"my_app"}, []string{""}},
+		{"extra literal", []catalog.Grant{literal, pattern}, []schemamodel.Grant{written}, nil, []string{""}},
+		{"both replayed", []catalog.Grant{literal, pattern}, []schemamodel.Grant{written, written}, nil, nil},
+		{"pattern excluded from comparison", nil, nil, nil, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := managedGrant(written)
+			desired.Grants = test.desired
+			database := &catalog.Database{
+				CurrentDatabase: "my_app", GrantDatabase: "my_app",
+				Roles: []catalog.Role{{Name: "app"}}, Grants: test.rows,
+			}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+			options := mysqlGrantOptions()
+			options.ReplayedPatterns = []catalog.Grant{pattern}
+
+			compare.GrantsWithOptions(&desired, database, diff, semantics, options)
+
+			c.Assert(grantSpellings(diff.GrantsAdded), qt.DeepEquals, test.added)
+			c.Assert(grantSpellings(diff.GrantsRemoved), qt.DeepEquals, test.removed)
+		})
+	}
+}
+
+func grantSpellings(refs []difftypes.GrantRef) []string {
+	var patterns []string
+	for _, ref := range refs {
+		patterns = append(patterns, ref.DatabasePattern)
+	}
+	return patterns
+}

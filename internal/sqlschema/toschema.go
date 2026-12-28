@@ -661,8 +661,21 @@ func toDatabase(
 			}
 			continue
 		}
+		views, routines, triggers := len(database.Views), len(database.Functions), len(database.Triggers)
 		if err := appendStatement(ctx, &database, document, stmt, sourcePlatform); err != nil {
 			return schemamodel.Database{}, document.atStatement(stmt, err)
+		}
+		if source, ok := document.notes.(interface{ SourceDefiner(ast.Node) string }); ok {
+			if account := source.SourceDefiner(stmt); account != "" {
+				switch {
+				case len(database.Views) > views:
+					database.Views[views].SourceDefiner = account
+				case len(database.Triggers) > triggers:
+					database.Triggers[triggers].SourceDefiner = account
+				case len(database.Functions) > routines:
+					database.Functions[routines].SourceDefiner = account
+				}
+			}
 		}
 	}
 	// A PostgreSQL trigger renders as a function plus a trigger; recombine the

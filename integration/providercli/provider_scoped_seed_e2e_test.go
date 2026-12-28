@@ -221,7 +221,7 @@ func TestProviderRehearsalInARealmKeepsTheOperatorsObjects_HappyPath(t *testing.
 	c.Assert(heldViews(c, f.databasePath), qt.DeepEquals, targetViews)
 	c.Assert(tables(c, operator), qt.DeepEquals, []string{"keep.k"})
 	c.Assert(heldSchemas(c, operator), qt.DeepEquals, []string{"keep"})
-	c.Assert(entries(c, f.dir), qt.DeepEquals, []string{"operator.db", "operator.db.schemas.json"})
+	assertReleasedRealm(c, f.dir, "operator.db.schemas.json")
 }
 
 // A schema a statement needs is read even when its inspection fails, and the

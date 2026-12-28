@@ -651,8 +651,13 @@ their table in the same way: `kinds.kinds_code_key` in either scope, and
 `public.kinds.kinds_code_key` on a URL that names no schema. Each answers
 `[type=constraint]`. A primary key and a `UNIQUE` constraint also answer
 `[type=index]`, since the server enforces each with an index of its name, and
-a `CHECK` constraint answers `[type=check]`. A selector that names the
-constraint keeps its index too. A `UNIQUE` written on a column carries no name
+a `CHECK` constraint answers `[type=check]`.
+
+A column's `CHECK` or
+`REFERENCES` also answers `[type=constraint]` and its own type, `[type=check]`
+or `[type=fk]`. Use the declared name or, for unnamed constraints on
+PostgreSQL, a name such as `child_n_check` or `child_uid_fkey`. A selector
+that names the constraint keeps its index too. A `UNIQUE` written on a column carries no name
 in the desired schema, and a selector names it by the one the server gives it:
 `kinds_code_key` on PostgreSQL, the column's name on MySQL and MariaDB. The
 pinned community binary honors
@@ -821,6 +826,11 @@ remain under the document's control.
 ```hcl
 // ptah:not-described trigger reason=unsupported provenance=derived-from-fact "public.items.audit_update"
 ```
+
+`// ptah:not-described grant` keeps grants the document omits, including
+grants held by roles it declares. To keep omitted grants for one
+grantee, name it with `// ptah:not-described grant "reader"`. A SQL file
+uses the same directive after `--`. An explicit `REVOKE` still takes effect.
 
 When SQLite replaces a view, the plan restores its omitted triggers from the
 statements the database stored. A rollback of that view change restores the

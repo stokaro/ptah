@@ -8,6 +8,7 @@ package providerhost
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -593,4 +594,90 @@ func TestSQLCoverageRefusesNamespaceRegions(t *testing.T) {
 	claim, err := sqlCoverageTarget().sqlCoverage(reply)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(claim.Representation(), qt.Equals, schemaext.Representation(""))
+}
+
+func TestSQLSchemaColumnGrants(t *testing.T) {
+	c := qt.New(t)
+	table := &protocol.Reference{Kind: "table", Name: "items"}
+	read := &protocol.SQLGrant{Target: table, Role: "reader", Privileges: []string{"SELECT"}, Columns: []string{"id"}}
+	write := &protocol.SQLGrant{Target: table, Role: "reader", Privileges: []string{"UPDATE"}, Columns: []string{"name"}, Revoked: true}
+	model, err := sqlSchemaCommon(&protocol.SQLSchema{Grants: []*protocol.SQLGrant{read, write}}, nil)
+	c.Assert(err, qt.IsNil)
+	read.Columns[0], write.Columns[0] = "changed", "changed"
+	c.Assert(model.Grants, qt.HasLen, 1)
+	c.Assert(model.RevokedGrants, qt.HasLen, 1)
+	c.Assert(model.Grants[0].Columns, qt.DeepEquals, []string{"id"})
+	c.Assert(model.RevokedGrants[0].Columns, qt.DeepEquals, []string{"name"})
+	declared, err := commonObjectTarget(everyCommonKind...).declaredCommonObjects(&model)
+	c.Assert(err, qt.IsNil)
+	c.Assert(declared.GetGrants()[0].GetColumns(), qt.DeepEquals, []string{"id"})
+	c.Assert(declared.GetGrants()[1].GetColumns(), qt.DeepEquals, []string{"name"})
+	c.Assert(declared.GetGrants()[1].GetRevoked(), qt.IsTrue)
+}
+
+func TestSQLSchemaGrantRefusals(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		grant *protocol.SQLGrant
+		want  string
+	}{
+		{name: "non-table columns", grant: &protocol.SQLGrant{Target: &protocol.Reference{Kind: "schema"}, Columns: []string{"id"}}, want: ".*column list.*schema.*"},
+		{name: "option only", grant: &protocol.SQLGrant{Target: &protocol.Reference{Kind: "table"}, Revoked: true, WithGrantOption: true}, want: ".*REVOKE GRANT OPTION FOR.*"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := sqlGrant(tt.grant, nil)
+			c.Assert(err, qt.ErrorMatches, tt.want)
+		})
+	}
+}
+
+// TestSQLCommonFieldHomes checks the wire side of TestSQLSchemaFieldAudit.
+// Each row names the fields a projection consumes, including fields it
+// refuses. An added field must get a home even when it adds no collection
+// to schemamodel.Database.
+func TestSQLCommonFieldHomes(t *testing.T) {
+	tests := []struct {
+		message proto.Message
+		home    string
+		fields  string
+	}{
+		{&protocol.SQLSchema{}, "sqlSchemaResult and the response checks",
+			"complete tables native_objects declarations coverage diagnostics namespaces enums views sequences roles grants traces facets"},
+		{&protocol.DeclaredTable{}, "addSQLTable, which refuses captured features",
+			"name schema engine collation comment primary_key primary_key_name primary_key_parts primary_key_include primary_key_method primary_key_comment primary_key_deferrable primary_key_initially checks custom_sql depends_on columns enums constraints indexes triggers features"},
+		{&protocol.DeclaredKeyPart{}, "Table.PrimaryKeyParts", "column descending prefix"},
+		{&protocol.DeclaredColumn{}, "sqlField",
+			"name type type_raw_sql type_is_declared_text nullable primary auto_increment identity_generation identity_start identity_increment identity_options unique unique_expression default_value default_set default_expression foreign_reference foreign_key_name on_delete on_update deferrable initially foreign_key_match foreign_key_not_enforced enum_values check check_name check_not_enforced not_null_constraint_name generated_expression generated_kind collation comment"},
+		{&protocol.DeclaredEnum{}, "addSQLEnum", "name schema values comment"},
+		{&protocol.DeclaredConstraint{}, "sqlConstraint",
+			"name type table using_method check_expression columns include_columns nulls_distinct foreign_table foreign_column foreign_columns on_delete on_update deferrable initially match not_enforced not_valid requires comment"},
+		{&protocol.DeclaredIndex{}, "sqlIndex",
+			"name fields parts unique comment invisible nulls_distinct type condition concurrently operator include_columns storage_parameters table_name requires"},
+		{&protocol.CapturedIndexPart{}, "Index.Parts", "column expression descending nulls operator_class prefix"},
+		{&protocol.CapturedTrigger{}, "addSQLTable, which refuses a different schema",
+			"name schema table timing event for_each body comment when old_table new_table execute_function targets"},
+		{&protocol.ComparisonIdentity{}, "boundIdentities", "kind database catalog schema path parent name signature"},
+		{&protocol.ComparisonPart{}, "bound identity components", "source normalized quoted defaulted"},
+		{&protocol.DeclaredNamespace{}, "Schemas with the name as the namespace identity", "subject name comment charset collation"},
+		{&protocol.SQLView{}, "addSQLView, which refuses captured features", "schema name body materialized with_check comment attributes depends_on features check_option"},
+		{&protocol.SQLSequence{}, "Sequences", "schema name as_type start increment min_value max_value cache cycle owned_by comment"},
+		{&protocol.SQLRole{}, "Roles, with password_declared checked against password by the reader", "name login superuser create_db create_role inherit replication comment group member_of password_declared password"},
+		{&protocol.SQLGrant{}, "sqlGrant and the Grants or Revokes collection", "role privileges target with_grant_option revoked comment columns"},
+		// The engine and display name are context. sqlGrant rejects a
+		// database, catalog or path and restricts overloads to routines.
+		{&protocol.Reference{}, "sqlGrant target", "engine database catalog schema path kind name overload display_name"},
+	}
+	for _, test := range tests {
+		desc := test.message.ProtoReflect().Descriptor()
+		t.Run(string(desc.Name()), func(t *testing.T) {
+			c := qt.New(t)
+			fields := desc.Fields()
+			names := make([]string, fields.Len())
+			for i := range names {
+				names[i] = string(fields.Get(i).Name())
+			}
+			c.Assert(names, qt.ContentEquals, strings.Fields(test.fields), qt.Commentf("account for each field in %s or refuse it by name", test.home))
+		})
+	}
 }

@@ -94,6 +94,7 @@ fi
 safety_status="$?"
 
 generate_status="0"
+generate_path=""
 generated_list_path="$output_dir/ptah-generated.txt"
 : >"$generated_list_path"
 if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
@@ -118,7 +119,8 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 	if [[ "$allow_value_rounding" == "true" ]]; then
 		generate_args+=(--allow-value-rounding)
 	fi
-	"$ptah_bin" "${generate_args[@]}" >"$output_dir/ptah-generate.txt" 2>&1
+	generate_path="$output_dir/ptah-generate.txt"
+	"$ptah_bin" "${generate_args[@]}" >"$generate_path" 2>&1
 	generate_status="$?"
 	find "$migration_dir" -type f -name '*.sql' | LC_ALL=C sort >"$after"
 	comm -13 "$before" "$after" >"$generated_list_path"
@@ -174,6 +176,7 @@ NODE
 	printf 'safety-exit-code=%s\n' "$safety_status"
 	printf 'lint-exit-code=%s\n' "$lint_status"
 	printf 'destructive=%s\n' "$destructive"
+	printf 'generate-path=%s\n' "$generate_path"
 	printf 'generate-exit-code=%s\n' "$generate_status"
 	printf 'generated-list-path=%s\n' "$generated_list_path"
 	printf 'generated-count=%s\n' "$(wc -l <"$generated_list_path" | tr -d ' ')"

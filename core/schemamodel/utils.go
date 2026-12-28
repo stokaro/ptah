@@ -3,12 +3,10 @@ package schemamodel
 import (
 	"log/slog"
 	"maps"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -16,36 +14,6 @@ import (
 	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/tableref"
 )
-
-// Global regex cache for function dependency analysis
-var (
-	regexCache = make(map[string]*regexp.Regexp)
-	regexMutex sync.RWMutex
-)
-
-// getCachedRegex returns a cached regex pattern or creates and caches a new one
-func getCachedRegex(functionName string) *regexp.Regexp {
-	pattern := `\b` + regexp.QuoteMeta(functionName) + `\s*\(`
-
-	regexMutex.RLock()
-	if regex, exists := regexCache[pattern]; exists {
-		regexMutex.RUnlock()
-		return regex
-	}
-	regexMutex.RUnlock()
-
-	regexMutex.Lock()
-	defer regexMutex.Unlock()
-
-	// Double-check in case another goroutine added it while we were waiting
-	if regex, exists := regexCache[pattern]; exists {
-		return regex
-	}
-
-	regex := regexp.MustCompile(pattern)
-	regexCache[pattern] = regex
-	return regex
-}
 
 // sortTablesByDependencies performs topological sort to order tables by their dependencies.
 //
@@ -1322,69 +1290,37 @@ func mergePlatformOverrides(
 	return result
 }
 
-// buildFunctionDependencies analyzes function body content to identify function-to-function dependencies.
-//
-// This method examines function bodies to identify calls to other functions and builds
-// dependency relationships. This ensures that functions are created in the correct order
-// when one function calls another.
-//
-// The analysis process:
-//  1. Scans each function's body for function calls
-//  2. Identifies references to other functions defined in the same schema
-//  3. Builds dependency relationships between functions
-//  4. Stores dependencies in a separate map for function ordering
-//
-// Function call detection:
-//   - Looks for function names followed by parentheses in function bodies
-//   - Only considers functions that are defined in the current schema
-//   - Handles both simple calls and calls within expressions
-//   - Reads only the body's code: a name inside a string literal, a
-//     dollar-quoted string or a comment is not a call (see [bodyCode])
-//
-// Example:
-//
-//	Function A calls Function B -> Function A depends on Function B
-//	Function B must be created before Function A
+// buildFunctionDependencies indexes the declared names once. Each call
+// in a body or parameter default looks up only its possible callees. A
+// dependency of any overload applies to the whole group.
 func buildFunctionDependencies(r *Database) {
-	// Create a map of all function names for quick lookup
-	functionNames := make(map[string]bool)
-	for _, function := range r.Functions {
-		functionNames[function.Name] = true
+	names := make(map[string][]string, len(r.Functions))
+	deps := make(map[string]map[string]bool, len(r.Functions))
+	for _, fn := range r.Functions {
+		if _, ok := deps[fn.Name]; ok {
+			continue
+		}
+		deps[fn.Name] = make(map[string]bool)
+		names[fn.Name] = append(names[fn.Name], fn.Name)
+		if i := strings.LastIndexByte(fn.Name, '.'); i >= 0 {
+			bare := fn.Name[i+1:]
+			names[bare] = append(names[bare], fn.Name)
+		}
 	}
-
-	// Initialize function dependencies map if it doesn't exist
-	if r.FunctionDependencies == nil {
-		r.FunctionDependencies = make(map[string][]string)
-	}
-
-	// Initialize dependencies for all functions
-	for _, function := range r.Functions {
-		r.FunctionDependencies[function.Name] = make([]string, 0)
-	}
-
-	// Analyze each function's body for calls to other functions
-	for _, function := range r.Functions {
-		readings := bodyCode(function.Body)
-		depMap := make(map[string]bool)
-
-		// Look for function calls in the body using cached regexes
-		for otherFunctionName := range functionNames {
-			if otherFunctionName == function.Name {
-				continue // Skip self-references
-			}
-
-			// The cached regex matches the function name as a word, optional
-			// whitespace, then '('. It runs over the code alone, so a name in
-			// a string or a comment is not taken for a call.
-			re := getCachedRegex(otherFunctionName)
-			if slices.ContainsFunc(readings, func(code string) bool { return re.FindStringIndex(code) != nil }) {
-				// Add dependency: current function depends on the called function
-				depMap[otherFunctionName] = true
+	for _, fn := range r.Functions {
+		record := func(name string) {
+			for _, callee := range names[name] {
+				if callee != fn.Name {
+					deps[fn.Name][callee] = true
+				}
 			}
 		}
-
-		// Convert depMap keys to a sorted slice and assign to FunctionDependencies
-		r.FunctionDependencies[function.Name] = slices.Sorted(maps.Keys(depMap))
+		scanCalls(fn.Body, record)
+		scanCalls(fn.Parameters, record)
+	}
+	r.FunctionDependencies = make(map[string][]string, len(deps))
+	for name, calls := range deps {
+		r.FunctionDependencies[name] = slices.Sorted(maps.Keys(calls))
 	}
 }
 

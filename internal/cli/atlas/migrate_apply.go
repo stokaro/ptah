@@ -446,6 +446,7 @@ func runAtlasMigrateApplyTarget(
 	// where Atlas keeps it and refuses a history it would read past, as the
 	// rollback and the status do.
 	cleanScope, plan, err := inspectThenPrepareApply(cmd.Context(), conn, atlasmigrate.ApplyOptions{
+		AtlasEnv:                 projectCfg.EnvName,
 		MigrationsEngine:         opts.migrationsEngine,
 		Dir:                      dir,
 		FS:                       migrationFS,

@@ -277,7 +277,7 @@ func (m *Migrator) planRepeatables(
 	if err := m.refuseBoundedRepeatables(opts, migrations, appliedMigrations, appliedIdentities, selected, work); err != nil {
 		return nil, nil, err
 	}
-	if err := m.refuseRepeatablesWhatFilesRefuse(state, work); err != nil {
+	if err := m.refuseRepeatablesWhatFilesRefuse(ctx, state, work, selected); err != nil {
 		return nil, nil, err
 	}
 	if err := m.refuseUnaddressableRepeatableRecord(work); err != nil {
@@ -365,17 +365,24 @@ func (m *Migrator) refuseBoundedRepeatables(
 // directive or statement the installed hooks or the run's validator refuse,
 // and a statement that cannot run inside the transaction the file would run
 // in.
-func (m *Migrator) refuseRepeatablesWhatFilesRefuse(state *repeatableState, work []RepeatableWork) error {
-	grammar := m.grammar()
+func (m *Migrator) refuseRepeatablesWhatFilesRefuse(ctx context.Context, state *repeatableState, work []RepeatableWork, selected []*Migration) error {
+	if len(work) == 0 {
+		return nil
+	}
+	bodies := make([]*Migration, 0, len(selected)+len(work))
+	bodies = append(bodies, selected...)
+	for _, item := range work {
+		bodies = append(bodies, state.repeatable(item.Identity).migration)
+	}
+	if err := m.validateUpBodies(ctx, bodies); err != nil {
+		return err
+	}
 	for _, item := range work {
 		repeatable := state.repeatable(item.Identity)
 		if repeatable.migration.ownTransactions {
 			return fmt.Errorf(
 				"repeatable migration %s runs in a transaction Ptah opens, and this directory is run by a runner that "+
 					"opens its own", repeatable.path)
-		}
-		if err := grammar.refuseMisread(repeatable.migration.body(MigrationDirectionUp)); err != nil {
-			return fmt.Errorf("repeatable migration %s: %w", repeatable.path, err)
 		}
 		groups, err := m.migrationCheckGroups(repeatable.migration, MigrationDirectionUp)
 		if err != nil {
@@ -386,24 +393,23 @@ func (m *Migrator) refuseRepeatablesWhatFilesRefuse(state *repeatableState, work
 				"repeatable migration %s declares a -- +ptah check directive, which a repeatable migration does not take",
 				repeatable.path)
 		}
-		if refuse := repeatable.migration.upRefuseByHooks; refuse != nil {
-			if err := refuse(m.conn); err != nil {
-				return err
-			}
-		}
-		// A repeatable migration runs in a transaction Ptah opens, so none of
-		// its statements is transaction control of its own.
-		if err := m.refuseWhatTheValidatorRefuses(repeatable.migration, MigrationDirectionUp, ownTransactionRun{}); err != nil {
-			return err
-		}
 		transactional, err := m.repeatableRunsInTransaction(repeatable)
 		if err != nil {
 			return err
 		}
-		if refuse := repeatable.migration.upRefuseInsideTransaction; transactional && refuse != nil {
-			if err := refuse(m.conn); err != nil {
-				return err
-			}
+		mode := MigrationTxModeNone
+		if transactional {
+			mode = MigrationTxModeFile
+		}
+		timeouts, err := m.effectiveUpTimeouts(repeatable.migration)
+		if err != nil {
+			return fmt.Errorf("repeatable migration %s: %w", repeatable.path, err)
+		}
+		if err := m.refuseTimeoutsTheTargetCannotCarry(repeatable.migration, timeouts); err != nil {
+			return fmt.Errorf("repeatable migration %s: %w", repeatable.path, err)
+		}
+		if err := m.refuseWhatAFileRefuses(ctx, repeatable.migration, MigrationDirectionUp, mode); err != nil {
+			return fmt.Errorf("repeatable migration %s: %w", repeatable.path, err)
 		}
 	}
 	return nil

@@ -226,7 +226,7 @@ func nameColumnChecks(database *schemamodel.Database, takenIn map[string]takenNa
 			if field.StructName != table.StructName || !unnamedColumnCheck(field) {
 				continue
 			}
-			name := numberedName(DefaultCheckName(table.Name, field.Name), taken.has)
+			name := numberedName(DefaultCheckName(table.Name, field.Name), dialect, taken.has)
 			taken.add(name)
 			database.Fields[i].CheckName, database.Fields[i].CheckNameDerived = name, true
 		}
@@ -396,11 +396,11 @@ func nameTableChecks(database *schemamodel.Database, table schemamodel.Table, ta
 			continue
 		}
 		name, written := WrittenTableCheckName(dialect, table.Name, constraint.CheckExpression, columns, used)
-		for !written && used(tableCheckConstraintName(table.Name, ordinal)) {
+		for !written && used(tableCheckConstraintName(table.Name, ordinal, dialect)) {
 			ordinal++
 		}
 		if !written {
-			name = tableCheckConstraintName(table.Name, ordinal)
+			name = tableCheckConstraintName(table.Name, ordinal, dialect)
 			ordinal++
 		}
 		taken.add(name)

@@ -69,6 +69,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			PrimaryKeyRenames:              true,
 			IdentityColumns:                true,
+			IdentitySequenceOptions:        true,
 			ExpressionProbes:               "pg-catalog",
 			RolePasswords:                  true,
 			RoutineTypeAliases:             "pg-aliases",

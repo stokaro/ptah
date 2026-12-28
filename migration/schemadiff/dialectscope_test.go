@@ -217,3 +217,67 @@ func TestCompare_AScopedAwayNameDoesNotSuppressAnotherSchemasObject(t *testing.T
 		})
 	}
 }
+
+func TestCompare_DialectScopeUsesTargetNames(t *testing.T) {
+	for _, test := range []struct {
+		dialect, declared, held string
+	}{
+		{"mysql", "Order_Total", "order_total"},
+		{"oracle", "order_total", "ORDER_TOTAL"},
+	} {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired := scopedFunctionDeclaredFor("postgres")
+			desired.Functions[0].Name = test.declared
+			desired.Functions[0].Parameters = "p BIGINT"
+			current := &catalog.Database{StoredNames: true, Functions: []catalog.Function{{Name: test.held, Parameters: "p bigint"}}}
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, test.dialect, must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
+		})
+	}
+}
+func TestCompare_ScopedViewsAndSequencesUseStoredNames(t *testing.T) {
+	c := qt.New(t)
+	excluded := []string{"postgres"}
+	desired := &schemamodel.Database{
+		Views:     []schemamodel.View{{Name: "order_report", Body: "SELECT 1 AS n FROM dual", Dialects: excluded}},
+		Sequences: []schemamodel.Sequence{{Name: "order_seq", Dialects: excluded}},
+	}
+	current := &catalog.Database{
+		StoredNames: true, Views: []catalog.View{{Name: "ORDER_REPORT", Body: "SELECT 1 AS n FROM dual"}},
+		Sequences: []catalog.Sequence{{Name: "ORDER_SEQ"}},
+	}
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "oracle", must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ViewsRemoved, qt.HasLen, 0)
+	c.Assert(diff.SequencesRemoved, qt.HasLen, 0)
+}
+func TestCompare_ScopedIdentityIncludesRoutineArgumentsTriggerOwnerAndGrantTarget(t *testing.T) {
+	c := qt.New(t)
+	excluded := []string{"mysql"}
+	desired := &schemamodel.Database{
+		Functions: []schemamodel.Function{{Name: "order_owner", Parameters: "p text", Dialects: excluded}},
+		Triggers:  []schemamodel.Trigger{{Name: "touch", Table: "users", Dialects: excluded}},
+		Roles:     []schemamodel.Role{{Name: "reader"}},
+		Grants:    []schemamodel.Grant{{Role: "reader", OnTable: "orders", Privileges: []string{"INSERT"}, Dialects: excluded}},
+	}
+	current := &catalog.Database{
+		Functions: []catalog.Function{{Name: "order_owner", Parameters: "p bigint"}, {Name: "order_owner", Parameters: "p text"}},
+		Triggers:  []catalog.Trigger{{Name: "touch", Table: "orders"}, {Name: "touch", Table: "users"}},
+		Roles:     []catalog.Role{{Name: "reader"}},
+		Grants: []catalog.Grant{
+			{Role: "reader", ObjectType: "TABLE", ObjectName: "orders", Privilege: "DELETE"},
+			{Role: "reader", ObjectType: "TABLE", ObjectName: "orders", Privilege: "INSERT"},
+			{Role: "reader", ObjectType: "TABLE", ObjectName: "report", Privilege: "SELECT"},
+		},
+	}
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.FunctionsRemoved, qt.HasLen, 1)
+	c.Assert(diff.TriggersRemoved, qt.HasLen, 1)
+	c.Assert(diff.TriggersRemoved[0].TableName, qt.Equals, "orders")
+	c.Assert(diff.GrantsRemoved, qt.HasLen, 2)
+	c.Assert(diff.CurrentGrants, qt.HasLen, 3)
+	c.Assert(current.Grants, qt.HasLen, 3)
+}

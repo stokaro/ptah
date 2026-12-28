@@ -887,3 +887,26 @@ func TestRenderInspectedKeepsTheSpaceAroundTheCurrentSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestAtlasInspectPreservesPostgresConstraints(t *testing.T) {
+	c := qt.New(t)
+	db := inspectedTable("public")
+	db.Fields[0].Unique = true
+	db.Constraints = []schemamodel.Constraint{
+		{Table: "t", Name: "positive", Type: "CHECK", Columns: []string{"id"}, CheckExpression: "(id > 0)"},
+		{Table: "t", Name: "explained", Type: "CHECK", Columns: []string{"id"}, CheckExpression: "(id < 10)", Comment: "upper bound"},
+	}
+	result, err := atlashclrender.RenderInspectedForAtlasCLI(db, "public", atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres})
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(result.Data), qt.Contains, `check "positive" {`)
+	c.Assert(string(result.Data), qt.Contains, `expr = "(id > 0)"`)
+	c.Assert(string(result.Data), qt.Contains, `unique "t_id_key" {`)
+	c.Assert(string(result.Data), qt.Contains, "columns = [column.id]")
+	c.Assert(string(result.Data), qt.Not(qt.Contains), "unique = true")
+	c.Assert(string(result.Data), qt.Contains, `constraint "explained" {`)
+	c.Assert(string(result.Data), qt.Contains, `comment = "upper bound"`)
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Message, qt.Contains, "Atlas ignores")
+	c.Assert(db.Fields[0].Unique, qt.IsTrue)
+	c.Assert(db.Constraints[0].Columns, qt.DeepEquals, []string{"id"})
+}
