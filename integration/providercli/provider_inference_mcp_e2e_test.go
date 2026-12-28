@@ -149,8 +149,9 @@ func TestMCPInferenceOnAProviderEngineE2E(t *testing.T) {
 	c.Assert(facts["target.exists"].Provenance, qt.Equals, "measured")
 	c.Assert(facts["target.capability.vector_type"].Value, qt.Equals, "true")
 	c.Assert(facts["target.capability.vector_type"].Provenance, qt.Equals, "measured")
-	// The fixture builds no index, and the plan holds every database to one.
-	c.Assert(facts["target.capability.vector_index"].Provenance, qt.Equals, "unsupported")
+	_, requiresIndex := facts["target.capability.vector_index"]
+	c.Assert(requiresIndex, qt.IsFalse)
+	c.Assert(planned.Plan.Runnable(), qt.IsTrue, qt.Commentf("%v", planned.Plan.Blockers))
 
 	// The native CLI records a run through its own provider process; the
 	// server's provider reads it from the same database.
@@ -167,6 +168,23 @@ func TestMCPInferenceOnAProviderEngineE2E(t *testing.T) {
 	c.Assert(status.Status.Progress.RowsEmbedded, qt.Equals, int64(5))
 	c.Assert(status.Status.SnapshotDone, qt.IsTrue)
 
+	server.close(c)
+	operator.assertStopped(c)
+}
+
+func TestMCPInferenceBlocksAnUnsupportedProviderIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newInferenceFixture(c)
+	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1", index: true})
+	operator := f.recordingManifest(c, "operator")
+	server := f.serveMCP(c, buildPtah(c), filepath.Dir(spec), "--provider-config", operator.manifestPath)
+
+	var planned agentapi.InferencePlanResponse
+	server.decode(c, server.call(c, "inference_plan", map[string]any{"spec": spec}), &planned)
+
+	c.Assert(planned.Plan.Runnable(), qt.IsFalse)
+	c.Assert(factsOf(planned.Plan)["target.capability.vector_index"].Provenance, qt.Equals, "unsupported")
+	c.Assert(strings.Join(planned.Plan.Blockers, "\n"), qt.Contains, "vector_index is required and the target database does not have it")
 	server.close(c)
 	operator.assertStopped(c)
 }

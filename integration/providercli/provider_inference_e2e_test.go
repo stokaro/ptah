@@ -281,13 +281,11 @@ func TestInferenceOnAProviderEngineE2E(t *testing.T) {
 	second := f.writeSpec(c, inferenceSpec{column: "embedding_b", revision: "2"})
 
 	c.Assert(f.succeed(c, "describe", first), qt.Contains, "target: articles.embedding_a BLOB")
-	// The plan holds every database to a vector index, and the fixture builds
-	// none, so it measures the source and the capabilities and is blocked.
-	plan, code := f.run(c, "plan", first)
-	c.Assert(code, qt.Not(qt.Equals), 0)
+	// A scan needs the vector type alone. The fixture cannot build an index.
+	plan := f.succeed(c, "plan", first)
 	c.Assert(plan, qt.Contains, "source.estimated_rows = 5 (measured)")
 	c.Assert(plan, qt.Contains, "target.capability.vector_type = true (measured)")
-	c.Assert(plan, qt.Contains, "target.capability.vector_index = unsupported")
+	c.Assert(plan, qt.Not(qt.Contains), "target.capability.vector_index")
 	c.Assert(plan, qt.Contains, "target.exists = false (measured)")
 
 	c.Assert(f.succeed(c, "prepare", first, "--run-id", "first"), qt.Contains, "prepared run first for generation ")
@@ -377,6 +375,10 @@ func TestInferenceOnAProviderEngineRefusalsE2E(t *testing.T) {
 	refusedMode, code := f.run(c, "prepare", outbox, "--run-id", "outbox")
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(refusedMode, qt.Contains, `engine "fixture" builds generations in consistency mode immutable, and the specification selects "outbox"`)
+	plan, code := f.run(c, "plan", indexed)
+	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", plan))
+	c.Assert(plan, qt.Contains, "target.capability.vector_index = unsupported")
+	c.Assert(plan, qt.Contains, "vector_index is required and the target database does not have it")
 	refusedIndex, code := f.run(c, "prepare", indexed, "--run-id", "indexed")
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(refusedIndex, qt.Contains, "the fixture builds no vector index")
