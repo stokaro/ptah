@@ -160,3 +160,15 @@ trigger "on_insert" {
 	c.Assert(dev.count(c, "SELECT id FROM items"), qt.Equals, 42)
 	c.Assert(dev.count(c, "SELECT count(*) FROM pg_constraint WHERE contypid='quantity'::regtype AND conname='positive'"), qt.Equals, 1)
 }
+
+func TestIdentityStartAboveMinimumE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const atOne = `CREATE TABLE numbers(id integer GENERATED ALWAYS AS IDENTITY (MINVALUE 0 START WITH 1));`
+	const atZero = `CREATE TABLE numbers(id integer GENERATED ALWAYS AS IDENTITY (MINVALUE 0));`
+	dev.exec(c, atOne)
+	dev.assertSynced(c, atOne)
+	dev.apply(c, atZero)
+	c.Assert(dev.count(c, `SELECT seqstart FROM pg_sequence WHERE seqrelid='numbers_id_seq'::regclass`), qt.Equals, 0)
+	dev.assertSynced(c, atZero)
+}

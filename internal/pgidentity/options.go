@@ -3,6 +3,7 @@
 package pgidentity
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strconv"
@@ -57,22 +58,15 @@ func Parse(columnType, options, start, increment string) (Options, error) {
 		}
 	}
 	minimum, maximum := DefaultBounds(columnType, o.increment)
-	if o.min == strconv.FormatInt(minimum, 10) {
+	defaultMin, defaultMax := strconv.FormatInt(minimum, 10), strconv.FormatInt(maximum, 10)
+	if o.start == "" {
+		o.start = DefaultStart(o.increment, cmp.Or(o.min, defaultMin), cmp.Or(o.max, defaultMax))
+	}
+	if o.min == defaultMin {
 		o.min = ""
 	}
-	if o.max == strconv.FormatInt(maximum, 10) {
+	if o.max == defaultMax {
 		o.max = ""
-	}
-	if o.start == "" {
-		o.start = "1"
-		if o.increment < 0 {
-			o.start = "-1"
-			if o.max != "" {
-				o.start = o.max
-			}
-		} else if o.min != "" {
-			o.start = o.min
-		}
 	}
 	return o, nil
 }
@@ -155,4 +149,14 @@ func DefaultBounds(columnType string, increment int64) (minimum, maximum int64) 
 		return minimum, -1
 	}
 	return 1, maximum
+}
+
+// DefaultStart selects the bound used when START WITH is absent. The
+// reader has catalog integers and the comparator has normalized SQL values.
+// Both need the same rule to tell when the reader can omit the start.
+func DefaultStart[T int64 | string](increment int64, minimum, maximum T) T {
+	if increment < 0 {
+		return maximum
+	}
+	return minimum
 }

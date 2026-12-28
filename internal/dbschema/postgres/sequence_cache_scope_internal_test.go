@@ -108,3 +108,25 @@ func TestIdentitySequenceOptions_SpellsTheCacheScope(t *testing.T) {
 		})
 	}
 }
+
+func TestIdentitySequenceOptions_StartAtOne(t *testing.T) {
+	tests := []struct {
+		name                        string
+		increment, minimum, maximum int64
+		start, options              string
+	}{
+		{name: "ascending starts above the minimum", increment: 1, minimum: 0, maximum: math.MaxInt32, start: "1", options: "START WITH 1 MINVALUE 0"},
+		{name: "descending starts below the maximum", increment: -1, minimum: math.MinInt32, maximum: 5, start: "1", options: "START WITH 1 INCREMENT BY -1 MAXVALUE 5"},
+		{name: "ascending starts at the minimum", increment: 1, minimum: 1, maximum: math.MaxInt32},
+		{name: "descending starts at the maximum", increment: -1, minimum: math.MinInt32, maximum: 1, options: "INCREMENT BY -1 MAXVALUE 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			seq := identitySequence{start: 1, increment: test.increment, minValue: test.minimum, maxValue: test.maximum, cache: 1}
+			start, _, options := seq.options("integer", 1)
+			c.Assert(start, qt.Equals, test.start)
+			c.Assert(options, qt.Equals, test.options)
+		})
+	}
+}
