@@ -2813,15 +2813,16 @@ func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
 
 func cloneDatabase(schema *catalog.Database) *catalog.Database {
 	return &catalog.Database{
-		ReservedNames:   slices.Clone(schema.ReservedNames),
-		FeatureObjects:  schema.FeatureObjects,
-		FeatureCoverage: schema.FeatureCoverage,
-		Schemas:         slices.Clone(schema.Schemas),
-		Tables:          slices.Clone(schema.Tables),
-		Enums:           slices.Clone(schema.Enums),
-		Indexes:         slices.Clone(schema.Indexes),
-		Constraints:     slices.Clone(schema.Constraints),
-		Functions:       slices.Clone(schema.Functions),
+		ExtensionRequirements: slices.Clone(schema.ExtensionRequirements),
+		ReservedNames:         slices.Clone(schema.ReservedNames),
+		FeatureObjects:        schema.FeatureObjects,
+		FeatureCoverage:       schema.FeatureCoverage,
+		Schemas:               slices.Clone(schema.Schemas),
+		Tables:                slices.Clone(schema.Tables),
+		Enums:                 slices.Clone(schema.Enums),
+		Indexes:               slices.Clone(schema.Indexes),
+		Constraints:           slices.Clone(schema.Constraints),
+		Functions:             slices.Clone(schema.Functions),
 		// What the database records that an object needs does not change
 		// with what a filter keeps: a table the filter keeps still needs
 		// the function an excluded index calls.
