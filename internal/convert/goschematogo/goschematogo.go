@@ -262,8 +262,9 @@ type renderContext struct {
 	unplacedRelationError error
 	// enumTypes and tableTypes are the names of the Go types the source
 	// declares, by the name of the enum or the table; see [renderContext.claimTypeNames].
-	enumTypes  map[string]string
-	tableTypes map[string]string
+	enumConstants map[string][]string
+	enumTypes     map[string]string
+	tableTypes    map[string]string
 	// typeNames are the user types whose name in the source is not the name a
 	// column of the model types itself with; see [renderContext.sourceTypeNames].
 	typeNames map[string]string
@@ -386,6 +387,17 @@ func (ctx *renderContext) claimTypeNames() (enums, tables map[string]string) {
 	tables = make(map[string]string, len(ctx.db.Tables))
 	for _, table := range sortedTables(ctx.db.Tables) {
 		tables[table.QualifiedName()] = claim(exportedIdentifier(firstNonEmpty(table.StructName, table.Name)))
+	}
+	// Constants share the scope with types. Claim them last so a new
+	// enum value cannot rename an existing table or enum.
+	ctx.enumConstants = make(map[string][]string, len(enums))
+	for _, enum := range sortedEnums(ctx.db.Enums) {
+		name := ctx.enumName(enum)
+		constants := make([]string, len(enum.Values))
+		for i, value := range enum.Values {
+			constants[i] = claim(enums[name] + exportedIdentifier(value))
+		}
+		ctx.enumConstants[name] = constants
 	}
 	return enums, tables
 }
@@ -583,8 +595,8 @@ func (ctx *renderContext) writeEnums(w *sourceWriter) {
 		w.writeLine("type " + typeName + " string")
 		w.writeLine("")
 		w.writeLine("const (")
-		for _, value := range enum.Values {
-			constName := typeName + exportedIdentifier(value)
+		for i, value := range enum.Values {
+			constName := ctx.enumConstants[ctx.enumName(enum)][i]
 			w.writeLine("\t" + constName + " " + typeName + " = " + strconv.Quote(value))
 		}
 		w.writeLine(")")
@@ -1460,7 +1472,12 @@ func sortedTables(values []schemamodel.Table) []schemamodel.Table {
 
 func sortedEnums(values []schemamodel.Enum) []schemamodel.Enum {
 	result := append([]schemamodel.Enum(nil), values...)
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Name == result[j].Name {
+			return result[i].Schema < result[j].Schema
+		}
+		return result[i].Name < result[j].Name
+	})
 	return result
 }
 

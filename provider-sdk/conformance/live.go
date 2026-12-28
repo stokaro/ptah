@@ -34,17 +34,15 @@ func (r *run) live(ctx context.Context) {
 		}
 		return
 	}
-	r.liveOpen(ctx)
-	r.liveClose(ctx)
-	r.liveSessions(ctx)
-	r.liveRestart(ctx)
-	r.liveInspect(ctx)
-	r.liveLocks(ctx)
-	r.liveTransactions(ctx)
-	r.openCredential(ctx)
-	r.liveChanges(ctx)
-	r.liveRefused(ctx)
-	r.liveCalls(ctx)
+	for _, check := range []func(context.Context){
+		r.liveOpen, r.liveClose, r.liveSessions, r.liveRestart, r.liveInspect, r.liveLocks,
+		r.liveTransactions, r.openCredential, r.liveChanges, r.liveRefused, r.liveCalls,
+	} {
+		if ctx.Err() != nil {
+			return
+		}
+		check(ctx)
+	}
 }
 
 // openSession opens address on c as the SDK's client does: under
@@ -79,7 +77,7 @@ func (r *run) openSession(ctx context.Context, c *conn, address string) (*protoc
 
 // closeSession closes a session and returns the refusal, if any.
 func (r *run) closeSession(ctx context.Context, c *conn, id string) error {
-	_, err := invoke(ctx, r, c, "Close", c.client.Close, &protocol.CloseRequest{SessionId: id})
+	_, err := invoke(context.WithoutCancel(ctx), r, c, "Close", c.client.Close, &protocol.CloseRequest{SessionId: id})
 	return err
 }
 

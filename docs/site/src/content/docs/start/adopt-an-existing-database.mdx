@@ -165,6 +165,15 @@ ptah introspect \
 ```
 
 Expected output includes `Generated 2 Go file(s)` and `Imported 2 table(s)`.
+Read standard error for warnings about objects outside the model.
+For example, PostgreSQL aggregates and collations need separate handling.
+`introspect` reports these omissions even when it generates the files
+successfully.
+
+If names collide, Ptah adds numeric suffixes to keep enum types, table
+types, holder types and enum constants distinct across the whole package.
+The database names and enum values keep their spelling.
+
 Ptah keeps the first letter of each name, including non-ASCII letters.
 For example, `états` becomes `États`. With `--lowercase-fields`, a Go
 keyword gains a suffix. A column named `type` becomes `typeValue` and

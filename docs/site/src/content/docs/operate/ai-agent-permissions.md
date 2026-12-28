@@ -51,6 +51,17 @@ ptah mcp --workspace . --migrations-dir ./migrations --dialect postgres \
 requires its directory flag. A class you do not name cannot be written,
 regardless of the model's request.
 
+Deletion needs a separate grant. For example, `--allow-write migrations
+--allow-delete migrations` lets the agent request deletion of a migration.
+An update to empty or whitespace-only content needs that same permission.
+The approval prompt labels the operation `empty`. Both grants require
+approval unless you set `--auto-approve`. A project policy can narrow them.
+
+A write grant alone allows a complete rewrite with nonblank text, even a
+single SQL comment. Review the diff, especially for a migration recorded
+in `ptah.sum`. A refreshed checksum cannot tell whether the migration
+still does the same work.
+
 Give each class a directory of its own. `ptah mcp` and `ptah assist` do not
 start when two artifact directories are the same or one is inside the other,
 such as `--schema-dir db` with `--migrations-dir db/migrations`, and the error

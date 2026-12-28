@@ -153,7 +153,7 @@ func NewDevReplayGuard(info catalog.ServerInfo) *ReplayGuard {
 // replays on it, because the host cannot read the dialect: an executable
 // provider's session. A nil guard is an owner that offers none.
 type replayGuardOwner interface {
-	ReplayGuard() replay.Guard
+	ReplayGuard(context.Context) replay.Guard
 }
 
 // NewDevReplayGuardFor is [NewDevReplayGuard] for the dev database conn
@@ -223,7 +223,7 @@ func NewShadowReplayGuardFor(ctx context.Context, conn *dbschema.DatabaseConnect
 // one, and refuses a session that guard refuses; see [NewDevReplayGuardFor].
 func guardFor(ctx context.Context, conn *dbschema.DatabaseConnection, guard *ReplayGuard) (*ReplayGuard, error) {
 	if owner, ok := conn.SchemaWriter().(replayGuardOwner); ok {
-		guard.guard = owner.ReplayGuard()
+		guard.guard = owner.ReplayGuard(ctx)
 	}
 	guard.keepProfileRemedies(ctx)
 	return guard.forSession(ctx, conn)
@@ -427,6 +427,9 @@ func (g *ReplayGuard) ValidateStatement(stmt string) error {
 			refusal.TrustRemedy = ""
 		}
 		err = &refusal
+	}
+	if !errors.Is(err, replay.ErrRefused) {
+		return err
 	}
 	return g.withRemedy(stmt, err)
 }

@@ -45,3 +45,21 @@ func TestPostgreSQLDriftNamesUnmodeledObjectsE2E(t *testing.T) {
 			qt.Commentf("missing %s from %+v", kind, report.NotCompared))
 	}
 }
+
+func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
+	c := qt.New(t)
+	database := historyDatabase(c,
+		"CREATE TABLE kept (id integer PRIMARY KEY)",
+		"CREATE AGGREGATE ag1(integer) (SFUNC = int4pl, STYPE = integer)",
+		"CREATE COLLATION c1 (provider = libc, locale = 'C')",
+	)
+	read := runPtahIn(c, "db", "read", "--db-url", database)
+	c.Assert(read.ExitCode, qt.Equals, 0, qt.Commentf("%s", read.Stderr))
+	generated := runPtahIn(c, "introspect", "--db-url", database, "--out", c.TempDir())
+	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("%s", generated.Stderr))
+	c.Assert(generated.Stdout, qt.Contains, "Imported 1 table")
+	for _, message := range []string{read.Stderr, generated.Stderr} {
+		c.Assert(message, qt.Contains, `aggregate "ag1(integer)"`)
+		c.Assert(message, qt.Contains, `collation "c1"`)
+	}
+}

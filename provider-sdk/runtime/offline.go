@@ -45,7 +45,8 @@ func serveOffline[Q proto.Message, R proto.Message](
 
 // callOffline makes an offline call, which the caller's context alone
 // bounds: what an offline service works on is a schema or a migration, and
-// its work grows with it.
+// its work grows with it. For operations on one text such as ScanSQL, the
+// host sets a deadline and cancels that context when the command ends.
 func callOffline[Q proto.Message, R proto.Message](
 	ctx context.Context, description *protocol.Description, request Q, operation string,
 	validateInput func(*protocol.Description, Q) error, validateOutput func(*protocol.Description, Q, R) error,

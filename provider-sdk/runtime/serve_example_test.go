@@ -20,8 +20,8 @@ type notesProvider struct {
 }
 
 // ExampleServe is the main function of a provider executable. The description
-// offers the services Ptah requires of every provider, and the server joins it
-// with the type that implements them. Serve refuses a server where the two
+// offers inspection, rendering and execution, which Ptah requires. It also
+// offers SQL analysis. Serve refuses a server where features and services
 // differ.
 //
 // Under a host, Serve blocks until the host shuts the process down. Started by

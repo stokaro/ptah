@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -67,6 +69,9 @@ func readFixtures(path string) (*fixtures, error) {
 	if err := decoder.Decode(&file); err != nil {
 		return nil, fmt.Errorf("decode the fixtures: %w", err)
 	}
+	if err := decoder.Decode(new(json.RawMessage)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("decode the fixtures: trailing content after the fixture object")
+	}
 	loaded := &fixtures{models: file.Models, schemas: file.Live.Schemas, lockName: file.Live.LockName, inProcessLocks: file.Live.InProcessLocks}
 	for _, call := range file.Calls {
 		request, err := methodRequest(call.Method, call.Request)
@@ -113,6 +118,9 @@ func methodRequest(method string, raw json.RawMessage) (proto.Message, error) {
 func decodeStep(step fixtureStep) (conformance.Step, error) {
 	var decoded conformance.Step
 	if len(step.Render) != 0 {
+		if step.Units != nil {
+			return decoded, errors.New("a step cannot specify both render and units")
+		}
 		decoded.Render = &protocol.RenderRequest{}
 		if err := protojson.Unmarshal(step.Render, decoded.Render); err != nil {
 			return decoded, fmt.Errorf("decode the render request: %w", err)

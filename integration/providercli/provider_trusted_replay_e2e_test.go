@@ -3,6 +3,7 @@
 package providercli_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,7 +222,9 @@ func TestProviderTrustedReplayRefusesAnOlderProviderE2E(t *testing.T) {
 
 // replayGuardOwner is a session whose provider judges its replays. devclean
 // reaches the guard through the session's schema writer the same way.
-type replayGuardOwner interface{ ReplayGuard() replay.Guard }
+type replayGuardOwner interface {
+	ReplayGuard(context.Context) replay.Guard
+}
 
 // A strict run asks the provider's guard a second time, with a trusted scope,
 // to word its refusal. A provider built before contract 25.43 would judge that
@@ -241,8 +244,8 @@ func TestProviderReplayGuardRefusesTrustAnOlderProviderCannotReadE2E(t *testing.
 	c.Assert(ok, qt.IsTrue)
 	statement := f.statement("VACUUM INTO '{copy}'")
 
-	strict := owner.ReplayGuard().Validate(statement, replay.Scope{Database: session.Info().Schema})
-	trusted := owner.ReplayGuard().Validate(statement, replay.Scope{Database: session.Info().Schema, TrustedSQL: true})
+	strict := owner.ReplayGuard(c.Context()).Validate(statement, replay.Scope{Database: session.Info().Schema})
+	trusted := owner.ReplayGuard(c.Context()).Validate(statement, replay.Scope{Database: session.Info().Schema, TrustedSQL: true})
 
 	c.Assert(strict, qt.ErrorMatches, `fixture migration replay rejects VACUUM INTO writes another database file because its effects cannot be confined to the disposable database realm`)
 	c.Assert(trusted, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)

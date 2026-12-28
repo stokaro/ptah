@@ -3,11 +3,8 @@ package provider
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"google.golang.org/protobuf/proto"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -68,11 +65,12 @@ func ValidateSeedTablesReply(request *protocol.ListSeedTablesRequest, result *pr
 		return fmt.Errorf("%w: seed table list is missing", ErrProtocol)
 	}
 	tables := result.GetTables()
-	for i, table := range tables {
+	seen := make(replySet, len(tables))
+	for _, table := range tables {
 		if validateRowTable(table) != nil || request.GetSchema() != "" && table.GetSchema() != request.GetSchema() {
 			return fmt.Errorf("%w: a seed table needs a name in the requested schema", ErrProtocol)
 		}
-		if slices.ContainsFunc(tables[:i], func(seen *protocol.Reference) bool { return proto.Equal(seen, table) }) {
+		if seen.duplicate(table) {
 			return fmt.Errorf("%w: a seed table is listed twice", ErrProtocol)
 		}
 	}

@@ -267,3 +267,6 @@ func (b *Backend) revalidateArtifacts(
 	}
 	return nil
 }
+
+// MaxChunksPerKey limits a set to the size of one verification page.
+func (*Target) MaxChunksPerKey() int { return verificationPage }

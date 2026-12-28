@@ -68,8 +68,8 @@ import (
 // numbers are deliberately generous for the artifacts Ptah owns: the largest
 // migration in this repository's own fixtures is a few kilobytes.
 const (
-	// MaxFileBytes is the largest single artifact this package will read or
-	// write.
+	// MaxFileBytes limits individual files an agent may read or change.
+	// Listing and local validation also cover larger files.
 	MaxFileBytes = 1 << 20
 	// MaxScopeFiles is the largest number of entries a scope may hold before
 	// digesting it is refused. A directory past this is not a Ptah artifact
@@ -455,12 +455,9 @@ func hashFile(fsys fs.FS, name string) (string, error) {
 	defer file.Close() //nolint:errcheck // a read-only handle's close cannot fail meaningfully
 
 	hash := sha256.New()
-	written, err := io.Copy(hash, io.LimitReader(file, MaxFileBytes+1))
+	_, err = io.Copy(hash, file)
 	if err != nil {
 		return "", err
-	}
-	if written > MaxFileBytes {
-		return "", fmt.Errorf("%s is larger than %d bytes: %w", name, MaxFileBytes, ErrTooLarge)
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -508,6 +505,16 @@ func manifestValue(entry Entry) string {
 // ReadFile returns one artifact's bytes, refusing anything that is not a
 // regular file inside the scope.
 func (s *Scope) ReadFile(relative string) ([]byte, error) {
+	return s.readFile(relative, true)
+}
+
+// ReadForValidation reads local gate inputs, including large migrations.
+// Never return this content to the agent.
+func (s *Scope) ReadForValidation(relative string) ([]byte, error) {
+	return s.readFile(relative, false)
+}
+
+func (s *Scope) readFile(relative string, limit bool) ([]byte, error) {
 	clean, err := validateRelativePath(relative)
 	if err != nil {
 		return nil, err
@@ -524,7 +531,7 @@ func (s *Scope) ReadFile(relative string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: %w", clean, ErrNotRegularFile)
 	}
-	if info.Size() > MaxFileBytes {
+	if limit && info.Size() > MaxFileBytes {
 		return nil, fmt.Errorf("%s is larger than %d bytes: %w", clean, MaxFileBytes, ErrTooLarge)
 	}
 	return s.dir.ReadFile(clean)

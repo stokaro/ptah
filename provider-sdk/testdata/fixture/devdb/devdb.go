@@ -265,6 +265,9 @@ func (p *Provider) ProvisionDevDatabase(_ context.Context, request *protocol.Pro
 // ReleaseDevDatabase removes the file a lease names. A lease already gone
 // succeeds.
 func (p *Provider) ReleaseDevDatabase(_ context.Context, request *protocol.ReleaseDevRequest) (*protocol.Empty, error) {
+	if os.Getenv("FIXTURE_RELEASE_FAIL") == "1" {
+		return nil, errors.New("release failed")
+	}
 	p.mu.Lock()
 	path, found := p.leases[request.GetLease()]
 	delete(p.leases, request.GetLease())

@@ -59,6 +59,10 @@ type memoryDefects struct {
 	// uniqueRegardless reports each table's UNIQUE constraint whatever the
 	// host listed.
 	uniqueRegardless bool
+	beginID          string
+	beginCode        codes.Code
+	wrongHandle      bool
+	cancelApply      context.CancelFunc
 }
 
 type memoryProvider struct {
@@ -416,6 +420,9 @@ func (m *memoryProvider) Execute(_ context.Context, request *protocol.ExecuteReq
 				Diagnostic: &protocol.ProviderDiagnostic{Reason: "the memory engine refused a unit"}}, nil
 		}
 	}
+	if m.defects.cancelApply != nil && strings.HasPrefix(request.GetRequestId(), "ptah-conformance-apply-") {
+		m.defects.cancelApply()
+	}
 	return &protocol.Execution{Outcome: protocol.Execution_APPLIED, AppliedCount: uint32(len(request.GetUnits()))}, nil // #nosec G115 -- as above
 }
 
@@ -511,6 +518,15 @@ func (m *memoryProvider) ReleaseLock(_ context.Context, request *protocol.LockRe
 func (m *memoryProvider) BeginTransaction(_ context.Context, request *protocol.BeginTransactionRequest) (*protocol.Transaction, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if id := request.GetTransactionId(); id != "" && id == m.defects.beginID {
+		if code := m.defects.beginCode; code != codes.OK {
+			return nil, refuse(code, "no transaction")
+		}
+		if m.defects.wrongHandle {
+			return &protocol.Transaction{SessionId: request.GetSessionId(), Id: "wrong", Isolation: request.GetIsolation()}, nil
+		}
+		return &protocol.Transaction{SessionId: request.GetSessionId(), Id: id, Isolation: protocol.TransactionIsolation_DEFAULT}, nil
+	}
 	session, err := m.lookup(request.GetSessionId())
 	if err != nil {
 		return nil, err

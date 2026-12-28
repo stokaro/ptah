@@ -449,3 +449,23 @@ func TestInferenceOnAProviderWithoutTheStoreE2E(t *testing.T) {
 	c.Assert(output, qt.Contains, `the example.org/fixture provider keeps no embedding store for engine "fixture" (embeddings.store)`)
 	c.Assert(f.columns(c, "articles"), qt.DeepEquals, []string{"id", "title", "body", "updated_at"})
 }
+
+func TestInferenceProviderRefusesUnverifiableRowBeforeEmbeddingE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newInferenceFixture(c)
+	var calls atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected embedding request", http.StatusBadRequest)
+	}))
+	c.Cleanup(endpoint.Close)
+	f.endpoint = endpoint.URL
+	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1", ownTable: "article_chunks"})
+	f.exec(c, "UPDATE articles SET body = '"+strings.Repeat("x", 12000)+"' WHERE id = 1")
+	f.succeed(c, "prepare", spec, "--run-id", "chunks")
+	output, code := f.run(c, "backfill", spec, "--run-id", "chunks", "--batch-rows", "3000", "--batch-inputs", "3000")
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(calls.Load(), qt.Equals, int32(0), qt.Commentf("%s", output))
+	c.Assert(output, qt.Contains, "key [1] needs 1001 chunks")
+	c.Assert(output, qt.Contains, "limit is 1000")
+}

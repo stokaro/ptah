@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -23,9 +24,10 @@ import (
 // workspaceFixture is a project with one hashed migration pair, and the
 // server configuration that reaches it.
 type workspaceFixture struct {
-	config mcpserver.Config
-	root   string
-	dir    string
+	workspace *agentworkspace.Workspace
+	config    mcpserver.Config
+	root      string
+	dir       string
 }
 
 // newWorkspace builds the fixture with artifact.write at the given verdict.
@@ -80,9 +82,10 @@ func newWorkspace(c *qt.C, write agentpolicy.Verdict, approver agentpolicy.Appro
 	c.Assert(err, qt.IsNil)
 
 	return workspaceFixture{
-		config: mcpserver.Config{Version: "test", Session: session},
-		root:   root,
-		dir:    dir,
+		workspace: workspace,
+		config:    mcpserver.Config{Version: "test", Session: session},
+		root:      root,
+		dir:       dir,
 	}
 }
 
@@ -230,6 +233,8 @@ func TestReadArtifact_ReturnsContentLabelledAsData(t *testing.T) {
 		"path":     "1700000000_init.up.sql",
 	}))
 
+	_, included := read["entries"]
+	c.Assert(included, qt.IsFalse)
 	c.Assert(read["content"], qt.Equals, "CREATE TABLE users (id BIGINT PRIMARY KEY);\n")
 	c.Assert(read["content_digest"], qt.Matches, "sha256:[0-9a-f]{64}")
 	c.Assert(read["notice"], qt.Equals, agentapi.UntrustedContentNotice)
@@ -535,5 +540,72 @@ func TestWritePanicKeepsSessionUsable(t *testing.T) {
 	c.Assert(message, qt.Contains, "internal error")
 	c.Assert(message, qt.Contains, "outcome is unknown")
 	c.Assert(message, qt.Not(qt.Contains), "private detail")
+	c.Assert(migrationsDigest(c, session), qt.Equals, digest)
+}
+
+func TestLargeMigrationCanBeListedAlongsideAPatch(t *testing.T) {
+	c := qt.New(t)
+	fixture := newWorkspace(c, agentpolicy.VerdictAllow, nil)
+	c.Assert(writeFile(fixture.dir, "1700000000_init.up.sql", strings.Repeat(" ", agentworkspace.MaxFileBytes)+"CREATE TABLE users (id BIGINT PRIMARY KEY);\n"), qt.IsNil)
+	_, err := migrateops.Rehash(fixture.dir, migrationfile.DirFormatAuto)
+	c.Assert(err, qt.IsNil)
+	session := connect(c, fixture.config, nil)
+	digest := migrationsDigest(c, session)
+	listed := structured(c, call(c, session, "read_artifact", map[string]any{"artifact": "migrations"}))
+	c.Assert(listed["digest"], qt.Equals, digest)
+	c.Assert(listed["entries"], qt.HasLen, 3)
+	read := structured(c, call(c, session, "read_artifact", map[string]any{"artifact": "migrations", "path": "1700000000_init.down.sql"}))
+	c.Assert(read["content"], qt.Equals, "DROP TABLE users;\n")
+	tooLarge := call(c, session, "read_artifact", map[string]any{"artifact": "migrations", "path": "1700000000_init.up.sql"})
+	c.Assert(tooLarge.IsError, qt.IsTrue)
+	c.Assert(textOf(c, tooLarge), qt.Contains, "artifact_too_large")
+	for _, replacement := range []string{"SELECT 1;", strings.Repeat("x", agentworkspace.MaxFileBytes+1)} {
+		denied := call(c, session, "preview_patch", map[string]any{
+			"artifact": "migrations", "expected_digest": digest,
+			"changes": []any{map[string]any{
+				"path": "1700000000_init.up.sql", "operation": "update", "content": replacement,
+			}},
+			"summary": "replace the large migration",
+		})
+		c.Assert(denied.IsError, qt.IsTrue)
+		c.Assert(textOf(c, denied), qt.Contains, "artifact_too_large")
+	}
+	preview := previewPatch(c, session, digest)
+	applied := structured(c, call(c, session, "apply_patch", map[string]any{"preview_token": preview["preview_token"], "patch_id": preview["patch_id"]}))
+	c.Assert(applied["rolled_back"], qt.IsFalse)
+}
+
+func TestDescribeSessionReportsUnavailableArtifact(t *testing.T) {
+	c := qt.New(t)
+	fixture := newWorkspace(c, agentpolicy.VerdictDeny, nil)
+	session := connect(c, fixture.config, nil)
+	c.Assert(fixture.workspace.Close(), qt.IsNil)
+	described := structured(c, call(c, session, "describe_session", map[string]any{}))
+	workspace, _ := described["workspace"].(map[string]any)
+	artifacts, _ := workspace["artifacts"].([]any)
+	c.Assert(artifacts, qt.HasLen, 1)
+	summary, _ := artifacts[0].(map[string]any)
+	c.Assert(summary["listing_error"], qt.Matches, ".+")
+	c.Assert(summary["write_verdict"], qt.Equals, "deny")
+	c.Assert(described["capabilities"], qt.IsNotNil)
+}
+
+func TestApply_EmptyingAMigrationRequiresDeletionPermission(t *testing.T) {
+	c := qt.New(t)
+	fixture := newWorkspace(c, agentpolicy.VerdictAllow, nil)
+	session := connect(c, fixture.config, nil)
+	digest := migrationsDigest(c, session)
+	preview := structured(c, call(c, session, "preview_patch", map[string]any{
+		"artifact": "migrations", "expected_digest": digest,
+		"changes": []any{map[string]any{
+			"path": "1700000000_init.up.sql", "operation": "update", "content": "",
+		}},
+		"summary": "remove the contents",
+	}))
+	result := call(c, session, "apply_patch", map[string]any{
+		"preview_token": preview["preview_token"], "patch_id": preview["patch_id"],
+	})
+	c.Assert(result.IsError, qt.IsTrue)
+	c.Assert(textOf(c, result), qt.Contains, `"artifact.delete:migrations" denied`)
 	c.Assert(migrationsDigest(c, session), qt.Equals, digest)
 }

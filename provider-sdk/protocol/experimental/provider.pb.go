@@ -12969,8 +12969,15 @@ type ValueModel struct {
 	DefinitionSha256 string                    `protobuf:"bytes,5,opt,name=definition_sha256,json=definitionSha256,proto3" json:"definition_sha256,omitempty"`
 	CanonicalFormat  string                    `protobuf:"bytes,6,opt,name=canonical_format,json=canonicalFormat,proto3" json:"canonical_format,omitempty"`
 	SourceFormats    []SourceDocument_Format   `protobuf:"varint,7,rep,packed,name=source_formats,json=sourceFormats,proto3,enum=ptah.provider.experimental.SourceDocument_Format" json:"source_formats,omitempty"`
-	// Full owner definition, canonicalized with modeljson.Canonical. Its exact
-	// SHA-256 must match definition_sha256. It is a nonempty JSON object.
+	// Full owner definition, a nonempty JSON object. Its exact SHA-256 must
+	// match definition_sha256. modeljson.Canonical sorts keys by decoded UTF-8
+	// bytes, removes whitespace outside strings and preserves array order and
+	// number spelling (1.0 differs from 1). Strings use UTF-8, leave / literal
+	// and use short escapes for double quote, backslash, \b, \f, \n, \r and \t.
+	// Escape other C0 controls, <, >, &, U+2028 and U+2029 with lowercase
+	// four-digit \u escapes. Reject duplicate keys, invalid UTF-8, unpaired
+	// surrogates, trailing values and nesting beyond 256 levels.
+	// Example: {"a":"\u003c\u003e\u0026/\u2028\u2029\b\f","é":1.0}
 	DefinitionJson []byte `protobuf:"bytes,8,opt,name=definition_json,json=definitionJson,proto3" json:"definition_json,omitempty"`
 	// Optional plural label for omission reports. This declares no count
 	// metrics; Engine.reports does. Only desired and observed models may supply

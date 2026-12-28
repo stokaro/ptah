@@ -10,7 +10,7 @@ import (
 )
 
 // The features Ptah requires of every provider it starts.
-var hostRequires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature}
+var hostRequires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}
 
 func TestServer_HappyPath(t *testing.T) {
 	c := qt.New(t)

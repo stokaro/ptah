@@ -132,6 +132,9 @@ func validateDecodedSourceDocument(description *protocol.Description, request *p
 	if err := validateDistinctSourceValues(output); err != nil {
 		return err
 	}
+	// Coverage validation guarantees a unique normalized subject per kind.
+	subjects := slices.Clone(output.GetCoverage().GetSubjects())
+	slices.SortFunc(subjects, compareCoverageSubjects)
 	ids := make(map[string]bool)
 	for i, fragment := range document.GetFragments() {
 		decoded := output.GetFragments()[i]
@@ -147,7 +150,7 @@ func validateDecodedSourceDocument(description *protocol.Description, request *p
 				return sourceError("missing or duplicate decoded value ID")
 			}
 			ids[id] = true
-			if err := validateSourceModelValue(description, request, document, fragment, output.GetCoverage(), value); err != nil {
+			if err := validateSourceModelValue(description, request, document, fragment, subjects, value); err != nil {
 				return err
 			}
 		}
@@ -184,7 +187,7 @@ func validateSourceCoverage(description *protocol.Description, engine string, do
 
 func validateSourceModelValue(
 	description *protocol.Description, request *protocol.DecodeSourceRequest, document *protocol.SourceDocument,
-	fragment *protocol.SourceFragment, coverage *protocol.ModelCoverage, value *protocol.SourceModelValue,
+	fragment *protocol.SourceFragment, subjects []*protocol.ModelSubjectCoverage, value *protocol.SourceModelValue,
 ) error {
 	normalized := value.GetValue()
 	envelope := normalized.GetValue()
@@ -205,7 +208,7 @@ func validateSourceModelValue(
 	if err := ValidateNormalizedValues(description, normalization, &protocol.NormalizedValues{Complete: true, Values: []*protocol.NormalizedValue{normalized}}); err != nil {
 		return err
 	}
-	if !sourceSubjectCovered(coverage, normalized) {
+	if !sourceSubjectCovered(subjects, normalized) {
 		return sourceError("decoded value lacks matching subject coverage")
 	}
 	trace := value.GetSource()
@@ -243,14 +246,16 @@ func validateSourceValueClaim(document *protocol.SourceDocument, fragment *proto
 	return nil
 }
 
-func sourceSubjectCovered(coverage *protocol.ModelCoverage, value *protocol.NormalizedValue) bool {
-	for _, subject := range coverage.GetSubjects() {
-		if subject.GetKind() == value.GetValue().GetKind() && proto.Equal(subject.GetSubject(), value.GetValue().GetOwner()) &&
-			proto.Equal(subject.GetNormalizedSubject(), value.GetNormalizedOwner()) {
-			return subject.GetKnowledge().GetState() == protocol.ModelKnowledge_COMPLETE || subject.GetKnowledge().GetState() == protocol.ModelKnowledge_DEFAULTED
-		}
+func sourceSubjectCovered(subjects []*protocol.ModelSubjectCoverage, value *protocol.NormalizedValue) bool {
+	key := &protocol.ModelSubjectCoverage{Kind: value.GetValue().GetKind(), NormalizedSubject: value.GetNormalizedOwner()}
+	i, found := slices.BinarySearchFunc(subjects, key, compareCoverageSubjects)
+	if !found {
+		return false
 	}
-	return false
+	subject := subjects[i]
+	state := subject.GetKnowledge().GetState()
+	return (state == protocol.ModelKnowledge_COMPLETE || state == protocol.ModelKnowledge_DEFAULTED) &&
+		proto.Equal(subject.GetSubject(), value.GetValue().GetOwner()) && proto.Equal(subject.GetNormalizedSubject(), value.GetNormalizedOwner())
 }
 
 func validateDistinctSourceValues(document *protocol.DecodedSourceDocument) error {

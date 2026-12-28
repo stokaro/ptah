@@ -1,10 +1,12 @@
 package conformance_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"google.golang.org/grpc/codes"
 
 	"ptah.run/provider-sdk/conformance"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -230,8 +232,13 @@ func TestCheck_FailurePath(t *testing.T) {
 		defects memoryDefects
 		want    []string
 	}{
-		{
-			name:    "a render reply the validator refuses",
+		{name: "serializable unavailable", defects: memoryDefects{beginID: "t4", beginCode: codes.Unavailable}, want: []string{"live.transactions"}},
+		{name: "serializable handle changed", defects: memoryDefects{beginID: "t4", wrongHandle: true}, want: []string{"live.transactions"}},
+		{name: "serializable downgraded", defects: memoryDefects{beginID: "t4"}, want: []string{"live.transactions"}},
+		{name: "serializable failed", defects: memoryDefects{beginID: "t4", beginCode: codes.Internal}, want: []string{"live.transactions"}},
+		{name: "fenced ID failed", defects: memoryDefects{beginID: "t3", beginCode: codes.Internal}, want: []string{"live.transactions"}},
+		{name: "closed session failed", defects: memoryDefects{beginID: "t6", beginCode: codes.Internal}, want: []string{"live.transactions"}},
+		{name: "a render reply the validator refuses",
 			defects: memoryDefects{renderDropsUnit: true},
 			want:    []string{"calls.render-create", "live.changes.notes", "live.refused"},
 		},
@@ -328,4 +335,29 @@ func TestCheck_WireFailurePath(t *testing.T) {
 			c.Assert(failed(report), qt.DeepEquals, test.want, qt.Commentf("%v", report.Err()))
 		})
 	}
+}
+
+func TestCheck_SerializableRefusal(t *testing.T) {
+	c := qt.New(t)
+	target := conformance.InProcess(newMemoryProvider(memoryDefects{beginID: "t4", beginCode: codes.FailedPrecondition}).server())
+	report, err := conformance.Check(c.Context(), memoryConfig(target, "refuse"))
+	c.Assert(err, qt.IsNil)
+	assertConforms(c, report)
+	c.Assert(report.Results, qt.Contains, conformance.Result{ID: "live.transactions", Status: conformance.Passed, Detail: "the provider does not offer SERIALIZABLE"})
+}
+
+func TestCheck_CanceledApply(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithCancel(c.Context())
+	defer cancel()
+	m := newMemoryProvider(memoryDefects{cancelApply: cancel})
+	config := memoryConfig(conformance.InProcess(m.server()), "canceled")
+	report, err := conformance.Check(ctx, config)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(report.Failures(), qt.HasLen, 0)
+	c.Assert(statuses(report), qt.Not(qt.Contains), "live.refused")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c.Assert(m.databases["canceled"], qt.HasLen, 0)
+	c.Assert(m.sessions, qt.HasLen, 0)
 }

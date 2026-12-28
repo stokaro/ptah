@@ -43,7 +43,7 @@ not the rest of the sentence.
 | `unknown_preview` | The token expired, was spent, or belongs to another patch. | Preview again. |
 | `invalid_patch` | The patch has an invalid operation, path, content, or duplicate target. | Correct the patch; never include `ptah.sum`. |
 | `gate_failed` | The patch introduced an error and was undone. | Use the returned gate diagnostics to repair the patch. |
-| `artifact_too_large` | A file, patch, or directory exceeds the limit. | Reduce the operation's scope. |
+| `artifact_too_large` | The file exceeds 1 MiB, the patch is too large, or the directory exceeds 10,000 files. | List the class to see file sizes. Read or edit a large file outside the agent. Split a large patch. |
 | `not_regular_file` | The path names a directory, symlink, or device. | Use a regular file inside the artifact directory. |
 | `verification_unavailable` | Verification could not run; nothing was written. | Restore the required verifier or configuration, then preview again. |
 | `write_failed` | The filesystem write failed and was undone. | Inspect filesystem permissions and available space. |

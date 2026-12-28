@@ -46,6 +46,7 @@
 package agentpatch
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -236,7 +237,7 @@ func (p *Plan) Requests() []agentpolicy.Request {
 	deletes := make([]string, 0)
 	for _, file := range p.files {
 		paths = append(paths, file.Path)
-		if file.Operation == Delete {
+		if file.Operation == Delete || file.empties() {
 			deletes = append(deletes, file.Path)
 		}
 	}
@@ -251,7 +252,7 @@ func (p *Plan) Requests() []agentpolicy.Request {
 			Capability: agentpolicy.ArtifactDelete,
 			Artifact:   p.patch.Class,
 			Paths:      deletes,
-			Reason:     fmt.Sprintf("delete %d file(s) from the %s artifact", len(deletes), p.patch.Class),
+			Reason:     fmt.Sprintf("delete or empty %d file(s) in the %s artifact", len(deletes), p.patch.Class),
 		})
 	}
 	return requests
@@ -297,8 +298,12 @@ func (p *Plan) Subject() agentpolicy.Subject {
 		{Label: "result digest", Value: p.resultDigest},
 	}
 	for _, file := range p.files {
+		label := string(file.Operation)
+		if file.empties() {
+			label = "empty"
+		}
 		details = append(details,
-			agentpolicy.Detail{Label: string(file.Operation), Value: strconv.Quote(file.Path)},
+			agentpolicy.Detail{Label: label, Value: strconv.Quote(file.Path)},
 			agentpolicy.Detail{Label: "diff", Value: approvalDiff(file.Diff, len(p.files))},
 		)
 	}
@@ -611,7 +616,7 @@ func readBefore(scope *agentworkspace.Scope, clean string) ([]byte, fs.FileInfo,
 func validateContent(clean, content string) ([]byte, error) {
 	if len(content) > agentworkspace.MaxFileBytes {
 		return nil, fmt.Errorf("%w: %q is %d bytes, over the %d-byte limit",
-			ErrInvalidPatch, clean, len(content), agentworkspace.MaxFileBytes)
+			agentworkspace.ErrTooLarge, clean, len(content), agentworkspace.MaxFileBytes)
 	}
 	if !utf8.ValidString(content) {
 		return nil, fmt.Errorf("%w: %q is not valid UTF-8", ErrInvalidPatch, clean)
@@ -675,4 +680,10 @@ func resultDigest(entries []agentworkspace.Entry, files []FileChange) string {
 		listed = append(listed, entry)
 	}
 	return agentworkspace.DigestOf(listed)
+}
+
+// An empty replacement removes the file's contents. Use the same test for
+// the permission request and the label shown to the approver.
+func (file *FileChange) empties() bool {
+	return file.Operation == Update && len(bytes.TrimSpace(file.content)) == 0
 }

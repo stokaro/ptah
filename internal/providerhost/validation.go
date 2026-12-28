@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -82,7 +83,7 @@ func (c *planningCapture) validation(source *schemamodel.Database) (*protocol.Va
 	if err != nil {
 		return nil, err
 	}
-	if err := validateCapturedChildren(source); err != nil {
+	if err := validateCapturedChildren(source, c.identifiers); err != nil {
 		return nil, err
 	}
 	remote := &protocol.ValidateSchemaRequest{Engine: c.request.Engine, Identifiers: c.request.Identifiers, Capabilities: c.request.Capabilities}
@@ -130,13 +131,42 @@ func (c *planningCapture) validation(source *schemamodel.Database) (*protocol.Va
 	return remote, nil
 }
 
+// Both rendering paths accept helper fields only for structs embedded
+// into a declared table. FieldsFor expands them at their destination.
+func validateFieldOwners(source *schemamodel.Database) error {
+	owners := make(map[string]int, len(source.Tables))
+	for _, table := range source.Tables {
+		owners[table.StructName]++
+	}
+	helpers := make(map[string][]string)
+	for _, field := range source.EmbeddedFields {
+		helpers[field.StructName] = append(helpers[field.StructName], field.EmbeddedTypeName)
+	}
+	var mark func(string)
+	mark = func(name string) {
+		for _, child := range helpers[name] {
+			if child != "" && owners[child] == 0 {
+				owners[child] = 1
+				mark(child)
+			}
+		}
+	}
+	for _, table := range source.Tables {
+		mark(table.StructName)
+	}
+	for _, field := range source.Fields {
+		if owners[field.StructName] != 1 {
+			return unsupported(fmt.Sprintf("field %s.%s requires one table owner", field.StructName, field.Name))
+		}
+	}
+	return nil
+}
+
 // A table-only traversal can lose orphaned or ambiguously attached children.
 // Require exactly one owner for every source child before reporting validation.
-func validateCapturedChildren(source *schemamodel.Database) error {
-	for _, field := range schemamodel.ProcessEmbeddedFields(source.EmbeddedFields, source.Fields) {
-		if err := requireValidationOwner(source.Tables, func(table schemamodel.Table) bool { return field.StructName == table.StructName }); err != nil {
-			return err
-		}
+func validateCapturedChildren(source *schemamodel.Database, semantics identifier.Semantics) error {
+	if err := validateFieldOwners(source); err != nil {
+		return err
 	}
 	for _, constraint := range source.Constraints {
 		if err := requireValidationOwner(source.Tables, func(table schemamodel.Table) bool { return schemacapture.Owns(table, constraint) }); err != nil {
@@ -151,7 +181,7 @@ func validateCapturedChildren(source *schemamodel.Database) error {
 	}
 	for _, trigger := range source.Triggers {
 		if err := requireValidationOwner(source.Tables, func(table schemamodel.Table) bool {
-			return trigger.Table == table.Name || trigger.Table == table.QualifiedName()
+			return schemacapture.OwnsTrigger(source, table, trigger, semantics)
 		}); err != nil {
 			return err
 		}

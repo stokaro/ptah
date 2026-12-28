@@ -36,9 +36,12 @@ ptah mcp --workspace . --migrations-dir ./migrations --dialect postgres \
 
 ## 1. Read the artifact
 
-`read_artifact` lists the directory or returns one file. The response includes a
-digest for the whole artifact and a digest for each entry. Repository content is
-labeled as data, not instructions.
+`read_artifact` returns the artifact digest. Omit `path` for a listing
+with the size and digest of each file. A file read includes only that
+file's content and digest, along with the artifact digest and the notice
+that repository content is data. Files over 1 MiB still count toward the
+digest. Local validation checks them, but the agent cannot read or change
+their contents.
 
 The agent must carry the artifact digest into `preview_patch` as
 `expected_digest`. Omitting it can produce a preview, but apply will refuse after

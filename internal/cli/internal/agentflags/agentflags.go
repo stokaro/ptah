@@ -47,6 +47,7 @@ const (
 	TestsDirFlag             = "tests-dir"
 	DialectFlag              = "dialect"
 	AllowWriteFlag           = "allow-write"
+	AllowDeleteFlag          = "allow-delete"
 	DatabaseURLFlag          = "database-url"
 	DatabaseNameFlag         = "database-name"
 	DatabaseClassFlag        = "database-class"
@@ -73,6 +74,7 @@ type Options struct {
 	Dialect       string
 	ServerVersion string
 	AllowWrite    []string
+	AllowDelete   []string
 	AutoApprove   bool
 	AuditLog      string
 	// DatabaseURL is the live database an agent may be permitted to inspect.
@@ -289,6 +291,7 @@ func refuseWorkspaceFlagsWithoutAWorkspace(opts *Options) error {
 		{TestsDirFlag, opts.TestsDir != ""},
 		{serverversion.FlagName, opts.ServerVersion != ""},
 		{AllowWriteFlag, len(opts.AllowWrite) > 0},
+		{AllowDeleteFlag, len(opts.AllowDelete) > 0},
 		{AuditLogFlag, opts.AuditLog != ""},
 	}
 	for _, flag := range dependent {
@@ -424,6 +427,14 @@ func resolvePolicy(opts *Options, root string) (*agentpolicy.Policy, error) {
 	if err != nil {
 		return nil, err
 	}
+	deletable := make(map[agentpolicy.ArtifactClass]bool)
+	for _, value := range opts.AllowDelete {
+		class := agentpolicy.ArtifactClass(strings.TrimSpace(value))
+		if !slices.Contains(writable, class) {
+			return nil, fmt.Errorf("--%s requires --%s for %q", AllowDeleteFlag, AllowWriteFlag, class)
+		}
+		deletable[class] = true
+	}
 	granted := agentpolicy.VerdictAsk
 	if opts.AutoApprove {
 		granted = agentpolicy.VerdictAllow
@@ -440,6 +451,13 @@ func resolvePolicy(opts *Options, root string) (*agentpolicy.Policy, error) {
 			Artifact:   class,
 			Verdict:    verdict,
 		})
+		if deletable[class] {
+			rules = append(rules, agentpolicy.Rule{
+				Capability: agentpolicy.ArtifactDelete,
+				Artifact:   class,
+				Verdict:    granted,
+			})
+		}
 	}
 
 	// The inspection rule is scoped to the configured target's class and to
@@ -688,6 +706,8 @@ func Register(cmd *cobra.Command) *Options {
 	serverversion.Register(flags, &opts.ServerVersion)
 	flags.StringSliceVar(&opts.AllowWrite, AllowWriteFlag, nil,
 		"Artifact classes an agent may propose writes to: migrations, schema, tests")
+	flags.StringSliceVar(&opts.AllowDelete, AllowDeleteFlag, nil,
+		"Allow deleting or emptying files in these writable artifact classes")
 	flags.BoolVar(&opts.AutoApprove, AutoApproveFlag, false,
 		"Apply patches without asking for approval through the client")
 	flags.StringVar(&opts.DatabaseURL, DatabaseURLFlag, "",
@@ -707,6 +727,7 @@ func Register(cmd *cobra.Command) *Options {
 	// `db drop-all --auto-approve` carries none: a variable exported once in a
 	// shell profile is not a decision somebody made about this session.
 	_ = cmdflags.DisableEnvBinding(flags, AutoApproveFlag)
+	_ = cmdflags.DisableEnvBinding(flags, AllowDeleteFlag)
 	_ = cmdflags.DisableEnvBinding(flags, AllowDatabaseInspectFlag)
 	return opts
 }

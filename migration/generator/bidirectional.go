@@ -303,6 +303,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err != nil {
 		return nil, fmt.Errorf("error planning forward migration: %w", err)
 	}
+	reverseCreatedSchemas(reversible, reverseDiff, forwardNodes, dialect)
 	notRestored = append(notRestored, withoutDroppedExpressions(reverseDiff, forwardNodes)...)
 	if err := addMySQLFamilyForeignKeyBackingIndexRemovals(
 		reverseDiff,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -139,9 +140,11 @@ func (o *DevDatabaseOwner) provision(ctx context.Context, engine string, request
 	return reply.GetUrl(), sync.OnceFunc(func() {
 		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 		defer cancel()
-		// A failed removal is reported by the provider, which also removes its
-		// leases when its process ends.
-		_, _ = o.host.client.ReleaseDevDatabase(release, &protocol.ReleaseDevRequest{Engine: engine, Lease: lease})
+		// Cleanup cannot change the run result. Report its lease without the
+		// address, which can include credentials.
+		if _, err := o.host.client.ReleaseDevDatabase(release, &protocol.ReleaseDevRequest{Engine: engine, Lease: lease}); err != nil {
+			slog.WarnContext(release, "failed to release the provider dev database or realm", "engine", engine, "lease", lease, "error", err)
+		}
 	}), nil
 }
 

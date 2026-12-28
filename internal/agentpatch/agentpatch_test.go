@@ -794,3 +794,13 @@ func TestApply_RepairOneOfTwoBrokenDocuments(t *testing.T) {
 	c.Assert(result.Resolved[0].Path, qt.Equals, "a.yaml")
 	c.Assert(readBack(c, scope, "b.sql"), qt.Equals, "CREATE TABLE broken (")
 }
+
+func TestPlanPatch_EmptyUpdateAsksForDelete(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeWith(c, map[string]string{"users.sql": "CREATE TABLE users (id BIGINT);\n"})
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{Class: agentpolicy.ClassSchema,
+		Changes: []agentpatch.Change{{Path: "users.sql", Operation: agentpatch.Update, Content: " \t\n"}}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Preview().Capabilities, qt.DeepEquals, []string{"artifact.write:schema", "artifact.delete:schema"})
+	c.Assert(plan.Subject().Details[4].Label, qt.Equals, "empty")
+}

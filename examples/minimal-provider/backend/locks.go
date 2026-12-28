@@ -41,8 +41,8 @@ func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (
 	if err != nil {
 		return nil, err
 	}
-	current.mu.Lock()
-	defer current.mu.Unlock()
+	current.lockMu.Lock()
+	defer current.lockMu.Unlock()
 	record, fresh, err := current.reserve(request.GetScope())
 	if err != nil {
 		return nil, err
@@ -67,8 +67,8 @@ func (p *Provider) CheckLock(ctx context.Context, request *protocol.LockRequest)
 	if err != nil {
 		return nil, err
 	}
-	current.mu.Lock()
-	defer current.mu.Unlock()
+	current.lockMu.Lock()
+	defer current.lockMu.Unlock()
 	record, _, err := current.reserve(request.GetScope())
 	if err != nil {
 		return nil, err
@@ -87,8 +87,8 @@ func (p *Provider) ReleaseLock(ctx context.Context, request *protocol.LockReques
 	if err != nil {
 		return nil, err
 	}
-	current.mu.Lock()
-	defer current.mu.Unlock()
+	current.lockMu.Lock()
+	defer current.lockMu.Unlock()
 	record, _, err := current.reserve(request.GetScope())
 	if err != nil {
 		return nil, err
@@ -111,6 +111,9 @@ func (p *Provider) ReleaseLock(ctx context.Context, request *protocol.LockReques
 // The caller holds the session's mutex. The SDK has already refused a request
 // without a session, a lock ID or a name.
 func (s *session) reserve(scope *protocol.LockScope) (*lock, bool, error) {
+	if s.closed {
+		return nil, false, runtime.ErrorWithReason(codes.NotFound, "the session is closed")
+	}
 	if s.locks == nil {
 		s.locks = make(map[string]*lock)
 	}
@@ -182,6 +185,8 @@ func (s *session) verify(ctx context.Context, record *lock) {
 // unit, because a statement must not run after the lock that protects it is
 // gone.
 func (s *session) guard(ctx context.Context) bool {
+	s.lockMu.Lock()
+	defer s.lockMu.Unlock()
 	for _, record := range s.locks {
 		s.verify(ctx, record)
 	}

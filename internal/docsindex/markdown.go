@@ -31,7 +31,7 @@ func splitPassages(path, content string) []Passage {
 	lines := strings.Split(content, "\n")
 	lines = dropFrontmatter(lines)
 
-	var stack []string
+	var stack [6]string
 	var body []string
 	heading := ""
 	inFence := false
@@ -57,8 +57,9 @@ func splitPassages(path, content string) []Passage {
 			continue
 		}
 		flush()
-		stack = pushHeading(stack, level, title)
-		heading = strings.Join(stack, " > ")
+		stack[level-1] = title
+		clear(stack[level:])
+		heading = headingTrail(stack)
 	}
 	flush()
 	return passages
@@ -103,13 +104,14 @@ func headingOf(line string) (int, string, bool) {
 	return level, title, true
 }
 
-// pushHeading replaces the trail from the given level down, so a level-2
-// heading following a level-3 one drops the deeper entry rather than nesting
-// under it.
-func pushHeading(stack []string, level int, title string) []string {
-	if level > len(stack) {
-		return append(stack, title)
+// A page may start at level two or skip a level. Keep the actual source
+// levels and include only the headings present on this path.
+func headingTrail(stack [6]string) string {
+	titles := make([]string, 0, len(stack))
+	for _, title := range stack {
+		if title != "" {
+			titles = append(titles, title)
+		}
 	}
-	stack = stack[:level-1]
-	return append(stack, title)
+	return strings.Join(titles, " > ")
 }

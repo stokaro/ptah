@@ -21,7 +21,7 @@ const ContractMinor uint32 = 9
 // The features below each enable an addition to an existing message. An
 // addition is used only when both sides list its feature: the provider in its
 // description, the host in DescribeRequest.host_features. A peer that lists
-// none of them gets the messages of contract 25.0.
+// none of them gets the base messages of its contract major.
 const (
 	// StatementTimeoutFeature enables ExecuteRequest.statement_timeout_nanoseconds
 	// and Execution.statement_timed_out. A provider lists it in its features.
@@ -354,7 +354,7 @@ func ContextWithHostFeatures(ctx context.Context, features []string) context.Con
 }
 
 // HostFeatures returns the features the host listed, in a new slice. A service
-// checks it before it uses a two-way feature: a host of contract 25.0 lists
+// checks it before it uses a two-way feature: a host at minor 0 lists
 // none, and a reply that uses an addition it did not list is refused at the
 // SDK server.
 func HostFeatures(ctx context.Context) []string {

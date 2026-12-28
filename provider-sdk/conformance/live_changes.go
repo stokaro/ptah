@@ -64,6 +64,9 @@ func (r *run) liveChanges(ctx context.Context) {
 		return
 	}
 	for _, change := range r.config.Live.Changes {
+		if ctx.Err() != nil {
+			return
+		}
 		r.result(checkChanges+"."+change.Name, r.applyChange(ctx, change))
 	}
 }
@@ -94,14 +97,18 @@ func (r *run) applyChange(ctx context.Context, change Change) []string {
 	} else if proto.Equal(applied, before) {
 		failures = append(failures, "the database read the same after the change as before it")
 	}
-	revert, err := r.units(ctx, c, session, change.Revert)
+	// Even an interrupted Execute may have committed the change. Give
+	// cleanup its own bound while the session and provider are still open.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeout)
+	defer cancel()
+	revert, err := r.units(cleanup, c, session, change.Revert)
 	if err != nil {
 		return append(failures, "revert: "+err.Error())
 	}
-	if _, err := r.execute(ctx, c, session, "ptah-conformance-revert-"+change.Name, revert); err != nil {
+	if _, err := r.execute(cleanup, c, session, "ptah-conformance-revert-"+change.Name, revert); err != nil {
 		failures = append(failures, "revert: "+err.Error())
 	}
-	if after, err := r.inspect(ctx, c, session); err != nil {
+	if after, err := r.inspect(cleanup, c, session); err != nil {
 		failures = append(failures, "after the revert: "+err.Error())
 	} else if !proto.Equal(after, before) {
 		failures = append(failures, "the database read differently after the revert than before the change")

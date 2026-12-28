@@ -97,9 +97,10 @@ the digest. A later release reads that claim as long as the definition stays
 the same. When the definition text has to change without changing what a
 claim means, the engine names the old identity as a predecessor under
 `models.predecessors` and `models.own-predecessors`, and documents written
-before the change still read. A saved plan is stricter: it also binds the
-executable's digest and the semantic identity, so a new build needs a new
-plan.
+before the change still read. A saved plan binds the provider ID, release version,
+contract major and a digest of target facts. Different builds can apply the
+same plan if those values match. Change `Version` when behavior changes.
+`SemanticIdentity` alone cannot invalidate a saved plan.
 
 The values of provider models reach the provider through these services:
 

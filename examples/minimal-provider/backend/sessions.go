@@ -24,12 +24,16 @@ type Provider struct {
 	sessions map[string]*session
 }
 
-// session is one open database. Its mutex serializes the calls that use it.
+// session serializes database calls with mu. Lock checks use a separate
+// connection and mutex so they can run during a long statement.
 type session struct {
-	mu    sync.Mutex
-	db    *sql.DB
-	path  string
-	locks map[string]*lock
+	mu   sync.Mutex
+	db   *sql.DB
+	path string
+
+	lockMu sync.Mutex
+	closed bool
+	locks  map[string]*lock
 	// lost is set once a lock the session held is gone. It never clears:
 	// the session runs nothing more.
 	lost bool
@@ -84,6 +88,9 @@ func (p *Provider) Close(_ context.Context, request *protocol.CloseRequest) erro
 	}
 	found.mu.Lock()
 	defer found.mu.Unlock()
+	found.lockMu.Lock()
+	defer found.lockMu.Unlock()
+	found.closed = true
 	failures := make([]error, 0, len(found.locks)+1)
 	for _, record := range found.locks {
 		failures = append(failures, record.release())
