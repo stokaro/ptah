@@ -161,3 +161,20 @@ func TestSetNotNullColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestAddedColumns_SQLiteAllowsNoType(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		words []string
+		index int
+	}{
+		{name: "explicit", words: []string{"ALTER", "TABLE", "T", "ADD", "COLUMN", "NOTE"}, index: 5},
+		{name: "implicit", words: []string{"ALTER", "TABLE", "T", "ADD", "NOTE"}, index: 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			columns := lintkit.AddedColumns(test.words, false)
+			c.Assert(columns, qt.DeepEquals, []lintkit.AddedColumn{{Name: test.index, End: len(test.words)}})
+		})
+	}
+}

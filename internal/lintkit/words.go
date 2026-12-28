@@ -311,13 +311,17 @@ func addTarget(w []string, i int) (name int, explicit, guarded bool) {
 // Otherwise use the following words to distinguish e.g. EXCLUDE int
 // from an exclusion constraint.
 func columnAt(part []string, explicit bool) bool {
-	if len(part) < 2 || !IdentLike(part[0]) {
+	if len(part) == 0 || !IdentLike(part[0]) {
 		return false
 	}
 	return explicit || implicitColumn(part)
 }
 
 func implicitColumn(part []string) bool {
+	// SQLite accepts ADD name without a type.
+	if len(part) == 1 {
+		return !AddConstraintTargets[part[0]]
+	}
 	switch part[0] {
 	case "EXCLUDE":
 		return part[1] != "USING" && part[1] != "("
