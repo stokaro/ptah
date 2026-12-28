@@ -232,6 +232,7 @@ func postgres() descriptor.Dialect {
 			ColumnPrimaryKeyIsTheTablesKey: true,
 			PrimaryKeyRenames:              true,
 			IdentityColumns:                true,
+			IdentitySequenceOptions:        true,
 			SerialOwnsSequence:             true,
 			ExpressionProbes:               "pg-catalog",
 			RolePasswords:                  true,

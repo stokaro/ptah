@@ -947,6 +947,15 @@ func (p *Planner) modifyExistingTableColumns(
 		changed.Default = changed.Default || restatesDefault(colDiff)
 		// The identity left ahead of the sequence that takes its name; see
 		// [identitiesLeavingForSequences].
+		previousIdentity := columnchange.PreviousIdentity(colDiff)
+		previousOptions := ""
+		if options, ok := colDiff.Changes["identity_options"]; ok {
+			previousOptions, _, _ = strings.Cut(options, " -> ")
+			if !changed.Identity {
+				previousIdentity = colDiff.Desired.IdentityGeneration
+			}
+			changed.Identity = true
+		}
 		changed.Identity = changed.Identity && colDiff.SerialSequence == ""
 		_, uniqueChanged := colDiff.Changes["unique"]
 		if (changed.Any() || uniqueChanged) && colDiff.Desired.Name == "" {
@@ -979,19 +988,20 @@ func (p *Planner) modifyExistingTableColumns(
 			result = append(result, &ast.AlterTableNode{
 				Name: tableDiff.TableName,
 				Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
-					Column:                columnNode,
-					PreviousType:          previousType,
-					TypeNarrows:           colDiff.TypeNarrows,
-					TypeNarrowingKnown:    colDiff.PreviousType != "",
-					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
-					HasPreviousNullable:   colDiff.Changes["nullable"] != "",
-					PreviousIdentity:      columnchange.PreviousIdentity(colDiff),
-					SeedsSequence:         serialSequencePath(tableDiff.TableName, colDiff),
-					SharesSeededSequence:  seeded.shared(tableDiff.TableName, colDiff),
-					DropsSequence:         sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences, seeded.semantics.DefaultSchema),
-					Changed:               changed,
-					HasChanged:            true,
-					NotNullConstraintName: p.addedNotNullName(colDiff),
+					Column:                  columnNode,
+					PreviousType:            previousType,
+					TypeNarrows:             colDiff.TypeNarrows,
+					TypeNarrowingKnown:      colDiff.PreviousType != "",
+					PreviousNullable:        previousColumnNullable(colDiff.Changes["nullable"]),
+					HasPreviousNullable:     colDiff.Changes["nullable"] != "",
+					PreviousIdentity:        previousIdentity,
+					PreviousIdentityOptions: previousOptions,
+					SeedsSequence:           serialSequencePath(tableDiff.TableName, colDiff),
+					SharesSeededSequence:    seeded.shared(tableDiff.TableName, colDiff),
+					DropsSequence:           sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences, seeded.semantics.DefaultSchema),
+					Changed:                 changed,
+					HasChanged:              true,
+					NotNullConstraintName:   p.addedNotNullName(colDiff),
 				}},
 			})
 		}

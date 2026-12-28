@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/notnullfill"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
@@ -2319,7 +2320,28 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 		if err != nil {
 			return err
 		}
-		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s SET GENERATED %s;", table, name, generation)
+		clauses := []string{}
+		previous, err := renderIdentityGeneration(op.PreviousIdentity)
+		if err != nil {
+			return err
+		}
+		if previous != generation {
+			clauses = append(clauses, "SET GENERATED "+generation)
+		}
+		if op.PreviousIdentityOptions != "" {
+			held, err := pgidentity.Parse(op.PreviousIdentityOptions, "", "")
+			if err != nil {
+				return err
+			}
+			desired, err := pgidentity.Parse(column.IdentityOptions, column.IdentityStart, column.IdentityIncrement)
+			if err != nil {
+				return err
+			}
+			clauses = append(clauses, desired.Changes(held)...)
+		}
+		if len(clauses) > 0 {
+			r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s %s;", table, name, strings.Join(clauses, " "))
+		}
 		return nil
 	}
 	identity, err := r.renderIdentity(column)

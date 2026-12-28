@@ -132,6 +132,9 @@ type ModifyColumnOperation struct {
 	// [ColumnProperties.Identity] is named: a column with one takes SET GENERATED,
 	// and a column without one takes ADD GENERATED.
 	PreviousIdentity string
+	// PreviousIdentityOptions is the normalized sequence option list held
+	// by an existing identity when the plan changes its options.
+	PreviousIdentityOptions string
 	// PreviousGeneratedKind is the generated kind the column holds before a
 	// modification that changes its generation, such as MATERIALIZED, and
 	// empty when it has none or its generation holds. The ClickHouse renderer

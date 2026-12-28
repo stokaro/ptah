@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/precedence"
@@ -619,6 +620,18 @@ func columnsWithDesiredTypes(
 	applyOwnedSequenceType(&colDiff, genCol, dbCol, dialect)
 	if change := identityChange(genCol, dbCol, dialect); change != "" {
 		colDiff.Changes["identity"] = change
+	}
+	if comparisonOf(dialect).IdentitySequenceOptions && genCol.IdentityGeneration != "" && dbCol.IdentityGeneration != "" {
+		held, heldErr := pgidentity.Parse(dbCol.IdentityOptions, dbCol.IdentityStart, dbCol.IdentityIncrement)
+		desired, desiredErr := pgidentity.Parse(genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
+		switch {
+		case heldErr != nil || desiredErr != nil:
+			if dbCol.IdentityOptions != genCol.IdentityOptions {
+				colDiff.Changes["identity_options"] = cmp.Or(dbCol.IdentityOptions, held.String()) + " -> " + genCol.IdentityOptions
+			}
+		case held != desired:
+			colDiff.Changes["identity_options"] = held.String() + " -> " + desired.String()
+		}
 	}
 
 	// Compare primary key
