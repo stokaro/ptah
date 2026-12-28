@@ -150,6 +150,12 @@ type CompareOptions struct {
 	// the database's owner back what the same owner holds on the other side.
 	DesiredReadGrants []catalog.Grant
 
+	// ReplayedGrantPatterns identifies the database privileges that an
+	// applied migration stored as patterns. Drift checks compare those
+	// rows separately from grants on literal names. Leave it empty for
+	// declared schemas and comparisons between databases.
+	ReplayedGrantPatterns []catalog.Grant `json:"-" yaml:"-"`
+
 	// SkipColumnDrops reports that the caller removes every column drop from
 	// the diff before it is planned: `diff.skip: [drop_column]` in ptah.yaml.
 	//

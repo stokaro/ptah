@@ -94,7 +94,9 @@ func TestSchemaApplyMySQLFamilyRevokeUnderAPatternGrantE2E(t *testing.T) {
 					run.role, quoted))
 				c.Assert(showGrants(c, run), qt.Contains, "GRANT SELECT ON `"+pattern+"`.* TO `"+run.role+"`")
 				c.Assert(run.privileges(c), qt.IsNil)
-				_, err := run.member(c).ExecContext(c.Context(), "SELECT id FROM t1")
+				// An escaped grant on MySQL can allow the qualified read
+				// even when USE itself is denied.
+				_, err := run.activeMember(c).ExecContext(c.Context(), readProbe(run.database, "t1"))
 				c.Assert(err, qt.IsNil)
 			})
 		}
@@ -185,7 +187,7 @@ func TestMySQLFamilyDatabaseGrantLiteralE2E(t *testing.T) {
 			applied := run.apply(c, desired, "--auto-approve")
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			grants := showGrants(c, run)
-			c.Assert(grants, qt.Contains, "GRANT SELECT ON `"+strings.ReplaceAll(run.database, "_", `\_`)+"`.*")
+			c.Assert(grants, qt.Contains, "GRANT SELECT ON `"+literalGrantPattern(run.database)+"`.*")
 			c.Assert(grants, qt.Not(qt.Contains), "GRANT SELECT ON `"+run.database+"`.*")
 			sibling := strings.ReplaceAll(run.database, "_", "x")
 			createMySQLDatabase(c, c.Context(), run.scratch.admin, sibling)

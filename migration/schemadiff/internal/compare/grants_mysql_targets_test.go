@@ -200,3 +200,50 @@ func TestGrantsWithOptions_PortableDatabaseRevoke(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantsWithOptions_ReplayedDatabasePatterns(t *testing.T) {
+	literal := catalog.Grant{Role: "app", Privilege: "INSERT", ObjectType: "SCHEMA", ObjectName: "my_app"}
+	pattern := literal
+	pattern.DatabasePattern = "my_app"
+	written := schemamodel.Grant{Role: "app", Privileges: []string{"INSERT"}, OnSchema: "my_app"}
+	for _, test := range []struct {
+		name           string
+		rows           []catalog.Grant
+		desired        []schemamodel.Grant
+		added, removed []string
+	}{
+		{"same pattern", []catalog.Grant{pattern}, []schemamodel.Grant{written}, nil, nil},
+		{"literal replaced pattern", []catalog.Grant{literal}, []schemamodel.Grant{written}, []string{"my_app"}, []string{""}},
+		{"extra literal", []catalog.Grant{literal, pattern}, []schemamodel.Grant{written}, nil, []string{""}},
+		{"both replayed", []catalog.Grant{literal, pattern}, []schemamodel.Grant{written, written}, nil, nil},
+		{"pattern excluded from comparison", nil, nil, nil, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := managedGrant(written)
+			desired.Grants = test.desired
+			database := &catalog.Database{
+				CurrentDatabase: "my_app", GrantDatabase: "my_app",
+				Roles: []catalog.Role{{Name: "app"}}, Grants: test.rows,
+			}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+			options := mysqlGrantOptions()
+			options.ReplayedPatterns = []catalog.Grant{pattern}
+
+			compare.GrantsWithOptions(&desired, database, diff, semantics, options)
+
+			c.Assert(grantSpellings(diff.GrantsAdded), qt.DeepEquals, test.added)
+			c.Assert(grantSpellings(diff.GrantsRemoved), qt.DeepEquals, test.removed)
+		})
+	}
+}
+
+func grantSpellings(refs []difftypes.GrantRef) []string {
+	var patterns []string
+	for _, ref := range refs {
+		patterns = append(patterns, ref.DatabasePattern)
+	}
+	return patterns
+}

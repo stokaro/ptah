@@ -1762,9 +1762,15 @@ sequence that the migrations create there is the target's own object, whatever t
 two databases are named, and a changed view body is still reported. So is a grant the
 migrations write there: `GRANT SELECT ON t` compares as the target's grant on its own
 table, and `GRANT SHOW VIEW ON *` as the target's grant on its own database.
-When `ON *` stores a pattern on both servers, drift checks match it by role,
-privilege and grant option under the target name. An object a migration creates
-in another database is compared under that database's name. A
+Drift checks distinguish a stored pattern from an escaped grant on the
+same database. Replacing `ON *` on `my_app` with ``ON `my\_app`.*`` changes
+which databases the privilege covers. The check reports the missing
+pattern and the extra literal grant. A shadow name without wildcards
+stores both spellings alike, so the check treats a grant on that name
+as `ON *` under the target name.
+
+An object a migration creates in another database is compared under
+that database's name. A
 `schema apply --dev-url` rehearsal writes the target's grants onto the dev database's
 objects in the same way.
 

@@ -145,6 +145,9 @@ type GrantOptions struct {
 	// DesiredRead is the grants of the read the desired state was made from;
 	// see [ptah.run/config.CompareOptions.DesiredReadGrants].
 	DesiredRead []catalog.Grant
+	// ReplayedPatterns preserves the identity of database grants during
+	// drift checks. See [ptah.run/config.CompareOptions.ReplayedGrantPatterns].
+	ReplayedPatterns []catalog.Grant
 	// ColumnsBySpelling compares the column of a column privilege by its
 	// spelling, where the target compares column names without case
 	// elsewhere; see [ptah.run/core/platform.ColumnPrivilegeIsBySpelling].
@@ -210,12 +213,16 @@ func GrantsWithOptions(
 	diff.RolesNotInherited = slices.Clone(database.RolesNotInherited)
 	sequences := newColumnSequences(desired, database, semantics)
 	sequences.routineKindsApart = options.RoutineKindsApart
+	patterns := storedGrantPatterns(options.ReplayedPatterns)
 	generatedGrantMap := make(map[grantIdentity]difftypes.GrantRef)
 	generatedGrantRoles := make(map[string]bool)
 	for _, grant := range desired.Grants {
 		generatedGrantRoles[roleKey(grant.Role, semantics)] = true
 		for _, ref := range grantRefsFromGenerated(grant) {
-			generatedGrantMap[sequences.desiredKey(newGrantIdentity(ref, semantics))] = ref
+			key := sequences.desiredKey(newGrantIdentity(ref, semantics))
+			ref.DatabasePattern = patterns.take(ref)
+			key.databasePattern = ref.DatabasePattern
+			generatedGrantMap[key] = ref
 			if respellings != nil && ref.Column != "" {
 				respellings[sequences.desiredKey(newGrantIdentity(ref, target))] = ref
 			}
@@ -258,7 +265,7 @@ func GrantsWithOptions(
 	sequences.nameAsDatabase(diff.GrantsAdded, semantics)
 	sequences.nameAsDatabase(diff.GrantOptionsAdded, semantics)
 	for key, ref := range databaseGrantMapForRemovals {
-		if ref.DatabasePattern != "" || !lists.declared(key, generatedGrantMap) {
+		if !lists.declared(key, generatedGrantMap) {
 			diff.GrantsRemoved = append(diff.GrantsRemoved, ref)
 		}
 	}
@@ -288,6 +295,36 @@ func GrantsWithOptions(
 	sortGrantRefs(diff.GrantsReplaced)
 	sortGrantRefs(diff.DeniesReplaced)
 	sortGrantRefs(diff.UnmanagedDenies)
+}
+
+// A role can hold the same privilege on a pattern and on an escaped
+// version of the same name. The model describes both with identical
+// names. Match a stored pattern at most once, after scope selection.
+type grantPatternKey struct {
+	role, database, privilege string
+	option                    bool
+}
+
+type grantPatterns map[grantPatternKey]struct{}
+
+func storedGrantPatterns(grants []catalog.Grant) grantPatterns {
+	patterns := make(grantPatterns, len(grants))
+	for _, grant := range grants {
+		patterns[grantPatternKey{grant.Role, grant.ObjectName, grant.Privilege, grant.WithOption}] = struct{}{}
+	}
+	return patterns
+}
+
+func (patterns grantPatterns) take(ref difftypes.GrantRef) string {
+	if len(patterns) == 0 || ref.ObjectType != grantObjectTypeSchema {
+		return ""
+	}
+	key := grantPatternKey{ref.Role, ref.ObjectName, ref.Privilege, ref.WithOption}
+	if _, found := patterns[key]; !found {
+		return ""
+	}
+	delete(patterns, key)
+	return ref.ObjectName
 }
 
 func nameGrantDatabases(database *catalog.Database, diff *difftypes.SchemaDiff) {
@@ -573,7 +610,8 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 		ref := grantRefFromDatabase(grant)
 		key := read.sequences.databaseKey(newGrantIdentity(ref, read.semantics))
 		targetKey := read.sequences.databaseKey(newGrantIdentity(ref, read.target))
-		if ref.DatabasePattern == "" && (read.managedRoles[key.role] || read.generatedRoles[key.role]) {
+		key.databasePattern = ref.DatabasePattern
+		if read.managedRoles[key.role] || read.generatedRoles[key.role] {
 			previous, exists := additions[key]
 			if !exists || (ref.WithOption && !previous.WithOption) ||
 				(ref.WithOption == previous.WithOption && preferForeignGrantor(previous, ref, read.database.ConnectedRole, read.database.ConnectedRoleSuperuser)) {
@@ -581,7 +619,6 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 			}
 		}
 		if read.removes(grant, ref, targetKey) {
-			key.databasePattern = ref.DatabasePattern
 			previous, exists := removals[key]
 			if !exists || preferForeignGrantor(previous, ref, read.database.ConnectedRole, read.database.ConnectedRoleSuperuser) {
 				removals[key] = ref
