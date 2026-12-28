@@ -777,3 +777,20 @@ func TestApply_MalformedDocumentCannotHideANewError(t *testing.T) {
 	c.Assert(result.Introduced, qt.HasLen, 1)
 	c.Assert(result.Introduced[0].Path, qt.Equals, "b.sql")
 }
+
+func TestApply_RepairOneOfTwoBrokenDocuments(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeWith(c, map[string]string{"a.yaml": "tables: [", "b.sql": "CREATE TABLE broken ("})
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassSchema, ExpectedDigest: digestOf(c, scope),
+		Changes: []agentpatch.Change{{Path: "a.yaml", Operation: agentpatch.Delete}},
+	})
+	c.Assert(err, qt.IsNil)
+	result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.RolledBack, qt.IsFalse)
+	c.Assert(result.Introduced, qt.HasLen, 0)
+	c.Assert(result.Resolved, qt.HasLen, 1)
+	c.Assert(result.Resolved[0].Path, qt.Equals, "a.yaml")
+	c.Assert(readBack(c, scope, "b.sql"), qt.Equals, "CREATE TABLE broken (")
+}

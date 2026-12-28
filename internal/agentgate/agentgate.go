@@ -541,10 +541,9 @@ func isTestFile(name string) bool {
 // baseline error cannot hide a new parse failure in a different file.
 // A successful combined load is authoritative for cross-file references.
 func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []string, failure error) ([]Diagnostic, error) {
-	diagnostics := []Diagnostic{{Gate: GateSchemaLoad, Severity: SeverityError, Message: failure.Error()}}
-	if len(documents) == 0 {
-		return diagnostics, nil
-	}
+	var diagnostics []Diagnostic
+	combined := failure.Error()
+	reported := false
 	for _, path := range documents {
 		_, err := schemaload.LoadContext(ctx, schemaload.Options{
 			SchemaFiles: []string{path}, Owners: r.opts.Owners, Dialect: r.opts.Dialect,
@@ -552,8 +551,13 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if err == nil || err.Error() == failure.Error() {
+		if err == nil {
 			continue
+		}
+		// Keep the path in the diagnostic key even when a repair makes
+		// this document the first one to stop the combined read.
+		if err.Error() == combined {
+			reported = true
 		}
 		name, pathErr := filepath.Rel(root, path)
 		if pathErr != nil {
@@ -562,6 +566,9 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 		diagnostics = append(diagnostics, Diagnostic{
 			Gate: GateSchemaLoad, Severity: SeverityError, Path: filepath.ToSlash(name), Message: err.Error(),
 		})
+	}
+	if !reported {
+		diagnostics = append(diagnostics, Diagnostic{Gate: GateSchemaLoad, Severity: SeverityError, Message: combined})
 	}
 	return diagnostics, nil
 }
