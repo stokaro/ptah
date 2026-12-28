@@ -293,7 +293,6 @@ func TestCanonical_FailurePath(t *testing.T) {
 		{name: "a qualified call", expression: "app.f(1)", scheme: precedence.MySQLOperators},
 		{name: "a dot with no name after it", expression: "app. + 1", scheme: precedence.MySQLOperators},
 		{name: "|| reads by SQL mode", expression: "1 || 2", scheme: precedence.MySQLOperators},
-		{name: "&&", expression: "1 && 2", scheme: precedence.MySQLOperators},
 		{name: "adjacent strings", expression: "'a' 'b'", scheme: precedence.MySQLOperators},
 		{name: "an exponent", expression: "1e3", scheme: precedence.MySQLOperators},
 		{name: "a quoted function name", expression: "`f`(1)", scheme: precedence.MySQLOperators},
@@ -306,7 +305,6 @@ func TestCanonical_FailurePath(t *testing.T) {
 		{name: "a digit other than a bit", expression: "a <> b'012'", scheme: precedence.MySQLOperators},
 		{name: "IS UNKNOWN", expression: "a IS UNKNOWN", scheme: precedence.MySQLOperators},
 		{name: "LIKE with ESCAPE", expression: "c LIKE 'x!%' ESCAPE '!'", scheme: precedence.MySQLOperators},
-		{name: "CASE", expression: "CASE WHEN a > 0 THEN 1 ELSE 0 END = 1", scheme: precedence.MySQLOperators},
 		{name: "IN without a parenthesis", expression: "a IN 1", scheme: precedence.MySQLOperators},
 		{name: "a list of one before an operator that binds tighter", expression: "a IN (1) + 2", scheme: precedence.MySQLOperators},
 		{name: "a comparison in a lower bound", expression: "a BETWEEN 1 = 1 AND 2", scheme: precedence.MySQLOperators},
@@ -336,6 +334,34 @@ func TestCanonical_FailurePath(t *testing.T) {
 
 			c.Assert(read, qt.IsFalse)
 			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
+func TestMySQLStoredExpressions(t *testing.T) {
+	for _, tc := range []struct{ name, declared, stored string }{
+		{"JSON path", "j->>'$.n'", "json_unquote(json_extract(`j`,_utf8mb4'$.n'))"},
+		{"array", "CAST(j->'$.n' AS UNSIGNED ARRAY)", "cast(json_extract(`j`,_utf8mb4'$.n') as unsigned array)"},
+		{"JSON default", "JSON_VALUE(j,'$.n')", "json_value(`j`,_utf8mb4'$.n' returning char(512))"},
+		{"date", "DATE(d)", "cast(`d` as date)"},
+		{"time", "TIME(d)", "cast(`d` as time)"},
+		{"substring", "SUBSTRING(s,1,3)", "substr(`s`,1,3)"},
+		{"position", "POSITION('a' IN s)", "locate(_utf8mb4'a',`s`)"},
+		{"trim", "TRIM(LEADING 'x' FROM s)", "trim(leading _utf8mb4'x' from `s`)"},
+		{"cast", "CAST(b AS CHAR(5))", "cast(`b` as char(5) charset utf8mb4)"},
+		{"boolean", "b AND 1", "((0 <> `b`) and (0 <> 1))"},
+		{"case", "CASE WHEN b>2 THEN a+1 ELSE b END", "(case when (`b` > 2) then (`a` + 1) else `b` end)"},
+		{"or", "a > 1 || a < 0", "((`a` > 1) or (`a` < 0))"},
+		{"and", "a > 1 && a < 9", "((`a` > 1) and (`a` < 9))"},
+		{"collation", "s COLLATE utf8mb4_bin = 'x'", "((`s` collate utf8mb4_bin) = _utf8mb4'x')"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			want, _, ok := precedence.ReadDeclared(tc.declared, precedence.MySQLOperators, mysqlLexing)
+			c.Assert(ok, qt.IsTrue)
+			have, ok := precedence.Canonical(tc.stored, precedence.MySQLOperators, mysqlLexing)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(want, qt.Equals, have)
 		})
 	}
 }

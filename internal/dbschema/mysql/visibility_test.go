@@ -57,9 +57,9 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		rows := make([][]driver.Value, 0, len(v.tables))
 		for _, table := range v.tables {
-			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic", "", ""})
+			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic", "", "", ""})
 		}
-		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"}, Rows: rows}, nil
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "DEFAULT_ENGINE", "CREATE_OPTIONS"}, Rows: rows}, nil
 	case strings.Contains(query, "FROM information_schema.COLUMNS") && strings.Contains(query, "COLUMN_COMMENT"):
 		return fakeViewColumns(v.views, "id"), nil
 	case strings.Contains(query, "FROM information_schema.VIEWS"):
@@ -108,10 +108,10 @@ func withActionOrder(query string, result dbtest.QueryResult) dbtest.QueryResult
 	if !strings.Contains(query, "ACTION_ORDER") {
 		return result
 	}
-	result.Columns = append(result.Columns, "ACTION_ORDER")
+	result.Columns = append(result.Columns, "ACTION_ORDER", "DEFINER")
 	rows := make([][]driver.Value, 0, len(result.Rows))
 	for index, row := range result.Rows {
-		rows = append(rows, append(slices.Clone(row), int64(index+1)))
+		rows = append(rows, append(slices.Clone(row), int64(index+1), "owner@%"))
 	}
 	result.Rows = rows
 	return result

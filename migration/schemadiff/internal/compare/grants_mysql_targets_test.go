@@ -147,3 +147,30 @@ func TestGrantsWithOptions_MySQLRoutineGrant(t *testing.T) {
 		})
 	}
 }
+
+func TestGrantsWithOptions_MySQLDatabasePatterns(t *testing.T) {
+	literal := catalog.Grant{Role: "app", Privilege: "INSERT", ObjectType: "SCHEMA", ObjectName: "my_app"}
+	legacy := literal
+	legacy.DatabasePattern = "my_app"
+	for _, test := range []struct {
+		name        string
+		rows        []catalog.Grant
+		add, remove int
+	}{
+		{"replace wildcard", []catalog.Grant{legacy}, 1, 1},
+		{"keep escaped", []catalog.Grant{literal}, 0, 0},
+		{"remove only wildcard", []catalog.Grant{literal, legacy}, 0, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := managedGrant(schemamodel.Grant{Role: "app", Privileges: []string{"INSERT"}, OnDatabase: true})
+			database := &catalog.Database{CurrentDatabase: "my_app", GrantDatabase: "my_app", Roles: []catalog.Role{{Name: "app"}}, Grants: test.rows}
+			semantics := mysqlShop()
+			semantics.DefaultSchema = "my_app"
+			diff := &difftypes.SchemaDiff{}
+			compare.GrantsWithOptions(&desired, database, diff, semantics, mysqlGrantOptions())
+			c.Assert(diff.GrantsAdded, qt.HasLen, test.add)
+			c.Assert(diff.GrantsRemoved, qt.HasLen, test.remove)
+		})
+	}
+}

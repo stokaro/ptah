@@ -435,3 +435,32 @@ func TestCompareWithDatabaseInfoRefusesFunctionDespiteProcedureAlter(t *testing.
 	c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql function "f" with SQL SECURITY DEFINER: catalog definer "owner@%".*`)
 	c.Assert(diff, qt.IsNil)
 }
+
+func TestCompareMySQLTriggerDefiners(t *testing.T) {
+	for _, test := range []struct{ name, first, second, want string }{
+		{"modified", "owner@%", "deploy@%", "first"},
+		{"recreated", "deploy@%", "owner@%", "second"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{
+				{Name: "first", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 2"},
+				{Name: "second", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 3", Follows: "first"},
+			}}
+			current := &catalog.Database{CurrentAccount: "deploy@%", Triggers: []catalog.Trigger{
+				{Name: "first", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 1", Definer: test.first},
+				{Name: "second", Table: "t", Timing: "BEFORE", Event: "INSERT", ForEach: "ROW", Body: "SET NEW.n = 3", Definer: test.second, Follows: "first"},
+			}}
+			_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+			c.Assert(err, qt.ErrorMatches, `.*cannot safely replace mysql trigger "`+test.want+`" with catalog definer "owner@%".*`)
+		})
+	}
+}
+
+func TestCompareMySQLCreateForeignSourceDefiner(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "v", Body: "SELECT 1", SourceDefiner: "owner@%"}}}
+	current := &catalog.Database{CurrentAccount: "deploy@%"}
+	_, err := schemadiff.CompareWithDatabaseInfo(t.Context(), desired, current, mysqlDefinerInfo("mysql"), nil, must.Must(builtin.New()))
+	c.Assert(err, qt.ErrorMatches, `.*cannot create view "v" with source DEFINER "owner@%" as connected account "deploy@%".*`)
+}

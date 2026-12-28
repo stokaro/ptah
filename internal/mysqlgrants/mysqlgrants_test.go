@@ -758,3 +758,12 @@ func TestGrantable_OverlappingDatabaseGrants(t *testing.T) {
 		})
 	}
 }
+
+func TestLiteralDatabasePattern(t *testing.T) {
+	c := qt.New(t)
+	pattern := mysqlgrants.DatabasePattern(`a_b%c\d`)
+	c.Assert(pattern, qt.Equals, `a\_b\%c\\d`)
+	options := mysqlgrants.Options{}
+	c.Assert(options.MatchesDatabase(pattern, `a_b%c\d`), qt.IsTrue)
+	c.Assert(options.MatchesDatabase(pattern, `axb%c\d`), qt.IsFalse)
+}

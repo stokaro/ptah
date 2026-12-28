@@ -37,3 +37,11 @@ func TestBlockSizes_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestReadIndexOptionsFulltext(t *testing.T) {
+	c := qt.New(t)
+	plugins := make(map[string]string)
+	_, err := mysqlindex.ReadIndexOptions("CREATE TABLE t(s TEXT, FULLTEXT KEY `ft` (`s`) /*!50100 WITH PARSER `ngram` */ , FULLTEXT INDEX raw(s) WITH PARSER simple, KEY k(s(4)) COMMENT 'WITH PARSER other')", plugins)
+	c.Assert(err, qt.IsNil)
+	c.Assert(plugins, qt.DeepEquals, map[string]string{"ft": "ngram", "raw": "simple"})
+}

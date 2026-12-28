@@ -636,3 +636,13 @@ func (s *lineScanner) scope(parsed *row) bool {
 	}
 	return true
 }
+
+// DatabasePattern spells one literal database in a database-level GRANT.
+// Backticks quote identifiers but do not neutralize LIKE metacharacters.
+func DatabasePattern(name string) string {
+	return strings.NewReplacer(`\`, `\\`, "_", `\_`, "%", `\%`).Replace(name)
+}
+
+// LiteralDatabaseNames reports whether the session treats database grant
+// names as literal identifiers under partial_revokes.
+func (g Grants) LiteralDatabaseNames() bool { return g.options.LiteralDatabaseNames }

@@ -138,6 +138,8 @@ func TestRefuseOutsideDatabase_HappyPath(t *testing.T) {
 		folds   bool
 		desired schemamodel.Database
 	}{
+		{name: "a dot in an unqualified view", dialect: platform.MySQL, limit: "app",
+			desired: schemamodel.Database{Views: []schemamodel.View{{Name: `"other.rep"`}}}},
 		{name: "an unqualified table", dialect: platform.MySQL, limit: "app",
 			desired: schemamodel.Database{Tables: []schemamodel.Table{{Name: "t"}}}},
 		{name: "a table and a database named for the URL's database", dialect: platform.MySQL, limit: "app",

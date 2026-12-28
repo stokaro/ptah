@@ -73,7 +73,7 @@ func mysqlStorageCatalog(c *qt.C) dbtest.QueryHandler {
 			return dbtest.QueryResult{}, nil
 		}
 		c.Check(query, qt.Contains, "@@default_storage_engine")
-		return dbtest.QueryResult{Columns: []string{"name", "type", "comment", "collation", "format", "engine", "options"},
-			Rows: [][]driver.Value{{"events", "BASE TABLE", "", "", "Fixed", "MyISAM", "row_format=FIXED stats_persistent=0"}}}, nil
+		return dbtest.QueryResult{Columns: []string{"name", "type", "comment", "collation", "format", "engine", "default", "options"},
+			Rows: [][]driver.Value{{"events", "BASE TABLE", "", "", "Fixed", "MyISAM", "InnoDB", "row_format=FIXED stats_persistent=0"}}}, nil
 	}
 }

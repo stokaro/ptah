@@ -109,6 +109,22 @@ func CollectWithOptions(
 		return nil, err
 	}
 	problems := append(CollectColumnReferenceProblems(scoped, dialect), collectParentProblems(scoped, dialect)...)
+	if opts.NoSkipped {
+		check := func(kind, name, owner string) {
+			if owner != "" {
+				problems = append(problems, Problem{Dialect: dialect, Kind: kind, Object: name, Message: fmt.Sprintf("the generated statement omits DEFINER %q and creates the object as the applying account", owner)})
+			}
+		}
+		for _, v := range scoped.Views {
+			check("view", v.Name, v.SourceDefiner)
+		}
+		for _, tr := range scoped.Triggers {
+			check("trigger", tr.Name, tr.SourceDefiner)
+		}
+		for _, fn := range scoped.Functions {
+			check("routine", fn.Name, fn.SourceDefiner)
+		}
+	}
 	target := selected.Name()
 	result, err := schemavalidation.Validate(ctx, service, schemavalidation.Request{
 		Target: target, Schema: scoped, Capabilities: caps,

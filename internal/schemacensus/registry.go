@@ -436,6 +436,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Function.Returns", Disposition: DDL},
 	{Field: "schemamodel.Function.Security", Disposition: DDL},
 	{Field: "schemamodel.Function.Settings", Disposition: DDL},
+	{Field: "schemamodel.Function.SourceDefiner", Disposition: Planning, Reason: "prevents creation under a different account from the one stated in a MySQL SQL source"},
 	{Field: "schemamodel.Function.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the object's own name is its identity"},
 	{Field: "schemamodel.Function.Volatility", Disposition: DDL},
 	{Field: "schemamodel.Function.DataAccess", Disposition: DDL},
@@ -617,6 +618,7 @@ var registry = []Entry{
 	{Field: "schemamodel.Trigger.NewTable", Disposition: DDL},
 	{Field: "schemamodel.Trigger.OldAlias", Disposition: DDL},
 	{Field: "schemamodel.Trigger.OldTable", Disposition: DDL},
+	{Field: "schemamodel.Trigger.SourceDefiner", Disposition: Planning, Reason: "prevents creation under a different account from the one stated in a MySQL SQL source"},
 	{Field: "schemamodel.Trigger.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the object's own name is its identity"},
 	{Field: "schemamodel.Trigger.Table", Disposition: DDL},
 	{Field: "schemamodel.Trigger.Timing", Disposition: DDL},
@@ -636,6 +638,7 @@ var registry = []Entry{
 	{Field: "schemamodel.View.Options", Disposition: DDL},
 	{Field: "schemamodel.View.Owner", Disposition: DDL},
 	{Field: "schemamodel.View.Security", Disposition: DDL},
+	{Field: "schemamodel.View.SourceDefiner", Disposition: Planning, Reason: "prevents creation under a different account from the one stated in a MySQL SQL source"},
 	{Field: "schemamodel.View.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the object's own name is its identity"},
 	{Field: "schemamodel.View.WithCheck", Disposition: DDL},
 }

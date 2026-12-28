@@ -14,9 +14,8 @@ const Owner = "ptah.run/mysql"
 
 // TableKind identifies the options a MySQL or MariaDB table is created with:
 // `CREATE TABLE ... ENGINE=... AUTO_INCREMENT=... CHARSET=...`. They apply when
-// the table is created. A read reports the character set; the engine and the
-// next auto-increment value are not read, so no plan changes the options of
-// a table that exists. A non-default engine is retained for creating a copy.
+// the table is created. A read reports the character set and the effective
+// engine. A non-default engine is retained for creating a copy.
 const TableKind schemaext.Kind = "ptah.run/mysql/table"
 
 // DesiredTable is the options a declaration states for one table. An empty
@@ -38,8 +37,10 @@ type DesiredTable struct {
 // records it with [WithObservedTable], and a declaration projects to it with
 // [DesiredTable.Observed].
 type ObservedTable struct {
-	Engine  string `json:"engine,omitempty"`
-	Charset string `json:"charset,omitempty"`
+	// DefaultEngine marks the server default. A schema copy need not state it.
+	DefaultEngine bool   `json:"default_engine,omitempty"`
+	Engine        string `json:"engine,omitempty"`
+	Charset       string `json:"charset,omitempty"`
 }
 
 // WithObservedTable returns facets with an observation of the table's default
@@ -54,10 +55,16 @@ func WithObservedTable(facets schemaext.Facets, charset string) (schemaext.Facet
 // WithObservedStorage records the table character set and non-default engine
 // that inspecting a table must specify to recreate it.
 func WithObservedStorage(facets schemaext.Facets, charset, engine string) (schemaext.Facets, error) {
+	return ObserveStorage(facets, charset, engine, "")
+}
+
+// ObserveStorage records the effective engine for comparison. An export
+// omits it when the same engine is already the server default.
+func ObserveStorage(facets schemaext.Facets, charset, engine, fallback string) (schemaext.Facets, error) {
 	if charset == "" && engine == "" {
 		return facets, nil
 	}
-	observed := &ObservedTable{Charset: charset, Engine: engine}
+	observed := &ObservedTable{Charset: charset, Engine: engine, DefaultEngine: engine != "" && strings.EqualFold(engine, fallback)}
 	if err := ValidateObservedTable(observed); err != nil {
 		return schemaext.Facets{}, err
 	}
@@ -110,7 +117,11 @@ func (v *ObservedTable) Desired() *DesiredTable {
 	if v == nil {
 		return nil
 	}
-	return &DesiredTable{Charset: v.Charset, Engine: v.Engine}
+	engine := v.Engine
+	if v.DefaultEngine {
+		engine = ""
+	}
+	return &DesiredTable{Charset: v.Charset, Engine: engine}
 }
 
 // Observed projects a declaration as the options a read of a table created
@@ -120,7 +131,7 @@ func (v *DesiredTable) Observed() (*ObservedTable, error) {
 	if err := ValidateDesiredTable(v); err != nil {
 		return nil, err
 	}
-	return &ObservedTable{Charset: v.Charset}, nil
+	return &ObservedTable{Charset: v.Charset, Engine: v.Engine}, nil
 }
 
 // ValidateDesiredTable refuses options no statement can write: an engine or a

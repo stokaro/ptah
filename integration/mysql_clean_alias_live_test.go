@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/schemaclean"
 )
 
 // aliasNamedDatabase is the name of the database a cleanup empties: the alias
@@ -95,5 +96,20 @@ func TestCleanRefusesADatabaseAViewOfAnotherDatabaseReads_FailurePath(t *testing
 			c.Assert(err, qt.ErrorMatches, server.dialect+`: refusing to clean database "s1": 1 views from other databases reference it`)
 			c.Assert(mySQLTableCount(c, c.Context(), scratch.admin, aliasNamedDatabase, "t1"), qt.Equals, 1)
 		})
+	}
+}
+
+func TestMySQLCleanupRefusesBeforeFirstDrop(t *testing.T) {
+	c := qt.New(t)
+	scratch := newMySQLScratch(c)
+	database, target := scratch.builtAs(c, "cleanup_kept", "CREATE TABLE users(id int primary key); CREATE TABLE orders(id int primary key, u int, FOREIGN KEY(u) REFERENCES users(id)); CREATE TABLE aaa(id int); CREATE VIEW v AS SELECT id FROM users;")
+	conn, err := dbschema.ConnectToDatabase(t.Context(), target)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	plan := schemaclean.PlanFromObjects([]schemaclean.Object{{Name: "aaa", Type: schemaclean.ObjectTypeTable}, {Name: "users", Type: schemaclean.ObjectTypeTable}}, platform.MySQL)
+	for _, check := range []func(context.Context, *dbschema.DatabaseConnection, schemaclean.Plan) error{schemaclean.RefuseCollateralDrops, schemaclean.ApplyPlan} {
+		err = check(t.Context(), conn, plan)
+		c.Assert(err, qt.ErrorMatches, `.*table "orders" depends on users.*view "v" depends on users.*`)
+		c.Assert(mySQLTableCount(c, t.Context(), scratch.admin, database, "aaa"), qt.Equals, 1)
 	}
 }

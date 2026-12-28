@@ -60,7 +60,7 @@ func expressionsGrouped(left, right, dialect string) (alike, decides bool) {
 		return false, false
 	}
 	lexing := dialectlexer.Options(dialect)
-	groupedLeft, leftCasts, leftRead := precedence.Read(left, scheme, lexing)
+	groupedLeft, leftCasts, leftRead := precedence.ReadDeclared(left, scheme, lexing)
 	groupedRight, rightCasts, rightRead := precedence.Read(right, scheme, lexing)
 	if !leftRead || !rightRead {
 		return false, false

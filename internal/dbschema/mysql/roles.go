@@ -296,6 +296,10 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	// listing another grantee. SELECT on mysql.user, or even on every grant
 	// table separately, proves no such visibility. Keep the roles and grants
 	// unknown together instead of accepting a filtered empty result.
+	schema.LiteralGrantDatabases = account.grants.LiteralDatabaseNames()
+	if len(databases) == 1 {
+		schema.GrantDatabase = databases[0]
+	}
 	if !account.grants.OnDatabase("mysql").Holds("SELECT") {
 		schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role))
 		return nil
@@ -329,7 +333,7 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 	if err != nil {
 		return fmt.Errorf("failed to read the grant tables: %w", err)
 	}
-	grants, err := r.readGrantsIn(ctx, databases, source)
+	grants, err := r.readGrantsIn(ctx, databases, source, schema.LiteralGrantDatabases)
 	if err == nil {
 		var onRoutines []catalog.Grant
 		onRoutines, err = r.readRoutineGrantsIn(ctx, schema, databases, source)
@@ -819,12 +823,30 @@ func (r *Reader) readConnectedRole(ctx context.Context, schema *catalog.Database
 }
 
 // readGrantsIn reads the grants on each of databases, in that order.
-func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source grantSource) ([]catalog.Grant, error) {
+func (r *Reader) readGrantsIn(ctx context.Context, databases []string, source grantSource, literal bool) ([]catalog.Grant, error) {
 	var grants []catalog.Grant
 	for _, database := range databases {
 		inDatabase, err := r.readGrants(ctx, database, source)
 		if err != nil {
 			return nil, err
+		}
+		pattern := mysqlgrants.DatabasePattern(database)
+		if !literal && pattern != database {
+			for i := range inDatabase {
+				if inDatabase[i].ObjectType == "SCHEMA" {
+					inDatabase[i].DatabasePattern = database
+				}
+			}
+			escaped, err := r.readGrants(ctx, pattern, source)
+			if err != nil {
+				return nil, err
+			}
+			for _, grant := range escaped {
+				if grant.ObjectType == "SCHEMA" {
+					grant.ObjectName = database
+					inDatabase = append(inDatabase, grant)
+				}
+			}
 		}
 		grants = append(grants, inDatabase...)
 	}

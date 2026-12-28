@@ -2,6 +2,7 @@ package mysqlschema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -13,11 +14,8 @@ import (
 // its `ON UPDATE expr` clause, the value MySQL and MariaDB assign to the column
 // whenever another column of the row changes.
 //
-// The comparison does not compare these settings. A column whose type or
-// default changes is rewritten with MODIFY COLUMN, and that statement carries
-// the declared settings; a column whose only difference is one of these
-// settings is not planned. A declaration therefore never becomes a change on
-// its own, and a value that is absent states nothing.
+// A change to ON UPDATE requires MODIFY COLUMN. An omitted clause
+// removes an existing automatic update.
 const ColumnSettingsKind schemaext.Kind = "ptah.run/mysql/column-settings"
 
 // ColumnSettings is the content both representations carry. A field left
@@ -210,4 +208,29 @@ func withScoped(facets schemaext.Facets, value schemaext.Value) (schemaext.Facet
 		return schemaext.Facets{}, err
 	}
 	return result.WithTargetScope(value.Kind(), Targets()...)
+}
+
+// UpdateExpression returns the expression the comparison uses on this target.
+func (v *DesiredColumnSettings) UpdateExpression(target string) string {
+	return updateExpression(target, v.OnUpdate)
+}
+
+// UpdateExpression reports the automatic update the server stores.
+func (v *ObservedColumnSettings) UpdateExpression(target string) string {
+	return updateExpression(target, v.OnUpdate)
+}
+
+func updateExpression(target, expression string) string {
+	if !slices.Contains(Targets(), target) {
+		return ""
+	}
+	name, precision, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(expression)), "(")
+	switch strings.TrimSpace(name) {
+	case "NOW", "CURRENT_TIMESTAMP", "LOCALTIME", "LOCALTIMESTAMP":
+		if precision == "" || precision == ")" || precision == "0)" {
+			return "CURRENT_TIMESTAMP"
+		}
+		return "CURRENT_TIMESTAMP(" + precision
+	}
+	return expression
 }

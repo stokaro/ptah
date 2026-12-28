@@ -57,3 +57,26 @@ func TestMariaDBColumnCheckChangesWithItsColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestMariaDBRemovedColumnCarriesJSONCheck(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "T", Name: "t"}}, Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "int"}}}
+	clause := "json_valid(`d`)"
+	current := &catalog.Database{
+		Tables:      []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "id", DataType: "int", IsNullable: "NO"}, {Name: "d", DataType: "longtext", IsNullable: "YES"}}}},
+		Constraints: []catalog.Constraint{{Name: "d", TableName: "t", Type: "CHECK", ColumnName: "d", ColumnLevelCheck: true, CheckClause: &clause}},
+	}
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MariaDB, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	removed := diff.TablesModified[0].ColumnsRemoved
+	c.Assert(removed, qt.HasLen, 1)
+	c.Assert(removed[0].Check, qt.Equals, clause)
+	diff.TablesModified[0].ColumnsAdded = removed
+	diff.TablesModified[0].ColumnsRemoved = nil
+	plan, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.MariaDB)
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.Join(plan, " "), qt.Contains, "CHECK ("+clause+")")
+}

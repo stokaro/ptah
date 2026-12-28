@@ -961,7 +961,7 @@ func indexDefinitionsChanged(
 		return rules.IndexDefinitions.DefinitionChanged(generatedIndexWithResolvedExpression(desired, resolved), database, semantics)
 	case rules.Indexes != nil:
 		return desired.Unique != database.IsUnique ||
-			ruledIndexKeysChanged(generatedIndexWithResolvedExpression(desired, resolved), database, normalize.QuotingOf(dialect), semantics) ||
+			ruledIndexKeysChanged(generatedIndexWithResolvedExpression(desired, resolved), database, dialect, semantics) ||
 			coveredColumnsChanged(desired.IncludeColumns, database.IncludeColumns, semantics) ||
 			!rules.Indexes.OptionsEqual(desired, database)
 	default:
@@ -1151,7 +1151,7 @@ func coveredColumnsChanged(
 func ruledIndexKeysChanged(
 	desired schemamodel.Index,
 	database catalog.Index,
-	quoting normalize.Quoting,
+	dialect string,
 	semantics identifier.Semantics,
 ) bool {
 	if database.KeyPartsIncomplete {
@@ -1166,7 +1166,7 @@ func ruledIndexKeysChanged(
 		databasePart := databaseParts[position]
 		generatedColumn, generatedExpr := indexKeyTarget(generatedPart.Name, generatedPart.Expr, semantics)
 		databaseColumn, databaseExpr := indexKeyTarget(databasePart.Name, databasePart.Expr, semantics)
-		if generatedColumn != databaseColumn || !sameCheckExpressions(generatedExpr, databaseExpr, quoting) ||
+		if generatedColumn != databaseColumn || !sameCheckExpressions(generatedExpr, databaseExpr, normalize.QuotingOf(dialect)) && !expressionsGroupAlike(generatedExpr, databaseExpr, dialect) ||
 			generatedPart.Desc != databasePart.Desc {
 			return true
 		}

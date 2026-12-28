@@ -559,6 +559,11 @@ func columnsWithDesiredTypes(
 			generatedNotNullName(dialect, ctx.table, genCol.Name)),
 	}
 
+	heldUpdate, wantedUpdate := updateExpression(dbCol.Facets, dialect), updateExpression(genCol.Facets, dialect)
+	if heldUpdate != wantedUpdate {
+		colDiff.Changes["on_update"] = heldUpdate + " -> " + wantedUpdate
+	}
+
 	dbRawType := dbCol.RawType()
 
 	// The default comparison below asks what CATEGORY each side's type is, so it
@@ -2951,4 +2956,19 @@ func applyDefaultNameChange(changes map[string]string, genCol schemamodel.Field,
 		return
 	}
 	changes["default_name"] = dbCol.DefaultConstraintName + " -> " + declared
+}
+
+// updateExpression lets a target describe its automatic update clause.
+// The ordinary column change carries the full declaration to MODIFY COLUMN.
+func updateExpression(facets schemaext.Facets, dialect string) string {
+	values, err := facets.Values()
+	if err != nil {
+		return ""
+	} // The facet owner rejects invalid values.
+	for _, v := range values {
+		if source, ok := v.(interface{ UpdateExpression(string) string }); ok {
+			return source.UpdateExpression(dialect)
+		}
+	}
+	return ""
 }

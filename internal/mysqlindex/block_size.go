@@ -47,6 +47,12 @@ func KeepsBlockSize(dialect, rowFormat string) bool {
 // Strings, quoted identifiers, nested expressions, and table options cannot
 // contribute an index option. The primary key is returned as PRIMARY.
 func BlockSizes(ddl string) (map[string]uint64, error) {
+	return ReadIndexOptions(ddl, nil)
+}
+
+// ReadIndexOptions supplements STATISTICS with KEY_BLOCK_SIZE and, when
+// requested, the parser that SHOW CREATE TABLE writes in a version comment.
+func ReadIndexOptions(ddl string, parsers map[string]string) (map[string]uint64, error) {
 	options := dialectlexer.Options(platform.MySQL)
 	options.DoubleQuotedNames = true
 	scan := lexer.NewLexerWithOptions(ddl, options)
@@ -70,10 +76,10 @@ func BlockSizes(ddl string) (map[string]uint64, error) {
 		case tok.MatchOperatorValue(")"):
 			depth--
 			if depth == 0 {
-				return sizes, recordBlockSize(sizes, element)
+				return sizes, recordOptions(sizes, parsers, element)
 			}
 		case tok.MatchOperatorValue(",") && depth == 1:
-			if err := recordBlockSize(sizes, element); err != nil {
+			if err := recordOptions(sizes, parsers, element); err != nil {
 				return nil, err
 			}
 			element = nil
@@ -86,12 +92,22 @@ func BlockSizes(ddl string) (map[string]uint64, error) {
 	return nil, fmt.Errorf("SHOW CREATE TABLE has no complete table body")
 }
 
-func recordBlockSize(sizes map[string]uint64, tokens []lexer.Token) error {
+func recordOptions(sizes map[string]uint64, parsers map[string]string, tokens []lexer.Token) error {
 	name, rest := indexOptions(tokens)
 	if name == "" {
 		return nil
 	}
 	for i, tok := range rest {
+		if parsers != nil && strings.EqualFold(tokens[0].Value, "FULLTEXT") {
+			if tok.Type == lexer.TokenUnknown && strings.HasPrefix(tok.Value, "/*!50100") {
+				words := strings.Fields(strings.TrimSuffix(strings.TrimPrefix(tok.Value, "/*!50100"), "*/"))
+				if len(words) == 3 && strings.EqualFold(words[0], "WITH") && strings.EqualFold(words[1], "PARSER") {
+					parsers[name] = strings.Trim(words[2], "`\"")
+				}
+			} else if tok.MatchIdentifierValue("WITH") && i+2 < len(rest) && strings.EqualFold(rest[i+1].Value, "PARSER") {
+				parsers[name] = strings.Trim(rest[i+2].Value, "`\"")
+			}
+		}
 		if !tok.MatchIdentifierValue("KEY_BLOCK_SIZE") {
 			continue
 		}

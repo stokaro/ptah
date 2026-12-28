@@ -8,8 +8,7 @@ import (
 
 // IndexKind identifies the options a MySQL or MariaDB index is created with
 // beyond its common definition: the parser of a FULLTEXT index, `WITH PARSER
-// ngram`. The options apply when the index is created. A read does not report
-// the parser, so no plan changes it on an index that exists.
+// ngram`. A change to the parser requires rebuilding the index.
 const IndexKind schemaext.Kind = "ptah.run/mysql/index"
 
 // DesiredIndex is the options a declaration states for one index. An empty
@@ -20,8 +19,7 @@ type DesiredIndex struct {
 }
 
 // ObservedIndex is the options an index created from a declaration holds as
-// a read would report them. The reader reports no parser, so an observation
-// comes from converting a declaration.
+// a read reports them.
 type ObservedIndex struct {
 	Parser string `json:"parser,omitempty"`
 }
@@ -124,4 +122,13 @@ func WithIndexOptions(facets schemaext.Facets, value DesiredIndex) (schemaext.Fa
 		return schemaext.Facets{}, err
 	}
 	return withScoped(facets, declared)
+}
+
+// WithObservedParser records the parser named by SHOW CREATE TABLE.
+func WithObservedParser(facets schemaext.Facets, parser string) (schemaext.Facets, error) {
+	value := &ObservedIndex{Parser: parser}
+	if err := ValidateObservedIndex(value); err != nil {
+		return schemaext.Facets{}, err
+	}
+	return withScoped(facets, value)
 }

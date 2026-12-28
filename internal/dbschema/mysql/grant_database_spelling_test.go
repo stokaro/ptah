@@ -38,6 +38,10 @@ func foldedPrivileges(next dbtest.QueryHandler) dbtest.QueryHandler {
 		{marker: "FROM mysql.role_edges", result: dbtest.QueryResult{Columns: []string{"role_name", "member_name", "admin_option"}}},
 	}
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		if strings.Contains(query, "information_schema.SCHEMA_PRIVILEGES") && len(args) > 0 && args[0].Value == `R\_LC` {
+			// The grant in this fixture is the unescaped pattern only.
+			return dbtest.QueryResult{Columns: answers[2].result.Columns}, nil
+		}
 		for _, answer := range answers {
 			if strings.Contains(query, answer.marker) {
 				return answer.result, nil
@@ -63,7 +67,7 @@ func TestReader_QualifiesGrantsWithTheDatabaseItDescribes_HappyPath(t *testing.T
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Grants, qt.DeepEquals, []catalog.Grant{
-		{Role: "lc2_r", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: "R_LC"},
+		{Role: "lc2_r", Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: "R_LC", DatabasePattern: "R_LC"},
 		{Role: "lc2_r", Privilege: "SELECT", ObjectType: "TABLE", Schema: "R_LC", ObjectName: "items"},
 		{Role: "lc2_r", Privilege: "INSERT", ObjectType: "TABLE", Schema: "R_LC", ObjectName: "items", Column: "name"},
 	})

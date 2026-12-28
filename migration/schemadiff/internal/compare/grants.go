@@ -258,7 +258,7 @@ func GrantsWithOptions(
 	sequences.nameAsDatabase(diff.GrantsAdded, semantics)
 	sequences.nameAsDatabase(diff.GrantOptionsAdded, semantics)
 	for key, ref := range databaseGrantMapForRemovals {
-		if !lists.declared(key, generatedGrantMap) {
+		if ref.DatabasePattern != "" || !lists.declared(key, generatedGrantMap) {
 			diff.GrantsRemoved = append(diff.GrantsRemoved, ref)
 		}
 	}
@@ -277,6 +277,19 @@ func GrantsWithOptions(
 	read.grantsDeniesTake(generatedGrantMap, databaseGrantMapForAdditions, diff)
 	read.replacedRows(diff)
 
+	// ON * stores the selected name as a pattern too. Make that
+	// database explicit whenever it contains a wildcard.
+	for _, refs := range [][]difftypes.GrantRef{diff.GrantsAdded, diff.GrantsRemoved, diff.GrantOptionsAdded, diff.GrantOptionsRevoked} {
+		for i := range refs {
+			ref := &refs[i]
+			if ref.ObjectType == grantObjectTypeDatabase && ref.ObjectName == "" && strings.ContainsAny(database.GrantDatabase, `_%\`) {
+				ref.ObjectName = database.GrantDatabase
+			}
+			if database.LiteralGrantDatabases && (ref.ObjectType == grantObjectTypeDatabase || ref.ObjectType == grantObjectTypeSchema) {
+				ref.DatabasePattern = ref.ObjectName
+			}
+		}
+	}
 	sortGrantRefs(diff.GrantsAdded)
 	sortGrantRefs(diff.GrantsRemoved)
 	sortGrantRefs(diff.GrantOptionsAdded)
@@ -555,7 +568,7 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 		ref := grantRefFromDatabase(grant)
 		key := read.sequences.databaseKey(newGrantIdentity(ref, read.semantics))
 		targetKey := read.sequences.databaseKey(newGrantIdentity(ref, read.target))
-		if read.managedRoles[key.role] || read.generatedRoles[key.role] {
+		if ref.DatabasePattern == "" && (read.managedRoles[key.role] || read.generatedRoles[key.role]) {
 			previous, exists := additions[key]
 			if !exists || (ref.WithOption && !previous.WithOption) ||
 				(ref.WithOption == previous.WithOption && preferForeignGrantor(previous, ref, read.database.ConnectedRole, read.database.ConnectedRoleSuperuser)) {
@@ -563,6 +576,7 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 			}
 		}
 		if read.removes(grant, ref, targetKey) {
+			key.databasePattern = ref.DatabasePattern
 			previous, exists := removals[key]
 			if !exists || preferForeignGrantor(previous, ref, read.database.ConnectedRole, read.database.ConnectedRoleSuperuser) {
 				removals[key] = ref
@@ -1281,15 +1295,16 @@ func grantRefFromDatabase(grant catalog.Grant) difftypes.GrantRef {
 		objectName = grant.ObjectName
 	}
 	return difftypes.GrantRef{
-		Role:        grant.Role,
-		Privilege:   strings.ToUpper(strings.TrimSpace(grant.Privilege)),
-		ObjectType:  objectType,
-		ObjectName:  objectName,
-		Arguments:   grant.Arguments,
-		Column:      strings.TrimSpace(grant.Column),
-		WithOption:  grant.WithOption,
-		GrantedBy:   grant.GrantedBy,
-		ObjectOwner: grant.ObjectOwner,
+		Role:            grant.Role,
+		Privilege:       strings.ToUpper(strings.TrimSpace(grant.Privilege)),
+		ObjectType:      objectType,
+		ObjectName:      objectName,
+		DatabasePattern: grant.DatabasePattern,
+		Arguments:       grant.Arguments,
+		Column:          strings.TrimSpace(grant.Column),
+		WithOption:      grant.WithOption,
+		GrantedBy:       grant.GrantedBy,
+		ObjectOwner:     grant.ObjectOwner,
 	}
 }
 
@@ -1337,11 +1352,13 @@ var grantRoutineKinds = map[string]bool{"FUNCTION": true, "PROCEDURE": true, "RO
 // A routine is named by its schema, its name and its argument types, and the
 // types go in a field of their own: PostgreSQL overloads a name by them.
 type grantIdentity struct {
-	role       string
-	privilege  string
-	objectType string
-	object     tableIdentity
-	arguments  string
+	// Keep the revoke of a legacy wildcard separate from a literal grant.
+	databasePattern string
+	role            string
+	privilege       string
+	objectType      string
+	object          tableIdentity
+	arguments       string
 	// routineKind is FUNCTION or PROCEDURE where the target keeps a function
 	// and a procedure of one name apart, and empty otherwise; see
 	// [GrantOptions.RoutineKindsApart]. [newGrantIdentity] fills it for every
@@ -1397,6 +1414,9 @@ func sortGrantRefs(refs []difftypes.GrantRef) {
 		}
 		if refs[i].ObjectName != refs[j].ObjectName {
 			return refs[i].ObjectName < refs[j].ObjectName
+		}
+		if refs[i].DatabasePattern != refs[j].DatabasePattern {
+			return refs[i].DatabasePattern < refs[j].DatabasePattern
 		}
 		if refs[i].Arguments != refs[j].Arguments {
 			return refs[i].Arguments < refs[j].Arguments
