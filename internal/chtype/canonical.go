@@ -349,6 +349,21 @@ func rewrite(tokens []token, i int) (out []token, last int) {
 	}
 	hasArgs := i+1 < len(tokens) && tokens[i+1].is("(")
 	switch {
+	case tok.text == "Dynamic" && hasArgs && i+5 < len(tokens) &&
+		tokens[i+2].kind == wordToken && tokens[i+2].text == "max_types" &&
+		tokens[i+3].is("=") && tokens[i+4].kind == numberToken && tokens[i+4].text == "32" && tokens[i+5].is(")"):
+		return []token{tok}, i + 5
+	case tok.text == "Variant" && hasArgs:
+		if end := closingParen(tokens, i+1); end > 0 {
+			members := splitArguments(tokens[i+2 : end])
+			// The catalog orders alternatives by their stored type names.
+			// Resolve aliases and nested types before sorting.
+			for j, member := range members {
+				members[j] = canonicalTokens(member)
+			}
+			slices.SortFunc(members, func(a, b []token) int { return strings.Compare(join(a), join(b)) })
+			return parenthesized("Variant", slices.Concat(separated(members)...)...), end
+		}
 	case tok.text == "DateTime32":
 		return []token{word("DateTime")}, i
 	case (tok.text == "DateTime64" || tok.text == "Time64") && !hasArgs:

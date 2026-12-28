@@ -211,7 +211,7 @@ func TestSortingKeyDropWithoutItsColumnHasNoReverse(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "clickhouse")
 	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.DeepEquals, []string{"ALTER TABLE `events` MODIFY ORDER BY a"})
+	c.Assert(statements, qt.DeepEquals, []string{"ALTER TABLE `events` MODIFY ORDER BY (a)"})
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Diff: diff, DesiredSchema: source, CurrentSchema: current, Dialect: "clickhouse",
 	})

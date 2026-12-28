@@ -122,11 +122,9 @@ func Expression(parts []string) string {
 // Measured on 26.9.14, system.data_skipping_indices reports `LOWER(a)` as
 // `lower(a)`, `(a,b)` and `tuple(a, b)` as `a, b`, `b * 2 + 1` as
 // `(b * 2) + 1`, and `cityHash64(a)%10` as `cityHash64(a) % 10`. So both
-// sides are read into one form first: spacing and case outside string
-// literals are dropped, parentheses that only group are removed, and a key
-// that is one tuple() call is read as the list it holds. A change that only
-// regroups an expression, or only changes the case of a name, is therefore
-// not a change here. Keys whose forms differ are compared once more as the
+// sides ignore spacing and the outer tuple spelling. Column names keep
+// their case. Only the precedence parser can decide whether parentheses
+// change the result. Keys that differ in tokens are compared as the
 // operations [precedence.Canonical] reads under ClickHouse's precedence, so a
 // key written with CASE, ::, CAST AS or IS NOT DISTINCT FROM equals the
 // multiIf, caseWithExpression, CAST(x, 'T') or <=> the server reports for it.
@@ -144,20 +142,21 @@ func Same(desired, current []string) bool {
 // keyForm reduces a key expression to the form [Same] compares.
 func keyForm(expression string) string {
 	tokens := significantTokens(expression)
-	tokens = withoutGroupingParentheses(tokens)
 	if len(tokens) > 3 && tokens[0] == "tuple" && tokens[1] == "(" && closing(tokens, 1) == len(tokens)-1 {
 		tokens = tokens[2 : len(tokens)-1]
+	} else if len(tokens) > 2 && tokens[0] == "(" && closing(tokens, 0) == len(tokens)-1 {
+		tokens = tokens[1 : len(tokens)-1]
 	}
 	return strings.Join(tokens, " ")
 }
 
-// significantTokens lists the tokens of expression without whitespace or
-// comments, each outside a string literal in lower case. A quoted name is
-// first written the way [chcolumn.ComparableIdentifier] compares it, so the
-// server's spelling of a name and the declaration's agree.
+// significantTokens preserves the case of column names. A function
+// spelling such as LOWER(a) can agree with the catalog's lower(a)
+// without also equating the columns a and A.
 func significantTokens(expression string) []string {
 	lex := lexer.NewLexerWithOptions(expression, dialectlexer.Options(platform.ClickHouse))
 	var tokens []string
+	var name bool
 	for {
 		token := lex.NextToken()
 		switch token.Type {
@@ -165,53 +164,16 @@ func significantTokens(expression string) []string {
 			return tokens
 		case lexer.TokenWhitespace, lexer.TokenComment:
 			continue
-		case lexer.TokenString:
-			tokens = append(tokens, chcolumn.ComparableIdentifier(token.Value))
-		default:
-			tokens = append(tokens, strings.ToLower(chcolumn.ComparableIdentifier(token.Value)))
 		}
-	}
-}
-
-// withoutGroupingParentheses removes each parenthesis pair that groups rather
-// than calls: one that does not follow a name. A call keeps its parentheses,
-// so `f(a)` and `f a` stay apart.
-func withoutGroupingParentheses(tokens []string) []string {
-	kept := make([]string, 0, len(tokens))
-	var grouping []bool
-	for position, token := range tokens {
-		switch token {
-		case "(":
-			isGroup := position == 0 || !isName(tokens[position-1])
-			grouping = append(grouping, isGroup)
-			if isGroup {
-				continue
-			}
-		case ")":
-			if len(grouping) > 0 {
-				isGroup := grouping[len(grouping)-1]
-				grouping = grouping[:len(grouping)-1]
-				if isGroup {
-					continue
-				}
-			}
+		if name && token.MatchOperatorValue("(") {
+			last := len(tokens) - 1
+			tokens[last] = strings.ToLower(tokens[last])
 		}
-		kept = append(kept, token)
+		tokens = append(tokens, chcolumn.ComparableIdentifier(token.Value))
+		name = token.Type == lexer.TokenIdentifier
 	}
-	return kept
 }
 
-// isName reports whether a token can name a function a parenthesis calls.
-func isName(token string) bool {
-	if token == "" {
-		return false
-	}
-	first := token[0]
-	return first == '_' || first == '`' || first == '"' || (first >= 'a' && first <= 'z')
-}
-
-// closing returns the position of the parenthesis that closes the one at
-// open, or -1.
 func closing(tokens []string, open int) int {
 	depth := 0
 	for position := open; position < len(tokens); position++ {

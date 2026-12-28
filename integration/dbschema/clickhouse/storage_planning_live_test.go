@@ -52,7 +52,7 @@ func TestStoragePlanAppliesAndReversesInPlaceLive(t *testing.T) {
 			name: "sorting key loses its last column", columns: "a Int32, u UInt64", storage: "ORDER BY (a, u) PRIMARY KEY a",
 			change:  func(v *chschema.DesiredTable) { v.OrderBy.Value = "a" },
 			fields:  []schemamodel.Field{{Name: "a", Type: "Int32"}},
-			forward: []string{"ALTER TABLE `{t}` MODIFY ORDER BY a", "ALTER TABLE `{t}` DROP COLUMN `u`"},
+			forward: []string{"ALTER TABLE `{t}` MODIFY ORDER BY (a)", "ALTER TABLE `{t}` DROP COLUMN `u`"},
 			reverse: []string{"ALTER TABLE `{t}` ADD COLUMN `u` UInt64, MODIFY ORDER BY (a, u)"},
 		},
 		{

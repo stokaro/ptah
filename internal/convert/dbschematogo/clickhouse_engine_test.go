@@ -91,7 +91,7 @@ func TestConvertedClickHouseSettingsReachRenderingAndReports(t *testing.T) {
 	statements, err := builtin.GetOrderedCreateStatements(database, "clickhouse")
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.HasLen, 1)
-	c.Assert(statements[0], qt.Contains, "PRIMARY KEY (tuple())")
+	c.Assert(statements[0], qt.Contains, "PRIMARY KEY tuple()")
 	c.Assert(statements[0], qt.Contains, "ORDER BY (id)")
 	stats, err := schemastats.Collect(t.Context(), database, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)

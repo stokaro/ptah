@@ -92,6 +92,8 @@ func TestWithoutTupleGroups(t *testing.T) {
 		expression string
 		want       string
 	}{
+		{name: "an inner group on the right", expression: "((a, ((b, c))))", want: "(a, (b, c))"},
+		{name: "an inner group on the left", expression: "((((a, b)), c))", want: "((a, b), c)"},
 		{name: "a group around a tuple of names", expression: "((a, b))", want: "(a, b)"},
 		{name: "a group around an operation", expression: "((1 + 1, 2))", want: "(1 + 1, 2)"},
 		{name: "two groups", expression: "(((a, b)))", want: "(a, b)"},

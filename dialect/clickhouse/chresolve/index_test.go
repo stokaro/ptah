@@ -21,6 +21,9 @@ func TestIndexResolutionSeparatesIntentEvidenceAndCreationRules(t *testing.T) {
 		want    chschema.ObservedIndex
 		origins chresolve.IndexOrigins
 	}{
+		{"create vector", chresolve.IndexRequest{Desired: &chschema.DesiredIndex{IndexType: chschema.Setting{State: chschema.Explicit, Value: "vector_similarity('hnsw','L2Distance',3)"}}, Creating: true},
+			chschema.ObservedIndex{IndexType: "vector_similarity('hnsw','L2Distance',3)", Granularity: 100000000},
+			chresolve.IndexOrigins{IndexType: chresolve.Declaration, Granularity: chresolve.CreationRule}},
 		{"create omitted", chresolve.IndexRequest{Desired: &chschema.DesiredIndex{}, Creating: true}, chschema.ObservedIndex{IndexType: "minmax", Granularity: 1},
 			chresolve.IndexOrigins{IndexType: chresolve.CreationRule, Granularity: chresolve.CreationRule}},
 		{"retain captured", chresolve.IndexRequest{Desired: &chschema.DesiredIndex{}, Current: current}, *current,

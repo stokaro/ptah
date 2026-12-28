@@ -20,6 +20,9 @@ func TestSkippingIndexRenderingPreservesOperandsAndNames(t *testing.T) {
 		granularity                               uint64
 		want                                      string
 	}{
+		{name: "vector default", table: "events", index: "idx", expression: "v", indexType: "vector_similarity('hnsw', 'L2Distance', 3)", want: "ALTER TABLE `events` ADD INDEX `idx` v TYPE vector_similarity('hnsw', 'L2Distance', 3) GRANULARITY 100000000;"},
+		{name: "text default", table: "events", index: "idx", expression: "s", indexType: "text", want: "ALTER TABLE `events` ADD INDEX `idx` s TYPE text GRANULARITY 100000000;"},
+		{name: "explicit vector granularity", table: "events", index: "idx", expression: "v", indexType: "vector_similarity('hnsw', 'L2Distance', 3)", granularity: 1, want: "ALTER TABLE `events` ADD INDEX `idx` v TYPE vector_similarity('hnsw', 'L2Distance', 3) GRANULARITY 1;"},
 		{name: "defaults", table: "events", index: "idx", expression: "c", want: "ALTER TABLE `events` ADD INDEX `idx` c TYPE minmax GRANULARITY 1;"},
 		{name: "qualified", table: "db.events", index: "idx", expression: "tuple(a, lower(b))", indexType: "bloom_filter(0.01)", granularity: 4, want: "ALTER TABLE `db`.`events` ADD INDEX `idx` tuple(a, lower(b)) TYPE bloom_filter(0.01) GRANULARITY 4;"},
 		{name: "quoted dots", table: "`db.name`.`events.name`", index: "`idx.name`", expression: "c", want: "ALTER TABLE `db.name`.`events.name` ADD INDEX ```idx.name``` c TYPE minmax GRANULARITY 1;"},
