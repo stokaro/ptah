@@ -111,3 +111,17 @@ func TestCompare_ADatabaseMissingTheSecondForeignKeyIsPlannedIt(t *testing.T) {
 	c.Assert(diff.ConstraintsRemoved, qt.HasLen, 0)
 	c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"ord_c_fkey1"})
 }
+
+func TestConvert_ForeignKeyWithCommaInTarget(t *testing.T) {
+	c := qt.New(t)
+	observed := twoKeysOverOneColumn("ord_c_fkey")
+	observed.Tables[0].Columns[0].Name = "a,b"
+	observed.Constraints[0].ColumnName = "a,b"
+	observed.Constraints[0].ColumnNames = []string{"a,b"}
+	observed.Constraints[1].ForeignColumn = new("a,b")
+	observed.Constraints[1].ForeignColumns = []string{"a,b"}
+	database := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), observed, platform.Postgres, must.Must(builtin.New())))
+	c.Assert(fieldNamed(c, database, "c").Foreign, qt.Equals, "")
+	c.Assert(database.Constraints, qt.HasLen, 1)
+	c.Assert(database.Constraints[0].ForeignColumns, qt.DeepEquals, []string{"a,b"})
+}
