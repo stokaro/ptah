@@ -124,6 +124,11 @@ func (m *Migrator) restoreSessionPrefix(
 	}
 	executionConn := m.noTransactionConnection()
 	statements := splitSQLStatementsForConnection(executionConn, migrationSQLForDirection(migration, direction))
+	if implicitCommitDialect(m.connectionDialect()) {
+		if index := unrestorableSessionRead(statements, resumeFrom-1, m.connectionDialect()); index >= 0 {
+			return fmt.Errorf("migration %d cannot reconstruct session state for statement %d because it may depend on session-local state that cannot be restored safely. Inspect the database and choose an explicit metadata repair", m.versionText(migration.Version), index+1)
+		}
+	}
 	searchPathKnowledge := postgresSearchPathUnknown
 	for i, statement := range statements[:resumeFrom-1] {
 		if err := m.observePostgresIndexStatementForReplay(
@@ -464,4 +469,67 @@ func isHashTemporaryIdentifier(token lexer.Token) bool {
 
 func matchesAnyKeyword(token lexer.Token, keywords ...string) bool {
 	return slices.ContainsFunc(keywords, token.MatchIdentifierValue)
+}
+
+// A fresh MySQL session cannot recover generated IDs or row counts. SET
+// can restore a literal or a system setting, but evaluating an expression
+// again can silently choose a different key.
+func unrestorableSessionRead(statements []string, prefix int, dialect string) int {
+	for index, statement := range statements {
+		tokens := significantSQLTokens(statement, dialect)
+		if len(tokens) == 0 {
+			continue
+		}
+		replay := tokens[0].MatchIdentifierValue("SET")
+		if index < prefix && !replay {
+			continue
+		}
+		for i, token := range tokens {
+			if matchesAnyKeyword(token, "LAST_INSERT_ID", "ROW_COUNT", "FOUND_ROWS") && i+1 < len(tokens) && tokens[i+1].Value == "(" {
+				return index
+			}
+		}
+		if replay && index < prefix && !restorableVariables(tokens) {
+			return index
+		}
+	}
+	return -1
+}
+
+func restorableVariables(tokens []lexer.Token) bool {
+	for i := 1; i < len(tokens); i++ {
+		if tokens[i].Value != "@" {
+			continue
+		}
+		if i+1 < len(tokens) && tokens[i+1].Value == "@" {
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(tokens) && tokens[end].Value != "," && tokens[end].Value != ";" {
+			end++
+		}
+		assignment := tokens[i+1 : end]
+		equals := slices.IndexFunc(assignment, func(token lexer.Token) bool { return token.Value == "=" })
+		if equals < 0 || !restorableVariableValue(assignment[equals+1:]) {
+			return false
+		}
+		i = end
+	}
+	return true
+}
+
+var numericVariable = regexp.MustCompile(`^[0-9]+([.][0-9]+)?$`)
+
+func restorableVariableValue(value []lexer.Token) bool {
+	switch len(value) {
+	case 1:
+		return value[0].Type == lexer.TokenString || numericVariable.MatchString(value[0].Value) || matchesAnyKeyword(value[0], "NULL", "TRUE", "FALSE")
+	case 3:
+		return value[0].Value == "@" && value[1].Value == "@" && value[2].Type == lexer.TokenIdentifier
+	case 5:
+		return value[0].Value == "@" && value[1].Value == "@" && matchesAnyKeyword(value[2], "SESSION", "LOCAL", "GLOBAL") && value[3].Value == "." && value[4].Type == lexer.TokenIdentifier
+	default:
+		return false
+	}
 }

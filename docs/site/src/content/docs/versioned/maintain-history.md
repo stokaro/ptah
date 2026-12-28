@@ -324,6 +324,15 @@ can. A `CALL` that failed and that you resume after is not one of them: its work
 is done, and only a statement whose own text sets session state is refused. After
 such a refusal, run the rest of the file yourself and record it with `--force`.
 
+On MySQL and MariaDB, Ptah refuses a resume that would read
+`LAST_INSERT_ID()`, `ROW_COUNT()`, or `FOUND_ROWS()` from another session.
+It also refuses to recompute a user variable from an expression in the
+committed prefix. A literal or a copy of a system setting can be replayed.
+
+Both revision layouts store checkpoints in `LONGTEXT` on these engines.
+If `error` or `error_stmt` is narrower, initialization requires permission
+to widen those columns. A dry run leaves the table unchanged.
+
 Repair also refuses a migration whose selected recovery body contains
 top-level transaction-control statements. Recovery executes resumed SQL as
 independent autocommit statements, so accepting a nested `BEGIN`, `COMMIT`,

@@ -27,6 +27,7 @@ func MySQL() migratorext.Services {
 		WholeStatements: wholeStatements{atomicDDL: true},
 		Catalog:         catalog{},
 		VersionColumn:   catalog{},
+		RevisionErrors:  catalog{},
 		Timeouts:        timeouts{statementVariable: "max_execution_time", statementValue: millis},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
@@ -53,6 +54,7 @@ func MariaDB() migratorext.Services {
 		WholeStatements: wholeStatements{},
 		Catalog:         catalog{},
 		VersionColumn:   catalog{},
+		RevisionErrors:  catalog{},
 		Timeouts:        timeouts{statementVariable: "max_statement_time", statementValue: seconds},
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
@@ -166,4 +168,36 @@ func lockTimeoutStatements(timeout time.Duration) (setup, restore []string) {
 		"SET SESSION lock_wait_timeout = @ptah_prev_lock_wait_timeout",
 	}
 	return setup, restore
+}
+
+// Definition holds any statement the server accepts, including its values.
+func (catalog) Definition() string { return "LONGTEXT NULL" }
+
+// Widen upgrades only narrow text columns. A current table needs no ALTER
+// privilege. Both layouts store the complete pending statement here.
+func (c catalog) Widen(ctx context.Context, q migratorext.Queryer, table migratorext.Table) error {
+	rows, err := q.QueryContext(ctx, `SELECT column_name FROM information_schema.columns
+ WHERE table_schema = ? AND table_name = ?
+ AND column_name IN ('error','error_stmt') AND data_type IN ('tinytext','text','mediumtext')
+ ORDER BY ordinal_position`, schema(table), table.Name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var changes []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		changes = append(changes, "MODIFY COLUMN "+table.Quote(name)+" "+c.Definition())
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	_, err = q.ExecContext(ctx, "ALTER TABLE "+table.Qualified+" "+strings.Join(changes, ", "))
+	return err
 }

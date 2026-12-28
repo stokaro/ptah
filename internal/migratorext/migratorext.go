@@ -64,6 +64,12 @@ type Catalog interface {
 	ColumnExists(ctx context.Context, q Queryer, table Table, column string) (bool, error)
 }
 
+// RevisionErrors supplies the storage for complete statements in checkpoints.
+type RevisionErrors interface {
+	Definition() string
+	Widen(ctx context.Context, q Queryer, table Table) error
+}
+
 // VersionColumn widens the version column of a revision table an older
 // layout created narrower than BIGINT.
 type VersionColumn interface {
@@ -248,7 +254,8 @@ type Services struct {
 	Catalog Catalog
 	// VersionColumn widens an older revision table's version column. Nil
 	// leaves it as it is.
-	VersionColumn VersionColumn
+	VersionColumn  VersionColumn
+	RevisionErrors RevisionErrors
 	// HistorySchema pins the migrator's tables to a schema where nothing
 	// configures one. Nil leaves them unqualified, where the session puts a
 	// name without a schema.

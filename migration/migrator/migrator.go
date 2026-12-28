@@ -1534,6 +1534,12 @@ func (m *Migrator) Initialize(ctx context.Context) error {
 		}
 	}
 
+	if columns := m.services().RevisionErrors; columns != nil {
+		if err := columns.Widen(ctx, m.conn, m.metadataTable(m.migrationsTableName())); err != nil {
+			return fmt.Errorf("failed to widen migration checkpoint columns: %w", err)
+		}
+	}
+
 	// Mark as initialized
 	m.initialized = true
 	m.initializedDryRun = false
@@ -1654,6 +1660,10 @@ func (m *Migrator) inspectDryRunMetadata(ctx context.Context) (available, legacy
 }
 
 func (m *Migrator) ensureMigrationsRevisionColumns(ctx context.Context) error {
+	errorColumn := "TEXT NULL"
+	if columns := m.services().RevisionErrors; columns != nil {
+		errorColumn = columns.Definition()
+	}
 	columns := []struct {
 		name       string
 		definition string
@@ -1661,8 +1671,8 @@ func (m *Migrator) ensureMigrationsRevisionColumns(ctx context.Context) error {
 		{name: "state", definition: "VARCHAR(32) NOT NULL DEFAULT 'applied'"},
 		{name: "applied", definition: "INTEGER NOT NULL DEFAULT 1"},
 		{name: "total", definition: "INTEGER NOT NULL DEFAULT 1"},
-		{name: "error", definition: "TEXT NULL"},
-		{name: "error_stmt", definition: "TEXT NULL"},
+		{name: "error", definition: errorColumn},
+		{name: "error_stmt", definition: errorColumn},
 		{name: "execution_time_ms", definition: "BIGINT NOT NULL DEFAULT 0"},
 		{name: "checksum", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
 	}
