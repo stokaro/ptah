@@ -62,8 +62,9 @@ there are not:
   `credential:` names — `env:PTAH_EMBED_TOKEN`, say — and the specification
   records the reference rather than the value.
 
-Every Ptah flag reads a `PTAH_`-prefixed variable; `--help` prints the name
-beside each one.
+Check `--help` for the environment variable beside each flag. Pass
+`--provider-config`, `--provider-engine` and `--provider-exchanges` on the
+command line. They have no environment binding.
 
 ## Building is init containers, in order
 
@@ -91,35 +92,22 @@ Keep `parallelism: 1`. Two coordinators cannot corrupt one run — the store che
 a fencing token inside the write rather than trusting a lease it read — but a
 second pod would spend the provider budget twice.
 
-## The rollout gate is an init container that keeps failing
+## Check readiness before rollout
 
-```yaml
-initContainers:
-  - name: wait-for-embeddings
-    image: ghcr.io/stokaro/ptah:latest
-    args: ["inference", "status", "--require-ready"]
+Run `30-rollout-gate.yaml` as a separate Job in the pipeline. Wait for
+completion and inspect its logs before approving cutover.
+
+```bash
+kubectl apply -f examples/kubernetes/30-rollout-gate.yaml
+kubectl wait --for=condition=complete job/ptah-inference-rollout-gate --timeout=30m
+kubectl logs job/ptah-inference-rollout-gate
 ```
 
-`--require-ready` exits 1 until the generation is verified and ready to cut over,
-so the pod does not start and the rollout does not progress. It exits 0 when both
-hold. The report is printed either way, so `kubectl logs -c wait-for-embeddings`
-says what is missing:
-
-```text
-verified: false, cutover ready: false
-  - blocked: the required index is absent, invalid or still building
-```
-
-The exit code is 1 rather than 2 on purpose. A gate that could not tell "the
-condition you asked about is not met" from "this command did not run" would treat
-a typo in a database URL as a corpus that is not ready yet, and would wait for it
-forever.
-
-The two answers are measured rather than read off the run, so each attempt costs
-what `verify` costs: a read of the source and the target. An init container is
-naturally rate-limited — Kubernetes backs its restarts off exponentially — but a
-loop you write yourself against a corpus of millions of rows should not poll
-every few seconds against the database the backfill is still writing to.
+`status --require-ready` reads the source and target. It exits 1 if the
+generation fails verification or cannot cut over, and 2 on a command error.
+Resolve the cause and recreate the Job to retry. Run a fresh Job for each
+rollout. Keep the check out of the Deployment. A pending source write or a
+retired run would block pod restarts and scaling.
 
 For a rollout system that reads structured output rather than a status,
 `--format json` carries the same answer:
@@ -164,10 +152,17 @@ nothing. The shape is: read it, have somebody approve it, put it in the manifest
 apply the manifest. Any change to the evidence produces a different plan, and the
 approval stops applying — which is what binding it to a digest is for.
 
-`--stabilize-for` is a promise rather than a mechanism. Keeping the previous
-generation a way back means catching it up on a schedule, which is the CronJob
-beside the cutover Job in the example. Stop it and the window elapses over a
-generation that drifted; `rollback` refuses it, correctly.
+## Schedule catch-up after cutover
+
+After the cutover Job succeeds, apply `50-catchup-active.yaml`. It runs
+`catchup` for `articles-v2` every five minutes. Choose an interval that
+meets your search freshness needs. Keep it running while the application
+searches this `outbox` generation. The pointer change starts no worker.
+
+The separate `articles-v1` CronJob in `40-cutover-job.yaml` keeps the
+previous generation current during the rollback window. Use one schedule
+per run. Stop the previous schedule when you give up rollback. If you roll
+back, keep catching up the generation your application reads.
 
 ## Deleting the resources deletes no vectors
 

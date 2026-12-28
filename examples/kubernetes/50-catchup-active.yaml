@@ -1,0 +1,41 @@
+# Keep this schedule while the application reads articles-v2. Choose the
+# interval from the search freshness you need and the time each run takes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ptah-inference-catchup-active
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: catchup
+              image: ghcr.io/stokaro/ptah:latest
+              args: ["inference", "catchup"]
+              env:
+                - name: PTAH_RELEASE
+                  value: oci://ghcr.io/example/search-embeddings@sha256:0000000000000000000000000000000000000000000000000000000000000000
+                - name: PTAH_RUN_ID
+                  value: articles-v2
+                - name: PTAH_DB_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: ptah-inference-database
+                      key: url
+                - name: PTAH_EMBED_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: ptah-inference-provider
+                      key: token
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65532
+                capabilities:
+                  drop: ["ALL"]

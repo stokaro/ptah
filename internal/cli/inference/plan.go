@@ -52,7 +52,7 @@ production run one document rather than three copies of it.`,
 	}
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&currentGeneration, "current", "",
-		"Identity of the generation queries read now, when there is one")
+		"Refuse the plan unless this generation is active")
 	addEvidenceFlags(cmd.Flags(), &evidence)
 	return cmd
 }
@@ -101,6 +101,9 @@ func runPlan(
 	ctx context.Context, out io.Writer, options commonOptions,
 	current string, evidence evidenceOptions,
 ) error {
+	if err := refuseMixedPlainHTTP(options, evidence); err != nil {
+		return err
+	}
 	opened, err := open(ctx, options)
 	if err != nil {
 		return err

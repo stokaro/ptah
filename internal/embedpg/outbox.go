@@ -362,13 +362,22 @@ func (o *Outbox) createFunction(function, table string) string {
 			VALUES (pg_current_xact_id()::text::bigint, captured_key::text, lower(TG_OP), captured_version);
 			RETURN NULL;
 		END;
-	$ptah$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp`,
+	$ptah$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp%s`,
 		function,
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		o.keyExpression("NEW"), o.versionExpression("NEW"),
 		o.keyExpression("OLD"), table,
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
-		table)
+		table, outboxTextSettings())
+}
+
+func outboxTextSettings() string {
+	var clauses []string
+	for name, value := range textSettings {
+		clauses = append(clauses, " SET "+name+" = '"+value+"'")
+	}
+	slices.Sort(clauses)
+	return strings.Join(clauses, "")
 }
 
 // keyExpression renders the key components as text, from OLD or NEW.
@@ -460,7 +469,9 @@ func (o *Outbox) watchedColumns(record string, filtered []string) string {
 			continue
 		}
 		seen[field] = true
-		rendered = append(rendered, fmt.Sprintf("%s.%s", record, quoteIdentifier(field)))
+		// The provider sees text. Comparing the native values can merge
+		// different spellings (citext) or fail to find equality (json).
+		rendered = append(rendered, fmt.Sprintf(`%s.%s::text COLLATE "C"`, record, quoteIdentifier(field)))
 	}
 	return strings.Join(rendered, ", ")
 }

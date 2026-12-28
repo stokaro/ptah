@@ -13,10 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
 	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedeval"
+	"ptah.run/internal/yamlvalue"
 )
 
 // FormatVersion is the file format this build reads.
@@ -89,10 +88,8 @@ func Load(path string) (Corpus, error) {
 // them: `expected` for `required` produces a corpus that measures something
 // else and reports it as a pass.
 func Parse(body []byte, path string) (Corpus, error) {
-	decoder := yaml.NewDecoder(strings.NewReader(string(body)))
-	decoder.KnownFields(true)
 	var document Document
-	if err := decoder.Decode(&document); err != nil {
+	if err := yamlvalue.DecodeDocument(body, &document); err != nil {
 		return Corpus{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return document.Resolve(path)
@@ -166,16 +163,9 @@ func (c CaseDocument) resolve(path string, index int) (embedeval.Case, error) {
 // gradesFor is the case's graded relevance, derived from its hard expectation
 // when it states none.
 //
-// A case saying `required: ["42"]` and nothing else is saying that 42 is a
-// right answer, which is what a grade means. Read as "no key is relevant" it
-// contributed to no ranked measure at all -- `scoreCase` skips a case with no
-// grades, deliberately, so that empty cases cannot carry a failing evaluation
-// over the line. A corpus where EVERY case is required-only therefore scored
-// nothing, and the mean of nothing is zero: `recall 0.000, MRR 0.000, NDCG
-// 0.000`, at exit 0, for a generation that answers every query perfectly
-// (stokaro/ptah#2634). It is indistinguishable from a generation that found
-// nothing, and it is what `--max-recall-drop` and `--max-ndcg-drop` compare
-// against.
+// A required key counts as relevant even without an explicit grade. An
+// empty grade set would omit the case from the scores that `--min-recall`
+// and `--max-ndcg-regression` check.
 //
 // An explicit `relevant` map wins, because grading is how an author says one
 // right answer is better than another, and a derived grade would flatten that.

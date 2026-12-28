@@ -164,8 +164,11 @@ func VerifyGeneration(
 	if err != nil {
 		return embedverify.Report{}, err
 	}
-	structure, err := backend.ReadStructure(ctx, spec,
-		ActivePointer(ctx, backend.Store(), physical.Target.Schema, physical.Target.Table))
+	active, err := ActivePointer(ctx, backend.Store(), physical.Target.Schema, physical.Target.Table)
+	if err != nil {
+		return embedverify.Report{}, err
+	}
+	structure, err := backend.ReadStructure(ctx, spec, active)
 	if err != nil {
 		return embedverify.Report{}, err
 	}
@@ -305,7 +308,7 @@ func BuildCutoverPlan(
 	}
 	plan := embedcutover.Plan{
 		Generation: spec.Identity().Digest, Previous: active,
-		Schema: spec.Target.Schema, Table: spec.Target.Table, Column: spec.Target.Column,
+		Schema: physical.Target.Schema, Table: physical.Target.Table, Column: spec.Target.Column,
 		Evidence: embedcutover.Evidence{
 			// The MEASUREMENT, not the generation identity. This field held
 			// report.Generation, which is spec.Identity().Digest -- the same
@@ -453,29 +456,29 @@ func parseWatermark(raw string) uint64 {
 	return value
 }
 
-// ActivePointer reads which generation queries currently read, or nothing.
-func ActivePointer(ctx context.Context, store embedstore.Store, schema, table string) string {
+// ActivePointer reports an empty generation only when the target has no pointer.
+func ActivePointer(ctx context.Context, store embedstore.Store, schema, table string) (string, error) {
 	pointer, err := store.Pointer(ctx, schema, table)
-	if err != nil {
-		return ""
+	if errors.Is(err, embedstore.ErrNotFound) {
+		return "", nil
 	}
-	return pointer.Active
+	if err != nil {
+		return "", fmt.Errorf("read %s for %s: %w", embedstore.PointerTable, embedstore.QualifiedName(schema, table), err)
+	}
+	return pointer.Active, nil
 }
 
 // cutoverPredecessor checks the same pointer the store will compare when
 // moving it. Preparation alone cannot enforce this rule: two independent
 // generations can both be ready before either becomes active.
 func cutoverPredecessor(ctx context.Context, store embedstore.Store, next embedgen.Spec) (string, bool, error) {
-	pointer, err := store.Pointer(ctx, next.Target.Schema, next.Target.Table)
-	if errors.Is(err, embedstore.ErrNotFound) {
-		return "", false, nil
-	}
-	if err != nil {
+	identity, err := ActivePointer(ctx, store, next.Target.Schema, next.Target.Table)
+	if err != nil || identity == "" {
 		return "", false, err
 	}
-	active, err := store.Generation(ctx, pointer.Active)
+	active, err := store.Generation(ctx, identity)
 	if err != nil {
-		return "", false, fmt.Errorf("read active generation %s: %w", pointer.Active, err)
+		return "", false, fmt.Errorf("read active generation %s: %w", identity, err)
 	}
 	previous, err := embedspec.ParsePublished([]byte(active.SpecDocument), active.Identity, active.SpecDigest)
 	if err != nil {
@@ -488,5 +491,5 @@ func cutoverPredecessor(ctx context.Context, store embedstore.Store, next embedg
 		active.SourceTable != next.Source.Table || source.Filter != next.Source.Filter ||
 		!slices.Equal(source.KeyFields, next.Source.KeyFields) ||
 		!slices.Equal(source.InputFields, next.Source.InputFields)
-	return pointer.Active, different, nil
+	return identity, different, nil
 }

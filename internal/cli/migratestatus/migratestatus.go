@@ -596,8 +596,8 @@ func outputHuman(emit cliobs.Emitter, status *migrator.MigrationStatus, conn *db
 		emit.Println("Status: ❌ Modified migration detected")
 		for _, record := range modified {
 			emit.Printf(
-				"Modified Migration: version=%d description=%s recorded=%s current=%s\n",
-				record.Version, record.Description, record.AppliedChecksum, record.Checksum,
+				"Modified Migration: version=%s description=%s recorded=%s current=%s\n",
+				mig.VersionLabel(record.Version), record.Description, record.AppliedChecksum, record.Checksum,
 			)
 		}
 		emit.Println("\nThe file changed after the database applied it. Applying refuses until " +

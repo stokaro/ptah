@@ -1389,8 +1389,8 @@ func TestCollectDatabase_GeneratedForeignKeyNamesAreDeterministic(t *testing.T) 
 	c.Assert(first, qt.HasLen, 2)
 	c.Assert(second, qt.DeepEquals, first)
 	c.Assert(first, qt.DeepEquals, []string{
-		"fk_deterministic_table_deterministic_table_determinist_89ec4fc1",
-		"fk_deterministic_table_deterministic_table_determinist_cf1cecb2",
+		"fk_deterministic_table_deterministic_table_determinist_16704dbe",
+		"fk_deterministic_table_deterministic_table_determinist_7f4411cd",
 	})
 }
 

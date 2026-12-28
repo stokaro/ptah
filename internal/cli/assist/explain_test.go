@@ -306,3 +306,17 @@ func TestExplain_KeepsTheDocumentOnStdoutAndTheNarrationOnStderr(t *testing.T) {
 	c.Assert(errOut, qt.Contains, "tool: describe_session")
 	c.Assert(out, qt.Not(qt.Contains), "recording agent decisions")
 }
+
+func TestExplainRefusalOverridesStop(t *testing.T) {
+	c := qt.New(t)
+	stub := &scripted{bodies: []string{
+		`{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"I cannot answer."}}]}`,
+	}}
+	home := configHome(c, profileFor(endpoint(c, stub.handler())))
+	out, err := execute(c, home, "explain", "--format", "json", "--ephemeral", "what is here?")
+	c.Check(exitcode.Code(err, 2), qt.Equals, 1)
+	report := make(map[string]any)
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Check(report["stop_reason"], qt.Equals, "filtered")
+	c.Check(report["answer"], qt.Equals, "I cannot answer.")
+}

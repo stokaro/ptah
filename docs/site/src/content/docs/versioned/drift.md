@@ -437,6 +437,9 @@ PTAH_ATLAS_MIGRATE_DRIFT=1 ptah-compat migrate drift --env tenants
 
 The report reads the Atlas revision table, `atlas_schema_revisions`, and a
 directory in the Atlas layout, as `ptah-compat migrate apply` writes them.
+If the report finds no applied migration, use `--revisions-schema` for
+a history in another schema. For a history in Ptah format, run
+`ptah migrations drift` with `--revision-format ptah`.
 `--dir` is read relative to the directory that holds `atlas.hcl`, and a
 `data.template_dir` directory is read as rendered. `-u`/`--url` is the
 database and `--dev-url` the dev database the history replays on. `--exclude`

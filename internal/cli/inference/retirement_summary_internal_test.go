@@ -7,11 +7,17 @@ package inference
 // retirement fixture in the suite runs with the default.
 
 import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/embedcutover"
+	"ptah.run/internal/embedrelease"
 )
 
 // The vectors live in the target column, so a retirement that keeps the column
@@ -85,4 +91,34 @@ func TestRetirementSummary_ColumnKeptDoesNotSayGone(t *testing.T) {
 	})
 
 	c.Assert(got, qt.Not(qt.Contains), "is gone")
+}
+
+func TestRetirementEvidence_CountsOnlyDestroyedRows(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		plan embedcutover.RetirementPlan
+		want int64
+		line string
+	}{
+		{"keep vectors", embedcutover.RetirementPlan{DropsIndex: true}, 0, "rows destroyed: 0"},
+		{"drop column", embedcutover.RetirementPlan{DropsColumn: true}, 7, "rows destroyed: 7"},
+		{"drop table", embedcutover.RetirementPlan{DropsTable: true}, 7, "rows destroyed: 7"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			plan := test.plan
+			plan.Generation, plan.Schema, plan.Table, plan.Column = "g1", "public", "articles", "v"
+			plan.RowCount = 7
+			identity := retirementPlanIdentity(plan)
+			c.Assert(identity.lines, qt.Contains, test.line)
+			file := filepath.Join(c.TempDir(), "retirement.json")
+			options := retireOptions{evidence: evidenceOptions{writeTo: file}}
+			c.Assert(publishRetirement(t.Context(), io.Discard, options, plan, identity, nil, time.Now()), qt.IsNil)
+			body, err := os.ReadFile(file)
+			c.Assert(err, qt.IsNil)
+			var record embedrelease.Retirement
+			c.Assert(json.Unmarshal(body, &record), qt.IsNil)
+			c.Assert(record.Rows, qt.Equals, test.want)
+		})
+	}
 }

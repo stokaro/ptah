@@ -314,6 +314,13 @@ func writeTableCard(out *strings.Builder, table tableDoc, declared map[string]bo
 	}
 	out.WriteString(`</div>`)
 	writeColumns(out, table, declared)
+	if len(table.Constraints) > 0 {
+		out.WriteString(`<h4>Constraints and expressions</h4><ul>`)
+		for _, constraint := range table.Constraints {
+			fmt.Fprintf(out, "<li><code>%s</code></li>", escapeText(constraint))
+		}
+		out.WriteString("</ul>")
+	}
 	writeIndexes(out, table)
 	out.WriteString(`</section>`)
 }
@@ -335,7 +342,7 @@ func writeColumns(out *strings.Builder, table tableDoc, declared map[string]bool
 		fmt.Fprintf(out, `<td>%s</td>`, nullTag(column))
 		fmt.Fprintf(out, `<td>%s</td>`, keyTag(column.Key))
 		fmt.Fprintf(out, `<td class="type">%s</td>`, escapeText(column.Default))
-		fmt.Fprintf(out, `<td>%s</td>`, foreignTag(column.Foreign))
+		fmt.Fprintf(out, `<td>%s</td>`, foreignTag(column.Foreign, column.Target))
 		fmt.Fprintf(out, `<td class="comment">%s</td>`, escapeText(column.Comment))
 		out.WriteString(`</tr>`)
 	}
@@ -420,12 +427,11 @@ func typeCell(columnType string, declared map[string]bool) string {
 
 // foreignTag renders a reference as the reference it is rather than as a chip:
 // an arrow, the target, and a link to it when the target is in this document.
-func foreignTag(foreign string) string {
+func foreignTag(foreign, target string) string {
 	if foreign == "" {
 		return ""
 	}
-	target, ok := foreignTarget(foreign)
-	if !ok {
+	if target == "" {
 		return `<span class="ref">` + rightArrow + ` ` + escapeText(foreign) + `</span>`
 	}
 	return fmt.Sprintf(`<a class="ref" href="#%s">%s %s</a>`, anchor(target), rightArrow, escapeText(foreign))

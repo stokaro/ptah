@@ -91,6 +91,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/dbtestfiles"
 )
 
 // Case is a single declarative migration test: a named, ordered list of steps
@@ -392,47 +394,17 @@ func validateCases(cases []Case) error {
 // reported pair is deterministic. Both loaders sort file names before reading,
 // which makes that order stable across runs.
 func validateUniqueCaseNames(cases []Case, origins []string) error {
-	firstIndex := make(map[string]int, len(cases))
+	names := make(dbtestfiles.Names, len(cases))
 	for i := range cases {
-		key := strings.TrimSpace(cases[i].Name)
-		previous, seen := firstIndex[key]
-		if !seen {
-			firstIndex[key] = i
-			continue
+		var file string
+		if i < len(origins) {
+			file = origins[i]
 		}
-		return duplicateCaseNameError(cases[previous].Name, cases[i].Name, key, caseOriginClause(origins, previous, i))
+		if err := names.Add(cases[i].Name, file); err != nil {
+			return err
+		}
 	}
 	return nil
-}
-
-// caseOriginClause renders the clause naming where the colliding pair came
-// from, or "" when origins does not cover them.
-//
-// Only the two-file shape exists. Both loaders validate each file through
-// [ParseCases] or [ParseAtlasTestCases] — each of which runs the same check
-// with nil origins — before concatenating, so a same-origin pair is reported by
-// the per-file path as `a.yaml: duplicate test case "dup"` and never reaches the
-// union check. The bounds guard tests current alone because previous is always
-// the earlier index, so a current within range implies previous is too.
-func caseOriginClause(origins []string, previous, current int) string {
-	if current >= len(origins) {
-		return ""
-	}
-	return fmt.Sprintf(" in %s and %s", origins[previous], origins[current])
-}
-
-// duplicateCaseNameError renders a collision between two case names that share
-// a key. When the raw names are not byte-equal the message quotes both, so a
-// pair that collides only after trimming never reports a name that appears
-// verbatim in neither file.
-func duplicateCaseNameError(first, second, key, origins string) error {
-	if first == second {
-		return fmt.Errorf("duplicate test case %q%s", second, origins)
-	}
-	return fmt.Errorf(
-		"duplicate test case %q%s: %q and %q differ only in surrounding whitespace",
-		key, origins, first, second,
-	)
 }
 
 // validateCasesForRun validates structural case data and run-level defaults.

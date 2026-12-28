@@ -101,6 +101,10 @@ func (e *processExecutor) arguments(verb string, target migrationrollout.Target)
 		// One address cannot serve a metrics endpoint for several runs.
 		"--metrics-addr=",
 	}
+	// Pending migrations are a valid answer when resuming a rollout.
+	if verb == "status" {
+		args = append(args, "--exit-code=false")
+	}
 	if target.ConfigPath != "" {
 		args = append(args, "--config", target.ConfigPath)
 	}

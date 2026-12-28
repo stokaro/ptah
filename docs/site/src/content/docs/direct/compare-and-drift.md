@@ -142,6 +142,9 @@ count too: a comparison that could not look proves nothing. An index not
 compared and another
 [enum order](../../databases/postgresql/#values-in-another-order) do not count.
 
+The change list identifies functions and procedures by name and arguments.
+For example, `public.old(a integer)` identifies a specific overload.
+
 ## Drift: the difference as a check
 
 `ptah schema drift` evaluates the same difference as a pass/fail check with

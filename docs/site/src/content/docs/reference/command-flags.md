@@ -826,7 +826,6 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
-| `--exec-order` | `string` | `linear` | `PTAH_EXEC_ORDER` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--limit` | `uint64` | `0` | `PTAH_LIMIT` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |

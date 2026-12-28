@@ -299,3 +299,41 @@ func servedBackup(ctx context.Context, primary string, target oras.ReadOnlyTarge
 	rundiag.Settle(ctx, rundiag.ServedByBackup)
 	return backup
 }
+
+// SiblingTag appends suffix to a writable destination's tag. Resolve the
+// default tag before appending, and validate the result before publication.
+func SiblingTag(raw, suffix string) (string, error) {
+	if IsLayoutRef(raw) {
+		path, tag, err := LayoutPath(raw)
+		if err != nil {
+			return "", err
+		}
+		if _, err := validatedTags([]string{tag + suffix}); err != nil {
+			return "", err
+		}
+		return LayoutScheme + path + ":" + tag + suffix, nil
+	}
+	ref, err := ParseArtifactRef(raw)
+	if err != nil {
+		return "", err
+	}
+	if ref.IsDigest() {
+		return "", fmt.Errorf("%w: %s", ErrDigestPush, ref)
+	}
+	tag := ref.Selector() + suffix
+	if _, err := validatedTags([]string{tag}); err != nil {
+		return "", err
+	}
+	if ref.object != "" {
+		obj, err := artifactstore.ParseReference(ref.object)
+		if err != nil {
+			return "", err
+		}
+		sibling, err := obj.WithSelector(tag)
+		if err != nil {
+			return "", err
+		}
+		return sibling.String(), nil
+	}
+	return ref.String() + suffix, nil
+}

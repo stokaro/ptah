@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
+	"strings"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // the driver the PostgreSQL vertical connects with
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
@@ -33,17 +36,30 @@ type Backend struct {
 	store *Store
 }
 
-// Open connects to the PostgreSQL database a URL names and checks that it
-// answers.
-//
-// The two failures are worded apart because they send an operator to
-// different places: a URL the driver cannot parse is a string to fix, and a
-// server that does not answer is a network or a server.
+// textSettings fixes the bytes PostgreSQL sends for keys, source versions
+// and inputs. The outbox runs in the application's session, so it needs
+// the same settings on its trigger function.
+var textSettings = map[string]string{
+	"timezone": "UTC", "datestyle": "ISO, MDY", "intervalstyle": "postgres",
+	"extra_float_digits": "3", "bytea_output": "hex",
+}
+
+// Open connects to the PostgreSQL database and pins the text format on
+// every physical connection in the pool.
 func Open(ctx context.Context, dbURL string) (*Backend, error) {
-	db, err := sql.Open("pgx", dbURL)
+	config, err := pgx.ParseConfig(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
+		return nil, fmt.Errorf("connect to %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
 	}
+	// GUC names in a DSN are case-insensitive. Remove other spellings so
+	// map iteration cannot choose which value reaches the server.
+	for key := range config.RuntimeParams {
+		if _, fixed := textSettings[strings.ToLower(key)]; fixed {
+			delete(config.RuntimeParams, key)
+		}
+	}
+	maps.Copy(config.RuntimeParams, textSettings)
+	db := stdlib.OpenDB(*config)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("connect to %s: %w", dburldisplay.Format(dbURL), dburldisplay.RedactError(dbURL, err))
@@ -85,6 +101,9 @@ func (b *Backend) WithResolvedRelations(ctx context.Context, spec embedgen.Spec)
 
 // TargetObjects is the pgvector column and index.
 func (b *Backend) TargetObjects(spec embedgen.Spec) (embedgen.TargetObjects, error) {
+	if err := indexDimensionLimit(spec); err != nil {
+		return embedgen.TargetObjects{}, err
+	}
 	return spec.TargetObjects()
 }
 
@@ -138,7 +157,7 @@ func (b *Backend) NewSearcher(spec embedgen.Spec) (embedbackend.Searcher, error)
 
 // TargetColumnExists asks the catalog for the generation's column.
 func (b *Backend) TargetColumnExists(ctx context.Context, spec embedgen.Spec) (bool, error) {
-	return ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column)
+	return ColumnExists(ctx, b.db, spec.Target.Schema, spec.Target.Table, spec.Target.Column)
 }
 
 // ReadStructure reads the column and index back from the catalog.
@@ -185,8 +204,15 @@ func (b *Backend) Measure(
 	ctx context.Context, spec embedgen.Spec, options embedbackend.MeasureOptions,
 ) (embedbackend.Measurement, error) {
 	var measured embedbackend.Measurement
+	// Planning must also work on a database where prepare has never run.
+	// A missing pointer table alone could mean a damaged store.
+	const empty = `SELECT to_regclass($1) IS NULL AND to_regclass($2) IS NULL AND to_regclass($3) IS NULL`
+	if err := b.db.QueryRowContext(ctx, empty, embedstore.PointerTable, embedstore.GenerationTable,
+		embedstore.RunTable).Scan(&measured.NoRunState); err != nil {
+		return measured, fmt.Errorf("check inference store: %w", err)
+	}
 	var err error
-	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column); err != nil {
+	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Schema, spec.Target.Table, spec.Target.Column); err != nil {
 		return embedbackend.Measurement{}, err
 	}
 	if measured.SourceExists, err = SourceTableExists(ctx, b.db, spec); err != nil {
@@ -205,6 +231,9 @@ func (b *Backend) Measure(
 		return embedbackend.Measurement{}, err
 	}
 	// The refusal `prepare` would give, so the plan names it first.
+	if err := indexDimensionLimit(spec); err != nil {
+		measured.Refusals = append(measured.Refusals, err.Error())
+	}
 	reason, err := readTargetRefusal(ctx, b.db, spec)
 	if err != nil {
 		return embedbackend.Measurement{}, err

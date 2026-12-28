@@ -10,10 +10,8 @@
 # this. A pipeline that computed the digest and passed it to the same run has
 # approved nothing.
 #
-# `--stabilize-for` is a promise, not a mechanism. The previous generation stops
-# receiving changes the moment queries stop reading it, so what keeps it a way
-# back is the maintenance CronJob beside this file. Without that, the window
-# elapses over a generation that drifted, and `rollback` refuses it -- correctly.
+# Once this Job completes, schedule 50-catchup-active.yaml for articles-v2.
+# Keep the separate articles-v1 CronJob below during the rollback window.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -59,14 +57,8 @@ spec:
 ---
 # Keep the previous generation a way back, for as long as the window promised.
 #
-# One catch-up per hour against the OLD generation's specification and run. Stop
-# this and the rollback stops being possible, and nothing will tell you until
-# you try -- which is why `rollback` measures freshness rather than checking
-# that the old table still exists.
-#
-# Delete this CronJob when the window has elapsed and you have decided not to go
-# back. Deleting it retires nothing: the old generation and its vectors are
-# still there, and `ptah inference retire` is the only thing that removes them.
+# Retain a single schedule per run. Replace any existing articles-v1 schedule
+# with this one and remove it when you give up the option to roll back.
 apiVersion: batch/v1
 kind: CronJob
 metadata:

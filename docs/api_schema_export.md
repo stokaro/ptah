@@ -93,6 +93,13 @@ The default export is types-only. Each table produces:
   and gains `author: Author`); and
 - **enum types** for enum columns whose values are valid GraphQL names.
 
+GraphQL reserves the enum values `true`, `false` and `null`, and all names
+starting with `__`. For an invalid enum, Ptah emits `String` and reports a
+warning. It prefixes a derived field such as `__meta` with `field` and warns.
+Authored reserved names are refused. Relations and by-ID queries use only
+columns published for reading. A foreign key that is also a primary key
+produces a non-null relation.
+
 Primary keys are rendered as `ID`, and `DateTime`/`JSON` are declared as custom
 scalars when used. Type names are singularized and PascalCased
 (`simplified_users` → `SimplifiedUser`); collisions are disambiguated with a
@@ -119,6 +126,10 @@ are not.
 | `create-input` | A `<Type>CreateInput` per table, from the write projection. |
 | `update-input` | A `<Type>UpdateInput` per table, from the write projection minus the primary key, with every field optional. |
 
+If `list` and `by-id` would use the same field on one table, Ptah adds
+`ById` to the lookup name. For example, `status` gives `status` and
+`statusById`. Selecting `by-id` alone keeps `status`.
+
 The **write projection** is the set of columns a caller may assign. It excludes
 columns the database produces: auto-increment and `SERIAL` columns, PostgreSQL
 `GENERATED ALWAYS AS IDENTITY` columns, generated/computed columns, and columns
@@ -135,8 +146,9 @@ and each omission is reported as a warning on stderr:
 - a primary-key column that the object type did not publish (a name collision,
   for instance) produces no `by-id` field;
 - a create or update projection that is empty produces no input type;
-- two tables whose query field names collide keep the first and report the
-  second.
+- when two tables derive the same query field name, Ptah keeps the first
+  field and reports the second. An explicit name in that collision makes
+  the export fail.
 
 The `by-id` argument repeats the key column's published type, so a key that did
 not map to `ID` is not re-declared as one.

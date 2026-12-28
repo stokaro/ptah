@@ -327,7 +327,10 @@ func atlasDriftExcludeFlag() atlasargs.Flag {
 // decision the adapter refuses; PTAH_JSON would print the native document in
 // place of the report this surface prints.
 func atlasMigrateDriftTarget() *cobra.Command {
-	target := migrationsdrift.NewMigrationsDriftCommand()
+	target := migrationsdrift.NewWithHistoryAdvice(migrationsdrift.HistoryAdvice{
+		OtherFormat: "run the native command ptah migrations drift --revision-format ",
+		Missing:     "if the Atlas history is in another schema, select it with --revisions-schema",
+	})
 	for _, name := range atlasDriftNativeOnlyFlags {
 		if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
 			panic(err)

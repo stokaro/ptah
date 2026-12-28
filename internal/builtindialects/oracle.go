@@ -118,7 +118,10 @@ func oracle() descriptor.Dialect {
 		// FETCH NEXT m ROWS ONLY` is accepted without an ORDER BY, so Oracle
 		// gets no ORDER BY sentinel and runs on every line Ptah targets.
 		Query: descriptor.Query{
-			OffsetFetch: true,
+			OffsetFetch:    true,
+			ModuloFunction: true,
+			// Oracle 19c and 21c do not accept a list of VALUES rows.
+			InsertRowsFromDual: true,
 		},
 		// SQL*Plus and SQLcl run the statement before a line holding only /,
 		// which ends a PL/SQL block there and is sent to no server.

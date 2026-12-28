@@ -1,7 +1,7 @@
 # Inference quick-start fixture
 
 This fixture builds one verified embedding generation against disposable
-PostgreSQL 17 with pgvector 0.8.6. The local provider returns deterministic
+PostgreSQL 17 with pgvector 1.0.0. The local provider returns deterministic
 four-dimensional vectors and sends no input to an external service.
 
 ## Prerequisites

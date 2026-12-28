@@ -781,15 +781,24 @@ func ScanModifyChange(w []string) bool {
 	return false
 }
 
-// NonNullableAddedColumnSubjects are the columns an ALTER TABLE adds NOT NULL
-// without a DEFAULT, each with the table and the type as written.
-func NonNullableAddedColumnSubjects(w, sourceWords []string, bareList bool) []lintext.Subject {
+// AddedColumnPolicy selects the dialect's ADD syntax and the value
+// sources that the caller counts as missing.
+type AddedColumnPolicy struct {
+	BareList bool
+	// Atlas MF103 also considers columns the server fills.
+	IncludeGenerated bool
+}
+
+// NonNullableAddedColumnSubjects returns the required columns an ALTER TABLE
+// adds without a non-null default.
+func NonNullableAddedColumnSubjects(w, sourceWords []string, policy AddedColumnPolicy) []lintext.Subject {
 	table := AlterTableReference(w, sourceWords)
 	var subjects []lintext.Subject
-	for _, column := range AddedColumns(w, bareList) {
+	for _, column := range AddedColumns(w, policy.BareList) {
 		start, end := column.Name+1, column.End
 		clause := w[start:end]
-		if HasWordSeq(clause, "NOT", "NULL") && !slices.Contains(clause, "DEFAULT") {
+		shape := column.Constraints(w)
+		if shape.NotNull && !shape.DefaultValue && (policy.IncludeGenerated || !shape.Generated) {
 			subjects = append(subjects, lintext.Subject{
 				Kind:     lintext.SubjectColumn,
 				Name:     SourceWordAt(w, sourceWords, start-1),
@@ -864,6 +873,7 @@ func DroppedTables(w, sourceWords []string) ([]TableReference, bool) {
 type ColumnConstraints struct {
 	Column                                                    int
 	DefaultValue, Unique, Check, References, NullsNotDistinct bool
+	NotNull, Generated                                        bool
 }
 
 // InlineConstraints recognizes a single ADD COLUMN clause. A missing
@@ -892,8 +902,19 @@ func (a AddedColumn) Constraints(w []string) ColumnConstraints {
 				continue
 			}
 			switch w[j] {
+			case "NOT":
+				shape.NotNull = shape.NotNull || HasWordPrefix(w[j:end], "NOT", "NULL")
+			case "PRIMARY":
+				shape.NotNull = shape.NotNull || HasWordPrefix(w[j:end], "PRIMARY", "KEY")
+			case "GENERATED", "IDENTITY", "AUTO_INCREMENT":
+				shape.Generated = true
+			case "AS":
+				shape.Generated = shape.Generated || HasWordPrefix(w[j:end], "AS", "(")
+			case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+				shape.Generated = shape.Generated || j == start
 			case "DEFAULT":
-				shape.DefaultValue = j+1 == end || w[j+1] != "NULL"
+				value := w[j+1 : end]
+				shape.DefaultValue = !HasWordPrefix(value, "NULL") && !HasWordPrefix(value, "(", "NULL", ")")
 			case "UNIQUE":
 				shape.Unique = true
 				shape.NullsNotDistinct = HasWordPrefix(w[j+1:end], "NULLS", "NOT", "DISTINCT")

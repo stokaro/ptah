@@ -1,6 +1,8 @@
 package astbuilder
 
 import (
+	"slices"
+
 	"ptah.run/core/ast"
 )
 
@@ -245,14 +247,18 @@ func (tb *TableBuilder) Unique(name string, columns ...string) *TableBuilder {
 	return tb
 }
 
+// CompositeForeignKey adds a table constraint and copies both column lists
+// in the order supplied. The renderer checks that the counts match.
+func (tb *TableBuilder) CompositeForeignKey(name string, columns []string, refTable string, refColumns []string) *ForeignKeyBuilder {
+	ref := &ast.ForeignKeyRef{Name: name, Table: refTable, Columns: slices.Clone(refColumns)}
+	tb.table.AddConstraint(ast.NewForeignKeyConstraint(name, slices.Clone(columns), ref))
+	return &ForeignKeyBuilder{ref: ref, table: tb}
+}
+
 // ForeignKey adds a table-level foreign key constraint and returns a ForeignKeyBuilder for configuration.
 //
-// This creates a table-level foreign key constraint that references another table's
-// column(s). The returned ForeignKeyBuilder allows configuration of referential
-// actions (ON DELETE, ON UPDATE) before returning to the table context.
-//
-// Table-level foreign keys are useful for multi-column foreign keys or when you
-// want to define the constraint separately from the column definitions.
+// Use one local column and one referenced column. For a key with several
+// columns, use [TableBuilder.CompositeForeignKey] and keep the lists in matching order.
 //
 // Parameters:
 //   - name: The constraint name
@@ -269,10 +275,10 @@ func (tb *TableBuilder) Unique(name string, columns ...string) *TableBuilder {
 //		OnDelete("CASCADE").End()
 //
 //	// Multi-column foreign key
-//	table := astbuilder.NewTable("order_items").
+//	items := astbuilder.NewTable("order_items").
 //		Column("product_id", "INTEGER").End().
 //		Column("variant_id", "INTEGER").End().
-//		ForeignKey("fk_order_items_product", []string{"product_id", "variant_id"}, "product_variants", "product_id").
+//		CompositeForeignKey("fk_order_items_product", []string{"product_id", "variant_id"}, "product_variants", []string{"product_id", "variant_id"}).
 //		OnDelete("RESTRICT").End()
 //
 // Note: For single-column foreign keys, it's often more convenient to use the
@@ -415,17 +421,23 @@ func (stb *SchemaTableBuilder) Unique(name string, columns ...string) *SchemaTab
 	return stb
 }
 
+// CompositeForeignKey adds a table constraint using [TableBuilder.CompositeForeignKey].
+// End returns to the table in this schema.
+func (stb *SchemaTableBuilder) CompositeForeignKey(name string, columns []string, refTable string, refColumns []string) *SchemaForeignKeyBuilder {
+	fk := stb.tableBuilder.CompositeForeignKey(name, columns, refTable, refColumns)
+	return &SchemaForeignKeyBuilder{ref: fk.ref, schemaTable: stb}
+}
+
 // ForeignKey adds a table-level foreign key constraint and returns a SchemaForeignKeyBuilder
 // for configuring its referential actions.
 //
-// Use it for multi-column foreign keys, or when the constraint reads better
-// beside the other table-level constraints than on the column. A single-column
-// foreign key is usually clearer as Column(...).ForeignKey(...).
-//
-// Example:
+// Use one local column and one referenced column. For several columns,
+// use [SchemaTableBuilder.CompositeForeignKey] as shown here.
 //
 //	schema.Table("order_items").
-//		ForeignKey("fk_order_items_product", []string{"product_id", "variant_id"}, "product_variants", "product_id").
+//		Column("product_id", "INTEGER").End().
+//		Column("variant_id", "INTEGER").End().
+//		CompositeForeignKey("fk_order_items_product", []string{"product_id", "variant_id"}, "product_variants", []string{"product_id", "variant_id"}).
 //		OnDelete("RESTRICT").End()
 func (stb *SchemaTableBuilder) ForeignKey(name string, columns []string, refTable, refColumn string) *SchemaForeignKeyBuilder {
 	fkb := stb.tableBuilder.ForeignKey(name, columns, refTable, refColumn)

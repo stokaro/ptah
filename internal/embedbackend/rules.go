@@ -90,7 +90,6 @@ func ValidatePreparedGeneration(registered, requested embedstore.Generation) err
 		{"target column", registered.TargetColumn, requested.TargetColumn},
 		{"source schema", registered.SourceSchema, requested.SourceSchema},
 		{"source table", registered.SourceTable, requested.SourceTable},
-		{"consistency mode", registered.ConsistencyMode, requested.ConsistencyMode},
 	}
 	for _, candidate := range fields {
 		if candidate.registered != candidate.requested {
@@ -99,6 +98,12 @@ func ValidatePreparedGeneration(registered, requested embedstore.Generation) err
 				embedstore.ErrConflict, registered.Identity, candidate.name,
 				candidate.registered, candidate.requested)
 		}
+	}
+	if registered.ConsistencyMode != requested.ConsistencyMode {
+		return fmt.Errorf("%w: generation %s records consistency mode %q, prepare requested %q. "+
+			"To change modes, prepare a new generation in a separate target column or table "+
+			"with a new run ID and backfill the full corpus",
+			embedstore.ErrConflict, registered.Identity, registered.ConsistencyMode, requested.ConsistencyMode)
 	}
 	return nil
 }

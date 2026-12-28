@@ -64,3 +64,14 @@ func runInferenceVerb(t *testing.T, verb string, args ...string) (string, error)
 	err := cmd.ExecuteContext(context.Background())
 	return output.String(), err
 }
+
+func TestEvidence_RefusesMixedPlainHTTPBeforeOpeningTheRelease(t *testing.T) {
+	for _, verb := range []string{"plan", "verify", "cutover", "rollback", "retire"} {
+		t.Run(verb, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runInferenceVerb(t, verb, "--release", "oci://one.invalid/search:release",
+				"--plain-http", "--publish-evidence", "oci://two.invalid/search:record")
+			c.Assert(err, qt.ErrorMatches, "(?s).*--plain-http is one registry's exception.*one.invalid.*two.invalid.*")
+		})
+	}
+}

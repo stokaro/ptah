@@ -636,7 +636,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `coverage/unmeasured-routine` | a routine body the complexity limits could not measure, such as one in a language Ptah does not split or one holding a statement it could not split | both | — |
 | `coverage/unparsed-statement` | the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it | both | — |
 | `coverage/view-storage` | the migration drops a view and creates it again on an engine whose `DROP VIEW` also drops a materialized view, so the text does not say whether stored rows go with it | both | — |
-| `data-dependent/add-not-null-column` | adding a NOT NULL column without a default fails or blocks on a populated table | both | `MF103` |
+| `data-dependent/add-not-null-column` | adding a required column without a value for existing rows can fail or block. An inline `PRIMARY KEY` requires a value, and `DEFAULT NULL` cannot supply one. Native lint skips identity, generated, serial, and auto-increment columns because the server fills them | both | `MF103` |
 | `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
@@ -652,7 +652,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `file-form/empty-migration` | the migration carries no executable statements | both | — |
 | `file-form/file-name` | the file name does not follow the migration file-name convention | both | — |
 | `file-form/missing-down` | no matching .down.sql exists, so a failed deploy cannot be rolled back mechanically | both | — |
-| `file-form/refused-file` | a run refuses the migration directory for this file: the directory's format does not read its name, another file carries its version and direction, or the revision table cannot keep its version | native only | — |
+| `file-form/refused-file` | a run refuses the migration directory if the file name does not match the format, another file carries its version and direction, the revision table cannot keep its version, or an up or down file has an invalid `+ptah` directive or timeout | native only | — |
 | `integrity/drop-check` | dropping a check constraint removes a value-validation guarantee | both | `CD102` |
 | `integrity/drop-foreign-key` | dropping a foreign key removes referential-integrity enforcement | both | `CD101` |
 | `integrity/drop-not-null` | DROP NOT NULL removes a column-level data protection | both | — |
@@ -666,7 +666,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `naming/table-name` | a table this migration creates or renames to violates the configured naming convention | both | `NM102` |
 | `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | native only | `BC104` |
 | `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | native only | `BC103` |
-| `rollout/rename` | a rename retires a name deployed code still refers to | native only | `BC101` |
+| `rollout/rename` | a table or column rename retires a name deployed code still refers to. The rule tracks changes to these names only. It skips `ALTER TABLE ... SET SCHEMA` because the table keeps its name, and `ALTER VIEW ... RENAME` and `ALTER SCHEMA ... RENAME` because they rename other objects | native only | `BC101` |
 | `security/disable-row-level-security` | DISABLE ROW LEVEL SECURITY removes an access-control protection | both | — |
 | `security/dynamic-sql-from-value` | a routine builds and runs a statement from a value it does not quote | both | `SA101` |
 | `security/no-force-row-level-security` | NO FORCE ROW LEVEL SECURITY exempts the table owner from every policy on the table | both | — |
@@ -763,7 +763,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `locking/add-primary-key-on-nullable` | a primary key over nullable columns sets them NOT NULL and scans every row on top of the index build | both | `PG304` |
 | `locking/add-unique-constraint` | adding a unique constraint takes an ACCESS EXCLUSIVE lock and validates rows | both | `PG105` |
 | `locking/create-index` | CREATE INDEX without CONCURRENTLY blocks writes for the whole build | both | `PG101` |
-| `locking/create-trigger` | CREATE TRIGGER takes a SHARE ROW EXCLUSIVE lock and can block writes | both | `PG308` |
+| `locking/create-trigger` | `CREATE TRIGGER`, `CREATE OR REPLACE TRIGGER`, and `CREATE CONSTRAINT TRIGGER` take a SHARE ROW EXCLUSIVE lock and can block writes | both | `PG308` |
 | `locking/drop-index` | DROP INDEX without CONCURRENTLY blocks writes while the index is removed | both | `PG102` |
 | `locking/partitioned-index` | an index on a partitioned table locks the parent and every partition at once, and CONCURRENTLY is refused there | both | `PG108` |
 | `locking/replace-primary-key` | replacing a primary key builds the new unique index under an ACCESS EXCLUSIVE lock | both | `PG312` |
@@ -832,7 +832,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that cannot skip later statements sent separately, or a GOTO whose label is in another statement | native only | — |
 
 </div>
 
@@ -938,7 +938,7 @@ A YDB run reads migrations as YQL. Every rule with no dialect restriction runs t
 | `design/no-primary-key` | the created table declares no primary key | native only | — |
 | `naming/identifier-collision` | a name the server cuts to a name already in use where it refuses the second declaration | native only | — |
 | `naming/identifier-too-long` | a name longer than the identifier limit of a server that cuts long names, which stores the object under its first bytes | native only | — |
-| `side-effect/batch-control-flow` | a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN run and the server refuses the GOTO | native only | — |
+| `side-effect/batch-control-flow` | a SQL Server RETURN that cannot skip later statements sent separately, or a GOTO whose label is in another statement | native only | — |
 
 </div>
 

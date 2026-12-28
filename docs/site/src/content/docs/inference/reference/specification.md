@@ -16,7 +16,7 @@ overlaps: []
 disposition: keep
 ---
 
-The specification is a YAML file. It describes the source rows, how they become
+Write the specification as a single YAML document. It describes the source rows, how they become
 text, which model turns that text into vectors, where the vectors go, how source
 changes are accounted for, and what a cutover requires.
 
@@ -69,14 +69,19 @@ changed row through the same condition — so a row that stops matching is
 tombstoned on the next catch-up rather than kept, and a row that never matched
 is never sent to the provider even when a write to it produced an outbox event.
 
-On PostgreSQL the outbox watches columns the filter references. If the row
+On PostgreSQL the outbox watches columns the filter references. The filter
+must be valid in a `CHECK` constraint. For example, `prepare` refuses a
+subquery. You do not need to include filter columns in the embedding text. If the row
 matches again, catch-up restores its vector even when the version has not
 changed or the strategy is `input_hash`. An answer from a backfill that was
 already in flight cannot override the tombstone without a newer version.
 
-PostgreSQL renders key values as text for the outbox, backfill, catch-up and
-verification. The scan still orders keys by their column types. A date key, for
-example, uses the database's date spelling throughout.
+PostgreSQL renders keys, inputs and versions as text. Ptah uses UTC, ISO
+dates, PostgreSQL interval format, `extra_float_digits = 3` and hexadecimal
+`bytea`. Key comparisons and ordering use the native column types so the
+database can use a key index. The input format is part of the generation
+identity. A different format requires a new generation even when the YAML
+document is identical. Keep `version: 1` in the document.
 
 `version_strategy` accepts:
 
@@ -152,7 +157,7 @@ for the identity and cardinality model the storage follows.
 | --- | --- | --- | --- |
 | `provider` | yes | | The API shape. `openai-compatible` is what is implemented. |
 | `endpoint_class` | yes | **yes** | `local`, `hosted`, or `gateway`. Your declaration, not a measurement. |
-| `endpoint` | no | | The base URL. A credential in its userinfo is refused. |
+| `endpoint` | no | | The base URL without userinfo, a query string, or a fragment. Ptah appends the embeddings path to it. |
 | `identifier` | yes | | The model name sent to the provider. |
 | `revision` | yes | | The provider's immutable revision, where it has one. |
 | `requested_dimension` | yes | | The dimension asked for, where the provider supports asking. |
@@ -197,6 +202,11 @@ not another copy of it.
 | `index_method` | yes | | `hnsw` or `ivfflat` on PostgreSQL; `vector_kmeans_tree` on YDB. Omit for no index. |
 | `index_options` | **no** | | Build options: `m`, `ef_construction` or `lists` on PostgreSQL; `levels` and `clusters` on YDB. |
 | `layout` | **no** | | `source_columns`, or `own_table` to have Ptah create the target table. Omit for `source_columns`. |
+
+On PostgreSQL, `hnsw` and `ivfflat` indexes accept up to 2,000 dimensions
+for `vector` and 4,000 for `halfvec`. Both `plan` and `prepare` check these
+limits. For wider vectors, ask the model for fewer dimensions, use
+`halfvec` if it fits, or omit `index_method` for an unindexed column.
 
 `index_options` is excluded deliberately: retuning an index trades build cost
 against recall over the *same* vectors, so it does not make a different corpus.
@@ -244,8 +254,8 @@ vectors are. See [Consistency modes](../../concepts/consistency/).
 | `require_signed_approval` | That approval has to be a verified signature rather than a name typed beside the digest. Needs `require_exact_approval`, because a signature is given over one exact plan. |
 | `require_consistency_mode` | A cutover is refused when no mode is selected. |
 | `allow_accepted_findings` | Whether `cutover --accept-finding` may name a blocking finding to proceed over. |
-| `max_plan_age` | How old a plan may be when it is approved. |
-| `min_source_rows` | The smallest corpus this environment cuts over to. Omitted or zero is no requirement. |
+| `max_plan_age` | Maximum age of a plan at approval. Use a nonnegative duration. Zero disables the limit. |
+| `min_source_rows` | Minimum source row count for cutover. Use a nonnegative integer. Omitted or zero is no requirement. |
 
 `min_source_rows` is the one refusal here that is about the data rather than
 about authority. A verification over an empty corpus passes every layer, because

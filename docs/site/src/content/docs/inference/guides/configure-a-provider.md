@@ -120,6 +120,10 @@ Nothing was asked of the endpoint, so nothing is claimed about it.
 
 ### What each answer is for
 
+**`shape`** rejects a null component, even if the other components are
+numbers. A cosine search also needs a nonzero vector. Ptah rejects an
+unusable batch before it writes the vectors.
+
 **`dimension`** is the one that used to be found late. Every fact a plan states
 about a provider is configured rather than measured, so before this verb the
 first thing that compared `reported_dimension` with what the endpoint answers was

@@ -20,6 +20,10 @@
 // projection, WHERE, join ON, GROUP BY, HAVING, or ORDER BY term can render as
 // "alias"."col".
 //
+// Use FromSchema, FromSchemaAs and JoinSchema to give the schema and table
+// separately. Write builders take InSchema. A dot in a plain table name
+// stays part of that identifier.
+//
 // The write side of DML is covered too: InsertInto, Update, and DeleteFrom build
 // single-table INSERT / UPDATE / DELETE statements, each rendered by its own
 // entry point (RenderInsert, RenderUpdate, RenderDelete). See the
@@ -62,12 +66,13 @@
 // Subqueries reach WHERE through InQuery, Exists and NotExists, and a
 // non-recursive common table expression through SelectBuilder.With. Both bind
 // their values in the order they are emitted, so a driver reading positionally
-// sees CTE values, then the outer query's, then a subquery's.
+// sees CTE values, then the outer query's, then a subquery's. Rendering
+// rejects nil queries in these helpers and non-function arguments to Over.
 //
 // Func calls a function this package has no named helper for, and Add, Sub,
-// Mul, Div and Mod build arithmetic. Every arithmetic node renders
-// parenthesized, so the tree the caller built is the expression the server
-// evaluates rather than one its precedence rules recover.
+// Mul, Div and Mod build arithmetic. The renderer groups arithmetic and
+// predicate operands to preserve precedence. Oracle uses MOD for the
+// remainder and SELECT rows from dual with UNION ALL for multi-row inserts.
 //
 // InsertBuilder.FromSelect supplies the inserted rows from a query instead of
 // from literal values. It is mutually exclusive with Values, and the query must

@@ -195,10 +195,10 @@ func writeSessionRecords(out io.Writer, records []assistsession.Record) {
 		case assistsession.KindRequest:
 			fmt.Fprintf(out, "%s  > %s\n", stamp, record.Text)
 		case assistsession.KindTool:
-			fmt.Fprintf(out, "%s  %s %s\n", stamp, outcomeWord[record.Failed], record.Tool)
+			fmt.Fprintf(out, "%s  %s %s\n", stamp, outcomeWord[record.Failed], terminalText(record.Tool))
 			fmt.Fprintf(out, "              %s\n", firstResultLine(record.Result))
 		case assistsession.KindAnswer:
-			fmt.Fprintf(out, "%s  %s\n", stamp, strings.TrimSpace(record.Text))
+			fmt.Fprintf(out, "%s  %s\n", stamp, strings.TrimSpace(terminalText(record.Text)))
 			fmt.Fprintf(out, "              %d turn(s), %s, %s\n\n",
 				record.Turns, record.StopReason, verifiedWord[record.Verified])
 		}

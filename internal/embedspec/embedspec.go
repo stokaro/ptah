@@ -13,14 +13,12 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"strings"
-
-	"go.yaml.in/yaml/v3"
 
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedcutover"
 	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedgen"
+	"ptah.run/internal/yamlvalue"
 )
 
 // Document is one specification file.
@@ -197,10 +195,8 @@ func Load(path string) (Loaded, error) {
 // produce a valid specification for a different generation, and the operator's
 // evidence that it worked would be that it ran.
 func Parse(body []byte, path string) (Loaded, error) {
-	decoder := yaml.NewDecoder(strings.NewReader(string(body)))
-	decoder.KnownFields(true)
 	var document Document
-	if err := decoder.Decode(&document); err != nil {
+	if err := yamlvalue.DecodeDocument(body, &document); err != nil {
 		return Loaded{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	loaded, err := document.Resolve(path)

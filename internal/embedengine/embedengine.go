@@ -136,6 +136,15 @@ const defaultLease = 15 * time.Minute
 // The claim is saved before the loop starts, because a claim this process holds
 // and the store does not is a claim that fences nobody.
 func (e *Engine) claim(ctx context.Context, runID string) (embedrun.Run, int64, error) {
+	// Claim advances the fencing token. A mismatched invocation must
+	// leave the worker that holds the run in control.
+	existing, err := e.Store.Run(ctx, runID)
+	if err != nil {
+		return embedrun.Run{}, 0, err
+	}
+	if err := existing.DescribesGeneration(e.Spec.Identity().Digest); err != nil {
+		return embedrun.Run{}, 0, err
+	}
 	run, token, err := e.runs().Claim(ctx, runID)
 	if err != nil {
 		return embedrun.Run{}, 0, err
@@ -491,7 +500,9 @@ func (e *Engine) embed(
 		if err != nil {
 			return nil, embedrun.BatchOutcome{}, err
 		}
-		if err := embedprovider.ValidateResult(answered, len(inputs), e.Spec.Model.ReportedDimension); err != nil {
+		cosine := e.Spec.Target.Metric == embedgen.MetricCosine
+		want := embedprovider.VectorRequirements{Dimension: e.Spec.Model.ReportedDimension, Cosine: cosine}
+		if err := embedprovider.ValidateResult(answered, len(inputs), want); err != nil {
 			return nil, embedrun.BatchOutcome{}, err
 		}
 		result = answered

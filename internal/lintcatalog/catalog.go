@@ -352,7 +352,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote: "YDB cannot drop a primary key",
 	},
 	"data-dependent/add-not-null-column": {
-		Summary: "adding a NOT NULL column without a default fails or blocks on a populated table",
+		Summary: "adding a required column without a value for existing rows can fail or block. An inline `PRIMARY KEY` requires a value, and `DEFAULT NULL` cannot supply one. " +
+			"Native lint skips identity, generated, serial, and auto-increment columns because the server fills them",
 		YDB:     YDBReplaced,
 		YDBNote: "`ydb/add-column-form`, since YDB refuses a NOT NULL column without a default even on an empty table",
 	},
@@ -382,13 +383,15 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote: "the migration directory's files",
 	},
 	"file-form/refused-file": {
-		Summary:    "a run refuses the migration directory for this file: the directory's format does not read its name, another file carries its version and direction, or the revision table cannot keep its version",
+		Summary: "a run refuses the migration directory if the file name does not match the format, another file carries its version and direction, " +
+			"the revision table cannot keep its version, or an up or down file has an invalid `+ptah` directive or timeout",
 		NativeOnly: true,
 		YDB:        YDBApplies,
 		YDBNote:    "the migration directory's files",
 	},
 	"rollout/rename": {
-		Summary:    "a rename retires a name deployed code still refers to",
+		Summary: "a table or column rename retires a name deployed code still refers to. The rule tracks changes to these names only. " +
+			"It skips `ALTER TABLE ... SET SCHEMA` because the table keeps its name, and `ALTER VIEW ... RENAME` and `ALTER SCHEMA ... RENAME` because they rename other objects",
 		NativeOnly: true,
 		YDB:        YDBApplies,
 		YDBNote:    "`ALTER TABLE ... RENAME TO`",
@@ -433,7 +436,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "changing LOGGED or UNLOGGED rewrites the table under heavyweight locks",
 	},
 	"locking/create-trigger": {
-		Summary: "CREATE TRIGGER takes a SHARE ROW EXCLUSIVE lock and can block writes",
+		Summary: "`CREATE TRIGGER`, `CREATE OR REPLACE TRIGGER`, and `CREATE CONSTRAINT TRIGGER` take a SHARE ROW EXCLUSIVE lock and can block writes",
 	},
 	"rewrite/add-identity-column": {
 		Summary: "adding an identity column can rewrite existing rows",
@@ -698,9 +701,8 @@ var sqlRuleMeta = map[string]ruleMeta{
 
 // batchControlFlowSummary is the meaning of side-effect/batch-control-flow,
 // which both linters report.
-const batchControlFlowSummary = "a SQL Server RETURN that skips nothing in its own statement while more follow in the batch, " +
-	"or a GOTO whose label is in another statement: Ptah sends each statement on its own, so the statements after the RETURN " +
-	"run and the server refuses the GOTO"
+const batchControlFlowSummary = "a SQL Server RETURN that cannot skip later statements sent separately, " +
+	"or a GOTO whose label is in another statement"
 
 // everyDialect is the label for a rule with no dialect restriction.
 const everyDialect = "all"

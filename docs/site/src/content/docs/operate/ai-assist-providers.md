@@ -141,6 +141,10 @@ The probe sends a fixed prompt with no project content and measures:
 Anthropic exposes no model-list endpoint, so that row is reported as unavailable
 and explained. Model listing is informative; tool calling is required.
 
+The check uses the same output limits as a conversation. A provider cutoff
+appears in the notes. Ptah reports a stream that ends without a completion
+signal as an error, even if the provider sent some text.
+
 Exit `0` means the profile is usable, `1` means the profile resolved but a check
 failed, and `2` means configuration or credential resolution failed before a
 report could be produced.
@@ -151,7 +155,7 @@ report could be produced.
 | --- | --- |
 | `auth` | Credential value or reference. |
 | `unknown_model` | Model identifier and base URL. |
-| `rate_limited` | Provider retry interval; Ptah honors it before retrying. |
+| `rate_limited` | Ptah reports waits on standard error and honors `Retry-After` up to one minute. A longer delay stops the request. |
 | `too_large` | Request and tool-result size. |
 | `unreachable` | Endpoint URL and server availability. |
 | `provider_error` | The base URL: no scheme, or a redirect to another address. |

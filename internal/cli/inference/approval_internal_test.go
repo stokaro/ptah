@@ -295,3 +295,35 @@ func TestRefuseMixedPlainHTTP_WithoutTheFlagOrARelease(t *testing.T) {
 	c.Assert(refuseMixedPlainHTTP(overTLS, elsewhere), qt.IsNil)
 	c.Assert(refuseMixedPlainHTTP(fromAFile, elsewhere), qt.IsNil)
 }
+
+func TestRefuseMixedPlainHTTP_LayoutsDoNotNameRegistries(t *testing.T) {
+	c := qt.New(t)
+	const remote = "oci://localhost:5000/search:release"
+	const local = "oci-layout://evidence:latest"
+	options := commonOptions{spec: &specSource{reference: remote, plainHTTP: true}}
+	c.Assert(refuseMixedPlainHTTP(options, evidenceOptions{publishTo: local}), qt.IsNil)
+	c.Assert(refuseMixedPlainHTTP(options, evidenceOptions{writeTo: "file.json"}), qt.IsNil)
+	options.spec.reference = local
+	c.Assert(refuseMixedPlainHTTP(options, evidenceOptions{publishTo: remote}), qt.IsNil)
+	c.Assert(refuseMixedPlainHTTP(options, evidenceOptions{attachTo: remote}), qt.IsNil)
+}
+
+func TestBeside_SeparatesCutoverTagsAndKeepsTheSubject(t *testing.T) {
+	c := qt.New(t)
+	for _, test := range []struct{ destination, want string }{
+		{"oci-layout://evidence:prod", "oci-layout://evidence:prod.verification"},
+		{"oci-layout://evidence", "oci-layout://evidence:latest.verification"},
+		{"oci://localhost:5000/search", "oci://localhost:5000/search:latest.verification"},
+		{"oci://localhost:5000/search:prod", "oci://localhost:5000/search:prod.verification"},
+	} {
+		got, err := beside(evidenceOptions{publishTo: test.destination})
+		c.Assert(err, qt.IsNil)
+		c.Assert(got.publishTo, qt.Equals, test.want)
+	}
+	subject := evidenceOptions{attachTo: "oci://localhost:5000/search:rel"}
+	got, err := beside(subject)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.Equals, subject)
+	_, err = beside(evidenceOptions{publishTo: "oci://localhost/search:" + strings.Repeat("x", 128)})
+	c.Assert(err, qt.ErrorMatches, ".*invalid OCI tag.*")
+}

@@ -7,10 +7,9 @@ an application's rollout until the generation is verified and ready to cut over.
 The specification is not in the cluster: each pod names one OCI release digest,
 and the release carries the document it was built from.
 
-There is no operator and no custom resource. The four files are a Job that
-builds the generation, a Job that measures it, an init container that gates a
-Deployment, and a Job that moves the pointer on an approval bound to one exact
-plan.
+Use one Job per step and wait for each result in the release pipeline. Keep
+the readiness check out of the application Deployment. A source change can
+close the gate again while existing pods continue serving requests.
 
 ## Prerequisites
 
@@ -38,19 +37,25 @@ kubectl apply -f examples/kubernetes/20-verify-job.yaml
 kubectl wait --for=condition=complete job/ptah-inference-verify --timeout=30m
 
 kubectl apply -f examples/kubernetes/30-rollout-gate.yaml
+kubectl wait --for=condition=complete job/ptah-inference-rollout-gate --timeout=30m
+kubectl logs job/ptah-inference-rollout-gate
 ```
 
-Read the plan digest to approve, put it in `40-cutover-job.yaml`, and apply that
-file last:
+Read `readiness.plan_digest` in the log. Ask the approver to check the plan,
+then enter the approved digest and the approver in `40-cutover-job.yaml`.
+This example replaces `articles-v1`. For a first generation, omit the
+previous generation's CronJob and the stabilization window.
 
 ```bash
-kubectl run ptah-status --rm -it --restart=Never \
-  --image=ghcr.io/stokaro/ptah:latest \
-  --env=PTAH_RELEASE=oci://ghcr.io/example/search-embeddings@sha256:... \
-  --env=PTAH_RUN_ID=articles-v2 \
-  --env=PTAH_DB_URL="$(kubectl get secret ptah-inference-database -o jsonpath='{.data.url}' | base64 -d)" \
-  -- inference status --format json
+kubectl apply -f examples/kubernetes/40-cutover-job.yaml
+kubectl wait --for=condition=complete job/ptah-inference-cutover --timeout=30m
+kubectl apply -f examples/kubernetes/50-catchup-active.yaml
 ```
+
+Roll out your application after the cutover succeeds. Keep the `articles-v2`
+schedule running while you search that generation. The outbox records writes.
+Only `catchup` updates vectors. Maintain `articles-v1` separately until you
+give up rollback. Avoid running two schedules for the same run.
 
 ## Expected result
 
@@ -59,22 +64,17 @@ verify Job completes when every deterministic layer passes, and fails with exit
 1 when one does not — the report is in its logs either way, and attached to the
 release in the registry.
 
-The gated Deployment stays at zero ready replicas while
-`wait-for-embeddings` exits 1. Its logs say what is missing:
-
-```text
-verified: false, cutover ready: false
-  - blocked: the required index is absent, invalid or still building
-```
-
-When the generation is ready, that container exits 0 and the rollout proceeds.
-The approval is reported separately and does not hold the gate.
+The gate Job exits 0 when the generation is verified and ready. Approval
+is separate. If the Job fails, read its logs, fix the blockers and recreate
+the Job before proceeding. Recreate it for each rollout so a successful
+Job from another rollout cannot authorize this one.
 
 ## Verify
 
 ```bash
 kubectl logs job/ptah-inference-verify
-kubectl get deployment search-api -o jsonpath='{.status.readyReplicas}'
+kubectl logs job/ptah-inference-rollout-gate
+kubectl get cronjob ptah-inference-catchup-active
 ```
 
 `TestInferenceRolloutGateE2E` measures the contract these manifests depend on
@@ -88,7 +88,10 @@ or a flag renamed in the code cannot leave a manifest naming the old spelling.
 
 ## Cleanup
 
+Remove these schedules only when the example is out of service.
+
 ```bash
+kubectl delete -f examples/kubernetes/50-catchup-active.yaml
 kubectl delete -f examples/kubernetes/40-cutover-job.yaml
 kubectl delete -f examples/kubernetes/30-rollout-gate.yaml
 kubectl delete -f examples/kubernetes/20-verify-job.yaml

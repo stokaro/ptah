@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,6 +64,8 @@ func TestInferencePlanRefusesABlockedSpecificationE2E(t *testing.T) {
 	defer endpoint.Close()
 
 	assertASatisfiableSpecificationStillPlans(c, ctx, endpoint.URL, dbName)
+	assertPlanUsesTheNamedRelations(c, ctx, db, endpoint.URL, dbName)
+	assertDeclaredIndexFits(c, ctx, endpoint.URL, dbName)
 	assertAMissingSourceTableIsRefused(c, ctx, endpoint.URL, dbName)
 	assertAMissingTargetTableIsRefused(c, ctx, endpoint.URL, dbName)
 	assertAnUnbuildableIndexIsRefused(c, ctx, endpoint.URL, dbName)
@@ -195,4 +198,42 @@ func assertABlockedPlanStillLeavesItsRecord(
 	written, readErr := os.ReadFile(recordPath)
 	c.Assert(readErr, qt.IsNil, qt.Commentf("the refusal took the record with it"))
 	c.Assert(len(written) > 0, qt.IsTrue)
+}
+
+func assertPlanUsesTheNamedRelations(c *qt.C, ctx context.Context, db *sql.DB, endpoint, dbName string) {
+	c.Helper()
+	for _, query := range []string{
+		`CREATE SCHEMA other`,
+		`CREATE TABLE other.articles (id bigint PRIMARY KEY, embedding vector(4))`,
+		`CREATE TABLE other.no_such_source (id bigint)`,
+		`CREATE TABLE other.no_such_target (id bigint)`,
+	} {
+		_, err := db.ExecContext(ctx, query)
+		c.Assert(err, qt.IsNil)
+	}
+	output := runInference(c, ctx, "plan", "--spec", writeCLISpec(c, endpoint), "--db-url", dbName)
+	c.Assert(output, qt.Contains, "source.table = public.articles")
+	c.Assert(output, qt.Contains, "target.column = public.articles.embedding")
+	c.Assert(output, qt.Contains, "[prepare]")
+	c.Assert(output, qt.Not(qt.Contains), "[index]")
+
+	own := writeCLISpecOwningItsTable(c, endpoint, "vectors")
+	output = runInference(c, ctx, "plan", "--spec", own, "--db-url", dbName)
+	c.Assert(output, qt.Contains, "[prepare]")
+	c.Assert(output, qt.Contains, "public.vectors.embedding")
+}
+
+func assertDeclaredIndexFits(c *qt.C, ctx context.Context, endpoint, dbName string) {
+	c.Helper()
+	spec := writeCLISpecWithIndex(c, endpoint, "hnsw", "vector")
+	body, err := os.ReadFile(spec)
+	c.Assert(err, qt.IsNil)
+	wide := strings.Replace(string(body), "reported_dimension: 4", "reported_dimension: 3072", 1)
+	spec = writeInferenceVariant(c, []byte(wide))
+	plan, planErr := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", dbName)
+	c.Assert(planErr, qt.IsNotNil)
+	c.Assert(plan, qt.Contains, "2000 dimensions")
+	_, prepareErr := runInferenceExpectingFailure(c, ctx, "prepare", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID)
+	c.Assert(prepareErr, qt.IsNotNil)
+	c.Assert(prepareErr.Error(), qt.Contains, "2000 dimensions")
 }

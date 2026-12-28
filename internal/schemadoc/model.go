@@ -15,12 +15,11 @@ package schemadoc
 
 import (
 	"sort"
-	"strings"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/schemaexport"
-	"ptah.run/internal/tableref"
+	"ptah.run/internal/schemaprep"
 )
 
 // document is everything the page renders, resolved once so the templates and
@@ -35,10 +34,11 @@ type document struct {
 
 // tableDoc is one table as the page presents it.
 type tableDoc struct {
-	Name    string
-	Comment string
-	Columns []columnDoc
-	Indexes []indexDoc
+	Name        string
+	Comment     string
+	Columns     []columnDoc
+	Indexes     []indexDoc
+	Constraints []string
 	// Change is what a comparison found about this table, or empty when the
 	// caller supplied no marks or none for this name.
 	Change ChangeKind
@@ -52,6 +52,7 @@ type columnDoc struct {
 	Key      string
 	Default  string
 	Foreign  string
+	Target   string
 	Comment  string
 }
 
@@ -80,10 +81,10 @@ func build(db *schemamodel.Database, opts Options) document {
 		IncludeTables: opts.IncludeTables,
 		ExcludeTables: opts.ExcludeTables,
 	})
-	included := make(map[string]bool, len(selected))
+	included := make(map[string]struct{}, len(selected))
 	byStruct := make(map[string]schemamodel.Table, len(selected))
 	for _, table := range selected {
-		included[table.Name] = true
+		included[table.QualifiedName()] = struct{}{}
 		byStruct[table.StructName] = table
 	}
 
@@ -96,21 +97,35 @@ func build(db *schemamodel.Database, opts Options) document {
 		if !known {
 			continue
 		}
-		columns[table.Name] = append(columns[table.Name], columnOf(field, primaryKeys[table.Name]))
-		if target, ok := foreignTarget(field.Foreign); ok && included[target] {
-			relations = append(relations, relation{From: table.Name, To: target})
+		name := table.QualifiedName()
+		col := columnOf(field, primaryKeys[name])
+		col.Target = schemaexport.ResolveReferenceTable(selected, included, table, field.Foreign)
+		columns[name] = append(columns[name], col)
+		if col.Target != "" {
+			relations = append(relations, relation{From: name, To: col.Target})
 		}
 	}
-
+	for _, table := range selected {
+		for _, constraint := range db.Constraints {
+			if constraint.ForeignTable == "" || !schemaprep.ConstraintBelongsToTable(constraint, table) {
+				continue
+			}
+			target := schemaexport.ResolveReferenceTable(selected, included, table, constraint.ForeignTable)
+			if target != "" {
+				relations = append(relations, relation{From: table.QualifiedName(), To: target})
+			}
+		}
+	}
 	doc := document{Title: opts.Title, Source: opts.Source, Relations: dedupeRelations(relations)}
 	indexes := schemaexport.IndexesByTable(db)
 	for _, table := range selected {
 		doc.Tables = append(doc.Tables, tableDoc{
-			Name:    table.Name,
-			Comment: table.Comment,
-			Columns: columns[table.Name],
-			Indexes: indexDocs(indexes[table.QualifiedName()]),
-			Change:  changeOf(opts.Changes, table.Name),
+			Name:        table.QualifiedName(),
+			Constraints: schemaexport.DocumentConstraints(db, table),
+			Comment:     table.Comment,
+			Columns:     columns[table.QualifiedName()],
+			Indexes:     indexDocs(indexes[table.QualifiedName()]),
+			Change:      changeOf(opts.Changes, table.QualifiedName()),
 		})
 	}
 	sort.Slice(doc.Tables, func(i, j int) bool { return doc.Tables[i].Name < doc.Tables[j].Name })
@@ -125,12 +140,12 @@ func primaryKeysOf(byStruct map[string]schemamodel.Table, fields []schemamodel.F
 	byTable := make(map[string][]schemamodel.Field, len(byStruct))
 	for _, field := range fields {
 		if table, known := byStruct[field.StructName]; known {
-			byTable[table.Name] = append(byTable[table.Name], field)
+			byTable[table.QualifiedName()] = append(byTable[table.QualifiedName()], field)
 		}
 	}
 	keys := make(map[string]map[string]bool, len(byStruct))
 	for _, table := range byStruct {
-		keys[table.Name] = schemaexport.PrimaryKeySet(table, byTable[table.Name])
+		keys[table.QualifiedName()] = schemaexport.PrimaryKeySet(table, byTable[table.QualifiedName()])
 	}
 	return keys
 }
@@ -177,7 +192,7 @@ func indexDocs(declared []schemamodel.Index) []indexDoc {
 	for _, index := range declared {
 		indexes = append(indexes, indexDoc{
 			Name:    index.Name,
-			Columns: strings.Join(index.Fields, ", "),
+			Columns: schemaexport.DocumentIndexColumns(index),
 			Unique:  index.Unique,
 		})
 	}
@@ -194,25 +209,6 @@ func enumsOf(db *schemamodel.Database) []enumDoc {
 	return enums
 }
 
-// foreignTarget reads the table a foreign key points at, from the "table(col)"
-// spelling the annotations use.
-func foreignTarget(foreign string) (string, bool) {
-	if foreign == "" {
-		return "", false
-	}
-	table, _, qualified := strings.Cut(foreign, "(")
-	if !qualified {
-		return strings.TrimSpace(foreign), true
-	}
-	ref, ok := tableref.Parse(strings.TrimSpace(table))
-	if !ok {
-		return "", false
-	}
-	return ref.Name, true
-}
-
-// dedupeRelations collapses several foreign keys between the same two tables
-// into one edge, because the diagram draws a dependency rather than a count.
 func dedupeRelations(relations []relation) []relation {
 	seen := make(map[relation]bool, len(relations))
 	var unique []relation

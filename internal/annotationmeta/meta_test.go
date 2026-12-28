@@ -166,10 +166,11 @@ type User struct {
 		StructName: "User",
 	})
 	c.Assert(placements[comments[2]], qt.DeepEquals, annotationmeta.Placement{
-		Scope:      annotationmeta.ScopeField,
-		StructName: "User",
-		FieldNames: []string{"ID"},
-		NamedField: true,
+		Scope:            annotationmeta.ScopeField,
+		StructName:       "User",
+		FieldNames:       []string{"ID"},
+		NamedField:       true,
+		EmbeddedTypeName: "int64",
 	})
 	c.Assert(placements[comments[3]], qt.DeepEquals, annotationmeta.Placement{
 		Scope:            annotationmeta.ScopeField,

@@ -47,6 +47,9 @@ func (d Document) Resolve(path string) (Loaded, error) {
 	if err != nil {
 		return Loaded{}, err
 	}
+	if d.Policy.MinSourceRows < 0 {
+		return Loaded{}, fmt.Errorf("%s: min_source_rows must be nonnegative", path)
+	}
 	if err := d.checkApprovalPolicy(path); err != nil {
 		return Loaded{}, err
 	}
@@ -200,6 +203,9 @@ func parseDuration(raw, path string) (time.Duration, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%s: max_plan_age %q is not a duration: %w", path, raw, err)
 	}
+	if value < 0 {
+		return 0, fmt.Errorf("%s: max_plan_age must be nonnegative", path)
+	}
 	return value, nil
 }
 
@@ -319,6 +325,9 @@ func checkEndpointCarriesNoCredential(raw, path string) error {
 		// reach anyway.
 		return fmt.Errorf(
 			"%s: model.endpoint is not a URL, so it cannot be checked for an embedded credential", path)
+	}
+	if strings.ContainsAny(trimmed, "?#") {
+		return fmt.Errorf("%s: model.endpoint must not contain a query or fragment", path)
 	}
 	if parsed.User == nil {
 		return nil

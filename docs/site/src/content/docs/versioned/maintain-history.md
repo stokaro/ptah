@@ -232,7 +232,9 @@ applies; see
 [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves).
 A rollback that you finished by hand is recorded with
 `ptah migrations set --version <previous>`, which is version 0 where the
-migration is the oldest one in the directory.
+migration is the oldest one in the directory. Keep the revision table,
+schema and format flags in the command that `repair` prints. They select
+the history that records the interrupted rollback.
 
 **One statement can commit a part of its work and then fail.** Outside a
 transaction these can: a `CALL` or an `EXEC` of a procedure, a `BEGIN ... END`

@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedengine"
+	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedrun"
@@ -163,7 +164,7 @@ func runBackfill(ctx context.Context, out io.Writer, options executeOptions) err
 	// verification blocked with "the backfill has not reached the end of its
 	// snapshot" -- a statement about a backfill that had finished
 	// (stokaro/ptah#2632).
-	if !recordsChanges(opened.loaded.Mode) {
+	if !opened.loaded.Mode.RecordsChanges() {
 		if err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseCaughtUp); err != nil {
 			return err
 		}
@@ -184,7 +185,7 @@ func runCatchUp(ctx context.Context, out io.Writer, options executeOptions) erro
 	}
 	defer opened.close()
 
-	if !recordsChanges(opened.loaded.Mode) {
+	if !opened.loaded.Mode.RecordsChanges() {
 		// Structural absence rather than a silent no-op: a catch-up that
 		// "succeeded" over a mode that records nothing is a run reporting
 		// itself caught up on a source it never watched.
@@ -284,15 +285,6 @@ func outboxFloorHolders(holders []embedbackend.OutboxFloorHolder) string {
 	return strings.Join(named, ", ")
 }
 
-// recordsChanges reports whether a mode leaves something for catch-up to read.
-//
-// Only the outbox does, today. The immutable mode has nothing to catch up on by
-// definition, and dual write is the application's own business -- Ptah reads the
-// writer's reports rather than a change log.
-func recordsChanges(mode embedcatchup.Mode) bool {
-	return mode == embedcatchup.ModeOutbox
-}
-
 // extendMaintenance renews the promise that this generation is current.
 //
 // Phase K's window says a generation stays a way back for a period. Nothing
@@ -348,6 +340,10 @@ func buildEngine(
 		opened.close()
 		return nil, nil, err
 	}
+	if err := run.DescribesGeneration(opened.loaded.Spec.Identity().Digest); err != nil {
+		opened.close()
+		return nil, nil, err
+	}
 	if err := run.CheckPause(); err != nil {
 		opened.close()
 		return nil, nil, err
@@ -390,6 +386,7 @@ func buildProvider(
 		return nil, err
 	}
 	return embedprovider.NewOpenAICompatible(embedprovider.OpenAICompatibleOptions{
+		Cosine:             opened.loaded.Spec.Target.Metric == embedgen.MetricCosine,
 		Name:               opened.loaded.Spec.Model.Provider,
 		BaseURL:            opened.loaded.Endpoint,
 		Model:              opened.loaded.Spec.Model.Identifier,

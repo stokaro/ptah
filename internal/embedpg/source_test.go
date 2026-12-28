@@ -111,3 +111,32 @@ func TestScan_RefusesACursorOfTheWrongShape(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `the cursor has 2 components and the key has 1`)
 }
+
+func TestIndexDimensionLimit(t *testing.T) {
+	for _, test := range []struct {
+		method, kind, message string
+		width                 int
+	}{
+		{"hnsw", "vector", "2000 dimensions", 2001},
+		{"ivfflat", "halfvec", "4000 dimensions", 4001},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			c := qt.New(t)
+			spec := scannable()
+			spec.Model.ReportedDimension = test.width
+			spec.Target.Metric = embedgen.MetricCosine
+			spec.Target.IndexMethod = test.method
+			spec.Target.Representation = test.kind
+			_, err := new(embedpg.Backend).TargetObjects(spec)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, test.message)
+			spec.Model.ReportedDimension--
+			_, err = new(embedpg.Backend).TargetObjects(spec)
+			c.Assert(err, qt.IsNil)
+			spec.Target.IndexMethod = ""
+			spec.Model.ReportedDimension = 5000
+			_, err = new(embedpg.Backend).TargetObjects(spec)
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}

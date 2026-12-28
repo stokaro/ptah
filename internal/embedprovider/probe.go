@@ -103,6 +103,8 @@ func (r ProbeReport) Failures() []Check {
 
 // ProbeSubject is what a probe measures.
 type ProbeSubject struct {
+	// Cosine makes a zero vector unusable even at the declared width.
+	Cosine bool
 	// Provider is the configured endpoint.
 	Provider Provider
 	// Dimension is the width the generation was declared with, zero when the
@@ -145,7 +147,7 @@ func Probe(ctx context.Context, subject ProbeSubject) ProbeReport {
 
 	report.Dimension = measuredDimension(result)
 	report.Checks = append(report.Checks,
-		shapeCheck(result), dimensionCheck(result, subject.Dimension))
+		shapeCheck(result, subject.Cosine), dimensionCheck(result, subject.Dimension))
 	report.Checks = append(report.Checks, batchCheck(ctx, subject.Provider))
 	report.Checks = append(report.Checks, cancellationCheck(subject.Provider))
 	return errorShapeCheck(ctx, report, subject)
@@ -266,8 +268,8 @@ func credentialFrom(profile Profile) string {
 }
 
 // shapeCheck is one vector per input, non-empty, and finite throughout.
-func shapeCheck(result Result) Check {
-	if err := ValidateResult(result, 1, 0); err != nil {
+func shapeCheck(result Result, cosine bool) Check {
+	if err := ValidateResult(result, 1, VectorRequirements{Cosine: cosine}); err != nil {
 		return Check{Name: CheckShape, Passed: false, Detail: err.Error()}
 	}
 	return Check{Name: CheckShape, Passed: true,

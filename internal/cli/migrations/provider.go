@@ -20,8 +20,8 @@ import (
 
 // Provider selection belongs to the native namespace. Compatibility adapters
 // construct the shared leaf commands without adding native provider flags.
-func providerMigrationCommand(cmd *cobra.Command, short, long string) *cobra.Command {
-	return providercommand.Configure(migrationCommand(cmd, short, long), reportProviderFailure)
+func providerMigrationCommand(cmd *cobra.Command, short string) *cobra.Command {
+	return providercommand.Configure(migrationCommand(cmd, short), reportProviderFailure)
 }
 
 // A setup failure precedes the leaf command's output handling. Preserve its

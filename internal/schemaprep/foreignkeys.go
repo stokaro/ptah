@@ -351,15 +351,15 @@ func defaultConstraintForeignKeyName(tableName string, constraint schemamodel.Co
 	return GenerateForeignKeyName(tableName, columnName)
 }
 
+// The hash also includes the base name, which carries the database table.
+// A Go type rename must leave the field and constraint names intact.
 func fieldForeignKeyIdentity(field schemamodel.Field) string {
-	return strings.Join([]string{"field", field.StructName, field.Name, field.Foreign, field.OnDelete, field.OnUpdate}, "\x00")
+	return strings.Join([]string{"field", field.Name, field.Foreign, field.OnDelete, field.OnUpdate}, "\x00")
 }
 
 func constraintForeignKeyIdentity(constraint schemamodel.Constraint) string {
 	return strings.Join([]string{
 		"constraint",
-		constraint.StructName,
-		constraint.Table,
 		strings.Join(constraint.Columns, ","),
 		constraint.ForeignTable,
 		strings.Join(constraint.ForeignColumnsOrDefault(), ","),

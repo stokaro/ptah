@@ -235,6 +235,47 @@ func TestExport_HappyPath_IsDeterministicAcrossRepeatedExports(t *testing.T) {
 	c.Assert(second, qt.DeepEquals, first)
 }
 
+func TestCleanupNormalizesAnnotationValues(t *testing.T) {
+	for _, tc := range []struct{ name, decl, field, want string }{
+		{"grant", `//ptah:schema:grant role="app" on_table="users" privileges="select"`, "", "SELECT"},
+		{"all privileges", `//ptah:schema:grant role="app" on_table="users" privileges="ALL PRIVILEGES"`, "", "ALL"},
+		{"revoke", `//ptah:schema:revoke role="app" on_table="users" privileges="insert"`, "", "INSERT"},
+		{"data", `//ptah:schema:data table="users" key="id" file="users.yaml"`, "", "models/users.yaml"},
+		{"relative data", `//ptah:schema:data table="users" key="id" file="./users.yaml"`, "", "models/users.yaml"},
+		{"named json", "", `//ptah:embedded mode="json" name="metadata"
+ Meta M`, "metadata"},
+		{"named relation", "", `//ptah:embedded mode="relation" field="manager_id" ref="users(id)"
+ Manager M`, "manager_id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			root := t.TempDir()
+			dir := filepath.Join(root, "models")
+			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+			src := filepath.Join(dir, "m.go")
+			out := filepath.Join(root, "schema.hcl")
+			code := "package m\ntype M struct{}\n" + tc.decl + `
+//ptah:schema:table name="users"
+type User struct {
+ //ptah:schema:field name="id" type="INTEGER" primary="true"
+ ID int
+ ` + tc.field + "\n}"
+			c.Assert(os.WriteFile(src, []byte(code), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "users.yaml"), []byte("- id: 1\n"), 0o600), qt.IsNil)
+			_, err := goannotationexport.Export(t.Context(), goannotationexport.Options{
+				HCL: builtintest.Runtime().HCL(), Annotations: builtintest.Annotations(), RootDir: dir, OutputPath: out, Cleanup: true,
+			})
+			c.Assert(err, qt.IsNil)
+			data, err := os.ReadFile(out)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(data), qt.Contains, tc.want)
+			after, err := os.ReadFile(src)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(after), qt.Not(qt.Contains), "//ptah:")
+		})
+	}
+}
+
 func TestExport_HappyPath_RebasesManagedDataRelativeToHCL(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
@@ -700,9 +741,7 @@ type User struct{}
 		Cleanup:     true,
 	})
 
-	c.Assert(err, qt.ErrorIs, goannotationcleanup.ErrUnexportedAnnotation)
-	c.Assert(err.Error(), qt.Contains, "did not produce a schema object")
-	c.Assert(err.Error(), qt.Contains, ":3:")
+	c.Assert(err, qt.ErrorMatches, `parse Go annotations: conflicting enum "status" definitions`)
 	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 	assertFileBytes(c, source, sourceData)
 	assertFileBytes(c, output, outputData)

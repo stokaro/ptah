@@ -137,6 +137,9 @@ func NewSession(cfg SessionConfig) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Workspace != nil {
+		sources.workspace = cfg.Workspace.Root()
+	}
 	session := &Session{
 		workspace: cfg.Workspace,
 		targets:   cfg.Targets,
@@ -227,6 +230,7 @@ type DescribeSessionResponse struct {
 
 // WorkspaceSummary is the artifact half of a session.
 type WorkspaceSummary struct {
+	ServerVersion string `json:"server_version"`
 	// Root is the project root every artifact directory resolves inside.
 	Root    string `json:"root"`
 	Dialect string `json:"dialect,omitempty"`
@@ -289,10 +293,10 @@ func (s *Session) ValidateSchema(
 	}, "check a declared schema for structural problems"); err != nil {
 		return nil, err
 	}
-	if err := s.sources.permitAll(req.Source); err != nil {
+	if err := s.sources.resolveAll(&req.Source); err != nil {
 		return nil, err
 	}
-	return validateSchema(ctx, req)
+	return s.validateSchema(ctx, req)
 }
 
 // RenderSchema authorizes schema.render and runs the operation.
@@ -306,10 +310,10 @@ func (s *Session) RenderSchema(
 	}, "render a declared schema to DDL"); err != nil {
 		return nil, err
 	}
-	if err := s.sources.permitAll(req.Source); err != nil {
+	if err := s.sources.resolveAll(&req.Source); err != nil {
 		return nil, err
 	}
-	return renderSchema(ctx, req)
+	return s.renderSchema(ctx, req)
 }
 
 // SchemaLineage authorizes schema.lineage and runs the operation.
@@ -323,7 +327,7 @@ func (s *Session) SchemaLineage(
 	}, "trace column lineage through a declared schema"); err != nil {
 		return nil, err
 	}
-	if err := s.sources.permitAll(req.Source); err != nil {
+	if err := s.sources.resolveAll(&req.Source); err != nil {
 		return nil, err
 	}
 	return schemaLineage(ctx, req)
@@ -414,10 +418,12 @@ func (s *Session) DescribeSession(
 		IgnoredPolicyRules: make([]string, 0),
 	}
 	if s.workspace != nil {
+		_, version := s.gates.SchemaTarget(s.workspace.Dialect())
 		workspace := &WorkspaceSummary{
-			Root:      s.workspace.Root(),
-			Dialect:   s.workspace.Dialect(),
-			Artifacts: make([]ArtifactSummary, 0, len(s.workspace.Classes())),
+			ServerVersion: version,
+			Root:          s.workspace.Root(),
+			Dialect:       s.workspace.Dialect(),
+			Artifacts:     make([]ArtifactSummary, 0, len(s.workspace.Classes())),
 		}
 		for _, class := range s.workspace.Classes() {
 			summary, summaryErr := s.summarize(class)
@@ -945,7 +951,8 @@ func (s *Session) recordApply(
 				event.GateFailures = append(event.GateFailures, gate.Gate)
 			}
 		}
-		if applyErr == nil {
+		// A lock release error does not undo a verified patch.
+		if !result.RolledBack && result.RollbackFailure == "" && result.ResultDigest != "" {
 			event.Outcome = agentaudit.OutcomePermitted
 		}
 	}

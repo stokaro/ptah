@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/migration/migrator"
 )
 
@@ -167,6 +168,20 @@ func TestDirectionalRepair_ResumeBoundIsDownStatementCount(t *testing.T) {
 
 	err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 5})
 	c.Assert(err, qt.ErrorMatches, `resume-from must be between 1 and 4`)
+}
+
+func TestDirectionalRepair_SelectedHistory(t *testing.T) {
+	c := qt.New(t)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "custom.db")))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	mig, err := migrator.NewFSMigrator(conn, directionalRepairFixture())
+	c.Assert(err, qt.IsNil)
+	mig = mig.WithMigrationsTable("", "ops_hist")
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
+	c.Assert(mig.MigrateDownTo(c.Context(), 0), qt.IsNotNil)
+	err = mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1})
+	c.Assert(err, qt.ErrorMatches, `.*ptah migrations set --version <previous> --migrations-table ops_hist.*`)
 }
 
 // TestDirectionalRepair_PartialRollbackRefusesToRecordApplied pins the refusal

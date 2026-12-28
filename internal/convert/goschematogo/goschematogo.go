@@ -823,7 +823,7 @@ func (ctx *renderContext) fieldIdentifier(field schemamodel.Field, used map[stri
 // gives it for its target, an enum's own type, or else the writer's reading
 // of its type.
 func (ctx *renderContext) goType(field schemamodel.Field, table annotationext.Table) string {
-	base, importPath := sqlTypeToGoType(field.Type), ""
+	base, importPath := sqlTypeToGoType(field.Type, ctx.opts.Dialect), ""
 	if base == "time.Time" {
 		importPath = "time"
 	}
@@ -1221,12 +1221,48 @@ func structTags(field schemamodel.Field, opts Options) string {
 	return " `" + tag + "`"
 }
 
-func sqlTypeToGoType(sqlType string) string {
+func sqlTypeAndSign(sqlType, dialect string) (string, bool) {
 	normalized := strings.ToLower(strings.TrimSpace(sqlType))
+	// A display width precedes the sign modifiers. ZEROFILL implies UNSIGNED.
+	unsigned := false
+	for {
+		base, ok := strings.CutSuffix(normalized, " unsigned")
+		if !ok {
+			base, ok = strings.CutSuffix(normalized, " zerofill")
+		}
+		if !ok {
+			break
+		}
+		unsigned = true
+		normalized = strings.TrimSpace(base)
+	}
 	if before, _, ok := strings.Cut(normalized, "("); ok {
 		normalized = strings.TrimSpace(before)
 	}
+	if normalized == "tinyint" && !unsigned {
+		engine, _ := platform.Lookup(dialect)
+		unsigned = engine.Conversion.TinyIntUnsigned
+	}
+	return normalized, unsigned
+}
+
+func sqlTypeToGoType(sqlType, dialect string) string {
+	normalized, unsigned := sqlTypeAndSign(sqlType, dialect)
+	if unsigned {
+		switch normalized {
+		case "tinyint":
+			return "uint8"
+		case "smallint":
+			return "uint16"
+		case "mediumint", "int", "integer":
+			return "uint32"
+		case "bigint":
+			return "uint64"
+		}
+	}
 	switch normalized {
+	case "tinyint":
+		return "int8"
 	case "bool", "boolean":
 		return "bool"
 	case "smallint", "int2", "smallserial", "serial2":
@@ -1239,7 +1275,7 @@ func sqlTypeToGoType(sqlType string) string {
 		return "float32"
 	case "double", "double precision", "float8", "float":
 		return "float64"
-	case "bytea", "blob", "binary", "varbinary":
+	case "bytea", "blob", "tinyblob", "mediumblob", "longblob", "binary", "varbinary":
 		return "[]byte"
 	case "date", "time", "timestamp", "timestamp without time zone", "timestamp with time zone", "timestamptz", "datetime":
 		return "time.Time"

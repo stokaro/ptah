@@ -35,7 +35,7 @@ either **blocking** or **advisory**.
 | `coverage` | Does every in-scope source row have a vector, a deliberate skip, or a tombstone? |
 | `freshness` | Was each vector computed from the source as it is now? |
 | `vector_validity` | Are the stored vectors the shape the generation declares? |
-| `consistency` | Has the backfill finished, has catch-up reached the barrier, and is anything still holding a lease? |
+| `consistency` | Has the backfill finished and has catch-up reached the barrier for this mode? |
 
 A blocking finding refuses the cutover. An advisory one is reported and does not.
 
@@ -104,12 +104,13 @@ target: public.articles.embedding_v1
 prepared at: 2026-09-02T09:14:22.104Z
 verification report: 4c17a2e9b330…
 verification passed: false
+source rows: 48231
 consistency mode: outbox
 consistency watermark: 49731
 index ready: true
 source mutable: true
 consistency blockers: none
-accepts blocking finding: 412 rows are stale and this policy allows 0
+accepts blocking finding: 12 target rows were computed from a source state that has since changed
 UNACCEPTED blocking findings: none
 plan: 2f7f81ece160…
 ```
@@ -162,14 +163,9 @@ A stabilization window is what makes going back possible:
 ptah inference cutover ... --stabilize-for 24h
 ```
 
-That window is not enough on its own, and this is the part worth reading twice.
-
-The previous generation stops receiving changes the moment your queries stop
-reading it. Within an hour it is behind the source; within a day it may be far
-behind. Going back to it would answer queries from a corpus that no longer
-matches your data.
-
-So keeping it a way back means **continuing to catch it up** during the window:
+The pointer controls which generation queries read. It starts no worker.
+Schedule `catchup` for the active `outbox` run while you use it, and keep
+the previous run current with its own job during the rollback window.
 
 ```bash
 ptah inference catchup --spec previous-spec.yaml --db-url "$DB" \

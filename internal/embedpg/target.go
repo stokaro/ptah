@@ -210,13 +210,7 @@ func (t *Target) removeSurplus(
 	if !t.spec.Target.Layout.OwnsTable() {
 		return nil
 	}
-	arguments := make([]any, 0, len(key)+1)
-	conditions := make([]string, 0, len(t.spec.Source.KeyFields)+1)
-	for index, field := range t.spec.Source.KeyFields {
-		arguments = append(arguments, key[index])
-		conditions = append(conditions,
-			fmt.Sprintf("%s::text = $%d", quoteIdentifier(field), len(arguments)))
-	}
+	conditions, arguments := t.keyConditions("", key, nil)
 	arguments = append(arguments, length)
 	conditions = append(conditions, fmt.Sprintf("%s >= $%d",
 		quoteIdentifier(t.spec.Target.Column+OrdinalSuffix), len(arguments)))
@@ -271,10 +265,6 @@ func (t *Target) existingWrites(
 		selected = append(selected, quoteIdentifier(column+suffix))
 	}
 	selected = append(selected, quoteIdentifier(column)+" IS NOT NULL")
-	casted := make([]string, 0, len(keys))
-	for _, key := range keys {
-		casted = append(casted, quoteIdentifier(key)+"::text")
-	}
 	// Under a layout that can hold a set, only its first member is read. The
 	// rules the resolution applies are about the source row, and every member
 	// carries the same generation, version and hash -- so reading the rest
@@ -288,7 +278,7 @@ func (t *Target) existingWrites(
 	// #nosec G201 -- identifiers from the specification, through quoteIdentifier.
 	query := fmt.Sprintf("SELECT %s FROM %s WHERE (%s) IN (%s)%s FOR UPDATE",
 		strings.Join(selected, ", "), t.qualifiedTable(),
-		strings.Join(casted, ", "), strings.Join(tuples, ", "), representative)
+		strings.Join(quoteAll(keys), ", "), strings.Join(tuples, ", "), representative)
 
 	rows, err := transaction.QueryContext(ctx, query, arguments...)
 	if err != nil {
@@ -374,15 +364,29 @@ func (t *Target) upsertStatement(write embedrun.TargetWrite) (string, []any) {
 	if t.spec.Target.Layout.OwnsTable() {
 		return t.insertStatement(write, arguments)
 	}
-	conditions := make([]string, 0, len(t.spec.Source.KeyFields))
-	for index, key := range t.spec.Source.KeyFields {
-		arguments = append(arguments, write.Key[index])
-		conditions = append(conditions, fmt.Sprintf("%s::text = $%d", quoteIdentifier(key), len(arguments)))
-	}
+	conditions, arguments := t.keyConditions("", write.Key, arguments)
 	query := fmt.Sprintf("UPDATE %s SET %s WHERE %s",
 		t.qualifiedTable(), strings.Join(t.stateAssignments(), ", "),
 		strings.Join(conditions, " AND "))
 	return query, arguments
+}
+
+// keyConditions leaves the indexed column bare in the native lookup.
+// Check the outbox spelling too. PostgreSQL considers 1.0 and 1.00 equal,
+// but an event deleting the former must not erase the latter's new vector.
+// A separate text parameter preserves the original bytes after type inference.
+func (t *Target) keyConditions(prefix string, key []string, args []any) ([]string, []any) {
+	columns := quoteAll(t.spec.Source.KeyFields)
+	conditions := make([]string, 0, 2*len(columns))
+	for i, column := range columns {
+		args = append(args, key[i])
+		conditions = append(conditions, fmt.Sprintf("%s%s = $%d", prefix, column, len(args)))
+	}
+	for i, column := range columns {
+		args = append(args, key[i])
+		conditions = append(conditions, fmt.Sprintf(`%s%s::text COLLATE "C" = $%d`, prefix, column, len(args)))
+	}
+	return conditions, args
 }
 
 // insertStatement renders one row's write into a relation of the generation's
@@ -394,8 +398,8 @@ func (t *Target) upsertStatement(write embedrun.TargetWrite) (string, []any) {
 // a domain, or with a collation would need Ptah to know how to cast text into
 // whichever of those it is. The source column already holds the value in its
 // own type, so the row's key is taken from there and no mapping exists to be
-// wrong. The same `::text` comparison the UPDATE above uses is what finds it,
-// so the two paths address a row identically.
+// wrong. Comparing native columns with parameters lets PostgreSQL infer
+// the key types and use the same indexes as the in-place update.
 //
 // A source row that is gone inserts nothing, which is the right answer twice
 // over: the foreign key would refuse the row anyway, and a write arriving for
@@ -418,12 +422,7 @@ func (t *Target) insertStatement(write embedrun.TargetWrite, arguments []any) (s
 		quoteIdentifier(column+StateSuffix))
 	selected = append(selected, "$1::vector", "$2", "$3", "$4", "$5")
 
-	conditions := make([]string, 0, len(keys))
-	for index, key := range keys {
-		arguments = append(arguments, write.Key[index])
-		conditions = append(conditions,
-			fmt.Sprintf("source.%s::text = $%d", quoteIdentifier(key), len(arguments)))
-	}
+	conditions, arguments := t.keyConditions("source.", write.Key, arguments)
 	// The ordinal is a written column and part of the conflict target, which is
 	// the whole of what lets one source row hold several vectors: without it in
 	// the conflict target, the second chunk of a row updates the first.
@@ -436,7 +435,13 @@ func (t *Target) insertStatement(write embedrun.TargetWrite, arguments []any) (s
 		keyList = append(keyList, quoteIdentifier(key))
 	}
 	keyList = append(keyList, ordinal)
-	assignments := make([]string, 0, 5)
+	// A conflict can match a key with a different spelling. Keep the
+	// target's serialized key identical to the one the source emits.
+	assignments := make([]string, 0, len(keys)+5)
+	for _, key := range keys {
+		name := quoteIdentifier(key)
+		assignments = append(assignments, name+" = EXCLUDED."+name)
+	}
 	for _, suffix := range append([]string{""}, MetadataSuffixes()...) {
 		name := quoteIdentifier(column + suffix)
 		assignments = append(assignments, name+" = EXCLUDED."+name)

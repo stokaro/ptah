@@ -1201,6 +1201,7 @@ func extractAtlasProjectArgs(args []string) (atlasProjectArgValues, []string, er
 	project := atlasProjectArgValues{
 		flags: atlasProjectFlagValues{configPath: "file://" + projectconfig.AtlasFileName},
 	}
+	config := newAtlasConfigValue(&project.flags.configPath)
 	remaining := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -1208,31 +1209,22 @@ func extractAtlasProjectArgs(args []string) (atlasProjectArgValues, []string, er
 			remaining = append(remaining, args[i:]...)
 			break
 		}
-		if value, ok := strings.CutPrefix(arg, "--config="); ok {
-			project.flags.configPath = value
-			project.changed = true
-			project.flags.configNamed = true
-			continue
-		}
-		if arg == "--config" || arg == "-c" {
-			value, next, err := nextAtlasProjectArgValue(args, i, arg)
-			if err != nil {
+		if arg == "--config" || arg == "-c" || strings.HasPrefix(arg, "--config=") || strings.HasPrefix(arg, "-c") {
+			value, attached := strings.CutPrefix(arg, "--config=")
+			if !attached {
+				value = strings.TrimPrefix(strings.TrimPrefix(arg, "-c"), "=")
+			}
+			if arg == "--config" || arg == "-c" {
+				nextValue, next, err := nextAtlasProjectArgValue(args, i, arg)
+				if err != nil {
+					return atlasProjectArgValues{}, nil, err
+				}
+				value = nextValue
+				i = next
+			}
+			if err := config.Set(value); err != nil {
 				return atlasProjectArgValues{}, nil, err
 			}
-			project.flags.configPath = value
-			project.changed = true
-			project.flags.configNamed = true
-			i = next
-			continue
-		}
-		if value, ok := strings.CutPrefix(arg, "-c="); ok {
-			project.flags.configPath = value
-			project.changed = true
-			project.flags.configNamed = true
-			continue
-		}
-		if value, ok := strings.CutPrefix(arg, "-c"); ok && value != "" {
-			project.flags.configPath = value
 			project.changed = true
 			project.flags.configNamed = true
 			continue

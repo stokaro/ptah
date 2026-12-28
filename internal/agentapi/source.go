@@ -36,7 +36,8 @@ var ErrSourceNotLocal = agentdiag.Sentinel(agentdiag.CodeUnsafePath,
 // no directory has not been told what an agent may read, and the answer to an
 // unasked question is not "everything this process can open".
 type sourceScope struct {
-	roots []string
+	roots     []string
+	workspace string
 }
 
 // newSourceScope resolves the configured roots to absolute, symlink-free paths.
@@ -63,52 +64,75 @@ func newSourceScope(roots []string) (sourceScope, error) {
 // empty reports whether the scope permits nothing at all.
 func (s sourceScope) empty() bool { return len(s.roots) == 0 }
 
-// permit refuses a path the operator did not open up.
-//
-// Symlinks are resolved before the comparison, so a link planted inside a
-// configured directory cannot name a file outside it. The check is on the path
-// rather than through an os.Root handle because the loaders below take plain
-// paths; the new decision record states that limit rather than implying a
-// containment this cannot provide.
-func (s sourceScope) permit(path string) error {
+// resolve returns the checked path itself so the loader never resolves a
+// relative name against the server's working directory. Search the workspace
+// first, then the configured roots in their published order.
+func (s sourceScope) resolve(path string) (string, error) {
 	if err := refuseNonLocal(path); err != nil {
-		return err
+		return "", err
 	}
 	if s.empty() {
-		return fmt.Errorf("%w: %s", ErrNoSourceScope, path)
+		return "", fmt.Errorf("%w: %s", ErrNoSourceScope, path)
 	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return fmt.Errorf("resolve schema source %q: %w", path, err)
+	if filepath.IsAbs(path) {
+		return s.checked(path)
 	}
-	resolvedPath := resolveExisting(absolute)
-	for _, root := range s.roots {
-		relative, relErr := filepath.Rel(root, resolvedPath)
-		if relErr != nil {
-			continue
+	roots := s.roots
+	if s.workspace != "" {
+		roots = append([]string{s.workspace}, roots...)
+	}
+	var first string
+	for _, root := range roots {
+		candidate := filepath.Join(root, path)
+		checked, err := s.checked(candidate)
+		if err != nil {
+			return "", err
 		}
-		if relative == "." || !strings.HasPrefix(relative, "..") {
-			return nil
+		if first == "" {
+			first = checked
+		}
+		if _, err := os.Stat(checked); !os.IsNotExist(err) {
+			return checked, nil
 		}
 	}
-	return fmt.Errorf("%w: %s", ErrSourceOutsideScope, path)
+	// Preserve the loader's diagnostic for a missing file.
+	return first, nil
 }
 
-// permitAll checks every entry of a source.
-func (s sourceScope) permitAll(source SchemaSource) error {
-	for _, dir := range source.RootDirs {
-		if err := s.permit(dir); err != nil {
-			return err
+func (s sourceScope) checked(path string) (string, error) {
+	resolved := resolveExisting(path)
+	for _, root := range s.roots {
+		relative, err := filepath.Rel(root, resolved)
+		if err == nil && filepath.IsLocal(relative) {
+			return resolved, nil
 		}
 	}
-	for _, file := range source.SchemaFiles {
-		if err := s.permit(file); err != nil {
+	return "", fmt.Errorf("%w: %s", ErrSourceOutsideScope, resolved)
+}
+
+// Resolve into fresh slices so caller-owned inputs stay unchanged.
+func (s sourceScope) resolveAll(source *SchemaSource) error {
+	dirs := make([]string, 0, len(source.RootDirs))
+	files := make([]string, 0, len(source.SchemaFiles))
+	for _, path := range source.RootDirs {
+		dir, err := s.resolve(path)
+		if err != nil {
+			return err
+		}
+		dirs = append(dirs, dir)
+	}
+	for _, path := range source.SchemaFiles {
+		file, err := s.resolve(path)
+		if err != nil {
 			return err
 		}
 		if err := refuseLinkedEntries(file); err != nil {
 			return err
 		}
+		files = append(files, file)
 	}
+	source.RootDirs = dirs
+	source.SchemaFiles = files
 	return nil
 }
 

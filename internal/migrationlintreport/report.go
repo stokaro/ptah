@@ -1869,7 +1869,8 @@ func writeGitLab(w io.Writer, report Report) error {
 	}
 	seen := make(map[string]int)
 	for _, finding := range report.Findings {
-		key := finding.Rule + "\x00" + finding.File + "\x00" + finding.Message
+		finding.File = reportPath(finding.File)
+		key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", finding.Rule, finding.File, finding.Line, finding.Message)
 		occurrence := seen[key]
 		seen[key] = occurrence + 1
 		entries = append(entries, gitlabFinding{
@@ -1892,7 +1893,7 @@ func writeGitLab(w io.Writer, report Report) error {
 // directory is the subject of the failure when the report names one.
 func gitlabErrorPath(report Report) string {
 	if report.Dir != "" {
-		return report.Dir
+		return reportPath(report.Dir)
 	}
 	return "."
 }
@@ -1985,6 +1986,16 @@ func sarifLevel(severity lint.Severity) string {
 }
 
 func sarifArtifactURI(file string) string {
+	name := reportPath(file)
+	if filepath.IsAbs(name) {
+		return fileURI(name)
+	}
+	return (&url.URL{Path: name}).String()
+}
+
+// reportPath gives CI annotations and fingerprints a common path,
+// relative to the working directory when the file is under it.
+func reportPath(file string) string {
 	if file == "" {
 		return ""
 	}
@@ -1995,7 +2006,7 @@ func sarifArtifactURI(file string) string {
 				return filepath.ToSlash(rel)
 			}
 		}
-		return fileURI(filepath.ToSlash(cleaned))
+		return filepath.ToSlash(cleaned)
 	}
 	return path.Clean(filepath.ToSlash(file))
 }
@@ -2059,10 +2070,13 @@ func writeGitHubActions(w io.Writer, report Report) {
 	}
 	for _, finding := range report.Findings {
 		level := "warning"
-		if finding.Severity == lint.SeverityError {
+		switch finding.Severity {
+		case lint.SeverityError:
 			level = "error"
+		case lint.SeverityInfo:
+			level = "notice"
 		}
-		file := escapeGHProperty(finding.File)
+		file := escapeGHProperty(reportPath(finding.File))
 		message := escapeGHData(fmt.Sprintf("%s: %s", finding.Rule, finding.Message))
 		if finding.Line > 0 {
 			fmt.Fprintf(w, "::%s file=%s,line=%d::%s\n", level, file, finding.Line, message)

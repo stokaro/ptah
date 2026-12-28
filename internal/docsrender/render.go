@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/declaredenum"
@@ -64,34 +65,30 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 		return Result{Data: []byte(out.String()), Diagnostics: diagnostics}, nil
 	}
 
-	names := make([]string, 0, len(tables))
-	for _, table := range tables {
-		names = append(names, table.Name)
-	}
-	slices.Sort(names)
+	slices.SortFunc(tables, func(a, b schemamodel.Table) int { return strings.Compare(a.QualifiedName(), b.QualifiedName()) })
 	out.WriteString("\n")
-	for _, name := range names {
-		fmt.Fprintf(&out, "- [%s](#%s)\n", name, anchor(name))
+	used := map[string]bool{anchor(title): true}
+	for _, table := range tables {
+		name := table.QualifiedName()
+		base := anchor(name)
+		slug := base
+		for n := 1; used[slug]; n++ {
+			slug = fmt.Sprintf("%s-%d", base, n)
+		}
+		used[slug] = true
+		fmt.Fprintf(&out, "- [%s](#%s)\n", name, slug)
 	}
-
-	for _, name := range names {
-		writeTable(&out, db, tableByName(tables, name))
+	indexes := schemaexport.IndexesByTable(db)
+	for _, table := range tables {
+		writeTable(&out, db, table)
+		writeIndexes(&out, indexes[table.QualifiedName()])
 	}
 	writeEnums(&out, db)
 	return Result{Data: []byte(out.String()), Diagnostics: diagnostics}, nil
 }
 
-func tableByName(tables []schemamodel.Table, name string) schemamodel.Table {
-	for _, table := range tables {
-		if table.Name == name {
-			return table
-		}
-	}
-	return schemamodel.Table{}
-}
-
 func writeTable(out *strings.Builder, db *schemamodel.Database, table schemamodel.Table) {
-	fmt.Fprintf(out, "\n## %s\n", table.Name)
+	fmt.Fprintf(out, "\n## %s\n", table.QualifiedName())
 	if table.Comment != "" {
 		fmt.Fprintf(out, "\n%s\n", table.Comment)
 	}
@@ -106,21 +103,23 @@ func writeTable(out *strings.Builder, db *schemamodel.Database, table schemamode
 			cell(field.Name), cell(field.Type), nullability(field, primaryKey),
 			cell(defaultOf(field)), cell(keyOf(field, primaryKey)), cell(field.Comment))
 	}
-	writeIndexes(out, db, table)
+	if lines := schemaexport.DocumentConstraints(db, table); len(lines) > 0 {
+		out.WriteString("\n**Constraints and expressions**\n\n")
+		for _, line := range lines {
+			fmt.Fprintf(out, "- `%s`\n", line)
+		}
+	}
 }
 
-func writeIndexes(out *strings.Builder, db *schemamodel.Database, table schemamodel.Table) {
+func writeIndexes(out *strings.Builder, indexes []schemamodel.Index) {
 	var lines []string
-	for _, index := range db.Indexes {
-		if index.StructName != table.StructName {
-			continue
-		}
+	for _, index := range indexes {
 		kind := "index"
 		if index.Unique {
 			kind = "unique index"
 		}
 		lines = append(lines, fmt.Sprintf("- `%s` — %s on %s", index.Name, kind,
-			strings.Join(index.Fields, ", ")))
+			schemaexport.DocumentIndexColumns(index)))
 	}
 	if len(lines) == 0 {
 		return
@@ -206,9 +205,9 @@ func anchor(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(name) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case unicode.IsLetter(r), unicode.IsNumber(r), unicode.IsMark(r), r == '_', r == '-':
 			b.WriteRune(r)
-		case r == ' ', r == '_', r == '-':
+		case r == ' ':
 			b.WriteRune('-')
 		}
 	}

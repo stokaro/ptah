@@ -392,6 +392,55 @@ func TestEvaluate_AgreementIsMeasuredAgainstWhatExactSearchFound(t *testing.T) {
 	c.Assert(report.Passed(), qt.IsTrue, qt.Commentf("%v", report.Blockers))
 }
 
+func TestEvaluate_ShortResultUsesTheRequestedDepth(t *testing.T) {
+	c := qt.New(t)
+	cases := []embedeval.Case{{ID: "five", Relevant: map[string]float64{
+		"a": 1, "b": 1, "c": 1, "d": 1, "e": 1,
+	}}}
+	results := []embedeval.Result{{CaseID: "five", Keys: []string{"a"}}}
+	baseline := embedeval.Scores{Cases: 1, MRR: 1, NDCG: 1, QueryParameters: subject().QueryParameters}
+
+	report := embedeval.Evaluate(subject(), embedeval.Policy{DefaultK: 5}, cases, results, baseline)
+
+	c.Assert(report.Scores.RecallAtK, qt.Equals, 0.2)
+	c.Assert(report.Scores.MRR, qt.Equals, 1.0)
+	c.Assert(report.Blockers, qt.DeepEquals, []string{
+		"NDCG fell by 0.661 (1.000 to 0.339) and this policy allows 0.000",
+	})
+}
+
+func TestEvaluate_OnlyTheBestChunkCounts(t *testing.T) {
+	c := qt.New(t)
+	cases := []embedeval.Case{{
+		ID: "chunks", K: 2, Required: []string{"b"}, Relevant: map[string]float64{"a": 3, "b": 1},
+	}}
+	results := []embedeval.Result{{
+		CaseID: "chunks", Keys: []string{"a", "a", "a", "b", "c"},
+		ExactKeys: []string{"a", "b", "b", "c"}, ExactRun: true,
+	}}
+
+	report := embedeval.Evaluate(subject(), strict(), cases, results, embedeval.Scores{})
+
+	c.Assert(report.Scores.NDCG, qt.Equals, 1.0)
+	c.Assert(report.Scores.RecallAtK, qt.Equals, 1.0)
+	c.Assert(report.Scores.ExactAgreement, qt.Equals, 1.0)
+	c.Assert(report.Blockers, qt.HasLen, 0)
+}
+
+func TestEvaluate_DuplicateExactKeysDoNotHideDisagreement(t *testing.T) {
+	c := qt.New(t)
+	cases := []embedeval.Case{{ID: "chunks", K: 2, Relevant: map[string]float64{"a": 1}}}
+	results := []embedeval.Result{{
+		CaseID: "chunks", Keys: []string{"a", "a", "c"},
+		ExactKeys: []string{"a", "a", "b"}, ExactRun: true,
+	}}
+
+	report := embedeval.Evaluate(subject(), strict(), cases, results, embedeval.Scores{})
+
+	c.Assert(report.Scores.ExactAgreement, qt.Equals, 0.5)
+	c.Assert(report.Passed(), qt.IsFalse)
+}
+
 // TestEvaluate_TheIdealRankingIsBoundedByK keeps a case from being scored
 // against a ranking it was never allowed to return.
 //

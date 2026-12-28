@@ -16,6 +16,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/embedgen"
+	"ptah.run/internal/embedrun"
 )
 
 // orderingSpec is the smallest specification either builder accepts.
@@ -86,4 +87,20 @@ func orderByOf(query string) string {
 		return ""
 	}
 	return ordering
+}
+
+func TestNativeKeyPredicates_LeaveTheIndexColumnsBare(t *testing.T) {
+	c := qt.New(t)
+	for _, layout := range []embedgen.TargetLayout{embedgen.LayoutSourceColumns, embedgen.LayoutOwnTable} {
+		spec := orderingSpec(layout, "articles")
+		spec.Source.KeyFields = []string{"tenant", "id"}
+		key := []string{"42", "8ba6e3d0-2688-4656-9aa4-cfd049386340"}
+		source := &Source{spec: spec}
+		read, _, err := source.currentQuery([][]string{key})
+		c.Assert(err, qt.IsNil)
+		c.Assert(read, qt.Contains, `("tenant", "id") IN (($1, $2))`)
+		write, _ := (&Target{spec: spec}).upsertStatement(embedrun.TargetWrite{Key: key})
+		c.Assert(write, qt.Contains, `"tenant" = $6`)
+		c.Assert(write, qt.Contains, `"id" = $7`)
+	}
 }

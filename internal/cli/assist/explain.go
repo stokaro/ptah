@@ -129,7 +129,7 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 
 	var approve approvalHandler
 	if !opts.nonInteractive {
-		approve = terminalApprover(cmd, newPrompter(cmd.InOrStdin(), cmd.OutOrStdout()))
+		approve = terminalApprover(cmd, newPrompter(cmd.InOrStdin(), cmd.ErrOrStderr()))
 	}
 	tools, err := connectTools(cmd, session, approve)
 	if err != nil {
@@ -179,7 +179,7 @@ func runExplain(cmd *cobra.Command, opts *explainOptions, question string) error
 		// an empty answer and an empty stop reason and exits 1 with nothing to
 		// read, which is indistinguishable from a model that said nothing --
 		// measured against a real endpoint that timed out mid-run.
-		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: %v\n", runErr)
+		fmt.Fprintf(cmd.ErrOrStderr(), "ptah: %s\n", terminalText(runErr.Error()))
 		return exitcode.New(1, runErr)
 	}
 	return nil
@@ -192,7 +192,7 @@ func emitter(cmd *cobra.Command, show traceSetting) func(assistloop.Event) {
 		return nil
 	}
 	return func(event assistloop.Event) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "  %s: %s\n", event.Kind, event.Text)
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s: %s\n", event.Kind, terminalText(event.Text))
 	}
 }
 

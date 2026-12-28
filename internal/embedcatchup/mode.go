@@ -147,3 +147,9 @@ func assessPaused(guarantee *Guarantee, source SourceState) {
 	guarantee.Blockers = append(guarantee.Blockers,
 		"the immutable mode was selected and the source is neither immutable nor paused")
 }
+
+// RecordsChanges reports whether Ptah can capture a watermark and replay
+// subsequent writes. The plan, execution and status must agree on this.
+func (m Mode) RecordsChanges() bool {
+	return m == ModeOutbox
+}

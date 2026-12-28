@@ -11,6 +11,59 @@ import (
 	"ptah.run/internal/schemaexport"
 )
 
+func TestGraphQLReadKeyAndRelations(t *testing.T) {
+	c := qt.New(t)
+	db := exposureSchema()
+	db.Tables = append(db.Tables, schemamodel.Table{Name: "profiles", StructName: "Profile"})
+	db.Fields = append(db.Fields,
+		schemamodel.Field{StructName: "Profile", Name: "account_id", Type: "INTEGER", Primary: true, Nullable: true, Foreign: "users(id)", APIExpose: "read"},
+		schemamodel.Field{StructName: "Profile", Name: "reviewer_id", Type: "INTEGER", Foreign: "users(id)", APIExpose: "write"},
+	)
+	result, err := graphqlrender.Render(db, graphqlrender.Options{Operations: graphqlrender.Operations{ByID: true}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(result.Data), qt.Contains, "user(id: ID!): User")
+	c.Assert(string(result.Data), qt.Contains, "account: User!")
+	c.Assert(string(result.Data), qt.Not(qt.Contains), "reviewer:")
+}
+
+func TestGraphQLWriteOnlyKey(t *testing.T) {
+	c := qt.New(t)
+	db := exposureSchema()
+	db.Fields[0].APIExpose = "write"
+	result, err := graphqlrender.Render(db, graphqlrender.Options{Operations: graphqlrender.Operations{ByID: true, List: true}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(result.Data), qt.Not(qt.Contains), "user(id:")
+}
+
+func TestGraphQLReservedEnumNames(t *testing.T) {
+	for _, name := range []string{"true", "false", "null", "__low"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Post", Name: "posts"}},
+				Fields: []schemamodel.Field{{StructName: "Post", Name: "flag", Type: "TEXT", Enum: []string{"other", name}}},
+			}
+			result, err := graphqlrender.Render(db, graphqlrender.Options{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(result.Data), qt.Contains, "flag: String")
+			c.Assert(result.Diagnostics, qt.HasLen, 1)
+			c.Assert(result.Diagnostics[0].Message, qt.Contains, "enum values are not valid GraphQL enum names")
+		})
+	}
+}
+
+func TestGraphQLReservedFieldPrefix(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Post", Name: "posts"}},
+		Fields: []schemamodel.Field{{StructName: "Post", Name: "__meta", Type: "TEXT"}},
+	}
+	result, err := graphqlrender.Render(db, graphqlrender.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(result.Data), qt.Contains, "field__meta: String")
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+}
+
 func exposureSchema() *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{StructName: "User", Name: "users"}},

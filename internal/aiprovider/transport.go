@@ -63,6 +63,8 @@ type Config struct {
 	MaxRetries int
 	// HTTPClient is the client to use. A nil value builds one from Timeout.
 	HTTPClient *http.Client
+	// OnRetry reports a retry delay before the wait starts.
+	OnRetry func(time.Duration)
 	// Sleep is how a retry waits, injectable so a test does not.
 	Sleep func(context.Context, time.Duration) error
 }
@@ -138,8 +140,8 @@ func (c Config) call(
 	var lastErr error
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
-			if err := c.Sleep(ctx, backoff(attempt, lastErr)); err != nil {
-				return c.wrap(KindTimeout, 0, "waiting to retry: "+err.Error(), err)
+			if err := c.waitToRetry(ctx, attempt, lastErr); err != nil {
+				return err
 			}
 		}
 		err := c.attempt(ctx, method, path, body, auth, out)
@@ -155,6 +157,22 @@ func (c Config) call(
 	return lastErr
 }
 
+const maxRetryDelay = time.Minute
+
+func (c Config) waitToRetry(ctx context.Context, attempt int, lastErr error) error {
+	delay := backoff(attempt, lastErr)
+	if delay > maxRetryDelay {
+		return fmt.Errorf("%w (Retry-After requested %s, maximum wait %s)", lastErr, delay, maxRetryDelay)
+	}
+	if c.OnRetry != nil {
+		c.OnRetry(delay)
+	}
+	if err := c.Sleep(ctx, delay); err != nil {
+		return c.wrap(KindTimeout, 0, "waiting to retry: "+err.Error(), err)
+	}
+	return nil
+}
+
 // backoff is how long to wait before one retry.
 //
 // The provider's own Retry-After wins when it sent one, because a server saying
@@ -165,7 +183,7 @@ func backoff(attempt int, lastErr error) time.Duration {
 	if providerErr, is := errors.AsType[*Error](lastErr); is && providerErr.RetryAfter > 0 {
 		return providerErr.RetryAfter
 	}
-	base := time.Duration(1<<attempt) * 500 * time.Millisecond
+	base := time.Duration(1<<min(attempt, 6)) * 500 * time.Millisecond
 	// #nosec G404 -- jitter spreads retries between processes; it guards nothing
 	// and an unpredictable one would cost a syscall per retry for no property.
 	return base + time.Duration(rand.Int64N(int64(base/2)))
@@ -244,8 +262,8 @@ func (c Config) streamCall(
 	var lastErr error
 	for attempt := 0; attempt <= c.MaxRetries; attempt++ {
 		if attempt > 0 {
-			if err := c.Sleep(ctx, backoff(attempt, lastErr)); err != nil {
-				return c.wrap(KindTimeout, 0, "waiting to retry: "+err.Error(), err)
+			if err := c.waitToRetry(ctx, attempt, lastErr); err != nil {
+				return err
 			}
 		}
 		delivered, err := c.streamAttempt(ctx, method, path, body, auth, consume)
@@ -427,7 +445,8 @@ func classifyBadRequest(message string) ErrorKind {
 		return KindTooLarge
 	case strings.Contains(lower, "tool"), strings.Contains(lower, "function call"):
 		return KindToolsUnsupported
-	case strings.Contains(lower, "model"):
+	case strings.Contains(lower, "model") && (strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "unknown model") || strings.Contains(lower, "does not exist") || strings.Contains(lower, "no such model")):
 		return KindUnknownModel
 	}
 	return KindProvider
@@ -468,7 +487,11 @@ func retryAfter(value string) time.Duration {
 	if value == "" {
 		return 0
 	}
-	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && seconds >= 0 {
+	if seconds, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		const longest = time.Duration(1<<63 - 1)
+		if seconds > uint64(longest/time.Second) {
+			return longest
+		}
 		return time.Duration(seconds) * time.Second
 	}
 	if stamp, err := http.ParseTime(value); err == nil {

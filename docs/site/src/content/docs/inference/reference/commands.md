@@ -160,12 +160,24 @@ prints it and publishes or writes any requested record, then exits with `2`.
 
 | Flag | Meaning |
 | --- | --- |
-| `--current` | Identity of the generation queries read now, when there is one |
+| `--current` | Expected active generation. A different pointer or a missing current generation fails the check |
 | `--publish-evidence` | OCI reference to publish the release record to |
 | `--evidence-file` | Path to write the release record to as JSON |
 | `--plain-http` | Allow an unencrypted connection to a trusted local registry |
 
-This is where a generation change is put on the record. Naming a destination
+The plan resolves tables against the database and reports the measured
+`target.active_generation`. A database without run state has no active
+generation. Release evidence names the measured predecessor in `replaces`.
+If the desired generation is already active, the plan lists no replacement
+or retirement. With `own_table` it plans a separate target. Catch-up and
+index steps depend on the consistency mode and index method.
+
+`--plain-http` applies to one registry host per invocation. You can combine
+that registry with a local `oci-layout://` directory. A release and an
+evidence destination on different registry hosts fail this check before the
+command changes the database.
+
+Naming a destination
 leaves a **release**: what the change proposes — the generation, the document
 that proposed it, what it replaces, and whether it can be rebuilt — addressed by
 its own digest. A verification published later attaches to it with `--attach-to`,
@@ -447,6 +459,7 @@ source table, filter, ordered key fields, and ordered input fields.
 | `--approval` | Path to a plan file signed with `ptah schema approve` |
 | `--allowed-signers` | OpenSSH allowed_signers file listing approvers |
 | `--signer` | Require this principal on a signed plan. Requires `--approval`, including when set through `PTAH_SIGNER` |
+| `--accept-finding` | Accept a blocking finding by its exact summary, subject to policy. Repeat for each finding |
 | `--stabilize-for` | How long the previous generation stays a way back; zero leaves no rollback. Ptah refuses a negative duration before it opens the database. |
 | `--publish-evidence` | OCI reference to publish this run's record to |
 | `--attach-to` | OCI reference of the release this record is about |
@@ -462,10 +475,13 @@ measured and the cutover record that cites it. The citation is a measurement
 digest, so it identifies that report rather than an artifact stamped at some
 other instant.
 
-Both records reach a registry destination as separate artifacts. A single
-`--evidence-file` cannot hold two, so the verification is written beside it with
-`.verification` before the extension — `cutover.json` gives
-`cutover.verification.json` — and the command prints where each one went.
+With `--publish-evidence`, read the cutover at the requested tag and the
+verification at that tag with `.verification` appended. For example, use
+`:prod` and `:prod.verification`. With no tag, use `:latest` and
+`:latest.verification`. The same rule applies to a local OCI layout.
+`--attach-to` keeps both records under the same subject. With
+`--evidence-file cutover.json`, read the verification at
+`cutover.verification.json`.
 
 The verification is published whenever a destination is named, including when
 the source has not moved and it repeats what `verify` already measured. Two

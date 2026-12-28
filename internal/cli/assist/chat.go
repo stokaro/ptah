@@ -185,7 +185,7 @@ func answerOne(
 	talk.begin(request)
 	result, runErr := loop.Run(cmd.Context(), request)
 	if result == nil {
-		fmt.Fprintf(out, "  %s\n\n", runErr)
+		fmt.Fprintf(out, "  %s\n\n", terminalText(runErr.Error()))
 		return
 	}
 	talk.finish(request, result, runErr)
@@ -201,7 +201,7 @@ func answerOne(
 		fmt.Fprintln(out, "")
 	}
 	if runErr != nil {
-		fmt.Fprintf(out, "  %s\n", runErr)
+		fmt.Fprintf(out, "  %s\n", terminalText(runErr.Error()))
 	}
 	fmt.Fprintln(out, "")
 	writeProvenance(out, result)

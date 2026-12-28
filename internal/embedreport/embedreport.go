@@ -15,7 +15,9 @@
 package embedreport
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"strings"
 
 	"ptah.run/internal/embedbackend"
@@ -231,6 +233,14 @@ func planInputs(
 	if err != nil {
 		return embedplan.Inputs{}, err
 	}
+	active, err := planningPointer(ctx, backend, spec, measured)
+	if err != nil {
+		return embedplan.Inputs{}, err
+	}
+	if current != "" && current != active {
+		return embedplan.Inputs{}, fmt.Errorf("--current names %q but the active generation is %q", current, active)
+	}
+	facts.Add(embedplan.MeasuredFact("target.active_generation", cmp.Or(active, "none")))
 	refusals := measured.Refusals
 	// The mode is the specification's and the database decides whether it can
 	// provide it, so the refusal prepare would give is a blocker here first.
@@ -239,13 +249,16 @@ func planInputs(
 	}
 
 	return embedplan.Inputs{
-		Current:              current,
+		Current:              active,
 		Desired:              spec.Identity().Digest,
 		Facts:                facts,
 		SourceExists:         measured.SourceExists,
 		TargetTableExists:    measured.TargetTableExists,
 		VectorIndexBuildable: measured.IndexBuildable,
 		TargetExists:         measured.TargetColumnExists,
+		CreatesTable:         spec.Target.Layout.OwnsTable(),
+		RecordsChanges:       loaded.Mode.RecordsChanges(),
+		HasIndex:             strings.TrimSpace(spec.Target.IndexMethod) != "",
 		SourceMutable:        loaded.Source.Mutable,
 		ConsistencyMode:      string(loaded.Mode),
 		EstimatedRows:        measured.Rows,
@@ -287,7 +300,10 @@ func configuredFacts(loaded embedspec.Loaded) embedplan.Facts {
 	spec := loaded.Spec
 	identity := spec.Identity()
 	facts := embedplan.Facts{
-		embedplan.ConfiguredFact("source.table", spec.Source.Table, "the specification"),
+		embedplan.ConfiguredFact("source.table",
+			embedstore.QualifiedName(spec.Source.Schema, spec.Source.Table), "the specification"),
+		embedplan.ConfiguredFact("target.column",
+			embedstore.QualifiedName(spec.Target.Schema, spec.Target.Table)+"."+spec.Target.Column, "the specification"),
 		embedplan.ConfiguredFact("model.identifier", spec.Model.Identifier, "the specification"),
 		embedplan.ConfiguredFact("model.revision", spec.Model.Revision, "the specification"),
 		embedplan.ConfiguredFact("provider.credential", loaded.Credential,
@@ -357,7 +373,7 @@ func disclosureOf(loaded embedspec.Loaded, rows int64) Disclosure {
 // evidence contract is a decision to take now, not a refusal to meet in an
 // hour.
 func consistencyOf(loaded embedspec.Loaded) string {
-	if !loaded.Source.Mutable {
+	if !loaded.Source.Mutable && !loaded.Mode.RecordsChanges() {
 		return "the source is declared immutable, so no changes have to be accounted for"
 	}
 	switch loaded.Mode {
@@ -471,20 +487,11 @@ func BoundaryText(watermark string, mode embedcatchup.Mode) string {
 		// on the agent surface is the case: it takes a run id and a target, and
 		// a reason invented there would be the defect this replaces.
 		return "none recorded"
-	case recordsABoundary(mode):
+	case mode.RecordsChanges():
 		return "none yet, because catch-up has not run"
 	default:
 		return "none, because the selected consistency mode records no boundary"
 	}
-}
-
-// recordsABoundary reports whether a mode establishes a watermark at all.
-//
-// Only the outbox does. The immutable mode has nothing to catch up on by
-// definition, and dual write is the application's own business -- Ptah reads
-// the writer's reports rather than a change log.
-func recordsABoundary(mode embedcatchup.Mode) bool {
-	return mode == embedcatchup.ModeOutbox
 }
 
 // Specification is what a specification file says on its own.
@@ -558,7 +565,7 @@ func DescribeSpecification(ctx context.Context, loaded embedspec.Loaded) (Specif
 		Disclosure:      disclosureOf(loaded, -1),
 		ConsistencyMode: modeName(loaded.Mode),
 		Consistency:     consistencyOf(loaded),
-		TargetTable:     loaded.Spec.Target.Table,
+		TargetTable:     embedstore.QualifiedName(loaded.Spec.Target.Schema, loaded.Spec.Target.Table),
 		TargetColumn:    objects.Column.Name,
 		TargetType:      objects.Column.Type,
 	}
@@ -567,4 +574,17 @@ func DescribeSpecification(ctx context.Context, loaded embedspec.Loaded) (Specif
 		described.IndexMethod = objects.Index.Type
 	}
 	return described, nil
+}
+
+func planningPointer(
+	ctx context.Context, backend embedbackend.Backend, spec embedgen.Spec, measured embedbackend.Measurement,
+) (string, error) {
+	if measured.NoRunState {
+		return "", nil
+	}
+	target, err := backend.ResolveRelation(ctx, spec.Target.Schema, spec.Target.Table)
+	if err != nil {
+		return "", err
+	}
+	return ActivePointer(ctx, backend.Store(), target.Schema, target.Table)
 }

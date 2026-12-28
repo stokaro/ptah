@@ -159,7 +159,7 @@ func sendRecord(
 // that quietly applied to one of them would be the silent half of this problem
 // rather than the fix.
 func refuseMixedPlainHTTP(options commonOptions, evidence evidenceOptions) error {
-	if !options.spec.plainHTTP || strings.TrimSpace(options.spec.reference) == "" {
+	if options.spec == nil || !options.spec.plainHTTP || strings.TrimSpace(options.spec.reference) == "" {
 		return nil
 	}
 	release := registryHostOf(options.spec.reference)
@@ -167,25 +167,24 @@ func refuseMixedPlainHTTP(options commonOptions, evidence evidenceOptions) error
 	if destination == "" {
 		destination = evidence.attachTo
 	}
-	if host := registryHostOf(destination); host == release {
+	host := registryHostOf(destination)
+	if host == "" || release == "" || host == release {
 		return nil
 	}
 	return fmt.Errorf(
 		"--plain-http is one registry's exception and this run names two: %s for the release "+
 			"and %s for the record; publish the record in a separate command, or reach both "+
 			"over TLS",
-		registryHostOf(options.spec.reference), registryHostOf(destination))
+		release, host)
 }
 
 // registryHostOf is the host an OCI reference addresses, for comparison only.
 //
-// An oci-layout:// directory has no host and compares equal to nothing, which
-// is the right answer: a local directory is not a registry a credential is
-// offered to.
+// A local layout needs no transport exception and has no registry host.
 func registryHostOf(reference string) string {
 	trimmed := strings.TrimSpace(reference)
 	if ociartifact.IsLayoutRef(trimmed) {
-		return trimmed
+		return ""
 	}
 	_, rest, found := strings.Cut(trimmed, "://")
 	if !found {

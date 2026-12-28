@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,47 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/goschematogo"
 )
+
+func TestRenderSQLServerTinyIntRange(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Item", Name: "item"}},
+		Fields: []schemamodel.Field{{StructName: "Item", Name: "amount", Type: "TINYINT"}},
+	}
+	files, err := goschematogo.Render(t.Context(), db, goschematogo.Options{
+		Annotations: builtintest.Annotations(), PackageName: "models", Dialect: "sqlserver",
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	source := string(files[0].Data) + "\nvar _ = []Item{{Amount: 200}, {Amount: 255}}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "item.go", source, 0)
+	c.Assert(err, qt.IsNil)
+	_, err = new(types.Config).Check("models", fset, []*ast.File{file}, nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(source, qt.Contains, "Amount uint8")
+}
+
+func TestRenderMySQLColumnTypes(t *testing.T) {
+	for _, tc := range []struct{ sql, goType string }{
+		{"tinyint(1)", "int8"}, {"tinyint unsigned", "uint8"}, {"smallint unsigned", "uint16"},
+		{"mediumint(8) unsigned", "uint32"}, {"int(11) zerofill", "uint32"}, {"bigint unsigned", "uint64"},
+		{"BIGINT(20) UNSIGNED", "uint64"}, {"double unsigned", "float64"}, {"float unsigned", "float64"},
+		{"tinyblob", "[]byte"}, {"blob", "[]byte"}, {"mediumblob", "[]byte"}, {"longblob", "[]byte"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "Item", Name: "items"}},
+				Fields: []schemamodel.Field{{StructName: "Item", Name: "amount", Type: tc.sql}},
+			}
+			files, err := goschematogo.Render(t.Context(), db, goschematogo.Options{Annotations: builtintest.Annotations(), PackageName: "models", Dialect: "mysql"})
+			c.Assert(err, qt.IsNil)
+			c.Assert(files, qt.HasLen, 1)
+			c.Assert(string(files[0].Data), qt.Contains, "Amount "+tc.goType)
+		})
+	}
+}
 
 func TestRenderPerTableFilesRoundTripThroughParser(t *testing.T) {
 	c := qt.New(t)

@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/protobufrender"
 )
 
 func TestNumberingAdditiveChangeAllocatesAboveTheMaximum(t *testing.T) {
@@ -67,12 +68,42 @@ func TestNumberingRemovedThenReAddedDoesNotReuseTheNumber(t *testing.T) {
 		"message Thing {\n  int64 id = 1;\n  string sku = 3;\n\n  reserved 2;\n}")
 }
 
+func TestEnumRetirementRequiresPolicy(t *testing.T) {
+	c := qt.New(t)
+	baseline := mustRender(c, inlineEnumTable("new", "done"), baseOptions())
+	_, err := protobufrender.Render(t.Context(), inlineEnumTable("new", "complete"), withPrevious(baseline.Data))
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "ThingState")
+	c.Assert(err.Error(), qt.Contains, "THING_STATE_DONE")
+	c.Assert(err.Error(), qt.Contains, "--proto-on-field-removal=reserve")
+}
+
+func TestInlineEnumsInSeparateSchemas(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "A", Name: "users", Schema: "a"}, {StructName: "B", Name: "users", Schema: "b"}},
+		Fields: []schemamodel.Field{
+			{StructName: "A", Name: "status", Type: "VARCHAR(10)", Enum: []string{"x", "y"}},
+			{StructName: "B", Name: "status", Type: "VARCHAR(10)", Enum: []string{"z", "w"}},
+		},
+	}
+	output := mustRenderText(c, db, baseOptions())
+	c.Assert(output, qt.Contains, "AUserStatus status = 1;")
+	c.Assert(output, qt.Contains, "BUserStatus status = 1;")
+	c.Assert(output, qt.Contains, "A_USER_STATUS_X = 1;")
+	c.Assert(output, qt.Contains, "B_USER_STATUS_Z = 1;")
+}
+
 func TestNumberingRemovedEnumValueReservesNumberAndName(t *testing.T) {
 	c := qt.New(t)
 
 	baseline := mustRender(c, inlineEnumTable("new", "done"), baseOptions())
 
-	shrunk := mustRenderText(c, inlineEnumTable("new"), withPrevious(baseline.Data))
+	result := mustRender(c, inlineEnumTable("new"), withRetiredFields(baseline.Data))
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Message, qt.Contains, "THING_STATE_DONE")
+	c.Assert(result.Diagnostics[0].Message, qt.Contains, "ThingState")
+	shrunk := string(result.Data)
 	c.Assert(section(shrunk, "enum ThingState {"), qt.Equals,
 		"enum ThingState {\n"+
 			"  THING_STATE_UNSPECIFIED = 0;\n"+

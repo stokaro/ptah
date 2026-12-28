@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/sqlschema"
 )
@@ -51,8 +52,21 @@ const maxSQLImportDepth = 32
 // searched for anywhere.
 func sqlImportPaths(data []byte) ([]string, error) {
 	var paths []string
-	for index, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
-		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	if !strings.Contains(text, sqlImportMarker) {
+		return nil, nil
+	}
+	scan := lexer.NewLexerWithOptions(text, lexer.Options{NestedBlockComments: true})
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if !token.IsLineComment() {
+			continue
+		}
+		// A trailing comment belongs to the statement on its line.
+		start := strings.LastIndexByte(text[:token.Start], '\n') + 1
+		if strings.TrimSpace(text[start:token.Start]) != "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(token.Value)
 		rest, ok := strings.CutPrefix(trimmed, "--")
 		if !ok {
 			continue
@@ -70,7 +84,7 @@ func sqlImportPaths(data []byte) ([]string, error) {
 		}
 		value = strings.TrimSpace(value)
 		if value == "" {
-			return nil, fmt.Errorf("line %d: %s names no file", index+1, sqlImportMarker)
+			return nil, fmt.Errorf("line %d: %s names no file", strings.Count(text[:token.Start], "\n")+1, sqlImportMarker)
 		}
 		paths = append(paths, value)
 	}

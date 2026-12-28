@@ -679,3 +679,12 @@ func neverAnswering(c *qt.C) *httptest.Server {
 	})
 	return server
 }
+
+func TestEmbeddingRejectsNullComponent(t *testing.T) {
+	c := qt.New(t)
+	provider := endpoint(c, 2, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,null]}]}`))
+	})
+	_, err := provider.Embed(t.Context(), []string{"text"})
+	c.Assert(err, qt.ErrorIs, embedprovider.ErrInvalidResponse)
+}

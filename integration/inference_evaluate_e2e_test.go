@@ -676,6 +676,48 @@ func manyTopicCorpus() string {
 	return document
 }
 
+func TestInferenceEvaluateChunkedKeysLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	db, dbURL := freshChunkableDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_eval_chunks")
+	// Every chunk of article 1 ranks ahead of article 2. A two-row search
+	// sees only the first document even though both documents are relevant.
+	_, err := db.ExecContext(ctx, `UPDATE articles SET body = CASE id
+        WHEN 1 THEN repeat('pricing ', 80)
+        WHEN 2 THEN 'pricing support'
+        ELSE 'billing' END`)
+	c.Assert(err, qt.IsNil)
+	endpoint := httptest.NewServer(http.HandlerFunc(topicEmbeddingsHandler(c)))
+	defer endpoint.Close()
+	path := writeCLISpecChunking(c, endpoint.URL, chunkedTargetTable, chunkBound, chunkOverlap)
+	backfillFor(c, ctx, path, dbURL, "eval-chunks")
+	c.Assert(chunksOfKey(c, ctx, db, 1) > 2, qt.IsTrue)
+
+	spec, err := embedspec.Load(path)
+	c.Assert(err, qt.IsNil)
+	searcher, err := embedpg.NewSearcher(db, spec.Spec)
+	c.Assert(err, qt.IsNil)
+	result, err := searcher.Search(ctx, embedeval.Case{ID: "pricing"}, topicVector("pricing"), 2)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Err, qt.Equals, "")
+	c.Assert(result.Keys, qt.DeepEquals, []string{"1", "2"})
+	c.Assert(result.ExactKeys, qt.DeepEquals, []string{"1", "2"})
+
+	corpus := writeCorpus(c, `
+version: 1
+name: pricing
+default_k: 2
+cases:
+  - id: pricing
+    query: pricing
+    required: ["1", "2"]
+    relevant: {"1": 3, "2": 1}
+`)
+	output := runInference(c, ctx, "evaluate", "--spec", path, "--db-url", dbURL, "--corpus", corpus,
+		"--min-recall", "1.0", "--min-exact-agreement", "1.0")
+	c.Assert(output, qt.Contains, "recall 1.000, MRR 1.000, NDCG 1.000 over 1 cases")
+}
+
 // A pool of one makes each indexed search reuse the preceding exact search's
 // session. Keep nondefault settings so a blanket RESET cannot pass.
 func TestInferenceSearchRestoresPlannerLive(t *testing.T) {

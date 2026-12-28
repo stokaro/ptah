@@ -59,7 +59,11 @@ func TestDescriptors_QueryAgreesWithTheRetiredSwitches(t *testing.T) {
 			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
 				"a different statement with its own source, join condition and match clauses",
 		}, descriptor.Scripts{BatchSeparator: "GO", ClientDelimiters: true}},
-		platform.Oracle: {descriptor.Query{OffsetFetch: true}, descriptor.Scripts{ClientDelimiters: true, TerminatorLine: "/"}},
+		platform.Oracle: {descriptor.Query{
+			OffsetFetch:        true,
+			InsertRowsFromDual: true,
+			ModuloFunction:     true,
+		}, descriptor.Scripts{ClientDelimiters: true, TerminatorLine: "/"}},
 	}
 
 	described := builtindialects.Descriptors()

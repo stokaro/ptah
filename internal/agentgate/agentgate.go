@@ -39,6 +39,7 @@ import (
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
+	"ptah.run/internal/dbtestfiles"
 	"ptah.run/internal/migrationvalidate"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaload"
@@ -46,6 +47,7 @@ import (
 	"ptah.run/internal/sqllint"
 	"ptah.run/migration/dbtest"
 	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 // Gate names. They are stable identifiers a report is keyed by, so a client can
@@ -366,6 +368,17 @@ func (r *Runner) migrationSQL(ctx context.Context, scope *agentworkspace.Scope) 
 		}
 		diagnostics = append(diagnostics, lintDiagnostics(entry.Path, findings)...)
 	}
+	// A valid checksum and valid SQL do not prove the runner can register
+	// the directory. Use its loader so single-file formats keep their rules.
+	if _, err := migrator.NewFSMigrationProvider(scope.Directory().FS(),
+		migrator.WithMigrationDirFormat(r.opts.DirFormat),
+		migrator.WithRepeatableMigrations(),
+		migrator.WithAnyMigrationFormat(),
+	); err != nil {
+		diagnostics = append(diagnostics, Diagnostic{
+			Gate: GateMigrationSQL, Severity: SeverityError, Message: err.Error(),
+		})
+	}
 	return failure(GateMigrationSQL, diagnostics), nil
 }
 
@@ -494,30 +507,37 @@ func schemaProblemMessage(problem schemavalidate.Problem) string {
 	return problem.Object + ": " + problem.Message
 }
 
-// runTests parses every declarative test file.
+// Keep reads under the workspace handle. Parse every file even if an earlier
+// one failed, so a baseline problem cannot hide a new one in the same suite.
 func (r *Runner) runTests(scope *agentworkspace.Scope) (Report, error) {
 	entries, err := scope.List()
 	if err != nil {
 		return Report{}, err
 	}
+	suites := make(map[string]testSuite)
 	diagnostics := make([]Diagnostic, 0)
 	for _, entry := range entries {
-		if !isTestFile(entry.Path) {
+		if !dbtestfiles.IsYAML(entry.Path) && !dbtestfiles.IsAtlas(entry.Path) {
 			continue
 		}
 		content, readErr := scope.ReadFile(entry.Path)
 		if readErr != nil {
 			return Report{}, readErr
 		}
-		cases, parseErr := dbtest.ParseCases(content)
-		if parseErr != nil {
-			diagnostics = append(diagnostics, Diagnostic{
-				Gate: GateTestParse, Severity: SeverityError, Path: entry.Path,
-				Message: parseErr.Error(),
-			})
-			continue
+		dir, name := path.Split(entry.Path)
+		if suites[dir] == nil {
+			suites[dir] = testSuite{
+				dbtest.AtlasTestKindSchema:  make(dbtestfiles.Names),
+				dbtest.AtlasTestKindMigrate: make(dbtestfiles.Names),
+			}
 		}
-		if len(cases) == 0 {
+		count, parseErr := suites[dir].add(filepath.Join(scope.Path(), filepath.FromSlash(dir)), name, content)
+		switch {
+		case parseErr != nil:
+			diagnostics = append(diagnostics, Diagnostic{
+				Gate: GateTestParse, Severity: SeverityError, Path: entry.Path, Message: parseErr.Error(),
+			})
+		case count == 0 && dbtestfiles.IsYAML(name):
 			diagnostics = append(diagnostics, Diagnostic{
 				Gate: GateTestParse, Severity: SeverityWarning, Path: entry.Path,
 				Message: "the file parses and declares no test case",
@@ -527,13 +547,30 @@ func (r *Runner) runTests(scope *agentworkspace.Scope) (Report, error) {
 	return finish([]Result{failure(GateTestParse, diagnostics)}), nil
 }
 
-// isTestFile reports the extensions the declarative test loader reads.
-func isTestFile(name string) bool {
-	switch path.Ext(name) {
-	case ".yaml", ".yml":
-		return true
+// Native cases belong to both test commands. Atlas cases belong only to
+// the command selected by their kind, just as in dbtest.LoadCasesOfKind.
+type testSuite map[dbtest.AtlasTestKind]dbtestfiles.Names
+
+func (s testSuite) add(dir, name string, content []byte) (int, error) {
+	var cases []dbtest.Case
+	var err error
+	if dbtestfiles.IsYAML(name) {
+		cases, err = dbtest.ParseCases(content)
 	}
-	return false
+	for _, kind := range []dbtest.AtlasTestKind{dbtest.AtlasTestKindSchema, dbtest.AtlasTestKindMigrate} {
+		if dbtestfiles.IsAtlas(name) {
+			cases, err = dbtest.ParseAtlasTestCases(content, name, kind, dbtest.WithAtlasTestDir(dir))
+		}
+		if err != nil {
+			return 0, fmt.Errorf("%s: %w", name, err)
+		}
+		for i := range cases {
+			if err := s[kind].Add(cases[i].Name, name); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return len(cases), nil
 }
 
 // schemaLoadErrors keeps the failure of the combined schema. If one file
@@ -571,4 +608,17 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 		diagnostics = append(diagnostics, Diagnostic{Gate: GateSchemaLoad, Severity: SeverityError, Message: combined})
 	}
 	return diagnostics, nil
+}
+
+// SchemaTarget shares the gate's selected release with schema tools. A request
+// for another dialect always uses that dialect's own default capabilities.
+func (r *Runner) SchemaTarget(dialect string) (capability.Capabilities, string) {
+	if r != nil && dialect == r.opts.Dialect {
+		version := r.opts.Version
+		if version == "" {
+			version = "default"
+		}
+		return r.capabilities(), version
+	}
+	return capability.ForDialect(dialect), "default"
 }

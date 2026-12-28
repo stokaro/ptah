@@ -168,6 +168,10 @@ func TestServer_AnswersAGateFailureWithBothTheErrorAndTheAnswer(t *testing.T) {
 			"path":      "1700000200_broken.up.sql",
 			"operation": "create",
 			"content":   "CREATE TABLE ((( ;\n",
+		}, map[string]any{
+			"path":      "1700000200_broken.down.sql",
+			"operation": "create",
+			"content":   "DROP TABLE broken;\n",
 		}},
 	}))
 

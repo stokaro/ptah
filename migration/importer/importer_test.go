@@ -78,6 +78,22 @@ func TestGolangMigrateParseTimestampVersions(t *testing.T) {
 	c.Assert(normalized[1].Version, qt.Equals, int64(20230102030405))
 }
 
+// golang-migrate pairs files by version and direction. Even if the down file
+// sorts first, the up file supplies the label for both directions.
+func TestGolangMigratePairsByVersion(t *testing.T) {
+	c := qt.New(t)
+	parser, err := importer.ParserByName("golang-migrate")
+	c.Assert(err, qt.IsNil)
+	migrations, err := parseMigrations(t, parser, fstest.MapFS{
+		"1_drop.down.sql": {Data: []byte("DROP TABLE t;")},
+		"1_init.up.sql":   {Data: []byte("CREATE TABLE t(id int);")},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(migrations, qt.DeepEquals, []importer.SourceMigration{{
+		Version: 1, Name: "init", UpSQL: "CREATE TABLE t(id int);", DownSQL: "DROP TABLE t;",
+	}})
+}
+
 func TestGolangMigrateParseErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -95,12 +111,12 @@ func TestGolangMigrateParseErrors(t *testing.T) {
 			re:   `.*no golang-migrate migration files.*`,
 		},
 		{
-			name: "mismatched names across directions",
+			name: "two down files with different names",
 			fsys: fstest.MapFS{
-				"1_init.up.sql":    {Data: []byte("SELECT 1;")},
+				"1_init.down.sql":  {Data: []byte("SELECT 1;")},
 				"1_other.down.sql": {Data: []byte("SELECT 2;")},
 			},
-			re: `.*mismatched names.*`,
+			re: `.*has two down files.*`,
 		},
 		{
 			name: "two up files with the same numeric version",

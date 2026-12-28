@@ -242,7 +242,8 @@ func isLeftover(base string, known []string) bool {
 // end in any letter case.
 func isNearMiss(base string, known []string) bool {
 	lower := strings.ToLower(base)
-	if strings.Contains(lower, ".up.") || strings.Contains(lower, ".down.") {
+	if strings.Contains(lower, ".up.") || strings.Contains(lower, ".down.") ||
+		strings.HasSuffix(lower, ".up") || strings.HasSuffix(lower, ".down") {
 		return true
 	}
 	return slices.ContainsFunc(known, func(format string) bool {

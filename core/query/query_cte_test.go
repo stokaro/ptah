@@ -90,15 +90,14 @@ func TestSelectWithAccumulatesInOrder(t *testing.T) {
 			`SELECT "id" FROM "second"`)
 }
 
-func TestSelectWithIgnoresANilSubquery(t *testing.T) {
+func TestSelectWithRefusesANilSubquery(t *testing.T) {
 	c := qt.New(t)
 
-	// The builder returns itself on every call, so a nil here would otherwise
-	// surface as a nil-pointer panic at Build rather than at the call site.
-	stmt := query.Select("id").With("recent", nil).From("posts").Build()
+	// Omitting the CTE would let the query read a real table named recent.
+	stmt := query.Select("id").With("recent", nil).From("recent").Build()
 
 	sql, _, err := query.RenderSelect(stmt, "postgres")
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(sql, qt.Equals, `SELECT "id" FROM "posts"`)
+	c.Assert(err, qt.ErrorMatches, `.*"recent" requires a query`)
+	c.Assert(sql, qt.Equals, "")
 }

@@ -8,7 +8,10 @@ import "ptah.run/internal/embedrun"
 // change to any of their values, still produces vectors that are not comparable
 // to the ones before it. Bump it when the meaning moves, never when a field is
 // added whose zero value preserves the old behaviour.
-const SpecVersion = 1
+// Version 2 uses PostgreSQL text with fixed session settings for input
+// fields and source versions. A vector built from other bytes cannot be
+// reused just because the user supplied the same document.
+const SpecVersion = 2
 
 // ContractVersion is the version of the operation contract an engine executing
 // this specification honours -- batching, checkpointing and write semantics.

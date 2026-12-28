@@ -83,9 +83,9 @@ ptah oci tag "$DIGEST" staging
 ptah oci tag "oci://ghcr.io/acme/app-migrations:staging" production
 ```
 
-Aliases move one at a time. If a later one fails, the ones already applied are
-named, because an operator told only that the command failed still has to go
-and find out which environment now points at the new build.
+Aliases move one at a time. If a later one fails, the error lists the tags
+that already moved. For `ptah oci copy`, this includes the destination tag
+and each successful `--tag` in order. Check that list before you retry.
 
 Crossing a repository boundary is `copy`:
 
@@ -231,7 +231,11 @@ records what the run knows:
 | `io.stokaro.ptah.build-run` | `PTAH_OCI_BUILD_RUN`, else `GITHUB_RUN_ID` |
 | `io.stokaro.ptah.version` | The publishing Ptah's own version |
 
-Read them back with `ptah oci inspect`. A value the command was given always
+If neither revision variable is set, the artifact carries no source revision.
+A verification policy that requires it fails. The commit used to build Ptah
+identifies the publishing tool alone.
+
+Read the annotations with `ptah oci inspect`. A value the command was given always
 wins over one inferred from the environment: the caller knows what it is
 publishing, and the environment only knows what ran.
 

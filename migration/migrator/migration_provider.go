@@ -578,16 +578,17 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 	}
 
 	// Validate that all migrations have both up and down files
-	var incompleteMigrations []int64
-	for version := range migrationsMap {
-		files := foundFiles[version]
-		if !files["up"] || !files["down"] {
-			incompleteMigrations = append(incompleteMigrations, version)
+	var incomplete []string
+	for version := range foundFiles {
+		for _, direction := range []string{"up", "down"} {
+			if !foundFiles[version][direction] {
+				incomplete = append(incomplete, fmt.Sprintf("version %d (missing %s file)", version, direction))
+			}
 		}
 	}
-
-	if len(incompleteMigrations) > 0 {
-		return fmt.Errorf("incomplete migrations found (missing up or down files): %v", incompleteMigrations)
+	if len(incomplete) > 0 {
+		slices.Sort(incomplete)
+		return fmt.Errorf("incomplete migrations found for %s", strings.Join(incomplete, ", "))
 	}
 
 	p.migrations = slices.Collect(maps.Values(migrationsMap))

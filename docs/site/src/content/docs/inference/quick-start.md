@@ -25,7 +25,7 @@ disposition: keep
 
 Build and activate one embedding generation without cloning the Ptah
 repository or sending data to an external model service. The downloadable
-fixture supplies PostgreSQL 17 with pgvector 0.8.6, three source rows, and a
+fixture supplies PostgreSQL 17 with pgvector 1.0.0, three source rows, and a
 deterministic local embeddings API.
 
 The **candidate generation** receives new vectors while the application keeps

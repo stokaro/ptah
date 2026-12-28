@@ -44,8 +44,8 @@ const (
 	RemovalDrop RemovalPolicy = "drop"
 )
 
-// FieldRemovalPolicy controls what happens when a field disappears from the
-// source schema, which retires its number and reserves its name.
+// FieldRemovalPolicy controls removal of a field or enum value from
+// a retained message or enum.
 type FieldRemovalPolicy string
 
 const (
@@ -445,7 +445,7 @@ func (b *builder) buildDesired(db *schemamodel.Database) (desiredShape, error) {
 		}
 		seen := make(map[string]string)
 		for _, f := range tableFields {
-			df, err := b.buildField(table, f, enumIndex)
+			df, err := b.buildField(table, msg.Name, f, enumIndex)
 			if err != nil {
 				return desiredShape{}, err
 			}
@@ -561,7 +561,7 @@ func hasAuthoredProtobufTableName(tables []schemamodel.Table) bool {
 	return false
 }
 
-func (b *builder) buildField(table schemamodel.Table, f schemamodel.Field, enumIndex map[string][]string) (desiredField, error) {
+func (b *builder) buildField(table schemamodel.Table, messageName string, f schemamodel.Field, enumIndex map[string][]string) (desiredField, error) {
 	// An explicit type override the mapping cannot honor is refused rather than
 	// defaulted to string. Here the stake is higher than in the other two
 	// exporters: a wire type is persistent, and a silently defaulted one would
@@ -618,7 +618,7 @@ func (b *builder) buildField(table schemamodel.Table, f schemamodel.Field, enumI
 	elementField.Type = element
 
 	if values, ok := schemaexport.ResolveEnumValues(elementField, enumIndex); ok {
-		enumName, err := b.registerEnum(table, elementField, values)
+		enumName, err := b.registerEnum(table, messageName, elementField, values)
 		if err != nil {
 			return desiredField{}, err
 		}
@@ -660,7 +660,7 @@ func (b *builder) sourceComment(comment string) string {
 // registerEnum creates (or reuses) the Protobuf enum backing an enum column.
 // The keying mirrors internal/graphqlrender so several columns sharing one
 // named Ptah enum produce exactly one Protobuf enum.
-func (b *builder) registerEnum(table schemamodel.Table, f schemamodel.Field, values []string) (string, error) {
+func (b *builder) registerEnum(table schemamodel.Table, messageName string, f schemamodel.Field, values []string) (string, error) {
 	// Mirrors internal/graphqlrender.enumSourceKey exactly. Deliberately does
 	// NOT also test len(f.Enum) == 0: the parser sets BOTH Field.Type and
 	// Field.Enum on the column that DEFINES an enum, so such a test would send
@@ -669,7 +669,7 @@ func (b *builder) registerEnum(table schemamodel.Table, f schemamodel.Field, val
 	// produce the same identifier from different keys and the export would fail
 	// with a spurious "produced by more than one source".
 	named := !mapProtoType(f.Type).Known
-	key := "col:" + table.Name + "." + f.Name
+	key := fmt.Sprintf("col:%q/%q", table.QualifiedName(), f.Name)
 	if named {
 		key = "type:" + f.Type
 	}
@@ -681,7 +681,7 @@ func (b *builder) registerEnum(table schemamodel.Table, f schemamodel.Field, val
 	if named {
 		raw = schemaexport.PascalCase(strings.TrimPrefix(f.Type, "enum_"))
 	} else {
-		raw = schemaexport.TypeName(schemaexport.TableAPIName(table, schemaexport.TargetProtobuf)) + schemaexport.PascalCase(schemaexport.FieldAPIName(f, schemaexport.TargetProtobuf))
+		raw = messageName + schemaexport.PascalCase(schemaexport.FieldAPIName(f, schemaexport.TargetProtobuf))
 	}
 	name, changed := sanitizeIdent(raw)
 	if changed {

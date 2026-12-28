@@ -94,14 +94,7 @@ func (p liquibaseParser) Parse(ctx context.Context, fsys fs.FS) (*ParseResult, e
 	return parseWithContext(ctx, func() (*ParseResult, error) { return p.parse(ctx, fsys) })
 }
 
-func (p liquibaseParser) parse(ctx context.Context, fsys fs.FS) (*ParseResult, error) {
-	result := &ParseResult{}
-	entries, err := topLevelOnly(fsys, p.Name(), result)
-	if err != nil {
-		return nil, err
-	}
-
-	var sqlFiles, changelogFiles []string
+func classifyLiquibaseFiles(fsys fs.FS, entries []fs.DirEntry) (sqlFiles, changelogFiles []string) {
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -113,6 +106,22 @@ func (p liquibaseParser) parse(ctx context.Context, fsys fs.FS) (*ParseResult, e
 			changelogFiles = append(changelogFiles, entry.Name())
 		}
 	}
+	return sqlFiles, changelogFiles
+}
+
+func (p liquibaseParser) parse(ctx context.Context, fsys fs.FS) (*ParseResult, error) {
+	result := &ParseResult{}
+	entries, err := topLevelOnly(fsys, p.Name(), result)
+	if err != nil {
+		return nil, err
+	}
+
+	for i, entry := range result.Declined {
+		if liquibaseChangelogFile(fsys, entry.Path) {
+			result.Declined[i].CarriesSQL = true
+		}
+	}
+	sqlFiles, changelogFiles := classifyLiquibaseFiles(fsys, entries)
 
 	// A changelog (XML/YAML/JSON) defines the real apply order and may include
 	// the SQL files, so mixing the two sources would reorder or duplicate
@@ -223,19 +232,12 @@ func parseLiquibaseFormattedSQL(fileName, content, dbms string) ([]SourceMigrati
 
 	var changesets []SourceMigration
 	var skipped []SkippedChangeset
-	seen := make(map[string]bool) // author:id within this file
+	seen := make(liquibaseIDs)
 	for _, read := range changelog.Changesets {
-		// A marker missing its author:id is still a marker, so it is refused
-		// rather than absorbed as the previous changeset's SQL.
-		author, id, err := parseLiquibaseChangesetID(read.Args, fileName)
-		if err != nil {
+		author, id, _ := liquibaserun.Identity(read.Args)
+		if err := seen.record(author, id, fileName, read.Args); err != nil {
 			return nil, nil, err
 		}
-		key := author + ":" + id
-		if seen[key] {
-			return nil, nil, fmt.Errorf("duplicate liquibase changeset %s in %q", key, fileName)
-		}
-		seen[key] = true
 		current := &liquibaseFormattedChangeSet{
 			liquibaseChangeSet: liquibaseChangeSet{author: author, id: id},
 			rollback:           read.Rollback,
@@ -359,18 +361,23 @@ func liquibaseSkippedNames(skipped []SkippedChangeset) string {
 	return strings.Join(names, "; ")
 }
 
-// parseLiquibaseChangesetID extracts the author and id from a `--changeset`
-// marker's argument ("author:id [attr:value ...]"). Liquibase requires both.
-func parseLiquibaseChangesetID(args, fileName string) (author, id string, err error) {
-	fields := strings.Fields(args) // first token is author:id; trailing tokens are attributes
-	if len(fields) == 0 {
-		return "", "", fmt.Errorf("liquibase changeset marker in %q is missing author:id", fileName)
+// A changeset identity belongs to its file. Check it before filtering by
+// target so the same changelog has one identity rule in every serialization.
+type liquibaseIDs map[[2]string]bool
+
+func (seen liquibaseIDs) record(author, id, file, args string) error {
+	if strings.TrimSpace(author) == "" || strings.TrimSpace(id) == "" {
+		if marker := strings.TrimSpace(args); marker != "" {
+			return fmt.Errorf("liquibase changeset marker %q in %q is missing author:id", marker, file)
+		}
+		return fmt.Errorf("liquibase changeset marker in %q is missing author:id", file)
 	}
-	author, id, ok := strings.Cut(fields[0], ":")
-	if !ok || author == "" || id == "" {
-		return "", "", fmt.Errorf("liquibase changeset marker %q in %q is missing author:id", strings.TrimSpace(args), fileName)
+	key := [2]string{author, id}
+	if seen[key] {
+		return fmt.Errorf("duplicate liquibase changeset %s:%s in %q", author, id, file)
 	}
-	return author, id, nil
+	seen[key] = true
+	return nil
 }
 
 // liquibaseChangesetName builds a Ptah description from a changeset's author and

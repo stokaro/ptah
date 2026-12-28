@@ -16,7 +16,7 @@ overlaps: []
 disposition: keep
 ---
 
-An evaluation corpus is a YAML file of questions and the answers a good
+An evaluation corpus is a single YAML document of questions and the answers a good
 generation returns for them. `ptah inference evaluate --corpus` reads it,
 embeds each query with the generation under test, searches, and reports how
 well the results matched.
@@ -82,12 +82,12 @@ read as grading each required key `1`, because a case naming a right answer is
 naming a right answer. Declaring `relevant` explicitly overrides that, which is
 how an author says one right answer is better than another.
 
-That derivation matters more than it looks. A case contributing no grades
-contributes to no ranked measure at all — which is right for a case that
-expects nothing, and wrong for one that named its answer under `required`. Were
-such a case ungraded, a corpus made entirely of them would score nothing, and
-the mean of nothing is zero: `recall 0.000` for a generation answering every
-query perfectly, and a `--max-recall-drop` gate comparing against it.
+Depth `k` counts distinct source keys. For chunked inputs, each source
+ranks at its best returned chunk. Both normal and exhaustive searches
+request more candidates if duplicate chunks fill the result. NDCG uses the
+best `k` grades for its ideal ranking even when the search returns fewer
+keys. A short result can lower the score and fail `--max-ndcg-regression`.
+Use `--min-recall` to set a recall floor.
 
 ## A complete example
 

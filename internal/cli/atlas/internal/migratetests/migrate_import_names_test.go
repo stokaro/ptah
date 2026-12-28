@@ -117,6 +117,13 @@ func TestCompatMigrateImport_KeepsTheOrderOfTheSource(t *testing.T) {
 		files:     map[string]string{"V1.2__init.sql": create, "V1.5__a.sql": addA, "V1.7__b.sql": addB},
 		wantFiles: []string{"1.2_init.sql", "1.5_a.sql", "1.7_b.sql"},
 	}, {
+		name:      "Flyway multiple repeatables",
+		format:    "flyway",
+		files:     map[string]string{"V1__init.sql": create, "R__b.sql": addB, "R__a.sql": addA},
+		wantFiles: []string{"01_init.sql", "02_a.sql", "03_b.sql"},
+		wantStderr: "warning: Atlas runs files in name order, so these versions have a new spelling:\n" +
+			"  V1__init.sql: 1 is now 01\n",
+	}, {
 		name:   "Flyway baseline and a repeatable",
 		format: "flyway",
 		files: map[string]string{

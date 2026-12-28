@@ -1159,7 +1159,7 @@ table. The names compare without case, because the default collation,
 2714. Under a case-sensitive collation this only passes over a name that was free.
 
 A foreign key nobody named, `fk_<table>_<column>`, passes over a synonym or a security
-policy of its name the plan keeps and takes a hashed suffix, as `fk_t_n_check_c4743e2c`.
+policy of its name the plan keeps and takes a hashed suffix, as `fk_t_n_check_f3860456`.
 The primary key of a table the plan creates takes `<table>_pkey1` past one, as the
 primary key names above say.
 

@@ -65,7 +65,8 @@ ptah inference describe --spec spec.yaml
 
 That reports the generation identity, whether it can be rebuilt, what would
 leave the database, and the objects it would create. It is the check to run
-while writing the file, because every other verb needs a live PostgreSQL.
+while writing the file. `probe` also works without a database. It calls
+the embedding endpoint to check the model response.
 
 Then check it against your database without running anything:
 
@@ -110,6 +111,10 @@ ptah inference backfill --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
 for a corpus large enough that this matters.
 
 ## Then connect your application
+
+For an `outbox` source, schedule `ptah inference catchup` with the same
+specification and run ID for as long as you search this generation. Without
+that job, new rows have no vectors and edits leave stale search results.
 
 There is no cutover step here, because there is no previous generation to switch
 away from. Point your search query at the column and the metric the

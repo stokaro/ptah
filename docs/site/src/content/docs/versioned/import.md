@@ -28,7 +28,9 @@ Liquibase, and dbmate work the same way.
 
 ## Starting state
 
-A golang-migrate directory in which the second migration has no down file:
+Ptah pairs golang-migrate files by numeric version and keeps the name of
+the up file. The down file can have another name. In this example the
+second migration has no down file.
 
 ```text
 db/migrations/

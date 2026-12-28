@@ -8,7 +8,66 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/docsrender"
+	"ptah.run/internal/schemadoc"
 )
+
+func TestMarkdownContentsUseHeadingAnchors(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{Tables: []schemamodel.Table{
+		{Name: "order_items"}, {Name: "Kunden Übersicht"}, {Name: "заказы"},
+	}}
+	result, err := docsrender.Render(db, docsrender.Options{})
+	c.Assert(err, qt.IsNil)
+	for _, tc := range []struct{ name, slug string }{{"order_items", "order_items"}, {"Kunden Übersicht", "kunden-übersicht"}, {"заказы", "заказы"}} {
+		c.Assert(string(result.Data), qt.Contains, "## "+tc.name+"\n")
+		c.Assert(string(result.Data), qt.Contains, "- ["+tc.name+"](#"+tc.slug+")")
+	}
+}
+
+func TestDocumentsDistinguishSchemas(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "users", Schema: "app", StructName: "A"}, {Name: "users", Schema: "audit", StructName: "B"}},
+		Fields: []schemamodel.Field{{StructName: "A", Name: "email", Type: "TEXT"}, {StructName: "B", Name: "happened", Type: "TEXT"}},
+	}
+	md, err := docsrender.Render(db, docsrender.Options{})
+	c.Assert(err, qt.IsNil)
+	page, err := schemadoc.Render(db, schemadoc.Options{})
+	c.Assert(err, qt.IsNil)
+	for _, name := range []string{"app.users", "audit.users"} {
+		c.Assert(string(md.Data), qt.Contains, "## "+name)
+		c.Assert(string(page.Data), qt.Contains, "<h3>"+name+"</h3>")
+		c.Assert(string(page.Data), qt.Contains, `<section id="`+strings.ReplaceAll(name, ".", "-")+`"`)
+		c.Assert(string(page.Data), qt.Contains, ">"+name+"</text>")
+	}
+	for _, field := range []string{"email", "happened"} {
+		c.Assert(strings.Count(string(md.Data), field), qt.Equals, 1)
+		c.Assert(strings.Count(string(page.Data), ">"+field+"</td>"), qt.Equals, 1)
+	}
+}
+
+func TestDocumentsShowTableConstraintsAndExpressions(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables:  []schemamodel.Table{{Name: "orders", StructName: "Order"}, {Name: "users", StructName: "User"}},
+		Fields:  []schemamodel.Field{{StructName: "Order", Name: "gross", Type: "INTEGER", GeneratedExpression: "net + tax"}, {StructName: "User", Name: "id", Type: "INTEGER"}},
+		Indexes: []schemamodel.Index{{Name: "paid", StructName: "Order", Fields: []string{"gross"}, Condition: "paid IS TRUE"}},
+		Constraints: []schemamodel.Constraint{
+			{Name: "fk_p", Table: "orders", Type: "FOREIGN KEY", Columns: []string{"a", "b"}, ForeignTable: "users", ForeignColumns: []string{"id", "no"}, OnDelete: "CASCADE"},
+			{Name: "ck", Table: "orders", Type: "CHECK", CheckExpression: "gross != 0"},
+			{Name: "uq", Table: "orders", Type: "UNIQUE", Columns: []string{"gross", "a"}},
+		},
+	}
+	md, err := docsrender.Render(db, docsrender.Options{})
+	c.Assert(err, qt.IsNil)
+	page, err := schemadoc.Render(db, schemadoc.Options{})
+	c.Assert(err, qt.IsNil)
+	for _, want := range []string{"fk_p FOREIGN KEY (a, b) REFERENCES users (id, no) ON DELETE CASCADE", "ck CHECK (gross != 0)", "uq UNIQUE (gross, a)", "WHERE paid IS TRUE", "GENERATED ALWAYS AS (net + tax)"} {
+		c.Assert(string(md.Data), qt.Contains, want)
+		c.Assert(string(page.Data), qt.Contains, want)
+	}
+	c.Assert(string(page.Data), qt.Contains, `marker-end="url(#a)"`)
+}
 
 func usersSchema() *schemamodel.Database {
 	return &schemamodel.Database{

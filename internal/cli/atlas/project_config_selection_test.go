@@ -31,6 +31,18 @@ func TestCompatCommand_ConfigSelectingSeveralFiles_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{
+			name:    "forwarded comma separated",
+			args:    []string{"migrate", "validate", "--config=file://first.hcl,file://second.hcl"},
+			wantErr: `(?s).*--config names 2 files .*and Ptah reads one.*`,
+		}, {
+			name:    "forwarded repeated hash",
+			args:    []string{"migrate", "hash", "-c", "file://first.hcl", "-c=file://second.hcl"},
+			wantErr: `(?s).*--config was given more than once, and Ptah reads one project file.*`,
+		}, {
+			name:    "forwarded attached short flag",
+			args:    []string{"migrate", "ls", "-cfile://first.hcl", "--config", "file://second.hcl"},
+			wantErr: `(?s).*--config was given more than once, and Ptah reads one project file.*`,
+		}, {
 			name:    "comma separated",
 			args:    []string{"schema", "inspect", "-c", "file://first.hcl,file://second.hcl", "--env", "first"},
 			wantErr: `(?s).*--config names 2 files \(file://first\.hcl, file://second\.hcl\), and Ptah reads one.*`,

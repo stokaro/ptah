@@ -92,10 +92,9 @@ The command refuses to overwrite an existing migration file in the output
 directory, and refuses a directory whose files do not match its ptah.sum.
 
 Every file under the source directory is accounted for: it is converted, or it
-is named on stderr with the reason it was not. An import that declined anything
-is refused before ptah.sum is written, because a checksum over the subset that
-survived would validate clean and leave no trace of the SQL that did not make
-it. Pass --allow-partial to accept the declined set and import the rest. Flyway
+is named on stderr with the reason it was not. A declined SQL file, a golang-migrate
+migration of any extension, or a Liquibase changelog blocks ptah.sum. Other
+files such as a README are reported and do not block the import. Pass --allow-partial to accept the declined set and import the rest. Flyway
 sources are read recursively, which is Flyway's own contract for a location;
 the other tools read only the top level, matching their own readers, and say so
 for each file they leave behind.`,

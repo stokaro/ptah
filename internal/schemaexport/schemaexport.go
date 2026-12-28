@@ -269,9 +269,13 @@ func PascalCase(s string) string {
 func Singularize(s string) string {
 	lower := strings.ToLower(s)
 	switch {
+	case strings.HasSuffix(lower, "us"), strings.HasSuffix(lower, "is"), strings.HasSuffix(lower, "news"):
+		return s
+	case strings.HasSuffix(lower, "movies"), strings.HasSuffix(lower, "cookies"), strings.HasSuffix(lower, "caches"):
+		return s[:len(s)-1]
 	case strings.HasSuffix(lower, "ies") && len(s) > 3:
 		return s[:len(s)-3] + "y"
-	case strings.HasSuffix(lower, "ses"), strings.HasSuffix(lower, "xes"),
+	case strings.HasSuffix(lower, "sses"), strings.HasSuffix(lower, "buses"), strings.HasSuffix(lower, "statuses"), strings.HasSuffix(lower, "xes"),
 		strings.HasSuffix(lower, "zes"), strings.HasSuffix(lower, "ches"),
 		strings.HasSuffix(lower, "shes"):
 		return s[:len(s)-2]

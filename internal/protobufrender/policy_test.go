@@ -192,7 +192,7 @@ func TestNameReuseReleaseForEnumValues(t *testing.T) {
 
 	enumFull := inlineEnumTable("new", "done")
 	enumShrunk := mustRender(c, inlineEnumTable("new"),
-		withPrevious(mustRender(c, enumFull, baseOptions()).Data))
+		withRetiredFields(mustRender(c, enumFull, baseOptions()).Data))
 
 	opts := withPrevious(enumShrunk.Data)
 	opts.OnNameReuse = protobufrender.NameReuseRelease

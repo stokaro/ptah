@@ -52,7 +52,11 @@ func LineComment(text string) string {
 	if text == "" {
 		return "--"
 	}
-	return "-- " + NeutralizeDirectives(CommentText(text))
+	body := NeutralizeDirectives(CommentText(text))
+	if liquibaseDirective.MatchString(body) {
+		return "-- | " + body
+	}
+	return "-- " + body
 }
 
 // directiveWord matches the words that make a comment line an instruction to a
@@ -62,6 +66,10 @@ func LineComment(text string) string {
 // `migrate:up`, `ptah:schema:...`). The readers disagree on where in a comment
 // they look, from the start of the line to anywhere in it, so the match is
 // anywhere and ignores case.
+// Liquibase reads these words only at the start of a line comment. Keep
+// each word intact when the author uses it elsewhere in a sentence.
+var liquibaseDirective = regexp.MustCompile(`(?i)^\s*(?:rollback\b|changeset\b|preconditions|precondition-|ignore(?:lines)?:)`)
+
 var directiveWord = regexp.MustCompile(`(?i)\+ptah|\+goose|(?:atlas|migrate|ptah):`)
 
 // NeutralizeDirectives returns text with every word a directive reader acts on

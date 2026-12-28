@@ -35,6 +35,25 @@ func TestSameStorage(t *testing.T) {
 	}
 }
 
+func TestCollationSelectsCharset(t *testing.T) {
+	for _, test := range []struct{ modifier, charset, collation string }{
+		{"COLLATE utf8_general_ci", "utf8mb3", "utf8_general_ci"},
+		{"COLLATE utf8mb4_bin", "utf8mb4", "utf8mb4_bin"},
+		{"COLLATE binary", "binary", "binary"},
+		{"BINARY", "latin1", "latin1_bin"},
+		{"COLLATE uca1400_ai_ci", "latin1", "uca1400_ai_ci"},
+	} {
+		t.Run(test.modifier, func(t *testing.T) {
+			c := qt.New(t)
+			words := lintscan.Split("ALTER TABLE t MODIFY a VARCHAR(10) "+test.modifier, lintscan.ForDialect("mysql"))[0].Words
+			typ, _, ok := mytype.ParseAt(words, 5, "latin1")
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(typ.Charset, qt.Equals, test.charset)
+			c.Assert(typ.Collate, qt.Equals, test.collation)
+		})
+	}
+}
+
 // An ENUM or SET list reads with its quoting resolved and spells back the way
 // the DDL writes it.
 func TestMemberListAt(t *testing.T) {

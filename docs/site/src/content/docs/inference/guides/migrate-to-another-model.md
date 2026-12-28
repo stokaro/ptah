@@ -53,9 +53,9 @@ generation during the stabilization window.
 ptah inference plan --spec spec-v2.yaml --db-url "$DB" --current <previous-generation>
 ```
 
-`--current` tells the plan which generation queries read now, so it can describe
-the change rather than a fresh build. `ptah inference status` on the previous run
-prints the generation identity to pass.
+The plan reads the active pointer from the database. Use `--current` to
+require that exact generation or omit it to accept the measured value.
+When the desired generation is already active there is nothing to replace.
 
 ## Build it
 
@@ -129,6 +129,10 @@ its own — see [Rollback and retire](../rollback-and-retire/) for what keeping 
 previous generation current actually requires.
 
 ## Then change your application
+
+For `outbox`, schedule `catchup` with the new specification and run ID for
+as long as you search the new generation. Keep the previous schedule too
+while rollback is an option.
 
 The pointer moved; your SQL did not. Deploy the change that reads
 `embedding_v2`, with the operator matching the new metric if it changed.

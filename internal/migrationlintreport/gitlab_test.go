@@ -3,6 +3,7 @@ package migrationlintreport_test
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -178,4 +179,33 @@ func TestValidateFormat_AcceptsGitLab_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	c.Assert(migrationlintreport.ValidateFormat(migrationlintreport.FormatGitLab), qt.IsNil)
+}
+
+func TestLintReportMachinePaths(t *testing.T) {
+	c := qt.New(t)
+	c.Chdir(c.TempDir())
+	const relative = "my mig/1_a b#c%zz.sql"
+	absolute, err := filepath.Abs(relative)
+	c.Assert(err, qt.IsNil)
+	report := migrationlintreport.Report{Findings: []migrationlint.Finding{{
+		Rule: "coverage/routine-body", Severity: migrationlint.SeverityInfo, File: absolute, Line: 2, Message: "body omitted",
+	}}}
+	c.Check(renderGitLab(c, report)[0].Location.Path, qt.Equals, relative)
+	var b bytes.Buffer
+	c.Assert(migrationlintreport.Write(&b, migrationlintreport.FormatGitHubActions, report), qt.IsNil)
+	c.Check(b.String(), qt.Contains, "::notice file=my mig/1_a b#c%25zz.sql,line=2::")
+	b.Reset()
+	c.Assert(migrationlintreport.Write(&b, migrationlintreport.FormatSARIF, report), qt.IsNil)
+	c.Check(b.String(), qt.Contains, "my%20mig/1_a%20b%23c%25zz.sql")
+}
+
+func TestLintReportGitLabFingerprintSurvivesEarlierFindingRemoval(t *testing.T) {
+	c := qt.New(t)
+	first := migrationlint.Finding{Rule: "coverage/routine-body", Severity: migrationlint.SeverityInfo, File: "m/1.sql", Line: 1, Message: "body omitted"}
+	second := first
+	second.Line = 2
+	together := renderGitLab(c, migrationlintreport.Report{Findings: []migrationlint.Finding{first, second, second}})
+	alone := renderGitLab(c, migrationlintreport.Report{Findings: []migrationlint.Finding{second}})
+	c.Assert(together[1].Fingerprint, qt.Equals, alone[0].Fingerprint)
+	c.Assert(together[1].Fingerprint, qt.Not(qt.Equals), together[2].Fingerprint)
 }

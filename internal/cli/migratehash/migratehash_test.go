@@ -63,6 +63,35 @@ func TestHash_AtlasFormatWritesAtlasSum(t *testing.T) {
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
 }
 
+func TestHash_AutoAtlas(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	for _, file := range []string{"20240101000000_a.sql", "20240102000000_b.sql"} {
+		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte("SELECT 1;"), 0o600), qt.IsNil)
+		out, err := execute("--dir", dir)
+		c.Assert(err, qt.IsNil)
+		c.Assert(out, qt.Contains, "atlas.sum")
+		result, err := migratesum.VerifyDir(dir)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.OK(), qt.IsTrue)
+	}
+}
+
+func TestHash_AutoAmbiguous(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	for _, file := range []string{"ptah.sum", "atlas.sum"} {
+		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte("original"), 0o600), qt.IsNil)
+	}
+	_, err := execute("--dir", dir)
+	c.Assert(err, qt.ErrorMatches, ".*both ptah.sum and atlas.sum exist.*")
+	for _, file := range []string{"ptah.sum", "atlas.sum"} {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(data), qt.Equals, "original")
+	}
+}
+
 func TestHash_UpdatesSumFileAfterAddingAMigration(t *testing.T) {
 	c := qt.New(t)
 
