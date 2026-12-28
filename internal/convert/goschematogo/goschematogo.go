@@ -823,7 +823,7 @@ func (ctx *renderContext) fieldIdentifier(field schemamodel.Field, used map[stri
 // gives it for its target, an enum's own type, or else the writer's reading
 // of its type.
 func (ctx *renderContext) goType(field schemamodel.Field, table annotationext.Table) string {
-	base, importPath := sqlTypeToGoType(field.Type), ""
+	base, importPath := sqlTypeToGoType(field.Type, ctx.opts.Dialect), ""
 	if base == "time.Time" {
 		importPath = "time"
 	}
@@ -1221,7 +1221,7 @@ func structTags(field schemamodel.Field, opts Options) string {
 	return " `" + tag + "`"
 }
 
-func sqlTypeToGoType(sqlType string) string {
+func sqlTypeToGoType(sqlType, dialect string) string {
 	normalized := strings.ToLower(strings.TrimSpace(sqlType))
 	// A display width precedes the sign modifiers. ZEROFILL implies UNSIGNED.
 	unsigned := false
@@ -1238,6 +1238,10 @@ func sqlTypeToGoType(sqlType string) string {
 	}
 	if before, _, ok := strings.Cut(normalized, "("); ok {
 		normalized = strings.TrimSpace(before)
+	}
+	if normalized == "tinyint" && !unsigned {
+		engine, _ := platform.Lookup(dialect)
+		unsigned = engine.Conversion.TinyIntUnsigned
 	}
 	if unsigned {
 		switch normalized {

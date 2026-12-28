@@ -286,6 +286,7 @@ END`,
 		// from one database to the next. A description that names neither
 		// creates the key as rich_pkey.
 		Conversion: descriptor.Conversion{
+			TinyIntUnsigned: true,
 			PrimaryKeyNames: true,
 			PortableTypes:   sqlserverPortableTypes(),
 		},

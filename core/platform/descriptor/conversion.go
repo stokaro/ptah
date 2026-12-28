@@ -5,6 +5,9 @@ package descriptor
 // migrations -- read of an engine where engines differ. The zero value
 // gives none of these conventions.
 type Conversion struct {
+	// TinyIntUnsigned means an unmodified TINYINT stores values from 0 to 255.
+	// The Go source writer uses uint8 to represent the full range.
+	TinyIntUnsigned bool `json:"tinyint_unsigned,omitempty"`
 	// PropertyShortcuts reports that a table directive's `engine` attribute
 	// is a platform property of the engine, read without the
 	// platform.<dialect> prefix. A `comment` attribute is the common comment
