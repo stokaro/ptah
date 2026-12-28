@@ -5,16 +5,12 @@ package generator
 // that must stay in.
 
 import (
-	"fmt"
-	"strings"
-
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/concurrentindex"
-	"ptah.run/internal/indexscope"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/planner"
 )
@@ -72,7 +68,7 @@ func concurrentIndexRefsForPolicy(
 		return nil, nil
 	}
 	refs := diff.IndexAdditions()
-	if err := refusePartitionedConcurrentIndexRefs(refs, dbSchema, concurrentIndexCreatePolicy); err != nil {
+	if err := concurrentindex.CheckCreates(diff, nil, dbSchema, info.Dialect); err != nil {
 		return nil, err
 	}
 	return refs, nil
@@ -96,45 +92,6 @@ var (
 		configKey: "diff.concurrent_index.drop",
 	}
 )
-
-// refusePartitionedConcurrentIndexRefs fails generation before any migration
-// file is written when an explicitly requested concurrent index statement names
-// a PostgreSQL partitioned parent.
-//
-// PostgreSQL answers both statements with SQLSTATE 0A000 on relkind 'p'
-// ("cannot create index on partitioned table ... concurrently", "cannot drop
-// partitioned index ... concurrently"), and it answers at execution time -- so
-// without this the plan is written, hashed, and committed, and the failure
-// arrives against a production database instead of against the developer who
-// generated it.
-func refusePartitionedConcurrentIndexRefs(
-	refs []difftypes.IndexRef,
-	dbSchema *catalog.Database,
-	kind concurrentIndexPolicyKind,
-) error {
-	tables := concurrentindex.IndexTableFacts(dbSchema)
-	var offending []string
-	for _, ref := range refs {
-		facts, known := tables.Lookup(ref.TableName)
-		if !known || !facts.Partitioned {
-			continue
-		}
-		offending = append(offending, fmt.Sprintf("%q on %q", ref.Name, ref.TableName))
-	}
-	if len(offending) == 0 {
-		return nil
-	}
-	return fmt.Errorf(
-		"%s requested by %s cannot be generated for partitioned table(s): %s; "+
-			"PostgreSQL refuses a concurrent index statement on a partitioned parent (SQLSTATE 0A000). "+
-			"Unset %s to generate the plain, transactional statement, or manage the index per partition "+
-			"(CREATE INDEX ... ON ONLY the parent, CREATE INDEX CONCURRENTLY on each partition, then ALTER INDEX ... ATTACH PARTITION)",
-		kind.statement,
-		kind.configKey,
-		strings.Join(offending, ", "),
-		kind.configKey,
-	)
-}
 
 // concurrentIndexDropRefsForPolicy resolves which index removals are dropped
 // concurrently in the UP direction. Unlike builds there is no populated-table
@@ -162,26 +119,8 @@ func concurrentIndexDropRefsForPolicy(
 	if !concurrentIndexes(info.Dialect) || !info.Capabilities.Has(capability.DropIndexConcurrently) {
 		return nil, nil
 	}
-	// Match the planner's own redefinition test (indexscope conflict semantics),
-	// not plain struct equality: two refs differing only in identifier case are
-	// the same index on a case-insensitive target, and treating them as distinct
-	// here would route a rebuild's drop into the wrong migration file.
-	additions := indexscope.NewConflictSetWithSemantics(
-		diff.EffectiveIdentifierSemantics(info.Dialect),
-		diff.IndexAdditions(),
-	)
-	constraintBacked := diff.ConstraintBackedIndexRemovalSet()
-	var refs []difftypes.IndexRef
-	for _, ref := range diff.IndexRemovals() {
-		if additions.Contains(ref) {
-			continue
-		}
-		if _, ownedByConstraint := constraintBacked[ref]; ownedByConstraint {
-			continue
-		}
-		refs = append(refs, ref)
-	}
-	if err := refusePartitionedConcurrentIndexRefs(refs, dbSchema, concurrentIndexDropPolicy); err != nil {
+	refs := concurrentindex.StandaloneDrops(diff, dbSchema, info.Dialect)
+	if err := concurrentindex.CheckDrops(refs, diff, dbSchema, info.Dialect); err != nil {
 		return nil, err
 	}
 	return refs, nil

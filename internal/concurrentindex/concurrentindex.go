@@ -17,7 +17,9 @@
 package concurrentindex
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -25,6 +27,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/internal/indexscope"
 )
 
@@ -140,14 +143,14 @@ func DeclaredRefs(
 	if len(declared) == 0 {
 		return nil
 	}
-	tables := IndexTableFacts(dbSchema)
+	tables := planTables(diff, desired, dbSchema, info.Dialect)
 	var refs []difftypes.IndexRef
 	for _, ref := range diff.IndexAdditions() {
 		identity := indexscope.IdentityKeyWithSemantics(identifier.ForDialect(info.Dialect), ref)
 		if _, asked := declared[identity]; !asked {
 			continue
 		}
-		if facts, known := tables.Lookup(ref.TableName); known && facts.Partitioned {
+		if facts, known := tables.lookup(ref.TableName); known && facts.Partitioned {
 			continue
 		}
 		refs = append(refs, ref)
@@ -201,4 +204,125 @@ func MergeRefs(first, second []difftypes.IndexRef) []difftypes.IndexRef {
 		merged = append(merged, ref)
 	}
 	return merged
+}
+
+// planTableIndex also resolves a connection's default schema. The reader
+// omits its qualifier, while a declaration can spell it out.
+type planTableIndex struct {
+	catalog   TableIndex
+	semantics identifier.Semantics
+	parents   map[string]bool
+}
+
+func planTables(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, dialect string) planTableIndex {
+	idx := planTableIndex{catalog: IndexTableFacts(current), semantics: diff.EffectiveIdentifierSemantics(dialect), parents: make(map[string]bool)}
+	key := idx.semantics.QualifiedTableIdentityKey
+	if current != nil {
+		for _, table := range current.Tables {
+			if table.Partitioned {
+				idx.parents[key(table.QualifiedName())] = true
+			}
+		}
+	}
+	// A parent created by this plan has no catalog entry.
+	if desired != nil {
+		for _, table := range desired.Tables {
+			if _, present, _ := table.Facets.Get(pgtable.PartitionKind); present {
+				idx.parents[key(table.QualifiedName())] = true
+			}
+		}
+	}
+	return idx
+}
+
+func (idx planTableIndex) lookup(name string) (TableFacts, bool) {
+	if idx.parents[idx.semantics.QualifiedTableIdentityKey(name)] {
+		return TableFacts{Partitioned: true}, true
+	}
+	return idx.catalog.Lookup(name)
+}
+
+// CheckCreates refuses explicit concurrent builds on partitioned parents
+// before applying the plan or publishing a migration.
+func CheckCreates(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, dialect string) error {
+	refs, err := OrderedBuilds(diff, desired, dialect, diff.IndexAdditions(), Requested)
+	if err != nil {
+		return err
+	}
+	return planTables(diff, desired, current, dialect).checkParents(refs, "CREATE INDEX CONCURRENTLY", "diff.concurrent_index.create")
+}
+
+// CheckDrops checks only the removals that take the concurrent form.
+func CheckDrops(refs []difftypes.IndexRef, diff *difftypes.SchemaDiff, current *catalog.Database, dialect string) error {
+	return planTables(diff, nil, current, dialect).checkParents(refs, "DROP INDEX CONCURRENTLY", "diff.concurrent_index.drop")
+}
+
+// Policy selects the operator's requests for concurrent statements.
+type Policy struct {
+	Create bool
+	Drop   bool
+}
+
+// Resolve checks explicit requests and selects the standalone concurrent drops.
+func (p Policy) Resolve(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, dialect string) ([]difftypes.IndexRef, error) {
+	if p.Create {
+		if err := CheckCreates(diff, desired, current, dialect); err != nil {
+			return nil, err
+		}
+	}
+	if !p.Drop {
+		return nil, nil
+	}
+	refs := StandaloneDrops(diff, current, dialect)
+	return refs, CheckDrops(refs, diff, current, dialect)
+}
+
+// StandaloneDrops excludes index replacements and removals owned by constraints.
+func StandaloneDrops(diff *difftypes.SchemaDiff, current *catalog.Database, dialect string) []difftypes.IndexRef {
+	// Match the planner's own redefinition test (indexscope conflict semantics),
+	// not plain struct equality: two refs differing only in identifier case are
+	// the same index on a case-insensitive target, and treating them as distinct
+	// here would route a rebuild's drop into the wrong migration file.
+	additions := indexscope.NewConflictSetWithSemantics(
+		diff.EffectiveIdentifierSemantics(dialect),
+		diff.IndexAdditions(),
+	)
+	constraintBacked := diff.ConstraintBackedIndexRemovalSet()
+	removed := removedIndexOwners(diff, current, dialect)
+	var refs []difftypes.IndexRef
+	for _, ref := range diff.IndexRemovals() {
+		if additions.Contains(ref) || removed(ref) {
+			continue
+		}
+		if _, ownedByConstraint := constraintBacked[ref]; ownedByConstraint {
+			continue
+		}
+		refs = append(refs, ref)
+	}
+
+	return refs
+}
+
+func (idx planTableIndex) checkParents(refs []difftypes.IndexRef, statement, configKey string) error {
+	var offending []string
+	for _, ref := range refs {
+		facts, known := idx.lookup(ref.TableName)
+		if !known || !facts.Partitioned {
+			continue
+		}
+		offending = append(offending, fmt.Sprintf("%q on %q", ref.Name, ref.TableName))
+	}
+	if len(offending) == 0 {
+		return nil
+	}
+	return fmt.Errorf(
+		"%s requested by %s cannot be generated for partitioned table(s): %s; "+
+			"PostgreSQL refuses a concurrent index statement on a partitioned parent (SQLSTATE 0A000). "+
+			"Unset %s to generate the plain, transactional statement, or manage the index per partition "+
+			"(CREATE INDEX ... ON ONLY the parent, CREATE INDEX CONCURRENTLY on each partition, then ALTER INDEX ... ATTACH PARTITION)",
+		statement,
+		configKey,
+		strings.Join(offending, ", "),
+		configKey,
+	)
 }

@@ -250,7 +250,7 @@ func GrantsWithOptions(
 	databaseGrantMapForAdditions, databaseGrantMapForRemovals := read.maps()
 
 	planGrantAdditions(generatedGrantMap, databaseGrantMapForAdditions, managedRoles,
-		takenOptions{revoked: revokedGrants, options: revokedOptions}, lists, diff)
+		takenOptions{revoked: revokedGrants, options: revokedOptions, described: read.coverage.Desired}, lists, diff)
 	diff.GrantsAdded = append(diff.GrantsAdded, ownerPrivilegesToGrantBack(options.DesiredRead, database, sequences, semantics)...)
 	if options.DesiredRead == nil {
 		diff.UnmanagedOwnerPrivileges = unmanagedOwnerPrivileges(desired, database, generatedGrantMap, revokedGrants, lists, sequences, semantics)
@@ -613,7 +613,7 @@ func (read grantRead) removes(grant catalog.Grant, ref difftypes.GrantRef, targe
 	if read.revoked.covers(targetKey) {
 		return true
 	}
-	return ref.Column != "" && read.lists.declared(targetKey, read.respellings)
+	return ref.Column != "" && grantRemovalPlanned(read.coverage, grant) && read.lists.declared(targetKey, read.respellings)
 }
 
 // publicExecuteByDefault reports whether the grant ref is PUBLIC's EXECUTE on a
@@ -762,7 +762,8 @@ func planGrantAdditions(
 		if ref.WithOption && slices.ContainsFunc(held, func(held difftypes.GrantRef) bool { return !held.WithOption }) {
 			diff.GrantOptionsAdded = append(diff.GrantOptionsAdded, ref)
 		}
-		if ref.WithOption || (!managedRoles[key.role] && !taken.covers(key)) {
+		implicit := managedRoles[key.role] && taken.described.Describes(coverage.Grant, ref.Role)
+		if ref.WithOption || (!implicit && !taken.covers(key)) {
 			continue
 		}
 		for _, databaseRef := range lists.optionRows(key, held, database) {
@@ -970,11 +971,12 @@ func (r revokedIdentities) covers(key grantIdentity) bool {
 // takenOptions says where the desired schema takes a grant option the
 // database holds from a role it does not manage: where it revokes the
 // privilege, and where it revokes the option alone
-// ([schemamodel.Grant.GrantOptionRevoked]). For a managed role every option the
-// schema does not declare is taken anyway.
+// ([schemamodel.Grant.GrantOptionRevoked]). A managed role also loses
+// omitted options when the declaration describes its grants.
 type takenOptions struct {
-	revoked revokedIdentities
-	options map[grantIdentity]bool
+	described coverage.Set
+	revoked   revokedIdentities
+	options   map[grantIdentity]bool
 }
 
 // covers reports whether the desired schema takes the option on the privilege
@@ -1309,6 +1311,9 @@ func preferForeignGrantor(previous, next difftypes.GrantRef, connectedRole strin
 // state does not describe, or is that schema. A grant on the database itself
 // lives in no schema.
 func grantRemovalPlanned(cov Coverage, grant catalog.Grant) bool {
+	if !cov.Desired.Describes(coverage.Grant, grant.Role) {
+		return false
+	}
 	switch strings.ToUpper(strings.TrimSpace(grant.ObjectType)) {
 	case grantObjectTypeDatabase:
 		return true

@@ -8,7 +8,9 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/internal/concurrentindex"
 )
 
@@ -146,4 +148,72 @@ func TestMergeRefs_IsAUnionKeepingFirstOrder(t *testing.T) {
 
 	c.Assert(concurrentindex.MergeRefs([]difftypes.IndexRef{a}, []difftypes.IndexRef{b, a}), qt.DeepEquals,
 		[]difftypes.IndexRef{a, b})
+}
+
+func TestDeclaredRefs_NewPartitionedParent(t *testing.T) {
+	c := qt.New(t)
+	desired := desiredWithConcurrentIndex(true)
+	partition, err := desired.Tables[0].Facets.With(&pgtable.DesiredPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Name: "a"}}})
+	c.Assert(err, qt.IsNil)
+	desired.Tables[0].Facets = partition
+	c.Assert(concurrentindex.DeclaredRefs(diffAddingIndex(), desired, nil, postgresInfo()), qt.HasLen, 0)
+}
+
+func TestDeclaredRefs_ParentOnSearchPath(t *testing.T) {
+	for _, test := range []struct {
+		schema string
+		want   int
+	}{{"app", 0}, {"other", 1}} {
+		t.Run(test.schema, func(t *testing.T) {
+			c := qt.New(t)
+			desired := desiredWithConcurrentIndex(true)
+			desired.Tables[0].Schema = test.schema
+			current := &catalog.Database{Tables: []catalog.Table{{Name: "widget", Partitioned: true}}}
+			diff := diffAddingIndex()
+			semantics := identifier.ForDialect("postgres")
+			semantics.DefaultSchema = "app"
+			diff.IdentifierSemantics = &semantics
+			diff.IndexesAdded[0].TableName = test.schema + ".widget"
+			c.Assert(concurrentindex.DeclaredRefs(diff, desired, current, postgresInfo()), qt.HasLen, test.want)
+		})
+	}
+}
+
+func TestPolicy_RefusesPartitionedParents(t *testing.T) {
+	current := &catalog.Database{Tables: []catalog.Table{{Name: "widget", Partitioned: true}}}
+	diff := diffAddingIndex()
+	drop := &difftypes.SchemaDiff{IndexesRemoved: diff.IndexAdditions()}
+	for _, test := range []struct {
+		name string
+		diff *difftypes.SchemaDiff
+		want string
+	}{
+		{"create", diff, "CREATE INDEX CONCURRENTLY requested by diff.concurrent_index.create"},
+		{"drop", drop, "DROP INDEX CONCURRENTLY requested by diff.concurrent_index.drop"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := (concurrentindex.Policy{Create: true, Drop: true}).Resolve(test.diff, nil, current, "postgres")
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, test.want)
+			c.Assert(err.Error(), qt.Contains, `"idx_widget_a" on "widget"`)
+		})
+	}
+}
+
+func TestPolicy_KeepsIndexWithRemovedTableOrColumn(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{Indexes: []catalog.Index{
+		{Name: "t_a", TableName: "t", Columns: []string{"a"}},
+		{Name: "t_b", TableName: "t", Columns: []string{"b"}},
+		{Name: "o_a", TableName: "o", Columns: []string{"a"}},
+	}}
+	diff := &difftypes.SchemaDiff{
+		IndexesRemoved: []difftypes.IndexRef{{TableName: "t", Name: "t_a"}, {TableName: "t", Name: "t_b"}, {TableName: "o", Name: "o_a"}},
+		TablesRemoved:  difftypes.TableRemovals{{Name: "o"}},
+		TablesModified: []difftypes.TableDiff{{TableName: "t", ColumnsRemoved: difftypes.ColumnChanges{{Name: "b"}}}},
+	}
+	drops, err := (concurrentindex.Policy{Drop: true}).Resolve(diff, nil, current, "postgres")
+	c.Assert(err, qt.IsNil)
+	c.Assert(drops, qt.DeepEquals, []difftypes.IndexRef{{TableName: "t", Name: "t_a"}})
 }

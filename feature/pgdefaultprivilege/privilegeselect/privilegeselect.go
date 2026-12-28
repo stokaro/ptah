@@ -6,11 +6,11 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/pgprivilege"
 )
 
 // Service describes captured default privileges without catalog I/O. Its zero
@@ -106,8 +106,7 @@ func describe(subject selectext.ScopeSubject) (selectext.SubjectScope, error) {
 func namedRoles(names ...string) []string {
 	var roles []string
 	for _, name := range names {
-		switch strings.ToUpper(name) {
-		case "", "PUBLIC", "CURRENT_ROLE", "CURRENT_USER", "SESSION_USER":
+		if name == "" || pgprivilege.RoleKeyword(name) {
 			continue
 		}
 		roles = append(roles, name)

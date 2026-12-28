@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/routineargs"
 )
 
 // WithoutStartingPoint returns current, a read of a dev database the caller
@@ -60,7 +61,14 @@ func WithoutKeptState(ctx context.Context, current, env, declared *catalog.Datab
 	filtered.Sequences = subtract(current.Sequences, env.Sequences, declared.Sequences,
 		func(v catalog.Sequence) string { return q(v.Schema, v.Name) })
 	filtered.Functions = subtract(current.Functions, env.Functions, declared.Functions,
-		func(v catalog.Function) string { return q(v.Schema, v.Name) })
+		func(v catalog.Function) string {
+			kind := strings.ToUpper(v.Kind)
+			if kind == "" {
+				kind = "FUNCTION"
+			}
+			// A replay can add an overload of a function the image owns.
+			return q(v.Schema, v.Name) + "\x00" + kind + "\x00" + routineargs.Signature(v.Signature())
+		})
 	filtered.Enums = subtract(current.Enums, env.Enums, declared.Enums,
 		func(v catalog.Enum) string { return q(v.Schema, v.Name) })
 	filtered.Indexes = subtract(current.Indexes, env.Indexes, declared.Indexes,

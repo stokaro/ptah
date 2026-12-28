@@ -279,6 +279,11 @@ func planPartitionMove(request featureplan.Request, record schemaext.ChangeRecor
 	membership := table.Subject
 	membership.Kind = objectidentity.Kind(PartitionMemberKind)
 	var steps []plangraph.Step[featureplan.Operation]
+	// If ATTACH fails, rolling back DETACH keeps the rows visible through the parent.
+	transaction := plangraph.TransactionAllowed
+	if change.Before != nil && change.After != nil {
+		transaction = plangraph.TransactionRequired
+	}
 	add := func(step string, parent objectidentity.ID, placement plangraph.Placement) {
 		operation := &MovePartition{Change: *change.Copy(), Step: step}
 		steps = append(steps, plangraph.Step[featureplan.Operation]{
@@ -286,7 +291,7 @@ func planPartitionMove(request featureplan.Request, record schemaext.ChangeRecor
 			Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: table.Subject, Payload: operation},
 			Effects: []plangraph.Effect{{Subject: parent, Action: plangraph.Read}, {Subject: table.Subject, Action: plangraph.Read},
 				{Subject: membership, Action: plangraph.Alter}},
-			Transaction: plangraph.TransactionAllowed, Impact: operation.Effect(), Placement: placement,
+			Transaction: transaction, Impact: operation.Effect(), Placement: placement,
 		})
 	}
 	if change.Before != nil {

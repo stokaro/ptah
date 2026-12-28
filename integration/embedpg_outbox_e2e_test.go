@@ -90,6 +90,7 @@ func TestEmbedPGOutboxE2E(t *testing.T) {
 	assertPruningRemovesOnlyWhatIsBehindTheCursor(c, ctx, store, outbox)
 	assertAPageCutInsideATransactionResumesInsideIt(c, ctx, db, outbox)
 	assertHalfAnInstallationIsNotInstalled(c, ctx, db, outbox)
+	assertApplicationWriterCapturesChanges(c, ctx, db, outbox)
 }
 
 // assertAFailedReinstallKeepsTheLiveCapture forces a late installation error.
@@ -581,4 +582,31 @@ func versionsOf(events []embedcatchup.Event) []string {
 		versions = append(versions, event.Version)
 	}
 	return versions
+}
+
+// A writer has DML rights on the source alone. Roll back the role together
+// with its grants and writes so the fixture leaves no cluster-wide objects.
+func assertApplicationWriterCapturesChanges(c *qt.C, ctx context.Context, db *sql.DB, outbox *embedpg.Outbox) {
+	c.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	c.Assert(err, qt.IsNil)
+	defer tx.Rollback()
+	role := fmt.Sprintf("ptah_outbox_writer_%d", time.Now().UnixNano())
+	_, err = tx.ExecContext(ctx, "CREATE ROLE "+role+" NOLOGIN")
+	c.Assert(err, qt.IsNil)
+	_, err = tx.ExecContext(ctx, "GRANT SELECT, INSERT, UPDATE, DELETE ON public.articles TO "+role)
+	c.Assert(err, qt.IsNil)
+	_, err = tx.ExecContext(ctx, "SET LOCAL ROLE "+role)
+	c.Assert(err, qt.IsNil)
+	_, err = tx.ExecContext(ctx, `SET LOCAL search_path=pg_catalog;
+		INSERT INTO public.articles(id,title,updated_at) VALUES (812345,'first','v1');
+		UPDATE public.articles SET title='second' WHERE id=812345;
+		DELETE FROM public.articles WHERE id=812345`)
+	c.Assert(err, qt.IsNil)
+	_, err = tx.ExecContext(ctx, "RESET ROLE")
+	c.Assert(err, qt.IsNil)
+	var events int
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM public."`+outbox.TableName()+`" WHERE xact=pg_current_xact_id()::text::bigint`).Scan(&events)
+	c.Assert(err, qt.IsNil)
+	c.Assert(events, qt.Equals, 3)
 }

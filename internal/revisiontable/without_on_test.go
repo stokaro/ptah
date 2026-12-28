@@ -121,3 +121,15 @@ func TestSQLName(t *testing.T) {
 		})
 	}
 }
+
+func TestWithoutTablesLeavesGrantsAndRemovesAttachedTriggers(t *testing.T) {
+	c := qt.New(t)
+	schema := &catalog.Database{
+		Triggers: []catalog.Trigger{{Table: "schema_migrations", Name: "audit"}, {Table: "users", Name: "business"}},
+		Grants:   []catalog.Grant{{}},
+	}
+	got := revisiontable.WithoutTables(schema, revisiontable.IsNative)
+	c.Assert(got.Triggers, qt.DeepEquals, schema.Triggers[1:])
+	c.Assert(got.Grants, qt.DeepEquals, schema.Grants)
+	c.Assert(schema.Triggers, qt.HasLen, 2)
+}

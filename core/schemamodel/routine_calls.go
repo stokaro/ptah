@@ -3,15 +3,13 @@ package schemamodel
 import (
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/lexer"
 )
 
-// bodyCode returns a routine body's code with every string literal, quoted
-// name and comment replaced by a space, once for each way the body may be
-// read. [buildFunctionDependencies] looks for calls in the code alone, so a
-// routine that names another only inside a string or a comment does not
-// depend on it. Read as a call, such a name can close a cycle with a real
-// call the other way, and the cycle sends the callee after its caller.
+// scanCalls visits names followed by an opening parenthesis in SQL code.
+// Whitespace and comments can separate a name from the parenthesis.
+// Quoted identifiers keep their case and strings never contribute calls.
 //
 // The model does not say which engine a routine is for, so the body is read
 // the way the PostgreSQL family, the MySQL family, Oracle and SQL Server read
@@ -28,43 +26,68 @@ import (
 // string of a PostgreSQL body is code, and the union would count each name in
 // it as a call. The cost falls on a body that writes a name as $word$: the
 // text up to the next $word$ is read as a string.
-func bodyCode(body string) []string {
-	return []string{
-		codeOnly(body, postgresQuoting),
-		codeOnly(body, withDollarStrings(mysqlQuoting)),
-		codeOnly(body, withDollarStrings(oracleQuoting)),
-		codeOnly(body, sqlServerQuoting),
+func scanCalls(text string, visit func(string)) {
+	if !strings.Contains(text, "(") {
+		return
+	}
+	for _, options := range []lexer.Options{postgresQuoting, withDollarStrings(mysqlQuoting), withDollarStrings(oracleQuoting), sqlServerQuoting} {
+		scanCallTokens(text, options, visit)
 	}
 }
 
 // withDollarStrings is options with dollar-quoted strings read as strings;
-// see [bodyCode].
+// see [scanCalls].
 func withDollarStrings(options lexer.Options) lexer.Options {
 	options.DollarNames = false
 	return options
 }
 
-// codeOnly is body read with options, with each string and comment token
-// replaced by one space. The space keeps the words on either side of the
-// token apart.
-func codeOnly(body string, options lexer.Options) string {
-	scanner := lexer.NewLexerWithOptions(body, options)
-	var code strings.Builder
-	code.Grow(len(body))
+func scanCallTokens(text string, options lexer.Options, visit func(string)) {
+	scanner := lexer.NewLexerWithOptions(text, options)
+	var schema, name string
 	for {
 		token := scanner.NextToken()
 		switch token.Type {
 		case lexer.TokenEOF:
-			return code.String()
-		case lexer.TokenString, lexer.TokenComment:
-			code.WriteByte(' ')
+			return
+		case lexer.TokenComment, lexer.TokenWhitespace:
+			continue
+		}
+		switch token.Value {
+		case ".":
+			schema, name = name, ""
+		case "(":
+			if name != "" {
+				if schema != "" {
+					name = schema + "." + name
+				}
+				visit(name)
+			}
+			schema, name = "", ""
 		default:
-			code.WriteString(token.Value)
+			if name != "" {
+				schema = ""
+			}
+			name = callIdentifier(token)
+			if name == "" {
+				schema = ""
+			}
 		}
 	}
 }
 
-// mysqlQuoting is how [bodyCode] reads a body the MySQL way: standard strings
+func callIdentifier(token lexer.Token) string {
+	if token.Type == lexer.TokenIdentifier {
+		return identifier.ComparisonASCIIInsensitive.IdentityKey(token.Value)
+	}
+	value := token.Value
+	if token.Type == lexer.TokenString && len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		return strings.ReplaceAll(value[1:len(value)-1], `""`, `"`)
+	}
+	return ""
+}
+
+// mysqlQuoting is how [scanCalls] reads a body the MySQL way: standard strings
 // in which a backslash escapes the next character, # and -- line comments, and
 // executable /*! comments, whose text the server runs. It is the lexer mode
 // internal/dialectlexer gives MySQL, and a test pins the two together.
@@ -83,7 +106,7 @@ var mysqlQuoting = lexer.Options{
 	NonASCIINames:                  true,
 }
 
-// oracleQuoting is how [bodyCode] reads a body the Oracle way: standard
+// oracleQuoting is how [scanCalls] reads a body the Oracle way: standard
 // strings, -- line comments, q'[...]' strings with a delimiter of the
 // author's choosing, and $ and # as name characters, so a call to a#b is one
 // name. It is the lexer mode internal/dialectlexer gives Oracle, and a test
@@ -96,7 +119,7 @@ var oracleQuoting = lexer.Options{
 	NameChars:            "$#",
 }
 
-// sqlServerQuoting is how [bodyCode] reads a body the SQL Server way: standard
+// sqlServerQuoting is how [scanCalls] reads a body the SQL Server way: standard
 // strings, [bracketed] names, -- line comments with no # comment, and nested
 // block comments. It is the lexer mode internal/dialectlexer gives SQL Server,
 // and a test pins the two together.

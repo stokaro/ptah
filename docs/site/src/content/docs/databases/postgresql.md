@@ -1349,6 +1349,10 @@ so the next insert does not collide with a row. A `SERIAL` column and an identit
 generated `BY DEFAULT` compare equal: each draws from a sequence and takes a value
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
+On PostgreSQL an existing identity takes `SET` clauses for a changed increment,
+minimum, maximum, cache, cycle or start. `SET START WITH` sets the value for a
+future `RESTART`. It leaves the current counter in place.
+
 When replacing `SERIAL` with an identity, Ptah drops the old sequence for
 that schema, table and column before it sets the new counter.
 
@@ -1537,7 +1541,9 @@ ALTER TABLE "public"."events" ATTACH PARTITION "public"."e1" FOR VALUES FROM ('2
 ```
 
 The table keeps its rows. Both statements run in the plan's transaction, so a move
-that fails leaves the tree as it was. `DETACH ... CONCURRENTLY` cannot run in a
+that fails leaves the tree as it was. With `--tx-mode none`, Ptah refuses a move
+that needs both statements before running either. A single attachment or detachment
+can run in either mode. `DETACH ... CONCURRENTLY` cannot run in a
 transaction, and Ptah does not write it. Every detachment of a plan runs before every
 attachment, so two partitions can trade bounds. A detachment runs before the table's
 other changes, which a partition refuses, and an attachment runs after them.
@@ -1617,6 +1623,11 @@ and that the run leaves out stops the drop at the server's error.
 
 ## Function changes
 
+Ptah creates a function before routines that call it in their bodies or
+parameter defaults. It recognizes calls with quoted names and unqualified
+calls to a function declared with its schema. A name inside a string or
+comment does not establish a dependency.
+
 A function the database does not have yet is planned as `CREATE FUNCTION`, and
 a new procedure as `CREATE PROCEDURE`, so a plan says whether it creates a
 routine or replaces one. If a routine of that name and those argument types
@@ -1647,6 +1658,10 @@ stored as its value, so `SET app.retries = 002` compares equal to the stored
 its digits without a plus sign: `0.50`, `1E+03` and `002147483648` stay as
 written, and `+1.5` is `1.5`. A quoted value is a string and is compared as
 written.
+
+The reader records disabled triggers. Ptah refuses a replacement that would
+change the disabled status. A constraint trigger or a trigger set to `ENABLE
+REPLICA` or `ENABLE ALWAYS` stops the read with its name and firing mode.
 
 A trigger that runs a function declared on its own is read with the function's
 name, and with its schema when that is not the schema the read resolves names
@@ -2585,6 +2600,13 @@ own, `REFRESH EVERY|AFTER`, is engine-native DDL and is managed — see
 
 ## Roles and grants
 
+In SQL files, `TO public` and `TO PUBLIC` grant access to every role.
+`TO "Public"` names one role. The same distinction applies to default
+privileges. A table grant to `CURRENT_USER` names the role that runs the
+statement. `"current_user"` names a specific role. Ptah refuses quoted names
+that match the exact uppercase spelling of a role keyword, such as `"PUBLIC"`,
+because the grant model cannot distinguish them from the keyword.
+
 `//ptah:schema:role` and `//ptah:schema:grant` declare roles and their
 privileges next to your entities. Ptah emits `CREATE ROLE` for new roles,
 `ALTER ROLE` for attribute changes, and `GRANT`/`REVOKE` as declared grants
@@ -2705,6 +2727,10 @@ other row, to converge.
 CockroachDB and YugabyteDB refuse a declared membership.
 
 ### Grants between two databases
+
+When each URL selects one schema, a grant on the selected schema is compared
+under the name on the `--from` side. A change to `USAGE` on `b` in the desired
+database therefore targets `a` when the current URL selects `a`.
 
 `schema diff` with a database as `--to` reads every grant that database holds, so
 a grant only `--from` holds is a difference, whoever holds it. The diff prints its
@@ -3424,9 +3450,12 @@ directions: a table your schema declares that the database has row-level
 security off for gets `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, and a table
 the database secures that your schema does not declare gets the matching
 `DISABLE`. A table that is being dropped is not disabled first. A table that
-declares a policy without declaring enablement is enabled with the table,
-because `CREATE POLICY` on a table whose row-level security is off protects
-nothing.
+declares a policy without declaring enablement gets row-level security when
+Ptah creates the table. On an existing table Ptah keeps its switches. If
+row-level security is off, the policy does not filter rows. The comparison
+warns about the inactive policy and drift includes the warning at the
+default failure threshold. Declare
+`ALTER TABLE ... ENABLE ROW LEVEL SECURITY` to turn it on.
 
 Two attributes select the stronger posture of each pair, and both are read back
 from the catalog so a comparison can see them. `force="true"` on the enablement
@@ -4025,9 +4054,11 @@ parent: both `CREATE INDEX CONCURRENTLY` and `DROP INDEX CONCURRENTLY` are
 refused on `relkind = 'p'` with SQLSTATE `0A000`, and they are refused at
 execution time — after the migration file, its checksum and its commit exist.
 
-Ptah reads the partitioned flag from the catalog (`information_schema` reports
-a partitioned parent as an ordinary `BASE TABLE`, so it cannot carry this) and
-handles the two cases differently:
+Ptah checks both the catalog and the desired partition key. A new parent and
+one found through `search_path` follow the same rules.
+
+- **A schema declaration** of `CREATE INDEX CONCURRENTLY` on a partitioned
+  parent produces a plain `CREATE INDEX`.
 
 - **The populated-table heuristic** excludes a partitioned parent and generates
   the plain, transactional statement. Nothing asked for a concurrent build, and
@@ -4036,7 +4067,7 @@ handles the two cases differently:
   sequence below, when the same migration creates the parent or `--dev-url`
   shows it partitioned, and as `locking/create-index` otherwise.
 - **An explicit `diff.concurrent_index.create` / `diff.concurrent_index.drop`**
-  fails generation before any file is written, naming the index and the
+  stops schema apply, schema diff and migration generation before any change, naming the index and the
   partitioned table. Silently downgrading an explicit request would hand a
   project that asked for a non-blocking build a blocking one without saying so.
 

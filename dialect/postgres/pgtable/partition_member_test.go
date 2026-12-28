@@ -402,6 +402,9 @@ func TestPartitionMemberPlanning_PlansAMove(t *testing.T) {
 	c.Assert(result.Contributions, qt.HasLen, 1)
 	steps := result.Contributions[0].Steps
 	c.Assert(steps, qt.HasLen, 3)
+	c.Assert(steps[0].Transaction, qt.Equals, plangraph.TransactionRequired)
+	c.Assert(steps[1].Transaction, qt.Equals, plangraph.TransactionRequired)
+	c.Assert(steps[2].Transaction, qt.Equals, plangraph.TransactionAllowed)
 	var shape []string
 	for _, step := range steps {
 		move := step.Payload.Payload.(*pgtable.MovePartition)

@@ -21,6 +21,8 @@ import (
 	"ptah.run/internal/lintbaseline"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
+	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/tableref"
 )
 
 // baselineRuntime converts a replayed catalog and reads the routine bodies it
@@ -59,6 +61,16 @@ func readBaselineState(ctx context.Context,
 	schemas []string,
 	runtime baselineRuntime,
 ) (baselineState, error) {
+	info := conn.Info()
+	if len(schemas) == 0 && schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		// Replay can add a schema at each version. Enumerate at the point
+		// of the read so an unread schema never counts as an empty one.
+		names, err := schemaselection.RealmSchemas(ctx, info.Dialect, info.Capabilities, conn)
+		if err != nil {
+			return baselineState{}, fmt.Errorf("list dev database schemas for migration %d: %w", version, err)
+		}
+		schemas = names
+	}
 	schema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(ctx), conn, schemas)
 	if err != nil {
 		return baselineState{}, fmt.Errorf("read dev database schema: %w", err)
@@ -67,7 +79,6 @@ func readBaselineState(ctx context.Context,
 	if err != nil {
 		return baselineState{}, fmt.Errorf("convert dev database baseline: %w", err)
 	}
-	info := conn.Info()
 	listed := lintbaseline.ListedObjects(schema, info.Dialect)
 	return baselineState{
 		columns:     baselineColumnsOf(schema, version),
@@ -428,11 +439,18 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 		if base, ok := bases[qualifiedKey(described.DefaultSchema, name)]; ok {
 			return base.Schema, base.Name
 		}
+		if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+			return ref.Schema, ref.Name
+		}
 		return tableSchemas[name], name
 	}
 
 	dependents := unreadViewDependents(schema.UnreadViews, version)
-	lineage := schemalineage.DeriveForDialect(desired, dialect)
+	derive := schemalineage.DeriveForDialect
+	if schemaselection.SelectsThroughSearchPath(dialect) {
+		derive = schemalineage.DeriveQualified
+	}
+	lineage := derive(desired, dialect)
 	seenViewReaders := make(map[lintext.BaselineDependent]struct{})
 	addViewReader := func(source, column, view string, materialized bool) {
 		tableSchema, table := readTable(source)
@@ -558,7 +576,9 @@ func qualifiedKey(defaultSchema, name string) string {
 func tableSchemasByName(schema *catalog.Database) map[string]string {
 	schemas := make(map[string]string, len(schema.Tables))
 	for _, table := range schema.Tables {
-		schemas[table.Name] = table.Schema
+		if _, seen := schemas[table.Name]; !seen || table.Schema == "" {
+			schemas[table.Name] = table.Schema
+		}
 	}
 	return schemas
 }

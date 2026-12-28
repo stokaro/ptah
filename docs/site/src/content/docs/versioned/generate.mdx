@@ -366,6 +366,10 @@ it would refuse with `-- +ptah no_transaction`. The down file of a refused up
 file gets the directive too, because it runs after the up file has changed the
 catalog. Such a file keeps its lock and statement timeouts.
 
+When a connection selects one schema, a qualified view, materialized view
+or routine also brings its schema into the read. You can name an object in
+another schema without adding a separate `CREATE SCHEMA` statement.
+
 The comparison leaves out the tables `migrations up` keeps its history in, so a
 generated file never drops them. Ptah's own `schema_migrations`,
 `schema_migrations_log`, the `ptah_migration_tags` table that `migrations
@@ -374,9 +378,13 @@ records in are left out on every dialect, by every command that reads a
 database. The Atlas table, `atlas_schema_revisions`, is left out too, unless the
 desired schema declares it. A revision table under
 another name is left out when `generate` and
-`migrations plan` get the same `--migrations-table` and `--revision-format` that
-`migrations up` uses, or read them from `migration.revisions_table` and
-`migration.revision_format` in `ptah.yaml`. Without them, such a table is compared as an ordinary table and the
+`migrations plan` get the same `--migrations-table`, `--migrations-schema` and
+`--revision-format` that `migrations up` uses, or read them from
+`migration.revisions_table`, `migration.revisions_schema` and
+`migration.revision_format` in `ptah.yaml`. An unrelated table with the same
+custom name in another schema stays in the comparison. Ptah leaves out triggers
+and policies attached to its bookkeeping tables. On PostgreSQL, declaring
+one of the hidden tables by its native name gives an error. Without them, such a table is compared as an ordinary table and the
 plan drops it. The [schema commands](../../direct/apply/#migration-history-tables)
 follow the same rule and read the names from `ptah.yaml` alone.
 

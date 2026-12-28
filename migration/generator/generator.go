@@ -89,11 +89,14 @@ type GenerateMigrationOptions struct {
 	// operation log beside it. Each one the desired schema does not declare is
 	// left out of the comparison, so a plan never drops the record of the
 	// migrations already applied. Names compare as the server compares table
-	// names, and count in every schema. The Atlas revision table,
+	// names. RevisionTableSchemas limits where the names count. The Atlas revision table,
 	// atlas_schema_revisions, and Ptah's native
 	// tables under their default names need no entry. A revision table under
 	// another name that is not listed is compared as an ordinary table.
 	RevisionTables []string
+	// RevisionTableSchemas limits RevisionTables to these schemas. An empty
+	// name means the connection's schema. Nil matches every schema.
+	RevisionTableSchemas []string
 	// Exclude keeps the objects these selectors name out of both sides of the
 	// comparison, so the migration neither creates nor drops them. It filters
 	// the desired schema, the read of the database the plan is made against
@@ -466,14 +469,15 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	// `migrations plan` reads its states through the same call, so it prints
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
-		Selections:     selectionsOf(opts.Runtime),
-		Schemas:        opts.Schemas,
-		RevisionTables: opts.RevisionTables,
-		Environment:    devclean.Environment{Extensions: opts.EnvironmentExtensions, Publications: opts.EnvironmentPublications},
-		Exclusion:      prepared.exclusion,
-		ExcludeSources: opts.ExcludeSources,
-		Inclusion:      prepared.inclusion,
-		Diagnostics:    opts.Diagnostics,
+		Selections:           selectionsOf(opts.Runtime),
+		Schemas:              opts.Schemas,
+		RevisionTables:       opts.RevisionTables,
+		RevisionTableSchemas: opts.RevisionTableSchemas,
+		Environment:          devclean.Environment{Extensions: opts.EnvironmentExtensions, Publications: opts.EnvironmentPublications},
+		Exclusion:            prepared.exclusion,
+		ExcludeSources:       opts.ExcludeSources,
+		Inclusion:            prepared.inclusion,
+		Diagnostics:          opts.Diagnostics,
 	})
 	if err != nil {
 		return nil, err

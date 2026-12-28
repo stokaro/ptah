@@ -1652,6 +1652,9 @@ func (r *Reader) readTriggers(ctx context.Context, dbName string) ([]catalog.Tri
 		if err != nil {
 			return nil, err
 		}
+		if revisiontable.IsNative(trigger.Table) {
+			continue
+		}
 		if readscope.Needs(ctx, readscope.Triggers) {
 			if err := refuseStoredProgramMode("trigger", dbName, trigger.Name, storedMode, sessionMode); err != nil {
 				return nil, err

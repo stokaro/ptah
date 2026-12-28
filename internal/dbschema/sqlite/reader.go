@@ -140,7 +140,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 
 	schema.Views, schema.UnmodeledObjects = sqliteCatalog.views(r.schema, r.outputSchema())
 	schema.Triggers = slices.DeleteFunc(sqliteCatalog.triggers(r.outputSchema()), func(trigger catalog.Trigger) bool {
-		return blocked[trigger.Table]
+		return blocked[trigger.Table] || revisiontable.IsNative(trigger.Table)
 	})
 	reconcileColumnUniqueness(&schema)
 
