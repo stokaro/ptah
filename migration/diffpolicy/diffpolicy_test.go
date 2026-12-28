@@ -261,3 +261,26 @@ func TestApplyDropEnum(t *testing.T) {
 	c.Assert(skipped, qt.HasLen, 2)
 	c.Assert(diff.EnumsRemoved.Names(), qt.DeepEquals, []string{"status", "kind"})
 }
+
+func TestApplyForDialect_RetainedObjectDependencies(t *testing.T) {
+	c := qt.New(t)
+	fn := schemamodel.Function{Name: "public.stamp"}
+	original := &difftypes.SchemaDiff{
+		TablesRemoved: difftypes.TableRemovals{{Name: "public.history"}},
+		FunctionsRemoved: difftypes.FunctionChanges{
+			{Function: fn, Signature: new("")},
+			{Function: fn, Signature: new("text")},
+		},
+		SequencesRemoved:   difftypes.SequenceChanges{{Name: "ticket", Schema: "public"}},
+		RemovedTableNeeds:  []catalog.DependencyObject{{Kind: catalog.DependencyFunction, Schema: "public", Name: "stamp"}},
+		RemovedColumnNeeds: []catalog.DependencyObject{{Kind: catalog.DependencySequence, Schema: "public", Name: "ticket"}},
+	}
+	got, skipped := diffpolicy.ApplyForDialect(original, diffpolicy.NewSkipSet(planext.DropTable), "postgres")
+	c.Assert(got.FunctionsRemoved, qt.HasLen, 1)
+	c.Assert(*got.FunctionsRemoved[0].Signature, qt.Equals, "text")
+	c.Assert(got.SequencesRemoved, qt.DeepEquals, original.SequencesRemoved)
+	c.Assert(skipped, qt.HasLen, 2)
+	c.Assert(skipped[1].Comment(), qt.Equals, "SKIP: DROP FUNCTION of public.stamp omitted by diff policy (skip: drop_table)")
+	c.Assert(original.FunctionsRemoved, qt.HasLen, 2)
+	c.Assert(*original.FunctionsRemoved[0].Signature, qt.Equals, "")
+}
