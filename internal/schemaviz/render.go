@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaexport"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 )
@@ -164,7 +165,7 @@ func fieldRelationships(tables []schemamodel.Table, fieldsByTable map[string][]s
 			if strings.TrimSpace(field.Foreign) == "" {
 				continue
 			}
-			refTable := resolveReferenceTable(tables, tableNames, table, field.Foreign)
+			refTable := schemaexport.ResolveReferenceTable(tables, tableNames, table, field.Foreign)
 			if refTable == "" {
 				continue
 			}
@@ -196,7 +197,7 @@ func constraintRelationships(tables []schemamodel.Table, constraints []schemamod
 		if !ok {
 			continue
 		}
-		refTable := resolveReferenceTable(tables, tableNames, table, constraint.ForeignTable)
+		refTable := schemaexport.ResolveReferenceTable(tables, tableNames, table, constraint.ForeignTable)
 		if refTable == "" {
 			continue
 		}
@@ -260,47 +261,6 @@ func tableForConstraint(
 	}
 	table, ok := tableByStruct[constraint.StructName]
 	return table, ok
-}
-
-func resolveReferenceTable(
-	tables []schemamodel.Table,
-	tableNames map[string]struct{},
-	current schemamodel.Table,
-	foreign string,
-) string {
-	refTable := strings.TrimSpace(foreign)
-	if table, _, ok := strings.Cut(refTable, "("); ok {
-		refTable = strings.TrimSpace(table)
-	}
-	if refTable == "" {
-		return ""
-	}
-	ref, ok := tableref.Parse(refTable)
-	if !ok {
-		return ""
-	}
-	if ref.Qualified {
-		qualified := schemamodel.QualifyTableName(ref.Schema, ref.Name)
-		if _, exists := tableNames[qualified]; exists {
-			return qualified
-		}
-		return ""
-	}
-	qualified := schemamodel.QualifyTableName(current.Schema, ref.Name)
-	if _, ok := tableNames[qualified]; ok {
-		return qualified
-	}
-	var match string
-	for _, table := range tables {
-		if table.Name != ref.Name {
-			continue
-		}
-		if match != "" {
-			return ""
-		}
-		match = table.QualifiedName()
-	}
-	return match
 }
 
 func renderDOT(model graphModel, opts Options) string {

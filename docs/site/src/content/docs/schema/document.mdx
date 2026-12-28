@@ -144,7 +144,7 @@ Expected output includes:
 
 | Column | Type | Null | Default | Key | Comment |
 | --- | --- | --- | --- | --- | --- |
-| id | INTEGER | yes | — | PK | — |
+| id | INTEGER | no | — | PK | — |
 | email | TEXT | no | — | — | — |
 | country | TEXT | no | — | — | — |
 
@@ -156,7 +156,7 @@ Expected output includes:
 
 | Column | Type | Null | Default | Key | Comment |
 | --- | --- | --- | --- | --- | --- |
-| id | INTEGER | yes | — | PK | — |
+| id | INTEGER | no | — | PK | — |
 | customer_id | INTEGER | no | — | FK → customers(id) | — |
 | status | order_status | no | pending | — | — |
 
@@ -165,9 +165,15 @@ Expected output includes:
 - `order_status` — pending, shipped, canceled
 ```
 
-Tables appear in alphabetical order, and the index at the top links to each one
-through the anchor a Markdown renderer derives from its heading. The `Enums`
-section is last and carries one bullet per enum with its values.
+Tables appear in alphabetical order by qualified name. The contents links
+follow the heading anchors, including underscores and non-ASCII letters.
+Tables named `app.users` and `audit.users` have separate sections and
+separate boxes in the HTML diagram. The `Enums` section lists each enum
+with its values.
+
+Both documents show table constraints and generated expressions below
+the columns. A partial index includes its `WHERE` condition. Table-level
+foreign keys contribute to the HTML diagram and reference count.
 
 Name a file with `--out` to write the document instead of printing it. Stdout
 then carries a receipt rather than the document:
@@ -367,19 +373,13 @@ See [Exit codes](../../reference/exit-codes/) for the codes
 
 ## Limitations
 
-- The document covers tables, columns, indexes, foreign keys and enums. A
+- The document covers tables, columns, indexes, constraints and enums. A
   view, materialized view, function, trigger, sequence, row-level security
   (RLS) policy, role or grant is left out, and neither target reports the
   omission. The `dbml` target does warn about what it cannot express; these two
   do not.
-- An index declared in a `.sql` source reaches neither document. The same file
-  renders `CREATE INDEX` through `ptah schema render`, so the index is read and
-  then dropped on the way to the page. A Go, YAML, HCL or DBML source carries
-  its indexes through.
-- A foreign key whose referenced table is filtered out still appears. In
-  Markdown the cell reads `FK → customers(id)` with no `customers` section
-  anywhere in the document; in HTML the same reference is a link to
-  `#customers`, an anchor the file does not contain.
+- A foreign key that points to a table outside the selection stays visible
+  as text. The HTML diagram includes only selected tables.
 - `--out` writes the file with mode `0600` under any umask. A build step that
   serves or publishes the document has to widen the mode itself.
 
