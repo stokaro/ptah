@@ -115,12 +115,10 @@ func recordCalls(used map[string]extensionNeed, expr string) {
 func (s comparisonScope) resolveVersion(name string, declared *pgextension.DesiredExtension) {
 	version := strings.TrimSpace(declared.Version)
 	for _, entry := range s.request.References.ExtensionRequirements {
-
 		if entry.Name == name && (version == entry.Version || version == "" && entry.Default) {
 			declared.Requires = append(declared.Requires, entry.Required)
 		}
 	}
 	slices.Sort(declared.Requires)
 	declared.Requires = slices.Compact(declared.Requires)
-
 }
