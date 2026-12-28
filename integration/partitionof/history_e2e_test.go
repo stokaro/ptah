@@ -3,10 +3,11 @@
 package partitionof_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/dbtarget"
 )

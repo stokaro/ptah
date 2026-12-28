@@ -39,14 +39,7 @@ func (s comparisonScope) resolveReferences(pairs []pair) {
 		if p.desired != nil {
 			kept = append(kept, name)
 			if p.observed == nil {
-				for _, entry := range refs.ExtensionRequirements {
-					version := strings.TrimSpace(p.desired.Version)
-					if entry.Name == name && (version == entry.Version || version == "" && entry.Default) {
-						p.desired.Requires = append(p.desired.Requires, entry.Required)
-					}
-				}
-				slices.Sort(p.desired.Requires)
-				p.desired.Requires = slices.Compact(p.desired.Requires)
+				s.resolveVersion(name, p.desired)
 				dependencies[name] = p.desired.Requires
 			}
 		}
@@ -117,4 +110,17 @@ func recordCalls(used map[string]extensionNeed, expr string) {
 			schema, name = "", ""
 		}
 	}
+}
+
+func (s comparisonScope) resolveVersion(name string, declared *pgextension.DesiredExtension) {
+	version := strings.TrimSpace(declared.Version)
+	for _, entry := range s.request.References.ExtensionRequirements {
+
+		if entry.Name == name && (version == entry.Version || version == "" && entry.Default) {
+			declared.Requires = append(declared.Requires, entry.Required)
+		}
+	}
+	slices.Sort(declared.Requires)
+	declared.Requires = slices.Compact(declared.Requires)
+
 }

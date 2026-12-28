@@ -1,8 +1,9 @@
 package schemascope_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemascope"
