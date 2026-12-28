@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -49,7 +51,15 @@ func (r *run) liveTransactions(ctx context.Context) {
 		return
 	}
 	failures := r.transactionSequence(ctx, c, session)
+	detail, err := r.serializable(ctx, c, session)
+	if err != nil {
+		failures = append(failures, err.Error())
+	}
 	failures = append(failures, r.closedTransaction(ctx, c, session)...)
+	if len(failures) == 0 {
+		r.add(checkTransactions, Passed, detail)
+		return
+	}
 	r.result(checkTransactions, failures)
 }
 
@@ -82,15 +92,46 @@ func (r *run) transactionSequence(ctx context.Context, c *conn, session *protoco
 		failures = append(failures, "rolling back an unused transaction ID failed: "+errorText(err))
 	case provider.CheckTransactionResult(rollback, fenced) != nil:
 		failures = append(failures, "rolling back an unused transaction ID answered "+fenced.GetOutcome().String())
-	case r.begin(ctx, c, session, "t3", protocol.TransactionIsolation_DEFAULT) == nil:
-		failures = append(failures, "a transaction began with an ID a rollback fenced")
-	}
-	if r.begin(ctx, c, session, "t4", protocol.TransactionIsolation_SERIALIZABLE) == nil {
-		if result, err := r.finish(ctx, c, session, "t4", rollback); err != nil || provider.CheckTransactionResult(rollback, result) != nil {
-			failures = append(failures, "rolling back a serializable transaction failed")
-		}
+	default:
+		failures = append(failures, r.expectBeginRefused(ctx, c, session, "t3", "a fenced ID")...)
 	}
 	return failures
+}
+
+// An unresolved RPC cannot tell us whether the level is supported or an
+// ID was fenced. Require a provider decision about the request.
+func beginRefused(err error) bool {
+	switch status.Code(err) {
+	case codes.Unknown, codes.Canceled, codes.Unavailable, codes.DeadlineExceeded, codes.DataLoss:
+		return false
+	}
+	return deliberate(err)
+}
+
+func (r *run) expectBeginRefused(ctx context.Context, c *conn, session *protocol.Session, id, what string) []string {
+	err := r.begin(ctx, c, session, id, protocol.TransactionIsolation_DEFAULT)
+	switch {
+	case err == nil:
+		return []string{"a transaction began with " + what}
+	case beginRefused(err):
+		return nil
+	default:
+		return []string{"beginning a transaction with " + what + " failed without a deliberate refusal: " + errorText(err)}
+	}
+}
+
+func (r *run) serializable(ctx context.Context, c *conn, session *protocol.Session) (string, error) {
+	if err := r.begin(ctx, c, session, "t4", protocol.TransactionIsolation_SERIALIZABLE); err != nil {
+		if beginRefused(err) {
+			return "the provider does not offer SERIALIZABLE", nil
+		}
+		return "", fmt.Errorf("SERIALIZABLE begin failed: %s", errorText(err))
+	}
+	rollback := protocol.FinishTransactionRequest_ROLLBACK
+	if result, err := r.finish(ctx, c, session, "t4", rollback); err != nil || provider.CheckTransactionResult(rollback, result) != nil {
+		return "", fmt.Errorf("rolling back a serializable transaction failed")
+	}
+	return "", nil
 }
 
 // closedTransaction closes a session with a transaction open. The close
@@ -104,9 +145,7 @@ func (r *run) closedTransaction(ctx context.Context, c *conn, session *protocol.
 	if err := r.closeSession(ctx, c, session.GetId()); err != nil {
 		failures = append(failures, "closing a session with an open transaction failed: "+errorText(err))
 	}
-	if r.begin(ctx, c, session, "t6", protocol.TransactionIsolation_DEFAULT) == nil {
-		failures = append(failures, "a closed session began a transaction")
-	}
+	failures = append(failures, r.expectBeginRefused(ctx, c, session, "t6", "a closed session")...)
 	if result, err := r.finish(ctx, c, session, "t5", protocol.FinishTransactionRequest_COMMIT); err == nil && result.GetOutcome() == protocol.TransactionResult_COMMITTED {
 		failures = append(failures, "a transaction of a closed session committed")
 	}

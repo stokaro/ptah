@@ -47,6 +47,7 @@ func newInstallCommand(base providerinstall.Installer) *cobra.Command {
 	}
 	command.RunE = func(cmd *cobra.Command, args []string) error {
 		installer := base
+		installer.Progress = cmd.ErrOrStderr()
 		installer.BaseURL = opts.baseURL
 		root, err := providerinstall.DefaultRoot()
 		if err != nil {

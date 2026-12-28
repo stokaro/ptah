@@ -579,7 +579,7 @@ func startExecutable(ctx context.Context, spec Spec, executable string) (*Host, 
 		return nil, err
 	}
 	host.releases = append(host.releases, rounding...)
-	host.releases = append(host.releases, host.provideScanners()...)
+	host.releases = append(host.releases, host.provideScanners(ctx)...)
 	return host, nil
 }
 

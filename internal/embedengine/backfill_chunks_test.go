@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedengine"
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedrun"
@@ -237,4 +238,19 @@ func TestBackfill_CountsTheTokensOfAnInterruptedRow(t *testing.T) {
 			c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, test.wantTokens)
 		})
 	}
+}
+
+type limitedTarget struct{ embedengine.Target }
+
+func (limitedTarget) MaxChunksPerKey() int { return 2 }
+
+func TestCatchUp_RefusesUnverifiableChangedKey(t *testing.T) {
+	c := qt.New(t)
+	h := chunkedHarness(c, 1)
+	h.engine.Target = limitedTarget{h.engine.Target}
+	source := livingRows("1")
+	source.rows[embedcatchup.KeyIdentity([]string{"1"})] = h.source.rows[0]
+	_, _, err := caughtUp(c, h, fourChanges(), source)
+	c.Assert(err, qt.ErrorMatches, `(?s).*key \[1\] needs 3 chunks.*limit is 2.*`)
+	c.Assert(h.provider.calls, qt.HasLen, 0)
 }

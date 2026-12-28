@@ -211,3 +211,29 @@ func TestConformanceCommandLaunchesWithArgumentsAndAWorkingDirectory(t *testing.
 		})
 	}
 }
+
+func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	command := buildConformanceCommand(c)
+	for _, tc := range []struct {
+		name, fixture, want string
+		args                []string
+	}{
+		{"stray", "{}", "true", []string{"-json", "true", "-require", "unknown"}},
+		{"subcommand", "{}", "models", []string{"models"}},
+		{"trailing", "{} {}", "trailing", nil},
+		{"both", `{"live":{"changes":[{"name":"bad","apply":{"render":{},"units":[{}]}}]}}`, "render and units", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(c.TempDir(), "fixtures.json")
+			c.Assert(os.WriteFile(path, []byte(tc.fixture), 0o600), qt.IsNil)
+			args := []string{"-executable", command, "-provider-id", "example.org/fixture", "-fixtures", path}
+			run := exec.CommandContext(c.Context(), command, append(args, tc.args...)...)
+			out, err := run.CombinedOutput()
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(run.ProcessState.ExitCode(), qt.Equals, 2, qt.Commentf("%s", out))
+			c.Assert(string(out), qt.Contains, tc.want)
+		})
+	}
+}

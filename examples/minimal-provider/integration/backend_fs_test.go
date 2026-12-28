@@ -3,18 +3,22 @@
 package integration_test
 
 import (
+	"context"
+	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/ptah-tutorial-provider/backend"
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	// The test writes a table the provider refuses to describe.
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
@@ -173,4 +177,43 @@ func TestLocks(t *testing.T) {
 	// Releasing an ID that never took the lock fences it.
 	c.Assert(releaseLock(c, first, lockRequest(holder, "d")), qt.Equals, protocol.LockResult_NOT_ACQUIRED)
 	c.Assert(tryLock(c, first, lockRequest(holder, "d")), qt.Equals, protocol.LockResult_NOT_ACQUIRED)
+}
+
+// A scalar function holds Execute inside SQLite until the provider answers
+// CheckLock. The deadline lets a broken implementation finish the unit.
+func TestCheckLockDuringExecute(t *testing.T) {
+	c := qt.New(t)
+	tutorial := &backend.Provider{}
+	_, location := address(c)
+	var request *protocol.LockRequest
+	name := "wait_for_lock_" + rand.Text()
+	err := sqlite.RegisterScalarFunction(name, 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+		return checkDuringExecute(c.Context(), tutorial, request)
+	})
+	c.Assert(err, qt.IsNil)
+	session := open(c, tutorial, location)
+	request = lockRequest(session, "active")
+	c.Assert(tryLock(c, tutorial, request), qt.Equals, protocol.LockResult_ACQUIRED)
+	apply := &protocol.ExecuteRequest{SessionId: session.GetId(), RequestId: "apply", Units: []*protocol.Unit{{ChangeId: "check", Body: &protocol.Unit_Sql{Sql: "SELECT " + name + "()"}}}}
+	result, err := tutorial.Execute(c.Context(), apply)
+	c.Assert(err, qt.IsNil)
+	c.Assert(provider.CheckExecuted(apply, result), qt.IsNil)
+}
+
+func checkDuringExecute(parent context.Context, tutorial *backend.Provider, request *protocol.LockRequest) (driver.Value, error) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	checked := make(chan bool, 1)
+	go func() {
+		result, err := tutorial.CheckLock(ctx, request)
+		checked <- err == nil && result.GetOutcome() == protocol.LockResult_ACQUIRED
+	}()
+	select {
+	case held := <-checked:
+		if held {
+			return int64(1), nil
+		}
+	case <-ctx.Done():
+	}
+	return nil, errors.New("lock ownership was not confirmed during execution")
 }

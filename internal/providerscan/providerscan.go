@@ -10,6 +10,7 @@ import (
 	"errors"
 	"maps"
 	"sync"
+	"time"
 
 	"ptah.run/internal/lexer"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -34,18 +35,21 @@ const maxCachedTexts = 4096
 // the scanner does not read the text by the shared rules instead, which answer
 // for another language.
 type Scanner struct {
-	scan Scan
+	lifetime context.Context
+	scan     Scan
 
 	mu     sync.Mutex
 	texts  map[textKey][]token
 	values map[valueKey]value
 }
 
-// New returns a Scanner that asks scan. It calls scan with
-// context.Background, since a lexer reads no context: the provider client
-// bounds each call itself.
-func New(scan Scan) *Scanner {
-	return &Scanner{scan: scan, texts: make(map[textKey][]token), values: make(map[valueKey]value)}
+// New returns a scanner with a one-minute bound on each request.
+func New(scan Scan) *Scanner { return NewContext(context.Background(), scan) }
+
+// NewContext ties scans to the lifetime of the host. A lexer has no
+// request context, and the SDK leaves the offline call deadline to us.
+func NewContext(ctx context.Context, scan Scan) *Scanner {
+	return &Scanner{lifetime: ctx, scan: scan, texts: make(map[textKey][]token), values: make(map[valueKey]value)}
 }
 
 type textKey struct {
@@ -155,7 +159,9 @@ func (s *Scanner) tokens(text string, head bool) ([]token, error) {
 // and it is not cached, so a later reader of the text asks again.
 func (s *Scanner) ask(text string, head bool) ([]token, map[valueKey]value, error) {
 	unknown := []token{{kind: lexer.TokenUnknown, end: len(text)}}
-	result, err := s.scan(context.Background(), text, head)
+	ctx, cancel := context.WithTimeout(s.lifetime, time.Minute)
+	defer cancel()
+	result, err := s.scan(ctx, text, head)
 	if err != nil {
 		return unknown, nil, err
 	}

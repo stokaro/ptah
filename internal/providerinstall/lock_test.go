@@ -164,6 +164,8 @@ func TestInstall_WaitsForTheInstallThatHoldsTheStore(t *testing.T) {
 	started, proceed := make(chan struct{}), make(chan struct{})
 	srv.Handle(archive020, holdFirst(started, proceed, release.Assets[archive020]))
 	i := discovering(c, srv)
+	var progress bytes.Buffer
+	i.Progress = &progress
 	first := make(chan error, 1)
 	go func() {
 		_, err := i.Install(c.Context(), "ydb", "")
@@ -181,8 +183,47 @@ func TestInstall_WaitsForTheInstallThatHoldsTheStore(t *testing.T) {
 	c.Assert(result, qt.DeepEquals, providerinstall.Result{})
 	close(proceed)
 	c.Assert(<-first, qt.IsNil)
+	c.Assert(bytes.Count(progress.Bytes(), []byte("Waiting for another provider installation")), qt.Equals, 1)
 	c.Assert(count(srv, ".tar.gz"), qt.Equals, 1)
 	record, _, err := providerinstall.ReadRecord(i.Root, providerID, linux)
 	c.Assert(err, qt.IsNil)
 	c.Assert(record.Version, qt.Equals, "0.2.0")
+}
+
+func TestInstallCleansAbandonedStaging(t *testing.T) {
+	c := qt.New(t)
+	i := discovering(c, newServer(c, provider("0.2.0", 25, 0)))
+	parent := filepath.Join(providerinstall.ProviderDir(i.Root, providerID), "0.1.0")
+	stale := filepath.Join(parent, ".staging-1234")
+	keep := filepath.Join(parent, "linux_amd64")
+	c.Assert(os.MkdirAll(stale, 0o700), qt.IsNil)
+	c.Assert(os.MkdirAll(keep, 0o700), qt.IsNil)
+	_, err := i.Install(c.Context(), "ydb", "")
+	c.Assert(err, qt.IsNil)
+	_, err = os.Stat(keep)
+	c.Assert(err, qt.IsNil)
+	_, err = os.Stat(stale)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+}
+
+func TestInstallInterruptsStalledArchive(t *testing.T) {
+	c := qt.New(t)
+	release := provider("0.2.0", 25, 0)
+	srv := newServer(c, release)
+	srv.Handle(archive020, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(release.Assets[archive020][:10])
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	})
+	i := discovering(c, srv)
+	i.IdleTimeout = 250 * time.Millisecond
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+	_, err := i.Install(ctx, "ydb", "")
+	c.Assert(code(c, err), qt.Equals, providerinstall.CodeDownloadFailed)
+	c.Assert(err, qt.ErrorMatches, "(?s).*no data for 250ms.*")
+	srv.Handle(archive020, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(release.Assets[archive020]) })
+	result, err := i.Install(ctx, "ydb", "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Installed, qt.IsTrue)
 }

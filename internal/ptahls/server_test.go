@@ -177,3 +177,46 @@ func decodeDiagnostics(c *qt.C, msg rpcMessage) publishDiagnosticsParams {
 	c.Assert(json.Unmarshal(msg.Params, &params), qt.IsNil)
 	return params
 }
+
+func TestRunRecoversAtNextFrame(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		code       int
+	}{
+		{"invalid JSON", "{bad", -32700},
+		{"batch", "[]", -32600},
+		{"wrong method type", `{"jsonrpc":"2.0","method":4}`, -32600},
+		{"oversized", strings.Repeat("x", maxContentLength+1), -32600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			input := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(tc.body), tc.body) +
+				framedMessage(map[string]any{"jsonrpc": "2.0", "id": int64(9007199254740993), "method": "initialize"})
+			var out bytes.Buffer
+			c.Assert(RunWithOptions(c.Context(), strings.NewReader(input), &out, ServerOptions{Annotations: annotation.None()}), qt.IsNil)
+			messages := readFramedMessages(c, out.String())
+			c.Assert(messages, qt.HasLen, 2)
+			c.Assert(messages[0].Error, qt.IsNotNil)
+			c.Assert(messages[0].Error.Code, qt.Equals, tc.code)
+			c.Assert(out.String(), qt.Contains, `"id":null`)
+			c.Assert(out.String(), qt.Contains, `"id":9007199254740993`)
+		})
+	}
+}
+
+func TestRunRespondsOnlyToRequestsInOrder(t *testing.T) {
+	c := qt.New(t)
+	input := framedMessage(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "textDocument/hover"}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "initialize"}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": false}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "method": "textDocument/hover"}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "id": 7, "result": nil}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "shutdown"}) +
+		framedMessage(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "initialize"})
+	var out bytes.Buffer
+	c.Assert(RunWithOptions(c.Context(), strings.NewReader(input), &out, ServerOptions{Annotations: annotation.None()}), qt.IsNil)
+	messages := readFramedMessages(c, out.String())
+	c.Assert(messages, qt.HasLen, 4)
+	c.Assert(messages[0].Error.Code, qt.Equals, -32002)
+	c.Assert(messages[3].Error.Code, qt.Equals, -32600)
+}

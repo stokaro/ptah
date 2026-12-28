@@ -30,7 +30,8 @@ release that the [minimal provider example](../tutorial/) requires:
 	ptah.run/provider-sdk v0.50.0
 ```
 
-The README links below open that release. The
+README links open that release except for features labeled with a later
+SDK version. Upgrade the module to at least that version to use them. The
 [README in the latest development source](https://github.com/stokaro/ptah/blob/master/provider-sdk/README.md)
 can describe later additions. An ADR number names a decision record in the
 `docs/adr` directory of the Ptah repository, and the README section links it.
@@ -110,7 +111,7 @@ Transactions, revision storage, the migration log, the record of repeatable migr
 | `sessions.typed-arguments` | — | [Typed arguments](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#typed-arguments) | 0058 |
 | `units.statement-timeout` | — | [Execution uncertainty](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#execution-uncertainty) | — |
 | `units.migration-split` | `MigrationSplits` | [Migration splits](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#migration-splits) | 0055 |
-| `units.migration-format` | `MigrationEncoder` | [Migration formats](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#migration-formats) | 0126 |
+| `units.migration-format` (v0.52.0) | `MigrationEncoder` | [Migration formats](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#migration-formats) | 0126 |
 | `units.sensitive-inputs` | `ExecutionInputs` | [Sensitive execution inputs](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sensitive-execution-inputs) | 0043 |
 | `errors.reasons` | — | [Error reasons](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#error-reasons) | 0059, 0061 |
 
@@ -149,6 +150,7 @@ into Ptah's comparison.
 | `schema.database-kinds` | — | [Database kinds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#database-kinds) | 0065 |
 | `schema.not-described` | — | [Not-described kinds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#not-described-kinds) | 0123 |
 | `schema.common-objects` | `CommonObjects` | [Common objects](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#common-objects) | 0033 |
+| `schema.sequence-start-is-next-value` | — | [Common objects](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#common-objects) | — |
 | `schema.common-namespaces` | — | [Common namespaces](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#common-namespaces) | 0093 |
 | `schema.common-view-facets` | — | [View facets and replacement observations](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#view-facets-and-replacement-observations) | 0047 |
 | `schema.view-check-options` | — | [View check options](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#view-check-options) | 0104 |
@@ -188,7 +190,7 @@ These features carry the provider's own models and its part of a plan.
 | `engine.rounding` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `engine.rounding-readings` | — | [Rounding conditions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#rounding-conditions) | — |
 | `render.text-units` | — | [Text units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#text-units) | 0034 |
-| `render.file-units` | — | [File units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.53.0/provider-sdk/README.md#file-units) | 0126 |
+| `render.file-units` (v0.53.0) | — | [File units](https://github.com/stokaro/ptah/blob/provider-sdk/v0.53.0/provider-sdk/README.md#file-units) | 0126 |
 | `render.omissions` | — | [Render omissions](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#render-omissions) | 0110 |
 | `schema.declarations` | `Declarations` | [Authored declaration planning](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#authored-declaration-planning) | 0041 |
 | `schema.validate` | `SchemaValidator` | [Offline schema validation](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#offline-schema-validation) | — |
@@ -204,7 +206,7 @@ These features let a provider read and write its part of a YAML, HCL, Go or SQL 
 | `source.encode-groups`, `source.limits` | — | [Source encoding](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#source-encoding) | 0040 |
 | `source.entry-keys`, `source.hcl` | — | [YAML entry keys and HCL claims](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#yaml-entry-keys-and-hcl-claims) | 0036 |
 | `source.hcl-platform` | — | [HCL platform groups](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#hcl-platform-groups) | 0072 |
-| `source.hcl-numbers` | — | [HCL numbers](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#hcl-numbers) | 0126 |
+| `source.hcl-numbers` (v0.52.0) | — | [HCL numbers](https://github.com/stokaro/ptah/blob/provider-sdk/v0.52.0/provider-sdk/README.md#hcl-numbers) | 0126 |
 | `source.index-kinds` | — | [Index kinds](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#index-kinds) | 0074 |
 | `source.go-placements` | — | [Go placements](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#go-placements) | 0077 |
 | `schema.read-sql` | `SQLSchemaReader` | [SQL schema documents](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#sql-schema-documents) | 0027 |
@@ -224,13 +226,15 @@ These features cover addresses, the databases Ptah rehearses and replays on, and
 | Feature | Service | README section | ADR |
 | --- | --- | --- | --- |
 | `database.context` | `DatabaseContexts` | [Database interpretation context](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#database-interpretation-context) | 0046 |
-| `database.address-base-directory` | — | [Working directory](https://github.com/stokaro/ptah/blob/provider-sdk/v0.51.0/provider-sdk/README.md#working-directory) | 0097 |
+| `database.address-base-directory` (v0.51.0) | — | [Working directory](https://github.com/stokaro/ptah/blob/provider-sdk/v0.51.0/provider-sdk/README.md#working-directory) | 0097 |
 | `values.context` | — | [Database interpretation context](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#database-interpretation-context) | 0046 |
 | `database.dev` | `DevProvisioner` | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |
 | `database.dev-realms` | — | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |
 | `database.dev-cleanup` | `DevCleaner` | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |
 | `database.dev-replay-guard` | `ReplayGuard` | [Dev database cleanup and the replay guard](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#dev-database-cleanup-and-the-replay-guard) | — |
 | `database.dev-replay-trust` | — | [Trusted replay SQL](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#trusted-replay-sql) | 0124 |
+| `security.vulnerability-scan` | — | [Provider-owned server advisories](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#provider-owned-server-advisories) | — |
+| `security.advisory-snapshot` | — | [Provider-owned server advisories](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#provider-owned-server-advisories) | — |
 | `engine.default-capabilities` | — | [Offline capabilities](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#offline-capabilities) | 0070 |
 | `engine.linked-release-lines` | — | [Linked release lines](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#linked-release-lines) | 0098 |
 | `engine.connection-capability-source` | — | [Connection capability source](https://github.com/stokaro/ptah/blob/provider-sdk/v0.50.0/provider-sdk/README.md#connection-capability-source) | — |

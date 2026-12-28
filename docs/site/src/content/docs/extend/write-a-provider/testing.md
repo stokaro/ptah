@@ -215,7 +215,9 @@ func start(c *qt.C, executable, digest string, hostFeatures []string) *runtime.C
 }
 ```
 
-`RequiredFeatures` lists what Ptah requires of every provider. `HostFeatures`
+`RequiredFeatures` lists the features Ptah requires of every provider,
+`schema.inspect`, `schema.render` and `units.execute`. The example also
+offers `sql.analyze` for the SQL tests. `HostFeatures`
 decides which two-way features the host acts on: `provider.TwoWayFeatures()`
 for a host that acts on all of them, and none for a host of the first minor of
 the contract. Test both, because a provider built from a newer SDK has to keep

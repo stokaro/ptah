@@ -118,7 +118,7 @@ func (s *serverAdapter) BeginTransaction(ctx context.Context, request *protocol.
 		_, _ = s.server.Transactions.FinishTransaction(cleanup, &protocol.FinishTransactionRequest{
 			SessionId: request.GetSessionId(), TransactionId: request.GetTransactionId(), Action: protocol.FinishTransactionRequest_ROLLBACK,
 		})
-		return nil, status.Error(codes.Internal, "provider returned an invalid transaction handle")
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 	return proto.CloneOf(result), nil
 }

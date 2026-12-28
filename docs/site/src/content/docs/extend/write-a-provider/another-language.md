@@ -48,8 +48,9 @@ and the gRPC health proto. See
 
 Implement `Describe`, `Open`, and `Close`. The description names the
 provider, its engines, the contract major, and its supported features.
-A minimal provider exposes `Inspect`, `Render`, `Execute`, and
-`AnalyzeSQL`. If it applies plans under a migration lock, implement
+A minimal provider exposes `Inspect`, `Render` and `Execute`. To analyze
+SQL, also offer `sql.analyze` and implement `AnalyzeSQL`. If the provider
+applies plans under a migration lock, implement
 `TryLock`, `CheckLock`, and `ReleaseLock` and advertise `sessions.locks`.
 See [How a provider works](../architecture/) for negotiation, session
 lifetime, execution outcomes, and lock behavior.
@@ -87,3 +88,23 @@ against the executable using a disposable database. Run Ptah too. Check the
 provider, inspect the empty database, apply a plan, inspect the result, and
 verify that the same schema plans no changes. The example repository runs
 those checks for each language against a pinned Ptah release.
+
+## Match the bytes of a model definition
+
+Ptah checks a JSON model definition byte for byte before accepting its
+SHA-256 digest. Sort object keys by the UTF-8 bytes of each decoded key.
+Remove whitespace outside strings. Keep array order and the exact spelling
+of numbers, including `1.0`. Reject duplicate keys, invalid UTF-8, unpaired
+surrogates, trailing values and nesting beyond 256 levels.
+
+Write strings in UTF-8. Leave `/` unescaped. Use short escapes for backslash,
+double quote, `\b`, `\f`, `\n`, `\r` and `\t`. Use four-digit `\u` escapes
+with lowercase hex digits for the remaining C0 controls, `<`, `>`, `&`,
+U+2028 and U+2029.
+
+For input `{"é": 1.0, "a": "<>&\/\u2028\u2029\b\f"}`, hash these bytes
+without a final newline.
+
+```json
+{"a":"\u003c\u003e\u0026/\u2028\u2029\b\f","é":1.0}
+```

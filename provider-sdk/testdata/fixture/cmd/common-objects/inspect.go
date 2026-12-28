@@ -25,6 +25,13 @@ func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRe
 		return snapshot, err
 	}
 	observed := &protocol.ObservedCommonObjects{}
+	if schema := os.Getenv("FIXTURE_SEQUENCE_OWNER"); schema != "" {
+		observed.Sequences = []*protocol.ObservedSequence{{
+			Identity: &protocol.Reference{Engine: servedEngine(), Kind: "sequence", Name: "items_seq"},
+			DataType: "bigint",
+			OwnedBy:  &protocol.Reference{Engine: servedEngine(), Kind: "column", Schema: schema, Path: []string{"items"}, Name: "id"},
+		}}
+	}
 	owners := viewOwner() != "" && slices.Contains(provider.HostFeatures(ctx), provider.CommonAccessFeature)
 	for _, kind := range commonKinds() {
 		if kind == protocol.CommonObjectSupport_OBJECT_OWNER && !owners {

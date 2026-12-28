@@ -73,7 +73,7 @@ type Options struct {
 	// HostFeatures are the two-way features the host acts on, from
 	// provider.TwoWayFeatures. The provider uses an addition to an existing
 	// message only when its feature is listed here and in its description.
-	// Empty asks for the messages of contract 25.0.
+	// Empty requests the base messages of this contract major.
 	HostFeatures []string
 	// StartupTimeout defaults to ten seconds. Negative values are invalid.
 	StartupTimeout time.Duration

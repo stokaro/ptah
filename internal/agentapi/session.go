@@ -177,6 +177,8 @@ type ArtifactSummary struct {
 	// policy actually says about writing here, which is the one that decides.
 	Writable bool   `json:"writable"`
 	Verdict  string `json:"write_verdict"`
+	// ListingError explains why the digest and file count are unavailable.
+	ListingError string `json:"listing_error,omitempty"`
 }
 
 // PolicyEntry is one row of the resolved policy, as a client sees it.
@@ -473,10 +475,7 @@ func (s *Session) summarize(class agentpolicy.ArtifactClass) (ArtifactSummary, e
 	if err != nil {
 		return ArtifactSummary{}, err
 	}
-	entries, err := scope.List()
-	if err != nil {
-		return ArtifactSummary{}, err
-	}
+	entries, listErr := scope.List()
 	decision, err := s.broker.Policy().Decide(agentpolicy.Request{
 		Capability: agentpolicy.ArtifactWrite,
 		Artifact:   class,
@@ -484,14 +483,19 @@ func (s *Session) summarize(class agentpolicy.ArtifactClass) (ArtifactSummary, e
 	if err != nil {
 		return ArtifactSummary{}, err
 	}
-	return ArtifactSummary{
+	summary := ArtifactSummary{
 		Artifact: class,
 		Path:     scope.Path(),
-		Digest:   agentworkspace.DigestOf(entries),
 		Files:    len(entries),
 		Writable: scope.Writable(),
 		Verdict:  decision.Verdict.String(),
-	}, nil
+	}
+	if listErr != nil {
+		summary.ListingError = listErr.Error()
+	} else {
+		summary.Digest = agentworkspace.DigestOf(entries)
+	}
+	return summary, nil
 }
 
 // ReadArtifactRequest asks for one artifact class's contents.
@@ -507,7 +511,7 @@ type ReadArtifactResponse struct {
 	// Digest is the class's content address at the moment of the read, and the
 	// value to carry into a patch composed from it.
 	Digest  string                 `json:"digest"`
-	Entries []agentworkspace.Entry `json:"entries"`
+	Entries []agentworkspace.Entry `json:"entries,omitzero"`
 	// Path, Content and ContentDigest are present when one file was named.
 	Path          string `json:"path,omitempty"`
 	Content       string `json:"content,omitempty"`
@@ -557,10 +561,10 @@ func (s *Session) ReadArtifact(
 	response := &ReadArtifactResponse{
 		Artifact: req.Artifact,
 		Digest:   agentworkspace.DigestOf(entries),
-		Entries:  entries,
 		Notice:   UntrustedContentNotice,
 	}
 	if req.Path == "" {
+		response.Entries = entries
 		return response, nil
 	}
 

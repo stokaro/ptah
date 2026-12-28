@@ -463,6 +463,9 @@
                   "files": {
                     "type": "integer"
                   },
+                  "listing_error": {
+                    "type": "string"
+                  },
                   "path": {
                     "type": "string"
                   },
@@ -1093,7 +1096,6 @@
       "required": [
         "artifact",
         "digest",
-        "entries",
         "notice"
       ],
       "type": "object"

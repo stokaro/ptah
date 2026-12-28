@@ -27,8 +27,8 @@ compares, plans and runs each part of a YDB schema. Here you run the same
 example: `orders`, its changefeed `orders/feed`, the transfer `ingest_orders`
 and the table `orders_archive`. Each step says which component does the work.
 
-The steps below ran against these versions; later releases may print more or
-different detail.
+The recorded output comes from this combination. Use the same versions
+to reproduce it. Later releases may print different details.
 
 | Component | Version |
 | --- | --- |
@@ -38,10 +38,19 @@ different detail.
 
 ## Before you start
 
-You need Docker and the `ptah` binary;
-[Install Ptah](../../../start/install/) covers the binary. The example creates
-its objects in a new directory `shop` of a throwaway server, and the last step
-removes the server.
+You need Docker and Ptah. For the recorded run, install Ptah v0.24.1 in a
+separate directory and put it first on the path for this shell.
+
+```bash
+curl -fsSL https://ptah.run/install.sh | sh -s -- --version v0.24.1 --bin-dir "$PWD/walkthrough-bin"
+export PATH="$PWD/walkthrough-bin:$PATH"
+ptah version
+```
+
+For a current host, follow [Install Ptah](../../../start/install/) and use
+the current-host provider command below. The example creates its objects
+in a new directory `shop` of a throwaway server and removes the server at
+the end.
 
 ## Start a YDB server
 
@@ -57,8 +66,17 @@ until `docker ps` reports the container as healthy.
 
 ## Install the provider
 
+Only with Ptah v0.24.1, install the provider from the recorded run.
+
 ```console
 ptah providers install ydb --version 0.7.0
+```
+
+A host on contract 26 refuses this contract 25 provider. With a current
+host, let Ptah select the newest compatible YDB release instead.
+
+```console
+ptah providers install ydb
 ```
 
 Ptah downloads the release, checks the archive against the release's

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/renderer"
@@ -206,17 +207,20 @@ func (s *session) cleanDev(ctx context.Context, schemas []string) error {
 
 // ReplayGuard returns the provider's replay guard for the session's engine,
 // or nil when the engine declares none, which leaves the replay refused.
-func (s *session) ReplayGuard() replay.Guard {
+func (s *session) ReplayGuard(ctx context.Context) replay.Guard {
 	if !s.target.offers(provider.ReplayGuardFeature) {
 		return nil
 	}
-	return replayGuard{target: s.target}
+	return replayGuard{target: s.target, ctx: ctx}
 }
 
-type replayGuard struct{ target *target }
+type replayGuard struct {
+	target *target
+	ctx    context.Context
+}
 
 // Validate asks the provider, offline, whether the statement's effects stay
-// inside scope. A provider that cannot answer refuses the statement.
+// inside scope. A failed call stops replay without classifying the statement.
 //
 // A trusted scope ([replay.Scope.TrustedSQL]) reaches the provider only when
 // its engine negotiates [provider.ReplayTrustFeature]. Otherwise the statement
@@ -227,14 +231,17 @@ func (g replayGuard) Validate(stmt string, scope replay.Scope) error {
 	if scope.TrustedSQL && !g.target.negotiated(provider.ReplayTrustFeature) {
 		return g.target.untrustedProvider()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), providerruntime.CallTimeout)
+	if !utf8.ValidString(stmt) {
+		return fmt.Errorf("cannot check replay of a statement with invalid UTF-8")
+	}
+	ctx, cancel := context.WithTimeout(g.ctx, providerruntime.CallTimeout)
 	defer cancel()
 	engine := g.target.engine.GetId()
 	guarded, err := g.target.host.client.GuardReplay(ctx, &protocol.GuardReplayRequest{Engine: engine, Statements: []string{stmt},
 		Scope: &protocol.ReplayScope{Database: scope.Database, Server: scope.Server, Provisioned: scope.Provisioned, Databases: scope.Databases, Session: scope.Session,
 			TrustedSql: scope.TrustedSQL}})
 	if err != nil {
-		return replay.Refuse(engine, "a statement the provider could not judge")
+		return fmt.Errorf("provider %s could not check the statement for replay: %w", engine, err)
 	}
 	if verdict := guarded.GetVerdicts()[0]; verdict.GetRefused() {
 		return replay.Refuse(engine, verdict.GetOperation())

@@ -102,8 +102,8 @@ const (
 
 // Description is what the provider tells Ptah when Ptah starts it: who it
 // is, the engine it serves and the services it offers. Ptah starts a
-// provider only when it offers inspection, rendering, execution and SQL
-// analysis.
+// provider only when it offers inspection, rendering and execution.
+// This provider also offers SQL analysis.
 func Description() *protocol.Description {
 	return &protocol.Description{
 		Revision:         provider.Revision,
@@ -138,8 +138,10 @@ The fields carry the provider's identity and its promises:
   another major before it opens a session.
 - `ProviderId` is a namespaced name. A manifest entry names the same value,
   and Ptah refuses an executable that reports another one.
-- `SemanticIdentity` names what the provider's values and plans mean. A saved
-  plan binds to it, so change it when the same input would mean something else.
+- `SemanticIdentity` names what the provider's values and plans mean. Change it
+  when the same input would mean something else. Also change `Version`.
+  A saved plan checks the provider ID, release version, contract major
+  and digest of target facts. It does not check `SemanticIdentity`.
 - `Engines[].Id` is the engine name. It is also the URL scheme a command uses
   to reach the engine, as in `tutorial:///path/app.db`, and `Aliases` adds
   more schemes.
@@ -175,12 +177,16 @@ type Provider struct {
 	sessions map[string]*session
 }
 
-// session is one open database. Its mutex serializes the calls that use it.
+// session serializes database calls with mu. Lock checks use a separate
+// connection and mutex so they can run during a long statement.
 type session struct {
-	mu    sync.Mutex
-	db    *sql.DB
-	path  string
-	locks map[string]*lock
+	mu   sync.Mutex
+	db   *sql.DB
+	path string
+
+	lockMu sync.Mutex
+	closed bool
+	locks  map[string]*lock
 	// lost is set once a lock the session held is gone. It never clears:
 	// the session runs nothing more.
 	lost bool
@@ -497,8 +503,8 @@ func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (
 	if err != nil {
 		return nil, err
 	}
-	current.mu.Lock()
-	defer current.mu.Unlock()
+	current.lockMu.Lock()
+	defer current.lockMu.Unlock()
 	record, fresh, err := current.reserve(request.GetScope())
 	if err != nil {
 		return nil, err
@@ -522,6 +528,8 @@ func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (
 // unit, because a statement must not run after the lock that protects it is
 // gone.
 func (s *session) guard(ctx context.Context) bool {
+	s.lockMu.Lock()
+	defer s.lockMu.Unlock()
 	for _, record := range s.locks {
 		s.verify(ctx, record)
 	}
@@ -530,7 +538,8 @@ func (s *session) guard(ctx context.Context) bool {
 ```
 
 A lock ID is used once, and each receipt echoes the request's scope and
-request ID. The file also holds `CheckLock`, which proves ownership now rather
+request ID. Lock checks use a separate mutex and connection so they can
+finish while a statement is running. The file also holds `CheckLock`, which proves ownership now rather
 than repeating an earlier answer, and `ReleaseLock`, which fences an ID that
 never took the lock. In `acquire`, the write transaction starts under
 `context.WithoutCancel`, because the lock outlives the call that took it.
@@ -583,8 +592,8 @@ go mod tidy
 go build -o ptah-tutorial-provider .
 ```
 
-Ptah starts an executable provider only when a manifest names its absolute
-path and the SHA-256 digest of its bytes. Write `providers.json` for the build:
+Name the executable by its absolute path in `providers.json`. To pin
+this build, include the SHA-256 digest of its bytes.
 
 ```bash
 digest=$(shasum -a 256 ptah-tutorial-provider | cut -d ' ' -f 1)
@@ -604,7 +613,9 @@ cat > providers.json <<EOF
 EOF
 ```
 
-Every build has a new digest, so write the manifest again after each one.
+Refresh `sha256` when the executable changes. For a local development
+build you can omit the `sha256` line in this explicit manifest. In that case
+Ptah warns at startup and reports `[unpinned]`. Keep the pin for deployment.
 Start the provider without opening a database:
 
 ```bash
@@ -617,7 +628,7 @@ Expected output on standard output:
 example.com/ptah-tutorial-provider 0.0.0-dev: compatible protocol revision 26 (/path/to/ptah-tutorial-provider/ptah-tutorial-provider)
 ```
 
-Ptah verified the digest, started the process, negotiated the contract and
+With the pin in place, Ptah verified the digest, started the process, negotiated the contract and
 compared the provider ID and the engine with the manifest entry. Add `--json`
 to see the features the two sides agreed on.
 

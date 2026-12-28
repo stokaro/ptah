@@ -15,10 +15,13 @@ import (
 // ErrInvalidJSON identifies ambiguous, malformed, or lossy JSON input.
 var ErrInvalidJSON = errors.New("invalid model JSON")
 
-// Canonical normalizes JSON object-key order and insignificant whitespace.
-// It preserves array order and number precision. Duplicate keys, invalid UTF-8,
-// trailing values, and excessive nesting are errors. This is wire normalization,
-// not feature equality; owners define set ordering in their canonical codecs.
+// Canonical sorts object keys by decoded UTF-8 bytes and removes whitespace
+// outside strings. It preserves array order and number spelling, including
+// 1.0. Strings use UTF-8 and leave / unescaped. Backslash, double quote and
+// the controls \b, \f, \n, \r and \t use short escapes. Other C0 controls,
+// <, >, &, U+2028 and U+2029 use lowercase four-digit \u escapes.
+// Duplicate keys, invalid UTF-8, unpaired surrogates, trailing values and
+// nesting beyond 256 levels are errors.
 func Canonical(data []byte) (json.RawMessage, error) {
 	if !utf8.Valid(data) {
 		return nil, fmt.Errorf("%w: JSON is not valid UTF-8", ErrInvalidJSON)

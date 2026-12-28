@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"google.golang.org/protobuf/proto"
-
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -45,11 +43,12 @@ func validateRenderOmissions(description *protocol.Description, request *protoco
 	if !result.GetComplete() || result.GetRefusal() != nil {
 		return fmt.Errorf("%w: only a complete render reports omissions", ErrProtocol)
 	}
-	for i, omission := range omissions {
+	seen := make(replySet, len(omissions))
+	for _, omission := range omissions {
 		if err := validateRenderOmission(omission); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(omissions[:i], func(earlier *protocol.RenderOmission) bool { return proto.Equal(earlier, omission) }) {
+		if seen.duplicate(omission) {
 			return fmt.Errorf("%w: a render reports one omission twice", ErrProtocol)
 		}
 	}

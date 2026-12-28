@@ -468,8 +468,10 @@ statement splitting and the scans of migration bodies. The shared rules read
 the SQL standard's strings and quoted names. An engine whose strings or quoted
 names differ, as YQL's `"..."` strings and `@@...@@` strings do, lists the
 feature. While the provider is selected, Ptah asks `ScanSQL` for the tokens of
-each text of the engine it reads, and caches them by text. A scan that fails
-reads the rest of the text as unknown, never by the shared rules.
+each text of the engine it reads, and caches them by text. Ptah gives a
+scan one minute. Canceling the command or closing the provider host also
+ends the wait. The error names the provider and operation. A failed scan
+leaves the remaining text unknown.
 
 `query.lexical` is for an engine whose text the shared rules read once they
 are told the engine's switches, as a PostgreSQL-family engine's is. The
@@ -542,6 +544,11 @@ the provider, for a database the operator cannot create. A `parallel` case of
 `ptah migrations test` or `ptah schema test` gets a realm of its own the same
 way, removed when the case ends.
 
+If the provider cannot release a database or realm, Ptah warns with the
+engine, lease and provider error. Check that the provider removed the
+resource. The warning leaves the command result unchanged and omits the
+connection address.
+
 A `ptah schema diff` of two schema files for such an engine takes a
 `--dev-url` in either docker form, `docker://<engine>/<tag>` or
 `docker+<engine>://...`, and provisions nothing: the URL selects the engine,
@@ -558,7 +565,9 @@ replays a migration directory on it, and `ptah-compat schema plan lint` and
   clean.
 - `database.dev-replay-guard` judges each statement the host runs on the dev
   database and refuses one whose effects reach past it. Without the guard the
-  host runs nothing there.
+  host runs nothing there. A failed call stops replay and reports the
+  provider error. Only a verdict can classify the SQL as unsafe. Canceling
+  the command ends a pending check.
 - `database.dev-replay-trust` carries the operator's
   [trust in the SQL](../../concepts/database-urls-and-dev-databases/#sql-you-trust)
   to the guard and to each dev session the host opens for the run, and the
@@ -754,6 +763,16 @@ kept `unsupported` record is reported: the checkpoint names the kind in a note
 on stderr, and its SQL file opens with the `-- ptah:not-described` line for
 the record.
 
+On a Go schema, Ptah expands the fields of an inline embedded helper in
+each table that uses it. This applies to one source root or several. A field
+on an unrelated struct still needs a table. Trigger targets follow the
+same rule in validation and capture. If both `t` and `audit.t` exist, a
+trigger on `t` belongs to the unqualified table.
+
+A sequence owner in the sequence's schema reads as `table.column`.
+Across schemas it reads as `schema.table.column`. Ptah quotes a name
+that contains a dot so the parts remain distinct.
+
 With `schema.common-namespaces`, an engine also carries its namespaces, such as
 the schemas of a DuckDB catalog or of Spanner's PostgreSQL interface, as the
 common kind `SCHEMA`. A read lists every schema of its scope, the default one
@@ -762,7 +781,8 @@ the declaration names and the read does not hold is created, before the
 tables, views and sequences in it, and so is the schema of a table the plan
 creates in a schema nobody declared. A schema the declaration no longer names
 stays; a down file removes the schema its up file created, after everything
-in it, without `CASCADE`. A rehearsal on a dev database removes the schemas it
+in it, without `CASCADE`. This also covers a schema inferred from a table.
+A schema the database already held survives the down file. A rehearsal on a dev database removes the schemas it
 created when it cleans up.
 
 A rehearsal of a comparison narrowed to some schemas recreates on the dev
@@ -854,6 +874,12 @@ and the message names both versions:
 ```text
 the ydb provider 0.3.0 needs contract 26.0 or a later 26.x; this Ptah speaks contract 25.22
 ```
+
+If another installation holds the provider lock, Ptah reports the wait
+once. After acquiring the lock it removes staging directories left by an
+interrupted installation. A download that receives no data for a minute
+fails with `provider_download_failed` and releases the lock. A transfer
+that keeps receiving data may take longer.
 
 The command takes the archive for the current platform from `ptah-provider.json`.
 It downloads the release's `checksums.txt` and checks `ptah-provider.json` and
@@ -1268,11 +1294,11 @@ ptah schema plan --provider-config providers.json \
   --output change.plan.json
 ```
 
-The plan contains the table creation and binds it to the selected executable,
-protocol, negotiated semantics, and target metadata, including established
-server capabilities. Replacing the provider or
-changing those facts requires a new plan. Addresses and credentials are excluded
-from this binding.
+The plan contains the table creation. It records the provider ID, release
+version, contract major and a digest of target facts, including established
+server capabilities. Changing any of these requires a new plan. The binding
+excludes addresses, credentials, the executable digest and `SemanticIdentity`.
+Use a new provider version for behavior changes.
 
 Apply the reviewed plan to the disposable database:
 

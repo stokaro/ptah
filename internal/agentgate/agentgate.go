@@ -344,7 +344,7 @@ func (r *Runner) migrationSQL(ctx context.Context, scope *agentworkspace.Scope) 
 		if path.Ext(entry.Path) != ".sql" {
 			continue
 		}
-		content, readErr := scope.ReadFile(entry.Path)
+		content, readErr := scope.ReadForValidation(entry.Path)
 		if readErr != nil {
 			return Result{}, readErr
 		}
@@ -520,7 +520,7 @@ func (r *Runner) runTests(scope *agentworkspace.Scope) (Report, error) {
 		if !dbtestfiles.IsYAML(entry.Path) && !dbtestfiles.IsAtlas(entry.Path) {
 			continue
 		}
-		content, readErr := scope.ReadFile(entry.Path)
+		content, readErr := scope.ReadForValidation(entry.Path)
 		if readErr != nil {
 			return Report{}, readErr
 		}

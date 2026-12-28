@@ -3,7 +3,10 @@
 package providercli_test
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +21,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/providerhost"
 	"ptah.run/migration/migrationfile"
@@ -204,9 +208,8 @@ func TestProviderGuardsReplayedStatements(t *testing.T) {
 	}{
 		{"devdb", `PRAGMA journal_mode = OFF`, `fixture migration replay rejects PRAGMA changes the replay session's settings because .*`},
 		{"devdb", `ATTACH 'other.db' AS other`, `fixture migration replay rejects ATTACH reaches another database file because .*`},
-		// Text the wire cannot carry gets no verdict, and no verdict is a
-		// refusal.
-		{"devdb", "SELECT '\xff'", `fixture migration replay rejects a statement the provider could not judge because .*`},
+		// Text the wire cannot carry has no safety verdict.
+		{"devdb", "SELECT '\xff'", `.*invalid UTF-8.*`},
 		{"provider", `CREATE TABLE "x" ("id" INTEGER)`, `fixture migration replay rejects unsupported dialect because .*`},
 	} {
 		t.Run(row.program+" "+row.statement, func(t *testing.T) {
@@ -394,4 +397,43 @@ func devReplayGuard(c *qt.C, conn *dbschema.DatabaseConnection) *devclean.Replay
 	guard, err := devclean.NewDevReplayGuardFor(c.Context(), conn)
 	c.Assert(err, qt.IsNil)
 	return guard
+}
+
+func TestProviderReplayGuardCanceled(t *testing.T) {
+	c := qt.New(t)
+	host, _ := yamlProviderCommand(c, "devdb")
+	conn, _ := transactionConnection(c, host, "")
+	ctx, cancel := context.WithCancel(c.Context())
+	defer cancel()
+	guard, err := devclean.NewDevReplayGuardFor(ctx, conn)
+	c.Assert(err, qt.IsNil)
+	cancel()
+	err = guard.ValidateStatement("SELECT 1")
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.Not(qt.ErrorIs), replay.ErrRefused)
+}
+
+func TestProviderReportsFailedDevRelease(t *testing.T) {
+	c := qt.New(t)
+	spec := devdbSpec(c, c.TempDir())
+	spec.Environment = append(spec.Environment, "FIXTURE_RELEASE_FAIL=1")
+	host, err := providerhost.Start(c.Context(), spec)
+	c.Assert(err, qt.IsNil)
+	defer host.Close()
+	var out bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(previous)
+	owner := host.DevDatabases()
+	_, cleanup, err := owner.ProvisionDev(c.Context(), "docker://fixture")
+	c.Assert(err, qt.IsNil)
+	cleanup()
+	_, release, err := owner.EnterRealm(c.Context(), "fixture://user:secret@localhost/app")
+	c.Assert(err, qt.IsNil)
+	release()
+	c.Assert(out.String(), qt.Contains, "lease-1")
+	c.Assert(out.String(), qt.Contains, "lease-2")
+	c.Assert(out.String(), qt.Contains, "engine=fixture")
+	c.Assert(out.String(), qt.Contains, "Unknown")
+	c.Assert(out.String(), qt.Not(qt.Contains), "secret")
 }

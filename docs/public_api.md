@@ -513,7 +513,9 @@ projection. `ConstraintsFor` and `EnumsFor` select independent child definitions
 `Owns` is the rule `ConstraintsFor` and `DeclareTable` select constraints and
 indexes by. A bare table reference reaches a table in a schema only when the
 child names no struct or that table's struct, so same-named tables in two
-schemas keep their own children.
+schemas keep their own children. `OwnsTrigger` resolves a trigger target for
+both declaration capture and validation. If `t` and `audit.t` both exist,
+a trigger on `t` belongs to the unqualified table.
 `difftypes.TableObservationFor` assembles comparison-time observations.
 `SchemaDiff.RemovedTableNeeds` and `SchemaDiff.RemovedColumnNeeds` record
 dependencies for `diffpolicy` when a policy keeps the table or column.

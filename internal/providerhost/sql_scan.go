@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"ptah.run/internal/lexerext"
@@ -20,18 +21,23 @@ import (
 // An engine another host of this process already registered keeps that
 // registration: both hosts run the provider the command selected for the
 // engine, so either answers the same tokens.
-func (h *Host) provideScanners() []func() {
+func (h *Host) provideScanners(ctx context.Context) []func() {
 	if !slices.Contains(h.description.GetFeatures(), provider.ScanSQLFeature) {
 		return nil
 	}
-	var releases []func()
+	lifetime, cancel := context.WithCancel(ctx)
+	releases := []func(){cancel}
 	for _, engine := range h.description.GetEngines() {
 		if !slices.Contains(engine.GetFeatures(), provider.ScanSQLFeature) {
 			continue
 		}
 		id := engine.GetId()
-		scanner := providerscan.New(func(ctx context.Context, text string, head bool) (*protocol.SQLScan, error) {
-			return h.client.ScanSQL(ctx, &protocol.ScanSQLRequest{Engine: id, Text: text, Head: head})
+		scanner := providerscan.NewContext(lifetime, func(ctx context.Context, text string, head bool) (*protocol.SQLScan, error) {
+			result, err := h.client.ScanSQL(ctx, &protocol.ScanSQLRequest{Engine: id, Text: text, Head: head})
+			if err != nil {
+				return nil, fmt.Errorf("provider %s could not scan SQL for %s: %w", h.description.GetProviderId(), id, err)
+			}
+			return result, nil
 		})
 		if release, err := lexerext.Provide(scanner, append([]string{id}, engine.GetAliases()...)...); err == nil {
 			releases = append(releases, release)

@@ -1594,8 +1594,15 @@ message ValueModel {
   string definition_sha256 = 5;
   string canonical_format = 6;
   repeated SourceDocument.Format source_formats = 7;
-  // Full owner definition, canonicalized with modeljson.Canonical. Its exact
-  // SHA-256 must match definition_sha256. It is a nonempty JSON object.
+  // Full owner definition, a nonempty JSON object. Its exact SHA-256 must
+  // match definition_sha256. modeljson.Canonical sorts keys by decoded UTF-8
+  // bytes, removes whitespace outside strings and preserves array order and
+  // number spelling (1.0 differs from 1). Strings use UTF-8, leave / literal
+  // and use short escapes for double quote, backslash, \b, \f, \n, \r and \t.
+  // Escape other C0 controls, <, >, &, U+2028 and U+2029 with lowercase
+  // four-digit \u escapes. Reject duplicate keys, invalid UTF-8, unpaired
+  // surrogates, trailing values and nesting beyond 256 levels.
+  // Example: {"a":"\u003c\u003e\u0026/\u2028\u2029\b\f","é":1.0}
   bytes definition_json = 8;
   // Optional plural label for omission reports. This declares no count
   // metrics; Engine.reports does. Only desired and observed models may supply

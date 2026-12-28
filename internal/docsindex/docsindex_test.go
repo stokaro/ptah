@@ -253,3 +253,15 @@ func descending(results []docsindex.Result) bool {
 	}
 	return true
 }
+
+func TestPassageHeadingTrailUsesSourceLevels(t *testing.T) {
+	index := docsindex.Build([]docsindex.Document{{Path: "commands.md", Content: "---\ntitle: Commands\n---\n## Describe\nFirst\n## Pause\nSecond\n#### Lease\nThird\n### Resume\nFourth\n"}})
+	for _, tc := range []struct{ query, want string }{{"Second", "Pause"}, {"Third", "Pause > Lease"}, {"Fourth", "Pause > Resume"}} {
+		t.Run(tc.query, func(t *testing.T) {
+			c := qt.New(t)
+			hits := index.Search(tc.query, 1)
+			c.Assert(hits, qt.HasLen, 1)
+			c.Assert(hits[0].Heading, qt.Equals, tc.want)
+		})
+	}
+}

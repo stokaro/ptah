@@ -147,3 +147,28 @@ func TestScanner_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestScannerBoundsProviderCall(t *testing.T) {
+	c := qt.New(t)
+	var bounded bool
+	scanner := providerscan.New(func(ctx context.Context, text string, head bool) (*protocol.SQLScan, error) {
+		_, bounded = ctx.Deadline()
+		return scantest.Scan(ctx, text, head)
+	})
+	tokens(scanner, "SELECT 1")
+	c.Assert(bounded, qt.IsTrue)
+}
+
+func TestScannerCancelsInFlightScan(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithCancel(c.Context())
+	defer cancel()
+	scanner := providerscan.NewContext(ctx, func(call context.Context, _ string, _ bool) (*protocol.SQLScan, error) {
+		cancel()
+		return nil, call.Err()
+	})
+	reader := scanner.Scan("SELECT 1", 0, false)
+	status, ok := reader.(interface{ Err() error })
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(status.Err(), qt.ErrorIs, context.Canceled)
+}
