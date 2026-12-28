@@ -90,6 +90,19 @@ func TestMySQLGrantDriftCheckE2E_FailurePath(t *testing.T) {
 			c.Assert(document.DriftCheck.Findings[0].Kind, qt.Equals, "missing_grant")
 			c.Assert(document.DriftCheck.Findings[0].Object, qt.Matches, role+` SELECT ON TABLE ptah_view_drift_\d+\.items`)
 		})
+		t.Run(engine.name+"/a database grant revoked on the target", func(t *testing.T) {
+			c := qt.New(t)
+			role := mysqlGrantDriftRole(c, engine)
+
+			result, document := mysqlViewDriftRun(c, engine, mysqlGrantDriftFiles(role), "REVOKE SHOW VIEW ON * FROM "+role)
+
+			c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(document.DriftCheck, qt.IsNotNil)
+			c.Assert(document.DriftCheck.Outcome, qt.Equals, migrator.DriftDrifted)
+			c.Assert(document.DriftCheck.Findings, qt.HasLen, 1, qt.Commentf("%+v", document.DriftCheck.Findings))
+			c.Assert(document.DriftCheck.Findings[0].Kind, qt.Equals, "missing_grant")
+			c.Assert(document.DriftCheck.Findings[0].Object, qt.Matches, role+` SHOW VIEW ON SCHEMA ptah_view_drift_\d+`)
+		})
 		t.Run(engine.name+"/a grant added on the target", func(t *testing.T) {
 			c := qt.New(t)
 			role := mysqlGrantDriftRole(c, engine)

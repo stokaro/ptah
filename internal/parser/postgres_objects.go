@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/rolepassword"
 )
 
@@ -748,7 +749,7 @@ func (p *Parser) parseDatabaseWildcard(statement string) (grantTarget, error) {
 		p.skipWhitespace()
 		p.advance()
 	}
-	return grantTarget{objectType: "SCHEMA", objectName: database}, nil
+	return grantTarget{objectType: "SCHEMA", objectName: mysqlgrants.LiteralDatabaseName(database)}, nil
 }
 
 // readGrantClassQualifier reads the `::` that may follow an object kind the

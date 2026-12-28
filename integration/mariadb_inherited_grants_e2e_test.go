@@ -65,13 +65,13 @@ func TestMariaDBInheritedGrantsReadE2E(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			parent := run.role + "_p"
 			c.Assert(grantsOf(read.Grants, run.role), qt.DeepEquals, []catalog.Grant{
-				{Role: run.role, Privilege: "USAGE", ObjectType: "SCHEMA", ObjectName: run.database, WithOption: true},
+				{Role: run.role, Privilege: "USAGE", ObjectType: "SCHEMA", ObjectName: run.database, DatabasePattern: run.database, WithOption: true},
 				{Role: run.role, Privilege: "USAGE", ObjectType: "TABLE", Schema: run.database, ObjectName: "t1", WithOption: true},
 				{Role: run.role, Privilege: "DELETE", ObjectType: "TABLE", Schema: run.database, ObjectName: "t2"},
 			})
 			c.Assert(grantsOf(read.Grants, parent), qt.DeepEquals, []catalog.Grant{
-				{Role: parent, Privilege: "EVENT", ObjectType: "SCHEMA", ObjectName: run.database},
-				{Role: parent, Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: run.database},
+				{Role: parent, Privilege: "EVENT", ObjectType: "SCHEMA", ObjectName: run.database, DatabasePattern: run.database},
+				{Role: parent, Privilege: "SELECT", ObjectType: "SCHEMA", ObjectName: run.database, DatabasePattern: run.database},
 				{Role: parent, Privilege: "UPDATE", ObjectType: "TABLE", Schema: run.database, ObjectName: "t1"},
 				{Role: parent, Privilege: "REFERENCES", ObjectType: "TABLE", Schema: run.database, ObjectName: "t1", Column: "name"},
 			})

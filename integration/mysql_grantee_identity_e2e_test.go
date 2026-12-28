@@ -117,7 +117,7 @@ func TestMySQLFamilyGrantAccountIdentityE2E(t *testing.T) {
 				c.Assert(err, qt.IsNil)
 				grants := slices.DeleteFunc(read.Grants, func(grant catalog.Grant) bool { return grant.Role != run.role })
 				c.Assert(grants, qt.ContentEquals, []catalog.Grant{
-					{Role: run.role, Privilege: "SHOW VIEW", ObjectType: "SCHEMA", ObjectName: run.database},
+					{Role: run.role, Privilege: "SHOW VIEW", ObjectType: "SCHEMA", ObjectName: run.database, DatabasePattern: run.database},
 					{Role: run.role, Privilege: "REFERENCES", ObjectType: "TABLE", Schema: run.database, ObjectName: "items"},
 					{Role: run.role, Privilege: "SELECT", ObjectType: "TABLE", Schema: run.database, ObjectName: "items", Column: "id"},
 				})

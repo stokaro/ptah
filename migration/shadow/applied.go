@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"ptah.run/catalog"
@@ -193,7 +194,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	replayed, err := opts.readReplayedSchema(ctx, shadowConn)
+	replayed, err := opts.readReplayedSchema(ctx, shadowConn, targetSchema)
 	if err != nil {
 		return AppliedResult{}, err
 	}
@@ -245,7 +246,11 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	return result, nil
 }
 
-func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
+func (o AppliedVerifyOptions) readReplayedSchema(
+	ctx context.Context,
+	shadowConn *dbschema.DatabaseConnection,
+	targetSchema *catalog.Database,
+) (*schemamodel.Database, error) {
 	schemas, err := o.readSchemas(ctx, shadowConn)
 	if err != nil {
 		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
@@ -259,6 +264,7 @@ func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn
 	// the target's database.
 	target := o.TargetConn.Info()
 	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
+	matchReplayedGrantPatterns(targetSchema, predicted)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
 		return nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
@@ -332,4 +338,38 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 		return wrapAppliedError(err)
 	}
 	return nil
+}
+
+// ON * can store a wildcard pattern on each server. Match identical
+// grants after rebinding the shadow name, while both reads still carry
+// the stored pattern. The declarative model can only express literals.
+// Keep unmatched rows so a missing or extra grant still reports drift.
+func matchReplayedGrantPatterns(target, replay *catalog.Database) {
+	type key struct {
+		role, database, privilege string
+		option                    bool
+	}
+	identity := func(g catalog.Grant) key {
+		return key{g.Role, g.ObjectName, g.Privilege, g.WithOption}
+	}
+	patterns := make(map[key]bool)
+	for _, g := range replay.Grants {
+		if g.DatabasePattern != "" {
+			patterns[identity(g)] = false
+		}
+	}
+	if len(patterns) == 0 {
+		return
+	}
+	target.Grants = slices.DeleteFunc(target.Grants, func(g catalog.Grant) bool {
+		k := identity(g)
+		if _, ok := patterns[k]; !ok || g.DatabasePattern == "" {
+			return false
+		}
+		patterns[k] = true
+		return true
+	})
+	replay.Grants = slices.DeleteFunc(replay.Grants, func(g catalog.Grant) bool {
+		return g.DatabasePattern != "" && patterns[identity(g)]
+	})
 }

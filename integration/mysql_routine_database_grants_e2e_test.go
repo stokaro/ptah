@@ -240,7 +240,7 @@ func TestSchemaApplyMySQLFamilyRoutineAndDatabaseGrantsE2E_HappyPath(t *testing.
 
 				c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 				granted := roleGrantLines(c, run.scratch.admin, run.role)
-				c.Assert(granted, qt.Contains, "GRANT INSERT ON `"+run.database+"`.* TO `"+run.role+"`")
+				c.Assert(granted, qt.Contains, "GRANT INSERT ON `"+literalGrantPattern(run.database)+"`.* TO `"+run.role+"`")
 				c.Assert(granted, qt.Contains, "GRANT EXECUTE, ALTER ROUTINE ON PROCEDURE `"+run.database+"`.`p1` TO `"+run.role+"`")
 				c.Assert(granted, qt.HasLen, 4)
 

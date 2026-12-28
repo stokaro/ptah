@@ -151,7 +151,7 @@ func removedMembershipRun(c *qt.C, engine dbtarget.Engine) (columnGrantRun, []st
 	c.Helper()
 	run := newColumnGrantRunFrom(c, engine, "CREATE TABLE t1 (id INT PRIMARY KEY);\nCREATE TABLE t3 (id INT PRIMARY KEY);\n", roleCoverHeld)
 	dropRoleCoverRoles(c, run)
-	holdRoleCoverGrants(c, run, []string{"CREATE ROLE {role}_p", "GRANT SELECT ON `{db}`.* TO {role}_p", "GRANT {role}_p TO {role}"})
+	holdRoleCoverGrants(c, run, []string{"CREATE ROLE {role}_p", "GRANT SELECT ON `" + literalGrantPattern(run.database) + "`.* TO {role}_p", "GRANT {role}_p TO {role}"})
 	schema := filepath.Join(c.TempDir(), "schema.yaml")
 	c.Assert(os.WriteFile(schema, []byte(roleCoverNames(run, removedMembershipSchema)), 0o600), qt.IsNil)
 	return run, []string{"schema", "apply", "--db-url", run.url, "--schema-file", schema}
@@ -191,7 +191,7 @@ func TestSchemaApplyMariaDBRevokeBesideAnUnplannedMembershipE2E(t *testing.T) {
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, append(args, "--auto-approve")...)
 
 	c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-	c.Assert(applied.Stderr, qt.Contains, roleCoverNames(run, "{role}_p holds SELECT ON {db}.*, which the schema grants too and which gives role \"{role}\" the privilege on table t3"))
+	c.Assert(applied.Stderr, qt.Contains, roleCoverNames(run, "{role}_p holds SELECT ON `"+literalGrantPattern(run.database)+"`.*, which the schema grants too and which gives role \"{role}\" the privilege on table t3"))
 	c.Assert(roleCoverRead(c, run), qt.IsNil)
 }
 
