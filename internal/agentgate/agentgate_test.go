@@ -367,3 +367,19 @@ func TestMigrationGateAllowsAtlasSingleFile(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.OK, qt.IsTrue, qt.Commentf("%v", report.Errors()))
 }
+
+func TestMigrationGateChecksRepeatableDirectives(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeFor(c, agentpolicy.ClassMigrations, map[string]string{
+		"1700000000_init.up.sql":   "CREATE TABLE users (id BIGINT PRIMARY KEY);\n",
+		"1700000000_init.down.sql": "DROP TABLE users;\n",
+		"R__view.sql":              "-- +ptah lock_timeout=abc\nCREATE VIEW user_ids AS SELECT id FROM users;\n",
+	})
+	hashMigrations(c, scope)
+	report, err := runner(c).Run(t.Context(), scope)
+	c.Assert(err, qt.IsNil)
+	c.Assert(resultFor(c, report, agentgate.GateMigrationIntegrity).OK, qt.IsTrue)
+	c.Assert(report.OK, qt.IsFalse)
+	c.Assert(report.Errors(), qt.HasLen, 1)
+	c.Assert(report.Errors()[0].Message, qt.Contains, "lock_timeout")
+}

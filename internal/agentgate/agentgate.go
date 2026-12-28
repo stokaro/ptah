@@ -371,7 +371,10 @@ func (r *Runner) migrationSQL(ctx context.Context, scope *agentworkspace.Scope) 
 	// A valid checksum and valid SQL do not prove the runner can register
 	// the directory. Use its loader so single-file formats keep their rules.
 	if _, err := migrator.NewFSMigrationProvider(scope.Directory().FS(),
-		migrator.WithMigrationDirFormat(r.opts.DirFormat), migrator.WithAnyMigrationFormat()); err != nil {
+		migrator.WithMigrationDirFormat(r.opts.DirFormat),
+		migrator.WithRepeatableMigrations(),
+		migrator.WithAnyMigrationFormat(),
+	); err != nil {
 		diagnostics = append(diagnostics, Diagnostic{
 			Gate: GateMigrationSQL, Severity: SeverityError, Message: err.Error(),
 		})
