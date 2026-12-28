@@ -3418,6 +3418,16 @@ func (m *Migrator) runBatchPreMigrationChecks(ctx context.Context, migrations []
 }
 
 func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*Migration) error {
+	if err := m.validateUpBodies(ctx, migrations); err != nil {
+		return err
+	}
+	return m.validateVersionedUpModes(ctx, migrations)
+}
+
+// validateUpBodies enforces the same checks on versioned and repeatable SQL.
+// The latter runs after all versioned work, so a workload drop must take
+// into account everything that runs before it.
+func (m *Migrator) validateUpBodies(ctx context.Context, migrations []*Migration) error {
 	if err := m.refuseUnsplittableMigrations(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
@@ -3430,6 +3440,10 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 	if err := m.refuseWorkloadDropsThatOrphan(ctx, migrations, MigrationDirectionUp); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (m *Migrator) validateVersionedUpModes(ctx context.Context, migrations []*Migration) error {
 	if err := m.refuseUpPlacements(migrations); err != nil {
 		return err
 	}
