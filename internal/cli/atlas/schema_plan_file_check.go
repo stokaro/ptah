@@ -89,6 +89,10 @@ func verifyAtlasSchemaPlanFile(
 		return verifiedAtlasSchemaPlan{}, fmt.Errorf("connect to --from: %w", err)
 	}
 	defer dbschema.CloseAndWarn(conn)
+	plan, err = plan.ForPlanSession(cmd.Context(), runtime, conn.Info())
+	if err != nil {
+		return verifiedAtlasSchemaPlan{}, err
+	}
 
 	schemaVars, err := atlasVarFlagValues(cmd)
 	if err != nil {

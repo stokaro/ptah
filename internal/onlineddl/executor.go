@@ -10,12 +10,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
+	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/mysqlstored"
 )
 
 // DirectiveTool is the per-migration directive key selecting the online-DDL
@@ -196,6 +200,9 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 		}
 	}
 
+	if err := authorizeArgs(ctx, route.tool, e.cfg.Args); err != nil {
+		return false, err
+	}
 	binary := binaryFor(route.tool)
 	if _, err := e.lookPath(binary); err != nil {
 		// Not just ErrNotFound: a non-executable binary or a permission
@@ -290,6 +297,8 @@ func (e *Executor) pickTool(ctx context.Context, conn Conn, target AlterTarget, 
 		return toolRoute{}, nil
 	}
 	if rows < e.cfg.ThresholdRows {
+		e.logger.Info("Using a plain ALTER TABLE because the row count is below the online-DDL threshold",
+			"table", target.Table, "rows", rows, "threshold", e.cfg.ThresholdRows, "tool", e.cfg.Tool)
 		return toolRoute{}, nil
 	}
 	e.logger.Info("Routing ALTER TABLE through the online-DDL tool: table exceeds the row threshold",
@@ -339,6 +348,23 @@ func validateConfigFallback(value string) error {
 	default:
 		return fmt.Errorf("unknown online_ddl fallback %q: expected %s or %s", value, FallbackError, FallbackPlain)
 	}
+}
+
+// AuthorizeConfig checks project-supplied tool arguments before any
+// migration runs. A directive may select a different tool later.
+func AuthorizeConfig(ctx context.Context, cfg Config) error {
+	return authorizeArgs(ctx, cfg.Tool, cfg.Args)
+}
+
+func authorizeArgs(ctx context.Context, tool string, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	var program []string
+	if tool != "" {
+		program = []string{binaryFor(tool)}
+	}
+	return execpolicy.Authorize(ctx, "ptah.yaml online_ddl.args", program)
 }
 
 // binaryFor maps a canonical tool name to its binary on PATH.
@@ -583,6 +609,40 @@ func commandRunner(stdout, stderr io.Writer) CommandRunner {
 // tableRows estimates a table's row count from information_schema. The
 // estimate is approximate on InnoDB, which is fine for a routing threshold.
 func tableRows(ctx context.Context, conn Conn, schema, table string) (int64, error) {
+	info := conn.Info()
+	if info.Dialect != platform.MySQL || mysqlstored.VersionID(info.Version) < 80000 {
+		return readTableRows(ctx, conn, schema, table)
+	}
+	sessions, ok := conn.(interface {
+		WithSessionOrCurrent(context.Context, func(*dbschema.DatabaseConnection) error) error
+	})
+	if !ok {
+		return 0, fmt.Errorf("online-DDL row count requires a MySQL session")
+	}
+	var rows int64
+	err := sessions.WithSessionOrCurrent(ctx, func(session *dbschema.DatabaseConnection) (result error) {
+		var expiry uint64
+		if err := session.QueryRowContext(ctx, "SELECT @@SESSION.information_schema_stats_expiry").Scan(&expiry); err != nil {
+			return err
+		}
+		if expiry != 0 {
+			if _, err := session.ExecContext(ctx, "SET SESSION information_schema_stats_expiry = 0"); err != nil {
+				return err
+			}
+			defer func() {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				_, err := session.ExecContext(cleanup, "SET SESSION information_schema_stats_expiry = ?", expiry)
+				result = errors.Join(result, err)
+			}()
+		}
+		rows, result = readTableRows(ctx, session, schema, table)
+		return result
+	})
+	return rows, err
+}
+
+func readTableRows(ctx context.Context, conn Conn, schema, table string) (int64, error) {
 	const query = "SELECT COALESCE(TABLE_ROWS, 0) FROM information_schema.TABLES " +
 		"WHERE TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND TABLE_NAME = ?"
 	var rows int64

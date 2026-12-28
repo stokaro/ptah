@@ -2539,6 +2539,10 @@ A `.plan.hcl` records no such change, so `schema apply --plan` reads them from t
 `--to` state and from the plan's own statements, and counts the rows before it runs.
 A plan another tool wrote is read the same way.
 
+An Atlas `.plan.hcl` carries SQL without a dialect. The plan commands and
+`schema apply --plan` split that SQL using the connected session's quoting
+rules, including MySQL backslash escapes.
+
 `migrate apply` and `migrate down` read the rows only where the file asks them to.
 Each generated direction that converts such a column carries a
 `-- +ptah check kind=rounded-values`. The command evaluates it before the body

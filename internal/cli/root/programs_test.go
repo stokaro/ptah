@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/envbool/envbooltest"
@@ -249,4 +250,30 @@ func persistentPreRunOwners(parent *cobra.Command) []string {
 		owners = append(owners, persistentPreRunOwners(child)...)
 	}
 	return owners
+}
+
+func TestOnlineDDLArgsRequirePermissionBeforeMigrations(t *testing.T) {
+	envbooltest.Unset("PTAH_ALLOW_CONFIG_EXEC")(t)
+	envbooltest.Unset("PTAH_ALLOW_EXTERNAL_SCHEMA")(t)
+	for _, tool := range []string{"ghost", "pt-osc"} {
+		t.Run(tool, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "ptah.yaml")
+			dir := c.TempDir()
+			url := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "ptah.db"))
+			c.Assert(os.WriteFile(filepath.Join(dir, "000001_create.up.sql"), []byte("CREATE TABLE t(id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "000001_create.down.sql"), []byte("DROP TABLE t;"), 0o600), qt.IsNil)
+			cfg := "online_ddl:\n  tool: " + tool + "\n  threshold_rows: 10\n  args: [--verbose]\n"
+			c.Assert(os.WriteFile(path, []byte(cfg), 0o600), qt.IsNil)
+			for _, direction := range []string{"up", "down"} {
+				args := []string{"migrations", direction, "--config", path, "--db-url", url, "--migrations-dir", dir}
+				args = append(args, map[string][]string{"down": {"--target", "0", "--confirm"}}[direction]...)
+				out, err := runNative(args...)
+				c.Assert(err, qt.ErrorIs, execpolicy.ErrRefused, qt.Commentf("%s", out))
+				c.Assert(err.Error(), qt.Contains, "ptah.yaml online_ddl.args")
+				out, err = runNative(append(args, "--allow-config-exec")...)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			}
+		})
+	}
 }

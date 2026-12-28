@@ -596,6 +596,9 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	if err != nil {
 		return err
 	}
+	if err := onlineddl.AuthorizeConfig(cmd.Context(), projectCfg.OnlineDDL); err != nil {
+		return err
+	}
 	resolvedOpts, err := resolveProjectOptions(cmd, *opts, projectCfg)
 	if err != nil {
 		return err

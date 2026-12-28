@@ -929,6 +929,10 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to --url: %w", err))
 	}
 	defer dbschema.CloseAndWarn(conn)
+	plan, err = plan.ForPlanSession(cmd.Context(), opts.runtime, conn.Info())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if err := atlasschema.RefuseServerDevDatabase(cmd.Context(), conn.Info(), opts.devURL,
 		classifiedAtlasApplyTo(cmd.Context(), opts, atlassource.ProjectEnv{}), opts.runtime.HCL()); err != nil {
 		return cmdutil.Fail(cmd, err)
