@@ -97,9 +97,8 @@ func registryHost(c *qt.C, rawURL string) string {
 }
 
 func TestPullFromASilentPrimary(t *testing.T) {
-	c := qt.New(t)
-	c.Run("direct", func(c *qt.C) { pullFromSilentPrimary(c, "") })
-	c.Run("redirect", func(c *qt.C) { pullFromSilentPrimary(c, "/silent") })
+	t.Run("direct", func(t *testing.T) { pullFromSilentPrimary(qt.New(t), "") })
+	t.Run("redirect", func(t *testing.T) { pullFromSilentPrimary(qt.New(t), "/silent") })
 }
 
 func pullFromSilentPrimary(c *qt.C, redirect string) {
