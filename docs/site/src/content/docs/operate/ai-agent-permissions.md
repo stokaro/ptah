@@ -143,6 +143,10 @@ process or choose the one that serves it.
 A client that cannot present a prompt treats `ask` as a refusal. It never
 promotes the operation to `allow`. An approval prompt identifies the capability,
 artifact, paths, before and after digests, and patch content address.
+The prompt shows a diff for each file. Ptah quotes each line and escapes
+control characters. If the prompt reports omitted bytes, read the matching
+`preview_patch` result before approving. Decline if you cannot see the
+full change.
 
 ## Narrow authority from the repository
 

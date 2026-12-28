@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"ptah.run/core/platform/capability"
@@ -39,6 +40,7 @@ import (
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
 	"ptah.run/internal/migrationvalidate"
+	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqllint"
@@ -409,10 +411,25 @@ func (r *Runner) runSchema(ctx context.Context, scope *agentworkspace.Scope) (Re
 	if err := schemaext.RequireRuntime(ctx, r.opts.Rendering); err != nil {
 		return Report{}, err
 	}
+	entries, err := scope.List()
+	if err != nil {
+		return Report{}, err
+	}
+	var documents []string
+	for _, entry := range entries {
+		if !schemafile.IsDocument(entry.Path) {
+			continue
+		}
+		if entry.Kind != "" {
+			return Report{}, fmt.Errorf("%w: %q is a %s", agentworkspace.ErrNotRegularFile, entry.Path, entry.Kind)
+		}
+		documents = append(documents, filepath.Join(scope.Path(), filepath.FromSlash(entry.Path)))
+	}
 	database, err := schemaload.LoadContext(ctx, schemaload.Options{
-		RootDirs: []string{scope.Path()},
-		Owners:   r.opts.Owners,
-		Dialect:  r.opts.Dialect,
+		RootDirs:    []string{scope.Path()},
+		SchemaFiles: documents,
+		Owners:      r.opts.Owners,
+		Dialect:     r.opts.Dialect,
 	})
 	if err != nil {
 		// A schema that will not load answers the other two gates as well: they

@@ -129,17 +129,17 @@ func applyLocked(ctx context.Context, plan *Plan, verifier Verifier) (*Result, e
 			"baseline verification: %w", err)
 	}
 
+	integrity, err := snapshotIntegrity(plan)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseUnreviewedChanges(plan, baseline, integrity); err != nil {
+		return nil, err
+	}
+
 	undo, writeErr := writeFiles(plan)
 	if writeErr != nil {
 		return nil, errors.Join(writeErr, rollback(plan, undo, nil))
-	}
-
-	// What the checksum files hold is recorded before they are rewritten,
-	// because an undo has to put them back rather than derive them again. See
-	// [snapshotIntegrity].
-	integrity, err := snapshotIntegrity(plan)
-	if err != nil {
-		return nil, errors.Join(err, rollback(plan, undo, nil))
 	}
 
 	refreshed, err := refreshIntegrity(plan)
@@ -310,6 +310,34 @@ func destinationFor(file FileChange) fsdurable.Destination {
 		return fsdurable.ExpectFile(file.beforeInfo)
 	}
 	return fsdurable.ExpectAbsent()
+}
+
+// Rehash covers the entire directory. Only a file named in the patch can
+// have an unrecorded change when the directory already has an integrity file.
+// Run this check under the directory lock, before writing the first file.
+func refuseUnreviewedChanges(plan *Plan, baseline agentgate.Report, integrity []integrityFile) error {
+	if !slices.ContainsFunc(integrity, func(f integrityFile) bool { return f.existed }) {
+		return nil
+	}
+	var unrelated []string
+	for _, gate := range baseline.Results {
+		if gate.Gate != agentgate.GateMigrationIntegrity {
+			continue
+		}
+		for _, d := range gate.Diagnostics {
+			if d.Path == "" {
+				return fmt.Errorf("%w: cannot verify migration integrity: %s", ErrGateFailed, d.Message)
+			}
+			if !slices.ContainsFunc(plan.files, func(file FileChange) bool { return file.Path == d.Path }) {
+				unrelated = append(unrelated, d.Path)
+			}
+		}
+	}
+	if len(unrelated) != 0 {
+		return fmt.Errorf("%w: review migration changes outside the patch in %q before running ptah migrations hash",
+			ErrGateFailed, unrelated)
+	}
+	return nil
 }
 
 // refreshIntegrity rewrites the artifact's checksum file where the class has

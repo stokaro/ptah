@@ -102,7 +102,7 @@ order is the only one that answers the question:
 
 1. re-read the artifact and confirm the digest still matches the preview;
 2. run the gates on what is there now, to know what was already broken;
-3. write the files;
+3. refuse unrelated migration checksum changes and write only the reviewed files;
 4. refresh the migration integrity file, where the class has one;
 5. run the gates again.
 

@@ -625,6 +625,12 @@ func withFormatLimits(database *schemamodel.Database, resolved string, vocabular
 	return database, nil
 }
 
+// IsDocument reports whether path has a supported schema file extension.
+func IsDocument(path string) bool {
+	_, ok := documentFormats[strings.ToLower(filepath.Ext(path))]
+	return ok
+}
+
 // documentFormats maps a document's extension to the format an owner states
 // its limits for.
 var documentFormats = map[string]coverage.Format{
