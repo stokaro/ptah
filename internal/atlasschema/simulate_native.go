@@ -77,8 +77,6 @@ func (p ApplyRuntimePlan) simulateNativeOnDev(ctx context.Context, opts Simulate
 	// database is emptied, its connection closed, and its server released.
 	ctx = dev.guarded
 	defer func() { resultErr = dev.finish(resultErr) }()
-	defer dev.release()
-	defer dbschema.CloseAndWarn(dev.conn)
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
 	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err

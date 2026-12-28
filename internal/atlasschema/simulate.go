@@ -155,15 +155,9 @@ func (p ApplyRuntimePlan) SimulateOnDev(ctx context.Context, opts SimulateOption
 	if err != nil {
 		return err
 	}
-	// Registered before the close so it runs after it: a provisioned container
-	// is removed only once the connection to it is gone.
 	ctx = dev.guarded
+	// Empty the dev database while the connection and realm lock are live.
 	defer func() { resultErr = dev.finish(resultErr) }()
-	defer dev.release()
-	defer dbschema.CloseAndWarn(dev.conn)
-	// Registered after the close, so it runs before it: the dev database is
-	// handed back with nothing the rehearsal put in it, whether the rehearsal
-	// succeeded or failed.
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
 	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err
@@ -219,11 +213,11 @@ func discardDevRehearsalArtifacts(ctx context.Context, devConn *dbschema.Databas
 // the baseline every reset of it hands to [devclean.Reset], and the release of
 // a container the connection may run in.
 type simulationDev struct {
-	guarded  context.Context
-	finish   func(err error) error
-	conn     *dbschema.DatabaseConnection
-	baseline devclean.Baseline
-	release  func()
+	guarded        context.Context
+	finish         func(err error) error
+	conn           *dbschema.DatabaseConnection
+	baseline       devclean.Baseline
+	removeDatabase func()
 }
 
 // connectSimulationDev validates the dev database URL against the target and
@@ -236,8 +230,8 @@ type simulationDev struct {
 // disposable is the operator's declaration that the server it names is the
 // run's own, which [devdocker.Resolve] records for the realm decision.
 //
-// The caller owns the returned [simulationDev]: its connection must be closed,
-// and its release called to remove a container this call may have started.
+// Call finish after cleaning the rehearsal schema. It releases the realm
+// lock before closing the session and removing any provisioned container.
 // On an error return nothing is left open or running.
 func connectSimulationDev(
 	ctx context.Context,
@@ -320,16 +314,15 @@ func connectSimulationDev(
 		release()
 		return simulationDev{}, err
 	}
-	// The URL comparisons above cannot see every alias: a connection pooler
-	// can serve the target under another database name. Each server is asked
-	// which database the session selected, and the dev connection is handed
-	// to the caller only when that answer differs. The caller registers the
-	// cleanup of the rehearsal after this returns, so a refusal here leaves
-	// both databases as they were (stokaro/ptah#3769).
-	if err := devlock.EnsureDistinct(ctx, devConn, protected...); err != nil {
-		dbschema.CloseAndWarn(devConn)
-		release()
-		return simulationDev{}, err
+	// A pooler can serve a target under another database name. A whole
+	// server checks for aliases after it checks for user databases so a
+	// dirty target reports the same error as Atlas.
+	if !serverDev {
+		if err := devlock.EnsureDistinct(ctx, devConn, protected...); err != nil {
+			dbschema.CloseAndWarn(devConn)
+			release()
+			return simulationDev{}, err
+		}
 	}
 	lock, err := devlock.Acquire(ctx, devConn, 0)
 	if err != nil {
@@ -340,24 +333,34 @@ func connectSimulationDev(
 	guarded, settle := lock.Guard(ctx)
 	finish := func(err error) error {
 		err = errors.Join(settle(err), lock.Release())
+		dbschema.CloseAndWarn(devConn)
 		release()
 		return err
 	}
 	// No other rehearsal can change the realm between the emptiness
 	// check, replay and cleanup. Server-wide claims cover any database
 	// the rehearsal creates on that server.
-	dev := simulationDev{conn: devConn, release: func() {}}
+	dev := simulationDev{conn: devConn}
 	if serverDev {
-		dev, err = claimSimulationDevServer(guarded, devConn, strings.TrimSpace(resolved), targetInfo)
+		dev, err = claimSimulationDevServer(guarded, devConn, strings.TrimSpace(resolved), targetInfo, protected)
 	} else {
 		dev.baseline, err = devclean.Claim(guarded, devConn)
 	}
 	if err != nil {
-		dbschema.CloseAndWarn(devConn)
 		return simulationDev{}, finish(err)
 	}
 	dev.guarded = guarded
 	dev.finish = finish
+	if dev.removeDatabase != nil {
+		// Close the child database before dropping it. The server
+		// connection owns the lock and stays open through the drop.
+		child, drop := dev.conn, dev.removeDatabase
+		dev.finish = func(err error) error {
+			dbschema.CloseAndWarn(child)
+			drop()
+			return finish(err)
+		}
+	}
 	return dev, nil
 }
 
