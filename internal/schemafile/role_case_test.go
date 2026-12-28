@@ -238,3 +238,10 @@ func TestSQLGrantAmbiguousQuotedKeyword(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderExtensionsInSQLOrder(t *testing.T) {
+	c := qt.New(t)
+	db := loadRoleCaseSchema(c, platform.Postgres, "CREATE EXTENSION postgis;\nCREATE EXTENSION pgrouting;")
+	sql := strings.Join(renderPostgres(c, db), "\n")
+	c.Assert(sql, qt.Matches, `(?s).*CREATE EXTENSION .*"postgis".*CREATE EXTENSION .*"pgrouting".*`)
+}

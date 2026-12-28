@@ -100,6 +100,9 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 			if skippedRepeat(known, object) {
 				continue
 			}
+			if extension, ok := object.Value.(*pgextension.DesiredExtension); ok {
+				extension.SourceOrder = len(known)
+			}
 			known[object.Ref.Name.Normalized] = object
 		}
 		for _, object := range value.Replaces {

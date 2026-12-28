@@ -376,16 +376,18 @@ generated file never drops them. Ptah's own `schema_migrations`,
 tag` records in and the `ptah_schema_apply_log` table that `schema apply`
 records in are left out on every dialect, by every command that reads a
 database. The Atlas table, `atlas_schema_revisions`, is left out too, unless the
-desired schema declares it. A revision table under
-another name is left out when `generate` and
+desired schema declares it. Ptah leaves out triggers and policies attached to
+its bookkeeping tables. On PostgreSQL, declaring one of the hidden tables by
+its native name gives an error.
+
+A revision table under another name is left out when `generate` and
 `migrations plan` get the same `--migrations-table`, `--migrations-schema` and
 `--revision-format` that `migrations up` uses, or read them from
 `migration.revisions_table`, `migration.revisions_schema` and
 `migration.revision_format` in `ptah.yaml`. An unrelated table with the same
-custom name in another schema stays in the comparison. Ptah leaves out triggers
-and policies attached to its bookkeeping tables. On PostgreSQL, declaring
-one of the hidden tables by its native name gives an error. Without them, such a table is compared as an ordinary table and the
-plan drops it. The [schema commands](../../direct/apply/#migration-history-tables)
+custom name in another schema stays in the comparison. Without the custom
+settings, Ptah treats the revision table as an ordinary table and plans to
+drop it if the declaration omits it. The [schema commands](../../direct/apply/#migration-history-tables)
 follow the same rule and read the names from `ptah.yaml` alone.
 
 Pass `--report json` to publish a machine-readable safety artifact with each

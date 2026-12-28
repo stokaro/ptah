@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgextension"
 )
@@ -59,7 +60,15 @@ func (r *Reader) readExtensionObjects(ctx context.Context, schema *catalog.Datab
 	if err != nil {
 		return err
 	}
+	var requires map[string][]string
+	if r.dialect == platform.Postgres {
+		requires, schema.ExtensionRequirements, err = r.extensionRequirements(ctx)
+		if err != nil {
+			return err
+		}
+	}
 	for _, extension := range extensions {
+		extension.observed.Requires = requires[extension.name]
 		object, err := pgextension.ObservedObject(pgextension.Ref(extension.name), extension.observed)
 		if err != nil {
 			return err
@@ -74,4 +83,42 @@ func (r *Reader) readExtensionObjects(ctx context.Context, schema *catalog.Datab
 	}
 	schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(known)
 	return err
+}
+
+// extensionRequirements reads actual installation edges separately from
+// control files. A package upgrade can change the requirements on disk
+// while an older version remains installed in the database.
+func (r *Reader) extensionRequirements(ctx context.Context) (map[string][]string, []schemaext.ExtensionRequirement, error) {
+	rows, err := r.db.QueryContext(ctx, `
+        SELECT e.extname, e.extversion, required.extname, false, true
+        FROM pg_catalog.pg_depend d
+        JOIN pg_catalog.pg_extension e ON e.oid=d.objid
+        JOIN pg_catalog.pg_extension required ON required.oid=d.refobjid
+        WHERE d.classid='pg_catalog.pg_extension'::regclass
+          AND d.refclassid='pg_catalog.pg_extension'::regclass AND d.deptype='n'
+        UNION ALL
+        SELECT v.name, v.version, unnest(v.requires), v.version=a.default_version, false
+        FROM pg_catalog.pg_available_extension_versions v
+        JOIN pg_catalog.pg_available_extensions a USING(name)
+        WHERE v.requires IS NOT NULL
+        ORDER BY 1,2,3`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read extension prerequisites: %w", err)
+	}
+	defer rows.Close()
+	held := make(map[string][]string)
+	var available []schemaext.ExtensionRequirement
+	for rows.Next() {
+		var entry schemaext.ExtensionRequirement
+		var installed bool
+		if err := rows.Scan(&entry.Name, &entry.Version, &entry.Required, &entry.Default, &installed); err != nil {
+			return nil, nil, fmt.Errorf("read extension prerequisite: %w", err)
+		}
+		if installed {
+			held[entry.Name] = append(held[entry.Name], entry.Required)
+		} else {
+			available = append(available, entry)
+		}
+	}
+	return held, available, rows.Err()
 }

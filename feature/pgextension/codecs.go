@@ -7,11 +7,12 @@ import (
 )
 
 const (
-	desiredDefinition = `{"type":"object","additionalProperties":false,"properties":{` +
+	prerequisites     = `"requires":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},"source_order":{"type":"integer","minimum":1},`
+	desiredDefinition = `{"type":"object","additionalProperties":false,"properties":{` + prerequisites +
 		`"schema":{"type":"string","minLength":1},"version":{"type":"string","minLength":1},` +
 		`"comment":{"type":"string","minLength":1},"if_not_exists":{"const":true},` +
 		`"provides":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}}}}`
-	observedDefinition = `{"type":"object","required":["schema","version","relocatable"],"additionalProperties":false,"properties":{` +
+	observedDefinition = `{"type":"object","required":["schema","version","relocatable"],"additionalProperties":false,"properties":{` + prerequisites +
 		`"schema":{"type":"string"},"version":{"type":"string"},"relocatable":{"type":"boolean"},` +
 		`"comment":{"type":"string"},"provides":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}},` +
 		`"dependent_foreign_tables":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string","minLength":1}}}}`
@@ -21,11 +22,11 @@ const (
 // NonEmpty, unless it holds a pointer, whose empty value is a value.
 var (
 	desiredShape = schemaext.ObjectShape{Name: "extension",
-		Allowed:  []string{"schema", "version", "comment", "if_not_exists", "provides"},
-		NonEmpty: []string{"schema", "version", "comment", "if_not_exists", "provides"}}
+		Allowed:  []string{"schema", "version", "comment", "if_not_exists", "provides", "requires", "source_order"},
+		NonEmpty: []string{"schema", "version", "comment", "if_not_exists", "provides", "requires", "source_order"}}
 	observedShape = schemaext.ObjectShape{Name: "extension",
-		Allowed:  []string{"schema", "version", "relocatable", "comment", "provides", "dependent_foreign_tables"},
-		Required: []string{"schema", "version", "relocatable"}, NonEmpty: []string{"provides", "dependent_foreign_tables"}}
+		Allowed:  []string{"schema", "version", "relocatable", "comment", "provides", "dependent_foreign_tables", "requires", "source_order"},
+		Required: []string{"schema", "version", "relocatable"}, NonEmpty: []string{"provides", "dependent_foreign_tables", "requires", "source_order"}}
 )
 
 // Codecs returns the version-one desired and observed codecs of the
@@ -58,6 +59,7 @@ func shape(object schemaext.ObjectShape) func(json.RawMessage) error {
 func canonicalObserved(value *ObservedExtension) *ObservedExtension {
 	canonical := value.Copy()
 	canonical.Provides = sortedMembers(canonical.Provides)
+	canonical.Requires = sortedMembers(canonical.Requires)
 	canonical.DependentForeignTables = sortedMembers(canonical.DependentForeignTables)
 	if len(canonical.Provides) == 0 {
 		canonical.Provides = nil
@@ -71,6 +73,7 @@ func canonicalObserved(value *ObservedExtension) *ObservedExtension {
 func canonicalDesired(value *DesiredExtension) *DesiredExtension {
 	canonical := value.Copy()
 	canonical.Provides = sortedMembers(canonical.Provides)
+	canonical.Requires = sortedMembers(canonical.Requires)
 	if len(canonical.Provides) == 0 {
 		canonical.Provides = nil
 	}

@@ -4,8 +4,10 @@
 package extensionplan
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -54,6 +56,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 	}
 	result := featureplan.Result{Complete: true, Changes: make([]featureplan.ChangePlan, len(request.Changes))}
 	contribution := plangraph.Contribution[featureplan.Operation]{Owner: pgextension.Owner}
+	var installs, removals []installation
 	for index, record := range request.Changes {
 		if err := ctx.Err(); err != nil {
 			return featureplan.Result{}, err
@@ -70,9 +73,17 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 			return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{Problem: *refusal, Change: new(index)}}}, nil
 		}
 		result.Changes[index] = steps.plan
+		switch {
+		case change.Before == nil:
+			installs = append(installs, installation{pgextension.Name(record.Subject), change.After.Requires, change.After.SourceOrder, steps.steps[0].ID})
+		case change.After == nil:
+			removals = append(removals, installation{pgextension.Name(record.Subject), change.Before.Requires, change.Before.SourceOrder, steps.steps[0].ID})
+		}
 		contribution.Steps = append(contribution.Steps, steps.steps...)
 		contribution.Dependencies = append(contribution.Dependencies, steps.edges...)
 	}
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, false)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, true)...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
@@ -88,6 +99,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	}
 	result := featureplan.DeclarationResult{Complete: true}
 	contribution := plangraph.Contribution[featureplan.Operation]{Owner: pgextension.Owner}
+	var installs, removals []installation
 	for index, object := range request.Objects {
 		if err := ctx.Err(); err != nil {
 			return featureplan.DeclarationResult{}, err
@@ -108,9 +120,12 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 		}
 		contribution.Steps = append(contribution.Steps, steps.steps...)
 		contribution.Dependencies = append(contribution.Dependencies, steps.edges...)
+		installs = append(installs, installation{pgextension.Name(object.Ref), declared.Requires, declared.SourceOrder, steps.steps[0].ID})
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref,
 			Strategy: "install the extension before the objects that may use what it supplies", Steps: steps.plan.Steps})
 	}
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(installs, false)...)
+	contribution.Dependencies = append(contribution.Dependencies, installationOrder(removals, true)...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
@@ -285,4 +300,47 @@ func numericVersion(version string) ([]int, bool) {
 		parts = append(parts, value)
 	}
 	return parts, len(parts) > 0
+}
+
+type installation struct {
+	name     string
+	requires []string
+	order    int
+	step     plangraph.StepID
+}
+
+// installationOrder connects prerequisites to their dependents. Creation
+// follows dependency order. A removal reverses it, including in the down
+// file for extensions that the server does not hold yet.
+func installationOrder(steps []installation, drop bool) []plangraph.Dependency {
+	ids := make(map[string]plangraph.StepID, len(steps))
+	for _, step := range steps {
+		ids[step.name] = step.step
+	}
+	var edges []plangraph.Dependency
+	link := func(before, after plangraph.StepID) {
+		if drop {
+			before, after = after, before
+		}
+		edges = append(edges, plangraph.Dependency{Before: before, After: after})
+	}
+	for _, step := range steps {
+		for _, required := range step.requires {
+			if first, ok := ids[required]; ok {
+				link(first, step.step)
+			}
+		}
+	}
+	if len(edges) > 0 {
+		return edges
+	}
+	// An offline SQL document has no control files. Keep the order the
+	// author chose, and undo it in reverse when generating a rollback.
+	slices.SortStableFunc(steps, func(a, b installation) int { return cmp.Compare(a.order, b.order) })
+	for i, step := range steps {
+		if i > 0 && step.order != steps[i-1].order {
+			link(steps[i-1].step, step.step)
+		}
+	}
+	return edges
 }

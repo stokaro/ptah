@@ -99,10 +99,14 @@ func compareFeatures(ctx context.Context, desired *schemamodel.Database, current
 	if err != nil {
 		return schemaext.ComparisonResult{}, err
 	}
+	refs, err := declarationReferences(desired, current)
+	if err != nil {
+		return schemaext.ComparisonResult{}, err
+	}
 	result, err := runtime.CompareFeatures(ctx, schemaext.ComparisonRequest{Target: target, Identifiers: semantics, Capabilities: caps,
 		Desired: declared, Current: observed, Owners: parents, Requests: requests, DeclaredRelations: declaredRelations(desired, target, semantics),
 		DatabasePath: current.DatabasePath, DesiredLimits: desired.NotDescribed, CurrentLimits: current.NotDescribed,
-		Exclusions: opts.Exclusions(), DeclaredColumns: declaredColumns(desired, semantics),
+		Exclusions: opts.Exclusions(), DeclaredColumns: declaredColumns(desired, semantics), References: refs,
 		DeclaredRoles:      declaredRoles(desired, semantics),
 		DesiredConstraints: declaredConstraints, CurrentConstraints: observedConstraints,
 		DesiredOrigin: opts.DesiredOrigin, CurrentOrigin: opts.CurrentOrigin})
@@ -798,4 +802,33 @@ func routineWord(function schemamodel.Function) string {
 		return schemamodel.FunctionKindProcedure
 	}
 	return schemamodel.FunctionKindFunction
+}
+
+func declarationReferences(desired *schemamodel.Database, current *catalog.Database) (schemaext.DeclarationReferences, error) {
+	refs := schemaext.DeclarationReferences{ExtensionRequirements: current.ExtensionRequirements}
+	objects, err := desired.FeatureObjects.All()
+	if err != nil {
+		return refs, err
+	}
+	for _, object := range objects {
+		if def, ok := object.Value.(schemaext.TypeDefiner); ok {
+			refs.Types = append(refs.Types, def.DefinedType(object.Ref).References...)
+		}
+	}
+	for _, field := range desired.Fields {
+		if field.DefaultExpr != "" {
+			refs.Expressions = append(refs.Expressions, field.DefaultExpr)
+		}
+	}
+	for _, index := range desired.Indexes {
+		if index.Operator != "" {
+			refs.OperatorClasses = append(refs.OperatorClasses, index.Operator)
+		}
+		for _, part := range index.Parts {
+			if part.Operator != "" {
+				refs.OperatorClasses = append(refs.OperatorClasses, part.Operator)
+			}
+		}
+	}
+	return refs, nil
 }

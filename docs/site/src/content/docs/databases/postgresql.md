@@ -3620,6 +3620,18 @@ created nor dropped, even when your schema declares it, and never appears in a
 diff. Embedders can replace or extend the ignore list through the
 Go API — see [Reusable components](../../extend/components/).
 
+PostgreSQL reports which extensions a particular version requires. Ptah
+installs prerequisites first and removes dependents first. For example, a
+migration installs `cube` before `earthdistance` and removes `earthdistance`
+before `cube` on rollback. A SQL render without a server preserves the order
+of the extension declarations.
+
+A domain base type, an index operator class or a function in a column
+default can keep an installed extension even when the schema omits its
+`CREATE EXTENSION` statement. Ptah matches these references against members
+of each installed extension in the catalog. Declare the extension explicitly
+to install it on a database that lacks it.
+
 A foreign table can use a server backed by an extension's foreign data wrapper.
 Ptah does not manage foreign tables, so a plan to drop that extension refuses
 early and names the dependent table.

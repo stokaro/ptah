@@ -242,3 +242,27 @@ func TestPlanExtensions_RefusesADeclarationTheTargetCannotInstall(t *testing.T) 
 	c.Assert(result.Err(request), qt.ErrorMatches,
 		`(?s).*cockroachdb does not support PostgreSQL extension installation schema "ext" for extension "pg_trgm".*`)
 }
+
+func TestExtensionInstallationDependencies(t *testing.T) {
+	c := qt.New(t)
+	runtime := newRuntime(c)
+	request := comparison([]schemaext.Object{
+		declared("a_child", pgextension.DesiredExtension{}),
+		declared("z_parent", pgextension.DesiredExtension{}),
+	}, nil)
+	request.References.ExtensionRequirements = []schemaext.ExtensionRequirement{
+		{Name: "a_child", Version: "1", Required: "z_parent", Default: true},
+	}
+	compared, err := runtime.CompareObjects(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	result, err := runtime.PlanFeatures(t.Context(), planning("postgres", compared.Changes...))
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Contributions, qt.HasLen, 1)
+	ordered, err := plangraph.Schedule(t.Context(), result.Contributions[0])
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, step := range ordered.Steps {
+		names = append(names, step.Payload.Payload.(*pgextension.Operation).Name)
+	}
+	c.Assert(names, qt.DeepEquals, []string{"z_parent", "a_child"})
+}
