@@ -20,6 +20,18 @@ func TestCategoriesNamesEveryChangedObject(t *testing.T) {
 		want []diffreport.Category
 	}{
 		{
+			name: "routine names include their arguments",
+			diff: &difftypes.SchemaDiff{
+				FunctionsAdded:    difftypes.FunctionChanges{{Function: schemamodel.Function{Name: "current", Parameters: "arg text", Body: "SELECT arg"}}},
+				FunctionsRemoved:  difftypes.FunctionChanges{{Function: schemamodel.Function{Name: "public.old", Body: "SELECT a"}, Signature: new("a integer")}},
+				ProceduresRemoved: difftypes.FunctionChanges{{Function: schemamodel.Function{Name: "archive"}, Signature: new("")}},
+			},
+			want: []diffreport.Category{
+				{Name: "functions_added", Objects: []string{"current(arg text)"}},
+				{Name: "functions_removed", Objects: []string{"public.old(a integer)"}},
+				{Name: "procedures_removed", Objects: []string{"archive()"}},
+			},
+		}, {
 			name: "plain names",
 			diff: &difftypes.SchemaDiff{RLSEnabledTablesAdded: difftypes.RLSEnabledTableChanges{{Table: "other.secured"}, {Table: "public.p"}}},
 			want: []diffreport.Category{

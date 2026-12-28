@@ -201,7 +201,7 @@ Each entry under `tables` declares one table.
 | `comment` | Table comment. |
 | `primary_key` | Table-level primary key column list. Scalar comma-separated values and YAML sequences are both accepted. |
 | `primary_key_without_overlaps` | On PostgreSQL 18, set to `true` for `WITHOUT OVERLAPS` on the last column of `primary_key`. |
-| `checks` | Table-level check expressions. |
+| `checks` | One table-level check expression or a sequence of expressions. A scalar such as `status IN ('a','b')` stays one check. |
 | `custom_sql` | Custom SQL attached to the table. |
 | `columns` / `fields` | Ordered column map. Use one or the other; duplicate names across both are rejected. |
 | `indexes` | Ordered table-local index map. |

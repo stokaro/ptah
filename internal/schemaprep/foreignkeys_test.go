@@ -11,6 +11,26 @@ import (
 	"ptah.run/internal/schemaprep"
 )
 
+func TestDerivedNamesSurviveGoRename(t *testing.T) {
+	for _, target := range []string{"postgres", "mysql"} {
+		t.Run(target, func(t *testing.T) {
+			c := qt.New(t)
+			table := strings.Repeat("a", 59)
+			first := schemamodel.Field{StructName: "T", Name: "p_id", Foreign: "p(id)"}
+			renamed := first
+			renamed.StructName = "Renamed"
+			name := schemaprep.WithDefaultFieldForeignKeyName(table, first, target).ForeignKeyName
+			c.Assert(name, qt.Not(qt.Equals), "")
+			c.Assert(schemaprep.WithDefaultFieldForeignKeyName(table, renamed, target).ForeignKeyName, qt.Equals, name)
+			foreign := schemamodel.Constraint{StructName: "T", Type: "FOREIGN KEY", Table: table, Columns: []string{"p_id"}, ForeignTable: "p", ForeignColumns: []string{"id"}}
+			want := schemaprep.WithDefaultConstraintForeignKeyName(table, foreign, target).Name
+			c.Assert(want, qt.Not(qt.Equals), "")
+			foreign.StructName = "Renamed"
+			c.Assert(schemaprep.WithDefaultConstraintForeignKeyName(table, foreign, target).Name, qt.Equals, want)
+		})
+	}
+}
+
 func TestAssignDefaultForeignKeyNamesDoesNotMutateInput(t *testing.T) {
 	c := qt.New(t)
 	t.Parallel()

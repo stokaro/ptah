@@ -211,6 +211,22 @@ type document struct {
 	Owned map[string]yaml.Node `yaml:",inline"`
 }
 
+type checkExpressions []string
+
+// SQL commas belong to the expression. Only a sequence separates checks.
+func (c *checkExpressions) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		*c = []string{node.Value}
+		return nil
+	}
+	var values stringList
+	if err := node.Decode(&values); err != nil {
+		return err
+	}
+	*c = checkExpressions(values)
+	return nil
+}
+
 type tableSpec struct {
 	Schema      stringScalar `yaml:"schema"`
 	StructName  stringScalar `yaml:"struct_name"`
@@ -226,7 +242,7 @@ type tableSpec struct {
 	// primary_key, a range or multirange (PostgreSQL 18). It is read by
 	// temporalFlag, which refuses a key written with no value.
 	PrimaryKeyWithoutOverlaps yaml.Node                  `yaml:"primary_key_without_overlaps"`
-	Checks                    stringList                 `yaml:"checks"`
+	Checks                    checkExpressions           `yaml:"checks"`
 	CustomSQL                 stringScalar               `yaml:"custom_sql"`
 	Columns                   orderedMap[fieldSpec]      `yaml:"columns"`
 	Fields                    orderedMap[fieldSpec]      `yaml:"fields"`
@@ -694,7 +710,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 			Comment:    string(table.Comment),
 			PrimaryKey: cleanStrings(table.PrimaryKey),
 
-			Checks:    cleanStrings(table.Checks),
+			Checks:    cleanStrings(stringList(table.Checks)),
 			CustomSQL: string(table.CustomSQL),
 			Overrides: mergePlatform(withoutGroups(table.Platform, owners.PlatformGroups()), table.Overrides),
 

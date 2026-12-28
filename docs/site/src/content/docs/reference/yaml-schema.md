@@ -327,7 +327,7 @@ Each entry under `tables` declares one table.
 | `comment` | Table comment. |
 | `primary_key` | Table-level primary key column list. |
 | `primary_key_without_overlaps` | Applies `WITHOUT OVERLAPS` to the last `primary_key` column, a range or multirange (PostgreSQL 18). A boolean; written with no value it is refused. See [Temporal keys](../../databases/postgresql/#temporal-keys). |
-| `checks` | Table-level check expressions. |
+| `checks` | One table-level check expression or a sequence of expressions. A scalar such as `status IN ('a','b')` stays one check. |
 | `custom_sql` | Custom SQL attached to the table. |
 | `columns` / `fields` | Ordered column map. Use one or the other. |
 | `indexes` | Ordered table-local index map. |

@@ -1223,10 +1223,37 @@ func structTags(field schemamodel.Field, opts Options) string {
 
 func sqlTypeToGoType(sqlType string) string {
 	normalized := strings.ToLower(strings.TrimSpace(sqlType))
+	// A display width precedes the sign modifiers. ZEROFILL implies UNSIGNED.
+	unsigned := false
+	for {
+		base, ok := strings.CutSuffix(normalized, " unsigned")
+		if !ok {
+			base, ok = strings.CutSuffix(normalized, " zerofill")
+		}
+		if !ok {
+			break
+		}
+		unsigned = true
+		normalized = strings.TrimSpace(base)
+	}
 	if before, _, ok := strings.Cut(normalized, "("); ok {
 		normalized = strings.TrimSpace(before)
 	}
+	if unsigned {
+		switch normalized {
+		case "tinyint":
+			return "uint8"
+		case "smallint":
+			return "uint16"
+		case "mediumint", "int", "integer":
+			return "uint32"
+		case "bigint":
+			return "uint64"
+		}
+	}
 	switch normalized {
+	case "tinyint":
+		return "int8"
 	case "bool", "boolean":
 		return "bool"
 	case "smallint", "int2", "smallserial", "serial2":
@@ -1239,7 +1266,7 @@ func sqlTypeToGoType(sqlType string) string {
 		return "float32"
 	case "double", "double precision", "float8", "float":
 		return "float64"
-	case "bytea", "blob", "binary", "varbinary":
+	case "bytea", "blob", "tinyblob", "mediumblob", "longblob", "binary", "varbinary":
 		return "[]byte"
 	case "date", "time", "timestamp", "timestamp without time zone", "timestamp with time zone", "timestamptz", "datetime":
 		return "time.Time"

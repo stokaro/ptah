@@ -403,7 +403,7 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `default_expr` | No | SQL default expression. |
 | `enum` | No | Comma-separated enum values. |
 | `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
-| `foreign_key_name` | No | Explicit foreign key constraint name. |
+| `foreign_key_name` | No | Explicit foreign key constraint name. If omitted, Ptah derives a name from the database definition. A Go struct rename leaves shortened names unchanged. |
 | `collate` | No | Column collation. |
 | `generated` | No | Generated column expression. |
 | `generated_kind` | No | Generated column kind: STORED or VIRTUAL, on SQL Server also PERSISTED, and on ClickHouse MATERIALIZED, ALIAS or EPHEMERAL. Only ClickHouse's EPHEMERAL stands without `generated`; any other kind without an expression is refused. |
