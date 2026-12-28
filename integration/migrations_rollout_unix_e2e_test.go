@@ -227,7 +227,7 @@ func TestMigrationsRolloutCanaryFailureBlocksLaterStagesE2E(t *testing.T) {
 		assertNoDatabase(c, ws.database(name))
 	}
 
-	retried := ws.rollout(c, nil, "resume", "--retry-failed")
+	retried := ws.rollout(c, []string{"PTAH_EXIT_CODE=true"}, "resume", "--retry-failed")
 
 	c.Assert(retried.ExitCode, qt.Equals, 1, qt.Commentf("stderr:\n%s", retried.Stderr))
 	c.Assert(ranTargets(retried.Stderr), qt.HasLen, 0)

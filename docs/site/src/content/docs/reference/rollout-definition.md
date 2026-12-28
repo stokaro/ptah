@@ -106,6 +106,10 @@ further after one. The status comes from the run document of
 `ptah migrations up --json`, whose outcome reads the revision table after the
 run; the process exit status is not consulted.
 
+During resume the rollout reads status with `--exit-code=false`.
+Pending migrations remain a valid status even if the environment sets
+`PTAH_EXIT_CODE=true`.
+
 ## Stage statuses
 
 | Status | Meaning |

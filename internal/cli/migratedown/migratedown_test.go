@@ -27,6 +27,7 @@ func TestMigrateDownCommand_Creation(t *testing.T) {
 	c.Assert(cmd, qt.IsNotNil)
 	c.Assert(cmd.Use, qt.Equals, "down")
 	c.Assert(cmd.Short, qt.Contains, "Roll back migrations")
+	c.Assert(cmd.Flag("exec-order"), qt.IsNil)
 	c.Assert(cmd.Flag("migration-lock-timeout"), qt.IsNotNil)
 	c.Assert(cmd.Flag(cliobs.LogFormatFlagName), qt.IsNotNil)
 	c.Assert(cmd.Flag(cliobs.LogLevelFlagName), qt.IsNotNil)
@@ -291,16 +292,16 @@ func captureStdIO(c *qt.C, input string, run func() error) (string, error) {
 func resetMigrateDownCommandForTest(c *qt.C, cmd interface{ Flag(string) *pflag.Flag }) {
 	c.Helper()
 	for name, value := range map[string]string{
-		"db-url":                 "",
-		"migrations-dir":         "",
-		"target":                 "0",
-		"shadow-db":              "",
-		"dir-format":             "auto",
-		"atlas-env":              "",
-		"dry-run":                "false",
-		"verbose":                "false",
-		"confirm":                "false",
-		"exec-order":             "linear",
+		"db-url":         "",
+		"migrations-dir": "",
+		"target":         "0",
+		"shadow-db":      "",
+		"dir-format":     "auto",
+		"atlas-env":      "",
+		"dry-run":        "false",
+		"verbose":        "false",
+		"confirm":        "false",
+
 		"migration-lock-timeout": "",
 		"lock-timeout":           "",
 		"statement-timeout":      "",

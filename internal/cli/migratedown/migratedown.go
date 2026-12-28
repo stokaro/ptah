@@ -66,7 +66,6 @@ const (
 	verboseFlag              = "verbose"
 	confirmFlag              = "confirm"
 	jsonFlag                 = "json"
-	execOrderFlag            = "exec-order"
 	migrationLockTimeoutFlag = "migration-lock-timeout"
 	lockTimeoutFlag          = "lock-timeout"
 	statementTimeoutFlag     = "statement-timeout"
@@ -98,7 +97,6 @@ type options struct {
 	skipConfirm          bool
 	jsonOutput           bool
 	serverDetails        bool
-	execOrder            string
 	runner               string
 	migrationLockTimeout string
 	migrationLockName    string
@@ -229,7 +227,6 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		}
 	}
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
-	flags.StringVar(&opts.execOrder, execOrderFlag, string(migrator.ExecOrderLinear), "Execution order policy for pending migrations below the current version: linear, linear-skip, or non-linear")
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringVar(&opts.migrationLockTimeout, migrationLockTimeoutFlag, "", "Timeout for acquiring the session-level migration advisory lock, such as 10s or 2m; "+
 		"refused against a dialect that takes no such lock")
@@ -298,7 +295,6 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	}
 	opts.dirFormat = effectiveString(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
 	opts.atlasEnv = effectiveString(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
-	opts.execOrder = effectiveString(execOrderFlag, opts.execOrder, projectconfig.StringMigrationExecOrder)
 	// The runner decides how each down file runs, as it decides how
 	// `migrations up` runs each up file, and both take it from one place. It
 	// is parsed here, before the source is resolved, so a value that names no
@@ -377,7 +373,6 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 type rollbackSettingValues struct {
 	lockTimeout          string
 	statementTimeout     string
-	execOrder            string
 	migrationLockTimeout string
 	connectTimeout       string
 	// runner is parsed already, with the project options, and decides the
@@ -388,7 +383,6 @@ type rollbackSettingValues struct {
 // parsedRollbackSettings is what those strings mean to the migrator.
 type parsedRollbackSettings struct {
 	timeouts             migrationfile.Timeouts
-	execOrder            migrator.ExecOrder
 	migrationLockTimeout time.Duration
 	connectTimeout       time.Duration
 	// providerOptions load the directory the way its runner runs it, the same
@@ -401,10 +395,6 @@ type parsedRollbackSettings struct {
 // vocabulary through parseMigrationSettings.
 func parseRollbackSettings(values rollbackSettingValues) (parsedRollbackSettings, error) {
 	timeouts, err := migrateflags.ParseMigrationTimeouts(values.lockTimeout, values.statementTimeout)
-	if err != nil {
-		return parsedRollbackSettings{}, err
-	}
-	execOrder, err := migrateflags.ParseExecOrder(values.execOrder)
 	if err != nil {
 		return parsedRollbackSettings{}, err
 	}
@@ -424,7 +414,6 @@ func parseRollbackSettings(values rollbackSettingValues) (parsedRollbackSettings
 	}
 	return parsedRollbackSettings{
 		timeouts:             timeouts,
-		execOrder:            execOrder,
 		migrationLockTimeout: migrationLockTimeout,
 		connectTimeout:       connectTimeout,
 		providerOptions:      providerOptions,
@@ -590,7 +579,6 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	settings, err := parseRollbackSettings(rollbackSettingValues{
 		lockTimeout:          resolvedOpts.lockTimeout,
 		statementTimeout:     resolvedOpts.statementTimeout,
-		execOrder:            resolvedOpts.execOrder,
 		migrationLockTimeout: resolvedOpts.migrationLockTimeout,
 		connectTimeout:       resolvedOpts.connectTimeout,
 		runner:               resolvedOpts.resolvedRunner,
@@ -874,7 +862,6 @@ func newDownMigrator(spec downMigratorSpec) (*migrator.Migrator, error) {
 		WithSkipChecks(spec.resolved.skipChecks).
 		WithValueRounding(spec.resolved.valueRounding).
 		WithDefaultTimeouts(spec.settings.timeouts).
-		WithExecOrder(spec.settings.execOrder).
 		WithMigrationLockTimeout(spec.settings.migrationLockTimeout).
 		WithMigrationLockName(spec.resolved.lockName.Value).
 		WithLogger(spec.runtime.Logger()).

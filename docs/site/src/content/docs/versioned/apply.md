@@ -709,6 +709,9 @@ states a deployment must not run into. It exits `0` once none holds.
 including the run that has nothing else to do, and refuse before anything is
 applied.
 
+The status report identifies an edited Atlas migration by its version in
+the file name, including a version such as `v2`.
+
 A `modified` migration stays refused until the file carries the bytes the
 revision row recorded, so the recovery has an order: put those bytes back, then
 carry the change you wanted in a new migration. A new migration on its own
@@ -1255,7 +1258,7 @@ and pipelines share a directory:
   The bound narrows what `--dry-run` reports and what `--json` names under
   `planned`, because both read the plan the migrator selected while holding the
   migration lock rather than the pending list read before it.
-- **Execution order** (`--exec-order`): `linear` (default) fails when a merge
+- **Execution order for pending migrations** (`--exec-order` on `up` only): `linear` (default) fails when a merge
   landed a pending migration below the current version; `linear-skip` warns
   and leaves it pending; `non-linear` applies it. Status reports such
   versions as out-of-order.

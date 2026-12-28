@@ -36,9 +36,8 @@ const (
 //
 // The GitHub fallbacks exist because that is the one CI system whose variables
 // can be relied on without configuration. Anywhere else, the PTAH_ names are
-// explicit and portable. Behind both sits what the linker stamped into this
-// binary, so a release build records its own commit even when nothing in the
-// environment names one.
+// explicit and portable. The commit of Ptah itself cannot identify the
+// revision of the migrations a user publishes.
 func provenanceAnnotations() map[string]string {
 	annotations := make(map[string]string)
 	if source := firstNonEmpty(os.Getenv(SourceEnv), githubRepositoryURL()); source != "" {
@@ -46,7 +45,7 @@ func provenanceAnnotations() map[string]string {
 	}
 	stamped := buildinfo.Resolve()
 	if revision := firstNonEmpty(
-		os.Getenv(RevisionEnv), os.Getenv("GITHUB_SHA"), stampedValue(stamped.Commit),
+		os.Getenv(RevisionEnv), os.Getenv("GITHUB_SHA"),
 	); revision != "" {
 		annotations[ocispec.AnnotationRevision] = revision
 	}
@@ -69,19 +68,6 @@ func githubRepositoryURL() string {
 		return ""
 	}
 	return strings.TrimSuffix(server, "/") + "/" + repository
-}
-
-// stampedValue drops buildinfo's "unknown" sentinel.
-//
-// The sentinel is the right thing to print in `ptah version`, where the reader
-// asked what this binary is and "unknown" answers them. It is the wrong thing
-// to record on an artifact, where a reader finding a revision assumes it names
-// a commit and would go looking for one.
-func stampedValue(value string) string {
-	if strings.TrimSpace(value) == "unknown" {
-		return ""
-	}
-	return value
 }
 
 func firstNonEmpty(values ...string) string {

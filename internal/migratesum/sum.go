@@ -332,3 +332,39 @@ func atlasDirHash(entries []Entry) string {
 	}
 	return hashPrefix + base64.StdEncoding.EncodeToString(h.Sum(nil))
 }
+
+// HashFormat selects the integrity file for migrations hash. An existing sum
+// takes precedence. Without one, use the same discovery as the native reader.
+func HashFormat(fsys fs.FS, format migrationfile.DirFormat) (migrationfile.DirFormat, error) {
+	if format != migrationfile.DirFormatAuto {
+		return format, nil
+	}
+	name, err := fileNameForVerify(fsys, format)
+	if err != nil {
+		return "", err
+	}
+	if name == AtlasFileName {
+		return migrationfile.DirFormatAtlas, nil
+	}
+	present, err := hasFile(fsys, FileName)
+	if err != nil {
+		return "", err
+	}
+	if present {
+		return migrationfile.DirFormatPtah, nil
+	}
+	reading := migrationfile.Reading{Format: format, AnyMigrationFormat: true}
+	files, err := reading.Discover(fsys)
+	if err != nil {
+		return "", err
+	}
+	if len(files) > 0 && files[0].Format == migrationfile.DirFormatAtlas {
+		for _, file := range files {
+			if strings.Contains(file.Path, "/") {
+				return "", fmt.Errorf("cannot write atlas.sum because it would omit nested migration %s", file.Path)
+			}
+		}
+		return migrationfile.DirFormatAtlas, nil
+	}
+	return migrationfile.DirFormatPtah, nil
+}

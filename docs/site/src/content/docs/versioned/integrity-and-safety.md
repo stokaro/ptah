@@ -57,7 +57,11 @@ h1:tIMjgi/Ua3SltHhtGO6BksGhtMonFkeLmHl0+fM8p/o=
 0000000001_init.up.sql h1:5Lxcm8LHBcS4SgvVBg/frPdzEflRbvdjWh5UOSDATiM=
 ```
 
-Atlas-format directories use `atlas.sum` the same way.
+Atlas-format directories use `atlas.sum` the same way. In auto mode,
+`hash` refreshes the existing integrity file and refuses a directory
+with both files. Without a checksum, it selects the format from the
+migration names. Move nested Atlas migrations to the top level first,
+since `atlas.sum` would leave them out.
 
 ## Detect out-of-band edits
 
