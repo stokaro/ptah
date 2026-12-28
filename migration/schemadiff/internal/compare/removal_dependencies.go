@@ -17,6 +17,7 @@ func RemovalDependencies(diff *difftypes.SchemaDiff, db *catalog.Database, diale
 	if len(diff.EnumsRemoved)+len(diff.FunctionsRemoved)+len(diff.SequencesRemoved)+len(diff.FeatureChanges) == 0 {
 		return
 	}
+	walk := neededWalk{database: db, dialect: dialect, semantics: semantics}
 	var tables, columns []keptTable
 	for _, drop := range diff.TablesRemoved {
 		if drop.Current.HasTable() {
@@ -43,15 +44,16 @@ func RemovalDependencies(diff *difftypes.SchemaDiff, db *catalog.Database, diale
 	}
 	if len(tables) > 0 {
 		needs := neededByKept(nil, db, tables, nil, dialect, semantics, cov)
-		diff.RemovedTableNeeds = needs.objects(db, semantics, tables, diff.FeatureChanges)
+		diff.RemovedTableNeeds = needs.objects(&walk, tables, diff.FeatureChanges)
 	}
 	if len(columns) > 0 {
 		needs := neededByKept(nil, db, columns, nil, dialect, semantics, cov)
-		diff.RemovedColumnNeeds = needs.objects(db, semantics, columns, diff.FeatureChanges)
+		diff.RemovedColumnNeeds = needs.objects(&walk, columns, diff.FeatureChanges)
 	}
 }
 
-func (n keptNeeds) objects(db *catalog.Database, semantics identifier.Semantics, owners []keptTable, changes []schemaext.ChangeRecord) []catalog.DependencyObject {
+func (n keptNeeds) objects(w *neededWalk, owners []keptTable, changes []schemaext.ChangeRecord) []catalog.DependencyObject {
+	db, semantics := w.database, w.semantics
 	var result []catalog.DependencyObject
 	for _, function := range db.Functions {
 		if n.function(function, semantics) {
@@ -82,13 +84,13 @@ func (n keptNeeds) objects(db *catalog.Database, semantics identifier.Semantics,
 			})
 		}
 	}
-	return append(result, retainedExtensions(db, owners, changes, refs, semantics)...)
+	return append(result, w.retainedExtensions(owners, changes, refs)...)
 }
 
 // The owner resolves its members from the observed installation. A retained
 // extension also needs its prerequisites, even if none of its columns
 // mentions them directly.
-func retainedExtensions(db *catalog.Database, owners []keptTable, changes []schemaext.ChangeRecord, refs schemaext.DeclarationReferences, semantics identifier.Semantics) []catalog.DependencyObject {
+func (w *neededWalk) retainedExtensions(owners []keptTable, changes []schemaext.ChangeRecord, refs schemaext.DeclarationReferences) []catalog.DependencyObject {
 	if !slices.ContainsFunc(changes, isExtensionRemoval) {
 		return nil
 	}
@@ -96,15 +98,10 @@ func retainedExtensions(db *catalog.Database, owners []keptTable, changes []sche
 	for _, owner := range owners {
 		for _, column := range owner.table.Columns {
 			refs.Types = append(refs.Types, column.RawType())
-			if column.ColumnDefault != nil {
-				refs.Expressions = append(refs.Expressions, *column.ColumnDefault)
-			}
-			if column.GeneratedExpression != nil {
-				refs.Expressions = append(refs.Expressions, *column.GeneratedExpression)
-			}
 		}
+		refs.Expressions = append(refs.Expressions, w.expressionsOf(owner)...)
 		if !owner.columnsOnly {
-			queue = append(queue, indexExtensions(db, owner, semantics)...)
+			queue = append(queue, w.indexExtensions(owner)...)
 		}
 	}
 	required := make(map[string][]string)
@@ -133,11 +130,10 @@ func retainedExtensions(db *catalog.Database, owners []keptTable, changes []sche
 	return result
 }
 
-func indexExtensions(db *catalog.Database, owner keptTable, semantics identifier.Semantics) []string {
+func (w *neededWalk) indexExtensions(owner keptTable) []string {
 	var names []string
-	key := semantics.QualifiedTableIdentityKey
-	for _, index := range db.Indexes {
-		if len(index.Requires) == 0 || key(catalog.QualifyTableName(index.Schema, index.TableName)) != key(owner.name) {
+	for _, index := range w.database.Indexes {
+		if len(index.Requires) == 0 || !w.owns(owner, index.Schema, index.TableName) {
 			continue
 		}
 		for _, ref := range index.Requires {

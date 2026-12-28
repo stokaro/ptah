@@ -332,14 +332,16 @@ CREATE TABLE t (id integer PRIMARY KEY, a text, state mood, quantity positive, a
 CREATE TYPE mood AS ENUM ('happy', 'sad');
 CREATE SEQUENCE ticket_seq;
 CREATE FUNCTION stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
-CREATE TABLE other (id integer PRIMARY KEY, state mood, ticket bigint DEFAULT nextval('ticket_seq'));
+CREATE EXTENSION pg_trgm;
+CREATE TABLE other (id integer PRIMARY KEY, state mood, ticket bigint DEFAULT nextval('ticket_seq'),
+    name text CHECK (similarity(name, 'abc') > 0.1));
 CREATE TRIGGER stamp_row BEFORE INSERT ON other FOR EACH ROW EXECUTE FUNCTION stamp();
 `)
 		dir := diffSkipProjectDir(c, "ptah.yaml", "diff:\n  skip: [drop_table]\n")
 		out, stderr, err := runCLIProcess(ctx, dir, binaries.native, "schema", "apply",
 			"--db-url", url, "--schema-file", "schema.sql", "--config", "ptah.yaml", "--auto-approve")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s\n%s", out, stderr))
-		for _, name := range []string{"TYPE of public.mood", "FUNCTION of public.stamp", "SEQUENCE of public.ticket_seq"} {
+		for _, name := range []string{"TYPE of public.mood", "FUNCTION of public.stamp", "SEQUENCE of public.ticket_seq", "EXTENSION of pg_trgm"} {
 			c.Assert(out, qt.Contains, "SKIP: DROP "+name)
 		}
 		c.Assert(countIn(c, url, "INSERT INTO other(id) VALUES (1) RETURNING ticket"), qt.Equals, 1)
