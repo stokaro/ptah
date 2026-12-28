@@ -556,17 +556,23 @@ func IsPreconditions(line string) bool {
 	return preconditionsRE.MatchString(line)
 }
 
+// Identity separates a formatted marker from its attributes. The author
+// extends to the colon. A quoted id can contain spaces and attribute names.
+func Identity(args string) (author, id, rest string) {
+	m := identityRE.FindStringSubmatch(strings.TrimSpace(args))
+	if m == nil {
+		return "", "", ""
+	}
+	return strings.TrimSpace(strings.Trim(m[1], `"`)), strings.Trim(m[2], `"`), m[3]
+}
+
+var identityRE = regexp.MustCompile(`^("[^"]+"|[^:"]+):("[^"]+"|[^"\s]+)(?:\s+(.*))?$`)
+
 // Attributes reads the `name:value` attributes that follow the author:id on a
 // `--changeset` line, such as `dbms:mysql` or `context:"prod or staging"`, in
 // the order they are written. A quoted value loses its quotes.
 func Attributes(args string) [][2]string {
-	fields := strings.Fields(args)
-	if len(fields) < 2 {
-		return nil
-	}
-	// The first field is author:id, which the attribute pattern would read as
-	// an attribute named for the author.
-	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(args), fields[0]))
+	_, _, rest := Identity(args)
 	var attributes [][2]string
 	for _, match := range attributeRE.FindAllStringSubmatch(rest, -1) {
 		attributes = append(attributes, [2]string{match[1], strings.Trim(match[2], `"`)})
@@ -616,7 +622,11 @@ func ScanFormattedSQL(file, content string) (FormattedCopy, error) {
 	for _, changeset := range changelog.Changesets {
 		lines = append(lines, changeset.Marker)
 		lines = append(lines, changeset.Body...)
-		name := changesetName(changeset.Args)
+		author, id, _ := Identity(changeset.Args)
+		if author == "" || strings.TrimSpace(id) == "" {
+			return FormattedCopy{}, fmt.Errorf("liquibase changeset marker %q in %q is missing author:id", strings.TrimSpace(changeset.Args), file)
+		}
+		name := author + ":" + id
 		var run Changeset
 		for _, attribute := range Attributes(changeset.Args) {
 			run.Note(attribute[0], attribute[1])
@@ -657,9 +667,9 @@ func ScanFormattedSQL(file, content string) (FormattedCopy, error) {
 // changesetName is the author:id a `--changeset` marker names, as the author
 // wrote it.
 func changesetName(args string) string {
-	fields := strings.Fields(args)
-	if len(fields) == 0 {
+	author, id, _ := Identity(args)
+	if author == "" || strings.TrimSpace(id) == "" {
 		return "without author:id"
 	}
-	return fields[0]
+	return author + ":" + id
 }

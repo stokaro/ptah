@@ -141,7 +141,8 @@ only the top level, so point --source-dir at the directory that holds the migrat
 
 An import that declined a file which could carry SQL is refused before `ptah.sum`
 is written. That is anything ending in `.sql`, in any case, and a golang-migrate
-migration with any extension. A checksum over
+migration with any extension. For Liquibase it also includes XML, YAML and
+JSON files with a databaseChangeLog root. A checksum over
 the subset that survived would make the truncated directory validate clean, and
 nothing downstream could then establish that SQL had been lost.
 
@@ -227,8 +228,15 @@ versions in file order — files are ordered by name, changesets within a file b
 appearance — with the `author:id` carried into the name
 (`0000000001_alice_create_users...`).
 
+Each file must give every changeset an author and an ID. Ptah rejects a
+repeated pair in that file before filtering by database. Formatted SQL
+accepts spaces in the author and double quotes around either part, as in
+`--changeset John Smith:"add users"`. A `sqlFile` reference in a skipped
+change or changeset accounts for the file without reading its contents.
+
 In formatted SQL a changeset's rollback is the down, and a normal `--` SQL
-comment is kept in the up. An `--ignoreLines:start` ... `--ignoreLines:end`
+comment is kept in the up. Ptah prefixes declared comments that start with
+a Liquibase directive with `| ` so the text stays a comment. An `--ignoreLines:start` ... `--ignoreLines:end`
 block, or `--ignoreLines:<n>` and the next n lines, is left out, as Liquibase
 leaves it out: before the first changeset, inside one, or around a whole
 `--changeset`. A block with no end runs to the end of the file. The spellings

@@ -88,6 +88,9 @@ func TestLoadPathIgnoresTextThatOnlyResemblesTheDirective_HappyPath(t *testing.T
 		body string
 	}{
 		{name: "prose about the directive", body: "-- write atlas:import ./nope.sql to import\nCREATE TABLE t (id INTEGER PRIMARY KEY);\n"},
+		{name: "block comment", body: "/*\n-- atlas:import ./nope.sql\n*/\nCREATE TABLE t (id INTEGER PRIMARY KEY);\n"},
+		{name: "string", body: "CREATE TABLE t (id TEXT DEFAULT 'x\n-- atlas:import ./nope.sql\ny');\n"},
+		{name: "function body", body: "CREATE TABLE t (id INTEGER);\nCREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $body$\n-- atlas:import ./nope.sql\nSELECT 1;\n$body$;\n"},
 		{name: "longer marker", body: "-- atlas:importer ./nope.sql\nCREATE TABLE t (id INTEGER PRIMARY KEY);\n"},
 		{name: "inside a statement", body: "CREATE TABLE t (id INTEGER PRIMARY KEY); -- atlas:import ./nope.sql\n"},
 	}

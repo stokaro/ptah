@@ -71,7 +71,7 @@ type SkippedChangeset struct {
 type ParseResult struct {
 	// Migrations are the migrations read, in the parser's own order.
 	Migrations []SourceMigration
-	// Consumed are the source paths that became those migrations.
+	// Consumed includes paths referenced by intentionally skipped changes.
 	Consumed []string
 	// Declined are the paths the parser declined for a reason it knows, such as
 	// a Flyway baseline or a file below a top level the tool does not read.

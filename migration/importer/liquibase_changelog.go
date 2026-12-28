@@ -212,7 +212,20 @@ func parseLiquibaseChangelogFiles(ctx context.Context, fsys fs.FS, names []strin
 			return liquibaseChangelogRead{}, err
 		}
 		converter := &liquibaseConverter{ctx: ctx, rendering: parser.rendering, fsys: fsys, file: name, dialect: parser.dialect, caps: parser.caps, dbms: parser.dbms}
+		seen := make(liquibaseIDs)
 		for _, changeset := range changesets {
+			if err := seen.record(changeset.author, changeset.id, name, ""); err != nil {
+				return liquibaseChangelogRead{}, err
+			}
+			// A skipped reference accounts for its file without opening it. Otherwise
+			// an intentionally excluded database would require a partial import.
+			for _, change := range slices.Concat(changeset.changes, changeset.rollback) {
+				if change.name == "sqlFile" {
+					if resolved, err := converter.sqlFilePath(change); err == nil {
+						converter.consumed = append(converter.consumed, resolved)
+					}
+				}
+			}
 			conversion, err := liquibaseMigrationFrom(converter, changeset)
 			if err != nil {
 				return liquibaseChangelogRead{}, err

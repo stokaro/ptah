@@ -185,6 +185,7 @@ func TestAttributes_HappyPath(t *testing.T) {
 		args string
 		want [][2]string
 	}{
+		{name: "quoted ID", args: ` John Smith:"id context:x" dbms:mysql`, want: [][2]string{{"dbms", "mysql"}}},
 		{name: "author:id only", args: " dbms:1", want: nil},
 		{name: "author named like an attribute", args: " dbms:1 runInTransaction:false", want: [][2]string{{"runInTransaction", "false"}}},
 		{name: "quoted value", args: ` s:1 context:"prod or staging"`, want: [][2]string{{"context", "prod or staging"}}},

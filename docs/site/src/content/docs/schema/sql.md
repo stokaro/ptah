@@ -1509,6 +1509,9 @@ one per line:
 -- atlas:import ./tables/users.sql
 ```
 
+Write the directive on a line of its own. Ptah ignores markers inside
+block comments, strings and dollar-quoted function bodies.
+
 Point `--schema-file` at the entry point and the declarations merge in the order
 the file lists them. The entry point may declare objects of its own, and an
 imported file may import in turn. `ptah-compat schema inspect` writes this
