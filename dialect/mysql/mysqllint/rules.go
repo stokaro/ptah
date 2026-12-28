@@ -126,7 +126,7 @@ func scanConvertCharset(w []string) bool {
 }
 
 func scanAddColumnNotNullWithoutDefault(w []string) bool {
-	return len(lintkit.NonNullableAddedColumnSubjects(w, w, false, false)) > 0
+	return len(lintkit.NonNullableAddedColumnSubjects(w, w, lintkit.AddedColumnPolicy{})) > 0
 }
 
 // scanInlineColumnReference reports a column-level REFERENCES clause in either

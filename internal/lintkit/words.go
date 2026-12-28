@@ -781,17 +781,24 @@ func ScanModifyChange(w []string) bool {
 	return false
 }
 
+// AddedColumnPolicy selects the dialect's ADD syntax and the value
+// sources that the caller counts as missing.
+type AddedColumnPolicy struct {
+	BareList bool
+	// Atlas MF103 also considers columns the server fills.
+	IncludeGenerated bool
+}
+
 // NonNullableAddedColumnSubjects returns the required columns an ALTER TABLE
-// adds without a non-null default. Atlas MF103 also considers columns the
-// server fills, so the compatibility profile sets includeGenerated.
-func NonNullableAddedColumnSubjects(w, sourceWords []string, bareList, includeGenerated bool) []lintext.Subject {
+// adds without a non-null default.
+func NonNullableAddedColumnSubjects(w, sourceWords []string, policy AddedColumnPolicy) []lintext.Subject {
 	table := AlterTableReference(w, sourceWords)
 	var subjects []lintext.Subject
-	for _, column := range AddedColumns(w, bareList) {
+	for _, column := range AddedColumns(w, policy.BareList) {
 		start, end := column.Name+1, column.End
 		clause := w[start:end]
 		shape := column.Constraints(w)
-		if shape.NotNull && !shape.DefaultValue && (includeGenerated || !shape.Generated) {
+		if shape.NotNull && !shape.DefaultValue && (policy.IncludeGenerated || !shape.Generated) {
 			subjects = append(subjects, lintext.Subject{
 				Kind:     lintext.SubjectColumn,
 				Name:     SourceWordAt(w, sourceWords, start-1),
