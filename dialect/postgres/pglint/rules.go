@@ -276,7 +276,7 @@ func postgresAddPrimaryKeyRule() lintkit.Rule {
 
 func postgresAddUniqueConstraintRule() lintkit.Rule {
 	return postgresAlterRule("locking/add-unique-constraint", "unique constraint added with an access-exclusive lock", scanAddUniqueConstraint,
-		"adding a unique constraint takes an ACCESS EXCLUSIVE lock and validates existing rows; build a unique index concurrently first when the table is populated")
+		"adding a unique constraint takes an ACCESS EXCLUSIVE lock and validates existing rows. Add the column first, then build a unique index concurrently on populated tables")
 }
 
 // postgresDropIndexRule reports a blocking index drop in either direction.
@@ -324,12 +324,12 @@ func postgresVolatileDefaultRule() lintkit.Rule {
 // and for a foreign key to the referenced table as well.
 func postgresAddCheckRule() lintkit.Rule {
 	return postgresAlterRule("locking/add-check", "check constraint validates existing rows", scanAddValidatedCheck,
-		"adding a CHECK constraint validates existing rows and can hold locks; add it NOT VALID first, then validate separately")
+		"adding a CHECK constraint validates existing rows. Add the column first, then add the constraint NOT VALID and validate it separately")
 }
 
 func postgresAddForeignKeyRule() lintkit.Rule {
 	return postgresAlterRule("locking/add-foreign-key", "foreign key validates existing rows", scanAddValidatedForeignKey,
-		"adding a foreign key validates existing rows and can block writes on both tables; add it NOT VALID first, then validate separately")
+		"a foreign key can block writes on both tables even when new values are NULL. Add the column first, then add the constraint NOT VALID and validate it separately")
 }
 
 func postgresSetPersistenceRule() lintkit.Rule {
@@ -450,7 +450,7 @@ func scanConcurrentIndexOperation(w []string) bool {
 func scanAddUniqueConstraint(w []string) bool {
 	for _, i := range lintkit.ClauseStarts(w) {
 		clause := w[i:lintkit.ClauseEnd(w, i)]
-		if lintkit.HasWordPrefix(clause, "ADD", "UNIQUE") ||
+		if lintkit.InlineConstraints(clause, 0).RiskyUnique() || lintkit.HasWordPrefix(clause, "ADD", "UNIQUE") ||
 			lintkit.HasWordPrefix(clause, "ADD", "CONSTRAINT") && slices.Contains(clause, "UNIQUE") {
 			return true
 		}
@@ -463,14 +463,15 @@ func scanAddUniqueConstraint(w []string) bool {
 // adding two checks, one of them NOT VALID, still validates the other.
 func scanAddValidatedCheck(w []string) bool {
 	return lintkit.AnyAlterClause(w, func(clause []string) bool {
-		return lintkit.AddsCheckConstraint(clause) && !postgresConstraintDeclinesItsScan(clause)
+		inline := lintkit.InlineConstraints(clause, 0)
+		return inline.DefaultValue && inline.Check || lintkit.AddsCheckConstraint(clause) && !postgresConstraintDeclinesItsScan(clause)
 	})
 }
 
 // scanAddValidatedForeignKey is scanAddValidatedCheck for a foreign key.
 func scanAddValidatedForeignKey(w []string) bool {
 	return lintkit.AnyAlterClause(w, func(clause []string) bool {
-		return lintkit.AddsForeignKey(clause) && !postgresConstraintDeclinesItsScan(clause)
+		return lintkit.InlineConstraints(clause, 0).References || lintkit.AddsForeignKey(clause) && !postgresConstraintDeclinesItsScan(clause)
 	})
 }
 

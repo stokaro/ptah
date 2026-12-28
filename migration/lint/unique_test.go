@@ -320,3 +320,32 @@ func TestFileFormRules_CarryTheConventionSuffix(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(rulesOf(findings), qt.DeepEquals, []string{"file-form/missing-down", "file-form/empty-migration"})
 }
+
+func TestInlineColumnConstraints(t *testing.T) {
+	for _, test := range []struct {
+		name, dialect, clause string
+		rules                 []string
+	}{
+		{"unique", "postgres", "COLUMN c int DEFAULT 1 UNIQUE", []string{"data-dependent/add-unique-index", "locking/add-unique-constraint"}},
+		{"check", "postgres", "COLUMN c int DEFAULT 0 CONSTRAINT positive CHECK (c > 0)", []string{"locking/add-check"}},
+		{"reference", "postgres", "c int DEFAULT 1 REFERENCES o(id)", []string{"locking/add-foreign-key"}},
+		{"reference lock", "postgres", "COLUMN c int REFERENCES o(id)", []string{"locking/add-foreign-key"}},
+		{"nullable", "postgres", "COLUMN c int UNIQUE CHECK (c>0)", nil},
+		{"null default", "postgres", "COLUMN c int DEFAULT NULL UNIQUE", nil},
+		{"expression", "postgres", "COLUMN c int DEFAULT (f(UNIQUE,CHECK,REFERENCES))", nil},
+		{"mysql", "mysql", "COLUMN c int DEFAULT 1 UNIQUE", []string{"data-dependent/add-unique-index"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			actual := analyzeUnique(c, test.dialect, "ALTER TABLE orders ADD "+test.clause+";")
+			var constraints []string
+			for _, rule := range rulesOf(actual.Findings()) {
+				switch rule {
+				case "data-dependent/add-unique-index", "locking/add-unique-constraint", "locking/add-check", "locking/add-foreign-key":
+					constraints = append(constraints, rule)
+				}
+			}
+			c.Assert(constraints, qt.DeepEquals, test.rules)
+		})
+	}
+}

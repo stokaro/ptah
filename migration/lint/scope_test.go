@@ -428,7 +428,7 @@ func TestAnalyzeFS_SchemaScopeRemovesOnlyStatementsNamingNothingUnderReview(t *t
 			// The unique key is on app.users, outside the reviewed schema, so
 			// its data-dependent/add-unique-index stays out while the statement itself is reviewed for
 			// the reference into public.
-			wantFindings: []string{"locking/add-unique-constraint"},
+			wantFindings: []string{"locking/add-foreign-key", "locking/add-unique-constraint"},
 		},
 		{
 			name:         "an inline foreign key outside the reviewed schema reports neither",
