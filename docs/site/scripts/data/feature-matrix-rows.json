@@ -60,7 +60,7 @@
     "atlas_oss": "no",
     "atlas_pro": "yes",
     "note": "Use the [Ent SQLite loader](../../schema/orm-and-external/#ent-schema-packages) through `external_schema`. Both Ptah binaries refuse direct `ent://` references.",
-    "evidence": "examples/orm-loaders/ent: go test ./... and ptah-compat schema apply --env ent --dry-run produce the users table and unique email index. ariga/atlas at ac90f89, skills/atlas/references/schema-sources.md documents ent:// for package sources and cmd/atlas/internal/cmdext/cmdext.go EntLoader refuses it in the community edition (stokaro/ptah#8730)."
+    "evidence": "examples/orm-loaders/ent: go test ./... and ptah-compat schema apply --env ent --dry-run produce the users table and unique email index. ariga/atlas at ac90f89, skills/atlas/references/schema-sources.md documents ent:// for package sources and cmdext.EntLoader refuses it in the community edition (stokaro/ptah#8730)."
   },
   {
     "area": "Schema sources",
