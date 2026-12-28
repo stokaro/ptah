@@ -13,6 +13,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/function"
+
+	"ptah.run/internal/atlashcl"
 )
 
 // atlasScope is what every step translation needs: the file being read, for
@@ -118,8 +120,18 @@ func atlasVariables(
 			return nil, err
 		}
 		name := block.Labels[0]
-		if err := atlasRejectUnknownAttrs(block, filename, "default", "type"); err != nil {
+		if err := atlasRejectUnknownAttrs(block, filename, "default", "description", "type"); err != nil {
 			return nil, err
+		}
+		ctx := &hcl.EvalContext{Functions: atlashcl.TestFunctions()}
+		_, given := supplied[name]
+		if block.Body.Attributes["type"] != nil && (given || block.Body.Attributes["default"] != nil) {
+			value, err := atlashcl.TypedVariable(ctx, block, supplied)
+			if err != nil {
+				return nil, fmt.Errorf("%s:%d: %w", filename, block.TypeRange.Start.Line, err)
+			}
+			values[name] = value
+			continue
 		}
 		if value, given := supplied[name]; given {
 			values[name] = value
@@ -130,7 +142,7 @@ func atlasVariables(
 			return nil, fmt.Errorf("%s:%d: variable %q has no `default`, and nothing supplies one: pass --var %s=<value>",
 				filename, block.TypeRange.Start.Line, name, name)
 		}
-		value, diags := attr.Expr.Value(nil)
+		value, diags := attr.Expr.Value(ctx)
 		if diags.HasErrors() {
 			return nil, fmt.Errorf("%s:%d: variable %q default: %s",
 				filename, attr.SrcRange.Start.Line, name, diags.Error())
@@ -168,9 +180,11 @@ func atlasEvalContext(
 		})
 	}
 
+	functions := atlashcl.TestFunctions()
+	functions["file"] = atlasTestFileFunc(options.dir)
 	return &hcl.EvalContext{
 		Variables: values,
-		Functions: map[string]function.Function{"file": atlasTestFileFunc(options.dir)},
+		Functions: functions,
 	}
 }
 

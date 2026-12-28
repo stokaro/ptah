@@ -920,6 +920,11 @@ error.
 
 ## Reading files with file() and fileset()
 
+`fileset("schema/**/*.sql")` descends into `schema` and skips unrelated
+directories. An unreadable directory that the pattern can reach still
+fails the call. When the project path contains a literal `%` or `?`, Ptah
+escapes the path as it builds a schema file URL.
+
 `file("path")` inlines a file's contents into a config value, and
 `fileset("glob")` expands to a list of paths. Both resolve relative to the
 directory holding `atlas.hcl`, and both are confined to it. These are refused,
@@ -1898,6 +1903,10 @@ Ptah gives each project-config name one of three outcomes:
 | Supported | Parsed into project config; expressions are evaluated for the selected environment. |
 | Structurally unsupported | Fails with `unsupported atlas.hcl construct ...`, including in an unselected environment. |
 | Ignored by Atlas CE | Accepted for compatibility and reported on stderr as having no effect. |
+
+An ignored top-level block can reference declared variables, locals and data
+sources. Ptah evaluates those references before reporting the ignored block.
+An undefined reference is still an error.
 
 The ignored category contains only names that Atlas CE itself accepts without
 acting on. Ptah does not silently discard them. A command reports one ignored

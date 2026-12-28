@@ -240,10 +240,13 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 	if keys := schemaprep.DeferrableKeys(db); len(keys) > 0 {
 		return Result{}, fmt.Errorf("%s defers its check, which Atlas HCL cannot represent", keys[0])
 	}
-	// Nor for a constraint the server does not check, or a foreign key's
-	// MATCH type: the foreign_key and check blocks have no attribute for
-	// either (stokaro/ptah#3853).
-	if clauses := schemaprep.EnforcementAndMatch(db); len(clauses) > 0 {
+	// Preserve a MySQL CHECK's enforcement. A foreign key's NOT ENFORCED
+	// or MATCH clause has no Atlas HCL spelling on any target.
+	target, _ := platform.Lookup(dialect)
+	writesCheck := func(c schemamodel.Constraint) bool {
+		return target.Atlas.HCL.CheckEnforcement && !c.Disabled && atlasCheckConstraint(c)
+	}
+	if clauses := schemaprep.EnforcementAndMatch(db, writesCheck); len(clauses) > 0 {
 		return Result{}, fmt.Errorf("%s, which Atlas HCL cannot represent", clauses[0])
 	}
 	// Nor for a constraint the server has not validated.
@@ -1185,12 +1188,15 @@ func (r *renderer) renderAtlasConstraint(slot ownerSlot, constraint schemamodel.
 		if !atlasCheckConstraint(constraint) {
 			return false
 		}
-		if constraint.Name == "" {
+		if constraint.Name == "" || constraint.NameDerived {
 			r.line("  check {")
 		} else {
 			r.linef(`  check %s {`, quote(constraint.Name))
 		}
 		r.stringAttr(2, "expr", constraint.CheckExpression)
+		if constraint.NotEnforced {
+			r.rawAttr(2, "enforced", "false")
+		}
 		if constraint.Disabled {
 			r.rawAttr(2, "disabled", "true")
 		}
@@ -1762,7 +1768,12 @@ func (r *renderer) columnTypeExpr(field schemamodel.Field) string {
 		// readable as the text the database itself reports.
 		return sqlCall(field.Type)
 	}
-	return typeExpr(modeled)
+	expr := typeExpr(modeled)
+	// Atlas expects a type expression. A string literal fails evaluation.
+	if r.inspected && strings.HasPrefix(expr, `"`) {
+		return sqlCall(field.Type)
+	}
+	return expr
 }
 
 // enumTypeRef returns the expression for a column whose type is an enum this

@@ -33,3 +33,24 @@ func TestNormalizeScalar(t *testing.T) {
 		})
 	}
 }
+
+func TestHCLTestResultTime(t *testing.T) {
+	stamp := time.Date(2024, 1, 23, 0, 51, 54, 123400000, time.UTC)
+	for _, tc := range []struct {
+		typ   string
+		value time.Time
+		want  string
+	}{
+		{"DATE", stamp, "2024-01-23"},
+		{"timestamp", stamp.Truncate(time.Second), "2024-01-23 00:51:54"},
+		{"TIMESTAMP WITHOUT TIME ZONE", stamp, "2024-01-23 00:51:54.1234"},
+		{"DATETIME", stamp, "2024-01-23 00:51:54.1234"},
+		{"TIME", stamp, "00:51:54.1234"},
+		{"TIMESTAMPTZ", stamp, "2024-01-23T00:51:54.1234Z"},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(resultCell(tc.value, tc.typ), qt.Equals, tc.want)
+		})
+	}
+}

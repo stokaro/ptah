@@ -4361,8 +4361,11 @@ result after cancellation.
 `atlascompat.ParseAtlasHCL` and `ParseAtlasHCLFile` select no owner, so those
 blocks and attributes and the captured header are refused there, and no
 owner's claim is made. `ParseAtlasHCLWithOptions` takes
-the owners in `ParseHCLOptions.HCL`, usually a runtime's HCL set. This changes
-behavior; pre-v1, so no compatibility is owed.
+the owners in `ParseHCLOptions.HCL`, usually a runtime's HCL set.
+Pass decoded values as a `map[string]string` in `ParseHCLOptions.Variables`.
+Each value supplies one variable, including any literal commas. The parser
+converts the string to the declared type and uses the default for an omitted
+key. A missing required value is an error.
 
 `pgextension.DesiredExtension.Schema` records a PostgreSQL extension's
 installation schema, and the owner renders it as `CREATE EXTENSION ... WITH

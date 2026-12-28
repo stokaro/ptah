@@ -107,8 +107,13 @@ the report rather than dropped: a conversion that silently omitted it would
 produce a file that looks adopted while the behavior that name asked for is
 missing.
 
-`--check` writes nothing. `--format json` answers the same analysis as a
-document.
+Pass `--var name=value` to `ptah project inspect` and `ptah project adopt`
+for each required `atlas.hcl` variable. You can repeat the flag to override
+defaults or set `PTAH_VAR` in the environment.
+
+`--check` writes nothing. With or without `--check`, `--format json` returns
+one document. Its `native_ready` field describes the input file. When Ptah
+writes changes, `rewritten` lists the edits it made.
 
 ## Step 4 — the database half
 
@@ -148,6 +153,10 @@ the layout of one it finds. Some states it refuses rather than works around: a
 database holding both a native and an Atlas revision table is two histories, and
 choosing between them would be guessing which one describes the schema.
 
+A refused preflight prevents a rewrite and exits with a nonzero status, even
+without `--check`. If the file can be rewritten but the database still needs
+action, Ptah reports the remaining work and exits with a nonzero status.
+
 The section is printed whether or not `--preflight` was passed. Without it, the
 report says the database was not inspected, because a clean verdict about a file
 is not a verdict about a database.
@@ -167,7 +176,9 @@ $ ptah project adopt --env local
 
 Without `--check`, the compat-only spellings are rewritten in place and
 everything else in the file is left byte for byte as it was. A project declaring
-anything `unsupported` is refused rather than half-converted.
+anything `unsupported` is refused rather than half-converted. A rewrite keeps
+the file permissions. If `atlas.hcl` is a symbolic link, Ptah updates the
+target and leaves the link in place.
 
 One compat-only spelling is the `atlas://` migration-directory reference,
 which becomes an `oci://` reference to the same artifact. It needs somewhere to

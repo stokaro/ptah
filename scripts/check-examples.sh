@@ -49,6 +49,13 @@ cmp "$work_dir/schema.dot" examples/viz/schema.dot
 grep -qF '<title>ptah_schema</title>' examples/viz/schema.svg
 grep -qF '>organizations</text>' examples/viz/schema.svg
 
+(
+	cd examples/orm-loaders/ent
+	grep -qF 'program = ["go", "run", "-mod=readonly", "."]' atlas.hcl
+	grep -qF 'src = data.external_schema.ent.url' atlas.hcl
+	env GOCACHE="$example_gocache" GOWORK=off go test -mod=readonly ./...
+)
+
 sh -n examples/orm-loaders/gorm/load-schema.sh
 grep -qF 'ariga.io/atlas-provider-gorm@v0.6.1' examples/orm-loaders/gorm/load-schema.sh
 grep -qF '.venv/bin/atlas-provider-sqlalchemy' examples/orm-loaders/sqlalchemy/ptah.yaml

@@ -111,7 +111,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	}
 	// Nor for a constraint the server does not check, or a foreign key's
 	// MATCH type (stokaro/ptah#3853).
-	if clauses := schemaprep.EnforcementAndMatch(db); len(clauses) > 0 {
+	if clauses := schemaprep.EnforcementAndMatch(db, nil); len(clauses) > 0 {
 		return nil, fmt.Errorf("%s, which a Go annotation cannot represent", clauses[0])
 	}
 	// The constraint annotation has no attribute for NOT VALID.

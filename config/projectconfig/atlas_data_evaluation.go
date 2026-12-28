@@ -366,19 +366,17 @@ func atlasBodyExpressions(body *hclsyntax.Body) []hclsyntax.Expression {
 
 func atlasEvaluationRoots(
 	topAttrs hclsyntax.Attributes,
-	globalDiff,
-	globalLint,
-	exporters []*hclsyntax.Block,
+	top atlasTopBlocks,
 	selected []atlasEnvBlock,
 ) []hclsyntax.Expression {
 	roots := make([]hclsyntax.Expression, 0, len(topAttrs))
 	for _, name := range sortedAttributeNames(topAttrs) {
 		roots = append(roots, topAttrs[name].Expr)
 	}
-	blocks := make([]*hclsyntax.Block, 0, len(globalDiff)+len(globalLint)+len(exporters))
-	blocks = append(append(append(blocks, globalDiff...), globalLint...), exporters...)
-	for _, block := range blocks {
-		roots = append(roots, atlasBodyExpressions(block.Body)...)
+	for _, blocks := range [][]*hclsyntax.Block{top.globalDiff, top.dialectDiff, top.globalLint, top.exporters, top.ignored} {
+		for _, block := range blocks {
+			roots = append(roots, atlasBodyExpressions(block.Body)...)
+		}
 	}
 	for _, env := range selected {
 		roots = append(roots, atlasBodyExpressions(env.block.Body)...)

@@ -3,7 +3,6 @@ package schemafile
 import (
 	"context"
 	"maps"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -112,26 +111,9 @@ func documentOf(source Source, documents []schemaDocument, sources []Source) int
 
 // readSchemaNames reads the names the `schema` blocks of files declare.
 func readSchemaNames(ctx context.Context, files []string, opts Options) (atlashcl.SchemaNames, error) {
-	var names atlashcl.SchemaNames
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			// The load reads the file again and reports why it cannot.
-			continue
-		}
-		read, err := atlashcl.ReadSchemaNames(ctx, data, file, atlashcl.Options{
-			Vars: opts.Vars, VarValues: opts.VarValues, ProjectVars: opts.ProjectVars,
-		})
-		if err != nil {
-			// So does a file whose variables or schema blocks do not read: its
-			// own parse evaluates them first and refuses the file.
-			continue
-		}
-		if err := names.Merge(read); err != nil {
-			return atlashcl.SchemaNames{}, err
-		}
-	}
-	return names, nil
+	return atlashcl.ReadDocumentNames(ctx, files, atlashcl.Options{
+		Vars: opts.Vars, VarValues: opts.VarValues, ProjectVars: opts.ProjectVars,
+	})
 }
 
 // hclFiles is the HCL files the load reads from the source: the file it names,

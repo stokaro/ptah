@@ -257,7 +257,7 @@ func mariaDB() descriptor.Dialect {
 			DockerDrivers: []string{"maria", "mariadb"},
 			ChangeWords:   descriptor.MySQLDriverChangeWords,
 			CheckSpelling: descriptor.DevCheckSpelling,
-			HCL:           mysqlFamilyAtlasHCL(),
+			HCL:           mysqlFamilyAtlasHCL(false),
 		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.

@@ -107,13 +107,13 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 219 capabilities below:
+Across the 220 capabilities below:
 
 | Reading | Count |
 | --- | --- |
 | Ptah supports it fully | 202 |
 | Ptah supports it with a stated limitation | 7 |
-| Ptah does not implement it | 0 |
+| Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
 | Ptah implements it openly where Atlas gates it behind Pro or Cloud | 63 |
@@ -149,6 +149,7 @@ seven of them as open capabilities regardless.
 | Atlas HCL data "external_schema" | ✅ | ❌ | ✅ | Ptah runs the program: `ptah-compat` as Atlas does, native `ptah` with `--allow-config-exec`. Community Atlas and the strict profile reject `data.external_schema`. |
 | Composite multi-source desired schema | ✅ | ❌ | ✅ | Repeatable `--root-dir`/`--schema-file` merge into one schema natively; ptah-compat evaluates `data "composite_schema"` through the same merge. Conflicts error. |
 | Desired-schema artifacts in an OCI registry | ✅ | ❌ | ✅ | `ptah schema push` and `pull` publish and fetch canonical HCL resolved from Go, YAML, HCL or SQL sources. Verified round trip against registry:2. |
+| Direct Ent package URLs (`ent://`) | ❌ | ❌ | ✅ | Use the [Ent SQLite loader](../../schema/orm-and-external/#ent-schema-packages) through `external_schema`. Both Ptah binaries refuse direct `ent://` references. |
 | Directory of .hcl files as one schema source | ✅ | ✅ | ✅ | `--schema-file dir` and `--to file://dir` read a directory of .sql or .hcl files in filename order as an ordered script: mixed formats, an empty directory, a subdirectory and a redeclaration refuse. |
 | External program / ORM loaders | ✅ | ✅ | ✅ | `--schema-cmd` or `ptah.yaml` external_schema (needs `--allow-config-exec`) runs a program without a shell emitting SQL, HCL, or YAML. |
 | Go struct annotations | ✅ | ❌ | ❌ | Ptah parses //ptah:schema:* comments into the desired schema. Atlas's route to Go models is an external ORM provider program. |

@@ -7,15 +7,9 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
-// EnforcementAndMatch names every CHECK and foreign key of database that the
-// server keeps without checking, and every foreign key with a MATCH type, in
-// declaration order: the columns' constraints first, then the constraint list.
-//
-// It is one answer for the exporters whose format has no spelling for either
-// clause, so each refuses the same set rather than writing the constraint
-// without it, which would check what its author said it does not, or let
-// through what MATCH FULL refuses (stokaro/ptah#3853).
-func EnforcementAndMatch(database *schemamodel.Database) []string {
+// EnforcementAndMatch reports clauses a destination cannot express in
+// declaration order. A nil writesCheck refuses every NOT ENFORCED check.
+func EnforcementAndMatch(database *schemamodel.Database, writesCheck func(schemamodel.Constraint) bool) []string {
 	var clauses []string
 	for _, field := range database.Fields {
 		if field.Check != "" && field.CheckNotEnforced {
@@ -33,7 +27,7 @@ func EnforcementAndMatch(database *schemamodel.Database) []string {
 		}
 	}
 	for _, constraint := range database.Constraints {
-		if constraint.NotEnforced {
+		if constraint.NotEnforced && (!strings.EqualFold(constraint.Type, "CHECK") || writesCheck == nil || !writesCheck(constraint)) {
 			clauses = append(clauses, fmt.Sprintf("%s %q is NOT ENFORCED", strings.ToUpper(constraint.Type), constraint.Name))
 		}
 		if constraint.Match != "" && IsForeignKeyConstraint(constraint) {

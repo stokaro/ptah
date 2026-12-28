@@ -146,3 +146,20 @@ func TestSchemaFileURL_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `only local file:// schema files are supported`)
 }
+
+func TestHCLProjectPathsEscapeOnce(t *testing.T) {
+	for _, dir := range []string{"job%2Flogin", "p%20q", "p%zz"} {
+		t.Run(dir, func(t *testing.T) {
+			c := qt.New(t)
+			base := filepath.Join(t.TempDir(), dir)
+			resolved, err := atlasprojectpath.SchemaFileURL("file://schema.sql", base)
+			c.Assert(err, qt.IsNil)
+			c.Assert(resolved, qt.Not(qt.Contains), "?")
+			decoded, err := url.PathUnescape(resolved)
+			c.Assert(err, qt.IsNil)
+			want, err := pathguard.ResolveWithinRoot(filepath.Join(base, "schema.sql"), "")
+			c.Assert(err, qt.IsNil)
+			c.Assert(decoded, qt.Equals, "file://"+filepath.ToSlash(want))
+		})
+	}
+}
