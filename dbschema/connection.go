@@ -402,6 +402,7 @@ type DatabaseConnection struct {
 	// borrowed marks a pool the caller opened and keeps, which
 	// [ConnectWithPool] connected through: Close leaves it open.
 	borrowed bool
+	readErr  error
 	// benignClose reports an error closing the pool returns that is not a
 	// failure, such as the libsql WebSocket teardown. Nil means none is.
 	benignClose func(error) bool
@@ -704,24 +705,45 @@ func (dc *DatabaseConnection) SchemaWriter() catalog.SchemaWriter {
 // active SQL executor. When executor exposes a live transaction runner, the
 // copy's reader and direct SQL use that same execution session.
 //
+// The copy borrows the pool. Closing it leaves the caller's connection open.
+// A transaction that cannot supply a [SchemaQueryRunner] refuses SQL and
+// schema reads to prevent reading outside the transaction.
+//
 // This is used to pass transaction-scoped writers into migration callbacks
 // without storing the active transaction on the root writer.
 func (dc *DatabaseConnection) WithExecutor(executor catalog.SchemaExecutor) *DatabaseConnection {
 	cloned := *dc
 	cloned.executor = executor
-	provider, ok := executor.(schemaTransactionRunnerProvider)
-	if !ok {
-		return &cloned
+	cloned.borrowed = true
+	var runner SchemaQueryRunner
+	if provider, ok := executor.(schemaTransactionRunnerProvider); ok {
+		runner = provider.SchemaQueryRunner()
 	}
-	runner := provider.SchemaQueryRunner()
 	if runner == nil {
+		if _, transaction := executor.(catalog.SchemaTransaction); transaction && dc.native == nil {
+			cloned.readErr = errors.New("schema transaction does not provide a query runner")
+			cloned.reader = unavailableReader{cloned.readErr}
+			cloned.newReader = nil
+		}
 		return &cloned
 	}
+	cloned.readErr = nil
 	cloned.runner = runner
 	if dc.newReader != nil {
 		cloned.reader = dc.newReader(runner)
 	}
 	return &cloned
+}
+
+// SchemaQueryRunner lets an executor implement SchemaQueryRunner() SchemaQueryRunner
+// outside this module. The returned runner must query its transaction.
+type SchemaQueryRunner = sqlrunner.Runner
+
+type unavailableReader struct{ err error }
+
+func (r unavailableReader) ReadSchema() (*catalog.Database, error) { return nil, r.err }
+func (r unavailableReader) ReadSchemaContext(context.Context) (*catalog.Database, error) {
+	return nil, r.err
 }
 
 type schemaTransactionRunnerProvider interface {
@@ -925,6 +947,9 @@ func (dc *DatabaseConnection) Query(query string, args ...any) (*sql.Rows, error
 	if dc.native != nil {
 		return nil, rawSQLUnavailable()
 	}
+	if dc.readErr != nil {
+		return nil, dc.readErr
+	}
 	return dc.sqlRunner().Query(query, args...)
 }
 
@@ -932,6 +957,9 @@ func (dc *DatabaseConnection) Query(query string, args ...any) (*sql.Rows, error
 func (dc *DatabaseConnection) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	if dc.native != nil {
 		return nil, rawSQLUnavailable()
+	}
+	if dc.readErr != nil {
+		return nil, dc.readErr
 	}
 	return dc.sqlRunner().QueryContext(ctx, query, args...)
 }
@@ -941,6 +969,9 @@ func (dc *DatabaseConnection) QueryRow(query string, args ...any) dataext.Row {
 	if dc.native != nil {
 		return refusedRow{rawSQLUnavailable()}
 	}
+	if dc.readErr != nil {
+		return refusedRow{dc.readErr}
+	}
 	return dc.sqlRunner().QueryRow(query, args...)
 }
 
@@ -949,10 +980,14 @@ func (dc *DatabaseConnection) QueryRowContext(ctx context.Context, query string,
 	if dc.native != nil {
 		return refusedRow{rawSQLUnavailable()}
 	}
+	if dc.readErr != nil {
+		return refusedRow{dc.readErr}
+	}
 	return dc.sqlRunner().QueryRowContext(ctx, query, args...)
 }
 
-// BeginTx starts a transaction on the connection's pool.
+// BeginTx starts a transaction on the current session when pinned, preserving
+// all session restrictions. A root connection takes a session from its pool.
 //
 // It sits beside Query and Exec above and delegates the same way. Two callers
 // need it, each for a promise only a transaction can keep: `ptah-compat
@@ -968,7 +1003,10 @@ func (dc *DatabaseConnection) BeginTx(ctx context.Context, opts *sql.TxOptions) 
 	if dc.native != nil {
 		return nil, rawSQLUnavailable()
 	}
-	return dc.db.BeginTx(ctx, opts)
+	if dc.readErr != nil {
+		return nil, dc.readErr
+	}
+	return dc.sqlRunner().BeginTx(ctx, opts)
 }
 
 // Exec is the context-free twin of [DatabaseConnection.ExecContext], for a

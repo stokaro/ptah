@@ -750,3 +750,50 @@ func (w *transactionWriter) RolledBackByCancellation() bool {
 	defer w.mu.Unlock()
 	return w.canceledRollback
 }
+
+// SchemaQueryRunner binds schema and data reads to this live transaction.
+func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dryRun || w.tx == nil {
+		return nil
+	}
+	return transactionReads{Tx: sqlrunner.NewTx(w.tx), owner: w}
+}
+
+// A first PRAGMA can reopen the transaction with foreign keys off. Resolve
+// the handle for each query. A closed owner leaves the original closed
+// transaction to report sql.ErrTxDone.
+type transactionReads struct {
+	sqlrunner.Tx
+	owner *transactionWriter
+}
+
+func (r transactionReads) current() sqlrunner.Tx {
+	r.owner.mu.Lock()
+	defer r.owner.mu.Unlock()
+	if r.owner.tx == nil {
+		return r.Tx
+	}
+	r.owner.used = true
+	return sqlrunner.NewTx(r.owner.tx)
+}
+
+func (r transactionReads) Query(query string, args ...any) (*sql.Rows, error) {
+	return r.current().Query(query, args...)
+}
+func (r transactionReads) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return r.current().QueryContext(ctx, query, args...)
+}
+func (r transactionReads) QueryRow(query string, args ...any) *sql.Row {
+	return r.current().QueryRow(query, args...)
+}
+func (r transactionReads) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return r.current().QueryRowContext(ctx, query, args...)
+}
+func (r transactionReads) Exec(query string, args ...any) (sql.Result, error) {
+	return r.current().Exec(query, args...)
+}
+func (r transactionReads) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	return r.current().ExecContext(ctx, query, args...)
+}

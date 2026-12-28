@@ -1698,3 +1698,13 @@ func collectStatements(ctx context.Context, tx *sql.Tx, query string) ([]string,
 	}
 	return statements, rows.Err()
 }
+
+// SchemaQueryRunner binds schema and data reads to this live transaction.
+func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.dryRun || w.tx == nil {
+		return nil
+	}
+	return sqlrunner.NewTx(w.tx)
+}
