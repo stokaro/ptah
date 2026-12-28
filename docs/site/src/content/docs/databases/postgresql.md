@@ -328,7 +328,8 @@ and inside a longer expression, as `'tomorrow'::date + 1`; write `now()`, `CURRE
   is a type somebody created;
 - on a column of a domain the schema declares over such a type;
 - on an array of such a type, with an array default that holds one of the
-  words, as `'{now}'`, `ARRAY['today']::date[]` or `ARRAY['today', CURRENT_DATE]`.
+  words, as `'{now}'`, `ARRAY['today']::date[]`, `ARRAY['today', CURRENT_DATE]` or
+  `ARRAY['tomorrow'::date + 1]`.
   An `ARRAY['today']` with no cast and no element of another type is a
   `text[]`, which the server refuses with its own type error;
 - as a domain's own default, as `CREATE DOMAIN moment AS timestamp DEFAULT 'now'`;
@@ -339,8 +340,9 @@ and inside a longer expression, as `'tomorrow'::date + 1`; write `now()`, `CURRE
 The refusal covers a SQL schema file's `CREATE TABLE`, `CREATE DOMAIN` and
 `ALTER COLUMN ... SET DEFAULT`, and a `default` or `default_expr` in a Go
 struct or a YAML schema. A word cast to a string type first, as
-`('now'::text)::date`, is not refused: the server keeps that cast in the
-default and converts the text for each row. On a column of any other type the
+`('now'::text)::date` or `coalesce(NULL, CAST('now' AS text))::date`, is
+allowed. The server keeps that cast in the default and converts the text
+for each row. On a column of any other type the
 string is the value it spells, so `'today'` on an enum that has the value `today` is that value,
 whatever the enum is named.
 

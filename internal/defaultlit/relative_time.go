@@ -80,12 +80,14 @@ func nationalString(before string) bool {
 
 // castAfter returns the type a :: right after a literal names, or "".
 func castAfter(rest string) string {
-	rest = strings.TrimLeft(rest, " ")
-	if !strings.HasPrefix(rest, "::") {
+	rest = strings.TrimSpace(rest)
+	// A cast inside a call can use either 'now'::text or CAST('now' AS text).
+	call := len(rest) > 2 && strings.EqualFold(rest[:2], "AS") && !identifierByte(rest[2])
+	if !call && !strings.HasPrefix(rest, "::") {
 		return ""
 	}
-	parts, _, ok := identifierParts(rest[2:])
-	if !ok {
+	parts, tail, ok := identifierParts(strings.TrimSpace(rest[2:]))
+	if !ok || call && !strings.HasPrefix(tail, ")") && !strings.HasPrefix(tail, "(") {
 		return ""
 	}
 	return strings.Join(parts, ".")
@@ -158,7 +160,7 @@ func constructorHolds(inner string, typed bool, literals []string) bool {
 		if nested, ok := arrayConstructor(text); ok {
 			return constructorHolds(nested, typed || cast != "", literals)
 		}
-		return (typed || cast != "") && relativeTimeString(text, literals)
+		return (typed || cast != "") && (relativeTimeString(text, literals) || embeddedRelativeTime(text, literals))
 	})
 }
 

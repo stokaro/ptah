@@ -32,16 +32,15 @@ const relativeTimeAdvice = "write a function the server calls for each row, such
 // A type name more than one domain answers to, in different schemas, is
 // refused when any of them holds a moment: which one the server takes depends
 // on its search path, which the model does not know.
-func validateRelativeTimeDefault(dialect string, database *schemamodel.Database, field schemamodel.Field) error {
-	literals := relativeTimeLiterals(dialect)
-	if len(literals) == 0 {
+func (check relativeTimeCheck) validateRelativeTimeDefault(dialect string, database *schemamodel.Database, field schemamodel.Field) error {
+	if len(check.literals) == 0 || field.DefaultExpr == "" && field.Default == "" && !field.DefaultSet {
 		return nil
 	}
 	value := field.DefaultExpr
 	if field.Default != "" || field.DefaultSet {
 		value = sqlLiteral(field.Default)
 	}
-	verdict := relativeTimeDefaultOn(field.Type, value, literals, schemaext.DefinedTypes(database.FeatureObjects))
+	verdict := check.relativeTimeDefaultOn(field.Type, value)
 	if verdict == relativeTimeKept {
 		return nil
 	}
@@ -58,16 +57,14 @@ func validateRelativeTimeDefault(dialect string, database *schemamodel.Database,
 // Measured on PostgreSQL 18, CREATE DOMAIN d AS timestamp DEFAULT 'now'
 // stores the moment the domain was created, and a domain over d inherits it,
 // so every column typed by either takes that moment for every row.
-func validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Database) error {
-	literals := relativeTimeLiterals(dialect)
-	if len(literals) == 0 || database.FeatureObjects.IsZero() {
+func (check relativeTimeCheck) validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Database) error {
+	if len(check.literals) == 0 || database.FeatureObjects.IsZero() {
 		return nil
 	}
 	objects, err := database.FeatureObjects.All()
 	if err != nil {
 		return err
 	}
-	defined := schemaext.DefinedTypes(database.FeatureObjects)
 	for _, object := range objects {
 		domain, ok := object.Value.(*pgtype.DesiredDomain)
 		if !ok {
@@ -77,7 +74,7 @@ func validateRelativeTimeDomainDefaults(dialect string, database *schemamodel.Da
 		if value == "" && domain.Default != "" {
 			value = sqlLiteral(domain.Default)
 		}
-		verdict := relativeTimeDefaultOn(domain.BaseType, value, literals, defined)
+		verdict := check.relativeTimeDefaultOn(domain.BaseType, value)
 		if verdict == relativeTimeKept {
 			continue
 		}
@@ -126,10 +123,13 @@ const (
 // relative time default ([defaultlit.RelativeTimeDefault]) on a base type
 // columnType resolves to, and whether an ambiguous name took part in every
 // such resolution.
-func relativeTimeDefaultOn(columnType, value string, literals []string, defined []schemaext.DefinedType) relativeTimeVerdict {
+func (check relativeTimeCheck) relativeTimeDefaultOn(columnType, value string) relativeTimeVerdict {
+	if value == "" {
+		return relativeTimeKept
+	}
 	verdict := relativeTimeKept
-	for _, base := range resolveDomains(columnType, defined) {
-		if !defaultlit.RelativeTimeDefault(base.spelling, value, literals) {
+	for _, base := range check.resolveDomains(columnType) {
+		if !defaultlit.RelativeTimeDefault(base.spelling, value, check.literals) {
 			continue
 		}
 		if !base.ambiguous {
@@ -172,7 +172,7 @@ type resolvedType struct {
 //
 // Each domain is entered once for each way of reaching it, so a cycle and a
 // chain each end within the definitions.
-func resolveDomains(columnType string, defined []schemaext.DefinedType) []resolvedType {
+func (check relativeTimeCheck) resolveDomains(columnType string) []resolvedType {
 	// suffix is "[]" once the resolution has passed through an array.
 	type step struct {
 		spelling, suffix string
@@ -193,7 +193,7 @@ func resolveDomains(columnType string, defined []schemaext.DefinedType) []resolv
 			queue = append(queue, step{spelling: element, suffix: "[]", ambiguous: current.ambiguous})
 			continue
 		}
-		domains := declaredDomains(current.spelling, defined)
+		domains := check.declaredDomains(current.spelling)
 		if len(domains) == 0 {
 			resolved = append(resolved, resolvedType{spelling: current.spelling + current.suffix, ambiguous: current.ambiguous})
 			continue
@@ -205,32 +205,57 @@ func resolveDomains(columnType string, defined []schemaext.DefinedType) []resolv
 				continue
 			}
 			seen[key] = true
-			queue = append(queue, step{spelling: defined[i].References[0], suffix: current.suffix, ambiguous: ambiguous})
+			queue = append(queue, step{spelling: check.defined[i].References[0], suffix: current.suffix, ambiguous: ambiguous})
 		}
 	}
 	return resolved
 }
 
-// declaredDomains returns the positions in defined of every domain declared
-// under the name spelling writes, matched without case, and by schema where
-// spelling names one.
-func declaredDomains(spelling string, defined []schemaext.DefinedType) []int {
+// A validation visits every column and domain of one fixed schema. Index
+// the declarations once, keeping all candidates for an unqualified name.
+type relativeTimeCheck struct {
+	literals []string
+	defined  []schemaext.DefinedType
+	domains  map[string][]int
+}
+
+func newRelativeTimeCheck(dialect string, database *schemamodel.Database) relativeTimeCheck {
+	check := relativeTimeCheck{literals: relativeTimeLiterals(dialect)}
+	if len(check.literals) == 0 || database.FeatureObjects.IsZero() {
+		return check
+	}
+	check.defined = schemaext.DefinedTypes(database.FeatureObjects)
+	check.domains = make(map[string][]int)
+	for i, definition := range check.defined {
+		if definition.ID.Kind != objectidentity.KindDomain || len(definition.References) == 0 {
+			continue
+		}
+		if name, named := tableref.Parse(definition.ID.Name.Source); named {
+			key := strings.ToUpper(name.Name)
+			check.domains[key] = append(check.domains[key], i)
+		}
+	}
+	return check
+}
+
+func (check relativeTimeCheck) declaredDomains(spelling string) []int {
+	if len(check.domains) == 0 {
+		return nil
+	}
 	ref, ok := tableref.Parse(spelling)
 	if !ok {
 		return nil
 	}
+	candidates := check.domains[strings.ToUpper(ref.Name)]
+	if !ref.Qualified {
+		return candidates
+	}
 	var matches []int
-	for i, definition := range defined {
-		if definition.ID.Kind != objectidentity.KindDomain || len(definition.References) == 0 {
-			continue
+	for _, i := range candidates {
+		schema, _ := tableref.Parse(check.defined[i].ID.Schema.Source)
+		if strings.EqualFold(schema.Name, ref.Schema) {
+			matches = append(matches, i)
 		}
-		name, named := tableref.Parse(definition.ID.Name.Source)
-		schema, _ := tableref.Parse(definition.ID.Schema.Source)
-		if !named || !strings.EqualFold(name.Name, ref.Name) ||
-			ref.Qualified && !strings.EqualFold(schema.Name, ref.Schema) {
-			continue
-		}
-		matches = append(matches, i)
 	}
 	return matches
 }
