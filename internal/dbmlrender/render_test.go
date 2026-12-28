@@ -77,7 +77,7 @@ func TestRender_ATypeWithSpacesReadsBack(t *testing.T) {
 // the quotes of a time zone are lost.
 func TestRender_AComposedTypeReadsBack(t *testing.T) {
 	for _, declared := range []string{
-		"LowCardinality(Nullable(String))", "DateTime('UTC')", "JSON(`a.b` UInt32)", "Decimal(10,2)", "Array(String)",
+		"app.kind", "app.mail", "LowCardinality(Nullable(String))", "DateTime('UTC')", "JSON(`a.b` UInt32)", "Decimal(10,2)", "Array(String)",
 	} {
 		t.Run(declared, func(t *testing.T) {
 			c := qt.New(t)

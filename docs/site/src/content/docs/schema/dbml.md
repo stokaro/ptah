@@ -52,7 +52,9 @@ Both write the same canonical form: LF endings, one trailing newline, and an
 order that comes from the schema rather than from a map. Two exports of one
 schema are the same bytes, so a checked-in `.dbml` file diffs cleanly.
 
-A SQL type with spaces is quoted as one DBML type name. For example,
+Ptah quotes SQL types with spaces or a schema as one DBML type name.
+It writes `app.kind` as `"app.kind"` so the reader keeps the qualifier.
+Likewise,
 `timestamp with time zone` appears as `"timestamp with time zone"` and reads
 back as the same SQL type.
 

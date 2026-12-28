@@ -1991,10 +1991,16 @@ func (p *Parser) parseFunctionSetting(function *ast.CreateFunctionNode) error {
 	}
 	p.skipWhitespace()
 
-	name, err := p.expectIdentifier()
+	parts, err := p.parseIdentifierParts("a routine setting name")
 	if err != nil {
-		return fmt.Errorf("expected a routine setting name: %w", err)
+		return err
 	}
+	for i, part := range parts {
+		if strings.HasPrefix(part, `"`) {
+			parts[i] = sqlident.UnquoteDoubleQuoted(part)
+		}
+	}
+	name := strings.Join(parts, ".")
 	p.skipWhitespace()
 
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "FROM") {
@@ -7859,24 +7865,25 @@ func (p *Parser) parsePostgreSQLWithClause(table *ast.CreateTableNode) error {
 		if p.current.Type != lexer.TokenIdentifier {
 			return ptaherr.At(p.current.Start, fmt.Errorf("expected option name in WITH clause, got %s", p.current.Type))
 		}
-		optionName := p.current.Value
-		p.advance()
-
-		p.skipWhitespace()
-
-		// Expect equals sign
-		if err := p.expect(lexer.TokenOperator, "="); err != nil {
-			return fmt.Errorf("expected '=' after option name '%s': %w", optionName, err)
+		start := p.current.Start
+		optionName, err := p.parseQualifiedIdentifier("option name in WITH clause")
+		if err != nil {
+			return err
 		}
-
+		if strings.HasPrefix(strings.ToLower(optionName), "toast.") {
+			return ptaherr.At(start, fmt.Errorf("table option %s: the TOAST table has separate storage parameters that a schema file cannot represent", optionName))
+		}
 		p.skipWhitespace()
-
-		// The value is stored as the statement means it: a string literal
-		// by its content, as a YAML or Go declaration states the same
-		// option, and a word or a number as written.
-		optionValue := sqlStringContent(p.collectRelationOptionPart(endsRelationOption))
-		if optionValue == "" {
-			return ptaherr.At(p.current.Start, fmt.Errorf("expected a value after '%s =' in WITH clause", optionName))
+		optionValue := "true"
+		if !endsRelationOption(&p.current) {
+			if err := p.expect(lexer.TokenOperator, "="); err != nil {
+				return fmt.Errorf("expected '=' after option name '%s': %w", optionName, err)
+			}
+			p.skipWhitespace()
+			optionValue = sqlStringContent(p.collectRelationOptionPart(endsRelationOption))
+			if optionValue == "" {
+				return ptaherr.At(p.current.Start, fmt.Errorf("expected a value after '%s =' in WITH clause", optionName))
+			}
 		}
 		table.SetOption(optionName, optionValue)
 
@@ -9591,13 +9598,16 @@ func (p *Parser) parseCreateIndexStorageParams() (map[string]string, error) {
 			return nil, fmt.Errorf("expected index storage parameter name: %w", err)
 		}
 		p.skipWhitespace()
-		if err := p.expect(lexer.TokenOperator, "="); err != nil {
-			return nil, fmt.Errorf("expected '=' after index storage parameter %q: %w", key, err)
-		}
-		p.skipWhitespace()
-		value, err := p.parseCreateIndexStorageParamValue()
-		if err != nil {
-			return nil, err
+		value := "true"
+		if !endsRelationOption(&p.current) {
+			if err := p.expect(lexer.TokenOperator, "="); err != nil {
+				return nil, fmt.Errorf("expected '=' after index storage parameter %q: %w", key, err)
+			}
+			p.skipWhitespace()
+			value, err = p.parseCreateIndexStorageParamValue()
+			if err != nil {
+				return nil, err
+			}
 		}
 		params[key] = value
 		p.skipWhitespace()
