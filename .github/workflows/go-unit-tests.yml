@@ -215,7 +215,9 @@ jobs:
     needs: scope
     if: github.event_name != 'pull_request' || needs.scope.outputs.code == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    # A cold build and the full suite can take over 30 minutes. Leave
+    # time to save the caches on master. Each package still has 20 minutes.
+    timeout-minutes: 45
 
     steps:
       # Git on Windows otherwise converts the repository's LF line endings to
