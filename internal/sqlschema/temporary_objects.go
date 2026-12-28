@@ -65,6 +65,17 @@ func temporaryObjectRefusal(statement ast.Node, notes temporaryNotes, dialect st
 	case *ast.CreateViewNode:
 		statement := "CREATE VIEW " + node.Name
 		return cmp.Or(temporaryDatabaseRefusal(dialect, statement, node.Name, "view"), temporarySchemaRefusal(dialect, statement, node.Name, "view"))
+	case *ast.CreateFunctionNode:
+		return temporarySchemaRefusal(dialect, "CREATE FUNCTION "+node.Name, node.Name, "function")
+	case *ast.RoutineNode:
+		kind := string(node.Kind)
+		return temporarySchemaRefusal(dialect, "CREATE "+strings.ToUpper(kind)+" "+node.Name, node.Name, strings.ToLower(kind))
+	case *ast.CreateMaterializedViewNode:
+		return temporarySchemaRefusal(dialect, "CREATE MATERIALIZED VIEW "+node.Name, node.Name, "materialized view")
+	case *ast.EnumNode:
+		return temporarySchemaRefusal(dialect, "CREATE TYPE "+node.Name, node.Name, "type")
+	case *ast.CreateTypeNode:
+		return temporarySchemaRefusal(dialect, "CREATE TYPE "+node.Name, node.Name, "type")
 	case *ast.CreateSequenceNode:
 		name := node.Name
 		if node.Schema != "" {

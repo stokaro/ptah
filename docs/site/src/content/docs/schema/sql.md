@@ -418,6 +418,10 @@ an undeclared object without `IF EXISTS`, a table a foreign key or a PostgreSQL
 view still reads, a view another view reads there, the index behind a
 constraint, and the last index a MySQL or MariaDB foreign key needs.
 
+PostgreSQL requires each enum name to be unique in its schema. Declaring
+the same enum twice fails even if the labels match. A table creates a row
+type, so its name also conflicts with an enum in the same schema.
+
 On PostgreSQL, dropping a partitioned table removes all its partitions,
 including subpartitions. A reference from outside that tree, such as a view
 of a partition, can prevent the drop.
@@ -580,7 +584,9 @@ within its table, and two tables of one schema may each have an index of one
 name. `COMMENT ON INDEX notes@notes_idx` names the index of one table there.
 
 After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
-along the path, as the server finds it; see
+along the path. For example, after `SET search_path TO app`, `COMMENT ON
+TYPE mood` comments on the enum `app.mood`. Qualify the type when the path
+lists multiple schemas. See
 [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
 
 On the PostgreSQL family a constraint is also found by the name the server
@@ -1609,7 +1615,9 @@ CREATE TABLE "pets" (
   `_temporary_and_external_tables`, which the server keeps for temporary and
   external tables: a table created there is hidden from every read and leaves
   when the server restarts. A table, view or sequence named in such a
-  schema is refused, and so is an index or a trigger on one of its tables. A
+  schema is refused, and so is an index or a trigger on one of its tables.
+  On PostgreSQL the refusal also covers routines, materialized views,
+  enums, domains, composite types and range types. A
   SQLite index takes its table's schema on its name, so `CREATE INDEX temp.i
   ON t` is refused too. On SQL Server a table whose name begins with `#`, as
   `#t` and `##t` do, is created in `tempdb`, and it is refused with any index

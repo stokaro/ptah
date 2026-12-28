@@ -38,3 +38,21 @@ func TestRead_KeepsTheTypeTextOfAColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestReadWith_DuplicateEnum_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name, first, second string
+	}{
+		{"same values", "CREATE TYPE mood AS ENUM ('one');", "CREATE TYPE mood AS ENUM ('one');"},
+		{"different values", "CREATE TYPE mood AS ENUM ('one');", "CREATE TYPE MOOD AS ENUM ('two');"},
+		{"default schema", "CREATE TYPE public.mood AS ENUM ('one');", "CREATE TYPE mood AS ENUM ('two');"},
+		{"table row type", "CREATE TABLE mood (id int);", "CREATE TYPE mood AS ENUM ('two');"},
+		{"table after enum", "CREATE TYPE mood AS ENUM ('one');", "CREATE TABLE mood (id int);"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := readWithBuiltinOwners(c, test.first+"\n"+test.second, "postgres")
+			c.Assert(err, qt.ErrorMatches, `line 2, column 1: type "mood" already exists`)
+		})
+	}
+}
