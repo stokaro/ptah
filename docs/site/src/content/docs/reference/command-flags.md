@@ -66,6 +66,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--allow-database-inspect` | `string` | — | — | — |
+| `--allow-delete` | `stringSlice` | `[]` | — | — |
 | `--allow-write` | `stringSlice` | `[]` | `PTAH_ALLOW_WRITE` | — |
 | `--audit-log` | `string` | — | `PTAH_AUDIT_LOG` | — |
 | `--auto-approve` | `bool` | `false` | — | — |
@@ -95,6 +96,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--allow-database-inspect` | `string` | — | — | — |
+| `--allow-delete` | `stringSlice` | `[]` | — | — |
 | `--allow-write` | `stringSlice` | `[]` | `PTAH_ALLOW_WRITE` | — |
 | `--audit-log` | `string` | — | `PTAH_AUDIT_LOG` | — |
 | `--auto-approve` | `bool` | `false` | — | — |
@@ -122,6 +124,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--allow-database-inspect` | `string` | — | — | — |
+| `--allow-delete` | `stringSlice` | `[]` | — | — |
 | `--allow-write` | `stringSlice` | `[]` | `PTAH_ALLOW_WRITE` | — |
 | `--audit-log` | `string` | — | `PTAH_AUDIT_LOG` | — |
 | `--auto-approve` | `bool` | `false` | — | — |
@@ -687,6 +690,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--allow-database-inspect` | `string` | — | — | — |
+| `--allow-delete` | `stringSlice` | `[]` | — | — |
 | `--allow-write` | `stringSlice` | `[]` | `PTAH_ALLOW_WRITE` | — |
 | `--audit-log` | `string` | — | `PTAH_AUDIT_LOG` | — |
 | `--auto-approve` | `bool` | `false` | — | — |
@@ -981,8 +985,8 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--dir` | `string` | `./migrations` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
+| `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 
 </div>
 
@@ -1022,7 +1026,6 @@ Read the columns as follows.
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
-| `--dir` | `string` | `./migrations` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--disable` | `stringArray` | `[]` | `PTAH_DISABLE` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
@@ -1031,6 +1034,7 @@ Read the columns as follows.
 | `--git-base` | `string` | — | `PTAH_GIT_BASE` | — |
 | `--git-dir` | `string` | `.` | `PTAH_GIT_DIR` | — |
 | `--latest` | `uint` | `0` | `PTAH_LATEST` | — |
+| `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -1486,9 +1490,9 @@ Read the columns as follows.
 | `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
-| `--dir` | `string` | `./migrations` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
+| `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -1644,6 +1648,7 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 
@@ -1657,6 +1662,7 @@ Read the columns as follows.
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
 
