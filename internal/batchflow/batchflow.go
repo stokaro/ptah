@@ -80,8 +80,8 @@ func Message(f Finding) string {
 // the last piece of its batch skips what it would skip in one batch. A RETURN
 // with a statement after it in its own piece guards that statement: the
 // writer put the guarded statements in the piece, as the fix [Message] names
-// does, so it is not reported. A RETURN with nothing after it in its piece but
-// the ends of its blocks can only have been meant for the pieces after. A GOTO
+// does, so it is not reported. A RETURN at the end of one branch does not
+// guard the other branch. It can only guard the pieces after it. A GOTO
 // whose label is in its own piece reaches it. A label no GOTO of another piece
 // names changes nothing, so a label is reported through the GOTO that names
 // it.
@@ -184,10 +184,17 @@ func readPiece(text string, options lexer.Options) piece {
 	}
 	var read piece
 	read.module = definesModule(tokens)
+	if read.module {
+		return read
+	}
+	var ends map[int]bool
 	for i, token := range tokens {
 		switch {
 		case token.MatchIdentifierValue("RETURN"):
-			if closesPiece(tokens[i+1:]) {
+			if ends == nil {
+				ends = branchEnds(text)
+			}
+			if ends[token.Start] || closesPiece(tokens[i+1:]) {
 				read.returns = append(read.returns, token.Start)
 			}
 		case token.MatchIdentifierValue("GOTO") && i+1 < len(tokens) && tokens[i+1].Type == lexer.TokenIdentifier:
@@ -197,6 +204,32 @@ func readPiece(text string, options lexer.Options) piece {
 		}
 	}
 	return read
+}
+
+// branchEnds records the last statement of each path through a piece.
+// ELSE and CATCH start separate arms. A statement after the enclosing
+// IF or TRY still runs on that path, so only descend through final arms.
+func branchEnds(text string) map[int]bool {
+	ends := make(map[int]bool)
+	statements, err := sqlserverbatch.Read(text)
+	if err != nil {
+		// closesPiece can still recognize a plain RETURN at the end.
+		return ends
+	}
+	var visit func(sqlserverbatch.Statement)
+	visit = func(stmt sqlserverbatch.Statement) {
+		if len(stmt.Statements) == 0 {
+			ends[stmt.Start] = true
+			return
+		}
+		for i, child := range stmt.Statements {
+			if i+1 == len(stmt.Statements) || slices.Contains(stmt.Arms, i+1) {
+				visit(child)
+			}
+		}
+	}
+	visit(sqlserverbatch.Statement{Statements: statements})
+	return ends
 }
 
 // closesPiece reports whether tokens, the rest of a piece after a RETURN,

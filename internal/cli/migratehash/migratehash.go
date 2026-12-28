@@ -4,6 +4,7 @@ package migratehash
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -75,6 +76,10 @@ func runHash(cmd *cobra.Command, dir, dirFormatValue string) error {
 		return cmdutil.Fail(cmd, err)
 	}
 
+	dirFormat, err = migratesum.HashFormat(os.DirFS(dir), dirFormat)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	sum, err := migratesum.WriteWithFormat(dir, dirFormat)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

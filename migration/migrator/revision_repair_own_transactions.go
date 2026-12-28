@@ -1,6 +1,10 @@
 package migrator
 
-import "fmt"
+import (
+	"fmt"
+
+	"ptah.run/internal/repaircommand"
+)
 
 // A body that opens and closes its own transactions, in a directory loaded
 // with [WithOwnTransactions], is repaired with those transactions read as
@@ -13,9 +17,11 @@ import "fmt"
 // that opens its own transactions ends: the operator finishes the rollback
 // and moves the boundary, or restores what it reverted and records the
 // migration applied.
-const downEndingsByHand = "finish the rollback by hand and run \"ptah migrations set --version <previous>\" " +
-	"(version 0 where this is the oldest migration in the directory), or restore what it reverted and repair " +
-	"with --force to record the migration applied"
+func downEndingsByHand(selection repaircommand.Selection) string {
+	return "finish the rollback by hand and run " + repaircommand.SetPrevious(selection) + " " +
+		"(version 0 where this is the oldest migration in the directory), or restore what it reverted and repair " +
+		"with --force to record the migration applied"
+}
 
 // upResumeByRun is how an up file that opens its own transactions and
 // stopped partway ends: a retry under the same runner resumes after the
@@ -27,7 +33,7 @@ const upResumeByRun = "run \"ptah migrations up --allow-dirty\" with the golang-
 // own transactions. A resume runs the rest of the body one statement at a
 // time, outside any transaction, so the statements after a BEGIN would commit
 // one by one, and the COMMIT that ends them would commit nothing.
-func ownTransactionsResumeError(migration *Migration, revision *MigrationRevision, direction MigrationDirection) error {
+func ownTransactionsResumeError(migration *Migration, revision *MigrationRevision, direction MigrationDirection, selection repaircommand.Selection) error {
 	file := "up"
 	if direction == MigrationDirectionDown {
 		file = "down"
@@ -35,13 +41,13 @@ func ownTransactionsResumeError(migration *Migration, revision *MigrationRevisio
 	return fmt.Errorf(
 		"migration %d cannot be resumed: its %s file opens and closes its own transactions, and a resume would "+
 			"run the rest of it one statement at a time, outside them; %s",
-		migration.versionText(), file, ownTransactionsNextStep(revision, direction),
+		migration.versionText(), file, ownTransactionsNextStep(revision, direction, selection),
 	)
 }
 
 // ownTransactionsNextStep names what ends a dirty revision of a body that
 // opens its own transactions, in place of a resume.
-func ownTransactionsNextStep(revision *MigrationRevision, direction MigrationDirection) string {
+func ownTransactionsNextStep(revision *MigrationRevision, direction MigrationDirection, selection repaircommand.Selection) string {
 	complete := revision != nil && revision.Total > 0 && revision.Applied == revision.Total
 	nothing := revision != nil && revision.Applied == 0 && !revision.StatementOutcomeUnknown()
 	if direction == MigrationDirectionDown {
@@ -52,7 +58,7 @@ func ownTransactionsNextStep(revision *MigrationRevision, direction MigrationDir
 			return "no down statement committed, so repair without --resume-from to record the migration " +
 				"applied, and roll it back again"
 		}
-		return downEndingsByHand
+		return downEndingsByHand(selection)
 	}
 	switch {
 	case complete:
@@ -65,11 +71,11 @@ func ownTransactionsNextStep(revision *MigrationRevision, direction MigrationDir
 
 // ownTransactionsDownRepairError is [rollbackRepairNeedsDirectionError] for a
 // down file that opens its own transactions, which offers no resume.
-func ownTransactionsDownRepairError(migration *Migration, revision *MigrationRevision) error {
+func ownTransactionsDownRepairError(migration *Migration, revision *MigrationRevision, selection repaircommand.Selection) error {
 	return fmt.Errorf(
 		"migration %d stopped while rolling back: %d of %d down statements committed, in transactions its down "+
 			"file opens itself, and a resume would run the rest outside them; %s",
-		migration.versionText(), revision.Applied, revision.Total, downEndingsByHand,
+		migration.versionText(), revision.Applied, revision.Total, downEndingsByHand(selection),
 	)
 }
 

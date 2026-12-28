@@ -1380,8 +1380,8 @@ func withOwners(files []File, owners sqlext.Set) {
 // A file the migrator's reading leaves out at the top of the directory is
 // refused by that reading, and the reading is the migrator's own; so is each
 // file of a Ptah-format directory that shares its version and direction with
-// another. An Atlas
-// file whose version the numeric revision table cannot keep, such as
+// another. The loader also validates the +ptah directives in either
+// direction. An Atlas file whose version the numeric revision table cannot keep, such as
 // R__x.sql, is refused by the predicate the migrator's guard asks, unless the
 // run records versions in the Atlas revision table.
 //
@@ -1391,6 +1391,11 @@ func withOwners(files []File, owners sqlext.Set) {
 func markRunRefusals(files []File, fsys fs.FS, format migrationfile.DirFormat, opts Options) {
 	if opts.Compatibility == CompatibilityProfileAtlas {
 		return
+	}
+	for i := range files {
+		if _, err := migrationfile.ParseTimeoutsForDialect(files[i].SQL, opts.Dialect); err != nil {
+			files[i].RunRefusal = err.Error()
+		}
 	}
 	discovered, err := migrationfile.Discover(fsys, format)
 	if unread, ok := errors.AsType[*migrationfile.UnreadFilesError](err); ok {

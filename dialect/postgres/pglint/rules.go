@@ -331,7 +331,9 @@ func postgresSetPersistenceRule() lintkit.Rule {
 
 func postgresCreateTriggerRule() lintkit.Rule {
 	return postgresStatementRule("locking/create-trigger", "trigger added with a write-blocking lock", func(stmt *lintext.Statement) (bool, string) {
-		if !lintkit.HasWordPrefix(stmt.Words, "CREATE", "TRIGGER") {
+		if !lintkit.HasWordPrefix(stmt.Words, "CREATE", "TRIGGER") &&
+			!lintkit.HasWordPrefix(stmt.Words, "CREATE", "OR", "REPLACE", "TRIGGER") &&
+			!lintkit.HasWordPrefix(stmt.Words, "CREATE", "CONSTRAINT", "TRIGGER") {
 			return false, ""
 		}
 		return true, "CREATE TRIGGER takes a SHARE ROW EXCLUSIVE lock and can block concurrent writes; deploy during a quiet window on hot tables"

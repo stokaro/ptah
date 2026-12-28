@@ -89,23 +89,19 @@ func (p golangMigrateParser) parse(fsys fs.FS) (*ParseResult, error) {
 			byVersion[version] = migration
 			order = append(order, version)
 		}
-		// golang-migrate pairs up/down by an identical <version>_<name> prefix; a
-		// name mismatch across the two directions is a malformed pair.
-		if migration.Name != name {
-			return nil, fmt.Errorf("golang-migrate version %d has mismatched names %q and %q", version, migration.Name, name)
-		}
-		// Two files whose numeric versions are equal but whose text differs (for
-		// example 000001_x and 1_x) must not silently merge with last-writer-wins.
+		// golang-migrate pairs by numeric version and direction. The up file
+		// supplies the label even if the down file sorts first.
 		switch direction {
 		case "up":
 			if hasUp[version] {
-				return nil, fmt.Errorf("golang-migrate version %d has two up files (differently formatted version numbers)", version)
+				return nil, fmt.Errorf("golang-migrate version %d has two up files", version)
 			}
+			migration.Name = name
 			migration.UpSQL = string(content)
 			hasUp[version] = true
 		case "down":
 			if hasDown[version] {
-				return nil, fmt.Errorf("golang-migrate version %d has two down files (differently formatted version numbers)", version)
+				return nil, fmt.Errorf("golang-migrate version %d has two down files", version)
 			}
 			migration.DownSQL = string(content)
 			hasDown[version] = true

@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/migratestatus"
 	"ptah.run/internal/cli/migrateup"
 )
@@ -32,6 +33,25 @@ func TestMigrateStatusReport_FailurePath(t *testing.T) {
 		c.Assert(out, qt.Contains, "Modified Migration: version=1 description=Init")
 		c.Assert(out, qt.Not(qt.Contains), "Database is up to date")
 	})
+}
+
+func TestMigrateStatusReport_AtlasVersion(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	url := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "atlas.db"))
+	file := filepath.Join(dir, "v2_a.sql")
+	c.Assert(os.WriteFile(file, []byte("CREATE TABLE widgets(id INT);"), 0o600), qt.IsNil)
+	args := []string{"--db-url", url, "--migrations-dir", dir, "--dir-format", "atlas", "--revision-format", "atlas"}
+	cmd := migrateup.NewMigrateUpCommand()
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetArgs(args)
+	c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", output.String()))
+	c.Assert(os.WriteFile(file, []byte("CREATE TABLE widgets(id INT, name TEXT);"), 0o600), qt.IsNil)
+	out, err := runStatus(c, append(args, "--exit-code")...)
+	c.Assert(err, qt.ErrorMatches, "modified migrations detected")
+	c.Assert(out, qt.Contains, "Modified Migration: version=v2 ")
 }
 
 func TestMigrateStatusReport_HappyPath(t *testing.T) {

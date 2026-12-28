@@ -5,6 +5,7 @@ package migrator_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -387,7 +388,7 @@ func newCommittedProgressRun(c *qt.C, dbURL string) *ownTransactionsRun {
 // one statement at a time, as a migrator without the option reads it, the
 // file's BEGIN is refused, and the refusal names the runner that reads it.
 func TestMigrateDownOwnTransactions_CommittedProgressIsNotGuessed_FailurePathLive(t *testing.T) {
-	const endings = `finish the rollback by hand and run "ptah migrations set --version <previous>" ` +
+	const endings = `finish the rollback by hand and run 'ptah migrations set --version <previous> --migrations-table TABLE' ` +
 		`\(version 0 where this is the oldest migration in the directory\), or restore what it reverted and repair ` +
 		`with --force to record the migration applied`
 	tests := []struct {
@@ -425,7 +426,7 @@ func TestMigrateDownOwnTransactions_CommittedProgressIsNotGuessed_FailurePathLiv
 
 			err := run.migrator(c, test.options...).RepairMigration(context.Background(), test.repair)
 
-			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(err, qt.ErrorMatches, strings.Replace(test.wantErr, "--migrations-table TABLE", "--migrations-table "+run.table, 1))
 			c.Assert(run.tables(c), qt.DeepEquals, []string{"b", "c"})
 			c.Assert(run.revisionState(c), qt.Equals, "failed:down")
 			applied, _ := run.revision(c)

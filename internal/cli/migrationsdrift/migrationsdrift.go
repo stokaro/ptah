@@ -90,6 +90,7 @@ func (e driftedTargetsError) Error() string {
 func (e driftedTargetsError) Is(target error) bool { return target == ErrDrifted }
 
 type options struct {
+	advice               HistoryAdvice
 	dbURL                string
 	migrationsDir        string
 	dirFormat            string
@@ -112,7 +113,24 @@ type options struct {
 
 // NewMigrationsDriftCommand returns `ptah migrations drift`.
 func NewMigrationsDriftCommand() *cobra.Command {
-	opts := options{}
+	return NewWithHistoryAdvice(HistoryAdvice{
+		OtherFormat: "run the report again with --" + dbcli.RevisionTableFormatFlagName + " ",
+		Missing:     "if the history is recorded elsewhere, name its table with --" + dbcli.MigrationsTableFlagName + " and --" + dbcli.MigrationsSchemaFlagName + ", and its format with --" + dbcli.RevisionTableFormatFlagName,
+	})
+}
+
+// HistoryAdvice tells an operator how to select a different revision table
+// with the command that requested the drift report.
+type HistoryAdvice struct {
+	// OtherFormat precedes the name of the detected revision format.
+	OtherFormat string
+	// Missing applies when neither revision table holds a history.
+	Missing string
+}
+
+// NewWithHistoryAdvice builds a drift command with caller-specific recovery instructions.
+func NewWithHistoryAdvice(advice HistoryAdvice) *cobra.Command {
+	opts := options{advice: advice}
 	cmd := &cobra.Command{
 		Use:   "drift",
 		Short: "Report drift between a database and its applied migration history",
@@ -564,7 +582,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	}
 
 	found.Check = *reporttext.DriftCheck(ctx, &found.Check)
-	result.document = newDocument(mig, conn, status, found, other)
+	result.document = newDocument(mig, conn, status, found, other, r.raw.advice)
 	if found.Check.Outcome == migrator.DriftDrifted {
 		result.document.reconcile(ctx, cmd.ErrOrStderr(), runtime, conn.Info(), found.Diff)
 	}
@@ -830,7 +848,7 @@ func (d *Document) reconcile(
 
 func newDocument(
 	mig *migrator.Migrator, conn *dbschema.DatabaseConnection, status *migrator.MigrationStatus,
-	found driftgate.Result, other *otherHistory,
+	found driftgate.Result, other *otherHistory, advice HistoryAdvice,
 ) Document {
 	revisionTable := mig.MigrationsTableIdentifier()
 	document := Document{
@@ -851,14 +869,14 @@ func newDocument(
 	// run named the wrong one. A database with no object is not drift, and
 	// has nothing to warn about.
 	if len(status.AppliedMigrations) == 0 && found.Check.Outcome == migrator.DriftDrifted {
-		document.Warnings = append(document.Warnings, emptyHistoryWarning(revisionTable, other))
+		document.Warnings = append(document.Warnings, emptyHistoryWarning(revisionTable, other, advice))
 	}
 	return document
 }
 
 // emptyHistoryWarning says why a database with objects reads as having no
 // applied migration, and how to name the history the run missed.
-func emptyHistoryWarning(revisionTable string, other *otherHistory) string {
+func emptyHistoryWarning(revisionTable string, other *otherHistory, advice HistoryAdvice) string {
 	const dropsEverything = "the statements below would drop every object the report compares"
 	if other != nil {
 		applied := "applied migrations"
@@ -866,15 +884,12 @@ func emptyHistoryWarning(revisionTable string, other *otherHistory) string {
 			applied = "applied migration"
 		}
 		return fmt.Sprintf("the revision table %s records no applied migration, or does not exist, "+
-			"but the %s-format revision table %s records %d %s: run the report again with --%s %s; %s",
+			"but the %s-format revision table %s records %d %s: %s%s; %s",
 			revisionTable, other.format, other.table, other.applied, applied,
-			dbcli.RevisionTableFormatFlagName, other.format, dropsEverything)
+			advice.OtherFormat, other.format, dropsEverything)
 	}
 	return fmt.Sprintf("the revision table %s records no applied migration, or does not exist, and the database "+
-		"holds objects: if the history is recorded elsewhere, name its table with --%s and --%s, "+
-		"and its format with --%s; %s",
-		revisionTable, dbcli.MigrationsTableFlagName, dbcli.MigrationsSchemaFlagName,
-		dbcli.RevisionTableFormatFlagName, dropsEverything)
+		"holds objects: %s; %s", revisionTable, advice.Missing, dropsEverything)
 }
 
 // NewFailureDocument is what `migrations drift --json` prints when it fails

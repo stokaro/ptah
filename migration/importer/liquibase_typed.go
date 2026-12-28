@@ -150,6 +150,26 @@ func (c *liquibaseConverter) sql(change liquibaseChange) (liquibaseConverted, er
 	return liquibaseConverted{up: text, carried: true}, nil
 }
 
+func (c *liquibaseConverter) sqlFilePath(change liquibaseChange) (string, error) {
+	name, err := change.required("path")
+	if err != nil {
+		return "", err
+	}
+	relative, err := change.flag("relativeToChangelogFile")
+	if err != nil {
+		return "", err
+	}
+	resolved := strings.TrimPrefix(name, "./")
+	if relative {
+		resolved = path.Join(path.Dir(c.file), resolved)
+	}
+	if !fs.ValidPath(resolved) || strings.Contains(name, `\`) {
+		return "", fmt.Errorf(
+			"%s names %q, which is not a path inside the source directory", change.display, name)
+	}
+	return resolved, nil
+}
+
 // sqlFile reads the statements of the file a `sqlFile` change names.
 //
 // The path resolves inside the source directory and nowhere else: fs.FS paths
@@ -162,24 +182,13 @@ func (c *liquibaseConverter) sqlFile(change liquibaseChange) (liquibaseConverted
 	if err := change.only("path", "relativeToChangelogFile", "encoding", "splitStatements", "stripComments"); err != nil {
 		return liquibaseConverted{}, err
 	}
-	name, err := change.required("path")
+	resolved, err := c.sqlFilePath(change)
 	if err != nil {
 		return liquibaseConverted{}, err
 	}
+	name := change.attrs["path"]
 	if encoding := change.attrs["encoding"]; encoding != "" && !strings.EqualFold(encoding, "UTF-8") {
 		return liquibaseConverted{}, fmt.Errorf("%s reads %q as %s; Ptah reads migration files as UTF-8", change.display, name, encoding)
-	}
-	relative, err := change.flag("relativeToChangelogFile")
-	if err != nil {
-		return liquibaseConverted{}, err
-	}
-	resolved := strings.TrimPrefix(name, "./")
-	if relative {
-		resolved = path.Join(path.Dir(c.file), resolved)
-	}
-	if !fs.ValidPath(resolved) || strings.Contains(name, `\`) {
-		return liquibaseConverted{}, fmt.Errorf(
-			"%s names %q, which is not a path inside the source directory", change.display, name)
 	}
 	content, err := fs.ReadFile(c.fsys, resolved)
 	if err != nil {
@@ -189,7 +198,6 @@ func (c *liquibaseConverter) sqlFile(change liquibaseChange) (liquibaseConverted
 	if err := liquibaserun.PropertyReferencesErr(string(content)); err != nil {
 		return liquibaseConverted{}, fmt.Errorf("%s names %q, which %w", change.display, name, err)
 	}
-	c.consumed = append(c.consumed, resolved)
 	return liquibaseConverted{up: strings.TrimSpace(string(content)), carried: true}, nil
 }
 
