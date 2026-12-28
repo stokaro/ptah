@@ -199,9 +199,8 @@ be doing work nobody asked for on artifacts they may not own.
 
 ## Reaching a private registry
 
-A registry with its own certificate authority needs one setting, and without it
-every OCI verb answers with a TLS error that names a certificate rather than a
-configuration:
+`ptah oci login` uses the same TLS settings as push and pull. For a private
+certificate authority, set `PTAH_OCI_CA_FILE` before you log in.
 
 | Variable | What it carries |
 | --- | --- |
@@ -427,7 +426,8 @@ platform credential helper accepted it.
 ```
 
 Set `PTAH_OCI_CREDENTIAL_STORE=file` to keep the credential out of the platform
-keychain deliberately. `ptah oci logout <registry>` removes what Ptah stored,
+keychain. An empty value selects the default. Ptah rejects other values
+before it opens a store. `ptah oci logout <registry>` removes what Ptah stored,
 and leaves a credential placed by `docker login` alone.
 
 ### Credentials from the environment
@@ -455,6 +455,9 @@ It deliberately does not fall through to the stored credentials. A runner that
 meant to authenticate as one account would otherwise authenticate as whichever
 account those hold — or anonymously — and the only symptom would be an
 authorization message about the registry.
+
+For Docker Hub, `PTAH_OCI_REGISTRY=docker.io` and
+`PTAH_OCI_REGISTRY=registry-1.docker.io` select the same credential.
 
 Set `PTAH_OCI_REGISTRY` when a job talks to more than one registry, so a
 credential for one is not offered to the other.

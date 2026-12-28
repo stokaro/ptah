@@ -2,8 +2,10 @@ package oci
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -12,9 +14,11 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
+	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ocicredentials"
 )
 
@@ -82,6 +86,10 @@ here would log the user out of something they did not ask about.`,
 }
 
 func runLogin(cmd *cobra.Command, registryName string, opts loginOptions) error {
+	store := ocicredentials.Options{}
+	if err := store.ValidateStore(); err != nil {
+		return err
+	}
 	if environmentAnswersFor(registryName) {
 		fmt.Fprintf(cmd.ErrOrStderr(),
 			"Note: %s is set, and the environment answers before the stored credential. "+
@@ -104,7 +112,7 @@ func runLogin(cmd *cobra.Command, registryName string, opts loginOptions) error 
 	}
 
 	address := credentials.ServerAddressFromRegistry(registryName)
-	storage, err := ocicredentials.Save(cmd.Context(), ocicredentials.Options{}, address, cred)
+	storage, err := ocicredentials.Save(cmd.Context(), store, address, cred)
 	if err != nil {
 		return fmt.Errorf("log in to %s: %w", registryName, err)
 	}
@@ -141,12 +149,19 @@ func validateCredential(ctx context.Context, registryName string, plainHTTP bool
 	client := *auth.DefaultClient
 	// No cache: the point of this call is to ask the registry now, and a cached
 	// token from an earlier credential would answer for the new one.
+	client.Client, err = ociartifact.TransportFromEnvironment().HTTPClient()
+	if err != nil {
+		return err
+	}
 	client.Cache = nil
 	client.Credential = auth.StaticCredential(probe.Reference.Registry, cred)
 	probe.Client = &client
 
 	if err := probe.Ping(ctx); err != nil {
-		return fmt.Errorf("the registry did not accept the credential: %w", err)
+		if response, ok := errors.AsType[*errcode.ErrorResponse](err); ok && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			return fmt.Errorf("the registry did not accept the credential: %w", err)
+		}
+		return fmt.Errorf("contact the registry: %w", err)
 	}
 	return nil
 }

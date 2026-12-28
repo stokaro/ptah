@@ -90,9 +90,14 @@ func (o Options) getenv(name string) string {
 	return os.Getenv(name)
 }
 
-// fileStoreRequested reports whether the caller asked to skip the keychain.
-func (o Options) fileStoreRequested() bool {
-	return strings.EqualFold(strings.TrimSpace(o.getenv(StoreEnv)), StoreFile)
+// ValidateStore checks the storage choice before login prompts for a password.
+func (o Options) ValidateStore() error {
+	switch o.getenv(StoreEnv) {
+	case "", StoreFile:
+		return nil
+	default:
+		return fmt.Errorf("%s must be empty or %q", StoreEnv, StoreFile)
+	}
 }
 
 func (o Options) homeDir() (string, error) {
@@ -123,7 +128,10 @@ func DefaultPath(opts Options) (string, error) {
 // one this feature exists for; [DescribeStorage] is how the command tells the
 // user which of the two happened.
 func PtahStore(opts Options) (*credentials.DynamicStore, error) {
-	if opts.fileStoreRequested() {
+	if err := opts.ValidateStore(); err != nil {
+		return nil, err
+	}
+	if opts.getenv(StoreEnv) == StoreFile {
 		return FileStore(opts)
 	}
 	path, err := DefaultPath(opts)
@@ -220,8 +228,12 @@ func (s environmentStore) answersFor(serverAddress string) bool {
 	if scope == "" {
 		return true
 	}
-	return asciihost.Equal(credentials.ServerAddressFromHostname(scope), serverAddress) ||
-		asciihost.Equal(scope, serverAddress)
+	if asciihost.Check(scope) != nil || asciihost.Check(serverAddress) != nil {
+		return false
+	}
+	// Docker Hub uses one credential key for both registry names.
+	return credentials.ServerAddressFromRegistry(strings.ToLower(scope)) ==
+		credentials.ServerAddressFromRegistry(strings.ToLower(serverAddress))
 }
 
 func (s environmentStore) Put(_ context.Context, _ string, _ auth.Credential) error {

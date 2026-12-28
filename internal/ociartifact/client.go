@@ -277,3 +277,13 @@ func (c *Client) transferContext(parent context.Context) (context.Context, func(
 	timer := time.AfterFunc(limit, func() { cancel(context.DeadlineExceeded) })
 	return ctx, func() { timer.Reset(limit) }, func() { timer.Stop(); cancel(nil) }
 }
+
+// HTTPClient supplies the same TLS settings and time limits for registry
+// probes that do not need to open a credential store.
+func (t TransportOptions) HTTPClient() (*http.Client, error) {
+	cfg, err := t.tlsConfig()
+	if err != nil {
+		return nil, err
+	}
+	return newHTTPClient(defaultOperationTimeout, cfg), nil
+}
