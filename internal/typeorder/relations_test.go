@@ -57,6 +57,9 @@ func TestReads_ResolvesSpellingsToDefinedTypes(t *testing.T) {
 	c := qt.New(t)
 	definitions := []schemaext.DefinedType{{ID: composite("wrap")}, {ID: builder.Domain("posint")}}
 
+	resolve := typeorder.NewReadResolver(definitions)
+	c.Assert(resolve([]string{"integer", "posint", "posint"}), qt.DeepEquals, []plangraph.Effect{on(builder.Domain("posint"), plangraph.Read)})
+	c.Assert(resolve([]string{"posint", "integer", "wrap[]"}), qt.DeepEquals, []plangraph.Effect{on(builder.Domain("posint"), plangraph.Read), on(composite("wrap"), plangraph.Read)})
 	reads := typeorder.Reads([]string{"wrap[]", "integer", "public.wrap", "posint", "missing"}, definitions)
 
 	c.Assert(reads, qt.DeepEquals, []plangraph.Effect{on(composite("wrap"), plangraph.Read), on(builder.Domain("posint"), plangraph.Read)})

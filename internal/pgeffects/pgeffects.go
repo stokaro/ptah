@@ -125,6 +125,12 @@ func Schema(builder objectidentity.Builder, name string) objectidentity.ID {
 // statement reads none, and a type outside types is not read: a common enum,
 // a built-in type and a type the plan does not know order nothing.
 func TypeReads(node ast.Node, types []schemaext.DefinedType) []plangraph.Effect {
+	return typeorder.Reads(TypeSpellings(node), types)
+}
+
+// TypeSpellings returns the types [TypeReads] resolves, so a walk over
+// several statements can resolve their references against one type index.
+func TypeSpellings(node ast.Node) []string {
 	var spellings []string
 	switch typed := node.(type) {
 	case *ast.CreateTableNode:
@@ -153,7 +159,7 @@ func TypeReads(node ast.Node, types []schemaext.DefinedType) []plangraph.Effect 
 	case *ast.CreateFunctionNode:
 		spellings = append(routineargs.ArgumentTypes(typed.Parameters), routineargs.ResultTypes(typed.Returns)...)
 	}
-	return typeorder.Reads(spellings, types)
+	return spellings
 }
 
 // CreatesView reports a statement that creates a view or a materialized view,

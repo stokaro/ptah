@@ -41,6 +41,17 @@ func Reads(spellings []string, definitions []schemaext.DefinedType) []plangraph.
 	if len(spellings) == 0 || len(definitions) == 0 {
 		return nil
 	}
+	return NewReadResolver(definitions)(spellings)
+}
+
+// NewReadResolver returns a version of [Reads] for a sequence of statements
+// in one schema. It remembers misses too, since almost every column names a
+// built-in type. Only the resolution is shared. Each statement still needs
+// its own reads in column order. Use the function from one goroutine.
+func NewReadResolver(definitions []schemaext.DefinedType) func([]string) []plangraph.Effect {
+	if len(definitions) == 0 {
+		return func([]string) []plangraph.Effect { return nil }
+	}
 	types := make([]deporder.UserType, 0, len(definitions))
 	byName := make(map[string]objectidentity.ID, len(definitions))
 	for _, definition := range definitions {
@@ -53,20 +64,27 @@ func Reads(spellings []string, definitions []schemaext.DefinedType) []plangraph.
 			byName[name] = definition.ID
 		}
 	}
-	var reads []plangraph.Effect
-	seen := make(map[objectidentity.Key]bool)
-	for _, spelled := range spellings {
-		name, ok := deporder.ResolveUserTypeReference(types, spelled)
-		if !ok {
-			continue
+	resolved := make(map[string]string)
+	return func(spellings []string) []plangraph.Effect {
+		var reads []plangraph.Effect
+		seen := make(map[objectidentity.Key]bool)
+		for _, spelled := range spellings {
+			name, known := resolved[spelled]
+			if !known {
+				name, _ = deporder.ResolveUserTypeReference(types, spelled)
+				resolved[spelled] = name
+			}
+			id, ok := byName[name]
+			if !ok {
+				continue
+			}
+			if !seen[id.Key()] {
+				seen[id.Key()] = true
+				reads = append(reads, plangraph.Effect{Subject: id, Action: plangraph.Read})
+			}
 		}
-		id := byName[name]
-		if !seen[id.Key()] {
-			seen[id.Key()] = true
-			reads = append(reads, plangraph.Effect{Subject: id, Action: plangraph.Read})
-		}
+		return reads
 	}
-	return reads
 }
 
 // CreatedAfterRelations returns each type of types whose definition names the
