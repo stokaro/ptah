@@ -15,14 +15,15 @@ func TestLaunchExecutable_PreservesPinnedBytes(t *testing.T) {
 	c := qt.New(t)
 	const content = "reviewed provider"
 	original := filepath.Join(c.TempDir(), "provider.exe")
-	c.Assert(os.WriteFile(original, []byte(content), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(original, []byte(content), 0o600), qt.IsNil)
+	c.Assert(os.Chmod(original, 0o700), qt.IsNil) // #nosec G302 -- only the owner may launch the test fixture.
 	digest := sha256.Sum256([]byte(content))
 	spec := Spec{Executable: original, SHA256: hex.EncodeToString(digest[:])}
 	path, remove, err := launchExecutable(spec)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(remove)
 	c.Assert(filepath.Dir(path), qt.Not(qt.Equals), filepath.Dir(original))
-	c.Assert(os.WriteFile(original, []byte("updated provider"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(original, []byte("updated provider"), 0o600), qt.IsNil)
 
 	got, err := os.ReadFile(path)
 	c.Assert(err, qt.IsNil)

@@ -730,7 +730,7 @@ func TestSubject_ShowsBoundedDiffForEveryFile(t *testing.T) {
 	c.Assert(diffs[1], qt.Contains, "+SELECT 2;")
 	c.Assert(diffs[1], qt.Contains, `\x1b[2J\rend`)
 	c.Assert(strings.ContainsAny(diffs[1], "\x1b\r"), qt.IsFalse)
-	c.Assert(strings.Contains(diffs[1], plan.Summary()), qt.IsFalse)
+	c.Assert(diffs[1], qt.Not(qt.Contains), plan.Summary())
 }
 
 func TestApply_InvalidSchemaDocumentRollsBack(t *testing.T) {

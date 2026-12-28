@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -512,7 +513,7 @@ func TestMirrorRejectsUnsafeAddresses(t *testing.T) {
 		name, base, want string
 	}{
 		{name: "remote cleartext", base: "http://mirror.example", want: "loopback"},
-		{name: "credentials", base: "https://user:PRIVATE@mirror.example", want: "credentials"},
+		{name: "credentials", base: "https://" + url.UserPassword("user", "PRIVATE").String() + "@mirror.example", want: "credentials"},
 		{name: "signed base", base: "https://mirror.example?token=PRIVATE", want: "query"},
 		{name: "fragment", base: "https://mirror.example#PRIVATE", want: "fragment"},
 		{name: "invalid URL", base: "https://%zz:PRIVATE", want: "absolute HTTPS"},
@@ -524,7 +525,7 @@ func TestMirrorRejectsUnsafeAddresses(t *testing.T) {
 			_, err := i.Install(t.Context(), "ydb", "0.2.0")
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, tt.want)
-			c.Assert(strings.Contains(err.Error(), "PRIVATE"), qt.IsFalse)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "PRIVATE")
 		})
 	}
 }
@@ -543,5 +544,5 @@ func TestMirrorChecksEachRedirectAndHidesSignedQueries(t *testing.T) {
 	_, err := i.Install(t.Context(), "ydb", "0.2.0")
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "loopback")
-	c.Assert(strings.Contains(err.Error(), "PRIVATE"), qt.IsFalse)
+	c.Assert(err.Error(), qt.Not(qt.Contains), "PRIVATE")
 }

@@ -23,7 +23,8 @@ func GuardHost(bound net.Addr, configured string, next http.Handler) http.Handle
 		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 			host = host[1 : len(host)-1]
 		}
-		if host == "" || !(strings.EqualFold(host, "localhost") || strings.EqualFold(host, name) || net.ParseIP(host).IsLoopback()) {
+		local := strings.EqualFold(host, "localhost") || strings.EqualFold(host, name) || net.ParseIP(host).IsLoopback()
+		if host == "" || !local {
 			http.Error(w, "unrecognized host for loopback listener", http.StatusForbidden)
 			return
 		}
