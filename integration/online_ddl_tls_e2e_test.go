@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -134,8 +135,11 @@ func TestMigrationsUpRefreshesMySQLRowEstimate(t *testing.T) {
 	database, target := scratch.builtAs(c, "online_count", "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY,n INT); INSERT INTO users(n) VALUES (1),(2),(3),(4); ANALYZE TABLE users;")
 	var cached int64
 	c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME='users'", database).Scan(&cached), qt.IsNil)
+	conn, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, database))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(conn.Close(), qt.IsNil) }()
 	for range 14 {
-		_, err := scratch.admin.ExecContext(c.Context(), "INSERT INTO `"+database+"`.users(n) SELECT n FROM `"+database+"`.users")
+		_, err := conn.ExecContext(c.Context(), "INSERT INTO users(n) SELECT n FROM users")
 		c.Assert(err, qt.IsNil)
 	}
 	started := installOnlineDDLTool(c, "gh-ost")
@@ -147,6 +151,6 @@ func TestMigrationsUpRefreshesMySQLRowEstimate(t *testing.T) {
 	})
 	got := migrationsUp(c, dir, target, "--config", config)
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", got.Stdout, got.Stderr))
-	_, err := os.Stat(started)
+	_, err = os.Stat(started)
 	c.Assert(err, qt.IsNil, qt.Commentf("cached rows %d", cached))
 }
