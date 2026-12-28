@@ -1224,11 +1224,20 @@ for `utf8mb4`. The `--to` file is resolved from the same defaults, so a file
 compared with itself plans nothing, and a changed table default or column
 character set is planned as it is against a server.
 
+MySQL and MariaDB compare `DEC` and `FIXED` as `DECIMAL`, `INT1` as
+`TINYINT`, `INT3` and `MIDDLEINT` as `MEDIUMINT`, and `LONG` as
+`MEDIUMTEXT`. MySQL reports `GEOMETRYCOLLECTION` as `GEOMCOLLECTION`.
+Precision, scale and integer width still matter.
+
+`NATIONAL CHAR` and `NCHAR` select `CHAR` in the national character set.
+`NATIONAL VARCHAR` and `NVARCHAR` do the same for `VARCHAR`. Ptah compares
+the resulting column with the national character set's default collation.
+
 A character type with `CHARACTER SET binary` is stored as the binary type of
 the same length: `varchar(10) CHARACTER SET binary` as `varbinary(10)`,
 `char(4) CHARACTER SET binary` as `binary(4)`, and `text CHARACTER SET binary`
-as `blob`. The comparison accepts the stored type, so such a column is not
-planned again, and a `MODIFY COLUMN` that changes it restates it as declared.
+as `blob`. This also applies when a Go field or a platform override includes
+the character set in its type. The comparison accepts the stored type.
 A `--from` schema file holds its columns at the stored type too, so two files
 that spell one column both ways diff as synced in either direction.
 

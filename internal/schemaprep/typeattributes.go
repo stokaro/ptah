@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/mysqlcharset"
 	"ptah.run/internal/normalize"
 )
 
@@ -98,6 +99,13 @@ func WithTypeAttributes(
 			return field
 		}
 		rest = rest[length:]
+	}
+	// The binary character set changes the stored type. A binary
+	// column has no collation for the catalog to report.
+	if strings.EqualFold(charset, "binary") && read.Collate == "" {
+		if binary, ok := mysqlcharset.BinaryType(read.Type); ok {
+			read.Type, charset = binary, ""
+		}
 	}
 	if charset != "" {
 		read.Collate = collationOf(charset, read.Collate)

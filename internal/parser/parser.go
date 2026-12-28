@@ -4295,7 +4295,7 @@ func (p *Parser) handleMultiWordType(typeName string) (string, error) {
 
 // appendNationalType consumes the words behind NATIONAL: `national character
 // varying(20)`, `national char(5)` and `national text`, which SQL Server reads
-// as nvarchar(20), nchar(5) and ntext.
+// as nvarchar(20), nchar(5) and ntext. The MySQL family also accepts NATIONAL VARCHAR.
 func (p *Parser) appendNationalType(typeName string) string {
 	switch strings.ToUpper(p.current.Value) {
 	case "CHARACTER", "CHAR":
@@ -4306,7 +4306,7 @@ func (p *Parser) appendNationalType(typeName string) string {
 			typeName += " " + p.current.Value
 			p.advance()
 		}
-	case "TEXT":
+	case "TEXT", "VARCHAR":
 		typeName += " " + p.current.Value
 		p.advance()
 	}

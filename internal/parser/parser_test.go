@@ -5653,3 +5653,16 @@ func TestParser_MySQLUnknownTableDefault(t *testing.T) {
 	_, err := parser.NewParser("CREATE TABLE t(id INT) DEFAULT FRESH;", parser.WithDialect(platform.MySQL)).Parse()
 	c.Assert(err, qt.ErrorMatches, ".*unsupported DEFAULT option: FRESH.*")
 }
+
+func TestParser_MySQLNationalType(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			doc, err := parser.NewParser("CREATE TABLE t(a NATIONAL VARCHAR(30), b NATIONAL CHAR(4));", parser.WithDialect(dialect)).Parse()
+			c.Assert(err, qt.IsNil)
+			table := doc.Statements[0].(*ast.CreateTableNode)
+			c.Assert(table.Columns[0].Type, qt.Equals, "NATIONAL VARCHAR(30)")
+			c.Assert(table.Columns[1].Type, qt.Equals, "NATIONAL CHAR(4)")
+		})
+	}
+}

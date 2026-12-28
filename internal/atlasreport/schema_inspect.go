@@ -827,7 +827,9 @@ func atlasSchemaInspectTable(
 			Collate: table.Collate,
 		},
 	}
+	columnNames := make(map[string]bool, len(table.Columns))
 	for _, column := range table.Columns {
+		columnNames[column.Name] = true
 		jsonTable.Columns = append(jsonTable.Columns, atlasSchemaInspectColumn(column))
 	}
 	// A UNIQUE constraint whose backing index the reader already reported is one
@@ -841,7 +843,7 @@ func atlasSchemaInspectTable(
 	// deleting the branch.
 	indexNames := make(map[string]struct{}, len(indexesByTable[table.QualifiedName()]))
 	for _, index := range indexesByTable[table.QualifiedName()] {
-		jsonIndex := atlasSchemaInspectIndex(index)
+		jsonIndex := atlasSchemaInspectIndex(index, columnNames)
 		if index.IsPrimary {
 			jsonTable.PrimaryKey = atlasSchemaInspectPrimaryKey(jsonIndex.Parts)
 			continue
@@ -914,8 +916,8 @@ func atlasSchemaInspectColumnType(column catalog.Column) string {
 	return column.DataType
 }
 
-func atlasSchemaInspectIndex(index catalog.Index) atlasSchemaInspectJSONIndex {
-	parts := atlasSchemaInspectIndexParts(index)
+func atlasSchemaInspectIndex(index catalog.Index, columnNames map[string]bool) atlasSchemaInspectJSONIndex {
+	parts := atlasSchemaInspectIndexParts(index, columnNames)
 	return atlasSchemaInspectJSONIndex{
 		Name:   index.Name,
 		Unique: index.IsUnique,
@@ -932,13 +934,17 @@ func atlasSchemaInspectIndex(index catalog.Index) atlasSchemaInspectJSONIndex {
 // CREATE INDEX i_desc ON t (a DESC) it prints
 // `{"desc": true, "column": "a"}` where Ptah printed `{"column": "a"}`.
 //
-// Falling back to Columns keeps every reader that supplies only the flat form
-// -- MySQL, MariaDB -- printing exactly what it printed before.
-func atlasSchemaInspectIndexParts(index catalog.Index) []atlasSchemaInspectJSONIndexPart {
+// A flat index part can name a column that contains spaces or parentheses.
+// Consult the table before treating that name as an expression.
+func atlasSchemaInspectIndexParts(index catalog.Index, columnNames map[string]bool) []atlasSchemaInspectJSONIndexPart {
 	if len(index.Parts) == 0 {
 		parts := make([]atlasSchemaInspectJSONIndexPart, 0, len(index.Columns))
 		for _, column := range index.Columns {
-			parts = append(parts, atlasSchemaInspectIndexPart(column))
+			part := atlasSchemaInspectJSONIndexPart{Column: column}
+			if !columnNames[column] && strings.ContainsAny(column, "() ") {
+				part = atlasSchemaInspectJSONIndexPart{Expr: column}
+			}
+			parts = append(parts, part)
 		}
 		return parts
 	}
@@ -980,16 +986,9 @@ func atlasSchemaInspectConstraintIndexParts(
 	columns := constraint.ColumnNamesOrDefault()
 	parts := make([]atlasSchemaInspectJSONIndexPart, 0, len(columns))
 	for _, column := range columns {
-		parts = append(parts, atlasSchemaInspectIndexPart(column))
+		parts = append(parts, atlasSchemaInspectJSONIndexPart{Column: column})
 	}
 	return parts
-}
-
-func atlasSchemaInspectIndexPart(value string) atlasSchemaInspectJSONIndexPart {
-	if strings.ContainsAny(value, "() ") {
-		return atlasSchemaInspectJSONIndexPart{Expr: value}
-	}
-	return atlasSchemaInspectJSONIndexPart{Column: value}
 }
 
 // atlasSchemaInspectForeignKey is the JSON of one foreign key. A key that
