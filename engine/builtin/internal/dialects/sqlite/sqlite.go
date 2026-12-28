@@ -699,13 +699,14 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	if column == nil {
 		return "", fmt.Errorf("nil column")
 	}
-	parts := []string{"  " + escapeIdentifier(column.Name), mapColumnType(column)}
+	columnType := mapColumnType(column)
+	parts := []string{"  " + escapeIdentifier(column.Name), columnType}
 	if column.Collate != "" {
 		// The name bare where it is a plain one, quoted otherwise: sqlite3
 		// 3.51.0 finds a collation by its name in either spelling.
 		parts = append(parts, "COLLATE", sqlident.BareOrQuoted(DialectName, column.Collate))
 	}
-	if column.AutoInc && !column.Primary {
+	if column.AutoInc && (!column.Primary || !strings.EqualFold(columnType, "INTEGER")) {
 		return "", unsupportedFeaturef("AUTOINCREMENT requires an INTEGER PRIMARY KEY column")
 	}
 	// NOT NULL is written even when the column is the primary key. SQLite does
@@ -753,7 +754,7 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	switch {
 	case column.Default == nil:
 	case column.Default.HasLiteral():
-		parts = append(parts, "DEFAULT", defaultlit.ForAffinity(normalize.SQLiteAffinity(mapColumnType(column)), column.Default.Value))
+		parts = append(parts, "DEFAULT", defaultlit.ForAffinity(normalize.SQLiteAffinity(columnType), column.Default.Value))
 	case column.Default.Expression != "":
 		parts = append(parts, "DEFAULT", sqliteDefaultExpression(column.Default.Expression))
 	}
@@ -781,6 +782,19 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 // A declaration a person wrote still goes through the canonical spelling
 // below, which is what gives a Go or HCL schema one type per affinity.
 func mapColumnType(column *ast.ColumnNode) string {
+	if column.AutoInc {
+		// SQLite accepts AUTOINCREMENT only on the exact rowid alias
+		// INTEGER PRIMARY KEY. An integer affinity alone does not suffice.
+		name := strings.ToUpper(strings.TrimSpace(column.Type))
+		switch name {
+		case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "INT2", "INT8", "UNSIGNED BIG INT":
+			return "INTEGER"
+		}
+		if pgtypename.SerialInteger(name) == "" {
+			return column.Type
+		}
+		return "INTEGER"
+	}
 	// TypeRawSQL counts as the same fact here. A document writes a type the
 	// catalog stored as `sql("BOOLEAN")`, and the parser records that as a raw
 	// call rather than as a catalog fact -- there is nowhere else for it to
