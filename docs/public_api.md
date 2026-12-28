@@ -3761,7 +3761,9 @@ and the dialect engines that turn it into schema SQL. `core/query` carries the
 whole DML language: the SELECT / INSERT / UPDATE / DELETE statement and
 expression tree, the fluent builders that produce it, and `RenderSelect`,
 `RenderInsert`, `RenderUpdate`, and `RenderDelete`, which return parameterized
-SQL plus its arguments for a named dialect. Each has a `WithCapabilities`
+SQL plus its arguments for a named dialect. `FromSchema`, `FromSchemaAs`,
+`JoinSchema`, and the write builders' `InSchema` take the schema separately
+from the table name. Each renderer has a `WithCapabilities`
 variant that renders for the release line whose capabilities the caller
 passes; on YDB the arguments are `sql.NamedArg` values named after the
 placeholders. `RegisterDialect` adds an engine Ptah does not describe, from a
@@ -3785,6 +3787,8 @@ nothing of their own, so a chain and a hand-written literal mix freely, and a
 node the builders do not model stays reachable through `core/ast` directly. The
 schema-scoped types — `SchemaTableBuilder` and its siblings — carry the same
 configuration methods as the standalone ones and differ in where `End` returns.
+Both table builders take matching local and referenced column lists through
+`CompositeForeignKey`. Use `ForeignKey` for a single column.
 Nothing here validates: an unknown type, an unresolved foreign key, or an
 unparsable default reaches the AST and is reported by `engine/builtin` or by the
 database.
@@ -5920,6 +5924,8 @@ in place of a dialect's name:
   recreating its triggers, including undeclared triggers the source leaves
   unmanaged.
 - `Query`: how `core/query` spells what engines spell differently.
+  `ModuloFunction` selects `MOD(a, b)` and `InsertRowsFromDual` selects
+  `SELECT … FROM dual` with `UNION ALL` for multi-row inserts.
 - `Scripts`: how a script is cut into statements, including the grammar of
   the bodies that hold statements of their own (`Bodies`) and a line that
   ends a statement and reaches no server (`TerminatorLine`).

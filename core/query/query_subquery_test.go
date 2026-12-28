@@ -74,12 +74,20 @@ func TestSubqueryBindsInRenderedOrder(t *testing.T) {
 	c.Assert(args, qt.DeepEquals, []any{true, 7})
 }
 
-func TestSubqueryHelpersIgnoreANilQuery(t *testing.T) {
-	c := qt.New(t)
-
-	// The helpers are used inline inside Where, so returning a typed nil
-	// expression here would surface as a panic deep in the query.
-	c.Assert(query.InQuery("id", nil), qt.IsNil)
-	c.Assert(query.Exists(nil), qt.IsNil)
-	c.Assert(query.NotExists(nil), qt.IsNil)
+func TestSubqueryHelpersRefuseANilQuery(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		predicate query.Expression
+	}{
+		{"in", query.InQuery("id", nil)},
+		{"exists", query.Exists(nil)},
+		{"not exists", query.NotExists(nil)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql, _, err := query.RenderSelect(query.Select().From("posts").Where(test.predicate).Build(), "postgres")
+			c.Assert(err, qt.ErrorMatches, ".*subquery.*")
+			c.Assert(sql, qt.Equals, "")
+		})
+	}
 }

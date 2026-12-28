@@ -11,18 +11,19 @@ import (
 // method mutates and returns the same builder for chaining. Build produces the
 // statement. Builders are not safe for concurrent use.
 type SelectBuilder struct {
-	with      []CommonTableExpression
-	distinct  bool
-	columns   []ResultColumn
-	from      string
-	fromAlias string
-	joins     []JoinClause
-	where     Expression
-	groupBy   []ColumnRef
-	having    Expression
-	orderBy   []OrderByClause
-	limit     *int64
-	offset    *int64
+	with       []CommonTableExpression
+	distinct   bool
+	columns    []ResultColumn
+	from       string
+	fromSchema string
+	fromAlias  string
+	joins      []JoinClause
+	where      Expression
+	groupBy    []ColumnRef
+	having     Expression
+	orderBy    []OrderByClause
+	limit      *int64
+	offset     *int64
 }
 
 // Select starts a SELECT with the given projection columns.
@@ -51,20 +52,23 @@ func Select(columns ...string) *SelectBuilder {
 //
 // Only non-recursive CTEs are modeled; see [SelectStatement].With.
 func (b *SelectBuilder) With(name string, query *SelectBuilder) *SelectBuilder {
-	if query == nil {
-		return b
-	}
-	b.with = append(b.with, CommonTableExpression{Name: name, Query: query.Build()})
+	b.with = append(b.with, CommonTableExpression{Name: name, Query: subquery(query)})
 	return b
+}
+
+// Preserve a missing query in its node so rendering can reject it. A nil
+// expression at the top of WHERE would silently remove the filter.
+func subquery(b *SelectBuilder) *SelectStatement {
+	if b == nil {
+		return nil
+	}
+	return b.Build()
 }
 
 // InQuery builds "column IN (SELECT …)", reading the candidate values from a
 // query rather than from a value list.
 func InQuery(column string, sub *SelectBuilder) Expression {
-	if sub == nil {
-		return nil
-	}
-	return &InExpr{Operand: &ColumnRef{Name: column}, Subquery: sub.Build()}
+	return &InExpr{Operand: &ColumnRef{Name: column}, Subquery: subquery(sub)}
 }
 
 // Exists builds "EXISTS (SELECT …)".
@@ -72,35 +76,36 @@ func InQuery(column string, sub *SelectBuilder) Expression {
 // The subquery's projection does not affect the test; EXISTS stops at the first
 // row whatever it selects.
 func Exists(sub *SelectBuilder) Expression {
-	if sub == nil {
-		return nil
-	}
-	return &ExistsExpr{Query: sub.Build()}
+	return &ExistsExpr{Query: subquery(sub)}
 }
 
 // NotExists builds "NOT EXISTS (SELECT …)".
 func NotExists(sub *SelectBuilder) Expression {
-	if sub == nil {
-		return nil
-	}
-	return &ExistsExpr{Query: sub.Build(), Negated: true}
+	return &ExistsExpr{Query: subquery(sub), Negated: true}
 }
 
 // From sets the source table for the query. It is required; rendering a
 // statement without a table returns an error. Calling From clears any alias set
 // by a previous FromAs.
 func (b *SelectBuilder) From(table string) *SelectBuilder {
-	b.from = table
-	b.fromAlias = ""
-	return b
+	return b.FromSchemaAs("", table, "")
 }
 
 // FromAs sets the source table together with an alias, rendered as
 // "table" "alias". Use the alias to qualify columns across joins with Col. An
 // empty alias behaves like From.
 func (b *SelectBuilder) FromAs(table, alias string) *SelectBuilder {
-	b.from = table
-	b.fromAlias = alias
+	return b.FromSchemaAs("", table, alias)
+}
+
+// FromSchema selects a table with an optional schema and clears any alias.
+func (b *SelectBuilder) FromSchema(schema, table string) *SelectBuilder {
+	return b.FromSchemaAs(schema, table, "")
+}
+
+// FromSchemaAs sets the schema, table and optional alias as separate identifiers.
+func (b *SelectBuilder) FromSchemaAs(schema, table, alias string) *SelectBuilder {
+	b.fromSchema, b.from, b.fromAlias = schema, table, alias
 	return b
 }
 
@@ -166,11 +171,18 @@ func (b *SelectBuilder) FullJoin(table, alias string, on Expression) *SelectBuil
 // join appends a join clause of the given type. It is shared by the exported
 // per-type join methods.
 func (b *SelectBuilder) join(joinType JoinType, table, alias string, on Expression) *SelectBuilder {
+	return b.JoinSchema(joinType, "", table, alias, on)
+}
+
+// JoinSchema joins a table in the given schema using a separately quoted alias.
+// An empty schema or alias leaves that part out.
+func (b *SelectBuilder) JoinSchema(joinType JoinType, schema, table, alias string, on Expression) *SelectBuilder {
 	b.joins = append(b.joins, JoinClause{
-		Type:  joinType,
-		Table: table,
-		Alias: alias,
-		On:    on,
+		Schema: schema,
+		Type:   joinType,
+		Table:  table,
+		Alias:  alias,
+		On:     on,
 	})
 	return b
 }
@@ -226,18 +238,19 @@ func (b *SelectBuilder) Offset(n int64) *SelectBuilder {
 // RenderSelect.
 func (b *SelectBuilder) Build() *SelectStatement {
 	return &SelectStatement{
-		With:      b.with,
-		Distinct:  b.distinct,
-		Columns:   b.columns,
-		From:      b.from,
-		FromAlias: b.fromAlias,
-		Joins:     b.joins,
-		Where:     b.where,
-		GroupBy:   b.groupBy,
-		Having:    b.having,
-		OrderBy:   b.orderBy,
-		Limit:     b.limit,
-		Offset:    b.offset,
+		With:       b.with,
+		Distinct:   b.distinct,
+		Columns:    b.columns,
+		From:       b.from,
+		FromSchema: b.fromSchema,
+		FromAlias:  b.fromAlias,
+		Joins:      b.joins,
+		Where:      b.where,
+		GroupBy:    b.groupBy,
+		Having:     b.having,
+		OrderBy:    b.orderBy,
+		Limit:      b.limit,
+		Offset:     b.offset,
 	}
 }
 
@@ -348,15 +361,20 @@ func Mul(left, right Expression) Expression { return arith(left, OpMultiply, rig
 // Div builds "(left / right)". See [Add].
 func Div(left, right Expression) Expression { return arith(left, OpDivide, right) }
 
-// Mod builds "(left %% right)". Its spelling is portable and its result for a
-// negative operand is not; see [OpModulo].
+// Mod builds a remainder expression. Oracle uses MOD and other dialects use %.
+// See [OpModulo] for negative operands.
 func Mod(left, right Expression) Expression { return arith(left, OpModulo, right) }
 
 func arith(left Expression, op ArithmeticOperator, right Expression) Expression {
 	return &Arithmetic{Left: left, Operator: op, Right: right}
 }
 
-// Over returns a windowed copy of a function call. The same call can
+type invalidWindow struct{}
+
+func (*invalidWindow) expressionNode() {}
+
+// Over returns a windowed copy of a function call. Rendering fails for a
+// missing or non-function argument. The same call can
 // appear plain or with other windows in the same statement.
 //
 // The call is whatever this package builds -- an aggregate such as Sum, or a
@@ -376,8 +394,8 @@ func arith(left Expression, op ArithmeticOperator, right Expression) Expression 
 // results.
 func Over(call Expression, options ...WindowOption) Expression {
 	fn, ok := call.(*FuncCall)
-	if !ok {
-		return call
+	if !ok || fn == nil {
+		return &invalidWindow{}
 	}
 	spec := &WindowSpec{}
 	for _, option := range options {

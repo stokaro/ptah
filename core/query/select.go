@@ -287,12 +287,8 @@ const (
 	OpMultiply
 	// OpDivide is the / operator.
 	OpDivide
-	// OpModulo is the % operator.
-	//
-	// Its spelling is portable; its RESULT for a negative operand is not.
-	// PostgreSQL and SQLite take the sign of the dividend, so -7 % 3 is -1;
-	// other engines differ. Ptah emits the operator and leaves the engine's
-	// arithmetic to the engine (stokaro/ptah#941).
+	// OpModulo renders as MOD(left, right) on Oracle and left % right
+	// elsewhere. The engine determines the sign for negative operands.
 	OpModulo
 )
 
@@ -441,6 +437,8 @@ func (t JoinType) String() string {
 // ON expression is rendered through the same bound-parameter and identifier
 // quoting path as WHERE.
 type JoinClause struct {
+	// Schema optionally qualifies Table. Each identifier is quoted separately.
+	Schema string
 	// Type is the join type (INNER, LEFT, RIGHT, or FULL OUTER).
 	Type JoinType
 	// Table is the joined table name, rendered as a quoted identifier. Required.
@@ -469,6 +467,8 @@ type CommonTableExpression struct {
 // Render it with RenderSelect, which returns the SQL string and its positional
 // arguments. Build one fluently with Select.
 type SelectStatement struct {
+	// FromSchema optionally qualifies From. Each identifier is quoted separately.
+	FromSchema string
 	// Distinct renders SELECT DISTINCT, deduplicating result rows. It defaults to
 	// false, so a zero statement renders a plain SELECT unchanged.
 	Distinct bool
