@@ -12,9 +12,13 @@ in with a near-instant rename.
 
 ## Per-migration directive
 
-Annotate a migration file with a ptah directive comment:
+The tools use their own connections. On MySQL and MariaDB the default
+`--tx-mode file` refuses a statement that might run outside the migration
+transaction. Put `-- +ptah no_transaction` in each affected up and down
+file, or run with `--tx-mode none`.
 
 ```sql
+-- +ptah no_transaction
 -- +ptah online_ddl_tool=ghost
 ALTER TABLE users ADD COLUMN bio TEXT;
 ```
@@ -32,12 +36,18 @@ such as `atlas:txmode` and `atlas:checkpoint` have stricter header positions.
 
 Directives work without any configuration file.
 
-An `online_ddl_tool` or `online_ddl_fallback` value Ptah does not know refuses
-the run before it applies any migration, in a dry run too, and names the file.
-No migration of the run is applied and no revision is left failed:
+An unknown directive value stops the run before it applies any migration.
+For example, a file with `online_ddl_tool=gh-ost` and an `ALTER TABLE`
+in the default transaction mode can fail the transaction check first.
 
 ```text
-error: error running migrations: invalid migration directives in 0000000002_add_bio.up.sql: unknown online_ddl_tool directive value "gh-ost": expected ghost, pt-osc or none
+error: error running migrations: migration 1 cannot run tx-mode file statement 1 because a statement interceptor would execute it outside Ptah's transaction witness on a MySQL-family database; use tx-mode none for this migration
+```
+
+With `--tx-mode none` the error names the file and the value.
+
+```text
+error: error running migrations: invalid migration directives in 0000000001_add_bio.up.sql: unknown online_ddl_tool directive value "gh-ost": expected ghost, pt-osc or none
 ```
 
 ## Automatic routing via ptah.yaml
@@ -54,7 +64,13 @@ online_ddl:
     - --max-load=Threads_running=25
 ```
 
-With this config, eligible `ALTER TABLE` statements route through the tool
+With `online_ddl.tool` set, mark every file that contains an eligible
+`ALTER TABLE` with `-- +ptah no_transaction` or run with `--tx-mode none`.
+This includes empty tables. Ptah checks the transaction mode before it
+estimates the row count. To keep file mode, opt out of tool routing for
+that file with `-- +ptah online_ddl_tool=none`.
+
+After that check, eligible `ALTER TABLE` statements route through the tool
 when the target table's estimated row count from `information_schema.TABLES`
 reaches `threshold_rows`. Smaller tables get a plain `ALTER`.
 `args` are appended verbatim to every tool invocation — this is where
@@ -196,9 +212,9 @@ own transaction unless the file selects `none` with
 dialects and rejects explicit file modes. `tx-mode=none` disables migration
 transaction wrapping unless a file selects `-- atlas:txmode file`.
 
-MySQL DDL commits implicitly regardless of Ptah's wrapper, and online tools run
-on their own connections. A tool-routed migration is therefore **not atomic**:
-if it fails halfway, fix the underlying issue (and clean up the tool's
+Neither `file` nor `all` allows a tool to run. Even without a tool,
+MySQL DDL commits implicitly. If a tool fails halfway, fix the
+underlying issue (and clean up the tool's
 shadow/ghost tables if any) before re-running. Keep online-DDL migrations
 minimal — ideally one ALTER per migration, with unrelated statements in
 separate migrations.

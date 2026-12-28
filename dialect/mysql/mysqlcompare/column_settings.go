@@ -16,7 +16,8 @@ import (
 //
 // The column comparison records an ON UPDATE change in the same column
 // difference as a type change. Keep the requested settings intact so that
-// one MODIFY COLUMN writes both.
+// one MODIFY COLUMN writes both. The collation comparison detects a change
+// of character set through the collation it selects.
 type ColumnService struct{}
 
 // CompareFacets returns the declared settings unchanged, with no changes. It

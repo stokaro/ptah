@@ -1115,9 +1115,13 @@ says they are not meant for it. A value bound to no target is refused there.
 
 Adding, changing or removing `ON UPDATE` plans a `MODIFY COLUMN`. Equivalent
 spellings such as `NOW()` and `CURRENT_TIMESTAMP` agree. The fractional
-precision matters. A database read reports a character
-set for every text column, inherited ones included, and an export writes what
-it read.
+precision matters.
+
+Ptah compares a character set through the [column collation](#column-collations)
+it selects. A change from `utf8mb4` to `latin1` alone plans a destructive
+`MODIFY COLUMN` because the server converts every value. A database read
+reports a character set for every text column, inherited ones included,
+and an export writes what it read.
 
 ## Column collations
 
@@ -3418,9 +3422,23 @@ changed, is judged by that change instead.
 ## Online DDL for large tables
 
 For large tables, `ptah migrations up` and `down` can route `ALTER TABLE`
-statements through gh-ost or pt-online-schema-change, either per migration
-with a `-- +ptah online_ddl_tool=ghost` directive or automatically above a
-configured row-count threshold:
+through gh-ost or pt-online-schema-change. Both tools use their own
+connections, so the default `--tx-mode file` refuses a statement that
+might go to a tool. Put `-- +ptah no_transaction` in each affected up
+and down file, or run with `--tx-mode none`.
+
+```sql
+-- +ptah no_transaction
+-- +ptah online_ddl_tool=ghost
+ALTER TABLE users ADD COLUMN bio TEXT;
+```
+
+You can also configure automatic routing in `ptah.yaml`. With
+`online_ddl.tool` set, **every** file with an eligible `ALTER TABLE`
+needs the same transaction setting, even on an empty table. Ptah checks
+the transaction mode before it estimates the row count. To keep file
+mode, put `-- +ptah online_ddl_tool=none` in that file to run a plain
+`ALTER TABLE`.
 
 ```yaml
 online_ddl:
