@@ -1460,6 +1460,7 @@ func applyAlterTableAddColumn(
 		return err
 	}
 	nameAddedColumnCheck(&field, target, append(names, field.Name))
+	nameAddedColumnReference(&field, target)
 	if field.Check != "" {
 		if err := nameAddedMySQLFamilyCheck(&field.CheckName, &field, target); err != nil {
 			return err

@@ -1,6 +1,7 @@
 package atlashclrender_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -125,6 +126,30 @@ func TestParseRoutinePrivilege_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(parsed, qt.IsNil)
+		})
+	}
+}
+
+// BenchmarkRenderRoutineGrants exercises sorting and resolving grants together.
+// Shuffled declaration order keeps the sort from relying on a sorted catalog.
+func BenchmarkRenderRoutineGrants(b *testing.B) {
+	for _, size := range []int{250, 500, 1000} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			db := inspectedTable("public")
+			db.Schemas = []schemamodel.Schema{{Name: "public"}, {Name: "app"}}
+			for i := range size {
+				function := purgeFunction("p uuid")
+				function.Name = fmt.Sprintf("app.fn_%04d", (i*137)%size)
+				db.Functions = append(db.Functions, function)
+				db.Grants = append(db.Grants, schemamodel.Grant{Role: "app_role", Privileges: []string{"EXECUTE"}, OnRoutine: function.Name, RoutineArguments: "uuid", RoutineKind: "FUNCTION"})
+			}
+			opts := atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres}
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := atlashclrender.RenderInspected(db, "public", opts); err != nil {
+					b.Fatal(err)
+				}
+			}
 		})
 	}
 }
