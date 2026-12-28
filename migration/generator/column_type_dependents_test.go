@@ -3,6 +3,7 @@ package generator_test
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -12,7 +13,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/ast"
-	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
@@ -773,19 +773,18 @@ func TestLongDerivedCheckNameSurvivesColumnChange(t *testing.T) {
 // back unnamed, the CHECK would take a name the rollback cannot know.
 func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 	tests := []struct {
-		name         string
-		fixture      func() (*schemamodel.Database, *catalog.Database)
-		overridePair func(*difftypes.SchemaDiff)
-		message      string
+		name     string
+		fixture  func() (*schemamodel.Database, *catalog.Database)
+		pairings map[string]string
+		message  string
 	}{
 		{
 			name:    "a diff with an oversized name",
 			fixture: longNamedTable,
-			overridePair: func(diff *difftypes.SchemaDiff) {
-				// The comparison fits derived names. A caller can also
-				// supply a diff with its own pairing to the planner.
-				diff.TablesModified[0].ServerNamedChecks["CK__tttttttt__ccccc__4AB81AF0"] =
-					strings.Repeat("t", 90) + "_" + strings.Repeat("c", 50) + "_check"
+			// The comparison fits derived names. A caller can also
+			// supply a diff with its own pairing to the planner.
+			pairings: map[string]string{
+				"CK__tttttttt__ccccc__4AB81AF0": strings.Repeat("t", 90) + "_" + strings.Repeat("c", 50) + "_check",
 			},
 			message: `.*cannot change while CHECK "CK__tttttttt__ccccc__4AB81AF0", which the server named, reads it: ` +
 				`it comes back as "t{90}_c{50}_check", which is longer than the 128 characters SQL Server takes for a constraint; ` +
@@ -874,9 +873,7 @@ func TestColumnTypeChangeUnderAServerNamedCheck_FailurePath(t *testing.T) {
 				catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
 			c.Assert(err, qt.IsNil)
 
-			if test.overridePair != nil {
-				test.overridePair(diff)
-			}
+			maps.Copy(diff.TablesModified[0].ServerNamedChecks, test.pairings)
 			plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 				Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.SQLServer, Capabilities: caps,
 			})

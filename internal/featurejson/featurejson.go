@@ -61,6 +61,16 @@ func Marshal(ctx context.Context, registry schemaext.Registry, representation sc
 	return json.Marshal(wire)
 }
 
+// Encode writes one JSON document through the caller's encoder, using the
+// same feature projection as Marshal. The encoder owns layout and framing.
+func Encode(ctx context.Context, registry schemaext.Registry, representation schemaext.Representation, encoder *json.Encoder, value any) error {
+	wire, err := project(ctx, registry, representation, value)
+	if err != nil {
+		return err
+	}
+	return encoder.Encode(wire)
+}
+
 // MarshalIndent is [Marshal] with the layout of json.MarshalIndent.
 func MarshalIndent(ctx context.Context, registry schemaext.Registry, representation schemaext.Representation, value any, prefix, indent string) ([]byte, error) {
 	wire, err := project(ctx, registry, representation, value)

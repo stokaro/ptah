@@ -1,10 +1,10 @@
 package compare
 
 import (
-	"ptah.run/catalog"
-	"ptah.run/core/difftypes"
 	"slices"
 
+	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"

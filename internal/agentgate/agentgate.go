@@ -544,9 +544,9 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 	var diagnostics []Diagnostic
 	combined := failure.Error()
 	reported := false
-	for _, path := range documents {
+	for _, document := range documents {
 		_, err := schemaload.LoadContext(ctx, schemaload.Options{
-			SchemaFiles: []string{path}, Owners: r.opts.Owners, Dialect: r.opts.Dialect,
+			SchemaFiles: []string{document}, Owners: r.opts.Owners, Dialect: r.opts.Dialect,
 		})
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -559,7 +559,7 @@ func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []
 		if err.Error() == combined {
 			reported = true
 		}
-		name, pathErr := filepath.Rel(root, path)
+		name, pathErr := filepath.Rel(root, document)
 		if pathErr != nil {
 			return nil, pathErr
 		}

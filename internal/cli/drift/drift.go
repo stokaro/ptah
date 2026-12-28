@@ -526,12 +526,9 @@ func shouldFailDrift(highest safety.Severity, severity string) bool {
 func writeReport(ctx context.Context, w io.Writer, format string, report driftReport, codecs schemaext.Registry) error {
 	switch format {
 	case formatJSON:
-		document, err := featurejson.MarshalIndent(ctx, codecs, schemaext.Desired, report, "", "  ")
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(append(document, '\n'))
-		return err
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return featurejson.Encode(ctx, codecs, schemaext.Desired, encoder, report)
 	case formatGitHubActions:
 		return writeGitHubActionsReport(w, report)
 	default:

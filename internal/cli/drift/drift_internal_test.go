@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/cli/internal/schemaops"
+	"ptah.run/internal/featurejson"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -419,4 +420,7 @@ func TestAssessDriftLeavesRolePasswordsInThePlan(t *testing.T) {
 	c.Assert(buf.String(), qt.Contains, `"former"`)
 	c.Assert(buf.String(), qt.Contains, `"existing"`)
 	c.Assert(buf.String(), qt.Not(qt.Contains), role.Password)
+	want, err := featurejson.MarshalIndent(t.Context(), schemaext.Registry{}, schemaext.Desired, report, "", "  ")
+	c.Assert(err, qt.IsNil)
+	c.Assert(buf.String(), qt.Equals, string(want)+"\n")
 }

@@ -511,21 +511,19 @@ func TestStatusDuringAtlasTransactionE2E(t *testing.T) {
 	defer func() { _ = conn.Close(context.Background()) }()
 	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
 	defer cancel()
-	for {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	var blocked bool
+	for !blocked {
 		select {
 		case early := <-runner.done:
 			c.Fatalf("runner ended before the checkpoint: exit %d: %s", early.ExitCode, early.Stderr)
-		default:
+		case <-ticker.C:
 		}
-		var blocked bool
 		err = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
 			WHERE database = (SELECT oid FROM pg_database WHERE datname=current_database())
 			AND locktype = 'advisory' AND NOT granted)`).Scan(&blocked)
 		c.Assert(err, qt.IsNil)
-		if blocked {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 
 	got := runPtah(c, cleanEnv(), args("status")...)
