@@ -57,7 +57,7 @@ func TestGetOrderedCreateStatements_AValuedEnumColumnIsBuiltInline(t *testing.T)
 		},
 		{
 			dialect: platform.SQLite,
-			want:    "CREATE TABLE \"t\" (\n  \"id\" BIGINT NOT NULL PRIMARY KEY,\n  \"s\" TEXT CHECK (s IN ('draft', 'live'))\n);\n",
+			want:    "CREATE TABLE \"t\" (\n  \"id\" BIGINT NOT NULL PRIMARY KEY,\n  \"s\" TEXT CHECK (\"s\" IN ('draft', 'live'))\n);\n",
 		},
 		{
 			dialect: platform.SQLServer,

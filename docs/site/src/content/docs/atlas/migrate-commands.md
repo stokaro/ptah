@@ -1621,7 +1621,7 @@ sources. `env://url` and `env://dev` resolve database URLs, while
 its `migration.format` declares. When `--to` is omitted, `migrate diff` resolves the selected environment's
 `schema.src` through the same typed path, including database-valued defaults.
 In `src` or `schema.src`, `sqlite:file:C:/project/src.db` is a database
-URL, just as on `--to`. A plain path or a `file://` URL still names a
+URL, as on `--to`. A plain path or a `file://` URL still names a
 local schema source.
 An `env://` reference must be the only `--to` value. Mixed source kinds,
 multiple database or migration-directory sources, nested `env://` references,

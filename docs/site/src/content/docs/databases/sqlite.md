@@ -66,7 +66,8 @@ The SQLite renderer and planner support:
   statement that turns either on or off for a table that exists, so a changed
   option rebuilds the table, as below.
 - Enum annotations as `TEXT` columns plus a generated
-  `CHECK (<column> IN (...))` constraint.
+  `CHECK ("column" IN (...))` constraint. Quoting the name makes a
+  column named `Null` refer to the column even inside the check.
 - `CREATE INDEX`, including unique, descending, expression and partial
   indexes, and `DROP INDEX IF EXISTS` / `DROP TABLE IF EXISTS`. SQLite changes
   nothing about an index in place, so an index whose uniqueness, columns, key
@@ -110,7 +111,11 @@ A checkpoint preserves these keys without declaring the names SQLite gives
 their indexes.
 
 A `SERIAL` key is written as `INTEGER PRIMARY KEY`, the rowid, which numbers
-rows without `AUTOINCREMENT`; declare `auto_increment` to get the keyword.
+rows without `AUTOINCREMENT`. To request `auto_increment`, use a primary
+key that renders as `INTEGER`. SQLite requires that exact type name.
+With `auto_increment`, Ptah writes integer types such as `INT`, `BIGINT`
+and `SMALLINT` as `INTEGER`. It refuses a noninteger key such as `TEXT`
+when rendering the table.
 A single-column `INTEGER` primary key on a table with a rowid is the rowid
 alias, and SQLite stores no `NULL` in it whether or not it says `NOT NULL`. The
 two spellings are one table, so a comparison between them plans nothing. Any
@@ -264,7 +269,8 @@ name.
 
 SQLite takes an expression default only in parentheses. SQLite 3.54 answers a
 syntax error to `DEFAULT 1 - 2`, `DEFAULT 1 + 2` and `DEFAULT 'a' || 'b'`, and
-takes `DEFAULT (1 - 2)`. A SQL schema file read with `--dialect sqlite`, or
+takes `DEFAULT (1 - 2)`. When SQLite reports `'a' || 'b'`, Ptah writes
+`DEFAULT ('a' || 'b')`. A single literal stays bare, as in `DEFAULT 'it''s'`. A SQL schema file read with `--dialect sqlite`, or
 applied to a `sqlite://` database, is refused at the operator before anything
 is planned, and the refusal names the parenthesized form, `write DEFAULT (1 -
 2)`. SQLite reports a parenthesized default without its parentheses, and a

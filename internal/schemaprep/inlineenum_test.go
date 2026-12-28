@@ -36,7 +36,7 @@ func TestLowerInlineEnums(t *testing.T) {
 		{
 			name: "sqlite, a backslash, which is a character", dialect: "sqlite",
 			field:    schemamodel.Field{Name: "s", Type: "ENUM", Enum: []string{`e\f`}},
-			wantType: "TEXT", wantCheck: `s IN ('e\f')`,
+			wantType: "TEXT", wantCheck: `"s" IN ('e\f')`,
 		},
 		{
 			name: "mariadb named enum", dialect: "mariadb",
@@ -46,7 +46,7 @@ func TestLowerInlineEnums(t *testing.T) {
 		{
 			name: "sqlite beside its own check", dialect: "sqlite",
 			field:    schemamodel.Field{Name: "s", Type: "ENUM", Enum: []string{"a"}, Check: "s <> ''"},
-			wantType: "TEXT", wantCheck: "(s <> '') AND s IN ('a')",
+			wantType: "TEXT", wantCheck: `(s <> '') AND "s" IN ('a')`,
 		},
 		{
 			name: "sqlserver", dialect: "sqlserver",

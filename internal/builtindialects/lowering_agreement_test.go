@@ -45,7 +45,7 @@ var oldSwitches = map[string]loweringFacts{
 	platform.Oracle:     {InlineEnum: descriptor.InlineEnum{Type: "VARCHAR2(255)", Check: descriptor.InlineEnumCheckQuoted}},
 	platform.ClickHouse: {InlineEnum: descriptor.InlineEnum{Type: descriptor.InlineEnumNumbered}},
 	platform.SQLite: {GeneratedColumnDefault: "VIRTUAL",
-		InlineEnum: descriptor.InlineEnum{Type: "TEXT", Check: descriptor.InlineEnumCheckBare}, ForeignKeysInCreateTable: true},
+		InlineEnum: descriptor.InlineEnum{Type: "TEXT", Check: descriptor.InlineEnumCheckQuoted}, ForeignKeysInCreateTable: true},
 }
 
 // TestDescriptors_LoweringFactsAgreeWithTheOldSwitches pins every built-in
