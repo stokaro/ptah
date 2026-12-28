@@ -265,6 +265,10 @@ func atlasPlanTestPlanApplier(
 		if err != nil {
 			return err
 		}
+		plan, err = plan.ForPlanSession(ctx, runtime, conn.Info())
+		if err != nil {
+			return err
+		}
 		// A plan whose fingerprint cannot be recomputed still runs its own
 		// statements, so the type changes they make are read from them, as
 		// schema apply reads them.
