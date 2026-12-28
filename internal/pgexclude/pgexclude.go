@@ -33,6 +33,9 @@ type Definition struct {
 // inside them. An omitted index method selects btree. Deferral clauses may
 // appear in either order; INITIALLY DEFERRED implies DEFERRABLE.
 func Parse(text string) (*Definition, error) {
+	if strings.Contains(text, "--") {
+		text = lexer.StripLineComments(text, dialectlexer.Options(platform.Postgres))
+	}
 	tokens, err := exclusionTokens(text)
 	if err != nil {
 		return nil, err

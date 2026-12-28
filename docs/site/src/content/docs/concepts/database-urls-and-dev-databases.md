@@ -42,6 +42,12 @@ alias list is on the
 [Database support matrix](../../databases/support-matrix/). A URL with an
 unrecognized scheme fails with `unsupported database dialect`.
 
+A PostgreSQL URL can include the pool settings of a Go application that
+uses pgx. Ptah removes `pool_max_conns`, `pool_min_conns`, `pool_min_idle_conns`,
+`pool_max_conn_lifetime`, `pool_max_conn_idle_time`, `pool_health_check_period`,
+`pool_max_conn_lifetime_jitter` and `pool_ping_timeout` before connecting.
+It preserves the other query parameters byte for byte.
+
 A MySQL or MariaDB server behind a Unix socket takes the Atlas CLI socket
 form, `mysql+unix://user:pass@/run/mysqld/mysqld.sock?database=app`, or
 `mariadb+unix://` and `maria+unix://`: the path is the socket, `database`
@@ -659,6 +665,7 @@ statement, or how Ptah reads the dev database back:
 - `client_min_messages`, `check_function_bodies`, `row_security`,
   `xmloption`, `default_tablespace` and `default_table_access_method`, at any
   value;
+- `default_with_oids` at `false` or `off`, as in dumps from `pg_dump` 11 and older;
 - `search_path` at the empty path `''`, or given back with `DEFAULT` or
   `RESET`;
 - `standard_conforming_strings` at `on`, and `client_encoding`, or

@@ -39,3 +39,23 @@ func SourceText(tokens []Token) string {
 	}
 	return text.String()
 }
+
+// StripLineComments removes line comments from source that a parser slices by
+// byte offset. It keeps line endings, block comments and quoted markers intact.
+// Call it before collecting offsets into the returned text.
+func StripLineComments(text string, options Options) string {
+	scan := NewLexerWithOptions(text, options)
+	var result strings.Builder
+	start := 0
+	for token := scan.NextToken(); token.Type != TokenEOF; token = scan.NextToken() {
+		if token.IsLineComment() {
+			result.WriteString(text[start:token.Start])
+			start = token.End
+		}
+	}
+	if start == 0 {
+		return text
+	}
+	result.WriteString(text[start:])
+	return result.String()
+}

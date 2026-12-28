@@ -123,6 +123,12 @@ func postgresSettingReach(name string, value settingValue) settingReach {
 			return reachSession
 		}
 		return reachNothing
+	case "DEFAULT_WITH_OIDS":
+		// pg_dump through version 11 requests tables without OIDs.
+		if value.known && (value.word == "OFF" || value.word == "FALSE") {
+			return reachSession
+		}
+		return reachTransaction
 	case "STANDARD_CONFORMING_STRINGS":
 		if value.known && (value.word == "ON" || value.word == "TRUE") {
 			return reachSession

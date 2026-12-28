@@ -293,3 +293,23 @@ func qualifiedTableNames(database schemamodel.Database) []string {
 	}
 	return names
 }
+
+func TestReadWith_TemporaryTypeOrRoutine_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		sql, statement, schema, kind string
+	}{
+		{"CREATE FUNCTION pg_temp.f() RETURNS int LANGUAGE sql AS 'select 1';", "CREATE FUNCTION pg_temp.f", "pg_temp", "function"},
+		{"CREATE PROCEDURE pg_temp.p() LANGUAGE sql AS 'select 1';", "CREATE PROCEDURE pg_temp.p", "pg_temp", "procedure"},
+		{"CREATE TYPE pg_temp.mood AS ENUM ('a','b');", "CREATE TYPE pg_temp.mood", "pg_temp", "type"},
+		{"CREATE DOMAIN pg_temp.d AS int;", "CREATE DOMAIN pg_temp.d", "pg_temp", "domain"},
+		{"CREATE TYPE pg_temp.ct AS (a int);", "CREATE TYPE pg_temp.ct", "pg_temp", "composite type"},
+		{"CREATE TYPE pg_temp_3.r AS RANGE (subtype = int4);", "CREATE TYPE pg_temp_3.r", "pg_temp_3", "range type"},
+		{"CREATE MATERIALIZED VIEW pg_temp.mv AS SELECT 1 AS a;", "CREATE MATERIALIZED VIEW pg_temp.mv", "pg_temp", "materialized view"},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := readWithBuiltinOwners(c, "CREATE TABLE t(a int);\n"+test.sql, "postgres")
+			c.Assert(err, qt.ErrorMatches, "line 2, column 1: "+test.statement+", in the temporary schema "+test.schema+": a temporary "+test.kind+" "+temporaryReason)
+		})
+	}
+}

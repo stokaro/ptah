@@ -17,6 +17,7 @@ func TestPartitionSQL_RoundTrip(t *testing.T) {
 		want pgtable.DesiredPartition
 	}{
 		{`PARTITION BY RANGE (tenant, "Mixed.Dot")`, pgtable.DesiredPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Name: "tenant"}, {Name: "Mixed.Dot"}}}},
+		{"LIST ((lower(word) -- fold\n))", pgtable.DesiredPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Expr: "lower(word)"}}}},
 		{`LIST (lower((word)::text))`, pgtable.DesiredPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Expr: "lower((word)::text)"}}}},
 		{`HASH ((id % 4))`, pgtable.DesiredPartition{Type: "HASH", Parts: []pgtable.PartitionPart{{Expr: "id % 4"}}}},
 		{`RANGE (label COLLATE "C" pg_catalog.text_pattern_ops)`, pgtable.DesiredPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Name: "label", Collation: `"C"`, OperatorClass: `"pg_catalog"."text_pattern_ops"`}}}},

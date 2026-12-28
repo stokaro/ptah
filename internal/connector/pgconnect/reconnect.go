@@ -71,7 +71,7 @@ func reconnectCarryingSearchPath(
 }
 
 // removePostgresPoolParams removes the pgx pool parameters from a database URL.
-// pool_max_conns and pool_min_conns configure pgx's own pool and are not
+// These configure pgx's own pool and are not
 // connection parameters, so a standard connection is opened without them. Every
 // other parameter is kept, and kept BYTE FOR BYTE.
 //
@@ -83,12 +83,24 @@ func reconnectCarryingSearchPath(
 // (SQLSTATE 42704). The function removed nothing from that URL and corrupted it
 // anyway, because it re-encoded unconditionally.
 //
-// A URL carrying neither parameter is returned unchanged, so the common path
+// A URL without pool parameters is returned unchanged, so the common path
 // does not re-serialize at all.
 func removePostgresPoolParams(dbURL string) string {
 	return removeQueryParameters(dbURL, func(rawKey string) bool {
 		key, err := url.QueryUnescape(rawKey)
-		return err == nil && (key == "pool_max_conns" || key == "pool_min_conns")
+		if err != nil {
+			return false
+		}
+		// Match pgxpool.ParseConfig in pgx v5.14.1. Other pool_* keys
+		// still go to the server so it can diagnose an unknown setting.
+		switch key {
+		case "pool_max_conns", "pool_min_conns", "pool_min_idle_conns",
+			"pool_max_conn_lifetime", "pool_max_conn_idle_time",
+			"pool_health_check_period", "pool_max_conn_lifetime_jitter", "pool_ping_timeout":
+			return true
+		default:
+			return false
+		}
 	})
 }
 

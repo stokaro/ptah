@@ -487,7 +487,7 @@ func (p *Parser) claimOwnerAlterOperation(table string) (ast.AlterOperation, boo
 // has read it; see [Parser.placeOwnerTables].
 func (p *Parser) claimOwnerStatement() (ast.Node, bool) {
 	statement := &ast.ExtensionStatement{}
-	note := &OwnerStatement{}
+	note := &OwnerStatement{database: p.usedDatabase, searchPath: p.searchPath, unfollowed: p.unfollowed}
 	claimed := p.claimOwnerSyntax(sqlext.Statement, "", func(value sqlext.Value) error {
 		if value.Declined {
 			if p.declinedStatements == nil {
@@ -612,6 +612,11 @@ func (p *Parser) DeclaredIndex(operation *ast.ExtensionAlterOperation) (sqlext.I
 // OwnerStatement is what an owner's statement of a parsed document declares
 // and amends, and the statement as the document writes it.
 type OwnerStatement struct {
+	// Capture the selection at the statement, because a later SET may
+	// change it before the owner declines the claim.
+	database   string
+	unfollowed error
+	searchPath bool
 	// DescribedBy identifies the later claim carrying this statement's model.
 	DescribedBy int
 	// TableReferences must resolve when the schema applies this statement.
@@ -702,9 +707,8 @@ func (p *Parser) parseDocument(ctx context.Context) (*ast.StatementList, error) 
 
 // placeDeclinedStatements reads each statement an owner declined by itself
 // with the shared grammar, as if no pattern had matched it, and puts what it
-// reads where the statement stood. The shared grammar reads a statement
-// without the state the statements before it left, so reading one alone reads
-// it as the whole document would have.
+// reads where the statement stood. A bare name in a declined COMMENT ON
+// TYPE follows the search path in effect at that position.
 func (p *Parser) placeDeclinedStatements(statements *ast.StatementList) error {
 	if len(p.declinedStatements) == 0 {
 		return nil
@@ -719,8 +723,10 @@ func (p *Parser) placeDeclinedStatements(statements *ast.StatementList) error {
 		}
 		// The span ends at the last token before the semicolon, so its text
 		// is one statement without one.
-		read, err := NewParser(claim.Text, WithDialect(p.dialect), WithCapabilities(p.capabilities), WithTimeout(p.timeout),
-			WithSQL(sqlext.None())).parseStatements()
+		sub := NewParser(claim.Text, WithDialect(p.dialect), WithCapabilities(p.capabilities), WithTimeout(p.timeout),
+			WithSQL(sqlext.None()))
+		sub.usedDatabase, sub.searchPath, sub.unfollowed = claim.database, claim.searchPath, claim.unfollowed
+		read, err := sub.parseStatements()
 		if err != nil {
 			// The statement read by itself counts from its own start.
 			return ptaherr.At(claim.offset, sourcepos.Shift(err, claim.offset))

@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaprep"
 )
 
 // attachedIndexes follows what `ALTER INDEX parent ATTACH PARTITION copy`
@@ -132,17 +133,20 @@ func declaredTables(databases []*schemamodel.Database) []schemamodel.Table {
 func (d *Document) settleAttachedPartitions(database *schemamodel.Database) error {
 	databases := declaringDatabases(database, d.base)
 	tables := declaredTables(databases)
-	var fields []schemamodel.Field
-	for _, holder := range databases {
-		fields = append(fields, holder.Fields...)
-	}
+	// A dump repeats the parent's columns for every attached partition.
+	// Compute the inheritance for the document once, only when we need it.
+	var inherited map[string][]schemamodel.Field
 	for _, holder := range databases {
 		settled := make(map[string]bool)
+		var columns map[string][]schemamodel.Field
 		for _, table := range holder.Tables {
 			if _, defined := schemaext.DefiningKind(table.Facets); !defined {
 				continue
 			}
-			own := slices.DeleteFunc(slices.Clone(holder.Fields), func(field schemamodel.Field) bool { return field.StructName != table.StructName })
+			if columns == nil {
+				columns = schemaprep.FieldsByStruct(holder.Fields)
+			}
+			own := columns[table.StructName]
 			if len(own) == 0 {
 				continue
 			}
@@ -150,9 +154,20 @@ func (d *Document) settleAttachedPartitions(database *schemamodel.Database) erro
 			if !found {
 				continue
 			}
-			parent := tables[slices.IndexFunc(tables, func(candidate schemamodel.Table) bool { return candidate.QualifiedName() == parentName })]
-			inherited := slices.DeleteFunc(schemamodel.WithParentColumns(tables, fields), func(field schemamodel.Field) bool { return field.StructName != parent.StructName })
-			if err := samePartitionColumns(table, parent, own, inherited); err != nil {
+			position := slices.IndexFunc(tables, func(candidate schemamodel.Table) bool { return candidate.QualifiedName() == parentName })
+			if position < 0 {
+				return undeclared(fmt.Errorf("%w: partition %s names parent table %s, which this schema does not declare",
+					ErrUnmodeledStatement, table.QualifiedName(), parentName))
+			}
+			parent := tables[position]
+			if inherited == nil {
+				var fields []schemamodel.Field
+				for _, source := range databases {
+					fields = append(fields, source.Fields...)
+				}
+				inherited = schemaprep.FieldsByStruct(schemamodel.WithParentColumns(tables, fields))
+			}
+			if err := samePartitionColumns(table, parent, own, inherited[parent.StructName]); err != nil {
 				return err
 			}
 			settled[table.StructName] = true

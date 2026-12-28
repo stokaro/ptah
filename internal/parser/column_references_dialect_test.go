@@ -163,3 +163,29 @@ func TestParseTableLevelForeignKey_MySQLHappyPath(t *testing.T) {
 	c.Assert(table.Constraints[0].Reference, qt.IsNotNil)
 	c.Assert(table.Constraints[0].Reference.Table, qt.Equals, "parents")
 }
+
+func TestParseColumnReferences_MultipleKeys_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		dialect, clauses, first, second string
+	}{
+		{"postgres", "REFERENCES p(id) REFERENCES q(id)", "", ""},
+		{"sqlite", "REFERENCES p(id) REFERENCES q(id)", "", ""},
+		{"postgres", "CONSTRAINT x REFERENCES p(id) CONSTRAINT y REFERENCES q(id)", "x", "y"},
+	} {
+		t.Run(test.dialect+" "+test.clauses, func(t *testing.T) {
+			c := qt.New(t)
+			result, err := parser.NewParser("CREATE TABLE c (a int "+test.clauses+" DEFERRABLE);", parser.WithDialect(test.dialect)).Parse()
+			c.Assert(err, qt.IsNil)
+			table, ok := result.Statements[0].(*ast.CreateTableNode)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(table.Columns[0].ForeignKey.Table, qt.Equals, "p")
+			c.Assert(table.Columns[0].ForeignKey.Name, qt.Equals, test.first)
+			c.Assert(table.Columns[0].ForeignKey.Deferrable, qt.IsFalse)
+			c.Assert(table.Constraints, qt.HasLen, 1)
+			c.Assert(table.Constraints[0].Name, qt.Equals, test.second)
+			c.Assert(table.Constraints[0].Columns, qt.DeepEquals, []string{"a"})
+			c.Assert(table.Constraints[0].Reference.Table, qt.Equals, "q")
+			c.Assert(table.Constraints[0].Reference.Deferrable, qt.IsTrue)
+		})
+	}
+}

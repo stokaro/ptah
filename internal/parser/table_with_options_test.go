@@ -22,6 +22,11 @@ func TestParser_TableWithOptions_HappyPath(t *testing.T) {
 		want map[string]string
 	}{
 		{
+			name: "bare boolean option",
+			sql:  "CREATE TABLE t (a int) WITH (autovacuum_enabled, fillfactor=80);",
+			want: map[string]string{"autovacuum_enabled": "true", "fillfactor": "80"},
+		},
+		{
 			name: "string literals",
 			sql:  "CREATE TABLE events (id INT8 PRIMARY KEY) WITH (ttl_expire_after = '3 days', ttl_job_cron = '@hourly');",
 			want: map[string]string{"ttl_expire_after": "3 days", "ttl_job_cron": "@hourly"},
@@ -62,4 +67,19 @@ func TestParser_TableWithOptions_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `.*expected a value after 'fillfactor =' in WITH clause`)
 	c.Assert(statements, qt.IsNil)
+}
+
+func TestParser_BareIndexOption_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	statements, err := parser.NewParser("CREATE INDEX i ON t USING gin (a) WITH (fastupdate);", parser.WithDialect(platform.Postgres)).Parse()
+	c.Assert(err, qt.IsNil)
+	index, ok := statements.Statements[0].(*ast.IndexNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(index.StorageParams, qt.DeepEquals, map[string]string{"fastupdate": "true"})
+}
+
+func TestParser_ToastOption_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	_, err := parser.NewParser("CREATE TABLE t (a int) WITH (toast.autovacuum_enabled=false);", parser.WithDialect(platform.Postgres)).Parse()
+	c.Assert(err, qt.ErrorMatches, `line 1, column \d+: .*toast\.autovacuum_enabled.*TOAST.*`)
 }

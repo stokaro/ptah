@@ -319,11 +319,38 @@ func partitionBoundText(text string, tokens []lexer.Token) string {
 }
 
 // PartitionBoundKey encodes a bound for comparison. It folds SQL whitespace and
-// unquoted keyword case and preserves every literal. It performs no database
+// unquoted keyword case and preserves every literal. It ignores order only
+// among the top-level values of a LIST bound. It performs no database
 // normalization, so `'2026-01-01'` and the catalog's `'2026-01-01 00:00:00+00'`
 // produce different keys.
 func PartitionBoundKey(bound string) string {
-	return partitionExpressionKey(bound)
+	tokens, err := partitionBoundTokens(bound)
+	if err != nil || len(tokens) < 6 || !tokens[0].MatchIdentifierValue("FOR") ||
+		!tokens[1].MatchIdentifierValue("VALUES") || !tokens[2].MatchIdentifierValue("IN") {
+		return partitionExpressionKey(bound)
+	}
+	if end, groupErr := partitionBoundGroup(tokens, 3); groupErr != nil || end != len(tokens) {
+		return partitionExpressionKey(bound)
+	}
+	// A comma inside a function call or an array belongs to one value. A
+	// quoted comma is already part of a single token.
+	var keys []string
+	start, depth := tokens[3].End, 0
+	for _, token := range tokens[4 : len(tokens)-1] {
+		switch {
+		case token.MatchOperatorValue("("), token.MatchOperatorValue("["):
+			depth++
+		case token.MatchOperatorValue(")"), token.MatchOperatorValue("]"):
+			depth--
+		case depth == 0 && token.MatchOperatorValue(","):
+			keys = append(keys, partitionExpressionKey(bound[start:token.Start]))
+			start = token.End
+		}
+	}
+	keys = append(keys, partitionExpressionKey(bound[start:tokens[len(tokens)-1].Start]))
+	slices.Sort(keys)
+	// The expression key quotes every literal, so no value contains a raw NUL.
+	return "IN:" + strings.Join(keys, "\x00")
 }
 
 const partitionMemberDefinition = `{"type":"object","required":["parent","bound"],"additionalProperties":false,

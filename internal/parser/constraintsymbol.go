@@ -203,7 +203,7 @@ func (p *Parser) handleSymbolLessColumnConstraint(table *ast.CreateTableNode, co
 	if kind == "CHECK" {
 		return p.handleColumnCheck(table, column, "")
 	}
-	return p.handleReferences(column)
+	return p.handleReferences(table, column, "")
 }
 
 // refuseMySQLColumnConstraint refuses a column constraint written after

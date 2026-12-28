@@ -61,6 +61,17 @@ func applyOwnerStatement(database *schemamodel.Database, document *Document, stm
 		}
 	}
 	for _, object := range note.Objects {
+		if definer, ok := object.Value.(schemaext.TypeDefiner); ok {
+			id := definer.DefinedType(object.Ref).ID
+			name := schemamodel.QualifyTableName(ownerName(id.Schema), ownerName(id.Name))
+			statement := "CREATE TYPE " + name
+			if id.Kind == objectidentity.KindDomain {
+				statement = "CREATE DOMAIN " + name
+			}
+			if err := temporarySchemaRefusal(sourcePlatform, statement, name, string(id.Kind)); err != nil {
+				return true, err
+			}
+		}
 		object.Ref = declaredChild(databases, object.Ref, sourcePlatform)
 		if skipsGuardedRepeat(databases, object) {
 			continue
