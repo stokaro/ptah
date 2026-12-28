@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
@@ -396,4 +397,26 @@ func undecidedRoles(names ...string) schemadiff.Diagnostics {
 		objects = append(objects, object)
 	}
 	return schemadiff.Diagnostics{Common: objects}
+}
+
+func TestAssessDriftLeavesRolePasswordsInThePlan(t *testing.T) {
+	c := qt.New(t)
+	role := schemamodel.Role{Name: "reader", Password: "private-input"}
+	diff := &difftypes.SchemaDiff{
+		RolesAdded:    difftypes.RoleChanges{role},
+		RolesRemoved:  difftypes.RoleChanges{{Name: "former", Password: role.Password}},
+		RolesModified: []difftypes.RoleDiff{{RoleName: "existing", Desired: role, Changes: map[string]string{"login": "false -> true"}}},
+	}
+	report := assessDrift(&schemaops.CompareResult{Diff: diff}, severityAll, true, nil)
+	c.Assert(report.Diff.RolesAdded[0].Password, qt.Equals, "")
+	c.Assert(report.Diff.RolesRemoved[0].Password, qt.Equals, "")
+	c.Assert(report.Diff.RolesModified[0].Desired.Password, qt.Equals, "")
+	c.Assert(diff.RolesAdded[0], qt.DeepEquals, role)
+	c.Assert(diff.RolesModified[0].Desired, qt.DeepEquals, role)
+	var buf bytes.Buffer
+	c.Assert(writeReport(t.Context(), &buf, formatJSON, report, schemaext.Registry{}), qt.IsNil)
+	c.Assert(buf.String(), qt.Contains, `"reader"`)
+	c.Assert(buf.String(), qt.Contains, `"former"`)
+	c.Assert(buf.String(), qt.Contains, `"existing"`)
+	c.Assert(buf.String(), qt.Not(qt.Contains), role.Password)
 }

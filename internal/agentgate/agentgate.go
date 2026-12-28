@@ -439,10 +439,12 @@ func (r *Runner) runSchema(ctx context.Context, scope *agentworkspace.Scope) (Re
 		if ctx.Err() != nil {
 			return Report{}, ctx.Err()
 		}
+		diagnostics, loadErr := r.schemaLoadErrors(ctx, scope.Path(), documents, err)
+		if loadErr != nil {
+			return Report{}, loadErr
+		}
 		return finish([]Result{
-			failure(GateSchemaLoad, []Diagnostic{{
-				Gate: GateSchemaLoad, Severity: SeverityError, Message: err.Error(),
-			}}),
+			failure(GateSchemaLoad, diagnostics),
 			{Gate: GateSchemaValidate, Skipped: true, SkipReason: "the schema did not load"},
 			{Gate: GateSchemaRender, Skipped: true, SkipReason: "the schema did not load"},
 		}), nil
@@ -532,4 +534,34 @@ func isTestFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+// schemaLoadErrors keeps the failure of the combined schema. If one file
+// already blocks that read, check each document separately so the same
+// baseline error cannot hide a new parse failure in a different file.
+// A successful combined load is authoritative for cross-file references.
+func (r *Runner) schemaLoadErrors(ctx context.Context, root string, documents []string, failure error) ([]Diagnostic, error) {
+	diagnostics := []Diagnostic{{Gate: GateSchemaLoad, Severity: SeverityError, Message: failure.Error()}}
+	if len(documents) == 0 {
+		return diagnostics, nil
+	}
+	for _, path := range documents {
+		_, err := schemaload.LoadContext(ctx, schemaload.Options{
+			SchemaFiles: []string{path}, Owners: r.opts.Owners, Dialect: r.opts.Dialect,
+		})
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil || err.Error() == failure.Error() {
+			continue
+		}
+		name, pathErr := filepath.Rel(root, path)
+		if pathErr != nil {
+			return nil, pathErr
+		}
+		diagnostics = append(diagnostics, Diagnostic{
+			Gate: GateSchemaLoad, Severity: SeverityError, Path: filepath.ToSlash(name), Message: err.Error(),
+		})
+	}
+	return diagnostics, nil
 }

@@ -760,3 +760,20 @@ func TestApply_InvalidSchemaDocumentRollsBack(t *testing.T) {
 		})
 	}
 }
+
+func TestApply_MalformedDocumentCannotHideANewError(t *testing.T) {
+	c := qt.New(t)
+	scope := scopeWith(c, map[string]string{"a.yaml": "tables: [", "b.sql": "CREATE TABLE items (id INT);\n"})
+	base := digestOf(c, scope)
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassSchema, ExpectedDigest: base,
+		Changes: []agentpatch.Change{{Path: "b.sql", Operation: agentpatch.Update, Content: "CREATE TABLE broken ("}},
+	})
+	c.Assert(err, qt.IsNil)
+	result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+	c.Assert(err, qt.ErrorIs, agentpatch.ErrGateFailed)
+	c.Assert(result.RolledBack, qt.IsTrue)
+	c.Assert(digestOf(c, scope), qt.Equals, base)
+	c.Assert(result.Introduced, qt.HasLen, 1)
+	c.Assert(result.Introduced[0].Path, qt.Equals, "b.sql")
+}
