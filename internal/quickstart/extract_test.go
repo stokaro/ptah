@@ -222,3 +222,22 @@ func stepNumbered(c *qt.C, found *quickstart.Program, number int) quickstart.Act
 	c.Fatalf("the program has no step %d", number)
 	return quickstart.Action{}
 }
+
+func TestExtractSkillAtlasProject(t *testing.T) {
+	const source = "---\nname: schema\n---\n" +
+		"~~~hcl\nillustration only\n~~~\n\n" +
+		"Save this as `atlas.hcl`.\n\n~~~hcl file\nenv \"local\" {}\n~~~\n" +
+		"~~~console\nptah-compat migrate status --env local\n~~~\n"
+	for _, shell := range quickstart.Shells() {
+		t.Run(string(shell), func(t *testing.T) {
+			c := qt.New(t)
+			page, err := quickstart.ExtractSkill("SKILL.md", []byte(source))
+			c.Assert(err, qt.IsNil)
+			found := program(c, page, shell)
+			c.Assert(found.Actions, qt.HasLen, 2)
+			c.Assert(found.Actions[0].Kind, qt.Equals, quickstart.ActionFile)
+			c.Assert(found.Actions[0].Path, qt.Equals, "atlas.hcl")
+			c.Assert(found.Actions[0].Body, qt.Equals, "env \"local\" {}")
+		})
+	}
+}

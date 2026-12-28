@@ -142,7 +142,9 @@ func scanBlocks(path string, lines []string, from int) ([]entry, error) {
 		if match := fenceOpen.FindStringSubmatch(line); match != nil {
 			end := closingFence(lines, i, match[1])
 			language := strings.ToLower(match[2])
-			if isIllustration(match[3]) {
+			// An HCL block can also be a fragment of a project file. Only
+			// an explicit file block creates the project for later steps.
+			if isIllustration(match[3]) || (language == "hcl" && strings.TrimSpace(match[3]) != "file") {
 				// A page that teaches a command it cannot run here says so on
 				// the fence, and the block keeps its language so a reader still
 				// gets the highlighting.
@@ -281,8 +283,8 @@ func (s *scanner) block(open, end int, language string) error {
 		return s.step(open, PowerShell, body)
 	case "console":
 		return s.neutralStep(open, body)
-	case "sql":
-		return s.file(open, body)
+	case "sql", "hcl":
+		return s.file(open, body, language)
 	case "text":
 		return s.expectation(open, body)
 	default:
@@ -337,13 +339,13 @@ func (s *scanner) step(line int, shell Shell, body string) error {
 	return nil
 }
 
-func (s *scanner) file(line int, body string) error {
+func (s *scanner) file(line int, body, language string) error {
 	path := filePathIn(s.intro())
 	if path == "" {
 		return &ExtractError{
 			Path: s.path, Line: line + 1,
-			Problem: `an sql block names no file: put the path in a code span in the sentence above it, ` +
-				`or label a block that is not written to disk with a language other than "sql"`,
+			Problem: "an " + language + ` block names no file: put the path in a code span in the sentence above it, ` +
+				`or label a block that is not written to disk with a language other than "` + language + `"`,
 		}
 	}
 	s.entries = append(s.entries, entry{kind: ActionFile, line: line + 1, shells: tabShells(s.tabLabel), path: path, body: body})

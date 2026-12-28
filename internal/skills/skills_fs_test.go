@@ -80,7 +80,7 @@ func TestList_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(shipped, qt.HasLen, 1)
 	c.Assert(shipped[0].Name, qt.Equals, "ptah-schema")
-	c.Assert(shipped[0].Description, qt.Matches, `^Change a database schema in a project that uses Ptah\. .*ptah\.sum\.$`)
+	c.Assert(shipped[0].Description, qt.Matches, `^Change a database schema in a project that uses Ptah\. .*ptah\.sum or atlas\.sum\.$`)
 }
 
 func TestParseAgent_HappyPath(t *testing.T) {

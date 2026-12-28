@@ -1,6 +1,6 @@
 ---
 name: ptah-schema
-description: "Change a database schema in a project that uses Ptah. Edit the desired schema (Go structs with //ptah: comments, or SQL, HCL, YAML or DBML schema files), then let Ptah validate it, plan and generate the migration, lint it and apply it to a disposable database. Use it when a task adds, removes or changes tables, columns, indexes, constraints, views or other database objects, and the project has a ptah.yaml, //ptah: comments or a migration directory sealed by ptah.sum."
+description: "Change a database schema in a project that uses Ptah. Edit the desired schema (Go structs with //ptah: comments, or SQL, HCL, YAML or DBML schema files), then follow the project's direct apply, Ptah migration or Atlas migration workflow on a disposable database. Use it when a task adds, removes or changes tables, columns, indexes, constraints, views or other database objects, and the project has a ptah.yaml, //ptah: comments or a migration directory sealed by ptah.sum or atlas.sum."
 ---
 
 # Change a schema with Ptah
@@ -29,15 +29,28 @@ Look for these before you change anything:
   `--root-dir` names, the current directory by default. The comments sit on the
   struct and on its fields; an index comment belongs on a field.
 - Schema files in SQL, HCL, YAML or DBML, passed with `--schema-file`.
-- A migration directory with a `ptah.sum` file in it. Each migration is a pair
-  of files, `<version>_<name>.up.sql` and `<version>_<name>.down.sql`.
+- The migration directory the project selects, if any. Check its checksum file.
 - The database engine. Commands that read no database need `--dialect`, for
   example `postgres`, `mysql`, `sqlite` or `clickhouse`.
 
 If none of these exist, the project does not manage its schema with Ptah. Stop
 and ask before you add it.
 
-## The example these commands use
+## Choose the workflow before running commands
+
+Edit the desired schema in the project's format. Use only the workflow that
+matches the project and the selected environment.
+
+- **`ptah.sum`**. Use the paired migration steps below. Each version has a
+  `<version>_<name>.up.sql` and a `<version>_<name>.down.sql` file.
+- **`atlas.sum`**. Skip the paired migration steps. Follow **Atlas migrations**
+  below. Never generate Ptah pairs or write `ptah.sum` in this directory.
+- **Project file without a migration directory**. Follow **Direct apply**
+  below. Ask the person before starting a migration history.
+- **Both checksum files, or a migration directory with neither**. Stop and
+  ask which workflow and history to use before changing the directory.
+
+## Paired Ptah migrations
 
 The commands below run on a small example, and this skill's own tests run them
 exactly as written: a desired schema in `schema.sql`, migrations in
@@ -45,8 +58,6 @@ exactly as written: a desired schema in `schema.sql`, migrations in
 database `sqlite://dev.db`. In a real project, use its schema sources in place
 of `--schema-file schema.sql`, for example `--root-dir ./models` for Go
 structs, its migration directory, and the database URLs the person gave you.
-
-Two rules about those databases decide whether the migration is right:
 
 - `migrations plan` and `migrations generate` diff the desired schema against
   the database `--db-url` names. That database must hold every migration in the
@@ -67,8 +78,8 @@ CREATE TABLE users (
 );
 ```
 
-A project with no migration directory yet starts its history with a first
-migration, and seals the directory:
+In this empty example the person chose paired migrations. Generate the
+first pair and seal the directory. Skip this setup in an existing project.
 
 ```console
 ptah migrations generate --schema-file schema.sql --db-url sqlite://app.db --migrations-dir ./migrations --name create_users
@@ -163,8 +174,9 @@ Generated migration files for sqlite://app.db:
 ```
 
 Read both new files. The up file must do what the plan showed, and the down
-file must undo it. Then seal the directory again, because every later command
-refuses a directory whose files do not match `ptah.sum`:
+file must undo it. Seal the directory again. Both `ptah migrations lint` and
+`ptah migrations up` refuse files that disagree with `ptah.sum`. A successful
+`status` or `generate` does not verify that checksum.
 
 ```console
 ptah migrations hash --dir ./migrations
@@ -191,8 +203,9 @@ Expected output on standard output:
 No lint findings.
 ```
 
-Fix every error the linter reports in the desired schema, then generate again.
-Pass warnings on to the person with your summary.
+On an error, stop before applying or generating anything else. A second
+migration can hide the rejected pair from `--latest 1`. Follow **Recover
+from a lint error** below. Include warnings in your summary.
 
 ### 6. Apply it to a disposable database, and check for drift
 
@@ -219,6 +232,144 @@ Expected output on standard output:
 
 ```text
 No schema drift detected.
+```
+
+### Recover from a lint error
+
+Only remove the exact version you just generated, with the person's approval.
+If it is shared, applied anywhere, or its status is uncertain, stop and ask.
+Never use `--force`. The database check covers only the database you name.
+
+This example uses the disposable database from step 6. Suppose the proposed
+schema in `rejected.sql` drops the name column.
+
+```sql
+CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL);
+```
+
+```console
+ptah migrations generate --schema-file rejected.sql --db-url sqlite://app.db --migrations-dir ./migrations --name drop_name
+```
+
+```console
+ptah migrations hash --dir ./migrations
+```
+
+Lint refuses the table rebuild with exit code 1.
+
+```console exits=1
+ptah migrations lint --dir ./migrations --dev-url sqlite://dev.db --latest 1
+```
+
+Set `version` to the numeric prefix of the rejected pair. In this example
+there is one such pair. Check that the prefix matches the lint report.
+
+In Bash, use the generated up file.
+
+```bash
+files=(migrations/*_drop_name.up.sql)
+test "${#files[@]}" -eq 1
+version=$(basename "${files[0]}" _drop_name.up.sql)
+```
+
+In PowerShell, read the same prefix.
+
+```powershell
+$files = @(Get-Item migrations/*_drop_name.up.sql)
+if ($files.Count -ne 1) { throw "Expected one rejected pair" }
+$version = $files[0].Name.Split('_')[0]
+```
+
+Remove that version. This rewrites `ptah.sum` and checks the applied state
+on the disposable database.
+
+```console
+ptah migrations rm --version "$version" --migrations-dir ./migrations --db-url sqlite://app.db
+```
+
+```console
+ptah migrations validate --dir ./migrations
+```
+
+Correct the desired schema and repeat steps 2 through 5. Generate only once.
+Check that only the corrected pair is pending before step 6. If the correction
+restores the current schema, as `schema.sql` does here, there is nothing to apply.
+
+```console
+ptah schema drift --schema-file schema.sql --db-url sqlite://app.db
+```
+
+Expected output on standard output:
+
+```text
+No schema drift detected.
+```
+
+## Direct apply
+
+Save a plan for the disposable target. This example uses the desired
+`schema.sql` from step 1 and a separate SQLite database.
+
+```console
+ptah schema plan --schema-file schema.sql --db-url sqlite://direct.db --output plan.json
+```
+
+Review the statements and their risks. Check the saved plan against the
+same target without changing it.
+
+```console
+ptah schema apply --plan plan.json --db-url sqlite://direct.db --dry-run
+```
+
+After approval, run the same command without `--dry-run` and confirm.
+If the target changed, stop and review a fresh plan.
+
+## Atlas migrations
+
+Select the project's `atlas.hcl` environment. Verify its desired source,
+migration directory, disposable target and separate scratch database.
+The scratch database is reset.
+
+This isolated example uses `atlas.hcl`.
+
+```hcl file
+env "local" {
+  url = "sqlite://atlas.db"
+  dev = "sqlite://atlas-dev.db"
+  src = "file://schema.sql"
+  migration {
+    dir = "file://atlas-migrations"
+  }
+}
+```
+
+Generate the change. Review the migration and the updated `atlas.sum`.
+
+```console
+ptah-compat migrate diff create_users --env local
+```
+
+If the diff generated one file, lint it. For multiple files, increase
+`--latest` to cover them all. Stop on any error.
+
+```console
+ptah-compat migrate lint --env local --latest 1
+```
+
+Apply only reviewed migrations to the disposable target.
+
+```console
+ptah-compat migrate apply --env local
+```
+
+```console
+ptah-compat migrate status --env local
+```
+
+Expected output includes, on standard output:
+
+```text
+Migration Status: OK
 ```
 
 ## When Ptah is connected as an MCP server
