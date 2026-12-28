@@ -1511,6 +1511,11 @@ trigger. An object the partition holds for itself is compared as usual: a table
 comment, an index, a trigger, a grant, row security, and a constraint declared with
 `ALTER TABLE`.
 
+In a `LIST` partition, `FOR VALUES IN ('a', 'b')` and `FOR VALUES IN ('b', 'a')`
+compare equal. In `RANGE` bounds, each position belongs to a key column, so
+the order matters. Ptah removes SQL line comments from partition expressions
+and `EXCLUDE` clauses before rendering them. It keeps `--` inside strings.
+
 The reader takes a partition's parent from `pg_inherits` and its bound from
 `pg_get_expr`, which prints values in the server's spelling. Connected comparison
 normalizes a declared bound through a temporary copy of the parent in a rolled-back

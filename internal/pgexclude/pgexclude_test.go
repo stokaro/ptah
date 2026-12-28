@@ -25,6 +25,8 @@ func TestParse_HappyPath(t *testing.T) {
 		{"quoted open in element", `EXCLUDE USING btree (replace(t, '(', '') WITH =)`, pgexclude.Definition{UsingMethod: "btree", Elements: `replace(t, '(', '') WITH =`}},
 		{"quoted identifiers", `EXCLUDE USING btree ("r)" WITH =) WHERE ("r)" > 0)`, pgexclude.Definition{UsingMethod: "btree", Elements: `"r)" WITH =`, WhereCondition: `"r)" > 0`}},
 		{"dollar quoted text", `EXCLUDE USING btree (replace(t, $q$)$q$, '') WITH =)`, pgexclude.Definition{UsingMethod: "btree", Elements: `replace(t, $q$)$q$, '') WITH =`}},
+		{"line comments", "EXCLUDE USING gist (r WITH && -- overlap\n) WHERE (k > 0 -- active\n)", pgexclude.Definition{UsingMethod: "gist", Elements: "r WITH &&", WhereCondition: "k > 0"}},
+		{"quoted comment marker", "EXCLUDE (r WITH =) WHERE (label = '--' -- active\n)", pgexclude.Definition{UsingMethod: "btree", Elements: "r WITH =", WhereCondition: "label = '--'"}},
 		{"comment delimiters", `EXCLUDE /* ) */ USING btree (r /* ( */ WITH =) WHERE (r > 0 /* ) */)`, pgexclude.Definition{UsingMethod: "btree", Elements: `r /* ( */ WITH =`, WhereCondition: `r > 0 /* ) */`}},
 		{"deferrable", "EXCLUDE USING btree (r WITH =) DEFERRABLE", pgexclude.Definition{UsingMethod: "btree", Elements: "r WITH =", Deferrable: true}},
 		{"deferred predicate", "EXCLUDE USING btree (r WITH =) WHERE ((r > 0)) DEFERRABLE INITIALLY DEFERRED", pgexclude.Definition{UsingMethod: "btree", Elements: "r WITH =", WhereCondition: "(r > 0)", Deferrable: true, Initially: "deferred"}},

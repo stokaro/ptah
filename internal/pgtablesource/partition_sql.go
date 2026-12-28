@@ -20,6 +20,9 @@ import (
 // quoted spelling; expression SQL and key modifiers remain separate. Invalid
 // or trailing syntax returns no model and wraps schemaext.ErrInvalidValue.
 func ParsePartitionSQL(text string) (*pgtable.DesiredPartition, error) {
+	if strings.Contains(text, "--") {
+		text = lexer.StripLineComments(text, dialectlexer.Options(platform.Postgres))
+	}
 	tokens, err := partitionTokens(text)
 	if err != nil {
 		return nil, err
