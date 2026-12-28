@@ -69,10 +69,8 @@ func TestMigrateLintStrictIsSilentOnADroppedCheckLive(t *testing.T) {
 }
 
 // TestMigrateLintStrictFailsOnADroppedSchemaLive is the strict policy on DROP
-// SCHEMA: DS101 as an error, in the community binary's wording. The dev
-// database read covers the schema the connection lands in, so the tables of
-// another schema are not counted and the sentence the binary prints for a
-// schema without tables stands for both.
+// SCHEMA. DS101 reports how many tables the drop removes, even outside
+// the default schema. Tables in the default schema do not count.
 func TestMigrateLintStrictFailsOnADroppedSchemaLive(t *testing.T) {
 	tests := []struct {
 		name string
@@ -82,7 +80,12 @@ func TestMigrateLintStrictFailsOnADroppedSchemaLive(t *testing.T) {
 		{
 			name: "a schema holding a table",
 			base: strictDropsBase + "CREATE TABLE s.t (id int);\n",
-			want: `L1: Dropping schema "s"`,
+			want: `L1: Dropping non-empty schema "s" with 1 table`,
+		},
+		{
+			name: "a schema holding two tables",
+			base: strictDropsBase + "CREATE TABLE s.t (id int);\nCREATE TABLE s.u (id int);\n",
+			want: `L1: Dropping non-empty schema "s" with 2 tables`,
 		},
 		{
 			name: "an empty schema",

@@ -541,7 +541,7 @@ func inspectionRule(opts *Options) (*agentpolicy.Rule, error) {
 		return nil, err
 	}
 	if class == agentpolicy.ClassProduction || class == agentpolicy.ClassUnclassified {
-		return nil, fmt.Errorf("--%s cannot grant inspection of a %s database", AllowDatabaseInspectFlag, class)
+		return nil, fmt.Errorf("--%s cannot grant inspection of %s databases", AllowDatabaseInspectFlag, class)
 	}
 	return &agentpolicy.Rule{
 		Capability: agentpolicy.DatabaseInspect,

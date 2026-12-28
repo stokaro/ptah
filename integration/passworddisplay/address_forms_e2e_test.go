@@ -80,7 +80,7 @@ var addressForms = []addressForm{
 // mcpArgs start `ptah mcp` on the address where ADDRESS stands, with database
 // inspection allowed so a tool call connects.
 var mcpArgs = []string{"mcp", "--workspace", ".", "--dialect", "postgres", "--schema-dir", "models", "--migrations-dir", "native",
-	"--allow-database-inspect", "allow", "--database-url", "ADDRESS"}
+	"--database-class", "dev", "--allow-database-inspect", "allow", "--database-url", "ADDRESS"}
 
 // verbs are the commands that name an address, each in the output it can report
 // an error in. ADDRESS stands where the address under test goes.
