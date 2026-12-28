@@ -315,15 +315,15 @@ func storedGrantPatterns(grants []catalog.Grant) grantPatterns {
 	return patterns
 }
 
-func (patterns grantPatterns) take(ref difftypes.GrantRef) string {
-	if len(patterns) == 0 || ref.ObjectType != grantObjectTypeSchema {
+func (p grantPatterns) take(ref difftypes.GrantRef) string {
+	if len(p) == 0 || ref.ObjectType != grantObjectTypeSchema {
 		return ""
 	}
 	key := grantPatternKey{ref.Role, ref.ObjectName, ref.Privilege, ref.WithOption}
-	if _, found := patterns[key]; !found {
+	if _, found := p[key]; !found {
 		return ""
 	}
-	delete(patterns, key)
+	delete(p, key)
 	return ref.ObjectName
 }
 
