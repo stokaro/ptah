@@ -73,7 +73,7 @@ func TestValidateResult_RefusesWhatWouldPoisonTheCorpus(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := embedprovider.ValidateResult(test.result, test.inputs, test.dimension, false)
+			err := embedprovider.ValidateResult(test.result, test.inputs, embedprovider.VectorRequirements{Dimension: test.dimension})
 
 			c.Assert(err, qt.ErrorIs, embedprovider.ErrInvalidResponse)
 			c.Assert(err, qt.ErrorMatches, test.wantMatch)
@@ -110,7 +110,7 @@ func TestValidateResult_AcceptsAnAnswerThatIsRight(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(embedprovider.ValidateResult(test.result, test.inputs, test.dimension, false), qt.IsNil)
+			c.Assert(embedprovider.ValidateResult(test.result, test.inputs, embedprovider.VectorRequirements{Dimension: test.dimension}), qt.IsNil)
 		})
 	}
 }

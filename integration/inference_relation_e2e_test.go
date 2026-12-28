@@ -214,3 +214,64 @@ func inferenceInputHash(c *qt.C, ctx context.Context, address string, spec embed
 	c.Assert(err, qt.IsNil)
 	return spec.SourceInputHash(input.Whole)
 }
+
+// A numeric primary key can change spelling without changing its PostgreSQL
+// equality. The old key's delete and the new key's upsert share a batch.
+func TestInferenceRenamedKeyKeepsItsFreshVectorE2E(t *testing.T) {
+	for _, test := range []struct{ name, target, table string }{
+		{"source columns", "table: articles", "articles"},
+		{"own table", "table: article_vectors\n  layout: own_table", "article_vectors"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			db, address := freshOutboxOwnershipDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_rename")
+			for _, statement := range []string{
+				`CREATE EXTENSION IF NOT EXISTS vector`,
+				`CREATE TABLE articles (id numeric PRIMARY KEY, title text, body text, updated_at text)`,
+				`INSERT INTO articles VALUES (1.0, 'old', 'details', '2026-01-01T00:00:00Z')`,
+			} {
+				_, err := db.ExecContext(ctx, statement)
+				c.Assert(err, qt.IsNil)
+			}
+			endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+			defer endpoint.Close()
+			path := writeSchemaScopedSpec(c, endpoint.URL, "public")
+			body, err := os.ReadFile(path)
+			c.Assert(err, qt.IsNil)
+			body = []byte(strings.Replace(string(body), "table: articles\n  column:", test.target+"\n  column:", 1))
+			c.Assert(os.WriteFile(path, body, 0o600), qt.IsNil)
+			prepareAndBackfill(c, ctx, path, address, cliRunID)
+			_, err = db.ExecContext(ctx, `UPDATE articles SET id = 1.00, title = 'new', updated_at = '2026-01-02T00:00:00Z'`)
+			c.Assert(err, qt.IsNil)
+			runInference(c, ctx, "catchup", "--spec", path, "--db-url", address, "--run-id", cliRunID)
+			var key string
+			c.Assert(db.QueryRowContext(ctx, "SELECT id::text FROM "+test.table+" WHERE embedding IS NOT NULL").Scan(&key), qt.IsNil)
+			c.Assert(key, qt.Equals, "1.00")
+			runInference(c, ctx, "verify", "--spec", path, "--db-url", address, "--run-id", cliRunID)
+		})
+	}
+}
+
+func TestInferenceImplicitOwnedTargetE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	db, address := freshSourceOnlyDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_new_owned")
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+	spec := writeCLISpecOwningItsTable(c, endpoint.URL, ownedTargetTable)
+	omitInferenceSchemas(c, spec)
+	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
+	prepareAndBackfill(c, ctx, spec, address, cliRunID)
+	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
+	runInference(c, ctx, "verify", "--spec", spec, "--db-url", address, "--run-id", cliRunID)
+	digest := planDigestOf(c, ctx, spec, address)
+	runInference(c, ctx, "cutover", "--spec", spec, "--db-url", address, "--run-id", cliRunID,
+		"--approve", digest, "--approver", "an operator")
+	var schema string
+	c.Assert(db.QueryRowContext(ctx, `SELECT target_schema FROM ptah_embedding_pointer WHERE target_table = $1`,
+		ownedTargetTable).Scan(&schema), qt.IsNil)
+	c.Assert(schema, qt.Equals, "public")
+}

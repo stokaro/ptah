@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -57,9 +58,7 @@ func Open(ctx context.Context, dbURL string) (*Backend, error) {
 			delete(config.RuntimeParams, key)
 		}
 	}
-	for name, value := range textSettings {
-		config.RuntimeParams[name] = value
-	}
+	maps.Copy(config.RuntimeParams, textSettings)
 	db := stdlib.OpenDB(*config)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()

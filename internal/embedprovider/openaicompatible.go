@@ -282,7 +282,8 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 	if p.options.RawAnswers {
 		return result, nil
 	}
-	if err := ValidateResult(result, inputs, p.options.Dimension, p.options.Cosine); err != nil {
+	want := VectorRequirements{Dimension: p.options.Dimension, Cosine: p.options.Cosine}
+	if err := ValidateResult(result, inputs, want); err != nil {
 		return Result{}, fmt.Errorf("%s: %w", p.host, err)
 	}
 	return result, nil

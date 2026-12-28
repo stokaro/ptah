@@ -269,7 +269,7 @@ func credentialFrom(profile Profile) string {
 
 // shapeCheck is one vector per input, non-empty, and finite throughout.
 func shapeCheck(result Result, cosine bool) Check {
-	if err := ValidateResult(result, 1, 0, cosine); err != nil {
+	if err := ValidateResult(result, 1, VectorRequirements{Cosine: cosine}); err != nil {
 		return Check{Name: CheckShape, Passed: false, Detail: err.Error()}
 	}
 	return Check{Name: CheckShape, Passed: true,

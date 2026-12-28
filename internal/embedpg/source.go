@@ -232,7 +232,21 @@ func (s *Source) Current(ctx context.Context, keys [][]string) ([]embedgen.Row, 
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("reread %s: %w", s.spec.Source.Table, err)
 	}
-	return page.Rows, page.Versions, nil
+	// A batch can include only the delete side of a key rename. A
+	// native match with a different spelling belongs to another event.
+	requested := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		requested[writeKey(key)] = true
+	}
+	found := page.Rows[:0]
+	versions := page.Versions[:0]
+	for i, row := range page.Rows {
+		if requested[writeKey(row.Key)] {
+			found = append(found, row)
+			versions = append(versions, page.Versions[i])
+		}
+	}
+	return found, versions, nil
 }
 
 // currentQuery renders the reread.

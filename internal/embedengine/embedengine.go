@@ -501,7 +501,8 @@ func (e *Engine) embed(
 			return nil, embedrun.BatchOutcome{}, err
 		}
 		cosine := e.Spec.Target.Metric == embedgen.MetricCosine
-		if err := embedprovider.ValidateResult(answered, len(inputs), e.Spec.Model.ReportedDimension, cosine); err != nil {
+		want := embedprovider.VectorRequirements{Dimension: e.Spec.Model.ReportedDimension, Cosine: cosine}
+		if err := embedprovider.ValidateResult(answered, len(inputs), want); err != nil {
 			return nil, embedrun.BatchOutcome{}, err
 		}
 		result = answered

@@ -373,7 +373,7 @@ func disclosureOf(loaded embedspec.Loaded, rows int64) Disclosure {
 // evidence contract is a decision to take now, not a refusal to meet in an
 // hour.
 func consistencyOf(loaded embedspec.Loaded) string {
-	if !loaded.Source.Mutable {
+	if !loaded.Source.Mutable && !loaded.Mode.RecordsChanges() {
 		return "the source is declared immutable, so no changes have to be accounted for"
 	}
 	switch loaded.Mode {

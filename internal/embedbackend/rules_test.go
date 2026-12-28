@@ -147,3 +147,13 @@ func TestRelation_String(t *testing.T) {
 	c.Assert(embedbackend.Relation{Table: "articles"}.String(), qt.Equals, "articles")
 	c.Assert(embedbackend.Relation{Schema: "app", Table: "articles"}.String(), qt.Equals, "app.articles")
 }
+
+func TestValidatePreparedGeneration_ModeChangeRequiresAnotherTarget(t *testing.T) {
+	c := qt.New(t)
+	registered := preparedGeneration()
+	requested := registered
+	requested.ConsistencyMode = string(embedcatchup.ModeOutbox)
+	err := embedbackend.ValidatePreparedGeneration(registered, requested)
+	c.Assert(err, qt.ErrorIs, embedstore.ErrConflict)
+	c.Assert(err, qt.ErrorMatches, `.*records consistency mode "immutable".*new generation.*separate target.*new run ID.*backfill.*`)
+}

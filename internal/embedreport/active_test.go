@@ -16,7 +16,7 @@ type unreadablePointer struct {
 	err error
 }
 
-func (s unreadablePointer) Pointer(context.Context, string, string) (embedstore.Pointer, error) {
+func (s unreadablePointer) Pointer(_ context.Context, _, _ string) (embedstore.Pointer, error) {
 	return embedstore.Pointer{}, s.err
 }
 

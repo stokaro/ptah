@@ -159,7 +159,7 @@ func planFacts(plan *Plan, inputs Inputs) {
 	}
 
 	switch {
-	case !inputs.SourceMutable:
+	case !inputs.SourceMutable && inputs.ConsistencyMode == "":
 		plan.Facts.Add(InferredFact("run.consistency_mode", "none",
 			"the source is declared immutable, so there is nothing for a consistency mode to catch"))
 	case inputs.ConsistencyMode != "":
@@ -233,7 +233,7 @@ func planSteps(plan *Plan, inputs Inputs) {
 			Summary: create + " for generation " + inputs.Desired,
 		})
 	}
-	if inputs.SourceMutable && inputs.RecordsChanges {
+	if inputs.RecordsChanges {
 		plan.Steps = append(plan.Steps, Step{
 			Phase: "capture", Mutating: true,
 			Summary: fmt.Sprintf("install the %s mechanism and record its starting position",
@@ -243,7 +243,7 @@ func planSteps(plan *Plan, inputs Inputs) {
 	plan.Steps = append(plan.Steps,
 		Step{Phase: "backfill", Mutating: true, Summary: backfillSummary(inputs)},
 	)
-	if inputs.SourceMutable && inputs.RecordsChanges {
+	if inputs.RecordsChanges {
 		plan.Steps = append(plan.Steps, Step{
 			Phase: "catch-up", Mutating: true,
 			Summary: "process every source change recorded after the snapshot began",

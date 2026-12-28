@@ -128,12 +128,19 @@ var (
 	ErrInvalidResponse = errors.New("embedding response failed validation")
 )
 
+// VectorRequirements describes the vector shape and metric a target accepts.
+// A zero Dimension asks only for a nonempty vector during a probe.
+type VectorRequirements struct {
+	Dimension int
+	Cosine    bool
+}
+
 // ValidateResult checks one answer against the request it answers.
 //
 // Every rule here exists because its absence produces a corpus that is wrong
 // rather than a run that fails, and the two are not equally recoverable
 // (stokaro/ptah#2068).
-func ValidateResult(result Result, inputs, dimension int, cosine bool) error {
+func ValidateResult(result Result, inputs int, want VectorRequirements) error {
 	if result.shapeErr != nil {
 		return result.shapeErr
 	}
@@ -145,7 +152,7 @@ func ValidateResult(result Result, inputs, dimension int, cosine bool) error {
 			ErrInvalidResponse, inputs, len(result.Vectors))
 	}
 	for index, vector := range result.Vectors {
-		if err := validateVector(vector, index, dimension, cosine); err != nil {
+		if err := validateVector(vector, index, want); err != nil {
 			return err
 		}
 	}
@@ -153,7 +160,8 @@ func ValidateResult(result Result, inputs, dimension int, cosine bool) error {
 }
 
 // validateVector checks one vector's shape and values.
-func validateVector(vector Vector, index, dimension int, cosine bool) error {
+func validateVector(vector Vector, index int, want VectorRequirements) error {
+	dimension := want.Dimension
 	if dimension > 0 && len(vector) != dimension {
 		return fmt.Errorf("%w: vector %d has %d dimensions and the generation expects %d",
 			ErrInvalidResponse, index, len(vector), dimension)
@@ -174,7 +182,7 @@ func validateVector(vector Vector, index, dimension int, cosine bool) error {
 			return fmt.Errorf("%w: vector %d component %d is infinite", ErrInvalidResponse, index, position)
 		}
 	}
-	if cosine && !nonzero {
+	if want.Cosine && !nonzero {
 		return fmt.Errorf("%w: vector %d is a zero vector, which has no cosine distance", ErrInvalidResponse, index)
 	}
 	return nil

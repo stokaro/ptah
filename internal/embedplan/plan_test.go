@@ -501,3 +501,19 @@ func TestBuildDoesNotRetireTheActiveGenerationInPlace(t *testing.T) {
 	c.Assert(plan.String(), qt.Contains, "target.already_active = true")
 	c.Assert(plan.String(), qt.Not(qt.Contains), "replacing")
 }
+
+func TestBuild_DeclaredOutboxStillNeedsCaptureOnAnImmutableSource(t *testing.T) {
+	c := qt.New(t)
+	inputs := resolved()
+	inputs.SourceMutable = false
+	plan := embedplan.Build(inputs)
+	fact, found := lookupFact(plan.Facts, "run.consistency_mode")
+	c.Assert(found, qt.IsTrue)
+	c.Assert(fact.Value, qt.Equals, "outbox")
+	var phases []string
+	for _, step := range plan.Steps {
+		phases = append(phases, step.Phase)
+	}
+	c.Assert(phases, qt.Contains, "capture")
+	c.Assert(phases, qt.Contains, "catch-up")
+}
