@@ -77,6 +77,9 @@ percent-encoded in a URL. The Go-driver form takes it as written, because that
 driver reads a password up to the last `@` before the last `/`. A URL written with
 such a character raw is refused, and the error says so.
 
+Ptah also masks the password in `user/password@host`, with or without
+`oracle://`. For an Oracle connection, use `oracle://user:password@host/service`.
+
 Ptah never repeats a password. Output, errors and reports show an address with
 its password as `***` and the value of a secret parameter, such as `sslpassword`,
 `authToken` or `TOKEN`, as `redacted`, in every form an engine takes: a URL, a

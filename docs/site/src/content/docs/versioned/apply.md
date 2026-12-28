@@ -1386,7 +1386,9 @@ scripts. `ptah migrations up` supports:
 - `--pre-up-hook` — a shell command that must exit `0` before anything is
   applied (rollback runs have `--pre-down-hook`).
 - `--webhook` — a URL that receives migration metadata and must return
-  HTTP 200 before the run proceeds.
+  HTTP 200 before the run proceeds. Network errors identify the receiver
+  by scheme, host and port. The path and query can contain secrets, so
+  Ptah omits them.
 - `--pg-dump-to` / `--mysqldump-to` — a directory where a backup is written
   before migrations are applied.
 - Revision-table placement (`--migrations-table`, `--migrations-schema`) and
