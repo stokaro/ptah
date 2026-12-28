@@ -89,6 +89,7 @@ func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectCompa
 	}
 	scope := comparisonScope{request: request, semantics: defaultSchemaSemantics(request.Identifiers),
 		excluded: excludedNames(request.Exclusions), needed: neededExtensions(request.DeclaredColumns, request.Required)}
+	scope.resolveReferences(pairs)
 	result := schemaext.ObjectComparisonResult{Complete: true, Desired: request.Desired,
 		Counts: []schemaext.ObjectCount{{Kind: pgextension.ChangeKind}}}
 	for _, pair := range pairs {

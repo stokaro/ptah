@@ -586,7 +586,7 @@ func (p *parser) parseTrigger(block *hclsyntax.Block) error {
 		return p.blockError(block, "trigger %q requires on", name)
 	}
 	body := p.optionalString(block.Body.Attributes["as"])
-	executeFunction, err := p.parseTriggerExecute(block, name)
+	executeFunction, args, err := p.parseTriggerExecute(block, name)
 	if err != nil {
 		return err
 	}
@@ -600,14 +600,15 @@ func (p *parser) parseTrigger(block *hclsyntax.Block) error {
 		return err
 	}
 	p.db.Triggers = append(p.db.Triggers, schemamodel.Trigger{
-		Name:            name,
-		Table:           table,
-		Timing:          eventSpec.timing,
-		Event:           eventSpec.event,
-		ForEach:         firstNonEmpty(p.optionalString(block.Body.Attributes["for"]), p.optionalString(block.Body.Attributes["foreach"])),
-		Body:            body,
-		ExecuteFunction: executeFunction,
-		Comment:         p.optionalString(block.Body.Attributes["comment"]),
+		Name:              name,
+		Table:             table,
+		Timing:            eventSpec.timing,
+		Event:             eventSpec.event,
+		ForEach:           firstNonEmpty(p.optionalString(block.Body.Attributes["for"]), p.optionalString(block.Body.Attributes["foreach"])),
+		Body:              body,
+		ExecuteFunction:   executeFunction,
+		FunctionArguments: args,
+		Comment:           p.optionalString(block.Body.Attributes["comment"]),
 	})
 	return nil
 }
@@ -624,37 +625,47 @@ const triggerExecuteBlock = "execute"
 // an execute block binds the trigger to a function the schema declares
 // separately and several triggers may share. Accepting both on one trigger
 // would describe a routine no server creates (stokaro/ptah#3113).
-func (p *parser) parseTriggerExecute(block *hclsyntax.Block, name string) (string, error) {
+func (p *parser) parseTriggerExecute(block *hclsyntax.Block, name string) (string, []string, error) {
 	var executeBlock *hclsyntax.Block
 	for _, nested := range block.Body.Blocks {
 		if nested.Type != triggerExecuteBlock {
 			continue
 		}
 		if executeBlock != nil {
-			return "", p.blockError(nested, "trigger %q contains multiple execute blocks", name)
+			return "", nil, p.blockError(nested, "trigger %q contains multiple execute blocks", name)
 		}
 		executeBlock = nested
 	}
 	if executeBlock == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if err := p.rejectNestedBlocks(executeBlock, "trigger execute"); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if err := p.rejectUnsupportedAttrs(executeBlock, map[string]bool{"function": true}, "trigger execute"); err != nil {
-		return "", err
+	if err := p.rejectUnsupportedAttrs(executeBlock, map[string]bool{"function": true, "args": true}, "trigger execute"); err != nil {
+		return "", nil, err
 	}
 	attr := executeBlock.Body.Attributes["function"]
 	if attr == nil {
-		return "", p.blockError(executeBlock, "trigger %q execute requires function", name)
+		return "", nil, p.blockError(executeBlock, "trigger %q execute requires function", name)
+	}
+	args, err := p.stringListAttr(executeBlock, "args")
+	if err != nil {
+		return "", nil, err
+	}
+	if function, ok := p.sqlExpression(attr); ok {
+		if strings.TrimSpace(function) == "" {
+			return "", nil, p.blockError(executeBlock, "trigger %q execute function names no function", name)
+		}
+		return strings.TrimSpace(function), args, nil
 	}
 	if function := p.objectRefName(p.rawExpr(attr), "function"); function != "" {
-		return function, nil
+		return function, args, nil
 	}
 	if function := strings.TrimSpace(p.optionalString(attr)); function != "" {
-		return function, nil
+		return function, args, nil
 	}
-	return "", p.blockError(executeBlock, "trigger %q execute function names no function", name)
+	return "", nil, p.blockError(executeBlock, "trigger %q execute function names no function", name)
 }
 
 type triggerEventSpec struct {

@@ -449,3 +449,28 @@ func TestCompareExtensions_CountsWhatItCompares(t *testing.T) {
 		})
 	}
 }
+
+func TestExtensionReferences(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		refs  schemaext.DeclarationReferences
+		drops int
+	}{
+		{name: "domain", refs: schemaext.DeclarationReferences{Types: []string{"extras.my_type"}}},
+		{name: "class", refs: schemaext.DeclarationReferences{OperatorClasses: []string{"my_ops"}}},
+		{name: "function", refs: schemaext.DeclarationReferences{Expressions: []string{`extras."make_id" /* key */ ()`}}},
+		{name: "wrong schema", refs: schemaext.DeclarationReferences{Expressions: []string{"other.make_id()"}}, drops: 1},
+		{name: "literal and comment", refs: schemaext.DeclarationReferences{Expressions: []string{`'make_id()' /* make_id() */`}}, drops: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := comparison(nil, []schemaext.Object{installed("extras", pgextension.ObservedExtension{
+				Schema: "extras", Version: "1.0", Provides: []string{"my_type", "my_ops", "make_id"},
+			})})
+			request.References = test.refs
+			result, err := newRuntime(c).CompareObjects(t.Context(), request)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, test.drops)
+		})
+	}
+}

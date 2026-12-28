@@ -78,6 +78,9 @@ type ObjectComparisonRequest struct {
 	DatabasePath    string
 	Exclusions      []Exclusion
 	DeclaredColumns []DeclaredColumn
+	// References identifies types, expressions and operator classes that
+	// may need an installed extension and the server's install prerequisites.
+	References      DeclarationReferences
 	Required        []objectidentity.ID
 	DeclaredObjects []objectidentity.ID
 	// DeclaredFacets are desired facets, each record its owner and values. A

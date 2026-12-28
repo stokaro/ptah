@@ -58,6 +58,12 @@ type Database struct {
 	// LiteralGrantDatabases reports MySQL partial_revokes, which disables
 	// wildcard matching for database-level grants.
 	LiteralGrantDatabases bool `json:",omitempty"`
+
+	// ExtensionRequirements lists the prerequisites of installable extension
+	// versions on this server. These are planning inputs, separate from the
+	// dependencies the installed extensions hold.
+	ExtensionRequirements []schemaext.ExtensionRequirement `json:"-"`
+
 	// ReservedNames preserves provider-owned storage exclusions during comparison.
 	ReservedNames []ReservedName `json:"reserved_names,omitempty"`
 	// FeatureObjects holds individually named feature objects, including table-owned children.

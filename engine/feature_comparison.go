@@ -213,6 +213,7 @@ func (r *Runtime) prepareFeatureComparisons(ctx context.Context, request schemae
 		DatabasePath:      request.DatabasePath,
 		Exclusions:        request.Exclusions,
 		DeclaredColumns:   request.DeclaredColumns,
+		References:        request.References,
 		Required:          required,
 		DesiredOrigin:     request.DesiredOrigin,
 		CurrentOrigin:     request.CurrentOrigin,

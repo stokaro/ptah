@@ -276,6 +276,10 @@ func (r *Runtime) snapshotComparison(ctx context.Context, request schemaext.Obje
 	}
 	request.Exclusions = slices.Clone(request.Exclusions)
 	request.DeclaredColumns = slices.Clone(request.DeclaredColumns)
+	request.References.Types = slices.Clone(request.References.Types)
+	request.References.Expressions = slices.Clone(request.References.Expressions)
+	request.References.OperatorClasses = slices.Clone(request.References.OperatorClasses)
+	request.References.ExtensionRequirements = slices.Clone(request.References.ExtensionRequirements)
 	request.Required, err = snapshotRequired(request.Required)
 	if err != nil {
 		return schemaext.ObjectComparisonRequest{}, err

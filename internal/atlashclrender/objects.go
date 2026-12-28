@@ -532,8 +532,8 @@ func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 		omit("a disabled trigger cannot be represented in HCL schema output")
 		return
 	}
-	if len(trigger.FunctionArguments) > 0 {
-		omit("trigger function arguments cannot be represented in HCL schema output")
+	if len(trigger.FunctionArguments) > 0 && (trigger.Body != "" || trigger.ExecuteFunction == "") {
+		omit("trigger function arguments require an execute block in HCL schema output")
 		return
 	}
 	if trigger.SQLMode != nil {
@@ -573,6 +573,9 @@ func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 	if trigger.ExecuteFunction != "" {
 		r.line("  execute {")
 		r.stringAttr(2, "function", trigger.ExecuteFunction)
+		if len(trigger.FunctionArguments) > 0 {
+			r.rawAttr(2, "args", stringList(trigger.FunctionArguments))
+		}
 		r.line("  }")
 	} else {
 		r.stringAttr(1, "as", trigger.Body)
