@@ -1036,10 +1036,11 @@ const (
 	// changed view's database.
 	//
 	// It exists because CREATE MATERIALIZED VIEW does so on every ClickHouse
-	// line and MODIFY REFRESH only from 26.11. Measured on 24.10, 25.8, 25.10
+	// line. MODIFY REFRESH needs a separate check. Measured on 24.10, 25.8, 25.10
 	// and 26.3, `MODIFY REFRESH EVERY 2 HOUR DEPENDS ON mv_a` is accepted and
 	// stored as written, no view matches the name, and the view stays in
-	// WaitingForDependencies for good. 26.11.31 and 26.12.6 store
+	// WaitingForDependencies for good. 26.5.7.64 also stores the bare name.
+	// The probes on 26.6.8.7 through 26.12 read
 	// `DEPENDS ON <database>.mv_a`. Without the key, the plan names the
 	// database of the view in the statement.
 	//
@@ -2494,7 +2495,7 @@ var registry = map[Capability]spec{
 		doc: "a stored key, TTL, index, CHECK, column expression, view body, row-policy filter or mutation keeps a quoted name spelled not quoted (not ClickHouse before 26.11)",
 	},
 	RefreshDependencyDatabase: {
-		doc: "ALTER TABLE ... MODIFY REFRESH reads a dependency without a database as a view of the same database (ClickHouse 26.11+)",
+		doc: "ALTER TABLE ... MODIFY REFRESH reads a dependency without a database as a view of the same database (ClickHouse 26.6+)",
 	},
 	CatalogViewDependencies: {
 		doc: "a catalog naming the tables a view reads (MySQL information_schema.VIEW_TABLE_USAGE)",
@@ -4283,7 +4284,7 @@ func buildClickHouse2411() Capabilities {
 		With(NonEquiJoins, true)
 }
 
-// ClickHouse2510 is the preset for ClickHouse 25.10 and above.
+// ClickHouse2510 is the preset for ClickHouse 25.10 through 26.5.
 //
 // It differs from [ClickHouse2411] in [StoredNullSafeComparison] alone.
 // 25.10.7, 26.1.12, 26.3 and 26.11.9 evaluate `<=>`, IS NOT DISTINCT FROM and
@@ -4301,19 +4302,25 @@ func buildClickHouse2510() Capabilities {
 	return ClickHouse2411().With(StoredNullSafeComparison, true)
 }
 
+// ClickHouse266 is the preset for ClickHouse 26.6 through 26.10.
+// MODIFY REFRESH resolves an unqualified dependency in the database
+// of the view. A quoted column named not still loses its quotes.
+func ClickHouse266() Capabilities { return presetClickHouse266() }
+
+var presetClickHouse266 = sync.OnceValue(func() Capabilities {
+	return ClickHouse2510().With(RefreshDependencyDatabase, true)
+})
+
 // ClickHouse2611 is the preset for ClickHouse 26.11 and above.
-//
-// It differs from [ClickHouse2510] in [StoredQuotedNot] and
-// [RefreshDependencyDatabase]. 26.11.9 keeps a quoted not quoted in the
-// definitions it stores and reads them back; 26.10.23 stores it as the bare
-// operator and fails to read the table, so the step is 26.11.
+// It keeps a quoted column named not quoted in stored definitions.
+// ClickHouse 26.10.23 stores the bare operator and fails to read the table.
 func ClickHouse2611() Capabilities { return presetClickHouse2611() }
 
 var presetClickHouse2611 = sync.OnceValue(buildClickHouse2611)
 
 // buildClickHouse2611 builds the [ClickHouse2611] set; the preset builds it once and shares it.
 func buildClickHouse2611() Capabilities {
-	return ClickHouse2510().With(StoredQuotedNot, true).With(RefreshDependencyDatabase, true)
+	return ClickHouse266().With(StoredQuotedNot, true)
 }
 
 // SQLite3 is the preset for SQLite 3.53 and newer, the line Ptah links. SQLite enforces CHECK
@@ -5710,6 +5717,7 @@ func NamedPresets() []NamedPreset {
 		{"ClickHouse24", ClickHouse24()},
 		{"ClickHouse2411", ClickHouse2411()},
 		{"ClickHouse2510", ClickHouse2510()},
+		{"ClickHouse266", ClickHouse266()},
 		{"ClickHouse2611", ClickHouse2611()},
 		{"CockroachDB23", CockroachDB23()},
 		{"CockroachDB25", CockroachDB25()},

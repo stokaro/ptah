@@ -73,7 +73,7 @@ func TestRefreshPlanChangesTheScheduleInPlace(t *testing.T) {
 }
 
 // A dependency without a database is a view beside the changed one. ClickHouse
-// reads it that way from 26.11. An older server stores the name as it is, finds
+// reads it that way from 26.6. An older server stores the name as it is, finds
 // no such view, and never refreshes the changed one again, so there the
 // statement names the database and says so.
 func TestRefreshPlanNamesTheDatabaseOfADependencyWhereTheServerNeedsIt(t *testing.T) {
@@ -86,6 +86,11 @@ func TestRefreshPlanNamesTheDatabaseOfADependencyWhereTheServerNeedsIt(t *testin
 		want      []string
 		wantNotes []string
 	}{
+		{name: "26.5", target: capability.ForServerVersion("clickhouse", "26.5"), dependsOn: []string{"source"},
+			want: []string{"`my-app`.source"}, wantNotes: []string{note}},
+		{name: "26.6", target: capability.ForServerVersion("clickhouse", "26.6"), dependsOn: []string{"source"}, want: []string{"source"}},
+		{name: "26.8", target: capability.ForServerVersion("clickhouse", "26.8"), dependsOn: []string{"source"}, want: []string{"source"}},
+		{name: "26.10", target: capability.ForServerVersion("clickhouse", "26.10"), dependsOn: []string{"source"}, want: []string{"source"}},
 		{name: "26.11", target: capability.ClickHouse2611(), dependsOn: []string{"source"}, want: []string{"source"}},
 		{name: "24.10", target: capability.ClickHouse24(), dependsOn: []string{"source", "other.source"},
 			want: []string{"`my-app`.source", "other.source"}, wantNotes: []string{note}},

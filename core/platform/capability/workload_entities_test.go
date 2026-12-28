@@ -39,6 +39,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"ClickHouse24":   false,
 		"ClickHouse2411": true,
 		"ClickHouse2510": true,
+		"ClickHouse266":  true,
 		"ClickHouse2611": true,
 		"CockroachDB23":  false,
 		"CockroachDB25":  false,

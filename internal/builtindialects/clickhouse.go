@@ -43,7 +43,8 @@ func clickHouse() descriptor.Dialect {
 		// reports VERSION_FULL "ClickHouse 26.7.3.19", which is the server
 		// naming itself. CHECK GRANT and the workload entities arrived in
 		// 24.11, 25.10 is the first release that evaluates the null-safe
-		// comparison in a table's stored expressions, and 26.11 the first that
+		// comparison in a table's stored expressions. MODIFY REFRESH resolves a
+		// dependency without a database from 26.6. The 26.11 line is the first that
 		// keeps a quoted not quoted in a stored definition. A string with no
 		// readable version takes the lower arm: a database-realm cleanup that
 		// the CHECK GRANT key guards is one Ptah would rather decline than run
@@ -62,6 +63,7 @@ func clickHouse() descriptor.Dialect {
 				Steps: []descriptor.VersionStep{
 					{Min: "24.11", Preset: "ClickHouse2411"},
 					{Min: "25.10", Preset: "ClickHouse2510"},
+					{Min: "26.6", Preset: "ClickHouse266"},
 					{Min: "26.11", Preset: "ClickHouse2611"},
 				},
 				Attribution: "measured-lines",

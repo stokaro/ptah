@@ -39,6 +39,7 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"ClickHouse24":   false,
 		"ClickHouse2411": false,
 		"ClickHouse2510": false,
+		"ClickHouse266":  false,
 		"ClickHouse2611": true,
 		"CockroachDB23":  true,
 		"CockroachDB25":  true,
@@ -69,12 +70,13 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 	}
 }
 
-// TestClickHouse2611_DiffersFromClickHouse2510InTwoKeys pins the step: the
-// 26.11 preset is the 25.10 preset with a quoted not kept in a stored
-// expression and the dependency of a MODIFY REFRESH resolved, and nothing else.
-func TestClickHouse2611_DiffersFromClickHouse2510InTwoKeys(t *testing.T) {
+// TestClickHouseRefreshAndQuotedNames keeps the version thresholds separate.
+func TestClickHouseRefreshAndQuotedNames(t *testing.T) {
 	c := qt.New(t)
+	c.Assert(capability.ClickHouse266(), qt.DeepEquals,
+		capability.ClickHouse2510().With(capability.RefreshDependencyDatabase, true))
 	c.Assert(capability.ClickHouse2611(), qt.DeepEquals,
-		capability.ClickHouse2510().With(capability.StoredQuotedNot, true).With(capability.RefreshDependencyDatabase, true))
-	c.Assert(capability.ClickHouse2510().Has(capability.StoredQuotedNot), qt.IsFalse)
+		capability.ClickHouse266().With(capability.StoredQuotedNot, true))
+	c.Assert(capability.ClickHouse2510().Has(capability.RefreshDependencyDatabase), qt.IsFalse)
+	c.Assert(capability.ClickHouse266().Has(capability.StoredQuotedNot), qt.IsFalse)
 }
