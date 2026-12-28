@@ -236,7 +236,7 @@ No schema drift detected.
 
 ### Recover from a lint error
 
-Only remove the exact version you just generated, with the person's approval.
+Get the person's approval and remove only the version you generated.
 If it is shared, applied anywhere, or its status is uncertain, stop and ask.
 Never use `--force`. The database check covers only the database you name.
 
