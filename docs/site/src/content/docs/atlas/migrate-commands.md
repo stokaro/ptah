@@ -3514,6 +3514,9 @@ on `migrate lint`, and `default` on `migrate status`.
 - `.Env`, `.Planned`, `.Reverted`, `.Current`, `.Target`, `.Total`, `.Start`,
   `.End`, and `.Error`.
 
+The version strings in `.Current`, `.Target`, `.Planned` and `.Reverted`
+keep leading zeros from the migration files.
+
 After an interrupted rollback, `.Reverted` lists committed reversals
 followed by the failed migration and its error. If Ptah cannot read the
 remaining history, the report includes that error.

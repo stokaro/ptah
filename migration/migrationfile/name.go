@@ -19,6 +19,8 @@ import (
 // "up"/"down" (cleanup, setup, teardown, ...) is not a migration file.
 var fileNameRe = regexp.MustCompile(`^(\d{10})_(.*)\.(down|up)(\.sql)$`)
 
+var errZeroVersion = errors.New("migration versions start at 1")
+
 type atlasParseMode int
 
 const (
@@ -118,6 +120,7 @@ func ParseFileName(filename string) (*File, error) {
 	// and the direction (NNNN_desc.checkpoint.up.sql). Strip it before applying
 	// the ordinary name regex so existing up/down parsing is untouched, and
 	// remember it on the parsed file.
+	original := filename
 	isCheckpoint, filename := stripCheckpointMarker(filename)
 
 	matches := fileNameRe.FindStringSubmatch(filename)
@@ -132,6 +135,9 @@ func ParseFileName(filename string) (*File, error) {
 	}
 
 	// Check if the name component is empty
+	if version == 0 {
+		return nil, fmt.Errorf("%s: %w", original, errZeroVersion)
+	}
 	if matches[2] == "" {
 		return nil, errors.New("migration name cannot be empty")
 	}

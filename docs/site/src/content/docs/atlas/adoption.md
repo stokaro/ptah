@@ -133,6 +133,19 @@ holds the rows and where, whether the recorded revisions and the migration
 directory name the same migrations, whether the recorded checksums are ones that
 directory accounts for, whether anything is unfinished, whether any row is
 recorded as applied without having run, and who wrote the rows.
+The native layout cannot distinguish a baseline from an executed migration.
+Ptah reports this limit for native rows.
+
+The preflight accepts the Atlas layout when the project already selects it,
+including through the default in `atlas.hcl`. If you move to `ptah.yaml`,
+keep `migration.revision_format` set to `atlas`.
+
+A table named `schema_migrations` can belong to another tool. If it lacks
+the columns Ptah needs, keep the table. To start native history elsewhere,
+set `migration.revisions_table` to an unused name and
+`migration.revision_format` to `ptah`.
+
+For example, a project that has yet to select the Atlas layout can see
 
 ```text
 Database adoption:

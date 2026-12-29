@@ -30,19 +30,19 @@ type marker struct {
 // the region where directives are significant, which no scan of the bodies
 // alone can answer.
 type Marker struct {
-	// Start is the byte offset of the comment's first `-` in the scanned SQL.
+	// Start is the byte offset of the comment marker in the scanned SQL.
 	Start int
 	// Body is the text after the `+ptah` marker, exactly as [Bodies] yields it.
 	Body string
 }
 
-// LineComment is one `--` comment that begins its physical line, which is the
+// LineComment is one line comment that begins its physical line, which is the
 // only shape either directive family accepts as a directive carrier. A trailing
 // comment after a statement is deliberately not one.
 type LineComment struct {
-	// Start is the byte offset of the comment's first `-` in the scanned SQL.
+	// Start is the byte offset of the comment marker in the scanned SQL.
 	Start int
-	// Text is the comment token, beginning with `--`.
+	// Text includes the comment marker.
 	Text string
 }
 
@@ -73,7 +73,7 @@ func Markers(sql string, options lexer.Options) iter.Seq[Marker] {
 	}
 }
 
-// LineComments yields every `--` comment that begins its physical line, in
+// LineComments yields every line comment that begins its physical line, in
 // source order. It is the shared reading of "a line that could carry a
 // directive", so the `+ptah` and `atlas:` families answer the position question
 // against one scan of the file rather than two hand-rolled line loops.
@@ -91,7 +91,7 @@ func lineComments(sql string, lexr *lexer.Lexer) iter.Seq[LineComment] {
 			if tok.Type != lexer.TokenComment {
 				continue
 			}
-			if !strings.HasPrefix(tok.Value, "--") {
+			if !strings.HasPrefix(tok.Value, "--") && !strings.HasPrefix(tok.Value, "#") {
 				continue // block comment: not a directive carrier
 			}
 			if !commentStartsLine(sql, tok.Start) {

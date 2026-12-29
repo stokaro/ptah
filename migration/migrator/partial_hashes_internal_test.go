@@ -6,6 +6,8 @@ package migrator
 // revision UPDATE.
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -185,6 +187,25 @@ func TestSourceStatementCountMatchesTheExecutorSplit(t *testing.T) {
 					len(splitSQLStatementsForDialect(source, dialect)),
 					qt.Commentf("source %q", source),
 				)
+			}
+		})
+	}
+}
+
+// Model the prefix reads before and after each statement of a fresh run.
+// The first read includes splitting and hashing the entire body.
+func BenchmarkMigrationProgressHashes(b *testing.B) {
+	for _, size := range []int{500, 1000, 2000} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			body := migrationsplit.SQL(strings.Repeat("INSERT INTO seed VALUES (1);\n", size))
+			grammar := grammarForDialect("sqlite")
+			b.ReportAllocs()
+			for b.Loop() {
+				cache := new(bodyHashes)
+				for applied := range size {
+					_ = firstHashes(cache.chain(body, grammar), applied)
+					_ = firstHashes(cache.chain(body, grammar), applied+1)
+				}
 			}
 		})
 	}

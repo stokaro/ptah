@@ -3944,6 +3944,10 @@ server's scheduling. Planning reads a declaration without replaying it.
 
 ## The revision table's storage engine
 
+Use `--migrations-schema` to keep migration history in another database.
+Ptah checks the revision table's columns in that database even when the
+connection URL selects a different one.
+
 ClickHouse gives a table no engine unless the statement names one, and whether
 an unnamed one is legal at all is decided by the server's `default_table_engine`
 — whose own default value is `None`. Against such a server the first

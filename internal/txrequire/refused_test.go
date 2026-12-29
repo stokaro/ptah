@@ -19,6 +19,8 @@ func TestAnalyze_AStatementTheEngineRefusesInATransaction(t *testing.T) {
 		sql  string
 		want string
 	}{
+		{sql: "ALTER TABLE p DETACH PARTITION app.part CONCURRENTLY", want: "ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY is refused inside a transaction block"},
+		{sql: "CREATE SUBSCRIPTION sub CONNECTION 'server' PUBLICATION p", want: "CREATE SUBSCRIPTION is refused inside a transaction block"},
 		{sql: "VACUUM base", want: "VACUUM is refused inside a transaction block"},
 		{sql: "vacuum (analyze) base", want: "VACUUM is refused inside a transaction block"},
 		{sql: "VACUUM", want: "VACUUM is refused inside a transaction block"},
@@ -57,6 +59,9 @@ func TestAnalyze_AStatementTheEngineRefusesInATransaction(t *testing.T) {
 func TestAnalyze_AStatementTheEngineRunsInATransaction(t *testing.T) {
 	for _, sql := range []string{
 		"ANALYZE base",
+		"ALTER TABLE p DETACH PARTITION part FINALIZE",
+		"CREATE SUBSCRIPTION sub CONNECTION 'server' PUBLICATION p WITH (connect = false)",
+		"CREATE SUBSCRIPTION sub CONNECTION 'server' PUBLICATION p WITH (create_slot = false)",
 		"REINDEX INDEX base_i",
 		"REINDEX TABLE base",
 		"ALTER DATABASE app SET default_tablespace = fast",
@@ -81,6 +86,7 @@ func TestAnalyze_AnEngineThatStatesNoRefusalIsNotToldOfOne(t *testing.T) {
 		sql     string
 		want    bool
 	}{
+		{dialect: platform.SQLServer, sql: "ALTER DATABASE CURRENT SET RECOVERY SIMPLE", want: true},
 		{dialect: platform.MySQL, sql: "CREATE DATABASE reporting", want: false},
 		{dialect: platform.SQLite, sql: "VACUUM", want: true},
 		{dialect: platform.SQLite, sql: "VACUUM INTO 'backup.db'", want: true},

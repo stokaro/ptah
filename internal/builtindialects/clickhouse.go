@@ -493,7 +493,7 @@ func clickHouseRevisionTable() descriptor.RevisionTable {
 ) ENGINE = ReplacingMergeTree(recorded_at, deleted) ORDER BY tag`,
 		CreateLog:      createLog,
 		CreateApplyLog: createApplyLog,
-		CreateSchema:   createSchema,
+		CreateSchema:   "CREATE DATABASE IF NOT EXISTS {schema}",
 		EngineClause:   " ENGINE = MergeTree",
 		// A Replicated database refuses a MergeTree table with code 56 under
 		// database_replicated_allow_only_replicated_engine, and without it

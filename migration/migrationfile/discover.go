@@ -1,6 +1,7 @@
 package migrationfile
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -133,12 +134,15 @@ type discovered struct {
 
 // classifySQLFiles reads each SQL file name as a Ptah versioned file and, when
 // parseAtlas is not nil, as an Atlas file through it.
-func classifySQLFiles(sqlFiles []string, parseAtlas func(string) (*File, error)) (ptahFiles, atlasFiles []File) {
+func classifySQLFiles(sqlFiles []string, parseAtlas func(string) (*File, error)) (ptahFiles, atlasFiles []File, invalidVersion error) {
 	for _, p := range sqlFiles {
 		base := path.Base(p)
 		if migrationFile, err := ParseFileName(base); err == nil {
 			migrationFile.Path = p
 			ptahFiles = append(ptahFiles, *migrationFile)
+		} else if errors.Is(err, errZeroVersion) && invalidVersion == nil {
+			// Preserve the filename even if other files form a valid history.
+			invalidVersion = err
 		}
 		if parseAtlas == nil {
 			continue
@@ -151,7 +155,7 @@ func classifySQLFiles(sqlFiles []string, parseAtlas func(string) (*File, error))
 			atlasFiles = append(atlasFiles, *migrationFile)
 		}
 	}
-	return ptahFiles, atlasFiles
+	return ptahFiles, atlasFiles, invalidVersion
 }
 
 // discover is the walk behind [Discover], [DiscoverRepeatables] and
@@ -186,7 +190,10 @@ func discover(fsys fs.FS, read Reading, reading rReading) (discovered, error) {
 	if atlasRepeatables {
 		versioned = withoutRepeatableClaims(sqlFiles)
 	}
-	ptahFiles, atlasFiles := classifySQLFiles(versioned, parseAtlas)
+	ptahFiles, atlasFiles, err := classifySQLFiles(versioned, parseAtlas)
+	if err != nil && format != DirFormatAtlas {
+		return discovered{}, err
+	}
 	ptahFiles = append(ptahFiles, nativeFiles...)
 	files := selectFiles(format, ptahFiles, atlasFiles)
 	var repeatables []RepeatableFile

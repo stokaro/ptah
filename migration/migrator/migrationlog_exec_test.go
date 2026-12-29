@@ -2,6 +2,7 @@ package migrator_test
 
 import (
 	"context"
+	"os/user"
 	"path/filepath"
 	"testing"
 
@@ -75,6 +76,11 @@ func TestMigrationLog_RecordsTheActorWithItsProvenance(t *testing.T) {
 // observed one the same way is how a log becomes evidence it cannot support.
 func TestMigrationLog_RecordsTheProcessUserWhenNobodyNamedAnActor(t *testing.T) {
 	c := qt.New(t)
+	account, err := user.Current()
+	c.Assert(err, qt.IsNil)
+	for _, key := range []string{"USER", "USERNAME", "LOGNAME"} {
+		t.Setenv(key, "different-"+account.Username)
+	}
 	ctx := context.Background()
 	conn, err := dbschema.ConnectToDatabase(context.Background(),
 		"sqlite://"+filepath.Join(t.TempDir(), "log.db"))
@@ -90,7 +96,8 @@ func TestMigrationLog_RecordsTheProcessUserWhenNobodyNamedAnActor(t *testing.T) 
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(attempts, qt.HasLen, 1)
-	c.Assert(attempts[0].Start.ActorSource, qt.Not(qt.Equals), migrator.ActorProvided)
+	c.Assert(attempts[0].Start.ActorSource, qt.Equals, migrator.ActorProcessUser)
+	c.Assert(attempts[0].Start.Actor, qt.Equals, account.Username)
 }
 
 // A failed migration leaves its record. Without one, a database that refused a

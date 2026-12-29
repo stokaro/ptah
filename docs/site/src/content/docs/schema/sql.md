@@ -1519,7 +1519,8 @@ layout when its output goes through `split`, so an export reads back as the
 schema it was taken from.
 
 Each path is relative to the file that writes it and must stay inside the entry
-point's directory. An absolute path, a path that climbs out with `..`, a missing
+point's directory. Symbolic links must also resolve inside that directory.
+An absolute path, a path that climbs out with `..`, a missing
 file, one that is not `.sql`, and a cycle are each refused by name.
 
 ## Diff two SQL files locally

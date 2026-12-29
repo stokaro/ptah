@@ -3985,7 +3985,10 @@ PostgreSQL refuses some statements inside a transaction block whatever else
 the block holds: `VACUUM`, `REINDEX ... CONCURRENTLY`, `REINDEX` of a schema, a
 database or the system catalogs, `CREATE DATABASE` and `DROP DATABASE`,
 `ALTER DATABASE ... SET TABLESPACE`, `ALTER SYSTEM`, `CREATE TABLESPACE` and
-`DROP TABLESPACE`, and `DISCARD ALL`. A migration that holds one runs in a file
+`DROP TABLESPACE`, `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY`,
+and `DISCARD ALL`. This also applies to `CREATE SUBSCRIPTION` unless
+`connect = false` or `create_slot = false` prevents slot creation.
+A migration that holds one runs in a file
 marked `-- +ptah no_transaction` (`-- atlas:txmode none` in an Atlas
 directory). In a file the migrator wraps in a transaction, the migrator refuses
 the file before any of its statements runs and names the statement, rather

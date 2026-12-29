@@ -103,8 +103,15 @@ func (indexGuard) ResolveDropped(
 	ctx context.Context,
 	q migratorext.RowsQueryer,
 	ref migratorext.IndexRef,
-) (migratorext.IndexName, bool, error) {
-	return resolveDropped(ctx, q, ref)
+) ([]migratorext.IndexName, error) {
+	if ref.Table != "" {
+		return indexesOnDroppedTarget(ctx, q, ref)
+	}
+	name, found, err := resolveDropped(ctx, q, ref)
+	if err != nil || !found {
+		return nil, err
+	}
+	return []migratorext.IndexName{name}, nil
 }
 
 func (indexGuard) Usable(state migratorext.IndexState) bool {
@@ -204,10 +211,12 @@ func postgresDroppedIndexNames(sqlText string) []migratorext.IndexRef {
 		if i > 0 && tokens[i-1].Type != lexer.TokenSemicolon {
 			continue
 		}
-		if !token.MatchIdentifierValue("DROP") {
-			continue
+		if token.MatchIdentifierValue("DROP") {
+			refs = append(refs, parseDropIndexNames(tokens[i+1:])...)
 		}
-		refs = append(refs, parseDropIndexNames(tokens[i+1:])...)
+		if ref, ok := freedByChange(tokens[i:]); ok {
+			refs = append(refs, ref)
+		}
 	}
 	return refs
 }
@@ -887,7 +896,7 @@ func resolveNamedRelation(
 	state *migratorext.IndexState,
 ) error {
 	query := sqlutil.Rebind(platform.Postgres, `
-		SELECT c.relkind::text,
+		SELECT c.oid::text, c.relkind::text,
 		       COALESCE(tn.nspname, ''),
 		       COALESCE(t.relname, ''),
 		       COALESCE(ix.indisvalid, false),
@@ -912,6 +921,7 @@ func resolveNamedRelation(
 		return nil
 	}
 	if err := rows.Scan(
+		&state.RelationID,
 		&state.RelationKind,
 		&state.IndexedTableSchema,
 		&state.IndexedTable,

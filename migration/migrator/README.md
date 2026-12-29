@@ -91,6 +91,12 @@ provider.Register(migrator.CreateMigrationFromSQL(
 m := migrator.NewMigrator(conn, provider)
 ```
 
+Register each version once, starting at 1 or higher. The registered
+provider sorts migrations by version. A custom provider must return
+non-nil migrations in ascending order. Supply the function for each
+direction you intend to run. Ptah checks the selected migrations before
+it runs the first one.
+
 ### Example Migration Files
 
 **0000000001_create_users_table.up.sql:**

@@ -408,3 +408,14 @@ func TestGuard_ConnectingAccount_FailurePathUserWithAnAtSign(t *testing.T) {
 		})
 	}
 }
+
+func TestGuard_BackslashBeforeNonASCIIAccount(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			guard := boundGuard(c, dialect, utf8Session("dév@%", devRoles))
+			err := guard.Validate("DROP USER 'd\\év'@'%'", replay.Scope{TrustedSQL: true})
+			c.Assert(err, qt.ErrorMatches, refusal(dialect, "DROP USER"+reaches))
+		})
+	}
+}

@@ -46,7 +46,8 @@ func TestProjectAdoptPreflight_ReadsTheDirectoryBesideAtlasHCL(t *testing.T) {
 	stdout, _, err := runInspect(c, "adopt", "--check", "--preflight",
 		"--atlas-config", filepath.Join("deploy", "atlas.hcl"), "--env", "local")
 
-	c.Assert(err, qt.ErrorMatches, "this project's file is native-ready and its database is not.*")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stdout, qt.Contains, "the project reads the Atlas-compatible history")
 	c.Assert(stdout, qt.Contains, "every recorded revision names a migration this directory contains")
 }
 
@@ -67,4 +68,24 @@ func TestProjectAdoptPreflight_RefusesADirectoryOutsideTheProject(t *testing.T) 
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "outside allowed root")
+}
+
+func TestProjectAdoptPreflight_UsesDeclaredAtlasLayout(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	t.Chdir(dir)
+	c.Assert(os.Mkdir("m", 0o750), qt.IsNil)
+	c.Assert(os.WriteFile("m/1_users.sql", []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	up := migrateup.NewMigrateUpCommand()
+	up.SetArgs([]string{"--db-url", "sqlite://app.db", "--migrations-dir", "m", "--dir-format", "atlas", "--revision-format", "atlas"})
+	c.Assert(up.Execute(), qt.IsNil)
+	config := "url: sqlite://app.db\nmigration:\n  dir: m\n  format: atlas\n"
+	c.Assert(os.WriteFile("ptah.yaml", []byte(config), 0o600), qt.IsNil)
+	out, _, err := runInspect(c, "adopt", "--check", "--preflight", "--config", "ptah.yaml")
+	c.Assert(err, qt.ErrorMatches, "this project's file is native-ready and its database is not.*")
+	c.Assert(out, qt.Contains, "set the migration revision format to atlas")
+	c.Assert(os.WriteFile("ptah.yaml", []byte(config+"  revision_format: atlas\n"), 0o600), qt.IsNil)
+	out, _, err = runInspect(c, "adopt", "--check", "--preflight", "--config", "ptah.yaml")
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "the project reads the Atlas-compatible history")
 }

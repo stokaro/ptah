@@ -76,6 +76,9 @@ type Command struct {
 	MaxStdout int
 	MaxStderr int
 	WaitDelay time.Duration
+	// CombineOutput sends both streams to the bounded stderr tail.
+	// Use it for diagnostics whose order matters even on failure.
+	CombineOutput bool
 }
 
 // Result is one successful bounded capture.
@@ -134,6 +137,9 @@ func Run(ctx context.Context, cmd Command) (Result, error) {
 	stderr := &tailBuffer{limit: maxStderr}
 	c.Stdout = stdout
 	c.Stderr = stderr
+	if cmd.CombineOutput {
+		c.Stdout = stderr
+	}
 
 	err := executeCommand(runCtx, c, waitDelay)
 	result := Result{Stdout: bytes.Clone(stdout.Bytes()), Stderr: stderr.String()}

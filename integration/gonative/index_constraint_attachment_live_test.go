@@ -3,6 +3,7 @@
 package gonative_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -130,4 +131,48 @@ func assertIndexConstraintApplied(c *qt.C, db *sql.DB, mig *migrator.Migrator) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.DirtyRevision, qt.IsNil)
 	c.Assert(status.AppliedMigrations, qt.DeepEquals, []int64{1})
+}
+
+func TestPostgreSQLConditionalIndexAcrossTableChanges(t *testing.T) {
+	for _, test := range []struct {
+		name, body, table, index string
+	}{
+		{"rename table", "CREATE INDEX IF NOT EXISTS idx ON %[1]s.members(id); ALTER TABLE %[1]s.members RENAME TO people;", "people", "idx"},
+		{"replace concurrently", "-- +ptah no_transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx ON %[1]s.members(id DESC); DROP INDEX CONCURRENTLY IF EXISTS %[1]s.old; ALTER INDEX %[1]s.idx RENAME TO old;", "members", "old"},
+		{"rename index", "-- +ptah no_transaction\nCREATE INDEX CONCURRENTLY IF NOT EXISTS idx ON %[1]s.members(id); ALTER INDEX %[1]s.idx RENAME TO lookup;", "members", "lookup"},
+		{"free name", "ALTER INDEX %[1]s.old RENAME TO retired; CREATE INDEX IF NOT EXISTS old ON %[1]s.members(id DESC);", "members", "old"},
+		{"rebuild table", "DROP TABLE %[1]s.members; CREATE TABLE %[1]s.members(id int); CREATE INDEX IF NOT EXISTS old ON %[1]s.members(id DESC);", "members", "old"},
+		{"rebuild column", "ALTER TABLE %[1]s.members DROP COLUMN id; ALTER TABLE %[1]s.members ADD COLUMN id bigint; CREATE INDEX IF NOT EXISTS old ON %[1]s.members(id DESC);", "members", "old"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, conn := indexConstraintConnections(c)
+			_, err := db.ExecContext(c.Context(), "CREATE INDEX old ON "+indexConstraintSchema+".members(id)")
+			c.Assert(err, qt.IsNil)
+			mig := indexConstraintMigrator(conn, fmt.Sprintf(test.body, indexConstraintSchema))
+			c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
+			var valid bool
+			err = db.QueryRowContext(c.Context(), "SELECT indisvalid AND indisready FROM pg_index WHERE indrelid=$1::regclass AND indexrelid=$2::regclass",
+				indexConstraintSchema+"."+test.table, indexConstraintSchema+"."+test.index).Scan(&valid)
+			c.Assert(err, qt.IsNil)
+			c.Assert(valid, qt.IsTrue)
+		})
+	}
+}
+
+func TestPostgreSQLConditionalIndexAcrossSchemaMove(t *testing.T) {
+	c := qt.New(t)
+	db, conn := indexConstraintConnections(c)
+	const dest = indexConstraintSchema + "_moved"
+	c.Cleanup(func() {
+		_, err := db.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+dest+" CASCADE")
+		c.Check(err, qt.IsNil)
+	})
+	mig := indexConstraintMigrator(conn, "CREATE SCHEMA "+dest+"; CREATE INDEX IF NOT EXISTS idx ON "+indexConstraintSchema+".members(id); ALTER TABLE "+indexConstraintSchema+".members SET SCHEMA "+dest+";")
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
+	var valid bool
+	err := db.QueryRowContext(c.Context(), "SELECT indisvalid AND indisready FROM pg_index WHERE indrelid=$1::regclass AND indexrelid=$2::regclass",
+		dest+".members", dest+".idx").Scan(&valid)
+	c.Assert(err, qt.IsNil)
+	c.Assert(valid, qt.IsTrue)
 }

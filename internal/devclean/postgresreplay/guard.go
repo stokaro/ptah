@@ -1106,19 +1106,19 @@ func postgresCallArguments(tokens []lexer.Token, open int) [][]lexer.Token {
 }
 
 func selectsIntoPostgresTemporaryObject(tokens []lexer.Token) bool {
-	for index := 0; index+1 < len(tokens); index++ {
-		if replay.NormalizedIdentifier(tokens[index]) != "INTO" {
+	tokens = replay.LeadingCTEExecutableTokens(tokens)
+	if wordAt(tokens, 0) != "SELECT" {
+		return false
+	}
+	for i := range tokens {
+		if wordAt(tokens, i) != "INTO" {
 			continue
 		}
-		targetIndex := index + 1
-		if replay.TokenSequenceAt(tokens, targetIndex, "GLOBAL") ||
-			replay.TokenSequenceAt(tokens, targetIndex, "LOCAL") {
-			targetIndex++
+		at := i + 1
+		if wordAt(tokens, at) == "GLOBAL" || wordAt(tokens, at) == "LOCAL" {
+			at++
 		}
-		if replay.TokenSequenceAt(tokens, targetIndex, "TEMP") ||
-			replay.TokenSequenceAt(tokens, targetIndex, "TEMPORARY") {
-			return true
-		}
+		return wordAt(tokens, at) == "TEMP" || wordAt(tokens, at) == "TEMPORARY"
 	}
 	return false
 }

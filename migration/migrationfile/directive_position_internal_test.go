@@ -554,28 +554,27 @@ func TestDashDashWithNoBoundaryStillEndsTheMySQLHeader(t *testing.T) {
 	}
 }
 
-// TestHashCommentDoesNotWidenTheAtlasHeader keeps the two families apart where
-// widening one of them could have merged them.
-//
-// Atlas reads its file directive from the unbroken run of `--` comments that
-// starts at byte 0, which a `#` line is not. Extending the `+ptah` header past
-// one must therefore leave `-- atlas:txmode` exactly where it was, or ptah would
-// honor a directive the pinned community binary drops.
-func TestHashCommentDoesNotWidenTheAtlasHeader(t *testing.T) {
-	sql := "# generated migration\n-- atlas:txmode none\n\n" + directiveStatement
-
-	for _, dialect := range []string{"", platform.MySQL, platform.ClickHouse} {
-		t.Run("dialect "+dialect, func(t *testing.T) {
+func TestHashCommentInAtlasHeader(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB, platform.ClickHouse} {
+		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
-
-			mode, has, err := parseAtlasFileTxMode("1_x.sql", sql)
-
-			c.Assert(err, qt.IsNil)
-			c.Check(has, qt.IsFalse)
-			c.Check(mode, qt.Equals, FileTxModeUnspecified)
-			c.Check(misplacedLines(MisplacedDirectives(sql, dialect)), qt.DeepEquals, []int{2})
+			for _, header := range []string{"# atlas:txmode none", "# generated migration\n-- atlas:txmode none"} {
+				sql := header + "\n\n" + directiveStatement
+				parsed := ParseFileTxModeForDialect("1_x.sql", sql, dialect)
+				c.Assert(parsed.Err, qt.IsNil)
+				c.Assert(parsed.Mode, qt.Equals, FileTxModeNone)
+				c.Assert(MisplacedDirectives(sql, dialect), qt.HasLen, 0)
+			}
+			c.Assert(MisplacedDirectives(directiveStatement+"\n# atlas:txmode none", dialect), qt.HasLen, 1)
 		})
 	}
+}
+
+func TestHashCommentInAtlasHeader_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	sql := "# atlas:txmode bogus\n\n" + directiveStatement
+	c.Assert(ParseFileTxModeForDialect("1_x.sql", sql, platform.MySQL).Err, qt.ErrorMatches, "unknown txmode .*")
+	c.Assert(ParseFileTxModeForDialect("1_x.sql", sql, platform.Postgres).Mode, qt.Equals, FileTxModeUnspecified)
 }
 
 // TestMalformedHeaderDirectiveKeepsItsOwnDiagnosis proves that the header row
@@ -671,9 +670,9 @@ func TestAtlasHeaderBoundaryMatchesTheParserThatUsesIt(t *testing.T) {
 			c := qt.New(t)
 			sql := placement.Render("-- atlas:txmode none")
 
-			mode, has, err := parseAtlasFileTxMode("1_x.sql", sql)
+			mode, has, err := parseAtlasFileTxMode("1_x.sql", sql, "")
 			c.Assert(err, qt.IsNil)
-			insideBlock := strings.Index(sql, "atlas:txmode") < atlasDirectiveHeaderLength(sql)
+			insideBlock := strings.Index(sql, "atlas:txmode") < atlasDirectiveHeaderLength(sql, "")
 
 			c.Check(has && mode == FileTxModeNone, qt.Equals, insideBlock,
 				qt.Commentf("source:\n%s", sql))

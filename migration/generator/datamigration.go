@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"fmt"
 	"io/fs"
 
 	"ptah.run/migration/migrationfile"
@@ -41,6 +42,9 @@ func writeMigrationPairAuthorized(
 	nameFor func(version int64, description, direction string) string,
 	authorizedMigrationsFS fs.FS,
 ) (upPath, downPath string, err error) {
+	if version < 1 {
+		return "", "", fmt.Errorf("invalid %s version %d: migration versions start at 1", kind, version)
+	}
 	return writeRootedMigrationPair(
 		outputDir,
 		version,
