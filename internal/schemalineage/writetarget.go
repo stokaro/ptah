@@ -20,12 +20,10 @@ type writeTargetRef struct {
 
 // writes renders the target as the rows a caller reports.
 func (t writeTargetRef) writes(routine, kind string) []RoutineWrite {
+	rows := make([]RoutineWrite, 0, max(1, len(t.columns))+len(t.conflict))
 	if len(t.columns) == 0 {
-		return []RoutineWrite{{
-			Table: t.table, ByRoutine: routine, Kind: kind, Statement: t.statement,
-		}}
+		rows = append(rows, RoutineWrite{Table: t.table, ByRoutine: routine, Kind: kind, Statement: t.statement})
 	}
-	rows := make([]RoutineWrite, 0, len(t.columns))
 	for _, column := range t.columns {
 		rows = append(rows, RoutineWrite{
 			Table: t.table, Column: column, ByRoutine: routine, Kind: kind, Statement: t.statement,
@@ -80,18 +78,31 @@ func insertTarget(tokens []lexer.Token) (writeTargetRef, bool) {
 	}
 	target := writeTargetRef{statement: "insert", table: table}
 	rest := tokens[2+next:]
-	if len(rest) == 0 || rest[0].Value != "(" {
-		return target, true
+	if len(rest) > 0 && rest[0].MatchIdentifierValue("as") {
+		if len(rest) < 2 || rest[1].Type != lexer.TokenIdentifier {
+			return writeTargetRef{}, false
+		}
+		rest = rest[2:]
 	}
-	columns, ok := parenthesizedNames(rest)
-	if !ok {
+	if len(rest) == 0 {
 		return writeTargetRef{}, false
 	}
-	target.columns = columns
-	if update := conflictUpdate(rest); update != nil {
-		target.conflict, ok = assignedColumns(update)
+	if rest[0].Value == "(" {
+		columns, ok := parenthesizedNames(rest)
+		if !ok {
+			return writeTargetRef{}, false
+		}
+		target.columns = columns
 	}
-	return target, ok
+	// A whole-table insert can still update specific columns on conflict.
+	if update := conflictUpdate(rest); update != nil {
+		columns, ok := assignedColumns(update)
+		if !ok {
+			return writeTargetRef{}, false
+		}
+		target.conflict = columns
+	}
+	return target, true
 }
 
 // conflictUpdate returns the assignments of an upsert. An UPDATE in a
