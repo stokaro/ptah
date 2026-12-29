@@ -829,6 +829,9 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 	if err := readSchemaDirInto(ctx, names, format, opts, merged, document); err != nil {
 		return nil, err
 	}
+	if err := document.ResolveReferences(opts.Dialect); err != nil {
+		return nil, err
+	}
 	if err := atlashcl.AttachTableSettings(merged, settings); err != nil {
 		return nil, err
 	}
@@ -1058,6 +1061,9 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 				return nil, err
 			}
 		}
+		if err := document.ResolveReferences(opts.Dialect); err != nil {
+			return nil, err
+		}
 		return finalizeSources(merged)
 	})
 }
@@ -1198,6 +1204,7 @@ func readSQLFile(
 		Redeclared:                 redeclarationReporter(ctx, opts.Notices, "schema file "+path),
 		Source:                     "schema file " + path,
 		CheckCrossFileDeclarations: opts.orderedSQL,
+		DeferReferences:            earlier != nil,
 		NameFolding:                opts.NameFolding,
 		TypeNames:                  opts.SQLTypeNames,
 	})

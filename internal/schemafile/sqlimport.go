@@ -257,6 +257,9 @@ func loadSQLFileTree(ctx context.Context, resolved string, opts Options) (*schem
 	if err := loadSQLWithImports(ctx, resolved, opts, merged, reads); err != nil {
 		return nil, err
 	}
+	if err := reads.ResolveReferences(opts.Dialect); err != nil {
+		return nil, err
+	}
 	schemamodel.Finalize(merged)
 	return merged, nil
 }

@@ -230,9 +230,19 @@ func resolveElementColumns(
 	return nil
 }
 
+// ResolveReferences resolves foreign keys deferred by [Options.DeferReferences].
+// Call it after appending the last file to the document's base. A child can
+// precede the file that declares its parent or its parent's primary key.
+func (d *Document) ResolveReferences(dialect string) error {
+	if !d.deferReferences {
+		return nil
+	}
+	return resolveReferencedColumns([]*schemamodel.Database{d.base}, dialect)
+}
+
 // resolveReferencedColumns writes the columns each foreign key references as
-// the referenced table declares them. A table or a column the declarations do
-// not hold keeps its name, and the comparison refuses it.
+// the referenced table declares them. An unresolved explicit reference keeps
+// its spelling for comparison. An implicit reference needs a matching key.
 func resolveReferencedColumns(databases []*schemamodel.Database, sourcePlatform string) error {
 	resolve := func(table string, columns []string) {
 		referenced := resolveTable(databases, table, sourcePlatform)

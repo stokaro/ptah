@@ -94,6 +94,10 @@ type Options struct {
 	// CheckCrossFileDeclarations refuses a second unguarded CREATE of a
 	// table, view or index still held by an earlier file in the document.
 	CheckCrossFileDeclarations bool
+	// DeferReferences lets the caller append all files to the document's
+	// base before calling [Document.ResolveReferences]. A standalone file
+	// always resolves its own references.
+	DeferReferences bool
 	// Source names the document, such as a file path, for a refusal of one of
 	// its `ptah:allow-not-valid` directives to point at; see
 	// [NotValidAllowances].
@@ -257,6 +261,7 @@ func convert(
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
 	document.checkCrossFile = opts.CheckCrossFileDeclarations && document.base != nil
+	document.deferReferences = opts.DeferReferences && document.base != nil
 	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
@@ -327,8 +332,10 @@ func convertStatements(
 	if err := document.settleAttachedPartitions(&database); err != nil {
 		return schemamodel.Database{}, err
 	}
-	if err := resolveReferencedColumns(declaringDatabases(&database, document.base), dialect); err != nil {
-		return schemamodel.Database{}, err
+	if !document.deferReferences {
+		if err := resolveReferencedColumns(declaringDatabases(&database, document.base), dialect); err != nil {
+			return schemamodel.Database{}, err
+		}
 	}
 	document.foldColumnSequences(&database, dialect)
 	if err := document.resolveSequenceGrants(&database, dialect); err != nil {

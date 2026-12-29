@@ -165,6 +165,7 @@ func addLoadClaim(database *schemamodel.Database, claim schemaext.Coverage) erro
 func ConvertScript(ctx context.Context, request sqlext.GrammarRequest, script Converter) (sqlext.GrammarResult, error) {
 	merged := &schemamodel.Database{}
 	document := NewDocument(merged)
+	document.deferReferences = len(request.Files) > 1
 	document.script, document.databasePath = script, request.DatabasePath
 	result := sqlext.GrammarResult{Files: make([]sqlext.FileDeclarations, 0, len(request.Files))}
 	for _, file := range request.Files {
@@ -187,6 +188,9 @@ func ConvertScript(ctx context.Context, request sqlext.GrammarRequest, script Co
 		if err := schemamerge.Append(merged, &database); err != nil {
 			return sqlext.GrammarResult{}, &sqlext.FileError{Path: file.Path, Err: err}
 		}
+	}
+	if err := document.ResolveReferences(request.Target); err != nil {
+		return sqlext.GrammarResult{}, err
 	}
 	result.Database = *merged
 	return result, nil
