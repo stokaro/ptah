@@ -31,7 +31,7 @@ type RoutineRead struct {
 // the same boundary the view half draws: with more than one table in scope an
 // unqualified column cannot be attributed, and attributing it to the wrong one
 // is worse than saying nothing.
-func deriveProceduralReads(routine, kind string, columns map[string][]string, statements []string) []RoutineRead {
+func deriveProceduralReads(routine, kind string, columns columnIndex, statements []string) []RoutineRead {
 	reads := make([]RoutineRead, 0)
 	for _, sql := range statements {
 		reads = append(reads, statementReads(sql, routine, kind, columns)...)
@@ -55,16 +55,21 @@ func readingSQL(statements []routineext.Statement) []string {
 }
 
 // statementReads resolves one statement's reads, or none.
-func statementReads(sql, routine, kind string, columns map[string][]string) []RoutineRead {
-	tokens := tokenize(sql, bodyReading{})
+func statementReads(sql, routine, kind string, columns columnIndex) []RoutineRead {
+	tokens := tokenize(sql, columns.reading)
 	if len(tokens) == 0 {
 		return nil
 	}
-	source, ok := readSource(tokens)
+	source, ok := readSource(tokens, columns.reading)
 	if !ok {
 		return nil
 	}
-	tableColumns, known := columns[lowerName(source.table)]
+	resolved, key, ok := columns.resolve(source.table)
+	if !ok {
+		return nil
+	}
+	source.table = resolved
+	tableColumns, known := columns.fields[key]
 	if !known {
 		return nil
 	}

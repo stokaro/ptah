@@ -349,9 +349,15 @@ usage error exits `2` with one line on stderr. See
 
 ## Limitations
 
+- A source outside the default schema keeps its schema name. Qualify the
+  source when several tables have the same name. A bare name in that case
+  leaves the view undecided.
 - The resolvable shape is a query over a single `FROM` source, with
   output columns named plainly or aliased. Clause reads use the source's
-  declared columns. The shapes in the table above land in `undecided`.
+  declared columns. Commas in expressions, `GROUP BY` and `ORDER BY` do
+  not add sources. `DISTINCT ON` reads its key separately from the result.
+  On SQL Server, `TOP` sets a row count. The shapes in the table above,
+  `MINUS` and `APPLY` land in `undecided`.
 - A routine's body-wide **read** resolves only when the body is one such
   `SELECT`. Inside a procedural body, a read resolves per statement, and only
   where that statement names one table -- which is why every procedural routine
@@ -362,6 +368,10 @@ usage error exits `2` with one line on stderr. See
   above. A statement naming the table alone -- a `DELETE`, a `TRUNCATE`, an
   `INSERT` with no column list -- is reported with no column, which means the
   whole table rather than an unknown column.
+- An insert with a column list also reports the columns assigned in
+  `ON CONFLICT DO UPDATE` or `ON DUPLICATE KEY UPDATE`. An update of
+  multiple tables, an `UPDATE ... FROM` or SQL Server's `SELECT INTO`
+  leaves the write list incomplete.
 - `SET (a, b) = (...)` is not read as a column list. The statement goes
   unresolved instead, because reading the left-hand names as columns would work
   and reading the right-hand tuple as more of them would not.

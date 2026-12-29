@@ -75,7 +75,7 @@ func DeriveRoutines(ctx context.Context, bodies Bodies, db *schemamodel.Database
 	if db == nil {
 		return RoutineResult{}, nil
 	}
-	columns := columnsByTable(db)
+	columns := columnsByTable(db, readingFor(dialect))
 	var procedural []int
 	for i, routine := range db.Functions {
 		if isProcedural(routine, columns) {
@@ -142,7 +142,7 @@ func readBodies(
 // as SQL. Its body is that dialect's procedural language, so it takes the
 // procedural path rather than being asked to be one SELECT
 // (stokaro/ptah#2435 is what makes these reach here at all).
-func isProcedural(routine schemamodel.Function, columns map[string][]string) bool {
+func isProcedural(routine schemamodel.Function, columns columnIndex) bool {
 	if language := strings.ToLower(strings.TrimSpace(routine.Language)); language != "sql" && language != "" {
 		return true
 	}
@@ -156,7 +156,7 @@ func isProcedural(routine schemamodel.Function, columns map[string][]string) boo
 // reading is the owner's reading of a procedural body, nil when the owner read
 // none.
 func deriveRoutine(
-	routine schemamodel.Function, dialect string, columns map[string][]string, reading *routineext.Reading,
+	routine schemamodel.Function, dialect string, columns columnIndex, reading *routineext.Reading,
 ) RoutineResult {
 	kind := routineKind(routine)
 	if isProcedural(routine, columns) {
@@ -203,7 +203,7 @@ func deriveRoutine(
 // entry says which of the two it is: an incomplete write list and unresolved
 // reads, or a complete write list and unresolved reads.
 func deriveProceduralRoutine(
-	routine schemamodel.Function, dialect, kind string, columns map[string][]string, reading *routineext.Reading,
+	routine schemamodel.Function, dialect, kind string, columns columnIndex, reading *routineext.Reading,
 ) RoutineResult {
 	if reading == nil {
 		return RoutineResult{Undecided: []UndecidedRoutine{{
@@ -212,7 +212,7 @@ func deriveProceduralRoutine(
 			Reason:  fmt.Sprintf("no routine-body analysis exists for the %s dialect", dialect),
 		}}}
 	}
-	analysis := analyzeProcedural(routine.Name, kind, *reading)
+	analysis := analyzeProcedural(routine.Name, kind, *reading, columns)
 	result := RoutineResult{Writes: analysis.writes}
 	if analysis.columnReads {
 		result.Reads = deriveProceduralReads(routine.Name, kind, columns, analysis.statements)
@@ -240,8 +240,8 @@ type procedural struct {
 }
 
 // analyzeProcedural analyzes a procedural body from its owner's reading.
-func analyzeProcedural(routine, kind string, reading routineext.Reading) procedural {
-	writes, unresolved := readingWrites(reading.Statements, routine, kind)
+func analyzeProcedural(routine, kind string, reading routineext.Reading, columns columnIndex) procedural {
+	writes, unresolved := readingWrites(reading.Statements, routine, kind, columns)
 	return procedural{writes: writes, unresolved: unresolved, statements: readingSQL(reading.Statements),
 		columnReads: reading.ColumnReads}
 }
@@ -260,8 +260,8 @@ func bodyLanguage(language, dialect string) string {
 
 // isSingleSelectBody reports whether a body is the shape the read path
 // resolves, which is what decides whether a plain-SQL routine is procedural.
-func isSingleSelectBody(body string, columns map[string][]string) bool {
-	return len(deriveView("", body, false, columns, bodyReading{}).Undecided) == 0
+func isSingleSelectBody(body string, columns columnIndex) bool {
+	return len(deriveView("", body, false, columns, columns.reading).Undecided) == 0
 }
 
 // reason states what was resolved and what was not.

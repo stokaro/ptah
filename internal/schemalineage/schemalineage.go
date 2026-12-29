@@ -23,7 +23,9 @@ import (
 	"sort"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tableref"
 )
 
 // Edge is one column-to-column dependency: a base column feeding a view column.
@@ -97,7 +99,7 @@ func deriveForReading(db *schemamodel.Database, reading bodyReading) Result {
 	if db == nil {
 		return Result{}
 	}
-	columns := columnsByTable(db)
+	columns := columnsByTable(db, reading)
 	var result Result
 	for _, view := range db.Views {
 		result.absorb(deriveView(view.Name, view.Body, false, columns, reading))
@@ -140,22 +142,64 @@ func (r *Result) absorb(other Result) {
 	r.Undecided = append(r.Undecided, other.Undecided...)
 }
 
-// columnsByTable indexes the declared columns of every table, which is what
-// lets `SELECT *` resolve to names instead of being abandoned.
-func columnsByTable(db *schemamodel.Database) map[string][]string {
+// columnIndex keeps a qualified key for each table. A bare name resolves
+// only when it names one table. An empty entry marks an ambiguous name.
+type columnIndex struct {
+	fields        map[string][]string
+	bare          map[string]string
+	reading       bodyReading
+	defaultSchema string
+}
+
+func columnsByTable(db *schemamodel.Database, reading bodyReading) columnIndex {
 	byStruct := make(map[string][]string, len(db.Tables))
 	for _, field := range db.Fields {
 		byStruct[field.StructName] = append(byStruct[field.StructName], field.Name)
 	}
-	columns := make(map[string][]string, len(db.Tables))
-	for _, table := range db.Tables {
-		name := strings.ToLower(table.Name)
-		if _, seen := columns[name]; !seen || table.Schema == "" {
-			columns[name] = byStruct[table.StructName]
-		}
-		columns[strings.ToLower(table.QualifiedName())] = byStruct[table.StructName]
+	index := columnIndex{
+		fields:        make(map[string][]string, len(db.Tables)),
+		bare:          make(map[string]string, len(db.Tables)),
+		reading:       reading,
+		defaultSchema: identifier.ForDialect(reading.dialect).DefaultSchema,
 	}
-	return columns
+	for _, table := range db.Tables {
+		name := strings.ToLower(tableref.Canonical("", table.Name))
+		qualified := tableref.Canonical(table.Schema, table.Name)
+		if _, seen := index.bare[name]; seen {
+			index.bare[name] = ""
+		} else {
+			index.bare[name] = qualified
+		}
+		index.fields[strings.ToLower(qualified)] = byStruct[table.StructName]
+	}
+	return index
+}
+
+// resolve preserves explicit names of unknown sources. A view may read
+// another view whose fields are outside the table inventory.
+func (index columnIndex) resolve(name string) (display, key string, ok bool) {
+	key = strings.ToLower(name)
+	part, parsed := tableref.Parse(name)
+	if !parsed || !part.Qualified {
+		if match, known := index.bare[key]; known {
+			if match == "" {
+				return "", "", false
+			}
+			name, key = match, strings.ToLower(match)
+			part, parsed = tableref.Parse(name)
+		}
+	}
+	display = name
+	if parsed && part.Qualified && sameName(part.Schema, index.defaultSchema) {
+		bare := tableref.Canonical("", part.Name)
+		if _, known := index.fields[key]; !known {
+			key = strings.ToLower(bare)
+		}
+		if !index.reading.qualified {
+			display = bare
+		}
+	}
+	return display, key, true
 }
 
 func lowerName(name string) string { return strings.ToLower(unquote(name)) }
