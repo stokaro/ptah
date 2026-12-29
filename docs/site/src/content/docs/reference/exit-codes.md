@@ -41,10 +41,8 @@ ptah migrations status --db-url "$DATABASE_URL" --migrations-dir ./migrations --
 ptah migrations lint --migrations-dir ./migrations --dialect postgres
 ```
 
-For native Ptah commands, do not collapse all non-zero outcomes into the same
-remediation. A `1` means the command successfully found a condition you asked
-it to check; a `2` means the command itself did not complete correctly.
-Atlas-compatible surfaces use `1` for both classes to match Atlas CE.
+In native commands, `1` reports a finding and `2` reports a command failure.
+Atlas CE uses `1` for both.
 
 ## Why a command failed
 
@@ -66,9 +64,9 @@ command prints on standard error, and a `kind` from this list:
 
 | Kind | Meaning | Where to look |
 | --- | --- | --- |
-| `database_unreachable` | The server did not answer. Name resolution, routing or connection failed, or the connection timed out. | The host and port in the URL, name resolution, network policy, and whether the server is running. |
+| `database_unreachable` | The server never answered: the host name did not resolve, the address refused or could not route the connection, or the connection timed out before the server completed it. | The host and port in the URL, name resolution, network policy, and whether the server is running. |
 | `authentication_failed` | The server did not accept the credentials: a wrong password, an unknown or locked role, an expired password, or no host rule that admits the connection. | The user name and password in the URL, and the server's host rules, such as `pg_hba.conf`. |
-| `database_not_found` | The requested database does not exist. | The database name in the URL. |
+| `database_not_found` | The server answered that the database the URL names does not exist. | The database name in the URL. |
 | `permission_denied` | The server accepted the credentials and refused the role access to the database, or the role holds no privilege that shows what the command reads there. | The role's privileges: `CONNECT` on the database on PostgreSQL, a grant on the database on MySQL, and what `missing_privileges` lists. |
 | `tls_failed` | The TLS handshake failed: the certificate did not verify, the server offers no TLS the URL requires, or the server requires TLS the URL did not use. | The URL's TLS parameters, such as `sslmode`, `sslrootcert`, `ssl-ca` or `tls`, and the server's certificate. |
 
