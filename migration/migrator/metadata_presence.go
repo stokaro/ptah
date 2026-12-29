@@ -580,7 +580,7 @@ func mysqlInvokedQualifiedRoutine(tokens []lexer.Token, routines map[string]stru
 		if !named {
 			continue
 		}
-		if _, known := routines[qualifiedCatalogKey(schema, name)]; !known {
+		if _, known := routines[qualifiedCatalogKey(schema, name)]; !known || mysqlRelationReference(tokens, i+2) {
 			continue
 		}
 		return schema + "." + name, true

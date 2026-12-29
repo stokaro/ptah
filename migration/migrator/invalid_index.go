@@ -127,6 +127,11 @@ func postgresIndexIdentityState(state migratorext.IndexState, ref migratorext.In
 }
 
 func samePostgresIndexIdentity(left, right migratorext.IndexState) bool {
+	// A rename frees the name for another conditional create. Each
+	// observed relation must survive, even when both started with that name.
+	if left.RelationID != "" && right.RelationID != "" {
+		return left.RelationID == right.RelationID
+	}
 	return left.TargetFound == right.TargetFound &&
 		left.TargetSchema == right.TargetSchema &&
 		left.TargetTable == right.TargetTable &&

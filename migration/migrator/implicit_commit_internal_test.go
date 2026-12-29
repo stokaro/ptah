@@ -911,10 +911,13 @@ func TestMySQLQualifiedUpsertAssignment(t *testing.T) {
 }
 
 func TestMySQLRoutineNameInTablePosition(t *testing.T) {
-	for _, stmt := range []string{"CREATE TABLE audit (id int)", "INSERT INTO audit (id) VALUES (1)", "INSERT INTO app.audit(id) VALUES (1)"} {
+	for _, stmt := range []string{"CREATE TABLE audit (id int)", "INSERT INTO audit (id) VALUES (1)", "CREATE TABLE app.audit(id int)", "INSERT INTO app.audit(id) VALUES (1)"} {
 		t.Run(stmt, func(t *testing.T) {
 			c := qt.New(t)
-			_, called := mysqlInvokedRoutine(significantSQLTokens(stmt, "mysql"), map[string]struct{}{"audit": {}})
+			tokens := significantSQLTokens(stmt, "mysql")
+			_, qualified := mysqlInvokedQualifiedRoutine(tokens, map[string]struct{}{qualifiedCatalogKey("app", "audit"): {}})
+			c.Assert(qualified, qt.IsFalse)
+			_, called := mysqlInvokedRoutine(tokens, map[string]struct{}{"audit": {}})
 			c.Assert(called, qt.IsFalse)
 		})
 	}
@@ -925,4 +928,16 @@ func TestMySQLRoutineInValues(t *testing.T) {
 	name, called := mysqlInvokedRoutine(significantSQLTokens("INSERT INTO audit(id) VALUES (audit(1))", "mysql"), map[string]struct{}{"audit": {}})
 	c.Assert(called, qt.IsTrue)
 	c.Assert(name, qt.Equals, "audit")
+}
+
+func TestMySQLQualifiedRoutineInExpression(t *testing.T) {
+	for _, stmt := range []string{"SELECT app.audit(1)", "INSERT INTO app.audit(id) VALUES (app.audit(1))"} {
+		t.Run(stmt, func(t *testing.T) {
+			c := qt.New(t)
+			tokens := significantSQLTokens(stmt, "mysql")
+			name, called := mysqlInvokedQualifiedRoutine(tokens, map[string]struct{}{qualifiedCatalogKey("app", "audit"): {}})
+			c.Assert(called, qt.IsTrue)
+			c.Assert(name, qt.Equals, "app.audit")
+		})
+	}
 }

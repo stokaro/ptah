@@ -1429,7 +1429,8 @@ processes. If the command fails, Ptah reports the end of its combined output.
 
 The PostgreSQL backup covers the database. The `pg_dump` hook omits
 connection pool settings and session parameters such as `search_path`.
-It preserves spaces in `options`. A `password` query parameter takes
+It preserves spaces and literal plus signs in `options`. If a parameter
+appears more than once, its last value wins. A `password` query parameter takes
 precedence over the password in the URL's user information. Ptah passes
 the password through `PGPASSWORD` and disables password prompts. The hook
 refuses `sslpassword` because it cannot pass a key passphrase securely.
@@ -1806,7 +1807,12 @@ An earlier `DROP TABLE`, `ALTER TABLE ... DROP COLUMN` or `ALTER INDEX ...
 RENAME TO` can free the name for a new index. After the body, Ptah verifies
 that each conditional create left a usable index. It follows the index through
 a table or index rename or a move to another schema during execution.
-Equal names under different `search_path` values remain distinct checks.
+Each observed index must survive. If a rename frees a name for a second
+conditional create, Ptah checks both indexes. Dropping an observed index
+and creating another with its name fails the check. To replace an old index,
+drop it before creating the new one, or create the replacement under a new
+name, drop the old index and rename the replacement. Equal names under
+different `search_path` values remain distinct checks.
 
 `ALTER TABLE ... ADD CONSTRAINT name UNIQUE USING INDEX index` and
 `PRIMARY KEY USING INDEX index` rename the index to the constraint name.
