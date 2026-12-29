@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
@@ -103,8 +104,9 @@ func clauseExpressions(clauses []lexer.Token) []lexer.Token {
 // bodyReading is how one dialect's view bodies are read.
 type bodyReading struct {
 	// options are the lexer's: the scanner of a dialect that has a lexer of
-	// its own, or the shared lexer's lenient rules.
+	// its own, or the shared lexer configured for the dialect.
 	options lexer.Options
+	fold    identifier.Fold
 	// dialect names the bodies' dialect, whose names sqlident reads.
 	dialect string
 	// paths reports that a FROM source is one identifier holding a table's
@@ -122,8 +124,15 @@ type bodyReading struct {
 func readingFor(dialect string) bodyReading {
 	described, _ := platform.Lookup(dialect)
 	reading := bodyReading{dialect: dialect, paths: sqlident.NamesArePaths(dialect), transactSQL: described.Grammar.Routines.Body == descriptor.RoutineTransactSQL}
-	if options := dialectlexer.Options(dialect); options.Scanner != nil {
+	reading.fold = identifier.ForDialect(dialect).UnquotedFold
+	if reading.fold == "" && described.Comparison.QuotedNamesKeepCase {
+		reading.fold = identifier.FoldLower
+	}
+	if options := dialectlexer.Options(dialect); options.Scanner != nil || reading.fold != "" {
 		reading.options = options
+	}
+	if reading.fold != "" {
+		reading.options.DoubleQuotedNames = true
 	}
 	return reading
 }
@@ -198,13 +207,23 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 	if rest[0].MatchOperatorValue("(") {
 		return sourceRef{}, fmt.Errorf("the FROM clause is a subquery, which this analysis does not resolve")
 	}
-	table, consumed, err := qualifiedName(rest)
+	_, consumed, err := qualifiedName(rest)
 	if err != nil {
 		return sourceRef{}, err
 	}
+	stored := func(token lexer.Token) string {
+		if reading.fold == "" {
+			return unquote(token.Value)
+		}
+		if name := sqlident.UnquoteDoubleQuoted(token.Value); name != token.Value {
+			return name
+		}
+		return reading.fold.Apply(token.Value)
+	}
+	table := stored(rest[consumed-1])
 	source := sourceRef{table: table, alias: table, columnsKey: table}
 	if consumed >= 3 {
-		source.table = tableref.Canonical(unquote(rest[consumed-3].Value), table)
+		source.table = tableref.Canonical(stored(rest[consumed-3]), table)
 		source.columnsKey = source.table
 	}
 	if reading.paths {

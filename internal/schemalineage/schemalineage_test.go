@@ -344,3 +344,24 @@ func TestSourcesKeepTheirSchema(t *testing.T) {
 	c.Assert(readTargets(routines), qt.DeepEquals, []string{"a.t.x:delete"})
 	c.Assert(writeTargets(routines), qt.DeepEquals, []string{"a.t:delete"})
 }
+
+func TestDeriveQualifiedKeepsQuotedSourceNames(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{Schema: "Sales", Name: "t", StructName: "Capital"},
+			{Schema: "sales", Name: "t", StructName: "Lower"},
+		},
+		Fields: []schemamodel.Field{{StructName: "Capital", Name: "x"}, {StructName: "Lower", Name: "y"}},
+		Views: []schemamodel.View{
+			{Name: "v", Body: `SELECT * FROM "Sales".t`},
+			{Name: "w", Body: "SELECT * FROM Sales.T"},
+		},
+	}
+	result := schemalineage.DeriveQualified(db, "postgres")
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+		{FromTable: "Sales.t", FromColumn: "x", ToView: "v", ToColumn: "x"},
+		{FromTable: "sales.t", FromColumn: "y", ToView: "w", ToColumn: "y"},
+	})
+}

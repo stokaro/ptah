@@ -145,10 +145,10 @@ func (r *Result) absorb(other Result) {
 // columnIndex keeps a qualified key for each table. A bare name resolves
 // only when it names one table. An empty entry marks an ambiguous name.
 type columnIndex struct {
-	fields        map[string][]string
-	bare          map[string]string
-	reading       bodyReading
-	defaultSchema string
+	fields  map[string][]string
+	bare    map[string]string
+	reading bodyReading
+	names   identifier.Semantics
 }
 
 func columnsByTable(db *schemamodel.Database, reading bodyReading) columnIndex {
@@ -157,43 +157,52 @@ func columnsByTable(db *schemamodel.Database, reading bodyReading) columnIndex {
 		byStruct[field.StructName] = append(byStruct[field.StructName], field.Name)
 	}
 	index := columnIndex{
-		fields:        make(map[string][]string, len(db.Tables)),
-		bare:          make(map[string]string, len(db.Tables)),
-		reading:       reading,
-		defaultSchema: identifier.ForDialect(reading.dialect).DefaultSchema,
+		fields:  make(map[string][]string, len(db.Tables)),
+		bare:    make(map[string]string, len(db.Tables)),
+		reading: reading,
+		names:   identifier.ForDialect(reading.dialect),
 	}
 	for _, table := range db.Tables {
-		name := strings.ToLower(tableref.Canonical("", table.Name))
+		name := index.key(tableref.Canonical("", table.Name))
 		qualified := tableref.Canonical(table.Schema, table.Name)
 		if _, seen := index.bare[name]; seen {
 			index.bare[name] = ""
 		} else {
 			index.bare[name] = qualified
 		}
-		index.fields[strings.ToLower(qualified)] = byStruct[table.StructName]
+		index.fields[index.key(qualified)] = byStruct[table.StructName]
 	}
 	return index
+}
+
+// key compares stored names. On a target that folds bare identifiers,
+// folding a catalog name again would merge distinct quoted names.
+func (idx columnIndex) key(name string) string {
+	if idx.reading.fold != "" {
+		return name
+	}
+	return strings.ToLower(name)
 }
 
 // resolve preserves explicit names of unknown sources. A view may read
 // another view whose fields are outside the table inventory.
 func (idx columnIndex) resolve(name string) (display, key string, ok bool) {
-	key = strings.ToLower(name)
+	key = idx.key(name)
 	part, parsed := tableref.Parse(name)
 	if !parsed || !part.Qualified {
 		if match, known := idx.bare[key]; known {
 			if match == "" {
 				return "", "", false
 			}
-			name, key = match, strings.ToLower(match)
+			name, key = match, idx.key(match)
 			part, parsed = tableref.Parse(name)
 		}
 	}
 	display = name
-	if parsed && part.Qualified && sameName(part.Schema, idx.defaultSchema) {
+	if parsed && part.Qualified && idx.key(part.Schema) == idx.key(idx.names.DefaultSchema) {
 		bare := tableref.Canonical("", part.Name)
 		if _, known := idx.fields[key]; !known {
-			key = strings.ToLower(bare)
+			key = idx.key(bare)
 		}
 		if !idx.reading.qualified {
 			display = bare
