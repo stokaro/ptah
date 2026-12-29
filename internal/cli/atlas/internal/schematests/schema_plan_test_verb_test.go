@@ -3,6 +3,7 @@ package schematests_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -321,4 +322,14 @@ func TestHCLProjectPlanRefusesBadSelections(t *testing.T) {
 			c.Assert(err.Error(), qt.Contains, tc.want)
 		})
 	}
+}
+
+func TestSchemaPlanTest_ResolvesEachFileBesideItsPlan(t *testing.T) {
+	c := qt.New(t)
+	first := planTestFixture(c, planCaseAddEmail)
+	second := planTestFixture(c, strings.Replace(planCaseAddEmail, `"add_email"`, `"another"`, 1))
+	out, err := runSchemaPlanSubverb(atlas.NewCompatCommand("atlas"), "test", filepath.Join(first, "plan.test.hcl"), second)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, `PASS  case "add_email"`)
+	c.Assert(out, qt.Contains, `PASS  case "another"`)
 }

@@ -107,65 +107,100 @@ func LoadCases(dir string) ([]Case, error) {
 // rather than resolved to an empty string, which is the same fail-closed rule
 // the option itself documents.
 func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption) ([]Case, error) {
+	paths, err := caseDocuments(dir)
+	if err != nil {
+		return nil, err
+	}
+	return loadDocuments(paths, kind, true, options)
+}
+
+// LoadCasePaths reads files and directories in argument order as one run.
+// A directory contributes its test documents in lexical order. An explicit
+// path must name a test document, even when other paths supply cases.
+func LoadCasePaths(paths []string, kind AtlasTestKind, options ...AtlasTestOption) ([]Case, error) {
+	var documents []string
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("read test-case path %s: %w", path, err)
+		}
+		if info.IsDir() {
+			children, err := caseDocuments(path)
+			if err != nil {
+				return nil, err
+			}
+			documents = append(documents, children...)
+			continue
+		}
+		if !info.Mode().IsRegular() || !testDocument(path) {
+			return nil, fmt.Errorf("%s is not a test document. Name a .test.hcl, .yaml or .yml file", path)
+		}
+		documents = append(documents, path)
+	}
+	return loadDocuments(documents, kind, len(paths) == 1, options)
+}
+
+func testDocument(name string) bool {
+	return dbtestfiles.IsYAML(name) || dbtestfiles.IsAtlas(name)
+}
+
+func caseDocuments(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read test-case directory %s: %w", dir, err)
 	}
-
-	names := make([]string, 0, len(entries))
+	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
+		if !entry.IsDir() && testDocument(entry.Name()) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
-		if !dbtestfiles.IsYAML(entry.Name()) && !dbtestfiles.IsAtlas(entry.Name()) {
-			continue
-		}
-		names = append(names, entry.Name())
 	}
-	sort.Strings(names)
+	return paths, nil
+}
 
+func loadDocuments(paths []string, kind AtlasTestKind, shortNames bool, options []AtlasTestOption) ([]Case, error) {
 	var cases []Case
 	var origins []string
-	for _, name := range names {
-		path := filepath.Join(dir, name)
-		data, err := os.ReadFile(path)
+	for _, path := range paths {
+		name := path
+		if shortNames {
+			name = filepath.Base(path)
+		}
+		parsed, err := readDocument(path, name, kind, options)
 		if err != nil {
-			return nil, fmt.Errorf("read test-case file %s: %w", path, err)
+			return nil, err
 		}
-		var parsed []Case
-		if dbtestfiles.IsAtlas(name) {
-			// The directory is supplied explicitly: `name` is the basename,
-			// because that is what a diagnostic should print, and deriving the
-			// read directory from it resolved `file()` against the process's
-			// working directory instead of the suite's.
-			parsed, err = ParseAtlasTestCases(
-				data, name, kind, append([]AtlasTestOption{WithAtlasTestDir(dir)}, options...)...)
-		} else {
-			parsed, err = ParseCases(data)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		cases = append(cases, parsed...)
-		for range parsed {
+		for i := range parsed {
+			if kind == AtlasTestKindPlan {
+				if parsed[i].Atlas == nil {
+					parsed[i].Atlas = &AtlasBindings{}
+				}
+				parsed[i].Atlas.dir = filepath.Dir(path)
+			}
 			origins = append(origins, name)
 		}
+		cases = append(cases, parsed...)
 	}
-	// Checked over the post-filter set, which makes directory validity depend on
-	// kind. One directory holding `a.yaml: dup` and `b.test.hcl: test "migrate"
-	// "dup"` loads clean for schema and is rejected for migrate:
-	//
-	//	LoadCasesOfKind(dir, AtlasTestKindSchema)  -> err=<nil>, 1 case
-	//	LoadCasesOfKind(dir, AtlasTestKindMigrate) -> duplicate test case "dup" in a.yaml and b.test.hcl
-	//
-	// That asymmetry is the point rather than an oversight. ParseAtlasTestCases
-	// drops the blocks of the other kind, so a schema run never loads the
-	// migrate case: --run selects one case, the report shows one row, and there
-	// is nothing to disambiguate. The migrate run does load both and is exactly
-	// the ambiguity this check exists to reject. Both directions are pinned by
-	// tests. Emitted unwrapped for the reason given in LoadCases.
+	// A name can occur in two kinds. Check only the cases that will run.
 	if err := validateUniqueCaseNames(cases, origins); err != nil {
 		return nil, err
 	}
 	return cases, nil
+}
+
+func readDocument(path, name string, kind AtlasTestKind, options []AtlasTestOption) ([]Case, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read test-case file %s: %w", path, err)
+	}
+	var parsed []Case
+	if dbtestfiles.IsAtlas(path) {
+		parsed, err = ParseAtlasTestCases(data, name, kind, append([]AtlasTestOption{WithAtlasTestDir(filepath.Dir(path))}, options...)...)
+	} else {
+		parsed, err = ParseCases(data)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return parsed, nil
 }

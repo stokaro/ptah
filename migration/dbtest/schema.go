@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/internal/dbtestfiles"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planstyle"
@@ -167,6 +168,9 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		return err
 	}
 	run := func(ctx context.Context, target caseTarget, c Case) (CaseResult, error) {
+		if c.Atlas != nil && c.Atlas.dir != "" {
+			ctx = dbtestfiles.WithDirectory(ctx, c.Atlas.dir)
+		}
 		r := &runner{shape: opts.Shape,
 			runtime:       opts.Runtime,
 			conn:          target.conn,

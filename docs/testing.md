@@ -79,6 +79,13 @@ stay two distinct cases.
 
 ## Atlas `.test.hcl` Files
 
+For `ptah-compat migrate test`, `ptah-compat schema test` and
+`ptah-compat schema plan test`, pass any mix of files and directories.
+The runner reads paths in argument order and files in each directory in
+name order. Case names must be unique across the selected kind. `file()`
+reads relative to the document that calls it. An explicit file must be a
+test document.
+
 Both commands also read Atlas-format `*.test.hcl` files from `--dir` alongside
 the YAML above. A file is a sequence of `test` blocks, each labeled with its
 kind and its name, whose body is an ordered list of step blocks:
@@ -308,6 +315,11 @@ answering more rows or columns than the author expected fails instead of passing
 on the first one it finds. `format` selects the rendering: `csv`, the default,
 puts one row per line with values separated by commas; `table` draws a header, a
 rule beneath it, and one padded cell per value.
+
+Write `format = table` or `format = csv`. Quoted values work too. A
+table comparison ignores the optional space before the first heading,
+padding at the end of each line and the last newline of a heredoc.
+CSV comparison preserves whitespace.
 
 In a result set, Ptah writes `NULL` as `<nil>`. A date reads `2024-01-23`.
 A timestamp reads `2024-01-23 00:51:54`, with a fractional part when needed.

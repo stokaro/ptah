@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
+	"ptah.run/internal/dbtestfiles"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/schemafile"
@@ -70,7 +71,8 @@ func newAtlasSchemaPlanTestCommand() *cobra.Command {
 		Long: `Atlas ` + "`atlas schema plan test`" + ` command path.
 
 Runs ` + "`test \"plan\"`" + ` cases from Atlas ` + "`.test.hcl`" + ` files against a throwaway
-database. Each case establishes a starting state, applies a saved plan file,
+database. Pass files or directories in the order to read them. The default is
+the working directory. Each case establishes a starting state, applies a saved plan file,
 and asserts what the plan did:
 
     test "plan" "add_email" {
@@ -120,8 +122,8 @@ command for.`,
 	return cmd
 }
 
-func loadPlanTestCases(dir, run, dev string, vars []string) ([]dbtest.Case, error) {
-	cases, err := dbtest.LoadCasesOfKind(dir, dbtest.AtlasTestKindPlan,
+func loadPlanTestCases(paths []string, run, dev string, vars []string) ([]dbtest.Case, error) {
+	cases, err := dbtest.LoadCasePaths(paths, dbtest.AtlasTestKindPlan,
 		dbtest.WithAtlasTestDevURL(dev), dbtest.WithAtlasTestVars(vars))
 	if err != nil {
 		return nil, fmt.Errorf("load plan test cases: %w", err)
@@ -133,19 +135,13 @@ func loadPlanTestCases(dir, run, dev string, vars []string) ([]dbtest.Case, erro
 	if run != "" {
 		return nil, fmt.Errorf("no test cases match --run %q", run)
 	}
-	return nil, fmt.Errorf(`no test "plan" cases found in %s`, dir)
+	return nil, fmt.Errorf(`no test "plan" cases found in %s`, strings.Join(paths, ", "))
 }
 
 func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions) error {
-	dir := "."
-	if len(opts.paths) > 0 {
-		dir = opts.paths[0]
+	if len(opts.paths) == 0 {
+		opts.paths = []string{"."}
 	}
-	if len(opts.paths) > 1 {
-		return cmdutil.Fail(cmd, fmt.Errorf(
-			"%s takes at most one path, got %d", atlasSchemaPlanTestVerb, len(opts.paths)))
-	}
-
 	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -161,7 +157,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	cases, err := loadPlanTestCases(dir, opts.run, opts.devURL, vars)
+	cases, err := loadPlanTestCases(opts.paths, opts.run, opts.devURL, vars)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -180,7 +176,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	// A Docker URL becomes a connection URL. Rebind self.dev_url and
 	// keep the same case filter when reading the resolved address.
 	if devURL != opts.devURL {
-		cases, err = loadPlanTestCases(dir, opts.run, devURL, vars)
+		cases, err = loadPlanTestCases(opts.paths, opts.run, devURL, vars)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
@@ -208,8 +204,8 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 		Cases:                 cases,
 		DBURL:                 devURL,
 		ReportKind:            "PLAN",
-		ResolveSchema:         atlasPlanTestSchemaResolver(dir, runtime, vars, cmd.ErrOrStderr()),
-		ApplyPlan:             atlasPlanTestPlanApplier(dir, runtime),
+		ResolveSchema:         atlasPlanTestSchemaResolver(runtime, vars, cmd.ErrOrStderr()),
+		ApplyPlan:             atlasPlanTestPlanApplier(runtime),
 		AllowExternalCommands: allowExternal,
 	})
 	if err != nil {
@@ -243,13 +239,12 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 // the first clause the other dialect lacks, such as CockroachDB's NOT VISIBLE
 // index or MariaDB's IGNORED one.
 func atlasPlanTestSchemaResolver(
-	dir string,
 	runtime *engine.Runtime,
 	vars []string,
 	warnings io.Writer,
 ) func(context.Context, *dbschema.DatabaseConnection, string) (*schemamodel.Database, error) {
 	return func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) (*schemamodel.Database, error) {
-		path, err := atlasPlanTestLocalPath(dir, url, "schema")
+		path, err := atlasPlanTestLocalPath(dbtestfiles.Directory(ctx), url, "schema")
 		if err != nil {
 			return nil, err
 		}
@@ -280,11 +275,10 @@ func atlasPlanTestSchemaResolver(
 // matching what the planner now produces is the failure this verb exists to
 // catch.
 func atlasPlanTestPlanApplier(
-	dir string,
 	runtime atlasschema.PlanRuntime,
 ) func(context.Context, *dbschema.DatabaseConnection, string) error {
 	return func(ctx context.Context, conn *dbschema.DatabaseConnection, url string) error {
-		path, err := atlasPlanTestLocalPath(dir, url, "apply")
+		path, err := atlasPlanTestLocalPath(dbtestfiles.Directory(ctx), url, "apply")
 		if err != nil {
 			return err
 		}

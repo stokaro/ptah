@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
+	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
@@ -63,7 +64,7 @@ var testReportFormats = []string{"text", "json", "html"}
 type testOptions struct {
 	shape       planext.StatementShape
 	runtime     engine.SchemaRuntime
-	dir         string
+	dir         testpaths.Input
 	rootDir     string
 	rootDirSet  bool
 	schemaFiles []string
@@ -170,6 +171,8 @@ type TestCommandConfig struct {
 	// a flag the operator did not type and send them to one their surface does
 	// not have, so it is not written. The native command leaves it false.
 	SourceTakesEveryKind bool
+	// TestPaths accepts repeated test files or directories on the forwarding target.
+	TestPaths bool
 }
 
 // NewSchemaTestCommandWith returns the `schema test` command with config's
@@ -252,7 +255,7 @@ The command exits non-zero if any case fails.`,
 	}
 
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dir, testDirFlag, "./tests", "Directory containing declarative test-case YAML files")
+	opts.dir.Register(flags, testDirFlag, config.TestPaths)
 	flags.StringVar(&opts.rootDir, testRootDirFlag, "./models",
 		"Root directory to scan for Go schema annotations")
 	flags.StringArrayVar(&opts.schemaFiles, testSchemaFileFlag, nil,
@@ -311,8 +314,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	// the address is actually known, is what makes `self.dev_url` resolve to
 	// the database the cases run against -- a container provisioned here has an
 	// address the flag never held.
-	cases, err := dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindSchema,
+	cases, err := opts.dir.Load(dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
@@ -355,8 +357,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		defer reset(diag)
 	}
 
-	cases, err = dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindSchema,
+	cases, err = opts.dir.Load(dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)

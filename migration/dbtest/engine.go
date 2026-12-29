@@ -1280,10 +1280,25 @@ func (r *runner) assertResultSet(
 		return false, fmt.Sprintf("result_set query failed: %v", err)
 	}
 	got := renderResultSet(columns, rows, layout)
+	if layout == ResultLayoutTable {
+		got, want = comparableTable(got), comparableTable(want)
+	}
 	if got != want {
 		return false, fmt.Sprintf("expected result set %q, got %q", want, got)
 	}
 	return true, fmt.Sprintf("result set matched (%d row(s))", len(rows))
+}
+
+// comparableTable ignores the optional leading header space, the padding
+// after the final column and one heredoc newline. Preserve the indentation
+// of data rows, the column separators and blank rows.
+func comparableTable(table string) string {
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(table, "\r\n", "\n"), "\n"), "\n")
+	lines[0] = strings.TrimPrefix(lines[0], " ")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " \t")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // scanResultSet reads the whole result, formatting each value the way every

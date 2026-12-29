@@ -1382,10 +1382,10 @@ Forwards to `ptah migrations test`.
 | `--run` | The native case-name filter. |
 | `--var` | Repeatable `name=value` input to `.test.hcl` variables. |
 | `--revisions-schema` | The native `--migrations-schema`: the schema a `migrate_to` step records revisions in. |
-| Positional path (optional) | The directory of Ptah-native YAML test cases, default `./tests`. |
+| Optional paths | YAML or `.test.hcl` files and directories of cases. The default is `./tests`. |
 
 `PTAH_DIR` names the migration directory, as on the other `migrate` verbs. The
-positional path alone names the test-case directory.
+positional paths name the test documents. Names must be unique across the run.
 
 Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
@@ -1760,7 +1760,8 @@ plan document prints to stdout.
 
 | Flag | Behavior |
 | --- | --- |
-| `--save` | Atomically writes `<name>.plan.hcl`, using an Atlas-style UTC timestamp default name or `--name`. Refuses to replace any existing entry at the default path, including a concurrent writer or symlink. |
+| `--include` | Selects objects on both sides. The selection requires JSON. Omit `--output` or give a `.json` path. |
+| `--save` | With `--include`, saves a JSON plan. Otherwise atomically writes `<name>.plan.hcl`, using an Atlas-style UTC timestamp default name or `--name`. Refuses to replace any existing entry at the default path, including a concurrent writer or symlink. |
 | `--output <path>`/`-o` | Chooses the location and atomically replaces that entry; a `.json` path selects the native JSON plan format. The plan name recorded inside a JSON plan stays fingerprint-derived unless `--name` is given. |
 | `--dry-run` | Prints the plan document without saving. |
 | `--auto-approve` | Accepted for Atlas CLI compatibility; a locally saved plan file is approved by operator review, so there is no prompt to skip. |
@@ -1769,7 +1770,7 @@ plan document prints to stdout.
 | `--skip-lint` | Accepted as an explicit no-op: `schema plan` runs no lint step, so there is nothing to skip. |
 | `--format <template>` | Renders the plan through a Go template instead of printing the plan document. See [Plan report payload](#plan-report-payload). |
 | `--directive <line>`/`-d` | Writes a migration directive into the plan file. See [Plan directives](#plan-directives). |
-| `--env` | Reads `url` (the plan target), `schema.src`, `dev`, `exclude`, `schema.mode`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `url` (the plan target), `schema.src`, `dev`, `include`, `exclude`, `schema.mode`, and supported `diff` policy from `atlas.hcl`. |
 
 The JSON plan preserves provider-native operations alongside SQL, including
 their owner binding, safety assessments, and transaction requirements.
@@ -1779,13 +1780,13 @@ captured batch before approval. Save native operations with a `.json` output;
 HCL, SQL editing, and SQL report templates cannot represent them and refuse.
 
 The JSON plan records the ordered SQL statements with per-statement safety
-severity, the dialect, the exclude patterns, the schemas the plan reads beyond
+severity, the dialect, the include and exclude patterns, the schemas the plan reads beyond
 a `--from` URL pinned to one schema, and SHA-256 fingerprints of the source and
 desired schema states. The `.plan.hcl` shape carries only the
 name, the fingerprints, and the migration SQL; Ptah writes its own sha256
 fingerprints there (Atlas parses the file but verifies its own
 base64 hashes, which have no local recipe), re-derives statement severity at
-read time, and refuses to save as `.plan.hcl` a plan computed with `--exclude`,
+read time, and refuses to save as `.plan.hcl` a plan computed with `--include` or `--exclude`,
 or one whose desired schema names a schema the pinned `--from` URL does not
 cover. The shape cannot record either, and without the second the stale-plan
 check would not read that schema.
@@ -2046,7 +2047,11 @@ the integrity boundary.
 
 #### `ptah-compat schema plan test [paths]`
 
-Runs `test "plan"` cases from Atlas `.test.hcl` files against a throwaway
+Pass one or more files or directories, or omit the paths to read the working
+directory. Each case resolves `file()`, schema snapshots and saved plan paths
+relative to its own test document. Duplicate case names fail across all paths.
+
+The command runs `test "plan"` cases from Atlas `.test.hcl` files against a throwaway
 database. A case establishes a starting state, applies a saved plan file, and
 asserts what the plan did:
 
@@ -2075,7 +2080,7 @@ test "plan" "add_email" {
 | --- | --- |
 | `schema { url }` | Brings the database to the state that source describes. Applied through the same convergence path `apply_schema` uses. |
 | `apply { url }` | Reads the plan file and runs its statements, through the same reader and executor as `schema apply --plan`. |
-| `exec { sql }` | Runs a statement. With `output`, runs it and compares the first result. |
+| `exec { sql }` | Runs a statement. With `output`, compares the entire result in CSV or table format. |
 
 Steps run in the order they are written, which is what makes a case mean
 anything: a plan describes a transition **from** a state, so `schema` has to
@@ -2283,13 +2288,13 @@ Forwards to `ptah schema test`.
 | `--dev-url` | An empty dev database. Ptah resets it after the run. Without this flag, each case gets a temporary SQLite database. |
 | `--run` | The native case-name filter. |
 | `--var` | Repeatable HCL schema-variable values. An explicit `--url` keeps these values; a project `data.hcl_schema` source uses its block-scoped `vars`. |
-| Positional path (optional) | The directory of Ptah-native YAML test cases. |
+| Optional paths | YAML or `.test.hcl` files and directories of cases. The default is `./tests`. |
 
 With `--env`, `schema.src` supplies the desired schema URL and `dev` the dev
 database. The native `PTAH_ROOT_DIR`, `PTAH_SCHEMA_FILE`, `PTAH_SOURCE_DB_URL`
 and `PTAH_DB_URL` are not read, with or without `--env`: name the desired schema
-with `-u`, `PTAH_URL` or `atlas.hcl`. The positional path alone names the
-test-case directory: `PTAH_DIR` is the migration directory on this surface. A
+with `-u`, `PTAH_URL` or `atlas.hcl`. The positional paths name the
+test documents. `PTAH_DIR` names the migration directory on this surface. A
 source from `data.hcl_schema` keeps that source's variable scope, including an
 empty scope that excludes run-wide values.
 Exit codes match the native runner: 0 when all cases pass, 1 on test failure.

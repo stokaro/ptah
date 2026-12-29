@@ -533,3 +533,31 @@ func assertDatabaseSourceNotRead(c *qt.C, out string, err error) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(out, qt.Contains, "no such table: orders_from_db")
 }
+
+func TestCompatCommand_SchemaTestReadsFilesAndTableOutput(t *testing.T) {
+	c := qt.New(t)
+	models, tests := t.TempDir(), t.TempDir()
+	writeSchemaTestFixture(c, models, tests)
+	file := filepath.Join(t.TempDir(), "names.test.hcl")
+	c.Assert(os.WriteFile(file, []byte(`test "schema" "names" {
+  exec {
+    sql = "SELECT 'Ada' AS first_name, 'Lovelace' AS last_name UNION ALL SELECT 'Grace', 'Hopper'"
+    format = table
+    output = <<EOT
+first_name | last_name
+------------+-----------
+ Ada        | Lovelace
+ Grace      | Hopper
+EOT
+  }
+}`), 0o600), qt.IsNil)
+	cmd := atlas.NewCompatCommand("atlas")
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"schema", "test", "-u", "file://" + models, filepath.Join(tests, "users.yaml"), file})
+	err := cmd.Execute()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+	c.Assert(out.String(), qt.Contains, `PASS  case "names"`)
+	c.Assert(out.String(), qt.Contains, `PASS  case "users schema works"`)
+}

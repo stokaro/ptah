@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
+	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/migrationintegrity"
@@ -48,7 +49,7 @@ type options struct {
 	vars                 []string
 	resetDevDatabase     bool
 	configPath, atlasEnv string
-	dir                  string
+	dir                  testpaths.Input
 	migrationsDir        string
 	rootDir              string
 	seedDir              string
@@ -64,12 +65,13 @@ type options struct {
 // NewMigrationsTestCommand returns the "test" command for the migrations
 // namespace.
 func NewMigrationsTestCommand() *cobra.Command {
-	return NewMigrationsTestCommandWith(false)
+	return NewMigrationsTestCommandWith(false, false)
 }
 
 // NewMigrationsTestCommandWith lets the caller claim an empty dev database
 // and restore it after the run. Native callers own their database.
-func NewMigrationsTestCommandWith(resetDevDatabase bool) *cobra.Command {
+// The paths argument enables the repeatable test document positional.
+func NewMigrationsTestCommandWith(resetDevDatabase, paths bool) *cobra.Command {
 	opts := options{resetDevDatabase: resetDevDatabase}
 	cmd := &cobra.Command{
 		Use:          "test",
@@ -123,7 +125,7 @@ The command exits non-zero if any case fails.`,
 
 	flags := cmd.Flags()
 	flags.StringArrayVar(&opts.vars, dbcli.ProjectVarFlagName, nil, "Supply a name=value variable to a .test.hcl document (repeatable)")
-	flags.StringVar(&opts.dir, dirFlag, "./tests", "Directory containing declarative test-case YAML files")
+	opts.dir.Register(flags, dirFlag, paths)
 	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./models", "Root directory to scan for apply_schema Go annotations")
 	flags.StringVar(&opts.seedDir, seedDirFlag, "", "Default directory for seed steps that omit dir")
@@ -190,8 +192,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	// Loaded twice; see the same shape and reason in internal/cli/schema.
-	cases, err := dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err := opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}
@@ -245,8 +246,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 		return err
 	}
 
-	cases, err = dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err = opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}

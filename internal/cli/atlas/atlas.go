@@ -913,17 +913,17 @@ func atlasMigrateDownVerb() atlasVerb {
 // onto Ptah's open testing engine: --dir is the migration directory
 // (Atlas-format by default, like the other migrate verbs), --dev-url selects
 // the throwaway database the cases run against (an ephemeral SQLite database
-// when omitted), and the optional [paths] positional selects the directory of
-// Ptah-native YAML test cases (native --dir, default ./tests).
+// when omitted), and the optional paths name YAML or .test.hcl files and
+// directories of test cases. The default is ./tests.
 func atlasMigrateTestVerb() atlasVerb {
 	return atlasVerb{
 		use:                "test",
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative migration tests against a dev database",
 		native:             "migrations test",
-		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(func() *cobra.Command { return migrationstest.NewMigrationsTestCommandWith(true) }), "atlas-env", "env", "config", atlasVarFlagName),
+		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(func() *cobra.Command { return migrationstest.NewMigrationsTestCommandWith(true, true) }), "atlas-env", "env", "config", atlasVarFlagName),
 		projectConfig:      applyAtlasMigrateTestProjectConfig,
-		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
+		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir", repeatable: true}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags: append(testprofile.Names(), "atlas-env"),
@@ -1261,8 +1261,8 @@ func atlasMigrateVersionValue(value string) (string, error) {
 // atlasSchemaTestVerb forwards `atlas schema test` to the native
 // `ptah schema test` runner. The desired schema URL (-u/--url) maps to the
 // native desired-schema root, --dev-url selects the throwaway database
-// (ephemeral SQLite when omitted), and the optional [paths] positional selects
-// the directory of Ptah-native YAML test cases.
+// (ephemeral SQLite when omitted), and the optional paths select YAML or .test.hcl files
+// and directories of test cases.
 //
 // -s/--schema restricts the desired schema before the cases run. Atlas registers
 // it as a repeatable `strings` flag (atlasgo.io/cli-reference); the arg mapper
@@ -1303,7 +1303,7 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	// annotations, so the native note that --root-dir named a file would name
 	// flags this surface does not have.
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
-		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
+		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true, TestPaths: true,
 	})
 	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
 		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {
@@ -1320,7 +1320,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		short:              "Run declarative schema tests against a dev database",
 		native:             "schema test",
 		factory:            atlasTestCaseDirOffTarget(atlasSchemaTestNativeCommand),
-		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
+		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir", repeatable: true}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
 		nativeOnlyFlags:      testprofile.Names(),
