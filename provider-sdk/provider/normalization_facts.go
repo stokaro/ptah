@@ -65,3 +65,9 @@ func validateOperationFacts(representation protocol.ValueInput_Representation, f
 	}
 	return nil
 }
+
+// SQL spellings and quoted identifiers can contain whitespace that a
+// one-line diagnostic cannot. The engine decides which spellings it accepts.
+func validSQLText(text string) bool {
+	return utf8.ValidString(text) && strings.TrimSpace(text) != "" && !strings.ContainsRune(text, '\x00')
+}

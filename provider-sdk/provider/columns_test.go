@@ -191,3 +191,17 @@ func TestColumnComparisonKeepsDefaultSchemaAndRequestedAspectOrder(t *testing.T)
 		})
 	}
 }
+
+func TestColumnTypeSQLText(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	d, request, result := columnExchange()
+	diff := result.Tables[0].Columns[0].Aspects[0].GetDifference()
+	diff.Relation = protocol.ColumnDifference_CHANGED
+	diff.Current, diff.Desired = " ENUM('a\nb')", "DECIMAL(10,\n\t2) "
+	c.Assert(provider.ValidateComparedColumns(d, request, result), qt.IsNil)
+	for _, bad := range []string{" \n", "a\x00b", "\xff"} {
+		diff.Current = bad
+		c.Assert(provider.ValidateComparedColumns(d, request, result), qt.ErrorIs, provider.ErrProtocol)
+	}
+}

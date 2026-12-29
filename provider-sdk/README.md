@@ -1121,7 +1121,10 @@ with `schemas`, `lock_name`, `in_process_locks`, `changes` (each `apply` and
 `revert` a `render` request or a list of `units`) and `refused` units.
 `PTAH_CONFORMANCE_ADDRESS` names the live database and
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS` the credential address; neither is a
-flag, so a credential never appears in a process list. `models` as the first
+flag, so a credential never appears in a process list. Use
+`ptah-conformance-canary-3f9c1a` as the credential in the probe address.
+If a nonempty address omits that text, `Check` returns `ErrConfig` and
+the command exits 2. `models` as the first
 argument prints the provider's model identities for a later release's
 fixtures. The command exits 0 when no check failed, 1 when one did and 2 when
 it could not run. Stray arguments, trailing content after the fixture
@@ -1826,6 +1829,9 @@ common children, normalized feature values, exclusions, and independent coverage
 sources. Missing observations do not establish absence. Identifier components,
 capability values, and common graph step identities retain their original
 boundaries. An established false capability is distinct from a missing fact.
+
+The SDK preserves whitespace in quoted names and multiline column types.
+Supply nonblank UTF-8 text without NUL. The engine checks its SQL grammar.
 
 A successful reply accounts for every input change and every assigned parent
 model. Each contributed operation must appear in a receipt. Dependencies may
@@ -3528,7 +3534,9 @@ Domains and generated expressions retain their existing comparison owners.
 `ReadColumnDefaults` interprets every supplied observed column, including
 observed-only rollback columns. A typed receipt distinguishes absent defaults,
 literals and expressions. Empty literals are valid. Absence requires absent
-input and empty output; an expression requires nonempty input and output.
+input and empty output. An expression requires nonblank input and output.
+Expressions, changed type spellings and observed view bodies can contain
+tabs, line breaks and surrounding spaces. Each must be valid UTF-8 without NUL.
 Neither service reads a database or substitutes defaults for unavailable facts.
 Cancellation and incomplete replies expose no successful prefix.
 

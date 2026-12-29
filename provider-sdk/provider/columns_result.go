@@ -54,7 +54,7 @@ func validateColumnReceipt(receipt *protocol.ColumnAspectReceipt) error {
 			return columnsError("a difference needs SAME or CHANGED")
 		}
 		if receipt.Aspect == protocol.ColumnAspect_COLUMN_TYPE && difference.Relation == protocol.ColumnDifference_CHANGED &&
-			(!comparisonReason(difference.Current) || !comparisonReason(difference.Desired)) {
+			(!validSQLText(difference.Current) || !validSQLText(difference.Desired)) {
 			return columnsError("a changed type requires both diagnostic spellings")
 		}
 	case protocol.ColumnAspect_COLUMN_NULLABILITY:

@@ -7,14 +7,14 @@ import (
 )
 
 func validatePlanningColumn(description *protocol.Description, request *protocol.PlanFeaturesRequest, column *protocol.PlanningColumn) error {
-	if !comparisonReason(column.GetName()) || !comparisonReason(column.GetType()) {
+	if !validSQLText(column.GetName()) || !validSQLText(column.GetType()) {
 		return fmt.Errorf("%w: planned column requires a name and type", ErrProtocol)
 	}
 	if err := validatePlanningFacets(description, request, column.GetFacets()); err != nil {
 		return err
 	}
 	if foreign := column.GetForeignKey(); foreign != nil {
-		if !comparisonReason(foreign.GetTable()) || foreign.GetColumn() == "" && len(foreign.GetColumns()) == 0 {
+		if !validSQLText(foreign.GetTable()) || foreign.GetColumn() == "" && len(foreign.GetColumns()) == 0 {
 			return fmt.Errorf("%w: planned foreign key requires its referenced table and columns", ErrProtocol)
 		}
 		if err := validateComparisonNames(foreign.GetColumns()); err != nil {

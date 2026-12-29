@@ -77,7 +77,9 @@ Providers can declare `schema.columns` with `schema.project-table-creations`
 for common-column comparison and readback. The host sends complete captured
 parents and its selected column pairs. The provider must return every requested
 type, default, nullability, and sequence receipt. Empty literal defaults remain
-distinct from absent defaults. Effective nullability can differ from the source
+distinct from absent defaults. Keep whitespace in SQL types, default
+expressions, view bodies and quoted names. The SDK accepts multiline SQL
+and checks for nonblank UTF-8 text without NUL. Effective nullability can differ from the source
 without rewriting the authored field. The same owner predicts complete columns
 for file-to-file comparison. Missing facts refuse the operation; they do not
 select a built-in parser or a live spelling probe. Domain identities and

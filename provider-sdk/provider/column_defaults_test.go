@@ -133,3 +133,24 @@ func TestCreationColumnsRejectIncompleteOrReorderedPredictions(t *testing.T) {
 		})
 	}
 }
+
+func TestColumnDefaultSQLText(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	d, request, result := defaultExchange()
+	sql := " coalesce(\n\ta, b\n) "
+	input := request.Columns[0].Column
+	receipt := result.Columns[0]
+	input.DefaultExpression = &sql
+	receipt.Kind, receipt.Value = protocol.ColumnDefaultReceipt_EXPRESSION, sql
+	c.Assert(provider.ValidateColumnDefaults(d, request, result), qt.IsNil)
+	c.Assert(receipt.Value, qt.Equals, sql)
+	for _, bad := range []string{" \t", "a\x00b", "\xff"} {
+		input.DefaultExpression = &bad
+		c.Assert(provider.ValidateColumnDefaults(d, request, result), qt.ErrorIs, provider.ErrProtocol)
+		input.DefaultExpression = &sql
+		receipt.Value = bad
+		c.Assert(provider.ValidateColumnDefaults(d, request, result), qt.ErrorIs, provider.ErrProtocol)
+		receipt.Value = sql
+	}
+}

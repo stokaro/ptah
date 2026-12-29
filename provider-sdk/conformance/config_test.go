@@ -27,6 +27,11 @@ func TestCheck_ConfigFailurePath(t *testing.T) {
 	}{
 		{name: "no target", config: conformance.Config{ProviderID: memoryProviderID}, want: `.*a target is required`},
 		{name: "no provider identity", config: conformance.Config{Target: target}, want: `.*the expected provider identity is required`},
+		{
+			name:   "credential probe without a canary",
+			config: conformance.Config{Target: target, ProviderID: memoryProviderID, CredentialAddress: "memory://nowhere/x"},
+			want:   `.*credential address must contain ` + conformance.Canary,
+		},
 		{name: "a negative timeout", config: conformance.Config{Target: target, ProviderID: memoryProviderID, CallTimeout: -1}, want: `.*the call timeout is negative`},
 		{
 			name:   "a call name with a slash",

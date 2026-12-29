@@ -126,6 +126,7 @@ func TestViewReplacementRetainsTheActualCurrentOperand(t *testing.T) {
 	d, prepared := viewFacetExchange()
 	_, _, snapshot := viewFacetInspection()
 	current := snapshot.CommonObjects.Views[0]
+	current.Body = " SELECT\n\t1 "
 	creation := &protocol.ViewCreation{View: prepared.Declared.Views[0], Replace: true, Current: current}
 	request := &protocol.RenderRequest{Engine: "fixture", TargetFeatures: prepared.TargetFeatures,
 		Changes: []*protocol.Change{{Id: "replace", Object: proto.CloneOf(current.Identity), Operation: &protocol.Change_CommonObject{CommonObject: &protocol.CommonObjectChange{
@@ -133,6 +134,9 @@ func TestViewReplacementRetainsTheActualCurrentOperand(t *testing.T) {
 	c.Assert(provider.ValidateRenderRequest(d, request), qt.IsNil)
 	for _, mutate := range []func(*protocol.ViewCreation){
 		func(v *protocol.ViewCreation) { v.Replace = false },
+		func(v *protocol.ViewCreation) { v.Current.Body = "\t " },
+		func(v *protocol.ViewCreation) { v.Current.Body = "a\x00b" },
+		func(v *protocol.ViewCreation) { v.Current.Body = "\xff" },
 		func(v *protocol.ViewCreation) { v.Current.Identity.Database = "/other" },
 		func(v *protocol.ViewCreation) { v.Current.Identity.Catalog = "other" },
 		func(v *protocol.ViewCreation) { v.Current.Identity.Path = []string{"other"} },

@@ -88,6 +88,9 @@ func validateConfig(config Config) error {
 	if config.CallTimeout < 0 {
 		return fmt.Errorf("%w: the call timeout is negative", ErrConfig)
 	}
+	if config.CredentialAddress != "" && !strings.Contains(config.CredentialAddress, Canary) {
+		return fmt.Errorf("%w: credential address must contain %s", ErrConfig, Canary)
+	}
 	names := make(map[string]bool)
 	for _, call := range config.Calls {
 		if err := validName(names, "call", call.Name); err != nil {
