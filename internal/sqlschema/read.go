@@ -12,6 +12,7 @@ import (
 	schemacoverage "ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -93,6 +94,10 @@ type Options struct {
 	// CheckCrossFileDeclarations refuses a second unguarded CREATE of a
 	// table, view or index still held by an earlier file in the document.
 	CheckCrossFileDeclarations bool
+	// DeferReferences lets the caller append all files to the document's
+	// base before calling [Document.ResolveReferences]. A standalone file
+	// always resolves its own references.
+	DeferReferences bool
 	// Source names the document, such as a file path, for a refusal of one of
 	// its `ptah:allow-not-valid` directives to point at; see
 	// [NotValidAllowances].
@@ -235,6 +240,9 @@ func convert(
 	}
 	source := string(data)
 	parsed := parser.NewParser(source, options...)
+	if document.base != nil {
+		declareEarlierRelations(parsed, document.base)
+	}
 	statements, err := parsed.ParseContext(ctx)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
@@ -253,6 +261,7 @@ func convert(
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
 	document.checkCrossFile = opts.CheckCrossFileDeclarations && document.base != nil
+	document.deferReferences = opts.DeferReferences && document.base != nil
 	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
@@ -323,8 +332,10 @@ func convertStatements(
 	if err := document.settleAttachedPartitions(&database); err != nil {
 		return schemamodel.Database{}, err
 	}
-	if err := resolveReferencedColumns(declaringDatabases(&database, document.base), dialect); err != nil {
-		return schemamodel.Database{}, err
+	if !document.deferReferences {
+		if err := resolveReferencedColumns(declaringDatabases(&database, document.base), dialect); err != nil {
+			return schemamodel.Database{}, err
+		}
 	}
 	document.foldColumnSequences(&database, dialect)
 	if err := document.resolveSequenceGrants(&database, dialect); err != nil {
@@ -368,4 +379,26 @@ func describe(database *schemamodel.Database, data []byte, dialect string, opts 
 	}
 	database.FeatureCoverage = claim
 	return nil
+}
+
+// Each file has a fresh parser. Search path lookup and ALTER TABLE ... OWNER
+// TO still need the relations declared by the rest of the document.
+func declareEarlierRelations(parsed *parser.Parser, base *schemamodel.Database) {
+	for _, table := range base.Tables {
+		parsed.DeclareRelation(table.Schema, table.Name, descriptor.OwnerKindTable)
+	}
+	for _, sequence := range base.Sequences {
+		parsed.DeclareRelation(sequence.Schema, sequence.Name, descriptor.OwnerKindSequence)
+	}
+	declare := func(qualified, kind string) {
+		if ref, ok := tableref.Parse(qualified); ok {
+			parsed.DeclareRelation(ref.Schema, ref.Name, kind)
+		}
+	}
+	for _, view := range base.Views {
+		declare(view.Name, descriptor.OwnerKindView)
+	}
+	for _, view := range base.MaterializedViews {
+		declare(view.Name, descriptor.OwnerKindMaterializedView)
+	}
 }

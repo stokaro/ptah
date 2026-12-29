@@ -8071,6 +8071,20 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 	}
 }
 
+func (p *Parser) readAlterTableIfExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") || !p.nextIsWord("EXISTS") {
+		return false, nil
+	}
+	if p.target.known && !p.target.grammar.AlterTableIfExists {
+		return false, ptaherr.At(p.current.Start, fmt.Errorf("%w: ALTER TABLE IF EXISTS is not supported on %s", ptaherr.ErrUnsupportedFeature, p.dialect))
+	}
+	if err := p.expectWords("IF", "EXISTS"); err != nil {
+		return false, err
+	}
+	p.skipWhitespace()
+	return true, nil
+}
+
 // parseAlterTable parses the ALTER TABLE statement, with ALTER consumed and
 // TABLE current. The table name and operations are common grammar; owners
 // may claim whole statements or individual operations.
@@ -8081,15 +8095,9 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 
 	p.skipWhitespace()
 
-	guarded := p.current.MatchIdentifierValue("IF") && p.nextIsWord("EXISTS")
-	if guarded {
-		if p.target.known && !p.target.grammar.AlterTableIfExists {
-			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: ALTER TABLE IF EXISTS is not supported on %s", ptaherr.ErrUnsupportedFeature, p.dialect))
-		}
-		if err := p.expectWords("IF", "EXISTS"); err != nil {
-			return nil, err
-		}
-		p.skipWhitespace()
+	guarded, err := p.readAlterTableIfExists()
+	if err != nil {
+		return nil, err
 	}
 	if p.current.MatchIdentifierValue("ONLY") {
 		p.advance()
@@ -9470,10 +9478,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		ifNotExists = true
 	}
 
-	if p.current.MatchIdentifierValue("ON") {
-		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: write an index name before ON in CREATE INDEX", ptaherr.ErrUnsupportedFeature))
-	}
-	nameParts, err := p.parseIdentifierParts("index name")
+	nameParts, err := p.parseCreateIndexName()
 	if err != nil {
 		return nil, err
 	}
@@ -10053,4 +10058,11 @@ func (p *Parser) parseCommentStatement() (ast.Node, error) {
 		}
 		p.advance()
 	}
+}
+
+func (p *Parser) parseCreateIndexName() ([]string, error) {
+	if p.current.MatchIdentifierValue("ON") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: write an index name before ON in CREATE INDEX", ptaherr.ErrUnsupportedFeature))
+	}
+	return p.parseIdentifierParts("index name")
 }

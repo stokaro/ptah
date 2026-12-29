@@ -321,7 +321,8 @@ because the TOAST table has separate storage settings.
 
 On PostgreSQL, CockroachDB, YugabyteDB, SQLite, SQL Server and Oracle,
 `REFERENCES parent` takes the primary key of `parent` in declaration order.
-The file must declare that table and a primary key of the matching width.
+The schema must declare that table and a primary key of the matching width.
+A later file in a schema directory can declare the parent table.
 On MySQL and MariaDB, name the referenced columns explicitly.
 
 Each `REFERENCES` clause on a column declares a separate foreign key.
@@ -777,7 +778,8 @@ procedure may carry its argument list. After a view or a materialized view the
 statement declares the view's owner, as it does in any SQL file; see [View and
 materialized view owners](../../databases/postgresql/#view-and-materialized-view-owners).
 PostgreSQL also accepts `ALTER TABLE v OWNER TO app` for a view or
-materialized view `v`. Ptah records that owner under either spelling.
+materialized view `v`. Ptah records that owner under either spelling, even
+when an earlier file in the same schema directory declares the view.
 After any other object it declares nothing: the role is not a role of the
 schema, and the statement plans no `CREATE ROLE`, `GRANT` or `OWNER TO`.
 

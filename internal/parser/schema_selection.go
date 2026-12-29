@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
@@ -252,7 +253,20 @@ const (
 // the schema it names, and a name of one part outside any path in the
 // target's default schema. The schema is recorded as one that exists.
 func (p *Parser) declarePathObject(kind, written string) {
-	key := p.pathKey(kind, written)
+	p.recordPathObject(p.pathKey(kind, written), kind)
+}
+
+// DeclareRelation records a relation from an earlier file of the same
+// document. Its stored name already has the dialect's case folding. A table
+// or sequence can hide a view later on the search path.
+func (p *Parser) DeclareRelation(schema, name, kind string) {
+	if !p.target.grammar.Statements.SearchPath {
+		return
+	}
+	p.recordPathObject(pathObject{pathRelation, cmp.Or(schema, p.target.defaultSchema), name}, kind)
+}
+
+func (p *Parser) recordPathObject(key pathObject, kind string) {
 	if key.kind == "" {
 		return
 	}
@@ -288,9 +302,9 @@ func (p *Parser) followPathRelations(statements []ast.Node) {
 	for _, stmt := range statements {
 		switch n := stmt.(type) {
 		case *ast.CreateViewNode:
-			p.pathObjects[p.pathKey(pathRelation, n.Name)] = "VIEW"
+			p.pathObjects[p.pathKey(pathRelation, n.Name)] = descriptor.OwnerKindView
 		case *ast.CreateMaterializedViewNode:
-			p.pathObjects[p.pathKey(pathRelation, n.Name)] = "MATERIALIZED VIEW"
+			p.pathObjects[p.pathKey(pathRelation, n.Name)] = descriptor.OwnerKindMaterializedView
 		case *ast.DropViewNode:
 			forget(n.Name)
 		case *ast.DropMaterializedViewNode:
