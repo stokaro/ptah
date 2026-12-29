@@ -163,6 +163,7 @@ func corpus() []Fixture {
 		{Name: "matview-refresh-after", Schema: matViewRefreshAfterFixture()},
 		{Name: "matview-target", Schema: matViewTargetFixture()},
 		{Name: "matview-storage", Schema: matViewStorageFixture()},
+		{Name: "view-columns", Schema: viewColumnsFixture()},
 		{Name: "view-definer", Schema: viewDefinerFixture()},
 		{Name: "matview-definer", Schema: matViewDefinerFixture()},
 		{Name: "table-row-policy", Schema: tableRowPolicyFixture()},
@@ -1903,7 +1904,7 @@ func revokedGrantFixture() schemamodel.Database {
 // SQL Server database role does not have.
 func deniedGrantFixture() schemamodel.Database {
 	db := oneTable("T", schemamodel.Table{Name: "t"})
-	db.Roles = []schemamodel.Role{{StructName: "RO", Name: "app_reader"}}
+	db.Roles = []schemamodel.Role{{StructName: "RO", Name: "app_reader", Inherit: true}}
 	db.DeniedGrants = []schemamodel.Grant{{
 		StructName: "DG", Role: "app_reader", Privileges: []string{"SELECT"}, OnTable: "t",
 	}}
