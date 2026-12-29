@@ -567,8 +567,8 @@ func TestRoutineTargetForms(t *testing.T) {
 	}
 }
 
-func routineBodyForTarget(dialect, sql string) (string, string) {
-	body, language := "BEGIN "+sql+"; END", "sql"
+func routineBodyForTarget(dialect, sql string) (body, language string) {
+	body, language = "BEGIN "+sql+"; END", "sql"
 	switch dialect {
 	case "postgres":
 		language, body = "plpgsql", body+";"
