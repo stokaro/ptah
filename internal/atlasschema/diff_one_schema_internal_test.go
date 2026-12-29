@@ -65,6 +65,10 @@ func TestReportOneSchemaReads_HappyPath(t *testing.T) {
 			want: `Note: the --from database was read at schema "dbo" alone; pass --schemas to compare others.` + "\n",
 		},
 		{
+			name: "a SQL Server database in database mode", dialect: platform.SQLServer,
+			from: atlassource.State{Kind: atlassource.KindDatabase, DefaultSchema: "dbo", RealmScoped: true}, to: declaringFile("dbo", "app"),
+		},
+		{
 			name: "a SQL Server database holding no other schema", dialect: platform.SQLServer,
 			from: listedDatabase("dbo", make([]string, 0)), to: declaringFile("dbo", "app"),
 		},
