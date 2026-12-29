@@ -1,6 +1,7 @@
 package referencedkey_test
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -94,7 +95,8 @@ func TestCheck_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := referencedkey.Check(parentSchema(), test.dialect, test.caps, parent, test.columns)
+			db := parentSchema()
+			err := referencedkey.New(db, db.Fields).Check(test.dialect, test.caps, parent, test.columns)
 
 			c.Assert(err, qt.IsNil)
 		})
@@ -187,7 +189,8 @@ func TestCheck_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			err := referencedkey.Check(parentSchema(), test.dialect, test.caps, parent, test.columns)
+			db := parentSchema()
+			err := referencedkey.New(db, db.Fields).Check(test.dialect, test.caps, parent, test.columns)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))
@@ -215,4 +218,29 @@ func TestProblems_ReportsEveryRefusedKey(t *testing.T) {
 	c.Assert(problems, qt.HasLen, 2)
 	c.Assert(problems[0], qt.ErrorMatches, `postgres requires referenced columns n on table "parent" to be declared unique: `+anyOrderReason)
 	c.Assert(problems[1], qt.ErrorMatches, `postgres requires referenced columns n on table "parent" to be declared unique: `+anyOrderReason)
+}
+
+func BenchmarkForeignKeyValidation(b *testing.B) {
+	for _, size := range []int{100, 400} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			var db schemamodel.Database
+			db.Fields = append(db.Fields, schemamodel.Field{StructName: "Stamps", Name: "created_at"})
+			for i := range size {
+				name := fmt.Sprintf("t%d", i)
+				db.Tables = append(db.Tables, schemamodel.Table{Name: name, StructName: name})
+				db.Fields = append(db.Fields,
+					schemamodel.Field{StructName: name, Name: "id", Primary: true},
+					schemamodel.Field{StructName: name, Name: "parent", Foreign: fmt.Sprintf("t%d(id)", (i+1)%size)})
+				db.EmbeddedFields = append(db.EmbeddedFields, schemamodel.EmbeddedField{
+					StructName: name, Mode: "inline", EmbeddedTypeName: "Stamps",
+				})
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if problems := referencedkey.Problems(db, "postgres", uniqueReference); len(problems) != 0 {
+					b.Fatal(problems[0])
+				}
+			}
+		})
+	}
 }

@@ -3189,12 +3189,14 @@ func validateSchemaForeignKeys(
 	caps capability.Capabilities,
 	references tablelookup.Scope,
 ) error {
+	materialized := schemaprep.FieldsWithEmbeddedMaterializations(&database)
 	validation := foreignKeyValidation{
+		keys:          referencedkey.New(database, materialized),
 		database:      database,
 		dialect:       dialect,
 		caps:          caps,
 		references:    references,
-		fields:        schemamodel.WithParentColumns(database.Tables, schemaprep.FieldsWithEmbeddedMaterializations(&database)),
+		fields:        schemamodel.WithParentColumns(database.Tables, materialized),
 		explicitNames: make(map[string]map[string]struct{}),
 	}
 	fieldBindings, err := validation.fieldKeys()
@@ -3215,6 +3217,7 @@ func validateSchemaForeignKeys(
 // share: the schema, its target, and the key names the keys already checked
 // have taken. The field half runs first, so its keys claim their names first.
 type foreignKeyValidation struct {
+	keys     *referencedkey.Keys
 	database schemamodel.Database
 	dialect  string
 	caps     capability.Capabilities
@@ -3273,7 +3276,7 @@ func (v foreignKeyValidation) fieldKeys() ([]foreignKeyBinding, error) {
 		); err != nil {
 			return nil, err
 		}
-		if err := referencedkey.Check(v.database, v.dialect, v.caps, *target, referencedColumns); err != nil {
+		if err := v.keys.Check(v.dialect, v.caps, *target, referencedColumns); err != nil {
 			return nil, err
 		}
 		bindings = append(bindings, foreignKeyBinding{
@@ -3338,7 +3341,7 @@ func (v foreignKeyValidation) constraintKeys() ([]foreignKeyBinding, error) {
 		); err != nil {
 			return nil, err
 		}
-		if err := referencedkey.Check(v.database, v.dialect, v.caps, *target, columns); err != nil {
+		if err := v.keys.Check(v.dialect, v.caps, *target, columns); err != nil {
 			return nil, err
 		}
 		bindings = append(bindings, foreignKeyBinding{
