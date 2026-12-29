@@ -3761,7 +3761,9 @@ publication "orders_feed" {
 
 A publication is identified by its exact name. A table that names no schema is
 in the default schema. The JSON diff names that schema on each observed
-table, including the members of a publication the plan drops.
+table, including the members of a publication the plan drops. When a Go
+caller encodes a prediction from a declaration, the publication model
+preserves a bare table name until comparison resolves the schema.
 The publish set, `publish_via_partition_root` and
 `publish_generated_columns` are compared as the server applies them, so a
 declaration with no `publish` matches a publication that publishes all four

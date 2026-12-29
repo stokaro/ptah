@@ -89,6 +89,6 @@ func TestDroppedPublicationQualifiesItsObservedMembers(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(decoded.(*pgpublication.Change).Before.Tables, qt.DeepEquals, []pgpublication.Member{{Schema: "public", Table: "b"}})
 	c.Assert(bare.Tables[0].Schema, qt.Equals, "")
-	_, err = pgpublication.Codecs()[1].Encode(&bare)
+	_, err = codec.Encode(&pgpublication.Change{Before: &bare})
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 }
