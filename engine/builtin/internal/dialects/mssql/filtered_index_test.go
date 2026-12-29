@@ -48,7 +48,7 @@ func TestRenderer_FilteredIndexKeepsGuardAndWherePredicate(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
-		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'idx_active_users' AND object_id = OBJECT_ID('dbo.users'))\n"+
+		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_active_users' AND object_id = OBJECT_ID(N'dbo.users'))\n"+
 		"CREATE INDEX [idx_active_users] ON [dbo].[users] ([status]) WHERE [status] = (1);\n")
 }
 

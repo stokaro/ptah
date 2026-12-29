@@ -1256,7 +1256,13 @@ func FromFunctionFor(function schemamodel.Function, targetPlatform string) *ast.
 // sequence referenced by a column DEFAULT must be created before its table
 // while OWNED BY requires the table to already exist.
 func FromSequence(sequence schemamodel.Sequence) *ast.CreateSequenceNode {
-	sequenceNode := ast.NewCreateSequence(sequence.Name)
+	// A sequence name in the model is one part. A renderer also accepts
+	// qualified names in the AST, so quote a literal dot at this boundary.
+	name := sequence.Name
+	if strings.Contains(name, ".") && !strings.HasPrefix(name, "\"") {
+		name = tableref.Canonical("", name)
+	}
+	sequenceNode := ast.NewCreateSequence(name)
 	if sequence.Schema != "" {
 		sequenceNode.SetSchema(sequence.Schema)
 	}

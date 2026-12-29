@@ -589,8 +589,8 @@ declaration that puts a table in one is asking for the schema too. Ptah creates
 it before the objects that need it:
 
 ```sql
-IF SCHEMA_ID('app') IS NULL
-    EXEC('CREATE SCHEMA [app]');
+IF SCHEMA_ID(N'app') IS NULL
+    EXEC(N'CREATE SCHEMA [app]');
 CREATE TABLE [app].[widget] (
   [id] INT PRIMARY KEY
 );
@@ -598,7 +598,8 @@ CREATE TABLE [app].[widget] (
 
 SQL Server has no `CREATE SCHEMA IF NOT EXISTS`, a repeated `CREATE SCHEMA`
 fails with `Msg 2714`, and `CREATE SCHEMA` must open its batch, which the `EXEC`
-does.
+does. The `N` prefix preserves names outside the database code page
+in both the lookup and the statement.
 
 The schemas come from the objects being added and from the `schema` blocks a
 document declares, so a migration that adds nothing emits no schema statement and
@@ -1406,7 +1407,8 @@ constant in the code page of the database collation when it creates the
 default: measured on SQL Server 2025 under `SQL_Latin1_General_CP1_CI_AS`,
 `DEFAULT '日本'` on an `NVARCHAR(5)` column is stored as `('??')`. A schema
 file may write `DEFAULT N'日本'`. The `N` is upper case and stands directly
-before the quote, as SQL Server requires.
+before the quote, as SQL Server requires. A default that joins Unicode
+strings, such as `N'a'+N'b'`, remains an expression.
 
 The statement is an `EXEC`, which the
 [dev replay guard](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)
@@ -1693,6 +1695,9 @@ as a warning.
 
 ### Type names in a SQL schema file
 
+`MAX` in `nvarchar(max)`, `varchar(max)` or `varbinary(max)` is a size
+even if the table also declares a column named `max`.
+
 The two binaries read the type names of a SQL schema file differently, because
 each reads the file its users write. Native `ptah` reads them as the portable
 names above, so one file serves every engine: `varchar(50)` is `nvarchar(50)` and
@@ -1807,6 +1812,9 @@ before it. That clause has to name a type to change a nullability too, so under
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
 ## Sequences
+
+A SQL schema file takes `NO CACHE` as two words. Brackets preserve a dot
+in a name, so `[a.b].[s1]` names sequence `s1` in schema `a.b`.
 
 SQL Server spells a new start `ALTER SEQUENCE ... RESTART WITH n`. Unlike
 `START WITH` on PostgreSQL, which changes only where a later restart begins,

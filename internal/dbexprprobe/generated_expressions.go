@@ -92,10 +92,7 @@ func ResolveGeneratedExpressions(
 //
 // The process id is in the name because the probe table is permanent for the
 // length of the call and a dev database is shared. Two runs probing at once
-// would otherwise collide on the CREATE, and a collision inside the server
-// reads exactly like a declaration the server refused -- which this package
-// records as unresolved, so the expression would go quietly uncompared for a
-// reason that has nothing to do with the declaration.
+// would otherwise collide on CREATE TABLE and stop the comparison.
 func GeneratedExpressionProbeTable(index int) string {
 	return fmt.Sprintf("ptah_genexpr_probe_%d_%d", os.Getpid(), index)
 }
@@ -113,14 +110,7 @@ func resolveOneGeneratedProbe(
 	table := probe.ProbeTable
 
 	if _, err := dev.ExecContext(ctx, probe.Create); err != nil {
-		// A declaration the server refuses has no stored form, and saying so is
-		// the point: an unresolved entry leaves the expression uncompared
-		// rather than reported, which is what a comparison that cannot judge
-		// must do.
-		for _, column := range probe.Generated {
-			into[exprkey.Generated(dialect, probe.Schema, probe.Table, column)] = config.GeneratedExpression{}
-		}
-		return nil
+		return fmt.Errorf("cannot compare generated columns of table %s (%s): %w", probe.Table, strings.Join(probe.Generated, ", "), err)
 	}
 	defer func() {
 		// The drop is the point of the probe table's existence, not its error

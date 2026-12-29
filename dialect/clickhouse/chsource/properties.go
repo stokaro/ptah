@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/sqlext"
 	"ptah.run/dialect/clickhouse/chschema"
 )
 
@@ -114,6 +115,12 @@ func decodeSettings(values map[string]string, properties []property) error {
 			*property.value = chschema.Setting{State: chschema.Default}
 			consumed++
 		case explicit:
+			tokens := newSQLTokens("clickhouse", sqlext.Claim{Text: value})
+			for _, token := range tokens.tokens {
+				if token.IsLineComment() {
+					return fmt.Errorf("%w: ClickHouse property %s contains a line comment", schemaext.ErrInvalidValue, property.name)
+				}
+			}
 			*property.value = chschema.Setting{State: chschema.Explicit, Value: value}
 			consumed++
 		}

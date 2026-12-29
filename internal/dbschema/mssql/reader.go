@@ -1868,7 +1868,9 @@ func normalizeDefault(defaultSQL string) string {
 		defaultSQL = strings.TrimSpace(defaultSQL[1 : len(defaultSQL)-1])
 	}
 	if len(defaultSQL) >= 3 && (defaultSQL[0] == 'N' || defaultSQL[0] == 'n') && defaultSQL[1] == '\'' && defaultSQL[len(defaultSQL)-1] == '\'' {
-		defaultSQL = defaultSQL[1:]
+		if end, ok := skipSQLServerQuotedString(defaultSQL, 1); ok && end == len(defaultSQL)-1 {
+			defaultSQL = defaultSQL[1:]
+		}
 	}
 	return defaultSQL
 }

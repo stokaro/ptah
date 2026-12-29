@@ -56,6 +56,7 @@ The SQLite renderer and planner support:
 
 - `CREATE TABLE`, including the `STRICT` and `WITHOUT ROWID` table options,
   with inline `PRIMARY KEY`, `UNIQUE`, `CHECK`, and `FOREIGN KEY` constraints.
+  Spaces, line breaks and comments can separate `WITHOUT` and `ROWID`.
   The options belong to the SQLite owner: a Go annotation states them as
   `platform.sqlite.strict="true"` and `platform.sqlite.without_rowid="true"`,
   YAML in the table's `sqlite` platform group, HCL as the table's `strict` and
@@ -102,7 +103,9 @@ The SQLite renderer and planner support:
   automatically for `PRIMARY KEY`, `UNIQUE`, `AUTOINCREMENT`, `GENERATED ... STORED`,
   a foreign key without a `NULL` default, or a non-literal default.
 - Views without `WITH CHECK OPTION`, and row-level triggers (SQLite has no
-  statement-level triggers).
+  statement-level triggers). A trigger without an explicit time runs
+  `BEFORE` the event. Inspection recognizes comments between the words
+  of the trigger header.
 
 Inspection writes an unnamed single-column `UNIQUE` once, on its column.
 A named key or a key over several columns stays a table constraint.
@@ -120,10 +123,10 @@ two spellings are one table, so a comparison between them plans nothing. Any
 other key column keeps its flag: `id TEXT PRIMARY KEY` holds `NULL` on a rowid
 table, and making it `NOT NULL` rebuilds the table.
 
-SQLite compares names without regard to letter case, and Ptah reads the names of
+SQLite ignores the case of ASCII letters in names. Ptah reads the names of
 tables and views the same way. `--include users` selects a table the schema
 file declares as `Users`, and a trigger or an index written `ON USERS` belongs to
-it.
+it. A foreign key that says `REFERENCES users(id)` also finds `Users`.
 
 A foreign key references the parent table's primary key, a `UNIQUE`
 constraint, or a unique index with no `WHERE` clause, and may list the key's

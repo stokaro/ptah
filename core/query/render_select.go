@@ -234,14 +234,14 @@ func (r *selectRenderer) writeTableRef(schema, table, alias string) {
 }
 
 func (r *selectRenderer) render(stmt *SelectStatement) error {
+	return r.renderSelect(stmt, false)
+}
+
+func (r *selectRenderer) renderSelect(stmt *SelectStatement, requireWhere bool) error {
 	if strings.TrimSpace(stmt.From) == "" {
 		return errors.New("renderer: select statement requires a FROM table")
 	}
-	if len(stmt.With) > 0 {
-		if err := r.refuseWithout(capability.CommonTableExpressions, "a WITH clause"); err != nil {
-			return err
-		}
-	}
+
 	if err := r.renderWith(stmt.With); err != nil {
 		return err
 	}
@@ -266,6 +266,8 @@ func (r *selectRenderer) render(stmt *SelectStatement) error {
 		if err := r.renderExpr(stmt.Where); err != nil {
 			return err
 		}
+	} else if requireWhere {
+		r.buf.WriteString(" WHERE 1")
 	}
 
 	if err := r.renderGroupBy(stmt.GroupBy); err != nil {
@@ -292,7 +294,12 @@ func (r *selectRenderer) render(stmt *SelectStatement) error {
 	if r.query.FetchOrderBy != "" &&
 		len(stmt.OrderBy) == 0 && (stmt.Limit != nil || stmt.Offset != nil) {
 		r.buf.WriteString(" ORDER BY ")
-		r.buf.WriteString(r.query.FetchOrderBy)
+		if stmt.Distinct {
+			// DISTINCT requires the order term to appear in the projection.
+			r.buf.WriteString("1")
+		} else {
+			r.buf.WriteString(r.query.FetchOrderBy)
+		}
 	}
 
 	return r.renderLimitOffset(stmt.Limit, stmt.Offset)
@@ -314,6 +321,9 @@ const maxNestDepth = 16
 func (r *selectRenderer) renderWith(ctes []CommonTableExpression) error {
 	if len(ctes) == 0 {
 		return nil
+	}
+	if err := r.refuseWithout(capability.CommonTableExpressions, "a WITH clause"); err != nil {
+		return err
 	}
 	r.nestDepth++
 	defer func() { r.nestDepth-- }()

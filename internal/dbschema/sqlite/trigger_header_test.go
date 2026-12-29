@@ -27,7 +27,9 @@ func TestReaderTriggerHeader_HappyPath(t *testing.T) {
 		want string
 	}{
 		{
-			name:    "a table qualified with main",
+			name: "default timing", tables: "CREATE TABLE t (a INTEGER PRIMARY KEY)", trigger: "CREATE TRIGGER g DELETE ON t BEGIN SELECT 1; END", want: "t|BEFORE|DELETE|ROW|BEGIN SELECT 1; END",
+		}, {name: "header comments", tables: "CREATE TABLE t (a INTEGER PRIMARY KEY)", trigger: "CREATE TRIGGER g AFTER /* timing */ INSERT -- event\nON t BEGIN SELECT '--'; END", want: "t|AFTER|INSERT|ROW|BEGIN SELECT '--'; END"},
+		{name: "a table qualified with main",
 			tables:  "CREATE TABLE t (a INTEGER PRIMARY KEY)",
 			trigger: "CREATE TRIGGER g AFTER INSERT ON main.t BEGIN SELECT 1; END",
 			want:    "t|AFTER|INSERT|ROW|BEGIN SELECT 1; END",

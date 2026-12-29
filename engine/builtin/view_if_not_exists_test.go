@@ -27,3 +27,23 @@ func TestRenderSQL_ViewIfNotExists_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderSQL_RefusesUnsupportedClauses(t *testing.T) {
+	for _, row := range []struct {
+		dialect string
+		node    ast.Node
+		clause  string
+	}{
+		{"postgres", &ast.IndexNode{Name: "i", Only: true, Table: "t"}, "ON ONLY"},
+		{"postgres", &ast.CreateMaterializedViewNode{Name: "daily", IfNotExists: true, Body: "SELECT 1 AS x"}, "IF NOT EXISTS"},
+		{"sqlite", &ast.CreateTriggerNode{Name: "g", IfNotExists: true}, "IF NOT EXISTS"},
+	} {
+		t.Run(row.dialect+row.clause, func(t *testing.T) {
+			c := qt.New(t)
+			sql, err := builtin.RenderSQL(row.dialect, row.node)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, "(?s).*"+row.clause+".*")
+			c.Assert(sql, qt.Equals, "")
+		})
+	}
+}

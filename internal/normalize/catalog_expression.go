@@ -33,7 +33,7 @@ func CatalogExpression(expression string, quoting Quoting) string {
 			b.WriteByte(ch)
 		}
 	}
-	return collapseParenthesizedNames(b.String())
+	return collapseParenthesizedNames(b.String(), quoting)
 }
 
 // RenameFunction replaces each call of the function from in expression with a
@@ -68,9 +68,9 @@ func copyQuoted(b *strings.Builder, value string, start int, quoting Quoting) in
 
 // collapseParenthesizedNames removes the parentheses around a bare name, as in
 // `(a)+1`, until none is left. Parentheses after a name are a call's and stay.
-func collapseParenthesizedNames(expression string) string {
+func collapseParenthesizedNames(expression string, quoting Quoting) string {
 	for {
-		next, changed := collapseOneParenthesizedName(expression)
+		next, changed := collapseOneParenthesizedName(expression, quoting)
 		if !changed {
 			return expression
 		}
@@ -78,8 +78,12 @@ func collapseParenthesizedNames(expression string) string {
 	}
 }
 
-func collapseOneParenthesizedName(expression string) (string, bool) {
+func collapseOneParenthesizedName(expression string, quoting Quoting) (string, bool) {
 	for start := 0; start < len(expression); start++ {
+		if quoting.OpensString(expression, start) || expression[start] == '"' {
+			start = quoting.QuotedEnd(expression, start)
+			continue
+		}
 		if expression[start] != '(' {
 			continue
 		}

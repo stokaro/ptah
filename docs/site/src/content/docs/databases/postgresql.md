@@ -299,6 +299,13 @@ The annotation grammar covers, per object family:
   sequences.
 - **Security**: roles, grants, and row-level security policies.
 
+A SQL schema file can spell an array as `text ARRAY` or `text[]`, and
+`integer ARRAY[4]` or `integer[4]`. The same rule applies to a column
+added by `ALTER TABLE`, a domain's base type and a composite type's fields.
+`NATIONAL CHARACTER` and `NATIONAL CHAR` compare as `character`.
+With `VARYING`, they and `NCHAR VARYING` compare as `character varying`.
+Length changes still count.
+
 Logical replication publications have no annotation. A SQL or HCL schema
 declares them; see
 [Logical replication publications](#logical-replication-publications).
@@ -3807,6 +3814,11 @@ the dev database did not hold when the command started, so the next replay
 starts clean.
 
 ## Standalone sequences
+
+For a sequence, `AS int` and `AS int4` compare as `AS integer`, `AS int2`
+as `AS smallint` and `AS int8` as `AS bigint`. An identity sequence starts
+at its lower bound when it counts up and its upper bound when it counts
+down. Inspection keeps `START WITH 1` when that bound differs from 1.
 
 PostgreSQL creates an implicit sequence for every `SERIAL` column and identity
 column. Ptah describes an owned serial sequence separately when its name, type,

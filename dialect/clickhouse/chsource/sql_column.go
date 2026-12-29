@@ -92,6 +92,7 @@ func (t *sqlTokens) codecList(column string) (string, error) {
 	if !open.MatchOperatorValue("(") {
 		return "", ptaherr.At(t.position(open), fmt.Errorf("column %s: expected ( after CODEC", column))
 	}
+	first := t.pos + 1
 	depth := 0
 	for {
 		token := t.current()
@@ -107,7 +108,7 @@ func (t *sqlTokens) codecList(column string) (string, error) {
 		if depth > 0 {
 			continue
 		}
-		list := strings.TrimSpace(t.text[open.End:token.Start])
+		list := lexer.SourceText(t.tokens[first : t.pos-1])
 		if list == "" {
 			return "", ptaherr.At(t.position(open), fmt.Errorf("column %s: CODEC names no codec", column))
 		}

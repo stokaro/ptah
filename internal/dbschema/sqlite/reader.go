@@ -43,7 +43,7 @@ const sqliteName = `(?:"(?:[^"]|"")*"|` + "`(?:[^`]|``)*`" + `|\[[^\]]*\]|[^\s.,
 // the schema and the quotes.
 var triggerHeaderPattern = regexp.MustCompile(
 	`(?is)\ACREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?` +
-		sqliteName + `(?:\s*\.\s*` + sqliteName + `)?\s+(BEFORE|AFTER|INSTEAD\s+OF)\s+` +
+		sqliteName + `(?:\s*\.\s*` + sqliteName + `)?\s+(?:(BEFORE|AFTER|INSTEAD\s+OF)\s+)?` +
 		`(INSERT|UPDATE|DELETE)(?:\s+OF\s+(` + sqliteName + `(?:\s*,\s*` + sqliteName + `)*))?\s+` +
 		`ON\s+` + sqliteName + `(?:\s*\.\s*` + sqliteName + `)?(?:\s+FOR\s+EACH\s+(ROW|STATEMENT))?\s+`,
 )
@@ -139,7 +139,11 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 
 	schema.Views, schema.UnmodeledObjects = sqliteCatalog.views(r.schema, r.outputSchema())
-	schema.Triggers = slices.DeleteFunc(sqliteCatalog.triggers(r.outputSchema()), func(trigger catalog.Trigger) bool {
+	triggers, err := sqliteCatalog.triggers(r.outputSchema())
+	if err != nil {
+		return nil, err
+	}
+	schema.Triggers = slices.DeleteFunc(triggers, func(trigger catalog.Trigger) bool {
 		return blocked[trigger.Table] || revisiontable.IsNative(trigger.Table)
 	})
 	reconcileColumnUniqueness(&schema)
@@ -291,13 +295,16 @@ func storedViewQuery(ddl string) string {
 	return ""
 }
 
-func (c sqliteSchemaCatalog) triggers(schema string) []catalog.Trigger {
+func (c sqliteSchemaCatalog) triggers(schema string) ([]catalog.Trigger, error) {
 	triggers := make([]catalog.Trigger, 0, len(c.triggerObjects))
 	for _, object := range c.triggerObjects {
-		trigger := parseTriggerDDL(object.name, object.tableName, schema, object.ddl)
+		trigger, err := parseTriggerDDL(object.name, object.tableName, schema, object.ddl)
+		if err != nil {
+			return nil, err
+		}
 		triggers = append(triggers, trigger)
 	}
-	return triggers
+	return triggers, nil
 }
 
 func (r *Reader) readSchemaCatalog(ctx context.Context) (sqliteSchemaCatalog, error) {
@@ -1798,7 +1805,26 @@ func findDDLKeywords(value, first string, rest ...string) (start, end int) {
 	return -1, -1
 }
 
-func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {
+// Mask comments without moving byte offsets so the body keeps its SQL.
+func triggerHeaderText(ddl string) string {
+	text := []byte(ddl)
+	for i := 0; i < len(ddl); {
+		end := skipQuotedOrComment(ddl, i)
+		if end == i {
+			i++
+			continue
+		}
+		if ddl[i] == '/' || ddl[i] == '-' {
+			for j := i; j < end; j++ {
+				text[j] = ' '
+			}
+		}
+		i = end
+	}
+	return string(text)
+}
+
+func parseTriggerDDL(name, table, schema, ddl string) (catalog.Trigger, error) {
 	trigger := catalog.Trigger{
 		Name:       name,
 		Schema:     schema,
@@ -1807,20 +1833,24 @@ func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {
 		Body:       strings.TrimSpace(ddl),
 		Definition: strings.TrimSpace(ddl),
 	}
-	matches := triggerHeaderPattern.FindStringSubmatchIndex(ddl)
+	header := triggerHeaderText(ddl)
+	matches := triggerHeaderPattern.FindStringSubmatchIndex(header)
 	if len(matches) == 0 {
-		return trigger
+		return catalog.Trigger{}, fmt.Errorf("sqlite: cannot read header of trigger %q", name)
 	}
 	trigger.Body = strings.TrimSpace(ddl[matches[1]:])
-	trigger.Timing = strings.ToUpper(strings.Join(strings.Fields(ddl[matches[2]:matches[3]]), " "))
+	trigger.Timing = "BEFORE"
+	if matches[2] >= 0 {
+		trigger.Timing = strings.ToUpper(strings.Join(strings.Fields(header[matches[2]:matches[3]]), " "))
+	}
 	trigger.Event = strings.ToUpper(ddl[matches[4]:matches[5]])
 	if matches[6] >= 0 {
-		trigger.Event += " OF " + ddl[matches[6]:matches[7]]
+		trigger.Event += " OF " + header[matches[6]:matches[7]]
 	}
 	if matches[8] >= 0 {
 		trigger.ForEach = strings.ToUpper(ddl[matches[8]:matches[9]])
 	}
-	return trigger
+	return trigger, nil
 }
 
 // SQLite reports the spelling in REFERENCES even when the catalog uses

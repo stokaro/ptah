@@ -92,10 +92,10 @@ provider registers:
 - **SQL Server** writes its row limit as T-SQL's row-limiting clause, which
   requires an `OFFSET` before the `FETCH` and an `ORDER BY` before either — a
   limited query with no ordering is a syntax error there rather than an
-  unordered result. `RenderSelect` therefore synthesizes `ORDER BY (SELECT NULL)
-  OFFSET 0 ROWS` when the caller ordered nothing. Both are structural constants
-  and bind no placeholder, so the argument list stays the caller's values in
-  caller order.
+  unordered result. Without an explicit order, `RenderSelect` writes
+  `ORDER BY (SELECT NULL)`, or `ORDER BY 1` for `DISTINCT` because SQL Server
+  requires the order term to appear in the select list. A limit without an
+  offset adds `OFFSET 0 ROWS`. These terms take no arguments.
 - **Oracle** takes the same ANSI row-limiting clause and no sentinel `ORDER BY`,
   because it needs none. The omission is load-bearing: `ORDER BY (SELECT NULL)`
   is accepted on 23.26, where a `SELECT` needs no `FROM`, and refused on 21.3
@@ -412,6 +412,13 @@ its own renderer entry point, all returning `(sql string, args []any, err error)
 Validation of degenerate input happens at render time (as with `SELECT`), so a
 builder call never fails and `Build` never returns an error.
 
+With `FromSelect`, SQL Server puts the source query's `WITH` clause before
+`INSERT`. On SQLite, a source without a filter gets `WHERE 1` before
+`ON CONFLICT` so SQLite can tell the clause from a join condition.
+On MySQL and MariaDB, `OnConflictDoNothing` qualifies the column in the
+self-assignment with the destination table so a source column of the same
+name cannot make the assignment ambiguous.
+
 ### UPSERT
 
 `UpsertInto` builds `UPSERT INTO` for an engine whose spelling has one, such as
@@ -622,8 +629,9 @@ in front of the bound `OFFSET`: `LIMIT -1` for SQLite and
 `LIMIT 18446744073709551615` for MySQL and MariaDB. PostgreSQL and ClickHouse
 accept a bare `OFFSET` and emit one. SQL Server and Oracle write it as the
 row-limiting clause with no `FETCH`, `OFFSET @p1 ROWS` and `OFFSET :1 ROWS`, and
-SQL Server keeps the sentinel `ORDER BY (SELECT NULL)` that clause requires. The sentinel is a structural constant, not caller data,
-so it is emitted as a literal and the `OFFSET` value stays a bound parameter.
+SQL Server supplies `ORDER BY 1` for an unordered `DISTINCT` query or
+`ORDER BY (SELECT NULL)` for other unordered queries. The `OFFSET` value
+stays a bound parameter.
 
 YDB has no sentinel that works: a `LIMIT` of the `Uint64` maximum fails the
 query, and the `Int64` maximum leaves it running without an answer. So

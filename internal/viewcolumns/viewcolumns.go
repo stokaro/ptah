@@ -102,7 +102,7 @@ func tableQueryBoundary(token listToken) bool {
 }
 
 func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
-	clause, body, err := cutWithClause(strings.TrimSpace(body), dialect)
+	clause, body, closing, err := cutQuery(strings.TrimSpace(body), dialect)
 	if err != nil {
 		return "", err
 	}
@@ -141,6 +141,7 @@ func withAliases(body, dialect string, names []string, spell func(selectItem, in
 		separate(&rewritten)
 		rewritten.WriteString(suffix)
 	}
+	rewritten.WriteString(closing)
 	return rewritten.String(), nil
 }
 

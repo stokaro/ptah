@@ -13,6 +13,11 @@ import (
 // bare OFFSET where the caller gave no limit, no upsert, and every construct
 // decided by the dialect rather than by the target's capabilities.
 type Query struct {
+	// InsertSelectWhere separates a SELECT source from ON CONFLICT
+	// when the parser could read ON as a join condition.
+	InsertSelectWhere bool `json:"insert_select_where,omitempty"`
+	// WithBeforeInsert places a SELECT source's WITH clause before INSERT.
+	WithBeforeInsert bool `json:"with_before_insert,omitempty"`
 	// ModuloFunction renders the remainder as MOD(left, right).
 	ModuloFunction bool `json:"modulo_function,omitempty"`
 	// InsertRowsFromDual uses SELECT FROM dual for each row in a multi-row insert.

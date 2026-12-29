@@ -26,7 +26,7 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 	if t.keyword("AS") {
 		t.pos++
 	}
-	base, err := t.domainText(t.baseTypeBoundary)
+	base, err := t.declaredType(t.baseTypeBoundary)
 	if err != nil {
 		return sqlext.Value{}, err
 	}
@@ -117,7 +117,7 @@ func (t *rangeTokens) collation() (string, error) {
 // attribute reads one composite attribute after its name: the type and an
 // optional COLLATE clause.
 func (t *rangeTokens) attribute(name string) (pgtype.Attribute, error) {
-	typ, err := t.domainText(func(int) bool { return t.keyword("COLLATE") || t.operator(",") || t.operator(")") })
+	typ, err := t.declaredType(func(int) bool { return t.keyword("COLLATE") || t.operator(",") || t.operator(")") })
 	if err != nil {
 		return pgtype.Attribute{}, fmt.Errorf("composite attribute %q: %w", name, err)
 	}
@@ -179,6 +179,30 @@ func (t *rangeTokens) domainConstraintName(ref objectidentity.ID) (string, error
 	default:
 		return "", ptaherr.At(t.offset+t.current().Start, fmt.Errorf("expected CHECK or NOT NULL after domain constraint name %q", constraint))
 	}
+}
+
+// declaredType stores the SQL-standard ARRAY suffix in the same form
+// as column types. A quoted type named "array" stays an identifier.
+func (t *rangeTokens) declaredType(boundary func(int) bool) (string, error) {
+	first := t.pos
+	typ, err := t.domainText(boundary)
+	if err != nil {
+		return "", err
+	}
+	tokens := t.tokens[first:t.pos]
+	for i := 1; i < len(tokens); i++ {
+		if !tokens[i].MatchIdentifierValue("ARRAY") || tokens[i-1].MatchOperatorValue(".") {
+			continue
+		}
+		base := strings.TrimSpace(t.text[tokens[0].Start:tokens[i].Start])
+		if i+1 == len(tokens) {
+			return base + "[]", nil
+		}
+		if tokens[i+1].MatchOperatorValue("[") {
+			return base + t.text[tokens[i+1].Start:tokens[len(tokens)-1].End], nil
+		}
+	}
+	return typ, nil
 }
 
 // domainText keeps quoted tokens, arrays, function calls, and CASE expressions

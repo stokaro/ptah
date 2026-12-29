@@ -87,6 +87,7 @@ func (p *Parser) parseDropIfExists(form descriptor.Drop) (bool, error) {
 
 // dropTarget is one object a DROP names.
 type dropTarget struct {
+	schema     string
 	name       string
 	table      string
 	parameters *string
@@ -97,11 +98,19 @@ func (p *Parser) parseDropTargets(form descriptor.Drop) ([]dropTarget, error) {
 	label := strings.ToLower(form.Kind) + " name"
 	var targets []dropTarget
 	for {
-		name, err := p.parseTableName(label)
+		start := p.current.Start
+		parts, err := p.parseIdentifierParts(label)
 		if err != nil {
 			return nil, err
 		}
-		target := dropTarget{name: name}
+		parts, err = p.onPath(start, parts)
+		if err != nil {
+			return nil, err
+		}
+		target := dropTarget{name: strings.Join(parts, ".")}
+		if form.Kind == descriptor.DropKindSequence {
+			target.schema, target.name = splitLastPart(parts)
+		}
 		p.skipWhitespace()
 		if form.Arguments && p.current.MatchOperatorValue("(") {
 			parameters, err := p.collectParenthesizedBody("routine arguments")
@@ -113,7 +122,7 @@ func (p *Parser) parseDropTargets(form descriptor.Drop) ([]dropTarget, error) {
 		}
 		if form.OnTable {
 			if err := p.expect(lexer.TokenIdentifier, "ON"); err != nil {
-				return nil, fmt.Errorf("expected ON after DROP TRIGGER %s: %w", name, err)
+				return nil, fmt.Errorf("expected ON after DROP TRIGGER %s: %w", target.name, err)
 			}
 			p.skipWhitespace()
 			if target.table, err = p.parseTableName("table name"); err != nil {
@@ -174,8 +183,7 @@ func dropNode(kind string, target dropTarget, ifExists, cascade bool) ast.Node {
 	case descriptor.DropKindTrigger:
 		return &ast.DropTriggerNode{Name: target.name, Table: target.table, IfExists: ifExists, Cascade: cascade}
 	case descriptor.DropKindSequence:
-		schema, name := splitLastPart(target.name)
-		return &ast.DropSequenceNode{Schema: schema, Name: name, IfExists: ifExists, Cascade: cascade}
+		return &ast.DropSequenceNode{Schema: target.schema, Name: target.name, IfExists: ifExists, Cascade: cascade}
 	case descriptor.DropKindType:
 		return &ast.DropTypeNode{Name: target.name, IfExists: ifExists, Cascade: cascade}
 	default:
@@ -185,15 +193,6 @@ func dropNode(kind string, target dropTarget, ifExists, cascade bool) ast.Node {
 		}
 		return &ast.DropFunctionNode{Name: target.name, Kind: routine, Parameters: target.parameters, IfExists: ifExists, Cascade: cascade}
 	}
-}
-
-// splitLastPart splits a qualified name into what qualifies it and its last part.
-func splitLastPart(qualified string) (schema, name string) {
-	parts := splitQualifiedIdentifier(qualified)
-	if len(parts) == 1 {
-		return "", parts[0]
-	}
-	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
 }
 
 // endStatement refuses what follows a statement this parser read to its end. A

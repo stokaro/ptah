@@ -29,7 +29,7 @@ func probeSchema() *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "sizes", StructName: "Size"}, {Schema: "other", Name: "weights", StructName: "Weight"}},
 		Fields: []schemamodel.Field{
-			{StructName: "Size", Name: "size", Type: "NUMBER"},
+			{StructName: "Size", Name: "size", Type: "NUMBER", Check: "size > 0", CheckName: "size_check", Foreign: "units(id)", ForeignKeyName: "size_fk"},
 			{StructName: "Size", Name: "doubled", Type: "NUMBER", GeneratedExpression: "size * 2"},
 			{StructName: "Weight", Name: "weight", Type: "NUMBER"},
 			{StructName: "Weight", Name: "doubled", Type: "NUMBER", GeneratedExpression: "weight * 2"},
@@ -54,6 +54,11 @@ func TestGeneratedExpressionProbesUseOneSelectedBatch(t *testing.T) {
 			c.Assert(ok, qt.IsTrue)
 			c.Assert(table.Name, qt.Equals, dbexprprobe.GeneratedExpressionProbeTable(index))
 			c.Assert(table.Columns, qt.HasLen, 2)
+			c.Assert(table.Constraints, qt.HasLen, 0)
+			c.Assert(table.Columns[0].ForeignKey, qt.IsNil)
+			c.Assert(table.Columns[0].Check, qt.Equals, "")
+			c.Assert(table.Columns[0].CheckName, qt.Equals, "")
+			c.Assert(table.Columns[1].GeneratedExpression, qt.Not(qt.Equals), "")
 			result.Fragments = append(result.Fragments, renderer.Fragment{SQL: fmt.Sprintf("  selected probe %d; \n", index)})
 		}
 		return result, nil
