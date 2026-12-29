@@ -171,10 +171,19 @@ func TestAtlasPlacement_HappyPath(t *testing.T) {
 			want:  []placedTable{{Schema: "public", Table: "placement_revisions"}},
 		},
 		{
-			// The schema is what this row is about. The table keeps the name
-			// the Atlas layout gave it, because a format change renames only
-			// the native default.
-			name:  "the placement goes with the format",
+			name:  "the default table and schema follow the format",
+			after: []migrator.RevisionTableFormat{atlas, ptah},
+			want:  []placedTable{{Schema: "public", Table: "schema_migrations"}},
+		},
+		{
+			name:  "an explicit native table name survives a switch to Atlas",
+			table: "schema_migrations",
+			after: []migrator.RevisionTableFormat{atlas},
+			want:  []placedTable{{Schema: "public", Table: "schema_migrations"}},
+		},
+		{
+			name:  "an explicit Atlas table name survives a switch to Ptah",
+			table: "atlas_schema_revisions",
 			after: []migrator.RevisionTableFormat{atlas, ptah},
 			want:  []placedTable{{Schema: "public", Table: "atlas_schema_revisions"}},
 		},
