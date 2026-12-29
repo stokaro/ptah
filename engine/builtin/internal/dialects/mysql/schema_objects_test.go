@@ -11,6 +11,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/engine/builtin/internal/dialects/mysql"
+	"ptah.run/internal/devclean/mysqlreplay"
+	"ptah.run/internal/devclean/replay"
 )
 
 func TestMySQLRenderer_ViewsAndTriggers(t *testing.T) {
@@ -163,7 +165,10 @@ func TestMySQLRenderer_FulltextIndexParser(t *testing.T) {
 
 	sql := renderMySQL(t, index)
 
-	c.Assert(sql, qt.Contains, "CREATE FULLTEXT INDEX `idx_users_bio` ON `users` (`bio`) /*!50100 WITH PARSER `ngram` */;")
+	c.Assert(sql, qt.Contains, "CREATE FULLTEXT INDEX `idx_users_bio` ON `users` (`bio`) WITH PARSER `ngram`;")
+	for _, service := range mysqlreplay.Services() {
+		c.Assert(service.Guard.Validate(sql, replay.Scope{Database: "dev"}), qt.IsNil, qt.Commentf("%s", service.Dialect))
+	}
 }
 
 func TestMySQLRenderer_EscapesReservedIdentifiers(t *testing.T) {

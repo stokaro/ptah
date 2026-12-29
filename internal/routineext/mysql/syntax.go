@@ -71,7 +71,13 @@ func (p mysqlRoutineParser) parse() (*ast.RoutineNode, error) {
 	if routine.Kind == ast.RoutineKindFunction {
 		routine.Returns = p.collectFunctionReturns(afterParamsIdx, bodyIdx)
 	}
-	routine.Options = p.collectRoutineCharacteristics(afterParamsIdx, bodyIdx)
+	if p.tokens[bodyIdx].MatchIdentifierValue("USING") {
+		return nil, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf("%w: USING library imports on a MySQL routine", ptaherr.ErrUnsupportedFeature))
+	}
+	routine.Options, err = p.collectRoutineCharacteristics(afterParamsIdx, bodyIdx)
+	if err != nil {
+		return nil, err
+	}
 	if routine.Comment, err = p.collectRoutineComment(afterParamsIdx, bodyIdx); err != nil {
 		return nil, err
 	}
@@ -278,7 +284,7 @@ func (p mysqlRoutineParser) collectFunctionReturns(startIdx, bodyIdx int) string
 	return strings.TrimSpace(p.rawFragment(p.tokens[valueStartIdx].Start, valueEnd))
 }
 
-func (p mysqlRoutineParser) collectRoutineCharacteristics(startIdx, bodyIdx int) []ast.RoutineOption {
+func (p mysqlRoutineParser) collectRoutineCharacteristics(startIdx, bodyIdx int) ([]ast.RoutineOption, error) {
 	characteristics := make([]ast.RoutineOption, 0)
 	for i := startIdx; i < bodyIdx; i++ {
 		if isMySQLRoutineCharacteristicStart(p.tokens[i]) {
@@ -287,9 +293,13 @@ func (p mysqlRoutineParser) collectRoutineCharacteristics(startIdx, bodyIdx int)
 				characteristics = append(characteristics, ast.RoutineOption{Text: characteristic})
 			}
 			i = nextIdx - 1
+			continue
+		}
+		if !isMySQLRoutineTrivia(p.tokens[i]) && (p.tokens[i].MatchIdentifierValue("USING") || p.kind == ast.RoutineKindFunction && len(characteristics) > 0) {
+			return nil, ptaherr.At(p.tokens[i].Start, fmt.Errorf("%w: MySQL routine clause %s", ptaherr.ErrUnsupportedFeature, abbreviatedToken(p.tokens[i].Value)))
 		}
 	}
-	return characteristics
+	return characteristics, nil
 }
 
 // collectRoutineComment reads the text of the routine's COMMENT

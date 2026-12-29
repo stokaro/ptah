@@ -124,7 +124,10 @@ func commentTarget(
 // resolvedCommentTarget answers the comment field of the declared name written
 // reaches, and whether one does.
 func resolvedCommentTarget(sourcePlatform, written string, targets []*string, names []string) (*string, bool) {
-	index := resolveDeclaredName(sourcePlatform, written, names)
+	for i, name := range names {
+		names[i] = unqualified(name, sourcePlatform)
+	}
+	index := resolveDeclaredName(sourcePlatform, unqualified(written, sourcePlatform), names)
 	if index < 0 {
 		return new(string), false
 	}
@@ -282,15 +285,15 @@ func roleCommentTarget(databases []*schemamodel.Database, name string) (*string,
 // columnCommentTarget finds the column `table.column` or `schema.table.column`
 // names, by the rules an ALTER TABLE uses for the table and its column.
 func columnCommentTarget(databases []*schemamodel.Database, name, sourcePlatform string) (*string, bool) {
-	dot := strings.LastIndex(name, ".")
-	if dot < 0 {
+	parts := splitSQLIdentifier(name)
+	if len(parts) < 2 {
 		return new(string), false
 	}
-	table := resolveTable(databases, normalizeSQLTableReference(sourcePlatform, name[:dot]), sourcePlatform)
+	table := resolveTable(databases, normalizeSQLTableReference(sourcePlatform, strings.Join(parts[:len(parts)-1], ".")), sourcePlatform)
 	if table == nil {
 		return new(string), false
 	}
-	field := resolveColumn(databases, table.StructName, name[dot+1:], sourcePlatform)
+	field := resolveColumn(databases, table.StructName, parts[len(parts)-1], sourcePlatform)
 	if field == nil {
 		return new(string), false
 	}
@@ -326,7 +329,7 @@ func routineCommentTarget(
 		for i := range database.Functions {
 			function := &database.Functions[i]
 			if function.IsProcedure() != procedure ||
-				resolveDeclaredName(sourcePlatform, written, []string{function.Name}) < 0 {
+				!sameDeclaredName(function.Name, unqualified(written, sourcePlatform), sourcePlatform) {
 				continue
 			}
 			if statement.arguments != nil &&

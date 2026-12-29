@@ -49,6 +49,9 @@ func SQL() sqlext.Extension {
 	return sqlext.Extension{Owner: mssqlproperty.Owner, Targets: []string{platform.SQLServer}, Kinds: []schemaext.Kind{mssqlproperty.Kind},
 		Patterns: []sqlext.Pattern{
 			{Name: addPattern, Site: sqlext.Statement, Words: []string{"EXEC", "sp_addextendedproperty"}, Targeted: true},
+			{Name: addPattern + "-sys", Site: sqlext.Statement, Words: []string{"EXEC", "sys", ".", "sp_addextendedproperty"}, Targeted: true},
+			{Name: addPattern + "-execute", Site: sqlext.Statement, Words: []string{"EXECUTE", "sp_addextendedproperty"}, Targeted: true},
+			{Name: addPattern + "-execute-sys", Site: sqlext.Statement, Words: []string{"EXECUTE", "sys", ".", "sp_addextendedproperty"}, Targeted: true},
 		},
 		Parser:   sqlParser{},
 		Coverage: coverage,
@@ -95,7 +98,12 @@ var arguments = []string{"name", "value", "level0type", "level0name", "level1typ
 // addProperty reads one `EXEC sp_addextendedproperty` statement.
 func addProperty(claim sqlext.Claim) (sqlext.Value, error) {
 	t := newTokens(claim)
-	if err := t.words("EXEC", "sp_addextendedproperty"); err != nil {
+	// Each pattern has already matched EXEC or EXECUTE and any sys. prefix.
+	t.pos++
+	if current := t.current(); current.MatchIdentifierValue("sys") {
+		t.pos += 2
+	}
+	if err := t.words("sp_addextendedproperty"); err != nil {
 		return sqlext.Value{}, err
 	}
 	passed, err := t.arguments()

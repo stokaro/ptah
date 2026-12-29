@@ -28,6 +28,13 @@ import (
 // is why it is data: it names the release that answers so and the error it
 // answers with. Empty means the engine takes the construct.
 type Grammar struct {
+	// TrailingTableComma permits a comma after the last table element.
+	TrailingTableComma bool `json:"trailing_table_comma,omitempty"`
+	// ReferencesPrimaryKey permits REFERENCES without a column list.
+	ReferencesPrimaryKey bool `json:"references_primary_key,omitempty"`
+	// AlterTableIfExists permits IF EXISTS before the table name.
+	AlterTableIfExists bool `json:"alter_table_if_exists,omitempty"`
+
 	// Columns states how a column definition is read.
 	Columns ColumnGrammar `json:"columns,omitzero"`
 	// Constraints states how a table constraint and a column's REFERENCES

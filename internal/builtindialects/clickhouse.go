@@ -390,7 +390,9 @@ func clickHouse() descriptor.Dialect {
 		// An engine such as ReplacingMergeTree(ver) takes its arguments in
 		// the ENGINE clause.
 		Grammar: descriptor.Grammar{
-			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
+			AlterTableIfExists: true,
+			TrailingTableComma: true,
+			Constraints:        descriptor.ConstraintGrammar{BareCheck: true},
 			// ClickHouse 26.12 takes LIKE as a column name, in CREATE TABLE
 			// and in ADD COLUMN.
 			Columns: descriptor.ColumnGrammar{

@@ -111,9 +111,10 @@ type Parser struct {
 	// columns, the ones read at table level included. MySQL's rule for them
 	// needs every column of the table, so they are checked once the body is
 	// read; see [refuseMySQLColumnCheckReferences].
-	columnChecks []columnCheck
-	lexer        *lexer.Lexer
-	input        string
+	columnChecks     []columnCheck
+	lexer            *lexer.Lexer
+	scanSuffixGuards bool
+	input            string
 	// source is the text as written, and origins maps an offset in input back
 	// to it, since input has its client delimiter directives rewritten.
 	source  string
@@ -175,7 +176,7 @@ type Parser struct {
 	// document declared, each in its schema, which a name of one part after a
 	// SET search_path may name; see [Parser.expressionOnPath] and
 	// [Parser.foundOnPath].
-	pathObjects map[pathObject]bool
+	pathObjects map[pathObject]string
 	// path is the search path of several schemas the last SET search_path
 	// set, in order, and nil after any other selection; pathStatement is that
 	// statement as written. See [Parser.createdOnPath] and
@@ -258,6 +259,7 @@ func NewParser(input string, opts ...Option) *Parser {
 		opt(p)
 	}
 	options := lexerOptions(p.dialect)
+	p.scanSuffixGuards = p.dialect == "" || options.ExecutableComments != lexer.ExecutableCommentsNone
 	p.script = readClientDelimiters(input, p.dialect)
 	p.input, p.origins = p.script.Text, p.script.Origins
 	p.input = unwrapDumpStatements(p.input, p.dialect)
@@ -418,6 +420,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		} else if stmt != nil {
 			statements.Statements = append(statements.Statements, stmt)
 		}
+		p.followPathRelations(statements.Statements[read:])
 		p.recordStatementStarts(statements.Statements[read:], start)
 		p.recordSourceDefiner(statements.Statements[read:], start)
 		if err := p.carrySessionMode(statements.Statements[read:], start); err != nil {
@@ -486,7 +489,7 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 		return nil, p.refuseHead(p.current.Start, "", keyword, "unsupported SQL statement: %s")
 	case "IF":
 		return p.parseGuardedCreateSchema()
-	case "EXEC":
+	case "EXEC", "EXECUTE":
 		return p.parseCommentCall()
 	case "USE":
 		return nil, p.parseUse()
@@ -568,6 +571,9 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 
 	p.skipWhitespace()
 
+	if err := p.readRoutineEdition(); err != nil {
+		return nil, err
+	}
 	if table, claimed, err := p.parseOwnedTablePrefix(); claimed || err != nil {
 		return table, err
 	}
@@ -966,6 +972,9 @@ func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, er
 		default:
 			return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE OR ALTER target: %s", p.current.Value))
 		}
+	}
+	if err := p.readRoutineEdition(); err != nil {
+		return nil, err
 	}
 	if p.current.MatchIdentifierValue("VIEW") {
 		view, err := p.parseCreateView()
@@ -2932,9 +2941,12 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 		// Check for comma or closing parenthesis
 		if p.current.MatchOperatorValue(",") {
 			p.advance()
+			p.skipWhitespace()
+			if p.current.MatchOperatorValue(")") && p.target.known && !p.target.grammar.TrailingTableComma {
+				return ptaherr.At(p.current.Start, fmt.Errorf("unexpected ')' after a comma in CREATE TABLE: expected another column or constraint"))
+			}
 			continue
 		}
-
 		if p.current.MatchOperatorValue(")") {
 			break
 		}
@@ -2970,6 +2982,11 @@ func (p *Parser) parseCreateTableElements(table *ast.CreateTableNode) error {
 // them, because each option's reader steps over the whitespace after its
 // value, and a guard with it.
 func (p *Parser) suffixGuards() []lexer.Token {
+	// Only executable comments can contribute table options. A document
+	// without a target still checks guards for ambiguous partition clauses.
+	if !p.scanSuffixGuards {
+		return nil
+	}
 	var guards []lexer.Token
 	scan := *p.lexer
 	depth := 0
@@ -6206,10 +6223,13 @@ func (p *Parser) parseForeignKeyReference(localColumns []string, facets *schemae
 
 	p.skipWhitespace()
 
-	// Expect opening parenthesis
-	if err := p.expect(lexer.TokenOperator, "("); err != nil {
-		return nil, fmt.Errorf("expected '(' after table name in REFERENCES: %w", err)
+	if !p.current.MatchOperatorValue("(") {
+		if !p.target.grammar.ReferencesPrimaryKey {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("REFERENCES %s: name the referenced columns in parentheses", tableName))
+		}
+		return p.finishForeignKey(&ast.ForeignKeyRef{Table: tableName}, localColumns, facets)
 	}
+	p.advance()
 
 	p.skipWhitespace()
 
@@ -6254,6 +6274,10 @@ func (p *Parser) parseForeignKeyReference(localColumns []string, facets *schemae
 		fkRef.Columns = columnNames
 	}
 
+	return p.finishForeignKey(fkRef, localColumns, facets)
+}
+
+func (p *Parser) finishForeignKey(fkRef *ast.ForeignKeyRef, localColumns []string, facets *schemaext.Facets) (*ast.ForeignKeyRef, error) {
 	match, err := p.readMatchType()
 	if err != nil {
 		return nil, err
@@ -8057,6 +8081,16 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 
 	p.skipWhitespace()
 
+	guarded := p.current.MatchIdentifierValue("IF") && p.nextIsWord("EXISTS")
+	if guarded {
+		if p.target.known && !p.target.grammar.AlterTableIfExists {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: ALTER TABLE IF EXISTS is not supported on %s", ptaherr.ErrUnsupportedFeature, p.dialect))
+		}
+		if err := p.expectWords("IF", "EXISTS"); err != nil {
+			return nil, err
+		}
+		p.skipWhitespace()
+	}
 	if p.current.MatchIdentifierValue("ONLY") {
 		p.advance()
 		p.skipWhitespace()
@@ -8070,11 +8104,19 @@ func (p *Parser) parseAlterTable() (ast.Node, error) {
 
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("OWNER") && p.readsOwnerTo(descriptor.OwnerKindTable) {
-		_, err := p.readOwnerTo("ALTER TABLE")
-		return nil, err
+		role, err := p.readOwnerTo("ALTER TABLE")
+		if err != nil {
+			return nil, err
+		}
+		kind := p.pathObjects[p.pathKey(pathRelation, tableName)]
+		if (kind == descriptor.OwnerKindView || kind == descriptor.OwnerKindMaterializedView) && p.managesOwner(kind) {
+			return ast.NewAlterOwner(kind, tableName, role), nil
+		}
+		return nil, nil
 	}
 
 	alterNode := &ast.AlterTableNode{
+		IfExists:   guarded,
 		Name:       tableName,
 		Operations: make([]ast.AlterOperation, 0),
 	}
@@ -8684,22 +8726,19 @@ func (p *Parser) parseAddOperation() ([]ast.AlterOperation, error) {
 		return p.parseAddedConstraint()
 	}
 
-	// Optional COLUMN keyword, and after it the PostgreSQL IF NOT EXISTS.
-	// Without the keyword an IF is read as the column's name, which is what
-	// the grammar makes it there.
-	ifNotExists := false
-	if p.current.Type == lexer.TokenIdentifier && strings.ToUpper(p.current.Value) == "COLUMN" {
+	// COLUMN is optional even before the existence guard.
+	if p.current.MatchIdentifierValue("COLUMN") {
 		p.advance()
 		p.skipWhitespace()
-		guardStart := p.current.Start
-		var err error
-		if ifNotExists, err = p.parseOptionalIfNotExists(); err != nil {
+	}
+	guardStart := p.current.Start
+	ifNotExists, err := p.parseOptionalIfNotExists()
+	if err != nil {
+		return nil, err
+	}
+	if ifNotExists {
+		if err := p.refuseAlterGuard("IF NOT EXISTS", "ADD COLUMN", "", guardStart); err != nil {
 			return nil, err
-		}
-		if ifNotExists {
-			if err := p.refuseAlterGuard("IF NOT EXISTS", "ADD COLUMN", "", guardStart); err != nil {
-				return nil, err
-			}
 		}
 		p.skipWhitespace()
 	}
@@ -9431,6 +9470,9 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		ifNotExists = true
 	}
 
+	if p.current.MatchIdentifierValue("ON") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: write an index name before ON in CREATE INDEX", ptaherr.ErrUnsupportedFeature))
+	}
 	nameParts, err := p.parseIdentifierParts("index name")
 	if err != nil {
 		return nil, err

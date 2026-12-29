@@ -45,11 +45,18 @@ import (
 func appendIndex(database *schemamodel.Database, document *Document, node *ast.IndexNode, sourcePlatform string) error {
 	index := ToIndex(node, sourcePlatform)
 	databases := declaringDatabases(database, document.base)
-	if holder, found := indexHolder(databases, index, sourcePlatform); found {
+	var holder indexRelation
+	found := false
+	if table := document.exactTable(database, normalizeSQLTableReference("", index.TableName)); table != nil {
+		holder, found = indexRelation{qualified: table.QualifiedName(), schema: table.Schema, table: table}, true
+	} else {
+		holder, found = indexHolder(databases, index, sourcePlatform)
+	}
+	if found {
 		index.TableName = holder.qualified
 		if holder.table != nil {
 			statement := "CREATE UNIQUE INDEX " + node.Name + " ON " + node.Table
-			columns := keyableColumns(databases, *holder.table)
+			columns := document.keyColumns(database, *holder.table)
 			if err := resolveIndexColumns(statement, sourcePlatform, &index, columns); err != nil {
 				return err
 			}

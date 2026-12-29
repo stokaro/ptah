@@ -227,6 +227,9 @@ IF NOT EXISTS` follows, described under
 Without `IF NOT EXISTS`, a column declared again is refused, as the server
 refuses it.
 
+On PostgreSQL, `ALTER TABLE IF EXISTS` skips a missing table, including
+with `ONLY`. You can omit `COLUMN` in `ADD IF NOT EXISTS c integer`.
+
 On MariaDB a restated column that adds a key is refused: a `REFERENCES`
 clause, or a `UNIQUE` or `PRIMARY KEY` the column does not have. MariaDB skips
 the column and still adds the key, which a restatement cannot say. Declare the
@@ -314,6 +317,11 @@ A PostgreSQL function header can set a custom parameter with
 `SET app.tenant = 'x'` or `SET "app.tenant" = 'x'`. A bare parameter in a
 table or index `WITH` list means `true`. Ptah refuses `toast.` parameters
 because the TOAST table has separate storage settings.
+
+On PostgreSQL, CockroachDB, YugabyteDB, SQLite, SQL Server and Oracle,
+`REFERENCES parent` takes the primary key of `parent` in declaration order.
+The file must declare that table and a primary key of the matching width.
+On MySQL and MariaDB, name the referenced columns explicitly.
 
 Each `REFERENCES` clause on a column declares a separate foreign key.
 PostgreSQL names an unnamed key on `ALTER TABLE c ADD COLUMN a int REFERENCES p(id)`
@@ -419,6 +427,9 @@ database URL that selects another schema by `search_path` creates a table
 written without a schema in that schema, so a file read for such a run spells
 each table one way. A `SET search_path` in the file selects the schema itself;
 see [Select a schema or a database in the file](#select-a-schema-or-a-database-in-the-file).
+
+Name each index in a schema file, for example `CREATE INDEX items_qty ON
+items (qty)`. Ptah refuses `CREATE INDEX ON items (qty)` without a name.
 
 `CREATE INDEX ... ON` finds a table or a materialized view by the same rule, in
 the schema the name spells. A bare name means the default schema: `public` on
@@ -614,6 +625,9 @@ and `COMMENT ON INDEX notes_idx` name two indexes. CockroachDB names an index
 within its table, and two tables of one schema may each have an index of one
 name. `COMMENT ON INDEX notes@notes_idx` names the index of one table there.
 
+On PostgreSQL, a comment can name a declaration with or without the default
+schema. For example, `COMMENT ON VIEW public.v` reaches `CREATE VIEW v`.
+
 After a `SET search_path` in the file, a bare name in `COMMENT ON` is found
 along the path. For example, after `SET search_path TO app`, `COMMENT ON
 TYPE mood` comments on the enum `app.mood`. Qualify the type when the path
@@ -761,6 +775,8 @@ function, procedure, sequence, view or materialized view, and a function or
 procedure may carry its argument list. After a view or a materialized view the
 statement declares the view's owner, as it does in any SQL file; see [View and
 materialized view owners](../../databases/postgresql/#view-and-materialized-view-owners).
+PostgreSQL also accepts `ALTER TABLE v OWNER TO app` for a view or
+materialized view `v`. Ptah records that owner under either spelling.
 After any other object it declares nothing: the role is not a role of the
 schema, and the statement plans no `CREATE ROLE`, `GRANT` or `OWNER TO`.
 
@@ -951,7 +967,10 @@ when the file creates it or declares an object in it before the statement,
 or when it is the default schema. It finds a name of one part in the first
 schema of the path where the file declares an object of that name, so the
 key references `public.users`; once the file declares `app.users`, the same
-key references `app.users`. A function or an enum that an expression names
+key references `app.users`. After `DROP TABLE app.users`, the next lookup
+finds `public.users` again. Ptah also follows the path for `ALTER VIEW ...
+OWNER TO` and for the table in CockroachDB's `ALTER INDEX t@k`.
+A function or an enum that an expression names
 is found the same way, and one the file declares in no schema of the path
 stays as written. A relation the file declares in no schema of the path is
 refused, because another schema of the path may hold it on the server.
@@ -982,7 +1001,8 @@ error names the statement that set the path. The reader cannot follow:
   `missing` where it exists, and in `public` where it does not;
 - a relation found after a path of several schemas that the file declares in
   none of them, and every name of one part in a statement the reader does not
-  look up along such a path: `ALTER SEQUENCE`, `ALTER INDEX`, `DROP`,
+  look up along such a path: `ALTER SEQUENCE`, `ALTER INDEX` without its
+  table, `DROP`,
   `GRANT ... ON ROUTINE`, and the table of `CREATE POLICY`, of
   `CREATE PUBLICATION` and of a `COMMENT ON DOMAIN`;
 - a path that names `"$user"` beside any schema but the default one, because
@@ -1087,6 +1107,13 @@ persistence schema. Use
 the published contract must differ from database names and types.
 
 ## `--dialect` decides how the file is read, not only how it is written
+
+SQL Server and ClickHouse accept a comma after the last column or
+constraint of a `CREATE TABLE`. PostgreSQL, MySQL, MariaDB, CockroachDB
+and SQLite reject it. Ptah reports the comma as a syntax error on those
+dialects. A valid privilege statement outside the parser's coverage, such
+as PostgreSQL's `GRANT USAGE ON TYPE mood TO app`, gives
+`coverage/unsupported-statement` in `ptah sql lint`.
 
 The dialect selects the tokenizer as well as the renderer: whether a backslash
 escapes inside a string, whether `E'...'` is an escape string, whether a string

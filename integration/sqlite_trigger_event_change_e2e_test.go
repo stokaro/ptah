@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -35,4 +37,21 @@ func TestSQLiteTriggerEventChangeE2E(t *testing.T) {
 		{`CREATE TRIGGER "trg_users_email" AFTER UPDATE ON "users" FOR EACH ROW BEGIN SELECT NEW.email; END`},
 		{"email", "id", "name"},
 	})
+}
+
+func TestSQLiteTriggerStatementsE2E(t *testing.T) {
+	c := qt.New(t)
+	target := sqliteScratchURL(c)
+	path := filepath.Join(c.TempDir(), "schema.yaml")
+	c.Assert(os.WriteFile(path, []byte(`tables:
+  a:
+    columns:
+      id: {type: INTEGER, primary: true}
+triggers:
+  tr: {table: a, timing: AFTER, event: INSERT, body: "DELETE FROM a WHERE id < 0"}
+`), 0o600), qt.IsNil)
+	first := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", path, "--auto-approve")
+	c.Assert(first.ExitCode, qt.Equals, 0, historyComment(first))
+	again := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", path, "--dry-run")
+	c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
 }

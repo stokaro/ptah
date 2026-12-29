@@ -252,28 +252,61 @@ const (
 // the schema it names, and a name of one part outside any path in the
 // target's default schema. The schema is recorded as one that exists.
 func (p *Parser) declarePathObject(kind, written string) {
-	if !p.target.grammar.Statements.SearchPath {
-		return
-	}
-	parts := sqlident.SplitQualified(strings.TrimSpace(written))
-	var schema string
-	switch {
-	case len(parts) == 2:
-		schema = p.pathName(parts[0])
-	case len(parts) == 1 && p.usedDatabase == "" && p.unfollowed == nil && p.target.defaultSchema != "":
-		schema = p.target.defaultSchema
-	default:
+	key := p.pathKey(kind, written)
+	if key.kind == "" {
 		return
 	}
 	if p.pathObjects == nil {
-		p.pathObjects = make(map[pathObject]bool)
+		p.pathObjects = make(map[pathObject]string)
 	}
-	p.pathObjects[pathObject{kind, schema, p.pathName(parts[len(parts)-1])}] = true
-	p.markSchema(schema)
+	p.pathObjects[key] = kind
+	p.markSchema(key.schema)
 }
 
-// declareFunction records the function a CREATE FUNCTION declares; see
-// [Parser.declarePathObject].
+func (p *Parser) pathKey(kind, written string) pathObject {
+	if !p.target.grammar.Statements.SearchPath {
+		return pathObject{}
+	}
+	parts := sqlident.SplitQualified(strings.TrimSpace(written))
+	switch {
+	case len(parts) == 2:
+		return pathObject{kind, p.pathName(parts[0]), p.pathName(parts[1])}
+	case len(parts) == 1 && p.usedDatabase == "" && p.unfollowed == nil && p.target.defaultSchema != "":
+		return pathObject{kind, p.target.defaultSchema, p.pathName(parts[0])}
+	default:
+		return pathObject{}
+	}
+}
+
+// Tables and views share a namespace. Retain the view kind so an ALTER TABLE
+// that assigns its owner carries the same declaration as ALTER VIEW.
+func (p *Parser) followPathRelations(statements []ast.Node) {
+	if p.pathObjects == nil {
+		return
+	}
+	forget := func(name string) { delete(p.pathObjects, p.pathKey(pathRelation, name)) }
+	for _, stmt := range statements {
+		switch n := stmt.(type) {
+		case *ast.CreateViewNode:
+			p.pathObjects[p.pathKey(pathRelation, n.Name)] = "VIEW"
+		case *ast.CreateMaterializedViewNode:
+			p.pathObjects[p.pathKey(pathRelation, n.Name)] = "MATERIALIZED VIEW"
+		case *ast.DropViewNode:
+			forget(n.Name)
+		case *ast.DropMaterializedViewNode:
+			forget(n.Name)
+		case *ast.DropTableNode:
+			for _, name := range n.TableNames() {
+				forget(name)
+			}
+		case *ast.DropIndexNode:
+			if n.Table == "" {
+				forget(n.Name)
+			}
+		}
+	}
+}
+
 func (p *Parser) declareFunction(node ast.Node, err error) (ast.Node, error) {
 	if function, ok := node.(*ast.CreateFunctionNode); ok && err == nil && !function.IsProcedure() {
 		p.declarePathObject(pathFunction, function.Name)
@@ -345,7 +378,7 @@ func (p *Parser) expressionOnPath(expression string) (string, error) {
 				return ""
 			}
 			name := p.pathName(written)
-			index := slices.IndexFunc(path, func(element pathElement) bool { return p.pathObjects[pathObject{kind, element.name, name}] })
+			index := slices.IndexFunc(path, func(element pathElement) bool { return p.pathObjects[pathObject{kind, element.name, name}] != "" })
 			switch {
 			case index < 0:
 				return ""

@@ -323,9 +323,11 @@ func convertStatements(
 	if err := document.settleAttachedPartitions(&database); err != nil {
 		return schemamodel.Database{}, err
 	}
-	resolveReferencedColumns(declaringDatabases(&database, document.base), dialect)
+	if err := resolveReferencedColumns(declaringDatabases(&database, document.base), dialect); err != nil {
+		return schemamodel.Database{}, err
+	}
 	document.foldColumnSequences(&database, dialect)
-	if err := resolveSequenceGrants(&database, document.base, dialect); err != nil {
+	if err := document.resolveSequenceGrants(&database, dialect); err != nil {
 		return schemamodel.Database{}, err
 	}
 	if err := document.applyOwnedComments(ctx, &database, dialect, owners); err != nil {

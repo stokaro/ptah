@@ -95,7 +95,15 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	if target.table == nil {
 		return statement
 	}
-	statement.nextForeignKey = mysqlname.NextForeignKeyNumber(target.table.Name, target.foreignKeyNames())
+	if !needsNameNumbers(operations) {
+		return statement
+	}
+	if numbersForeignKeys(target.sourcePlatform) {
+		statement.nextForeignKey = mysqlname.NextForeignKeyNumber(target.table.Name, target.foreignKeyNames())
+	}
+	if factsOf(target.sourcePlatform).checkNaming == "" {
+		return statement
+	}
 	held := remainingCheckNames(tableCheckNames(target.databases, *target.table), operations, target.sourcePlatform)
 	statement.nextCheck = mysqlname.NextCheckNumber(target.table.Name, held)
 	statement.checkNames = slices.Concat(held, addedCheckNames(operations, target.sourcePlatform))
@@ -1014,11 +1022,27 @@ func (t alterTarget) ownsUniqueConstraint(constraint schemamodel.Constraint, nam
 }
 
 func (t alterTarget) hasPrimaryField() bool {
-	for _, database := range t.databases {
-		for _, field := range database.Fields {
-			if field.StructName == t.structName && field.Primary {
+	for _, field := range t.fields() {
+		if field.Primary {
+			return true
+		}
+	}
+	return false
+}
+
+func needsNameNumbers(ops []ast.AlterOperation) bool {
+	for _, op := range ops {
+		switch a := op.(type) {
+		case *ast.AddColumnOperation:
+			if a.Column != nil && (a.Column.ForeignKey != nil || a.Column.Check != "") {
 				return true
 			}
+		case *ast.AddConstraintOperation:
+			if a.Constraint != nil && a.Constraint.Type != ast.PrimaryKeyConstraint {
+				return true
+			}
+		default:
+			return true
 		}
 	}
 	return false

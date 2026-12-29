@@ -140,7 +140,7 @@ func IndexDefinition(dialect string, caps capability.Capabilities, index mysqlas
 	}
 	columns := "(" + strings.Join(keys, ", ") + ")"
 	if index.Parser != "" {
-		columns += fmt.Sprintf(" /*!50100 WITH PARSER %s */", QuoteIdentifier(index.Parser))
+		columns += fmt.Sprintf(" WITH PARSER %s", QuoteIdentifier(index.Parser))
 	}
 	parts = append(parts, columns)
 	// After the column list, which is where both engines take it: measured

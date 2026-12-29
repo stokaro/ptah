@@ -152,3 +152,23 @@ func TestIndexKeyNames_LiveSchemaFileComparesEqual(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgreSQLReadsQuotedOperatorClass(t *testing.T) {
+	c := qt.New(t)
+	fixture := indexKeyFixture(c, dbtarget.PostgreSQL)
+	schema := pgx.Identifier{fixture.schema}.Sanitize()
+	_, err := fixture.conn.ExecContext(c.Context(), `CREATE OPERATOR CLASS `+schema+`."MyOps" FOR TYPE bigint USING btree AS
+ OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 btint8cmp(bigint,bigint)`)
+	c.Assert(err, qt.IsNil)
+	_, err = fixture.conn.ExecContext(c.Context(), `CREATE INDEX child_custom ON `+schema+`."Child" ("Id" `+schema+`."MyOps")`)
+	c.Assert(err, qt.IsNil)
+	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), fixture.conn, []string{fixture.schema})
+	c.Assert(err, qt.IsNil)
+	operators := make(map[string]string)
+	for _, index := range live.Indexes {
+		for _, part := range index.Parts {
+			operators[index.Name] = part.Operator
+		}
+	}
+	c.Assert(operators["child_custom"], qt.Matches, `(?:.*\.)?"MyOps"`)
+}

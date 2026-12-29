@@ -100,6 +100,9 @@ func Body(server Server, statement string) (string, error) {
 	case read.commented[last]:
 		return "", fmt.Errorf("%w: its head ends inside an executable comment", ErrUnreadableBody)
 	}
+	if (definition.Kind == Function || definition.Kind == Procedure) && isWord(read.tokens, last+1, "USING") {
+		return "", fmt.Errorf("%w: USING library imports on a MySQL routine are not supported", ErrUnreadableBody)
+	}
 	body := withoutTerminator(server, strings.TrimLeft(statement[read.tokens[last].End:], " \t\r\n\f\v"))
 	if body == "" {
 		return "", fmt.Errorf("%w: nothing follows its head", ErrUnreadableBody)

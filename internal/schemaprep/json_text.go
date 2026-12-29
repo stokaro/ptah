@@ -32,11 +32,24 @@ func HoldsJSONText(currentType, dialect string) bool {
 	return JSONHeldAsText(current, dialect) || describe(dialect).preparation.JSONHeldAsText && strings.EqualFold(current, "longtext")
 }
 
+// ColumnCheck adds JSON validation to a column stored as text. MariaDB accepts
+// one inline CHECK. Keep the validation first and preserve a user's OR terms.
+func ColumnCheck(declaredType, name, declaredCheck, dialect string) string {
+	if !NeedsJSONCheck(declaredType, declaredCheck, dialect) {
+		return declaredCheck
+	}
+	valid := "json_valid(`" + strings.ReplaceAll(name, "`", "``") + "`)"
+	if declaredCheck == "" {
+		return valid
+	}
+	return valid + " AND (" + declaredCheck + ")"
+}
+
 // WithJSONCheck is field with the CHECK its type implies on dialect, as a read of the column
 // the renderer builds reports it, and field as it stands otherwise.
 func WithJSONCheck(field schemamodel.Field, dialect string) schemamodel.Field {
-	if field.Check == "" && JSONHeldAsText(field.Type, dialect) {
-		field.Check = "json_valid(`" + field.Name + "`)"
+	if field.CheckName == "" || strings.EqualFold(field.CheckName, field.Name) {
+		field.Check = ColumnCheck(field.Type, field.Name, field.Check, dialect)
 	}
 	return field
 }

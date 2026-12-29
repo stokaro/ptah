@@ -422,7 +422,8 @@ drops each property it leaves out.
 
 A `.sql` document declares an extended property with `EXEC
 sp_addextendedproperty`, the statement `schema inspect --format sql` writes, so
-the file it writes for a database with such properties reads back. A call that
+the file it writes for a database with such properties reads back. You can
+write `EXEC` or `EXECUTE` and qualify the procedure with `sys.`. A call that
 names `MS_Description` on a schema, a table or a column is that object's
 comment. The reader takes the arguments by name, each a string literal, and
 refuses a call it cannot hold: an argument passed by position, a value that is

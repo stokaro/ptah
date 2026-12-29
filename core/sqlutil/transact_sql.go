@@ -165,6 +165,17 @@ type transactSQLCut struct {
 func (r *transactSQLRegion) cuts() []transactSQLCut {
 	var cuts []transactSQLCut
 	for start := r.start; start < r.end; {
+		// A statement that opens its batch needs only the compound reader.
+		// Reading the whole suffix here tokenizes every later routine again.
+		if sqlserverbatch.OpensBatch(r.text[start:r.end]) {
+			first, found := r.compoundCut(start)
+			if !found {
+				break
+			}
+			cuts = append(cuts, first)
+			start = first.end
+			continue
+		}
 		statements, err := sqlserverbatch.Read(r.text[start:r.end])
 		if err != nil {
 			return append(cuts, r.compoundCuts(start, 0)...)
