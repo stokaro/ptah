@@ -324,7 +324,10 @@ func projectionStart(tokens []lexer.Token, reading bodyReading) (int, error) {
 	if !reading.transactSQL || i >= len(tokens) || !tokens[i].MatchIdentifierValue("top") {
 		return i, nil
 	}
-	i++
+	return afterTop(tokens, i+1)
+}
+
+func afterTop(tokens []lexer.Token, i int) (int, error) {
 	switch {
 	case i >= len(tokens):
 		return 0, fmt.Errorf("TOP has no row count")

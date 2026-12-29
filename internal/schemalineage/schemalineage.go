@@ -177,11 +177,11 @@ func columnsByTable(db *schemamodel.Database, reading bodyReading) columnIndex {
 
 // resolve preserves explicit names of unknown sources. A view may read
 // another view whose fields are outside the table inventory.
-func (index columnIndex) resolve(name string) (display, key string, ok bool) {
+func (idx columnIndex) resolve(name string) (display, key string, ok bool) {
 	key = strings.ToLower(name)
 	part, parsed := tableref.Parse(name)
 	if !parsed || !part.Qualified {
-		if match, known := index.bare[key]; known {
+		if match, known := idx.bare[key]; known {
 			if match == "" {
 				return "", "", false
 			}
@@ -190,12 +190,12 @@ func (index columnIndex) resolve(name string) (display, key string, ok bool) {
 		}
 	}
 	display = name
-	if parsed && part.Qualified && sameName(part.Schema, index.defaultSchema) {
+	if parsed && part.Qualified && sameName(part.Schema, idx.defaultSchema) {
 		bare := tableref.Canonical("", part.Name)
-		if _, known := index.fields[key]; !known {
+		if _, known := idx.fields[key]; !known {
 			key = strings.ToLower(bare)
 		}
-		if !index.reading.qualified {
+		if !idx.reading.qualified {
 			display = bare
 		}
 	}

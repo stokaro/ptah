@@ -247,12 +247,7 @@ func TestReferencesResolveAfterTheLastDeclaration(t *testing.T) {
 			c := qt.New(t)
 			db, err := dbmlparse.Parse(row.doc, dbmlparse.Options{})
 			c.Assert(err, qt.IsNil)
-			refs := make(map[string]string)
-			for _, field := range db.Fields {
-				if field.Foreign != "" {
-					refs[field.StructName+"."+field.Name] = field.Foreign
-				}
-			}
+			refs := referencesByField(db)
 			c.Assert(refs, qt.DeepEquals, map[string]string{row.table + ".author": row.target})
 		})
 	}
@@ -281,4 +276,14 @@ func TestSignedDefaultsAndHeaderColor(t *testing.T) {
 	c.Assert(db.Fields[0].Default, qt.Equals, "-1")
 	c.Assert(db.Fields[1].Default, qt.Equals, "-1.5")
 	c.Assert(db.Fields[1].Nullable, qt.IsFalse)
+}
+
+func referencesByField(db *schemamodel.Database) map[string]string {
+	refs := make(map[string]string)
+	for _, field := range db.Fields {
+		if field.Foreign != "" {
+			refs[field.StructName+"."+field.Name] = field.Foreign
+		}
+	}
+	return refs
 }

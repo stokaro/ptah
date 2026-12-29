@@ -16,9 +16,19 @@ type Input struct {
 	paths []string
 }
 
+// Mode determines which arguments a test command accepts.
+type Mode uint8
+
+const (
+	// Directory selects a single test directory.
+	Directory Mode = iota
+	// Paths accepts files and directories in argument order.
+	Paths
+)
+
 // Register accepts repeated paths only on the adapter's forwarding target.
-func (in *Input) Register(flags *pflag.FlagSet, name string, paths bool) {
-	if paths {
+func (in *Input) Register(flags *pflag.FlagSet, name string, mode Mode) {
+	if mode == Paths {
 		flags.StringArrayVar(&in.paths, name, []string{"./tests"}, "Test files or directories")
 		return
 	}

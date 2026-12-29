@@ -166,18 +166,19 @@ table "accounts" {
 		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}},
 		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}},
 	} {
-		for _, source := range []string{"flag", "environment"} {
-			t.Run(test.name+"/"+source, func(t *testing.T) {
+		for _, source := range []struct {
+			name      string
+			configure func(*testing.T, []string) []string
+		}{
+			{"flag", func(_ *testing.T, args []string) []string { return append(args, "--var", "label=example") }},
+			{"environment", func(t *testing.T, args []string) []string { t.Setenv("PTAH_VAR", "label=example"); return args }},
+		} {
+			t.Run(test.name+"/"+source.name, func(t *testing.T) {
 				c := qt.New(t)
 				t.Chdir(t.TempDir())
 				c.Assert(os.WriteFile("schema.hcl", []byte(document), 0o600), qt.IsNil)
 				c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
-				args := test.args
-				if source == "flag" {
-					args = append(args, "--var", "label=example")
-				} else {
-					t.Setenv("PTAH_VAR", "label=example")
-				}
+				args := source.configure(t, test.args)
 				stdout, stderr, code := runRoot(c, args...)
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
 				c.Assert(stdout, qt.Contains, "accounts")

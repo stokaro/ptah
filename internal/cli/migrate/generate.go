@@ -459,8 +459,7 @@ func planAgainstTarget(
 	generateOpts generator.GenerateMigrationOptions,
 	targetURL string,
 	connectTimeout time.Duration,
-	loadDesired func(catalog.ServerInfo) (*schemamodel.Database, error),
-	loadShadowDesired func(catalog.ServerInfo) (*schemamodel.Database, error),
+	loadDesired, loadShadowDesired func(catalog.ServerInfo) (*schemamodel.Database, error),
 ) (*generator.MigrationPlan, error) {
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, targetURL)

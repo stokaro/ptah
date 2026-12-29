@@ -932,11 +932,11 @@ func Unreadable(err error) bool {
 
 // ForServer uses the connected server's dialect and identifier rules together.
 // A URL alone cannot establish how a MySQL server compares table names.
-func (opts Options) ForServer(info catalog.ServerInfo) Options {
-	opts.Dialect = info.Dialect
-	opts.NameFolding = info.NameFolding
-	if opts.DatabaseURL == "" {
-		opts.DatabaseURL = info.URL
+func (o Options) ForServer(info catalog.ServerInfo) Options {
+	o.Dialect = info.Dialect
+	o.NameFolding = info.NameFolding
+	if o.DatabaseURL == "" {
+		o.DatabaseURL = info.URL
 	}
-	return opts
+	return o
 }

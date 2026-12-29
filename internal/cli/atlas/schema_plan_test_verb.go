@@ -31,9 +31,6 @@ import (
 	"ptah.run/migration/migrator"
 )
 
-// atlasSchemaPlanTestVerb is the Atlas command name, for diagnostics.
-const atlasSchemaPlanTestVerb = "atlas schema plan test"
-
 type atlasSchemaPlanTestOptions struct {
 	devURL string
 	run    string

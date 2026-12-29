@@ -172,7 +172,7 @@ type TestCommandConfig struct {
 	// not have, so it is not written. The native command leaves it false.
 	SourceTakesEveryKind bool
 	// TestPaths accepts repeated test files or directories on the forwarding target.
-	TestPaths bool
+	TestPaths testpaths.Mode
 }
 
 // NewSchemaTestCommandWith returns the `schema test` command with config's

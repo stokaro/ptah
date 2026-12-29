@@ -69,7 +69,7 @@ func New(db schemamodel.Database, fields []schemamodel.Field) *Keys {
 // unique-key policy a key of a partition's declared parent serves a reference
 // to the partition, and a partition whose parent the schema does not declare
 // is accepted, since only the server can say what keys that parent holds.
-func (database *Keys) Check(
+func (k *Keys) Check(
 	dialect string,
 	caps capability.Capabilities,
 	target schemamodel.Table,
@@ -80,15 +80,15 @@ func (database *Keys) Check(
 		// A partition holds a copy of each key of its parent, so a key declared
 		// there serves a reference to the partition. Above a parent no table
 		// declares, only the server can say.
-		ancestors, complete := schemamodel.FacetAncestors(database.tables, target)
-		if !complete || tableHasUniqueKey(database, dialect, target, columns) || slices.ContainsFunc(ancestors, func(ancestor schemamodel.Table) bool {
-			return tableHasUniqueKey(database, dialect, ancestor, columns)
+		ancestors, complete := schemamodel.FacetAncestors(k.tables, target)
+		if !complete || tableHasUniqueKey(k, dialect, target, columns) || slices.ContainsFunc(ancestors, func(ancestor schemamodel.Table) bool {
+			return tableHasUniqueKey(k, dialect, ancestor, columns)
 		}) {
 			return nil
 		}
-		return uniqueReferenceError(database, dialect, target, columns)
+		return uniqueReferenceError(k, dialect, target, columns)
 	case caps.Has(capability.ForeignKeysRequireIndexedReference):
-		if !tableHasIndexedKey(database, target, columns) {
+		if !tableHasIndexedKey(k, target, columns) {
 			return indexedReferenceError(dialect, target, columns)
 		}
 	case caps.Has(capability.ForeignKeysCreateBackingIndex):

@@ -559,23 +559,33 @@ func TestRoutineTargetForms(t *testing.T) {
 	} {
 		t.Run(test.sql, func(t *testing.T) {
 			c := qt.New(t)
-			body, language := "BEGIN "+test.sql+"; END", "sql"
-			switch test.dialect {
-			case "postgres":
-				language, body = "plpgsql", body+";"
-			case "sqlserver":
-				body = test.sql + ";"
-			}
+			body, language := routineBodyForTarget(test.dialect, test.sql)
 			result := deriveRoutines(c, customersSchema("procedure", language, body), test.dialect)
 			c.Assert(result.Undecided, qt.HasLen, 1)
-			if test.want == nil {
-				c.Assert(result.Writes, qt.HasLen, 0)
-				c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are not complete")
-				return
-			}
-			c.Assert(writeTargets(result), qt.DeepEquals, test.want)
-			c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are complete")
-			c.Assert(readTargets(result), qt.Not(qt.Contains), "customers.email:update")
+			checkRoutineTargets(c, result, test.want)
 		})
 	}
+}
+
+func routineBodyForTarget(dialect, sql string) (string, string) {
+	body, language := "BEGIN "+sql+"; END", "sql"
+	switch dialect {
+	case "postgres":
+		language, body = "plpgsql", body+";"
+	case "sqlserver":
+		body = sql + ";"
+	}
+	return body, language
+}
+
+func checkRoutineTargets(c *qt.C, result schemalineage.RoutineResult, want []string) {
+	c.Helper()
+	if want == nil {
+		c.Assert(result.Writes, qt.HasLen, 0)
+		c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are not complete")
+		return
+	}
+	c.Assert(writeTargets(result), qt.DeepEquals, want)
+	c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are complete")
+	c.Assert(readTargets(result), qt.Not(qt.Contains), "customers.email:update")
 }

@@ -65,13 +65,13 @@ type options struct {
 // NewMigrationsTestCommand returns the "test" command for the migrations
 // namespace.
 func NewMigrationsTestCommand() *cobra.Command {
-	return NewMigrationsTestCommandWith(false, false)
+	return NewMigrationsTestCommandWith(false, testpaths.Directory)
 }
 
 // NewMigrationsTestCommandWith lets the caller claim an empty dev database
 // and restore it after the run. Native callers own their database.
 // The paths argument enables the repeatable test document positional.
-func NewMigrationsTestCommandWith(resetDevDatabase, paths bool) *cobra.Command {
+func NewMigrationsTestCommandWith(resetDevDatabase bool, paths testpaths.Mode) *cobra.Command {
 	opts := options{resetDevDatabase: resetDevDatabase}
 	cmd := &cobra.Command{
 		Use:          "test",

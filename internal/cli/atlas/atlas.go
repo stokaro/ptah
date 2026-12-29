@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/licensetext"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/cli/migratecheckpoint"
@@ -921,7 +922,7 @@ func atlasMigrateTestVerb() atlasVerb {
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative migration tests against a dev database",
 		native:             "migrations test",
-		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(func() *cobra.Command { return migrationstest.NewMigrationsTestCommandWith(true, true) }), "atlas-env", "env", "config", atlasVarFlagName),
+		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(func() *cobra.Command { return migrationstest.NewMigrationsTestCommandWith(true, testpaths.Paths) }), "atlas-env", "env", "config", atlasVarFlagName),
 		projectConfig:      applyAtlasMigrateTestProjectConfig,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir", repeatable: true}},
 		positionalOptional: true,
@@ -1303,7 +1304,7 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	// annotations, so the native note that --root-dir named a file would name
 	// flags this surface does not have.
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
-		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true, TestPaths: true,
+		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true, TestPaths: testpaths.Paths,
 	})
 	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
 		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {

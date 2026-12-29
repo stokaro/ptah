@@ -182,12 +182,8 @@ func TestTableGrant_LiveStoredOption(t *testing.T) {
 		})
 		run("GRANT SELECT ON " + table + " TO " + quoted)
 	}
-	for _, withOption := range []bool{false, true} {
-		if withOption {
-			for _, name := range roles {
-				run("GRANT SELECT ON " + table + " TO " + pgx.Identifier{name}.Sanitize() + " WITH GRANT OPTION")
-			}
-		}
+	checkGrants := func(withOption bool) {
+		c.Helper()
 		live := f.read(c)
 		for _, name := range roles {
 			c.Assert(grantsTo(live.Grants, name), qt.DeepEquals, []tableGrantRead{
@@ -195,4 +191,9 @@ func TestTableGrant_LiveStoredOption(t *testing.T) {
 			}, qt.Commentf("%s", name))
 		}
 	}
+	checkGrants(false)
+	for _, name := range roles {
+		run("GRANT SELECT ON " + table + " TO " + pgx.Identifier{name}.Sanitize() + " WITH GRANT OPTION")
+	}
+	checkGrants(true)
 }

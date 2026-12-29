@@ -1009,8 +1009,8 @@ func grantRelations(db *schemamodel.Database, defaultSchema string) grantSubject
 	return subjects
 }
 
-func (subjects grantSubjects) subject(name, defaultSchema string) Subject {
-	if subject, found := subjects[relationKey(name, defaultSchema)]; found {
+func (set grantSubjects) subject(name, defaultSchema string) Subject {
+	if subject, found := set[relationKey(name, defaultSchema)]; found {
 		return subject
 	}
 	return Subject{Kind: "table", Name: name}

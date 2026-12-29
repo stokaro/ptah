@@ -111,7 +111,7 @@ func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption)
 	if err != nil {
 		return nil, err
 	}
-	return loadDocuments(paths, kind, true, options)
+	return loadDocuments(paths, kind, filepath.Base, options)
 }
 
 // LoadCasePaths reads files and directories in argument order as one run.
@@ -137,7 +137,11 @@ func LoadCasePaths(paths []string, kind AtlasTestKind, options ...AtlasTestOptio
 		}
 		documents = append(documents, path)
 	}
-	return loadDocuments(documents, kind, len(paths) == 1, options)
+	display := filepath.Base
+	if len(paths) > 1 {
+		display = func(path string) string { return path }
+	}
+	return loadDocuments(documents, kind, display, options)
 }
 
 func testDocument(name string) bool {
@@ -158,14 +162,11 @@ func caseDocuments(dir string) ([]string, error) {
 	return paths, nil
 }
 
-func loadDocuments(paths []string, kind AtlasTestKind, shortNames bool, options []AtlasTestOption) ([]Case, error) {
+func loadDocuments(paths []string, kind AtlasTestKind, display func(string) string, options []AtlasTestOption) ([]Case, error) {
 	var cases []Case
 	var origins []string
 	for _, path := range paths {
-		name := path
-		if shortNames {
-			name = filepath.Base(path)
-		}
+		name := display(path)
 		parsed, err := readDocument(path, name, kind, options)
 		if err != nil {
 			return nil, err
