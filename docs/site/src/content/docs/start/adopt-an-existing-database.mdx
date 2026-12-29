@@ -316,8 +316,9 @@ Target schema not verified. With --shadow-db this preview only checks the connec
 ```
 
 If you supply `--version`, choose a version in the directory. Ptah refuses
-a missing version even with `--force` or `--dry-run`. The Atlas revision
-format records a single baseline row at that version.
+a missing version even with `--force` or `--dry-run`. The preview lists every
+migration the baseline covers. The Atlas revision format records a single
+row at the baseline version, even when it covers several migrations.
 
 The rest of that preview names the version it would write, which is the
 timestamp `generate` chose:
