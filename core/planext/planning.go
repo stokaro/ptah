@@ -72,8 +72,8 @@ const (
 	StatementStyleExact
 )
 
-// StatementShape selects how a plan groups and spells its statements. The shape
-// never changes what a plan creates, changes or drops.
+// StatementShape selects how a plan groups and spells its statements. A driver
+// can report the spelling of a stored type in the catalog and in plan fingerprints.
 type StatementShape uint8
 
 const (

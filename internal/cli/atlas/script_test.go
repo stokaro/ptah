@@ -164,14 +164,13 @@ func TestAtlasScript_QuietKeepsTheProduct(t *testing.T) {
 	c := qt.New(t)
 	dbURL, file := scriptFixture(c, `
 script "query" "rows" {
-  query "r" { sql = "SELECT 7 AS n" }
+  query "r" { sql = "SELECT 'x, y \"z\"' AS note UNION ALL SELECT 'l1\nl2'" }
+  output { message = "finished" }
 }
 `)
-
 	stdout, stderr, code := runScript(c, "script", "query", "--url", dbURL, "--file", file, "--quiet")
-
-	c.Assert(code, qt.Equals, 0)
-	c.Assert(stdout, qt.Contains, "7")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	c.Assert(stdout, qt.Equals, "note\n\"x, y \"\"z\"\"\"\n\"l1\nl2\"\nfinished\n")
 	c.Assert(stderr, qt.Not(qt.Contains), "Executing script")
 }
 

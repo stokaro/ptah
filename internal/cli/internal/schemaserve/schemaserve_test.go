@@ -1,14 +1,19 @@
 package schemaserve_test
 
 import (
+	"context"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -343,4 +348,72 @@ func TestHandler_MergesASchemaFileWithAnAnnotationRoot_HappyPath(t *testing.T) {
 
 	c.Assert(body, qt.Contains, "invoices")
 	c.Assert(body, qt.Contains, "products")
+}
+
+func TestHandlerSharesConcurrentReadsAndSkipsIcon(t *testing.T) {
+	c := qt.New(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	first := sync.OnceFunc(func() { close(started); <-release })
+	h, err := schemaserve.Handler(t.Context(), schemaserve.Options{
+		Runtime:     selectedRuntime(c),
+		DatabaseURL: "postgres://127.0.0.1:1/dev?sslmode=disable",
+		Now: func() time.Time {
+			calls.Add(1)
+			first()
+			return time.Now()
+		},
+	})
+	c.Assert(err, qt.IsNil)
+	var wg sync.WaitGroup
+	page := func(ctx context.Context) {
+		defer wg.Done()
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil))
+	}
+	wg.Add(2)
+	go page(t.Context())
+	<-started
+	waiting := make(chan struct{})
+	go page(waitContext{t.Context(), sync.OnceFunc(func() { close(waiting) })})
+	<-waiting
+	close(release)
+	wg.Wait()
+	c.Assert(calls.Load(), qt.Equals, int32(1))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/favicon.ico", nil))
+	c.Assert(calls.Load(), qt.Equals, int32(1))
+}
+
+// Done signals that the request has reached the wait for the shared read.
+type waitContext struct {
+	context.Context
+	waiting func()
+}
+
+func (ctx waitContext) Done() <-chan struct{} {
+	ctx.waiting()
+	return ctx.Context.Done()
+}
+
+func TestHandlerBoundsStalledDatabase(t *testing.T) {
+	c := qt.New(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	c.Assert(err, qt.IsNil)
+	defer func() { _ = listener.Close() }()
+	path := filepath.Join(t.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(path, []byte("CREATE TABLE t(id int);"), 0o600), qt.IsNil)
+	// A stalled handshake must finish before the server itself is canceled.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	h, err := schemaserve.Handler(ctx, schemaserve.Options{
+		Runtime:        selectedRuntime(c),
+		DatabaseURL:    "postgres://user:pw@" + listener.Addr().String() + "/dev?sslmode=disable",
+		SchemaFiles:    []string{path},
+		ConnectTimeout: 200 * time.Millisecond,
+	})
+	c.Assert(err, qt.IsNil)
+	out := httptest.NewRecorder()
+	h.ServeHTTP(out, httptest.NewRequest(http.MethodGet, "/", nil))
+	c.Assert(ctx.Err(), qt.IsNil)
+	c.Assert(out.Body.String(), qt.Contains, "The database could not be compared")
+	c.Assert(out.Body.String(), qt.Matches, `(?is).*(timeout|deadline).*`)
 }

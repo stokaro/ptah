@@ -125,6 +125,11 @@ The literal rows match Atlas CE for empty and populated SQLite databases.
 Native `ptah schema inspect --format hcl|sql|json` keeps its rendered
 shorthands.
 
+For `schema inspect --output` and `schema plan --output`, choose a regular
+file. Ptah stages the document beside it and replaces the directory entry
+atomically. An existing regular file keeps its permissions. A symlink to a
+regular file is replaced. A pipe or device, even through a symlink, is refused.
+
 ### HCL document framing
 
 Single-document HCL output carries no Ptah generated-code marker. A nonempty
@@ -1566,12 +1571,19 @@ other, `all` and an empty value included, is refused with Atlas's
 `unknown tx-mode "<value>"`. A saved plan applied with `--plan` also takes
 `all`, where it refuses a `-- atlas:txmode` directive. With `--edit`, the planned SQL opens in `$VISUAL` or `$EDITOR`
 before the plan is shown and approved, and the edited SQL is what gets
-applied.
+applied. If the editor leaves only comments or an empty file, Ptah stops
+before approval and records no application.
 
 On an executable provider that cannot open a transaction, `--tx-mode=file` is
 refused before the plan is rehearsed or approved, and under `--dry-run` as well,
 with a message that names `--tx-mode=none`. The pinned community binary has no
 such provider, so nothing here differs from it.
+
+The source lists for `schema diff` and `schema plan` (`--from` and `--to`),
+`schema apply` (`--to` and `--file`) and `migrate diff` (`--to`) accept
+comma-separated values. Repeating a flag appends to the list. Quote a value
+containing a literal comma as CSV, for example `--to '"file://a,b.sql"'`
+in a POSIX shell.
 
 For Atlas script compatibility, `schema apply` also accepts the hidden
 `--file/-f` alias for local HCL or SQL paths and maps it to the same

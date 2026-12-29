@@ -47,7 +47,6 @@ a stored vector is still current:
 | --- | --- |
 | `updated_at` | The table has a timestamp column that moves on every write |
 | `monotonic` | The table has a counter or sequence that only increases |
-| `outbox_sequence` | Neither exists, and the outbox's own ordering is the answer |
 | `input_hash` | Nothing orders the rows; a vector is stale when the text changed |
 
 **Where the vectors go.** A column on the same table is the simplest layout and

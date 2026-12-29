@@ -88,9 +88,6 @@ const (
 	// VersionMonotonic reads an explicit monotonic version the application
 	// maintains. Preferred where one exists.
 	VersionMonotonic VersionStrategy = "monotonic"
-	// VersionOutboxSequence reads a transactional outbox sequence, which is the
-	// preferred strategy for a live migration inside one database.
-	VersionOutboxSequence VersionStrategy = "outbox_sequence"
 	// VersionUpdatedAt reads an update timestamp. Allowed, and weaker: two
 	// writes inside one clock tick are indistinguishable, and a clock that
 	// moves backwards reorders them.
@@ -376,7 +373,7 @@ const (
 // A strategy that records no version orders nothing, and says so.
 func (s VersionStrategy) VersionOrder() embedrun.VersionOrder {
 	switch s {
-	case VersionMonotonic, VersionOutboxSequence:
+	case VersionMonotonic:
 		return embedrun.OrderNumeric
 	case VersionUpdatedAt:
 		return embedrun.OrderTimestamp

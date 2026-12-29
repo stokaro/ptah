@@ -55,7 +55,7 @@ way, at the top of the file.
 | `key_fields` | yes | | The columns identifying a row, in order. On YDB, the table's primary key. |
 | `input_fields` | yes | | The columns whose text is sent, in order. |
 | `version_strategy` | yes | | How a stale vector is recognized. |
-| `version_field` | yes | | The column the strategy reads, where it needs one. |
+| `version_field` | For `updated_at` and `monotonic` | | The column the strategy reads, where it needs one. |
 | `mutable` | no | **yes** | Whether the source changes during the run. |
 
 `filter` is SQL that the database runs. `ptah inference plan` runs it to count
@@ -89,12 +89,11 @@ document is identical. Keep `version: 1` in the document.
 | --- | --- |
 | `updated_at` | A timestamp column that moves on every write. Needs `version_field`. |
 | `monotonic` | A counter or sequence that only increases. Needs `version_field`. |
-| `outbox_sequence` | The outbox's own ordering is the version. |
 | `input_hash` | A vector is stale when the text that produced it changed. |
 
 The strategy also decides how two versions of one row are put in order, which is
 what stops a late answer overwriting a newer one. `updated_at` compares
-instants, `monotonic` and `outbox_sequence` compare numbers, and `input_hash`
+instants, `monotonic` compares numbers, and `input_hash`
 records no version and orders nothing — under it a repeated answer is
 recognized by its input hash rather than by its age.
 

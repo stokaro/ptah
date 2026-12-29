@@ -54,6 +54,11 @@ command prints on standard error, and a `kind` from this list:
 | `permission_denied` | The server accepted the credentials and refused the role access to the database, or the role holds no privilege that shows what the command reads there. | The role's privileges: `CONNECT` on the database on PostgreSQL, a grant on the database on MySQL, and what `missing_privileges` lists. |
 | `tls_failed` | The TLS handshake failed: the certificate did not verify, the server offers no TLS the URL requires, or the server requires TLS the URL did not use. | The URL's TLS parameters, such as `sslmode`, `sslrootcert`, `ssl-ca` or `tls`, and the server's certificate. |
 
+Ptah reads authentication, database and permission errors from PostgreSQL
+and MySQL protocol answers and from SQL Server, Oracle and ClickHouse driver
+error numbers. Other drivers can still report a network or TLS failure.
+An unknown server answer has no kind.
+
 `kind` is absent for every other failure, including a failure to reach
 something other than the target: a dev database, a registry, a Git remote or a
 webhook. A kind is read from the driver's error type and never from the text of

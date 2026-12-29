@@ -30,6 +30,11 @@ func TestConvertSQLServerURL(t *testing.T) {
 			expected: "sqlserver://sa:pass@localhost:1433?database=ptah&encrypt=disable",
 		},
 		{
+			name:     "database mode belongs to Ptah",
+			input:    "sqlserver://sa:pass@localhost?database=x&mode=database&schema=custom",
+			expected: "sqlserver://sa:pass@localhost?database=x",
+		},
+		{
 			name:     "malformed URL falls back",
 			input:    "::not-a-url::",
 			expected: "::not-a-url::",

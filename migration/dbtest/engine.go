@@ -17,8 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/core/planext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/enumrebuild"
@@ -775,6 +777,16 @@ func runEphemeralCase(
 		}
 	}()
 
+	if c.Atlas != nil && c.Atlas.bindDev != nil {
+		body, bindErr := c.Atlas.bindDev(scratch.URL())
+		if bindErr != nil {
+			return CaseResult{}, bindErr
+		}
+		c.Steps, c.Cleanup = body.steps, body.cleanup
+		if err := validateCases([]Case{c}); err != nil {
+			return CaseResult{}, err
+		}
+	}
 	database, err := shadowdb.Open(ctx, scratch.URL(), "ptah-dbtest-*")
 	if err != nil {
 		return CaseResult{}, fmt.Errorf("connect to ephemeral test database: %w", err)
@@ -797,6 +809,7 @@ func runEphemeralCase(
 
 // runner executes steps against a single shared database connection.
 type runner struct {
+	shape   planext.StatementShape
 	runtime engine.SchemaRuntime
 	conn    *dbschema.DatabaseConnection
 	// operator is the handle exec and assert steps run on, and
@@ -998,27 +1011,17 @@ func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult)
 
 func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail string) {
 	kind, _ := step.kind()
-	if kind == stepKindExec || kind == stepKindAssert {
-		// The handle is opened before the step's SQL runs, so an engine that
-		// runs no statement fails the step rather than handing an
-		// expected-error assertion the refusal as the error it expects.
-		if _, err := r.statements(); err != nil {
-			return false, fmt.Sprintf("run the step's SQL: %v", err)
-		}
-	}
 	switch kind {
 	case stepKindMigrateTo:
 		return r.migrateTo(ctx, step.MigrateTo)
 	case stepKindApplySchema:
 		return r.applySchema(ctx)
-	case stepKindExec:
-		return r.runExec(ctx, step.Exec)
+	case stepKindExec, stepKindAssert:
+		return r.runSQLStep(ctx, step)
 	case stepKindSeed:
 		return r.runSeed(ctx, step.Seed)
 	case stepKindDataset:
 		return r.runDataset(ctx, step.Dataset)
-	case stepKindAssert:
-		return r.runAssert(ctx, step.Assert)
 	case stepKindExternal:
 		return r.runExternal(ctx, step.External)
 	case stepKindEstablishSchema:
@@ -1039,7 +1042,7 @@ func (r *runner) runApplySchema(ctx context.Context) (passed bool, detail string
 	if r.desiredSchema == nil {
 		return false, "apply_schema requires a desired schema root directory"
 	}
-	applied, notPlanned, err := applyDesiredSchema(ctx, r.conn, r.desiredSchema, r.runtime)
+	applied, notPlanned, err := applyDesiredSchema(ctx, r.conn, r.desiredSchema, r.runtime, r.shape)
 	if err != nil {
 		return false, fmt.Sprintf("apply_schema failed: %v", err)
 	}
@@ -1565,7 +1568,7 @@ func (r *runner) runEstablishSchema(
 	// Applied through the same convergence path apply_schema uses, so a plan
 	// case starts from a state built exactly the way every other test builds
 	// one.
-	if _, _, err := applyDesiredSchema(ctx, r.conn, desired, r.runtime); err != nil {
+	if _, _, err := applyDesiredSchema(ctx, r.conn, desired, r.runtime, r.shape); err != nil {
 		return false, fmt.Sprintf("schema %s failed: %v", step.URL, err)
 	}
 	return true, ""
@@ -1632,4 +1635,79 @@ func resultCell(value any, dbType string) string {
 	default:
 		return normalizeScalar(value)
 	}
+}
+
+// runSQLStep keeps the statements of one step on the same connection.
+// A catch can match a statement failure, never a failure to open the session.
+func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail string) {
+	operator, err := r.statements()
+	if err != nil {
+		return false, fmt.Sprintf("run the step's SQL: %v", err)
+	}
+	text := step.Exec
+	if step.Assert != nil {
+		text = step.Assert.Query
+	}
+	dialect := r.conn.Info().Dialect
+	parts := sqlutil.SplitSQLStatementsForDialect(text, dialect)
+	parts = slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(sqlutil.StripCommentsForDialect(s, dialect)) == "" })
+	if len(parts) == 0 {
+		return false, "the step has no SQL statement"
+	}
+	if len(parts) > 1 {
+		// Both database/sql pools and Ptah connections lend a session through Conn.
+		pool, ok := operator.(interface {
+			Conn(context.Context) (*sql.Conn, error)
+		})
+		if !ok {
+			return false, "the step needs a single SQL session"
+		}
+		conn, err := pool.Conn(ctx)
+		if err != nil {
+			return false, fmt.Sprintf("pin the step's SQL session: %v", err)
+		}
+		defer func() {
+			r.operator = operator
+			if err := conn.Close(); err != nil {
+				passed = false
+				detail += fmt.Sprintf("; release the step's SQL session: %v", err)
+			}
+		}()
+		r.operator = stepSession{Conn: conn, prefix: parts[:len(parts)-1]}
+	}
+	last := parts[len(parts)-1]
+	if step.Assert == nil {
+		return r.runExec(ctx, last)
+	}
+	assertion := *step.Assert
+	assertion.Query = last
+	return r.runAssert(ctx, &assertion)
+}
+
+// stepSession reports prefix errors through the same assertion as the
+// last statement. Only the last statement supplies rows to the assertion.
+type stepSession struct {
+	*sql.Conn
+	prefix []string
+}
+
+func (s stepSession) runPrefix(ctx context.Context) error {
+	for _, stmt := range s.prefix {
+		if _, err := s.Conn.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (s stepSession) ExecContext(ctx context.Context, stmt string, args ...any) (sql.Result, error) {
+	if err := s.runPrefix(ctx); err != nil {
+		return nil, err
+	}
+	return s.Conn.ExecContext(ctx, stmt, args...)
+}
+func (s stepSession) QueryContext(ctx context.Context, stmt string, args ...any) (*sql.Rows, error) {
+	if err := s.runPrefix(ctx); err != nil {
+		return nil, err
+	}
+	return s.Conn.QueryContext(ctx, stmt, args...)
 }

@@ -146,9 +146,12 @@ func Handler(ctx context.Context, opts Options) (http.Handler, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.ConnectTimeout <= 0 {
+		opts.ConnectTimeout = dbcli.DefaultConnectTimeout
+	}
 	server := &server{opts: opts}
 	mux := http.NewServeMux()
-	mux.Handle("/", readOnly(http.HandlerFunc(server.page)))
+	mux.Handle("/", readOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { server.page(ctx, w, r) })))
 	return mux, nil
 }
 
@@ -185,13 +188,51 @@ func readOnly(next http.Handler) http.Handler {
 }
 
 type server struct {
-	opts Options
-	mu   sync.Mutex
-	last *observation
+	pending *comparison
+	opts    Options
+	mu      sync.Mutex
+	last    *observation
 }
 
-func (s *server) page(w http.ResponseWriter, r *http.Request) {
-	current := s.observe(r.Context())
+type comparison struct {
+	done   chan struct{}
+	result observation
+}
+
+// The comparison belongs to the server so one client leaving cannot cancel
+// a catalog read that another client is waiting for.
+func (s *server) compare(ctx context.Context) *comparison {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending != nil {
+		return s.pending
+	}
+	pending := &comparison{done: make(chan struct{})}
+	s.pending = pending
+	go func() {
+		bounded, cancel := context.WithTimeout(ctx, s.opts.ConnectTimeout)
+		defer cancel()
+		pending.result = s.observe(bounded)
+		s.mu.Lock()
+		s.pending = nil
+		close(pending.done)
+		s.mu.Unlock()
+	}()
+	return pending
+}
+
+func (s *server) page(ctx context.Context, w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/favicon.ico" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	read := s.compare(ctx)
+	select {
+	case <-read.done:
+	case <-r.Context().Done():
+		return
+	}
+	current := read.result
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The page is regenerated on every request, so a cached copy would show a
 	// reader drift that has since been fixed.

@@ -220,7 +220,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if reportFormat != "text" && reportFormat != "html" && reportFormat != "json" {
 		return fmt.Errorf("unsupported report format %q", reportFormat)
 	}
-	dialect, err := providerurl.Dialect(cmd.Context(), dbURL)
+	dialect, err := providerurl.DialectFromFlag(cmd.Context(), dbURL, "--db-url")
 	if err != nil {
 		return err
 	}

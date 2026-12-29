@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -12,16 +13,6 @@ import (
 
 	"ptah.run/internal/connector"
 )
-
-// DefaultMaxBatches bounds a walk that does not end.
-//
-// A keyset loop ends when a batch comes back empty, and that depends on the
-// body actually removing the rows the walk selects. A body that does not --
-// a next query whose predicate the body does not satisfy, a DELETE that
-// matches nothing -- walks the same batch forever, holding a transaction open
-// against a live database. The bound turns that from an outage into an error
-// naming the script (stokaro/ptah#1017).
-const DefaultMaxBatches = 10000
 
 // LoopOutcome is what one loop did.
 type LoopOutcome struct {
@@ -61,10 +52,6 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 		}
 	}
 
-	maxBatches := opts.MaxBatches
-	if maxBatches <= 0 {
-		maxBatches = DefaultMaxBatches
-	}
 	driver := opts.Driver
 	if driver == nil {
 		driver = connector.Base{}
@@ -73,12 +60,6 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	outcome := LoopOutcome{Steps: make([]ExecOutcome, 0)}
 	cursor := cty.NilVal
 	for {
-		if outcome.Batches >= maxBatches {
-			return outcome, fmt.Errorf(
-				"loop %q ran %d batches without the walk ending; the body is not consuming the rows the iterator selects",
-				script.Name, outcome.Batches)
-		}
-
 		read, err := readBatch(ctx, db, script, opts, driver, cursor, outcome.Batches)
 		if err != nil {
 			return outcome, err
@@ -138,6 +119,13 @@ func readBatch(
 		read.cursor, err = rowValue(script.Iterator.Cursor, page, page.Rows[len(page.Rows)-1], driver)
 		if err != nil {
 			return none, fmt.Errorf("loop %q iterator cursor: %w", script.Name, err)
+		}
+		// Check progress before committing the iterator, which may write rows.
+		if index > 0 && sameCursor(script.Iterator.Cursor, read.cursor, cursor) {
+			return none, fmt.Errorf("loop %q batch %d: cursor did not advance", script.Name, index+1)
+		}
+		if opts.MaxBatches > 0 && index >= opts.MaxBatches {
+			return none, fmt.Errorf("loop %q reached the limit of %d batches", script.Name, opts.MaxBatches)
 		}
 		values, err := pageValue(script.Iterator, page, driver)
 		if err != nil {
@@ -343,4 +331,17 @@ func checkGuards(ctx context.Context, db Transactor, guards []Step, opts RunOpti
 		}
 	}
 	return tx.Rollback()
+}
+
+// Compare the values the driver binds. A fresh mark identifies every cell,
+// and HCL can normalize distinct strings to the same spelling.
+func sameCursor(columns []Column, left, right cty.Value) bool {
+	for _, column := range columns {
+		_, l := left.GetAttr(column.Name).Unmark()
+		_, r := right.GetAttr(column.Name).Unmark()
+		if !reflect.DeepEqual(cellsOf(l)[0].bound, cellsOf(r)[0].bound) {
+			return false
+		}
+	}
+	return true
 }

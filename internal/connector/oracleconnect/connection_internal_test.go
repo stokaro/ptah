@@ -28,6 +28,16 @@ func TestOracleDataSourceName_TurnsFastLoginOffUnlessTheCallerSpokeFirst(t *test
 		want string
 	}{
 		{
+			name: "schema mode belongs to Ptah",
+			url:  "oracle://host/service?mode=schema",
+			want: "oracle://host/service?FAST+LOGIN=FALSE",
+		},
+		{
+			name: "explicit FAST LOGIN does not pass mode to the driver",
+			url:  "oracle://host/service?FAST+LOGIN=TRUE&mode=schema",
+			want: "oracle://host/service?FAST+LOGIN=TRUE",
+		},
+		{
 			name: "a URL with no query gets one",
 			url:  "oracle://ptah:secret@127.0.0.1:1521/FREEPDB1",
 			want: "oracle://ptah:secret@127.0.0.1:1521/FREEPDB1?FAST+LOGIN=FALSE",

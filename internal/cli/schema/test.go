@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/core/goschema"
+	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -26,10 +27,10 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/dburldisplay"
-	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -60,6 +61,7 @@ const (
 var testReportFormats = []string{"text", "json", "html"}
 
 type testOptions struct {
+	shape       planext.StatementShape
 	runtime     engine.SchemaRuntime
 	dir         string
 	rootDir     string
@@ -144,6 +146,8 @@ func NewSchemaTestCommand() *cobra.Command {
 // TestCommandConfig is what a command tree decides about `schema test` that
 // no flag says.
 type TestCommandConfig struct {
+	// Shape selects the statement shape used by schema apply on this surface.
+	Shape planext.StatementShape
 	// SQLTypeNames is what the column types of a SQL schema file mean on an
 	// engine whose renderer maps portable type names. The native command
 	// leaves the zero value and reads portable names, as every native verb
@@ -171,7 +175,7 @@ type TestCommandConfig struct {
 // NewSchemaTestCommandWith returns the `schema test` command with config's
 // policies.
 func NewSchemaTestCommandWith(config TestCommandConfig) *cobra.Command {
-	opts := testOptions{
+	opts := testOptions{shape: config.Shape,
 		sqlTypeNames: config.SQLTypeNames, resetDevDatabase: config.ResetDevDatabase,
 		sourceTakesEveryKind: config.SourceTakesEveryKind,
 	}
@@ -344,7 +348,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	}
 	defer releaseDev()
 	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
-		reset, err := claimTestDevDatabase(ctx, dbURL)
+		reset, err := testdb.Claim(ctx, dbURL)
 		if err != nil {
 			return err
 		}
@@ -367,7 +371,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		return err
 	}
 
-	report, err := dbtest.RunSchemaTest(ctx, dbtest.SchemaOptions{
+	report, err := dbtest.RunSchemaTest(ctx, dbtest.SchemaOptions{Shape: opts.shape,
 		Runtime: opts.runtime,
 		Cases:   cases,
 		RootDir: opts.rootDir,
@@ -807,34 +811,6 @@ func testSchemaFilesRead(desired *schemamodel.Database, label string, err error)
 	return desired, nil
 }
 
-// claimTestDevDatabase claims the database dbURL names for the run, refusing
-// one that is not clean, and returns the reset that empties it again; see
-// [TestCommandConfig.ResetDevDatabase]. A failed reset is reported on diag
-// rather than returned: it must not replace the verdict of the cases.
-func claimTestDevDatabase(ctx context.Context, dbURL string) (func(diag io.Writer), error) {
-	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
-	if err != nil {
-		return nil, fmt.Errorf("connect to test database: %w", err)
-	}
-	baseline, err := devclean.Claim(ctx, conn)
-	if err != nil {
-		dbschema.CloseAndWarn(conn)
-		return nil, err
-	}
-	return func(diag io.Writer) {
-		defer dbschema.CloseAndWarn(conn)
-		// A canceled run still hands the dev database back empty; see
-		// [devclean.CleanupContext].
-		cleanupCtx, release := devclean.CleanupContext(ctx, devclean.CleanupGrace)
-		defer release()
-		if err := devclean.Reset(cleanupCtx, conn, baseline); err != nil {
-			_, _ = fmt.Fprintf(diag, "warning: reset the dev database after the tests: %v\n", err)
-		}
-	}, nil
-}
-
-// testServerDialect answers the dialect of the server dbURL reaches, over a
-// connection opened as the cases' own is and closed before they run.
 func testServerDialect(ctx context.Context, dbURL string) (string, error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	if err != nil {

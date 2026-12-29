@@ -771,3 +771,8 @@ func atlasMigrateApplyCheckGroup(groups []*atlasMigrateApplyFileChecks, name str
 	}
 	return nil
 }
+
+// PushTemplate parses the receipt before publication using the report helpers.
+func PushTemplate(format string) (*template.Template, error) {
+	return template.New("push receipt").Option("missingkey=error").Funcs(atlasTemplateFuncs()).Parse(format)
+}

@@ -136,6 +136,8 @@ func (e *ChecksumMismatchError) Error() string {
 
 // Result summarizes one seed command run.
 type Result struct {
+	// AvailableEnvironments lists the distinct environments when no seeds match.
+	AvailableEnvironments []string
 	// Env is the normalized environment the run targeted.
 	Env string
 	// Total counts the seeds selected for Env, applied and skipped alike.
@@ -325,6 +327,11 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 	selected := Select(seeds, opts.Env)
 	result := &Result{Env: opts.Env, Total: len(selected)}
 	if len(selected) == 0 {
+		for _, seed := range seeds {
+			result.AvailableEnvironments = append(result.AvailableEnvironments, seed.Env)
+		}
+		slices.Sort(result.AvailableEnvironments)
+		result.AvailableEnvironments = slices.Compact(result.AvailableEnvironments)
 		return result, nil
 	}
 

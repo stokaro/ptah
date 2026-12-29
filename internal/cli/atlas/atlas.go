@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/planext"
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
@@ -920,7 +921,8 @@ func atlasMigrateTestVerb() atlasVerb {
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative migration tests against a dev database",
 		native:             "migrations test",
-		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(migrationstest.NewMigrationsTestCommand), "atlas-env", "env", "config"),
+		factory:            atlasEnvOffTarget(atlasTestCaseDirOffTarget(func() *cobra.Command { return migrationstest.NewMigrationsTestCommandWith(true) }), "atlas-env", "env", "config", atlasVarFlagName),
+		projectConfig:      applyAtlasMigrateTestProjectConfig,
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
@@ -1301,7 +1303,7 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	// annotations, so the native note that --root-dir named a file would name
 	// flags this surface does not have.
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
-		SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
+		Shape: planext.StatementShapeCatalog, SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
 	})
 	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
 		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {

@@ -1333,3 +1333,11 @@ func TestSplitSourceStatements_SQLServerProcedureEndsWhereItsBlockEnds(t *testin
 	}
 	c.Assert(texts, qt.DeepEquals, []string{procedure, "CREATE TABLE after_p (id int);"})
 }
+
+func TestStripCommentsPreservesTokenBoundaries(t *testing.T) {
+	c := qt.New(t)
+	const input = "INSERT INTO t/*note*/SELECT 5-/*minus*/-3"
+	const want = "INSERT INTO t SELECT 5- -3"
+	c.Assert(sqlutil.StripComments(input), qt.Equals, want)
+	c.Assert(sqlutil.SplitStatementsForDialect("sqlite", input), qt.DeepEquals, []string{want})
+}

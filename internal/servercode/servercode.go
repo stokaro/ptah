@@ -51,13 +51,35 @@ func Read(err error) (sqlState string, errorNumber int) {
 		}
 		return sqlState, int(serverErr.Number)
 	}
+	_, number := DriverNumber(err)
+	return "", number
+}
+
+// Driver identifies a server whose numeric answers have no SQLSTATE here.
+type Driver uint8
+
+const (
+	// SQLServer reports a TDS error.
+	SQLServer Driver = iota + 1
+	// ClickHouse reports a native exception.
+	ClickHouse
+	// Oracle reports an ORA error.
+	Oracle
+)
+
+// DriverNumber keeps the driver beside a number because different servers
+// assign the same number to unrelated errors. A zero driver means no match.
+func DriverNumber(err error) (Driver, int) {
 	if serverErr, ok := errors.AsType[numberedError](err); ok {
-		return "", int(serverErr.SQLErrorNumber())
+		return SQLServer, int(serverErr.SQLErrorNumber())
 	}
 	if serverErr, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
-		return "", int(serverErr.Code)
+		return ClickHouse, int(serverErr.Code)
 	}
-	return "", oracleErrorNumber(err)
+	if number := oracleErrorNumber(err); number != 0 {
+		return Oracle, number
+	}
+	return 0, 0
 }
 
 // The codes [OutcomeOpen] names, by the engine that gives them.

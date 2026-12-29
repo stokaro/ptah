@@ -163,7 +163,7 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if dbURL == "" {
 		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
 	}
-	dialect, err := providerurl.Dialect(cmd.Context(), dbURL)
+	dialect, err := providerurl.DialectFromFlag(cmd.Context(), dbURL, "--db-url")
 	if err != nil {
 		return err
 	}

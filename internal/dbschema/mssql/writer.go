@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/sqlident"
@@ -1707,4 +1708,9 @@ func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
 		return nil
 	}
 	return sqlrunner.NewTx(w.tx)
+}
+
+// RealmSchemas lists the schemas a database-wide read covers.
+func (*Writer) RealmSchemas(ctx context.Context, q dbreset.Querier, _ capability.Capabilities) ([]string, error) {
+	return userSchemas(ctx, q)
 }

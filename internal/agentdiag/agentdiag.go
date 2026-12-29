@@ -58,11 +58,20 @@ const (
 	// requested dialect, which is a property of the declaration rather than of
 	// the request around it.
 	CodeRenderFailed Code = "render_failed"
-	// CodeDatabaseUnreachable is a connection that could not be opened. A URL
-	// the driver rejects lands here too: the driver reports "I cannot dial
-	// this" for both, and inventing a distinction Ptah cannot measure would be
-	// a code that lies half the time.
+	// CodeDatabaseUnreachable means the database server did not answer.
 	CodeDatabaseUnreachable Code = "database_unreachable"
+	// CodeAuthenticationFailed means the server rejected the credentials.
+	CodeAuthenticationFailed Code = "authentication_failed"
+	// CodeDatabaseNotFound means the server could not open the named database or service.
+	CodeDatabaseNotFound Code = "database_not_found"
+	// CodePermissionDenied means the server refused access to the database.
+	CodePermissionDenied Code = "permission_denied"
+	// CodeTLSFailed means the secure connection failed during the TLS handshake.
+	CodeTLSFailed Code = "tls_failed"
+	// CodeInvalidDatabaseURL means Ptah cannot use the configured database URL.
+	CodeInvalidDatabaseURL Code = "invalid_database_url"
+	// CodeConnectionFailed means Ptah could not determine why the database connection failed.
+	CodeConnectionFailed Code = "connection_failed"
 	// CodeDatabaseReadFailed is a connection that opened and a catalog read
 	// that did not finish -- most often a role without the privilege the read
 	// needs.
@@ -199,7 +208,13 @@ var meaning = map[Code]struct {
 	CodeInvalidRequest:             {ActorCaller, false, "An argument is missing, malformed, or contradicts another one."},
 	CodeSchemaSourceUnreadable:     {ActorCaller, false, "The named schema source did not load."},
 	CodeRenderFailed:               {ActorCaller, false, "The schema loaded but does not render for the requested dialect."},
-	CodeDatabaseUnreachable:        {ActorEnvironment, true, "The database connection could not be opened."},
+	CodeDatabaseUnreachable:        {ActorEnvironment, true, "The database server did not answer."},
+	CodeAuthenticationFailed:       {ActorOperator, false, "The server rejected the credentials."},
+	CodeDatabaseNotFound:           {ActorOperator, false, "The server could not open the named database or service."},
+	CodePermissionDenied:           {ActorOperator, false, "The server refused access to the database."},
+	CodeTLSFailed:                  {ActorOperator, false, "The secure connection failed during the TLS handshake."},
+	CodeInvalidDatabaseURL:         {ActorOperator, false, "Ptah cannot use the configured database URL."},
+	CodeConnectionFailed:           {ActorOperator, false, "Ptah could not determine why the database connection failed."},
 	CodeDatabaseReadFailed:         {ActorEnvironment, true, "The connection opened and the catalog read did not finish."},
 	CodeNoWorkspace:                {ActorOperator, false, "The session was started without a workspace, so it has no artifact operations."},
 	CodeNoDatabaseTarget:           {ActorOperator, false, "The session was started with no live database configured."},
@@ -229,6 +244,12 @@ func Codes() []Code {
 		CodeSchemaSourceUnreadable,
 		CodeRenderFailed,
 		CodeDatabaseUnreachable,
+		CodeAuthenticationFailed,
+		CodeDatabaseNotFound,
+		CodePermissionDenied,
+		CodeTLSFailed,
+		CodeInvalidDatabaseURL,
+		CodeConnectionFailed,
 		CodeDatabaseReadFailed,
 		CodeNoWorkspace,
 		CodeNoDatabaseTarget,

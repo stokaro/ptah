@@ -99,15 +99,7 @@ func sqlServer() descriptor.Dialect {
 		RevisionTable:   sqlServerRevisionTable(),
 		// Measured on SQL Server 2025: the table keeps its row in the schema
 		// it moves to, and OBJECT_ID of the old name is NULL.
-		Schemas: descriptor.Schemas{
-			MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}",
-			// Measured on SQL Server 2025: REFERENCES u from a table of s1,
-			// written on the column or as a table constraint, references
-			// dbo.u, the user's default schema, beside a table s1.u, and for
-			// a user whose default schema app holds no u it references dbo.u
-			// too.
-			BareReferenceInSessionSchema: true,
-		},
+		Schemas: sqlServerSchemas(),
 
 		// SQL Server refuses to convert a varchar literal to varbinary, so a
 		// binary value is a 0x constant. The reader marks only IDENTITY
@@ -647,5 +639,18 @@ END`,
 		VersionLiteral: "national",
 		DerivedTableAs: " AS",
 		JSONAsText:     true,
+	}
+}
+
+func sqlServerSchemas() descriptor.Schemas {
+	return descriptor.Schemas{
+		Selection: descriptor.SchemaSelectionMode,
+		MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}",
+		// Measured on SQL Server 2025: REFERENCES u from a table of s1,
+		// written on the column or as a table constraint, references
+		// dbo.u, the user's default schema, beside a table s1.u, and for
+		// a user whose default schema app holds no u it references dbo.u
+		// too.
+		BareReferenceInSessionSchema: true,
 	}
 }

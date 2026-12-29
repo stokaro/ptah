@@ -30,6 +30,9 @@ import (
 
 // SchemaOptions configures a single [RunSchemaTest] invocation.
 type SchemaOptions struct {
+	// Shape selects the statement spelling for the initial schema and snapshot steps.
+	// Use the same shape that created the source of a saved plan.
+	Shape planext.StatementShape
 	// Runtime selects required feature conversion and comparison services.
 	Runtime engine.SchemaRuntime
 	// Cases are the test cases to run, in order.
@@ -160,11 +163,11 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		if schema == nil {
 			return nil
 		}
-		_, _, err := applyDesiredSchema(ctx, conn, schema, opts.Runtime)
+		_, _, err := applyDesiredSchema(ctx, conn, schema, opts.Runtime, opts.Shape)
 		return err
 	}
 	run := func(ctx context.Context, target caseTarget, c Case) (CaseResult, error) {
-		r := &runner{
+		r := &runner{shape: opts.Shape,
 			runtime:       opts.Runtime,
 			conn:          target.conn,
 			desiredSchema: schema,
@@ -230,6 +233,7 @@ func applyDesiredSchema(
 	conn *dbschema.DatabaseConnection,
 	schema *schemamodel.Database,
 	runtime engine.SchemaRuntime,
+	shape planext.StatementShape,
 ) (applied bool, notPlanned []string, err error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return false, nil, err
@@ -260,7 +264,7 @@ func applyDesiredSchema(
 		diff,
 
 		info.Dialect,
-		planext.Options{Capabilities: info.Capabilities, Statements: planstyle.Statements},
+		planext.Options{Capabilities: info.Capabilities, Statements: planstyle.Statements, Shape: shape},
 	)
 
 	if err != nil {

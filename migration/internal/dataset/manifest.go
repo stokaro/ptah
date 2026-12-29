@@ -700,7 +700,8 @@ func (t *sourceTable) readCSV(root fs.FS, limit int64) error {
 	defer file.Close()
 	digest := sha256.New()
 	bounded := &limitedReader{reader: io.TeeReader(file, digest), remaining: limit}
-	reader := csv.NewReader(bounded)
+	check := csvLines{line: 1}
+	reader := csv.NewReader(io.TeeReader(bounded, &check))
 	if err := t.readRecords(reader); err != nil {
 		if bounded.exceeded {
 			return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
@@ -709,6 +710,12 @@ func (t *sourceTable) readCSV(root fs.FS, limit int64) error {
 	}
 	if bounded.exceeded {
 		return refusef("csv %s is larger than the limit of %d bytes", t.spec.CSV, limit)
+	}
+	if check.reason != "" {
+		return refusef("csv %s: line %d: %s", t.spec.CSV, check.line, check.reason)
+	}
+	if check.cr {
+		return refusef("csv %s: line %d: trailing carriage return", t.spec.CSV, check.line)
 	}
 	t.sha256 = digestHex(digest)
 	return nil
@@ -784,4 +791,39 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	n, err := l.reader.Read(p)
 	l.remaining -= int64(n)
 	return n, err
+}
+
+// csvLines checks the original stream for records encoding/csv would change
+// or skip. The reader validates quote placement. In valid CSV a doubled
+// quote leaves the field's quoted state unchanged.
+type csvLines struct {
+	line                int
+	quoted, cr, content bool
+	reason              string
+}
+
+func (c *csvLines) Write(data []byte) (int, error) {
+	for _, b := range data {
+		if c.reason != "" {
+			break
+		}
+		if b == '\n' {
+			switch {
+			case c.quoted && c.cr:
+				c.reason = "CRLF inside a quoted field would lose its carriage return"
+			case !c.quoted && !c.content:
+				c.reason = "an empty line would skip a record"
+			default:
+				c.line++
+			}
+			c.content = false
+		} else {
+			c.content = c.content || c.cr || b != '\r'
+			if b == '"' {
+				c.quoted = !c.quoted
+			}
+		}
+		c.cr = b == '\r'
+	}
+	return len(data), nil
 }

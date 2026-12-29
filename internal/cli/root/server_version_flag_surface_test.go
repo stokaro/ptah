@@ -72,11 +72,6 @@ func offlineDialectVerbs() []dialectVerb {
 				"and nothing here connects to a server",
 		},
 		{
-			verb: "schema lineage",
-			why: "--dialect selects the capability preset the schema is read against, " +
-				"and the lineage is derived from view bodies without connecting to a server",
-		},
-		{
 			verb: "viz",
 			why: "--dialect selects the capability preset --security gates its rules on, and the " +
 				"diagram is drawn from Go annotations without connecting to a server. Measured, " +
@@ -127,6 +122,7 @@ func offlineDialectVerbs() []dialectVerb {
 // decides something a server version cannot refine. Each row says what.
 func exemptDialectVerbs() []dialectVerb {
 	return []dialectVerb{
+		{verb: "schema lineage", why: "--dialect selects the parser for a declared schema. A live read takes its dialect from the database."},
 		{
 			verb:                          "migrations checkpoint",
 			carriesAnUnrelatedVersionFlag: true,

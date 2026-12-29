@@ -290,6 +290,9 @@ func unquoteIdentifier(value string) (string, bool) {
 // only one schema of a multi-schema database.
 func Realm(dialect, rawURL, connectedSchema string) bool {
 	switch schemasOf(dialect).Selection {
+	case descriptor.SchemaSelectionMode:
+		database, _ := atlasurl.DatabaseMode(rawURL)
+		return database
 	case descriptor.SchemaSelectionSingle:
 		// One namespace, so there is no wider scope to select.
 		return false
@@ -404,9 +407,14 @@ func RealmSchemas(
 	caps capability.Capabilities,
 	q RealmConnection,
 ) ([]string, error) {
-	offering, ok := q.SchemaWriter().(scopeCatalogWriter)
-	var scoped dbreset.ScopeCatalog
-	if ok {
+	writer := q.SchemaWriter()
+	// A writer that can enumerate schemas need not support the table
+	// probes a cleanup operation requires.
+	type schemaLister interface {
+		RealmSchemas(context.Context, dbreset.Querier, capability.Capabilities) ([]string, error)
+	}
+	scoped, _ := writer.(schemaLister)
+	if offering, ok := writer.(scopeCatalogWriter); ok {
 		scoped = offering.ScopeCatalog()
 	}
 	if scoped == nil {

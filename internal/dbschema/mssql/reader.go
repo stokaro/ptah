@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/dbreset"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
@@ -40,10 +41,11 @@ type catalogObjectKey struct {
 
 // Reader reads schema information from Microsoft SQL Server databases.
 type Reader struct {
-	db      sqlrunner.Runner
-	schema  string
-	schemas []string
-	scoped  bool
+	db           sqlrunner.Runner
+	schema       string
+	schemas      []string
+	scoped       bool
+	databaseMode bool
 }
 
 func NewSQLServerReader(db sqlrunner.Runner, schema string) *Reader {
@@ -51,6 +53,13 @@ func NewSQLServerReader(db sqlrunner.Runner, schema string) *Reader {
 		schema = "dbo"
 	}
 	return &Reader{db: db, schema: schema, schemas: []string{schema}}
+}
+
+// NewDatabaseReader reads all user schemas unless the caller restricts the read.
+func NewDatabaseReader(db sqlrunner.Runner, schema string) *Reader {
+	r := NewSQLServerReader(db, schema)
+	r.databaseMode = true
+	return r
 }
 
 func (r *Reader) SetSchemas(schemas []string) {
@@ -125,6 +134,19 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 }
 
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	if r.databaseMode && !r.scoped {
+		names, err := userSchemas(ctx, r.db)
+		if err != nil {
+			return nil, fmt.Errorf("sqlserver: list schemas: %w", err)
+		}
+		scoped := *r
+		scoped.SetSchemas(names)
+		return scoped.readSchema(ctx)
+	}
+	return r.readSchema(ctx)
+}
+
+func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	schema := &catalog.Database{}
 
 	if err := r.recordWhere(ctx, schema); err != nil {
@@ -349,7 +371,7 @@ func (r *Reader) readSchemasOutOfScope(ctx context.Context) ([]string, error) {
 	query := `
 		SELECT s.name
 		FROM sys.schemas AS s
-		WHERE (s.schema_id = 1 OR s.schema_id BETWEEN 5 AND 16383)
+		WHERE ` + userSchemaPredicate + `
 		  AND NOT (` + schemaPredicatePlaceholder + `)
 		ORDER BY s.name`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
@@ -1935,4 +1957,11 @@ func addColumns(set map[catalogTableKey]map[string]struct{}, table catalogTableK
 	for _, column := range columns {
 		set[table][column] = struct{}{}
 	}
+}
+
+// Include dbo and the range SQL Server reserves for user schemas.
+const userSchemaPredicate = "(s.schema_id = 1 OR s.schema_id BETWEEN 5 AND 16383)"
+
+func userSchemas(ctx context.Context, q dbreset.Querier) ([]string, error) {
+	return dbreset.QueryNames(ctx, q, "SELECT s.name FROM sys.schemas AS s WHERE "+userSchemaPredicate+" ORDER BY s.name")
 }

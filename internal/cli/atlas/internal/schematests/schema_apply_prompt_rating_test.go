@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
+	"ptah.run/internal/testutils"
 )
 
 const (
@@ -134,4 +135,17 @@ func TestCompatSchemaApplyFormatKeepsItsOutput(t *testing.T) {
 
 	c.Assert(stdout, qt.Equals, "1\nApply these schema changes? Type 'YES' to confirm: Schema apply canceled.\n")
 	c.Assert(stderr, qt.Equals, droppingPlanRating)
+}
+
+func TestCompatSchemaApplyRefusesEmptyEdit(t *testing.T) {
+	testutils.SkipWithoutPOSIXShell(t)
+	c := qt.New(t)
+	target, desired := compatPromptDatabases(c)
+	editor := filepath.Join(t.TempDir(), "editor.sh")
+	c.Assert(os.WriteFile(editor, []byte("#!/bin/sh\necho '/* no change */' > \"$1\"\n"), 0o700), qt.IsNil) // #nosec G306 -- the fixture is an executable editor
+	c.Setenv("VISUAL", "")
+	c.Setenv("EDITOR", editor)
+	out, err := atlastest.RunCompatOutput("schema", "apply", "--url", sqliteURLFromPath(target), "--to", sqliteURLFromPath(desired), "--edit", "--auto-approve")
+	c.Assert(err, qt.ErrorMatches, `.*edited plan contains no SQL statement.*`)
+	c.Assert(out, qt.Not(qt.Contains), "successfully")
 }

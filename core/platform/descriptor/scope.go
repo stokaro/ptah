@@ -88,11 +88,14 @@ const (
 	// every URL limits a run to it, and there is no wider scope to select.
 	// It requires DefaultSchema.
 	SchemaSelectionSingle SchemaSelection = "single"
+	// SchemaSelectionMode reads one schema unless mode=database requests
+	// every user schema in the connected database.
+	SchemaSelectionMode SchemaSelection = "mode"
 )
 
 // SchemaSelections returns every declared schema selection.
 func SchemaSelections() []SchemaSelection {
-	return []SchemaSelection{SchemaSelectionSearchPath, SchemaSelectionDatabase, SchemaSelectionSingle}
+	return []SchemaSelection{SchemaSelectionSearchPath, SchemaSelectionDatabase, SchemaSelectionSingle, SchemaSelectionMode}
 }
 
 // Roles states which of the roles Ptah manages a schema read leaves out of a

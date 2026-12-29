@@ -104,8 +104,8 @@ refuses.`
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringArrayVarP(&opts.fromURLs, atlasFromFlagName, atlasFromFlagShorthand, nil, "Current schema state URL")
-	flags.StringArrayVar(&opts.toURLs, "to", nil, "Desired schema state URL")
+	flags.StringSliceVarP(&opts.fromURLs, atlasFromFlagName, atlasFromFlagShorthand, nil, "Current schema state URL")
+	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema state URL")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used to choose the SQL dialect, replay migration directories, "+
 		"materialize a --from schema file compared with a database or directory, and place the unqualified names of two schema files")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from diffing")

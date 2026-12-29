@@ -186,7 +186,7 @@ Inside a case the following references also resolve.
 | `each.key` | The element's position over a collection, and the key itself over a mapping. |
 | `each.value` | The element. |
 | `self.name` | The instance's own name, `accounts/1` rather than `accounts`. |
-| `self.dev_url` | The disposable database's address. |
+| `self.dev_url` | In steps and cleanup, the address of the database assigned to this case, including an isolated database for a parallel case or a profiling run. |
 | `file("payload.sql")` | The file's contents, read from the directory holding the test. |
 
 Two of those repay a second reading. `each.key` differs by what is iterated, so
@@ -298,6 +298,10 @@ There is no `timeout` attribute. The bound belongs to the runner rather than the
 document, so a test file can neither raise nor remove it.
 
 ### What an `exec` compares
+
+A step runs its statements in order on one connection and stops on the
+first error. It checks the result of the final statement. A temporary table
+created in the step is visible to that final query.
 
 `output` compares the **whole** result rather than its first value, so a query
 answering more rows or columns than the author expected fails instead of passing
@@ -411,6 +415,7 @@ ptah migrations test \
 | `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--dir-format` | `ptah` | Migration format: `auto`, `ptah`, or `atlas`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
+| `--var` | Empty | Repeatable `name=value` override for `.test.hcl` variables. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
 | `--report` | `text` | Report format: `text`, `json`, or `html`. |
 
@@ -466,7 +471,10 @@ When `--db-url` is omitted, each case receives its own ephemeral SQLite
 database. Ptah provisions and cleans it through the same disposable-database
 lifecycle used by shadow verification. State cannot leak between cases.
 
-When `--db-url` is set, all cases share that explicit database. Ptah does not
+The compatibility test commands require a clean `--dev-url` and reset it
+after the run. A failed reset prints a warning. A native command with
+`--db-url` shares the explicit database across cases unless a parallel case
+or profiling requires isolation. Ptah does not
 delete the caller-owned database after the run, so the caller must create,
 isolate, and clean it. Reusing the same URL is supported for idempotent cases,
 but Ptah does not serialize concurrent test processes or roll back arbitrary

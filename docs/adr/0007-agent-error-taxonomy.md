@@ -80,11 +80,10 @@ breaking change to any client that learned to match on it.
 The set is closed because a caller writing a branch per code needs the list to
 be finite, and needs an unrecognized value to mean "a Ptah newer than the one I
 was written against" rather than "another spelling of something I handle".
-Two conditions that would lead a caller to do the same thing share a code
-instead of splitting into a pair nobody can act on differently — which is why a
-malformed database URL is `database_unreachable`: the driver reports it the same
-way it reports a server that is down, and a distinction Ptah cannot measure
-would be a code that lies half the time.
+A server that never answers may be available later. A server that rejects
+the configured credentials needs the operator to act. The read and inference
+tools use the typed connection errors in ADR 0053 to tell these cases apart.
+An unclassified connection failure needs inspection before another attempt.
 
 ### 2.2 The code is assigned at the sentinel, not by a classifier
 

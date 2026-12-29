@@ -28,8 +28,8 @@ func planTestFixture(c *qt.C, caseBody string) string {
 	c.Assert(os.MkdirAll(filepath.Join(dir, "snapshots"), 0o750), qt.IsNil)
 	c.Assert(os.MkdirAll(filepath.Join(dir, "plans"), 0o750), qt.IsNil)
 
-	write("snapshots/v1.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n")
-	write("desired.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT);\n")
+	write("snapshots/v1.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY, name varchar(50));\n")
+	write("desired.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY, name varchar(50), email TEXT);\n")
 
 	seed := sqliteURLFromPath(filepath.Join(dir, "seed.db"))
 	// A dev URL under the case's own directory. A relative one (the bare name
