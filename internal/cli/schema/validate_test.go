@@ -94,13 +94,21 @@ func TestSchemaValidateSingleProblemReadsAsOne(t *testing.T) {
 	c.Assert(out, qt.Not(qt.Contains), "1 structural problems")
 }
 
-// TestSchemaValidateReportsAnUnreadableSourceRatherThanPassing is the control
-// for the loader: a source that cannot be read is not a clean schema.
 func TestSchemaValidateReportsAnUnreadableSourceRatherThanPassing(t *testing.T) {
+	for _, args := range [][]string{{"--schema-file", "missing.sql"}, {"--root-dir", "missing"}, {"--schema-file", "oci://127.0.0.1:1/x:y", "--plain-http"}} {
+		t.Run(args[1], func(t *testing.T) {
+			c := qt.New(t)
+			out, code := validateExitCode(c, append(args, "--dialect", "postgres", "--dialect", "mysql")...)
+			c.Assert(code, qt.Equals, 2)
+			c.Assert(out, qt.Not(qt.Contains), "structural problem")
+		})
+	}
+}
+
+func TestSchemaValidateCountsParseFailure(t *testing.T) {
 	c := qt.New(t)
-
-	out, code := validateExitCode(c, "--schema-file", "/nonexistent/schema.sql", "--dialect", "postgres")
-
+	path := writeSchemaSQLFile(c, t.TempDir(), "broken.sql", "CREATE TABLE ;")
+	out, code := validateExitCode(c, "--schema-file", path, "--dialect", "postgres")
 	c.Assert(code, qt.Equals, 1)
 	c.Assert(out, qt.Contains, "postgres: source:")
 }

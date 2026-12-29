@@ -37,6 +37,14 @@ func cloneMigrationInputs(inputs []MigrationInput) []MigrationInput {
 func (m *Migrator) prepareMigrationInputs(ctx context.Context, migrations []*Migration, direction MigrationDirection) (context.Context, []MigrationInput, error) {
 	// The units are the statements here, so a provider that splits bodies is
 	// asked for them first, with the run's context.
+	for _, migration := range migrations {
+		if direction == MigrationDirectionUp && migration.Up == nil && migration.upSQLFunc == nil {
+			return nil, nil, fmt.Errorf("migration %d has no Up function: use CreateMigrationFromSQL for SQL text", migration.Version)
+		}
+		if direction == MigrationDirectionDown && migration.Down == nil && migration.downSQLFunc == nil && !migration.downUnavailable {
+			return nil, nil, fmt.Errorf("migration %d has no Down function: use CreateMigrationFromSQL for SQL text", migration.Version)
+		}
+	}
 	if err := m.askForSplits(ctx, migrations, direction); err != nil {
 		return nil, nil, err
 	}

@@ -197,6 +197,7 @@ func TestRecursiveCopyIncludesTagOnlyAttachments(t *testing.T) {
 func TestAttachConfirmsOnlyTheNewReport(t *testing.T) {
 	c := qt.New(t)
 	registry := ociregistrytest.Start(c, "team/app")
+	registry.EnableIndex()
 	ref := registry.Reference("prod")
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, Limits: ociartifact.Limits{Referrers: 1}})
 	c.Assert(err, qt.IsNil)
@@ -210,4 +211,41 @@ func TestAttachConfirmsOnlyTheNewReport(t *testing.T) {
 	}
 	_, err = client.Referrers(c.Context(), ref, "")
 	c.Assert(err, qt.ErrorIs, ociartifact.ErrArtifactLimit)
+}
+
+func attachWithoutAPI(c *qt.C, policy ociartifact.ReferrerPolicy) (*ociartifact.Client, string, error) {
+	c.Helper()
+	registry := ociregistrytest.Start(c, "team/app")
+	ref := registry.Reference("prod")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, ReferrerPolicy: policy})
+	c.Assert(err, qt.IsNil)
+	files := fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
+	_, err = client.Push(c.Context(), ref, files, ociartifact.PushOptions{ArtifactType: releaseTestArtifactType})
+	c.Assert(err, qt.IsNil)
+	_, err = client.Attach(c.Context(), ref, files, ociartifact.AttachmentOptions{ArtifactType: releaseTestArtifactType})
+	return client, ref, err
+}
+
+func TestAttachmentPolicyWithoutReferrersAPI(t *testing.T) {
+	for _, policy := range []ociartifact.ReferrerPolicy{ociartifact.ReferrerPolicyTag, ociartifact.ReferrerPolicyAuto} {
+		t.Run(string(policy), func(t *testing.T) {
+			c := qt.New(t)
+			client, ref, err := attachWithoutAPI(c, policy)
+			c.Assert(err, qt.IsNil)
+			_, found, err := client.DiscoverReferrers(c.Context(), ref, "")
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.HasLen, 1)
+			c.Assert(found[0].Source, qt.Equals, ociartifact.ReferrerSourceTagSchemaAndDurable)
+		})
+	}
+}
+
+func TestAttachmentRequiresReferrersAPI(t *testing.T) {
+	for _, policy := range []ociartifact.ReferrerPolicy{ociartifact.ReferrerPolicyAPI, ociartifact.ReferrerPolicyRequiredAPI} {
+		t.Run(string(policy), func(t *testing.T) {
+			c := qt.New(t)
+			_, _, err := attachWithoutAPI(c, policy)
+			c.Assert(err, qt.ErrorIs, ociartifact.ErrReferrerIndexRequired)
+		})
+	}
 }

@@ -602,7 +602,6 @@ ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations 
   "out_of_order_migrations": [],
   "total_migrations": 1,
   "has_pending_changes": false,
-  "current_version_key": "1785255952",
   "contract_version": 2,
   "command": "migrations status",
   "dialect": "sqlite",
@@ -610,16 +609,24 @@ ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations 
     {
       "version": 1785255952,
       "version_key": "1785255952",
-      "description": "Create users",
-      "checksum": "h1:Ow4bDq9rLuGUoQxXSbCJn/y4Q1oZbLvBg9wEQ8B4V0M=",
-      "applied_checksum": "h1:Ow4bDq9rLuGUoQxXSbCJn/y4Q1oZbLvBg9wEQ8B4V0M=",
-      "applied_at": "2026-07-28T16:25:53.104771Z",
-      "execution_time_ms": 4,
+      "description": "Init",
+      "checksum": "f5302f1c152d171a4201dfcdc7f32d236aa1e3489a70c01691dd21d8fa037da1",
+      "applied_checksum": "f5302f1c152d171a4201dfcdc7f32d236aa1e3489a70c01691dd21d8fa037da1",
+      "applied_at": "2026-12-29T09:28:57.197104Z",
+      "execution_time_ms": 13,
       "state": "applied"
     }
-  ]
+  ],
+  "current_version_key": "1785255952"
 }
 ```
+
+For the numbered Ptah file above, `description` comes from `init` in the
+filename. `checksum` covers the current SQL and `applied_checksum` records
+what ran. Both are hexadecimal SHA-256 values here. An Atlas directory
+with `--revision-format atlas` reports base64 without the `h1:` prefix.
+Repeatable migrations use the `h1:` form. Compare the fields for the
+same migration and format.
 
 `contract_version` is the version of the document, not of Ptah. A consumer that
 does not know the version it reads should refuse the document rather than read
@@ -1051,6 +1058,9 @@ and pipelines share a directory:
   it. The heading `-- Create "atlas:txmode none" table`, which Atlas and
   `ptah-compat migrate diff` write directly above a statement, is therefore not
   a directive. Explicit file modes conflict with global `all`.
+  On MySQL, MariaDB and ClickHouse, the header can mix `#` and `--`
+  comments. For example, `# atlas:txmode none` selects the same mode as
+  `-- atlas:txmode none`.
 
   Ptah transaction, timeout, and online-DDL directives are significant only
   **before the first executable statement**. Atlas transaction mode uses its
@@ -1413,6 +1423,17 @@ scripts. `ptah migrations up` supports:
   An engine the revision table cannot be is refused before any statement runs:
   only ClickHouse and the MySQL family take an engine clause, and the MySQL
   family takes InnoDB alone.
+
+When you interrupt a command hook, Ptah stops the command and its child
+processes. If the command fails, Ptah reports the end of its combined output.
+
+The PostgreSQL backup covers the database. The `pg_dump` hook omits
+connection pool settings and session parameters such as `search_path`.
+It preserves spaces and literal plus signs in `options`. If a parameter
+appears more than once, its last value wins. A `password` query parameter takes
+precedence over the password in the URL's user information. Ptah passes
+the password through `PGPASSWORD` and disables password prompts. The hook
+refuses `sslpassword` because it cannot pass a key passphrase securely.
 
 A command hook runs with `PTAH_DB_URL`, `PTAH_DIALECT`, `PTAH_CURRENT_VERSION`
 and `PTAH_TARGET_VERSION` in its environment: the version the database records
@@ -1782,10 +1803,16 @@ than let past the check. PostgreSQL renders a storage parameter such as
 `fillfactor` whenever one is set, even to its default, so an index created with
 one differs from the same index declared without it.
 
-After the body, Ptah positively verifies on the active transaction or connection
-that every conditional create's statement-local schema, target table, and index
-name still describe a usable result. Equal raw names under different
-`search_path` values remain distinct checks.
+An earlier `DROP TABLE`, `ALTER TABLE ... DROP COLUMN` or `ALTER INDEX ...
+RENAME TO` can free the name for a new index. After the body, Ptah verifies
+that each conditional create left a usable index. It follows the index through
+a table or index rename or a move to another schema during execution.
+Each observed index must survive. If a rename frees a name for a second
+conditional create, Ptah checks both indexes. Dropping an observed index
+and creating another with its name fails the check. To replace an old index,
+drop it before creating the new one, or create the replacement under a new
+name, drop the old index and rename the replacement. Equal names under
+different `search_path` values remain distinct checks.
 
 `ALTER TABLE ... ADD CONSTRAINT name UNIQUE USING INDEX index` and
 `PRIMARY KEY USING INDEX index` rename the index to the constraint name.

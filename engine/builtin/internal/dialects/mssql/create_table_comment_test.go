@@ -45,11 +45,11 @@ func TestVisitCreateTable_WritesCommentsAsExtendedProperties(t *testing.T) {
 				Name: "app.t", Comment: "it's t", IfNotExists: true,
 				Columns: []*ast.ColumnNode{{Name: "id", Type: "INT", Nullable: true, Comment: "the id"}},
 			},
-			want: "IF OBJECT_ID('app.t', 'U') IS NULL\n" + table +
-				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND major_id = OBJECT_ID('app.t') " +
+			want: "IF OBJECT_ID(N'app.t', 'U') IS NULL\n" + table +
+				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND major_id = OBJECT_ID(N'app.t') " +
 				"AND minor_id = 0 AND name = N'MS_Description')\n" + onTable +
-				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND major_id = OBJECT_ID('app.t') " +
-				"AND minor_id = COLUMNPROPERTY(OBJECT_ID('app.t'), 'id', 'ColumnId') AND name = N'MS_Description')\n" + onColumn,
+				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND major_id = OBJECT_ID(N'app.t') " +
+				"AND minor_id = COLUMNPROPERTY(OBJECT_ID(N'app.t'), N'id', 'ColumnId') AND name = N'MS_Description')\n" + onColumn,
 		},
 	}
 	for _, test := range tests {

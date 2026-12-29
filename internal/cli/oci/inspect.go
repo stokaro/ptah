@@ -76,11 +76,10 @@ Reads the manifest and stops there: the descriptor, the artifact type, the
 subject when the artifact is itself a referrer, the annotations, and each file
 layer's name, media type, size and digest.
 
-Referrer discovery is reported too, and the source column is the part worth
-reading. Ptah writes both the standard referrers index and its own
-content-derived durable tag. A referrer listed as ` + "`durable-tag`" + ` was returned by
-the second mechanism only, which means Ptah discovers it and another OCI client
-may not. Pass --` + noReferrersFlag + ` to skip that lookup.`,
+The source column names how Ptah found a referrer. The registry index
+is api, the OCI fallback index is tag-schema and Ptah's own tag is
+durable-tag. Both means api and durable-tag. A fallback index alongside
+Ptah's tag appears as tag-schema+durable-tag. Pass --` + noReferrersFlag + ` to skip that lookup.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runInspect(cmd, args[0], opts)
 		},
@@ -169,15 +168,17 @@ func summarizeDiscovery(discovered []ociartifact.DiscoveredReferrer) string {
 	if len(discovered) == 0 {
 		return "none"
 	}
-	if slices.ContainsFunc(discovered, func(item ociartifact.DiscoveredReferrer) bool {
-		return item.Source == ociartifact.ReferrerSourceDurableTag
-	}) {
-		return string(ociartifact.ReferrerSourceDurableTag)
-	}
-	if slices.ContainsFunc(discovered, func(item ociartifact.DiscoveredReferrer) bool {
-		return item.Source == ociartifact.ReferrerSourceAPI
-	}) {
-		return string(ociartifact.ReferrerSourceAPI)
+	for _, source := range []ociartifact.ReferrerSource{
+		ociartifact.ReferrerSourceDurableTag,
+		ociartifact.ReferrerSourceTagSchema,
+		ociartifact.ReferrerSourceTagSchemaAndDurable,
+		ociartifact.ReferrerSourceAPI,
+	} {
+		if slices.ContainsFunc(discovered, func(item ociartifact.DiscoveredReferrer) bool {
+			return item.Source == source
+		}) {
+			return string(source)
+		}
 	}
 	return string(ociartifact.ReferrerSourceBoth)
 }

@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
@@ -1172,13 +1173,13 @@ type oneSchemaRead struct {
 
 // oneSchemaReads names each database side of a diff read at one schema of a
 // database that holds others, on an engine whose desired state declares
-// schemas ([descriptor.Comparison.DeclaredSchemas]) but whose URL selects no
-// scope wider than one schema ([descriptor.Schemas.Selection] unset), when the
-// run named no schemas. A side whose read found no other schema
+// schemas ([descriptor.Comparison.DeclaredSchemas]) but reads one schema by
+// default. A URL that selects the whole database sets RealmScoped and needs
+// no warning. A side whose read found no other schema
 // ([catalog.Database.SchemasOutOfScope] empty) is left out: the note would
 // send the operator to schemas the database does not have, and every object
 // the other side declares elsewhere is absent from it indeed. A read that did
-// not list them keeps the note. SQL Server is such an engine: a URL is read at the
+// not list them keeps the note. SQL Server in schema mode reads the
 // schema its schema parameter names, or else at the default schema of the
 // connection's user, and the other schemas of the database are not compared.
 // Measured on SQL Server 2025, a --from database holding app.t1 beside a --to
@@ -1186,7 +1187,10 @@ type oneSchemaRead struct {
 // database.
 func oneSchemaReads(dialect string, requested []string, fromState, toState atlassource.State) []oneSchemaRead {
 	described, ok := platform.Lookup(dialect)
-	if !ok || len(requested) > 0 || !described.Comparison.DeclaredSchemas || described.Schemas.Selection != "" {
+	if !ok || len(requested) > 0 || !described.Comparison.DeclaredSchemas {
+		return nil
+	}
+	if selection := described.Schemas.Selection; selection != "" && selection != descriptor.SchemaSelectionMode {
 		return nil
 	}
 	var reads []oneSchemaRead

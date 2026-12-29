@@ -511,7 +511,20 @@ Line comments between index key parts, routine parameters and routine header
 clauses are ignored when the statement is rendered. Comments inside a stored
 routine body stay part of the body.
 
+An unnamed PostgreSQL primary key on `t` can be dropped or renamed as
+`t_pkey`. On SQL Server, `DROP CONSTRAINT df_a` removes the column default
+named `df_a`. MySQL and MariaDB ignore case in index and check names.
+The reader accepts a quoted key name after `UNIQUE`, `FULLTEXT` or
+`FOREIGN KEY` in the same way as after `INDEX`.
+
 ## Declare view options
+
+A column list on a PostgreSQL view or materialized view supplies the aliases
+of the outer `SELECT`. For example, `CREATE MATERIALIZED VIEW v (n) AS
+SELECT a FROM t` gives the column `a` the name `n`. The query can start
+with a comment or a `WITH` clause or stand in parentheses. Ptah refuses
+a column list on a `VALUES` body. Write a `SELECT` with explicit aliases
+instead.
 
 The `WITH` list before `AS` declares a PostgreSQL view's options and a
 materialized view's storage parameters, in the spellings `pg_dump` writes and
@@ -1087,6 +1100,19 @@ and `DEFAULT 'a\'b'` is an unterminated string — PostgreSQL 18 answers
 it too. Read with `--dialect mysql`, where a backslash escapes, the same bytes
 are a valid default.
 
+The reader keeps numeric defaults such as `1e3` and `.5`. PostgreSQL
+also takes `0::bigint`, `true::boolean` and bit strings such as `B'101'`
+or `X'F'`. A SQLite blob default can be written as `X'6A'`.
+
+A foreign key action starts with `ON DELETE` or `ON UPDATE`. Ptah refuses
+an unknown action keyword, a second generation clause or a default on a
+generated column. PostgreSQL rejects `NULL` and `NOT NULL` together.
+MySQL takes the last clause and SQLite keeps `NOT NULL`.
+
+When comparing generated expressions, parentheses in a string are data.
+For example, `coalesce(a, '(abc)')` differs from `coalesce(a, 'abc')`,
+even though `(a) + 1` and `a + 1` compare as equal.
+
 **A column default that is one word is read as the engine reads it.** A
 function the engine calls without parentheses is kept as an expression, in any
 letter case:
@@ -1519,7 +1545,8 @@ layout when its output goes through `split`, so an export reads back as the
 schema it was taken from.
 
 Each path is relative to the file that writes it and must stay inside the entry
-point's directory. An absolute path, a path that climbs out with `..`, a missing
+point's directory. Symbolic links must also resolve inside that directory.
+An absolute path, a path that climbs out with `..`, a missing
 file, one that is not `.sql`, and a cycle are each refused by name.
 
 ## Diff two SQL files locally
@@ -1547,10 +1574,10 @@ CREATE TABLE "pets" (
 
 ## Failure modes
 
-- A change that a SQLite dev database cannot express as an in-place `ALTER`
-  is refused loudly rather than turned into an incomplete diff. For example,
-  adding a `NOT NULL` column to an existing table exits with
-  `sqlite: adding column email to table users requires a table rebuild plan`.
+- When SQLite cannot change a table in place, Ptah can plan a rebuild.
+  It creates a replacement, copies the rows, drops the old table and renames
+  the replacement. Adding a required column without a value for existing
+  rows still fails with `sqlite: rebuilding table users cannot add NOT NULL column email without a default`.
 - A refusal names the file, line and column where the reader stopped, in the
   form an editor and a terminal open:
 

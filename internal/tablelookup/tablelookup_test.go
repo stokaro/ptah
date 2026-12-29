@@ -308,3 +308,12 @@ func TestConnectionScopeOf(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveReference_SQLite(t *testing.T) {
+	c := qt.New(t)
+	scope := tablelookup.ScopeOf("sqlite", "")
+	tables := []schemamodel.Table{{Name: "users"}, {Name: "Übersicht"}}
+	c.Assert(tablelookup.ResolveReference(tables, schemamodel.Table{}, "USERS", scope), qt.Equals, "users")
+	c.Assert(tablelookup.ResolveReference(tables, schemamodel.Table{}, "übersicht", scope), qt.Equals, "übersicht")
+	c.Assert(tablelookup.ResolveReference(tables, schemamodel.Table{}, "missing", scope), qt.Equals, "missing")
+}

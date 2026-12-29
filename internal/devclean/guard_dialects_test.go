@@ -1131,3 +1131,47 @@ func TestReplayGuardUnknownDialect_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `oracle migration replay rejects unsupported dialect .*`)
 }
+
+func TestReplayGuard_OrdinaryNamesAndValues(t *testing.T) {
+	for _, test := range []struct{ dialect, statement string }{
+		{platform.SQLite, "INSERT INTO t VALUES (1,'load_extension')"},
+		{platform.SQLite, "INSERT INTO t SELECT temp.id FROM (SELECT id FROM s) AS temp"},
+		{platform.SQLite, "UPDATE temp SET id=2 WHERE temp.id=1"},
+		{platform.MySQL, "CREATE TABLE s(k varchar(20), soname varchar(20))"},
+		{platform.MySQL, "INSERT INTO s VALUES ('outfile')"},
+		{platform.MariaDB, "INSERT INTO s VALUES ('soname')"},
+		{platform.Postgres, "INSERT INTO temp(id) VALUES (1)"},
+		{platform.Postgres, "COPY t(program) TO STDOUT"},
+		{platform.Postgres, "CREATE VIEW p AS SELECT c.relname, has_table_privilege(c.oid,'DELETE') AS d FROM pg_class c"},
+		{platform.Postgres, "CREATE POLICY p ON t FOR DELETE USING (owner IN (SELECT rolname FROM pg_roles))"},
+		{platform.ClickHouse, "CREATE VIEW v AS SELECT n.host FROM nodes AS n JOIN cluster ON cluster.id = n.cluster_id"},
+		{platform.ClickHouse, "INSERT INTO report SELECT n.host FROM metrics AS m JOIN nodes AS n ON cluster = cluster_name"},
+		{platform.ClickHouse, "INSERT INTO file_kinds (name) VALUES ('outfile')"},
+		{platform.ClickHouse, "INSERT INTO file_kinds (outfile) VALUES (1)"},
+		{platform.ClickHouse, "INSERT INTO outfile (name) VALUES (1)"},
+	} {
+		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
+			c := qt.New(t)
+			guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: test.dialect, Schema: "ptah_dev"}, devclean.ReplayRealmDatabase)
+			c.Assert(guard.ValidateStatement(test.statement), qt.IsNil)
+		})
+	}
+}
+
+func TestReplayGuard_ProtectedOperations(t *testing.T) {
+	for _, test := range []struct{ dialect, statement string }{
+		{platform.Postgres, "WITH gone AS (DELETE FROM pg_catalog.pg_class RETURNING oid) SELECT * FROM gone"},
+		{platform.Postgres, "CREATE RULE r AS ON INSERT TO t DO ALSO DELETE FROM pg_catalog.pg_class"},
+		{platform.ClickHouse, "ALTER TABLE t ON CLUSTER c ADD COLUMN x Int32"},
+		{platform.ClickHouse, "SELECT 1 INTO OUTFILE 'f'"},
+		{platform.ClickHouse, "CREATE MATERIALIZED VIEW mv ORDER BY id AS SELECT id, to FROM mails"},
+		{platform.SQLite, "UPDATE OR FAIL temp.t SET id=1"},
+		{platform.MySQL, "SELECT * FROM t INTO DUMPFILE 'file'"},
+	} {
+		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
+			c := qt.New(t)
+			guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: test.dialect, Schema: "ptah_dev"}, devclean.ReplayRealmDatabase)
+			c.Assert(guard.ValidateStatement(test.statement), qt.IsNotNil)
+		})
+	}
+}

@@ -126,7 +126,7 @@ diff policy values.` + atlasMigrateDiffExcludeHelp(policy) + atlasMigrateDiffInc
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringArrayVar(&opts.toURLs, "to", nil, "Desired schema target URL")
+	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema target URL")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used to replay migrations and compute the diff")
 	flags.StringVar(&opts.dirURL, "dir", "file://migrations", "Migration directory URL")
 	flags.StringVar(&opts.dirFormat, "dir-format", "atlas", "Migration directory format")

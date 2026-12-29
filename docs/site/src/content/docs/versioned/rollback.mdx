@@ -159,8 +159,16 @@ The following 1 migration(s) will be rolled back: [1785255953]
 Are you sure you want to continue? Type 'YES' to confirm:
 ```
 
-With `--plan`, Ptah derives and prints the rollback before asking.
-It resets the dev database, replays through the target version and
+`--plan` requires `--shadow-db`. Use an empty disposable database, separate
+from the target. For example, preview a rollback to the first migration.
+
+```bash
+ptah migrations down --db-url sqlite://app.db --migrations-dir ./migrations \
+  --target 1785255952 --plan --shadow-db sqlite://shadow.db --confirm --dry-run
+```
+
+Without `--confirm`, Ptah derives and prints the rollback before asking.
+It resets the shadow database, replays through the target version and
 empties it again. Even if you decline, the replay runs and a `docker://`
 URL starts its container. An invalid plan fails before the prompt.
 
@@ -361,7 +369,7 @@ There are two ways out. Each edits a file, so run `ptah migrations hash` afterwa
   and importing a changeset that says it writes this line for you. A down file that
   holds the line and statements is refused too, because each contradicts the other.
 
-The refusal is about the file. `--plan` derives a rollback from the dev database
+The refusal is about the file. `--plan` derives a rollback from the shadow database
 instead of running the down files, so it does not read this one. The derived
 rollback leaves out the objects the `exclude` list of `ptah.yaml` names, so a
 table another tool created is not dropped as one the target version lacks. A
@@ -650,9 +658,9 @@ bookkeeping.
   of the target version would let the rollback drop the object it was written
   to keep. The command exits `2` before it asks for confirmation, on a dry run
   too, and names the file the selector came from. Nothing has run on the
-  target. The dev database was replayed to derive the plan, and the run empties
+  target. The shadow database was replayed to derive the plan, and the run empties
   it again; when that fails, the error says so on a line of its own, and the
-  next run refuses the dev database until it is empty:
+  next run refuses the shadow database until it is empty:
 
   ```text illustration
   error: the exclude selection from ptah.yaml matched no objects: "audit_event"; migrations down --plan refuses a selection that protects nothing, set PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE=1 to keep the permissive behavior

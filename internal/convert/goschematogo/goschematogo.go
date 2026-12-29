@@ -1044,8 +1044,12 @@ func functionAnnotation(function schemamodel.Function, owned ...attr) string {
 // declaration from no CACHE at all. Rendering the zero value for an unset
 // option would write a sequence the database never had.
 func sequenceAnnotation(sequence schemamodel.Sequence) string {
+	name := sequence.Name
+	if strings.Contains(name, ".") {
+		name = tableref.Canonical("", name)
+	}
 	return annotation("ptah:schema:sequence",
-		attr{name: "name", value: sequence.Name, set: true},
+		attr{name: "name", value: name, set: true},
 		attr{name: "schema", value: sequence.Schema, set: sequence.Schema != ""},
 		attr{name: "as", value: sequence.AsType, set: sequence.AsType != ""},
 		sequenceNumberAttr("start", sequence.Start),

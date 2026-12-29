@@ -325,7 +325,7 @@ exact (2):
 Add `--preflight` and the same command reads the revision history the database
 holds, which is the half a verdict about a file cannot cover:
 
-```console exits=2
+```console
 ptah project adopt --check --preflight --env local
 ```
 
@@ -337,12 +337,11 @@ Expected output includes, on standard output:
   ✓ no recorded checksum contradicts the migration it names
 ```
 
-The non-zero status is the useful part. The file is native-ready and the
-database still holds its history in the Atlas-compatible layout, so one
-decision remains before a native writer could take over — and you do not have
-to make it. Staying on `ptah-compat` is a supported end state.
-[Migrate from Atlas](../../atlas/adoption/) is the page for readers who want to
-go further, and it covers that decision in reversible stages.
+The command exits `0`. Native Ptah reads the Atlas revision history
+because the `migration` block in `atlas.hcl` selects that layout by default.
+If you move to `ptah.yaml`, set `migration.revision_format` to `atlas`
+to keep reading the same history. You can also stay on `ptah-compat`.
+See [Migrate from Atlas](../../atlas/adoption/) for the adoption steps.
 
 ## Clean up
 

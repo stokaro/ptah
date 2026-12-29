@@ -344,7 +344,7 @@ func (t *sqlTokens) rest() string {
 	if t.pos >= len(t.tokens) {
 		return ""
 	}
-	return t.text[t.tokens[t.pos].Start:]
+	return lexer.SourceText(t.tokens[t.pos:])
 }
 
 // identifier reads a name: a plain or double-quoted identifier, or a

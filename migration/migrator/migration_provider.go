@@ -973,11 +973,49 @@ func readAtlasSumHashes(fsys fs.FS) (map[string]string, error) {
 	return hashes, nil
 }
 
+// A shadow replay can wrap a file provider. Keep its file order when
+// checking the wrapper, including Atlas names whose numeric order differs.
+func migrationLess(a, b *Migration) bool {
+	if a == nil || b == nil {
+		return a == nil && b != nil
+	}
+	if a.atlasOrderKey != "" || b.atlasOrderKey != "" {
+		return a.atlasOrderKey < b.atlasOrderKey
+	}
+	return a.Version < b.Version
+}
+
 func sortMigrations(migrations []*Migration) {
 	sort.Slice(migrations, func(i, j int) bool {
-		if migrations[i].atlasOrderKey != "" || migrations[j].atlasOrderKey != "" {
-			return migrations[i].atlasOrderKey < migrations[j].atlasOrderKey
-		}
-		return migrations[i].Version < migrations[j].Version
+		return migrationLess(migrations[i], migrations[j])
 	})
+}
+
+// A provider can register more migrations between runs. Check each run
+// before initialization creates metadata or a selection reads a version.
+func validateProviderVersions(provider MigrationProvider) error {
+	if provider == nil {
+		return nil
+	}
+	if _, ok := provider.(*FSMigrationProvider); ok {
+		// Discovery already checked these entries. Atlas can order them
+		// by a source identity rather than a numeric file version.
+		return nil
+	}
+	var previous *Migration
+	for i, migration := range provider.Migrations() {
+		if migration == nil {
+			return fmt.Errorf("migration provider entry %d is nil", i+1)
+		}
+		switch {
+		case migration.Version < 1:
+			return fmt.Errorf("invalid migration version %d: versions start at 1", migration.Version)
+		case previous != nil && migration.Version == previous.Version:
+			return fmt.Errorf("duplicate migration version %d", migration.Version)
+		case previous != nil && migrationLess(migration, previous):
+			return fmt.Errorf("migration version %d follows %d: the provider must return versions in ascending order", migration.Version, previous.Version)
+		}
+		previous = migration
+	}
+	return nil
 }

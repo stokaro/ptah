@@ -116,3 +116,26 @@ func TestHCLTestDateAndTimestamp(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
 }
+
+func TestSQLStepStatementsShareSessionAndCheckLastResult(t *testing.T) {
+	for _, target := range []dbtarget.Engine{dbtarget.PostgreSQL, dbtarget.MySQL} {
+		t.Run(target.String(), func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtarget.URL(c, target)
+			cases, err := dbtest.ParseAtlasTestCases([]byte(`test "schema" "insert" {
+ exec { sql = "CREATE TEMPORARY TABLE step_t(id int); INSERT INTO step_t VALUES (1); INSERT INTO step_t VALUES (2)" }
+ exec {
+ sql = "CREATE TEMPORARY TABLE step_last(id int); INSERT INTO step_last VALUES (1); SELECT count(*) FROM step_last"
+ output="1"
+ }
+ catch { sql = "SELECT 1; SELECT 2" }
+}`), "multi.test.hcl", dbtest.AtlasTestKindSchema)
+			c.Assert(err, qt.IsNil)
+			report, err := dbtest.RunSchemaTest(t.Context(), dbtest.SchemaOptions{Runtime: must.Must(builtin.New()), Cases: cases, DBURL: db})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps, qt.HasLen, 3, qt.Commentf("%s", report.Text()))
+			c.Assert(report.Cases[0].Steps[2].Detail, qt.Contains, "query succeeded")
+		})
+	}
+}

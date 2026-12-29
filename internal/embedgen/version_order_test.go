@@ -19,11 +19,10 @@ import (
 // a failure rather than a silent default.
 func TestVersionOrder_EveryStrategyStatesHowItsVersionsCompare(t *testing.T) {
 	want := map[embedgen.VersionStrategy]embedrun.VersionOrder{
-		embedgen.VersionUnset:          embedrun.OrderUnknown,
-		embedgen.VersionMonotonic:      embedrun.OrderNumeric,
-		embedgen.VersionOutboxSequence: embedrun.OrderNumeric,
-		embedgen.VersionUpdatedAt:      embedrun.OrderTimestamp,
-		embedgen.VersionInputHash:      embedrun.OrderUnknown,
+		embedgen.VersionUnset:     embedrun.OrderUnknown,
+		embedgen.VersionMonotonic: embedrun.OrderNumeric,
+		embedgen.VersionUpdatedAt: embedrun.OrderTimestamp,
+		embedgen.VersionInputHash: embedrun.OrderUnknown,
 	}
 
 	strategies := embedgen.VersionStrategies()
@@ -56,7 +55,7 @@ func TestVersionOrder_TheTableNamesNoStrategyThatIsGone(t *testing.T) {
 	}
 
 	for _, strategy := range []embedgen.VersionStrategy{
-		embedgen.VersionUnset, embedgen.VersionMonotonic, embedgen.VersionOutboxSequence,
+		embedgen.VersionUnset, embedgen.VersionMonotonic,
 		embedgen.VersionUpdatedAt, embedgen.VersionInputHash,
 	} {
 		c.Assert(live[strategy], qt.IsTrue,

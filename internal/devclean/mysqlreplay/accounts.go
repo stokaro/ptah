@@ -607,48 +607,11 @@ func wildcardMatch(pattern, text []rune) bool {
 // 'd\ev' names dev. [guard.Validate] checks a statement holding a backslash
 // under both rules.
 func accountText(token lexer.Token, reading mysqlstored.Server) string {
-	value := token.Value
-	if token.Type != lexer.TokenString || reading.NoBackslashEscapes || !strings.Contains(value, `\`) ||
-		len(value) < 2 || value[0] != '\'' && value[0] != '"' || value[len(value)-1] != value[0] {
-		return mysqlstored.Unquote(token)
-	}
-	quote, inner := value[0], value[1:len(value)-1]
-	var text strings.Builder
-	for index := 0; index < len(inner); index++ {
-		switch {
-		case inner[index] == '\\' && index+1 < len(inner):
-			index++
-			text.WriteString(stringEscape(inner[index]))
-		case inner[index] == quote && index+1 < len(inner) && inner[index+1] == quote:
-			index++
-			text.WriteByte(quote)
-		default:
-			text.WriteByte(inner[index])
+	if token.Type == lexer.TokenString {
+		if decoded, ok := lexer.StringValue(token.Value, mysqlstored.LexerOptions(reading)); ok {
+			return decoded
 		}
 	}
-	return text.String()
-}
-
-// stringEscape is what the server reads a backslash and b as in a string:
-// the control characters of \0, \b, \n, \r, \t and \Z, the two characters of
-// \% and \_, and b itself for any other byte.
-func stringEscape(b byte) string {
-	switch b {
-	case '0':
-		return "\x00"
-	case 'b':
-		return "\b"
-	case 'n':
-		return "\n"
-	case 'r':
-		return "\r"
-	case 't':
-		return "\t"
-	case 'Z':
-		return "\x1a"
-	case '%', '_':
-		return `\` + string(b)
-	default:
-		return string(b)
-	}
+	// Keep identifier quoting rules for names and incomplete tokens.
+	return mysqlstored.Unquote(token)
 }

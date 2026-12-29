@@ -25,6 +25,10 @@ ptah schema inspect --db-url oracle://user:pass@host:1521/FREEPDB1 > live.hcl
 ptah schema diff --from oracle://user:pass@host:1521/FREEPDB1 --to live.hcl
 ```
 
+An Oracle URL accepts `mode=schema`, the default. Ptah removes it before
+opening the driver. Ptah refuses `mode=database` because the Oracle reader
+does not cover every schema in a database. Other values are invalid.
+
 ```text
 Schemas are synced, no changes to be made.
 ```
@@ -291,6 +295,10 @@ file for Oracle may write `NOCACHE` itself. Oracle stores it as a
 writes it back. Oracle answers `CACHE 0` and `CACHE 1` with `ORA-04010`, so a
 declared cache of 1 or below 0 is refused before anything runs: declare 0 for
 `NOCACHE`, or 2 or more. Measured on 21.3 and 23.26.3.
+
+A SQL schema file also takes `NOCYCLE` and `NOORDER`. Removing `CYCLE`
+from a cycling sequence plans `ALTER SEQUENCE … NOCYCLE` so the sequence
+stops at its bound.
 
 ## What the release lines do differently
 
@@ -672,7 +680,11 @@ expression is the one it holds.
 
 `ptah schema compare` asks a dev database, given with `--dev-url` or as `dev` in
 the project file: it creates a table there with the declared columns, reads the
-stored expressions and drops the table. Without a dev database the report names
+stored expressions and drops the table. The probe keeps the column types
+and expressions but omits constraints. It can run without the referenced
+tables or alongside constraints of the same names. If Oracle refuses to
+create the table, comparison stops and names the columns it could not
+compare. Without a dev database the report names
 the columns it could not compare, and `--exit-code` exits 1:
 
 ```text

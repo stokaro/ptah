@@ -94,7 +94,7 @@ it:
 | Source | Meaning |
 | --- | --- |
 | `provided` | the caller supplied the name, through `--actor` or `PTAH_ACTOR` |
-| `process-user` | nobody supplied one, so the user the process runs as was recorded |
+| `process-user` | the effective process account, or its numeric ID on Unix if name lookup fails |
 | `unknown` | neither was available |
 
 Storing an unverified name and an observed one the same way is how a log

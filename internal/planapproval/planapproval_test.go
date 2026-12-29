@@ -232,3 +232,59 @@ func TestSignReplacesApprovalAfterEditOrChangeOfReviewer(t *testing.T) {
 	_, err = planapproval.Verify(c.Context(), options)
 	c.Assert(err, qt.IsNil)
 }
+
+func TestVerifyRequiresAnUnambiguousSigner(t *testing.T) {
+	for _, test := range []struct {
+		list, signer, want string
+	}{
+		{"*@example.com", "alice@example.com", "alice@example.com"},
+		{`"build bot,release bot"`, "release bot", "release bot"},
+		{`"build bot"`, "", "build bot"},
+	} {
+		t.Run(test.list+"/"+test.signer, func(t *testing.T) {
+			c := qt.New(t)
+			plan, key, allowed := approvalFixture(c, test.list)
+			c.Assert(planapproval.Sign(c.Context(), plan, key), qt.IsNil)
+			approval, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
+				PlanPath: plan, Plan: readPlan(c, plan), AllowedSigners: allowed, Signer: test.signer,
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(approval.Signer, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestVerifyRefusesAmbiguousSigner(t *testing.T) {
+	for _, test := range []struct {
+		list, signer string
+	}{
+		{"*@example.com", ""},
+		{"!eve@example.com,*@example.com", ""},
+		{"*@example.com", "*@example.com"},
+		{`"build bot,release bot"`, ""},
+	} {
+		t.Run(test.list+"/"+test.signer, func(t *testing.T) {
+			c := qt.New(t)
+			plan, key, allowed := approvalFixture(c, test.list)
+			c.Assert(planapproval.Sign(c.Context(), plan, key), qt.IsNil)
+			_, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
+				PlanPath: plan, Plan: readPlan(c, plan), AllowedSigners: allowed, Signer: test.signer,
+			})
+			c.Assert(err, qt.ErrorMatches, "(?s).*--signer.*")
+		})
+	}
+}
+
+func TestVerifyCertificateReportsItsPrincipal(t *testing.T) {
+	c := qt.New(t)
+	plan, key, _ := approvalFixture(c, "alice@example.com")
+	_, ca, allowed := approvalFixture(c, "*@example.com cert-authority")
+	out, err := exec.Command("ssh-keygen", "-q", "-s", ca, "-I", "review", "-n", "alice@example.com", "-V", "-5m:+5m", key+".pub").CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(planapproval.Sign(c.Context(), plan, key+"-cert.pub"), qt.IsNil)
+	result, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
+		PlanPath: plan, Plan: readPlan(c, plan), AllowedSigners: allowed,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Signer, qt.Equals, "alice@example.com")
+}

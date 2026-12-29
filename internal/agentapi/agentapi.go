@@ -29,6 +29,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -39,7 +40,9 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agenttarget"
+	"ptah.run/internal/connector"
 	"ptah.run/internal/docsembed"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaload"
@@ -98,7 +101,8 @@ import (
 //
 // In 2026-12-28 read_artifact returns entries only for a listing. Each
 // artifact in describe_session can report a listing_error independently.
-const Version = "2026-12-28"
+// In 2026-12-29 only an unanswered database connection is retryable.
+const Version = "2026-12-29"
 
 // SchemaSource names where a declared schema is read from.
 //
@@ -620,7 +624,7 @@ func readDatabase(
 ) (*ReadDatabaseResponse, error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, target.URL())
 	if err != nil {
-		return nil, agentdiag.Errorf(agentdiag.CodeDatabaseUnreachable, "connect: %w", err)
+		return nil, connectionError(err)
 	}
 	defer dbschema.CloseAndWarn(conn)
 
@@ -656,4 +660,27 @@ func readDatabase(
 		})
 	}
 	return response, nil
+}
+
+// Only advise a retry when the connection failed before a server answered.
+// The same target and credentials back every call in this session.
+func connectionError(err error) error {
+	code := agentdiag.CodeConnectionFailed
+	switch errorkind.Classify(errorkind.TargetConnection(err)) {
+	case errorkind.DatabaseUnreachable:
+		code = agentdiag.CodeDatabaseUnreachable
+	case errorkind.AuthenticationFailed:
+		code = agentdiag.CodeAuthenticationFailed
+	case errorkind.DatabaseNotFound:
+		code = agentdiag.CodeDatabaseNotFound
+	case errorkind.PermissionDenied:
+		code = agentdiag.CodePermissionDenied
+	case errorkind.TLSFailed:
+		code = agentdiag.CodeTLSFailed
+	default:
+		if _, ok := errors.AsType[*connector.InvalidURLError](err); ok {
+			code = agentdiag.CodeInvalidDatabaseURL
+		}
+	}
+	return agentdiag.Errorf(code, "connect: %w", err)
 }

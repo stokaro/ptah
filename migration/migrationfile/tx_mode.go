@@ -79,7 +79,7 @@ func ParseFileTxModeForDialect(filename, sql, dialect string) ParsedFileTxMode {
 	if dialect != "" {
 		directives = ParseDirectivesForDialect(sql, dialect)
 	}
-	parsed := parseFileTxModeWithDirectives(filename, sql, directives)
+	parsed := parseFileTxModeWithDirectives(filename, sql, dialect, directives)
 	if parsed.Err != nil {
 		return parsed
 	}
@@ -95,10 +95,10 @@ func ParseFileTxModeForDialect(filename, sql, dialect string) ParsedFileTxMode {
 
 func parseFileTxModeWithDirectives(
 	filename,
-	sql string,
+	sql, dialect string,
 	directives map[string]string,
 ) ParsedFileTxMode {
-	atlasMode, hasAtlasMode, atlasErr := parseAtlasFileTxMode(filename, sql)
+	atlasMode, hasAtlasMode, atlasErr := parseAtlasFileTxMode(filename, sql, dialect)
 	if atlasErr != nil {
 		return ParsedFileTxMode{Source: FileTxModeSourceAtlas, Err: atlasErr}
 	}
@@ -125,8 +125,8 @@ func parseFileTxModeWithDirectives(
 	return ParsedFileTxMode{}
 }
 
-func parseAtlasFileTxMode(filename, sql string) (FileTxMode, bool, error) {
-	if !strings.HasPrefix(sql, "--") {
+func parseAtlasFileTxMode(filename, sql, dialect string) (FileTxMode, bool, error) {
+	if _, ok := atlasComment(sql, dialect); !ok {
 		return FileTxModeUnspecified, false, nil
 	}
 
@@ -160,13 +160,14 @@ func parseAtlasFileTxMode(filename, sql string) (FileTxMode, bool, error) {
 		// Ptah honored both until it was changed to follow that shape, and
 		// honoring both is the behavior restored here -- a directive the author
 		// wrote and we can read is not made meaningless by the line after it.
-		if strings.TrimSpace(line) == "" || !strings.HasPrefix(line, "--") {
+		body, ok := atlasComment(line, dialect)
+		if !ok {
 			headerComplete = true
 			endsAtStatement = strings.TrimSpace(line) != ""
 			break
 		}
 
-		leads := strings.HasPrefix(strings.TrimLeft(line[len("--"):], " \t"), atlasFileTxModeKey)
+		leads := strings.HasPrefix(strings.TrimLeft(body, " \t"), atlasFileTxModeKey)
 		for search := line; ; {
 			_, after, found := strings.Cut(search, atlasFileTxModeKey)
 			if !found {

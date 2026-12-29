@@ -102,8 +102,12 @@ fail before Ptah emits any SQL. The output never silently omits a declared
 foreign key. Ptah also checks referenced-key policy, compatible column types,
 constraint-name scope, and dialect-specific index or storage restrictions.
 
+For `//ptah:schema:sequence`, `name="app.s"` declares sequence `s` in schema
+`app`. Use `name="[app.s]"` to keep the dot in the sequence name. With an
+explicit `schema` attribute, `name` identifies one sequence in that schema.
+
 Always pass `--dialect` when redirecting executable SQL. Without it, Ptah
-attempts the built-in review targets and emits separate labeled sections only
+attempts every built-in dialect, including Oracle, and emits separate labeled sections only
 if every target can render the schema. Any unsupported feature fails atomically
 with empty standard output.
 

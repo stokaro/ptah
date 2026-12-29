@@ -48,6 +48,12 @@ read as `dbo`'s:
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&schema=audit&encrypt=disable"
 ```
 
+With `mode=schema` (the default), a read covers the selected schema.
+Set `mode=database` to read `dbo` and all user schemas visible to the login.
+An explicit list of schemas limits either read. The URL still selects the
+default schema for unqualified names and migration metadata. Ptah removes
+`mode` before calling the driver and refuses any other value.
+
 A foreign key reference written without a schema is read by the same rule.
 SQL Server finds `REFERENCES u` in the default schema of the connection's user
 and then in `dbo`, whichever schema holds the referencing table. From `s1.t2`
@@ -485,7 +491,10 @@ that directory.
 
 **Transactions.** SQL Server refuses `ALTER DATABASE` inside a user
 transaction (error 226), so every filegroup and file statement runs outside
-one. Migration generation writes those statements to a migration of their own
+one. Mark a handwritten migration that contains `ALTER DATABASE` with
+`-- +ptah no_transaction`. Ptah refuses it in a transaction before it runs.
+
+Migration generation writes those statements to a migration of their own
 that runs without a transaction. Adding a filegroup or a file runs before the
 migration that holds the rest of the change, so a scheme that names the
 filegroup finds it. Removing one runs after that migration, once nothing it
@@ -581,8 +590,8 @@ declaration that puts a table in one is asking for the schema too. Ptah creates
 it before the objects that need it:
 
 ```sql
-IF SCHEMA_ID('app') IS NULL
-    EXEC('CREATE SCHEMA [app]');
+IF SCHEMA_ID(N'app') IS NULL
+    EXEC(N'CREATE SCHEMA [app]');
 CREATE TABLE [app].[widget] (
   [id] INT PRIMARY KEY
 );
@@ -590,7 +599,8 @@ CREATE TABLE [app].[widget] (
 
 SQL Server has no `CREATE SCHEMA IF NOT EXISTS`, a repeated `CREATE SCHEMA`
 fails with `Msg 2714`, and `CREATE SCHEMA` must open its batch, which the `EXEC`
-does.
+does. The `N` prefix preserves names outside the database code page
+in both the lookup and the statement.
 
 The schemas come from the objects being added and from the `schema` blocks a
 document declares, so a migration that adds nothing emits no schema statement and
@@ -877,9 +887,9 @@ database from a `docker://` URL, so you create it.
 
 A database role belongs to the database that holds it, so `schema apply
 --dev-url` runs the `CREATE ROLE` of a role the plan adds on the dev database,
-and creates there the roles the target holds. A verification on a shadow
-database, such as `ptah migrations down --shadow-db`, runs the `CREATE ROLE`
-and `DROP ROLE` a migration history writes the same way. The cleanup after the
+and creates there the roles the target holds. Both `ptah migrations
+validate --dev-url` and `ptah migrations down --shadow-db` can replay
+`CREATE ROLE` and `DROP ROLE` in a migration history. The cleanup after the
 rehearsal or the replay drops each role the database did not hold when the run
 began, with its memberships, so no role outlives the run. A dev or shadow
 database that holds a role of its own is refused, because the cleanup cannot
@@ -1398,7 +1408,8 @@ constant in the code page of the database collation when it creates the
 default: measured on SQL Server 2025 under `SQL_Latin1_General_CP1_CI_AS`,
 `DEFAULT '日本'` on an `NVARCHAR(5)` column is stored as `('??')`. A schema
 file may write `DEFAULT N'日本'`. The `N` is upper case and stands directly
-before the quote, as SQL Server requires.
+before the quote, as SQL Server requires. A default that joins Unicode
+strings, such as `N'a'+N'b'`, remains an expression.
 
 The statement is an `EXEC`, which the
 [dev replay guard](../../concepts/database-urls-and-dev-databases/#statement-forms-that-fail-closed)
@@ -1685,6 +1696,9 @@ as a warning.
 
 ### Type names in a SQL schema file
 
+`MAX` in `nvarchar(max)`, `varchar(max)` or `varbinary(max)` is a size
+even if the table also declares a column named `max`.
+
 The two binaries read the type names of a SQL schema file differently, because
 each reads the file its users write. Native `ptah` reads them as the portable
 names above, so one file serves every engine: `varchar(50)` is `nvarchar(50)` and
@@ -1799,6 +1813,9 @@ before it. That clause has to name a type to change a nullability too, so under
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
 ## Sequences
+
+A SQL schema file takes `NO CACHE` as two words. Brackets preserve a dot
+in a name, so `[a.b].[s1]` names sequence `s1` in schema `a.b`.
 
 SQL Server spells a new start `ALTER SEQUENCE ... RESTART WITH n`. Unlike
 `START WITH` on PostgreSQL, which changes only where a later restart begins,

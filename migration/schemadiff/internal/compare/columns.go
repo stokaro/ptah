@@ -1762,17 +1762,29 @@ func nationalCharMatchesCatalog(declared string, current catalog.Column, dialect
 		return false
 	}
 	typeName := strings.ToLower(strings.TrimSpace(declared))
-	if !strings.HasPrefix(typeName, "nchar") {
-		return false
+	base, rest := typeName, ""
+	if i := strings.IndexAny(typeName, "(["); i >= 0 {
+		base, rest = typeName[:i], typeName[i:]
 	}
-	rest := strings.TrimSpace(strings.TrimPrefix(typeName, "nchar"))
-	if rest != "" && rest[0] != '(' && rest[0] != '[' {
+	matching := "char"
+	switch strings.Join(strings.Fields(base), " ") {
+	case "nchar":
+	case "national character", "national char":
+		if facts.NationalCharCharset != "" {
+			return false
+		}
+	case "national character varying", "national char varying", "nchar varying":
+		if facts.NationalCharCharset != "" {
+			return false
+		}
+		matching = "varchar"
+	default:
 		return false
 	}
 	if facts.NationalCharCharset != "" && !nationalCharCollationMatches(current.EffectiveCollate, facts.NationalCharCharset) {
 		return false
 	}
-	return typeEngineOf(dialect).Same(current.RawType(), "char"+rest)
+	return typeEngineOf(dialect).Same(current.RawType(), matching+rest)
 }
 
 // MySQL and MariaDB report the historical utf8 alias as utf8 or utf8mb3.

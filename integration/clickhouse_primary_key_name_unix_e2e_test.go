@@ -53,7 +53,7 @@ func writeNamedPrimaryKeySources(c *qt.C) string {
 // MySQL, which names every primary key PRIMARY. The refusal holds whichever way
 // the schema arrives: a SQL, DBML or HCL file with no dialect, which renders
 // every review target and stops at the first that cannot carry the name,
-// MySQL, and the output of --schema-cmd for one target. Nothing is written to
+// ClickHouse, and the output of --schema-cmd for one target. Nothing is written to
 // stdout. Without the refusal in the render the statement drops the name
 // without a word. The schema command is cat, so the test runs where it exists.
 func TestSchemaRenderRefusesAPrimaryKeyNameTheTargetCannotCarryE2E(t *testing.T) {
@@ -65,9 +65,9 @@ func TestSchemaRenderRefusesAPrimaryKeyNameTheTargetCannotCarryE2E(t *testing.T)
 		name, target, reason, table string
 		args                        []string
 	}{
-		{name: "SQL file, no dialect", args: []string{"--schema-file", "s.sql"}, target: "mysql", reason: mysql, table: "items"},
-		{name: "DBML file, no dialect", args: []string{"--schema-file", "s.dbml"}, target: "mysql", reason: mysql, table: "items"},
-		{name: "HCL label, no dialect", args: []string{"--schema-file", "s.hcl"}, target: "mysql", reason: mysql, table: "main.items"},
+		{name: "SQL file, no dialect", args: []string{"--schema-file", "s.sql"}, target: "clickhouse", reason: clickhouse, table: "items"},
+		{name: "DBML file, no dialect", args: []string{"--schema-file", "s.dbml"}, target: "clickhouse", reason: clickhouse, table: "items"},
+		{name: "HCL label, no dialect", args: []string{"--schema-file", "s.hcl"}, target: "clickhouse", reason: clickhouse, table: "main.items"},
 		{
 			name:   "schema command, ClickHouse",
 			args:   []string{"--dialect", "clickhouse", "--allow-config-exec", "--schema-cmd", "cat s.sql"},

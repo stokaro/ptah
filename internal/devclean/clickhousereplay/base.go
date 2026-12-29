@@ -26,7 +26,7 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 			return replay.Refuse(platform.ClickHouse, "global SET")
 		}
 	}
-	if replay.ContainsTokenSequence(tokens, "ON", "CLUSTER") && !scope.TrustedSQL {
+	if !scope.TrustedSQL && hasClusterClause(tokens) {
 		return replay.Refuse(platform.ClickHouse, "ON CLUSTER")
 	}
 	if isGlobalClickHouseDDL(tokens) && (!scope.TrustedSQL || !clickHouseUnconfinedServerObject(tokens)) {
@@ -38,8 +38,7 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 	if scope.TrustedSQL {
 		return nil
 	}
-	if replay.ContainsIdentifier(tokens, "INTO") &&
-		(replay.ContainsIdentifier(tokens, "OUTFILE") || replay.ContainsIdentifier(tokens, "DUMPFILE")) {
+	if hasOutputFile(tokens) {
 		return replay.Refuse(platform.ClickHouse, "external file operation")
 	}
 	return rejectClickHouseCrossDatabaseTargets(scope.Database, tokens)
@@ -119,4 +118,30 @@ func isGlobalClickHouseDDL(tokens []lexer.Token) bool {
 	default:
 		return false
 	}
+}
+
+func hasClusterClause(tokens []lexer.Token) bool {
+	for i := range tokens {
+		// In the query body ON can introduce a join predicate that
+		// starts with a column or table named cluster.
+		if keywordAt(tokens, i, "SELECT") && (i == 0 || keywordAt(tokens, i-1, "AS") || keywordAt(tokens, 0, "INSERT") || keywordAt(tokens, 0, "WITH")) {
+			return false
+		}
+		if clickHouseKeywordSequenceAt(tokens, i, "ON", "CLUSTER") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasOutputFile(tokens []lexer.Token) bool {
+	for i := range tokens {
+		if i == 1 && keywordAt(tokens, 0, "INSERT") {
+			continue
+		}
+		if clickHouseKeywordSequenceAt(tokens, i, "INTO", "OUTFILE") || clickHouseKeywordSequenceAt(tokens, i, "INTO", "DUMPFILE") {
+			return true
+		}
+	}
+	return false
 }

@@ -374,6 +374,8 @@ func postgres() descriptor.Dialect {
 			DirectivesWithoutDialect: true,
 			EnumValuesCommitFirst:    true,
 			RefusedInTransaction: []descriptor.TransactionRefusal{
+				{Statement: "CREATE SUBSCRIPTION", StartsWith: []string{"CREATE", "SUBSCRIPTION"}},
+				{Statement: "ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY", StartsWith: []string{"ALTER", "TABLE"}, Keywords: []string{"CONCURRENTLY"}},
 				{Statement: "VACUUM", StartsWith: []string{"VACUUM"}},
 				{Statement: "REINDEX ... CONCURRENTLY", StartsWith: []string{"REINDEX"}, Keywords: []string{"CONCURRENTLY"}},
 				{Statement: "REINDEX SCHEMA, DATABASE or SYSTEM", StartsWith: []string{"REINDEX"}, Keywords: []string{"SCHEMA", "DATABASE", "SYSTEM"}},
@@ -544,6 +546,7 @@ var postgresCatalogNames = []string{
 // its default, its collation and an array value.
 func postgresColumnGrammar() descriptor.ColumnGrammar {
 	return descriptor.ColumnGrammar{
+		RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 		CurrentTimeKeywords:  true,
 		StoredStringDefaults: true,
 		ArrayConstructors:    true,

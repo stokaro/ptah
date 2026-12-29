@@ -181,34 +181,8 @@ func TestGenerateMigration_SQLiteAddColumnRebuildsATableOtherTablesReferTo(t *te
 	}
 }
 
-func TestGenerateMigration_SQLiteAddColumnRejectsUnsupportedTriggerSyntax(t *testing.T) {
-	c := qt.New(t)
-	ctx := context.Background()
-	tempDir := t.TempDir()
-	modelsDir := filepath.Join(tempDir, "models")
-	migrationsDir := filepath.Join(tempDir, "migrations")
-	dbURL := "sqlite://" + filepath.Join(tempDir, "app.db")
-	c.Assert(os.MkdirAll(modelsDir, 0o755), qt.IsNil)
-	c.Assert(os.MkdirAll(migrationsDir, 0o755), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(modelsDir, "user.go"), []byte(sqliteAddColumnWithTriggerModel), 0o600), qt.IsNil)
-
-	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	_, err = conn.ExecContext(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)`)
-	c.Assert(err, qt.IsNil)
-	// The comment in the header is what the reader cannot parse, so the trigger
-	// is read with the whole statement as its body.
-	_, err = conn.ExecContext(ctx, `CREATE TRIGGER trg_users_email /* audit */ AFTER UPDATE OF email ON users FOR EACH ROW BEGIN SELECT NEW.email; END`)
-	c.Assert(err, qt.IsNil)
-
-	files, err := generator.GenerateMigration(ctx, generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: modelsDir,
-		DBConn:        conn,
-		MigrationName: "add_name",
-		OutputDir:     migrationsDir,
-	})
-	c.Assert(files, qt.IsNil)
-	c.Assert(err, qt.ErrorMatches, `(?s).*sqlite: rebuilding table users cannot recreate trigger trg_users_email: its body is itself a CREATE TRIGGER statement.*`)
+func TestGenerateMigration_SQLiteAddColumnReadsCommentedTrigger(t *testing.T) {
+	checkSQLiteTriggerRebuild(t, `CREATE TRIGGER trg_users_email /* audit */ AFTER UPDATE OF email ON users FOR EACH ROW BEGIN SELECT NEW.email; END`)
 }
 
 // TestGenerateMigration_SQLiteAddColumnRecreatesAChangedTrigger generates a
@@ -218,6 +192,11 @@ func TestGenerateMigration_SQLiteAddColumnRejectsUnsupportedTriggerSyntax(t *tes
 // it again with the declared event; the down migration rebuilds the table and
 // creates the trigger the database held.
 func TestGenerateMigration_SQLiteAddColumnRecreatesAChangedTrigger(t *testing.T) {
+	checkSQLiteTriggerRebuild(t, `CREATE TRIGGER trg_users_email AFTER UPDATE OF email ON users FOR EACH ROW BEGIN SELECT NEW.email; END`)
+}
+
+func checkSQLiteTriggerRebuild(t *testing.T, trigger string) {
+	t.Helper()
 	c := qt.New(t)
 	ctx := context.Background()
 	tempDir := t.TempDir()
@@ -233,7 +212,7 @@ func TestGenerateMigration_SQLiteAddColumnRecreatesAChangedTrigger(t *testing.T)
 	defer dbschema.CloseAndWarn(conn)
 	_, err = conn.ExecContext(ctx, `CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)`)
 	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(ctx, `CREATE TRIGGER trg_users_email AFTER UPDATE OF email ON users FOR EACH ROW BEGIN SELECT NEW.email; END`)
+	_, err = conn.ExecContext(ctx, trigger)
 	c.Assert(err, qt.IsNil)
 
 	files, err := generator.GenerateMigration(ctx, generator.GenerateMigrationOptions{Runtime: must.Must(builtin.New()), GoEntitiesDir: modelsDir,

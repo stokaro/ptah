@@ -31,6 +31,9 @@ Say which binary you ran. `ptah` and `ptah-compat` present different command
 surfaces on purpose, and the same flag can mean different things on each, so the
 surface is part of the report rather than a detail.
 
+[Report security vulnerabilities privately](SECURITY.md). Public issues and
+discussions can expose the details before a fix is available.
+
 ### A bug report that can be acted on
 
 - the exact command, with its flags;
@@ -140,5 +143,5 @@ Participation is covered by the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Commercial enquiries
 
-Commercial questions go to `ask@stokaro.com`. Bug reports and feature requests
-belong on the issue tracker, where they stay public and get labeled.
+Commercial questions go to `ask@stokaro.com`. Use the public issue
+tracker for feature requests and bugs without sensitive details.

@@ -286,7 +286,8 @@ Schema apply completed successfully.
 ```
 
 `--edit` opens the planned SQL in `$VISUAL`/`$EDITOR` before approval, and the
-edited SQL is what gets applied.
+edited SQL is what gets applied. An empty file or one containing only
+comments stops the command before approval. It writes no apply record.
 
 Prepared plans and saved JSON plans also retain owner transaction requirements.
 Apply checks them before rehearsal, approval, or execution. A required transaction
@@ -317,6 +318,11 @@ or edited plan that creates the type, adds the value and uses it is not refused.
 The check covers `--plan` and `--edit` as well as a computed plan.
 
 ## Separate review from execution with a plan file
+
+Pass `--allow-table-rebuild`, `--recreate-moved-tables`, `--skip-check-scan`,
+`--rotate-secret` and `--var` when creating the plan. A saved plan fixes the
+SQL, so `schema apply --plan` refuses those options, including values supplied
+by the environment.
 
 Approving whatever the tool plans at execution time is the workflow's weakest
 point. `ptah schema plan` computes the same plan and saves it as a local JSON

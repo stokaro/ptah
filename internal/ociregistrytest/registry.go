@@ -30,15 +30,17 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 // Registry is a running in-process registry serving one repository.
 type Registry struct {
-	host       string
-	repository string
-	requests   atomic.Int64
-	uploads    atomic.Int64
-	blobDelay  atomic.Int64
+	host         string
+	repository   string
+	requests     atomic.Int64
+	uploads      atomic.Int64
+	blobDelay    atomic.Int64
+	indexEnabled atomic.Bool
 
 	mu        sync.Mutex
 	blobs     map[digest.Digest][]byte
@@ -80,6 +82,7 @@ func Start(c *qt.C, repository string) *Registry {
 	// A GET pattern also answers HEAD, which is how a client asks whether a
 	// blob exists or what a tag names.
 	mux.HandleFunc("GET "+prefix+"/tags/list", registry.listTags)
+	mux.HandleFunc("GET "+prefix+"/referrers/{digest}", registry.referrers)
 	mux.HandleFunc("GET "+prefix+"/blobs/{digest}", registry.serveBlob)
 	mux.HandleFunc("POST "+prefix+"/blobs/uploads/{$}", registry.startUpload)
 	mux.HandleFunc("PUT "+prefix+"/blobs/uploads/{id}", registry.finishUpload)
@@ -297,4 +300,32 @@ func (r *Registry) listTags(w http.ResponseWriter, _ *http.Request) {
 	r.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"name": r.repository, "tags": tags})
+}
+
+// EnableIndex makes the registry serve the referrers API for stored manifests.
+func (r *Registry) EnableIndex() {
+	r.indexEnabled.Store(true)
+}
+
+func (r *Registry) referrers(w http.ResponseWriter, request *http.Request) {
+	if !r.indexEnabled.Load() {
+		http.NotFound(w, request)
+		return
+	}
+	index := ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: make([]ocispec.Descriptor, 0)}
+	index.SchemaVersion = 2
+	r.mu.Lock()
+	for dgst, stored := range r.manifests {
+		var m ocispec.Manifest
+		if json.Unmarshal(stored.body, &m) != nil || m.Subject == nil || m.Subject.Digest.String() != request.PathValue("digest") {
+			continue
+		}
+		index.Manifests = append(index.Manifests, ocispec.Descriptor{
+			Digest: dgst, Size: int64(len(stored.body)), MediaType: stored.mediaType,
+			ArtifactType: m.ArtifactType, Annotations: m.Annotations,
+		})
+	}
+	r.mu.Unlock()
+	w.Header().Set("Content-Type", index.MediaType)
+	_ = json.NewEncoder(w).Encode(index)
 }

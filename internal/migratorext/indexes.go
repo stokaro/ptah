@@ -18,6 +18,9 @@ type IndexRef struct {
 	Table       string
 	Name        string
 	IfNotExists bool
+	Renamed     bool
+	// DroppedColumn restricts a table change to indexes on this column.
+	DroppedColumn string
 }
 
 // IndexName names an index by its schema and its own name.
@@ -35,6 +38,8 @@ func (r IndexRef) IndexName() IndexName {
 // the table it targets, and the relation that holds its name. The kinds are
 // the engine's own catalog codes, which only its guard interprets.
 type IndexState struct {
+	// RelationID follows the observed index through renames and moves.
+	RelationID         string
 	TargetFound        bool
 	TargetSchema       string
 	TargetTable        string
@@ -86,7 +91,7 @@ type IndexGuard interface {
 	// Running such a statement again stops with the server's error, so only
 	// recording it without running it can go wrong.
 	UnconditionalBuilds(sqlText string) []IndexRef
-	// Drops returns the indexes the DROP INDEX statements of sqlText name.
+	// Drops returns changes that free index names, including table drops.
 	Drops(sqlText string) []IndexRef
 	// Attachments returns the indexes statement attaches to a constraint.
 	Attachments(statement string) []IndexAttachment
@@ -101,9 +106,10 @@ type IndexGuard interface {
 	// TargetsAcrossSchemas returns every table in a user schema ref's
 	// unqualified target could be.
 	TargetsAcrossSchemas(ctx context.Context, q RowsQueryer, ref IndexRef) ([]IndexState, error)
-	// ResolveDropped resolves the index a DROP INDEX names, reporting false
-	// when nothing holds the name.
-	ResolveDropped(ctx context.Context, q RowsQueryer, ref IndexRef) (IndexName, bool, error)
+	// ResolveDropped lists the index names a drop or rename releases.
+	ResolveDropped(ctx context.Context, q RowsQueryer, ref IndexRef) ([]IndexName, error)
+	// Refresh reads an observed index after the rest of the migration.
+	Refresh(ctx context.Context, q RowsQueryer, identity IndexState) (IndexState, error)
 	// Usable reports whether state is an acceptable index on its target.
 	Usable(state IndexState) bool
 	// Unusable reports whether state is an index on its target that a failed

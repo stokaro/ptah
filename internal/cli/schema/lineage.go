@@ -15,7 +15,6 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
-	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
@@ -32,16 +31,15 @@ const (
 )
 
 type schemaLineageOptions struct {
-	rootDirs      []string
-	schemaFiles   []string
-	dbURL         string
-	schemas       string
-	dialect       string
-	serverVersion string
-	format        string
-	plainHTTP     bool
-	configPath    string
-	envName       string
+	rootDirs    []string
+	schemaFiles []string
+	dbURL       string
+	schemas     string
+	dialect     string
+	format      string
+	plainHTTP   bool
+	configPath  string
+	envName     string
 }
 
 // NewSchemaLineageCommand returns the native `schema lineage` command.
@@ -93,12 +91,14 @@ read as one that reads nothing.`,
 	flags.StringVar(&opts.dbURL, lineageDBURLFlag, "",
 		"Trace the schema of a live database instead of a schema source")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
-	serverversion.Register(flags, &opts.serverVersion)
 	flags.StringVar(&opts.format, lineageFormatFlag, "table",
 		"Output format: table, json, or dot for a Graphviz digraph")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
+	for _, flag := range []string{lineageRootDirFlag, lineageSchemaFileFlag, lineageDialectFlag, "config", "env", "plain-http", dbcli.ProjectVarFlagName} {
+		cmd.MarkFlagsMutuallyExclusive(lineageDBURLFlag, flag)
+	}
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
 }
@@ -110,6 +110,9 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 	}
 	if opts.dbURL != "" {
 		return runSchemaLineageLive(cmd, opts)
+	}
+	if cmd.Flags().Changed(dbcli.SchemasFlagName) {
+		return cmdutil.Fail(cmd, fmt.Errorf("--schemas requires --db-url"))
 	}
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
 	if err != nil {

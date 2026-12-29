@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/capabilityprobe"
 	"ptah.run/internal/dbtarget"
 )
@@ -50,7 +51,8 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			name: "PostgreSQL", engine: dbtarget.PostgreSQL, dropDatabase: "DROP DATABASE IF EXISTS %s WITH (FORCE)",
 			dropsOwned: true,
 			leftovers: "SELECT (SELECT count(*) FROM pg_roles WHERE starts_with(rolname, 'ptah_capprobe')) + " +
-				"(SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, 'ptah_capprobe'))",
+				"(SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, 'ptah_capprobe')) + " +
+				"(SELECT count(*) FROM pg_publication)",
 		},
 	}
 
@@ -75,4 +77,31 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			c.Assert(left, qt.Equals, int64(0))
 		})
 	}
+}
+
+func publicationAnswers(report *capabilityprobe.Report) map[capability.Capability]bool {
+	answers := make(map[capability.Capability]bool)
+	for _, row := range report.Rows {
+		if row.Observed && (row.Capability == capability.PublicationSchemas || row.Capability == capability.PublicationGeneratedColumns) {
+			answers[row.Capability] = row.ServerDoes
+		}
+	}
+	return answers
+}
+
+func TestPostgreSQLPublicationProbeIsRepeatable(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath)
+	db := connectDevDialect(c, target)
+	probe := func() map[capability.Capability]bool {
+		report, err := capabilityprobe.Run(c.Context(), target)
+		c.Assert(err, qt.IsNil)
+		var left int64
+		c.Assert(db.QueryRowContext(c.Context(), "SELECT count(*) FROM pg_publication").Scan(&left), qt.IsNil)
+		c.Assert(left, qt.Equals, int64(0))
+		return publicationAnswers(report)
+	}
+	first := probe()
+	c.Assert(first, qt.HasLen, 2)
+	c.Assert(probe(), qt.DeepEquals, first)
 }

@@ -67,7 +67,7 @@ func sqlite() descriptor.Dialect {
 		Query: descriptor.Query{
 			UnsupportedJoins: []descriptor.Join{descriptor.JoinRight, descriptor.JoinFull},
 			OffsetOnlyLimit:  "-1",
-			Upsert:           descriptor.UpsertOnConflict,
+			Upsert:           descriptor.UpsertOnConflict, InsertSelectWhere: true,
 		},
 		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesTriggerBlock},
 
@@ -209,7 +209,7 @@ func sqlite() descriptor.Dialect {
 		// and reserves INDEX in a table body. SQLite 3.54 takes CREATE VIEW
 		// IF NOT EXISTS, and skips it over a table or a view.
 		Grammar: descriptor.Grammar{
-			Statements: descriptor.StatementGrammar{ViewIfNotExists: true, TriggerIfNotExists: true},
+			Statements: descriptor.StatementGrammar{ViewIfNotExists: true, TriggerIfNotExists: true, TriggerDefaultsBefore: true},
 			Constraints: descriptor.ConstraintGrammar{
 				Match: descriptor.Match{
 					Clause: true,
@@ -225,6 +225,7 @@ func sqlite() descriptor.Dialect {
 			// SQLite answers `near "(": syntax error` to CURRENT_TIMESTAMP() in a
 			// DEFAULT clause, so the parser keeps the keyword as written.
 			Columns: descriptor.ColumnGrammar{
+				NotNullWins: true, HexStringDefaults: true,
 				CurrentTimeKeywords: true,
 				// SQLite 3.55 reads `CREATE TABLE a (LIKE b)` as a column
 				// named LIKE of type b.

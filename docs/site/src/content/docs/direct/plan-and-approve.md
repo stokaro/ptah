@@ -744,9 +744,11 @@ Plan digest: cb1dcc5b5bd0fed9ff9bf77587bdd45a1b0ff20d8de55c46b846dba86aa46117
 
 The digest is the SHA-256 of the plan file, so `shasum -a 256
 add_created_at.plan.json` prints the same value. With no `--signer`, the
-command tries each principal the list holds and reports the one whose key
-verifies. `--signer <principal>` requires the approval to belong to one named
-principal and refuses an approval from anybody else.
+command asks `ssh-keygen -Y find-principals` for a single name. OpenSSH
+reads quoted names and resolves certificate principals under a
+`cert-authority` entry. For a key that matches several names or a wildcard
+pattern, pass `--signer <principal>` with a specific name. The command
+verifies the signature for that name before recording it.
 
 `--allowed-signers`, or `PTAH_ALLOWED_SIGNERS`, points at a list elsewhere. The
 default path `./.ptah/allowed_signers` resolves against the working directory
@@ -873,11 +875,9 @@ error: approval does not verify against .ptah/allowed_signers: either the plan c
 
 The plan changed after it was approved. Or a key the list does not name signed
 it — signing succeeds whatever the key is, because `approve` never reads
-`allowed_signers`. Or `ssh-keygen` could not run: verification discards what
-`ssh-keygen` reported and prints the two-cause message anyway, so a `PATH` that
-holds no `ssh-keygen` produces this line byte for byte. Check that
-`ssh-keygen -Y verify` runs on the machine before reading the message as a
-tampered plan.
+`allowed_signers`. Check that the installed OpenSSH supports `ssh-keygen -Y
+find-principals` and `ssh-keygen -Y verify` before concluding that someone
+edited the plan.
 
 ### The database moved since the plan was computed
 

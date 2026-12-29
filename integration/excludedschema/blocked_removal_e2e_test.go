@@ -293,7 +293,7 @@ func TestMySQLFamilyNotDescribedDatabaseIsKeptE2E(t *testing.T) {
 					"schema", "apply", "--db-url", "<server>", "--schema-file", "<sql>", "--schemas", "<database>", "--auto-approve",
 				}}},
 				{name: "compat, by name", contents: "-- ptah:not-described schema \"<database>\"\n", run: invocation{target: clirun.Compat, args: []string{
-					"schema", "apply", "--url", "<server>", "--to", "file://<sql>", "--dev-url", "<dev>", "--schema", "<database>", "--auto-approve",
+					"schema", "apply", "--url", "<server>", "--to", `"file://<sql>"`, "--dev-url", "<dev>", "--schema", "<database>", "--auto-approve",
 				}}},
 			} {
 				t.Run(test.name, func(t *testing.T) {
@@ -600,7 +600,7 @@ func TestPostgreSQLExcludedChildKeepsItsTableE2E(t *testing.T) {
 			"schema", "apply", "--db-url", "<db-url>", "--schema-file", "<sql>", "--schemas", "<database>", "--exclude", "<database>.u.ix", "--auto-approve",
 		}}, want: "index <database>.u.ix"},
 		{name: "compat, column", run: invocation{target: clirun.Compat, args: []string{
-			"schema", "apply", "--url", "<db-url>", "--to", "<hcl>", "--schema", "<database>", "--exclude", "<database>.u.c", "--auto-approve",
+			"schema", "apply", "--url", "<db-url>", "--to", `"<hcl>"`, "--schema", "<database>", "--exclude", "<database>.u.c", "--auto-approve",
 		}}, want: "column <database>.u.c"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

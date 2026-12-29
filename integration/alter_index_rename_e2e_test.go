@@ -78,7 +78,7 @@ func TestMigrateDiffFindsAnIndexRenamedSyncedE2E(t *testing.T) {
 			dir, schema := writeRewrittenMigrationProject(c, test.sql, test.sql)
 
 			plan, err := runCompatVerb("migrate", "diff", "--dir", "file://"+dir,
-				"--to", "file://"+schema, "--dev-url", postgresUniqueEngine.emptyDB(c), "--dry-run")
+				"--to", compatSourceFile(schema), "--dev-url", postgresUniqueEngine.emptyDB(c), "--dry-run")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", plan))
 			c.Assert(plan, qt.Contains, "The migration directory is synced with the desired state")

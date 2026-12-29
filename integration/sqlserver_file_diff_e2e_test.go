@@ -56,7 +56,7 @@ func TestSchemaDiffFromAFileToASQLServerDatabaseE2E(t *testing.T) {
 			c := qt.New(t)
 			target := sqlServerDatabaseHolding(c, test.collation, "CREATE TABLE [Orders] (id int NOT NULL)")
 			dev := sqlServerCollatedDatabase(c, test.collation)
-			from := "file://" + schemaFilePath(c, "schema.sql", test.file)
+			from := schemaSourceFile(test.binary, schemaFilePath(c, "schema.sql", test.file))
 
 			result := clirun.Run(c, test.binary, clirun.Options{},
 				append([]string{"schema", "diff", "--from", from, "--to", target, "--dev-url", dev}, test.args...)...)

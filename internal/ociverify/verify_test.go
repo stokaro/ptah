@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/ociregistrytest"
 	"ptah.run/internal/ociverify"
 )
 
@@ -139,6 +141,40 @@ func TestReport_JSONNamesMatchEveryOtherPtahDocument(t *testing.T) {
 			// document keeps working and the two conventions both survive.
 			c.Assert(string(encoded), qt.Not(qt.Contains), `"Reference"`)
 			c.Assert(string(encoded), qt.Not(qt.Contains), `"Satisfied"`)
+		})
+	}
+}
+
+func verifySignatureBundle(c *qt.C, content string) error {
+	c.Helper()
+	const bundle = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	registry := ociregistrytest.Start(c, "team/app")
+	registry.EnableIndex()
+	ref := registry.Reference("prod")
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+	files := fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
+	_, err = client.Push(c.Context(), ref, files, ociartifact.PushOptions{ArtifactType: ociartifact.LintArtifactType})
+	c.Assert(err, qt.IsNil)
+	_, err = client.Attach(c.Context(), ref, files, ociartifact.AttachmentOptions{
+		ArtifactType: bundle, Annotations: map[string]string{"dev.sigstore.bundle.content": content},
+	})
+	c.Assert(err, qt.IsNil)
+	report, err := ociverify.Verify(c.Context(), client, ref, ociverify.Policy{Version: 1, RequireSignature: true})
+	c.Assert(err, qt.IsNil)
+	return report.Err()
+}
+
+func TestVerifySignatureBundleContent(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(verifySignatureBundle(c, "message-signature"), qt.IsNil)
+}
+
+func TestRefuseOtherBundleContent(t *testing.T) {
+	for name, content := range map[string]string{"attestation": "dsse-envelope", "unspecified": ""} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(verifySignatureBundle(c, content), qt.ErrorMatches, "(?s).*notary.signature.*found.*sigstore.bundle.*message-signature.*")
 		})
 	}
 }

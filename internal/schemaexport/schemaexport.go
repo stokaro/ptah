@@ -8,6 +8,7 @@ package schemaexport
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/schemamodel"
@@ -138,6 +139,9 @@ func EnumIndex(db *schemamodel.Database) map[string][]string {
 func ResolveEnumValues(field schemamodel.Field, enums map[string][]string) ([]string, bool) {
 	if len(field.Enum) > 0 {
 		return field.Enum, true
+	}
+	if values, ok := inlineEnum(field.Type); ok {
+		return values, true
 	}
 	if values, ok := enums[strings.TrimSpace(field.Type)]; ok && len(values) > 0 {
 		return values, true
@@ -541,4 +545,77 @@ func RefuseUnknownAPIType(
 		return nil
 	}
 	return UnknownAPITypeError(table, field, target)
+}
+
+// IsInlineEnum reports whether the type itself supplies the labels. Such a
+// type has no shared name, so each column needs its own API enum.
+func IsInlineEnum(raw string) bool {
+	_, ok := inlineEnum(raw)
+	return ok
+}
+
+func inlineEnum(raw string) ([]string, bool) {
+	name, args, ok := strings.Cut(strings.TrimSpace(raw), "(")
+	if !ok || !strings.EqualFold(strings.TrimSpace(name), "enum") || !strings.HasSuffix(args, ")") {
+		return nil, false
+	}
+	rest := strings.TrimSpace(strings.TrimSuffix(args, ")"))
+	var labels []string
+	for {
+		value, tail, valid := enumLabel(rest)
+		if !valid {
+			return nil, false
+		}
+		labels = append(labels, value)
+		tail = strings.TrimSpace(tail)
+		if tail == "" {
+			return labels, true
+		}
+		if tail[0] != ',' {
+			return nil, false
+		}
+		rest = strings.TrimSpace(tail[1:])
+	}
+}
+
+// SQL doubles the single quote in a label. HCL writes a quoted string
+// with backslash escapes. Neither allows splitting the list on every comma.
+func enumLabel(text string) (label, remaining string, ok bool) {
+	if len(text) < 2 || (text[0] != '\'' && text[0] != '"') {
+		return "", "", false
+	}
+	var sql strings.Builder
+	for i := 1; i < len(text); i++ {
+		switch {
+		case text[i] == '\\' && i+1 < len(text):
+			i++
+			switch text[i] {
+			case '0':
+				sql.WriteByte(0)
+			case 'b':
+				sql.WriteByte('\b')
+			case 'n':
+				sql.WriteByte('\n')
+			case 'r':
+				sql.WriteByte('\r')
+			case 't':
+				sql.WriteByte('\t')
+			case 'Z':
+				sql.WriteByte(26)
+			default:
+				sql.WriteByte(text[i])
+			}
+		case text[i] != text[0]:
+			sql.WriteByte(text[i])
+		case text[0] == '"':
+			value, err := strconv.Unquote(text[:i+1])
+			return value, text[i+1:], err == nil
+		case i+1 < len(text) && text[i+1] == '\'':
+			sql.WriteByte('\'')
+			i++
+		default:
+			return sql.String(), text[i+1:], true
+		}
+	}
+	return "", "", false
 }

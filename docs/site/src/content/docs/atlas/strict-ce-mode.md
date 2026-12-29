@@ -126,7 +126,10 @@ v1.4.0 against PostgreSQL 18, on a database holding the schemas `a`, ` a`,
 | `a,b` | selects `a,b` | refused: `missing scheme` | refused | reads every schema |
 | `$user` | selects `$user` | selects `$user` | refused | selects the session user's schema |
 
-On `--to`, Atlas CE splits the flag's value on the comma, so `a,b` leaves a URL
+On `--to`, both profiles split comma-separated sources. For the default
+profile to receive the full path, quote the URL as a CSV field, for example
+`--to '"postgres://host/db?search_path=a,b"'` in a POSIX shell.
+Atlas CE splits an unquoted value on the comma, so `a,b` leaves a URL
 fragment without a scheme. Through `-u` and an env `url`, it selects `a,b` only
 because the database holds a schema of that name; without one it refuses the
 run with `postgres: schema "a,b" was not found`. The same holds for `$user`:

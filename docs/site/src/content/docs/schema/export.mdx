@@ -103,6 +103,12 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--title` | `openapi-v3`, `markdown`, `html` | Value for `info.title` (default `Ptah Exported Schema`), or the heading of a [Markdown or HTML document](../document/) (default `Schema reference`). |
 | `--graphql-operations` | `graphql` | Comma-separated operation shapes: `none` (default), `list`, `by-id`, `create-input`, `update-input`. |
 
+Pass `--dialect sqlserver` for a SQL Server source. Its `BIT` becomes
+`boolean` in OpenAPI, `Boolean` in GraphQL and `bool` in Protobuf.
+Without a dialect, or with PostgreSQL or MySQL, `BIT` is binary.
+MySQL and MariaDB inline `ENUM` types in SQL or HCL supply the enum labels.
+GraphQL and Protobuf name these enums after the table and column.
+
 Export warnings (for example an enum whose values cannot be resolved) are written
 to stderr, so a schema piped from stdout is never corrupted.
 

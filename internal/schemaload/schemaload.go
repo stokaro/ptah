@@ -545,8 +545,13 @@ func resolveRootDirs(rootDirs []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error resolving path: %w", err)
 		}
-		if _, err := os.Stat(absPath); os.IsNotExist(err) {
-			return nil, fmt.Errorf("directory does not exist: %s", absPath)
+		if info, err := os.Stat(absPath); err != nil {
+			if os.IsNotExist(err) {
+				return nil, &sourceAccessError{"directory does not exist: " + absPath, err}
+			}
+			return nil, err
+		} else if !info.IsDir() {
+			return nil, &sourceAccessError{"expected a directory: " + absPath, nil}
 		}
 		absRoots = append(absRoots, absPath)
 	}
@@ -907,4 +912,20 @@ func (o Options) sql() sqlext.Set {
 		return sqlext.Set{}
 	}
 	return o.Owners.SQL()
+}
+
+type sourceAccessError struct {
+	message string
+	cause   error
+}
+
+func (e *sourceAccessError) Error() string { return e.message }
+func (e *sourceAccessError) Unwrap() error { return e.cause }
+
+// Unreadable distinguishes a failed source read from a parse finding.
+func Unreadable(err error) bool {
+	var access *sourceAccessError
+	var path *os.PathError
+	var pull *schemaartifact.PullError
+	return errors.As(err, &access) || errors.As(err, &path) || errors.As(err, &pull)
 }

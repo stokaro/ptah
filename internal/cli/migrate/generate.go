@@ -152,7 +152,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	flags.Bool(generateAllowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
 	flags.String(generateReportFormatFlag, "", `Safety report format next to the migration files: "", html, or json`)
 	dbcli.RegisterPlainHTTPFlagValue(flags)
-	flags.String(dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
+	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	flags.String(dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Initial database connection timeout")
 	dbcli.RegisterProjectEnvFlag(flags)
 	flags.String(dbcli.SchemasFlagName, "",
@@ -828,11 +828,11 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	defer databases.release()
 	devURL, shadowDB = databases.devURL, databases.shadowDB
 
-	targetURL := dbURL
+	targetURL, flag := dbURL, "--db-url"
 	if replay {
-		targetURL = devURL
+		targetURL, flag = devURL, "--dev-url"
 	}
-	dialect, err := providerurl.Dialect(cmd.Context(), targetURL)
+	dialect, err := providerurl.DialectFromFlag(cmd.Context(), targetURL, flag)
 	if err != nil {
 		return err
 	}

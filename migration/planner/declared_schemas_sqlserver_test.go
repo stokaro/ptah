@@ -42,7 +42,7 @@ func TestSQLServerPlansADeclaredSchema(t *testing.T) {
 			name:  "a schema alone, created",
 			style: planext.StatementStyleAnnotated,
 			diff:  difftypes.SchemaDiff{SchemasAdded: []schemamodel.Schema{{Name: "app"}}},
-			want:  "IF SCHEMA_ID('app') IS NULL\n    EXEC('CREATE SCHEMA [app]')",
+			want:  "IF SCHEMA_ID(N'app') IS NULL\n    EXEC(N'CREATE SCHEMA [app]')",
 		},
 		{
 			name:  "a schema the read found, in the exact style",
@@ -57,8 +57,8 @@ func TestSQLServerPlansADeclaredSchema(t *testing.T) {
 				SchemasAdded:    []schemamodel.Schema{{Name: "app", Comment: "it's"}},
 				DeclaredSchemas: []schemamodel.Schema{{Name: "app", Comment: "it's"}},
 			},
-			want: "IF SCHEMA_ID('app') IS NULL\n    EXEC('CREATE SCHEMA [app]'); " +
-				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 3 AND major_id = SCHEMA_ID('app') " +
+			want: "IF SCHEMA_ID(N'app') IS NULL\n    EXEC(N'CREATE SCHEMA [app]'); " +
+				"IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 3 AND major_id = SCHEMA_ID(N'app') " +
 				"AND minor_id = 0 AND name = N'MS_Description')\n" +
 				"    EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'it''s', @level0type = N'SCHEMA', @level0name = N'app'",
 		},

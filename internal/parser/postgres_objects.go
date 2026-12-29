@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/viewcolumns"
 )
 
 // This file holds the statement grammar for the PostgreSQL schema objects that
@@ -82,14 +83,8 @@ func (p *Parser) applySequenceOption(sequence *ast.CreateSequenceNode, keyword s
 	case "CYCLE":
 		sequence.SetCycle(true)
 		return nil
-	case "NOCACHE":
-		if !p.target.grammar.Statements.SequenceNoCache {
-			return ptaherr.At(p.previous.Start, fmt.Errorf("unsupported CREATE SEQUENCE option: %s", keyword))
-		}
-		sequence.SetCache(0)
-		return nil
-	case "NO":
-		return p.applySequenceNoOption(sequence)
+	case "NOCACHE", "NOMINVALUE", "NOMAXVALUE", "NOCYCLE", "NOORDER", "NO":
+		return p.applySequenceNoOption(sequence, keyword)
 	case "OWNED":
 		return p.applySequenceOwnedBy(sequence)
 	default:
@@ -134,23 +129,37 @@ func (p *Parser) applySequenceNumericOption(sequence *ast.CreateSequenceNode, ke
 	return nil
 }
 
-// applySequenceNoOption handles NO MINVALUE / NO MAXVALUE / NO CYCLE, all of
-// which restate a PostgreSQL default and so leave the node unset.
-func (p *Parser) applySequenceNoOption(sequence *ast.CreateSequenceNode) error {
-	p.skipWhitespace()
-	keyword, err := p.expectIdentifier()
-	if err != nil {
-		return fmt.Errorf("expected MINVALUE, MAXVALUE or CYCLE after NO: %w", err)
+// applySequenceNoOption checks the spelling before restoring a default.
+// An explicit zero cache must survive a round trip through the schema.
+func (p *Parser) applySequenceNoOption(sequence *ast.CreateSequenceNode, keyword string) error {
+	start := p.previous.Start
+	joined := keyword != "NO"
+	option := strings.TrimPrefix(keyword, "NO")
+	if !joined {
+		p.skipWhitespace()
+		if p.current.Type != lexer.TokenIdentifier {
+			return ptaherr.At(p.current.Start, fmt.Errorf("expected a sequence option after NO"))
+		}
+		option = strings.ToUpper(p.current.Value)
+		keyword += " " + option
+		p.advance()
 	}
-	switch strings.ToUpper(keyword) {
-	case "MINVALUE", "MAXVALUE":
+	grammar := p.target.grammar.Statements
+	switch {
+	case option == "CACHE" && (joined && grammar.SequenceNoCache || !joined && grammar.SequenceNoCacheWords):
+		sequence.SetCache(0)
+	case keyword == "NOORDER" && grammar.SequenceNoOrder:
 		return nil
-	case "CYCLE":
+	case joined == grammar.SequenceJoinedNegatives && option == "MINVALUE":
+		sequence.MinValue = nil
+	case joined == grammar.SequenceJoinedNegatives && option == "MAXVALUE":
+		sequence.MaxValue = nil
+	case joined == grammar.SequenceJoinedNegatives && option == "CYCLE":
 		sequence.SetCycle(false)
-		return nil
 	default:
-		return ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE SEQUENCE option: NO %s", keyword))
+		return ptaherr.At(start, fmt.Errorf("unsupported CREATE SEQUENCE option: %s", keyword))
 	}
+	return nil
 }
 
 func (p *Parser) applySequenceOwnedBy(sequence *ast.CreateSequenceNode) error {
@@ -905,6 +914,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 	node := ast.NewCreateMaterializedView(name)
 	node.IfNotExists = ifNotExists
 	p.claimOwnerViewClauses(sqlext.ViewClause, "materialized view", name, &node.Facets)
+	// An engine may own typed column declarations at this position.
+	columns, err := p.parseViewColumnAliases()
+	if err != nil {
+		return nil, err
+	}
 	if node.Options, err = p.parseRelationOptions("materialized view"); err != nil {
 		return nil, err
 	}
@@ -919,6 +933,10 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewNode,
 	}
 	if body, err = p.bodyOnPath(bodyStart, body); err != nil {
 		return nil, err
+	}
+	body, err = viewcolumns.WithAliases(body, p.dialect, columns)
+	if err != nil {
+		return nil, fmt.Errorf("materialized view %s: %w", name, err)
 	}
 	return node.SetBody(body), nil
 }
@@ -957,34 +975,15 @@ func (p *Parser) createdSchemaOnPath(start int, schema, name string) (string, er
 // parseSchemaQualifiedName splits a possibly qualified name into its schema
 // prefix and its final part, for the nodes that keep the two apart.
 func (p *Parser) parseSchemaQualifiedName(label string) (schema, name string, err error) {
-	qualified, err := p.parseQualifiedIdentifier(label)
+	parts, err := p.parseIdentifierParts(label)
 	if err != nil {
 		return "", "", err
 	}
-	parts := splitQualifiedIdentifier(qualified)
-	if len(parts) == 1 {
-		return "", parts[0], nil
-	}
-	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1], nil
+	schema, name = splitLastPart(parts)
+	return schema, name, nil
 }
 
-// splitQualifiedIdentifier splits on the dots that separate name parts while
-// leaving dots inside a double-quoted part alone. A doubled quote is SQL's
-// escape for a literal quote and does not end the quoted part.
-func splitQualifiedIdentifier(value string) []string {
-	var parts []string
-	start := 0
-	quoted := false
-	for index := 0; index < len(value); index++ {
-		switch {
-		case value[index] == '"' && quoted && index+1 < len(value) && value[index+1] == '"':
-			index++
-		case value[index] == '"':
-			quoted = !quoted
-		case value[index] == '.' && !quoted:
-			parts = append(parts, value[start:index])
-			start = index + 1
-		}
-	}
-	return append(parts, value[start:])
+// splitLastPart keeps dots inside a quoted name in their original part.
+func splitLastPart(parts []string) (schema, name string) {
+	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
 }

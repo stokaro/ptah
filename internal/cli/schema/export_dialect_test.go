@@ -63,3 +63,67 @@ func TestSchemaExportRefusesWhatItCannotReadInADialect(t *testing.T) {
 		})
 	}
 }
+
+func TestSchemaExportUsesSourceColumnTypes(t *testing.T) {
+	for _, test := range []struct {
+		dialect, typ, openapi, graphql, protobuf string
+	}{
+		{"mysql", `ENUM('new','paid')`, "- paid", "status: OrderStatus!", "OrderStatus status = 2;"},
+		{"mariadb", `ENUM('new','paid')`, "- paid", "status: OrderStatus!", "OrderStatus status = 2;"},
+		{"sqlserver", "BIT", "type: boolean", "status: Boolean!", "bool status = 2;"},
+		{"postgres", "BIT", "format: byte", "status: String!", "bytes status = 2;"},
+		{"mysql", "BIT", "format: byte", "status: String!", "bytes status = 2;"},
+	} {
+		t.Run(test.dialect+"/"+test.typ, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			path := filepath.Join(dir, "schema.sql")
+			statement := "CREATE TABLE orders (id int primary key, status " + test.typ + " NOT NULL);"
+			c.Assert(os.WriteFile(path, []byte(statement), 0o600), qt.IsNil)
+			checkAPIColumn(c, path, test.dialect, test.openapi, test.graphql, test.protobuf)
+		})
+	}
+}
+
+func TestSchemaExportReadsInlineHCLEnum(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(c.TempDir(), "orders.hcl")
+	c.Assert(os.WriteFile(path, []byte(`schema "shop" {}
+table "orders" {
+  schema = schema.shop
+  column "id" {
+    type = int
+    null = false
+  }
+  column "status" {
+    type = enum("new","paid")
+    null = false
+  }
+  primary_key {
+    columns = [column.id]
+  }
+}
+`), 0o600), qt.IsNil)
+	checkAPIColumn(c, path, "mysql", "- paid", "status: OrderStatus!", "OrderStatus status = 2;")
+}
+
+func checkAPIColumn(c *qt.C, path, dialect, openapi, graphql, protobuf string) {
+	c.Helper()
+	for _, target := range []struct{ format, want string }{
+		{"openapi-v3", openapi}, {"graphql", graphql}, {"protobuf", protobuf},
+	} {
+		args := []string{"--schema-file", path, "--dialect", dialect, "--to", target.format}
+		out := filepath.Join(c.TempDir(), "orders.proto")
+		if target.format == "protobuf" {
+			args = append(args, "--out", out, "--proto-package", "acme.v1")
+		}
+		stdout, stderr, err := runSchemaExport(args...)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+		if target.format == "protobuf" {
+			data, readErr := os.ReadFile(out)
+			c.Assert(readErr, qt.IsNil)
+			stdout = string(data)
+		}
+		c.Assert(stdout, qt.Contains, target.want, qt.Commentf("%s: %s", target.format, stderr))
+	}
+}

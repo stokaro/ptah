@@ -968,3 +968,17 @@ func TestSet_DeclarativeLocalFilesIsAboutLocalFilesOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifySet_MixedKindsHideCredentials(t *testing.T) {
+	const database = "postgres://reader:example-password@localhost/app?password=query-secret" // #nosec G101 -- made-up values for a redaction test
+	for _, sources := range [][]string{{database, "schema.sql"}, {"schema.sql", database}} {
+		c := qt.New(t)
+		_, err := atlassource.ClassifySet("--to", sources, atlassource.ProjectEnv{}, nil)
+
+		c.Assert(err, qt.IsNotNil)
+		c.Assert(err.Error(), qt.Contains, "--to mixes desired-state source kinds:")
+		c.Assert(err.Error(), qt.Contains, "localhost")
+		c.Assert(err.Error(), qt.Not(qt.Contains), "example-password")
+		c.Assert(err.Error(), qt.Not(qt.Contains), "query-secret")
+	}
+}

@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -379,7 +383,7 @@ func renderInspectSchema(
 	if err := reportOmittedVirtualTables(schema, output, opts); err != nil {
 		return InspectResult{}, err
 	}
-	if err := applyInspectFileExports(output.Files); err != nil {
+	if err := applyInspectFileExports(output.Files, opts.Diagnostics); err != nil {
 		return InspectResult{}, err
 	}
 	return InspectResult{Rendered: output.Text, Schema: dbsch}, nil
@@ -547,7 +551,7 @@ func scopeInspectSchema(
 
 // applyInspectFileExports hands the rendered output plan to the shared
 // file-plan writer, which enforces path safety before any file is written.
-func applyInspectFileExports(files []atlasreport.SchemaInspectFile) error {
+func applyInspectFileExports(files []atlasreport.SchemaInspectFile, diagnostics io.Writer) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -555,7 +559,13 @@ func applyInspectFileExports(files []atlasreport.SchemaInspectFile) error {
 	for _, file := range files {
 		plan = append(plan, fileplan.File{Root: file.Dir, Path: file.Path, Data: file.Data})
 	}
-	return fileplan.Apply(plan)
+	if err := fileplan.Apply(plan); err != nil {
+		return err
+	}
+	if diagnostics != nil {
+		warnUnwrittenFiles(plan, diagnostics)
+	}
+	return nil
 }
 
 // describesSchemas reports whether this run chose the schemas it describes,
@@ -584,4 +594,46 @@ func describesSchemas(info catalog.ServerInfo, opts InspectOptions) bool {
 // end up counting the same exclude pattern different ways.
 func ConnectionIsRealmScoped(info catalog.ServerInfo) bool {
 	return atlasfilter.ConnectionNaming(info).RealmRelative
+}
+
+// An untracked file may be an operator's own input. Report it without
+// deleting it, even when it has the name of a dropped object.
+func warnUnwrittenFiles(plan []fileplan.File, diagnostics io.Writer) {
+	written := make(map[string]bool, len(plan))
+	extensions := make(map[string]map[string]bool)
+	for _, file := range plan {
+		dir := filepath.Clean(file.Root)
+		written[filepath.Join(dir, file.Path)] = true
+		if extensions[dir] == nil {
+			extensions[dir] = make(map[string]bool)
+		}
+		extensions[dir][filepath.Ext(file.Path)] = true
+	}
+	var warnings []string
+	for dir, accepted := range extensions {
+		err := fs.WalkDir(os.DirFS(dir), ".", func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			// Split exports put files at the root or one level below it.
+			if d.IsDir() {
+				if path != "." && (strings.HasPrefix(path, ".") || strings.Contains(path, "/")) {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			name := filepath.Join(dir, path)
+			if accepted[filepath.Ext(path)] && !written[name] {
+				warnings = append(warnings, fmt.Sprintf("file %q is outside this export and may reintroduce a dropped object when the directory is read", name))
+			}
+			return nil
+		})
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not check %q for files outside this export: %v", dir, err))
+		}
+	}
+	slices.Sort(warnings)
+	for _, warning := range warnings {
+		fmt.Fprintf(diagnostics, "warning: %s\n", warning)
+	}
 }

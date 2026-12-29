@@ -112,10 +112,10 @@ script "query" "report" {
   }
 }
 `)
-	var report strings.Builder
+	var report, out strings.Builder
 
 	_, err := atlasscript.RunQuery(context.Background(), db, scripts[0],
-		atlasscript.RunOptions{Report: &report, Now: fixedClock()})
+		atlasscript.RunOptions{Report: &report, Out: &out, Now: fixedClock()})
 
 	c.Assert(err, qt.IsNil)
 	text := report.String()
@@ -123,7 +123,8 @@ script "query" "report" {
 	c.Assert(text, qt.Contains, `-- query "rows" (script.hcl:3)`)
 	c.Assert(text, qt.Contains, "SELECT id FROM users")
 	c.Assert(text, qt.Contains, "2 rows")
-	c.Assert(text, qt.Contains, "-- output (script.hcl:6): done")
+	c.Assert(text, qt.Contains, "-- output (script.hcl:6)")
+	c.Assert(out.String(), qt.Contains, "done\n")
 	c.Assert(text, qt.Contains, "-- 1 statements")
 }
 

@@ -37,7 +37,7 @@ render a report, and return a non-zero status when any case fails.
 | `--dir-format` | `auto`, `ptah`, or `atlas` | No | `ptah` |
 | `--db-url` | Optional explicit throwaway database | Optional explicit throwaway database | Ephemeral SQLite |
 | `--schema` | No | Repeatable desired-schema allow-list; an unqualified object belongs to the schema the URL names, as described under [Isolation](#isolation); database-wide extensions remain regardless of installation placement | All schemas |
-| `--var` | No | Repeatable `name=value` value for a `variable` block of an HCL desired-schema file or a `.test.hcl` document | No overrides |
+| `--var` | Repeatable `name=value` input to `.test.hcl` variables | Repeatable `name=value` value for a `variable` block of an HCL desired-schema file or a `.test.hcl` document | No overrides |
 | `--run` | Go regular expression matched against case names | Go regular expression matched against case names | All cases |
 | `--report` | `text`, `json`, or `html` | `text`, `json`, or `html` | `text` |
 
@@ -87,11 +87,20 @@ or receive a run-level `--seed-dir`.
 
 ## Isolation
 
-Without `--db-url`, every case gets a separate ephemeral SQLite database. With
-`--db-url`, all cases share the explicit caller-owned database and the caller
+Without `--db-url`, every case gets a separate ephemeral SQLite database.
+Parallel cases and profiling runs also use isolated databases. In a step,
+`self.dev_url` names the database provisioned for that case, including in
+cleanup steps. Other native runs with `--db-url` share the explicit
+caller-owned database and the caller
 must isolate and clean it: the objects the run provisions stay there after it. The explicit target must be disposable because test
 steps mutate schema and data. Reusing it is supported for idempotent cases, but
 concurrent runners are not serialized and arbitrary SQL is not rolled back.
+
+The compatibility test commands require an empty `--dev-url` and reset it
+after the run, including on failure. A failed reset prints a warning.
+
+A SQL step can run several statements on one connection. The first error
+stops the step. Result checks apply to the last statement.
 
 `apply_schema` preserves unrelated objects, including schemas and stored
 procedures. It applies supported table comment and collation changes
@@ -266,6 +275,10 @@ and `0.100000001` into `real`. An interval fraction loads when it comes to a
 whole number of microseconds, so `0.12345678 days` loads, and a fraction with no
 unit after it counts as seconds. A date past the year 294276, where `timestamp`
 ends, cannot have its time of day read, so only its plain form loads there.
+
+Ptah refuses a CSV file with an empty record line, a CRLF inside a quoted
+field, or a trailing carriage return without a line feed. The error names
+the line. A CRLF between records is valid.
 
 With these checks, a value of a built-in scalar type is written as the file
 holds it, or the step is refused. Some values are not checked and load as the

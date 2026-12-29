@@ -44,7 +44,7 @@ plus the flag translation rules are on the
 | `ptah-compat migrate rm {name \| version}` | Forwards to `ptah migrations rm` and rewrites the directory checksum. |
 | `ptah-compat migrate ls` | Forwards to `ptah migrations ls`; lists the directory's migration files with `-s/--short` and `-l/--latest`, and refuses an Atlas directory whose `atlas.sum` is missing or stale. |
 | `ptah-compat migrate show {name \| version}...` | Forwards to `ptah migrations show`; prints each named migration's SQL, and refuses an Atlas directory whose `atlas.sum` is missing or stale. |
-| `ptah-compat migrate push` | Atlas CE boundary stub; the native `ptah migrations push` to any OCI registry is the open replacement. |
+| `ptah-compat migrate push` | Publishes the migration directory to its configured repository. Use `ptah migrations push` for a native OCI reference. |
 
 Per-verb status detail — Atlas differences, waivers, and the inputs that fail
 explicitly — is on [Atlas-compatible commands](../../reference/atlas-commands/).
@@ -1810,8 +1810,8 @@ are other mixes that cannot be split automatically.
 golang-migrate has no file directive and runs a migration outside a transaction
 only when it holds one statement. In that layout each statement of such a group
 is written as a migration of its own, at consecutive versions, in the order the
-group listed them. Each migration carries the rollback for the changes in that
-file.
+group listed them. Each rollback must also fit in a single statement.
+Ptah refuses a rollback that would run several statements in one file.
 
 On MySQL and MariaDB, a file `migrate apply` would refuse to run inside a
 transaction is tagged the same way: one that defines a trigger, view or
@@ -1833,10 +1833,11 @@ different name, and refuses a plan that later removes every such index.
 All five foreign directory layouts carry the ordinary rollback. Goose can also
 represent a no-transaction requirement from either direction with its
 whole-file `-- +goose NO TRANSACTION` directive. That directive makes both
-sections non-transactional, including when only one direction requires it. The
-other four layouts remain fail-closed when either direction requires
-no-transaction execution because their safe transaction metadata has not been
-proven. The native Atlas layout remains forward-only and carries `--
+sections non-transactional, including when only one direction requires it. Flyway writes
+`executeInTransaction=false` in the affected file's `.sql.conf`. dbmate
+uses `transaction:false` on the section and Liquibase uses
+`runInTransaction:false` on the changeset. golang-migrate needs one
+statement per file in each direction. The native Atlas layout remains forward-only and carries `--
 atlas:txmode none` on its own file when required.
 
 A `docker://` or `docker+<driver>://` dev database is provisioned on the verbs
@@ -3154,10 +3155,9 @@ the default; see
 
 Goose writes `-- +goose NO TRANSACTION` when either direction requires
 no-transaction execution; its directive governs the whole file and therefore
-both directions. golang-migrate, Flyway, dbmate, and Liquibase remain
-fail-closed for those plans because their safe transaction metadata has not
-been proven. Their refusal happens before any migration file or `atlas.sum` is
-written.
+both directions. Flyway uses a `.sql.conf` file, dbmate a `transaction:false`
+section and Liquibase a `runInTransaction:false` changeset. With
+golang-migrate each file must hold one statement, including the rollback.
 
 `ptah-compat migrate set [version]` moves Atlas revision history to the
 selected boundary without executing migration SQL. It preserves existing clean
@@ -3513,6 +3513,9 @@ on `migrate lint`, and `default` on `migrate status`.
 
 - `.Env`, `.Planned`, `.Reverted`, `.Current`, `.Target`, `.Total`, `.Start`,
   `.End`, and `.Error`.
+
+The version strings in `.Current`, `.Target`, `.Planned` and `.Reverted`
+keep leading zeros from the migration files.
 
 After an interrupted rollback, `.Reverted` lists committed reversals
 followed by the failed migration and its error. If Ptah cannot read the

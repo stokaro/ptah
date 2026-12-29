@@ -184,3 +184,20 @@ func jsonPortion(out string) string {
 	}
 	return out
 }
+
+func TestLineageRefusesIgnoredOptions(t *testing.T) {
+	for _, arg := range []string{"--schema-file=missing.sql", "--root-dir=missing", "--dialect=postgres", "--config=missing.yaml", "--server-version=9"} {
+		t.Run(arg, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runSchema("", "lineage", "--db-url=sqlite://dev?mode=memory", arg)
+			c.Assert(err, qt.ErrorMatches, `.*(db-url|PTAH_DB_URL|unknown flag).*`)
+		})
+	}
+}
+
+func TestLineageRefusesSchemasWithoutDatabase(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQLFile(c, c.TempDir(), "schema.sql", lineageSchemaSQL)
+	_, err := runSchema("", "lineage", "--schema-file", path, "--schemas", "missing")
+	c.Assert(err, qt.ErrorMatches, `.*schemas.*db-url.*`)
+}

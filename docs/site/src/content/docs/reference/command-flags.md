@@ -1959,7 +1959,6 @@ Read the columns as follows.
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
-| `--server-version` | `string` | — | `PTAH_SERVER_VERSION` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
@@ -2097,6 +2096,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--addr` | `string` | `127.0.0.1:7070` | `PTAH_ADDR` | — |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -2371,7 +2371,7 @@ Read the columns as follows.
 | `--lock-timeout` | `duration` | `10s` | `PTAH_LOCK_TIMEOUT` | — |
 | `--qualifier` | `string` | — | `PTAH_QUALIFIER` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 
 </div>
 
@@ -2614,7 +2614,7 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
-| `--file`, `-f` | `stringArray` | `[]` | `PTAH_FILE` | hidden |
+| `--file`, `-f` | `stringSlice` | `[]` | `PTAH_FILE` | hidden |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--lock-name` | `string` | — | `PTAH_LOCK_NAME` | — |
@@ -2623,7 +2623,7 @@ Read the columns as follows.
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--skip-lint` | `bool` | `false` | `PTAH_SKIP_LINT` | — |
 | `--skip-lock` | `bool` | `false` | `PTAH_SKIP_LOCK` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 | `--tx-mode` | `string` | `file` | `PTAH_TX_MODE` | — |
 | `--url`, `-u` | `string` | — | `PTAH_URL` | — |
 
@@ -2654,10 +2654,10 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--export` | `bool` | `false` | `PTAH_EXPORT` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
-| `--from`, `-f` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--from`, `-f` | `stringSlice` | `[]` | `PTAH_FROM` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 | `--web`, `-w` | `bool` | `false` | `PTAH_WEB` | — |
 
 </div>
@@ -2693,7 +2693,7 @@ Read the columns as follows.
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
-| `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--from` | `stringSlice` | `[]` | `PTAH_FROM` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
@@ -2705,7 +2705,7 @@ Read the columns as follows.
 | `--save` | `bool` | `false` | `PTAH_SAVE` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
 | `--skip-lint` | `bool` | `false` | `PTAH_SKIP_LINT` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 
 </div>
 
@@ -2720,12 +2720,12 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--file`, `-f` | `string` | — | `PTAH_FILE` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
-| `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--from` | `stringSlice` | `[]` | `PTAH_FROM` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--repo` | `string` | — | `PTAH_REPO` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 
 </div>
 
@@ -2740,7 +2740,7 @@ Read the columns as follows.
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
-| `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--from` | `stringSlice` | `[]` | `PTAH_FROM` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
@@ -2748,7 +2748,7 @@ Read the columns as follows.
 | `--output`, `-o` | `string` | — | `PTAH_OUTPUT` | — |
 | `--repo` | `string` | — | `PTAH_REPO` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 
 </div>
 
@@ -2774,12 +2774,12 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--file`, `-f` | `string` | — | `PTAH_FILE` | — |
 | `--format` | `string` | — | `PTAH_FORMAT` | — |
-| `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--from` | `stringSlice` | `[]` | `PTAH_FROM` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--repo` | `string` | — | `PTAH_REPO` | — |
 | `--schema`, `-s` | `stringSlice` | — | `PTAH_SCHEMA` | — |
-| `--to` | `stringArray` | `[]` | `PTAH_TO` | — |
+| `--to` | `stringSlice` | `[]` | `PTAH_TO` | — |
 
 </div>
 

@@ -283,3 +283,19 @@ func TestProbes_RefusedForAnotherReasonRaiseNoWarning(t *testing.T) {
 		})
 	}
 }
+
+type refusingOracle struct{ dbexprprobe.Executor }
+
+func (refusingOracle) Info() catalog.ServerInfo { return catalog.ServerInfo{Dialect: platform.Oracle} }
+func (refusingOracle) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	return nil, sql.ErrConnDone
+}
+
+func TestGeneratedProbeNamesUncomparedExpressions(t *testing.T) {
+	c := qt.New(t)
+	_, err := dbexprprobe.ResolveGeneratedExpressions(c.Context(), refusingOracle{}, []dbexprprobe.GeneratedExpressionProbe{{
+		Table: "orders", ProbeTable: "probe", Generated: []string{"doubled", "tripled"}, Create: "CREATE TABLE probe (x NUMBER)",
+	}})
+	c.Assert(err, qt.ErrorIs, sql.ErrConnDone)
+	c.Assert(err, qt.ErrorMatches, ".*orders.*doubled.*tripled.*")
+}

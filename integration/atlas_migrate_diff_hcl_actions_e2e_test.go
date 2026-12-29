@@ -100,7 +100,7 @@ func TestCompatMigrateDiffE2E_AForeignKeyFromHCLOnEveryEngine(t *testing.T) {
 				c.Assert(os.WriteFile(step.path, []byte(step.content), 0o600), qt.IsNil)
 				output, err := runEngineVerb("", []string{
 					"migrate", "diff", step.name, "--dir", "file://" + filepath.ToSlash(dir) + "?format=golang-migrate",
-					"--to", "file://" + filepath.ToSlash(step.path), "--dev-url", target, "--format", `{{ sql . "  " }}`,
+					"--to", compatSourceFile(step.path), "--dev-url", target, "--format", `{{ sql . "  " }}`,
 				})
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
 			}

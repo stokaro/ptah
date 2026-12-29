@@ -44,9 +44,11 @@ func TestSQLServerLiveSequenceRoundTrip(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 
-	schemaName := fmt.Sprintf("ptah_seq_%d", time.Now().UnixNano())
+	schemaName := fmt.Sprintf("ptah_東京_%d", time.Now().UnixNano())
 	quoted := quoteSQLServerIdentifier(schemaName)
-	_, err = conn.ExecContext(ctx, "EXEC('CREATE SCHEMA "+quoted+"')")
+	create, err := builtin.RenderSQL(platform.SQLServer, &ast.CreateSchemaNode{Name: schemaName, IfNotExists: true})
+	c.Assert(err, qt.IsNil)
+	_, err = conn.ExecContext(ctx, create)
 	c.Assert(err, qt.IsNil)
 	defer func() {
 		for _, name := range []string{"order_number_seq", "plain_seq", "capped_seq"} {
@@ -55,6 +57,9 @@ func TestSQLServerLiveSequenceRoundTrip(t *testing.T) {
 		_, _ = conn.ExecContext(ctx, "DROP SCHEMA IF EXISTS "+quoted)
 	}()
 
+	// A second guard must find the same Unicode name.
+	_, err = conn.ExecContext(ctx, create)
+	c.Assert(err, qt.IsNil)
 	description := sqlServerSequenceSchema(schemaName)
 
 	// 1. The renderer's statements are the ones the server is given. Nothing is

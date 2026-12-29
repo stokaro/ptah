@@ -201,8 +201,14 @@ Lint command exit code: 0.
 Lint findings: 0.
 ```
 
-Its conclusion is `failure` when any of the three commands exited non-zero, and
-when the plan is destructive and `allow-destructive` is not set.
+The check fails if any command fails. A destructive plan fails the safety
+command unless `allow-destructive` is set. When the workflow allows the
+change, the title still identifies it as destructive.
+
+With `generate: "true"`, an existing `ptah.sum` must match the directory
+before generation. The Action updates it alongside new migrations before
+lint runs. Commit `generated-sum-path` when set, together with the SQL files
+listed in `generated-list-path`.
 
 To reproduce the comment body without a pull request, run the three commands
 into files and call the Action's own assembler, which is exported for this:
@@ -302,10 +308,18 @@ installation step. Its entry point is `ptah`, so the image takes the arguments
 directly:
 
 ```bash
-docker run --rm -v "$PWD:/src" -w /src \
-  ghcr.io/stokaro/ptah:0.5.0 \
-  migrations lint --migrations-dir ./migrations --dialect postgres --format json
+docker run --rm -v "$PWD:/src:ro" -w /src \
+  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+  ghcr.io/stokaro/ptah:latest \
+  migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main --format json
 ```
+
+Use a Ptah image that includes Git and accepts `--migrations-dir`.
+Mount a full checkout including `.git`.
+The example trusts only the mounted checkout if the container runs as a
+different user. Use it only with a repository you trust. Fetch the target
+branch and replace `origin/main` with your review base. Omit `--git-base` to
+audit the full directory.
 
 Pin the image by digest in a pipeline that must be reproducible, the same way
 the [deployment path](../../operate/deliver/) pins a migration artifact, and
@@ -331,34 +345,46 @@ second, at the real threshold, is the one that fails the job. On a platform that
 skips later steps once one fails, that order is what keeps the publishing step
 running.
 
+These jobs assume `ptah` and Git are on `PATH` and target `main`. Keep
+the full history for the merge base. For Azure DevOps, use a read-only
+checkout token on a trusted runner for the fetch. On CircleCI, disable any
+custom shallow clone step.
+
 ### Azure DevOps
 
 ```yaml
+- checkout: self
+  fetchDepth: 0
+  persistCredentials: true
 - script: |
-    ptah migrations lint --migrations-dir ./migrations --dialect postgres \
+    git fetch origin refs/heads/main:refs/remotes/origin/main
+    ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main \
       --fail-on none --format sarif > ptah-lint.sarif
   displayName: Write the lint report
 - task: PublishBuildArtifacts@1
   inputs:
     pathToPublish: ptah-lint.sarif
     artifactName: ptah-lint
-- script: ptah migrations lint --migrations-dir ./migrations --dialect postgres
+- script: ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main
   displayName: Fail on lint findings
 ```
 
 ### CircleCI
 
 ```yaml
+- checkout:
+    method: full
+- run: git fetch origin refs/heads/main:refs/remotes/origin/main
 - run:
     name: Write the lint report
     command: >
-      ptah migrations lint --migrations-dir ./migrations --dialect postgres
+      ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main
       --fail-on none --format json > ptah-lint.json
 - store_artifacts:
     path: ptah-lint.json
 - run:
     name: Fail on lint findings
-    command: ptah migrations lint --migrations-dir ./migrations --dialect postgres
+    command: ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main
 ```
 
 ### Bitbucket Pipelines
@@ -366,11 +392,14 @@ running.
 ```yaml
 - step:
     name: Lint migrations
+    clone:
+      depth: full
     script:
+      - git fetch origin refs/heads/main:refs/remotes/origin/main
       - >
-        ptah migrations lint --migrations-dir ./migrations --dialect postgres
+        ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main
         --fail-on none --format json > ptah-lint.json
-      - ptah migrations lint --migrations-dir ./migrations --dialect postgres
+      - ptah migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main
     artifacts:
       - ptah-lint.json
 ```
@@ -431,9 +460,17 @@ a merge request:
 
 ```yaml
 ptah-lint:
-  image: alpine:3
+  image:
+    name: ghcr.io/stokaro/ptah:latest
+    entrypoint: [""]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    GIT_DEPTH: "0"
   script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - ptah migrations lint --migrations-dir ./migrations --dialect postgres
+        --git-base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
         --fail-on none --format gitlab > gl-code-quality-report.json
   artifacts:
     reports:

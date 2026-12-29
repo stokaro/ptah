@@ -71,8 +71,9 @@ jobs:
 | `safety-path` | JSON safety report. |
 | `safety-error-path` | Text stderr captured from the safety report command. |
 | `lint-path` | JSON lint report. |
-| `generate-path` | Path to the combined output of `ptah migrations generate`, or empty when disabled. |
-| `generate-exit-code` | Exit code of `ptah migrations generate`, or `0` when `generate` is off. |
+| `generate-path` | Path to the combined output of validation, generation and hashing, or empty when disabled. |
+| `generate-exit-code` | Exit code of validation, generation or hashing, or `0` when `generate` is off. |
+| `generated-sum-path` | Path to the refreshed `ptah.sum`, empty if unchanged. |
 | `generated-list-path` | File listing the migration files generation wrote, one per line. |
 | `generated-count` | How many migration files generation wrote. |
 | `lint-error-path` | Text stderr captured from the lint command. |
@@ -169,6 +170,11 @@ With `generate: true` the Action runs `ptah migrations generate` into
 reviewer reads what would be committed rather than a plan of it. It is off by
 default: a job that only reviews should not write files.
 
+If `ptah.sum` exists, the Action validates it first. A mismatch stops
+generation and fails the job even with lint disabled. After writing new
+migration files, the Action refreshes the checksum file before lint runs.
+Commit it with the SQL files. A directory without `ptah.sum` stays that way.
+
 The files are written into the workspace and **not committed**. What happens to
 them is the workflow's decision, because the two answers have different
 requirements:
@@ -185,8 +191,12 @@ requirements:
       # does nothing useful on a pull request from a fork, where the token has
       # no write access to the head repository.
       - if: steps.ptah.outputs.generated-count != '0'
+        env:
+          FILE_LIST: ${{ steps.ptah.outputs.generated-list-path }}
+          SUM_PATH: ${{ steps.ptah.outputs.generated-sum-path }}
         run: |
-          git add $(cat "${{ steps.ptah.outputs.generated-list-path }}")
+          while IFS= read -r file; do git add -- "$file"; done < "$FILE_LIST"
+          if [ -n "$SUM_PATH" ]; then git add -- "$SUM_PATH"; fi
           git -c user.name=ptah -c user.email=ptah@users.noreply.github.com \
             commit -m "chore: generate migration"
           git push

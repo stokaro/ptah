@@ -204,3 +204,34 @@ func TestSchemaInspectJSONPreservesSelectedModel(t *testing.T) {
 	c.Assert(restored.Fields[0].Name, qt.Equals, "id")
 	c.Assert(restored.Fields[1].Name, qt.Equals, "email")
 }
+
+func TestSchemaInspectReportsFilesOfDroppedViews(t *testing.T) {
+	for _, format := range []string{"sql", "hcl"} {
+		t.Run(format, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			dbPath := filepath.Join(dir, "live.db")
+			url := atlasurl.SQLiteURLFromPath(dbPath)
+			outDir := filepath.Join(dir, "exported")
+			seedSQLite(c, dbPath, "CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE VIEW visible AS SELECT id FROM users;")
+			args := []string{"inspect", "--db-url", url, "--format", format, "--split", "type", "--out-dir", outDir}
+			out, err := runSchema("", args...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			old := filepath.Join(outDir, "views."+format)
+			original, err := os.ReadFile(old)
+			c.Assert(err, qt.IsNil)
+			seedSQLite(c, dbPath, "DROP VIEW visible;")
+			out, err = runSchema("", args...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "views."+format)
+			c.Assert(out, qt.Contains, "outside this export")
+			preserved, err := os.ReadFile(old)
+			c.Assert(err, qt.IsNil)
+			c.Assert(preserved, qt.DeepEquals, original)
+			c.Assert(os.Remove(old), qt.IsNil)
+			diff, err := runSchema("", "diff", "--from", url, "--to", outDir, "--dev-url", "sqlite://dev?mode=memory")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diff))
+			c.Assert(diff, qt.Contains, "Schemas are synced")
+		})
+	}
+}

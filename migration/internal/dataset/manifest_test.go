@@ -131,6 +131,16 @@ func TestOpen_FailurePath(t *testing.T) {
 			wantErr:  `.*: table t: csv t.csv is larger than the limit of 20 bytes`,
 		},
 		{
+			name:     "line break normalized inside a field",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "id,note\r\n1,\"a\r\nb\"\r\n"},
+			wantErr:  `.*csv t.csv: line 2: .*CRLF.*`,
+		}, {
+			name:     "empty record",
+			manifest: "tables:\n  - {table: t, csv: t.csv}\n",
+			files:    map[string]string{"t.csv": "note\na\n\nb\n"},
+			wantErr:  `.*csv t.csv: line 3: .*empty line.*`,
+		}, {
 			name:     "a file over its row limit",
 			manifest: "limits: {max_rows: 1}\ntables:\n  - {table: t, csv: t.csv}\n",
 			files:    map[string]string{"t.csv": csv},

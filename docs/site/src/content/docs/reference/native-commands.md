@@ -203,6 +203,11 @@ flags that select within it, `ptah <command> --help` is authoritative and
 | `ptah migrations import` | a golang-migrate, Goose, Flyway, Liquibase, or dbmate directory, detected unless `--from` names one | Ptah's native migration format |
 | `ptah viz` | a desired schema | Mermaid, DOT, or SVG; `--security` marks the tables the schema security rules find |
 
+Connection errors name the input that failed. Check `--db-url` for a target
+connection error and `--dev-url` for a development database error. If
+`schema inspect` fails to replay a directory supplied with `--schema-file`,
+its diagnostic names that flag and directory.
+
 ## Rendering for a specific server
 
 Pass an explicit `--dialect` when the output must be executable by one target.

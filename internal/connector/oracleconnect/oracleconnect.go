@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/oracle"
 	"ptah.run/internal/sqlrunner"
@@ -30,6 +31,13 @@ type Service struct {
 // Open opens the pool through go-ora, with its fast-login path off; see
 // oracleDataSourceName.
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
+	database, err := atlasurl.DatabaseMode(request.URL)
+	if err != nil {
+		return nil, &connector.InvalidURLError{Cause: err}
+	}
+	if database {
+		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("Oracle does not support connection mode=database, use mode=schema")}
+	}
 	db, err := connector.OpenDB(dataSource(request))
 	if err != nil {
 		return nil, err
@@ -83,6 +91,11 @@ func oracleDataSourceName(dbURL string) string {
 		return dbURL
 	}
 	query := parsed.Query()
+	if query.Has("mode") {
+		query.Del("mode")
+		parsed.RawQuery = query.Encode()
+		dbURL = parsed.String()
+	}
 	for key := range query {
 		// Matched on the decoded key, so the caller may spell the space as a
 		// space, a plus or %20 and still be heard.

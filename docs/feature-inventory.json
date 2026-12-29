@@ -1978,7 +1978,7 @@
       "shells": [
         {
           "shell": "bash",
-          "steps": 6,
+          "steps": 7,
           "expectations": 5
         },
         {

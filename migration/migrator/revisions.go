@@ -41,7 +41,7 @@ const (
 	migrationStatePending        = "pending"
 	migrationStateFailed         = "failed"
 	ptahOperatorVersion          = revisiontable.PtahOperatorVersion
-	ptahDownOperatorVersion      = "Ptah/down"
+	ptahDownOperatorVersion      = revisiontable.DownOperatorVersion
 	atlasNullJSON                = "null"
 	atlasSetMaxAttempts          = 3
 	revisionWriteTimeout         = 10 * time.Second

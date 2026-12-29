@@ -38,9 +38,9 @@ function buildCheckRun(headSha) {
     name: "Ptah destructive-change verdict",
     head_sha: headSha,
     status: "completed",
-    conclusion: conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode, destructive }),
+    conclusion: conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode }),
     output: {
-      title: generateExitCode === "0" ? title({ destructive, highest }) : "Ptah migration generation failed",
+      title: generateExitCode === "0" ? title({ destructive, highest, safetyExitCode }) : "Ptah migration generation failed",
       summary: [
         `Safety verdict: ${highest}.`,
         `Destructive changes: ${destructive ? "yes" : "no"}.`,
@@ -54,19 +54,21 @@ function buildCheckRun(headSha) {
   };
 }
 
-function conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode, destructive }) {
+function conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode }) {
   if (planExitCode !== "0" || lintExitCode !== "0" || generateExitCode !== "0") {
     return "failure";
   }
   if (safetyExitCode !== "0") {
     return "failure";
   }
-  return destructive ? "failure" : "success";
+  return "success";
 }
 
-function title({ destructive, highest }) {
+function title({ destructive, highest, safetyExitCode }) {
   if (destructive) {
-    return "Ptah found destructive migration statements";
+    return safetyExitCode === "0"
+      ? "The workflow allowed destructive migration statements"
+      : "Ptah found destructive migration statements";
   }
   return `Ptah migration safety: ${highest}`;
 }

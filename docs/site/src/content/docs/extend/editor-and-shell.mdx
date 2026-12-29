@@ -54,7 +54,9 @@ zsh.
 
 `ptah-ls` serves hover documentation, attribute completion and diagnostics for
 `//ptah:` annotations in Go source, from the same directive metadata as the
-[annotation reference](../../reference/go-annotations/). Build it:
+[annotation reference](../../reference/go-annotations/). Release archives, the
+container image and the npm package include `ptah-ls`. To build it from
+a source checkout, run
 
 ```bash
 go build -o bin/ptah-ls ./cmd/ptah-ls
@@ -66,11 +68,18 @@ may contain up to 16 MiB. The server discards a larger body, reports an
 error and continues with the next message. It also recovers from malformed
 JSON when the message framing is intact.
 
-For Visual Studio
-Code, the extension in
-[`editors/vscode`](https://github.com/stokaro/ptah/tree/master/editors/vscode)
-starts it for Go files; point `ptah.languageServer.path` at the binary you
-built.
+The [Visual Studio Code sample](https://github.com/stokaro/ptah/tree/master/editors/vscode)
+runs from a source checkout. From the repository root, install its dependencies
+and open an Extension Development Host with the `code` command.
+
+```bash
+npm install --prefix editors/vscode
+code --extensionDevelopmentPath="$PWD/editors/vscode" .
+```
+
+Open a trusted workspace in that window. The sample starts `ptah-ls` for Go
+files. Put the executable on `PATH` or set `ptah.languageServer.path` to its
+absolute path and reload the window.
 
 To check it is running, open a Go file with an annotated struct and:
 
@@ -80,9 +89,9 @@ To check it is running, open a Go file with an annotated struct and:
 - misspell an attribute -- a diagnostic marks it, which is the same rejection
   the parser makes at build time.
 
-If all three are silent the editor is not starting the binary; if only the
-diagnostic is missing the file is probably not part of a package the server
-resolved.
+If nothing appears, check workspace trust and the executable path. The server
+analyzes the text of the open document. It needs no package or module to
+report an annotation error.
 
 ### What it is not
 

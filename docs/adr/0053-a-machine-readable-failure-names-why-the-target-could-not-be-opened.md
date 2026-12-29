@@ -53,6 +53,11 @@ failure comes next, then a server that never answered: a name that did not
 resolve, a dial that failed, or a deadline that passed while the connection was
 opened.
 
+Ptah reads authentication, database and permission errors from PostgreSQL
+and MySQL protocol answers and from SQL Server, Oracle and ClickHouse driver
+error numbers. Other drivers can still report a network or TLS failure.
+An unknown server answer has no kind.
+
 Each command's own document carries the failure as an `error` object with a
 `message`, the sentence printed on standard error, and a `kind` when there is
 one. Each document also names its `command`. A command without a failure
@@ -123,6 +128,5 @@ not change.
 - MySQL answers an account that holds no privilege on a database name with
   access denied whether or not the database exists, so that account sees
   `permission_denied` rather than `database_not_found`.
-- The agent surface (ADR 0007) keeps its own `database_unreachable` code for any
-  connection that could not be opened. It could take its finer answers from
-  this classifier.
+- The agent surface (ADR 0007) uses the same classification to decide
+  whether another connection attempt can help.

@@ -138,39 +138,46 @@ func Verify(
 	}
 
 	if policy.RequireSignature {
-		signed, err := hasSignature(ctx, client, reference, policy.signatureTypes())
+		_, discovered, err := client.DiscoverReferrers(ctx, reference, "")
 		if err != nil {
 			return Report{}, err
 		}
-		if signed {
+		if detail := signatureRefusal(discovered, policy.signatureTypes()); detail == "" {
 			report.Satisfied = append(report.Satisfied, "require_signature")
 		} else {
 			report.Findings = append(report.Findings, Finding{
 				Requirement: "require_signature",
-				Detail: "no signature is attached; note that this checks a signature EXISTS " +
-					"and never that it is valid, which stays with the signing tool",
+				Detail:      detail,
 			})
 		}
 	}
 	return report, nil
 }
 
-// hasSignature reports whether a signature of one of the named types is
-// attached to the artifact.
-func hasSignature(
-	ctx context.Context,
-	client *ociartifact.Client,
-	reference string,
-	signatureTypes []string,
-) (bool, error) {
-	_, discovered, err := client.DiscoverReferrers(ctx, reference, "")
-	if err != nil {
-		return false, err
-	}
+const sigstoreBundle = "application/vnd.dev.sigstore.bundle.v0.3+json"
+
+// A Sigstore bundle can also hold an attestation. Require the content
+// annotation that identifies a message signature, even for custom lists.
+func signatureRefusal(discovered []ociartifact.DiscoveredReferrer, accepted []string) string {
+	found := make([]string, 0, len(discovered))
 	for _, referrer := range discovered {
-		if slices.Contains(signatureTypes, referrer.Descriptor.ArtifactType) {
-			return true, nil
+		desc := referrer.Descriptor
+		kind := desc.ArtifactType
+		if kind == sigstoreBundle && desc.Annotations["dev.sigstore.bundle.content"] != "message-signature" {
+			found = append(found, kind+" (missing message-signature annotation)")
+			continue
 		}
+		if slices.Contains(accepted, kind) {
+			return ""
+		}
+		if kind == "" {
+			kind = "(unspecified)"
+		}
+		found = append(found, kind)
 	}
-	return false, nil
+	if len(found) == 0 {
+		return fmt.Sprintf("no referrers found, expected a signature of type %s", strings.Join(accepted, ", "))
+	}
+	slices.Sort(found)
+	return fmt.Sprintf("expected a signature of type %s, found %s", strings.Join(accepted, ", "), strings.Join(slices.Compact(found), ", "))
 }

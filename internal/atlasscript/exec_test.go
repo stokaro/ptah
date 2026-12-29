@@ -279,10 +279,10 @@ script "exec" "purge" {
   }
 }
 `)
-	var report strings.Builder
+	var report, out strings.Builder
 
 	_, err := atlasscript.RunExec(context.Background(), db, scripts[0],
-		atlasscript.RunOptions{Report: &report, Now: fixedClock()})
+		atlasscript.RunOptions{Report: &report, Out: &out, Now: fixedClock()})
 
 	c.Assert(err, qt.IsNil)
 	text := report.String()
@@ -290,7 +290,8 @@ script "exec" "purge" {
 	c.Assert(text, qt.Contains, `-- condition "guard" ok (script.hcl:3)`)
 	c.Assert(text, qt.Contains, `-- exec "delete" (script.hcl:6)`)
 	c.Assert(text, qt.Contains, "1 rows affected")
-	c.Assert(text, qt.Contains, "-- output (script.hcl:9): purged")
+	c.Assert(text, qt.Contains, "-- output (script.hcl:9)")
+	c.Assert(out.String(), qt.Contains, "purged\n")
 	c.Assert(text, qt.Contains, "-- tx commit")
 	c.Assert(text, qt.Not(qt.Contains), "-- tx rollback")
 }

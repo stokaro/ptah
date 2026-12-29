@@ -39,7 +39,7 @@ func readableFamiliesDatabase() *schemamodel.Database {
 			schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "", "tsrange_local"), Value: &pgtype.DesiredRange{Subtype: "timestamp"}},
 		)),
 		Sequences: []schemamodel.Sequence{{
-			Name: "order_seq", Start: &start,
+			Name: "order.seq", Start: &start,
 		}},
 		Functions: []schemamodel.Function{{
 			StructName: "P", Name: "do_work", Kind: schemamodel.FunctionKindProcedure,
@@ -80,7 +80,8 @@ func TestRender_EveryReadableFamilyRoundTrips(t *testing.T) {
 	})
 
 	c.Assert(parsed.Sequences, qt.HasLen, 1)
-	c.Assert(parsed.Sequences[0].Name, qt.Equals, "order_seq")
+	c.Assert(parsed.Sequences[0].Schema, qt.Equals, "")
+	c.Assert(parsed.Sequences[0].Name, qt.Equals, "order.seq")
 	c.Assert(parsed.Sequences[0].Start, qt.IsNotNil)
 	c.Assert(*parsed.Sequences[0].Start, qt.Equals, int64(100))
 }

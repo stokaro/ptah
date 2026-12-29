@@ -74,6 +74,7 @@ func stripComments(sql, dialect string, caps capability.Capabilities) string {
 	}
 	lexr := lexer.NewLexerWithOptions(sql, options)
 	var result strings.Builder
+	var gap bool
 
 	for {
 		token := lexr.NextToken()
@@ -83,9 +84,19 @@ func stripComments(sql, dialect string, caps capability.Capabilities) string {
 		}
 
 		// Skip comment tokens, include everything else
-		if token.Type != lexer.TokenComment {
-			result.WriteString(token.Value)
+		if token.Type == lexer.TokenComment {
+			gap = true
+			continue
 		}
+		if gap && result.Len() > 0 && token.Value != "" {
+			// Removing a comment must not turn two minus signs into a line comment.
+			const spaces = " \t\r\n\v\f"
+			if !strings.ContainsRune(spaces, rune(result.String()[result.Len()-1])) && !strings.ContainsRune(spaces, rune(token.Value[0])) {
+				result.WriteByte(' ')
+			}
+		}
+		gap = false
+		result.WriteString(token.Value)
 	}
 
 	return result.String()

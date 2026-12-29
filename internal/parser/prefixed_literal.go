@@ -1,9 +1,11 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
 )
 
@@ -20,6 +22,13 @@ func (p *Parser) gluedLiteral(value, upper string) (*ast.DefaultValue, bool) {
 		p.advance()
 		return &ast.DefaultValue{Value: value, ValueSet: true}, true
 	}
+	columns := p.target.grammar.Columns
+	if p.current.Type == lexer.TokenString && p.current.Start == p.previous.End && strings.HasPrefix(p.current.Value, "'") &&
+		(upper == "B" && columns.BitStringDefaults || upper == "X" && columns.HexStringDefaults) {
+		value += p.current.Value
+		p.advance()
+		return &ast.DefaultValue{Expression: value}, true
+	}
 	if !p.target.mysqlStrings {
 		return nil, false
 	}
@@ -29,27 +38,49 @@ func (p *Parser) gluedLiteral(value, upper string) (*ast.DefaultValue, bool) {
 	return p.hexadecimalNumber(value)
 }
 
-// prefixedLiteral reads a default written as a letter or a character set
-// glued to a quoted string, after the prefix upper has been read: the bit
-// string B'101' and the hexadecimal string X'41', kept as SQL with the prefix
-// in lower case, and N'x' and _utf8mb4'x', which store the string alone and
-// read as it. A space between the two makes them two tokens,
-// which no server reads as one literal.
+// prefixedLiteral reads MySQL literals with a single letter prefix.
+// The letter must touch the opening quote.
 func (p *Parser) prefixedLiteral(upper string) (*ast.DefaultValue, bool) {
 	if p.current.Type != lexer.TokenString || p.current.Start != p.previous.End || isDoubleQuotedIdentifierToken(p.current) {
 		return nil, false
 	}
-	switch {
-	case upper == "B" || upper == "X":
+	switch upper {
+	case "B", "X":
 		value := strings.ToLower(upper + p.current.Value)
 		p.advance()
 		return &ast.DefaultValue{Expression: value}, true
-	case upper == "N" || (len(upper) > 1 && upper[0] == '_'):
+	case "N":
 		value := p.current.Value
 		p.advance()
 		return &ast.DefaultValue{Value: p.mysqlStringConstant(value), ValueSet: true}, true
 	}
 	return nil, false
+}
+
+func (p *Parser) introducesString(prefix string) bool {
+	if !p.target.mysqlStrings || len(prefix) < 2 || prefix[0] != '_' {
+		return false
+	}
+	p.skipWhitespace()
+	return p.current.Type == lexer.TokenString && !isDoubleQuotedIdentifierToken(p.current)
+}
+
+// A character set introducer tells the server how to interpret the bytes.
+// Only drop it when the literal keeps its meaning in UTF-8.
+func (p *Parser) readIntroducedString(prefix string) (*ast.DefaultValue, error) {
+	start := p.previous.Start
+	token := p.current.Value
+	p.advance()
+	value := p.mysqlStringConstant(token)
+	switch strings.ToLower(prefix) {
+	case "_utf8", "_utf8mb3", "_utf8mb4":
+		return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+	case "_ascii", "_latin1", "_latin2", "_binary", "_cp1250", "_cp1251", "_cp1256", "_cp1257", "_gbk", "_gb2312", "_big5", "_sjis", "_euckr", "_ujis", "_tis620":
+		if strings.IndexFunc(value, func(r rune) bool { return r > 127 }) < 0 {
+			return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+		}
+	}
+	return nil, ptaherr.At(start, fmt.Errorf("character set introducer %s can change the default value, write the literal in UTF-8", prefix))
 }
 
 // hexadecimalNumber reads the rest of 0x61 and 0b101 after the 0 has been

@@ -115,7 +115,7 @@ func TestCompatSchemaApplyAcceptsADevURLSpelledDifferentlyE2E(t *testing.T) {
 			out, err := runCompatVerb("schema", "apply",
 				"--url", server.url(pair.targetScheme, target),
 				"--dev-url", server.url(pair.devScheme, dev),
-				"--to", "file://"+mysqlFamilyDesiredState(c),
+				"--to", compatSourceFile(mysqlFamilyDesiredState(c)),
 				"--auto-approve")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -142,7 +142,7 @@ func TestCompatSchemaApplyReplaysADirectoryOnADevURLSpelledDifferentlyE2E(t *tes
 			out, err := runCompatVerb("schema", "apply",
 				"--url", server.url(pair.targetScheme, target),
 				"--dev-url", server.url(pair.devScheme, dev),
-				"--to", "file://"+dir,
+				"--to", compatSourceFile(dir),
 				"--auto-approve")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -164,7 +164,7 @@ func TestCompatSchemaDiffAcceptsADevURLSpelledDifferentlyE2E(t *testing.T) {
 
 			out, err := runCompatVerb("schema", "diff",
 				"--from", server.url(pair.targetScheme, from),
-				"--to", "file://"+mysqlFamilyDesiredState(c),
+				"--to", compatSourceFile(mysqlFamilyDesiredState(c)),
 				"--dev-url", server.url(pair.devScheme, dev))
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -217,7 +217,7 @@ func TestCompatRefusesADevURLNamingTheTargetInAnotherSpellingE2E(t *testing.T) {
 			out, err := runCompatVerb("schema", "apply",
 				"--url", server.url(pair.targetScheme, target),
 				"--dev-url", server.url(pair.devScheme, target),
-				"--to", "file://"+mysqlFamilyDesiredState(c),
+				"--to", compatSourceFile(mysqlFamilyDesiredState(c)),
 				"--auto-approve")
 
 			c.Assert(err, qt.ErrorMatches,
@@ -248,7 +248,7 @@ func TestCompatRefusesADevURLNamingAnEmptyTargetInAnotherSpellingE2E(t *testing.
 			out, err := runCompatVerb("schema", "apply",
 				"--url", server.url(pair.targetScheme, target),
 				"--dev-url", server.url(pair.devScheme, target),
-				"--to", "file://"+mysqlFamilyDesiredState(c),
+				"--to", compatSourceFile(mysqlFamilyDesiredState(c)),
 				"--auto-approve")
 
 			c.Assert(err, qt.ErrorMatches, `--dev-url must not point at the target database: .*`, qt.Commentf("%s", out))
@@ -300,7 +300,7 @@ func TestCompatSchemaApplyRefusesADevServerOfTheOtherEngineE2E(t *testing.T) {
 			out, err := runCompatVerb("schema", "apply",
 				"--url", targetServer.url(pair.targetScheme, target),
 				"--dev-url", devServer.url(pair.devScheme, dev),
-				"--to", "file://"+mysqlFamilyDesiredState(c),
+				"--to", compatSourceFile(mysqlFamilyDesiredState(c)),
 				"--auto-approve")
 
 			c.Assert(err, qt.ErrorMatches,

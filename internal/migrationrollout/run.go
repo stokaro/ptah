@@ -150,8 +150,11 @@ func (r *Runner) execute(ctx context.Context, plan Plan, state *State) error {
 		state.Invocations++
 		return Event{}
 	})
+	// On resume the recorded stage decisions belong to an earlier run.
+	stopped := false
 	for i, stage := range plan.Stages {
 		if r.halted(ctx) {
+			stopped = true
 			break
 		}
 		stageState := &state.Stages[i]
@@ -163,7 +166,7 @@ func (r *Runner) execute(ctx context.Context, plan Plan, state *State) error {
 	}
 	r.update(state, func() Event {
 		state.Status = finalStatus(state)
-		if (r.saveErr != nil || ctx.Err() != nil) && undecided(state) {
+		if stopped || (r.saveErr != nil || ctx.Err() != nil) && undecided(state) {
 			state.Status = RunInterrupted
 		}
 		return Event{}

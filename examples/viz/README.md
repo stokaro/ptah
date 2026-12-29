@@ -14,7 +14,6 @@ hand-authored diagrams.
 - The Go toolchain declared in the repository's `go.mod`, or a built `ptah`
   binary on `PATH`.
 - Graphviz `dot` only when regenerating the SVG.
-- SQLite only when regenerating the annotated models from `schema.sql`.
 
 ## Run
 
@@ -42,20 +41,13 @@ The repository example gate regenerates both Mermaid and DOT into a temporary
 directory and compares them byte for byte. It also checks that `schema.svg` is
 an SVG with the same table names and accessible title metadata.
 
-## Regenerate every artifact
+## Regenerate the diagrams
 
-Run these commands from the repository root after an intentional output change:
+Maintain the annotated models in `examples/viz/models` by hand. Keep the
+example SQL in `schema.sql` consistent with them. Run these commands from
+the repository root to regenerate the diagrams from the models.
 
 ```bash
-rm -f /tmp/ptah-viz-example.db
-sqlite3 /tmp/ptah-viz-example.db '.read examples/viz/schema.sql'
-
-go run ./cmd/ptah introspect \
-  --db-url sqlite:///tmp/ptah-viz-example.db \
-  --out examples/viz/models \
-  --package models \
-  --single-file
-
 go run ./cmd/ptah viz \
   --root-dir examples/viz/models \
   --format mermaid \

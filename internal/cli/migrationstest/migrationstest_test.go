@@ -234,3 +234,15 @@ func TestMigrationsTestCommand_RunPatternNoMatches(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `no test cases match --run "\^missing\$"`)
 }
+
+func TestMigrationsTestSuppliesTestVars(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "one.test.hcl"), []byte(`variable "n" {}
+test "migrate" "one" {
+ log { message = var.n }
+}`), 0o600), qt.IsNil)
+	out, err := runTestCommand("--dir", dir, "--migrations-dir", t.TempDir(), "--var", "n=assigned")
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "assigned")
+}

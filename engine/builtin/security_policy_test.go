@@ -344,7 +344,7 @@ func planPolicies(c *qt.C, changes ...schemaext.ChangeRecord) []string {
 // rlsSchemaGuard is the guard a SQL Server plan puts in front of every
 // creation of a schema-level object, a policy included: the schema may not
 // exist yet, and CREATE answers Msg 2760 when it does not.
-const rlsSchemaGuard = "IF SCHEMA_ID('rls') IS NULL\n    EXEC('CREATE SCHEMA [rls]')\n"
+const rlsSchemaGuard = "IF SCHEMA_ID(N'rls') IS NULL\n    EXEC(N'CREATE SCHEMA [rls]')\n"
 
 // TestSecurityPolicyPlan_HandsATableOver pins the order of a plan that moves
 // a table from one enabled policy to another, which SQL Server refuses while

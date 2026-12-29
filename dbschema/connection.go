@@ -162,7 +162,7 @@ func admitted(
 		if refused := connectgate.Check(ctx, strings.ToLower(parsedURL.Scheme)); parsedURL.Scheme != "" && refused != nil {
 			return connector.Request{}, nil, refused
 		}
-		return connector.Request{}, nil, err
+		return connector.Request{}, nil, &connector.InvalidURLError{Cause: err}
 	}
 	if err := connectgate.Check(ctx, dialect); err != nil {
 		return connector.Request{}, nil, err
@@ -181,7 +181,7 @@ func admitted(
 	}
 	if scope == DatabaseScope {
 		if err := service.RequireDatabase(parsedURL); err != nil {
-			return connector.Request{}, nil, err
+			return connector.Request{}, nil, &connector.InvalidURLError{Cause: err}
 		}
 	}
 	return connector.Request{Dialect: described, URL: dbURL, Parsed: parsedURL}, service, nil
@@ -208,7 +208,7 @@ func open(ctx context.Context, dbURL string, scope ConnectionScope) (*DatabaseCo
 	}
 	parsedURL, err := parseDatabaseURL(dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid database URL: %w", err)
+		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("invalid database URL: %w", err)}
 	}
 
 	if _, written := connector.URLScheme(dbURL); !written {

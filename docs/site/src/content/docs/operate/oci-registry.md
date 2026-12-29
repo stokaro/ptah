@@ -424,10 +424,10 @@ ptah oci inspect "$DIGEST"
 ```
 
 It reports referrer discovery too, and the source column is the part worth
-reading. Ptah writes both the standard referrers index and its own
-content-derived durable tag; a referrer listed as `durable-tag` came back from
-the second mechanism only, which means Ptah finds it and another OCI client may
-not. `--no-referrers` skips that lookup.
+reading. `api` identifies the registry index and `both` includes Ptah's own
+durable tag. `tag-schema` identifies the fallback OCI index and
+`tag-schema+durable-tag` includes Ptah's tag. Neither indicates API support.
+Other OCI clients may miss a referrer listed only as `durable-tag`. `--no-referrers` skips that lookup.
 
 **Will another client find what Ptah published?** `ptah oci capabilities` asks
 the registry rather than inferring it:

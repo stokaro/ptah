@@ -139,11 +139,14 @@ outputs:
     description: "true when the safety report contains destructive statements."
     value: ${{ steps.run.outputs.destructive }}
   generate-path:
-    description: Path to the combined output of migrations generate, or empty when disabled.
+    description: Path to the combined output of validation, generation and hashing, or empty when disabled.
     value: ${{ steps.run.outputs.generate-path }}
   generate-exit-code:
-    description: Exit code of ptah migrations generate, or 0 when generate is off.
+    description: Exit code of validation, generation or hashing, or 0 when generate is off.
     value: ${{ steps.run.outputs.generate-exit-code }}
+  generated-sum-path:
+    description: Path to the refreshed ptah.sum, or empty when generation did not update it.
+    value: ${{ steps.run.outputs.generated-sum-path }}
   generated-list-path:
     description: Path to a file listing the migration files generate wrote, one per line.
     value: ${{ steps.run.outputs.generated-list-path }}

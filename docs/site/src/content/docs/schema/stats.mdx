@@ -36,6 +36,12 @@ database rather than a desired schema. See
 [Database URLs and dev databases](../../concepts/database-urls-and-dev-databases/)
 for the URL forms `--db-url` accepts.
 
+For row-level access policies, use the gauge for your engine. PostgreSQL
+uses `ptah_schema_row_security_policies`, ClickHouse uses
+`ptah_schema_clickhouse_row_policies` and SQL Server uses
+`ptah_schema_security_policies`. Table constraint counts depend on how
+the engine represents single-column keys and unique indexes.
+
 ## Starting state
 
 The examples run against one SQLite database, so they need no server. Save this
@@ -99,7 +105,7 @@ ptah_schema_columns{dialect="sqlite"} 11
 # HELP ptah_schema_indexes Indexes.
 # TYPE ptah_schema_indexes gauge
 ptah_schema_indexes{dialect="sqlite"} 2
-# HELP ptah_schema_constraints Table-level constraints.
+# HELP ptah_schema_constraints Constraints the engine reports as separate table constraints, excluding keys modeled only on columns or indexes.
 # TYPE ptah_schema_constraints gauge
 ptah_schema_constraints{dialect="sqlite"} 0
 # HELP ptah_schema_enums Enum types.
@@ -132,9 +138,6 @@ ptah_schema_materialized_views{dialect="sqlite"} 0
 # HELP ptah_schema_triggers Triggers.
 # TYPE ptah_schema_triggers gauge
 ptah_schema_triggers{dialect="sqlite"} 0
-# HELP ptah_schema_rls_policies Row-level security policies.
-# TYPE ptah_schema_rls_policies gauge
-ptah_schema_rls_policies{dialect="sqlite"} 0
 # HELP ptah_schema_roles Roles.
 # TYPE ptah_schema_roles gauge
 ptah_schema_roles{dialect="sqlite"} 0

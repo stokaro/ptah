@@ -1451,6 +1451,9 @@ func (m *Migrator) deleteMigrationSQL() string {
 // one read-only route. Initialize is idempotent, and a migrator that later
 // leaves dry-run mode still gets its table created.
 func (m *Migrator) Initialize(ctx context.Context) error {
+	if err := validateProviderVersions(m.migrationProvider); err != nil {
+		return err
+	}
 	dryRun := m.conn.Writer().IsDryRun()
 
 	// Before the memoized return: a malformed value must not stay dormant

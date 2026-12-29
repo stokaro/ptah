@@ -73,7 +73,7 @@ func TestSQLServerSpacedSchemaSequenceGuardE2E(t *testing.T) {
 
 	applied := sqlServerSpacedApply(c, database, schema, "--auto-approve")
 
-	c.Assert(applied.Stdout, qt.Contains, "WHERE sc.name = ' b' AND sq.name = 's'")
+	c.Assert(applied.Stdout, qt.Contains, "WHERE sc.name = N' b' AND sq.name = N's'")
 	c.Assert(sqlServerSpacedRows(c, db, sqlServerSpacedSequences), qt.DeepEquals, []string{"[ b].s", "[b].s"})
 
 	again := sqlServerSpacedApply(c, database, schema, "--dry-run")

@@ -51,6 +51,20 @@ type Grammar struct {
 
 // ColumnGrammar states how the engine reads a column definition.
 type ColumnGrammar struct {
+	// MaxLength permits MAX as a size for variable length types.
+	MaxLength bool `json:"max_length,omitempty"`
+	// RejectNullConflict refuses explicit NULL and NOT NULL together.
+	RejectNullConflict bool `json:"reject_null_conflict,omitempty"`
+	// NotNullWins keeps NOT NULL when NULL follows it.
+	NotNullWins bool `json:"not_null_wins,omitempty"`
+	// ArrayTypeKeyword accepts ARRAY or ARRAY[n] after a type.
+	ArrayTypeKeyword bool `json:"array_type_keyword,omitempty"`
+	// LiteralCasts accepts ::type after a number or Boolean default.
+	LiteralCasts bool `json:"literal_casts,omitempty"`
+	// BitStringDefaults and HexStringDefaults accept B'...' and X'...'.
+	BitStringDefaults bool `json:"bit_string_defaults,omitempty"`
+	// HexStringDefaults accepts a hexadecimal literal as a default.
+	HexStringDefaults bool `json:"hex_string_defaults,omitempty"`
 	// DropStoredExpression reports that ALTER COLUMN DROP EXPRESSION can
 	// make a stored generated column ordinary.
 	DropStoredExpression bool `json:"drop_stored_expression,omitempty"`
@@ -615,6 +629,8 @@ func ModifyGrammars() []string {
 // StatementGrammar states which statements of the shared grammar the engine
 // writes as it does.
 type StatementGrammar struct {
+	// TriggerDefaultsBefore permits a trigger event without explicit timing.
+	TriggerDefaultsBefore bool `json:"trigger_defaults_before,omitempty"`
 	// UseSelectsDatabase reports that USE selects the database an unqualified
 	// table name later in the document is in.
 	UseSelectsDatabase bool `json:"use_selects_database,omitempty"`
@@ -701,6 +717,16 @@ type StatementGrammar struct {
 	// as a cache of 0, which is what such an engine's catalog reports for it.
 	// Without it NOCACHE is refused.
 	SequenceNoCache bool `json:"sequence_no_cache,omitempty"`
+	// QualifiedSequenceNames means the renderer can read a qualified name
+	// in a sequence node's Name field. A model name is always one part.
+	QualifiedSequenceNames bool `json:"qualified_sequence_names,omitempty"`
+	// SequenceNoCacheWords permits NO CACHE as separate words.
+	SequenceNoCacheWords bool `json:"sequence_no_cache_words,omitempty"`
+	// SequenceJoinedNegatives reads NOMINVALUE, NOMAXVALUE and NOCYCLE
+	// as single words in place of NO followed by a separate option.
+	SequenceJoinedNegatives bool `json:"sequence_joined_negatives,omitempty"`
+	// SequenceNoOrder permits the explicit default NOORDER.
+	SequenceNoOrder bool `json:"sequence_no_order,omitempty"`
 	// SelectIntoVariables reports that SELECT ... INTO writes to variables
 	// and files alone and creates no table, as on MySQL and Oracle. Without
 	// it the statement creates the table it names.

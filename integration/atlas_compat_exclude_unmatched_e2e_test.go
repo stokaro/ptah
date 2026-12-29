@@ -332,7 +332,7 @@ func runExcludeScopedApply(c *qt.C, sourceURL, devURL string, schemas, exclude [
 	args := []string{
 		"schema", "apply",
 		"--url", sourceURL,
-		"--to", "file://" + writeExcludeUnmatchedEmptySchema(c),
+		"--to", compatSourceFile(writeExcludeUnmatchedEmptySchema(c)),
 		"--dev-url", devURL,
 		"--dry-run",
 	}
@@ -364,7 +364,7 @@ func runExcludeScopedDiff(c *qt.C, sourceURL, devURL string, schemas, exclude []
 	args := []string{
 		"schema", "diff",
 		"--from", sourceURL,
-		"--to", "file://" + writeExcludeUnmatchedEmptySchema(c),
+		"--to", compatSourceFile(writeExcludeUnmatchedEmptySchema(c)),
 		"--dev-url", devURL,
 	}
 	args = append(args, schemaArgs(schemas)...)

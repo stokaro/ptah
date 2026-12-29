@@ -40,16 +40,16 @@ func TestOracleNoCacheSequenceE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 	c.Assert(stdout, qt.Contains, "Schema is synced")
 
-	cached := writeDeclaredSchemaFile(c, "cached.sql", inspected+"CREATE SEQUENCE sq START WITH 1 CACHE 5;\n")
+	cached := writeDeclaredSchemaFile(c, "cached.sql", inspected+"CREATE SEQUENCE sq START WITH 1 MAXVALUE 100 CACHE 5 CYCLE;\n")
 	stdout, stderr, err = apply(cached)
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
-	uncached := writeDeclaredSchemaFile(c, "uncached.sql", inspected+"CREATE SEQUENCE sq START WITH 1 NOCACHE;\n")
+	uncached := writeDeclaredSchemaFile(c, "uncached.sql", inspected+"CREATE SEQUENCE sq START WITH 1 MAXVALUE 100 NOCACHE NOCYCLE;\n")
 	stdout, stderr, err = apply(uncached)
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
-	c.Assert(stdout, qt.Contains, "ALTER SEQUENCE sq NOCACHE;")
+	c.Assert(stdout, qt.Contains, "ALTER SEQUENCE sq NOCACHE NOCYCLE;")
 	again, stderr, err := apply(uncached)
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", again, stderr))
 	c.Assert(again, qt.Contains, "Schema is synced")
-	c.Assert(accountNames(c, ctx, conn, "SELECT sequence_name || ' ' || TO_CHAR(cache_size) FROM user_sequences ORDER BY sequence_name"),
-		qt.DeepEquals, []string{"SN 0", "SQ 0"})
+	c.Assert(accountNames(c, ctx, conn, "SELECT sequence_name || ' ' || TO_CHAR(cache_size) || cycle_flag FROM user_sequences ORDER BY sequence_name"),
+		qt.DeepEquals, []string{"SN 0N", "SQ 0N"})
 }

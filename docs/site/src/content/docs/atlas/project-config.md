@@ -612,7 +612,9 @@ engine Ptah knows is refused.
 unlabeled block and in an engine's block. Ptah does not emit sensitive values
 through the supported local workflows, so `DENY` describes what Ptah already
 does and is accepted without a word. `ALLOW` is recorded as an ignored
-compatibility construct, with a warning that it has no effect.
+compatibility construct, with a warning that it has no effect. The default
+mode accepts bare `ALLOW`. In strict CE mode the bare word is a variable
+reference, so quote the value as `"ALLOW"`.
 
 Ptah accepts Atlas's `atlas`, `golang-migrate`, `goose`, `flyway`,
 `liquibase`, and `dbmate` values while evaluating `atlas.hcl`, and

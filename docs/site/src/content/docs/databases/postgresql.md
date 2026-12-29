@@ -299,6 +299,13 @@ The annotation grammar covers, per object family:
   sequences.
 - **Security**: roles, grants, and row-level security policies.
 
+A SQL schema file can spell an array as `text ARRAY` or `text[]`, and
+`integer ARRAY[4]` or `integer[4]`. The same rule applies to a column
+added by `ALTER TABLE`, a domain's base type and a composite type's fields.
+`NATIONAL CHARACTER` and `NATIONAL CHAR` compare as `character`.
+With `VARYING`, they and `NCHAR VARYING` compare as `character varying`.
+Length changes still count.
+
 Logical replication publications have no annotation. A SQL or HCL schema
 declares them; see
 [Logical replication publications](#logical-replication-publications).
@@ -3808,6 +3815,11 @@ starts clean.
 
 ## Standalone sequences
 
+For a sequence, `AS int` and `AS int4` compare as `AS integer`, `AS int2`
+as `AS smallint` and `AS int8` as `AS bigint`. An identity sequence starts
+at its lower bound when it counts up and its upper bound when it counts
+down. Inspection keeps `START WITH 1` when that bound differs from 1.
+
 PostgreSQL creates an implicit sequence for every `SERIAL` column and identity
 column. Ptah describes an owned serial sequence separately when its name, type,
 or options differ from what `SERIAL` would create. This preserves the sequence
@@ -3985,7 +3997,11 @@ PostgreSQL refuses some statements inside a transaction block whatever else
 the block holds: `VACUUM`, `REINDEX ... CONCURRENTLY`, `REINDEX` of a schema, a
 database or the system catalogs, `CREATE DATABASE` and `DROP DATABASE`,
 `ALTER DATABASE ... SET TABLESPACE`, `ALTER SYSTEM`, `CREATE TABLESPACE` and
-`DROP TABLESPACE`, and `DISCARD ALL`. A migration that holds one runs in a file
+`DROP TABLESPACE`, `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY`,
+and `DISCARD ALL`. This also applies to `CREATE SUBSCRIPTION` unless
+`connect = false` or `create_slot = false` prevents slot creation.
+
+A migration that holds one runs in a file
 marked `-- +ptah no_transaction` (`-- atlas:txmode none` in an Atlas
 directory). In a file the migrator wraps in a transaction, the migrator refuses
 the file before any of its statements runs and names the statement, rather

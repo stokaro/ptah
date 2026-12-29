@@ -198,8 +198,12 @@ func TestOracleGeneratedExpressionChangeIsStillReportedE2E(t *testing.T) {
 
 	// The one edit, on the declaration only.
 	changed := withGeneratedExpression(oracleConvergenceDeclaration(), "doubled", "view_count * 3")
-
-	compareOpts := oracleGeneratedExpressionOptions(ctx, c, conn, changed)
+	probeDeclaration := withGeneratedExpression(oracleConvergenceDeclaration(), "doubled", "view_count * 3")
+	// Probing the post must work in a dev database without the author table.
+	probeDeclaration.Fields[5].Foreign = "ora_authors(id)"
+	probeDeclaration.Fields[5].ForeignKeyName = "fk_posts_author"
+	probeDeclaration.Fields[6].CheckName = "posts_views"
+	compareOpts := oracleGeneratedExpressionOptions(ctx, c, conn, probeDeclaration)
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, changed, read, compareOpts, must.Must(builtin.New()))
 	c.Assert(err, qt.IsNil)
 	c.Assert(oracleDiffSummary(diff), qt.DeepEquals, []string{

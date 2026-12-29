@@ -12,6 +12,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/cli/generate"
 	"ptah.run/internal/cli/internal/exitcode"
@@ -209,7 +210,7 @@ func TestGenerateCommand_OmittedDialectForeignKeyFailureKeepsStdoutEmpty(t *test
 	c.Assert(stderr, qt.Contains, "Found 2 tables")
 }
 
-func TestGenerateCommand_OmittedDialectIncludesSQLServerReviewTarget(t *testing.T) {
+func TestGenerateCommand_OmittedDialectCoversEveryBuiltIn(t *testing.T) {
 	c := qt.New(t)
 
 	schemaPath := filepath.Join(t.TempDir(), "schema.yaml")
@@ -224,9 +225,17 @@ func TestGenerateCommand_OmittedDialectIncludesSQLServerReviewTarget(t *testing.
 	stdout, stderr, err := executeGenerate(c, cmd)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("generate stderr:\n%s", stderr))
-	c.Assert(stdout, qt.Contains, "-- sqlserver schema")
-	c.Assert(stdout, qt.Not(qt.Contains), "-- spanner schema",
-		qt.Commentf("an engine only its provider serves is not a built-in default target"))
+	c.Assert(renderedDialects(stdout), qt.DeepEquals, capability.DefaultDialects())
+}
+
+func renderedDialects(stdout string) []string {
+	var sections []string
+	for line := range strings.SplitSeq(stdout, "\n") {
+		if name, ok := strings.CutPrefix(line, "-- "); ok && strings.HasSuffix(name, " schema") {
+			sections = append(sections, strings.TrimSuffix(name, " schema"))
+		}
+	}
+	return sections
 }
 
 // A SQL Server trigger's body runs to the end of its batch, so rendered with

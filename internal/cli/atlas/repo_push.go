@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -85,11 +86,13 @@ func (o repoPushOptions) resolve(
 	if !cmd.Flags().Changed("format") {
 		format = "Pushed {{.URL}}\n"
 	}
-	report, err := template.New("push receipt").Option("missingkey=error").Parse(format)
+	report, err := atlasreport.PushTemplate(format)
 	return repoPushDestination{reference: destination, report: report, plainHTTP: plainHTTP}, err
 }
 
 type repoPushReceipt struct {
+	Slug    string
+	Link    string
 	URL     string
 	Name    string
 	Tag     string
@@ -100,7 +103,7 @@ type repoPushReceipt struct {
 func writeRepoPushReceipt(w io.Writer, report *template.Template, ref atlasregistry.Reference, result ociartifact.PushResult, version string) error {
 	digest := result.Descriptor.Digest.String()
 	receipt := repoPushReceipt{
-		URL: result.Reference.PinnedString(digest), Name: ref.Repository, Tag: ref.Tag, Version: version, Digest: digest,
+		Slug: ref.Repository, URL: result.Reference.PinnedString(digest), Name: ref.Repository, Tag: ref.Tag, Version: version, Digest: digest,
 	}
 	var output bytes.Buffer
 	if err := report.Execute(&output, receipt); err != nil {

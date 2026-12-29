@@ -545,8 +545,8 @@ proven to stay inside the disposable realm:
   `EXEC` whose rows an `INSERT` stores. A procedure named with no `EXEC`, such
   as `sp_executesql N'...'` or `xp_cmdshell 'dir'` as the first statement of a
   batch, runs as `EXEC` of that name and is judged as one. An `EXEC` of one
-  constant literal, such as the `EXEC('CREATE SCHEMA [app]')` the renderer
-  writes under `IF SCHEMA_ID('app') IS NULL`, is judged as the batch the
+  constant literal, such as the `EXEC(N'CREATE SCHEMA [app]')` the renderer
+  writes under `IF SCHEMA_ID(N'app') IS NULL`, is judged as the batch the
   literal holds, eight levels deep at most. The server converts a literal
   without the `N` prefix to the database's code page first, so such a literal
   that holds a character outside ASCII is judged as any other `EXEC`.
@@ -1202,6 +1202,10 @@ accepts:
   or a format character outside ASCII between tokens, `BACKUP`, `FREEZE`,
   `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
+
+These checks distinguish an operation from an ordinary name or value.
+For example, a column named `outfile` does not write a file, and a join
+condition that starts with `ON cluster.id` does not run DDL on a cluster.
 
 A refusal that protects the run itself stays under trust. That covers a
 statement that changes the replay session, the identity it runs as or its

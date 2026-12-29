@@ -150,8 +150,8 @@ type VerifyOptions struct {
 	// approval counts. Committing it to the repository is what makes the set of
 	// approvers reviewable in the same place as the code.
 	AllowedSigners string
-	// Signer is the principal the signature must belong to. Empty accepts any
-	// principal the allowed-signers file lists.
+	// Signer is the required principal. An empty value requires an unambiguous
+	// principal for the signing key.
 	Signer string
 }
 
@@ -186,48 +186,58 @@ func Verify(ctx context.Context, opts VerifyOptions) (Approval, error) {
 	}
 
 	signer := opts.Signer
+	if signer != "" && !concretePrincipal(signer) {
+		return Approval{}, errors.New("--signer requires a single principal name without patterns")
+	}
 	if signer == "" {
 		var err error
 		signer, err = principalFor(ctx, opts, plan, signaturePath)
 		if err != nil {
 			return Approval{}, err
 		}
-	}
-	if err := runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan); err != nil {
+	} else if err := runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan); err != nil {
 		return Approval{}, err
 	}
 	return Approval{Signer: signer, Digest: Digest(plan)}, nil
 }
 
-// principalFor finds which listed principal the signature belongs to.
-//
-// ssh-keygen requires the principal up front rather than reporting it, so with
-// no --signer given the only way to answer "who approved this" is to ask about
-// each listed principal in turn. The alternative -- accepting any signature the
-// file could verify without recording whose it was -- would make the approval
-// unauditable, which is the one property it exists to have.
+// Let OpenSSH parse quoted fields, exclusions and certificate authorities.
+// A plain key can match a pattern or several names. Recording any of them
+// by guesswork would put the wrong identity in an approval record.
 func principalFor(ctx context.Context, opts VerifyOptions, plan []byte, signaturePath string) (string, error) {
-	principals, err := listPrincipals(opts.AllowedSigners)
+	cmd := exec.CommandContext(ctx, "ssh-keygen", "-Y", "find-principals", "-s", signaturePath, "-f", opts.AllowedSigners)
+	out, err := cmd.Output()
 	if err != nil {
-		return "", err
-	}
-	if len(principals) == 0 {
-		return "", fmt.Errorf("allowed signers %s lists no principals", opts.AllowedSigners)
-	}
-	for _, principal := range principals {
-		if err := runVerify(ctx, opts.AllowedSigners, principal, signaturePath, plan); err == nil {
-			return principal, nil
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+			return "", fmt.Errorf("ssh-keygen find-principals: %w", err)
 		}
+		return "", unverified(opts.AllowedSigners)
 	}
-	// Both causes produce the same ssh-keygen failure, and naming only one
-	// sends the operator to fix the wrong thing: a plan edited after approval
-	// is by far the likelier of the two, and being told their key is
-	// unauthorized would have them editing the signers file instead of looking
-	// at the diff.
-	return "", fmt.Errorf(
+	var signer string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		principal := strings.TrimSuffix(line, "\r")
+		if principal == "" || principal == signer {
+			continue
+		}
+		if !concretePrincipal(principal) || signer != "" {
+			return "", errors.New("the approval key has no unique principal, specify --signer with a single name")
+		}
+		signer = principal
+	}
+	if signer == "" || runVerify(ctx, opts.AllowedSigners, signer, signaturePath, plan) != nil {
+		return "", unverified(opts.AllowedSigners)
+	}
+	return signer, nil
+}
+
+func concretePrincipal(s string) bool {
+	return strings.TrimSpace(s) != "" && !strings.HasPrefix(s, "!") && !strings.ContainsAny(s, "*?,\r\n")
+}
+
+func unverified(path string) error {
+	return fmt.Errorf(
 		"approval does not verify against %s: either the plan changed after it was approved, "+
-			"or it was signed by a key that file does not list",
-		opts.AllowedSigners)
+			"or it was signed by a key that file does not list", path)
 }
 
 func runVerify(ctx context.Context, allowedSigners, signer, signaturePath string, plan []byte) error {
@@ -245,39 +255,6 @@ func runVerify(ctx context.Context, allowedSigners, signer, signaturePath string
 			signer, strings.TrimSpace(stderr.String()))
 	}
 	return nil
-}
-
-// listPrincipals reads the principals an allowed_signers file names.
-//
-// The format is `principal[,principal...] keytype key [comment]`, one per line,
-// with # comments. Only the first field is read here; ssh-keygen does the
-// cryptography.
-func listPrincipals(path string) ([]string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read allowed signers %s: %w", path, err)
-	}
-	var principals []string
-	seen := make(map[string]bool)
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		fields := strings.Fields(trimmed)
-		if len(fields) == 0 {
-			continue
-		}
-		for principal := range strings.SplitSeq(fields[0], ",") {
-			principal = strings.TrimSpace(principal)
-			if principal == "" || seen[principal] {
-				continue
-			}
-			seen[principal] = true
-			principals = append(principals, principal)
-		}
-	}
-	return principals, nil
 }
 
 // DefaultAllowedSigners is where a repository keeps its approver list.

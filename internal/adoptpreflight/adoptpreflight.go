@@ -184,10 +184,12 @@ func Analyze(ctx context.Context, opts Options) (Report, error) {
 
 // location is where a history was found, and in whose layout.
 type location struct {
-	format  migrator.RevisionTableFormat
-	schema  string
-	table   string
-	present bool
+	format     migrator.RevisionTableFormat
+	schema     string
+	table      string
+	present    bool
+	unrelated  bool
+	baseLayout bool
 }
 
 // locate finds the revision history.
@@ -209,7 +211,7 @@ func locate(ctx context.Context, opts Options) (location, Finding, error) {
 		if err != nil {
 			return location{}, Finding{}, err
 		}
-		return found, representationFinding(found), nil
+		return found, representationFinding(found, opts.RevisionFormat), nil
 	}
 
 	if strings.TrimSpace(opts.RevisionsTable) != "" {
@@ -240,13 +242,13 @@ func locate(ctx context.Context, opts Options) (location, Finding, error) {
 			Summary:   "this database holds two migration histories",
 			Detail: fmt.Sprintf(
 				"%s and %s both exist, and nothing here says which one describes the schema: "+
-					"remove the one that does not, or name the surviving one explicitly",
+					"select the history to use with migration.revision_format",
 				qualify(native), qualify(atlas)),
 		}, nil
 	case atlas.present:
-		return atlas, representationFinding(atlas), nil
-	case native.present:
-		return native, representationFinding(native), nil
+		return atlas, representationFinding(atlas, opts.RevisionFormat), nil
+	case native.present || native.unrelated:
+		return native, representationFinding(native, opts.RevisionFormat), nil
 	default:
 		return location{}, Finding{
 			Dimension: DimensionRepresentation,
@@ -257,21 +259,14 @@ func locate(ctx context.Context, opts Options) (location, Finding, error) {
 	}
 }
 
-// representationFinding says what the located layout means for adoption.
-//
-// It depends only on WHICH layout holds the rows, never on whether the project
-// file named it. Those two are not distinguishable here and the difference does
-// not change the step: an atlas.hcl `migration` block defaults revision_format
-// to atlas and marks it present, so a project naming no format at all arrives
-// here looking exactly like one that named it -- measured on PostgreSQL 17
-// against a history ptah-compat wrote, where an earlier version of this
-// function reported that the project declared a format its file never mentions.
-//
-// The Atlas layout is an action either way, because the native project file the
-// adoption produces is a different file: whatever atlas.hcl defaulted does not
-// carry across, and a native project that does not name this layout writes its
-// own and reads the database as never migrated.
-func representationFinding(found location) Finding {
+func representationFinding(found location, selected migrator.RevisionTableFormat) Finding {
+	if found.unrelated {
+		return Finding{
+			Dimension: DimensionRepresentation, Severity: SeverityRefuse,
+			Summary: fmt.Sprintf("%s is not a Ptah revision table", qualify(found)),
+			Detail:  "Keep that table and choose another name for native Ptah with migration.revisions_table and migration.revision_format set to ptah.",
+		}
+	}
 	if !found.present {
 		return Finding{
 			Dimension: DimensionRepresentation,
@@ -281,6 +276,13 @@ func representationFinding(found location) Finding {
 		}
 	}
 	if found.format == migrator.RevisionTableFormatAtlas {
+		if selected == found.format {
+			return Finding{
+				Dimension: DimensionRepresentation, Severity: SeverityOK,
+				Summary: fmt.Sprintf("the project reads the Atlas-compatible history in %s", qualify(found)),
+				Detail:  "If you move to ptah.yaml, keep migration.revision_format set to atlas.",
+			}
+		}
 		return Finding{
 			Dimension: DimensionRepresentation,
 			Severity:  SeverityAction,
@@ -297,9 +299,7 @@ func representationFinding(found location) Finding {
 	}
 }
 
-// probe asks whether one layout's table is there. It is the only question that
-// can be asked without Initialize, which is why it is asked first and why
-// nothing here has yet read a row.
+// probe checks the table name and layout without initializing metadata.
 func probe(ctx context.Context, opts Options, format migrator.RevisionTableFormat) (location, error) {
 	schema := opts.RevisionsSchema
 	if format == migrator.RevisionTableFormatAtlas {
@@ -313,7 +313,20 @@ func probe(ctx context.Context, opts Options, format migrator.RevisionTableForma
 	if err != nil {
 		return location{}, fmt.Errorf("failed to look for the %s revision table: %w", format, err)
 	}
+	// Rails and golang-migrate also use the default native table name.
+	// Only missing base columns establish a different layout. Never
+	// suppress a permission error or a partially upgraded Ptah history.
+	var unrelated, baseLayout bool
+	if present {
+		baseLayout, err = mig.RevisionLayoutBase(ctx)
+		if errors.Is(err, revisiontable.ErrMissingBaseColumns) {
+			unrelated, present = true, false
+		} else if err != nil {
+			return location{}, fmt.Errorf("failed to read the revision table layout: %w", err)
+		}
+	}
 	return location{
+		unrelated: unrelated, baseLayout: baseLayout,
 		format:  format,
 		schema:  schema,
 		table:   tableName(opts, format),
@@ -375,10 +388,7 @@ func inspect(ctx context.Context, opts Options, found location, report *Report) 
 	}
 	// Asked before the rows, because it decides what several of the reads
 	// below are actually able to answer.
-	baseLayout, err := mig.RevisionLayoutBase(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to read the revision table layout: %w", err)
-	}
+	baseLayout := found.baseLayout
 	snapshot, err := mig.GetMigrationStatusSnapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read the migration history: %w", err)
@@ -408,8 +418,8 @@ func inspect(ctx context.Context, opts Options, found location, report *Report) 
 		stateFinding(snapshot),
 		identityFinding(opts, mig, snapshot),
 		checksum,
-		semanticsFinding(snapshot),
-		metadataFinding(snapshot),
+		semanticsFinding(snapshot, found.format),
+		metadataFinding(snapshot, found.format),
 	)
 	return nil
 }
@@ -620,7 +630,14 @@ func checksumFinding(ctx context.Context, opts Options, mig *migrator.Migrator) 
 // a defect -- but it is the one fact an operator must know before switching
 // writers, because it is the difference between "this schema was built by
 // these migrations" and "this schema was declared to match them".
-func semanticsFinding(snapshot migrator.MigrationStatusSnapshot) Finding {
+func semanticsFinding(snapshot migrator.MigrationStatusSnapshot, format migrator.RevisionTableFormat) Finding {
+	if format == migrator.RevisionTableFormatPtah {
+		return Finding{
+			Dimension: DimensionSemantics, Severity: SeverityOK,
+			Summary: "the native layout does not record whether a revision was baselined",
+			Detail:  "Check the schema before relying on a baseline. Recording a baseline does not run its SQL.",
+		}
+	}
 	var declared []string
 	for _, revision := range snapshot.Revisions {
 		if role := declaredRole(revision.AtlasType); role != "" {
@@ -663,10 +680,10 @@ func declaredRole(atlasType migrator.AtlasRevisionType) string {
 // -- that is what the compatibility work is for -- and saying so is how an
 // operator learns that this history was not written by the tool about to take
 // it over.
-func metadataFinding(snapshot migrator.MigrationStatusSnapshot) Finding {
+func metadataFinding(snapshot migrator.MigrationStatusSnapshot, format migrator.RevisionTableFormat) Finding {
 	foreign := 0
 	for _, revision := range snapshot.Revisions {
-		if !writtenByPtah(revision.OperatorVersion) {
+		if format == migrator.RevisionTableFormatAtlas && !writtenByPtah(revision.OperatorVersion) {
 			foreign++
 		}
 	}
@@ -689,7 +706,7 @@ func metadataFinding(snapshot migrator.MigrationStatusSnapshot) Finding {
 // writtenByPtah reports whether an operator_version is one Ptah writes.
 func writtenByPtah(operatorVersion string) bool {
 	switch strings.TrimSpace(operatorVersion) {
-	case revisiontable.PtahOperatorVersion,
+	case revisiontable.PtahOperatorVersion, revisiontable.DownOperatorVersion,
 		revisiontable.SourceBaselineOperatorVersion,
 		revisiontable.SourceIdentityOperatorVersion:
 		return true

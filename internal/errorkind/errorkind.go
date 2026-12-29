@@ -38,6 +38,8 @@ import (
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"ptah.run/internal/servercode"
 )
 
 // Kind is one member of the closed vocabulary. The empty Kind means the
@@ -304,7 +306,24 @@ func serverAnswer(err error) (Kind, bool) {
 			return "", true
 		}
 	}
-	return "", false
+	driver, number := servercode.DriverNumber(err)
+	return serverAnswers[driver][number], driver != 0
+}
+
+var serverAnswers = map[servercode.Driver]map[int]Kind{
+	servercode.SQLServer: {
+		18456: AuthenticationFailed,
+		4060:  DatabaseNotFound, 911: DatabaseNotFound,
+		229: PermissionDenied, 916: PermissionDenied,
+	},
+	servercode.Oracle: {
+		1017: AuthenticationFailed, 28000: AuthenticationFailed, 28001: AuthenticationFailed,
+		12514: DatabaseNotFound, 12505: DatabaseNotFound,
+		1031: PermissionDenied, 1045: PermissionDenied,
+	},
+	servercode.ClickHouse: {
+		516: AuthenticationFailed, 81: DatabaseNotFound, 497: PermissionDenied,
+	},
 }
 
 // handshakeFailed reports a TLS handshake that did not complete: a

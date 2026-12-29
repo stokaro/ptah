@@ -125,6 +125,11 @@ The literal rows match Atlas CE for empty and populated SQLite databases.
 Native `ptah schema inspect --format hcl|sql|json` keeps its rendered
 shorthands.
 
+For `schema inspect --output` and `schema plan --output`, choose a regular
+file. Ptah stages the document beside it and replaces the directory entry
+atomically. An existing regular file keeps its permissions. A symlink to a
+regular file is replaced. A pipe or device, even through a symlink, is refused.
+
 ### HCL document framing
 
 Single-document HCL output carries no Ptah generated-code marker. A nonempty
@@ -387,7 +392,7 @@ follows the documented Atlas behavior.
 
 `--exclude` accepts repeated or comma-separated Atlas-style glob patterns,
 including `[type=...]` selectors, and removes matching resources from HCL,
-SQL, JSON, and custom-template output. Exporter blocks remain an explicit gap.
+SQL, JSON, and custom-template output. Use `--export` on `schema inspect` or `schema diff` to select a configured exporter.
 
 A type selector sits on the final pattern segment, and `[type=schema]` may sit
 on the leading one: `*[type=schema].*[type=table]` names every table in every
@@ -1566,12 +1571,19 @@ other, `all` and an empty value included, is refused with Atlas's
 `unknown tx-mode "<value>"`. A saved plan applied with `--plan` also takes
 `all`, where it refuses a `-- atlas:txmode` directive. With `--edit`, the planned SQL opens in `$VISUAL` or `$EDITOR`
 before the plan is shown and approved, and the edited SQL is what gets
-applied.
+applied. If the editor leaves only comments or an empty file, Ptah stops
+before approval and records no application.
 
 On an executable provider that cannot open a transaction, `--tx-mode=file` is
 refused before the plan is rehearsed or approved, and under `--dry-run` as well,
 with a message that names `--tx-mode=none`. The pinned community binary has no
 such provider, so nothing here differs from it.
+
+The source lists for `schema diff` and `schema plan` (`--from` and `--to`),
+`schema apply` (`--to` and `--file`) and `migrate diff` (`--to`) accept
+comma-separated values. Repeating a flag appends to the list. Quote a value
+containing a literal comma as CSV, for example `--to '"file://a,b.sql"'`
+in a POSIX shell.
 
 For Atlas script compatibility, `schema apply` also accepts the hidden
 `--file/-f` alias for local HCL or SQL paths and maps it to the same
@@ -1582,6 +1594,7 @@ exclusive.
 ptah-compat schema apply \
   --url "$DATABASE_URL" \
   --to file://schema.sql \
+  --dev-url "sqlite://dev?mode=memory" \
   --dry-run
 ```
 
@@ -1689,8 +1702,8 @@ in schema "dev"` on MySQL, where the pinned binary accepts it; see
 [Compatibility differences](../retained-divergences/#a-dev-database-holding-an-object-the-reset-drops).
 
 The dev database must not be the target itself or a database-URL `--to`
-desired state (it is reset destructively), must be directly connectable (no
-`docker://`), and must use the same schema scope as the target on
+desired state because the reset drops objects. You can use a `docker://`
+dev URL with a container runtime. Use the same schema scope as the target on
 scope-parameterized dialects such as SQL Server. Ptah compares semantic
 database identity rather than raw URL text, including percent-encoded SQLite
 file URIs, path/symlink/hard-link aliases, network credentials, default ports,
@@ -1925,9 +1938,8 @@ narrowing to a schema that holds nothing stays an ordinary answer.
 A qualified selector can match a live PostgreSQL extension installed outside
 the comparison's default or selected schema. Identical live placements compare as synced,
 creating that placement emits `CREATE EXTENSION ... WITH SCHEMA ...`, and a
-drop remains representable. Comparing two different installation schemas fails
-before SQL is emitted because Ptah does not yet plan `ALTER EXTENSION ... SET
-SCHEMA`; it never silently moves the extension into the default schema.
+drop remains representable. Moving a relocatable extension such as `pgcrypto` to
+another schema plans `ALTER EXTENSION ... SET SCHEMA`.
 
 - `--exclude` and disabled `schema.mode` values subtract from the positive
   selection afterward. The composition order is fixed: schema universe for
@@ -1972,6 +1984,7 @@ run and `.Changes.Applied` after an approved run, each with `.Cmd` and
 ptah-compat schema apply \
   --url "$DATABASE_URL" \
   --to file://schema.sql \
+  --dev-url "sqlite://dev?mode=memory" \
   --dry-run \
   --format '{{ range .Changes.Pending }}{{ .Cmd }};{{ "\n" }}{{ end }}'
 ```
@@ -2298,9 +2311,9 @@ CREATE TABLE "main"."posts" (
 );
 ```
 
-Unsupported schemes — `atlas://` registry URLs, `docker://` as a desired
-state, and anything Ptah cannot connect to directly — fail during validation,
-before any database is contacted. Non-Atlas-CE flags such as `--tx-mode` are
+With `PTAH_ATLAS_REGISTRY` set, `schema diff` resolves an `atlas://`
+reference through that OCI namespace. A `docker://` URL names a dev
+database and cannot serve as the desired schema. Non-Atlas-CE flags such as `--tx-mode` are
 rejected as unknown.
 
 `--exclude` and disabled `schema.mode` values filter both local `--from` and
@@ -2310,9 +2323,8 @@ cross-scope dependency diagnostics as `schema apply` (see [Scope the
 comparison with `--schema` and
 `--include`](#scope-the-comparison-with---schema-and---include)).
 
-A diff whose change needs a dialect-specific rebuild plan — for example adding
-a column to a SQLite table — fails with an explicit error instead of emitting
-SQL the dialect cannot run in place.
+For SQLite, adding a nullable column can produce `ALTER TABLE ... ADD COLUMN`.
+A type change can produce a table rebuild with a row copy.
 
 On MySQL and MariaDB, a diff between two schema files does not know whether
 the server it is meant for folds names, which `lower_case_table_names` decides.

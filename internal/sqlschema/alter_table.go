@@ -933,7 +933,7 @@ func (t alterTarget) keyAsConstraint(database *schemamodel.Database, field *sche
 func (t alterTarget) renamesIndex(name string) bool {
 	for _, database := range t.databases {
 		if slices.ContainsFunc(database.Indexes, func(index schemamodel.Index) bool {
-			return t.ownsIndex(index) && index.Name == name
+			return t.ownsIndex(index) && sameIndexName(t.sourcePlatform, index.Name, name)
 		}) || slices.ContainsFunc(database.Constraints, func(constraint schemamodel.Constraint) bool {
 			return t.ownsUniqueConstraint(constraint, name)
 		}) {
@@ -991,7 +991,7 @@ func (t alterTarget) setIndexVisibility(name string, invisible bool) bool {
 func (t alterTarget) renameIndex(from, to string) {
 	for _, database := range t.databases {
 		for i := range database.Indexes {
-			if t.ownsIndex(database.Indexes[i]) && database.Indexes[i].Name == from {
+			if t.ownsIndex(database.Indexes[i]) && sameIndexName(t.sourcePlatform, database.Indexes[i].Name, from) {
 				database.Indexes[i].Name = to
 				return
 			}
@@ -1050,7 +1050,7 @@ func (t alterTarget) clearPrimaryKey() {
 // removeNamedConstraint removes the object that carries name, and reports
 // whether there was one.
 func (t alterTarget) removeNamedConstraint(name, kind string) bool {
-	if kind == "" && t.table.PrimaryKeyName == name {
+	if kind == "" && t.hasNamedPrimaryKey(name) {
 		t.clearPrimaryKey()
 		return true
 	}
@@ -1078,14 +1078,7 @@ func (t alterTarget) removeNamedConstraint(name, kind string) bool {
 			if field.StructName != t.structName {
 				continue
 			}
-			if kind == "" && field.Foreign != "" && field.ForeignKeyName == name {
-				field.Foreign, field.ForeignKeyName, field.OnDelete, field.OnUpdate = "", "", "", ""
-				field.Deferrable, field.Initially = false, ""
-				field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
-				return true
-			}
-			if kind != "UNIQUE" && field.Check != "" && field.CheckName == name {
-				field.Check, field.CheckName, field.CheckNotEnforced = "", "", false
+			if t.removeFieldConstraint(field, name, kind) {
 				return true
 			}
 		}
@@ -1093,9 +1086,52 @@ func (t alterTarget) removeNamedConstraint(name, kind string) bool {
 	return false
 }
 
+func (t alterTarget) removeFieldConstraint(field *schemamodel.Field, name, kind string) bool {
+	if kind == "" && field.Foreign != "" && field.ForeignKeyName == name {
+		field.Foreign, field.ForeignKeyName, field.OnDelete, field.OnUpdate = "", "", "", ""
+		field.Deferrable, field.Initially = false, ""
+		field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
+		return true
+	}
+	if kind == "" && field.DefaultConstraintName == name {
+		field.Default, field.DefaultSet, field.DefaultExpr, field.DefaultConstraintName = "", false, "", ""
+		return true
+	}
+	if kind != "UNIQUE" && field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, name) {
+		field.Check, field.CheckName, field.CheckNotEnforced = "", "", false
+		return true
+	}
+	return false
+}
+
+func (t alterTarget) renameFieldConstraint(field *schemamodel.Field, from, to string) bool {
+	if field.Foreign != "" && field.ForeignKeyName == from {
+		field.ForeignKeyName = to
+		return true
+	}
+	if field.DefaultConstraintName == from {
+		field.DefaultConstraintName = to
+		return true
+	}
+	if field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, from) {
+		field.CheckName = to
+		return true
+	}
+	if !field.Nullable && field.NotNullConstraintName == from {
+		field.NotNullConstraintName = to
+		return true
+	}
+	return false
+}
+
+func (t alterTarget) hasNamedPrimaryKey(name string) bool {
+	return hasPrimaryKey(t.databases, *t.table) && sameIndexName(t.sourcePlatform, primaryKeyIndexName(*t.table, t.sourcePlatform), name)
+}
+
 func (t alterTarget) matchesNamedConstraint(constraint schemamodel.Constraint, name, kind string) bool {
 	return constraint.StructName == t.structName && (kind == "" || strings.EqualFold(constraint.Type, kind)) &&
-		(constraint.Name == name || kind == "UNIQUE" && t.ownsUniqueConstraint(constraint, name))
+		(constraint.Name == name || constraint.Type == "CHECK" && sameIndexName(t.sourcePlatform, constraint.Name, name) ||
+			kind == "UNIQUE" && t.ownsUniqueConstraint(constraint, name))
 }
 
 // applyValidateConstraint validates a CHECK or foreign key the schema declares
@@ -1259,13 +1295,13 @@ func (t alterTarget) validateNamedConstraint(name string) bool {
 // renameNamedConstraint renames the object that carries from, and reports
 // whether there was one.
 func (t alterTarget) renameNamedConstraint(from, to string) bool {
-	if t.table.PrimaryKeyName == from {
+	if t.hasNamedPrimaryKey(from) {
 		t.table.PrimaryKeyName = to
 		return true
 	}
 	for _, database := range t.databases {
 		for i := range database.Constraints {
-			if database.Constraints[i].StructName == t.structName && database.Constraints[i].Name == from {
+			if t.matchesNamedConstraint(database.Constraints[i], from, "") {
 				if database.Constraints[i].Type == "UNIQUE" {
 					t.renamePromotedColumnKey(from, to)
 				}
@@ -1278,16 +1314,7 @@ func (t alterTarget) renameNamedConstraint(from, to string) bool {
 			if field.StructName != t.structName {
 				continue
 			}
-			if field.Foreign != "" && field.ForeignKeyName == from {
-				field.ForeignKeyName = to
-				return true
-			}
-			if field.Check != "" && field.CheckName == from {
-				field.CheckName = to
-				return true
-			}
-			if !field.Nullable && field.NotNullConstraintName == from {
-				field.NotNullConstraintName = to
+			if t.renameFieldConstraint(field, from, to) {
 				return true
 			}
 		}

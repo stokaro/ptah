@@ -44,6 +44,7 @@ func TestNormalizeDefault(t *testing.T) {
 		{name: "string", input: "('pending')", expected: "'pending'"},
 		{name: "unicode string", input: "(N'pending')", expected: "'pending'"},
 		{name: "escaped unicode string", input: "(N'can''t')", expected: "'can''t'"},
+		{name: "Unicode expression", input: "(N'a'+N'b')", expected: "N'a'+N'b'"},
 		{name: "function", input: "(getdate())", expected: "getdate()"},
 		{name: "nested function", input: "((sysdatetime()))", expected: "sysdatetime()"},
 		{name: "not whole expression", input: "(1) + (2)", expected: "(1) + (2)"},

@@ -151,3 +151,11 @@ func TestSchemaApplyRefusesAGrantToPublicInARehearsalOnSQLServerE2E(t *testing.T
 	c.Assert(heldColumns(c, target, sqlServerHeldRoles), qt.Equals, "")
 	c.Assert(heldColumns(c, target, sqlServerHeldTables), qt.Equals, "")
 }
+
+func TestValidateReplaysDatabaseRolesOnSQLServerE2E(t *testing.T) {
+	c := qt.New(t)
+	dev, work := sqlServerRoleScratchDatabase(c), c.TempDir()
+	writeSQLServerEscape(c, work, "", "CREATE ROLE [app_reader];\nGRANT SELECT ON dbo.items TO [app_reader];\nCREATE ROLE [retired];\nDROP ROLE [retired];")
+	runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev)
+	c.Assert(heldColumns(c, dev, sqlServerHeldRoles), qt.Equals, "")
+}

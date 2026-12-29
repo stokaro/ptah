@@ -37,13 +37,15 @@ For Ent, use the [SQLite loader](ent/README.md) with `atlas.hcl` and
 ## Expected result
 
 Both providers produce PostgreSQL DDL for `users` and `pets`. Stable output
-includes a unique email constraint or index, a `pets.user_id` index, and a
-foreign key from `pets.user_id` to `users.id` with `ON DELETE CASCADE`.
+includes a unique email constraint or index and a foreign key from
+`pets.user_id` to `users.id` with `ON DELETE CASCADE`. GORM also declares
+a `pets.user_id` index. The SQLAlchemy model leaves that column unindexed.
 
 ## Verify
 
-The repository example gate verifies both configurations, executable paths,
-provider version pins, lock files, and model files. The child README commands
+The example check compiles the Go models, checks the GORM loader script,
+and checks the SQLAlchemy executable path and dependency pins in
+`requirements.txt`. It does not run the Python model or verify its lock file. The child README commands
 are the acceptance run because they execute third-party providers and require
 their pinned dependencies.
 

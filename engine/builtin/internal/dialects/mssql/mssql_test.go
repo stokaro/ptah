@@ -47,7 +47,7 @@ func TestRenderer_IndexAndDropIndexUseSQLServerSyntax(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
-		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'idx_order_status' AND object_id = OBJECT_ID('dbo.order'))\n"+
+		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_order_status' AND object_id = OBJECT_ID(N'dbo.order'))\n"+
 		"CREATE INDEX [idx_order_status] ON [dbo].[order] ([status]);\n")
 
 	drop := ast.NewDropIndex("idx_order_status").SetTable("dbo.order").SetIfExists()
@@ -296,8 +296,8 @@ func TestRenderer_CreateSchemaIfNotExistsEscapesExecLiteral(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
-		"IF SCHEMA_ID('tenant''s]schema') IS NULL\n"+
-		"    EXEC('CREATE SCHEMA [tenant''s]]schema]');\n")
+		"IF SCHEMA_ID(N'tenant''s]schema') IS NULL\n"+
+		"    EXEC(N'CREATE SCHEMA [tenant''s]]schema]');\n")
 }
 
 func TestRenderer_QualifiedBracketIdentifierWithEscapedBracket(t *testing.T) {

@@ -1836,10 +1836,19 @@ func (s *schemaParseState) parseSequenceComment(comment *ast.Comment, structName
 		return err
 	}
 
+	// A sequence name without a dot is already a catalog name, including
+	// any surrounding spaces. Only a dotted spelling can name a schema.
+	schema, name := kv["schema"], kv["name"]
+	if strings.Contains(name, ".") {
+		schema, name, err = annotation.QualifiedName(schema, name)
+		if err != nil {
+			return ownerAttributeError(ctx, err)
+		}
+	}
 	seq := schemamodel.Sequence{
 		StructName:  structName,
-		Name:        kv["name"],
-		Schema:      kv["schema"],
+		Name:        name,
+		Schema:      schema,
 		AsType:      kv["as"],
 		Cycle:       kv["cycle"] == "true",
 		OwnedBy:     kv["owned_by"],

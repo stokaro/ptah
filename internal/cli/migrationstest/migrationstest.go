@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
@@ -44,6 +45,8 @@ const (
 var reportFormats = []string{"text", "json", "html"}
 
 type options struct {
+	vars                 []string
+	resetDevDatabase     bool
 	configPath, atlasEnv string
 	dir                  string
 	migrationsDir        string
@@ -61,7 +64,13 @@ type options struct {
 // NewMigrationsTestCommand returns the "test" command for the migrations
 // namespace.
 func NewMigrationsTestCommand() *cobra.Command {
-	opts := options{}
+	return NewMigrationsTestCommandWith(false)
+}
+
+// NewMigrationsTestCommandWith lets the caller claim an empty dev database
+// and restore it after the run. Native callers own their database.
+func NewMigrationsTestCommandWith(resetDevDatabase bool) *cobra.Command {
+	opts := options{resetDevDatabase: resetDevDatabase}
 	cmd := &cobra.Command{
 		Use:          "test",
 		Short:        "Run declarative migration tests",
@@ -113,6 +122,7 @@ The command exits non-zero if any case fails.`,
 	}
 
 	flags := cmd.Flags()
+	flags.StringArrayVar(&opts.vars, dbcli.ProjectVarFlagName, nil, "Supply a name=value variable to a .test.hcl document (repeatable)")
 	flags.StringVar(&opts.dir, dirFlag, "./tests", "Directory containing declarative test-case YAML files")
 	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./models", "Root directory to scan for apply_schema Go annotations")
@@ -181,7 +191,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 
 	// Loaded twice; see the same shape and reason in internal/cli/schema.
 	cases, err := dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL))
+		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}
@@ -222,6 +232,13 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 		return err
 	}
 	defer releaseDev()
+	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
+		reset, err := testdb.Claim(ctx, dbURL)
+		if err != nil {
+			return err
+		}
+		defer reset(notice)
+	}
 
 	allowExternal, err := testexternal.Allowed(ctx)
 	if err != nil {
@@ -229,7 +246,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	cases, err = dbtest.LoadCasesOfKind(
-		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL))
+		opts.dir, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}

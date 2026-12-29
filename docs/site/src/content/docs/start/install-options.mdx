@@ -271,20 +271,21 @@ with the same command given the SBOM's file names.
 ## Container image
 
 The image contains `ptah`, `ptah-compat`, and `ptah-ls` in `/usr/local/bin`
-for Linux amd64 and arm64. Its default entry point is `ptah`; select another
-binary with `--entrypoint`:
+for Linux amd64 and arm64. Replace `<version>` with a released version
+without the leading `v`. The image starts `ptah` by default. To run another
+binary, select it with `--entrypoint`.
 
 ```bash
-docker run --rm ghcr.io/stokaro/ptah:0.11.2 version
-docker run --rm --entrypoint ptah-compat ghcr.io/stokaro/ptah:0.11.2 version
-docker run --rm --entrypoint ptah-ls ghcr.io/stokaro/ptah:0.11.2 --version
+docker run --rm ghcr.io/stokaro/ptah:<version> version
+docker run --rm --entrypoint ptah-compat ghcr.io/stokaro/ptah:<version> version
+docker run --rm --entrypoint ptah-ls ghcr.io/stokaro/ptah:<version> --version
 ```
 
-`docker.io/stokaro/ptah:0.11.2` mirrors the same image. To include Ptah Compat
+`docker.io/stokaro/ptah:<version>` mirrors the same image. To include Ptah Compat
 in an existing migration image, copy its binary in a multi-stage build:
 
 ```dockerfile
-FROM stokaro/ptah:0.11.2 AS ptah-bin
+FROM stokaro/ptah:<version> AS ptah-bin
 FROM postgres:15-alpine
 COPY --from=ptah-bin /usr/local/bin/ptah-compat /usr/local/bin/ptah-compat
 ```

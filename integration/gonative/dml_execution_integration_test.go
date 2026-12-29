@@ -68,6 +68,12 @@ func TestSQLServerRenderedDMLExecutes(t *testing.T) {
 	// The pagination clause is the reason this test exists. LIMIT is not a SQL
 	// Server keyword, so the renderer writes an ORDER BY the caller never asked
 	// for; only the server can say whether that is accepted.
+	distinct, args, err := query.RenderSelect(query.Select("name").Distinct().From(dmlExecutionTable).Limit(1).Build(), "sqlserver")
+	c.Assert(err, qt.IsNil)
+	var first string
+	c.Assert(db.QueryRowContext(t.Context(), distinct, args...).Scan(&first), qt.IsNil)
+	c.Assert(first, qt.Equals, "a")
+
 	limit := int64(1)
 	selectSQL, selectArgs, err := query.RenderSelect(&query.SelectStatement{
 		Columns: []query.ResultColumn{{Name: "id"}, {Name: "name"}},

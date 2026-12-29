@@ -280,7 +280,7 @@ func Pull(ctx context.Context, client *ociartifact.Client, reference string, voc
 	}
 	pulled, err := client.Pull(ctx, reference, pullOptions())
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, &PullError{err}
 	}
 	return validatePulled(ctx, pulled, vocabulary, hcl)
 }
@@ -564,3 +564,9 @@ func (p preparedPush) writeOnceTags() []string {
 	}
 	return []string{p.Version}
 }
+
+// PullError identifies a failure fetching the artifact before validation.
+type PullError struct{ error }
+
+// Unwrap preserves the registry error.
+func (e *PullError) Unwrap() error { return e.error }

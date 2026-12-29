@@ -41,10 +41,8 @@ ptah migrations status --db-url "$DATABASE_URL" --migrations-dir ./migrations --
 ptah migrations lint --migrations-dir ./migrations --dialect postgres
 ```
 
-For native Ptah commands, do not collapse all non-zero outcomes into the same
-remediation. A `1` means the command successfully found a condition you asked
-it to check; a `2` means the command itself did not complete correctly.
-Atlas-compatible surfaces use `1` for both classes to match Atlas CE.
+In native commands, `1` reports a finding and `2` reports a command failure.
+Atlas CE uses `1` for both.
 
 ## Why a command failed
 
@@ -72,14 +70,14 @@ command prints on standard error, and a `kind` from this list:
 | `permission_denied` | The server accepted the credentials and refused the role access to the database, or the role holds no privilege that shows what the command reads there. | The role's privileges: `CONNECT` on the database on PostgreSQL, a grant on the database on MySQL, and what `missing_privileges` lists. |
 | `tls_failed` | The TLS handshake failed: the certificate did not verify, the server offers no TLS the URL requires, or the server requires TLS the URL did not use. | The URL's TLS parameters, such as `sslmode`, `sslrootcert`, `ssl-ca` or `tls`, and the server's certificate. |
 
-`kind` is absent for every other failure, including a failure to reach
-something other than the target: a dev database, a registry, a Git remote or a
-webhook. A kind is read from the driver's error type and never from the text of
-a message, so a failure the driver reports only as text has none. The
-PostgreSQL driver reports a server that refuses the TLS a URL requires that way.
-MySQL answers an account that holds no privilege on a database name with access
-denied whether or not the database exists, so that account sees
-`permission_denied` rather than `database_not_found`.
+Ptah classifies target errors by driver type, including PostgreSQL and
+MySQL protocol codes and SQL Server, Oracle and ClickHouse error numbers.
+Other drivers can report network or TLS failures.
+
+Unknown errors, text-only answers and failures reaching a dev database,
+registry, Git remote or webhook have no `kind`. PostgreSQL reports a refusal
+of required TLS as text. MySQL reports `permission_denied` for an account
+without access even if the database is missing.
 
 A MySQL or MariaDB read of the target refuses when the account cannot see what
 the command depends on. `schema drift`, `schema plan` and `schema apply` report

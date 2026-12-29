@@ -69,7 +69,7 @@ func TestExplicitEmptyKeysStayDistinctFromOmittedAndDefault(t *testing.T) {
 func TestPropertyDecodingRefusesUnknownAndContradictoryInputAtomically(t *testing.T) {
 	for _, properties := range []map[string]string{
 		{"primary_key": "", "primary_key.state": "default"}, {"primary_key.state": "explicit"},
-		{"primary_key.state": ""}, {"unknown": "value"}, {"engine": ""}, {"ttl": "bad\x00"},
+		{"primary_key.state": ""}, {"unknown": "value"}, {"engine": ""}, {"ttl": "bad\x00"}, {"ttl": "d + INTERVAL 1 DAY -- keep"},
 	} {
 		c := qt.New(t)
 		values, err := (chsource.Service{}).DecodeProperties(t.Context(), schemaext.PropertyDecodeRequest{

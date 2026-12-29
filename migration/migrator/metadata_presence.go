@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/mysqlobjects"
+	"ptah.run/internal/revisiontable"
 )
 
 func (m *Migrator) migrationsTableExists(ctx context.Context) (bool, error) {
@@ -117,7 +118,7 @@ func (m *Migrator) migrationsTableUsesLegacyRevisionLayout(ctx context.Context) 
 		present[strings.ToLower(column)] = struct{}{}
 	}
 	if missing := missingMetadataColumns(present, nativeRevisionBaseColumns); len(missing) > 0 {
-		return false, fmt.Errorf("invalid migrations metadata layout: missing base columns %s", strings.Join(missing, ", "))
+		return false, fmt.Errorf("%w %s", revisiontable.ErrMissingBaseColumns, strings.Join(missing, ", "))
 	}
 	currentColumns := []string{"state", "applied", "total", "error", "error_stmt", "execution_time_ms", "checksum"}
 	missing := missingMetadataColumns(present, currentColumns)
@@ -579,7 +580,7 @@ func mysqlInvokedQualifiedRoutine(tokens []lexer.Token, routines map[string]stru
 		if !named {
 			continue
 		}
-		if _, known := routines[qualifiedCatalogKey(schema, name)]; !known {
+		if _, known := routines[qualifiedCatalogKey(schema, name)]; !known || mysqlRelationReference(tokens, i+2) {
 			continue
 		}
 		return schema + "." + name, true
@@ -649,6 +650,13 @@ func mysqlDirectRelationReference(tokens []lexer.Token, index int) bool {
 	// UPDATE (t) and JOIN ((t)) introduce the same target as the bare name.
 	for index > 0 && tokens[index-1].MatchOperatorValue("(") {
 		index--
+	}
+	// ON DUPLICATE KEY UPDATE introduces assignments. The qualifier of
+	// the first column names the target table, not a second database.
+	if index >= 4 && tokens[index-1].MatchIdentifierValue("UPDATE") &&
+		tokens[index-2].MatchIdentifierValue("KEY") && tokens[index-3].MatchIdentifierValue("DUPLICATE") &&
+		tokens[index-4].MatchIdentifierValue("ON") {
+		return false
 	}
 	if index > 0 && matchesAnyKeyword(
 		tokens[index-1],
@@ -787,7 +795,7 @@ func mysqlInvokedRoutine(tokens []lexer.Token, routines map[string]struct{}) (st
 		if !identifier || i+1 >= len(tokens) || tokens[i+1].Value != "(" {
 			continue
 		}
-		if _, known := routines[strings.ToLower(name)]; known {
+		if _, known := routines[strings.ToLower(name)]; known && !mysqlRelationReference(tokens, i) {
 			return name, true
 		}
 	}

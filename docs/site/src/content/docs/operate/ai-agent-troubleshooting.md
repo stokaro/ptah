@@ -37,7 +37,9 @@ not the rest of the sentence.
 | `unsafe_path` | The path is absolute, outside scope, ambiguous, contains a scheme, or is one no class writes. | Choose a local path inside a configured root that the class [may write](../ai-agent-permissions/#choose-artifact-access). |
 | `schema_source_unreadable` | The source is absent or invalid. | Check the path and parse the source with the native schema tools. |
 | `render_failed` | The schema cannot render for the requested dialect. | Fix the declaration or choose the intended dialect/version. |
-| `database_unreachable` | Ptah could not open the configured target. | Check the operator-supplied URL and server availability. |
+| `database_unreachable` | The server did not answer. | Check the network and server, then retry. |
+| `invalid_database_url`, `authentication_failed`, `database_not_found`, `permission_denied`, `tls_failed` | The target needs a configuration change. | Ask the operator to check the URL, credentials, database name, grants, or TLS settings. |
+| `connection_failed` | Ptah could not classify the connection error. | Ask the operator to inspect the diagnostic before retrying. |
 | `database_read_failed` | The connection opened but catalog inspection failed. | Check read privileges and the engine-specific guide. |
 | `digest_mismatch` | The artifact changed after the agent read it. | Read again and compose a new patch against the new digest. |
 | `unknown_preview` | The token expired, was spent, or belongs to another patch. | Preview again. |

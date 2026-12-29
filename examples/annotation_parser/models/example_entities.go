@@ -5,7 +5,7 @@ type User struct {
 	//ptah:schema:field name=id type="SERIAL" primary=true
 	ID int
 
-	//ptah:schema:field name=email type="TEXT" unique=true not_null=true
+	//ptah:schema:field name=email type="VARCHAR(255)" unique=true not_null=true
 	Email string
 
 	//ptah:schema:field name=password_hash type="TEXT" not_null=true

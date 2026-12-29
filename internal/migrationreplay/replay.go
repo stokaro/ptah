@@ -385,7 +385,7 @@ func replayOnLockedConnection(
 		}
 		guard = guard.WithSessionScope().WithOwnTransactions().
 			WithSchemaCommentReturned(claim.returnsSchemaState).WithPublications(claim.publications).
-			WithSurvivors(claim.survivors)
+			WithSurvivors(claim.survivors).WithDatabaseRoles(claim.databaseRoles)
 		if hooks.ownTransactions {
 			guard = guard.WithUnwrappedTransactions()
 		}
@@ -442,6 +442,11 @@ func (c *replayClaim) returnsSchemaState() bool {
 // publications is [devclean.Baseline.Publications] for the claim.
 func (c *replayClaim) publications() replay.PublicationScope {
 	return c.baseline.Publications()
+}
+
+// databaseRoles allows only the database role changes the claim can undo.
+func (c *replayClaim) databaseRoles() replay.DatabaseRoleScope {
+	return c.baseline.DatabaseRoles()
 }
 
 // survivors is [devclean.Baseline.Survivors] for the claim.

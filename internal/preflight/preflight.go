@@ -11,10 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +20,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/processcapture"
 	"ptah.run/internal/secretmask"
 )
 
@@ -87,10 +86,14 @@ type ExecCommandRunner struct{}
 
 // Run executes one command with the supplied extra environment.
 func (ExecCommandRunner) Run(ctx context.Context, name string, args, env []string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append(os.Environ(), env...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	result, err := processcapture.Run(ctx, processcapture.Command{
+		Args: append([]string{name}, args...), Env: env, CombineOutput: true,
+	})
+	if failure, ok := errors.AsType[*processcapture.Failure](err); ok {
+		// The caller masks credentials in the combined output before display.
+		return failure.Stderr, failure.Err
+	}
+	return result.Stderr, err
 }
 
 // Runner executes configured pre-flight hooks.
@@ -217,12 +220,16 @@ func (r Runner) runPostgresDump(ctx context.Context, opts Options) (Result, erro
 	if !isPostgresDumpDialect(opts.Dialect) {
 		return Result{}, fmt.Errorf("%s pre-flight pg_dump hook requires a PostgreSQL-compatible dialect, got %s", opts.Direction, opts.Dialect)
 	}
+	target, extraEnv, err := postgresDumpTarget(opts.DatabaseURL)
+	if err != nil {
+		return Result{}, err
+	}
 	path, err := r.createDump(opts.PostgresDumpDir, ".dump", opts)
 	if err != nil {
 		return Result{}, err
 	}
 
-	args, extraEnv := postgresDumpCommand(opts.DatabaseURL, path)
+	args := []string{"--format=custom", "--file", path, "--no-password", target}
 	return r.runDump(ctx, opts, "pg_dump", path, args, extraEnv)
 }
 
@@ -418,20 +425,6 @@ func webhookOrigin(rawURL string) string {
 	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 }
 
-func stripSecretURLQuery(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return rawURL
-	}
-	if parsed.User != nil {
-		if _, ok := parsed.User.Password(); ok {
-			parsed.User = url.User(parsed.User.Username())
-		}
-	}
-	parsed.RawQuery = stripSecretQuery(parsed.Query()).Encode()
-	return parsed.String()
-}
-
 func redactSecretQuery(query url.Values) url.Values {
 	redacted := make(url.Values, len(query))
 	for key, values := range query {
@@ -444,17 +437,6 @@ func redactSecretQuery(query url.Values) url.Values {
 		redacted[key] = copied
 	}
 	return redacted
-}
-
-func stripSecretQuery(query url.Values) url.Values {
-	stripped := make(url.Values, len(query))
-	for key, values := range query {
-		kept := slices.DeleteFunc(slices.Clone(values), func(value string) bool { return secretmask.IsSecretParameter(key, value) })
-		if len(kept) > 0 {
-			stripped[key] = kept
-		}
-	}
-	return stripped
 }
 
 // redactedDatabaseURL reads the address from what the display shows, so that what
@@ -594,30 +576,82 @@ func mysqlDumpCommand(parsed atlasurl.MySQLURL, clientArgs []string, outputPath 
 	return args, env
 }
 
-func postgresDumpCommand(dbURL, outputPath string) (args, env []string) {
-	dumpURL := postgresDumpURL(dbURL)
-	parsed, err := url.Parse(dumpURL)
-	if err == nil && parsed.User != nil {
-		if password, ok := parsed.User.Password(); ok {
-			displayURL := *parsed
-			displayURL.User = url.User(parsed.User.Username())
-			dumpURL = displayURL.String()
-			env = append(env, "PGPASSWORD="+password)
+// pgx decodes URL escapes without interpreting a plus sign as a space.
+// A repeated parameter replaces the earlier value, including aliases.
+func postgresDumpQuery(raw string) (url.Values, error) {
+	query := make(url.Values)
+	for pair := range strings.SplitSeq(raw, "&") {
+		rawKey, rawValue, _ := strings.Cut(pair, "=")
+		key, keyErr := url.PathUnescape(rawKey)
+		value, valueErr := url.PathUnescape(rawValue)
+		if keyErr != nil || valueErr != nil {
+			return nil, errors.New("pg_dump pre-flight hook found an invalid escape in a connection parameter")
 		}
+		if key == "database" {
+			key = "dbname"
+		}
+		query.Set(key, value)
 	}
-	dumpURL = stripSecretURLQuery(dumpURL)
-	args = []string{"--format=custom", "--file", outputPath, dumpURL}
-	return args, env
+	return query, nil
 }
 
-func postgresDumpURL(dbURL string) string {
-	parsed, err := url.Parse(dbURL)
+func postgresDumpTarget(dbURL string) (string, []string, error) {
+	parsed, err := dburldisplay.ParseURL(dbURL)
 	if err != nil {
-		return dbURL
+		return "", nil, fmt.Errorf("pg_dump pre-flight hook: %w", err)
 	}
+	query, err := postgresDumpQuery(parsed.RawQuery)
+	if err != nil {
+		return "", nil, err
+	}
+	if query.Has("sslpassword") {
+		return "", nil, errors.New("pg_dump pre-flight hook cannot pass sslpassword securely")
+	}
+	var env []string
 	switch platform.NormalizeDialect(parsed.Scheme) {
 	case platform.CockroachDB, platform.YugabyteDB:
 		parsed.Scheme = platform.Postgres
 	}
-	return parsed.String()
+	password, hasPassword := parsed.User.Password()
+	if hasPassword {
+		parsed.User = url.User(parsed.User.Username())
+	}
+	if query.Has("password") {
+		password, hasPassword = query.Get("password"), true
+	}
+	if hasPassword {
+		env = append(env, "PGPASSWORD="+password)
+	}
+	// A full database dump does not need session settings or pool limits.
+	// libpq only accepts connection parameters, and reads + as a literal.
+	kept := make(url.Values)
+	// Keep paths that may expose credentials out of the process list.
+	for _, entry := range []struct{ parameter, variable string }{
+		{"passfile", "PGPASSFILE"}, {"sslcert", "PGSSLCERT"}, {"sslkey", "PGSSLKEY"},
+	} {
+		if val := query.Get(entry.parameter); val != "" && (entry.parameter == "passfile" || secretmask.IsSecretParameter(entry.parameter, val)) {
+			env = append(env, entry.variable+"="+val)
+		}
+	}
+	for key, values := range query {
+		if postgresDumpParameter(key) && !secretmask.IsSecretParameter(key, values[0]) {
+			kept.Set(key, values[0])
+		}
+	}
+	parsed.RawQuery = strings.ReplaceAll(kept.Encode(), "+", "%20")
+	parsed.Fragment = ""
+	return parsed.String(), env, nil
+}
+
+func postgresDumpParameter(key string) bool {
+	switch key {
+	case "host", "hostaddr", "port", "dbname", "user", "connect_timeout", "client_encoding", "options",
+		"application_name", "fallback_application_name", "keepalives", "keepalives_idle", "keepalives_interval",
+		"keepalives_count", "tcp_user_timeout", "sslmode", "sslcert", "sslkey", "sslrootcert", "sslcrl",
+		"sslcrldir", "sslsni", "ssl_min_protocol_version", "ssl_max_protocol_version", "sslnegotiation",
+		"sslcertmode", "channel_binding", "gssencmode", "krbsrvname", "gsslib", "service", "target_session_attrs",
+		"load_balance_hosts", "require_auth":
+		return true
+	}
+	return false
 }

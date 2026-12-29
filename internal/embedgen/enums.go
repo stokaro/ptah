@@ -14,7 +14,7 @@ package embedgen
 // VersionStrategies are the source-version strategies.
 func VersionStrategies() []VersionStrategy {
 	return []VersionStrategy{
-		VersionUnset, VersionMonotonic, VersionOutboxSequence, VersionUpdatedAt, VersionInputHash,
+		VersionUnset, VersionMonotonic, VersionUpdatedAt, VersionInputHash,
 	}
 }
 

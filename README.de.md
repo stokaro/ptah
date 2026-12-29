@@ -279,6 +279,7 @@ Die Datenbanklogos oben kennzeichnen ausschließlich die unterstützten
 Datenbankmotoren. Sie gehören ihren jeweiligen Eigentümern, die Ptah weder
 empfehlen noch sponsern. [NOTICE](NOTICE) nennt die Herkunft und Lizenz jeder Datei.
 
+[Melden Sie Sicherheitslücken vertraulich](SECURITY.md).
 Fragen und Ideen gehören in die
 [Discussions](https://github.com/stokaro/ptah/discussions), Fehlerberichte und
 Funktionswünsche in den [Issue-Tracker](https://github.com/stokaro/ptah/issues).

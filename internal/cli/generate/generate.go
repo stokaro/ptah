@@ -75,19 +75,9 @@ programs require --allow-external-schema.`,
 }
 
 // dialectUsage names every dialect --dialect takes.
-//
-// The list is discovered rather than written out. capability.DefaultDialects
-// returns the names capability.ForDialect has a preset for, which is the same
-// set engine/builtin builds a renderer for, so a dialect Ptah gains is named
-// here by the act of gaining a preset. internal/ddltx already treats that
-// function as the authority for "a dialect Ptah has".
-//
-// The written-out version was the alternative, and it is what this replaces: it
-// listed nine names and omitted oracle, which the flag accepted and rendered
-// real Oracle DDL for, from the day the dialect landed until it was measured.
 func dialectUsage() string {
 	return "Database dialect (" + strings.Join(capability.DefaultDialects(), ", ") + "). " +
-		"If empty, attempts the built-in review targets and emits output only if every target succeeds"
+		"If empty, attempts every built-in dialect and emits output only if every target succeeds"
 }
 
 func registerFlags(cmd *cobra.Command, opts *options) {
@@ -99,7 +89,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dialect, dialectFlag, "", dialectUsage())
 	serverversion.Register(flags, &opts.serverVersion)
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
-	flags.StringVar(&opts.configPath, dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
+	flags.StringVar(&opts.configPath, dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
 }
@@ -166,11 +156,7 @@ func generateCommand(cmd *cobra.Command, opts *options) error {
 	fmt.Fprintln(stderr, getDependencyInfo(result))
 	fmt.Fprintln(stderr)
 
-	// Determine which dialects to generate
-	dialects := []string{
-		"postgres", "mysql", "mariadb", "sqlite", "clickhouse",
-		"cockroachdb", "yugabytedb", "sqlserver",
-	}
+	dialects := capability.DefaultDialects()
 	if opts.dialect != "" {
 		dialects = []string{opts.dialect}
 	}

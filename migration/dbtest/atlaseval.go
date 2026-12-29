@@ -427,13 +427,50 @@ func atlasExpandCase(
 		if err != nil {
 			return nil, err
 		}
-		cases = append(cases, Case{
+		test := Case{
 			Name:     instance,
 			Steps:    body.steps,
 			Cleanup:  body.cleanup,
 			Skip:     skip,
 			Parallel: parallel,
-		})
+		}
+		if caseContext.options.devURL != "" && usesDevURLInSteps(block) {
+			test.Atlas = &AtlasBindings{}
+			test.Atlas.bindDev = func(url string) (*atlasCaseBody, error) {
+				opts := caseContext.options
+				opts.devURL = url
+				scope := atlasScope{filename: caseContext.filename, ctx: atlasEvalContext(caseContext.variables, instance, iteration, opts)}
+				return atlasTestSteps(block, scope, kind)
+			}
+		}
+		cases = append(cases, test)
 	}
 	return cases, nil
+}
+
+func usesDevURLInSteps(block *hclsyntax.Block) bool {
+	for _, step := range block.Body.Blocks {
+		for _, attr := range step.Body.Attributes {
+			for _, ref := range attr.Expr.Variables() {
+				if ref.RootName() != "self" {
+					continue
+				}
+				// A reference to the entire object can also read dev_url.
+				if len(ref) == 1 {
+					return true
+				}
+				field, ok := ref[1].(hcl.TraverseAttr)
+				if !ok || field.Name == "dev_url" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// AtlasBindings resolves an HCL case's step expressions after provisioning.
+// The loader captures the case name, iteration and variables for each case.
+type AtlasBindings struct {
+	bindDev func(string) (*atlasCaseBody, error)
 }

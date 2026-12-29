@@ -71,8 +71,9 @@ type Installer struct {
 	// BaseURL replaces https://github.com in every download address: a mirror
 	// that serves the GitHub release download layout,
 	// <base>/<owner>/<repo>/releases/download/<tag>/<asset>. A mirror cannot
-	// list releases, so Install requires a version when BaseURL is set. It
-	// changes where bytes come from and nothing about what is accepted.
+	// list releases, so Install requires a version when BaseURL is set.
+	// Trust the mirror to supply both the archive and its checksums.
+	// The checksums detect damage but cannot prove who published the archive.
 	BaseURL string
 	// APIURL is the GitHub REST API root releases are listed through. Empty
 	// selects [DefaultAPIURL].
@@ -364,7 +365,7 @@ func checkDigest(entry providercatalog.Entry, sums []byte, name, got string) err
 	}
 	if got != want {
 		return fail(entry, CodeChecksumMismatch, nil,
-			"%s has SHA-256 %s, but the release's %s lists %s; nothing was installed. A mirror cannot change what is accepted", name, got, providerrelease.ChecksumsName, want)
+			"%s has SHA-256 %s, but the release's %s lists %s; nothing was installed. Use a trusted mirror because it also supplies the checksums", name, got, providerrelease.ChecksumsName, want)
 	}
 	return nil
 }
@@ -429,7 +430,7 @@ func (i Installer) download(ctx context.Context, entry providercatalog.Entry, ad
 	}
 	if got := hex.EncodeToString(hash.Sum(nil)); got != wantDigest {
 		return fail(entry, CodeChecksumMismatch, nil,
-			"the archive %s from %s has SHA-256 %s, but the release's %s lists %s; nothing was extracted. A mirror cannot change what is accepted",
+			"the archive %s from %s has SHA-256 %s, but the release's %s lists %s; nothing was extracted. Use a trusted mirror because it also supplies the checksums",
 			name, address, got, providerrelease.ChecksumsName, wantDigest)
 	}
 	return nil

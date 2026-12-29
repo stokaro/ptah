@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"slices"
 	"strconv"
 	"strings"
@@ -778,10 +779,17 @@ func resolveActor(provided string) (string, ActorSource) {
 	if strings.TrimSpace(provided) != "" {
 		return strings.TrimSpace(provided), ActorProvided
 	}
-	for _, key := range []string{"USER", "USERNAME", "LOGNAME"} {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			return value, ActorProcessUser
+	// Read the effective account on Unix. A process can change its
+	// effective ID without changing either its login or its environment.
+	if uid := os.Geteuid(); uid >= 0 {
+		id := strconv.Itoa(uid)
+		if account, err := user.LookupId(id); err == nil && account.Username != "" {
+			return account.Username, ActorProcessUser
 		}
+		return id, ActorProcessUser
+	}
+	if account, err := user.Current(); err == nil && account.Username != "" {
+		return account.Username, ActorProcessUser
 	}
 	return "", ActorUnknown
 }

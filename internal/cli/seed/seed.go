@@ -5,6 +5,7 @@ package seed
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -56,6 +57,7 @@ service and records it in a ledger of its own instead of schema_seeds.`,
 				environments = append(seeder.DefaultProtectedEnvs(), protectedEnvs...)
 			}
 			return runSeed(cmd.Context(), runOptions{
+				out:               cmd.OutOrStdout(),
 				dbURL:             dbURL,
 				seedsDir:          seedsDir,
 				env:               env,
@@ -94,6 +96,7 @@ service and records it in a ledger of its own instead of schema_seeds.`,
 }
 
 type runOptions struct {
+	out               io.Writer
 	dbURL             string
 	seedsDir          string
 	env               string
@@ -131,7 +134,7 @@ func runSeed(ctx context.Context, opts runOptions) error {
 	}
 
 	if opts.verbose {
-		fmt.Printf("Connecting to database: %s\n", dburldisplay.Format(opts.dbURL))
+		fmt.Fprintf(opts.out, "Connecting to database: %s\n", dburldisplay.Format(opts.dbURL))
 	}
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
@@ -141,39 +144,48 @@ func runSeed(ctx context.Context, opts runOptions) error {
 	}
 	defer dbschema.CloseAndWarn(conn)
 
-	fmt.Println("=== SEED ===")
-	fmt.Printf("Database: %s\n", dburldisplay.Format(opts.dbURL))
-	fmt.Printf("Dialect: %s\n", conn.Info().Dialect)
-	fmt.Printf("Seeds directory: %s\n", opts.seedsDir)
-	fmt.Printf("Environment: %s\n", strings.TrimSpace(opts.env))
+	fmt.Fprintln(opts.out, "=== SEED ===")
+	fmt.Fprintf(opts.out, "Database: %s\n", dburldisplay.Format(opts.dbURL))
+	fmt.Fprintf(opts.out, "Dialect: %s\n", conn.Info().Dialect)
+	fmt.Fprintf(opts.out, "Seeds directory: %s\n", opts.seedsDir)
+	fmt.Fprintf(opts.out, "Environment: %s\n", strings.TrimSpace(opts.env))
 	if opts.force {
-		fmt.Println("Force: true")
+		fmt.Fprintln(opts.out, "Force: true")
 	}
 	if opts.idempotent {
-		fmt.Println("Idempotent: true")
+		fmt.Fprintln(opts.out, "Idempotent: true")
 	}
-	fmt.Println()
+	fmt.Fprintln(opts.out)
 
 	result, err := seeder.Apply(ctx, conn, os.DirFS(opts.seedsDir), seedOpts)
+	if result != nil {
+		fmt.Fprintf(opts.out, "Matching seeds: %d\n", result.Total)
+		fmt.Fprintf(opts.out, "Applied seeds: %d\n", len(result.Applied))
+		fmt.Fprintf(opts.out, "Skipped seeds: %d\n", len(result.Skipped))
+		if opts.verbose {
+			for _, seed := range result.Applied {
+				fmt.Fprintf(opts.out, "Applied: %s\n", seed.Path)
+			}
+			for _, seed := range result.Skipped {
+				fmt.Fprintf(opts.out, "Skipped: %s\n", seed.Path)
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("error applying seeds: %w", err)
 	}
-
-	fmt.Printf("Matching seeds: %d\n", result.Total)
-	fmt.Printf("Applied seeds: %d\n", len(result.Applied))
-	fmt.Printf("Skipped seeds: %d\n", len(result.Skipped))
-	if opts.verbose {
-		for _, seed := range result.Applied {
-			fmt.Printf("Applied: %s\n", seed.Path)
+	if result.Total == 0 {
+		available := strings.Join(result.AvailableEnvironments, ", ")
+		if available == "" {
+			available = "none"
 		}
-		for _, seed := range result.Skipped {
-			fmt.Printf("Skipped: %s\n", seed.Path)
-		}
+		fmt.Fprintf(opts.out, "warning: no seed file matches environment %q. Available environments: %s\n", result.Env, available)
+		return nil
 	}
 	if len(result.Applied) == 0 {
-		fmt.Println("Database seed data is already up to date.")
+		fmt.Fprintln(opts.out, "Database seed data is already up to date.")
 	} else {
-		fmt.Println("Seeds completed successfully.")
+		fmt.Fprintln(opts.out, "Seeds completed successfully.")
 	}
 	return nil
 }

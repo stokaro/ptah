@@ -10,6 +10,10 @@ import (
 // transport (#3755). Its identifier rules are MySQL's, for the reason given
 // there.
 func mariaDB() descriptor.Dialect {
+	statements := mysqlStatementGrammar()
+	statements.QualifiedSequenceNames = true
+	statements.SequenceNoCache = true
+	statements.SequenceJoinedNegatives = true
 	return descriptor.Dialect{
 		Name:              "mariadb",
 		VulnerabilityScan: "supported",
@@ -314,7 +318,7 @@ func mariaDB() descriptor.Dialect {
 				ChecksCapabilities: true,
 				ColumnGuards:       true,
 			},
-			Statements: mysqlStatementGrammar(),
+			Statements: statements,
 			Forms:      mariaDBStatementForms(),
 			Routines: descriptor.RoutineGrammar{
 				Body:                 descriptor.RoutineCompoundStatement,

@@ -11,6 +11,14 @@ import (
 	"ptah.run/internal/clirun"
 )
 
+// schemaSourceFile uses the source flag grammar of the binary under test.
+func schemaSourceFile(binary clirun.Target, path string) string {
+	if binary == clirun.Compat {
+		return compatSourceFile(path)
+	}
+	return "file://" + filepath.ToSlash(path)
+}
+
 // memoryApplyCase is a schema apply with the target and the dev database in
 // memory. urlFlag is the binary's spelling of the target flag.
 type memoryApplyCase struct {
@@ -26,7 +34,7 @@ type memoryApplyCase struct {
 func memoryApplyArgs(test memoryApplyCase, migrations string) []string {
 	return []string{
 		"schema", "apply", test.urlFlag, test.target, "--dev-url", test.dev,
-		"--to", "file://" + filepath.ToSlash(migrations), "--auto-approve",
+		"--to", schemaSourceFile(test.binary, migrations), "--auto-approve",
 	}
 }
 

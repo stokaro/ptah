@@ -3,6 +3,7 @@ package atlas_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -43,9 +44,10 @@ func newFlagValueFixture(c *qt.C) flagValueFixture {
 	c.Assert(err, qt.IsNil)
 	emptyPath := filepath.Join(root, "empty.db")
 	return flagValueFixture{
-		root:      root,
-		target:    filepath.Join(root, "target.db"),
-		schema:    "file://" + schema,
+		root:   root,
+		target: filepath.Join(root, "target.db"),
+		// Subtest names can put commas in the path. Pass one CSV field.
+		schema:    `"file://` + strings.ReplaceAll(filepath.ToSlash(schema), `"`, `""`) + `"`,
 		dir:       "file://" + dir,
 		devURL:    "sqlite://" + filepath.Join(root, "dev.db"),
 		targetDB:  "sqlite://" + filepath.Join(root, "target.db"),

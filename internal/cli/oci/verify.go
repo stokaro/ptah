@@ -48,6 +48,13 @@ passing a policy and passing an empty one are different mistakes:
       - org.opencontainers.image.revision
     require_signature: true
 
+signature_artifact_types replaces the default list of referrer types:
+    application/vnd.dev.cosign.artifact.sig.v1+json
+    application/vnd.cncf.notary.signature
+    application/vnd.dev.sigstore.bundle.v0.3+json
+A Sigstore bundle needs dev.sigstore.bundle.content=message-signature.
+Attestation bundles and standalone cosign 2 .sig tags do not count.
+
 Every requirement is evaluated rather than stopping at the first failure, so a
 pipeline being fixed gets the whole list instead of one violation per run.
 

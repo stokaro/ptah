@@ -85,20 +85,31 @@ fi
 # The action and the CLI ship independently. Check the installed binary
 # before generating files. Match flag declarations so --dir-format and
 # examples in the help text cannot select a directory flag.
-lint_dir_flag=""
-if [[ "${INPUT_LINT:-true}" == "true" ]]; then
-	if ! lint_help="$("$ptah_bin" migrations lint --help)"; then
-		echo "Could not read ptah migrations lint --help" >&2
+directory_flag() {
+	if ! help="$("$ptah_bin" migrations "$1" --help)"; then
+		echo "Could not read ptah migrations $1 --help" >&2
 		exit 2
 	fi
-	if grep -Eq '^[[:space:]]*--migrations-dir[[:space:]]+string([[:space:]]|$)' <<<"$lint_help"; then
-		lint_dir_flag=--migrations-dir
-	elif grep -Eq '^[[:space:]]*--dir[[:space:]]+string([[:space:]]|$)' <<<"$lint_help"; then
-		lint_dir_flag=--dir
+	if grep -Eq '^[[:space:]]*--migrations-dir[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --migrations-dir
+	elif grep -Eq '^[[:space:]]*--dir[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --dir
 	else
-		echo "ptah migrations lint requires a CLI with --migrations-dir or --dir" >&2
+		echo "ptah migrations $1 requires a CLI with --migrations-dir or --dir" >&2
 		exit 2
 	fi
+}
+
+lint_dir_flag=""
+validate_dir_flag=""
+hash_dir_flag=""
+migration_dir="${INPUT_MIGRATION_DIR:-migrations}"
+if [[ "${INPUT_LINT:-true}" == "true" ]]; then
+	lint_dir_flag="$(directory_flag lint)"
+fi
+if [[ "${INPUT_GENERATE:-false}" == "true" && ( -e "$migration_dir/ptah.sum" || -L "$migration_dir/ptah.sum" ) ]]; then
+	validate_dir_flag="$(directory_flag validate)"
+	hash_dir_flag="$(directory_flag hash)"
 fi
 
 set +e
@@ -112,12 +123,12 @@ fi
 "$ptah_bin" "${safety_args[@]}" >"$safety_path" 2>"$safety_error_path"
 safety_status="$?"
 
+generated_sum_path=""
 generate_status="0"
 generate_path=""
 generated_list_path="$output_dir/ptah-generated.txt"
 : >"$generated_list_path"
 if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
-	migration_dir="${INPUT_MIGRATION_DIR:-migrations}"
 	mkdir -p "$migration_dir"
 	# The directory is compared before and after rather than parsing the
 	# command's prose: the file names carry a timestamp the caller cannot
@@ -139,16 +150,31 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 		generate_args+=(--allow-value-rounding)
 	fi
 	generate_path="$output_dir/ptah-generate.txt"
-	"$ptah_bin" "${generate_args[@]}" >"$generate_path" 2>&1
-	generate_status="$?"
+	# Never authorize an unrelated edit by hashing a directory that failed validation.
+	: >"$generate_path"
+	if [[ -n "$validate_dir_flag" ]]; then
+		"$ptah_bin" migrations validate "$validate_dir_flag" "$migration_dir" >>"$generate_path" 2>&1
+		generate_status="$?"
+	fi
+	if [[ "$generate_status" == 0 ]]; then
+		"$ptah_bin" "${generate_args[@]}" >>"$generate_path" 2>&1
+		generate_status="$?"
+	fi
 	find "$migration_dir" -type f -name '*.sql' | LC_ALL=C sort >"$after"
 	comm -13 "$before" "$after" >"$generated_list_path"
 	rm -f "$before" "$after"
+	if [[ "$generate_status" == 0 && -n "$hash_dir_flag" && -s "$generated_list_path" ]]; then
+		"$ptah_bin" migrations hash "$hash_dir_flag" "$migration_dir" >>"$generate_path" 2>&1
+		generate_status="$?"
+		if [[ "$generate_status" == 0 ]]; then
+			generated_sum_path="$migration_dir/ptah.sum"
+		fi
+	fi
 fi
 
 lint_status="0"
 if [[ -n "$lint_dir_flag" ]]; then
-	lint_args=(migrations lint "$lint_dir_flag" "${INPUT_MIGRATION_DIR:-migrations}" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
+	lint_args=(migrations lint "$lint_dir_flag" "$migration_dir" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
 	if [[ -n "${INPUT_DIALECT:-}" ]]; then
 		lint_args+=(--dialect "$INPUT_DIALECT")
 	fi
@@ -197,6 +223,7 @@ NODE
 	printf 'destructive=%s\n' "$destructive"
 	printf 'generate-path=%s\n' "$generate_path"
 	printf 'generate-exit-code=%s\n' "$generate_status"
+	printf 'generated-sum-path=%s\n' "$generated_sum_path"
 	printf 'generated-list-path=%s\n' "$generated_list_path"
 	printf 'generated-count=%s\n' "$(wc -l <"$generated_list_path" | tr -d ' ')"
 } >>"$GITHUB_OUTPUT"

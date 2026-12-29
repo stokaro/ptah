@@ -58,6 +58,17 @@ func TestPlanUpIndexPreflight_HappyPath(t *testing.T) {
 			inspects: true,
 		},
 		{
+			name: "no name reuse",
+			body: "ALTER INDEX old_idx RENAME TO new_idx; DROP TABLE notes;",
+			want: []upIndexPreflightStep{upIndexPreflightSkip, upIndexPreflightSkip},
+		},
+		{
+			name:     "drop frees a name",
+			body:     "DROP TABLE notes; CREATE INDEX IF NOT EXISTS notes_body ON other (body);",
+			want:     []upIndexPreflightStep{upIndexPreflightInspect, upIndexPreflightInspect},
+			inspects: true,
+		},
+		{
 			name:     "a dropped index",
 			body:     "DROP INDEX IF EXISTS notes_body;",
 			want:     []upIndexPreflightStep{upIndexPreflightInspect},

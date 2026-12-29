@@ -161,14 +161,41 @@ func Store(opts Options) (credentials.Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Save records a detected helper in credsStore. A helper merely present
+	// on PATH must never block Docker credentials or an anonymous request.
+	reader, err := FileStore(opts)
+	if err != nil {
+		return nil, err
+	}
+	path, err := DefaultPath(opts)
+	if err != nil {
+		return nil, err
+	}
 	dockerStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("open Docker credential store: %w", err)
 	}
 	return chain{
-		read:  credentials.NewStoreWithFallbacks(environmentStore{opts: opts}, ptahStore, dockerStore),
+		read:  credentials.NewStoreWithFallbacks(environmentStore{opts: opts}, configuredReader{reader, path}, dockerStore),
 		write: ptahStore,
 	}, nil
+}
+
+type configuredReader struct {
+	credentials.Store
+	path string
+}
+
+func (r configuredReader) Get(ctx context.Context, address string) (auth.Credential, error) {
+	cred, err := r.Store.Get(ctx, address)
+	if err != nil {
+		if helper := configuredHelper(r.path, address); helper != "" {
+			return auth.EmptyCredential, fmt.Errorf(
+				"read %s with docker-credential-%s configured in %s: %w. Check the helper or remove its configuration and log in with %s=file",
+				address, helper, r.path, err, StoreEnv)
+		}
+	}
+	return cred, err
 }
 
 // chain reads from three places and writes to one.
@@ -310,7 +337,7 @@ func SecretEnvironmentNames() []string {
 	return []string{PasswordEnv, TokenEnv}
 }
 
-// FileStore opens Ptah's credential file WITHOUT consulting a platform helper.
+// FileStore honors configured helpers without detecting a new one.
 //
 // It exists as the fallback for [Save]: a container, a headless CI runner, or a
 // desktop session that cannot reach its own keychain will have a helper
@@ -363,7 +390,7 @@ func Save(ctx context.Context, opts Options, serverAddress string, cred auth.Cre
 	}
 	helperErr := native.Put(ctx, serverAddress, cred)
 	if helperErr == nil {
-		return Storage{Path: path, Plaintext: !usesHelper(path, serverAddress)}, nil
+		return Storage{Path: path, Plaintext: configuredHelper(path, serverAddress) == ""}, nil
 	}
 
 	file, err := FileStore(opts)
@@ -378,19 +405,20 @@ func Save(ctx context.Context, opts Options, serverAddress string, cred auth.Cre
 	return Storage{Path: path, Plaintext: true, HelperError: helperErr}, nil
 }
 
-// usesHelper reports whether the stored credential went to a helper rather than
-// into the file, read back from what was actually written.
-func usesHelper(path, serverAddress string) bool {
+func configuredHelper(path, serverAddress string) string {
 	raw, err := os.ReadFile(path) // #nosec G304 -- the path Save just wrote
 	if err != nil {
-		return false
+		return ""
 	}
 	var config struct {
 		CredsStore  string            `json:"credsStore"`
 		CredHelpers map[string]string `json:"credHelpers"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
-		return false
+		return ""
 	}
-	return config.CredHelpers[serverAddress] != "" || config.CredsStore != ""
+	if name := config.CredHelpers[serverAddress]; name != "" {
+		return name
+	}
+	return config.CredsStore
 }

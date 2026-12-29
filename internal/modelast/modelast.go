@@ -1248,6 +1248,16 @@ func FromFunctionFor(function schemamodel.Function, targetPlatform string) *ast.
 	return functionNode
 }
 
+// SequenceLeaf encodes a model name as one component for CREATE, ALTER
+// and DROP alike. Quoting it on a renderer that already treats Name as a
+// single component would make the quote characters part of the name.
+func SequenceLeaf(name, target string) string {
+	if describe(target).Grammar.Statements.QualifiedSequenceNames && strings.Contains(name, ".") {
+		return tableref.Canonical("", name)
+	}
+	return name
+}
+
 // FromSequence converts a schemamodel.Sequence into a CreateSequenceNode.
 //
 // The returned node faithfully carries every declared option, including OWNED
@@ -1935,6 +1945,7 @@ func appendPreTableStatements(
 	// A sequence may back a column DEFAULT. Its OWNED BY association is emitted
 	// later, after the referenced table and column exist.
 	for _, sequence := range database.Sequences {
+		sequence.Name = SequenceLeaf(sequence.Name, targetPlatform)
 		sequenceNode := FromSequence(sequence)
 		sequenceNode.OwnedBy = ""
 		if err := visit(sequenceNode); err != nil {

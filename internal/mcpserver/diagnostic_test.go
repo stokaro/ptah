@@ -91,11 +91,15 @@ func TestServer_CodesAReadThePolicyRefusesAsTheOperatorsToClear(t *testing.T) {
 // unreachableTargetConfig serves one database the operator named, at an address
 // nothing answers on.
 func unreachableTargetConfig(c *qt.C, class agentpolicy.DatabaseClass) mcpserver.Config {
+	return databaseTargetConfig(c, class, "postgres://nobody@127.0.0.1:1/none?sslmode=disable")
+}
+
+func databaseTargetConfig(c *qt.C, class agentpolicy.DatabaseClass, dbURL string) mcpserver.Config {
 	c.Helper()
 	policy, err := agentpolicy.Assemble()
 	c.Assert(err, qt.IsNil)
 	target, err := agenttarget.New(agenttarget.Config{
-		Name: "app", URL: "postgres://nobody@127.0.0.1:1/none?sslmode=disable", Class: class,
+		Name: "app", URL: dbURL, Class: class,
 	})
 	c.Assert(err, qt.IsNil)
 	set, err := agenttarget.NewSet(target)
@@ -222,4 +226,13 @@ func errorAnswer(c *qt.C, result *mcp.CallToolResult) map[string]any {
 	decoded := make(map[string]any)
 	c.Assert(json.Unmarshal(raw, &decoded), qt.IsNil)
 	return decoded
+}
+
+func TestServerRefusesRetryForInvalidDatabaseURL(t *testing.T) {
+	c := qt.New(t)
+	session := connect(c, databaseTargetConfig(c, agentpolicy.ClassEphemeral, "nosuch://h/x"), nil)
+	d := diagnosticOf(c, call(c, session, "read_database", make(map[string]any)))
+	c.Assert(d["code"], qt.Equals, "invalid_database_url")
+	c.Assert(d["actor"], qt.Equals, "operator")
+	c.Assert(d["retryable"], qt.IsFalse)
 }

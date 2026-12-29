@@ -93,13 +93,13 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 		}
 		return nil
 	}
-	r.w.WriteLinef("IF SCHEMA_ID(%s) IS NULL", escapeStringLiteral(node.Name))
-	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral("CREATE SCHEMA "+escapeIdentifier(node.Name)))
+	r.w.WriteLinef("IF SCHEMA_ID(%s) IS NULL", sqlserverexec.UnicodeLiteral(node.Name))
+	r.w.WriteLinef("    EXEC(%s);", sqlserverexec.UnicodeLiteral("CREATE SCHEMA "+escapeIdentifier(node.Name)))
 	if node.Comment != "" {
 		// A schema this statement finds keeps its comment, which adding a
 		// property would refuse; the comparison plans a change to it.
 		r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 3 AND major_id = SCHEMA_ID(%s) "+
-			"AND minor_id = 0 AND name = N%s)", escapeStringLiteral(node.Name), escapeStringLiteral(commentPropertyName))
+			"AND minor_id = 0 AND name = %s)", sqlserverexec.UnicodeLiteral(node.Name), sqlserverexec.UnicodeLiteral(commentPropertyName))
 		r.w.WriteLinef("    EXEC sp_addextendedproperty %s;", schemaCommentArguments(node.Name, node.Comment))
 	}
 	return nil
@@ -109,17 +109,17 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 // literals: @level0name is a sysname, so bracket quoting would address a schema
 // literally called `[app]`. A drop passes no comment.
 func schemaCommentArguments(schema, comment string) string {
-	arguments := []string{"@name = N" + escapeStringLiteral(commentPropertyName)}
+	arguments := []string{"@name = " + sqlserverexec.UnicodeLiteral(commentPropertyName)}
 	if comment != "" {
-		arguments = append(arguments, "@value = N"+escapeStringLiteral(comment))
+		arguments = append(arguments, "@value = "+sqlserverexec.UnicodeLiteral(comment))
 	}
-	arguments = append(arguments, "@level0type = N'SCHEMA'", "@level0name = N"+escapeStringLiteral(schema))
+	arguments = append(arguments, "@level0type = N'SCHEMA'", "@level0name = "+sqlserverexec.UnicodeLiteral(schema))
 	return strings.Join(arguments, ", ")
 }
 
 func (r *Renderer) renderCreateDatabase(node *ast.CreateDatabaseNode) error {
 	if node.IfNotExists {
-		r.w.WriteLinef("IF DB_ID(%s) IS NULL", escapeStringLiteral(node.Name))
+		r.w.WriteLinef("IF DB_ID(%s) IS NULL", sqlserverexec.UnicodeLiteral(node.Name))
 		r.w.WriteLinef("    CREATE DATABASE %s;", escapeIdentifier(node.Name))
 		return nil
 	}
@@ -239,7 +239,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		return unsupportedFeaturef("CREATE TABLE AS SELECT is not supported")
 	}
 	if node.IfNotExists {
-		r.w.WriteLinef("IF OBJECT_ID(%s, 'U') IS NULL", escapeStringLiteral(node.Name))
+		r.w.WriteLinef("IF OBJECT_ID(%s, 'U') IS NULL", sqlserverexec.UnicodeLiteral(node.Name))
 	}
 	r.w.WriteLinef("CREATE TABLE %s (", escapeQualifiedIdentifier(node.Name))
 
@@ -285,14 +285,14 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 // not carry it at all. A table the statement found keeps the comment it holds,
 // which adding a property would refuse; the comparison plans a change to it.
 func (r *Renderer) writeCreatedComments(node *ast.CreateTableNode) error {
-	object := "OBJECT_ID(" + escapeStringLiteral(node.Name) + ")"
+	object := "OBJECT_ID(" + sqlserverexec.UnicodeLiteral(node.Name) + ")"
 	write := func(column, comment, minor string) error {
 		if comment == "" {
 			return nil
 		}
 		if node.IfNotExists {
 			r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.extended_properties WHERE class = 1 AND major_id = %s "+
-				"AND minor_id = %s AND name = N%s)", object, minor, escapeStringLiteral(commentPropertyName))
+				"AND minor_id = %s AND name = %s)", object, minor, sqlserverexec.UnicodeLiteral(commentPropertyName))
 		}
 		return r.writeSetComment(node.Name, &ast.SetCommentOperation{Column: column, Comment: comment})
 	}
@@ -300,7 +300,7 @@ func (r *Renderer) writeCreatedComments(node *ast.CreateTableNode) error {
 		return err
 	}
 	for _, column := range node.Columns {
-		minor := "COLUMNPROPERTY(" + object + ", " + escapeStringLiteral(column.Name) + ", 'ColumnId')"
+		minor := "COLUMNPROPERTY(" + object + ", " + sqlserverexec.UnicodeLiteral(column.Name) + ", 'ColumnId')"
 		if err := write(column.Name, column.Comment, minor); err != nil {
 			return err
 		}
@@ -561,8 +561,8 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	}
 	if node.IfNotExists {
 		r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = %s AND object_id = OBJECT_ID(%s))",
-			escapeStringLiteral(node.Name),
-			escapeStringLiteral(node.Table),
+			sqlserverexec.UnicodeLiteral(node.Name),
+			sqlserverexec.UnicodeLiteral(node.Table),
 		)
 	}
 	parts := []string{"CREATE"}
@@ -733,7 +733,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	}
 	r.w.WriteLinef("IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
 		"ON sc.schema_id = sq.schema_id WHERE %s)", sequenceGuardCondition(node.Name, node.Schema))
-	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral(statement))
+	r.w.WriteLinef("    EXEC(%s);", sqlserverexec.UnicodeLiteral(statement))
 	return nil
 }
 
@@ -800,7 +800,7 @@ func (r *Renderer) renderForwardRestart(name string, start int64, options, kept 
 	r.w.WriteLinef("-- SQLSERVER: RESTART WITH moves the counter of sequence %s so that it issues %d next, "+
 		"unless the counter has reached %d.", name, start, start)
 	lines := []string{
-		fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N%s)", escapeStringLiteral(name)),
+		fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(%s)", sqlserverexec.UnicodeLiteral(name)),
 		fmt.Sprintf("    AND ((increment > 0 AND current_value >= %d) OR (increment < 0 AND current_value <= %d)))", start, start),
 		fmt.Sprintf("    ALTER SEQUENCE %s %s", name, strings.Join(options, " ")),
 	}
@@ -839,13 +839,20 @@ func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 
 // sequenceIdentifier renders a sequence's escaped, schema-qualified name.
 func sequenceIdentifier(name, schema string) string {
-	switch {
-	case strings.Contains(name, "."):
-		return escapeQualifiedIdentifier(name)
-	case schema == "":
-		return escapeIdentifier(name)
+	return sqlserverexec.QuoteQualifiedName(sequenceParts(name, schema))
+}
+
+// sequenceParts keeps a separately declared schema when a quoted leaf
+// contains a dot. The creation statement and its guard must name one object.
+func sequenceParts(name, schema string) []string {
+	parts := []string{name}
+	if strings.Contains(name, ".") {
+		parts = nameParts(name)
 	}
-	return escapeQualifiedIdentifier(tableref.Canonical(schema, name))
+	if len(parts) == 1 && schema != "" {
+		return []string{schema, parts[0]}
+	}
+	return parts
 }
 
 // sequenceGuardCondition is the existence guard's condition on the schema
@@ -858,18 +865,16 @@ func sequenceIdentifier(name, schema string) string {
 // default schema is app and skip creating app.s, or miss app.s and create it
 // twice, and for a name that carries app it would look for app.s in dbo.
 func sequenceGuardCondition(name, schema string) string {
-	if strings.Contains(name, ".") {
-		parts := nameParts(name)
-		schema, name = "", parts[len(parts)-1]
-		if len(parts) > 1 {
-			schema = parts[len(parts)-2]
-		}
+	parts := sequenceParts(name, schema)
+	name = parts[len(parts)-1]
+	if len(parts) > 1 {
+		schema = parts[len(parts)-2]
 	}
 	condition := "sq.schema_id = COALESCE(SCHEMA_ID(), 1)"
 	if strings.TrimSpace(schema) != "" {
-		condition = "sc.name = " + escapeStringLiteral(sequenceSchemaOrDefault(schema))
+		condition = "sc.name = " + sqlserverexec.UnicodeLiteral(sequenceSchemaOrDefault(schema))
 	}
-	return condition + " AND sq.name = " + escapeStringLiteral(name)
+	return condition + " AND sq.name = " + sqlserverexec.UnicodeLiteral(name)
 }
 
 // sequenceSchemaOrDefault names the schema an unqualified sequence lands in,
@@ -1962,10 +1967,6 @@ func terminateStatement(body string) string {
 	return trimmed + ";"
 }
 
-func escapeStringLiteral(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
-}
-
 // escapeIdentifier brackets one stored name. A bracket or quote character the
 // name holds is part of the name and is never removed.
 func escapeIdentifier(identifier string) string {
@@ -2122,9 +2123,9 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) er
 	// bracket quoting would address an object literally called `[docs]`.
 	// The address stops where the comment's owner stops. A drop passes no
 	// @value, which sp_dropextendedproperty refuses.
-	arguments := []string{"@name = N" + escapeStringLiteral(commentPropertyName)}
+	arguments := []string{"@name = " + sqlserverexec.UnicodeLiteral(commentPropertyName)}
 	if op.Comment != "" {
-		arguments = append(arguments, "@value = N"+escapeStringLiteral(op.Comment))
+		arguments = append(arguments, "@value = "+sqlserverexec.UnicodeLiteral(op.Comment))
 	}
 	for _, level := range []struct{ number, kind, name string }{
 		{"0", "SCHEMA", schemaName},
@@ -2134,7 +2135,7 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) er
 		if strings.TrimSpace(level.name) == "" {
 			break
 		}
-		arguments = append(arguments, "@level"+level.number+"type = N'"+level.kind+"'", "@level"+level.number+"name = N"+escapeStringLiteral(level.name))
+		arguments = append(arguments, "@level"+level.number+"type = N'"+level.kind+"'", "@level"+level.number+"name = "+sqlserverexec.UnicodeLiteral(level.name))
 	}
 	r.w.WriteLinef("EXEC %s %s;", procedure, strings.Join(arguments, ", "))
 	return nil

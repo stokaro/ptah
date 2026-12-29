@@ -393,6 +393,11 @@ The dialect comes from the server rather than from `--dialect`: a lineage traced
 against a live database is about that database, and a routine body is read by
 its own engine's parser.
 
+Use `--schemas` only with a live target. A URL from `--db-url` or
+`PTAH_DB_URL` conflicts with declared sources and their settings, including
+`--schema-file`, `--root-dir`, `--config` and `--dialect`. Unset the variable
+to trace files. Lineage uses no server version preset.
+
 `--schemas` narrows what is read, the same way it does for
 [`ptah db read`](../../reference/native-commands/). Everything below applies
 unchanged -- the resolvable shapes, the undecided list and the JSON document are

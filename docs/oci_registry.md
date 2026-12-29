@@ -65,6 +65,9 @@ file downloaded. It also reports how each referrer was discovered, which is the
 one fact the other verbs cannot show. See
 [Referrer discovery guarantees](#referrer-discovery-guarantees) for what the
 `durable-tag` value means for clients other than Ptah.
+`api` identifies the registry endpoint and `both` includes Ptah's durable
+tag as well. A fallback OCI index stored under a tag appears as `tag-schema`
+or `tag-schema+durable-tag`. Neither proves that the registry serves the API.
 
 On push, Ptah checks each file by digest and skips blobs the destination
 already holds. Retry an interrupted push with the same files to send only
@@ -140,6 +143,16 @@ than no gate.
 
 Place all policy settings in one YAML document. Each `signature_artifact_types`
 entry must be nonempty and requires `require_signature: true`.
+A nonempty list replaces the default referrer types.
+
+- `application/vnd.dev.cosign.artifact.sig.v1+json`
+- `application/vnd.cncf.notary.signature`
+- `application/vnd.dev.sigstore.bundle.v0.3+json`
+
+For the Sigstore bundle type, Ptah also requires the descriptor annotation
+`dev.sigstore.bundle.content=message-signature`. A DSSE attestation or
+a bundle without this annotation cannot satisfy the requirement. A standalone
+cosign 2 `sha256-<digest>.sig` tag is outside referrer discovery.
 
 Every requirement is evaluated rather than stopping at the first failure, so a
 pipeline being fixed gets the whole list instead of one violation per run.
@@ -470,6 +483,12 @@ Set `PTAH_OCI_REGISTRY` when a job talks to more than one registry, so a
 credential for one is not offered to the other.
 
 ### `docker login`
+
+Ptah detects platform helpers when saving credentials. Reads use only
+helpers configured in `credsStore` or `credHelpers`. If a configured helper
+fails, fix its configuration before retrying. To use file storage instead,
+remove that helper setting in Ptah's configuration and log in again with
+`PTAH_OCI_CREDENTIAL_STORE=file`.
 
 Docker's credential configuration is still read, credential helpers included,
 and `DOCKER_CONFIG` is still honored:

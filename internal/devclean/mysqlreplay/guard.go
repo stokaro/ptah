@@ -99,8 +99,7 @@ func validateMySQLStatement(dialect, database, stmt string, tokens []lexer.Token
 	if replay.UsesTemporaryObject(tokens) {
 		return replay.Refuse(dialect, "TEMP object")
 	}
-	if replay.ContainsIdentifier(tokens, "SONAME") ||
-		!scope.TrustedSQL && (replay.ContainsIdentifier(tokens, "OUTFILE") || replay.ContainsIdentifier(tokens, "DUMPFILE")) {
+	if externalFileOperation(tokens, scope) {
 		return replay.Refuse(dialect, "external file operation")
 	}
 	// Another database is the realm's own concern: on a server the run owns,
@@ -421,4 +420,17 @@ func namesUTF8(tokens []lexer.Token, at int) bool {
 		return false
 	}
 	return mysqlstored.UTF8CharacterSet(replay.NormalizedIdentifier(tokens[at]))
+}
+
+func externalFileOperation(tokens []lexer.Token, scope replay.Scope) bool {
+	for i, token := range tokens {
+		if isKeyword(token, "SONAME") && (isKeyword(tokens[0], "INSTALL", "UNINSTALL") ||
+			isKeyword(tokens[0], "CREATE") && replay.ContainsIdentifier(tokens[:i], "FUNCTION")) {
+			return true
+		}
+		if !scope.TrustedSQL && isKeyword(token, "INTO") && i+1 < len(tokens) && isKeyword(tokens[i+1], "OUTFILE", "DUMPFILE") {
+			return true
+		}
+	}
+	return false
 }

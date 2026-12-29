@@ -98,8 +98,11 @@ import (
 // Case is a single declarative migration test: a named, ordered list of steps
 // executed against the test database.
 type Case struct {
-	Name  string `yaml:"name"`
-	Steps []Step `yaml:"steps"`
+	// Atlas holds expressions that read the isolated case database URL.
+	// The HCL loader supplies it. Other callers can leave it nil.
+	Atlas *AtlasBindings `yaml:"-" json:"-"`
+	Name  string         `yaml:"name"`
+	Steps []Step         `yaml:"steps"`
 	// Cleanup runs after the case body, always: after it passes, after a step
 	// fails, and after the run is canceled. The steps run in REVERSE written
 	// order, so a cleanup written beside the setup it undoes reads the way a

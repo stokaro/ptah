@@ -10,7 +10,7 @@ ptah_schema_columns{dialect="sqlite"} 11
 # HELP ptah_schema_indexes Indexes.
 # TYPE ptah_schema_indexes gauge
 ptah_schema_indexes{dialect="sqlite"} 2
-# HELP ptah_schema_constraints Table-level constraints.
+# HELP ptah_schema_constraints Constraints the engine reports as separate table constraints, excluding keys modeled only on columns or indexes.
 # TYPE ptah_schema_constraints gauge
 ptah_schema_constraints{dialect="sqlite"} 0
 # HELP ptah_schema_enums Enum types.
@@ -37,9 +37,6 @@ ptah_schema_materialized_views{dialect="sqlite"} 0
 # HELP ptah_schema_triggers Triggers.
 # TYPE ptah_schema_triggers gauge
 ptah_schema_triggers{dialect="sqlite"} 0
-# HELP ptah_schema_rls_policies Row-level security policies.
-# TYPE ptah_schema_rls_policies gauge
-ptah_schema_rls_policies{dialect="sqlite"} 0
 # HELP ptah_schema_roles Roles.
 # TYPE ptah_schema_roles gauge
 ptah_schema_roles{dialect="sqlite"} 0

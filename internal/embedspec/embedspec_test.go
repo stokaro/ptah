@@ -141,6 +141,18 @@ func TestParse_RefusesAnEnumeratedValueThisBuildDoesNotAct(t *testing.T) {
 		want     string
 	}{
 		{
+			name:     "updated_at without a version field",
+			document: strings.Replace(complete, "  version_field: updated_at\n", "", 1),
+			want:     `.*source.version_field.*`,
+		}, {
+			name:     "monotonic without a version field",
+			document: strings.Replace(complete, "  version_strategy: updated_at\n  version_field: updated_at", "  version_strategy: monotonic", 1),
+			want:     `.*source.version_field.*`,
+		}, {
+			name:     "outbox sequence cannot order writes",
+			document: strings.Replace(complete, "  version_strategy: updated_at\n  version_field: updated_at", "  version_strategy: outbox_sequence", 1),
+			want:     `.*source.version_strategy.*outbox_sequence.*`,
+		}, {
 			name: "a null policy", document: withField("null_policy: interpolate"),
 			want: `spec.yaml: preprocessing.null_policy "interpolate" is not one this build acts ` +
 				`on; it has empty, skip, refuse`,

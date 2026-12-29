@@ -196,6 +196,7 @@ func TestPostgresDumpUsesCustomFormatAndStableFilename(t *testing.T) {
 		"--format=custom",
 		"--file",
 		results[0].Artifact,
+		"--no-password",
 		"postgres://app@db/prod",
 	})
 	c.Assert(strings.Join(runner.calls[0].Args, " "), qt.Not(qt.Contains), "pg-pass")
@@ -295,47 +296,31 @@ func TestMySQLDumpAcceptsURLWithoutUserInfo(t *testing.T) {
 func TestPostgresDumpNormalizesPostgresWireSchemes(t *testing.T) {
 	c := qt.New(t)
 
-	args, env := postgresDumpCommand("cockroachdb://app:pw@db.internal:26257/defaultdb?sslmode=disable", "/tmp/pre.dump")
-	c.Assert(args, qt.DeepEquals, []string{
-		"--format=custom",
-		"--file",
-		"/tmp/pre.dump",
-		"postgres://app@db.internal:26257/defaultdb?sslmode=disable",
-	})
+	target, env, err := postgresDumpTarget("cockroachdb://app:pw@db.internal:26257/defaultdb?sslmode=disable")
+	c.Assert(err, qt.IsNil)
+	c.Assert(target, qt.Equals, "postgres://app@db.internal:26257/defaultdb?sslmode=disable")
 	c.Assert(env, qt.DeepEquals, []string{"PGPASSWORD=pw"})
 
-	args, env = postgresDumpCommand("yugabytedb://yugabyte:pw@db.internal:5433/yugabyte", "/tmp/pre.dump")
-	c.Assert(args[3], qt.Equals, "postgres://yugabyte@db.internal:5433/yugabyte")
+	target, env, err = postgresDumpTarget("yugabytedb://yugabyte:pw@db.internal:5433/yugabyte")
+	c.Assert(err, qt.IsNil)
+	c.Assert(target, qt.Equals, "postgres://yugabyte@db.internal:5433/yugabyte")
 	c.Assert(env, qt.DeepEquals, []string{"PGPASSWORD=pw"})
 }
 
 func TestPostgresDumpStripsSecretQueryParamsFromArgs(t *testing.T) {
 	c := qt.New(t)
-
-	args, env := postgresDumpCommand(
-		"postgres://app:pg-pass@db.internal/prod?sslmode=require&sslpassword=query-secret&token=api-token",
-		"/tmp/pre.dump",
-	)
-
-	c.Assert(args, qt.DeepEquals, []string{
-		"--format=custom",
-		"--file",
-		"/tmp/pre.dump",
-		"postgres://app@db.internal/prod?sslmode=require",
-	})
-	c.Assert(strings.Join(args, " "), qt.Not(qt.Contains), "query-secret")
-	c.Assert(strings.Join(args, " "), qt.Not(qt.Contains), "api-token")
+	target, env, err := postgresDumpTarget(
+		"postgres://" + url.UserPassword("app", "pg-pass").String() + "@db.internal/prod?sslmode=require&token=api-token")
+	c.Assert(err, qt.IsNil)
+	c.Assert(target, qt.Equals, "postgres://app@db.internal/prod?sslmode=require")
 	c.Assert(env, qt.DeepEquals, []string{"PGPASSWORD=pg-pass"})
 }
 
-// A flag whose name holds a secret word holds no secret, so pg_dump keeps it
-// while the secret beside it is taken out.
 func TestPostgresDumpKeepsAFlagNamedForAKey(t *testing.T) {
 	c := qt.New(t)
-
-	args, _ := postgresDumpCommand("postgres://app@db.internal/prod?sslkey=0&token=api-token", "/tmp/pre.dump")
-
-	c.Assert(args[3], qt.Equals, "postgres://app@db.internal/prod?sslkey=0")
+	target, _, err := postgresDumpTarget("postgres://app@db.internal/prod?sslkey=0&token=api-token")
+	c.Assert(err, qt.IsNil)
+	c.Assert(target, qt.Equals, "postgres://app@db.internal/prod?sslkey=0")
 }
 
 func TestWebhookPostsMetadataAndRequiresHTTP200(t *testing.T) {
@@ -467,4 +452,63 @@ func TestDefaultHTTPClientDoesNotFollowRedirects(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `up pre-flight webhook failed: expected HTTP 200, got 302`)
 	c.Assert(requests, qt.Equals, 1)
+}
+
+func TestPostgresDumpUsesConnectionCredentialsAndLibpqParameters(t *testing.T) {
+	c := qt.New(t)
+	runner := &fakeCommandRunner{}
+	dir := t.TempDir()
+	results, err := (Runner{CommandRunner: runner}).Execute(t.Context(), Options{
+		Dialect: "postgres", PostgresDumpDir: dir,
+		DatabaseURL: "postgres://" + url.UserPassword("app", "wrong").String() + "@db/prod?password=p%2Bq&pool_max_conns=4&search_path=app&statement_timeout=5&options=-c%20statement_timeout%3D0&sslmode=require",
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(runner.calls, qt.HasLen, 1)
+	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{
+		"--format=custom", "--file", results[0].Artifact, "--no-password",
+		"postgres://app@db/prod?options=-c%20statement_timeout%3D0&sslmode=require",
+	})
+	c.Assert(runner.calls[0].Env, qt.DeepEquals, []string{"PGPASSWORD=p+q"})
+}
+
+func TestPostgresDumpRefusesKeyPassphrase(t *testing.T) {
+	c := qt.New(t)
+	runner := &fakeCommandRunner{}
+	_, err := (Runner{CommandRunner: runner}).Execute(t.Context(), Options{
+		Dialect: "postgres", PostgresDumpDir: t.TempDir(),
+		DatabaseURL: "postgres://db/prod?sslpassword=private",
+	})
+	c.Assert(err, qt.ErrorMatches, "pg_dump pre-flight hook cannot pass sslpassword securely")
+	c.Assert(runner.calls, qt.HasLen, 0)
+}
+
+func TestPostgresDumpQueryCredentials(t *testing.T) {
+	c := qt.New(t)
+	target, env, err := postgresDumpTarget(
+		"postgres://db?database=app&user=alice&password=test&sslkey=key.pem&sslcert=cert.pem&passfile=pgpass")
+	c.Assert(err, qt.IsNil)
+	c.Assert(target, qt.Equals, "postgres://db?dbname=app&user=alice")
+	c.Assert(env, qt.DeepEquals, []string{"PGPASSWORD=test", "PGPASSFILE=pgpass", "PGSSLCERT=cert.pem", "PGSSLKEY=key.pem"})
+}
+
+func TestPostgresDumpUsesLastParameterAndLiteralPlus(t *testing.T) {
+	for _, query := range []string{
+		"password=p+q&options=-c%20application_name%3Da+b&dbname=old&dbname=live",
+		"password=first&password=p%2Bq&options=old&options=-c%20application_name%3Da%2Bb&dbname=old&database=live",
+		"password=p+q&options=-c%20application_name%3Da+b&database=old&db%6Eame=live",
+	} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			target, env, err := postgresDumpTarget("postgres://app@db/prod?" + query)
+			c.Assert(err, qt.IsNil)
+			c.Assert(target, qt.Equals, "postgres://app@db/prod?dbname=live&options=-c%20application_name%3Da%2Bb")
+			c.Assert(env, qt.DeepEquals, []string{"PGPASSWORD=p+q"})
+		})
+	}
+}
+
+func TestPostgresDumpRejectsInvalidEscape(t *testing.T) {
+	c := qt.New(t)
+	_, _, err := postgresDumpTarget("postgres://db/prod?password=secret%xx")
+	c.Assert(err, qt.ErrorMatches, "pg_dump pre-flight hook found an invalid escape in a connection parameter")
 }

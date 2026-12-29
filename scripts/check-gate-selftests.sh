@@ -457,7 +457,6 @@ done
 
 uncovered=(
 	"check-coverage.sh	runs the whole test suite; minutes per fixture"
-	"check-public-api-released.sh	resolves the published module over the network"
 	"check-documented-install.sh	installs the published module with go install, over the network"
 	"check-api-export-acceptance.sh	needs a built binary the throwaway worktree has none of"
 	"check-hcl-export-acceptance.sh	the same"

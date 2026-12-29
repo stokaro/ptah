@@ -94,8 +94,11 @@ Explicit flags outrank environment variables and config files.
 
 **Resolve**
 
-Correct the URL or the configuration source that should own it. A SQLite file
-URL needs an absolute path:
+Correct the URL or the configuration source that should own it. For SQLite,
+`sqlite://app.db` resolves from the working directory. Opening a missing
+file can create an empty database. If a read succeeds but shows no objects,
+check the directory and file name. Use an absolute path to select one file
+from any directory.
 
 ```bash
 ptah db read --db-url sqlite:////tmp/app.db
@@ -225,11 +228,20 @@ object the provider cannot remove; the refusal names the object.
 
 **What it leaves behind**
 
-SQLite keeps Ptah's revision table. Everything else in the database goes, so
-`ptah migrations status` afterwards still reports the old version and
-`ptah migrations up` finds nothing pending against an emptied database. Put the
-recorded history back in step with
-[`ptah migrations baseline`](../../versioned/maintain-history/).
+SQLite keeps Ptah's bookkeeping tables, including the migration and seed
+history. After `db drop-all`, `migrations up` can find nothing pending
+even when all application tables are gone. On a disposable database, first
+confirm that the application tables are absent and that the URL names the
+intended file. Clear the applied migration records and replay the directory.
+
+```bash
+ptah migrations set --db-url sqlite://app.db --migrations-dir ./migrations --version 0
+ptah migrations up --db-url sqlite://app.db --migrations-dir ./migrations
+```
+
+A baseline marks migrations as applied, so it cannot restore missing tables.
+If `schema_seeds` still lists the seeds, review the seed scripts and use
+`ptah seed --force` with your usual arguments to repopulate empty tables.
 
 **Not for a shared database**
 

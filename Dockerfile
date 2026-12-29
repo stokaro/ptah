@@ -5,7 +5,7 @@ FROM alpine:3.25
 # root. TARGETPLATFORM is set by buildx for the platform being built.
 ARG TARGETPLATFORM
 
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates git
 
 COPY LICENSE /usr/share/licenses/ptah/LICENSE
 

@@ -84,14 +84,9 @@ func sqlServer() descriptor.Dialect {
 
 		// T-SQL has no LIMIT. It accepts OFFSET and FETCH, and only after an
 		// ORDER BY, so a row limit the caller ordered by nothing gets `ORDER
-		// BY (SELECT NULL)`, its spelling of "no particular order"
+		// BY (SELECT NULL)`, or `ORDER BY 1` for DISTINCT
 		// (stokaro/ptah#941). GO ends a batch in sqlcmd and SSMS.
-		Query: descriptor.Query{
-			OffsetFetch:  true,
-			FetchOrderBy: "(SELECT NULL)",
-			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
-				"a different statement with its own source, join condition and match clauses",
-		},
+		Query:   sqlServerQuery(),
 		Scripts: descriptor.Scripts{BatchSeparator: "GO", ClientDelimiters: true, Bodies: descriptor.BodiesTransactSQL},
 
 		// Migrations: what the migrator reads.
@@ -99,15 +94,7 @@ func sqlServer() descriptor.Dialect {
 		RevisionTable:   sqlServerRevisionTable(),
 		// Measured on SQL Server 2025: the table keeps its row in the schema
 		// it moves to, and OBJECT_ID of the old name is NULL.
-		Schemas: descriptor.Schemas{
-			MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}",
-			// Measured on SQL Server 2025: REFERENCES u from a table of s1,
-			// written on the column or as a table constraint, references
-			// dbo.u, the user's default schema, beside a table s1.u, and for
-			// a user whose default schema app holds no u it references dbo.u
-			// too.
-			BareReferenceInSessionSchema: true,
-		},
+		Schemas: sqlServerSchemas(),
 
 		// SQL Server refuses to convert a varchar literal to varbinary, so a
 		// binary value is a 0x constant. The reader marks only IDENTITY
@@ -401,6 +388,7 @@ END`,
 		// IDENTITY property, which is how `db read` describes one.
 		Grammar: descriptor.Grammar{
 			Columns: descriptor.ColumnGrammar{
+				MaxLength:               true,
 				IdentityProperty:        true,
 				CurrentTimestampNiladic: true,
 				// Measured on SQL Server 2025: each is a default written bare,
@@ -454,8 +442,9 @@ END`,
 			// hides the body every read compares: OBJECT_DEFINITION answers
 			// NULL for such a view. It is refused.
 			Statements: descriptor.StatementGrammar{
-				UseSwitchesDatabase: true, DatabaseNames: true,
-				ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"},
+				UseSwitchesDatabase: true, DatabaseNames: true, SequenceNoCacheWords: true,
+				QualifiedSequenceNames: true,
+				ViewAttributes:         []string{"SCHEMABINDING", "VIEW_METADATA"},
 			},
 			Forms: sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
@@ -476,7 +465,7 @@ END`,
 
 		// Migrations: the engine's reading decides a migration file's
 		// directives when its dialect is unknown.
-		Migration: descriptor.Migration{DirectivesWithoutDialect: true},
+		Migration: sqlServerMigration(),
 
 		// Reach: the constructs of SQL Server that reach outside the
 		// database, which a scan refuses on every engine.
@@ -503,6 +492,16 @@ END`,
 			"EXEC @granted = sys.sp_getapplock @Resource = N'ptah value scan', @LockMode = N'Exclusive', @LockOwner = N'Transaction'; " +
 			"IF @granted < 0 THROW 51000, N'the value scan lock was not granted', 1; " +
 			"SELECT TOP (1) 1 FROM {table} WITH (TABLOCK, HOLDLOCK)"},
+	}
+}
+
+func sqlServerQuery() descriptor.Query {
+	return descriptor.Query{
+		OffsetFetch:      true,
+		FetchOrderBy:     "(SELECT NULL)",
+		WithBeforeInsert: true,
+		UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
+			"a different statement with its own source, join condition and match clauses",
 	}
 }
 
@@ -647,5 +646,27 @@ END`,
 		VersionLiteral: "national",
 		DerivedTableAs: " AS",
 		JSONAsText:     true,
+	}
+}
+
+func sqlServerSchemas() descriptor.Schemas {
+	return descriptor.Schemas{
+		Selection: descriptor.SchemaSelectionMode,
+		MoveTable: "ALTER SCHEMA {schema} TRANSFER {table}",
+		// Measured on SQL Server 2025: REFERENCES u from a table of s1,
+		// written on the column or as a table constraint, references
+		// dbo.u, the user's default schema, beside a table s1.u, and for
+		// a user whose default schema app holds no u it references dbo.u
+		// too.
+		BareReferenceInSessionSchema: true,
+	}
+}
+
+func sqlServerMigration() descriptor.Migration {
+	return descriptor.Migration{
+		DirectivesWithoutDialect: true,
+		RefusedInTransaction: []descriptor.TransactionRefusal{
+			{Statement: "ALTER DATABASE", StartsWith: []string{"ALTER", "DATABASE"}},
+		},
 	}
 }

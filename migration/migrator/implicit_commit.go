@@ -338,7 +338,7 @@ func mysqlUnwitnessedStateChange(tokens []lexer.Token) bool {
 	}
 
 	assignmentStart := true
-	for _, token := range tokens[1:] {
+	for i, token := range tokens[1:] {
 		if token.Value == "," {
 			assignmentStart = true
 			continue
@@ -347,6 +347,11 @@ func mysqlUnwitnessedStateChange(tokens []lexer.Token) bool {
 			continue
 		}
 		assignmentStart = false
+		// In SET @name the name belongs to a user variable. @@global
+		// still names server state.
+		if tokens[i].Value == "@" && (i == 0 || tokens[i-1].Value != "@") {
+			continue
+		}
 		if matchesAnyKeyword(
 			token,
 			"GLOBAL",

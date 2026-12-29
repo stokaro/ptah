@@ -1,6 +1,7 @@
 package schema_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -238,4 +239,41 @@ func TestSchemaApplyPromptRatesTheEditedText(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(stdout, qt.Contains, "Plan rating: destructive\n")
 	c.Assert(stdout, qt.Contains, "Statement 2 of 2, destructive: DROP TABLE removes the table and all rows\n  DROP TABLE users\n")
+}
+
+func TestSavedPlanRefusesPlanningFlags(t *testing.T) {
+	for _, arg := range []string{
+		"--to=x", "--root-dir=x", "--schema-file=x", "--dev-url=x",
+		"--exclude=x", "--ignore-extension=x", "--edit", "--schemas=x", "--include=x", "--protected-table=x",
+		"--allow-value-rounding", "--allow-table-rebuild", "--recreate-moved-tables", "--skip-check-scan", "--rotate-secret=a/b", "--var=x=1",
+	} {
+		t.Run(arg, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runSchema("", "apply", "--plan", "ignored.plan.json", "--db-url", "sqlite://dev?mode=memory", arg)
+			c.Assert(err, qt.ErrorMatches, `.*--plan cannot be combined with --.*`)
+		})
+	}
+}
+
+func TestSchemaApplyRefusesEmptyEdit(t *testing.T) {
+	testutils.SkipWithoutPOSIXShell(t)
+	for name, text := range map[string]string{"empty": "", "comments": "-- no changes\n/* empty */"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newPromptFixture(c)
+			editor := filepath.Join(t.TempDir(), "editor.sh")
+			c.Assert(os.WriteFile(editor, []byte("#!/bin/sh\nprintf '%s' '"+text+"' > \"$1\"\n"), 0o700), qt.IsNil) // #nosec G306 -- the fixture is an executable editor
+			c.Setenv("VISUAL", "")
+			c.Setenv("EDITOR", editor)
+			out, _, err := runSchemaStreamsWithInput("", "apply", "--db-url", f.dbURL, "--schema-file", f.adding, "--edit", "--auto-approve")
+			c.Assert(err, qt.ErrorMatches, `.*edited plan contains no SQL statement.*`)
+			c.Assert(out, qt.Not(qt.Contains), "Auto-approval")
+			db, err := sql.Open("sqlite", f.dbPath)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { _ = db.Close() })
+			var count int
+			c.Assert(db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name IN ('orders','ptah_schema_apply_log')").Scan(&count), qt.IsNil)
+			c.Assert(count, qt.Equals, 0)
+		})
+	}
 }

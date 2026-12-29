@@ -20,7 +20,8 @@ func TestReaderTableOptions(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { _ = db.Close() })
 
-	_, err = db.ExecContext(ctx, `CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL) WITHOUT ROWID, STRICT`)
+	_, err = db.ExecContext(ctx, `CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL) WITHOUT /* storage */
+ ROWID, STRICT`)
 	c.Assert(err, qt.IsNil)
 
 	schema, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(ctx)

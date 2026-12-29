@@ -50,6 +50,11 @@ any other part that repeats it, such as the database name, the port or the
 user. The URL keeps its fields: with the password `46741` and the port
 `46741`, `{{ .Env.URL.Host }}` prints `127.0.0.1:xxxxx`.
 
+If `--from` or `--to` mixes source kinds, the error shows both sources with
+URL passwords and sensitive query values masked. Quote a URL that contains
+a comma as one CSV field, such as `--to '"postgres://host/db?search_path=a,b"'`
+in a POSIX shell.
+
 Redaction protects the recognized URL fields. A template can still print any
 other data the command intentionally exposes, so review custom formats before
 using them in shared CI logs.

@@ -75,7 +75,8 @@ func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table mi
 	var count int
 	if err := q.QueryRowContext(
 		ctx,
-		`SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = ?`,
+		`SELECT count() FROM system.columns WHERE database = ? AND table = ? AND name = ?`,
+		table.ConfiguredOrConnectionSchema(),
 		table.Name,
 		column,
 	).Scan(&count); err != nil {

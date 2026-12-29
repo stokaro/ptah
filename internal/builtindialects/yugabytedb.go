@@ -256,6 +256,7 @@ func yugabyteDB() descriptor.Dialect {
 		// LANGUAGE is read as PL/pgSQL.
 		Grammar: descriptor.Grammar{
 			Columns: descriptor.ColumnGrammar{
+				RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 				CurrentTimeKeywords:  true,
 				StoredStringDefaults: true,
 				ArrayConstructors:    true,

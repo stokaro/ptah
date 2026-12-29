@@ -93,6 +93,8 @@ type AtlasLoadOptions struct {
 	// default resolves the env's `atlas://` migration directory against the
 	// storage they name.
 	IgnoreRepoStorage bool
+	// StrictSensitiveMode requires Atlas CE expression evaluation for ALLOW.
+	StrictSensitiveMode bool
 	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
 	// `oci://`, `s3://`, `gs://` or `azureblob://` location, in the pinned
 	// community binary's own words, when a command opens the directory. That
@@ -304,6 +306,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
+	p.strictSensitiveMode = opts.StrictSensitiveMode
 	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
 	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
@@ -400,6 +403,7 @@ type atlasParser struct {
 	ignoreDockerBlocks bool
 	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
 	ignoreRepoStorage         bool
+	strictSensitiveMode       bool
 	ignoreVersionedExtensions bool
 	// rejectArtifactMigrationDir is
 	// [AtlasLoadOptions.RejectArtifactMigrationDir].
@@ -885,6 +889,12 @@ func enforcedByCE(scope, name string) bool {
 // scope is the dotted path of the enclosing body, used to keep names CE really
 // enforces out of the tolerance -- see ceEnforcedConstructs.
 func (p atlasParser) tolerateUnknownAttr(scope, name string, attr *hclsyntax.Attribute) error {
+	// The mode parser has validated the enum. Atlas CE evaluates a bare
+	// ALLOW as an undeclared variable, which strict mode retains.
+	if scope == "env.schema.mode" && name == "sensitive" && !p.strictSensitiveMode {
+		p.noteIgnored("attribute", name, ignoredConstructPath(scope, name), attr.NameRange, cty.StringVal("ALLOW"))
+		return nil
+	}
 	if err := rejectEnforcedConstruct(scope, name, attr.NameRange); err != nil {
 		return err
 	}

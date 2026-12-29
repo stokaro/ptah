@@ -590,3 +590,21 @@ func TestPostgresSearchPathReplayState(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexNamesFreedBeforeConditionalCreate(t *testing.T) {
+	for _, test := range []struct {
+		sql  string
+		want []migratorext.IndexRef
+	}{
+		{`ALTER INDEX "App".i RENAME TO i_old`, []migratorext.IndexRef{{Schema: "App", Name: "i", Renamed: true}}},
+		{"DROP TABLE app.t", []migratorext.IndexRef{{Schema: "app", Table: "t"}}},
+		{"ALTER TABLE ONLY t DROP COLUMN IF EXISTS a", []migratorext.IndexRef{{Table: "t", DroppedColumn: "a"}}},
+		{"ALTER TABLE t RENAME COLUMN a TO b", nil},
+		{"ALTER INDEX i SET (fillfactor=75)", nil},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(postgresIndexGuard.Drops(test.sql), qt.DeepEquals, test.want)
+		})
+	}
+}
