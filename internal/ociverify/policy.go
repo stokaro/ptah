@@ -58,6 +58,7 @@ type Policy struct {
 // attach. They are defaults rather than a closed set: a policy naming its own
 // replaces them, because which tool signs is the operator's decision.
 var DefaultSignatureArtifactTypes = []string{
+	sigstoreBundle,
 	"application/vnd.dev.cosign.artifact.sig.v1+json",
 	"application/vnd.cncf.notary.signature",
 }

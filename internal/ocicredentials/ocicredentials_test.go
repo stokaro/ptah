@@ -414,3 +414,34 @@ func TestStore_RefusesUnknownCredentialStore(t *testing.T) {
 	_, err := ocicredentials.Store(ocicredentials.Options{})
 	c.Assert(err, qt.ErrorMatches, ".*PTAH_OCI_CREDENTIAL_STORE.*file.*")
 }
+
+func TestStoreReadsOnlyConfiguredHelpers(t *testing.T) {
+	c := qt.New(t)
+	home := t.TempDir()
+	t.Setenv("PATH", home)
+	t.Setenv("DOCKER_CONFIG", home)
+	const address = "registry.example.com"
+	for _, helper := range []string{"secretservice", "pass", "osxkeychain", "broken"} {
+		c.Assert(os.WriteFile(filepath.Join(home, "docker-credential-"+helper), []byte("#!/bin/sh\nexit 1\n"), 0o700), qt.IsNil)
+	}
+	docker := []byte(`{"auths":{"registry.example.com":{"auth":"dXNlcjpwYXNz"}}}`)
+	c.Assert(os.WriteFile(filepath.Join(home, "config.json"), docker, 0o600), qt.IsNil)
+	path := filepath.Join(home, "ptah.json")
+	opts := envOptions(home, map[string]string{ocicredentials.StoreEnv: "", ocicredentials.ConfigEnv: path})
+	store, err := ocicredentials.Store(opts)
+	c.Assert(err, qt.IsNil)
+	cred, err := store.Get(c.Context(), address)
+	c.Assert(err, qt.IsNil)
+	c.Assert(cred.Username, qt.Equals, "user")
+	anon, err := store.Get(c.Context(), "unknown.example.com")
+	c.Assert(err, qt.IsNil)
+	c.Assert(anon, qt.DeepEquals, auth.EmptyCredential)
+
+	for _, config := range []string{`{"credsStore":"broken"}`, `{"credHelpers":{"registry.example.com":"broken"}}`} {
+		c.Assert(os.WriteFile(path, []byte(config), 0o600), qt.IsNil)
+		explicit, openErr := ocicredentials.Store(opts)
+		c.Assert(openErr, qt.IsNil)
+		_, readErr := explicit.Get(c.Context(), address)
+		c.Assert(readErr, qt.ErrorMatches, "(?s).*docker-credential-broken.*PTAH_OCI_CREDENTIAL_STORE.*")
+	}
+}

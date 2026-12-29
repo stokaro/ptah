@@ -94,3 +94,11 @@ func TestNewInspectRecord_CarriesSubjectAndLayerNames(t *testing.T) {
 	c.Assert(record.Layers[0].Name, qt.Equals, "deployment.json")
 	c.Assert(record.PinnedReference, qt.Contains, "@sha256:")
 }
+
+func TestSummarizeDiscoveryNamesTheFallbackIndex(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(summarizeDiscovery([]ociartifact.DiscoveredReferrer{
+		discovered(ociartifact.ReferrerSourceBoth),
+		discovered(ociartifact.ReferrerSourceTagSchema),
+	}), qt.Equals, "tag-schema")
+}

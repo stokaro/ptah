@@ -16,6 +16,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
+	"oras.land/oras-go/v2/registry/remote"
 )
 
 const (
@@ -206,6 +207,17 @@ func attachResolved(
 		resolved.Size != subject.Size {
 		return PushResult{}, fmt.Errorf("attachment subject descriptor does not match repository content")
 	}
+	// ORAS can publish and read back a tag-schema index even when the
+	// referrers API is absent. Pin both clients for an API guarantee.
+	if resolvedPolicy == ReferrerPolicyAPI {
+		for _, endpoint := range []any{target, repository} {
+			if repo, ok := endpoint.(*remote.Repository); ok {
+				if err := repo.SetReferrersCapability(true); err != nil {
+					return PushResult{}, fmt.Errorf("pin the referrers index: %w", err)
+				}
+			}
+		}
+	}
 	result, err := AttachTo(ctx, target, subject, fsys, opts)
 	if err != nil {
 		return result, err
@@ -254,6 +266,9 @@ func ensureReferrerVisible(
 	var lastErr error
 	for {
 		visible, err := attachmentVisible(visibilityCtx, repository, subject, attachment, artifactType, policy)
+		if policy == ReferrerPolicyAPI && errors.Is(err, errdef.ErrUnsupported) {
+			return fmt.Errorf("%w: the registry does not serve the referrers index: %w", ErrReferrerIndexRequired, err)
+		}
 		if err != nil && permanentReferrerVisibilityError(err) {
 			return fmt.Errorf("verify OCI referrer discovery: %w", err)
 		}

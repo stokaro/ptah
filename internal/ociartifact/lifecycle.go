@@ -3,6 +3,7 @@ package ociartifact
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,23 +12,23 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
+	"oras.land/oras-go/v2/registry/remote"
 )
 
 // ReferrerSource names the discovery mechanism a referrer was found through.
 //
-// Ptah writes the standard referrers index AND its own content-derived durable
-// tag, then merges both when listing. Which of the two answered is not an
-// implementation detail: a referrer that only the durable tag returns is
-// invisible to every other OCI client, so an operator auditing cross-client
-// discoverability has to be able to read the difference rather than infer it.
-// That is the observation stokaro/ptah#1143 item 4 needs before a publish
-// policy can be chosen, and item 2 asks the inspect surface to report it.
+// A registry may answer through the standard tag schema when it has no
+// index endpoint. Only an API response establishes index support.
 type ReferrerSource string
 
 const (
 	// ReferrerSourceAPI means the registry's referrers index returned it, so
 	// any conformant OCI client discovers it too.
 	ReferrerSourceAPI ReferrerSource = "api"
+	// ReferrerSourceTagSchema identifies the OCI fallback index stored under a tag.
+	ReferrerSourceTagSchema ReferrerSource = "tag-schema"
+	// ReferrerSourceTagSchemaAndDurable means the OCI fallback and Ptah's tag both answered.
+	ReferrerSourceTagSchemaAndDurable ReferrerSource = "tag-schema+durable-tag"
 	// ReferrerSourceDurableTag means only Ptah's content-derived tag returned
 	// it. Ptah-to-Ptah discovery works; another client may not see it.
 	ReferrerSourceDurableTag ReferrerSource = "durable-tag"
@@ -165,16 +166,7 @@ func (c *Client) DiscoverReferrers(
 		return ocispec.Descriptor{}, nil, fmt.Errorf(
 			"resolve referrer subject %s: %w", endpoint.display, err)
 	}
-	limits := c.options.Limits.normalized()
-	standard, err := listReferrersFrom(ctx, repository, subject, artifactType, limits.Referrers)
-	if err != nil {
-		return ocispec.Descriptor{}, nil, fmt.Errorf("list referrers for %s: %w", ref, err)
-	}
-	durable, err := listDurableReferrers(ctx, repository, subject, artifactType, limits)
-	if err != nil {
-		return ocispec.Descriptor{}, nil, fmt.Errorf("list referrers for %s: %w", ref, err)
-	}
-	discovered, err := mergeDiscovered(standard, durable, limits.Referrers)
+	discovered, err := DiscoverReferrersFrom(ctx, repository, subject, artifactType, c.options.Limits)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, fmt.Errorf("list referrers for %s: %w", ref, err)
 	}
@@ -214,7 +206,27 @@ func DiscoverReferrersFrom(
 	if err != nil {
 		return nil, err
 	}
-	return mergeDiscovered(standard, durable, limits.Referrers)
+	items, err := mergeDiscovered(standard, durable, limits.Referrers)
+	if err != nil {
+		return nil, err
+	}
+	// ORAS caches the mechanism selected by a successful Referrers call.
+	// An opposite pin fails without changing that selection.
+	if repo, ok := repository.(*remote.Repository); ok && len(standard) != 0 {
+		if pinErr := repo.SetReferrersCapability(true); errors.Is(pinErr, remote.ErrReferrersCapabilityAlreadySet) {
+			for i := range items {
+				switch items[i].Source {
+				case ReferrerSourceAPI:
+					items[i].Source = ReferrerSourceTagSchema
+				case ReferrerSourceBoth:
+					items[i].Source = ReferrerSourceTagSchemaAndDurable
+				}
+			}
+		} else if pinErr != nil {
+			return nil, fmt.Errorf("identify the referrers index: %w", pinErr)
+		}
+	}
+	return items, nil
 }
 
 // mergeDiscovered unions the two mechanisms' answers and keeps the provenance.
