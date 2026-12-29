@@ -338,6 +338,11 @@ func declaredTarget(parts [4]string, write func(string) string) string {
 // splitQualified splits a name on the dots outside a bracket, double-quote or
 // backtick quoted part. Each part is a slice of the input, quotes included.
 func splitQualified(name string) []string {
+	parts, _ := targetPartsAndLink(name)
+	return parts
+}
+func targetPartsAndLink(name string) ([]string, bool) {
+	link := false
 	var parts []string
 	start := 0
 	var closing byte
@@ -353,12 +358,14 @@ func splitQualified(name string) []string {
 			closing = ']'
 		case c == '"' || c == '`':
 			closing = c
+		case c == '@':
+			link = true
 		case c == '.':
 			parts = append(parts, name[start:i])
 			start = i + 1
 		}
 	}
-	return append(parts, name[start:])
+	return append(parts, name[start:]), link
 }
 
 // unquote removes one level of quoting from a part and undoubles the closing
@@ -392,6 +399,23 @@ func loose(value string) string { return strings.ToLower(strings.TrimRight(value
 
 // Targets returns the targets that have synonyms, in a new slice.
 func Targets() []string { return []string{platform.SQLServer, platform.Oracle} }
+
+// The same declaration can reach either engine. Only SQL Server accepts
+// additional database and server qualifiers. An Oracle link is outside
+// this model, while a quoted at sign is part of the name.
+func validateTarget(dialect string, s Synonym) error {
+	if platform.NormalizeDialect(dialect) != platform.Oracle {
+		return nil
+	}
+	parts, link := targetPartsAndLink(s.Target)
+	if len(parts) > 2 {
+		return fmt.Errorf("%w: Oracle synonym %q needs a target of one or two parts, got %q", schemaext.ErrInvalidValue, s.QualifiedName(), s.Target)
+	}
+	if link {
+		return fmt.Errorf("%w: Oracle synonym %q targets a database link in %q", schemaext.ErrInvalidValue, s.QualifiedName(), s.Target)
+	}
+	return nil
+}
 
 // supported reports whether target is one of [Targets].
 func supported(target string) bool {

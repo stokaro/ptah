@@ -80,3 +80,19 @@ func TestLostDefaults(t *testing.T) {
 	c.Assert(oracleroutine.LostDefaults("p number, rate number := 5, note varchar2 := 'x', gone number := 1", held), qt.HasLen, 0)
 	c.Assert(oracleroutine.LostDefaults("", held), qt.HasLen, 0)
 }
+
+func TestSourceTypes(t *testing.T) {
+	c := qt.New(t)
+	params, result := oracleroutine.SourceTypes(`FUNCTION f(
+  p IN OUT NOCOPY VARCHAR2,
+  q users%ROWTYPE,
+  name users.name%TYPE DEFAULT 'abc',
+  n PLS_INTEGER,
+  b BOOLEAN
+ ) RETURN INTEGER -- preserve the result
+ AUTHID CURRENT_USER IS BEGIN RETURN 1; END;`)
+	c.Assert(params, qt.DeepEquals, map[string]string{
+		"P": "NOCOPY VARCHAR2", "Q": "users%ROWTYPE", "NAME": "users.name%TYPE", "N": "PLS_INTEGER", "B": "BOOLEAN",
+	})
+	c.Assert(result, qt.Equals, "integer")
+}

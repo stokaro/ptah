@@ -17,7 +17,7 @@ import (
 // it is.
 func sameBaseType(declared, held string) bool {
 	declared, held = canonicalType(declared), canonicalType(held)
-	if declared == held {
+	if declared == held || vectorWithUnknownSize(declared, held) {
 		return true
 	}
 	return !strings.HasSuffix(held, " CHAR)") && strings.HasSuffix(declared, " CHAR)") &&
@@ -29,22 +29,32 @@ func sameBaseType(declared, held string) bool {
 // [canonicalType]. ALL_TYPE_ATTRS reports the length unit in CHAR_USED, so a
 // length in characters and one in bytes always differ here.
 func sameAttributeType(declared, held string) bool {
-	return canonicalType(declared) == canonicalType(held)
+	declared, held = canonicalType(declared), canonicalType(held)
+	return declared == held || vectorWithUnknownSize(declared, held)
+}
+
+// Neither ALL_DOMAIN_COLS nor ALL_TYPE_ATTRS exposes VECTOR_INFO.
+// Compare dimensions when both sides actually supply them.
+func vectorWithUnknownSize(declared, held string) bool {
+	return held == "VECTOR" && strings.HasPrefix(declared, "VECTOR(") && strings.HasSuffix(declared, ")")
 }
 
 var (
 	// baseTypeSpace matches the spaces around a parenthesis or a comma.
 	baseTypeSpace = regexp.MustCompile(`\s*([(,])\s*|\s+(\))`)
-	numberType    = regexp.MustCompile(`^(?:NUMBER|DECIMAL|NUMERIC)\((\*|\d+)(?:,(-?\d+))?\)$`)
+	numberType    = regexp.MustCompile(`^(?:NUMBER|DEC|DECIMAL|NUMERIC)\((\*|\d+)(?:,(-?\d+))?\)$`)
 	timestampType = regexp.MustCompile(`^TIMESTAMP( WITH (?:LOCAL )?TIME ZONE)?$`)
 	dayInterval   = regexp.MustCompile(`^INTERVAL DAY(\(\d+\))? TO SECOND(\(\d+\))?$`)
 	yearInterval  = regexp.MustCompile(`^INTERVAL YEAR(\(\d+\))? TO MONTH$`)
-	varcharType   = regexp.MustCompile(`^VARCHAR2?\((\d+)( BYTE| CHAR)?\)$`)
-	charType      = regexp.MustCompile(`^CHAR(?:\((\d+)( BYTE| CHAR)?\))?$`)
+	varcharType   = regexp.MustCompile(`^(?:VARCHAR2?|CHAR(?:ACTER)? VARYING)\((\d+)( BYTE| CHAR)?\)$`)
+	charType      = regexp.MustCompile(`^CHAR(?:ACTER)?(?:\((\d+)( BYTE| CHAR)?\))?$`)
+	nationalType  = regexp.MustCompile(`^(?:NATIONAL CHAR(?:ACTER)?|NCHAR)( VARYING)?(?:\((\d+)\))?$`)
 )
 
 // fixedBaseTypes are the spellings the catalog reports as another one.
 var fixedBaseTypes = map[string]string{
+	"BOOL":             "BOOLEAN",
+	"DEC":              "NUMBER(*,0)",
 	"INTEGER":          "NUMBER(*,0)",
 	"INT":              "NUMBER(*,0)",
 	"SMALLINT":         "NUMBER(*,0)",
@@ -91,6 +101,12 @@ func canonicalType(spelling string) string {
 	}
 	if match := yearInterval.FindStringSubmatch(canonical); match != nil {
 		return "INTERVAL YEAR" + orDefault(match[1], "(2)") + " TO MONTH"
+	}
+	if match := nationalType.FindStringSubmatch(canonical); match != nil {
+		if match[1] != "" {
+			return "NVARCHAR2(" + match[2] + ")"
+		}
+		return "NCHAR(" + orDefault(match[2], "1") + ")"
 	}
 	if match := varcharType.FindStringSubmatch(canonical); match != nil {
 		return "VARCHAR2(" + match[1] + charUnit(match[2]) + ")"

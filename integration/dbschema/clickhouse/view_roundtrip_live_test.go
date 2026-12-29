@@ -12,9 +12,12 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
 	clickhousedb "ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbtarget"
@@ -142,4 +145,29 @@ func clickHouseViewOptions(database string) *config.CompareOptions {
 	semantics := identifier.ForDialect(platform.ClickHouse)
 	semantics.DefaultSchema = database
 	return &config.CompareOptions{Dialect: platform.ClickHouse, IdentifierSemantics: &semantics}
+}
+
+func TestClickHouseTypedViewRoundTripLive(t *testing.T) {
+	c := qt.New(t)
+	db, database := openLiveClickHouseRealmDatabase(t, dbtarget.ClickHouse)
+	table := sqlident.Qualified(platform.ClickHouse, database, "types_source")
+	view := sqlident.Qualified(platform.ClickHouse, database, "pv")
+	executeClickHouseViewPlan(t, db, []string{"CREATE TABLE " + table + " (id UInt64, v UInt32) ENGINE = MergeTree ORDER BY id", "CREATE VIEW " + view + " (id UInt64, v UInt64) AS SELECT id, v FROM " + table})
+	live := readClickHouseViews(t, db, database)
+	c.Assert(live.Views, qt.HasLen, 1)
+	storage, present, err := schemaext.FacetAs[*chschema.ObservedViewStorage](live.Views[0].Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(present, qt.IsTrue)
+	columns, err := storage.Desired()
+	c.Assert(err, qt.IsNil)
+	node := ast.NewCreateView(database + ".pv_replayed").SetBody("SELECT id,v FROM " + table)
+	node.Facets, err = schemaext.NewFacets(columns)
+	c.Assert(err, qt.IsNil)
+	rendered, err := builtin.RenderSQL(platform.ClickHouse, node)
+	c.Assert(err, qt.IsNil)
+	executeClickHouseViewPlan(t, db, []string{rendered})
+	var typ string
+	err = db.QueryRowContext(t.Context(), "SELECT type FROM system.columns WHERE database=? AND table='pv_replayed' AND name='v'", database).Scan(&typ)
+	c.Assert(err, qt.IsNil)
+	c.Assert(typ, qt.Equals, "UInt64")
 }

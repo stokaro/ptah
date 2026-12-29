@@ -19,6 +19,29 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+func answeringSourceTypes(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	result, err := answeringRoutineCatalog(query, args)
+	if strings.Contains(strings.ToLower(query), "from all_source") {
+		for _, row := range result.Rows {
+			source := row[2].(string)
+			source = strings.ReplaceAll(source, "p IN NUMBER) RETURN NUMBER", "p IN INTEGER) RETURN items.id%TYPE")
+			row[2] = strings.ReplaceAll(source, "c IN OUT VARCHAR2", "c IN OUT NOCOPY VARCHAR")
+		}
+	}
+	return result, err
+}
+
+func TestReadFunctions_SourceArgumentTypes(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringSourceTypes)
+	got, missing, err := NewOracleReader(db.SQL, "APP").readFunctions(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(missing, qt.HasLen, 0)
+	c.Assert(got[0].Parameters, qt.Equals, "p in integer")
+	c.Assert(got[0].Returns, qt.Equals, "items.id%type")
+	c.Assert(got[2].Parameters, qt.Equals, "a in number default Least(1, 2), b out number, c in out nocopy varchar")
+}
+
 // TestReadFunctions_JoinsTheThreeViewsIntoOneDescription is the reading half of
 // the round trip.
 //

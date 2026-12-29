@@ -71,11 +71,11 @@ func TestReadComposites_RecordsWhatTheModelCannotCarry(t *testing.T) {
 			{"ORA_OPEN", "OBJECT", int64(0), nil, "NO", "NO", "YES"},
 			{"ORA_SHELL", "OBJECT", int64(0), nil, "YES", "YES", "YES"},
 		}, [][]driver.Value{
-			{"ORA_ABSTRACT", "A", "NUMBER", nil, nil, nil, "B"},
-			{"ORA_CHILD", "B", "NUMBER", nil, nil, nil, "B"},
-			{"ORA_KEPT", "A", "NUMBER", nil, nil, nil, "B"},
-			{"ORA_METHOD", "A", "NUMBER", nil, nil, nil, "B"},
-			{"ORA_OPEN", "A", "NUMBER", nil, nil, nil, "B"},
+			{"ORA_ABSTRACT", "A", "NUMBER", nil, nil, nil, "B", nil, nil},
+			{"ORA_CHILD", "B", "NUMBER", nil, nil, nil, "B", nil, nil},
+			{"ORA_KEPT", "A", "NUMBER", nil, nil, nil, "B", nil, nil},
+			{"ORA_METHOD", "A", "NUMBER", nil, nil, nil, "B", nil, nil},
+			{"ORA_OPEN", "A", "NUMBER", nil, nil, nil, "B", nil, nil},
 		})
 	})
 	reader := NewOracleReader(db.SQL, "APP")
@@ -84,6 +84,15 @@ func TestReadComposites_RecordsWhatTheModelCannotCarry(t *testing.T) {
 	err := reader.readComposites(t.Context(), read)
 
 	c.Assert(err, qt.IsNil)
+	read.Grants = []catalog.Grant{
+		{ObjectType: "TABLE", ObjectName: "ORA_KEPT"},
+		{ObjectType: "TABLE", ObjectName: "ORA_METHOD"},
+		{ObjectType: "TABLE", ObjectName: "ORA_LIST"},
+	}
+	markUndescribedGrants(read, nil)
+	c.Assert(read.Grants[0].UndescribedObject, qt.IsFalse)
+	c.Assert(read.Grants[1].UndescribedObject, qt.IsTrue)
+	c.Assert(read.Grants[2].UndescribedObject, qt.IsTrue)
 	c.Assert(read.FeatureObjects.Refs(), qt.DeepEquals, []objectidentity.ID{oratype.Ref(oratype.ObjectTypeKind, "", "ORA_KEPT")})
 	c.Assert(read.FeatureCoverage.SubjectRecords(), qt.DeepEquals, []schemaext.SubjectCoverage{
 		undescribedObjectType("ORA_ABSTRACT", "the object type is NOT INSTANTIABLE, which the object type model cannot describe"),
@@ -176,7 +185,7 @@ func compositeCatalog(query string, types, attributes [][]driver.Value) (dbtest.
 		}, nil
 	case strings.Contains(folded, "from all_type_attrs"):
 		return dbtest.QueryResult{
-			Columns: []string{"type_name", "attr_name", "attr_type_name", "length", "precision", "scale", "char_used"},
+			Columns: []string{"type_name", "attr_name", "attr_type_name", "length", "precision", "scale", "char_used", "attr_type_owner", "attr_type_mod"},
 			Rows:    attributes,
 		}, nil
 	}
@@ -187,8 +196,8 @@ func compositeCatalog(query string, types, attributes [][]driver.Value) (dbtest.
 // ATTR_NO order.
 func compositeAttributeRows() [][]driver.Value {
 	return [][]driver.Value{
-		{"ORA_POINT", "X", "NUMBER", nil, int64(10), int64(2), "B"},
-		{"ORA_POINT", "Y", "NUMBER", nil, int64(10), int64(2), "B"},
+		{"ORA_POINT", "X", "NUMBER", nil, int64(10), int64(2), "B", nil, nil},
+		{"ORA_POINT", "Y", "NUMBER", nil, int64(10), int64(2), "B", nil, nil},
 	}
 }
 

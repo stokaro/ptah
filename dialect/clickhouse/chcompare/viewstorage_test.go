@@ -18,7 +18,7 @@ import (
 func viewStorageRuntime() *engine.Runtime {
 	return must.Must(engine.New(engine.Provider{
 		ID: chschema.Owner, Targets: []engine.Target{{Name: "clickhouse"}}, Codecs: chschema.ViewStorageCodecs(),
-		FacetComparisons: []engine.FacetComparison{{Target: "clickhouse", OwnerKinds: []objectidentity.Kind{objectidentity.KindMatView},
+		FacetComparisons: []engine.FacetComparison{{Target: "clickhouse", OwnerKinds: []objectidentity.Kind{objectidentity.KindView, objectidentity.KindMatView},
 			Kinds: []schemaext.Kind{chschema.ViewStorageKind}, Service: chcompare.ViewStorageService{}}},
 	}))
 }
@@ -140,6 +140,8 @@ func TestViewStorageCodecs_HappyPath(t *testing.T) {
 		codec int
 		value schemaext.Value
 	}{
+		{"desired typed view", 0, &chschema.DesiredViewStorage{PlainColumns: "v UInt64"}},
+		{"observed typed view", 1, &chschema.ObservedViewStorage{PlainColumns: "v UInt64", ColumnsUnread: "permission denied"}},
 		{"desired target", 0, &chschema.DesiredViewStorage{ViewTarget: chschema.ViewTarget{Schema: "archive", Table: "my dst"}}},
 		{"desired inner table", 0, &chschema.DesiredViewStorage{Inner: &everyInnerClause}},
 		{"observed target", 1, &chschema.ObservedViewStorage{ViewTarget: chschema.ViewTarget{Table: "dst"}}},
@@ -618,6 +620,25 @@ func TestViewStorageComparisonReportsAnotherColumnClause(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Undecided, qt.HasLen, 1)
 			c.Assert(result.Undecided[0].Reason, qt.Contains, "which differs in the column list")
+		})
+	}
+}
+
+func TestPlainViewColumnComparison(t *testing.T) {
+	for _, test := range []struct {
+		columns   string
+		undecided int
+	}{{"v UInt64", 0}, {"v UInt32", 1}} {
+		t.Run(test.columns, func(t *testing.T) {
+			c := qt.New(t)
+			id := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).SchemaScopedParts(objectidentity.KindView, "analytics", "totals")
+			request := viewStorageRequest(nil, nil, schemaext.ParentState{Desired: true, Current: true})
+			request.Owners[0].Subject = id
+			request.Current.Records = []schemaext.FacetRecord{{Subject: id, Values: must.Must(schemaext.NewFacets(&chschema.ObservedViewStorage{PlainColumns: "`v` UInt64"}))}}
+			request.Desired.Records = []schemaext.FacetRecord{{Subject: id, Values: must.Must(schemaext.NewFacets(&chschema.DesiredViewStorage{PlainColumns: test.columns}))}}
+			result, err := viewStorageRuntime().CompareFacets(t.Context(), request)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Undecided, qt.HasLen, test.undecided)
 		})
 	}
 }

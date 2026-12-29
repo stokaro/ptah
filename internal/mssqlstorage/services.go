@@ -287,8 +287,23 @@ func differs(semantics identifier.Semantics, wanted, held schemaext.Value) bool 
 
 func sameFunction(a, b PartitionFunction) bool {
 	a, b = a.Canonical(), b.Canonical()
-	return a.Input == b.Input && a.Range == b.Range &&
-		slices.EqualFunc(a.Values, b.Values, func(x, y string) bool { return SameBoundary(a.Input, x, y) })
+	if a.Input != b.Input || a.Range != b.Range || len(a.Values) != len(b.Values) {
+		return false
+	}
+	// SQL Server sorts boundaries on creation. A multiset comparison
+	// does not impose a client-side sort order on collated values.
+	seen := make(map[string]int, len(a.Values))
+	for _, value := range a.Values {
+		seen[boundaryKey(a.Input, value)]++
+	}
+	for _, value := range b.Values {
+		k := boundaryKey(a.Input, value)
+		seen[k]--
+		if seen[k] < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func sameScheme(semantics identifier.Semantics, a, b PartitionScheme) bool {
@@ -320,7 +335,9 @@ func fileChanges(semantics identifier.Semantics, declared, observed Filegroup) [
 		switch {
 		case !found:
 			changes = append(changes, fileChange{add: new(file)})
-		case file.Path != "" && file.Path != current.Path:
+		// In a reverse plan current is the declaration. An unnamed
+		// location on either side keeps the file where the server put it.
+		case current.Path != "" && file.Path != "" && file.Path != current.Path:
 			changes = append(changes, fileChange{moved: fmt.Sprintf("file %q of filegroup %q is at %q on the server and declared at %q",
 				file.Name, declared.Name, current.Path, file.Path)})
 		}

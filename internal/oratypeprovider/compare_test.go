@@ -59,6 +59,14 @@ func TestCompareTypes_ReducesABaseTypeToTheCatalogSpelling(t *testing.T) {
 	tests := []struct {
 		declared, held string
 	}{
+		{declared: "VECTOR(1536, FLOAT32)", held: "VECTOR"},
+		{declared: "DEC(10,2)", held: "NUMBER(10,2)"},
+		{declared: "CHARACTER VARYING(10)", held: "VARCHAR2(10)"},
+		{declared: "CHAR VARYING(10)", held: "VARCHAR2(10)"},
+		{declared: "CHARACTER(3)", held: "CHAR(3)"},
+		{declared: "NATIONAL CHARACTER VARYING(10)", held: "NVARCHAR2(10)"},
+		{declared: "NCHAR", held: "NCHAR(1)"},
+		{declared: "BOOL", held: "BOOLEAN"},
 		{declared: "INTEGER", held: "NUMBER(*,0)"},
 		{declared: "int", held: "NUMBER(*,0)"},
 		{declared: "SMALLINT", held: "NUMBER(*,0)"},
@@ -139,6 +147,7 @@ func TestCompareTypes_ReducesAnAttributeTypeToTheCatalogSpelling(t *testing.T) {
 	tests := []struct {
 		declared, held string
 	}{
+		{declared: "VECTOR(3)", held: "VECTOR"},
 		{declared: "INT", held: "INTEGER"},
 		{declared: "NUMERIC", held: "DECIMAL"},
 		{declared: "NUMERIC(5,2)", held: "DECIMAL(5,2)"},

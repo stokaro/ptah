@@ -1544,7 +1544,14 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	if err != nil {
 		return fmt.Errorf("clickhouse: view %q: %w", node.Name, err)
 	}
-	r.w.WriteLinef("%s %s %sAS", statement, quoteTable(node.Name), security)
+	columns, err := plainViewColumns(node.Facets)
+	if err != nil {
+		return fmt.Errorf("clickhouse: view %q: %w", node.Name, err)
+	}
+	if err := chkey.RefuseQuotedNot(r.caps, "the column list of view "+node.Name, columns); err != nil {
+		return err
+	}
+	r.w.WriteLinef("%s %s %s%sAS", statement, quoteTable(node.Name), columns, security)
 	r.w.WriteLine(strings.TrimSpace(node.Body))
 	r.w.WriteLine(";")
 	return nil

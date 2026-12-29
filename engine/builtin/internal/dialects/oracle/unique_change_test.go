@@ -6,7 +6,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/engine/builtin"
 )
 
 // uniqueChanged is a MODIFY of column a, whose uniqueness changes from
@@ -78,4 +80,14 @@ func TestModifyColumn_UnchangedUniqueIsNotRestated(t *testing.T) {
 	rendered := render(c, capability.Oracle23(), node)
 
 	c.Assert(rendered, qt.Equals, "ALTER TABLE t MODIFY (a VARCHAR2(40));\n")
+}
+
+func TestOracleRefusesBlobToBinaryKey(t *testing.T) {
+	c := qt.New(t)
+	node := &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
+		Column:       &ast.ColumnNode{Name: "binary_key", Type: "BINARY(16)"},
+		PreviousType: "BLOB", HasChanged: true, Changed: ast.ColumnProperties{Type: true},
+	}}}
+	_, err := builtin.RenderSQL(platform.Oracle, node)
+	c.Assert(err, qt.ErrorMatches, "(?s).*BLOB to RAW.*ORA-22859.*")
 }

@@ -3,6 +3,7 @@ package mssql
 import (
 	"context"
 	"fmt"
+	"iter"
 	"strings"
 
 	"ptah.run/catalog"
@@ -103,198 +104,65 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 // name alone is not unique across schemas.
 type routineKey struct{ schema, name string }
 
-// functionBody takes the body out of the statement text the catalog stored.
-//
-// The header is `CREATE ... (params) RETURNS <type> [WITH ...] AS <body>`, so
-// the body starts at the FIRST `AS` that stands at depth zero after the RETURNS
-// keyword. Taking the last one instead looks equivalent on a scalar function
-// and is wrong on a table-valued one: `RETURNS TABLE ... AS RETURN SELECT 1 AS
-// ok` has a second depth-zero `AS` inside the body, and the last-match rule
-// returns `ok WHERE ...` as the whole function. A parameter's own `AS` cannot
-// interfere because parameters live inside the parentheses.
-//
-// This is exact for a function Ptah wrote, because the definition the catalog
-// hands back is Ptah's own rendering. For a function written by someone else it
-// is best-effort, and the comparator's answer for one is a body difference
-// rather than a wrong statement.
+// T-SQL strings, quoted names and comments can all contain AS or a
+// delimiter. Match tokens and cut the original bytes at their offsets.
+// Some Unicode identifiers change byte length when folded.
 func functionBody(definition string) string {
-	upper := strings.ToUpper(definition)
-	returns := -1
-	depth := 0
-	for i := 0; i < len(definition); i++ {
-		if end := commentEnd(definition, i); end >= 0 {
-			i = end
-			continue
-		}
-		switch definition[i] {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case '\'':
-			if next := strings.IndexByte(definition[i+1:], '\''); next >= 0 {
-				i += next + 1
+	return moduleBody(definition, true)
+}
+
+func procedureBody(definition string) string {
+	return moduleBody(definition, false)
+}
+
+// A function can omit AS before BEGIN or RETURN. Skip the AS of EXEC AS
+// and of a parameter declaration, even with intervening comments.
+func moduleBody(definition string, function bool) string {
+	ready := !function
+	var before, prev lexer.Token
+	for token := range headerTokens(definition) {
+		variable := prev.MatchOperatorValue("@")
+		switch {
+		case !ready:
+			ready = !variable && token.MatchIdentifierValue("RETURNS")
+		case variable:
+		case token.MatchIdentifierValue("AS"):
+			if !prev.MatchIdentifierValue("EXECUTE") && !prev.MatchIdentifierValue("EXEC") &&
+				!before.MatchOperatorValue("@") && !strings.HasPrefix(prev.Value, "@") {
+				return trimModuleBody(definition[token.End:])
 			}
-			continue
+		case function && (token.MatchIdentifierValue("BEGIN") || token.MatchIdentifierValue("RETURN")):
+			return trimModuleBody(definition[token.Start:])
 		}
-		if depth != 0 {
-			continue
-		}
-		if returns < 0 {
-			if i+7 <= len(upper) && upper[i:i+7] == "RETURNS" && standaloneWord(definition, i, i+7) {
-				returns = i
-			}
-			continue
-		}
-		// A function may omit AS before BEGIN or RETURN.
-		for _, keyword := range []string{"BEGIN", "RETURN"} {
-			if strings.HasPrefix(upper[i:], keyword) && standaloneWord(definition, i, i+len(keyword)) {
-				return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(definition[i:]), ";"))
-			}
-		}
-		if i+2 > len(upper) || upper[i:i+2] != "AS" || !standaloneWord(definition, i, i+2) {
-			continue
-		}
-		// `RETURNS int WITH EXECUTE AS OWNER AS BEGIN ... END` keeps both
-		// words in the definition, as a procedure's does.
-		if precededByExecute(upper, i) {
-			continue
-		}
-		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(definition[i+2:]), ";"))
+		before, prev = prev, token
 	}
 	return strings.TrimSpace(definition)
 }
 
-// commentEnd reports the index of the last byte of the comment beginning at i,
-// or -1 when the text at i does not begin one.
-//
-// A scanner looking for a keyword has to know about comments, because a comment
-// may hold anything -- keywords included. Measured on SQL Server 2025, a view
-// whose header carries one:
-//
-//	CREATE VIEW dbo.v /* the header AS lives here */ AS SELECT id AS ident FROM dbo.orders
-//
-// The word AS inside it is a standalone word by every test [standaloneWord]
-// applies, so a blind scan cut the definition there and read the body as
-// `lives here */ AS SELECT id AS ident FROM dbo.orders`. Replayed, the server
-// answered `Incorrect syntax near 'lives'`.
-//
-// It is consulted before the bracket depth as well as before the keyword, which
-// is the other half: a lone `[` or `(` inside a comment would otherwise leave
-// the scanner at a depth it never returns from, and every keyword after it is
-// skipped.
-//
-// Both kinds are here because T-SQL has both, and the block form NESTS: the
-// first `*/` does not necessarily close it (stokaro/ptah#2115).
-func commentEnd(definition string, i int) int {
-	if i+1 >= len(definition) {
-		return -1
-	}
-	switch {
-	case definition[i] == '-' && definition[i+1] == '-':
-		if next := strings.IndexByte(definition[i+2:], '\n'); next >= 0 {
-			return i + 2 + next
-		}
-		return len(definition) - 1
-	case definition[i] == '/' && definition[i+1] == '*':
-		depth := 1
-		for j := i + 2; j+1 < len(definition); j++ {
+func trimModuleBody(text string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), ";"))
+}
+
+// headerTokens yields significant tokens outside parentheses. Leaving the
+// closing parenthesis in the stream separates adjacent header clauses.
+func headerTokens(text string) iter.Seq[lexer.Token] {
+	return func(yield func(lexer.Token) bool) {
+		scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
+		depth := 0
+		for tok := scan.NextToken(); tok.Type != lexer.TokenEOF; tok = scan.NextToken() {
 			switch {
-			case definition[j] == '/' && definition[j+1] == '*':
+			case tok.Type == lexer.TokenComment || tok.Type == lexer.TokenWhitespace:
+				continue
+			case tok.MatchOperatorValue("("):
 				depth++
-				j++
-			case definition[j] == '*' && definition[j+1] == '/':
+			case tok.MatchOperatorValue(")") && depth > 0:
 				depth--
-				j++
-				if depth == 0 {
-					return j
-				}
 			}
-		}
-		// An unterminated comment runs to the end, which is what the server
-		// would do with it too.
-		return len(definition) - 1
-	}
-	return -1
-}
-
-// headerWith reports where the attribute list begins -- just past the header's
-// WITH -- or -1 when the header has none.
-func headerWith(header string) int {
-	upper := strings.ToUpper(header)
-	depth := 0
-	for i := 0; i < len(header); i++ {
-		if end := commentEnd(header, i); end >= 0 {
-			i = end
-			continue
-		}
-		switch header[i] {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case '\'':
-			if next := strings.IndexByte(header[i+1:], '\''); next >= 0 {
-				i += next + 1
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if i+4 > len(upper) || upper[i:i+4] != "WITH" || !standaloneWord(header, i, i+4) {
-			continue
-		}
-		return i + 4
-	}
-	return -1
-}
-
-// splitTopLevel cuts a comma-separated list, ignoring commas inside brackets,
-// quotes and comments.
-func splitTopLevel(list string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(list); i++ {
-		if end := commentEnd(list, i); end >= 0 {
-			i = end
-			continue
-		}
-		switch list[i] {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case '\'':
-			if next := strings.IndexByte(list[i+1:], '\''); next >= 0 {
-				i += next + 1
-			}
-		case ',':
-			if depth == 0 {
-				parts = append(parts, list[start:i])
-				start = i + 1
+			if depth == 0 && !yield(tok) {
+				return
 			}
 		}
 	}
-	return append(parts, list[start:])
-}
-
-// standaloneWord reports whether the range is a whole word rather than part of
-// a longer identifier.
-func standaloneWord(value string, start, end int) bool {
-	if start > 0 && isWordByte(value[start-1]) {
-		return false
-	}
-	if end < len(value) && isWordByte(value[end]) {
-		return false
-	}
-	return true
-}
-
-func isWordByte(b byte) bool {
-	return b == '_' || b == '@' || b == '$' ||
-		(b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
 // routineOptionsRow is what sys.sql_modules reports of a routine's header.
@@ -445,83 +313,6 @@ func routineBody(objectType, definition string) string {
 	return functionBody(definition)
 }
 
-// procedureBody returns everything after the AS that opens a procedure body.
-//
-// A function is found by scanning past RETURNS, which a procedure does not
-// have, so the same walk would run off the end and hand back the whole CREATE
-// statement. The header ends at the first standalone AS outside brackets --
-// except the one in `WITH EXECUTE AS OWNER`, which is part of the header and
-// sits before the real one. Measured on SQL Server 2025: a procedure created
-// `WITH EXECUTE AS OWNER AS BEGIN ... END` keeps both words in the definition,
-// so a walk that took the first AS would report `OWNER AS BEGIN ... END` as
-// the body and replan the procedure on every run.
-func procedureBody(definition string) string {
-	upper := strings.ToUpper(definition)
-	depth := 0
-	for i := 0; i < len(definition); i++ {
-		if end := commentEnd(definition, i); end >= 0 {
-			i = end
-			continue
-		}
-		switch definition[i] {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case '\'':
-			if next := strings.IndexByte(definition[i+1:], '\''); next >= 0 {
-				i += next + 1
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if i+2 > len(upper) || upper[i:i+2] != "AS" || !standaloneWord(definition, i, i+2) {
-			continue
-		}
-		if precededByExecute(upper, i) || precededByParameter(definition, i) {
-			continue
-		}
-		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(definition[i+2:]), ";"))
-	}
-	return strings.TrimSpace(definition)
-}
-
-// precededByParameter reports whether the AS at position i follows a
-// parameter's name, as in `@a AS INT`, which T-SQL accepts in a procedure's
-// parameter list. Measured on SQL Server 2025 RTM-CU9, the definition keeps it.
-func precededByParameter(definition string, i int) bool {
-	end := i
-	for end > 0 && isSpaceByte(definition[end-1]) {
-		end--
-	}
-	start := end
-	for start > 0 && isWordByte(definition[start-1]) {
-		start--
-	}
-	return end-start > 1 && definition[start] == '@'
-}
-
-// precededByExecute reports whether the AS at position i is the one in an
-// EXECUTE AS clause rather than the one that opens the body.
-func precededByExecute(upper string, i int) bool {
-	end := i
-	for end > 0 && isSpaceByte(upper[end-1]) {
-		end--
-	}
-	const executeWord = "EXECUTE"
-	start := end - len(executeWord)
-	if start < 0 || upper[start:end] != executeWord {
-		return false
-	}
-	return standaloneWord(upper, start, end)
-}
-
-func isSpaceByte(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
-}
-
 // routineInlineOption reads an explicit INLINE setting from the stored header.
 // Catalog inlineability flags do not distinguish an explicit OFF setting on a
 // function that cannot be inlined from the same function without that setting.
@@ -532,24 +323,21 @@ func routineInlineOption(definition, objectType string) string {
 	if !found || header == "" {
 		return ""
 	}
-	start := headerWith(header)
-	if start < 0 {
-		return ""
+	optionStart := false
+	var words []string
+	for tok := range headerTokens(header) {
+		if len(words) > 0 {
+			words = append(words, strings.ToUpper(tok.Value))
+			if len(words) == 3 {
+				return strings.Join(words, " ")
+			}
+		} else if optionStart && tok.MatchIdentifierValue("INLINE") {
+			words = append(words, "INLINE")
+		}
+		optionStart = tok.MatchIdentifierValue("WITH") || tok.MatchOperatorValue(",")
 	}
-	for _, option := range splitTopLevel(header[start:]) {
-		scan := lexer.NewLexerWithOptions(option, dialectlexer.Options(platform.SQLServer))
-		var words []string
-		for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-			if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-				words = append(words, strings.ToUpper(token.Value))
-			}
-		}
-		if len(words) > 0 && words[0] == "INLINE" {
-			if len(words) >= 3 {
-				return strings.Join(words[:3], " ")
-			}
-			return "INLINE"
-		}
+	if len(words) > 0 {
+		return "INLINE"
 	}
 	return ""
 }

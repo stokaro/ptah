@@ -39,6 +39,10 @@ const partitionFunctionQuery = `
 		TYPE_NAME(pp.system_type_id), pp.max_length, pp.precision, pp.scale, rv.boundary_id,
 		CASE WHEN TYPE_NAME(pp.system_type_id) IN (N'date', N'datetime', N'datetime2', N'smalldatetime', N'datetimeoffset', N'time')
 			THEN CONVERT(NVARCHAR(4000), rv.value, 126)
+			WHEN TYPE_NAME(pp.system_type_id) IN (N'money', N'smallmoney')
+			THEN CONVERT(NVARCHAR(4000), CONVERT(money, rv.value), 2)
+			WHEN TYPE_NAME(pp.system_type_id) IN (N'float', N'real')
+			THEN CONVERT(NVARCHAR(4000), CONVERT(float, rv.value), 3)
 			ELSE CONVERT(NVARCHAR(4000), rv.value) END
 	FROM sys.partition_functions AS pf
 	JOIN sys.partition_parameters AS pp ON pp.function_id = pf.function_id AND pp.parameter_id = 1

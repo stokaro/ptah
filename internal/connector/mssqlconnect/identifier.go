@@ -3,8 +3,10 @@ package mssqlconnect
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/binary"
 	"fmt"
+	"strings"
+	"unicode/utf16"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -34,19 +36,24 @@ func (Service) ResolveIdentifierSemantics(
 	if err := validateSQLServerIdentifierNames(names); err != nil {
 		return identifier.Semantics{}, err
 	}
-	payload, err := json.Marshal(names)
-	if err != nil {
-		return identifier.Semantics{}, fmt.Errorf(
-			"resolve SQL Server identifier semantics: encode identifier set: %w",
-			err,
-		)
+	// One XML parameter keeps every name in the same window, including
+	// databases below compatibility level 130. Hex-encoded UTF-16 also
+	// carries control characters that XML text cannot represent.
+	var payload strings.Builder
+	for i, name := range names {
+		var raw []byte
+		for _, unit := range utf16.Encode([]rune(name)) {
+			raw = binary.LittleEndian.AppendUint16(raw, unit)
+		}
+		fmt.Fprintf(&payload, "<n p='%d' v='%x'/>", i, raw)
 	}
 	const query = `
+DECLARE @names xml = CONVERT(xml, @identifiers);
 WITH identifiers AS (
     SELECT
-        CONVERT(int, [key]) AS position,
-        CONVERT(nvarchar(4000), [value]) AS value
-    FROM OPENJSON(@identifiers)
+        n.value('(@p)[1]', 'int') AS position,
+        CONVERT(nvarchar(128), CONVERT(varbinary(256), n.value('(@v)[1]', 'varchar(512)'), 2)) AS value
+    FROM @names.nodes('/n') AS names(n)
 )
 SELECT
     position,
@@ -58,7 +65,7 @@ ORDER BY position`
 	rows, err := executor.QueryContext(
 		ctx,
 		query,
-		sql.Named("identifiers", string(payload)),
+		sql.Named("identifiers", payload.String()),
 	)
 	if err != nil {
 		return identifier.Semantics{}, fmt.Errorf(

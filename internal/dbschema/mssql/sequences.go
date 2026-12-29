@@ -37,7 +37,9 @@ import (
 // does not model, so the rest of the database reads.
 func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, []catalog.UnmodeledObject, error) {
 	query := `
-		SELECT s.name, sq.name, t.name,
+		SELECT s.name, sq.name,
+			   CASE WHEN t.name IN ('decimal', 'numeric') AND t.is_user_defined = 0
+					THEN CONCAT(t.name, '(', sq.precision, ',0)') ELSE t.name END,
 			   CAST(sq.start_value AS varchar(41)), CAST(sq.increment AS varchar(41)),
 			   CAST(sq.minimum_value AS varchar(41)), CAST(sq.maximum_value AS varchar(41)),
 			   CAST(sq.current_value AS varchar(41)),

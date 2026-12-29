@@ -176,7 +176,9 @@ func (r *Reader) readRoutineArguments(ctx context.Context, sources map[routineKe
 		parameters: make(map[string][]string), returns: make(map[string]string), unknownDefault: make(map[string]bool),
 	}
 	defaults := make(map[string]map[string]string, len(sources))
+	types := make(map[string]map[string]string, len(sources))
 	for key, source := range sources {
+		types[key.name], read.returns[key.name] = oracleroutine.SourceTypes(source)
 		defaults[key.name] = oracleroutine.ParameterDefaults(source)
 	}
 	rows, err := r.db.QueryContext(ctx, routineArgumentQuery, r.schema)
@@ -194,8 +196,13 @@ func (r *Reader) readRoutineArguments(ctx context.Context, sources map[routineKe
 		spelled := oracleroutine.TypeName(dataType, strings.TrimSpace(typeOwner), strings.TrimSpace(typeName),
 			strings.TrimSpace(typeSubname), r.schema)
 		if position == 0 {
-			read.returns[name] = spelled
+			if read.returns[name] == "" {
+				read.returns[name] = spelled
+			}
 			continue
+		}
+		if declared := types[name][argumentName]; declared != "" {
+			spelled = declared
 		}
 		parameter := oracleroutine.Argument(argumentName, inOut, spelled)
 		if defaulted == "Y" {

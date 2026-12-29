@@ -211,6 +211,9 @@ func (p *Parser) readTransactSQLTriggerOption() string {
 		}
 		p.advance()
 	}
+	if len(words) > 0 && words[0] == "EXEC" {
+		words[0] = "EXECUTE"
+	}
 	return strings.Join(words, " ")
 }
 

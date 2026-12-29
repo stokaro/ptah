@@ -22,6 +22,7 @@ func TestPresets_NoCallerChangesAnotherCallersSet(t *testing.T) {
 		{name: "Postgres15", preset: capability.Postgres15},
 		{name: "Postgres16", preset: capability.Postgres16},
 		{name: "CockroachDB23", preset: capability.CockroachDB23},
+		{name: "CockroachDB243", preset: capability.CockroachDB243},
 		{name: "MySQL8013", preset: capability.MySQL8013},
 	}
 	for _, tc := range tests {

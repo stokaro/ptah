@@ -14,6 +14,22 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+func TestReadColumns_ObjectTypes(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		result, err := answeringColumnCatalog(query, args)
+		result.Rows[0][2] = "ADDRESS_T"
+		result.Rows[1][2] = "Person"
+		result.Rows[0][17] = "CRM"
+		result.Rows[1][17], result.Rows[1][18] = "APP", "REF"
+		return result, err
+	})
+	got, err := NewOracleReader(db.SQL, "APP").readColumns(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(got["CUSTOMERS"][0].DataType, qt.Equals, "crm.address_t")
+	c.Assert(got["CUSTOMERS"][1].DataType, qt.Equals, `REF "Person"`)
+}
+
 // A column's comment is read from the catalog -- stokaro/ptah#2132.
 //
 // The renderer half landed in #2137: a table's comment and its columns' now
@@ -51,11 +67,11 @@ func answeringColumnCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRe
 			"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
 			"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID",
 			"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
-			"COLLATION", "DEFAULT_COLLATION",
+			"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 		},
 		Rows: [][]driver.Value{
-			{"CUSTOMERS", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "YES", "NO", nil, nil, "BY DEFAULT", nil, nil},
-			{"CUSTOMERS", "EMAIL", "VARCHAR2", nil, int64(255), "C", nil, nil, "N", int64(2), "NO", "NO", nil, "login address", nil, nil, nil},
+			{"CUSTOMERS", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "YES", "NO", nil, nil, "BY DEFAULT", nil, nil, nil, nil},
+			{"CUSTOMERS", "EMAIL", "VARCHAR2", nil, int64(255), "C", nil, nil, "N", int64(2), "NO", "NO", nil, "login address", nil, nil, nil, nil, nil},
 		},
 	}, nil
 }

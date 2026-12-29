@@ -18,7 +18,7 @@ import (
 
 // storageEntities is a Go package declaring a filegroup with files, a
 // partition function, a scheme that maps its partitions onto the filegroup
-// and PRIMARY, two more functions whose boundaries the server spells its own
+// and PRIMARY, functions whose boundaries the server spells its own
 // way, and one plain table.
 func storageEntities(c *qt.C, files string) string {
 	c.Helper()
@@ -38,6 +38,15 @@ type OrdersScheme struct{}
 // 2024-01-01T00:00:00, which a comparison has to read as the declared values.
 //ptah:schema:partition_function name="pf_amounts" input="decimal(10,2)" values="1.5,20"
 type AmountsFunction struct{}
+
+//ptah:schema:partition_function name="pf_payment" input="money" values="1.2345,9.8765"
+type PaymentFunction struct{}
+
+//ptah:schema:partition_function name="pf_percent" input="float(53)" values="1.23456789012345,7.890123456789"
+type PercentFunction struct{}
+
+//ptah:schema:partition_function name="pf_unsorted" input="integer" values="200,100"
+type UnsortedFunction struct{}
 
 //ptah:schema:partition_function name="pf_days" input="datetime2" values="'2024-01-01','2024-07-01 12:30:00.5'"
 type DaysFunction struct{}

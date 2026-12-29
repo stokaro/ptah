@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
@@ -135,7 +136,7 @@ func comparePolicy(request schemaext.ObjectComparisonRequest, pair policyPair, r
 		result.Counts[0].Added++
 	} else {
 		result.Counts[0].Matched++
-		found := difference(pair.desired, pair.current)
+		found := difference(pair.desired, pair.current, request.Capabilities)
 		if !found.definition && !found.comment {
 			return nil, nil
 		}
@@ -182,12 +183,12 @@ type found struct {
 
 // difference compares a declaration with an observation with PostgreSQL's
 // defaults resolved.
-func difference(declared *pgpolicy.DesiredPolicy, observed *pgpolicy.ObservedPolicy) found {
+func difference(declared *pgpolicy.DesiredPolicy, observed *pgpolicy.ObservedPolicy, caps capability.Capabilities) found {
 	using, withCheck := declared.Using, declared.WithCheck
 	if declared.Normalized != nil {
 		using, withCheck = declared.Normalized.Using, declared.Normalized.WithCheck
 	}
-	result := found{comment: declared.Comment != observed.Comment, expressions: pgpolicy.ExpressionsDiffer}
+	result := found{comment: caps.Has(capability.PolicyComments) && declared.Comment != observed.Comment, expressions: pgpolicy.ExpressionsDiffer}
 	if sameClause(using, observed.Using) && sameClause(withCheck, observed.WithCheck) {
 		result.expressions = pgpolicy.ExpressionsSame
 	}

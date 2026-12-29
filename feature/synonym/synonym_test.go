@@ -148,7 +148,24 @@ func TestCompareService_LeavesAnUnrepresentableSynonymAlone(t *testing.T) {
 			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "a database link"}}}))}
 	desired := schemaext.ObjectState{Objects: objects(c, declared(remote)), Coverage: complete(schemaext.Desired)}
 
-	c.Assert(compare(c, desired, current).Changes, qt.HasLen, 0)
+	result := compare(c, desired, current)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{Kind: synonym.Kind, Subject: remote.Ref(), Reason: "a database link"}})
+	c.Assert(compare(c, schemaext.ObjectState{}, current).Undecided, qt.HasLen, 0)
+}
+
+func TestOracleRefusesRemoteTargets(t *testing.T) {
+	for _, target := range []string{"orders@sales", "srv.db.orders", `"orders"@remote`, `"orders"@"remote"`} {
+		t.Run(target, func(t *testing.T) {
+			c := qt.New(t)
+			s := synonym.Synonym{Name: "s_orders", Target: target}
+			_, err := synonym.PlanService{}.PlanDeclarations(c.Context(), featureplan.DeclarationRequest{Target: platform.Oracle, Objects: []schemaext.Object{declared(s)}})
+			c.Assert(err, qt.ErrorMatches, ".*s_orders.*")
+			registry := must.Must(renderer.NewExtensions(synonym.Handlers()...))
+			_, err = registry.Render(renderer.ExtensionContext{Target: platform.Oracle}, ast.StatementExtension, operation(synonym.Create, "", s))
+			c.Assert(err, qt.ErrorMatches, ".*s_orders.*")
+		})
+	}
 }
 
 // TestValidate_FailurePath refuses a synonym no target can hold.
@@ -219,6 +236,8 @@ func TestOperation_WritesTheStatements(t *testing.T) {
 		{name: "Oracle names no unquoted spelling reaches", target: platform.Oracle,
 			operation: operation(synonym.Create, "", synonym.Synonym{Name: `"aL"`, Target: `app."mixedCase"`}),
 			want:      []string{`CREATE SYNONYM "aL" FOR app."mixedCase";`}},
+		{name: "a quoted at sign", target: platform.Oracle,
+			operation: operation(synonym.Create, "", synonym.Synonym{Name: "orders", Target: `app."t@x"`}), want: []string{`CREATE SYNONYM orders FOR app."t@x";`}},
 		{name: "an Oracle drop of such a name", target: platform.Oracle,
 			operation: operation(synonym.Drop, "", synonym.Synonym{Name: `"aL"`, Target: "t"}), want: []string{`DROP SYNONYM "aL";`}},
 		{name: "an Oracle compile of such a name", target: platform.Oracle,

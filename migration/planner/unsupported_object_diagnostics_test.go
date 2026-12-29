@@ -529,7 +529,7 @@ func roleFamilySchema() *schemamodel.Database {
 
 func roleFamilyCreationDiff() *difftypes.SchemaDiff {
 	return &difftypes.SchemaDiff{
-		RolesAdded:  difftypes.RoleChanges{{Name: "app_reader"}},
+		RolesAdded:  difftypes.RoleChanges{{Name: "app_reader", Inherit: true}},
 		TablesAdded: difftypes.TableChanges{{Name: "t"}},
 		GrantsAdded: []difftypes.GrantRef{{
 			Role: "app_reader", Privilege: "SELECT", ObjectType: "TABLE", ObjectName: "t",

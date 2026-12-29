@@ -167,13 +167,13 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 				"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
 				"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID",
 				"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
-				"COLLATION", "DEFAULT_COLLATION",
+				"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 			},
 			Rows: [][]driver.Value{
-				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T2", "T1_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T2", "CRM_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(3), "NO", "NO", nil, nil, nil, nil, nil},
+				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T2", "T1_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T2", "CRM_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(3), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
 			},
 		}, nil
 	case strings.Contains(folded, "nvl(c.r_owner"):
@@ -380,15 +380,15 @@ func accountExpressionsCatalog(query string, args []driver.NamedValue) (dbtest.Q
 				"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
 				"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID",
 				"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
-				"COLLATION", "DEFAULT_COLLATION",
+				"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 			},
 			Rows: [][]driver.Value{
-				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T2", "K", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", `"APP"."S1"."NEXTVAL"`, nil, nil, nil, nil},
-				{"T2", "KX", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(3), "NO", "NO", `"CRM"."S9"."NEXTVAL"`, nil, nil, nil, nil},
-				{"T2", "V", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(4), "NO", "YES", `"APP"."DBL"("ID")`, nil, nil, nil, nil},
-				{"T2", "VX", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(5), "NO", "YES", `"CRM"."DBL"("ID")`, nil, nil, nil, nil},
+				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T2", "K", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", `"APP"."S1"."NEXTVAL"`, nil, nil, nil, nil, nil, nil},
+				{"T2", "KX", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(3), "NO", "NO", `"CRM"."S9"."NEXTVAL"`, nil, nil, nil, nil, nil, nil},
+				{"T2", "V", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(4), "NO", "YES", `"APP"."DBL"("ID")`, nil, nil, nil, nil, nil, nil},
+				{"T2", "VX", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(5), "NO", "YES", `"CRM"."DBL"("ID")`, nil, nil, nil, nil, nil, nil},
 			},
 		}, nil
 	case strings.Contains(folded, "from all_ind_columns ic"):

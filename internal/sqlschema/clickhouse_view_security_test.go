@@ -176,3 +176,15 @@ func TestRead_ClickHouseRenderedViewSecurityReadsBack(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(statedViewSecurity(c, database.Views[0].Facets), qt.DeepEquals, security)
 }
+
+func TestRead_ClickHouseTypedView(t *testing.T) {
+	c := qt.New(t)
+	db, _, err := readWithOwners([]byte("CREATE VIEW pv (id UInt64, v Decimal(18, 2)) SQL SECURITY INVOKER AS SELECT id, v FROM t;"), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Views, qt.HasLen, 1)
+	node := ast.NewCreateView("pv").SetBody(db.Views[0].Body)
+	node.Facets = db.Views[0].Facets
+	rendered, err := builtin.RenderSQL(platform.ClickHouse, node)
+	c.Assert(err, qt.IsNil)
+	c.Assert(rendered, qt.Contains, "(id UInt64, v Decimal(18, 2)) SQL SECURITY INVOKER AS")
+}
