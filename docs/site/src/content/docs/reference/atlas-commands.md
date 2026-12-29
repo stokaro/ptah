@@ -1509,6 +1509,9 @@ non-community template functions, so these exports are an open Ptah extension.
   [Leading schema type selector](../../atlas/retained-divergences/#leading-schema-type-selector);
   exporter blocks remain an explicit gap.
 
+The selector `base_table` is another spelling of `table`. It matches both
+declared and inspected tables, including the `.comment` field.
+
 <!-- BEGIN GENERATED EXCLUDE FIELD SELECTORS -->
 
 #### Subtractable fields

@@ -929,3 +929,14 @@ func Unreadable(err error) bool {
 	var pull *schemaartifact.PullError
 	return errors.As(err, &access) || errors.As(err, &path) || errors.As(err, &pull)
 }
+
+// ForServer uses the connected server's dialect and identifier rules together.
+// A URL alone cannot establish how a MySQL server compares table names.
+func (opts Options) ForServer(info catalog.ServerInfo) Options {
+	opts.Dialect = info.Dialect
+	opts.NameFolding = info.NameFolding
+	if opts.DatabaseURL == "" {
+		opts.DatabaseURL = info.URL
+	}
+	return opts
+}

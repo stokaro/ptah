@@ -986,6 +986,12 @@ func parseTypeSelector(raw string, open int, kind string, words vocabulary) (typ
 	if err != nil {
 		return typeSelector{}, err
 	}
+	// A declared table has no catalog type. Normalize the catalog spelling
+	// here so objects, fields and their dependencies share one selector.
+	if _, ok := types["base_table"]; ok {
+		delete(types, "base_table")
+		types["table"] = struct{}{}
+	}
 	return typeSelector{glob: glob, types: types, fields: fields}, nil
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemamodel"
@@ -444,10 +445,10 @@ type generateReplayOptions struct {
 	policy         migrationintegrity.Policy
 	// loadDesired reads the desired schema in the dialect the dev server
 	// reports.
-	loadDesired func(dialect, databaseURL string) (*schemamodel.Database, error)
+	loadDesired func(catalog.ServerInfo) (*schemamodel.Database, error)
 	// loadShadowDesired reads the desired schema the shadow verification
 	// compares with, given the address the plan was made against.
-	loadShadowDesired func(dialect, plannedURL string) (*schemamodel.Database, error)
+	loadShadowDesired func(catalog.ServerInfo) (*schemamodel.Database, error)
 }
 
 // planAgainstTarget reads the desired schema in the target database's dialect.
@@ -458,8 +459,8 @@ func planAgainstTarget(
 	generateOpts generator.GenerateMigrationOptions,
 	targetURL string,
 	connectTimeout time.Duration,
-	loadDesired func(dialect, databaseURL string) (*schemamodel.Database, error),
-	loadShadowDesired func(dialect, plannedURL string) (*schemamodel.Database, error),
+	loadDesired func(catalog.ServerInfo) (*schemamodel.Database, error),
+	loadShadowDesired func(catalog.ServerInfo) (*schemamodel.Database, error),
 ) (*generator.MigrationPlan, error) {
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, targetURL)
@@ -468,11 +469,11 @@ func planAgainstTarget(
 		return nil, fmt.Errorf("error connecting to database: %w", err)
 	}
 	defer dbschema.CloseAndWarn(conn)
-	generateOpts.Generated, err = loadDesired(conn.Info().Dialect, conn.Info().URL)
+	generateOpts.Generated, err = loadDesired(conn.Info())
 	if err != nil {
 		return nil, err
 	}
-	generateOpts.ShadowGenerated, err = loadShadowDesired(conn.Info().Dialect, conn.Info().URL)
+	generateOpts.ShadowGenerated, err = loadShadowDesired(conn.Info())
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +537,7 @@ func planGeneratedMigrationByReplay(
 					replayOpts := generateOpts
 					environment := baseline.Environment()
 					replayOpts.EnvironmentExtensions, replayOpts.EnvironmentPublications = environment.Extensions, environment.Publications
-					desired, err := opts.loadDesired(replayConn.Info().Dialect, replayConn.Info().URL)
+					desired, err := opts.loadDesired(replayConn.Info())
 					if err != nil {
 						return err
 					}
@@ -547,7 +548,7 @@ func planGeneratedMigrationByReplay(
 					if err != nil {
 						return err
 					}
-					replayOpts.ShadowGenerated, err = opts.loadShadowDesired(replayConn.Info().Dialect, replayConn.Info().URL)
+					replayOpts.ShadowGenerated, err = opts.loadShadowDesired(replayConn.Info())
 					if err != nil {
 						return err
 					}
@@ -1061,12 +1062,16 @@ func desiredLoaders(
 	rootDirs, schemaFiles []string,
 	commands []schemasource.Command,
 	shadowDB string,
-) (load, loadShadow func(dialect, databaseURL string) (*schemamodel.Database, error)) {
-	load = func(dialect, databaseURL string) (*schemamodel.Database, error) {
-		return loadGenerateSchema(cmd, runtime, rootDirs, schemaFiles, commands, dialect, databaseURL)
+) (load, loadShadow func(catalog.ServerInfo) (*schemamodel.Database, error)) {
+	load = func(info catalog.ServerInfo) (*schemamodel.Database, error) {
+		return loadGenerateSchema(cmd, runtime, rootDirs, schemaFiles, commands, info)
 	}
-	loadShadow = func(dialect, plannedURL string) (*schemamodel.Database, error) {
-		return shadowDesired(cmd.Context(), runtime, dialect, plannedURL, shadowDB, load)
+	loadShadow = func(info catalog.ServerInfo) (*schemamodel.Database, error) {
+		// A separate provider context has its own address. Do not copy
+		// connection facts from the database the plan was made against.
+		return shadowDesired(cmd.Context(), runtime, info.Dialect, info.URL, shadowDB, func(dialect, address string) (*schemamodel.Database, error) {
+			return load(catalog.ServerInfo{Dialect: dialect, URL: address})
+		})
 	}
 	return load, loadShadow
 }
@@ -1083,21 +1088,24 @@ func loadGenerateSchema(
 	owners schemaload.Owners,
 	rootDirs, schemaFiles []string,
 	commands []schemasource.Command,
-	dialect, databaseURL string,
+	info catalog.ServerInfo,
 ) (*schemamodel.Database, error) {
 	plainHTTP, err := cmd.Flags().GetBool(dbcli.PlainHTTPFlagName)
 	if err != nil {
 		return nil, err
 	}
+	vars, err := dbcli.DeclaredVars(cmd)
+	if err != nil {
+		return nil, err
+	}
 	return schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		DatabaseURL: databaseURL,
+		Vars:        vars,
 		RootDirs:    rootDirs,
 		Owners:      owners,
 		SchemaFiles: schemaFiles,
 		Commands:    commands,
-		Dialect:     dialect,
 		PlainHTTP:   plainHTTP,
-	})
+	}.ForServer(info))
 }
 
 // generateDiffPolicy maps the project's diff policy, and what the operator

@@ -286,8 +286,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 
 	// 2. Resolve the desired schema from Go entities, schema files, and/or an
 	// external command into one composite schema, then read the database.
-	loadOpts.Dialect = conn.Info().Dialect
-	loadOpts.NameFolding = conn.Info().NameFolding
+	loadOpts = loadOpts.ForServer(conn.Info())
 	loadResult, err := schemaload.LoadResult(cmd.Context(), loadOpts)
 	if err != nil {
 		return err

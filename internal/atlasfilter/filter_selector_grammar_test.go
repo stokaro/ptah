@@ -591,3 +591,34 @@ func grammarGeneratedEnumNames(enums []schemamodel.Enum) []string {
 	}
 	return out
 }
+
+func TestBaseTableSelectorMatchesBothSides(t *testing.T) {
+	for _, test := range []struct {
+		selector string
+		kept     int
+	}{
+		{"users[type=base_table]", 0},
+		{"users[type=base_table].comment", 1},
+	} {
+		t.Run(test.selector, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "User", Name: "users", Comment: "hi"}}}
+			current := &catalog.Database{Tables: []catalog.Table{{Type: "BASE TABLE", Name: "users", Comment: "hi"}}}
+			patterns := []string{test.selector}
+			have, observed, err := atlasfilter.ExcludeDatabaseReport(ownerSelections(), current, patterns, "public")
+			c.Assert(err, qt.IsNil)
+			want, declared, err := atlasfilter.ExcludeGeneratedReport(ownerSelections(), desired, patterns, "public")
+			c.Assert(err, qt.IsNil)
+			c.Assert(observed.Unmatched, qt.HasLen, 0)
+			c.Assert(declared.Unmatched, qt.HasLen, 0)
+			c.Assert(have.Tables, qt.HasLen, test.kept)
+			c.Assert(want.Tables, qt.HasLen, test.kept)
+			for _, table := range have.Tables {
+				c.Assert(table.Comment, qt.Equals, "")
+			}
+			for _, table := range want.Tables {
+				c.Assert(table.Comment, qt.Equals, "")
+			}
+		})
+	}
+}
