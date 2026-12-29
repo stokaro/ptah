@@ -1,6 +1,7 @@
 package atlas_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 )
 
@@ -492,4 +494,63 @@ func TestCompatSchemaTest_SchemaFileURLWritesNoNativeNote(t *testing.T) {
 	c.Assert(out, qt.Not(qt.Contains), "--root-dir")
 	c.Assert(out, qt.Not(qt.Contains), "--schema-file")
 	c.Assert(out, qt.Contains, "1 passed")
+}
+
+func testCommandArgs(c *qt.C, kind, devURL, body string) []string {
+	c.Helper()
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "check.test.hcl"), []byte(body), 0o600), qt.IsNil)
+	if kind == "plan" {
+		return []string{"schema", "plan", "test", dir, "--dev-url", devURL}
+	}
+	return []string{"migrate", "test", dir, "--dir", "file://" + c.TempDir(), "--dev-url", devURL}
+}
+
+func TestCompatTestCasesFilterBindAndReset(t *testing.T) {
+	for _, kind := range []string{"plan", "migrate"} {
+		t.Run(kind, func(t *testing.T) {
+			c := qt.New(t)
+			db := atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "test.db"))
+			args := testCommandArgs(c, kind, db, `variable "n" { default = "fallback" }
+test "`+kind+`" "one" {
+ exec { sql = "CREATE TABLE mine(id integer)" }
+ log { message = var.n }
+}
+test "`+kind+`" "two" {
+ exec { sql = "SELECT * FROM missing" }
+}`)
+			// A failed run also has to remove the table the first case creates.
+			out, err := atlastest.RunCompatArgs(args)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(out, qt.Contains, "missing")
+			for range 2 {
+				out, err := atlastest.RunCompatArgs(append(args, "--var", "n=ada", "--run", "^one$"))
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+				c.Assert(out, qt.Contains, "ada")
+				c.Assert(out, qt.Contains, "1 cases, 1 passed")
+			}
+		})
+	}
+}
+
+func TestCompatTestCasesRefuseNonemptyDev(t *testing.T) {
+	for _, kind := range []string{"plan", "migrate"} {
+		t.Run(kind, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "dirty.db")
+			db, err := sql.Open("sqlite", path)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { _ = db.Close() })
+			_, err = db.Exec("CREATE TABLE unrelated(id integer)")
+			c.Assert(err, qt.IsNil)
+			args := testCommandArgs(c, kind, atlasurl.SQLiteURLFromPath(path), `test "`+kind+`" "one" {
+ exec { sql = "SELECT 1" }
+}`)
+			_, err = atlastest.RunCompatArgs(args)
+			c.Assert(err, qt.ErrorMatches, `.*not clean.*unrelated.*`)
+			var count int
+			c.Assert(db.QueryRow("SELECT count(*) FROM unrelated").Scan(&count), qt.IsNil)
+			c.Assert(count, qt.Equals, 0)
+		})
+	}
 }

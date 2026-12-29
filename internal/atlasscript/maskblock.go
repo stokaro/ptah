@@ -8,8 +8,6 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/zclconf/go-cty/cty"
-	"github.com/zclconf/go-cty/cty/convert"
 
 	"ptah.run/internal/datamask"
 )
@@ -79,16 +77,10 @@ func parseMaskBody(block *hclsyntax.Block) (datamask.Mask, error) {
 		return datamask.Mask{}, err
 	}
 	if attr := block.Body.Attributes["keep_right"]; attr != nil {
-		value, diags := attr.Expr.Value(nil)
-		if diags.HasErrors() || value.IsNull() {
-			return datamask.Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
+		mask.KeepRight, err = intAttr(attr)
+		if err != nil {
+			return datamask.Mask{}, err
 		}
-		converted, convErr := convert.Convert(value, cty.Number)
-		if convErr != nil {
-			return datamask.Mask{}, &ParseError{Range: block.DefRange(), Message: "keep_right must be a number"}
-		}
-		keep, _ := converted.AsBigFloat().Int64()
-		mask.KeepRight = int(keep)
 	}
 	if attr := block.Body.Attributes["columns"]; attr != nil {
 		columns, listErr := stringList(attr, "columns")

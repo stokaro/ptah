@@ -817,6 +817,9 @@ func runSchemaApplyOnLockedSession(
 		}
 		sqlText = edited
 		statements = atlasschema.SplitApplyStatements(sqlText, conn.Info())
+		if len(statements) == 0 {
+			return "", fmt.Errorf("the edited plan contains no SQL statement. Nothing was applied")
+		}
 		// An edited statement may do something other than what was planned, so
 		// the edited units carry no effects.
 		units = atlasschema.SQLApplyUnitReports(statements)
@@ -1063,10 +1066,16 @@ func runSchemaApplyPlanFileOnLockedSession(
 // fence is refused as well, and the refusal names the variable rather than a
 // flag the command line never carried.
 func validateSchemaApplyPlanOptions(cmd *cobra.Command) error {
+	const planning = "the plan file fixes the statements to run. Pass this option to `ptah schema plan`"
 	conflicts := []struct {
 		flag   string
 		reason string
 	}{
+		{tablerebuild.FlagName, planning},
+		{movedtables.FlagName, planning},
+		{checkscan.FlagName, planning},
+		{secretrotation.FlagName, planning},
+		{dbcli.ProjectVarFlagName, planning},
 		{applyToFlag, "the plan file already fixes the desired schema"},
 		{applyRootDirFlag, "the plan file already fixes the desired schema"},
 		{applySchemaFileFlag, "the plan file already fixes the desired schema"},

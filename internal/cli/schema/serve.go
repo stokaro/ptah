@@ -33,14 +33,15 @@ const (
 )
 
 type schemaServeOptions struct {
-	rootDirs    []string
-	schemaFiles []string
-	dbURL       string
-	addr        string
-	refresh     time.Duration
-	title       string
-	schemasRaw  string
-	configPath  string
+	connectTimeout string
+	rootDirs       []string
+	schemaFiles    []string
+	dbURL          string
+	addr           string
+	refresh        time.Duration
+	title          string
+	schemasRaw     string
+	configPath     string
 }
 
 // NewSchemaServeCommand returns the native `schema serve` command.
@@ -94,6 +95,7 @@ An extension ignore_extensions names is never reported as drift.`,
 		},
 	}
 	flags := cmd.Flags()
+	flags.StringVar(&opts.connectTimeout, dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Maximum time for each database comparison, including the catalog read")
 	flags.StringSliceVar(&opts.rootDirs, serveRootDirFlag, nil, "Directory to scan for Go annotations (repeatable)")
 	flags.StringArrayVar(&opts.schemaFiles, serveSchemaFileFlag, nil,
 		"SQL, YAML, HCL, or DBML desired-schema file (repeatable; combines with --root-dir)")
@@ -145,7 +147,15 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	timeout, err := dbcli.ParseConnectTimeout(dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName, opts.connectTimeout, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout)))
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if timeout == 0 {
+		return cmdutil.Fail(cmd, fmt.Errorf("--connect-timeout must be positive for schema serve"))
+	}
 	handler, err := schemaserve.Handler(cmd.Context(), schemaserve.Options{
+		ConnectTimeout:    timeout,
 		Runtime:           runtime,
 		DatabaseURL:       dbURL,
 		RootDirs:          opts.rootDirs,

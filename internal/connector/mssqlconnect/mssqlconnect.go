@@ -14,6 +14,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/mssql"
 	"ptah.run/internal/sqlrunner"
@@ -53,6 +54,9 @@ func (Service) Adopt(ctx context.Context, db *sql.DB, request connector.Request)
 
 // Open opens the pool through go-mssqldb.
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
+	if _, err := atlasurl.DatabaseMode(request.URL); err != nil {
+		return nil, &connector.InvalidURLError{Cause: err}
+	}
 	db, err := connector.OpenDB(request.Dialect.Driver, convertSQLServerURL(request.URL))
 	if err != nil {
 		return nil, err
@@ -73,6 +77,7 @@ func convertSQLServerURL(dbURL string) string {
 	parsed.Scheme = platform.SQLServer
 	query := parsed.Query()
 	query.Del("schema")
+	query.Del("mode")
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
 }
@@ -153,6 +158,9 @@ SELECT
 
 // NewReader returns the SQL Server reader.
 func (Service) NewReader(_ *connector.Pool, info catalog.ServerInfo, runner sqlrunner.Runner) catalog.SchemaReader {
+	if database, _ := atlasurl.DatabaseMode(info.URL); database {
+		return mssql.NewDatabaseReader(runner, info.Schema)
+	}
 	return mssql.NewSQLServerReader(runner, info.Schema)
 }
 

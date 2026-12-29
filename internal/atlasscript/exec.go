@@ -104,8 +104,9 @@ func runExecSteps(
 	for index, step := range script.Steps {
 		switch step.Kind {
 		case StepOutput:
-			reportf(opts.Report, "-- output (%s:%d): %s\n",
-				step.Range.Filename, step.Range.Start.Line, step.Message)
+			if err := writeMessage(opts, step); err != nil {
+				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			}
 		case StepCondition:
 			if err := runCondition(ctx, tx, step, opts, evaluation); err != nil {
 				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)

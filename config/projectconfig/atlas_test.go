@@ -1626,21 +1626,6 @@ func TestParseAtlasProjectConfigRejectsUnsupportedConstructs(t *testing.T) {
 		err  string
 	}{
 		{
-			// Unquoted ALLOW is an HCL variable reference, and the tolerance is
-			// name-level: the body of an ignored name is still evaluated. The
-			// community binary reports the same diagnostic, word for word.
-			name: "schema mode sensitive bare identifier",
-			raw: `env "local" {
-  schema {
-    mode {
-      sensitive = ALLOW
-    }
-  }
-}
-`,
-			err: `cannot evaluate atlas\.hcl "sensitive" at atlas\.hcl:4: .*There is no variable named "ALLOW"\.`,
-		},
-		{
 			name: "lint destructive allow table",
 			raw: `lint {
   destructive {
@@ -2376,4 +2361,22 @@ env "other" {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.DatabaseURL, qt.Equals, "sqlite://app.db")
+}
+
+func TestAtlasSensitiveAllow(t *testing.T) {
+	for _, mode := range []string{"mode", `mode "clickhouse"`} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			cfg, err := projectconfig.ParseAtlas([]byte("env \"local\" {\n schema {\n "+mode+" {\n sensitive = ALLOW\n }\n }\n}"), "atlas.hcl", "local")
+			c.Assert(err, qt.IsNil)
+			c.Assert(cfg.IgnoredConstructs, qt.HasLen, 1)
+			c.Assert(cfg.IgnoredConstructs[0].Name, qt.Equals, "sensitive")
+		})
+	}
+}
+
+func TestAtlasSensitiveAllowStrict(t *testing.T) {
+	c := qt.New(t)
+	_, err := projectconfig.ParseAtlasWithOptions([]byte("env \"local\" {\n schema {\n mode {\n sensitive = ALLOW\n }\n }\n}"), "atlas.hcl", projectconfig.AtlasLoadOptions{Context: t.Context(), EnvName: "local", StrictSensitiveMode: true})
+	c.Assert(err, qt.ErrorMatches, `.*There is no variable named "ALLOW".*`)
 }

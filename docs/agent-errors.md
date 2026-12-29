@@ -77,7 +77,13 @@ completed.
 | `invalid_request` | caller | no | An argument is missing, malformed, or contradicts another one. |
 | `schema_source_unreadable` | caller | no | The named schema source did not load. |
 | `render_failed` | caller | no | The schema loaded but does not render for the requested dialect. |
-| `database_unreachable` | environment | yes | The database connection could not be opened. |
+| `database_unreachable` | environment | yes | The database server did not answer. |
+| `authentication_failed` | operator | no | The server rejected the credentials. |
+| `database_not_found` | operator | no | The server could not open the named database or service. |
+| `permission_denied` | operator | no | The server refused access to the database. |
+| `tls_failed` | operator | no | The secure connection failed during the TLS handshake. |
+| `invalid_database_url` | operator | no | Ptah cannot use the configured database URL. |
+| `connection_failed` | operator | no | Ptah could not determine why the database connection failed. |
 | `database_read_failed` | environment | yes | The connection opened and the catalog read did not finish. |
 | `no_workspace` | operator | no | The session was started without a workspace, so it has no artifact operations. |
 | `no_database_target` | operator | no | The session was started with no live database configured. |
@@ -98,11 +104,10 @@ completed.
 | `rollback_failed` | environment | no | Rollback failed. Inspect the artifact before retrying. |
 | `internal` | ptah | no | A failure with no better code, which is a defect rather than a decision. |
 
-Two conditions that would lead a caller to do the same thing share a code rather
-than splitting into a pair nobody can act on differently. A malformed database
-URL is `database_unreachable` for that reason: the driver reports it the same
-way it reports a server that is down, and a distinction Ptah cannot measure
-would be a code that lies half the time.
+A server that never answers may be available later. A server that rejects
+the configured credentials needs the operator to act. The read and inference
+tools use the typed connection errors in ADR 0053 to tell these cases apart.
+An unclassified connection failure needs inspection before another attempt.
 
 ## The actors
 

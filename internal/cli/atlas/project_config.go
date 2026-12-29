@@ -472,6 +472,7 @@ func atlasProjectLoadOptions(
 		// block; the default surface reads the storage `url` and `backup`
 		// name for an atlas:// migration directory.
 		IgnoreRepoStorage:         policy.IsStrictCE(),
+		StrictSensitiveMode:       policy.IsStrictCE(),
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
 		// path or atlas:// only; the default surface pulls an oci://,
@@ -1430,7 +1431,7 @@ func applyAtlasSchemaTestProjectConfig(
 	projectFlags atlasProjectFlagValues,
 ) (mappedArgs, nativeArgs []string, err error) {
 	cfg := project.Config
-	nativeVars := atlasSchemaTestNativeVarArgs(projectFlags.vars)
+	nativeVars := atlasTestNativeVarArgs(projectFlags.vars)
 	args = appendAtlasProjectStringArg(
 		flags,
 		args,
@@ -1493,7 +1494,7 @@ func atlasSchemaTestExpandedRefusal(expanded string) error {
 	)
 }
 
-func atlasSchemaTestNativeVarArgs(vars []string) []string {
+func atlasTestNativeVarArgs(vars []string) []string {
 	args := make([]string, 0, len(vars)*2)
 	for _, value := range vars {
 		args = append(args, "--"+dbcli.ProjectVarFlagName, value)
@@ -1521,7 +1522,7 @@ func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
 		}
 		vars = append(vars, strings.TrimSuffix(encoded.String(), "\n"))
 	}
-	return atlasSchemaTestNativeVarArgs(vars), nil
+	return atlasTestNativeVarArgs(vars), nil
 }
 
 // atlasExternalSchemaConfigured reports whether the loaded atlas.hcl env's
@@ -1912,4 +1913,11 @@ func repoStorage(repo *projectconfig.RepoStorage) atlasregistry.Storage {
 		return atlasregistry.Storage{}
 	}
 	return atlasregistry.Storage{URL: repo.URL, Backups: repo.Backups}
+}
+
+func applyAtlasMigrateTestProjectConfig(
+	flags []atlasargs.Flag, args []string, project atlasProject, values atlasProjectFlagValues,
+) (mapped, native []string, err error) {
+	mapped, native, err = applyAtlasProjectConfigToArgs(flags, args, project, values)
+	return mapped, append(native, atlasTestNativeVarArgs(values.vars)...), err
 }

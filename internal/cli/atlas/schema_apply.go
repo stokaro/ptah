@@ -352,8 +352,8 @@ has no lint pass to skip, so --skip-lint changes nothing there.`,
 	}
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.url, "url", "u", "", "Database URL to apply to")
-	flags.StringArrayVar(&opts.toURLs, "to", nil, "Desired schema target URL")
-	flags.StringArrayVarP(&opts.filePaths, atlasFileFlagName, atlasFileFlagShorthand, nil, "File or directory containing HCL or SQL files")
+	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema target URL")
+	flags.StringSliceVarP(&opts.filePaths, atlasFileFlagName, atlasFileFlagShorthand, nil, "File or directory containing HCL or SQL files")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "Show planned changes without applying them")
 	flags.BoolVar(&opts.autoApprove, "auto-approve", false, "Skip interactive approval")
@@ -1872,6 +1872,9 @@ func atlasApplySQL(ctx context.Context, plan atlasschema.ApplyRuntimePlan, opts 
 			return "", nil, err
 		}
 		statements = atlasschema.SplitApplyStatements(sqlText, session)
+		if len(statements) == 0 {
+			return "", nil, fmt.Errorf("the edited plan contains no SQL statement. Nothing was applied")
+		}
 	}
 	return sqlText, statements, nil
 }

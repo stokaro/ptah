@@ -3,9 +3,9 @@ package atlasscript
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -56,16 +56,12 @@ type RunOptions struct {
 	ProviderReadOnly bool
 	// Report receives the per-step report. Nil discards it, which is --quiet.
 	Report io.Writer
-	// Out receives the script's product -- the rows a query step returned.
+	// Out receives query results and output messages.
 	Out io.Writer
 	// Now supplies the clock, so a test can assert on a report without its
 	// timings changing between runs.
 	Now func() time.Time
-	// MaxBatches bounds a loop's walk. Zero means [DefaultMaxBatches].
-	//
-	// Configurable because the bound is a safety net whose only observable
-	// behavior is being hit, and a test that has to run ten thousand batches
-	// to see it would be too slow to keep.
+	// MaxBatches is an optional caller limit. Zero permits any advancing walk.
 	MaxBatches int
 	// RowCountsUnreported says the driver answers a write with a row count it
 	// did not measure, so every exec step reads its count as not reported: the
@@ -105,8 +101,9 @@ func RunQuery(ctx context.Context, db Querier, script Script, opts RunOptions) (
 	for _, step := range script.Steps {
 		switch step.Kind {
 		case StepOutput:
-			reportf(opts.Report, "-- output (%s:%d): %s\n",
-				step.Range.Filename, step.Range.Start.Line, step.Message)
+			if err := writeMessage(opts, step); err != nil {
+				return nil, err
+			}
 			continue
 		case StepQuery:
 			if !opts.ProviderReadOnly {
@@ -189,7 +186,9 @@ func runQueryStep(
 	result.Elapsed = now().Sub(started)
 
 	reportf(opts.Report, "-- ok (%s) | %d rows\n", result.Elapsed, len(result.Rows))
-	writeCSV(opts.Out, result)
+	if err := writeCSV(opts.Out, result); err != nil {
+		return Result{}, fmt.Errorf("query %q: write CSV: %w", step.Name, err)
+	}
 	return result, nil
 }
 
@@ -213,14 +212,26 @@ func renderValue(value any) string {
 }
 
 // writeCSV writes a result as comma-separated rows.
-func writeCSV(out io.Writer, result Result) {
+func writeCSV(out io.Writer, result Result) error {
 	if out == nil {
-		return
+		return nil
 	}
-	fmt.Fprintln(out, strings.Join(result.Columns, ","))
-	for _, row := range result.Rows {
-		fmt.Fprintln(out, strings.Join(row, ","))
+	writer := csv.NewWriter(out)
+	if err := writer.Write(result.Columns); err != nil {
+		return err
 	}
+	return writer.WriteAll(result.Rows)
+}
+
+func writeMessage(opts RunOptions, step Step) error {
+	reportf(opts.Report, "-- output (%s:%d)\n", step.Range.Filename, step.Range.Start.Line)
+	if opts.Out == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintln(opts.Out, step.Message); err != nil {
+		return fmt.Errorf("write output: %w", err)
+	}
+	return nil
 }
 
 func reportf(out io.Writer, format string, args ...any) {

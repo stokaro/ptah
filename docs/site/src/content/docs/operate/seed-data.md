@@ -96,6 +96,11 @@ Database seed data is already up to date.
 Add `--verbose` to list which files were applied or skipped, and
 `--seeds-dir <path>` when the directory is not `./seeds`.
 
+If no file matches, the command warns and lists the available environments.
+It exits successfully. If a later seed fails, the summary still reports the
+applied and skipped counts. Use `--verbose` to identify those files.
+SQL comments keep neighboring tokens separate, including arithmetic signs.
+
 ## Verify
 
 Query the tracker table:

@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,14 +62,16 @@ env "release" {
 }
 `, test.primary, test.backup, test.primary, test.backup))
 
-			migrationDigest, err := runInDir(ctx, work, binaries.compat, nil,
-				"migrate", "push", "app:prod", "--env", "release", "--format", "{{ .Digest }}")
-			c.Assert(err, qt.IsNil, qt.Commentf("%s", migrationDigest))
+			migrationOutput, err := runInDir(ctx, work, binaries.compat, nil,
+				"migrate", "push", "app:prod", "--env", "release", "--format", "{{ json . }}")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", migrationOutput))
+			migrationDigest := receiptDigest(c, migrationOutput, "app")
 			c.Assert(migrationDigest, qt.Matches, "sha256:[0-9a-f]{64}")
-			schemaDigest, err := runInDir(ctx, work, binaries.compat, nil,
+			schemaOutput, err := runInDir(ctx, work, binaries.compat, nil,
 				"schema", "push", "app-schema", "--tag", "prod", "--version", "20261216070000",
-				"--env", "release", "--format", "{{ .Digest }}")
-			c.Assert(err, qt.IsNil, qt.Commentf("%s", schemaDigest))
+				"--env", "release", "--format", "{{ json . }}")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", schemaOutput))
+			schemaDigest := receiptDigest(c, schemaOutput, "app-schema")
 			c.Assert(schemaDigest, qt.Matches, "sha256:[0-9a-f]{64}")
 
 			for _, root := range []string{test.primary, test.backup} {
@@ -102,4 +105,13 @@ func repoPushTestSelector(root, repository string) string {
 		return path + "/" + repository
 	}
 	return path + "/" + repository + "?" + query
+}
+
+func receiptDigest(c *qt.C, output, slug string) string {
+	c.Helper()
+	var receipt struct{ Slug, URL, Digest string }
+	c.Assert(json.Unmarshal([]byte(output), &receipt), qt.IsNil)
+	c.Assert(receipt.Slug, qt.Equals, slug)
+	c.Assert(receipt.URL, qt.Contains, receipt.Digest)
+	return receipt.Digest
 }

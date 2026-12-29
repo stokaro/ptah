@@ -62,6 +62,8 @@ func TestRealm_EveryBuiltInDialect(t *testing.T) {
 		{name: "mysql with a database", dialect: "mysql", url: "mysql://h:3306/app", connectedSchema: "app", want: false},
 		{name: "mariadb with no database", dialect: "mariadb", url: "mariadb://h:3306/", connectedSchema: "", want: true},
 		{name: "sqlite", dialect: "sqlite", url: "sqlite://dv?mode=memory", connectedSchema: "", want: false},
+		{name: "sqlserver database mode", dialect: "sqlserver", url: "sqlserver://h?database=x&mode=database", connectedSchema: "dbo", want: true},
+		{name: "sqlserver schema mode", dialect: "sqlserver", url: "sqlserver://h?database=x&mode=schema", connectedSchema: "dbo", want: false},
 		{name: "sqlserver", dialect: "sqlserver", url: "sqlserver://h/db", connectedSchema: "", want: false},
 		{name: "clickhouse", dialect: "clickhouse", url: "clickhouse://h/db", connectedSchema: "", want: false},
 		{name: "oracle", dialect: "oracle", url: "oracle://h/db", connectedSchema: "", want: false},

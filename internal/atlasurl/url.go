@@ -247,6 +247,11 @@ func IsDockerURL(rawURL string) bool {
 }
 
 func DialectFromURL(rawURL string) (string, error) {
+	return DialectFromFlag(rawURL, "--dev-url")
+}
+
+// DialectFromFlag names the caller's URL flag in parse and dialect errors.
+func DialectFromFlag(rawURL, flag string) (string, error) {
 	asWritten := rawURL
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -259,7 +264,7 @@ func DialectFromURL(rawURL string) (string, error) {
 	}
 	parsed, err := Parse(rawURL)
 	if err != nil {
-		return "", fmt.Errorf("parse --dev-url: %w", err)
+		return "", fmt.Errorf("parse %s: %w", flag, err)
 	}
 	// A docker URL is read as written, as internal/devdocker reads it, because
 	// whether it starts a container depends on the bytes. Measured on the
@@ -271,7 +276,7 @@ func DialectFromURL(rawURL string) (string, error) {
 	// container that value cannot start.
 	if IsDockerScheme(parsed.Scheme) {
 		if _, err := dburldisplay.ParseURL(asWritten); err != nil {
-			return "", fmt.Errorf("parse --dev-url: %w", err)
+			return "", fmt.Errorf("parse %s: %w", flag, err)
 		}
 	}
 	if parsed.Scheme == dockerScheme {
@@ -290,7 +295,7 @@ func DialectFromURL(rawURL string) (string, error) {
 	if dialect := platform.NormalizeDialect(parsed.Scheme); dialect != "" {
 		return dialect, nil
 	}
-	return "", fmt.Errorf("unsupported --dev-url dialect %q", dburldisplay.Format(rawURL))
+	return "", fmt.Errorf("unsupported %s dialect %q", flag, dburldisplay.Format(rawURL))
 }
 
 // ValidateDialectMatch verifies that rawURL can name a server of the dialect
@@ -647,4 +652,26 @@ func WithDatabaseName(rawURL, name string) (string, error) {
 	parsed.Path = "/" + name
 	parsed.Opaque = ""
 	return parsed.String(), nil
+}
+
+// DatabaseMode reads the mode parameter shared by SQL Server and Oracle.
+// A connector validates it before opening the driver. Scope decisions on
+// the admitted URL use the same grammar.
+func DatabaseMode(rawURL string) (bool, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false, err
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return false, err
+	}
+	modes, ok := query["mode"]
+	if !ok || slices.Equal(modes, []string{"schema"}) {
+		return false, nil
+	}
+	if slices.Equal(modes, []string{"database"}) {
+		return true, nil
+	}
+	return false, errors.New("connection mode must be schema or database")
 }

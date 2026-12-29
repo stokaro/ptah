@@ -48,6 +48,12 @@ read as `dbo`'s:
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&schema=audit&encrypt=disable"
 ```
 
+With `mode=schema` (the default), a read covers the selected schema.
+Set `mode=database` to read `dbo` and all user schemas visible to the login.
+An explicit list of schemas limits either read. The URL still selects the
+default schema for unqualified names and migration metadata. Ptah removes
+`mode` before calling the driver and refuses any other value.
+
 A foreign key reference written without a schema is read by the same rule.
 SQL Server finds `REFERENCES u` in the default schema of the connection's user
 and then in `dbo`, whichever schema holds the referencing table. From `s1.t2`

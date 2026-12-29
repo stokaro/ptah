@@ -259,3 +259,40 @@ func TestParseAtlasTestCases_ParallelRefusesANonBoolean_FailurePath(t *testing.T
 		})
 	}
 }
+
+func TestIsolatedCaseDevURL(t *testing.T) {
+	c := qt.New(t)
+	const dev = "sqlite://dev?mode=memory"
+	cases, err := dbtest.ParseAtlasTestCases([]byte(`test "schema" "one" {
+ parallel = true
+ log { message = self.dev_url }
+}
+test "schema" "two" {
+ log { message = self.dev_url }
+}`), "url.test.hcl", dbtest.AtlasTestKindSchema, dbtest.WithAtlasTestDevURL(dev))
+	c.Assert(err, qt.IsNil)
+	report, err := dbtest.RunSchemaTest(t.Context(), dbtest.SchemaOptions{Runtime: selectedRuntime(c), Cases: cases, DBURL: dev})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse)
+	first, second := report.Cases[0].Steps[0].Detail, report.Cases[1].Steps[0].Detail
+	c.Assert(first, qt.Not(qt.Equals), dev)
+	c.Assert(second, qt.Not(qt.Equals), dev)
+	c.Assert(first, qt.Not(qt.Equals), second)
+	c.Assert(cases[0].Steps[0].Log, qt.Equals, dev)
+}
+
+func TestSQLStepReportsErrorsBeforeFinalQuery(t *testing.T) {
+	c := qt.New(t)
+	cases, err := dbtest.ParseAtlasTestCases([]byte(`test "schema" "first" {
+ exec { sql = "CREATE TABLE t(id integer PRIMARY KEY); INSERT INTO t VALUES (1)" }
+ catch { sql = "INSERT INTO t VALUES (1); SELECT 1" }
+ exec {
+ sql = "INSERT INTO t VALUES (2); SELECT count(*) FROM t"
+ output="2"
+ }
+}`), "multi.test.hcl", dbtest.AtlasTestKindSchema)
+	c.Assert(err, qt.IsNil)
+	report, err := dbtest.RunSchemaTest(t.Context(), dbtest.SchemaOptions{Runtime: selectedRuntime(c), Cases: cases})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}

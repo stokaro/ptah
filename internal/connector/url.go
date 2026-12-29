@@ -71,3 +71,10 @@ func isScheme(s string) bool {
 	}
 	return true
 }
+
+// InvalidURLError marks a URL Ptah cannot use before opening a database.
+// The caller can distinguish bad input from a failed network connection.
+type InvalidURLError struct{ Cause error }
+
+func (e *InvalidURLError) Error() string { return e.Cause.Error() }
+func (e *InvalidURLError) Unwrap() error { return e.Cause }

@@ -50,7 +50,8 @@ var scopeAgreement = map[string]scopeAnswers{
 		selection: descriptor.SchemaSelectionSingle, dialectDefault: "main",
 	},
 	"sqlserver": {
-		roles: descriptor.RoleScopeNone,
+		selection: descriptor.SchemaSelectionMode,
+		roles:     descriptor.RoleScopeNone,
 	},
 	"cockroachdb": {
 		selection: descriptor.SchemaSelectionSearchPath, dialectDefault: "public",

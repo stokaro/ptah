@@ -61,6 +61,20 @@ func TestSQLServerLiveReadSchema(t *testing.T) {
 		c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", stmt))
 	}
 
+	whole := must.Must(url.Parse(dbURL))
+	query := whole.Query()
+	query.Set("mode", "database")
+	whole.RawQuery = query.Encode()
+	all, err := dbschema.ConnectToDatabase(ctx, whole.String())
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(all)
+	database, err := dbschema.ReadSchemaWithSchemasContext(ctx, all, nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(findSQLServerTable(database.Tables, schemaName, "users"), qt.IsNotNil)
+	selected, err := dbschema.ReadSchemaWithSchemasContext(ctx, all, []string{"dbo"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(findSQLServerTable(selected.Tables, schemaName, "users"), qt.IsNil)
+
 	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Tables, qt.HasLen, 2)

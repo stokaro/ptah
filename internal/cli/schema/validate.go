@@ -167,6 +167,9 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 			if cmd.Context().Err() != nil {
 				return cmdutil.Fail(cmd, cmd.Context().Err())
 			}
+			if schemaload.Unreadable(err) {
+				return cmdutil.Fail(cmd, err)
+			}
 			problems = append(problems, schemavalidate.Problem{
 				Dialect: dialect,
 				Kind:    "source",

@@ -5541,6 +5541,9 @@ Both `Options.Runtime` and `SchemaOptions.Runtime` require an explicitly
 selected `engine.SchemaRuntime`. A missing runtime or canceled context
 is refused before any database is opened. The same runtime converts and
 compares the desired schema and plans convergence for every case.
+`SchemaOptions.Shape` selects statement grouping for the initial schema and
+each `apply_schema` step. `Case.Atlas` retains the expressions that need the
+isolated database URL when a step uses `self.dev_url`. Treat it as opaque.
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
 have not captured a snapshot.

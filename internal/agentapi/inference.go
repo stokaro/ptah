@@ -194,7 +194,7 @@ func openInferenceDatabase(ctx context.Context, target *agenttarget.Target) (emb
 	}
 	backend, err := embedconnect.Open(ctx, target.URL())
 	if err != nil {
-		return nil, agentdiag.Errorf(agentdiag.CodeDatabaseUnreachable, "connect: %w", err)
+		return nil, connectionError(err)
 	}
 	return backend, nil
 }

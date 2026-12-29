@@ -281,11 +281,10 @@ does not refuse a table whose columns are of a type it leaves out, and
 `schema clean` drops an owned sequence with its table under `objects = false`.
 A selector the run or `env.exclude` writes is refused in both cases.
 
-`sensitive = DENY` is accepted as a no-op because Ptah does not emit
-sensitive values through the supported local workflows. `sensitive = ALLOW` is
-also accepted as a no-op, matching Atlas CE's project-config decoding. Both
-values produce the ignored-construct warning because Ptah has no
-sensitive-value behavior to enable or disable.
+`sensitive = DENY` describes the default. Ptah does not emit sensitive
+values in the supported local workflows. Both `sensitive = ALLOW` and
+`sensitive = "ALLOW"` are accepted with an ignored-construct warning. Strict
+CE mode treats bare `ALLOW` as a variable reference.
 
 `env.schema.repo` names a schema repository in a hosted registry. Its `name` is
 accepted and type-checked as a string, and nothing reads it afterwards — the

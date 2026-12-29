@@ -518,7 +518,7 @@ func statSchemaPath(path string) (resolved string, isDir bool, err error) {
 	info, err := os.Stat(resolved)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", false, fmt.Errorf("schema file does not exist: %s", resolved)
+			return "", false, &MissingPath{Path: resolved, Err: err}
 		}
 		return "", false, fmt.Errorf("stat schema file: %w", err)
 	}
@@ -1383,3 +1383,15 @@ func storedNameReporter(ctx context.Context, out io.Writer, source string) func(
 		_ = rundiag.Warn(ctx, out, rundiag.TruncatedNames, sqlschema.StoredNameRecord(source, name))
 	}
 }
+
+// MissingPath preserves the filesystem error behind a missing schema input.
+type MissingPath struct {
+	Path string
+	Err  error
+}
+
+// Error names the absent file.
+func (e *MissingPath) Error() string { return "schema file does not exist: " + e.Path }
+
+// Unwrap exposes the original filesystem error.
+func (e *MissingPath) Unwrap() error { return e.Err }

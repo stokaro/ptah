@@ -11,6 +11,7 @@ package atlasscript
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 
 	"github.com/hashicorp/hcl/v2"
@@ -248,18 +249,12 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 	return script, nil
 }
 
-// parseSteps reads a body's steps, descending into `do` because a loop wraps
-// its body in one.
 func parseSteps(body *hclsyntax.Body, masks map[string]datamask.Mask, scope argScope, shape pageShape) ([]Step, error) {
 	steps := make([]Step, 0, len(body.Blocks))
 	for _, block := range body.Blocks {
 		switch block.Type {
 		case "do":
-			nested, err := parseSteps(block.Body, masks, scope, shape)
-			if err != nil {
-				return nil, err
-			}
-			steps = append(steps, nested...)
+			return nil, &ParseError{Range: block.DefRange(), Message: "do belongs directly inside a loop"}
 		case "query", "exec", "condition", "output":
 			step, err := parseStep(block, masks, scope, shape)
 			if err != nil {
@@ -325,7 +320,7 @@ func parseStep(block *hclsyntax.Block, masks map[string]datamask.Mask, scope arg
 	}
 
 	if attr := block.Body.Attributes["expect_rows"]; attr != nil {
-		count, err := intAttr(block, attr)
+		count, err := intAttr(attr)
 		if err != nil {
 			return Step{}, err
 		}
@@ -365,18 +360,21 @@ func stringAttr(block *hclsyntax.Block, name string) (string, error) {
 	return converted.AsString(), nil
 }
 
-func intAttr(block *hclsyntax.Block, attr *hclsyntax.Attribute) (int, error) {
+func intAttr(attr *hclsyntax.Attribute) (int, error) {
 	value, diags := attr.Expr.Value(nil)
 	if diags.HasErrors() || value.IsNull() {
-		return 0, &ParseError{Range: block.DefRange(), Message: "expect_rows must be a number"}
+		return 0, &ParseError{Range: attr.SrcRange, Message: attr.Name + " must be a number"}
 	}
 	converted, err := convert.Convert(value, cty.Number)
 	if err != nil {
-		return 0, &ParseError{Range: block.DefRange(), Message: "expect_rows must be a number"}
+		return 0, &ParseError{Range: attr.SrcRange, Message: attr.Name + " must be a number"}
 	}
-	count, _ := converted.AsBigFloat().Int64()
+	count, accuracy := converted.AsBigFloat().Int64()
+	if accuracy != big.Exact || int64(int(count)) != count {
+		return 0, &ParseError{Range: attr.SrcRange, Message: attr.Name + " must be a whole number in range"}
+	}
 	if count < 0 {
-		return 0, &ParseError{Range: block.DefRange(), Message: "expect_rows is negative"}
+		return 0, &ParseError{Range: attr.SrcRange, Message: attr.Name + " is negative"}
 	}
 	return int(count), nil
 }

@@ -125,6 +125,15 @@ installation renamed for a drop-in completes under the name it was invoked as.
 The [Atlas compatibility overview](../../atlas/overview/) documents that
 rename.
 
+## Push receipts
+
+On `migrate push` and `schema push`, pass `--format '{{ json . }}'` to write
+one JSON document after publication. The template accepts the report
+functions, including `upper`. `URL` pins the artifact by digest. `Slug` and
+`Name` identify the repository. `Link` is empty because an OCI registry
+offers no standard artifact page. `Tag`, `Digest` and `Version` identify the
+published content.
+
 ## Script commands
 
 `ptah-compat script query`, `script exec` and `script loop` run one `script`
@@ -132,7 +141,12 @@ block from `--file` against `--url`. `--run` names the block when the file
 declares more than one of that kind. Strict mode removes the group.
 Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
-`mask` on a `query` step.
+`mask` on a `query` step. Both `expect_rows` and `keep_right` take
+nonnegative whole numbers.
+
+A query writes its header and rows as CSV. An `output` step writes its
+message to standard output in step order, even with `--quiet`. Omit
+`output` steps if a program reads the rows as a single CSV file.
 
 A query script accepts one read-only `SELECT` per query step. It uses the
 same static checks and isolated sessions as migration assertions. Providers
@@ -155,6 +169,10 @@ A `condition` reads the first column of the first row. A nonzero number,
 including a decimal sent as text, is true. The text values `true`, `t`, `yes`,
 `y` and `on` are true regardless of case. Zero, `false`, `f`, `no`, `n`, `off`
 and an empty result are false. `NULL` or an unreadable value fails the command.
+
+Only a loop takes a `do` block. Use one per loop and declare each part
+of its iterator once. The walk continues until a page returns no rows.
+A page that repeats the preceding cursor fails before its body runs.
 
 In a loop, put guards before `do`. They run once before the first page.
 Put all other steps inside `do`, where they run once per batch. If a batch
@@ -1360,8 +1378,9 @@ Forwards to `ptah migrations test`.
 | Atlas flag | Native equivalent |
 | --- | --- |
 | `--dir` | The native migration directory, Atlas-format by default via `--dir-format`. |
-| `--dev-url` | The native throwaway database; an ephemeral SQLite database when omitted. Ptah does not clean it after the run; see [test case isolation](../test-cases/#isolation). |
+| `--dev-url` | An empty dev database. Ptah resets it after the run. Without this flag, each case gets a temporary SQLite database. |
 | `--run` | The native case-name filter. |
+| `--var` | Repeatable `name=value` input to `.test.hcl` variables. |
 | `--revisions-schema` | The native `--migrations-schema`: the schema a `migrate_to` step records revisions in. |
 | Positional path (optional) | The directory of Ptah-native YAML test cases, default `./tests`. |
 
@@ -2072,7 +2091,9 @@ exists to catch, and recomputing would hide it.
 
 `--dev-url` names the throwaway database, and takes a `docker://` value like
 every other verb that provisions one. Without it a SQLite database is created
-per case and removed afterwards. `--run` filters cases by name, and a filter
+per case and removed afterwards. An explicit dev database must be empty.
+Ptah resets it even if a case fails. Pass `--var name=value` for variables
+that the test document declares. `--run` filters cases by name, and a filter
 matching nothing is refused rather than reported as a pass.
 
 A `schema` snapshot is read as the dialect of the server the dev database
@@ -2256,7 +2277,7 @@ Forwards to `ptah schema test`.
 | Atlas flag | Native equivalent |
 | --- | --- |
 | `-u`/`--url` | `--root-dir`. Accepts Go annotations, a SQL or HCL file, or a live database URL. |
-| `--dev-url` | The native throwaway database; an ephemeral SQLite database when omitted. Ptah does not clean it after the run; see [test case isolation](../test-cases/#isolation). |
+| `--dev-url` | An empty dev database. Ptah resets it after the run. Without this flag, each case gets a temporary SQLite database. |
 | `--run` | The native case-name filter. |
 | `--var` | Repeatable HCL schema-variable values. An explicit `--url` keeps these values; a project `data.hcl_schema` source uses its block-scoped `vars`. |
 | Positional path (optional) | The directory of Ptah-native YAML test cases. |

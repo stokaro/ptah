@@ -322,7 +322,7 @@ func InspectSource(ctx context.Context, opts InspectSourceOptions) (InspectResul
 		// (stokaro/ptah#3789).
 		conn, err := connectInspectSource(ctx, set.Sources[0].Raw, opts.ConnectTimeout, dbschema.ConnectToServer)
 		if err != nil {
-			return InspectResult{}, fmt.Errorf("connect to --url: %w", err)
+			return InspectResult{}, fmt.Errorf("connect to %s: %w", opts.sourceFlag(), err)
 		}
 		defer dbschema.CloseAndWarn(conn)
 		return Inspect(ctx, conn, inspectOpts)
@@ -397,7 +397,7 @@ func inspectOnDev(
 			return InspectResult{}, err
 		}
 	default:
-		return InspectResult{}, fmt.Errorf("--url: unresolved %s inspection source", set.Kind)
+		return InspectResult{}, fmt.Errorf("%s: unresolved %s inspection source", opts.sourceFlag(), set.Kind)
 	}
 	if err := validateInspectDesiredSchema(desired, opts.ValidateDesiredSchema); err != nil {
 		return InspectResult{}, err
@@ -469,7 +469,7 @@ func inspectOnDev(
 			append(atlassource.LayoutReplayOptions(set.Sources[0].Layout), migrationreplay.AtlasEnv(opts.ProjectEnv.Config.EnvName))...,
 		)
 		if err != nil {
-			return InspectResult{}, fmt.Errorf("--url %q: %w", set.Sources[0].Raw, err)
+			return InspectResult{}, fmt.Errorf("%s %q: %w", opts.sourceFlag(), set.Sources[0].Raw, err)
 		}
 		return rendered, nil
 	case atlassource.KindLocalFile, atlassource.KindExternalSchema, atlassource.KindRemoteSchema,
@@ -512,7 +512,7 @@ func inspectOnDev(
 		}
 		return rendered, nil
 	}
-	return InspectResult{}, fmt.Errorf("--url: unresolved %s inspection source", set.Kind)
+	return InspectResult{}, fmt.Errorf("%s: unresolved %s inspection source", opts.sourceFlag(), set.Kind)
 }
 
 // loadInspectDeclaration loads a local-file, external, remote or composite

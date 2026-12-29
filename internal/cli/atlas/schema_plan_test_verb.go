@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/planext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/fileurl"
@@ -194,7 +196,14 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	if _, err := atlasurl.DialectFromURL(devURL); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{
+	if strings.TrimSpace(devURL) != "" {
+		reset, err := testdb.Claim(cmd.Context(), devURL)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		defer reset(cmd.ErrOrStderr())
+	}
+	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{Shape: planext.StatementShapeCatalog,
 		Runtime:               runtime,
 		Cases:                 cases,
 		DBURL:                 devURL,

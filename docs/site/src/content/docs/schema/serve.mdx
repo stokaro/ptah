@@ -177,6 +177,10 @@ serves a page that does not reload.
 - `--title "Shop schema"` replaces the default title, `Schema dashboard`, in the
   browser tab, the heading and the sidebar.
 - `--addr` selects the listen address. The default is `127.0.0.1:7070`.
+- `--connect-timeout` bounds the whole comparison, including the catalog
+  read. Supply a positive duration. The default is `10s` unless the project
+  sets a different connection timeout. Requests that overlap share one
+  comparison. A request for `/favicon.ico` skips the database.
 - `--refresh` sets the self-reload interval as a Go duration, and `0` disables
   it.
 - `--root-dir` is repeatable, so a schema split across directories is served
@@ -241,10 +245,11 @@ schema is in sync when nothing was measured. The schema section keeps the last
 comparison that succeeded, and before the first success there is no schema
 section at all.
 
-Three inputs stop the command before it listens, each with exit code `2`:
+These inputs stop the command before it listens with exit code `2`.
 
 | Message on stderr | Cause |
 | --- | --- |
+| `error: --connect-timeout must be positive for schema serve` | The timeout is zero. Set a positive duration. |
 | `error: database URL is required` | No `--db-url`, and no `url:` in a project config in the working directory. |
 | `error: listen on 127.0.0.1:7070: listen tcp 127.0.0.1:7070: bind: address already in use` | Another process holds the address. Pass a different `--addr`. |
 | `error: oci:// schema source cannot be served: ...` | An `oci://` reference passed to `--schema-file`. The rest of the message names [`ptah schema drift`](../../direct/compare-and-drift/), which reads that source and answers once. |

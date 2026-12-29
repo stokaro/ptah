@@ -45,10 +45,15 @@ func Provided(ctx context.Context, rawURL string) (string, bool) {
 // serves for it under ctx, or the built-in dialect [atlasurl.DialectFromURL]
 // reads, with its error for a URL that names neither.
 func Dialect(ctx context.Context, rawURL string) (string, error) {
+	return DialectFromFlag(ctx, rawURL, "--dev-url")
+}
+
+// DialectFromFlag names the caller's flag when a built-in URL cannot be read.
+func DialectFromFlag(ctx context.Context, rawURL, flag string) (string, error) {
 	if target, served := Provided(ctx, rawURL); served {
 		return target, nil
 	}
-	return atlasurl.DialectFromURL(rawURL)
+	return atlasurl.DialectFromFlag(rawURL, flag)
 }
 
 // ValidateDialectMatch is [atlasurl.ValidateDialectMatch] for a run that may

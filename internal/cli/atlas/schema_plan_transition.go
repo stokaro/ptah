@@ -82,9 +82,9 @@ func atlasSchemaPlanSources(in atlasSchemaPlanTransitionFlags) []schemafile.Sour
 // consumed by the plan computation or declared for CLI-surface parity and
 // refused by rejectUnimplementedAtlasSchemaPlanFlags.
 func registerAtlasSchemaPlanTransitionFlags(flags *pflag.FlagSet, opts *atlasSchemaPlanTransitionFlags) {
-	flags.StringArrayVar(&opts.fromURLs, atlasFromFlagName, nil,
+	flags.StringSliceVar(&opts.fromURLs, atlasFromFlagName, nil,
 		"Current schema state URL: the target database the plan applies to")
-	flags.StringArrayVar(&opts.toURLs, "to", nil, "Desired schema state URL")
+	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema state URL")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from planning")
 	registerAtlasSchemaFlag(flags, &opts.schemas, "Schemas to plan when database URLs are used", atlascompatpolicy.Full())

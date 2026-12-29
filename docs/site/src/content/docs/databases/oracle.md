@@ -25,6 +25,10 @@ ptah schema inspect --db-url oracle://user:pass@host:1521/FREEPDB1 > live.hcl
 ptah schema diff --from oracle://user:pass@host:1521/FREEPDB1 --to live.hcl
 ```
 
+An Oracle URL accepts `mode=schema`, the default. Ptah removes it before
+opening the driver. Ptah refuses `mode=database` because the Oracle reader
+does not cover every schema in a database. Other values are invalid.
+
 ```text
 Schemas are synced, no changes to be made.
 ```

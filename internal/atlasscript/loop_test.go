@@ -82,14 +82,21 @@ func TestRunLoop_AnEmptyWalkRunsTheBodyNotAtAll(t *testing.T) {
 	c.Assert(outcome.Steps, qt.HasLen, 0)
 }
 
-// A body that does not consume the rows the walk selects is stopped rather
-// than run forever.
-//
-// This is the failure the bound exists for: a keyset loop ends when a batch
-// comes back empty, and that depends on the body removing what the walk
-// selects. A body that does not walks the same batch until something else
-// gives out, holding transactions against a live database. The error names the
-// script and says what is wrong rather than timing out.
+func TestRunLoop_AdvancingCursorHasNoDefaultLimit(t *testing.T) {
+	c := qt.New(t)
+	db := manyRows(c, 10010)
+	script := parse(c, loopDocument("[cursor.id]", `    exec "mark" {
+      sql = "UPDATE items SET done=1 WHERE id=?"
+      args = [iterator.keyset.cursor.id]
+    }`))[0]
+	outcome, err := atlasscript.RunLoop(t.Context(), db, script, atlasscript.RunOptions{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(outcome.Batches, qt.Equals, 10010)
+	var done int
+	c.Assert(db.QueryRow("SELECT sum(done) FROM items").Scan(&done), qt.IsNil)
+	c.Assert(done, qt.Equals, 10010)
+}
+
 func TestRunLoop_ABodyThatConsumesNothingIsStopped(t *testing.T) {
 	c := qt.New(t)
 	db := manyRows(c, 4)
@@ -116,8 +123,8 @@ script "loop" "spins" {
 	outcome, err := atlasscript.RunLoop(context.Background(), db, scripts[0],
 		atlasscript.RunOptions{Now: fixedClock(), MaxBatches: 5})
 
-	c.Assert(err, qt.ErrorMatches, `.*without the walk ending.*not consuming.*`)
-	c.Assert(outcome.Batches, qt.Equals, 5)
+	c.Assert(err, qt.ErrorMatches, `.*cursor did not advance.*`)
+	c.Assert(outcome.Batches, qt.Equals, 1)
 }
 
 // A failing batch undoes itself and leaves the batches before it committed.

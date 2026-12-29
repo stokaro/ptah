@@ -828,11 +828,11 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	defer databases.release()
 	devURL, shadowDB = databases.devURL, databases.shadowDB
 
-	targetURL := dbURL
+	targetURL, flag := dbURL, "--db-url"
 	if replay {
-		targetURL = devURL
+		targetURL, flag = devURL, "--dev-url"
 	}
-	dialect, err := providerurl.Dialect(cmd.Context(), targetURL)
+	dialect, err := providerurl.DialectFromFlag(cmd.Context(), targetURL, flag)
 	if err != nil {
 		return err
 	}

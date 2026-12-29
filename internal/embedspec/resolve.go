@@ -83,6 +83,9 @@ func (d Document) spec(path string) (embedgen.Spec, error) {
 	if err != nil {
 		return embedgen.Spec{}, err
 	}
+	if (versionStrategy == embedgen.VersionUpdatedAt || versionStrategy == embedgen.VersionMonotonic) && strings.TrimSpace(d.Source.VersionField) == "" {
+		return embedgen.Spec{}, fmt.Errorf("%s: source.version_field is required for version strategy %q", path, versionStrategy)
+	}
 	nullPolicy, err := resolveNullPolicy(d.Preprocessing.NullPolicy, path)
 	if err != nil {
 		return embedgen.Spec{}, err

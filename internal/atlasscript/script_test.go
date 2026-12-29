@@ -1,6 +1,7 @@
 package atlasscript_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -79,38 +80,18 @@ script "exec" "s" {
 	c.Assert(withNone[0].Steps[0].ExpectRows, qt.IsNil)
 }
 
-// A `do` block's steps are the script's steps, in the position the block holds.
-//
-// The nesting must not reorder the program. A script that guards a purge with a
-// condition, wraps the purge in `do`, and reports afterwards has three steps in
-// one order, and flattening that into any other order runs the purge before its
-// guard. Steps outside the block on BOTH sides are what makes the assertion
-// able to fail: with only the inner steps, every flattening produces the same
-// list and the test passes for a parser that lost the position entirely.
-func TestParse_DescendsIntoDoWithoutReorderingTheProgram(t *testing.T) {
+func TestParse_RejectsMisplacedDo(t *testing.T) {
 	c := qt.New(t)
-
-	scripts := parse(c, `
-script "exec" "s" {
-  condition "guard" {
-    sql = "SELECT count(*) FROM t"
-  }
+	_, err := atlasscript.Parse([]byte(`script "exec" "s" {
+  condition "guard" { sql = "SELECT 1" }
   do {
     exec "one" { sql = "DELETE FROM t" }
-    output { message = "inner" }
   }
   output { message = "after" }
-}
-`)
-
-	steps := scripts[0].Steps
-	c.Assert(steps, qt.HasLen, 4)
-	names := []string{steps[0].Name, steps[1].Name, steps[2].Message, steps[3].Message}
-	c.Assert(names, qt.DeepEquals, []string{"guard", "one", "inner", "after"})
+}`), "script.hcl")
+	c.Assert(err, qt.ErrorMatches, `script\.hcl:3: .*do.*`)
 }
 
-// A reusable mask is resolved by name, and the order of `use` is kept.
-//
 // Order matters because the first covering mask wins, so a parser that
 // collected them into a map would make the outcome depend on iteration order.
 func TestParse_ResolvesReusableMasksInTheOrderTheyAreUsed(t *testing.T) {
@@ -260,6 +241,24 @@ script "exec" "s" {
 			says: "has no message",
 		},
 		{
+			name: "a fractional count",
+			document: `script "exec" "s" {
+ exec "e" {
+  sql="DELETE FROM t"
+  expect_rows=4.9
+ }
+}`, says: "expect_rows must be a whole number",
+		}, {
+			name: "fractional mask length", document: `mask "m" {
+ method="PARTIAL"
+ keep_right=2.9
+}
+script "query" "q" {
+ query "r" { sql = "SELECT 1" }
+}`, says: "keep_right must be a whole number",
+		}, {
+			name: "duplicate do", document: strings.Replace(purgeScript, "  do {", "  do {}\n  do {", 1), says: "one do block",
+		}, {
 			name: "a negative expect_rows",
 			document: `
 script "exec" "s" {
@@ -514,4 +513,15 @@ exec "page" {
 	c.Assert(scripts[0].Steps[0].Args, qt.HasLen, 5)
 	c.Assert(scripts[0].Steps[1].Args, qt.HasLen, 1)
 	c.Assert(scripts[0].Iterator.NextArgs, qt.HasLen, 1)
+}
+
+func TestParse_DuplicateIteratorBlocks(t *testing.T) {
+	for _, name := range []string{"cursor", "init", "next", "batch"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			doc := strings.Replace(purgeScript, "    cursor", "    "+name+" {}\n    "+name+" {}\n    cursor", 1)
+			_, err := atlasscript.Parse([]byte(doc), "script.hcl")
+			c.Assert(err, qt.ErrorMatches, `script\.hcl:5: duplicate `+name+` block in iterator`)
+		})
+	}
 }

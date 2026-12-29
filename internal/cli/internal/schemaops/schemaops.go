@@ -165,7 +165,7 @@ func (r *CompareResult) NotCompared() []catalog.UnmodeledObject {
 func comparisonDialect(ctx context.Context, address string) (string, error) {
 	targets := dbschema.NativeTargets(ctx)
 	if len(targets) == 0 {
-		return providerurl.Dialect(ctx, address)
+		return providerurl.DialectFromFlag(ctx, address, "--db-url")
 	}
 	source, err := atlassource.Classify(address, targets)
 	if err != nil {
