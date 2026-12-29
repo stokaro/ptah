@@ -138,13 +138,15 @@ type selectList struct {
 	items      []selectItem
 }
 
+type queryParts struct{ prefix, body, suffix string }
+
 // cutQuery leaves any enclosing parentheses and WITH clause outside the
 // query to rewrite. Only the first branch of a set operation names columns.
 // A SELECT in a later branch cannot supply aliases for the first one.
-func cutQuery(body, dialect string) (prefix, query, suffix string, err error) {
+func cutQuery(body, dialect string) (queryParts, error) {
 	tokens, _, err := significantTokens(body, dialect)
 	if err != nil {
-		return "", "", "", err
+		return queryParts{}, err
 	}
 
 	// A parenthesis around each branch is not a wrapper around the query.
@@ -172,7 +174,7 @@ func cutQuery(body, dialect string) (prefix, query, suffix string, err error) {
 			start = tokens[at].Start
 		}
 	}
-	return body[:start], body[start:end], body[end:], nil
+	return queryParts{prefix: body[:start], body: body[start:end], suffix: body[end:]}, nil
 }
 
 // endsWithClause reports whether tokens, which start with WITH, end with it: in

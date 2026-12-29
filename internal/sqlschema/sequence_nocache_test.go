@@ -65,6 +65,7 @@ func TestRead_SequenceOptionsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
 func TestRead_DottedSequenceName(t *testing.T) {
 	for _, row := range []struct{ dialect, name, schema, leaf string }{
 		{platform.SQLServer, "[a.b].[s1]", "a.b", "s1"},
@@ -87,6 +88,7 @@ func TestRead_DottedSequenceName(t *testing.T) {
 		})
 	}
 }
+
 func TestRead_PostgresSequenceAliases(t *testing.T) {
 	for _, row := range []struct{ alias, canonical, changed string }{{"int", "integer", "bigint"}, {"int2", "smallint", "integer"}, {"int4", "integer", "smallint"}, {"int8", "bigint", "integer"}} {
 		t.Run(row.alias, func(t *testing.T) {

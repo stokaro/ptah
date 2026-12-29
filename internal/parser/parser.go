@@ -3171,6 +3171,7 @@ func (p *Parser) handleNotNull(column *ast.ColumnNode) error {
 		return fmt.Errorf("expected NULL after NOT: %w", err)
 	}
 	column.SetNotNull()
+	column.ExplicitNull = false
 	return nil
 }
 
@@ -4695,12 +4696,9 @@ func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncall
 	p.advance()
 
 	upperValue := strings.ToUpper(value)
-	if p.target.mysqlStrings && len(value) > 1 && value[0] == '_' {
-		p.skipWhitespace()
-		if p.current.Type == lexer.TokenString && !isDoubleQuotedIdentifierToken(p.current) {
-			literal, err := p.readIntroducedString(value)
-			return literal, "", err
-		}
+	if p.introducesString(value) {
+		literal, err := p.readIntroducedString(value)
+		return literal, "", err
 	}
 	if literal, ok := p.gluedLiteral(value, upperValue); ok {
 		return literal, "", nil
@@ -4758,10 +4756,8 @@ func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncall
 		return array, "", err
 	}
 
-	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
-	// is an expression on a dialect whose grammar states
-	// [descriptor.ColumnGrammar.WordCasts].
-	if p.target.grammar.Columns.WordCasts || p.target.grammar.Columns.LiteralCasts && (isNumeric(value) || upperValue == "TRUE" || upperValue == "FALSE") {
+	// Some dialects allow casts on names and others only on literals.
+	if p.defaultAcceptsCast(upperValue) {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
 			return nil, "", err
@@ -5073,6 +5069,11 @@ func (p *Parser) parseDefaultFunctionCall(start int) (*ast.DefaultValue, error) 
 			return &ast.DefaultValue{Expression: strings.TrimSpace(p.input[start:end]) + casts}, nil
 		}
 	}
+}
+
+func (p *Parser) defaultAcceptsCast(word string) bool {
+	columns := p.target.grammar.Columns
+	return columns.WordCasts || columns.LiteralCasts && (isNumeric(word) || word == "TRUE" || word == "FALSE")
 }
 
 func (p *Parser) handleNumber() (*ast.DefaultValue, error) {

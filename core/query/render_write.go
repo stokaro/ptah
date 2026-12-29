@@ -225,7 +225,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 	}
 	r.buf.WriteString(")")
 	if stmt.Select != nil {
-		if err := r.writeInsertSelect(stmt.Columns, source, stmt.OnConflict != nil && r.query.InsertSelectWhere); err != nil {
+		if err := r.writeInsertSelect(stmt.Columns, source, stmt.OnConflict); err != nil {
 			return err
 		}
 	} else {
@@ -250,7 +250,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 // many columns the source table happens to have today, so a statement that
 // matches now breaks the next time somebody adds a column to that table, with
 // nothing in this statement changed (stokaro/ptah#941).
-func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatement, requireWhere bool) error {
+func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatement, conflict *OnConflict) error {
 	if len(query.Columns) == 0 {
 		return errors.New(
 			"renderer: the SELECT supplying an INSERT must project its columns explicitly; " +
@@ -262,7 +262,7 @@ func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatem
 			len(query.Columns), len(columns))
 	}
 	r.buf.WriteString(" ")
-	return r.renderSelect(query, requireWhere)
+	return r.renderSelect(query, conflict)
 }
 
 // checkUpsert refuses an UPSERT where the dialect has no such statement, and

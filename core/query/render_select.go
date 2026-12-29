@@ -234,10 +234,10 @@ func (r *selectRenderer) writeTableRef(schema, table, alias string) {
 }
 
 func (r *selectRenderer) render(stmt *SelectStatement) error {
-	return r.renderSelect(stmt, false)
+	return r.renderSelect(stmt, nil)
 }
 
-func (r *selectRenderer) renderSelect(stmt *SelectStatement, requireWhere bool) error {
+func (r *selectRenderer) renderSelect(stmt *SelectStatement, conflict *OnConflict) error {
 	if strings.TrimSpace(stmt.From) == "" {
 		return errors.New("renderer: select statement requires a FROM table")
 	}
@@ -266,7 +266,7 @@ func (r *selectRenderer) renderSelect(stmt *SelectStatement, requireWhere bool) 
 		if err := r.renderExpr(stmt.Where); err != nil {
 			return err
 		}
-	} else if requireWhere {
+	} else if conflict != nil && r.query.InsertSelectWhere {
 		r.buf.WriteString(" WHERE 1")
 	}
 
