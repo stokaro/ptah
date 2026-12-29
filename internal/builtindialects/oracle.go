@@ -402,7 +402,7 @@ END;`,
 			// over a table or a sequence. Oracle 21 has no such guard; that
 			// line is best effort.
 			Statements: descriptor.StatementGrammar{
-				UserTypes: true, SequenceNoCache: true, ViewIfNotExists: true, TriggerIfNotExists: true,
+				UserTypes: true, SequenceNoCache: true, SequenceJoinedNegatives: true, SequenceNoOrder: true, ViewIfNotExists: true, TriggerIfNotExists: true,
 				// Measured on Oracle 23.26.4: user_tables lists a global
 				// temporary table with TEMPORARY 'Y' and DURATION SYS$SESSION
 				// or SYS$TRANSACTION.

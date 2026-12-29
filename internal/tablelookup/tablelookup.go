@@ -68,6 +68,7 @@ type Scope struct {
 	// Server does under a case-insensitive catalog collation
 	// ([caseInsensitiveCatalog]).
 	CaseInsensitive bool
+	comparison      identifier.Comparison
 }
 
 // ScopeOf is the scope of dialect. defaultSchema is the default schema the
@@ -80,6 +81,7 @@ func ScopeOf(dialect, defaultSchema string) Scope {
 		DefaultSchema:   cmp.Or(defaultSchema, offline.DefaultSchema),
 		BareInSession:   bareInSession.Get(dialect),
 		CaseInsensitive: caseInsensitiveCatalog(offline),
+		comparison:      offline.TableNames,
 	}
 }
 
@@ -96,6 +98,7 @@ func SessionScopeOf(dialect string, semantics identifier.Semantics) Scope {
 	scope.SearchPath = slices.Clone(semantics.SearchPath)
 	if semantics.TableNames != "" {
 		scope.CaseInsensitive = caseInsensitiveCatalog(semantics)
+		scope.comparison = semantics.TableNames
 	}
 	return scope
 }
@@ -137,6 +140,9 @@ func caseInsensitiveCatalog(semantics identifier.Semantics) bool {
 // sameName reports whether the target reads a and b, names of schemas or
 // tables, as one name.
 func (s Scope) sameName(a, b string) bool {
+	if s.comparison == identifier.ComparisonASCIIInsensitive {
+		return s.comparison.IdentityKey(a) == s.comparison.IdentityKey(b)
+	}
 	if s.CaseInsensitive {
 		return strings.EqualFold(a, b)
 	}
@@ -191,14 +197,14 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 	}
 
 	for _, table := range tables {
-		if sameSchema(table.Schema, current.Schema, defaultSchema) && table.Name == ref.Name {
+		if sameSchema(table.Schema, current.Schema, defaultSchema) && scope.sameName(table.Name, ref.Name) {
 			return table.QualifiedName()
 		}
 	}
 
 	match := ""
 	for _, table := range tables {
-		if table.Name != ref.Name {
+		if !scope.sameName(table.Name, ref.Name) {
 			continue
 		}
 		if match != "" {

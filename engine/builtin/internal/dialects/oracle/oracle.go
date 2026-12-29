@@ -632,7 +632,11 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if node.IfNotExists {
 		create += r.createGuard()
 	}
-	options, err := sequenceOptions(node.Name, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, &node.Cycle)
+	var cycle *bool
+	if node.Cycle {
+		cycle = &node.Cycle
+	}
+	options, err := sequenceOptions(node.Name, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, cycle)
 	if err != nil {
 		return err
 	}

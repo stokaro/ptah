@@ -66,7 +66,7 @@ func TestLexer_MySQLFamilyOptions(t *testing.T) {
 			options: lexer.Options{DigitLeadingNames: true},
 			text:    "1other.t 1e5x 1e5 0x1F 0X1F",
 			with:    []string{"Identifier:1other", "Operator:.", "Identifier:t", "Identifier:1e5", "Identifier:x", "Identifier:1e5", "Identifier:0", "Identifier:x1F", "Identifier:0X1F"},
-			without: []string{"Identifier:1", "Identifier:other", "Operator:.", "Identifier:t", "Identifier:1", "Identifier:e5x", "Identifier:1", "Identifier:e5", "Identifier:0", "Identifier:x1F", "Identifier:0", "Identifier:X1F"},
+			without: []string{"Identifier:1", "Identifier:other", "Operator:.", "Identifier:t", "Identifier:1", "Identifier:e5x", "Identifier:1e5", "Identifier:0", "Identifier:x1F", "Identifier:0", "Identifier:X1F"},
 		},
 		{
 			name:    "a double-quoted name",

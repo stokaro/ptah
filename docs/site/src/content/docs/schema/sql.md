@@ -511,7 +511,20 @@ Line comments between index key parts, routine parameters and routine header
 clauses are ignored when the statement is rendered. Comments inside a stored
 routine body stay part of the body.
 
+An unnamed PostgreSQL primary key on `t` can be dropped or renamed as
+`t_pkey`. On SQL Server, `DROP CONSTRAINT df_a` removes the column default
+named `df_a`. MySQL and MariaDB ignore case in index and check names.
+The reader accepts a quoted key name after `UNIQUE`, `FULLTEXT` or
+`FOREIGN KEY` in the same way as after `INDEX`.
+
 ## Declare view options
+
+A column list on a PostgreSQL view or materialized view supplies the aliases
+of the outer `SELECT`. For example, `CREATE MATERIALIZED VIEW v (n) AS
+SELECT a FROM t` gives the column `a` the name `n`. The query can start
+with a comment or a `WITH` clause or stand in parentheses. Ptah refuses
+a column list on a `VALUES` body. Write a `SELECT` with explicit aliases
+instead.
 
 The `WITH` list before `AS` declares a PostgreSQL view's options and a
 materialized view's storage parameters, in the spellings `pg_dump` writes and
@@ -1086,6 +1099,19 @@ and `DEFAULT 'a\'b'` is an unterminated string — PostgreSQL 18 answers
 `unterminated bit string literal`. Read with `--dialect postgres`, Ptah refuses
 it too. Read with `--dialect mysql`, where a backslash escapes, the same bytes
 are a valid default.
+
+The reader keeps numeric defaults such as `1e3` and `.5`. PostgreSQL
+also takes `0::bigint`, `true::boolean` and bit strings such as `B'101'`
+or `X'F'`. A SQLite blob default can be written as `X'6A'`.
+
+A foreign key action starts with `ON DELETE` or `ON UPDATE`. Ptah refuses
+an unknown action keyword, a second generation clause or a default on a
+generated column. PostgreSQL rejects `NULL` and `NOT NULL` together.
+MySQL takes the last clause and SQLite keeps `NOT NULL`.
+
+When comparing generated expressions, parentheses in a string are data.
+For example, `coalesce(a, '(abc)')` differs from `coalesce(a, 'abc')`,
+even though `(a) + 1` and `a + 1` compare as equal.
 
 **A column default that is one word is read as the engine reads it.** A
 function the engine calls without parentheses is kept as an expression, in any

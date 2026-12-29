@@ -101,16 +101,16 @@ import (
 // BareExpressions read.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
-	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
+	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "MaxLength", "RejectNullConflict", "NotNullWins", "ArrayTypeKeyword", "LiteralCasts", "BitStringDefaults", "HexStringDefaults", "EmptyCallFunctions", "EmptyCallRefusal",
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
 		"BareWordRefusal", "BareWordExpressions", "QuotedNameStrings"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding", "BareExpressions"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
-	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
+	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "SequenceNoCacheWords", "SequenceJoinedNegatives", "SequenceNoOrder", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
-		"TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames",
+		"TriggerDefaultsBefore", "TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames",
 		"SelectIntoVariables", "TableQueryWithoutAs"),
 	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }

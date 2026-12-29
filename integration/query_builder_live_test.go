@@ -64,3 +64,31 @@ func TestSQLiteQueryBuilderQualifiedPredicates(t *testing.T) {
 	c.Assert(first, qt.Equals, 2)
 	c.Assert(second, qt.Equals, 1)
 }
+
+func TestSQLiteQueryBuilderInsertSelectConflict(t *testing.T) {
+	c := qt.New(t)
+	db, err := sql.Open("sqlite", ":memory:")
+	c.Assert(err, qt.IsNil)
+	defer db.Close()
+	conn, err := db.Conn(t.Context())
+	c.Assert(err, qt.IsNil)
+	defer conn.Close()
+	_, err = conn.ExecContext(t.Context(), "CREATE TABLE src(id integer primary key, v text); CREATE TABLE dst(id integer primary key,v text); INSERT INTO src VALUES (1,'new'),(2,'added'); INSERT INTO dst VALUES (1,'old');")
+	c.Assert(err, qt.IsNil)
+	for _, row := range []struct {
+		query *query.InsertStatement
+		want  string
+	}{
+		{query.InsertInto("dst").Columns("id", "v").FromSelect(query.Select("id", "v").From("src")).OnConflictDoNothing().Build(), "old"},
+		{query.InsertInto("dst").Columns("id", "v").FromSelect(query.Select("id", "v").From("src")).OnConflictDoUpdate([]string{"id"}, "v").Build(), "new"},
+	} {
+		stmt, args, err := query.RenderInsert(row.query, "sqlite")
+		c.Assert(err, qt.IsNil)
+		_, err = conn.ExecContext(t.Context(), stmt, args...)
+		c.Assert(err, qt.IsNil)
+		var first, second string
+		c.Assert(conn.QueryRowContext(t.Context(), "SELECT (SELECT v FROM dst WHERE id=1), (SELECT v FROM dst WHERE id=2)").Scan(&first, &second), qt.IsNil)
+		c.Assert(first, qt.Equals, row.want)
+		c.Assert(second, qt.Equals, "added")
+	}
+}

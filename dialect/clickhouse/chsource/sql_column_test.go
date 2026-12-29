@@ -23,6 +23,8 @@ func TestSQLColumnStorage_HappyPath(t *testing.T) {
 		name, column string
 		want         chschema.ColumnStorage
 	}{
+		{name: "a codec with comments", column: "n Int64 CODEC(Delta, -- time\n ZSTD -- level\n)", want: chschema.ColumnStorage{Codec: "Delta, \n ZSTD"}},
+		{name: "a TTL followed by a comment", column: "n Int32 TTL d + INTERVAL 1 DAY -- expires\n", want: chschema.ColumnStorage{TTL: "d + INTERVAL 1 DAY"}},
 		{name: "a codec", column: "n Int32 CODEC(ZSTD(1))", want: chschema.ColumnStorage{Codec: "ZSTD(1)"}},
 		{name: "a codec chain", column: "n Int64 CODEC(Delta, ZSTD)", want: chschema.ColumnStorage{Codec: "Delta, ZSTD"}},
 		{name: "a TTL", column: "n Int32 TTL d + INTERVAL 1 DAY", want: chschema.ColumnStorage{TTL: "d + INTERVAL 1 DAY"}},

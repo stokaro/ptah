@@ -47,7 +47,7 @@ func TestGenerateSchemaDiffSQLStatements_ASchemaIsCreatedWhereItIsAnObject(t *te
 			name:    "sqlserver creates it",
 			dialect: "sqlserver",
 			home:    "dbo",
-			want:    "IF SCHEMA_ID('extra') IS NULL\n    EXEC('CREATE SCHEMA [extra]')",
+			want:    "IF SCHEMA_ID(N'extra') IS NULL\n    EXEC(N'CREATE SCHEMA [extra]')",
 		},
 		{
 			// The control the guard needs: PostgreSQL has done this since
@@ -159,7 +159,7 @@ func TestGenerateSchemaDiffSQLStatements_TheSchemaComesBeforeTheObject(t *testin
 	statements := planSchemaPrecondition(c, "sqlserver", "dbo")
 
 	c.Assert(statements, qt.Not(qt.HasLen), 0)
-	c.Assert(statements[0], qt.Contains, "IF SCHEMA_ID('extra') IS NULL")
+	c.Assert(statements[0], qt.Contains, "IF SCHEMA_ID(N'extra') IS NULL")
 	c.Assert(statements[0], qt.Contains, "CREATE SCHEMA [extra]")
 }
 

@@ -26,14 +26,9 @@ import (
 // For returns one probe per declared table that carries a generated column, and
 // nothing for a target that stores the expression it was given.
 //
-// The whole table is rendered rather than the generated column alone, because
-// the expression references its siblings: `"size" * 2` needs a `size` column to
-// reference, and a probe table carrying only the generated column is refused.
-//
-// The probe table is renamed rather than reusing the declared name. A dev
-// database may legitimately already hold the schema being compared -- that is
-// what a dev database is for -- and creating a second table under the same name
-// would fail on the first schema that did.
+// Expressions can refer to sibling columns. Keep their types and collations
+// but leave out constraints. Referenced tables may be missing in an empty dev
+// database, and constraint names can collide in one that holds the schema.
 //
 // All probe tables are rendered in one selected batch. Missing output, reported
 // omissions, refusal, service failure, or cancellation returns no probes.
@@ -61,11 +56,15 @@ func For(ctx context.Context, service renderer.Service, dialect string, caps cap
 		if node == nil {
 			continue
 		}
-		// The rendered statement has to name the probe table, and the node is a
-		// fresh value from FromTable, so renaming it here changes nothing the
-		// caller holds.
-		node.Name = probeTable
-		nodes = append(nodes, node)
+		probe := ast.NewCreateTable(probeTable)
+		for _, col := range node.Columns {
+			probe.AddColumn(&ast.ColumnNode{
+				Name: col.Name, Type: col.Type, TypeRawSQL: col.TypeRawSQL, TypeIsDeclaredText: col.TypeIsDeclaredText,
+				EnumType: col.EnumType, Nullable: true, Collate: col.Collate,
+				GeneratedExpression: col.GeneratedExpression, GeneratedKind: col.GeneratedKind,
+			})
+		}
+		nodes = append(nodes, probe)
 		probes = append(probes, dbexprprobe.GeneratedExpressionProbe{
 			Schema:     table.Schema,
 			Table:      table.Name,

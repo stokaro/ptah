@@ -611,6 +611,8 @@ func sequenceOptions(name string, start, increment, minValue, maxValue, cache *i
 	}
 	if cycle != nil && *cycle {
 		options = append(options, "CYCLE")
+	} else if cycle != nil {
+		options = append(options, "NOCYCLE")
 	}
 	return options, nil
 }

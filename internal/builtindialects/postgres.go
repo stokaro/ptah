@@ -544,6 +544,7 @@ var postgresCatalogNames = []string{
 // its default, its collation and an array value.
 func postgresColumnGrammar() descriptor.ColumnGrammar {
 	return descriptor.ColumnGrammar{
+		RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 		CurrentTimeKeywords:  true,
 		StoredStringDefaults: true,
 		ArrayConstructors:    true,

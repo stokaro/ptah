@@ -88,7 +88,7 @@ func sqlServer() descriptor.Dialect {
 		// (stokaro/ptah#941). GO ends a batch in sqlcmd and SSMS.
 		Query: descriptor.Query{
 			OffsetFetch:  true,
-			FetchOrderBy: "(SELECT NULL)",
+			FetchOrderBy: "(SELECT NULL)", WithBeforeInsert: true,
 			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
 				"a different statement with its own source, join condition and match clauses",
 		},
@@ -401,6 +401,7 @@ END`,
 		// IDENTITY property, which is how `db read` describes one.
 		Grammar: descriptor.Grammar{
 			Columns: descriptor.ColumnGrammar{
+				MaxLength:               true,
 				IdentityProperty:        true,
 				CurrentTimestampNiladic: true,
 				// Measured on SQL Server 2025: each is a default written bare,
@@ -454,7 +455,7 @@ END`,
 			// hides the body every read compares: OBJECT_DEFINITION answers
 			// NULL for such a view. It is refused.
 			Statements: descriptor.StatementGrammar{
-				UseSwitchesDatabase: true, DatabaseNames: true,
+				UseSwitchesDatabase: true, DatabaseNames: true, SequenceNoCacheWords: true,
 				ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"},
 			},
 			Forms: sqlServerStatementForms(),

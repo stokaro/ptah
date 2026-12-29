@@ -410,6 +410,11 @@ func prepareNode(
 		return prepareIndexNode(dialect, caps, typed)
 	case *ast.CreateViewNode:
 		return prepareCreateViewNode(dialect, typed)
+	case *ast.CreateTriggerNode:
+		if typed.IfNotExists {
+			return nil, fmt.Errorf("%w: %s: trigger %s asks for IF NOT EXISTS, which a plan does not write", ptaherr.ErrUnsupportedFeature, dialect, typed.Name)
+		}
+		return prepareStandaloneFragment(dialect, caps, node)
 	case *ast.CreateMaterializedViewNode:
 		return prepareCreateMaterializedViewNode(dialect, typed)
 	case *ast.CreateRoleNode:
@@ -597,6 +602,9 @@ func prepareCreateMaterializedViewNode(
 			Message: "materialized view node is nil",
 		}
 	}
+	if node.IfNotExists {
+		return nil, fmt.Errorf("%w: %s: materialized view %s asks for IF NOT EXISTS, which a plan does not write", ptaherr.ErrUnsupportedFeature, dialect, node.Name)
+	}
 	facets, err := prepareMaterializedViewFacets(dialect, node.Facets)
 	if err != nil {
 		return nil, err
@@ -613,6 +621,9 @@ func prepareIndexNode(dialect string, caps capability.Capabilities, node *ast.In
 			Err:     ptaherr.ErrInvalidSchemaDiff,
 			Message: "index node is nil",
 		}
+	}
+	if node.Only {
+		return nil, fmt.Errorf("%w: %s: index %s asks for ON ONLY, which a plan does not write", ptaherr.ErrUnsupportedFeature, dialect, node.Name)
 	}
 	if err := validateIndexBlockSize(dialect, node.Name, indexBlockSize(node.Facets)); err != nil {
 		return nil, err

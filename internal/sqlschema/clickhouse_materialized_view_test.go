@@ -47,6 +47,11 @@ func TestRead_ClickHouseMaterializedViewRefresh_HappyPath(t *testing.T) {
 		want string
 	}{
 		{
+			name: "schedule with a line comment",
+			sql:  "CREATE MATERIALIZED VIEW hourly REFRESH EVERY 1 HOUR -- hourly\nENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;",
+			want: "EVERY 1 HOUR",
+		},
+		{
 			name: "schedule and storage",
 			sql:  "CREATE MATERIALIZED VIEW hourly REFRESH EVERY 1 HOUR ENGINE = MergeTree ORDER BY tuple() AS SELECT count() AS c FROM src;",
 			want: "EVERY 1 HOUR",

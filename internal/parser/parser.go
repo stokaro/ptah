@@ -141,6 +141,7 @@ type Parser struct {
 	// first; see [Parser.handleIdentityProperty].
 	identityColumn *ast.ColumnNode
 	nullColumn     *ast.ColumnNode
+	notNullColumn  *ast.ColumnNode
 
 	// modifyColumn is set while the column definition of an ALTER TABLE ...
 	// MODIFY is read. The MySQL family takes a narrower column grammar there
@@ -1511,6 +1512,10 @@ func (p *Parser) isCurrentSQLServerGoBatchSeparator() bool {
 
 // isNumeric checks if a string represents a numeric value.
 func isNumeric(s string) bool {
+	if strings.ContainsAny(s, "eE") {
+		_, err := strconv.ParseFloat(s, 64)
+		return err == nil
+	}
 	if s == "" {
 		return false
 	}
@@ -2298,6 +2303,8 @@ func (p *Parser) parseCreateTriggerIfNotExists() (bool, error) {
 
 func (p *Parser) parseTriggerTiming() (string, error) {
 	switch {
+	case p.target.grammar.Statements.TriggerDefaultsBefore && (p.current.MatchIdentifierValue("INSERT") || p.current.MatchIdentifierValue("UPDATE") || p.current.MatchIdentifierValue("DELETE")):
+		return "BEFORE", nil
 	case p.current.MatchIdentifierValue("BEFORE"), p.current.MatchIdentifierValue("AFTER"):
 		timing := strings.ToUpper(p.current.Value)
 		p.advance()
@@ -3153,6 +3160,10 @@ func (p *Parser) parseTableElement(table *ast.CreateTableNode) error {
 }
 
 func (p *Parser) handleNotNull(column *ast.ColumnNode) error {
+	if p.nullColumn == column && p.target.grammar.Columns.RejectNullConflict {
+		return ptaherr.At(p.current.Start, fmt.Errorf("column %s declares both NULL and NOT NULL", column.Name))
+	}
+	p.notNullColumn = column
 	// Handle NOT NULL
 	p.advance()
 	p.skipWhitespace()
@@ -3164,6 +3175,15 @@ func (p *Parser) handleNotNull(column *ast.ColumnNode) error {
 }
 
 func (p *Parser) handleNull(column *ast.ColumnNode) error {
+	if p.notNullColumn == column {
+		switch {
+		case p.target.grammar.Columns.RejectNullConflict:
+			return ptaherr.At(p.current.Start, fmt.Errorf("column %s declares both NULL and NOT NULL", column.Name))
+		case p.target.grammar.Columns.NotNullWins:
+			p.advance()
+			return nil
+		}
+	}
 	// Explicit NULL (default behavior)
 	if p.identityColumn == column {
 		return identityNullError(p.current.Start)
@@ -3275,6 +3295,9 @@ func (p *Parser) identityPropertyValue(name string) (string, error) {
 // SQLite 3 keeps the last one and inserts 3. Read either way, one of the two
 // values the author wrote is lost without a word.
 func (p *Parser) handleDefault(column *ast.ColumnNode) error {
+	if _, computed := p.computedKind(column.GeneratedKind); !computed && (column.GeneratedExpression != "" || column.IdentityGeneration != "") {
+		return ptaherr.At(p.current.Start, fmt.Errorf("column %s declares both DEFAULT and a generation clause", column.Name))
+	}
 	if column.Default != nil {
 		return ptaherr.At(p.current.Start, fmt.Errorf(
 			"column %s carries a second DEFAULT: a column has one default; remove one of them", column.Name))
@@ -3458,6 +3481,9 @@ func (p *Parser) handleReferences(table *ast.CreateTableNode, column *ast.Column
 }
 
 func (p *Parser) handleAs(column *ast.ColumnNode) error {
+	if err := p.checkGeneration(column); err != nil {
+		return err
+	}
 	// Handle AS (for generated columns)
 	// Handle MySQL/MariaDB virtual columns (AS (expression) STORED)
 	p.advance()
@@ -3508,7 +3534,17 @@ func (p *Parser) readGenerationExpression() (string, error) {
 	return tokenValues(tokens), nil
 }
 
+func (p *Parser) checkGeneration(column *ast.ColumnNode) error {
+	if column.Default != nil || column.GeneratedExpression != "" || column.IdentityGeneration != "" {
+		return ptaherr.At(p.current.Start, fmt.Errorf("column %s already has a default or generation clause", column.Name))
+	}
+	return nil
+}
+
 func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
+	if err := p.checkGeneration(column); err != nil {
+		return err
+	}
 	p.advance()
 	p.skipWhitespace()
 
@@ -4436,6 +4472,13 @@ func (p *Parser) handleMySQLLikeTypeModifiers(typeName string) string {
 
 func (p *Parser) appendArrayDimensions(typeName string) (string, error) {
 	p.skipWhitespace()
+	if p.target.grammar.Columns.ArrayTypeKeyword && p.current.MatchIdentifierValue("ARRAY") {
+		p.advance()
+		p.skipWhitespace()
+		if !p.current.MatchOperatorValue("[") {
+			return typeName + "[]", nil
+		}
+	}
 	for p.current.MatchOperatorValue("[") {
 		p.advance()
 		p.skipWhitespace()
@@ -4652,6 +4695,13 @@ func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncall
 	p.advance()
 
 	upperValue := strings.ToUpper(value)
+	if p.target.mysqlStrings && len(value) > 1 && value[0] == '_' {
+		p.skipWhitespace()
+		if p.current.Type == lexer.TokenString && !isDoubleQuotedIdentifierToken(p.current) {
+			literal, err := p.readIntroducedString(value)
+			return literal, "", err
+		}
+	}
 	if literal, ok := p.gluedLiteral(value, upperValue); ok {
 		return literal, "", nil
 	}
@@ -4711,7 +4761,7 @@ func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncall
 	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
 	// is an expression on a dialect whose grammar states
 	// [descriptor.ColumnGrammar.WordCasts].
-	if p.target.grammar.Columns.WordCasts {
+	if p.target.grammar.Columns.WordCasts || p.target.grammar.Columns.LiteralCasts && (isNumeric(value) || upperValue == "TRUE" || upperValue == "FALSE") {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
 			return nil, "", err
@@ -5026,26 +5076,31 @@ func (p *Parser) parseDefaultFunctionCall(start int) (*ast.DefaultValue, error) 
 }
 
 func (p *Parser) handleNumber() (*ast.DefaultValue, error) {
-	if p.current.Value == "-" || p.current.Value == "+" {
-		sign := p.current.Value
+	prefix := ""
+	if p.current.MatchOperatorValue("-") || p.current.MatchOperatorValue("+") {
+		prefix = p.current.Value
 		p.advance()
 		p.skipWhitespace()
-		if p.current.Type == lexer.TokenIdentifier || p.current.Type == lexer.TokenOperator {
-			value := sign + p.current.Value
-			p.advance()
-			return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+	}
+	if p.current.MatchOperatorValue(".") {
+		prefix += "."
+		p.advance()
+	}
+	if p.current.Type != lexer.TokenIdentifier || !isNumeric(p.current.Value) {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unexpected token for default value: %s", p.current.Value))
+	}
+	value := prefix + p.current.Value
+	p.advance()
+	if p.target.grammar.Columns.LiteralCasts {
+		casts, err := p.parsePostgresCasts()
+		if err != nil {
+			return nil, err
+		}
+		if casts != "" {
+			return &ast.DefaultValue{Expression: value + casts}, nil
 		}
 	}
-	// Check if it's a number that the lexer tokenized as an operator (like "0", "1", etc.)
-	// Numbers might be tokenized as operators by the simple lexer
-	value := p.current.Value
-	// Check if this looks like a number
-	if isNumeric(value) {
-		p.advance()
-		return &ast.DefaultValue{Value: value, ValueSet: true}, nil
-	}
-
-	return nil, ptaherr.At(p.current.Start, fmt.Errorf("unexpected token for default value: %s", p.current.Value))
+	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
 }
 
 // parseDefaultValue parses a default value (literal or function call), with
@@ -6216,11 +6271,9 @@ func (p *Parser) parseReferentialActions(fkRef *ast.ForeignKeyRef, localColumns 
 
 		p.advance() // consume ON
 		p.skipWhitespace()
-
-		if p.current.Type != lexer.TokenIdentifier {
-			break
+		if !p.current.MatchIdentifierValue("DELETE") && !p.current.MatchIdentifierValue("UPDATE") {
+			return ptaherr.At(p.current.Start, fmt.Errorf("expected DELETE or UPDATE after ON in foreign key, got %q", p.current.Value))
 		}
-
 		action := strings.ToUpper(p.current.Value)
 		p.advance()
 		p.skipWhitespace()
@@ -6327,8 +6380,11 @@ func (p *Parser) handleTableConstraintUnique(constraint *ast.ConstraintNode) err
 	// no dialect puts a keyword there, so that name is read whatever the
 	// document was declared as, exactly as before.
 	if (keyworded || p.target.grammar.Keys.BareUniqueName) && p.currentIsUniqueName() {
-		constraint.Name = p.current.Value
-		p.advance()
+		name, err := p.expectIdentifier()
+		if err != nil {
+			return err
+		}
+		constraint.Name = name
 		p.skipWhitespace()
 	}
 	p.indexAccessMethod = p.readIndexAccessMethod()
@@ -6355,7 +6411,7 @@ var uniqueClauseKeywords = []string{"USING", "NULLS"}
 // currentIsUniqueName reports whether the cursor sits on a name rather than on
 // a clause that may take its place.
 func (p *Parser) currentIsUniqueName() bool {
-	if p.current.Type != lexer.TokenIdentifier || p.current.Value == "(" {
+	if !p.currentStartsIdentifier() {
 		return false
 	}
 	for _, keyword := range uniqueClauseKeywords {
@@ -6442,7 +6498,7 @@ func (p *Parser) handleTableConstraintForeignKey(constraint *ast.ConstraintNode)
 func (p *Parser) readForeignKeyIndexName() error {
 	p.foreignKeyIndexName = ""
 	p.skipWhitespace()
-	if p.current.Type != lexer.TokenIdentifier {
+	if !p.currentStartsIdentifier() {
 		return nil
 	}
 	name := p.current.Value
@@ -6452,9 +6508,9 @@ func (p *Parser) readForeignKeyIndexName() error {
 				"%s has no such syntax, so write the key as FOREIGN KEY (columns) and "+
 				"declare the index %q separately", describeFunctionalKeyDialect(p.dialect), name))
 	}
-	p.foreignKeyIndexName = name
-	p.advance()
-	return nil
+	var err error
+	p.foreignKeyIndexName, err = p.expectIdentifier()
+	return err
 }
 
 // foreignKeyBackingIndex answers the index a FOREIGN KEY's optional name
@@ -6595,18 +6651,22 @@ func (p *Parser) handleTableConstraintCheck(constraint *ast.ConstraintNode) {
 // The name is read here rather than left to the caller because these forms put
 // it in the same position `INDEX` does, and an unnamed one keeps the empty
 // string so the dialect's own naming applies rather than a shared invention.
-func (p *Parser) handleTableConstraintTypedIndex(constraint *ast.ConstraintNode) {
+func (p *Parser) handleTableConstraintTypedIndex(constraint *ast.ConstraintNode) error {
 	p.advance()
 	p.skipWhitespace()
 	if p.currentIsIndexKeyword() {
 		p.advance()
 		p.skipWhitespace()
 	}
-	if p.current.Type == lexer.TokenIdentifier && p.current.Value != "(" {
-		constraint.Name = p.current.Value
-		p.advance()
+	if p.currentStartsIdentifier() {
+		name, err := p.expectIdentifier()
+		if err != nil {
+			return err
+		}
+		constraint.Name = name
 		p.skipWhitespace()
 	}
+	return nil
 }
 
 // executableCommentBody answers where the SQL inside `/*!NNNNN ... */` or
@@ -6914,8 +6974,7 @@ func (p *Parser) readTableElementKind(constraint *ast.ConstraintNode) (bool, str
 		p.handleTableConstraintCheck(constraint)
 		return false, "", nil
 	case "SPATIAL", "FULLTEXT":
-		p.handleTableConstraintTypedIndex(constraint)
-		return true, constraintType, nil
+		return true, constraintType, p.handleTableConstraintTypedIndex(constraint)
 	case "INDEX", "KEY":
 		p.handleTableConstraintIndex(constraint)
 		return true, "", nil

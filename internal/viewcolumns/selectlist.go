@@ -138,27 +138,41 @@ type selectList struct {
 	items      []selectItem
 }
 
-// cutWithClause cuts body before the query its WITH clause belongs to: the
-// SELECT that follows the last common table expression. A body with no WITH
-// clause is the query whole.
-//
-// The first branch of a set operation names the columns. Where something else
-// follows the clause, such as a branch in parentheses, VALUES or TABLE, the next
-// SELECT is another branch, and names written there change nothing. Such a body
-// comes back whole too, and the reader of the list refuses it.
-func cutWithClause(body, dialect string) (clause, query string, err error) {
+// cutQuery leaves any enclosing parentheses and WITH clause outside the
+// query to rewrite. Only the first branch of a set operation names columns.
+// A SELECT in a later branch cannot supply aliases for the first one.
+func cutQuery(body, dialect string) (prefix, query, suffix string, err error) {
 	tokens, _, err := significantTokens(body, dialect)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	if len(tokens) == 0 || !tokens[0].is("WITH") {
-		return "", body, nil
+
+	// A parenthesis around each branch is not a wrapper around the query.
+	depth := 0
+	for depth < len(tokens)/2 && tokens[depth].MatchOperatorValue("(") && tokens[len(tokens)-1-depth].MatchOperatorValue(")") {
+		depth++
 	}
-	at := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && token.is("SELECT") })
-	if at == -1 || !endsWithClause(tokens[:at]) {
-		return "", body, nil
+	if depth > 0 {
+		for _, token := range tokens[depth : len(tokens)-depth] {
+			depth = min(depth, token.depth)
+		}
 	}
-	return body[:tokens[at].Start], body[tokens[at].Start:], nil
+	start, end := 0, len(body)
+	if depth > 0 {
+		start = tokens[depth-1].End
+		end = tokens[len(tokens)-depth].Start
+		tokens = tokens[depth : len(tokens)-depth]
+		for i := range tokens {
+			tokens[i].depth -= depth
+		}
+	}
+	if len(tokens) > 0 && tokens[0].is("WITH") {
+		at := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && (token.is("SELECT") || token.is("VALUES")) })
+		if at >= 0 && endsWithClause(tokens[:at]) {
+			start = tokens[at].Start
+		}
+	}
+	return body[:start], body[start:end], body[end:], nil
 }
 
 // endsWithClause reports whether tokens, which start with WITH, end with it: in
@@ -181,6 +195,9 @@ func readSelectList(body, dialect string) (selectList, error) {
 	}
 	described, _ := platform.Lookup(dialect)
 	transactSQL := described.Grammar.Routines.Body == descriptor.RoutineTransactSQL
+	if len(tokens) > 0 && tokens[0].is("VALUES") {
+		return selectList{}, fmt.Errorf("%w: column aliases on VALUES are unsupported", ErrUnreadableSelectList)
+	}
 	if len(tokens) == 0 || !tokens[0].is("SELECT") {
 		return selectList{}, fmt.Errorf("%w: no SELECT keyword", ErrUnreadableSelectList)
 	}

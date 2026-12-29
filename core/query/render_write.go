@@ -203,6 +203,15 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 	if err := r.checkUpsert(stmt); err != nil {
 		return err
 	}
+	source := stmt.Select
+	if source != nil && r.query.WithBeforeInsert && len(source.With) > 0 {
+		if err := r.renderWith(source.With); err != nil {
+			return err
+		}
+		body := *source
+		body.With = nil
+		source = &body
+	}
 
 	if stmt.Upsert {
 		r.buf.WriteString("UPSERT INTO ")
@@ -216,7 +225,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 	}
 	r.buf.WriteString(")")
 	if stmt.Select != nil {
-		if err := r.writeInsertSelect(stmt.Columns, stmt.Select); err != nil {
+		if err := r.writeInsertSelect(stmt.Columns, source, stmt.OnConflict != nil && r.query.InsertSelectWhere); err != nil {
 			return err
 		}
 	} else {
@@ -224,7 +233,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 			return err
 		}
 	}
-	if err := r.renderOnConflict(stmt.OnConflict, stmt.Columns); err != nil {
+	if err := r.renderOnConflict(stmt); err != nil {
 		return err
 	}
 	return r.renderReturning(stmt.Returning)
@@ -241,7 +250,7 @@ func (r *selectRenderer) renderInsert(stmt *InsertStatement) error {
 // many columns the source table happens to have today, so a statement that
 // matches now breaks the next time somebody adds a column to that table, with
 // nothing in this statement changed (stokaro/ptah#941).
-func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatement) error {
+func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatement, requireWhere bool) error {
 	if len(query.Columns) == 0 {
 		return errors.New(
 			"renderer: the SELECT supplying an INSERT must project its columns explicitly; " +
@@ -253,7 +262,7 @@ func (r *selectRenderer) writeInsertSelect(columns []string, query *SelectStatem
 			len(query.Columns), len(columns))
 	}
 	r.buf.WriteString(" ")
-	return r.render(query)
+	return r.renderSelect(query, requireWhere)
 }
 
 // checkUpsert refuses an UPSERT where the dialect has no such statement, and
@@ -296,7 +305,8 @@ func (r *selectRenderer) checkUpsert(stmt *InsertStatement) error {
 // descriptor gives (descriptor.Query.UpsertRefusal): SQL Server spells an
 // upsert as MERGE, ClickHouse has no upsert statement, and YDB writes UPSERT
 // INTO in place of a clause (stokaro/ptah#941).
-func (r *selectRenderer) renderOnConflict(clause *OnConflict, inserted []string) error {
+func (r *selectRenderer) renderOnConflict(stmt *InsertStatement) error {
+	clause := stmt.OnConflict
 	if clause == nil {
 		return nil
 	}
@@ -318,7 +328,7 @@ func (r *selectRenderer) renderOnConflict(clause *OnConflict, inserted []string)
 	case descriptor.UpsertOnConflict:
 		return r.renderOnConflictTarget(clause)
 	case descriptor.UpsertOnDuplicateKey:
-		return r.renderOnDuplicateKey(clause, inserted)
+		return r.renderOnDuplicateKey(stmt)
 	default:
 		if r.query.UpsertRefusal != "" {
 			return errors.New("renderer: " + r.query.UpsertRefusal)
@@ -373,7 +383,8 @@ func (r *selectRenderer) renderOnConflictTarget(clause *OnConflict) error {
 // A conflict TARGET is refused here rather than dropped: ON DUPLICATE KEY fires
 // for every unique key on the table, so honoring the clause while ignoring the
 // columns it named would widen what the caller asked for.
-func (r *selectRenderer) renderOnDuplicateKey(clause *OnConflict, inserted []string) error {
+func (r *selectRenderer) renderOnDuplicateKey(stmt *InsertStatement) error {
+	clause, inserted := stmt.OnConflict, stmt.Columns
 	if len(clause.Columns) > 0 {
 		return fmt.Errorf(
 			"renderer: %s cannot scope an upsert to named columns: ON DUPLICATE KEY UPDATE "+
@@ -389,9 +400,13 @@ func (r *selectRenderer) renderOnDuplicateKey(clause *OnConflict, inserted []str
 		}
 		name := inserted[0]
 		r.buf.WriteString(" ON DUPLICATE KEY UPDATE ")
-		r.buf.WriteString(r.quote(name))
+		qualifier := ""
+		if stmt.Select != nil {
+			qualifier = stmt.Table
+		}
+		r.writeQualifiedIdent(qualifier, name)
 		r.buf.WriteString(" = ")
-		r.buf.WriteString(r.quote(name))
+		r.writeQualifiedIdent(qualifier, name)
 		return nil
 	}
 	r.buf.WriteString(" ON DUPLICATE KEY UPDATE ")

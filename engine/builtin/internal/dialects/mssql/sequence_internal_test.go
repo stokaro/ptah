@@ -59,8 +59,8 @@ func TestRenderer_CreateSequenceGuardsWithAnExistenceTest(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
 		"IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
-		"ON sc.schema_id = sq.schema_id WHERE sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'order_number_seq')\n"+
-		"    EXEC('CREATE SEQUENCE [order_number_seq] AS bigint');\n")
+		"ON sc.schema_id = sq.schema_id WHERE sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = N'order_number_seq')\n"+
+		"    EXEC(N'CREATE SEQUENCE [order_number_seq] AS bigint');\n")
 	c.Assert(sql, qt.Not(qt.Contains), "CREATE SEQUENCE IF NOT EXISTS")
 }
 
@@ -77,8 +77,8 @@ func TestRenderer_CreateSequenceGuardLooksInTheSchemaItCreatesIn(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, ""+
 		"IF NOT EXISTS (SELECT 1 FROM sys.sequences sq JOIN sys.schemas sc "+
-		"ON sc.schema_id = sq.schema_id WHERE sc.name = ' b' AND sq.name = 's')\n"+
-		"    EXEC('CREATE SEQUENCE [ b].[s]');\n")
+		"ON sc.schema_id = sq.schema_id WHERE sc.name = N' b' AND sq.name = N's')\n"+
+		"    EXEC(N'CREATE SEQUENCE [ b].[s]');\n")
 }
 
 // TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries pins that a
@@ -91,9 +91,9 @@ func TestRenderer_CreateSequenceGuardReadsTheSchemaItsNameCarries(t *testing.T) 
 	tests := []struct {
 		name, sequence, want string
 	}{
-		{name: "a plain name", sequence: "app.s", want: "sc.name = 'app' AND sq.name = 's'"},
-		{name: "a bracketed name", sequence: "[app].[s]", want: "sc.name = 'app' AND sq.name = 's'"},
-		{name: "a dot inside the name", sequence: "[a.s]", want: "sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = 'a.s'"},
+		{name: "a plain name", sequence: "app.s", want: "sc.name = N'app' AND sq.name = N's'"},
+		{name: "a bracketed name", sequence: "[app].[s]", want: "sc.name = N'app' AND sq.name = N's'"},
+		{name: "a dot inside the name", sequence: "[a.s]", want: "sq.schema_id = COALESCE(SCHEMA_ID(), 1) AND sq.name = N'a.s'"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

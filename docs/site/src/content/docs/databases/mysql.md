@@ -253,8 +253,12 @@ SQL:
 - A schema file may write a default as a bit string (`b'101'`, `0b101`), a
   hexadecimal string (`X'6A'`, `0x6a`), a string with a character set
   introducer (`_utf8mb4'x'`) or `N`, adjacent strings (`'a' 'b'`) or a
-  double-quoted string (`"a"`). Each is read as the literal the server
-  stores. On a `BINARY`, `VARBINARY` or `BLOB` column a string and the
+  double-quoted string (`"a"`). The introducer can touch the quote or
+  precede a space, as in `_utf8mb4 'text'`. Ptah reads the literal as UTF-8.
+  It accepts plain ASCII with an introducer such as `_latin1` and refuses
+  a default such as `_latin1'é'` or `_utf16'ab'` that could store a different
+  value. Write the intended text directly in UTF-8.
+  On a `BINARY`, `VARBINARY` or `BLOB` column a string and the
   hexadecimal string of its bytes are one default, since MySQL reports
   `DEFAULT 'xy'` as `0x7879` and MariaDB `DEFAULT ('xy')` as `x'7879'`.
   On a text column a hexadecimal or bit string is the string of its bytes,
@@ -265,6 +269,9 @@ SQL:
   prints `upper` and `lower` as `ucase` and `lcase`. The comparison reads a
   call to either name as a call to `upper` or `lower`, and `db read` writes
   `upper` and `lower`.
+- MariaDB takes sequence options `NOCACHE`, `NOCYCLE`, `NOMINVALUE` and
+  `NOMAXVALUE` as single words. In a quoted sequence name, a dot is part of
+  the name.
 - `SERIAL`, `BIGSERIAL` and `SMALLSERIAL` are written as `INT`, `BIGINT` and
   `SMALLINT` with `AUTO_INCREMENT`, unless the field gives its own MySQL or
   MariaDB type. Both engines take one auto-increment column per table, and only

@@ -106,7 +106,7 @@ func (p *Parser) parseNotExistsGuard(unsupported error) (ast.Node, error) {
 	}
 	condition := strings.Join(strings.Fields(raw), " ")
 	schema, comment, ok := p.schemaCommentCall()
-	if !ok || condition != schemaCommentAbsent(schema) {
+	if !ok || condition != schemaCommentAbsent(schema, "N") && condition != schemaCommentAbsent(schema, "") {
 		return nil, unsupported
 	}
 	return schemaCommentNode(schema, comment)
@@ -255,8 +255,8 @@ func bracketed(name string) string {
 
 // schemaCommentAbsent is the condition a description guards a schema's comment
 // with.
-func schemaCommentAbsent(schema string) string {
-	return "SELECT 1 FROM sys.extended_properties WHERE class = 3 AND major_id = SCHEMA_ID('" +
+func schemaCommentAbsent(schema, prefix string) string {
+	return "SELECT 1 FROM sys.extended_properties WHERE class = 3 AND major_id = SCHEMA_ID(" + prefix + "'" +
 		strings.ReplaceAll(schema, "'", "''") + "') AND minor_id = 0 AND name = N'MS_Description'"
 }
 

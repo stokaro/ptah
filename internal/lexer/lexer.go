@@ -1131,10 +1131,16 @@ func (l *Lexer) scanNumber() Token {
 		dotted = dotted || ch == '.'
 		l.advance()
 	}
-	if l.opts.DigitLeadingNames && !dotted && l.continuesDigits(l.peek()) && !l.prefixedNumber() {
-		if l.consumeExponent() {
+	if ch := l.peek(); ch == 'e' || ch == 'E' {
+		// Leave an adjoining identifier intact for readers that distinguish
+		// an alias such as e3n from a complete exponent.
+		scan := *l
+		if scan.consumeExponent() && (l.opts.DigitLeadingNames || !isIdentifierStart(scan.peek())) {
+			*l = scan
 			return l.emit(TokenIdentifier)
 		}
+	}
+	if l.opts.DigitLeadingNames && !dotted && l.continuesDigits(l.peek()) && !l.prefixedNumber() {
 		return l.scanIdentifier()
 	}
 	return l.emit(TokenIdentifier) // Treat numbers as identifiers for simplicity

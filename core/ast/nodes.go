@@ -795,7 +795,7 @@ type IndexNode struct {
 	// Only is PostgreSQL's `ON ONLY`: the index of a partitioned table is
 	// created without the copies its partitions would get, which `ALTER INDEX
 	// ... ATTACH PARTITION` attaches one by one. It comes from parsed SQL;
-	// renderers write the index without it.
+	// the built-in renderer refuses it to avoid indexing the partitions.
 	Only bool
 	// Columns contains the list of column names to include in the index
 	Columns []string
@@ -1928,7 +1928,7 @@ type CreateMaterializedViewNode struct {
 	Facets schemaext.Facets
 	Name   string
 	// IfNotExists records CREATE MATERIALIZED VIEW IF NOT EXISTS, which the
-	// server skips when the name is in use.
+	// server skips when the name is in use. The built-in renderer refuses the guard.
 	IfNotExists bool
 	Body        string
 	Comment     string
@@ -2159,7 +2159,7 @@ type CreateTriggerNode struct {
 	Replace bool
 	// IfNotExists reports an IF NOT EXISTS guard the statement was written
 	// with, which the server skips the statement under where a trigger of the
-	// name is in place. A renderer writes no guard.
+	// name is in place. The built-in renderer refuses the guard.
 	IfNotExists bool
 	// When is the condition of a WHEN clause, without its parentheses. Empty
 	// means the trigger fires unconditionally. A target without the clause

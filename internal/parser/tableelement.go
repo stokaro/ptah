@@ -94,6 +94,13 @@ func refuseTableElementTypo(table *ast.CreateTableNode, target targetGrammar, po
 	}
 	for _, column := range table.Columns {
 		arguments := typeArguments(column.Type)
+		if target.grammar.Columns.MaxLength && len(arguments) == 1 && strings.EqualFold(arguments[0], "max") {
+			base, _, _ := strings.Cut(column.Type, "(")
+			switch strings.ToLower(strings.TrimSpace(base)) {
+			case "varchar", "nvarchar", "varbinary":
+				continue
+			}
+		}
 		if len(arguments) == 0 || !allDeclared(arguments, declared) {
 			continue
 		}

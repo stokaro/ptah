@@ -545,8 +545,8 @@ proven to stay inside the disposable realm:
   `EXEC` whose rows an `INSERT` stores. A procedure named with no `EXEC`, such
   as `sp_executesql N'...'` or `xp_cmdshell 'dir'` as the first statement of a
   batch, runs as `EXEC` of that name and is judged as one. An `EXEC` of one
-  constant literal, such as the `EXEC('CREATE SCHEMA [app]')` the renderer
-  writes under `IF SCHEMA_ID('app') IS NULL`, is judged as the batch the
+  constant literal, such as the `EXEC(N'CREATE SCHEMA [app]')` the renderer
+  writes under `IF SCHEMA_ID(N'app') IS NULL`, is judged as the batch the
   literal holds, eight levels deep at most. The server converts a literal
   without the `N` prefix to the database's code page first, so such a literal
   that holds a character outside ASCII is judged as any other `EXEC`.

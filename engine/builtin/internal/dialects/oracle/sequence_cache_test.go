@@ -65,6 +65,8 @@ func TestSequenceCache_HappyPath(t *testing.T) {
 		{name: "create with a cache of 0", node: ast.NewCreateSequence("s").SetCache(0), want: "CREATE SEQUENCE s NOCACHE;"},
 		{name: "create with a cache of 2", node: ast.NewCreateSequence("s").SetCache(2), want: "CREATE SEQUENCE s CACHE 2;"},
 		{name: "alter to a cache of 0", node: ast.NewAlterSequence("s").SetCache(0), want: "ALTER SEQUENCE s NOCACHE;"},
+		{name: "disable cycling", node: ast.NewAlterSequence("s").SetCycle(false), want: "ALTER SEQUENCE s NOCYCLE;"},
+		{name: "disable cycling and change cache", node: ast.NewAlterSequence("s").SetCycle(false).SetCache(50), want: "ALTER SEQUENCE s CACHE 50 NOCYCLE;"},
 		{name: "alter to a cache of 20", node: ast.NewAlterSequence("s").SetCache(20), want: "ALTER SEQUENCE s CACHE 20;"},
 	}
 	for _, test := range tests {

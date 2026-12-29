@@ -26,6 +26,8 @@ func TestDomainCompositeSourcesKeepDefinitions(t *testing.T) {
 		name, sql, schema, typeName string
 		want                        schemaext.Value
 	}{
+		{name: "array domain", sql: "CREATE DOMAIN d AS text ARRAY;", typeName: "d", want: &pgtype.DesiredDomain{BaseType: "text[]"}},
+		{name: "array attribute", sql: "CREATE TYPE ct AS (x integer array[4]);", typeName: "ct", want: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "x", Type: "integer[4]"}}}},
 		{name: "domain options", sql: `CREATE DOMAIN app.amount AS numeric(10,2) DEFAULT (round(4.5, 1)) NOT NULL CHECK (VALUE > 0); COMMENT ON DOMAIN app.amount IS 'positive amount';`, schema: "app", typeName: "amount",
 			want: &pgtype.DesiredDomain{BaseType: "numeric(10,2)", DefaultExpr: "(round(4.5, 1))", NotNull: true, Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}, Comment: "positive amount"}},
 		{name: "optional AS and null default", sql: `CREATE DOMAIN amount integer DEFAULT NULL; COMMENT ON DOMAIN amount IS 'old'; COMMENT ON DOMAIN public.amount IS NULL;`, typeName: "amount", want: &pgtype.DesiredDomain{BaseType: "integer", DefaultExpr: "NULL"}},

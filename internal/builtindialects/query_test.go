@@ -44,7 +44,7 @@ func TestDescriptors_QueryAgreesWithTheRetiredSwitches(t *testing.T) {
 		platform.SQLite: {descriptor.Query{
 			UnsupportedJoins: []descriptor.Join{descriptor.JoinRight, descriptor.JoinFull},
 			OffsetOnlyLimit:  sqliteNoLimit,
-			Upsert:           descriptor.UpsertOnConflict,
+			Upsert:           descriptor.UpsertOnConflict, InsertSelectWhere: true,
 		}, delimiters},
 		platform.ClickHouse: {descriptor.Query{
 			UpsertRefusal: "ClickHouse has no upsert statement: a ReplacingMergeTree deduplicates in the background " +
@@ -55,7 +55,7 @@ func TestDescriptors_QueryAgreesWithTheRetiredSwitches(t *testing.T) {
 		}, delimiters},
 		platform.SQLServer: {descriptor.Query{
 			OffsetFetch:  true,
-			FetchOrderBy: "(SELECT NULL)",
+			FetchOrderBy: "(SELECT NULL)", WithBeforeInsert: true,
 			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
 				"a different statement with its own source, join condition and match clauses",
 		}, descriptor.Scripts{BatchSeparator: "GO", ClientDelimiters: true}},

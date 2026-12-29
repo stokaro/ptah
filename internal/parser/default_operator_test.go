@@ -58,8 +58,8 @@ var defaultOperatorRows = []struct {
 	// No engine takes a default and a generation expression on one column.
 	// The row pins where the default ends, not that the pair is accepted.
 	{
-		name: "an exponent, then GENERATED", column: "n int DEFAULT 2 ^ 3 GENERATED ALWAYS AS (id) STORED",
-		wantExpression: "2 ^ 3", wantNullable: true, wantGenerated: "id",
+		name: "an exponent, then CHECK", column: "n int DEFAULT 2 ^ 3 CHECK (n>0)",
+		wantExpression: "2 ^ 3", wantNullable: true, wantCheck: "n>0",
 	},
 	{
 		name: "a bitwise or, then UNIQUE", column: "n int DEFAULT 1 | 2 UNIQUE",

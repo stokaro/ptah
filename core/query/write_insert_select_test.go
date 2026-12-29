@@ -154,3 +154,44 @@ func TestInsertSelect_ValuesStillWork(t *testing.T) {
 	c.Assert(sql, qt.Equals, `INSERT INTO "t" ("a", "b") VALUES ($1, $2)`)
 	c.Assert(args, qt.DeepEquals, []any{1, "x"})
 }
+
+func TestInsertSelect_DialectClauses(t *testing.T) {
+	selectRows := query.Select("id", "name").From("users")
+	copyRows := query.InsertInto("archive").Columns("id", "name").FromSelect(selectRows).OnConflictDoNothing().Build()
+	withRows := query.InsertInto("archive").Columns("id").FromSelect(query.Select("id").With("r", query.Select("id").From("users")).From("r")).Build()
+	for _, row := range []struct {
+		dialect string
+		stmt    *query.InsertStatement
+		want    string
+	}{
+		{"mysql", copyRows, "ON DUPLICATE KEY UPDATE `archive`.`id` = `archive`.`id`"},
+		{"mariadb", copyRows, "ON DUPLICATE KEY UPDATE `archive`.`id` = `archive`.`id`"},
+		{"sqlite", copyRows, `FROM "users" WHERE 1 ON CONFLICT DO NOTHING`},
+		{"sqlserver", withRows, "WITH [r] AS (SELECT [id] FROM [users]) INSERT INTO [archive] ([id]) SELECT [id] FROM [r]"},
+	} {
+		t.Run(row.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			sql, _, err := query.RenderInsert(row.stmt, row.dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, row.want)
+		})
+	}
+}
+
+func TestDistinctPageOrder(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		stmt *query.SelectStatement
+		want string
+	}{
+		{"limit", query.Select("name").Distinct().From("users").Limit(1).Build(), "ORDER BY 1 OFFSET"},
+		{"offset", query.Select("name").Distinct().From("users").Offset(1).Build(), "ORDER BY 1 OFFSET"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql, _, err := query.RenderSelect(row.stmt, "sqlserver")
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, row.want)
+		})
+	}
+}

@@ -2147,13 +2147,11 @@ func (r *Renderer) sequenceNotSupported(statement, name, comment string) {
 // The statement spelling varies (CREATE, ALTER, DROP); the object does not.
 const sequenceKind = "sequence"
 
-// sequenceIdentifier qualifies a sequence name with its declared schema when the
-// name does not already carry one.
 func (r *Renderer) sequenceIdentifier(name, schema string) string {
-	if schema == "" || strings.Contains(name, ".") {
+	if schema == "" {
 		return escapeQualifiedIdentifier(name)
 	}
-	return escapeQualifiedIdentifier(schema) + "." + escapeQualifiedIdentifier(name)
+	return escapeIdentifier(schema) + "." + escapeQualifiedIdentifier(name)
 }
 
 // mariaDBSequenceOptions renders the option clauses in the order MariaDB's own
