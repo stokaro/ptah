@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
-
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"

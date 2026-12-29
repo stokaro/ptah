@@ -15,16 +15,9 @@ import (
 	"ptah.run/internal/modelast"
 )
 
-// planSequences emits real sequence DDL for a target in this family that hosts
-// sequences, and nothing at all for one that does not.
-//
-// The capability is the switch, not the dialect name. MySQL and MariaDB leave
-// it off and keep the named skip comment reportUnsupportedObjects writes; SQL
-// Server turns it on, and the same declaration becomes CREATE SEQUENCE. That
-// is what the key's own doc comment asks for -- a preset may claim it only
-// where a path emits, reads back and plans the object -- and the three halves
-// land together here, in internal/dbschema/mssql and in the SQL Server
-// renderer (stokaro/ptah#1626).
+// planSequences emits DDL when the target supports sequences. MariaDB and
+// SQL Server plan the change. On MySQL, reportUnsupportedObjects names the
+// skipped sequence instead.
 //
 // Creations run before tables because a column DEFAULT may draw from the
 // sequence, and on SQL Server that dependency is enforced: the engine refuses

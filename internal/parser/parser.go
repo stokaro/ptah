@@ -4741,17 +4741,10 @@ func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncall
 		return &ast.DefaultValue{Expression: value}, "", nil
 	}
 
-	// Handle MySQL/PostgreSQL functions that can be used without parentheses
-	if upperValue == "CURRENT_TIMESTAMP" || upperValue == "NOW" || upperValue == "CURRENT_DATE" || upperValue == "CURRENT_TIME" {
+	switch upperValue {
+	case "CURRENT_TIMESTAMP", "NOW", "CURRENT_DATE", "CURRENT_TIME", "GEN_RANDOM_UUID":
 		return &ast.DefaultValue{Expression: value + "()"}, "", nil
-	}
-
-	// Handle PostgreSQL-specific functions
-	if upperValue == "GEN_RANDOM_UUID" {
-		return &ast.DefaultValue{Expression: value + "()"}, "", nil
-	}
-
-	if upperValue == "ARRAY" {
+	case "ARRAY":
 		array, err := p.arrayConstructorDefault(start, value)
 		return array, "", err
 	}

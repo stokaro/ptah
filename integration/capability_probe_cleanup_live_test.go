@@ -75,7 +75,6 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			var left int64
 			c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
 			c.Assert(left, qt.Equals, int64(0))
-
 		})
 	}
 }
