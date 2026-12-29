@@ -114,7 +114,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Directory containing migration files (required)")
 	flags.StringVar(&opts.version, versionFlag, "", "Baseline version. Defaults to the highest version in --migrations-dir")
 	flags.BoolVar(&opts.force, forceFlag, false, "Proceed despite existing migration metadata or verification drift")
-	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Preview metadata rows without writing or verifying the target schema. For --shadow-db, only check the connection")
+	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Preview covered migrations without writing or verifying the target schema. For --shadow-db, only check the connection")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Disposable shadow database URL used to verify baselined migrations reproduce the target schema")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Directory of the Ptah-annotated Go entities the target is compared with when --shadow-db is not set; "+
@@ -229,10 +229,9 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 	if err != nil {
 		return err
 	}
-	rows := baselineRows(version, provider.Migrations())
-	if revisionFormat == migrator.RevisionTableFormatAtlas {
-		rows = slices.DeleteFunc(rows, func(row *migrator.Migration) bool { return row.Version != version })
-	}
+	// Count every covered migration. An Atlas baseline covers the same
+	// prefix even though its revision table stores only the boundary.
+	covered := baselineRows(version, provider.Migrations())
 
 	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
 	if err != nil {
@@ -278,7 +277,7 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		if _, err := devreach.Server(ctx, conn.Info().Dialect, names, opts.shadowDB, connectTimeout); err != nil {
 			return err
 		}
-		printDryRun(cmd.OutOrStdout(), opts.dbURL, opts.migrationsDir, version, mig, lockName, rows)
+		printDryRun(cmd.OutOrStdout(), opts, version, mig, lockName, revisionFormat, covered)
 		return nil
 	}
 
@@ -322,7 +321,7 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 	}
 
 	fmt.Printf("Baselined %d migration(s) through version %s in %s\n",
-		len(rows), resolver.VersionLabel(version), mig.MigrationsTableIdentifier())
+		len(covered), resolver.VersionLabel(version), mig.MigrationsTableIdentifier())
 	return nil
 }
 
@@ -498,28 +497,30 @@ func baselineRows(version int64, migrations []*migrator.Migration) []*migrator.M
 
 func printDryRun(
 	out io.Writer,
-	dbURL,
-	migrationsDir string,
+	opts *options,
 	version int64,
 	mig *migrator.Migrator,
 	lockName migratelock.Name,
-	rows []*migrator.Migration,
+	revisionFormat migrator.RevisionTableFormat,
+	covered []*migrator.Migration,
 ) {
 	fmt.Fprintln(out, "=== DRY RUN BASELINE ===")
 	fmt.Fprintln(out, "No metadata rows will be written.")
 	fmt.Fprintln(out, "Target schema not verified. With --shadow-db this preview only checks the connection.")
-	fmt.Fprintf(out, "Database: %s\n", dburldisplay.Format(dbURL))
-	fmt.Fprintf(out, "Migrations directory: %s\n", migrationsDir)
+	fmt.Fprintf(out, "Database: %s\n", dburldisplay.Format(opts.dbURL))
+	fmt.Fprintf(out, "Migrations directory: %s\n", opts.migrationsDir)
 	fmt.Fprintf(out, "Metadata table: %s\n", mig.MigrationsTableIdentifier())
 	if lockName.Explicit() {
 		fmt.Fprintf(out, "Migration lock: %s\n", lockName.Value)
 	}
-	// The versions the files spell, as the run that writes the rows names
-	// them: in an Atlas directory keyed by file position the order key is a
-	// position, and 00_x.sql runs under 1.
+	if revisionFormat == migrator.RevisionTableFormatAtlas {
+		fmt.Fprintln(out, "One Atlas baseline row covers all the migrations listed below.")
+	}
+	// Show the version spelled by the file. In a directory keyed by
+	// position, 00_x.sql can run under 1.
 	fmt.Fprintf(out, "Baseline version: %s\n", mig.VersionLabel(version))
 	fmt.Fprintln(out, "Rows:")
-	for _, migration := range rows {
+	for _, migration := range covered {
 		fmt.Fprintf(out, "- version=%s description=%q\n", mig.VersionLabel(migration.Version), migration.Description)
 	}
 }

@@ -202,3 +202,17 @@ func TestBaselinePreviewDisclosesSkippedVerification(t *testing.T) {
 	c.Assert(out, qt.Contains, "Target schema not verified")
 	c.Assert(out, qt.Contains, "only checks the connection")
 }
+
+func TestBaselinePreviewShowsMigrationsCoveredByOneAtlasRow(t *testing.T) {
+	c := qt.New(t)
+	out, err := runBaseline(
+		"--db-url", "sqlite:///:memory:",
+		"--migrations-dir", writeBaselineMigrations(c),
+		"--revision-format", "atlas", "--version", "2", "--dry-run",
+	)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "One Atlas baseline row covers all the migrations listed below.")
+	c.Assert(out, qt.Contains, "Baseline version: 2\nRows:\n- version=1 description=")
+	c.Assert(out, qt.Contains, "\n- version=2 description=")
+	c.Assert(out, qt.Contains, "Target schema not verified")
+}
