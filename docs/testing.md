@@ -314,7 +314,8 @@ A case keeps its SQL session across `exec`, assertions and cleanup. For
 example, you can start a transaction in one step and roll it back in another.
 On PostgreSQL and SQLite an open transaction after cleanup fails the case and
 Ptah rolls it back. Finish the transaction before a migration, seed or schema
-step. Those steps use the database pool and may run on another connection.
+step. Those steps may run on another connection. On SQLite, `migrate_to`
+shares the SQL session so it can use a database you attach in an `exec` step.
 
 A step runs its statements in order on one connection and stops on the
 first error. It checks the result of the final statement. A temporary table

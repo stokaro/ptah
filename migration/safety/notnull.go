@@ -136,24 +136,15 @@ func serialType(name string) bool {
 	return false
 }
 
-// Match one column clause at a time. A default for an adjacent ADD cannot
-// supply the missing value, and IS NOT NULL in a CHECK is not a declaration.
+// Read the same top-level column options as migration lint. A CAST inside
+// a CHECK and a column named serial supply no value for an existing row.
 func addsUnfilledColumn(words []string) bool {
-	for _, clause := range alterTableClauses(words) {
-		if len(clause) < 4 || clause[0] != "ADD" || !declaresNotNull(clause) {
-			continue
-		}
-		switch clause[1] {
-		case "CONSTRAINT", "CHECK", "FOREIGN", "PRIMARY", "UNIQUE", "NOT":
-			continue
-		}
-		if !slices.ContainsFunc(clause[2:], func(word string) bool {
-			switch word {
-			case "DEFAULT", "IDENTITY", "AUTO_INCREMENT", "GENERATED", "AS":
-				return true
-			}
-			return serialType(word)
-		}) {
+	if !lintkit.IsAlterTable(words) {
+		return false
+	}
+	for _, column := range lintkit.AddedColumns(words, false) {
+		shape := column.Constraints(words)
+		if shape.NotNull && !shape.DefaultValue && !shape.Generated {
 			return true
 		}
 	}

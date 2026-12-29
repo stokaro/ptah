@@ -380,14 +380,27 @@ func TestAssessSQL_AddColumnFillsExistingRows(t *testing.T) {
 		definition string
 		want       safety.Severity
 	}{
-		{"int NOT NULL", safety.Warning}, {"int NOT NULL DEFAULT 0", safety.Safe},
-		{"int GENERATED ALWAYS AS IDENTITY", safety.Safe}, {"int NOT NULL GENERATED ALWAYS AS (a+1) STORED", safety.Safe},
-		{"int NOT NULL, ADD COLUMN c int DEFAULT 0", safety.Warning},
-		{"int NOT NULL, MODIFY c INT", safety.Warning},
+		{"b int NOT NULL", safety.Warning},
+		{"b int NOT NULL DEFAULT 0", safety.Safe},
+		{"b int NOT NULL DEFAULT NULL", safety.Warning},
+		{"b int NOT NULL GENERATED ALWAYS AS IDENTITY", safety.Safe},
+		{"b int NOT NULL GENERATED ALWAYS AS (a+1) STORED", safety.Safe},
+		{"b int NOT NULL, ADD COLUMN c int DEFAULT 0", safety.Warning},
+		{"b int NOT NULL, MODIFY c INT", safety.Warning},
+		{"n int NOT NULL CHECK (CAST(n AS text) <> '')", safety.Warning},
+		{"n int CHECK (n IS NOT NULL)", safety.Safe},
+		{"serial int NOT NULL", safety.Warning},
+		{"IF NOT EXISTS bigserial int NOT NULL", safety.Warning},
+		{"n serial NOT NULL", safety.Safe},
+		{"n serial.my_type NOT NULL", safety.Warning},
+		{"n identity NOT NULL", safety.Warning},
+		{"n int NOT NULL REFERENCES identity(id)", safety.Warning},
+		{"n int NOT NULL CONSTRAINT identity CHECK (n > 0)", safety.Warning},
+		{"n int NOT NULL REFERENCES parent(id) ON DELETE SET DEFAULT", safety.Warning},
 	} {
 		t.Run(tc.definition, func(t *testing.T) {
 			c := qt.New(t)
-			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{"ALTER TABLE t ADD COLUMN b " + tc.definition})
+			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{"ALTER TABLE t ADD COLUMN " + tc.definition})
 			c.Assert(err, qt.IsNil)
 			c.Assert(got[0].Severity, qt.Equals, tc.want)
 		})

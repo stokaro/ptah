@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/connector"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/htmlstyle"
+	migrationservices "ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/sqlrunner"
 	"ptah.run/migration/internal/dataset"
 	"ptah.run/migration/internal/scratchdb"
@@ -557,7 +558,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 		}
 		r.migrateTo = r.runMigrateTo
 		r.applySchema = r.runApplySchema
-		return r.runProfiledCase(ctx, opts.Profile, target.url, c)
+		return r.runMigrationCase(ctx, opts.Profile, target.url, c)
 	}
 	// Migration tests need no per-database provisioning: each case applies its
 	// own migrations via migrate_to.
@@ -815,6 +816,8 @@ type runner struct {
 	shape   planext.StatementShape
 	runtime engine.SchemaRuntime
 	conn    *dbschema.DatabaseConnection
+	// migrationSession lets migrate_to see the databases the case attached.
+	migrationSession *dbschema.DatabaseConnection
 	// operator is the handle exec and assert steps run on, and
 	// releaseOperator releases it; see [runner.statements].
 	operator        dbschema.OperatorStatements
@@ -863,6 +866,27 @@ type runner struct {
 	// record when each migration was applied, so a profile's fingerprint of
 	// the prepared rows leaves them out.
 	revisionTables []string
+}
+
+// runMigrationCase keeps SQLite's ATTACH and migrate_to on the same
+// physical connection. An attachment names a database only on the session
+// that created it. An in-memory database already has a single session.
+func (r *runner) runMigrationCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
+	info := r.conn.Info()
+	if r.conn.SingleSession() || !info.Provider.IsZero() ||
+		!migrationservices.Lookup(info.Dialect).PoolSessions ||
+		!casesUseStepKind([]Case{c}, stepKindMigrateTo) {
+		return r.runProfiledCase(ctx, profile, url, c)
+	}
+	var result CaseResult
+	err := r.conn.WithSession(ctx, func(session *dbschema.DatabaseConnection) error {
+		r.migrationSession = session
+		r.operator = session
+		var runErr error
+		result, runErr = r.runProfiledCase(ctx, profile, url, c)
+		return runErr
+	})
+	return result, err
 }
 
 // runProfiledCase runs a case, measuring its marked steps when profile is
@@ -1061,7 +1085,7 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 	kind, _ := step.kind()
 	switch kind {
 	case stepKindMigrateTo, stepKindApplySchema, stepKindSeed, stepKindDataset, stepKindEstablishSchema, stepKindApplyPlan:
-		if err := r.checkPoolStep(); err != nil {
+		if err := r.checkPoolStep(kind); err != nil {
 			return false, err.Error()
 		}
 	}
@@ -1094,8 +1118,8 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 
 // A pool operation can wait forever on a lock held by this case's SQL
 // session. Require the case to end that transaction itself first.
-func (r *runner) checkPoolStep() error {
-	if r.operator == nil || r.conn.SingleSession() {
+func (r *runner) checkPoolStep(kind stepKind) error {
+	if r.operator == nil || r.conn.SingleSession() || (kind == stepKindMigrateTo && r.migrationSession != nil) {
 		return nil
 	}
 	if r.conn.PoolLimit() == 1 {
@@ -1186,7 +1210,11 @@ func (r *runner) newMigrator() (*migrator.Migrator, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := migrator.NewMigrator(r.conn, provider).WithLogger(slog.New(slog.DiscardHandler))
+	conn := r.conn
+	if r.migrationSession != nil {
+		conn = r.migrationSession
+	}
+	m := migrator.NewMigrator(conn, provider).WithLogger(slog.New(slog.DiscardHandler))
 	if r.revisionsSchema != "" {
 		// The table name stays the revision format's own default; only the
 		// schema moves, which is the single axis Atlas's --revisions-schema

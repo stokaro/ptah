@@ -396,7 +396,7 @@ same whether it gives up a `NOT NULL`, a default or nothing.
 | destructive | `DROP NOT NULL`, also where a restated column gives it up | A writer can store `NULL` |
 | destructive | `DROP IDENTITY` | The server drops the sequence with it, as `DROP SEQUENCE` does, and an insert that leaves the column out fails |
 | warning | `DROP DEFAULT`, also where a restated column gives it up | No row changes. An insert that leaves the column out fails on `NOT NULL` or writes `NULL` |
-| warning | `ADD COLUMN ... NOT NULL` without a default or a generated value | The server needs a value for every existing row |
+| warning | `ADD COLUMN ... NOT NULL` without a non-null default or a generated value | The server needs a value for every existing row. A `CHECK` expression or an `ON DELETE SET DEFAULT` action supplies none |
 | warning | `SET GENERATED`, and `ADD GENERATED ALWAYS` | No row changes. `ALWAYS` refuses an insert that names the column, and `BY DEFAULT` accepts one whose value can collide with a later one |
 | safe | A wider type, a higher precision, or a type that holds every value of the old one | Every value survives. `ptah migrations plan` reports it as a warning, because the column's type still changes. One type in two spellings plans nothing, so nothing is rated |
 
