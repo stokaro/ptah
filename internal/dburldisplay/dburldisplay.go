@@ -413,11 +413,24 @@ func (h *hiddenText) schemeless(address string) string {
 	switch {
 	case assignmentList.MatchString(address):
 		return h.assignments(address)
+	case slashCredentials(address):
+		return h.unparsedCredentials("", address)
 	case driverNetwork.MatchString(address), strings.Contains(address, "@") && !namesAFile(address):
 		return h.driverDSN(address, noURLValuedParameter)
 	default:
 		return h.urlQuery(address, everyParameter)
 	}
+}
+
+// slashCredentials recognizes user/password@host even when a missing
+// scheme makes the first slash look like a local path separator.
+func slashCredentials(address string) bool {
+	at := strings.LastIndexByte(address, '@')
+	if at < 0 {
+		return false
+	}
+	user, _, found := strings.Cut(address[:at], "/")
+	return found && user != "" && user != "." && user != ".." && !strings.ContainsAny(user, `:\?#@`)
 }
 
 // namesAFile reports text that names a file by a scheme with no "://" or by a
@@ -458,7 +471,7 @@ func misreadCredentials(parsedURL *url.URL) bool {
 
 // unparsedCredentials hides the credentials of a URL net/url cannot read as
 // written, given what follows its scheme: everything up to the last `@` when
-// that text holds a password, that is a `:`. The last `@` rather than the first,
+// that text holds a password after `:` or `/`. Use the last `@`,
 // since a password may hold one too. A query the text still has is redacted as a
 // driver DSN's is.
 //
@@ -478,13 +491,17 @@ func (h *hiddenText) unparsedCredentials(scheme, rest string) string {
 		h.hidePassword(afterColon)
 		return host + ":" + redactedPassword
 	}
-	user, password, hasPassword := strings.Cut(rest[:at], ":")
+	separator := ":"
+	if !fileSchemes.Get()[strings.ToLower(scheme)] && slashCredentials(rest) {
+		separator = "/"
+	}
+	user, password, hasPassword := strings.Cut(rest[:at], separator)
 	if !hasPassword {
 		return h.urlQuery(rest, urlValued)
 	}
 	h.hidePassword(password)
 	h.name(user)
-	return user + ":" + redactedPassword + "@" + h.afterCredentials(rest[at+1:], urlValued)
+	return user + separator + redactedPassword + "@" + h.afterCredentials(rest[at+1:], urlValued)
 }
 
 // afterCredentials renders what follows the "@" of an address net/url could not

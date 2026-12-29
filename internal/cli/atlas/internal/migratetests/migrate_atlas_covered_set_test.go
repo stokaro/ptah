@@ -268,3 +268,17 @@ func TestAtlasDiscoveryMatchesSumCoverage(t *testing.T) {
 	}
 	c.Assert(paths, qt.DeepEquals, covered)
 }
+
+func TestCompatMigrateApply_ReportsUnhashedMigration(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	writeCoveredSetFile(c, dir, "1_a.sql", coveredSetTopLevelSQL)
+	hashCoveredSetDir(c, dir)
+	writeCoveredSetFile(c, dir, "2_b.sql", "-- atlas:sum ignore\n"+coveredSetNestedSQL)
+	db := filepath.Join(t.TempDir(), "target.db")
+	out, stderr, err := compatApply(dir, db)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s %s", out, stderr))
+	c.Assert(out, qt.Contains, "Migrating to version 2 (2 migrations in total):")
+	c.Assert(stderr, qt.Contains, "2_b.sql carries atlas:sum ignore")
+	c.Assert(sqliteUserTables(c, db), qt.DeepEquals, []string{"a", "b"})
+}

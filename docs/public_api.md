@@ -513,7 +513,9 @@ projection. `ConstraintsFor` and `EnumsFor` select independent child definitions
 `Owns` is the rule `ConstraintsFor` and `DeclareTable` select constraints and
 indexes by. A bare table reference reaches a table in a schema only when the
 child names no struct or that table's struct, so same-named tables in two
-schemas keep their own children.
+schemas keep their own children. `OwnsTrigger` resolves a trigger target for
+both declaration capture and validation. If `t` and `audit.t` both exist,
+a trigger on `t` belongs to the unqualified table.
 `difftypes.TableObservationFor` assembles comparison-time observations.
 `SchemaDiff.RemovedTableNeeds` and `SchemaDiff.RemovedColumnNeeds` record
 dependencies for `diffpolicy` when a policy keeps the table or column.
@@ -4361,8 +4363,11 @@ result after cancellation.
 `atlascompat.ParseAtlasHCL` and `ParseAtlasHCLFile` select no owner, so those
 blocks and attributes and the captured header are refused there, and no
 owner's claim is made. `ParseAtlasHCLWithOptions` takes
-the owners in `ParseHCLOptions.HCL`, usually a runtime's HCL set. This changes
-behavior; pre-v1, so no compatibility is owed.
+the owners in `ParseHCLOptions.HCL`, usually a runtime's HCL set.
+Pass decoded values as a `map[string]string` in `ParseHCLOptions.Variables`.
+Each value supplies one variable, including any literal commas. The parser
+converts the string to the declared type and uses the default for an omitted
+key. A missing required value is an error.
 
 `pgextension.DesiredExtension.Schema` records a PostgreSQL extension's
 installation schema, and the owner renders it as `CREATE EXTENSION ... WITH

@@ -448,6 +448,10 @@ export function transformPage({ provider, source, file, pages }) {
 
   if (problems.length > 0) throw new ImportRefusal(problems);
 
+  // The host CLI runs examples from pinned provider releases. Adapt only
+  // the native migration directory flag, keeping test cases and Atlas URLs.
+  body = body.replace(/^(ptah migrations (?:hash|lint|validate) )--dir(?=[ =])/gm, '$1--migrations-dir');
+
   const injected = [
     `# Imported from ${provider.repository} at ${source.commit}: edit ${file} there.`,
     `slug: ${route.slice(1, -1)}`,
@@ -679,6 +683,13 @@ function selftest() {
     '```',
     '',
     '[ref]: other.md',
+    '```console',
+    'ptah migrations hash --dir migrations',
+    'ptah migrations lint --dir=migrations',
+    'ptah migrations validate --dir-format atlas',
+    'ptah migrations test --dir cases',
+    'ptah-compat migrate hash --dir file://migrations',
+    '```',
     '',
     '## Local',
   ].join('\n');
@@ -710,6 +721,11 @@ function selftest() {
     '`[x](missing.md)`',
     '[y](missing.md)',
     '[ref]: ../other/',
+    'ptah migrations hash --migrations-dir migrations',
+    'ptah migrations lint --migrations-dir=migrations',
+    'ptah migrations validate --dir-format atlas',
+    'ptah migrations test --dir cases',
+    'ptah-compat migrate hash --dir file://migrations',
     'slug: extend/providers/demo/usage',
     'lastUpdated: 2026-01-02',
     'providerRepository: example/demo-plugin',

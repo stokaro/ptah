@@ -49,7 +49,11 @@ return m.MigrateUp(ctx)
 ```
 
 `migrations` is an `fs.FS`, such as an `embed.FS` narrowed with `fs.Sub` to the
-directory that holds the files.
+directory that holds the files. In the Ptah format, both
+`NewFSMigrator` and `NewFSMigrationProvider` include
+[repeatable migrations](../../versioned/repeatable/) by default.
+Pass `migrator.WithoutRepeatableMigrations()` to the constructor to load
+only versioned files.
 
 ## What the pool must provide
 

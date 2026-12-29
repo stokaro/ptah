@@ -159,7 +159,7 @@ costs, and this is the file to edit if you want a working rollback.
 ### Validate the sealed directory
 
 ```console
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -251,7 +251,7 @@ DROP INDEX users_email_idx;
 Seal the directory again, and roll back:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 ```console

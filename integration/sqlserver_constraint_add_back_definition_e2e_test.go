@@ -74,7 +74,7 @@ func lintAndApplyPlannedAddBack(c *qt.C, dir, database, change string) {
 	c.Helper()
 	writeSQLServerChange(c, dir, change)
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 
 	c.Assert(lint.Stdout+lint.Stderr, qt.Not(qt.Contains), "integrity/drop-",
@@ -194,7 +194,7 @@ func TestMigrationsRefuseASQLServerAddBackOfAnotherDefinition_FailurePath(t *tes
 			writeSQLServerChange(c, dir, test.change)
 
 			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
 			c.Assert(up.Stdout+up.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
@@ -247,7 +247,7 @@ func TestMigrationsReadASQLServerDropListByKind_HappyPath(t *testing.T) {
 			dir, database := sqlServerForeignKeyDirectory(c)
 			writeSQLServerChange(c, dir, test.change)
 
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
 				"--allow-destructive")
 

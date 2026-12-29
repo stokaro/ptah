@@ -56,7 +56,7 @@ func emptyField(field reflect.Value) bool {
 }
 
 func commonColumn(field schemamodel.Field) (*ast.ColumnNode, error) {
-	if err := onlyFields(field, "StructName", "FieldName", "Name", "Type", "Nullable", "Primary", "TypeRawSQL", "TypeIsDeclaredText"); err != nil {
+	if err := onlyFields(field, "StructName", "FieldName", "GeneratedFromEmbedded", "Name", "Type", "Nullable", "Primary", "TypeRawSQL", "TypeIsDeclaredText"); err != nil {
 		return nil, err
 	}
 	if field.Name == "" || field.Type == "" {
@@ -116,7 +116,7 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 	// through its row services; they render no schema object. The common
 	// objects beyond tables travel on the common-object wire, whose capture
 	// has already refused a kind the engine does not carry.
-	if err := onlyFields(*schema, "Tables", "Fields", "Schemas", "Dependencies", "FeatureCoverage", "NotDescribed", "ManagedData",
+	if err := onlyFields(*schema, "Tables", "Fields", "EmbeddedFields", "EmbeddedSources", "Schemas", "Dependencies", "FeatureCoverage", "NotDescribed", "ManagedData",
 		"Views", "MaterializedViews", "Sequences", "Roles", "Grants", "RevokedGrants"); err != nil {
 		return nil, err
 	}
@@ -125,25 +125,19 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 		return nil, err
 	}
 	creations := make(difftypes.TableChanges, 0, len(schema.Tables))
-	assigned := 0
+	if err := validateFieldOwners(schema); err != nil {
+		return nil, err
+	}
 	owners := make(map[string]bool, len(schema.Tables))
 	for _, table := range schema.Tables {
 		if owners[table.StructName] {
 			return nil, fmt.Errorf("provider schema has ambiguous column ownership")
 		}
 		owners[table.StructName] = true
-		fields := make([]schemamodel.Field, 0)
-		for _, field := range schema.Fields {
-			if field.StructName == table.StructName {
-				fields = append(fields, field)
-				assigned++
-			}
-		}
+		fields := schemacapture.FieldsFor(schema, table)
 		creations = append(creations, difftypes.TableCreation{Name: table.QualifiedName(), Table: table, Fields: fields, DependsOn: schema.Dependencies[table.QualifiedName()]})
 	}
-	if assigned != len(schema.Fields) {
-		return nil, fmt.Errorf("provider schema has columns without exactly one table")
-	}
+
 	ordered := creations.InDependencyOrder()
 	if len(ordered) != len(creations) {
 		return nil, fmt.Errorf("provider schema contains duplicate tables")

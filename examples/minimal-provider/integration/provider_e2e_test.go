@@ -51,7 +51,7 @@ func start(c *qt.C, executable, digest string, hostFeatures []string) *runtime.C
 }
 
 // The features Ptah requires of every provider it starts.
-var hostRequires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature}
+var hostRequires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}
 
 var unsupportedColumn = &protocol.Change{Id: "create", Object: &protocol.Reference{Kind: "table", Name: "notes"}, Operation: &protocol.Change_CreateTable{CreateTable: &protocol.Table{Columns: []*protocol.Column{
 	{Name: "title", Type: "VARCHAR(80)", Nullable: true},

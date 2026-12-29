@@ -57,7 +57,7 @@ DROP TABLE users;
 Seal the directory:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -106,7 +106,9 @@ password of the database address keeps its name. Only the values of a statement
 Both `--log-level` and `--log-format` apply to it: `--log-level warn` drops the
 narration and leaves only the stdout report, and `--log-format json` moves every
 record — report lines included — onto stdout as one JSON object per line, which
-keeps `ptah migrations up ... | jq` parseable. See
+keeps `ptah migrations up ... | jq` parseable. With `--json`, `up`, `down`
+and `status` reserve stdout for the report document. Their log records go
+to stderr even with `--log-format json`. See
 [Execution controls](#execution-controls).
 
 :::note
@@ -1099,11 +1101,20 @@ and pipelines share a directory:
   wrong place, and left to discover that on the next run. A timeout key written
   with no value at all — `-- +ptah lock_timeout` — fails the same way, and it
   does so whatever else shares the line: a neighboring field Ptah can read says
-  nothing about whether the timeout has a value. A bare word Ptah does not
-  recognize as a directive (`-- +ptah revisit this`) is an ordinary comment and
-  is neither refused nor reported, and neither is a word inside an ordered
-  `-- +ptah check` line, whose quoted arguments are that directive's own grammar
-  rather than `key=value` fields.
+  nothing about whether the timeout has a value.
+
+  A bare word that Ptah does not recognize in the header is an error.
+  An assignment that no directive family reads, such as `lock_timout=5s`
+  or `no-transaction=true`, produces a `WARN` record with the file, line and
+  key. Below the first
+  statement a bare word Ptah does not recognize (`-- +ptah revisit this`)
+  is an ordinary comment. A `-- +ptah check` line has its own grammar for
+  quoted arguments.
+
+  The timeout keys accept the same spacing as `no_transaction`. For
+  example, `--+ptah lock_timeout=5s` works where the database reads `--+`
+  as a comment. On MySQL and MariaDB use `-- +ptah lock_timeout=5s`.
+  Both `lock_timeout` and `statement_timeout` reject malformed durations.
 
   The `-- atlas:` spelling deliberately has no equivalent refusal. Measured on
   Atlas CE `v1.3.0`, `migrate apply` over a directory carrying
@@ -1386,7 +1397,9 @@ scripts. `ptah migrations up` supports:
 - `--pre-up-hook` — a shell command that must exit `0` before anything is
   applied (rollback runs have `--pre-down-hook`).
 - `--webhook` — a URL that receives migration metadata and must return
-  HTTP 200 before the run proceeds.
+  HTTP 200 before the run proceeds. Network errors identify the receiver
+  by scheme, host and port. The path and query can contain secrets, so
+  Ptah omits them.
 - `--pg-dump-to` / `--mysqldump-to` — a directory where a backup is written
   before migrations are applied.
 - Revision-table placement (`--migrations-table`, `--migrations-schema`) and

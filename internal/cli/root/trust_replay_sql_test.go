@@ -92,7 +92,7 @@ func TestNativeCommandsThatDoNotReplayIgnoreTheTrustDeclaration(t *testing.T) {
 	envbooltest.Set(replaytrust.EnvVar, "maybe")(t)
 	dir := t.TempDir()
 
-	stdout, stderr, err := executeRootCommand("migrations", "hash", "--dir", dir)
+	stdout, stderr, err := executeRootCommand("migrations", "hash", "--migrations-dir", dir)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 }
@@ -134,7 +134,7 @@ var trustDiscoveredConfigCommands = append([]struct {
 	name string
 	args []string
 }{
-	{"migrations lint", []string{"migrations", "lint", "--dir", "missing"}},
+	{"migrations lint", []string{"migrations", "lint", "--migrations-dir", "missing"}},
 }, trustExplicitConfigCommands...)
 
 // TestNativeProjectConfigCannotTrustReplaySQL_Discovered pins the decision for

@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/lintdialect"
+	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/lint"
 )
 
@@ -130,4 +131,17 @@ func TestLintFS_HappyPath_EverySpellingLintsLikeItsCanonicalName(t *testing.T) {
 			c.Assert(findingCodes(c, spelling), qt.DeepEquals, findingCodes(c, platform.NormalizeDialect(spelling)))
 		})
 	}
+}
+
+func TestLoadConfigFSRefusesAnUndiscoveredYMLFile(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{".ptah-lint.yml": &fstest.MapFile{Data: []byte("dialect: postgres")}}
+	snapshot, err := migrationsnapshot.Capture(fsys)
+	c.Assert(err, qt.IsNil)
+	_, err = lint.LoadConfigFS(builtintest.Runtime(), snapshot, lint.ConfigFileName)
+	c.Assert(err, qt.ErrorMatches, ".*.ptah-lint.yml.*.ptah-lint.yaml.*--config.*")
+	fsys[lint.ConfigFileName] = &fstest.MapFile{Data: []byte("dialect: mysql")}
+	cfg, err := lint.LoadConfigFS(builtintest.Runtime(), fsys, lint.ConfigFileName)
+	c.Assert(err, qt.IsNil)
+	c.Assert(cfg.Dialect, qt.Equals, "mysql")
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/migrateops"
@@ -33,7 +34,8 @@ func NewMigrateCreateCommand() *cobra.Command {
 		Short: "Create empty migration files for manual SQL",
 		Long: `Create empty migration files for manual SQL authoring.
 
-The command writes timestamped .up.sql and .down.sql files by default using
+With --dir-format auto, the command follows the directory layout. A new
+directory gets timestamped .up.sql and .down.sql files using
 Ptah's paired migration naming convention. With --dir-format atlas it writes a
 single Atlas-style .sql file and updates atlas.sum. With --edit it opens the
 created files in $VISUAL, $EDITOR, or --editor before reporting them, and
@@ -76,7 +78,7 @@ func migrateNewCommand(cmd *cobra.Command, args []string, dirFormatValue string)
 	if err != nil {
 		return err
 	}
-	if editorCmd != "" && !edit {
+	if cmdflags.SetOnCommandLine(cmd.Flags(), newEditorFlag) && !edit {
 		return fmt.Errorf("--editor requires --edit")
 	}
 	if len(args) > 0 {
@@ -93,14 +95,18 @@ func migrateNewCommand(cmd *cobra.Command, args []string, dirFormatValue string)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(name) == "" && dirFormat != migrationfile.DirFormatAtlas {
-		return fmt.Errorf("migration name is required")
-	}
 	migrationsDir, err = pathguard.ResolveCLIPath(migrationsDir)
 	if err != nil {
 		return fmt.Errorf("invalid migrations directory: %w", err)
 	}
 
+	dirFormat, err = migrateops.AppendFormat(migrationsDir, dirFormat)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(name) == "" && dirFormat != migrationfile.DirFormatAtlas {
+		return fmt.Errorf("migration name is required")
+	}
 	var authorized fs.FS
 	if dirFormat == migrationfile.DirFormatAtlas {
 		authorized, err = migrationintegrity.AuthorizeAppend(migrationsDir, dirFormat, policy, cmd.ErrOrStderr())

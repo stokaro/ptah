@@ -220,8 +220,12 @@ returns to 0.
   [render omissions](#render-omissions), [table grants](#table-grants),
   [SQL role passwords](#sql-role-passwords) and
   [SQL statement facts](#sql-statement-facts).
+  Contract 25.34 adds [lexical rules for queries](#query-builder-spelling).
+  Contract 25.35 adds [connection capability source](#connection-capability-source).
+  Contract 25.36 adds [omission counts](#report-counts).
   Contract 25.37 adds [view query context](#view-query-context) and
   [declared facets](#declared-facets).
+  Contract 25.38 adds [undeclared SQL objects](#sql-schema-documents).
   Contract 25.39 adds [removal blockers](#removal-blockers).
   Contract 25.40 adds [current context](#current-context).
   Contract 25.41 adds [not-described kinds](#not-described-kinds).
@@ -229,6 +233,17 @@ returns to 0.
   Contract 25.43 adds [trusted replay SQL](#trusted-replay-sql).
   Contract 25.44 adds the [repeatable migration record](#repeatable-migration-record).
   Contract 25.45 adds the [reserved repeatable migration record](#reserved-repeatable-migration-record).
+  Contract 26.0 identifies [migration lint rules](#migration-lint) by name.
+  Contract 26.1 adds [dollar quoting](#query-builder-spelling).
+  Contract 26.2 adds [SQL statement claims](#sql-statement-claims).
+  Contract 26.3 adds [index storage parameters](#index-storage-parameters).
+  Contract 26.4 adds [identifier escapes](#query-builder-spelling).
+  Contract 26.5 adds [rounding conditions](#rounding-conditions).
+  Contract 26.6 adds [rounding readings](#rounding-conditions).
+  Contract 26.7 adds the [address base directory](#working-directory).
+  Contract 26.8 adds [HCL numbers](#hcl-numbers) and
+  [migration formats](#migration-formats).
+  Contract 26.9 adds [file units](#file-units).
 - An incompatible change alters what an existing peer relies on: a field
   removed, renumbered, retyped or given another meaning, a field a request
   must now carry, a validator that refuses what an older peer sends, or
@@ -300,10 +315,10 @@ does not oblige a peer to use it.
   `provider.HostFeatures(ctx)`; the SDK server refuses a reply that uses an
   addition the host did not list.
 - A peer that sends nothing new, such as one built from an SDK of minor 0,
-  exchanges exactly the messages of contract 25.0.
+  exchanges the base messages of its contract major.
 
 **How a provider chooses its minimum.** `Description.min_contract` is the oldest
-host contract the provider works with. Leave it unset, which means 25.0, when
+host contract the provider works with. Leave it unset for minor 0 of its major when
 the provider works with any host of its major: what it uses beyond that sits
 behind a feature, and a host that does not list the feature does not get it.
 Raise it only when the provider cannot work at all with an older host, such as
@@ -315,9 +330,9 @@ the SDK the provider is built with.
 `DescribeRequest.host_contract`. It starts a provider when the majors are equal
 and its minor is at least the provider's minimum. Otherwise it refuses with a
 `provider.ContractError` that names both versions, such as `provider requires
-contract 25.2 or a later minor of it; this host speaks 25.1`. A host that
-announces no version speaks 25.0 and cannot compare versions, so the SDK server
-refuses it in `Describe` when the provider's minimum is higher.
+contract 26.2 or a later minor of it; this host speaks 26.1`. A host that
+announces no version speaks minor 0 of its major. The SDK server refuses
+it in `Describe` when the provider's minimum is higher.
 
 **Release manifests.** A plugin release states the same minimum in its
 `ptah-provider.json` manifest as `min_contract: {major, minor}`
@@ -327,9 +342,11 @@ so a host can choose a compatible release before it downloads or starts one.
 **Features and minors.** A minor introduces messages and the feature names that
 switch them on; a feature decides whether a given host and provider use them.
 A provider built from a newer SDK keeps working with an older host of the same
-major, and an older provider with a newer host, for everything both offer. The
-SDK's process tests check both: a host of contract 25.0 against a provider of
-this SDK, and a host of this SDK against a provider of contract 25.0.
+major when the host meets its minimum. An older provider can also work
+with a newer host of that major. The process tests check that different
+majors refuse each other during the handshake. They pair a contract 25
+host with a contract 26 provider and a contract 26 host with a contract 25
+provider.
 
 ## Service contract
 
@@ -981,6 +998,17 @@ to JSON. `conformance.Run` reports each check that applies as a subtest and
 logs the others, so a test runner that refuses skipped tests still runs it.
 `conformance.Checks` lists every check with what it requires.
 
+If the caller cancels the run, `Check` returns the completed checks and an
+error wrapping the context error. The suite reads back changes under a
+separate deadline, including the prefix of a batch that ends with a refused
+unit. If the reply is lost, it runs the revert only when the database shows
+a change. It checks the restored state and closes the session. If cleanup
+cannot be confirmed, the interruption error includes that detail.
+
+A transaction test accepts a
+deliberate refusal of `SERIALIZABLE` and reports it in the check detail.
+A malformed reply or failed transport cannot establish that refusal.
+
 The offline part needs no database. It checks:
 
 - the bootstrap; the refusal of a host of another major, of a contract major
@@ -1096,7 +1124,8 @@ with `schemas`, `lock_name`, `in_process_locks`, `changes` (each `apply` and
 flag, so a credential never appears in a process list. `models` as the first
 argument prints the provider's model identities for a later release's
 fixtures. The command exits 0 when no check failed, 1 when one did and 2 when
-it could not run.
+it could not run. Stray arguments, trailing content after the fixture
+object and a step with both `render` and `units` are input errors (exit 2).
 
 ## Owner-defined value normalization
 
@@ -1576,9 +1605,9 @@ owner's namespace declarations.
 
 ## Captured extension sources
 
-Contract major 25 carries `source.decode`, complete `ValueModel` definitions,
+Contract major 26 carries `source.decode`, complete `ValueModel` definitions,
 and explicit YAML key ownership.
-A provider of an earlier major is refused. The SDK has no compatibility decoder or built-in
+A provider of a different major is refused. The SDK has no compatibility decoder or built-in
 fallback. A `SourceDecoder` receives complete captured documents without a
 session, connection address, host AST, or callback. The host evaluates frontend
 expressions and enforces file access policy before capture.
@@ -2625,7 +2654,9 @@ before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
 10,000 rows. A verification page keeps a key's rows together and never splits
-them across pages. Its stored side carries the width of a vector, never the
+them across pages. A host must check each key against the page size it
+will request before embedding. Ptah requests 1,000 rows and refuses a
+larger set during input preparation. The stored side carries the width of a vector, never the
 vector, and the SDK refuses no state of stored data, because verification
 exists to report it. `SearchEmbeddings` answers the nearest keys through the
 index and by exhaustive scan. A failed search is a reply with a reason, not a
@@ -3501,6 +3532,13 @@ input and empty output; an expression requires nonempty input and output.
 Neither service reads a database or substitutes defaults for unavailable facts.
 Cancellation and incomplete replies expose no successful prefix.
 
+With `schema.columns` negotiated, every `ProjectedTableCreation.columns` list
+predicts the complete declared column inventory in order. Names remain exact;
+effective type and nullability are required. Authored declarations remain
+unchanged, and predictions establish no catalog inspection. An unnegotiated
+peer refuses these new fields. The host consumes effective receipts separately
+from the source fields used for export and operation operands.
+
 ### Column collations
 
 [ADR 0103](../docs/adr/0103-a-column-comparison-states-collation-apart-from-the-type.md)
@@ -3520,13 +3558,6 @@ target features do not list the feature. A reply's collation receipt needs
 `SAME` or `CHANGED`, each spelling on one line without surrounding white space,
 and two different spellings for `CHANGED`. `ValidateDescription` refuses the
 engine's feature without the provider's or without the column comparison.
-
-With this feature negotiated, every `ProjectedTableCreation.columns` list
-predicts the complete declared column inventory in order. Names remain exact;
-effective type and nullability are required. Authored declarations remain
-unchanged, and predictions establish no catalog inspection. An unnegotiated
-peer refuses these new fields. The host consumes effective receipts separately
-from the source fields used for export and operation operands.
 
 ## Enum columns
 

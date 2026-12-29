@@ -47,6 +47,9 @@ func tarGzip(c *qt.C, entries ...entry) []byte {
 	writer := tar.NewWriter(compressed)
 	for _, e := range entries {
 		header := &tar.Header{Name: e.name, Typeflag: cmp.Or(e.typeflag, tar.TypeReg), Mode: 0o644}
+		if header.Typeflag == tar.TypeXGlobalHeader {
+			header = &tar.Header{Name: e.name, Typeflag: e.typeflag, PAXRecords: map[string]string{"comment": "commit id"}}
+		}
 		if header.Typeflag == tar.TypeSymlink || header.Typeflag == tar.TypeLink {
 			header.Linkname = "db/target.sql"
 		}
@@ -522,4 +525,18 @@ func badTrailer(object []byte) []byte {
 	broken := bytes.Clone(object)
 	broken[len(broken)-8] ^= 0xff
 	return broken
+}
+
+func TestReadGitArchiveAtRoot(t *testing.T) {
+	c := qt.New(t)
+	sql := entry{name: "001.up.sql", data: "select 1"}
+	metadata := entry{name: "pax_global_header", typeflag: tar.TypeXGlobalHeader}
+	opts := sourcearchive.Options{Format: sourcearchive.FormatTarGzip, Path: ".", Kind: sourcearchive.Directory}
+	want, err := read(tarGzip(c, sql), opts)
+	c.Assert(err, qt.IsNil)
+
+	got, err := read(tarGzip(c, metadata, sql), opts)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, want)
 }

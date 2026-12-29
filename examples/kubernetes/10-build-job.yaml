@@ -38,6 +38,9 @@ spec:
         - name: index
           image: &image ghcr.io/stokaro/ptah:latest
           args: ["inference", "index"]
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-reader
           env: &environment
             - name: PTAH_RELEASE
               value: &release oci://ghcr.io/example/search-embeddings@sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -70,6 +73,9 @@ spec:
         - name: prepare
           image: *image
           args: ["inference", "prepare", "--worker", "$(POD_NAME)"]
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-reader
           env:
             - name: POD_NAME
               valueFrom:
@@ -93,6 +99,9 @@ spec:
         - name: backfill
           image: *image
           args: ["inference", "backfill", "--batch-rows", "500", "--batch-inputs", "64"]
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-reader
           env: *environment
           resources:
             requests:
@@ -104,5 +113,8 @@ spec:
         - name: catchup
           image: *image
           args: ["inference", "catchup", "--batch-rows", "500", "--batch-inputs", "64"]
+          envFrom:
+            - secretRef:
+                name: ptah-inference-registry-reader
           env: *environment
           securityContext: *security

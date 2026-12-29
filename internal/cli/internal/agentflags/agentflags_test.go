@@ -126,3 +126,22 @@ func TestAuditLogInsideArtifactRefused(t *testing.T) {
 	defer cleanup()
 	c.Assert(err, qt.ErrorMatches, "(?s).*audit-log.*session.jsonl.*schema.*")
 }
+
+func TestDeleteGrantIsScopedToWritableClass(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	c.Assert(os.Mkdir(filepath.Join(root, "schema"), 0o700), qt.IsNil)
+	cmd := &cobra.Command{}
+	cmd.SetErr(io.Discard)
+	opts := agentflags.Register(cmd)
+	c.Assert(cmd.ParseFlags([]string{"--workspace", root, "--schema-dir", "schema", "--dialect", "postgres", "--allow-write", "schema", "--allow-delete", "schema"}), qt.IsNil)
+	session, closeSession, err := agentflags.Build(cmd, opts, agentaudit.SurfaceMCP)
+	c.Assert(err, qt.IsNil)
+	defer closeSession()
+	schema, err := session.Policy().Decide(agentpolicy.Request{Capability: agentpolicy.ArtifactDelete, Artifact: agentpolicy.ClassSchema})
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.Verdict, qt.Equals, agentpolicy.VerdictAsk)
+	other, err := session.Policy().Decide(agentpolicy.Request{Capability: agentpolicy.ArtifactDelete, Artifact: agentpolicy.ClassMigrations})
+	c.Assert(err, qt.IsNil)
+	c.Assert(other.Verdict, qt.Equals, agentpolicy.VerdictDeny)
+}

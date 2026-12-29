@@ -25,7 +25,7 @@ type Options struct {
 	// Validate reads Dir from the local filesystem.
 	//
 	// It exists because the integrity question is about a set of bytes rather
-	// than about a path: `migrations validate --dir oci://…` resolves the
+	// than about a path: `migrations validate --migrations-dir oci://…` resolves the
 	// reference through the same puller the executing verbs use and then has
 	// nothing to stat (stokaro/ptah#1499). Routing the resolved filesystem
 	// through here rather than materializing it to a temporary directory keeps

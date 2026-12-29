@@ -1,6 +1,7 @@
 package project_test
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -216,4 +217,21 @@ func TestProjectAdopt_LeavesAnExpressionAlone(t *testing.T) {
 	untouched, readErr := os.ReadFile(path)
 	c.Assert(readErr, qt.IsNil)
 	c.Assert(string(untouched), qt.Equals, document)
+}
+
+func TestHCLProjectAdoptionJSON(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+	path := projectFile(c, adoptableProject)
+	out, _, err := runInspect(c, "adopt", "--atlas-config", path, "--env", "local", "--format", "json")
+	c.Assert(err, qt.IsNil)
+	var report struct {
+		Rewritten []string `json:"rewritten"`
+	}
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Assert(report.Rewritten, qt.HasLen, 1)
+	c.Assert(report.Rewritten[0], qt.Contains, "oci://ghcr.io/acme/acme-migrations:latest")
+	out, _, err = runInspect(c, "adopt", "--atlas-config", path, "--env", "local", "--format", "json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 }

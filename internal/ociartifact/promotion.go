@@ -9,6 +9,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 
 	"ptah.run/internal/artifactstore"
@@ -247,7 +248,7 @@ func (c *Client) CopyArtifact(
 				source.display)
 		}
 		descriptor, err = oras.ExtendedCopy(ctx, graph, source.selector, destination.target,
-			destination.selector, oras.ExtendedCopyOptions{})
+			destination.selector, recursiveOptions(source.target, c.options.Limits))
 	} else {
 		descriptor, err = oras.Copy(ctx, source.target, source.selector, destination.target,
 			destination.selector, oras.CopyOptions{})
@@ -319,4 +320,20 @@ func SortedTags(tags []string) []string {
 	out := slices.Clone(tags)
 	slices.SortFunc(out, strings.Compare)
 	return out
+}
+
+// recursiveOptions uses the same discovery rules as the referrers command
+// on registries. A layout has its own graph of local predecessors.
+func recursiveOptions(target oras.Target, limits Limits) oras.ExtendedCopyOptions {
+	var opts oras.ExtendedCopyOptions
+	if repo, ok := target.(referrerRepository); ok {
+		opts.FindPredecessors = func(ctx context.Context, _ content.ReadOnlyGraphStorage, subject ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+			refs, err := listDiscoverableReferrers(ctx, repo, subject, "", limits)
+			if err != nil {
+				return nil, fmt.Errorf("discover attachments for %s: %w", subject.Digest, err)
+			}
+			return refs, nil
+		}
+	}
+	return opts
 }

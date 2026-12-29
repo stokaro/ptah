@@ -152,8 +152,11 @@ is added. A `--run` naming an instance would then select a different case
 without saying so, and a report would name an instance nothing could be traced
 back to. A collection has no such identity, so there position is the name.
 
-A file may also declare top-level `variable` blocks. Each needs a `default`, and
-a variable without one is refused rather than resolved to nothing.
+A top-level `variable` block accepts `description`, `type` and `default`.
+Supply a required variable with `--var name=value`. Ptah converts the default
+and any override to the declared type and names the variable on error.
+For `type = bool`, `--var on=true` lets `skip = var.on` read a boolean.
+For `type = list(string)`, `--var xs=a` supplies a one-element list.
 
 ```hcl
 variable "prefix" {
@@ -170,7 +173,13 @@ test "schema" "accounts" {
 }
 ```
 
-Four values resolve inside a case, and `file()` reads beside the test:
+Test expressions use the schema HCL functions. They include `format`,
+`join`, `upper`, `trimspace`, `length`, `replace`, `jsonencode` and
+`urluserinfo`. In an `external` step, for example,
+`urluserinfo(self.dev_url, "testing_user", "pass")` selects a test account.
+Use a `log` step to write to the report.
+
+Inside a case the following references also resolve.
 
 | Reference | Resolves to |
 | --- | --- |
@@ -295,6 +304,13 @@ answering more rows or columns than the author expected fails instead of passing
 on the first one it finds. `format` selects the rendering: `csv`, the default,
 puts one row per line with values separated by commas; `table` draws a header, a
 rule beneath it, and one padded cell per value.
+
+In a result set, Ptah writes `NULL` as `<nil>`. A date reads `2024-01-23`.
+A timestamp reads `2024-01-23 00:51:54`, with a fractional part when needed.
+The separate YAML `scalar` comparison keeps its RFC 3339 rule. CSV quotes a
+cell containing a comma, a double quote or a line break and doubles any
+double quotes inside it. The row returned by `SELECT 'a,b', 'c'` therefore
+reads `"a,b",c`.
 
 `csv` and `table` are the whole set, and a `format` naming anything else is
 refused with its file and line rather than rendered as the default. The two

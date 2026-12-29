@@ -168,7 +168,7 @@ func TestDevDefaultPrivilegesE2E_ReplayRemovesTheDefaultsARunSets(t *testing.T) 
 		{name: "ptah-compat migrate validate", run: runCompatVerb,
 			args: []string{"migrate", "validate", "--dir", "{dir}", "--dev-url", "{dev}"}},
 		{name: "ptah migrations validate", run: runPtahNativeWithError,
-			args: []string{"migrations", "validate", "--dir", "{rawdir}", "--dev-url", "{dev}"}},
+			args: []string{"migrations", "validate", "--migrations-dir", "{rawdir}", "--dev-url", "{dev}"}},
 	}
 
 	for _, test := range keptDefaultEngines {

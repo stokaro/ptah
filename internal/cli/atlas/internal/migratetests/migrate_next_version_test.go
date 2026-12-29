@@ -49,6 +49,10 @@ func nextVersionRows() []nextVersionRow {
 		},
 		written: sourceHistoryFile{"3_third.sql", "--liquibase formatted sql\n--changeset a:3\n" + third},
 	}, {
+		name: "Flyway timestamps", format: "flyway",
+		applied: []sourceHistoryFile{{"V20991231235958__a.sql", first}, {"V20991231235959__b.sql", second}},
+		written: sourceHistoryFile{"V21000101000000__third.sql", third},
+	}, {
 		name: "Flyway", format: "flyway",
 		applied: []sourceHistoryFile{{"V3__a.sql", first}, {"V3.1__b.sql", second}},
 		written: sourceHistoryFile{"V4__third.sql", third},

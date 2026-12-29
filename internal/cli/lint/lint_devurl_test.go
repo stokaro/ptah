@@ -24,7 +24,7 @@ func TestRunLint_DevURLReplaysMigrationAndInfersDialect(t *testing.T) {
 		"CREATE TABLE lint_dev_url (id INTEGER PRIMARY KEY);\n")
 
 	stdout, _, err := executeLintCommand(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dev-url", "sqlite://"+devDBPath,
 		"--format", "json",
 		"--fail-on", "none",
@@ -83,7 +83,7 @@ func TestRunLint_DevURLFailureExitsTwo(t *testing.T) {
 		"INSERT INTO missing_lint_dev_url_table (id) VALUES (1);\n")
 
 	_, stderr, err := executeLintCommand(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dev-url", "sqlite://"+devDBPath,
 	)
 
@@ -99,7 +99,7 @@ func TestRunLint_DevURLRejectsDialectMismatch(t *testing.T) {
 		"CREATE TABLE lint_dev_url_mismatch (id INTEGER PRIMARY KEY);\n")
 
 	_, stderr, err := executeLintCommand(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dialect", "postgres",
 		"--dev-url", "sqlite://"+devDBPath,
 	)

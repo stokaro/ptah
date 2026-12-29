@@ -24,10 +24,8 @@ func normalizeExecOrder(value ExecOrder) ExecOrder {
 	switch value {
 	case "", ExecOrderLinear:
 		return ExecOrderLinear
-	case ExecOrderLinearSkip, ExecOrderNonLinear:
-		return value
 	default:
-		return ExecOrderLinear
+		return value
 	}
 }
 

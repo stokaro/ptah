@@ -35,6 +35,9 @@ func commonKinds() []protocol.CommonObjectSupport_Kind {
 	kinds := []protocol.CommonObjectSupport_Kind{
 		protocol.CommonObjectSupport_VIEW, protocol.CommonObjectSupport_ROLE, protocol.CommonObjectSupport_GRANT, protocol.CommonObjectSupport_COMMENT,
 	}
+	if os.Getenv("FIXTURE_SEQUENCE_OWNER") != "" {
+		kinds = append(kinds, protocol.CommonObjectSupport_SEQUENCE)
+	}
 	if materializedViews() {
 		kinds = append(kinds, protocol.CommonObjectSupport_MATERIALIZED_VIEW)
 	}

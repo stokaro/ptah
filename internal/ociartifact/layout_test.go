@@ -3,7 +3,9 @@ package ociartifact_test
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -21,6 +23,7 @@ func TestLayoutPath(t *testing.T) {
 	}{
 		{name: "no tag takes the default", raw: "oci-layout:///tmp/bundle", path: "/tmp/bundle", tag: "latest"},
 		{name: "an explicit tag", raw: "oci-layout:///tmp/bundle:v1", path: "/tmp/bundle", tag: "v1"},
+		{name: "a trailing separator after the tag", raw: "oci-layout:///tmp/bundle:v1//", path: "/tmp/bundle", tag: "v1"},
 		{name: "a relative directory", raw: "oci-layout://bundle:v1", path: "bundle", tag: "v1"},
 		{name: "padding is trimmed", raw: "  oci-layout:///tmp/bundle  ", path: "/tmp/bundle", tag: "latest"},
 	} {
@@ -107,4 +110,15 @@ func TestCopyArtifact_LayoutDestinationIsCreated(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(target, qt.IsNotNil)
 	c.Assert(tag, qt.Equals, "latest")
+}
+
+func TestOpenLayout_RefusesDigestBeforeCreatingAnything(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	raw := "oci-layout://" + filepath.ToSlash(filepath.Join(dir, "bundle")) + "@sha256:" + strings.Repeat("a", 64)
+	_, _, err := ociartifact.OpenLayout(raw)
+	c.Assert(err, qt.ErrorMatches, ".*selects by tag.*")
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 0)
 }

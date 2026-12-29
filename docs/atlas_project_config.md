@@ -102,7 +102,9 @@ The supported attributes map to Ptah settings as follows:
 | `migration.dir` | `--migrations-dir` or `--dir` default |
 | `migration.format` | `--dir-format` default where the command exposes that flag; safety gate for `ptah-compat migrate apply` |
 | `migration.revisions_schema` | `--migrations-schema` default |
-| `migration.lock_timeout` | `--lock-timeout` default |
+| `migration.lock_timeout` | Default lock timeout for `migrate apply` and `migrate diff`, among other commands. |
+| `migration.lock_name` | Default lock name for `migrate apply` and `migrate drift`. |
+| `migration.skip_lock` | Default for `migrate apply --skip-lock`. `migrate drift` refuses `true`. |
 | `migration.exec_order` | `--exec-order` default |
 | `migration.tx_mode` | `migrations up --tx-mode` and `migrations validate --tx-mode` default |
 | `lint.review` | Review policy for `schema apply`. `ERROR`, `WARNING`, and `ALWAYS` require interactive review |
@@ -716,6 +718,11 @@ rejects. Names Ptah merely reports as ignored are the other case and do accept
 
 ### The file() and fileset() sandbox
 
+`fileset("schema/**/*.sql")` descends into `schema` and skips unrelated
+directories. An unreadable directory that the pattern can reach still
+fails the call. When the project path contains a literal `%` or `?`, Ptah
+escapes the path as it builds a schema file URL.
+
 Both functions are confined to the directory holding `atlas.hcl`. An absolute
 path, a parent-traversal path, and a symbolic link whose target leaves the
 directory are refused, and the error names the rule and points at `getenv()`
@@ -1019,6 +1026,10 @@ same standing policy as the label-arity and duplicate refusals above. It never
 lets Ptah accept a project file that binary rejects.
 
 Ptah does not turn a construct that Atlas CE decodes or enforces into a no-op.
+An ignored top-level block can reference declared variables, locals and data
+sources. Ptah evaluates those references before reporting the ignored block.
+An undefined reference is still an error.
+
 The ignored category is limited to names that Atlas CE itself accepts without
 acting on. The CLI writes one warning per ignored source location:
 

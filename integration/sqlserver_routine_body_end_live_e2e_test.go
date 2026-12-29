@@ -176,7 +176,7 @@ func TestSQLServerRefusesAnUntoldRoutineEndElsewhereLiveE2E(t *testing.T) {
 		args     []string
 		database string
 	}{
-		{name: "migrations lint", target: clirun.Ptah, args: []string{"migrations", "lint", "--dir", native}, database: "--dev-url"},
+		{name: "migrations lint", target: clirun.Ptah, args: []string{"migrations", "lint", "--migrations-dir", native}, database: "--dev-url"},
 		{name: "migrations generate", target: clirun.Ptah, args: []string{"migrations", "generate", "--replay", "--schema-file", schema, "--migrations-dir", native}, database: "--dev-url"},
 		{name: "migrate lint", target: clirun.Compat, args: []string{"migrate", "lint", "--dir", compat, "--latest", "1"}, database: "--dev-url"},
 		{name: "migrate diff", target: clirun.Compat, args: []string{"migrate", "diff", "next", "--dir", compat, "--to", schemaURL}, database: "--dev-url"},

@@ -465,7 +465,7 @@ func canonicalRoundTrip(ctx context.Context, data []byte, vocabulary coverage.Vo
 		return nil, nil, ErrInvalidHCL
 	}
 	if !bytes.Equal(canonical.Data, data) {
-		return nil, nil, fmt.Errorf("%w: canonical render changed the generated schema", ErrInvalidHCL)
+		return nil, nil, fmt.Errorf("%w: canonical render changed the generated schema at line %d", ErrInvalidHCL, firstChangedLine(data, canonical.Data))
 	}
 	reparsed, err := atlashcl.ParseWithOptions(ctx, canonical.Data, "schema.hcl", hclOptions)
 	if err != nil {
@@ -475,7 +475,10 @@ func canonicalRoundTrip(ctx context.Context, data []byte, vocabulary coverage.Vo
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: verify canonical schema: %v", ErrInvalidHCL, err)
 	}
-	if len(stable.Diagnostics) > 0 || !bytes.Equal(stable.Data, canonical.Data) {
+	if !bytes.Equal(stable.Data, canonical.Data) {
+		return nil, nil, fmt.Errorf("%w: second render changed the generated schema at line %d", ErrInvalidHCL, firstChangedLine(canonical.Data, stable.Data))
+	}
+	if len(stable.Diagnostics) > 0 {
 		return nil, nil, ErrInvalidHCL
 	}
 	return canonical.Data, parsed, nil
@@ -778,4 +781,17 @@ func wrapOutputError(action string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", action, err)
+}
+
+func firstChangedLine(a, b []byte) int {
+	line := 1
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			break
+		}
+		if a[i] == '\n' {
+			line++
+		}
+	}
+	return line
 }

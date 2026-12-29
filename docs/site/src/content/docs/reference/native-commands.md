@@ -1007,8 +1007,8 @@ named beside it:
 | `ptah migrations down` | `--migrations-dir` | migration directory |
 | `ptah migrations rollout run` | `--migrations-dir` | migration directory |
 | `ptah migrations rollout resume` | `--migrations-dir` | migration directory |
-| `ptah migrations lint` | `--dir` | migration directory |
-| `ptah migrations validate` | `--dir` | migration directory |
+| `ptah migrations lint` | `--migrations-dir` | migration directory |
+| `ptah migrations validate` | `--migrations-dir` | migration directory |
 | `ptah schema render` | `--schema-file` | desired schema |
 | `ptah schema validate` | `--schema-file` | desired schema |
 | `ptah schema export` | `--schema-file` | desired schema |
@@ -1038,7 +1038,7 @@ at a registry to prove the value reaches the client rather than merely parsing,
 and then requires the rows here to be exactly that set. A verb that starts or
 stops resolving the scheme fails that test until this table says so.
 
-`migrations validate --dir oci://...` answers the integrity question on the
+`migrations validate --migrations-dir oci://...` answers the integrity question on the
 artifact itself, with no database and nothing executed. Over a tag a successful
 run adds the movable-tag qualifier on standard error, naming the digest the tag
 resolved to; a digest-pinned reference prints nothing extra. `migrations hash`

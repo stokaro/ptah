@@ -265,6 +265,8 @@ The import turns a GitHub page into a site page:
   `sourceOfTruth` or `evidence`, become a GitHub address at the imported commit;
 - an address on the site's edge version becomes a relative route, so a released
   version links within itself and `check-links` reads it;
+- native `migrations hash`, `migrations lint` and `migrations validate`
+  examples use the host CLI's `--migrations-dir` spelling;
 - a leading `# Title` that repeats `title` is dropped;
 - it adds `slug`, `lastUpdated` (the last commit that changed the file) and the
   `providerRepository`, `providerCommit` and `providerSource` fields the page

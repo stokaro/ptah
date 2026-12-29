@@ -282,3 +282,16 @@ func TestSchemaApplyJSONReportsAPlanEditedAfterApprovalAsFailed(t *testing.T) {
 	})
 	c.Assert(listSQLiteTables(c, f.dbPath), qt.DeepEquals, []string{"users"})
 }
+
+func TestSchemaApproveAndVerifyAcceptSavedPlanURL(t *testing.T) {
+	c := qt.New(t)
+	dir, path, key := approvedPlanFixture(c)
+	t.Chdir(dir)
+	location := "file://" + filepath.Base(path)
+	out, err := runSchema("", "approve", "--plan", location, "--key", key)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "Signature: plan.json.sig")
+	out, err = runSchema("", "verify-approval", "--plan", location, "--allowed-signers", signersPath(dir))
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "Approved by alice@example.com")
+}

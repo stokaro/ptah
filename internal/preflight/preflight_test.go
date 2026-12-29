@@ -391,22 +391,22 @@ func TestWebhookRejectsNonOKResponse(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `up pre-flight webhook failed: expected HTTP 200, got 202`)
 }
 
-func TestWebhookNetworkErrorRedactsSecretURLParams(t *testing.T) {
+func TestWebhookNetworkErrorShowsOnlyTheOrigin(t *testing.T) {
 	c := qt.New(t)
 	client := &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
 		return nil, &url.Error{
 			Op:  "Post",
-			URL: "https://ops.example/hooks/ptah?token=secret-token&env=prod",
+			URL: "https://ops.example:9443/hooks/private-path?token=secret-token&env=prod",
 			Err: errors.New("dial tcp: no route to host"),
 		}
 	})}
 
 	_, err := Runner{HTTPClient: client}.Execute(context.Background(), Options{
 		Direction:  DirectionUp,
-		WebhookURL: "https://ops.example/hooks/ptah?token=secret-token&env=prod",
+		WebhookURL: "https://ops.example:9443/hooks/private-path?token=secret-token&env=prod",
 	})
 
-	c.Assert(err, qt.ErrorMatches, `up pre-flight webhook failed for https://ops.example/hooks/ptah\?env=prod&token=redacted: dial tcp: no route to host`)
+	c.Assert(err, qt.ErrorMatches, `up pre-flight webhook failed for https://ops\.example:9443: dial tcp: no route to host`)
 	c.Assert(err.Error(), qt.Not(qt.Contains), "secret-token")
 }
 

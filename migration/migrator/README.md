@@ -28,13 +28,20 @@ Where:
 - `description` is a snake_case description of the migration
 - Each migration must have both `.up.sql` and `.down.sql` files
 
-A provider built with `WithRepeatableMigrations()` also loads repeatable
-migrations, `R__<identity>.sql`: one file with no version and no down half,
-which `MigrateUpWithOptions` runs after the versioned migrations and again
-whenever its content changes. The record of each sits in a table beside the
+`NewFSMigrationProvider` and `NewFSMigrator` load repeatable migrations by
+default in the Ptah format. Each `R__<identity>.sql` file has no version
+or down half. `MigrateUpWithOptions` runs it after the versioned migrations
+and again whenever its content changes. Pass `WithoutRepeatableMigrations()`
+to work with versioned files alone. The record of each sits in a table beside the
 revision table, `<revision table>_repeatable`. They run on PostgreSQL and
 SQLite; the user guide is
 [Repeatable migrations](../../docs/site/src/content/docs/versioned/repeatable.md).
+
+`WithMigrationsTable` keeps an explicit table name across changes of
+revision format. Only an unnamed table follows the format default. A
+migrator derived for another schema or table maintains its own migration
+log. An unknown `WithExecOrder` or `WithRevisionTableFormat` value fails
+before the run accesses the database. The empty string selects the default.
 
 ### Filesystem Requirements
 
@@ -445,7 +452,8 @@ reconciliation that needs two or more row updates before changing either row.
 - **`WithAtlasRevisionVersionComparator(compare)`**: Supplies the source format's relationship between a retired exact identity and the selected target during metadata-only set operations; each `AtlasRevisionOrderIdentity` carries the exact key, Atlas row type, operator marker, and provider-owned repeatable role, and an unavailable comparison fails closed before metadata changes
 - **`WithAtlasRevisionTypes(types)`**: Preserves source-format Atlas revision metadata, such as the surviving Flyway baseline marker, across filename conversion
 - **`WithAtlasRepeatableVersions(versions)`**: Preserves the repeatable role for converted numeric Atlas filenames without inferring it from an empty revision identity
-- **`WithRepeatableMigrations()`**: Loads `R__<identity>.sql` repeatable migrations from a directory read in the Ptah format; an up run executes the new and changed ones after the versioned migrations, under the same lock, and status reports each in `MigrationStatus.Repeatables`
+- **`WithoutRepeatableMigrations()`** reads only versioned migrations.
+- **`WithRepeatableMigrations()`** restores the Ptah default. It loads `R__<identity>.sql` repeatable migrations from a directory read in the Ptah format; an up run executes the new and changed ones after the versioned migrations, under the same lock, and status reports each in `MigrationStatus.Repeatables`
 - **`WithStatementInterceptor(interceptor)`**: Lets an external executor take over selected statements
 - **`WithStatementValidator(validator)`**: Validates every statement of every migration a run selected before the run executes its first statement
 - **`WithStatementObserver(observer)`**: Reports each statement after successful execution without replacing the execution path

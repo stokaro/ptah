@@ -135,6 +135,10 @@ const (
 // internal/atlashcl and internal/atlashclrender read it. Every name uses the
 // alphabet of [Dialect.Name], and a list names each once.
 type AtlasHCL struct {
+	// CheckEnforcement maps a check block's enforced attribute to SQL
+	// CHECK enforcement. Targets that model disabled constraints use Disabled.
+	CheckEnforcement bool `json:"check_enforcement,omitempty"`
+
 	// TableProperties are the attributes of a table block the pinned
 	// community binary reads from the engine's driver alone, such as MySQL's
 	// charset and auto_increment. The HCL reader states each as a platform

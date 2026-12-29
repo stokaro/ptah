@@ -92,7 +92,7 @@ Generated migration files for sqlite://app.db:
 ```
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -179,7 +179,7 @@ file must undo it. Seal the directory again. Both `ptah migrations lint` and
 `status` or `generate` does not verify that checksum.
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output includes, on standard output:
@@ -194,7 +194,7 @@ The linter replays the migrations on the scratch database, which it resets,
 and reports risky statements. `--latest 1` lints the new migration only:
 
 ```console
-ptah migrations lint --dir ./migrations --dev-url sqlite://dev.db --latest 1
+ptah migrations lint --migrations-dir ./migrations --dev-url sqlite://dev.db --latest 1
 ```
 
 Expected output on standard output:
@@ -252,13 +252,13 @@ ptah migrations generate --schema-file rejected.sql --db-url sqlite://app.db --m
 ```
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Lint refuses the table rebuild with exit code 1.
 
 ```console exits=1
-ptah migrations lint --dir ./migrations --dev-url sqlite://dev.db --latest 1
+ptah migrations lint --migrations-dir ./migrations --dev-url sqlite://dev.db --latest 1
 ```
 
 Set `version` to the numeric prefix of the rejected pair. In this example
@@ -288,7 +288,7 @@ ptah migrations rm --version "$version" --migrations-dir ./migrations --db-url s
 ```
 
 ```console
-ptah migrations validate --dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Correct the desired schema and repeat steps 2 through 5. Generate only once.

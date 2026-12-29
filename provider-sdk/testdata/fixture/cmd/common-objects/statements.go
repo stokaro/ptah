@@ -84,6 +84,12 @@ func writeStatement(change *protocol.CommonObjectChange) (string, error) {
 		if operation.DropView.GetKind() == "materialized_view" {
 			written.Op = "drop_materialized_view"
 		}
+	case *protocol.CommonObjectChange_CreateSequence:
+		written = statement{Op: "create_sequence", Name: operation.CreateSequence.GetName(), Text: operation.CreateSequence.GetOwnedBy()}
+	case *protocol.CommonObjectChange_AlterSequence:
+		written = statement{Op: "alter_sequence", Name: operation.AlterSequence.GetSequence().GetName(), Text: operation.AlterSequence.GetDesired().GetOwnedBy()}
+	case *protocol.CommonObjectChange_DropSequence:
+		written = statement{Op: "drop_sequence", Name: operation.DropSequence.GetName()}
 	case *protocol.CommonObjectChange_CreateRole:
 		role := operation.CreateRole.GetRole()
 		if operation.CreateRole.GetPassword() != "" || role.GetPasswordDeclared() || role.GetSuperuser() || role.GetCreateDb() || role.GetCreateRole() || role.GetReplication() {

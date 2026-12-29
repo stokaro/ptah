@@ -94,7 +94,7 @@ needs, its engines and an archive for each platform:
   "schema": 1,
   "provider_id": "example.com/ptah-tutorial-provider",
   "version": "0.1.0",
-  "min_contract": {"major": 25, "minor": 0},
+  "min_contract": {"major": 26, "minor": 0},
   "engines": ["tutorial"],
   "artifacts": [
     {"os": "linux", "arch": "amd64", "archive": "ptah-tutorial-provider_0.1.0_linux_amd64.tar.gz", "executable": "ptah-tutorial-provider"},
@@ -170,8 +170,10 @@ versions:
   old identity as a predecessor under `models.predecessors` and
   `models.own-predecessors`. When the meaning changes, use a new kind or schema
   version, and documents that name the old one are refused.
-- **Saved plans.** A saved plan binds the executable's digest, the provider
-  version and the semantic identity. A new build needs a new plan.
+- **Saved plans.** A saved plan binds the provider ID, release version,
+  contract major and a digest of target facts. A different build of the
+  same release can apply it. Publish a new `Version` when behavior changes.
+  Changing `SemanticIdentity` alone leaves existing plans applicable.
 - **Engine names.** An engine name and its aliases are what operators type and
   write in manifests. Renaming one breaks every manifest and URL that uses it.
 

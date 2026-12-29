@@ -22,6 +22,7 @@ func validationCapture() planningCapture {
 func validationSchema() *schemamodel.Database {
 	return &schemamodel.Database{Tables: []schemamodel.Table{{Name: "records", StructName: "Record", Schema: "app", PrimaryKey: []string{"id"}}}, Fields: []schemamodel.Field{{StructName: "Record", Name: "id", Type: "INTEGER", Comment: "retained"}}, Schemas: []schemamodel.Schema{{Name: "app", Comment: "namespace comment"}}, NotDescribed: coverage.Set{}.WithKind(coverage.Role), Dependencies: map[string][]string{"app.records": {"app.parent"}}}
 }
+
 func TestSchemaValidationCaptureRetainsContextAndSource(t *testing.T) {
 	c := qt.New(t)
 	capture := validationCapture()
@@ -45,6 +46,7 @@ func TestSchemaValidationCaptureRetainsContextAndSource(t *testing.T) {
 	c.Assert(source.Tables[0].PrimaryKey, qt.DeepEquals, []string{"id"})
 	c.Assert(source.Dependencies["app.records"], qt.DeepEquals, []string{"app.parent"})
 }
+
 func TestSchemaValidationLeavesDeclaredRowsToTheDataServices(t *testing.T) {
 	c := qt.New(t)
 	capture := validationCapture()
@@ -54,6 +56,7 @@ func TestSchemaValidationLeavesDeclaredRowsToTheDataServices(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(captured.Tables, qt.HasLen, 1)
 }
+
 func TestSchemaValidationRefusesLostOrAmbiguousDeclarations(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -80,4 +83,47 @@ func TestSchemaValidationRefusesLostOrAmbiguousDeclarations(t *testing.T) {
 			c.Assert(result, qt.IsNil)
 		})
 	}
+}
+
+func TestProviderValidationBindsTriggerToOneTable(t *testing.T) {
+	c := qt.New(t)
+	capture := validationCapture()
+	schema := &schemamodel.Database{
+		Tables:   []schemamodel.Table{{Name: "t", StructName: "T"}, {Name: "t", Schema: "audit", StructName: "AuditT"}},
+		Triggers: []schemamodel.Trigger{{Name: "local", Table: "t", StructName: "T"}, {Name: "remote", Table: "audit.t", StructName: "AuditT"}},
+	}
+	request, err := capture.validation(schema)
+	c.Assert(err, qt.IsNil)
+	c.Assert(request.Tables[0].Declaration.Triggers, qt.HasLen, 1)
+	c.Assert(request.Tables[0].Declaration.Triggers[0].Name, qt.Equals, "local")
+	c.Assert(request.Tables[1].Declaration.Triggers, qt.HasLen, 1)
+	c.Assert(request.Tables[1].Declaration.Triggers[0].Name, qt.Equals, "remote")
+}
+
+func embeddedSchema() *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables:         []schemamodel.Table{{Name: "users", StructName: "User"}},
+		Fields:         []schemamodel.Field{{StructName: "User", Name: "id", Type: "INTEGER"}, {StructName: "Base", Name: "created_at", Type: "TEXT"}},
+		EmbeddedFields: []schemamodel.EmbeddedField{{StructName: "User", EmbeddedTypeName: "Base", Mode: "inline"}},
+	}
+}
+
+func TestProviderValidationExpandsEmbeddedFields(t *testing.T) {
+	c := qt.New(t)
+	capture := validationCapture()
+	request, err := capture.validation(embeddedSchema())
+	c.Assert(err, qt.IsNil)
+	c.Assert(request.Tables[0].Declaration.Columns, qt.HasLen, 2)
+	c.Assert(request.Tables[0].Declaration.Columns[1].Name, qt.Equals, "created_at")
+}
+
+func TestProviderValidationIdentifiesOrphans(t *testing.T) {
+	c := qt.New(t)
+	capture := validationCapture()
+	s := embeddedSchema()
+	s.Fields = append(s.Fields, schemamodel.Field{StructName: "Missing", Name: "unknown"})
+	_, err := capture.validation(s)
+	c.Assert(err, qt.ErrorMatches, ".*Missing.*unknown.*")
+	_, err = capture.target.commonSchema(s)
+	c.Assert(err, qt.ErrorMatches, ".*Missing.*unknown.*")
 }

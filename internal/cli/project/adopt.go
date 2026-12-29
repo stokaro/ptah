@@ -14,7 +14,6 @@ import (
 	"ptah.run/internal/adoptpreflight"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
-	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 )
@@ -73,8 +72,11 @@ type Construct struct {
 	Native  string `json:"native,omitempty"`
 }
 
-// AdoptionReport is what `project adopt --check` answers.
+// AdoptionReport describes the project input, preflight and completed edits.
 type AdoptionReport struct {
+	// Rewritten names the completed edits. Constructs describes the input file.
+	Rewritten []string `json:"rewritten,omitempty"`
+
 	// Env is the selected environment, empty when the file has none.
 	Env string `json:"env,omitempty"`
 	// NativeReady reports whether the project can be operated by native Ptah
@@ -133,10 +135,7 @@ than converted.`,
 	flags := cmd.Flags()
 	flags.StringVar(&opts.atlasPath, "atlas-config", "", "Path to atlas.hcl (default: ./atlas.hcl when present)")
 	flags.StringVar(&opts.ptahPath, "config", "", "Path to ptah.yaml (default: ./ptah.yaml when present)")
-	flags.StringVar(&opts.envName, "env", "", "Project env to analyze; required when the project file declares envs")
-	// A blank PTAH_ENV names no env, and dbcli.RefuseEmptyProjectEnv refuses
-	// it as the empty variable.
-	cmdflags.ReadBlankAsEmpty(flags, "env")
+	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	flags.StringVar(&opts.format, "format", inspectFormatText, "Output format: text or json")
 	flags.BoolVar(&opts.check, "check", false,
 		"Report the analysis without changing anything")
@@ -154,7 +153,12 @@ func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 	// The record lets the preflight read the migration directory atlas.hcl
 	// declares from the directory that holds it.
 	loadCtx, record := atlasprojectpath.WithLoadRecord(cmd.Context())
+	vars, err := cmd.Flags().GetStringArray(dbcli.ProjectVarFlagName)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	config, err := projectconfig.Load(projectconfig.LoadOptions{
+		AtlasVars: vars,
 		Context:   loadCtx,
 		PtahPath:  opts.ptahPath,
 		AtlasPath: opts.atlasPath,
@@ -182,36 +186,32 @@ func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 		}
 		report.Database = database
 	}
-	if !opts.check {
-		return runAdoptWrite(cmd, opts, report)
+	if !opts.check && (report.Database == nil || !report.Database.Refused) {
+		report.Rewritten, err = adoptProjectFile(opts, report)
 	}
 	if opts.format == inspectFormatJSON {
 		encoder := json.NewEncoder(cmd.OutOrStdout())
 		encoder.SetIndent("", "  ")
-		if err := encoder.Encode(report); err != nil {
-			return cmdutil.Fail(cmd, err)
+		if encodeErr := encoder.Encode(report); encodeErr != nil {
+			return cmdutil.Fail(cmd, errors.Join(err, encodeErr))
 		}
 	} else {
-		writeAdoptionText(cmd.OutOrStdout(), report)
+		writeAdoptionResult(cmd, opts, report, err)
 	}
-	if !report.NativeReady {
-		// A --check that reported a gap and exited 0 could not gate anything.
-		return cmdutil.Fail(cmd, fmt.Errorf(
-			"this project is not native-ready: %d of %d constructs need adoption",
-			needingAdoption(report), len(report.Constructs)))
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if report.Database != nil && report.Database.Refused {
-		// A refusal is not a step the operator can take on the way to
-		// adoption; it is a state adoption cannot start from, and calling it
-		// an action would tell them to do something the report never named.
 		return cmdutil.Fail(cmd, fmt.Errorf(
 			"this project's database cannot be adopted in the state it is in: "+
 				"the refusal above says what has to be true first"))
 	}
+	if opts.check && !report.NativeReady {
+		return cmdutil.Fail(cmd, fmt.Errorf(
+			"this project is not native-ready: %d of %d constructs need adoption",
+			needingAdoption(report), len(report.Constructs)))
+	}
 	if report.Database != nil && !report.Database.Ready {
-		// The file is adoptable and the database is not, which is the case
-		// #1215 exists for: exiting 0 here would report a finished adoption
-		// over a history native Ptah would re-run or misread.
 		return cmdutil.Fail(cmd, fmt.Errorf(
 			"this project's file is native-ready and its database is not: "+
 				"%d revision-state action(s) remain before the writer can be switched",
@@ -220,53 +220,47 @@ func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 	return nil
 }
 
-// runAdoptWrite normalizes the project file, or says why it will not.
-//
-// Three answers, and the refusal is the one that matters. An unsupported
-// construct is a name Ptah read and acts on nothing, so a rewrite would produce
-// a file that LOOKS adopted while the behaviour that name asked for is still
-// missing -- which is exactly how such a construct disappears into a conversion
-// nobody wrote. Adoption refuses and names it instead (stokaro/ptah#1215).
-func runAdoptWrite(cmd *cobra.Command, opts adoptOptions, report AdoptionReport) error {
-	if unsupported := constructsInClass(report, classUnsupported); len(unsupported) > 0 {
-		writeAdoptionText(cmd.OutOrStdout(), report)
-		return cmdutil.Fail(cmd, fmt.Errorf(
-			"this project declares %d construct(s) Ptah acts on nothing for, so adoption cannot carry it: "+
-				"remove them from the file, or keep operating it through ptah-compat",
-			len(unsupported)))
+func writeAdoptionResult(cmd *cobra.Command, opts adoptOptions, report AdoptionReport, err error) {
+	out := cmd.OutOrStdout()
+	switch {
+	case opts.check || err != nil || report.Database != nil && report.Database.Refused:
+		writeAdoptionText(out, report)
+		return
+	case len(report.Rewritten) > 0:
+		writeNormalizationText(out, opts.projectPath(), report.Rewritten)
+	default:
+		fmt.Fprintln(out, "Nothing to rewrite: every construct already means the same thing in a native Ptah project.")
 	}
-	if report.NativeReady {
-		fmt.Fprintln(cmd.OutOrStdout(),
-			"Nothing to rewrite: every construct already means the same thing in a native Ptah project.")
-		writeDatabaseAdoption(cmd.OutOrStdout(), report.Database)
-		return nil
-	}
-
-	path := opts.atlasPath
-	if path == "" {
-		path = projectconfig.AtlasFileName
-	}
-	changed, err := normalizeProject(path, report)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	if len(changed) == 0 {
-		// Compat-only, and no native spelling could be named -- the namespace
-		// is unset, so the analysis reported the gap rather than inventing a
-		// repository. Writing nothing and saying so beats writing a guess.
-		writeAdoptionText(cmd.OutOrStdout(), report)
-		return cmdutil.Fail(cmd, fmt.Errorf(
-			"no compat-only construct has an unambiguous native spelling, so nothing was rewritten"))
-	}
-	writeNormalizationText(cmd.OutOrStdout(), path, changed)
-	// The rewrite changed the file. Whether native Ptah may take over the
-	// database is a separate answer, and printing it here is what keeps a
-	// successful rewrite from reading as the whole adoption.
-	writeDatabaseAdoption(cmd.OutOrStdout(), report.Database)
-	return nil
+	writeDatabaseAdoption(out, report.Database)
 }
 
-// constructsInClass is the members of one class, in report order.
+func (opts adoptOptions) projectPath() string {
+	if opts.atlasPath != "" {
+		return opts.atlasPath
+	}
+	return projectconfig.AtlasFileName
+}
+
+func adoptProjectFile(opts adoptOptions, report AdoptionReport) ([]string, error) {
+	if unsupported := constructsInClass(report, classUnsupported); len(unsupported) > 0 {
+		return nil, fmt.Errorf(
+			"this project declares %d construct(s) Ptah acts on nothing for, so adoption cannot carry it: "+
+				"remove them from the file, or keep operating it through ptah-compat",
+			len(unsupported))
+	}
+	if report.NativeReady {
+		return nil, nil
+	}
+	changed, err := normalizeProject(opts.projectPath(), report)
+	if err != nil {
+		return nil, err
+	}
+	if len(changed) == 0 {
+		return nil, errors.New("no compat-only construct has an unambiguous native spelling, so nothing was rewritten")
+	}
+	return changed, nil
+}
+
 func constructsInClass(report AdoptionReport, class string) []Construct {
 	members := make([]Construct, 0, len(report.Constructs))
 	for _, construct := range report.Constructs {

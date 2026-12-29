@@ -648,7 +648,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 		blocks.locals,
 		blocks.data,
 		blocks.docker,
-		atlasEvaluationRoots(body.Attributes, append(slices.Clone(blocks.globalDiff), blocks.dialectDiff...), blocks.globalLint, blocks.exporters, selected),
+		atlasEvaluationRoots(body.Attributes, blocks, selected),
 	); err != nil {
 		return nil, err
 	}
@@ -693,6 +693,12 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 }
 
 func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
+	for _, block := range blocks.ignored {
+		if err := p.evaluateIgnoredBody(atlasTopLevelScope+"."+block.Type, block.Body); err != nil {
+			return err
+		}
+		p.noteIgnored("block", block.Type, ignoredConstructPath(atlasTopLevelScope, block.Type), block.TypeRange, cty.NilVal)
+	}
 	// CE's tolerance covers unknown ATTRIBUTES as well as blocks -- measured,
 	// and the point stokaro/ptah#1014 left open. Evaluation happens after the
 	// selected data-source dependency graph is available, so a top-level value
@@ -750,6 +756,7 @@ type atlasTopBlocks struct {
 	locals      []*hclsyntax.Block
 	variables   []*hclsyntax.Block
 	exporters   []*hclsyntax.Block
+	ignored     []*hclsyntax.Block
 }
 
 func (p atlasParser) collectAtlasTopBlocks(blocks []*hclsyntax.Block) (atlasTopBlocks, error) {
@@ -1079,10 +1086,7 @@ func (p atlasParser) collectAtlasTopBlock(block *hclsyntax.Block, collected *atl
 	default:
 		// Atlas CE accepts an unrecognized top-level name and drops it. The
 		// body is still evaluated -- see evaluateIgnoredBody.
-		if err := p.evaluateIgnoredBody(atlasTopLevelScope+"."+block.Type, block.Body); err != nil {
-			return err
-		}
-		p.noteIgnored("block", block.Type, ignoredConstructPath(atlasTopLevelScope, block.Type), block.TypeRange, cty.NilVal)
+		collected.ignored = append(collected.ignored, block)
 	}
 	return nil
 }
@@ -1732,13 +1736,6 @@ func (p atlasParser) parseMigrationAttr(
 		}
 		migration.RevisionsSchema = value
 		cfg.presence.mark(fieldMigrationRevisionsSchema)
-	case "lock_timeout":
-		value, err := p.stringAttr(attrName, attr)
-		if err != nil {
-			return err
-		}
-		migration.LockTimeout = value
-		cfg.presence.mark(fieldMigrationLockTimeout)
 	case "exec_order":
 		value, err := p.scopedEnumOrStringAttr(attrName, attr, "LINEAR", "LINEAR_SKIP", "NON_LINEAR")
 		if err != nil {
@@ -1753,6 +1750,33 @@ func (p atlasParser) parseMigrationAttr(
 		}
 		migration.TxMode = value
 		cfg.presence.mark(fieldMigrationTxMode)
+	default:
+		return p.parseMigrationLockAttr(attrName, attr, migration, cfg)
+	}
+	return nil
+}
+
+func (p atlasParser) parseMigrationLockAttr(attrName string, attr *hclsyntax.Attribute, migration *MigrationConfig, cfg *Config) error {
+	switch attrName {
+	case "lock_name":
+		value, err := p.stringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.AtlasLockName = Value[string]{Value: value, Present: true}
+	case "skip_lock":
+		value, err := p.configBoolAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.SkipLock = value
+	case "lock_timeout":
+		value, err := p.stringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		migration.LockTimeout = value
+		cfg.presence.mark(fieldMigrationLockTimeout)
 	default:
 		return p.tolerateUnknownAttr("env.migration", attrName, attr)
 	}
@@ -3974,10 +3998,34 @@ func atlasFileset(fsys fs.FS, pattern string) ([]string, error) {
 	return values, nil
 }
 
+// WalkDir calls us before opening the directory. Until the first **, each
+// directory must match its corresponding pattern segment. Below that prefix
+// every child may still match the recursive glob.
+func atlasFilesetDirectory(prefix []string, name string) error {
+	if name == "." || len(prefix) == 0 {
+		return nil
+	}
+	dirs := strings.Split(name, "/")
+	n := min(len(dirs), len(prefix))
+	ok, err := atlasMatchSegments(prefix[:n], dirs[:n])
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fs.SkipDir
+	}
+	return nil
+}
+
 func atlasRecursiveFileset(fsys fs.FS, pattern string) ([]string, error) {
 	localPattern, err := atlasLocalFSPath(pattern)
 	if err != nil {
 		return nil, err
+	}
+	parts := strings.Split(localPattern, "/")
+	prefix := parts
+	if i := slices.Index(parts, "**"); i >= 0 {
+		prefix = parts[:i]
 	}
 	values := make([]string, 0)
 	err = fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
@@ -3985,7 +4033,7 @@ func atlasRecursiveFileset(fsys fs.FS, pattern string) ([]string, error) {
 			return err
 		}
 		if entry.IsDir() {
-			return nil
+			return atlasFilesetDirectory(prefix, name)
 		}
 		slashRel := filepath.ToSlash(name)
 		matched, err := atlasMatchDoubleStar(localPattern, slashRel)

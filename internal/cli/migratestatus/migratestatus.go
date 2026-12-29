@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/keyedversions"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/repaircommand"
+	"ptah.run/internal/rundiag"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -393,7 +394,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 			WithMigrationsEngine(opts.migrationsEngine).
 			WithMigrationLockName(lockName.Value).
 			WithRevisionTableFormat(revisionFormat).
-			WithLogger(slog.New(dbcli.WarnFloor(runtime.Logger().Handler()))).
+			WithLogger(slog.New(rundiag.WarnFloor(runtime.Logger().Handler()))).
 			WithObserver(runtime.Observer()), nil
 	}
 	mig, err := newReader(conn)

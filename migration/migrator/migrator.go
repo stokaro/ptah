@@ -370,7 +370,8 @@ type Migrator struct {
 // engine declares are read too, as [WithMigrationFormats] with [MigrationFormatsOf]
 // reads them, unless opts names the formats itself. Returns an error if the
 // filesystem cannot be scanned or if any migrations are incomplete (missing up or
-// down files).
+// down files). In Ptah format it loads R__<identity>.sql by default. Use
+// [WithoutRepeatableMigrations] for versioned work only.
 func NewFSMigrator(conn *dbschema.DatabaseConnection, fsys fs.FS, opts ...FSProviderOption) (*Migrator, error) {
 	opts = append([]FSProviderOption{WithMigrationFormats(MigrationFormatsOf(conn)...)}, opts...)
 	provider, err := NewFSMigrationProvider(fsys, opts...)
@@ -776,13 +777,13 @@ func (m *Migrator) refuseInvalidChecks(ctx context.Context, migration *Migration
 	return validateCheckGroups(groups, rule, m.versionText(migration.Version))
 }
 
-// declaresChecksInPhase reports whether an up run of migration evaluates a
+// declaresChecksInPhase reports whether the selected direction evaluates a
 // check in phase.
-func (m *Migrator) declaresChecksInPhase(migration *Migration, phase CheckPhase) (bool, error) {
+func (m *Migrator) declaresChecksInPhase(migration *Migration, direction MigrationDirection, phase CheckPhase) (bool, error) {
 	if m.skipChecks {
 		return false, nil
 	}
-	groups, err := m.migrationCheckGroups(migration, MigrationDirectionUp)
+	groups, err := m.migrationCheckGroups(migration, direction)
 	return len(groupsInPhase(groups, phase)) > 0, err
 }
 
@@ -1205,6 +1206,7 @@ func (m *Migrator) WithMigrationsTable(schema, table string) *Migrator {
 		tmp.migrationsTable = tmp.defaultMigrationsTable()
 	}
 	tmp.placeAtlasRevisionTable()
+	tmp.resetLogIfMoved(m)
 	tmp.initialized = false
 	tmp.initializedDryRun = false
 	tmp.metadataAvailable = false
@@ -1221,11 +1223,12 @@ func (m *Migrator) WithMigrationsTable(schema, table string) *Migrator {
 func (m *Migrator) WithRevisionTableFormat(format RevisionTableFormat) *Migrator {
 	tmp := *m
 	tmp.revisionTableFormat = format
-	if tmp.migrationsTable == "" || tmp.migrationsTable == defaultPtahMigrationsTable {
+	if tmp.namedTable == "" {
 		tmp.migrationsTable = tmp.defaultMigrationsTable()
-		tmp.namedTable = ""
 	}
+	tmp.locatedSchema, tmp.historyLocated = "", false
 	tmp.placeAtlasRevisionTable()
+	tmp.resetLogIfMoved(m)
 	tmp.initialized = false
 	tmp.initializedDryRun = false
 	tmp.metadataAvailable = false
@@ -2845,8 +2848,8 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 		// cannot send the next file's delete to another database's table.
 		// Rebound once: the version is bound as a parameter.
 		deleteSQL := sqlutil.Rebind(run.conn.Info().Dialect, run.deleteMigrationSQL())
-		for _, migration := range migrationsToRollback {
-			deferred, err := run.rollbackMigration(ctx, migration, deleteSQL)
+		for index, migration := range migrationsToRollback {
+			deferred, err := run.rollbackMigration(ctx, migration, deleteSQL, index)
 			if err != nil {
 				return err
 			}
@@ -3140,6 +3143,11 @@ func (m *Migrator) reportMisplacedDirectives(migrations []*Migration, direction 
 				"remedy", "if the file is a checkpoint, write nothing or one word after "+atlasCheckpointDirective,
 			)
 		}
+		for line, key := range migrationfile.UnknownDirectiveKeys(source, dialect) {
+			m.logger.Warn("Unknown +ptah directive key",
+				"file", migrationTxModeSourceName(sourcePath, migration.Description), "line", line, "key", key,
+			)
+		}
 		for _, misplaced := range migrationfile.MisplacedDirectives(source, dialect) {
 			if misplaced.Err != nil {
 				// Reported as the run's refusal by the toolkit's tx-mode
@@ -3428,7 +3436,7 @@ func (m *Migrator) runBatchPreMigrationChecks(ctx context.Context, migrations []
 	}
 	var checksDeferred []int64
 	for i, migration := range migrations {
-		deferred, err := m.runPreMigrationChecks(ctx, migration, i == 0)
+		deferred, err := m.runPreMigrationChecks(ctx, migration, MigrationDirectionUp, i == 0)
 		if err != nil {
 			return nil, err
 		}
@@ -3619,7 +3627,7 @@ func (m *Migrator) applyUpMigrationObserved(
 		return false, err
 	}
 	if plan.resumeFrom <= 1 {
-		checksDeferred, err = m.runPreMigrationChecks(ctx, migration, observesApplyState)
+		checksDeferred, err = m.runPreMigrationChecks(ctx, migration, MigrationDirectionUp, observesApplyState)
 		if err != nil {
 			return false, err
 		}
@@ -3696,13 +3704,14 @@ func (m *Migrator) applyUpMigrationObserved(
 func (m *Migrator) runPreMigrationChecks( //revive:disable-line:flag-parameter see above: a field would leak across derived migrators
 	ctx context.Context,
 	migration *Migration,
+	direction MigrationDirection,
 	observesApplyState bool,
 ) (bool, error) {
-	m.warnWaivedChecks(ctx, migration, MigrationDirectionUp)
+	m.warnWaivedChecks(ctx, migration, direction)
 	if m.deferPreMigrationChecks(observesApplyState) {
-		return m.declaresChecksInPhase(migration, CheckPhaseBefore)
+		return m.declaresChecksInPhase(migration, direction, CheckPhaseBefore)
 	}
-	if err := m.runMigrationChecks(ctx, m.conn, migration, MigrationDirectionUp, CheckPhaseBefore); err != nil {
+	if err := m.runMigrationChecks(ctx, m.conn, migration, direction, CheckPhaseBefore); err != nil {
 		return false, fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
 	}
 	return false, nil
@@ -4074,12 +4083,13 @@ func (m *Migrator) rollbackMigration(
 	ctx context.Context,
 	migration *Migration,
 	deleteSQL string,
+	index int,
 ) (bool, error) {
 	// The rollback is the reason this log exists: it deletes the revision row,
 	// so without a record here a database that was on this version yesterday
 	// reads exactly like one that never reached it.
 	m.logMigrationEvent(ctx, "down", migration, MigrationLogStarted, nil)
-	if err := m.rollbackMigrationObserved(ctx, migration, deleteSQL); err != nil {
+	if err := m.rollbackMigrationObserved(ctx, migration, deleteSQL, index); err != nil {
 		m.logMigrationEvent(ctx, "down", migration, MigrationLogFailed, err)
 		return false, err
 	}
@@ -4108,7 +4118,7 @@ func (m *Migrator) reportDeferredDownChecks(versions []int64) {
 	)
 }
 
-func (m *Migrator) rollbackMigrationObserved(ctx context.Context, migration *Migration, deleteSQL string) (err error) {
+func (m *Migrator) rollbackMigrationObserved(ctx context.Context, migration *Migration, deleteSQL string, index int) (err error) {
 	observer := m.migrationObserver()
 	ctx, span := observer.StartSpan(ctx, "ptah.migrate.rollback", m.migrationAttributes(MigrationDirectionDown, migration)...)
 	startedAt := time.Now()
@@ -4130,9 +4140,12 @@ func (m *Migrator) rollbackMigrationObserved(ctx context.Context, migration *Mig
 	// the statement it guards is about to run. Until this existed the directive
 	// was parsed by nothing and the rollback simply proceeded
 	// (stokaro/ptah#1715).
-	m.warnWaivedChecks(ctx, migration, MigrationDirectionDown)
-	if err := m.runMigrationChecks(ctx, m.conn, migration, MigrationDirectionDown, CheckPhaseBefore); err != nil {
-		return fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
+	deferred, err := m.runPreMigrationChecks(ctx, migration, MigrationDirectionDown, index == 0)
+	if err != nil {
+		return err
+	}
+	if deferred {
+		m.logger.Warn("Deferred pre-migration checks because a dry run leaves earlier rollbacks unapplied", "version", m.logVersion(migration.Version))
 	}
 	ctx, err = m.withValueLossGuard(ctx, migration, MigrationDirectionDown)
 	if err != nil {
@@ -4848,4 +4861,13 @@ func (m *Migrator) refuseWhatATransactionRefuses(
 		return nil
 	}
 	return refuse(m.conn)
+}
+
+// Copies within one run share log readiness. A different history table
+// needs its own creation attempt and refusal report.
+func (m *Migrator) resetLogIfMoved(base *Migrator) {
+	if m.migrationsTable != base.migrationsTable || m.migrationsSchema != base.migrationsSchema {
+		m.migrationLogReady = new(atomic.Bool)
+		m.migrationLogRefused = new(atomic.Bool)
+	}
 }

@@ -205,7 +205,7 @@ func TestMigrationsLintCleansTheDevDatabaseAfterAReplayFailsInsideALockE2E(t *te
 				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 			}
 
-			out, err := runPtahNativeWithError("migrations", "lint", "--dir", dir, "--dev-url", dev)
+			out, err := runPtahNativeWithError("migrations", "lint", "--migrations-dir", dir, "--dev-url", dev)
 
 			c.Assert(err, qt.ErrorMatches, `(?s).*Unknown column 'missing' in 'NEW'.*`, qt.Commentf("%s", out))
 			c.Assert(scratch.tablesIn(c, devName), qt.Equals, 0)

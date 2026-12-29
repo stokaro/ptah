@@ -1,8 +1,10 @@
 package root_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -227,4 +229,53 @@ func TestNativeMigrationsUpWithEnvFlag_HappyPath(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 	c.Assert(prodTables(c), qt.DeepEquals, []string{"atlas_schema_revisions", "t1"})
+}
+
+func TestHCLProjectVariablesFromEnvironmentAndFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"inspect", []string{"project", "inspect"}},
+		{"adopt", []string{"project", "adopt", "--check"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			writeEnvProject(c, "atlas.hcl", `variable "tenant" { type = string }
+variable "region" {
+ type = string
+ default = "east"
+}
+env "dev" {
+ url = "sqlite://${var.tenant}-${var.region}.db"
+ migration { dir = "file://migrations" }
+}`)
+			t.Setenv("PTAH_VAR", "tenant=acme")
+			args := append(tc.args, "--env", "dev")
+			_, stderr, code := runRoot(c, args...)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+			_, stderr, code = runRoot(c, append(args, "--var", "tenant=example", "--var", "region=west")...)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+		})
+	}
+}
+
+func TestHCLProjectAdoptWriteRefusesDirtyDatabase(t *testing.T) {
+	c := qt.New(t)
+	p := newReportProject(c, map[string]string{
+		"1_a.up.sql":   "-- +ptah no_transaction\nCREATE TABLE a(id int);\nINSERT INTO nope VALUES(1);\n",
+		"1_a.down.sql": "DROP TABLE a;\n",
+	})
+	failed := runReport(c, p.args("up", "--revision-format", "atlas")...)
+	c.Assert(failed.code, qt.Equals, 2)
+	cfg := filepath.Join(filepath.Dir(p.dir), "atlas.hcl")
+	c.Assert(os.WriteFile(cfg, []byte(`env "dev" {
+ url = `+strconv.Quote(p.address)+`
+ migration { dir = `+strconv.Quote("file://"+filepath.Base(p.dir))+` }
+}`), 0o600), qt.IsNil)
+	out := runReport(c, "project", "adopt", "--env", "dev", "--atlas-config", cfg, "--preflight", "--format", "json")
+	c.Assert(out.code, qt.Equals, 2, qt.Commentf("%s", out.stdout))
+	c.Assert(json.Valid([]byte(out.stdout)), qt.IsTrue, qt.Commentf("%s", out.stderr))
+	c.Assert(out.stderr, qt.Contains, "database cannot be adopted")
 }

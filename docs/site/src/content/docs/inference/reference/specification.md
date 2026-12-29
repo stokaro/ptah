@@ -146,6 +146,12 @@ split that never reaches the end of the input.
 Every piece begins and ends on a rune boundary, so a chunk is never handed to a
 provider as invalid UTF-8.
 
+With a database provider, all the chunks for one key must fit in one
+verification page. Backfill and catch-up refuse a key with more than
+1,000 chunks before sending it to the embedding endpoint. The error
+names the key and its chunk count. Increase `max_input_bytes` or reduce
+`overlap_bytes` to fit. Changing the batch size does not change this limit.
+
 A set of vectors cannot live in the row it was split from, so a chunking
 specification needs `target.layout: own_table` and is refused without it. See
 [Choose a target layout](../../strategies/choose-a-target-layout/), and ADR 0017

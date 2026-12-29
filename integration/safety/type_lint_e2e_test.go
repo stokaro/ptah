@@ -80,7 +80,7 @@ func TestLintE2E_AGeneratedTypeChangeIsReported(t *testing.T) {
 					generated := ptah("migrations", "generate", "--db-url", address, "--schema-file", schema, "--migrations-dir", dir, "--allow-destructive")
 					c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("%s", generated.Stderr))
 
-					lint := ptah("migrations", "lint", "--dir", dir, "--dialect", engine.dialect, "--format", "json")
+					lint := ptah("migrations", "lint", "--migrations-dir", dir, "--dialect", engine.dialect, "--format", "json")
 
 					c.Assert(lint.Stdout, qt.Contains, `"rule": "data-dependent/alter-column-type"`, qt.Commentf("%s\n%s", lint.Stdout, lint.Stderr))
 				})
@@ -115,7 +115,7 @@ func TestLintE2E_SQLServerStateSettlesARestatedType(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(dir, "0000000002_change.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 
 			lint := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"migrations", "lint", "--dir", dir, "--dialect", "sqlserver", "--dev-url", devAddress, "--format", "json")
+				"migrations", "lint", "--migrations-dir", dir, "--dialect", "sqlserver", "--dev-url", devAddress, "--format", "json")
 
 			c.Assert(lint.Stdout, qt.Contains, `"findings"`, qt.Commentf("%s\n%s", lint.Stdout, lint.Stderr))
 			c.Assert(containsTypeRule(lint.Stdout), qt.Equals, row.wantTypeRule, qt.Commentf("%s", lint.Stdout))

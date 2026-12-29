@@ -34,14 +34,15 @@ plus the flag translation rules are on the
 | `ptah-compat schema inspect` | Inspects a live database, a local schema file, a migration directory, or an `env://` reference (non-database sources evaluated on the `--dev-url` dev database) and writes Atlas-shaped HCL, SQL, JSON, or custom-template output, including split/write file exports. |
 | `ptah-compat schema apply` | Diffs a desired-state source (schema files, a database URL, a migration directory, or an `env://` reference) against a live database and applies the planned SQL after confirmation. |
 | `ptah-compat schema plan` | Saves the direct schema plan as a fingerprinted local plan file for a later `schema apply --plan`. |
+| `ptah-compat schema plan test` | Tests a saved plan against SQL or HCL schema snapshots. Pass `--env` and `--config` to use the project's dev database, or `--dev-url` to override it. Use `--var` for project and HCL inputs. |
 | `ptah-compat schema plan lint` | Verifies a saved plan file against the transition, then reports what the migration lint rules find in its SQL. |
 | `ptah-compat schema diff` | Diffs two desired-state sources (schema files, database URLs, migration directories, or `env://` references) and prints migration SQL. |
 | `ptah-compat schema fmt` | Formats local `.hcl` files using HCL canonical layout. |
 | `ptah-compat schema clean` | Plans and applies destructive cleanup of user-owned schema objects. |
-| `ptah-compat schema test [paths]` | Forwards to `ptah schema test` with Ptah-native YAML test cases. |
+| `ptah-compat schema test [paths]` | Runs schema cases from YAML or Atlas `.test.hcl` files. Test expressions can use schema HCL functions and typed variables. |
 | `ptah-compat schema validate` | Forwards to `ptah schema validate`: loads the desired state, reports every structural problem found in it without a database, and exits 1 when it finds any. The pinned Atlas community binary v1.3.0 has no such verb, so it is unavailable under `PTAH_ATLAS_STRICT_COMPAT`. |
 | `ptah-compat schema stats inspect` | Forwards to `ptah schema stats`: reads a live database and writes one OpenMetrics gauge per schema object kind. See [Schema statistics](#schema-statistics). |
-| `ptah-compat schema push` | Atlas CE boundary stub; the native `ptah schema push` to any OCI registry is the open replacement. |
+| `ptah-compat schema push` | Publishes to the OCI namespace in `PTAH_ATLAS_REGISTRY`. Like `schema apply`, it warns about ignored HCL names and rejects invalid expressions. |
 
 Per-verb status detail — Atlas differences, waivers, and the inputs that fail
 explicitly — is on [Atlas-compatible commands](../../reference/atlas-commands/).

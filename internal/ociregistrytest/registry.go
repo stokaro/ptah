@@ -18,12 +18,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/opencontainers/go-digest"
@@ -34,6 +37,8 @@ type Registry struct {
 	host       string
 	repository string
 	requests   atomic.Int64
+	uploads    atomic.Int64
+	blobDelay  atomic.Int64
 
 	mu        sync.Mutex
 	blobs     map[digest.Digest][]byte
@@ -74,6 +79,7 @@ func Start(c *qt.C, repository string) *Registry {
 	})
 	// A GET pattern also answers HEAD, which is how a client asks whether a
 	// blob exists or what a tag names.
+	mux.HandleFunc("GET "+prefix+"/tags/list", registry.listTags)
 	mux.HandleFunc("GET "+prefix+"/blobs/{digest}", registry.serveBlob)
 	mux.HandleFunc("POST "+prefix+"/blobs/uploads/{$}", registry.startUpload)
 	mux.HandleFunc("PUT "+prefix+"/blobs/uploads/{id}", registry.finishUpload)
@@ -82,6 +88,13 @@ func Start(c *qt.C, repository string) *Registry {
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		registry.requests.Add(1)
+		if strings.Contains(request.URL.Path, "/blobs/") && request.Method == "GET" {
+			time.Sleep(time.Duration(registry.blobDelay.Load()))
+		}
+		if request.Method == "POST" && strings.HasSuffix(request.URL.Path, "/uploads/") {
+			registry.uploads.Add(1)
+			time.Sleep(time.Duration(registry.blobDelay.Load()))
+		}
 		mux.ServeHTTP(writer, request)
 	}))
 	c.Cleanup(server.Close)
@@ -270,4 +283,18 @@ func writeError(writer http.ResponseWriter, status int, code, message string) {
 	_ = json.NewEncoder(writer).Encode(map[string]any{
 		"errors": []map[string]string{{"code": code, "message": message}},
 	})
+}
+
+// DelayBlobs simulates a registry that makes steady progress over a slow link.
+func (r *Registry) DelayBlobs(delay time.Duration) { r.blobDelay.Store(int64(delay)) }
+
+// Uploads counts blob upload sessions, including any started for existing data.
+func (r *Registry) Uploads() int64 { return r.uploads.Load() }
+
+func (r *Registry) listTags(w http.ResponseWriter, _ *http.Request) {
+	r.mu.Lock()
+	tags := slices.Sorted(maps.Keys(r.tags))
+	r.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"name": r.repository, "tags": tags})
 }

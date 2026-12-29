@@ -58,7 +58,13 @@ type memoryDefects struct {
 	prepareIncomplete bool
 	// uniqueRegardless reports each table's UNIQUE constraint whatever the
 	// host listed.
-	uniqueRegardless bool
+	uniqueRegardless  bool
+	beginID           string
+	beginCode         codes.Code
+	wrongHandle       bool
+	cancelRequest     string
+	cancelBeforeApply bool
+	cancel            context.CancelFunc
 }
 
 type memoryProvider struct {
@@ -405,6 +411,12 @@ func (m *memoryProvider) Execute(_ context.Context, request *protocol.ExecuteReq
 	if id := request.GetTransactionId(); id != "" && !session.open[id] {
 		return nil, refuse(codes.FailedPrecondition, "the transaction is not open")
 	}
+	if m.defects.cancel != nil && m.defects.cancelRequest == request.GetRequestId() {
+		defer m.defects.cancel()
+		if m.defects.cancelBeforeApply {
+			return nil, context.Canceled
+		}
+	}
 	tables := m.databases[session.database]
 	for i, unit := range request.GetUnits() {
 		if !applyUnit(tables, unit.GetSql()) {
@@ -511,6 +523,15 @@ func (m *memoryProvider) ReleaseLock(_ context.Context, request *protocol.LockRe
 func (m *memoryProvider) BeginTransaction(_ context.Context, request *protocol.BeginTransactionRequest) (*protocol.Transaction, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if id := request.GetTransactionId(); id != "" && id == m.defects.beginID {
+		if code := m.defects.beginCode; code != codes.OK {
+			return nil, refuse(code, "no transaction")
+		}
+		if m.defects.wrongHandle {
+			return &protocol.Transaction{SessionId: request.GetSessionId(), Id: "wrong", Isolation: request.GetIsolation()}, nil
+		}
+		return &protocol.Transaction{SessionId: request.GetSessionId(), Id: id, Isolation: protocol.TransactionIsolation_DEFAULT}, nil
+	}
 	session, err := m.lookup(request.GetSessionId())
 	if err != nil {
 		return nil, err

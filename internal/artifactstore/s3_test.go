@@ -167,3 +167,26 @@ func TestS3_FailurePath(t *testing.T) {
 		c.Assert(target, qt.IsNil)
 	})
 }
+
+func TestS3PreservesMissingRoleErrors(t *testing.T) {
+	c := qt.New(t)
+	isolateAWS(c)
+	metadata := httptest.NewServer(http.NotFoundHandler())
+	c.Cleanup(metadata.Close)
+	c.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
+	store := openS3Target(c, "s3://bucket/app?use_path_style=true&endpoint=http://"+closedAddress(c))
+	data := []byte("body")
+	desc := blobDescriptor(data)
+
+	_, resolveErr := store.Resolve(c.Context(), "prod")
+	_, existsErr := store.Exists(c.Context(), desc)
+	pushErr := store.Push(c.Context(), desc, bytes.NewReader(data))
+
+	for _, err := range []error{resolveErr, existsErr, pushErr} {
+		c.Assert(err, qt.ErrorMatches, `(?s).*obtaining the credentials for the store failed.*`)
+		c.Assert(err, qt.Not(qt.ErrorIs), errdef.ErrNotFound)
+		c.Assert(err, qt.Not(qt.ErrorIs), errdef.ErrAlreadyExists)
+		c.Assert(err, qt.Not(qt.ErrorIs), artifactstore.ErrObjectNotFound)
+		c.Assert(artifactstore.IsUnavailable(err), qt.IsFalse)
+	}
+}

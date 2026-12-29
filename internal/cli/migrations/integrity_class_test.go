@@ -171,7 +171,7 @@ func executingVerbs() []classVerb {
 			name: "lint",
 			run: func(f classFixture) (string, error) {
 				return runClassCommand(lint.NewLintCommand(),
-					"--dir", f.dir, "--dev-url", f.db("lint-dev"))
+					"--migrations-dir", f.dir, "--dev-url", f.db("lint-dev"))
 			},
 		},
 		{

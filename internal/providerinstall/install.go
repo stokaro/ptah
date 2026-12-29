@@ -62,6 +62,10 @@ const (
 // host's contract version, the official release source and a client with a
 // header timeout.
 type Installer struct {
+	// IdleTimeout limits silence during a download. Zero selects one minute.
+	IdleTimeout time.Duration
+	// Progress receives one notice if another installation owns the lock.
+	Progress io.Writer
 	// Root is the user store, normally [DefaultRoot].
 	Root string
 	// BaseURL replaces https://github.com in every download address: a mirror
@@ -237,7 +241,7 @@ func (i Installer) installChosen(ctx context.Context, entry providercatalog.Entr
 		return Result{}, err
 	}
 	dir := ProviderDir(i.Root, entry.ProviderID)
-	lock, err := lockProvider(ctx, dir)
+	lock, err := lockProvider(ctx, dir, i.Progress)
 	if err != nil {
 		return Result{}, fail(entry, CodeStoreFailed, err, "cannot lock the provider store %s: %v", dir, err)
 	}
@@ -246,6 +250,9 @@ func (i Installer) installChosen(ctx context.Context, entry providercatalog.Entr
 			result, err = Result{}, fail(entry, CodeStoreFailed, releaseErr, "cannot release the install lock in %s: %v", dir, releaseErr)
 		}
 	}()
+	if err := cleanStaging(dir); err != nil {
+		return Result{}, fail(entry, CodeStoreFailed, err, "cannot remove abandoned staging directories in %s: %v", dir, err)
+	}
 	target := Dir(i.Root, entry.ProviderID, choice.manifest.Version, platform)
 	result = Result{
 		EngineID: entry.EngineID, ProviderID: entry.ProviderID, Version: choice.manifest.Version,
@@ -310,6 +317,8 @@ func (i Installer) fetchAsset(ctx context.Context, entry providercatalog.Entry, 
 // get requests address and hands the body of a 200 answer to read. A 404 is
 // errNotFound.
 func (i Installer) get(ctx context.Context, address string, read func(io.Reader) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
 	if err != nil {
 		return err
@@ -321,7 +330,13 @@ func (i Installer) get(ctx context.Context, address string, read func(io.Reader)
 	defer func() { _ = response.Body.Close() }()
 	switch response.StatusCode {
 	case http.StatusOK:
-		return read(response.Body)
+		idle := i.IdleTimeout
+		if idle <= 0 {
+			idle = time.Minute
+		}
+		timer := time.AfterFunc(idle, func() { cancel(fmt.Errorf("provider download received no data for %s", idle)) })
+		defer timer.Stop()
+		return read(progressReader{source: response.Body, timer: timer, idle: idle})
 	case http.StatusNotFound:
 		return errNotFound
 	default:
@@ -564,4 +579,47 @@ func fail(entry providercatalog.Entry, code string, cause error, format string, 
 		Code: code, EngineID: entry.EngineID, ProviderID: entry.ProviderID, RepositoryURL: entry.RepositoryURL,
 		SetupURL: entry.SetupURL, Message: fmt.Sprintf(format, args...), Cause: cause,
 	}
+}
+
+// progressReader gives a slow transfer a fresh deadline for every byte
+// received. Canceling the request unblocks a stalled response body.
+type progressReader struct {
+	source io.Reader
+	timer  *time.Timer
+	idle   time.Duration
+}
+
+func (r progressReader) Read(buf []byte) (int, error) {
+	n, err := r.source.Read(buf)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
+}
+
+// Only the lock holder creates staging directories. A directory left in
+// another release of this provider also belongs to an interrupted install.
+func cleanStaging(dir string) error {
+	versions, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, version := range versions {
+		if !version.IsDir() || !providerrelease.ValidVersion(version.Name()) {
+			continue
+		}
+		parent := filepath.Join(dir, version.Name())
+		items, err := os.ReadDir(parent)
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.IsDir() && strings.HasPrefix(item.Name(), ".staging-") {
+				if err := os.RemoveAll(filepath.Join(parent, item.Name())); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }

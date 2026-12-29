@@ -721,7 +721,11 @@ Approved add_created_at.plan.json
 Signature: add_created_at.plan.json.sig
 ```
 
-The signature is written beside the plan and travels with it. `ptah schema
+Both approval commands accept the `file://` location printed by
+`ptah schema plan` or a local path. Each approval replaces the single
+`.sig` file beside the plan. Ptah checks the new signature against the plan
+before replacing the file. A failed signing attempt leaves the existing
+signature in place. `ptah schema
 approve` does not read `allowed_signers`: any key can sign a plan, and only a
 key the list names verifies.
 
@@ -953,7 +957,9 @@ plan, so this control is worth what review of that file is worth.
 ## Limitations
 
 - Signing and verification are `ssh-keygen -Y sign` and `ssh-keygen -Y verify`
-  runs. Key formats, passphrase prompts, revocation lists and validity windows
+  runs. To revoke a key, remove all its entries from the allowed-signers
+  file. Ptah does not pass a key revocation list to OpenSSH. Key formats,
+  passphrase prompts and validity windows
   behave as OpenSSH defines them. The two halves report an `ssh-keygen` failure
   differently: `ptah schema approve` passes OpenSSH's own wording through, as in
   `error: ssh-keygen sign: exec: "ssh-keygen": executable file not found in

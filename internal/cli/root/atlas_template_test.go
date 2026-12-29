@@ -60,7 +60,8 @@ CREATE TABLE dev_only (id INTEGER PRIMARY KEY);
 				return out
 			}
 			c.Assert(command("test", "--dir", "cases"), qt.Contains, "1 passed")
-			command("generate", "--replay", "--dev-url", "sqlite://replay.db", "--schema-file", "desired.sql", "--name", "delta")
+			out := command("generate", "--replay", "--dev-url", "sqlite://replay.db", "--schema-file", "desired.sql", "--name", "delta")
+			c.Assert(out, qt.Contains, "no migration files generated")
 			matches, err := filepath.Glob(filepath.Join("history", "*delta*"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(matches, qt.HasLen, 0)
@@ -84,7 +85,7 @@ INSERT INTO prod_missing VALUES(1);
 SELECT 1;
 {{ end }}
 `)
-	args := []string{"migrations", "validate", "--env", "prod", "--dir", "history", "--dir-format", "atlas", "--dev-url", "sqlite://validate.db"}
+	args := []string{"migrations", "validate", "--env", "prod", "--migrations-dir", "history", "--dir-format", "atlas", "--dev-url", "sqlite://validate.db"}
 	out, err := runNative(args...)
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(out, qt.Contains, "prod_missing")

@@ -442,7 +442,7 @@ func TestRatingE2E_ANarrowingReachesEveryReader(t *testing.T) {
 			c.Assert(ptah(generateFlags...).ExitCode, qt.Not(qt.Equals), 0)
 			generated := ptah(append(generateFlags, "--allow-destructive")...)
 			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("%s", generated.Stderr))
-			lint := ptah("migrations", "lint", "--dir", dir, "--dialect", engine.dialect, "--format", "json")
+			lint := ptah("migrations", "lint", "--migrations-dir", dir, "--dialect", engine.dialect, "--format", "json")
 			c.Assert(lint.Stdout, qt.Contains, engine.wantLint)
 
 			// The drift report, whose threshold a columns_modified warning would pass.

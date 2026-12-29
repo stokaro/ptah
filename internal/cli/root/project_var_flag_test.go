@@ -39,6 +39,8 @@ var projectEnvCommandPaths = []string{
 	"ptah migrations test",
 	"ptah migrations up",
 	"ptah migrations validate",
+	"ptah project adopt",
+	"ptah project inspect",
 	"ptah schema apply",
 	"ptah schema compare",
 	"ptah schema diff",

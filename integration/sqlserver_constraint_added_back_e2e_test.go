@@ -57,7 +57,7 @@ func TestMigrationsLintPassesASQLServerCheckAddedBack_HappyPath(t *testing.T) {
 		"ALTER TABLE t ALTER COLUMN n bigint NULL;\n"+
 		"ALTER TABLE t ADD CONSTRAINT ck_ab CHECK (([n]<[b]));\n")
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir,
 		"--allow-destructive")
 
@@ -126,7 +126,7 @@ func TestMigrationsRefusesASQLServerConstraintNotRestored_FailurePath(t *testing
 			writeSQLServerChange(c, dir, test.change)
 
 			up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
-			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
+			lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c))
 
 			c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s", up.Stdout))
 			c.Assert(up.Stdout+up.Stderr, qt.Contains, "integrity/drop-untyped-constraint")
@@ -164,7 +164,7 @@ func TestMigrationsAcceptASQLServerCheckHeldUncheckedAddedBackUnchecked_HappyPat
 		"ALTER TABLE t NOCHECK CONSTRAINT ck_ab;\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000003_change.down.sql"), []byte("-- nothing\n"), 0o600), qt.IsNil)
 
-	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", dir, "--dev-url", sqlServerTableOf(c),
+	lint := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", dir, "--dev-url", sqlServerTableOf(c),
 		"--latest", "1")
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
 

@@ -41,7 +41,7 @@ func assertNativeValidatePasses(c *qt.C, dir string) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"--dir", dir})
+	cmd.SetArgs([]string{"--migrations-dir", dir})
 	c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", out.String()))
 }
 

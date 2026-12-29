@@ -61,7 +61,12 @@ go build -o bin/ptah-ls ./cmd/ptah-ls
 ```
 
 It speaks the Language Server Protocol over stdio and takes no arguments in
-serve mode, so any LSP-capable editor can run it directly. For Visual Studio
+serve mode, so any LSP-capable editor can run it directly. A message body
+may contain up to 16 MiB. The server discards a larger body, reports an
+error and continues with the next message. It also recovers from malformed
+JSON when the message framing is intact.
+
+For Visual Studio
 Code, the extension in
 [`editors/vscode`](https://github.com/stokaro/ptah/tree/master/editors/vscode)
 starts it for Go files; point `ptah.languageServer.path` at the binary you

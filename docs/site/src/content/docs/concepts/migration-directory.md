@@ -18,6 +18,10 @@ The migration directory records schema changes in your repository. Each
 target database records which versions it has applied. Ptah compares
 the two to find pending work.
 
+Native commands select migrations with `--migrations-dir` or
+`PTAH_MIGRATIONS_DIR`. The native test commands select cases with `--dir`
+or `PTAH_DIR`. In `ptah-compat migrate` these select migrations.
+
 ## How Ptah models it
 
 A native migration directory holds one pair per version plus the integrity
@@ -88,7 +92,7 @@ directories. Format detection is automatic; pass `--dir-format atlas` (or
 `ptah`) when auto-detection should not guess:
 
 ```bash
-ptah migrations validate --dir ./migrations --dir-format atlas
+ptah migrations validate --migrations-dir ./migrations --dir-format atlas
 ```
 
 A directory is read whole. A SQL file at its top level that the format does

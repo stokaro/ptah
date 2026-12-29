@@ -410,11 +410,20 @@ func commitOutcome(writes []embedrun.TargetWrite, spent embedrun.BatchOutcome) e
 // done" a question about the row, which is the only level the write path
 // decides at (ADR 0017 section 3.2).
 func (e *Engine) prepare(page Page) ([]embedrun.BatchRow, error) {
+	// A provider verification page cannot split a key. Check its limit
+	// before either backfill or catch-up pays for the first chunk.
+	var limit int
+	if bounded, ok := e.Target.(interface{ MaxChunksPerKey() int }); ok {
+		limit = bounded.MaxChunksPerKey()
+	}
 	rows := make([]embedrun.BatchRow, 0, len(page.Rows))
 	for index, row := range page.Rows {
 		set, err := e.Spec.CanonicalInputs(row)
 		if err != nil {
 			return nil, fmt.Errorf("canonicalize row %v: %w", row.Key, err)
+		}
+		if limit > 0 && len(set.Chunks) > limit {
+			return nil, fmt.Errorf("key %v needs %d chunks, provider verification limit is %d: increase max_input_bytes or reduce overlap_bytes", row.Key, len(set.Chunks), limit)
 		}
 		hash := e.Spec.SourceInputHash(set.Whole)
 		version := versionAt(page.Versions, index)

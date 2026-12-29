@@ -95,7 +95,10 @@ import (
 // tag (stokaro/ptah#2741). The date moves because this is a RENAME rather than
 // an addition: a client keying on `Progress` finds nothing, which is exactly
 // the case the additions above did not have.
-const Version = "2026-09-02"
+//
+// In 2026-12-28 read_artifact returns entries only for a listing. Each
+// artifact in describe_session can report a listing_error independently.
+const Version = "2026-12-28"
 
 // SchemaSource names where a declared schema is read from.
 //

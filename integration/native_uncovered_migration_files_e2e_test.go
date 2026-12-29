@@ -69,7 +69,7 @@ func TestVerbsNameTheFilesAtlasSumLeavesOutE2E(t *testing.T) {
 		},
 		{
 			name: "migrations lint", target: clirun.Ptah,
-			args:    []string{"migrations", "lint", "--dir", "{dir}", "--dev-url", "sqlite://file?mode=memory"},
+			args:    []string{"migrations", "lint", "--migrations-dir", "{dir}", "--dev-url", "sqlite://file?mode=memory"},
 			listing: "PTAH_LOG_LEVEL=debug lists them",
 		},
 		{

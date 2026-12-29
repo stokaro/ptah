@@ -96,7 +96,10 @@ current schema IR:
 - `unique` blocks with `columns`; PostgreSQL unique constraints also support
   `include`, `nulls_distinct` and `without_overlaps` (a temporal key,
   PostgreSQL 18), which may write `type = GIST` as `primary_key` does
-- `foreign_key` blocks with `columns` and table-qualified `ref_columns`, plus
+- `foreign_key` blocks with `columns` and `ref_columns`. The block may
+  precede its columns. Use `[column.id]` for a key back to the same table,
+  or `[table.users.column.id]` to name the table. All referenced columns
+  must belong to one table. The block also accepts
   optional `on_delete`, `on_update`, `deferrable`, `initially` and `period`
   (a temporal foreign key, PostgreSQL 18). `deferrable` and `initially` are
   Ptah's own: the community binary plans no `DEFERRABLE` for a file that
@@ -169,10 +172,8 @@ current schema IR:
   of them set, stand for `security_invoker` and `security_barrier`. A view
   without the block states no options, and the plan refuses to remove a security
   option the view holds on; `invoker = false` or `barrier = false` removes it. A
-  `column`
-  block takes a name label and an optional `comment`; a `type` inside one is
-  refused, because a view's column types are derived by the server from its body
-  and a declaration stating one is a claim Ptah can neither render nor check.
+  `column` block takes only a name label. Ptah refuses `comment` and `type`
+  on a view column. Put a comment about the view on the view itself.
   The names are folded into the body rather than rendered as an alias list:
   PostgreSQL does not keep an alias list, storing `CREATE VIEW v (a, b) AS
   SELECT x, y` as `SELECT x AS a, y AS b`, so a rendered alias list would never
@@ -184,7 +185,9 @@ current schema IR:
   cannot be read as one item per declared column -- `SELECT *`, or a count that
   disagrees -- is refused rather than rewritten, because a wrong split names the author's
   columns wrongly and nothing downstream could report it. `depends_on` takes object references -- `[view.v, table.t]` --
-  and orders this view after each one. The ordering already reads each body for
+  and orders this view after each one. The list brackets are required.
+  Each entry must name a `view`, `materialized`, `table`, `function` or `schema`.
+  Ptah reports any unreadable entry as an error. The ordering already reads each body for
   the objects it names; a declared edge is for a dependency the body does not
   reveal, such as one reached through a function. A name matching no object in
   this render contributes no edge rather than an error, because an object scoped
@@ -513,13 +516,20 @@ Inspection writes the order with `follows` and warns when HCL omits the
 stored `sql_mode`.
 
 `collation` and `collate` name the same setting on a schema, table, or
-column. `enforced = false` disables a check on a target that supports it.
+column. On MySQL, `enforced = false` on a `check` block means `NOT ENFORCED`.
+Inspection keeps that attribute. Other targets that support disabling a check
+use the disabled state.
 A column can declare `default "df_count" { as = 3 }` to name its default
 constraint on SQL Server. Ptah fits derived check names to the target's
 identifier limit and reserves room for a number when names collide.
 
 Use a literal account name or a `role` reference in `to`, `from`, and
 `member_of`. A `user` traversal cannot identify a managed role.
+
+When Go annotations omit the constraint name, HCL export leaves a `check`
+block unlabeled and uses `foreign_key ""` for an unnamed foreign key.
+If rendering the document again changes its text, export reports the first
+line that differs.
 
 Function, view, materialized-view, and trigger bodies remain raw SQL strings.
 Go annotation export emits them as opaque HCL text and reports a warning for
@@ -961,6 +971,22 @@ spelled, because that CLI keys enums by their bare name and answers
 their qualified name, which is what `public.mood` and `other.mood` are, and is
 the setting under which Ptah reads its own inspect output for such a database
 back.
+
+For identifiers with spaces or punctuation, use a bracket reference such as
+`enum["order-status"]` or `enum["my schema"]["order-status"]`. Inspection
+writes this form for names outside the ASCII identifier set. Inspection also
+uses `sql("bigint unsigned")` for a MySQL or MariaDB type that is not an HCL
+expression, and `sql("integer")` for a named PostgreSQL routine argument.
+Unnamed arguments stay in the `params` string.
+
+Only blocks belong at the top level. Native commands reject a stray attribute
+at its source position. The compatibility reader evaluates the expression
+and warns about the ignored attribute. An invalid expression still fails.
+
+HCL files in one schema directory share `variable` and `locals` declarations.
+A local can read a later declaration, even through `try` or `can`. Ptah
+reports dependency cycles and duplicate names. A genuinely missing reference
+can still select a fallback.
 
 A top-level `variable` block requires a supported `type` and may declare a
 `default` and `description`. `var.name` references are evaluated, and repeatable

@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/internal/tableref"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
 
@@ -139,7 +140,11 @@ func observedSequence(sequence *protocol.ObservedSequence) catalog.Sequence {
 		Start: copyPlanningPointer(sequence.Start), Increment: copyPlanningPointer(sequence.Increment), MinValue: copyPlanningPointer(sequence.MinValue),
 		MaxValue: copyPlanningPointer(sequence.MaxValue), Cache: copyPlanningPointer(sequence.Cache), Cycle: sequence.GetCycle()}
 	if owner := sequence.GetOwnedBy(); owner != nil {
-		result.OwnedBy = owner.GetPath()[0] + "." + owner.GetName()
+		schema := owner.GetSchema()
+		if schema == identity.GetSchema() {
+			schema = ""
+		}
+		result.OwnedBy = tableref.Column(schema, owner.GetPath()[0], owner.GetName())
 	}
 	return result
 }

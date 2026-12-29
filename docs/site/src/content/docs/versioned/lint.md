@@ -26,7 +26,7 @@ apply time. To check that the files match what you reviewed, see
 dialect-specific hazards:
 
 ```bash
-ptah migrations lint --dir ./migrations --dialect sqlite
+ptah migrations lint --migrations-dir ./migrations --dialect sqlite
 ```
 
 A finding names the file, line, rule, and remediation (exit `1`):
@@ -53,7 +53,7 @@ default rewrites the table on PostgreSQL 10 and edits the catalog on 11.
 8.0.29. Use `--server-version` to select the applicable rules.
 
 ```bash
-ptah migrations lint --dir ./migrations --dialect postgres --server-version 17
+ptah migrations lint --migrations-dir ./migrations --dialect postgres --server-version 17
 ```
 
 Use a version such as `17`, `8.4.6`, `10.11.6-MariaDB` or a full server
@@ -147,7 +147,7 @@ Useful controls:
   [executable provider](../../extend/executable-providers/), which splits and
   checks its engine's files.
 
-For OCI-distributed directories, `lint --dir oci://...` lints the published
+For OCI-distributed directories, `lint --migrations-dir oci://...` lints the published
 artifact, and `--attach` stores the canonical report next to it — see
 [OCI registry artifacts](../../operate/oci-registry/).
 
@@ -162,7 +162,10 @@ the check or foreign key separately with `NOT VALID`.
 Commit a `.ptah-lint.yaml` next to the migration files to make lint policy
 part of the reviewed migration directory. `ptah migrations lint --config`
 selects an explicit lint policy; without that flag, lint loads
-`<dir>/.ptah-lint.yaml` when present:
+`<dir>/.ptah-lint.yaml` when present. If only `.ptah-lint.yml` exists, the
+command stops. Rename the file or specify its path with `--config`.
+
+For example, set the dialect in the policy file.
 
 ```yaml
 dialect: postgres
@@ -224,10 +227,10 @@ dialect, and `--dialect` takes priority over both.
   `2`).
 - `exclude` lists slash-separated path globs (`**` crosses directory
   levels) where the rule is skipped. Prefer paths relative to the migration
-  directory, such as `legacy/**`; these match regardless of how `--dir` was
+  directory, such as `legacy/**`; these match regardless of how `--migrations-dir` was
   spelled. A directory-prefixed pattern such as `migrations/legacy/**`
   matches only when the command path has that prefix, for example
-  `--dir migrations`, and need not match an absolute `--dir` path. Patterns
+  `--migrations-dir migrations`, and need not match an absolute `--migrations-dir` path. Patterns
   must already be normalized: repeated separators, `.` or `..` segments, and
   trailing separators are configuration errors rather than being rewritten
   into a broader match.

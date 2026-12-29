@@ -137,7 +137,9 @@ that data block's `vars` scope.
 | `migration.dir` | Default migration directory. |
 | `migration.format` | Default migration directory format where supported; safety gate for `migrate apply`. |
 | `migration.revisions_schema` | Default revision metadata schema. |
-| `migration.lock_timeout` | Default migration lock timeout. |
+| `migration.lock_timeout` | Default lock timeout for `migrate apply` and `migrate diff`, among other commands. |
+| `migration.lock_name` | Default lock name for `migrate apply` and `migrate drift`. |
+| `migration.skip_lock` | Default for `migrate apply --skip-lock`. `migrate drift` refuses `true`. |
 | `migration.exec_order` | Default migration execution order. |
 | `migration.tx_mode` | Default transaction mode for compatible apply paths. |
 | `lint.review` | Review policy for `schema apply`. `ERROR`, `WARNING`, and `ALWAYS` require interactive review. |
@@ -919,6 +921,11 @@ alone, so a migration directory named after it keeps its name in a later
 error.
 
 ## Reading files with file() and fileset()
+
+`fileset("schema/**/*.sql")` descends into `schema` and skips unrelated
+directories. An unreadable directory that the pattern can reach still
+fails the call. When the project path contains a literal `%` or `?`, Ptah
+escapes the path as it builds a schema file URL.
 
 `file("path")` inlines a file's contents into a config value, and
 `fileset("glob")` expands to a list of paths. Both resolve relative to the
@@ -1898,6 +1905,10 @@ Ptah gives each project-config name one of three outcomes:
 | Supported | Parsed into project config; expressions are evaluated for the selected environment. |
 | Structurally unsupported | Fails with `unsupported atlas.hcl construct ...`, including in an unselected environment. |
 | Ignored by Atlas CE | Accepted for compatibility and reported on stderr as having no effect. |
+
+An ignored top-level block can reference declared variables, locals and data
+sources. Ptah evaluates those references before reporting the ignored block.
+An undefined reference is still an error.
 
 The ignored category contains only names that Atlas CE itself accepts without
 acting on. Ptah does not silently discard them. A command reports one ignored

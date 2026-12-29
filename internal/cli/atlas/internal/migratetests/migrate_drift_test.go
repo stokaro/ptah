@@ -645,17 +645,9 @@ func TestCompatMigrateDrift_FailurePathRefusesASettingItDoesNotCarryOut(t *testi
 		name, body, wantErr string
 	}{
 		{
-			name: "migration.skip_lock",
-			body: "migration {\n    dir       = \"file://migrations\"\n    skip_lock = true\n  }",
-			wantErr: `atlas migrate drift reads the env's migration.skip_lock, set at settings.hcl:6, but Ptah does ` +
-				`not implement its behavior: the report reads the revision table under the migration lock, so that ` +
-				`a migration being applied is not reported as drift`,
-		},
-		{
-			name: "migration.lock_name",
-			body: "migration {\n    dir       = \"file://migrations\"\n    lock_name = \"custom\"\n  }",
-			wantErr: `atlas migrate drift reads the env's migration.lock_name, set at settings.hcl:6, but Ptah does ` +
-				`not read it yet; pass the name with --lock-name, which takes precedence`,
+			name:    "migration.skip_lock",
+			body:    "migration {\n    dir       = \"file://migrations\"\n    skip_lock = true\n  }",
+			wantErr: "atlas migrate drift refuses migration.skip_lock = true: the report reads the revision table under the migration lock, so that a migration being applied is not reported as drift",
 		},
 		{
 			name: "format.migrate.drift",
@@ -821,8 +813,7 @@ func TestCompatMigrateDrift_FailurePathRefusesASkipLockTheTargetsDisagreeOn(t *t
 
 	stdout, _, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", "file://settings.hcl", "--env", "tenants")
 
-	c.Assert(err, qt.ErrorMatches, `atlas migrate drift reads the env's migration.skip_lock, set at settings.hcl:7, `+
-		`but the instances of the env give it different values; give it one value in every instance`)
+	c.Assert(err, qt.ErrorMatches, "atlas migrate drift refuses migration.skip_lock = true: .*")
 	c.Assert(stdout, qt.Equals, "")
 }
 

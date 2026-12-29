@@ -1429,3 +1429,34 @@ func assertFileBytes(c *qt.C, path string, want []byte) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, want)
 }
+
+func TestHCLExportUnnamedConstraints(t *testing.T) {
+	for _, tc := range []struct{ kind, attr, want string }{
+		{"CHECK", `check="a > 0"`, `check {`},
+		{"FOREIGN KEY", `columns="a" foreign_table="t" foreign_column="id"`, `foreign_key "" {`},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "models.go"), []byte(`package models
+
+//ptah:schema:table name="t"
+//ptah:schema:constraint type="`+tc.kind+`" `+tc.attr+`
+type T struct {
+ //ptah:schema:field name="id" type="BIGINT" primary="true"
+ ID int64
+ //ptah:schema:field name="a" type="INTEGER"
+ A int
+}
+`), 0o600), qt.IsNil)
+			out := filepath.Join(dir, "schema.hcl")
+			_, err := goannotationexport.Export(t.Context(), goannotationexport.Options{
+				HCL: builtintest.Runtime().HCL(), Annotations: builtintest.Annotations(), RootDir: dir, OutputPath: out,
+			})
+			c.Assert(err, qt.IsNil)
+			data, err := os.ReadFile(out)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(data), qt.Contains, tc.want)
+		})
+	}
+}

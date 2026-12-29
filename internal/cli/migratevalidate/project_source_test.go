@@ -64,9 +64,9 @@ func TestMigrateValidate_ProjectConfigSource_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "--dir over migration.dir",
+			name:    "--migrations-dir over migration.dir",
 			config:  sourceProjectConfig,
-			args:    []string{"--dir", "elsewhere"},
+			args:    []string{"--migrations-dir", "elsewhere"},
 			wantErr: "migrations directory elsewhere: " + testutils.StatMissingText("elsewhere"),
 		},
 		{

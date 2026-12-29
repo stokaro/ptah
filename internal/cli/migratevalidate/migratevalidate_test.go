@@ -54,7 +54,7 @@ func migrationsDir(c *qt.C) string {
 func TestValidate_CleanDirectoryExitsZero(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := execute("--dir", migrationsDir(c))
+	stdout, stderr, err := execute("--migrations-dir", migrationsDir(c))
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Equals, "OK: migrations directory matches ptah.sum\n")
 	c.Assert(stderr, qt.Equals, "")
@@ -69,7 +69,7 @@ func TestValidate_AutoReadsAtlasSum(t *testing.T) {
 	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 
-	stdout, _, err := execute("--dir", dir)
+	stdout, _, err := execute("--migrations-dir", dir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "OK: migrations directory matches atlas.sum")
 }
@@ -82,7 +82,7 @@ func TestValidate_EditedMigrationExitsOneWithDiff(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"),
 		[]byte("CREATE TABLE t (id BIGINT);\n"), 0o600), qt.IsNil)
 
-	_, stderr, err := execute("--dir", dir)
+	_, stderr, err := execute("--migrations-dir", dir)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(stderr, qt.Contains, "changed: 0000000001_init.up.sql")
 }
@@ -94,7 +94,7 @@ func TestValidate_MissingSumFileExitsTwo(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"),
 		[]byte("CREATE TABLE t (id INT);\n"), 0o600), qt.IsNil)
 
-	_, stderr, err := execute("--dir", dir)
+	_, stderr, err := execute("--migrations-dir", dir)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(err, qt.ErrorMatches, ".*ptah.sum not found.*")
 	// The actionable guidance must reach the user, not be swallowed.
@@ -104,7 +104,7 @@ func TestValidate_MissingSumFileExitsTwo(t *testing.T) {
 func TestValidate_MissingDirectoryExitsTwo(t *testing.T) {
 	c := qt.New(t)
 
-	_, stderr, err := execute("--dir", filepath.Join(t.TempDir(), "does-not-exist"))
+	_, stderr, err := execute("--migrations-dir", filepath.Join(t.TempDir(), "does-not-exist"))
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	// The message surfaces the directory and the underlying stat error.
 	c.Assert(stderr, qt.Contains, "migrations directory")
@@ -180,7 +180,7 @@ func TestAtlasDirectoryError_NonMatchingErrorsUnchanged(t *testing.T) {
 func TestValidate_PositionalArgExitsTwoWithMessage(t *testing.T) {
 	c := qt.New(t)
 
-	// A stray positional (e.g. the path typed without --dir) is a usage
+	// A stray positional (e.g. the path typed without --migrations-dir) is a usage
 	// error (exit 2 with a message), not a silent exit 1 that would look
 	// like drift.
 	_, stderr, err := execute(migrationsDir(c), "stray")
@@ -197,7 +197,7 @@ func TestValidate_CorruptSumFileExitsTwoNotOne(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "ptah.sum"),
 		[]byte("h1:not-valid-base64!!\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := execute("--dir", dir)
+	stdout, stderr, err := execute("--migrations-dir", dir)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stdout, qt.Equals, "")
 	c.Assert(stderr, qt.Contains, "malformed directory hash line")
@@ -212,7 +212,7 @@ func TestValidate_AtlasMalformedSumMatchesAtlasStreams(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "atlas.sum"),
 		[]byte("h1:tampered\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum mismatch")
 	c.Assert(stdout, qt.Equals, "You have a checksum error in your migration directory.\n"+
@@ -224,7 +224,7 @@ func TestValidate_AtlasCleanDirectoryIsSilent(t *testing.T) {
 	c := qt.New(t)
 	dir := cleanAtlasDirectory(c)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Equals, "")
@@ -237,7 +237,7 @@ func TestValidate_AtlasDevReplayIsSilent(t *testing.T) {
 	devDBPath := filepath.Join(t.TempDir(), "dev.db")
 
 	stdout, stderr, err := executeAtlas(
-		"--dir", dir,
+		"--migrations-dir", dir,
 		"--dir-format", "atlas",
 		"--dev-url", "sqlite://"+devDBPath,
 	)
@@ -251,7 +251,7 @@ func TestValidate_AtlasMissingSumMatchesAtlasStreams(t *testing.T) {
 	c := qt.New(t)
 	dir := atlasDirectoryWithoutSum(c)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum file not found")
@@ -270,7 +270,7 @@ func TestValidate_AtlasIntegrityDriftMatchesAtlasStreams(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(migrationPath, []byte("CREATE TABLE t (id BIGINT);\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum mismatch")
 	c.Assert(stdout, qt.Equals, "You have a checksum error in your migration directory.\n\n"+
@@ -290,7 +290,7 @@ func TestValidate_AtlasAddedMigrationMatchesAtlasStreams(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "2_second.sql"),
 		[]byte("CREATE TABLE u (id INT);\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum mismatch")
 	c.Assert(stdout, qt.Equals, "You have a checksum error in your migration directory.\n\n"+
@@ -311,7 +311,7 @@ func TestValidate_AtlasRemovedMigrationMatchesAtlasStreams(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.Remove(firstMigration), qt.IsNil)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum mismatch")
 	c.Assert(stdout, qt.Equals, "You have a checksum error in your migration directory.\n\n"+
@@ -324,7 +324,7 @@ func TestValidate_AtlasDuplicateSumEntryMatchesAtlasStreams(t *testing.T) {
 	c := qt.New(t)
 	dir := duplicateAtlasSumDirectory(c)
 
-	stdout, stderr, err := executeAtlas("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := executeAtlas("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 	c.Assert(err, qt.ErrorMatches, "checksum mismatch")
 	c.Assert(stdout, qt.Equals, "You have a checksum error in your migration directory.\n"+
@@ -336,7 +336,7 @@ func TestValidate_NativeDuplicateSumEntryExitsTwo(t *testing.T) {
 	c := qt.New(t)
 	dir := duplicateAtlasSumDirectory(c)
 
-	stdout, stderr, err := execute("--dir", dir, "--dir-format", "atlas")
+	stdout, stderr, err := execute("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(err, qt.ErrorMatches, `failed to parse atlas\.sum: duplicate entry for "1_initial\.sql"`)
 	c.Assert(stdout, qt.Equals, "")
@@ -348,7 +348,7 @@ func TestValidate_NativeSuccessStdoutWriteFailure(t *testing.T) {
 	dir := migrationsDir(c)
 	cmd := migratevalidate.NewMigrateValidateCommand()
 	cmd.SetOut(failingWriter{})
-	cmd.SetArgs([]string{"--dir", dir})
+	cmd.SetArgs([]string{"--migrations-dir", dir})
 
 	err := cmd.Execute()
 
@@ -364,7 +364,7 @@ func TestValidate_AtlasChecksumStdoutWriteFailure(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd.SetOut(failingWriter{})
 	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"--dir", dir, "--dir-format", "atlas"})
+	cmd.SetArgs([]string{"--migrations-dir", dir, "--dir-format", "atlas"})
 
 	err := cmd.Execute()
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -380,7 +380,7 @@ func TestValidate_AtlasChecksumStderrWriteFailure(t *testing.T) {
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(failingWriter{})
-	cmd.SetArgs([]string{"--dir", dir, "--dir-format", "atlas"})
+	cmd.SetArgs([]string{"--migrations-dir", dir, "--dir-format", "atlas"})
 
 	err := cmd.Execute()
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -397,7 +397,7 @@ func TestValidate_AtlasMissingSumStdoutWriteFailure(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd.SetOut(failingWriter{})
 	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"--dir", dir, "--dir-format", "atlas"})
+	cmd.SetArgs([]string{"--migrations-dir", dir, "--dir-format", "atlas"})
 
 	err := cmd.Execute()
 
@@ -414,7 +414,7 @@ func TestValidate_AtlasMissingSumStderrWriteFailure(t *testing.T) {
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(failingWriter{})
-	cmd.SetArgs([]string{"--dir", dir, "--dir-format", "atlas"})
+	cmd.SetArgs([]string{"--migrations-dir", dir, "--dir-format", "atlas"})
 
 	err := cmd.Execute()
 

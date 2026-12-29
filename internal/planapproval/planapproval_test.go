@@ -207,3 +207,28 @@ func TestDigestIsTheFileBytes(t *testing.T) {
 	c.Assert(first, qt.Not(qt.Equals), other)
 	c.Assert(first, qt.HasLen, 64)
 }
+
+func TestSignReplacesApprovalAfterEditOrChangeOfReviewer(t *testing.T) {
+	c := qt.New(t)
+	path, alice, aliceList := approvalFixture(c, "alice@example.com")
+	_, bob, bobList := approvalFixture(c, "bob@example.com")
+	c.Assert(planapproval.Sign(c.Context(), path, alice), qt.IsNil)
+
+	plan := append(readPlan(c, path), '\n')
+	c.Assert(os.WriteFile(path, plan, 0o600), qt.IsNil)
+	c.Assert(planapproval.Sign(c.Context(), path, alice), qt.IsNil)
+	options := planapproval.VerifyOptions{PlanPath: path, Plan: plan, AllowedSigners: aliceList}
+	_, err := planapproval.Verify(c.Context(), options)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(planapproval.Sign(c.Context(), path, bob), qt.IsNil)
+	_, err = planapproval.Verify(c.Context(), options)
+	c.Assert(err, qt.IsNotNil)
+	options.AllowedSigners = bobList
+	approval, err := planapproval.Verify(c.Context(), options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(approval.Signer, qt.Equals, "bob@example.com")
+	c.Assert(planapproval.Sign(c.Context(), path, filepath.Join(t.TempDir(), "missing")), qt.IsNotNil)
+	_, err = planapproval.Verify(c.Context(), options)
+	c.Assert(err, qt.IsNil)
+}

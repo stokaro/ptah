@@ -30,21 +30,27 @@ var ErrConfig = errors.New("invalid conformance configuration")
 
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// Check runs the suite and returns its report. It returns an error only for
-// a configuration it cannot run with, which wraps ErrConfig; a provider that
-// fails a check, or does not start at all, is a report with failures. ctx
-// bounds the whole run.
+// Check reports provider failures in the report. An invalid configuration
+// returns an error wrapping ErrConfig. Cancellation returns the completed
+// checks and an error wrapping ctx.Err() after bounded cleanup.
 func Check(ctx context.Context, config Config) (*Report, error) {
 	if err := validateConfig(config); err != nil {
 		return nil, err
 	}
-	r := &run{config: config, timeout: config.CallTimeout, sensitive: sensitiveTexts(config), users: sensitiveUsers(config)}
+	r := &run{done: ctx.Done(), config: config, timeout: config.CallTimeout, sensitive: sensitiveTexts(config), users: sensitiveUsers(config)}
 	if r.timeout == 0 {
 		r.timeout = defaultCallTimeout
 	}
 	r.report = &Report{Suite: suiteName, Contract: provider.ContractString(provider.Contract()), Target: config.Target.kind}
 	defer r.closeAll()
 	r.checkAll(ctx)
+	if err := ctx.Err(); err != nil {
+		interrupted := fmt.Errorf("conformance run interrupted: %w", err)
+		if len(r.cleanupFailures) != 0 {
+			return r.report, errors.Join(interrupted, errors.New(r.redact(joinFailures(r.cleanupFailures))))
+		}
+		return r.report, interrupted
+	}
 	return r.report, nil
 }
 
@@ -100,6 +106,9 @@ func validateConfig(config Config) error {
 	}
 	names = make(map[string]bool)
 	for _, change := range live.Changes {
+		if (change.Apply.Render != nil && len(change.Apply.Units) != 0) || (change.Revert.Render != nil && len(change.Revert.Units) != 0) {
+			return fmt.Errorf("%w: change %s specifies both render and units", ErrConfig, change.Name)
+		}
 		if err := validName(names, "change", change.Name); err != nil {
 			return err
 		}
@@ -126,9 +135,13 @@ func validName(seen map[string]bool, what, name string) error {
 
 // run is one execution of the suite.
 type run struct {
-	config    Config
-	timeout   time.Duration
-	sensitive []string
+	// A canceled check contributes no result. Its cleanup errors still
+	// need to reach the caller through Check's error.
+	cleanupFailures []string
+	done            <-chan struct{}
+	config          Config
+	timeout         time.Duration
+	sensitive       []string
 	// users are the user names of the addresses sensitive holds, after which
 	// a short credential stands as one.
 	users  []string
@@ -191,6 +204,12 @@ func (c *conn) reasons() bool {
 }
 
 func (r *run) add(id string, outcome Status, detail string) {
+	// Interrupted checks can neither prove compliance nor blame a provider.
+	select {
+	case <-r.done:
+		return
+	default:
+	}
 	r.report.Results = append(r.report.Results, Result{ID: id, Status: outcome, Detail: r.redact(detail)})
 }
 
@@ -209,6 +228,9 @@ func (r *run) result(id string, failures []string) {
 // connect starts a link and describes the provider under p. The connection
 // is closed when the run ends.
 func (r *run) connect(ctx context.Context, p profile) (*conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	opened, err := r.config.Target.connect(ctx)
 	if err != nil {
 		return nil, err
@@ -272,6 +294,9 @@ func (r *run) describe(ctx context.Context, opened *link, request *protocol.Desc
 // SDK's client does.
 func invoke[Q, R proto.Message](ctx context.Context, r *run, c *conn, method string, call func(context.Context, Q, ...grpc.CallOption) (R, error), request Q) (R, error) {
 	var zero R
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
 	bounded, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	reply, err := call(bounded, request)
@@ -382,22 +407,24 @@ func unique(list []string) []string {
 
 // checkAll runs every check in report order.
 func (r *run) checkAll(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	if !r.bootstrap(ctx) {
 		for _, check := range Checks()[1:] {
 			r.add(check.ID, NotApplicable, "the provider did not start")
 		}
 		return
 	}
-	r.handshake(ctx)
-	r.descriptionChecks(ctx)
-	r.services(ctx)
-	r.unknownSessions(ctx)
-	r.contextCredential(ctx)
-	r.models()
-	r.migrationFormats(ctx)
-	r.fileUnits(ctx)
-	r.calls(ctx)
-	r.live(ctx)
+	for _, check := range []func(context.Context){
+		r.handshake, r.descriptionChecks, r.services, r.unknownSessions, r.contextCredential,
+		func(context.Context) { r.models() }, r.migrationFormats, r.fileUnits, r.calls, r.live,
+	} {
+		if ctx.Err() != nil {
+			return
+		}
+		check(ctx)
+	}
 	r.mu.Lock()
 	reasons, redaction := unique(r.reasons), unique(r.redaction)
 	r.mu.Unlock()

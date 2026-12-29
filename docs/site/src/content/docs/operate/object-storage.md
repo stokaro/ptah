@@ -49,6 +49,11 @@ is the repository, and the selector is a tag or a manifest digest, as in an
 | `gs://` | None | Application Default Credentials; `STORAGE_EMULATOR_HOST` reaches an emulator |
 | `azureblob://` | `storage_account`, 3 to 24 lowercase letters and digits | `AZURE_STORAGE_CONNECTION_STRING`; else the account from `storage_account` or `AZURE_STORAGE_ACCOUNT` with `AZURE_STORAGE_KEY` or `AZURE_STORAGE_SAS_TOKEN`; else the Azure SDK's default credential chain |
 
+When a reference names `storage_account`, the Azure connection string must
+identify that account. Ptah reads `AccountName` and the account in a
+`BlobEndpoint` host of the form `<account>.blob.<suffix>`. If they disagree
+or neither identifies the account, Ptah stops before writing.
+
 A repository is stored as `<path>/<repository>/blobs/sha256/<digest>` and
 `<path>/<repository>/tags/<tag>`. Nothing else is written, so a bucket policy
 can scope a pipeline to one repository prefix. This is not the layout Atlas
@@ -133,6 +138,10 @@ serves a version the primary does not hold, and never hides a configuration
 error.
 Every layer is checked against its digest, whichever store served it.
 
+With a backup available, Ptah waits up to 30 seconds for a response from
+each store. It shortens this wait when needed to leave time for the other
+stores. A shorter caller deadline or a cancellation stops the whole pull.
+
 A backup is opened only when a pull reaches it, so a backup the machine has no
 credential for does not fail a pull the primary serves. A push opens every
 backup before it writes anything.
@@ -167,7 +176,7 @@ receipt names.
 
 The verbs that read a migration directory, including `migrations up`,
 `migrations status`, `migrations lint` and `migrations rollout`, take a bucket
-reference as `--migrations-dir` or `--dir`. They pull it with the same
+reference as `--migrations-dir`. They pull it with the same
 artifact checks and integrity provenance an `oci://` source gets:
 
 ```bash

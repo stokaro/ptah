@@ -232,7 +232,7 @@ table "users" {
   }
 }
 `,
-			assert: parsesWithUsersTable(),
+			assert: failsWith(`unsupported top-level attribute "env"`),
 		},
 		{
 			name: "env block nested inside a table",

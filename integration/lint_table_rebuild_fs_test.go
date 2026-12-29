@@ -44,7 +44,7 @@ func TestMigrationsLintReadsAGeneratedSQLiteRebuildFS(t *testing.T) {
 		`INSERT INTO "new_items" ("id", "n", "label") SELECT "id", "n", "label" FROM "items";`)
 	c.Assert(string(body), qt.Contains, `ALTER TABLE "new_items" RENAME TO "items";`)
 
-	linted, lintErr := runPtahNativeWithError("migrations", "lint", "--dir", migrations, "--dialect", "sqlite")
+	linted, lintErr := runPtahNativeWithError("migrations", "lint", "--migrations-dir", migrations, "--dialect", "sqlite")
 
 	c.Assert(lintErr, qt.IsNil, qt.Commentf("%s", linted))
 	c.Assert(linted, qt.Contains, "No lint findings.")

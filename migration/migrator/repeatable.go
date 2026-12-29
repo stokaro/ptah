@@ -137,8 +137,7 @@ func (r RepeatableRecord) dirty() bool {
 
 // WithRepeatableMigrations makes the provider load the repeatable migrations
 // of a directory read in the Ptah format, so a migrator over it runs, reports
-// and guards them. Without it, an R__<identity>.sql file is not loaded, and a
-// migrator over the directory behaves as if the file were absent.
+// and guards them. This is the default in the Ptah format.
 //
 // A directory read in the Atlas format holds no repeatable migration under
 // this option: Atlas reads R__<name>.sql as a one-time version, and that
@@ -148,6 +147,18 @@ func (r RepeatableRecord) dirty() bool {
 func WithRepeatableMigrations() FSProviderOption {
 	return func(p *FSMigrationProvider) {
 		p.loadsRepeatables = true
+		p.omitRepeatables = false
+	}
+}
+
+// WithoutRepeatableMigrations loads only versioned migrations for operations
+// such as a repair of a specific version. It also clears an earlier selection
+// of [WithAtlasRepeatableMigrations].
+func WithoutRepeatableMigrations() FSProviderOption {
+	return func(p *FSMigrationProvider) {
+		p.loadsRepeatables = false
+		p.omitRepeatables = true
+		p.atlasRepeatables = false
 	}
 }
 
@@ -167,6 +178,7 @@ func WithRepeatableMigrations() FSProviderOption {
 func WithAtlasRepeatableMigrations() FSProviderOption {
 	return func(p *FSMigrationProvider) {
 		p.loadsRepeatables = true
+		p.omitRepeatables = false
 		p.atlasRepeatables = true
 	}
 }

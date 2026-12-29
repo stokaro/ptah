@@ -37,7 +37,7 @@ const changedSchema = "tables:\n  items:\n    columns:\n      id:\n        type:
 func hashedMigrations(c *qt.C) string {
 	c.Helper()
 	dir := migrationDirectory(c)
-	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "hash", "--dir", dir})
+	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"migrations", "hash", "--migrations-dir", dir})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	return dir
 }
@@ -98,7 +98,7 @@ func TestNativeVerbsReachTheSelectedProvider(t *testing.T) {
 		{"schema diff", []string{"schema", "diff", "--from", "{db}", "--to", "{db}"}, "Schemas are synced"},
 		{"migrations plan", []string{"migrations", "plan", "--db-url", "{db}", "--schema-file", "{changed}"}, `CREATE TABLE "third"`},
 		{"migrations generate", []string{"migrations", "generate", "--db-url", "{db}", "--schema-file", "{changed}", "--migrations-dir", "{out}"}, "Generated migration files"},
-		{"migrations validate", []string{"migrations", "validate", "--dir", "{migrations}", "--dev-url", "docker://fixture/1"}, "OK: migration SQL validated on dev database"},
+		{"migrations validate", []string{"migrations", "validate", "--migrations-dir", "{migrations}", "--dev-url", "docker://fixture/1"}, "OK: migration SQL validated on dev database"},
 		{"migrations test", []string{"migrations", "test", "--dir", "{cases}", "--migrations-dir", "{migrations}", "--db-url", "{scratch}"}, "1 cases, 1 passed"},
 		{"migrations rm", []string{"migrations", "rm", "--db-url", "{db}", "--migrations-dir", "{migrations}", "--version", "0000000001"}, "Removed"},
 	} {
@@ -173,7 +173,7 @@ func TestNativeVerbsReportAMissingProviderForTheEngineTheyName(t *testing.T) {
 		{"schema push", []string{"schema", "push", "--dialect", "duckdb", "--schema-file", "{schema}", "oci://127.0.0.1:1/schema:v1"}},
 		{"migrations plan", []string{"migrations", "plan", "--db-url", duckdb, "--schema-file", "{schema}"}},
 		{"migrations generate", []string{"migrations", "generate", "--db-url", duckdb, "--schema-file", "{schema}", "--migrations-dir", "{out}"}},
-		{"migrations validate", []string{"migrations", "validate", "--dir", "{migrations}", "--dev-url", "docker://duckdb/1"}},
+		{"migrations validate", []string{"migrations", "validate", "--migrations-dir", "{migrations}", "--dev-url", "docker://duckdb/1"}},
 		{"migrations test", []string{"migrations", "test", "--db-url", duckdb, "--dir", "{out}", "--migrations-dir", "{migrations}"}},
 		{"migrations checkpoint", []string{"migrations", "checkpoint", "--shadow-db", duckdb, "--migrations-dir", "{migrations}", "--dry-run"}},
 		{"migrations import", []string{"migrations", "import", "--dialect", "duckdb", "--source-dir", "{out}", "--from", "liquibase"}},

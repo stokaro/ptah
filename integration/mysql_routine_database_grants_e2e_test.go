@@ -138,7 +138,7 @@ func TestMigrationsCheckpointAtlasLayoutReplaysARoutineE2E(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(dir, "20250101000000_base.sql"),
 				[]byte("-- atlas:txmode none\n\n"+routineGrantRoutines), 0o600), qt.IsNil)
 			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
-			hashed := clirun.Run(c, clirun.Ptah, options, "migrations", "hash", "--dir", dir, "--dir-format", "atlas")
+			hashed := clirun.Run(c, clirun.Ptah, options, "migrations", "hash", "--migrations-dir", dir, "--dir-format", "atlas")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 
 			checkpoint := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,

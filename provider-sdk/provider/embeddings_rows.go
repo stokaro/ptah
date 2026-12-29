@@ -214,7 +214,7 @@ func ValidateEmbeddingBatchState(request *protocol.ReadEmbeddingBatchStateReques
 func validateEmbeddingSet(set []*protocol.EmbeddingTargetWrite, spec *protocol.EmbeddingSpec) error {
 	first := set[0]
 	for ordinal, write := range set {
-		if write.GetOrdinal() != uint32(ordinal) { // #nosec G115 -- a set is bounded by MaxEmbeddingRows
+		if int64(write.GetOrdinal()) != int64(ordinal) {
 			return fmt.Errorf("%w: a key's writes are not adjacent and in ordinal order from 0", ErrProtocol)
 		}
 		if write.GetInputHash() != first.GetInputHash() || write.GetVersion() != first.GetVersion() || write.GetKind() != first.GetKind() {

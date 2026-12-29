@@ -66,7 +66,7 @@ func nativeLintTransactionControl(c *qt.C, root string, args ...string) clirun.R
 	c.Helper()
 	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
 		append([]string{
-			"migrations", "lint", "--dir", "migrations", "--dir-format", "atlas", "--dialect", "sqlite", "--latest", "1",
+			"migrations", "lint", "--migrations-dir", "migrations", "--dir-format", "atlas", "--dialect", "sqlite", "--latest", "1",
 		}, args...)...)
 }
 
@@ -182,7 +182,7 @@ func TestMigrateLintTransactionControlE2E_NativeGolangMigrateDirectory(t *testin
 	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
 	database := "sqlite://" + filepath.Join(c.TempDir(), "t.db")
 
-	lint := clirun.Run(c, clirun.Ptah, options, "migrations", "lint", "--dir", "migrations",
+	lint := clirun.Run(c, clirun.Ptah, options, "migrations", "lint", "--migrations-dir", "migrations",
 		"--runner", "golang-migrate", "--dialect", "sqlite", "--fail-on", "any")
 	first := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--migrations-dir", "migrations",
 		"--db-url", database, "--runner", "golang-migrate", "--to-version", "1")

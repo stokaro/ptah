@@ -94,6 +94,22 @@ func TestStore_EnvironmentAnswersFirstAndTheScopeNarrowsIt(t *testing.T) {
 			want:    auth.Credential{Username: "u", Password: "p"},
 		},
 		{
+			name: "Docker Hub alias matches the Docker credential key",
+			env: map[string]string{
+				"PTAH_OCI_USERNAME": "u", "PTAH_OCI_PASSWORD": "p", "PTAH_OCI_REGISTRY": "docker.io",
+			},
+			address: "https://index.docker.io/v1/",
+			want:    auth.Credential{Username: "u", Password: "p"},
+		},
+		{
+			name: "Docker Hub alias excludes other registries",
+			env: map[string]string{
+				"PTAH_OCI_USERNAME": "u", "PTAH_OCI_PASSWORD": "p", "PTAH_OCI_REGISTRY": "docker.io",
+			},
+			address: "another.registry.invalid",
+			want:    auth.EmptyCredential,
+		},
+		{
 			name: "scoped answers for the named host",
 			env: map[string]string{
 				"PTAH_OCI_USERNAME": "u", "PTAH_OCI_PASSWORD": "p",
@@ -389,4 +405,12 @@ func TestEnvironmentAnswersFor_IgnoresWhatTheStoresHold(t *testing.T) {
 			c.Assert(answers, qt.Equals, test.want)
 		})
 	}
+}
+
+func TestStore_RefusesUnknownCredentialStore(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv("PTAH_OCI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	c.Setenv("PTAH_OCI_CREDENTIAL_STORE", "files")
+	_, err := ocicredentials.Store(ocicredentials.Options{})
+	c.Assert(err, qt.ErrorMatches, ".*PTAH_OCI_CREDENTIAL_STORE.*file.*")
 }

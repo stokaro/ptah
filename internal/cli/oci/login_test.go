@@ -2,6 +2,11 @@ package oci_test
 
 import (
 	"bytes"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,4 +104,43 @@ func TestLogin_NeverEchoesTheSecret(t *testing.T) {
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(out, qt.Not(qt.Contains), "hunter2")
 	c.Assert(err.Error(), qt.Not(qt.Contains), "hunter2")
+}
+
+func TestLogin_RejectsUnknownStoreBeforeReadingPassword(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv("PTAH_OCI_CREDENTIAL_STORE", "files")
+	out, err := runOCI(t, "", "login", "registry.invalid", "--username", "u", "--password-stdin")
+	c.Assert(err, qt.ErrorMatches, ".*PTAH_OCI_CREDENTIAL_STORE.*file.*")
+	c.Assert(out, qt.Not(qt.Contains), "Password:")
+}
+
+func TestLogin_UsesRegistryTLSSettings(t *testing.T) {
+	c := qt.New(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	cert := filepath.Join(dir, "ca.pem")
+	c.Assert(os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0o600), qt.IsNil)
+	config := filepath.Join(dir, "config.json")
+	c.Setenv("PTAH_OCI_CONFIG", config)
+	c.Setenv("PTAH_OCI_CREDENTIAL_STORE", "file")
+	c.Setenv("PTAH_OCI_CA_FILE", "")
+	c.Setenv("PTAH_OCI_CLIENT_CERT", "")
+	c.Setenv("PTAH_OCI_CLIENT_KEY", "")
+	login := func() error {
+		_, err := runOCI(t, "p", "login", strings.TrimPrefix(server.URL, "https://"), "--username", "u", "--password-stdin")
+		return err
+	}
+	c.Assert(login(), qt.ErrorMatches, "(?s).*contact the registry.*")
+	c.Setenv("PTAH_OCI_CA_FILE", cert)
+	c.Setenv("PTAH_OCI_CLIENT_CERT", cert)
+	c.Assert(login(), qt.ErrorMatches, ".*PTAH_OCI_CLIENT_KEY.*")
+	_, err := os.Stat(config)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Setenv("PTAH_OCI_CLIENT_CERT", "")
+	c.Assert(login(), qt.IsNil)
+	_, err = os.Stat(config)
+	c.Assert(err, qt.IsNil)
 }

@@ -421,3 +421,30 @@ func TestImportCommand_RefusesATargetWithAChangedMigration(t *testing.T) {
 	_, err = os.Stat(filepath.Join(out, "0000000002_new.up.sql"))
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
 }
+
+func TestImportCommand_FlywaySidecarsControlEachDirection(t *testing.T) {
+	c := qt.New(t)
+	src, out := t.TempDir(), t.TempDir()
+	files := []struct{ source, target, sql string }{
+		{"V2__i.sql", "0000000002_i.up.sql", "CREATE INDEX CONCURRENTLY i ON t (region);"},
+		{"U2__i.sql", "0000000002_i.down.sql", "DROP INDEX CONCURRENTLY i;"},
+		{"R__view.sql", "R__view.sql", "CREATE VIEW v AS SELECT * FROM t;"},
+	}
+	for _, file := range files {
+		path := filepath.Join(src, file.source)
+		c.Assert(os.WriteFile(path, []byte(file.sql+"\n"), 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(path+".conf", []byte("executeInTransaction=false\n"), 0o600), qt.IsNil)
+	}
+	stdout, err := execute("--source-dir", src, "--migrations-dir", out, "--repeatables", "on-change")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stdout))
+	c.Assert(stdout, qt.Not(qt.Contains), "Declined")
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(out, file.target))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", stdout))
+		c.Assert(string(data), qt.Equals, "-- +ptah no_transaction\n"+file.sql+"\n")
+	}
+
+	c.Assert(os.WriteFile(filepath.Join(src, "U2__i.sql.conf"), []byte("shouldExecute=false\n"), 0o600), qt.IsNil)
+	_, err = execute("--source-dir", src, "--migrations-dir", t.TempDir())
+	c.Assert(err, qt.ErrorMatches, ".*U2__i.sql.conf.*shouldExecute.*")
+}

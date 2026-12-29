@@ -71,7 +71,7 @@ func TestNativeLint_WithNoDevDatabase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: directory(c, test.up, test.down)},
-				"migrations", "lint", "--dir", "d", "--dialect", "sqlite",
+				"migrations", "lint", "--migrations-dir", "d", "--dialect", "sqlite",
 			)
 			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", run.Stdout, run.Stderr))
 			c.Assert(run.Stdout, qt.Contains, test.wantLine)
@@ -85,7 +85,7 @@ func TestNativeLint_WithNoDevDatabase(t *testing.T) {
 func TestNativeLint_ACleanRunStaysClean(t *testing.T) {
 	c := qt.New(t)
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: directory(c, parsed, "SELECT 1;\n")},
-		"migrations", "lint", "--dir", "d", "--dialect", "sqlite",
+		"migrations", "lint", "--migrations-dir", "d", "--dialect", "sqlite",
 	)
 	c.Assert(run.ExitCode, qt.Equals, 0)
 	c.Assert(run.Stdout, qt.Contains, "No lint findings.")
@@ -110,7 +110,7 @@ func TestNativeLint_AGateOnUnparsedStatementsIsOptIn(t *testing.T) {
 			project := directory(c, validUnmodeled, "SELECT 1;\n")
 			c.Assert(os.WriteFile(filepath.Join(project, "d", ".ptah-lint.yaml"), []byte(test.policy), 0o600), qt.IsNil)
 
-			args := append([]string{"migrations", "lint", "--dir", "d", "--dialect", "sqlite"}, test.args...)
+			args := append([]string{"migrations", "lint", "--migrations-dir", "d", "--dialect", "sqlite"}, test.args...)
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: project}, args...)
 
 			c.Assert(run.ExitCode, qt.Equals, test.want, qt.Commentf("stdout: %s\nstderr: %s", run.Stdout, run.Stderr))
@@ -148,7 +148,7 @@ func TestNativeLint_WithADevDatabase(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: directory(c, test.up, test.down)},
-				"migrations", "lint", "--dir", "d", "--dialect", "sqlite", "--dev-url", devURL(c),
+				"migrations", "lint", "--migrations-dir", "d", "--dialect", "sqlite", "--dev-url", devURL(c),
 			)
 			c.Assert(run.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout: %s\nstderr: %s", run.Stdout, run.Stderr))
 			c.Assert(run.Stdout, qt.Contains, test.wantStdout)

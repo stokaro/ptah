@@ -170,7 +170,7 @@ func sqlServerMigrationLint(c *qt.C, sql string) clirun.Result {
 	c.Assert(os.WriteFile(filepath.Join(dir, "1_init.up.sql"), []byte(sql), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "1_init.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "lint", "--dir", ".", "--dialect", "sqlserver", "--format", "json",
+		"migrations", "lint", "--migrations-dir", ".", "--dialect", "sqlserver", "--format", "json",
 	)
 }
 

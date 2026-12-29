@@ -119,7 +119,7 @@ func TestMigrationsLintDropOfWhatNeverHeldDataE2E(t *testing.T) {
 			dir := noopDropProject(c, test.change)
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
-				"migrations", "lint", "--dir", "migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1")
+				"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, test.nativeExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			for _, line := range test.nativeStdout {

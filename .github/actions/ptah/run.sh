@@ -82,6 +82,25 @@ if [[ "${INPUT_ALLOW_VALUE_ROUNDING:-false}" == "true" ]]; then
 	common_args+=(--allow-value-rounding)
 fi
 
+# The action and the CLI ship independently. Check the installed binary
+# before generating files. Match flag declarations so --dir-format and
+# examples in the help text cannot select a directory flag.
+lint_dir_flag=""
+if [[ "${INPUT_LINT:-true}" == "true" ]]; then
+	if ! lint_help="$("$ptah_bin" migrations lint --help)"; then
+		echo "Could not read ptah migrations lint --help" >&2
+		exit 2
+	fi
+	if grep -Eq '^[[:space:]]*--migrations-dir[[:space:]]+string([[:space:]]|$)' <<<"$lint_help"; then
+		lint_dir_flag=--migrations-dir
+	elif grep -Eq '^[[:space:]]*--dir[[:space:]]+string([[:space:]]|$)' <<<"$lint_help"; then
+		lint_dir_flag=--dir
+	else
+		echo "ptah migrations lint requires a CLI with --migrations-dir or --dir" >&2
+		exit 2
+	fi
+fi
+
 set +e
 "$ptah_bin" "${common_args[@]}" --report text >"$plan_path" 2>&1
 plan_status="$?"
@@ -128,8 +147,8 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 fi
 
 lint_status="0"
-if [[ "${INPUT_LINT:-true}" == "true" ]]; then
-	lint_args=(migrations lint --dir "${INPUT_MIGRATION_DIR:-migrations}" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
+if [[ -n "$lint_dir_flag" ]]; then
+	lint_args=(migrations lint "$lint_dir_flag" "${INPUT_MIGRATION_DIR:-migrations}" --format json --fail-on "${INPUT_LINT_FAIL_ON:-error}")
 	if [[ -n "${INPUT_DIALECT:-}" ]]; then
 		lint_args+=(--dialect "$INPUT_DIALECT")
 	fi

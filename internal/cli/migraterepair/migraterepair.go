@@ -271,6 +271,8 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		providerOptions = append(providerOptions, migrator.WithAtlasRepeatableMigrations())
 	case target.repeatable != "":
 		providerOptions = append(providerOptions, migrator.WithRepeatableMigrations())
+	default:
+		providerOptions = append(providerOptions, migrator.WithoutRepeatableMigrations())
 	}
 	ctx := cmd.Context()
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)

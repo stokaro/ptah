@@ -55,12 +55,12 @@ func TestMigrationsValidateStopsWhenTheDevLockSessionEndsE2E(t *testing.T) {
 	} {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 	}
-	hashed := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "hash", "--dir", dir)
+	hashed := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "hash", "--migrations-dir", dir)
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	binary := clirun.Build(c, clirun.Ptah)
-	cmd := exec.CommandContext(ctx, binary, "migrations", "validate", "--dir", dir, "--dev-url", devURL)
+	cmd := exec.CommandContext(ctx, binary, "migrations", "validate", "--migrations-dir", dir, "--dev-url", devURL)
 	var stderr syncBuffer
 	cmd.Stderr = &stderr
 	started := time.Now()
@@ -72,7 +72,7 @@ func TestMigrationsValidateStopsWhenTheDevLockSessionEndsE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	waitErr := cmd.Wait()
 	elapsed := time.Since(started)
-	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "validate", "--dir", dir, "--dev-url", devURL)
+	again := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "validate", "--migrations-dir", dir, "--dev-url", devURL)
 
 	exitErr, exited := errors.AsType[*exec.ExitError](waitErr)
 	c.Assert(exited, qt.IsTrue, qt.Commentf("wait: %v\nstderr:\n%s", waitErr, stderr.String()))

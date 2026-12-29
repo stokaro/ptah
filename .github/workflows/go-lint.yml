@@ -362,7 +362,7 @@ jobs:
         run: go test ./internal/cli/lint -run 'TestRunLint_SARIF' -count=1
 
       - name: Generate lint SARIF for code scanning
-        run: go run ./cmd/ptah migrations lint --dir internal/cli/lint/testdata/clean --format sarif --fail-on none > ptah-lint.sarif
+        run: go run ./cmd/ptah migrations lint --migrations-dir internal/cli/lint/testdata/clean --format sarif --fail-on none > ptah-lint.sarif
 
       - name: Upload lint SARIF to code scanning
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -417,6 +417,20 @@ jobs:
           args: --timeout=30m --build-tags=integration,observability
           install-mode: none
           working-directory: examples/orm-loaders/gorm
+
+      - name: Golint (Ent example)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m
+          install-mode: none
+          working-directory: examples/orm-loaders/ent
+
+      - name: Golint (Ent example, tagged contour)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          working-directory: examples/orm-loaders/ent
 
       - name: Golint (minimal provider example)
         uses: golangci/golangci-lint-action@v10.0.0
@@ -686,6 +700,22 @@ jobs:
           install-mode: none
           skip-cache: true
           working-directory: examples/orm-loaders/gorm
+
+      - name: Golint (Ent example)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/orm-loaders/ent
+
+      - name: Golint (Ent example, tagged contour)
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          args: --timeout=30m --build-tags=integration,observability
+          install-mode: none
+          skip-cache: true
+          working-directory: examples/orm-loaders/ent
 
       - name: Golint (minimal provider example)
         uses: golangci/golangci-lint-action@v10.0.0

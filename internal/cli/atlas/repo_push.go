@@ -275,6 +275,7 @@ func pushAtlasSchema(
 	state, err := set.Resolve(ctx, atlassource.ResolveOptions{
 		Runtime: owners, Dialect: dialect, DevURL: options.devURL, Schemas: schemas, DevLockTimeout: options.lockTimeout,
 		SchemaScope: scope, SchemaScopeFlag: scopeFlag, RequestedSchemas: schemas,
+		IgnoreUnknownHCLNames: true, ReportIgnored: cmd.ErrOrStderr(),
 		Vars: variables, SQLTypeNames: sqlschema.EngineTypeNames, DevServerDisposable: disposable,
 		ConnectTimeout: dbcli.DefaultConnectTimeout,
 	})

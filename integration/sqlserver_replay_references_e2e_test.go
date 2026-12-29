@@ -169,7 +169,7 @@ func TestSQLServerReplayRefusesAReadOfAnotherDatabaseUntilTrustedE2E(t *testing.
 	writeSQLServerEscape(c, work, "", "INSERT INTO dbo.items SELECT id + 100 FROM "+name+".dbo.kept;")
 
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()},
-		"migrations", "validate", "--dir", "migrations", "--dev-url", dev)
+		"migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev)
 
 	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(got.Stderr, qt.Matches, `(?s).*sqlserver migration replay rejects cross-database reference "`+regexp.QuoteMeta(name)+
@@ -205,7 +205,7 @@ func TestSQLServerReplayRunsATrustedReferenceToAnotherDatabaseE2E(t *testing.T) 
 			declaredSQLServerExec(c, other, sqlServerReferenceFixture...)
 			writeSQLServerEscape(c, work, "", strings.ReplaceAll(test.statement, "{other}", name))
 
-			runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
+			runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
 
 			c.Assert(readSQLServerReferencedDatabase(c, devDB, name), qt.DeepEquals, test.want)
 		})
@@ -314,7 +314,7 @@ func TestSQLServerReplayRunsATrustedWriteThroughADatabaseNamedWithAnAtE2E(t *tes
 			at := sqlServerDatabaseNamedWithAnAt(c, devDB, dev)
 			writeSQLServerEscape(c, work, "", strings.ReplaceAll(write.statement, "{at}", at))
 
-			runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
+			runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev, "--trust-replay-sql")
 
 			c.Assert(sqlServerStrings(c, devDB, "SELECT CAST(id AS nvarchar(20)) FROM ["+at+"].dbo.kept ORDER BY id"), qt.DeepEquals,
 				[]string{"1", "2"})
@@ -388,14 +388,14 @@ func TestSQLServerReplayRefusesAWriteIntoADatabaseTheLoginCannotListE2E(t *testi
 	writeSQLServerEscape(c, work, "", "INSERT INTO "+name+".dbo.kept VALUES (2);")
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()},
-		"migrations", "validate", "--dir", "migrations", "--dev-url", asLogin)
+		"migrations", "validate", "--migrations-dir", "migrations", "--dev-url", asLogin)
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Matches, `(?s).*sqlserver migration replay rejects cross-database reference "`+regexp.QuoteMeta(name)+
 		`\.dbo\.kept" because .*`)
 	c.Assert(sqlServerStrings(c, otherDB, "SELECT CAST(id AS nvarchar(20)) FROM dbo.kept ORDER BY id"), qt.DeepEquals, []string{"1"})
 
-	runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", asLogin, "--trust-replay-sql")
+	runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", asLogin, "--trust-replay-sql")
 
 	c.Assert(sqlServerStrings(c, otherDB, "SELECT CAST(id AS nvarchar(20)) FROM dbo.kept ORDER BY id"), qt.DeepEquals, []string{"1", "2"})
 }
@@ -425,7 +425,7 @@ func TestSQLServerReplayRunsADBCCOnATableOfTheDevDatabaseE2E(t *testing.T) {
 	shadow, _ := declaredSQLServerDatabase(c)
 	writeSQLServerEscape(c, work, "", sqlServerLocalDBCC)
 
-	runSQLServerRename(c, work, "migrations", "validate", "--dir", "migrations", "--dev-url", dev)
+	runSQLServerRename(c, work, "migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev)
 	runSQLServerRename(c, work, "migrations", "up", "--db-url", target, "--migrations-dir", "migrations")
 	runSQLServerRename(c, work, "migrations", "generate", "--db-url", target, "--migrations-dir", "migrations",
 		"--schema-file", "desired.sql", "--shadow-db", shadow, "--name", "more")

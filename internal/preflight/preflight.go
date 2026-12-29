@@ -377,7 +377,7 @@ func hookError(direction Direction, name string, err error, output string) error
 
 func webhookError(direction Direction, err error) error {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
-		redactedURL := redactSecretURL(urlErr.URL)
+		redactedURL := webhookOrigin(urlErr.URL)
 		cause := urlErr.Err
 		for {
 			nested, ok := cause.(*url.Error)
@@ -385,7 +385,7 @@ func webhookError(direction Direction, err error) error {
 				break
 			}
 			if nested.URL != "" {
-				redactedURL = redactSecretURL(nested.URL)
+				redactedURL = webhookOrigin(nested.URL)
 			}
 			cause = nested.Err
 		}
@@ -410,18 +410,12 @@ func sanitizeHookOutput(output string, opts Options) string {
 	return secretmask.Mask(output, dburldisplay.Secrets(opts.DatabaseURL), dburldisplay.Users(opts.DatabaseURL), "redacted")
 }
 
-func redactSecretURL(rawURL string) string {
+func webhookOrigin(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return dburldisplay.Format(rawURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "redacted"
 	}
-	if parsed.User != nil {
-		if _, ok := parsed.User.Password(); ok {
-			parsed.User = url.User(parsed.User.Username())
-		}
-	}
-	parsed.RawQuery = redactSecretQuery(parsed.Query()).Encode()
-	return parsed.String()
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host}).String()
 }
 
 func stripSecretURLQuery(rawURL string) string {

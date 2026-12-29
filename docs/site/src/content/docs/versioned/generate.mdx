@@ -474,8 +474,8 @@ Generation does not update the integrity file; sealing the directory is an
 explicit step so the hash always reflects what you reviewed:
 
 ```console
-ptah migrations hash --dir ./migrations
-ptah migrations validate --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -568,16 +568,26 @@ ptah migrations generate \
   --name add_posts
 ```
 
-`--db-url` is rejected in replay mode — the migration directory is the source
-of truth for the current state. `--dir-format` selects the replayed
-directory's layout (`auto`, `ptah`, or `atlas`), and `--qualifier` prefixes
-every object in the generated statements with a custom schema qualifier for
-single-schema plans on dialects with schema-qualified names.
+In replay mode `--dev-url` defaults to the project’s `dev` URL. For a
+separate shadow check, supply `--shadow-db` with a different database.
+Without `--replay`, `dev` supplies the default shadow database.
+
+An explicit `--db-url` conflicts with `--replay`. Without `--replay`,
+`--dev-url` and `--dir-format` are invalid. Environment variables for
+flags outside the selected mode have no effect.
+
+`generate` can compare a schema against an Atlas directory with `--replay`.
+If the schemas match, it reports that no files were generated. If the plan
+needs files, `generate` refuses to append Ptah pairs to an Atlas directory.
+
+`--qualifier` prefixes every object
+in the generated statements with a custom schema qualifier for single-schema
+plans on dialects with schema-qualified names.
 
 Replay mode uses the same integrity boundary as shadow verification: one
 captured snapshot is checked, replayed, and retained as the publication
 precondition. This prevents a file changed after replay from being folded into
-the newly generated `ptah.sum` or `atlas.sum` as if the changed bytes had
+the newly generated `ptah.sum` as if the changed bytes had
 produced the plan. Under the migration-directory lock, Ptah first recovers an
 interrupted prior publication and only then captures and authorizes the state
 that will be replayed. A recoverable journal therefore cannot leave temporary
@@ -585,7 +595,12 @@ files that make the pre-replay integrity check fail forever.
 
 ## Write a migration by hand
 
-`create` scaffolds an empty pair for you to fill in. This is a first-class
+`create` follows the layout it detects with `--dir-format auto`. In an
+Atlas directory it writes a single `.sql` file and updates `atlas.sum`,
+including after `--edit`. An explicit `--editor` requires `--edit`.
+Ptah reads `PTAH_EDITOR` only for an edit.
+
+In a new or Ptah directory, `create` writes an empty pair for you to fill in. This is a first-class
 origin rather than a fallback: a project that describes no desired schema uses
 it for every change, and a project that does still reaches for it whenever the
 change is one a schema difference cannot express — a data backfill, an index

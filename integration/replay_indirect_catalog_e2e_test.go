@@ -277,7 +277,7 @@ func TestReplayIndirectCatalogE2E_HappyPath(t *testing.T) {
 			h, dev := newPgDumpHistory(c, test.engine)
 			writePgDumpMigration(c, h, 1, "indirect", test.body, "DROP SCHEMA app CASCADE;\n")
 
-			got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+			got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 
 			c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 			c.Assert(pgDumpQuery[int](c, dev, "SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname = 'app'"), qt.Equals, 0)
@@ -301,7 +301,7 @@ func TestReplayCreationPathE2E_HappyPath(t *testing.T) {
 				"DROP OPERATOR app.||| (int, int);\n",
 				"DROP SCHEMA app CASCADE;\n")
 
-			got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", withSearchPath(c, dev, "public,pg_catalog"))
+			got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", withSearchPath(c, dev, "public,pg_catalog"))
 
 			c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 			c.Assert(pgDumpQuery[int](c, dev, createdInCatalogObjects), qt.Equals, 0)

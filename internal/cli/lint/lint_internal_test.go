@@ -51,7 +51,7 @@ func TestPrepareReportOptions_CapturesLocalDirectoryBeforeBuild(t *testing.T) {
 	// The command's context carries the run's provider selection; this run
 	// selects none, as an invocation with no provider configuration does.
 	cmd.SetContext(t.Context())
-	c.Assert(cmd.Flags().Set("dir", dir), qt.IsNil)
+	c.Assert(cmd.Flags().Set("migrations-dir", dir), qt.IsNil)
 
 	got, provenance, err := prepareReportOptions(
 		cmd,
@@ -100,7 +100,7 @@ func TestPrepareReportOptions_ExplicitDirWinsPresentEmptyConfig(t *testing.T) {
 	cfg, err := projectconfig.ParsePtah([]byte("migration:\n  dir: \"\"\n"), "ptah.yaml", "")
 	c.Assert(err, qt.IsNil)
 	cmd := NewLintCommand()
-	c.Assert(cmd.Flags().Set("dir", "oci://"), qt.IsNil)
+	c.Assert(cmd.Flags().Set("migrations-dir", "oci://"), qt.IsNil)
 
 	got, provenance, err := prepareReportOptions(
 		cmd,

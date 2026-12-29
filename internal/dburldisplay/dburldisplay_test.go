@@ -1288,3 +1288,17 @@ func TestUsers(t *testing.T) {
 		})
 	}
 }
+
+func TestSlashPasswordsAreHiddenInAddressesAndErrors(t *testing.T) {
+	for _, prefix := range []string{"oracle://", ""} {
+		t.Run(prefix+"slash", func(t *testing.T) {
+			c := qt.New(t)
+			raw := prefix + "scott/test-pass@localhost:1521/db"
+			c.Assert(dburldisplay.Format(raw), qt.Equals, prefix+"scott/***@localhost:1521/db")
+			cause := errors.New("connection failed with test-pass")
+			masked := dburldisplay.RedactError(raw, cause)
+			c.Assert(masked.Error(), qt.Equals, "connection failed with ***")
+			c.Assert(masked, qt.ErrorIs, cause)
+		})
+	}
+}

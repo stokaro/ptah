@@ -486,6 +486,9 @@ type UnsupportedSchemeError struct {
 }
 
 func (e *UnsupportedSchemeError) Error() string {
+	if e.Scheme == "ent" {
+		return `unsupported desired-state URL scheme "ent": use data.external_schema with the Go loader in examples/orm-loaders/ent`
+	}
 	return fmt.Sprintf(
 		"unsupported desired-state URL scheme %q: supported sources are local schema files,"+
 			" migration directories, database URLs, and env:// references",

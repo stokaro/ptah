@@ -12,7 +12,6 @@ import (
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	gitssh "github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/knownhosts"
 
 	"ptah.run/internal/asciihost"
 )
@@ -150,7 +149,7 @@ func dialSSH(reference Reference, credentials Credentials, trust Trust) (transpo
 	if len(credentials.SSHKey) == 0 {
 		return nil, nil, fmt.Errorf("%w: %s needs a key; name its file in %s", ErrReference, reference.Raw, SSHKeyFileEnv)
 	}
-	hostKeys, err := knownhosts.New(trust.KnownHostsFile)
+	hostKeys, err := gitssh.NewKnownHostsDb(trust.KnownHostsFile)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the known hosts file: %w", err)
 	}
@@ -165,6 +164,8 @@ func dialSSH(reference Reference, credentials Credentials, trust Trust) (transpo
 		}
 		return nil, nil, fmt.Errorf("read the key in %s: %w", SSHKeyFileEnv, err)
 	}
-	auth.HostKeyCallback = hostKeys
-	return gitssh.NewClient(nil), auth, nil
+	address := sshAddress(reference)
+	auth.HostKeyCallback = hostKeys.HostKeyCallback()
+	auth.HostKeyAlgorithms = hostKeys.HostKeyAlgorithms(address)
+	return &sshTransport{Transport: gitssh.NewClient(nil), address: address}, auth, nil
 }

@@ -233,7 +233,7 @@ func TestMigrationsLintIdentifierCollisionAgreesWithApplyE2E(t *testing.T) {
 			dir := identifierMigrations(c, test.second)
 			target, _ := scratchReplayDatabase(c)
 
-			lintCode, lintOut, _ := runAsOneRun(c, nativeTree, "migrations", "lint", "--dir", dir, "--dir-format", "ptah",
+			lintCode, lintOut, _ := runAsOneRun(c, nativeTree, "migrations", "lint", "--migrations-dir", dir, "--dir-format", "ptah",
 				"--dialect", "postgres", "--format", "json")
 			upCode, upOut, upErr := runAsOneRun(c, nativeTree, "migrations", "up", "--migrations-dir", dir, "--dir-format", "ptah", "--db-url", target)
 

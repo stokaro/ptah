@@ -276,7 +276,7 @@ func mysql() descriptor.Dialect {
 			DockerDrivers: []string{"mysql"},
 			ChangeWords:   descriptor.MySQLDriverChangeWords,
 			CheckSpelling: descriptor.DevCheckSpellingUnwrapped,
-			HCL:           mysqlFamilyAtlasHCL(),
+			HCL:           mysqlFamilyAtlasHCL(true),
 		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
@@ -553,8 +553,9 @@ func mysqlFamilyLexical(comments descriptor.ExecutableComments) descriptor.Lexic
 // alone: the attributes the pinned community binary reads from its MySQL
 // driver only. They become the platform properties of the mysql and mariadb
 // targets, where the MySQL owner reads them.
-func mysqlFamilyAtlasHCL() descriptor.AtlasHCL {
+func mysqlFamilyAtlasHCL(checkEnforcement bool) descriptor.AtlasHCL {
 	return descriptor.AtlasHCL{
+		CheckEnforcement: checkEnforcement,
 		TableProperties:  []string{"auto_increment", "charset"},
 		ColumnProperties: []string{"charset", "on_update"},
 		IndexProperties:  []string{"parser"},

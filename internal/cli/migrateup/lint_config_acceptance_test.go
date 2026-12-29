@@ -104,7 +104,7 @@ func assertLintAndMigrateExclusionParity(
 	lintCommand := lintcmd.NewLintCommand()
 	lintCommand.SetOut(&lintStdout)
 	lintCommand.SetErr(&lintStderr)
-	lintCommand.SetArgs([]string{"--dir", migrationsArg})
+	lintCommand.SetArgs([]string{"--migrations-dir", migrationsArg})
 
 	err := lintCommand.Execute()
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", lintStderr.String()))

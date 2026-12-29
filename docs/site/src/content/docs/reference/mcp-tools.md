@@ -34,7 +34,7 @@ The server exposes tools only. It declares no MCP resources or prompts.
 | `validate_schema` | Validate a declared schema for one dialect. |
 | `render_schema` | Render declared schema DDL in dependency order. |
 | `schema_lineage` | Trace projected columns, clause reads, and routine writes. |
-| `search_docs` | Search Ptah documentation and return document and heading evidence. |
+| `search_docs` | Search Ptah documentation and return each match with its document and enclosing headings. |
 | `read_database` | Introspect an operator-configured database target. |
 | `inference_plan` | Plan an embedding-generation change and report outbound text. |
 | `inference_status` | Report generation progress and cutover blockers. |
@@ -110,6 +110,13 @@ The outcome of a write may be unknown. Inspect the files before retrying.
 | --- | --- | --- |
 | `artifact` | string | Required: `migrations`, `schema`, or `tests`. |
 | `path` | string | A file inside the configured directory; omit to list it. |
+
+In contract `2026-12-28`, `entries` appears only in a directory listing.
+A file response includes the path, content, content digest, artifact digest
+and notice. The 1 MiB file limit applies to agent content reads and writes.
+A listing includes larger files. If a listing fails, `describe_session`
+returns `listing_error` for that class. Ignore its count and digest.
+The other classes, permissions and database targets remain available.
 
 `preview_patch` accepts:
 

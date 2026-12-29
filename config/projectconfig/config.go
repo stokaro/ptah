@@ -889,13 +889,18 @@ type MigrationConfig struct {
 	ConnectTimeout       string
 	MigrationLockTimeout string
 	MigrationLockName    string
-	ExecOrder            string
-	TxMode               string
-	PreUpHook            string
-	PreDownHook          string
-	PostgresDumpTo       string
-	MySQLDumpTo          string
-	Webhook              string
+	// AtlasLockName is the per-target migration.lock_name from atlas.hcl.
+	// Forwarded runs must leave the native migration_lock_name alone.
+	AtlasLockName Value[string]
+	// SkipLock carries the Atlas migration.skip_lock setting for migrate apply.
+	SkipLock       ConfigBool
+	ExecOrder      string
+	TxMode         string
+	PreUpHook      string
+	PreDownHook    string
+	PostgresDumpTo string
+	MySQLDumpTo    string
+	Webhook        string
 	// Baseline is the migration version `migrate apply` marks as already
 	// applied before running the pending ones, the config spelling of its
 	// --baseline flag.
@@ -1757,6 +1762,10 @@ func mergeMigration(
 ) MigrationConfig {
 	result := base
 	result.Log = mergeBool(result.Log, override.Log)
+	result.SkipLock = mergeBool(result.SkipLock, override.SkipLock)
+	if override.AtlasLockName.Present {
+		result.AtlasLockName = override.AtlasLockName
+	}
 	if override.Repo != nil {
 		result.Repo = override.Repo
 	}

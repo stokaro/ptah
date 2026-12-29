@@ -116,7 +116,7 @@ func resolveAtlasLockRequest(cmd *cobra.Command, opts atlasLockOptions) (atlasLo
 	if named && strings.TrimSpace(opts.name) == "" {
 		return atlasLockRequest{}, fmt.Errorf("--%s must not be empty", atlasLockNameFlag)
 	}
-	if named && opts.skip {
+	if (named || opts.name != "") && opts.skip {
 		return atlasLockRequest{}, fmt.Errorf(
 			"--%s and --%s cannot be used together: --%s takes no lock, so there is no lock to name",
 			atlasLockNameFlag, atlasSkipLockFlag, atlasSkipLockFlag,

@@ -113,7 +113,8 @@ removes it afterwards, from the engine's own image, or from the image a
 docker+<driver>:// URL names; it needs a reachable container runtime, and it
 is refused for any other engine.
 When --env is set, the selected atlas.hcl env
-can provide schema.src, dev, migration.dir, exclude, schema.mode,
+can provide schema.src, dev, migration.dir, migration.lock_timeout,
+exclude, schema.mode,
 format.migrate.diff, and supported
 diff policy values.` + atlasMigrateDiffExcludeHelp(policy) + atlasMigrateDiffIncludeHelp(policy),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -502,6 +503,9 @@ func applyAtlasMigrateDiffProjectConfig(
 	opts *atlasMigrateDiffOptions,
 	projectCfg projectconfig.Config,
 ) (bool, atlasschema.DiffPolicy, error) {
+	if err := applyProjectLockTimeout(cmd, projectCfg, &opts.lockTimeout); err != nil {
+		return false, atlasschema.DiffPolicy{}, err
+	}
 	opts.devURL = dbcli.EffectiveString(
 		cmd,
 		"dev-url",

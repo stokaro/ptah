@@ -39,7 +39,7 @@ func TestMigrationsLintRebuiltViewDoesNotReportOldColumnReaderE2E(t *testing.T) 
 		"CREATE VIEW v AS SELECT b FROM t; ALTER TABLE t DROP COLUMN a;")
 
 	stdout, stderr, err := runLintE2EBinary(ctx, binary,
-		"migrations", "lint", "--dir", dir, "--dir-format", "atlas",
+		"migrations", "lint", "--migrations-dir", dir, "--dir-format", "atlas",
 		"--dev-url", replaceDatabaseName(c, dbURL, name), "--latest", "1", "--fail-on", "none")
 	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 	c.Assert(stderr, qt.Not(qt.Contains), "ran without the")
@@ -67,7 +67,7 @@ func TestMigrationsLintReportsColumnsAViewReadsInItsClausesE2E(t *testing.T) {
 	writeLintE2EFile(c, dir, "2.sql", "ALTER TABLE t DROP COLUMN hidden CASCADE;")
 
 	stdout, stderr, err := runLintE2EBinary(ctx, binary,
-		"migrations", "lint", "--dir", dir, "--dir-format", "atlas",
+		"migrations", "lint", "--migrations-dir", dir, "--dir-format", "atlas",
 		"--dev-url", replaceDatabaseName(c, dbURL, name), "--latest", "1", "--fail-on", "none")
 	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout follows\n%s\nstderr follows\n%s", stdout, stderr))
 	c.Assert(stdout, qt.Contains, "dependency/drop-column-in-use")
@@ -94,7 +94,7 @@ func TestMigrationsLintReportsSQLFunctionReadingDroppedColumnE2E(t *testing.T) {
 	writeLintE2EFile(c, dir, "2.sql", "ALTER TABLE users DROP COLUMN email;")
 
 	stdout, stderr, err := runLintE2EBinary(ctx, binary,
-		"migrations", "lint", "--dir", dir, "--dir-format", "atlas",
+		"migrations", "lint", "--migrations-dir", dir, "--dir-format", "atlas",
 		"--dev-url", replaceDatabaseName(c, dbURL, name), "--trust-replay-sql", "--latest", "1", "--fail-on", "none")
 	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout follows\n%s\nstderr follows\n%s", stdout, stderr))
 	c.Assert(stdout, qt.Contains, "dependency/drop-column-in-use")

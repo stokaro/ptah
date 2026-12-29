@@ -78,8 +78,8 @@ verify_generated_source() {
 		diff -u "$work_dir/baseline.json" "$generated" >&2 || true
 		exit 1
 	fi
-	"$ptah_bin" migrations hash --dir "$migrations" >/dev/null
-	"$ptah_bin" migrations validate --dir "$migrations" >/dev/null
+	"$ptah_bin" migrations hash --migrations-dir "$migrations" >/dev/null
+	"$ptah_bin" migrations validate --migrations-dir "$migrations" >/dev/null
 }
 
 verify_generated_source sql "$repo_root" --schema-file "$fixture/schema.sql"
@@ -117,7 +117,7 @@ adopt_source() {
 		--db-url "sqlite://$empty" \
 		--migrations-dir "$migrations" \
 		--name init >/dev/null
-	"$ptah_bin" migrations hash --dir "$migrations" >/dev/null
+	"$ptah_bin" migrations hash --migrations-dir "$migrations" >/dev/null
 	"$ptah_bin" migrations baseline \
 		--db-url "sqlite://$target" \
 		--migrations-dir "$migrations" \
@@ -139,7 +139,7 @@ adopt_source() {
 		--db-url "sqlite://$target" \
 		--migrations-dir "$migrations" \
 		--name add_published_at >/dev/null
-	"$ptah_bin" migrations hash --dir "$migrations" >/dev/null
+	"$ptah_bin" migrations hash --migrations-dir "$migrations" >/dev/null
 	"$ptah_bin" migrations up \
 		--db-url "sqlite://$target" \
 		--migrations-dir "$migrations" \

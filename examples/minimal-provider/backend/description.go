@@ -27,8 +27,8 @@ const (
 
 // Description is what the provider tells Ptah when Ptah starts it: who it
 // is, the engine it serves and the services it offers. Ptah starts a
-// provider only when it offers inspection, rendering, execution and SQL
-// analysis.
+// provider only when it offers inspection, rendering and execution.
+// This provider also offers SQL analysis.
 func Description() *protocol.Description {
 	return &protocol.Description{
 		Revision:         provider.Revision,

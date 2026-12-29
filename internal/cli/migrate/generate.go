@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/checkscan"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -35,6 +36,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/migrateops"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
@@ -300,7 +302,7 @@ func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisi
 // validateGenerateReplayMode rejects the target database URL in --replay mode,
 // so the two current-state sources can never silently mix.
 func validateGenerateReplayMode(cmd *cobra.Command) error {
-	if cmd.Flags().Changed(generateDBURLFlag) {
+	if cmdflags.SetOnCommandLine(cmd.Flags(), generateDBURLFlag) {
 		return fmt.Errorf("--%s cannot be combined with --%s: the current state is derived by replaying the migration directory on --%s",
 			generateDBURLFlag, generateReplayFlag, generateDevURLFlag)
 	}
@@ -311,7 +313,7 @@ func validateGenerateReplayMode(cmd *cobra.Command) error {
 // mode.
 func validateGenerateIntrospectMode(cmd *cobra.Command) error {
 	for _, flag := range []string{generateDevURLFlag, generateDirFormatFlag, "atlas-env"} {
-		if cmd.Flags().Changed(flag) {
+		if cmdflags.SetOnCommandLine(cmd.Flags(), flag) {
 			return fmt.Errorf("--%s requires --%s", flag, generateReplayFlag)
 		}
 	}
@@ -448,22 +450,17 @@ type generateReplayOptions struct {
 	loadShadowDesired func(dialect, plannedURL string) (*schemamodel.Database, error)
 }
 
-// generateAgainstTarget plans and writes the next migration from the target
-// database, reading the desired schema in the dialect the target reports.
-//
-// Only the connect is bounded by connectTimeout; the command context governs
-// the rest. A connect context handed to GenerateMigration put a 10s deadline
-// on planning, rendering and publication, which on a slow runner expired
-// during publication and reported `error creating migration files: context
-// deadline exceeded` (stokaro/ptah#1749).
-func generateAgainstTarget(
+// planAgainstTarget reads the desired schema in the target database's dialect.
+// Only the connection uses connectTimeout. Planning and publication use the
+// command context because either can take longer than the connection budget.
+func planAgainstTarget(
 	ctx context.Context,
 	generateOpts generator.GenerateMigrationOptions,
 	targetURL string,
 	connectTimeout time.Duration,
 	loadDesired func(dialect, databaseURL string) (*schemamodel.Database, error),
 	loadShadowDesired func(dialect, plannedURL string) (*schemamodel.Database, error),
-) (*generator.MigrationFiles, error) {
+) (*generator.MigrationPlan, error) {
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, targetURL)
 	cancelConnect()
@@ -480,7 +477,7 @@ func generateAgainstTarget(
 		return nil, err
 	}
 	generateOpts.DBConn = conn
-	return generator.GenerateMigration(ctx, generateOpts)
+	return generator.PlanMigration(ctx, generateOpts)
 }
 
 // planGeneratedMigrationByReplay derives the current state by replaying the
@@ -666,6 +663,17 @@ func refuseDestructive(checkFlag, allowFlag string, destructive *generator.Destr
 		"rerun with --%s after review: %s", checkFlag, allowFlag, destructive.Summary())
 }
 
+func resolveGenerateOutputDir(migrationsDir string, projectCfg projectconfig.Config) (string, error) {
+	if migrationsDir == "" {
+		return "", dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
+	}
+	migrationsDir, err := pathguard.ResolveCLIPath(migrationsDir)
+	if err != nil {
+		return "", fmt.Errorf("invalid migrations directory: %w", err)
+	}
+	return migrationsDir, nil
+}
+
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {
@@ -737,7 +745,13 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
+	if replay {
+		dbURL = ""
+		devURL = dbcli.EffectiveString(cmd, generateDevURLFlag, devURL, projectCfg.StringValue(projectconfig.StringDevURL))
+	} else {
+		devURL = ""
+		shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
+	}
 	revisionTables, err := revisionTables(cmd, projectCfg)
 	if err != nil {
 		return err
@@ -836,12 +850,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	if migrationsDir == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
-	}
-	migrationsDir, err = pathguard.ResolveCLIPath(migrationsDir)
+	migrationsDir, err = resolveGenerateOutputDir(migrationsDir, projectCfg)
 	if err != nil {
-		return fmt.Errorf("invalid migrations directory: %w", err)
+		return err
 	}
 	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
 	if err != nil {
@@ -898,10 +909,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err := outcome.follow(&generateOpts); err != nil {
 		return err
 	}
-	var files *generator.MigrationFiles
+	var plan *generator.MigrationPlan
 	if replay {
 		outcome.current = "the replayed migration directory"
-		var plan *generator.MigrationPlan
 		plan, err = planGeneratedMigrationByReplay(cmd, generateOpts, generateReplayOptions{
 			atlasEnv:          atlasEnv,
 			migrationsDir:     migrationsDir,
@@ -912,20 +922,29 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 			loadDesired:       loadDesired,
 			loadShadowDesired: loadShadowDesired,
 		})
-		// Planning can succeed and the surrounding replay still fail, which
-		// leaves a plan nobody will publish. It holds the migration directory
-		// open until it is closed, so release it here rather than at the next
-		// garbage collection; closing a published plan is a no-op.
-		if plan != nil {
-			defer plan.Close()
-		}
-		if err == nil && plan != nil {
-			files, err = plan.WriteFilesContext(cmd.Context())
-		}
 	} else {
-		files, err = generateAgainstTarget(cmd.Context(), generateOpts, targetURL, connectTimeout, loadDesired, loadShadowDesired)
+		plan, err = planAgainstTarget(cmd.Context(), generateOpts, targetURL, connectTimeout, loadDesired, loadShadowDesired)
+	}
+	// A replay can fail during cleanup even if it produced a plan. Always
+	// release the directory handle, including on a layout refusal.
+	if plan != nil {
+		defer plan.Close()
+	}
+	var files *generator.MigrationFiles
+	if err == nil && plan != nil {
+		files, err = publishGeneratedPlan(cmd.Context(), migrationsDir, plan)
 	}
 	return outcome.report(cmd, targetURL, name, files, dbcli.NameEmptySelection(err, scope.includeSource))
+}
+
+// A no-op comparison can read either layout. Only publication needs a
+// directory that accepts Ptah pairs. WriteFilesContext rechecks the planned
+// directory contents under the lock before writing.
+func publishGeneratedPlan(ctx context.Context, dir string, plan *generator.MigrationPlan) (*generator.MigrationFiles, error) {
+	if _, err := migrateops.AppendFormat(dir, migrationfile.DirFormatPtah); err != nil {
+		return nil, err
+	}
+	return plan.WriteFilesContext(ctx)
 }
 
 func generateMigrationName(cmd *cobra.Command) (string, error) {

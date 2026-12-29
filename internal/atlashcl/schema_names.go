@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/internal/hcldiag"
 	"ptah.run/internal/pgtypename"
@@ -30,6 +32,9 @@ import (
 // attribute, the document would place every object in a schema called tenant,
 // and an apply would drop the tables of the real one.
 type SchemaNames struct {
+	// Bindings stay inside one document. Borrow shares schema labels only.
+	bindings map[string]cty.Value
+
 	blocks map[string]SchemaBlock
 	// borrowed are the blocks of other documents of the same run, by a label
 	// that blocks does not hold. A label those documents give two names holds
@@ -96,7 +101,7 @@ func (n *SchemaNames) Borrow(other SchemaNames) {
 
 // Clone returns a copy that n and the caller can change apart from each other.
 func (n SchemaNames) Clone() SchemaNames {
-	return SchemaNames{blocks: maps.Clone(n.blocks), borrowed: maps.Clone(n.borrowed), enums: slices.Clone(n.enums)}
+	return SchemaNames{bindings: n.bindings, blocks: maps.Clone(n.blocks), borrowed: maps.Clone(n.borrowed), enums: slices.Clone(n.enums)}
 }
 
 // of returns the schema label stands for, and an error when the documents of
@@ -142,7 +147,7 @@ func ReadSchemaNames(ctx context.Context, data []byte, filename string, opts Opt
 		return SchemaNames{}, err
 	}
 	p := parser{requestCtx: ctx, src: data, filename: filename, sourceDir: filepath.Dir(filename)}
-	if p.ctx, err = newEvalContext(body, opts.Vars, opts.VarValues, opts.ProjectVars, p.printLine); err != nil {
+	if p.ctx, err = newEvalContext(body, opts, p.printLine); err != nil {
 		return SchemaNames{}, err
 	}
 	if err := p.readSchemaNames(body); err != nil {
@@ -260,4 +265,50 @@ func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
 	}
 	keepDocumentText(body, data)
 	return body, nil
+}
+
+// ReadDocumentNames collects the shared declarations before resolving any
+// schema names. Each body keeps its own source bytes and file positions.
+func ReadDocumentNames(ctx context.Context, files []string, opts Options) (SchemaNames, error) {
+	type part struct {
+		body *hclsyntax.Body
+		file string
+		src  []byte
+	}
+	var parts []part
+	var combined hclsyntax.Body
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return SchemaNames{}, err
+		}
+		// The full read reports file and syntax errors in order.
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		body, err := parseDocumentBody(data, file)
+		if err != nil {
+			continue
+		}
+		parts = append(parts, part{body, file, data})
+		combined.Blocks = append(combined.Blocks, body.Blocks...)
+	}
+	if len(parts) == 0 {
+		return SchemaNames{}, nil
+	}
+	eval, err := newEvalContext(&combined, opts, func(string) {})
+	if err != nil {
+		return SchemaNames{}, err
+	}
+	names := SchemaNames{bindings: eval.Variables}
+	for _, item := range parts {
+		p := parser{requestCtx: ctx, src: item.src, filename: item.file, sourceDir: filepath.Dir(item.file), ctx: eval}
+		if err := p.readSchemaNames(item.body); err != nil {
+			continue
+		}
+		if err := names.Merge(p.schemaNames); err != nil {
+			return SchemaNames{}, err
+		}
+	}
+	return names, nil
 }

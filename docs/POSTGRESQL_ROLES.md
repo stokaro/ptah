@@ -33,7 +33,11 @@ The following attributes are supported for PostgreSQL roles:
 ### Optional Attributes
 
 - `login`: Whether the role can login (default: `false`)
-- `password`: Encrypted password for the role (optional)
+- `password` specifies the login credential. See [Role passwords](site/src/content/docs/databases/postgresql.md#role-passwords).
+- `dialects` limits the declaration to the named dialects.
+- `member_of` lists the roles to join. An explicit list can revoke omitted
+  memberships in other declared roles. Omit the attribute to keep existing
+  memberships. See [Role memberships](site/src/content/docs/databases/postgresql.md#role-memberships).
 - `superuser`: Whether the role has superuser privileges (default: `false`)
 - `createdb` or `create_db`: Whether the role can create databases (default: `false`)
 - `createrole` or `create_role`: Whether the role can create other roles (default: `false`)
@@ -76,11 +80,15 @@ type AccessControl struct{}
 - `on_table`: Target table for table privileges
 - `on_schema`: Target schema for schema privileges such as `USAGE`
 - `on_sequence`: Target sequence for sequence privileges (`USAGE`, `SELECT`, `UPDATE`)
-- `with_option`: Whether to emit `WITH GRANT OPTION` (default: `false`); a
+- `on_function` selects a function by signature, such as `purge(uuid)`.
+- `on_procedure` selects a procedure by signature, such as `archive(uuid)`.
+- `columns` limits a table grant to a comma-separated list of columns.
+- `dialects` limits the grant to the named dialects.
+- `with_option` or `grant_option` emits `WITH GRANT OPTION` (default `false`). A
   bare `with_option` means `true`
 - `comment`: Optional comment describing the grant
 
-`on_table`, `on_schema`, and `on_sequence` are mutually exclusive. Table grants are compared at the individual privilege level, so `privilege="SELECT,INSERT"` round-trips with PostgreSQL introspection, which reports one row per privilege.
+Choose one target per grant. Table grants are compared at the individual privilege level, so `privilege="SELECT,INSERT"` round-trips with PostgreSQL introspection, which reports one row per privilege.
 
 ### Sequence grants
 
@@ -94,7 +102,7 @@ type OrderNumberSeq struct{}
 type AccessControl struct{}
 ```
 
-This renders `GRANT USAGE, SELECT ON SEQUENCE order_number_seq TO app_writer;`.
+This renders `GRANT USAGE, SELECT ON SEQUENCE "order_number_seq" TO "app_writer";`.
 
 `ptah introspect` describes a grant on a standalone sequence with `on_sequence` as well, so the package it writes compares equal to the database it was read from.
 
@@ -139,8 +147,8 @@ Ptah generates appropriate PostgreSQL SQL statements for role management:
 ### CREATE ROLE Statements
 
 ```sql
-CREATE ROLE app_user WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION;
-COMMENT ON ROLE app_user IS 'Application user role';
+CREATE ROLE "app_user" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOREPLICATION;
+COMMENT ON ROLE "app_user" IS 'Application user role';
 ```
 
 PostgreSQL has no `CREATE ROLE IF NOT EXISTS`. Applying generated SQL to a
@@ -210,13 +218,13 @@ When role attributes change between migrations, Ptah generates ALTER ROLE statem
 
 ```sql
 -- Enable database creation for existing role
-ALTER ROLE service_user CREATEDB;
+ALTER ROLE "service_user" CREATEDB;
 
 -- Change login capability
-ALTER ROLE api_user NOLOGIN;
+ALTER ROLE "api_user" NOLOGIN;
 
 -- Update password: the statement names the variable it is read from
-ALTER ROLE app_user PASSWORD $PTAH_SECRET_PASSWORD_APP_USER;
+ALTER ROLE "app_user" PASSWORD $PTAH_SECRET_PASSWORD_APP_USER;
 ```
 
 ### Role Settings
@@ -257,11 +265,11 @@ has the details.
 When grants are added or removed for managed roles, Ptah generates `GRANT` and `REVOKE` statements:
 
 ```sql
-GRANT USAGE ON SCHEMA public TO app_reader;
-GRANT SELECT ON TABLE users TO app_reader;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE users TO app_writer;
+GRANT USAGE ON SCHEMA "public" TO "app_reader";
+GRANT SELECT ON TABLE "users" TO "app_reader";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "users" TO "app_writer";
 
-REVOKE DELETE ON TABLE users FROM app_writer;
+REVOKE DELETE ON TABLE "users" FROM "app_writer";
 ```
 
 For a live PostgreSQL plan, Ptah refuses to revoke a privilege or grant option
@@ -412,7 +420,9 @@ docker compose --profile test run --rm ptah-tester --scenarios=dynamic_roles_cro
 
 ### Common Issues
 
-1. **Role already exists**: Ptah handles existing roles gracefully during migrations
+1. **Role already exists**. A live comparison skips a matching role and plans
+   changes for differing attributes. A generated file contains `CREATE ROLE`
+   and fails if the name already exists. Compare against the target first.
 2. **Permission denied**: Ensure the migration user has sufficient privileges to create roles
 3. **Role dependencies**: Check that roles are not referenced by other database objects before removal
 

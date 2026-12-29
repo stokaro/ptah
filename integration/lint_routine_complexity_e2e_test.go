@@ -70,7 +70,7 @@ func TestMigrationsLintRoutineComplexityE2E(t *testing.T) {
 			dir := complexityProject(c, test.policy)
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
-				"migrations", "lint", "--dir", "migrations", "--latest", "1")
+				"migrations", "lint", "--migrations-dir", "migrations", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			for _, line := range test.wantStdout {

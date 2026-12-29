@@ -73,86 +73,21 @@ var atlasDriftNativeOnlyFlags = []string{
 	"shadow-db",
 }
 
-// atlasDriftProjectRefusals are the atlas.hcl settings the Atlas drift
-// documentation gives an effect and this surface does not carry out, by
-// [projectconfig.IgnoredAtlasConstruct.Path]. The parser tolerates each, as
-// the community binary does, and every other verb warns that it has no
-// effect. The drift report refuses them instead, as it refuses the flags that
-// ask for the same: a report that took the lock while skip_lock asked it not
-// to, or printed text while a template asked for JSON, would look like an
-// answer to the request.
-var atlasDriftProjectRefusals = []struct {
-	path string
-	// flag takes precedence over the setting, as an Atlas flag overrides the
-	// env attribute of the same meaning: given, the setting is not refused,
-	// and the flag's value is the one the report runs with.
-	flag string
-	// carriedOut is the one value the report carries out as it stands, which
-	// is not refused: skip_lock = false asks for the lock the report takes.
-	carriedOut string
-	refusal    string
-}{
-	{path: "format.migrate.drift", refusal: "Ptah does not implement its behavior: " + atlasDriftFormatReason},
-	{
-		path: "migration.skip_lock", carriedOut: "false",
-		refusal: "Ptah does not implement its behavior: " + atlasDriftSkipLockReason,
-	},
-	{
-		path: "migration.lock_name", flag: atlasLockNameFlag,
-		refusal: "Ptah does not read it yet; pass the name with --lock-name, which takes precedence",
-	},
-}
-
-// refuseUnreadDriftSettings refuses a selected env that sets one of
-// [atlasDriftProjectRefusals], unless given reports the flag that takes
-// precedence over it, or the env sets the value the report carries out. A
-// value the instances of the env disagree on is no value, and is refused.
-//
-// A setting the run carries out, `skip_lock = false`, is taken out of the
-// config's tolerated constructs, so the warning that a tolerated attribute has
-// no effect does not name it.
-func refuseUnreadDriftSettings(configs []*projectconfig.Config, given func(flag string) bool) error {
+// Drift needs a lock on every target, even if a different target takes
+// one. Reject a conflicting request before any of the reports run.
+func refuseUnreadDriftSettings(configs []*projectconfig.Config, given func(string) bool) error {
 	for _, cfg := range configs {
-		kept := make([]projectconfig.IgnoredAtlasConstruct, 0, len(cfg.IgnoredConstructs))
+		if cfg.Migration.SkipLock.Value && !given(atlasSkipLockFlag) {
+			return fmt.Errorf("atlas migrate drift refuses migration.skip_lock = true: %s", atlasDriftSkipLockReason)
+		}
 		for _, construct := range cfg.IgnoredConstructs {
-			carriedOut, err := driftSettingCarriedOut(construct, given)
-			if err != nil {
-				return err
-			}
-			if !carriedOut {
-				kept = append(kept, construct)
+			if construct.InSelectedEnv && construct.Path == "format.migrate.drift" {
+				return fmt.Errorf("atlas migrate drift reads the env's %s, set at %s:%d, but Ptah does not implement its behavior: %s",
+					construct.Path, construct.Filename, construct.Line, atlasDriftFormatReason)
 			}
 		}
-		cfg.IgnoredConstructs = kept
 	}
 	return nil
-}
-
-// driftSettingCarriedOut refuses construct where it is one of
-// [atlasDriftProjectRefusals] in the selected env that the run does not carry
-// out, and reports whether the run carries out what it asks.
-func driftSettingCarriedOut(construct projectconfig.IgnoredAtlasConstruct, given func(flag string) bool) (bool, error) {
-	if !construct.InSelectedEnv {
-		return false, nil
-	}
-	for _, refusal := range atlasDriftProjectRefusals {
-		if construct.Path != refusal.path {
-			continue
-		}
-		if refusal.flag != "" && given(refusal.flag) {
-			return false, nil
-		}
-		if refusal.carriedOut != "" && construct.Value == refusal.carriedOut {
-			return true, nil
-		}
-		reason := refusal.refusal
-		if construct.Disagrees {
-			reason = "the instances of the env give it different values; give it one value in every instance"
-		}
-		return false, fmt.Errorf("atlas migrate drift reads the env's %s, set at %s:%d, but %s",
-			construct.Path, construct.Filename, construct.Line, reason)
-	}
-	return false, nil
 }
 
 // newAtlasMigrateDriftCommand returns `migrate drift`, registered outside the
@@ -458,7 +393,7 @@ func resolveAtlasVerbInstances(
 		dirs = set.projects
 	}
 	for i := range dirs {
-		if err := dirs[i].resolveMigrationDirForArgs(verb.flags, resolved.args); err != nil {
+		if err := dirs[i].resolveMigrationDirForArgs(verb, resolved.args); err != nil {
 			return atlasVerbArgs{}, err
 		}
 		resolved.context = withAtlasProjectMigrationRoot(resolved.context, "migrate", dirs[i])

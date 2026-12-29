@@ -2314,7 +2314,7 @@ sentence is untouched: no parity is owed on that surface.
 command's own missing-directory `stat` error and changes its displayed text
 while preserving the complete original error chain. Permission errors, regular
 files, and unrelated errors keep their prior diagnostics. Native
-`ptah migrations validate --dir nope` also stays distinct: exit 2, empty
+`ptah migrations validate --migrations-dir nope` also stays distinct: exit 2, empty
 stdout, and
 `error: migrations directory nope: stat nope: no such file or directory\n` on
 stderr.

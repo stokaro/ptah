@@ -18,8 +18,8 @@ boundary of the `ptah-compat` binary.
 | Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull`, and every `--schema-file` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
 | Apply directly from OCI | `ptah migrations up --migrations-dir <oci-reference>` |
 | Inspect or roll back against OCI migrations | `ptah migrations status` / `down --migrations-dir <oci-reference>` |
-| Lint and optionally attach the report | `ptah migrations lint --dir <oci-reference> [--attach]` |
-| Verify artifact integrity without a database | `ptah migrations validate --dir <oci-reference>` |
+| Lint and optionally attach the report | `ptah migrations lint --migrations-dir <oci-reference> [--attach]` |
+| Verify artifact integrity without a database | `ptah migrations validate --migrations-dir <oci-reference>` |
 | Publish a desired-schema artifact | `ptah schema push <oci-reference>` |
 | Write a canonical schema file | `ptah schema pull <oci-reference> --out schema.hcl` |
 | Compare or check drift from OCI | `ptah schema compare` / `drift --schema-file <oci-reference>` |
@@ -66,6 +66,12 @@ one fact the other verbs cannot show. See
 [Referrer discovery guarantees](#referrer-discovery-guarantees) for what the
 `durable-tag` value means for clients other than Ptah.
 
+On push, Ptah checks each file by digest and skips blobs the destination
+already holds. Retry an interrupted push with the same files to send only
+the missing blobs. Push and pull allow two minutes per step. Each completed
+file starts a fresh interval. A deadline set by the caller still applies to
+the entire transfer.
+
 ## Promotion
 
 `build -> staging -> production` does not need a rebuild, and should not have
@@ -95,7 +101,9 @@ ptah oci copy --recursive \
   "oci://registry.internal/acme/app-migrations:production"
 ```
 
-`--recursive` carries the artifact's referrers with it. Without it the copy
+`--recursive` carries the artifact's referrers with it. For each registry
+artifact, it combines the registry index and Ptah's durable tags, as
+`ptah oci referrers` does. Without it the copy
 arrives with its lint results, plans, deployment reports, and signatures left
 behind in the source repository — the promotion succeeds and silently loses the
 evidence it was promoted on. A digest destination is refused: a digest names
@@ -193,9 +201,8 @@ be doing work nobody asked for on artifacts they may not own.
 
 ## Reaching a private registry
 
-A registry with its own certificate authority needs one setting, and without it
-every OCI verb answers with a TLS error that names a certificate rather than a
-configuration:
+`ptah oci login` uses the same TLS settings as push and pull. For a private
+certificate authority, set `PTAH_OCI_CA_FILE` before you log in.
 
 | Variable | What it carries |
 | --- | --- |
@@ -263,7 +270,7 @@ of them carry is a guarantee with holes in it. Export it once:
 
 ```bash
 export PTAH_OCI_REFERRER_POLICY=required-api
-ptah migrations lint --dir "$MIGRATIONS" --attach
+ptah migrations lint --migrations-dir "$MIGRATIONS" --attach
 ```
 
 `required-api` is the setting an audit trail needs, and the difference between
@@ -276,6 +283,11 @@ The index policies deliberately do **not** also write the durable tag. A tag
 written beside an index the operator demanded would make a failed guarantee
 read as a satisfied one on the next listing, which is the failure this policy
 exists to prevent.
+
+To confirm publication, Ptah resolves the new tag or looks for the digest
+in the index. It stops at the matching entry. The limit on listing a whole
+collection does not limit this check. If confirmation fails, the error names
+the stored digest. Check that digest before you retry.
 
 ## Asking the registry what it supports
 
@@ -421,7 +433,8 @@ platform credential helper accepted it.
 ```
 
 Set `PTAH_OCI_CREDENTIAL_STORE=file` to keep the credential out of the platform
-keychain deliberately. `ptah oci logout <registry>` removes what Ptah stored,
+keychain. An empty value selects the default. Ptah rejects other values
+before it opens a store. `ptah oci logout <registry>` removes what Ptah stored,
 and leaves a credential placed by `docker login` alone.
 
 ### Credentials from the environment
@@ -449,6 +462,9 @@ It deliberately does not fall through to the stored credentials. A runner that
 meant to authenticate as one account would otherwise authenticate as whichever
 account those hold — or anonymously — and the only symptom would be an
 authorization message about the registry.
+
+For Docker Hub, `PTAH_OCI_REGISTRY=docker.io` and
+`PTAH_OCI_REGISTRY=registry-1.docker.io` select the same credential.
 
 Set `PTAH_OCI_REGISTRY` when a job talks to more than one registry, so a
 credential for one is not offered to the other.
@@ -513,7 +529,7 @@ schema and migrations.
 Create and verify the integrity file before publishing:
 
 ```bash
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 
 ptah migrations push \
   oci://ghcr.io/acme/app-migrations \
@@ -648,7 +664,7 @@ Lint directly from an OCI migration artifact:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json
 ```
@@ -658,13 +674,13 @@ exact migration manifest digest resolved by the command:
 
 ```bash
 ptah migrations lint \
-  --dir "$MIGRATIONS" \
+  --migrations-dir "$MIGRATIONS" \
   --dialect postgres \
   --format json \
   --attach
 ```
 
-`--attach` requires an OCI `--dir`. OCI lint sources do not support
+`--attach` requires an OCI `--migrations-dir`. OCI lint sources do not support
 `--git-base`, because the registry artifact has no local Git history.
 The attachment is published before the command applies its normal lint failure
 threshold, so a report with findings can be stored even when lint subsequently
@@ -914,10 +930,10 @@ path as repeatable local `--schema-file` and `--root-dir` inputs.
 | Stored lint results or migration plans | `migrations lint --attach` and `migrations plan --attach`; list direct descriptor metadata with `ptah oci referrers` |
 | Atlas Cloud UI, promotion, policy, and account model | Not provided; use registry-native access control and tooling |
 
-The native OCI commands do not make the Atlas-compatible `migrate push` or
-`schema push` implemented commands. Those paths continue to mirror the Atlas
-community-edition unsupported boundary, and the Atlas-compatible
-`migrate apply` does not gain native OCI transport flags.
+`ptah-compat migrate push` and `ptah-compat schema push` publish artifacts
+to an OCI registry. Set [`PTAH_ATLAS_REGISTRY`](site/src/content/docs/atlas/project-config.md#the-repo-block-names-the-storage)
+to the namespace that holds them. `ptah-compat migrate apply` keeps the
+Atlas command flags.
 
 ## GitHub Actions And GHCR
 

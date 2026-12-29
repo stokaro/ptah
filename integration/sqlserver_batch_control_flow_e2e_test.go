@@ -69,7 +69,7 @@ func TestSQLServerMigrationsUpRunsControlFlowInOneBlockE2E(t *testing.T) {
 			target := sqlServerBatchScratchDatabase(c)
 			migrations := writeSQLServerMigration(c, test.up)
 
-			linted := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", migrations, "--dialect", "sqlserver")
+			linted := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", migrations, "--dialect", "sqlserver")
 			applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", migrations)
 
 			c.Assert(linted.Stdout+linted.Stderr, qt.Not(qt.Contains), batchControlFlowRule)
@@ -118,7 +118,7 @@ func TestSQLServerMigrationsUpSendsControlFlowApartE2E(t *testing.T) {
 			target := sqlServerBatchScratchDatabase(c)
 			migrations := writeSQLServerMigration(c, test.up)
 
-			linted := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--dir", migrations, "--dialect", "sqlserver")
+			linted := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "lint", "--migrations-dir", migrations, "--dialect", "sqlserver")
 			applied := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", target, "--migrations-dir", migrations)
 
 			c.Assert(linted.Stdout, qt.Contains, filepath.Join(migrations, test.lintLine))

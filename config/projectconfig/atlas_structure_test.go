@@ -1216,7 +1216,7 @@ env "other" {
 }
 
 // The path names the block an ignored name sits in, so a command that reads
-// migration.skip_lock can tell it from a skip_lock written anywhere else. An
+// migration.skip_probe can tell it from a skip_probe written anywhere else. An
 // env block without a label is in the selection when its name expression
 // selects it.
 func TestParseAtlasProjectConfigRecordsWhereAnIgnoredConstructSits(t *testing.T) {
@@ -1224,10 +1224,10 @@ func TestParseAtlasProjectConfigRecordsWhereAnIgnoredConstructSits(t *testing.T)
 	raw := []byte(`frobnicate = "top"
 env {
   name = atlas.env
-  skip_lock = true
+  skip_probe = true
   migration {
-    skip_lock = true
-    lock_name = "custom"
+    skip_probe = true
+    probe_name = "custom"
   }
   format {
     migrate {
@@ -1246,8 +1246,8 @@ env "other" {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.IgnoredConstructs, qt.DeepEquals, []projectconfig.IgnoredAtlasConstruct{
-		{Name: "lock_name", Kind: "attribute", Path: "migration.lock_name", InSelectedEnv: true, Filename: "atlas.hcl", Line: 7},
-		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 6},
+		{Name: "probe_name", Kind: "attribute", Path: "migration.probe_name", InSelectedEnv: true, Filename: "atlas.hcl", Line: 7},
+		{Name: "skip_probe", Kind: "attribute", Path: "migration.skip_probe", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 6},
 		{Name: "drift", Kind: "attribute", Path: "format.migrate.drift", InSelectedEnv: true, Filename: "atlas.hcl", Line: 11},
 		{Name: "frobnicate", Kind: "attribute", Path: "frobnicate", Filename: "atlas.hcl", Line: 1},
 	})

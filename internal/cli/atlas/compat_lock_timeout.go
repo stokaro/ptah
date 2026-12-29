@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/internal/dblock"
 )
 
@@ -61,4 +63,19 @@ func atlasLockTimeoutFromProject(value string) (time.Duration, bool, error) {
 		return 0, false, fmt.Errorf("invalid argument %q for %q flag: %w", value, "--lock-timeout", err)
 	}
 	return timeout, true, nil
+}
+
+func applyProjectLockTimeout(cmd *cobra.Command, cfg projectconfig.Config, target *time.Duration) error {
+	value := cfg.StringValue(projectconfig.StringMigrationLockTimeout)
+	if !value.Present || cmd.Flags().Changed("lock-timeout") {
+		return nil
+	}
+	timeout, set, err := atlasLockTimeoutFromProject(value.Value)
+	if err != nil {
+		return err
+	}
+	if set {
+		*target = timeout
+	}
+	return nil
 }

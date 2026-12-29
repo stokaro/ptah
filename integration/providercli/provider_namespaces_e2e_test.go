@@ -116,17 +116,26 @@ func TestProviderNamespacesKeepAnUndeclaredSchema(t *testing.T) {
 // A migration that creates a schema has a down file that drops it after the
 // table in it.
 func TestProviderNamespacesInADownFile(t *testing.T) {
-	c := qt.New(t)
-	f := namespacesFixture(c, "")
-	f.declare(c, schemaDocumentWithoutEmpty)
+	for _, tc := range []struct{ name, input string }{
+		{"declared", schemaDocumentWithoutEmpty},
+		{"implied by the table", strings.TrimPrefix(schemaDocumentWithoutEmpty, "CREATE SCHEMA app;\n")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := namespacesFixture(c, "")
+			f.declare(c, tc.input)
 
-	_, diagnostics, code, dir := f.generateMigration(c)
+			_, diagnostics, code, dir := f.generateMigration(c)
 
-	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
-	up, down := upMigration(c, dir), downMigration(c, dir)
-	c.Assert(strings.Index(up, `FIXTURE CREATE SCHEMA "app"`) < strings.Index(up, `CREATE TABLE "app.t"`), qt.IsTrue, qt.Commentf("%s", up))
-	c.Assert(strings.Index(down, `DROP TABLE "app.t"`) < strings.Index(down, `FIXTURE DROP SCHEMA "app"`), qt.IsTrue, qt.Commentf("%s", down))
-	c.Assert(down, qt.Contains, `FIXTURE DROP SCHEMA "app"`)
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+			up, down := upMigration(c, dir), downMigration(c, dir)
+			c.Assert(up, qt.Contains, `FIXTURE CREATE SCHEMA "app"`)
+			c.Assert(down, qt.Contains, `DROP TABLE "app.t"`)
+			c.Assert(strings.Index(up, `FIXTURE CREATE SCHEMA "app"`) < strings.Index(up, `CREATE TABLE "app.t"`), qt.IsTrue, qt.Commentf("%s", up))
+			c.Assert(strings.Index(down, `DROP TABLE "app.t"`) < strings.Index(down, `FIXTURE DROP SCHEMA "app"`), qt.IsTrue, qt.Commentf("%s", down))
+			c.Assert(strings.Count(down, `FIXTURE DROP SCHEMA "app"`), qt.Equals, 1)
+		})
+	}
 }
 
 // A rehearsal on the dev database creates the schemas the plan creates, and
@@ -216,4 +225,18 @@ func TestProviderDeclaredSchemaWithoutNamespaces_HappyPath(t *testing.T) {
 	f.declare(c, "CREATE SCHEMA IF NOT EXISTS main;\nCREATE TABLE p (id INTEGER NOT NULL PRIMARY KEY);\n")
 
 	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+func TestProviderNamespacesInADownFileKeepAnExistingSchema(t *testing.T) {
+	c := qt.New(t)
+	f := namespacesFixture(c, "")
+	f.declare(c, "CREATE SCHEMA app;\n")
+	f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
+	c.Assert(heldSchemas(c, f.databasePath), qt.DeepEquals, []string{"app"})
+	f.declare(c, "CREATE TABLE app.t (id INTEGER NOT NULL PRIMARY KEY);\n")
+	_, diagnostics, code, dir := f.generateMigration(c)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
+	down := downMigration(c, dir)
+	c.Assert(down, qt.Contains, `DROP TABLE "app.t"`)
+	c.Assert(down, qt.Not(qt.Contains), `DROP SCHEMA "app"`)
 }

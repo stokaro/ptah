@@ -38,6 +38,8 @@ const PtahSumFileName = "ptah.sum"
 const AtlasSumFileName = "atlas.sum"
 
 // ParseAtlasHCL parses an Atlas schema HCL document into Ptah's Go schema IR.
+// It uses variable defaults and refuses required variables. To supply values,
+// use [ParseAtlasHCLWithOptions].
 //
 // A document carrying a top-level env block is an atlas.hcl project file, not a
 // schema file, and is refused with an error naming the block and its position.
@@ -59,6 +61,8 @@ func ParseAtlasHCL(ctx context.Context, data []byte, filename string) (*schemamo
 }
 
 // ParseAtlasHCLFile parses an Atlas schema HCL file into Ptah's Go schema IR.
+// It uses variable defaults and refuses required variables. To supply values,
+// use [ParseAtlasHCLWithOptions].
 // It refuses project files, and selects no owner, on the same terms as
 // [ParseAtlasHCL]: a file carrying an owner's block, such as a `synonym` or a
 // `hypertable`, needs [ParseAtlasHCLWithOptions] with a runtime's HCL set.
@@ -68,6 +72,10 @@ func ParseAtlasHCLFile(ctx context.Context, path string) (*schemamodel.Database,
 
 // ParseHCLOptions configures [ParseAtlasHCLWithOptions].
 type ParseHCLOptions struct {
+	// Variables supplies decoded values by declaration name. Commas and
+	// quotes are literal. A nil map leaves all defaults in effect.
+	Variables map[string]string
+
 	// Dialect selects the default owner of a target-scoped block. A block's
 	// explicit dialect attribute takes precedence. Empty uses the selected
 	// HCL set's default, which is unscoped for a fresh set.
@@ -86,7 +94,7 @@ func ParseAtlasHCLWithOptions(ctx context.Context, data []byte, filename string,
 	if !owners.Selected() {
 		owners = hclext.None()
 	}
-	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect})
+	return atlashcl.ParseWithOptions(ctx, data, filename, atlashcl.Options{HCL: owners, Dialect: opts.Dialect, VarValues: opts.Variables})
 }
 
 // ParseSQLOptions configures ParseSQL.

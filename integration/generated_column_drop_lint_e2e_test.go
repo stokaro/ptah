@@ -80,7 +80,7 @@ func TestMigrationsLintReadsWhetherARegeneratedColumnWasGeneratedE2E(t *testing.
 				"0002_total.up.sql":  row.change,
 			})
 
-			linted := runPtahIn(c, "migrations", "lint", "--dir", dir, "--dev-url", postgresScratchDevURL(c, "ptah_regenerated_lint"))
+			linted := runPtahIn(c, "migrations", "lint", "--migrations-dir", dir, "--dev-url", postgresScratchDevURL(c, "ptah_regenerated_lint"))
 
 			c.Assert(linted.ExitCode, qt.Equals, row.exit, historyComment(linted))
 			c.Assert(strings.Count(linted.Stdout+linted.Stderr, "] destructive/drop-column:"), qt.Equals, row.drops, historyComment(linted))

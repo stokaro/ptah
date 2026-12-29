@@ -77,6 +77,9 @@ percent-encoded in a URL. The Go-driver form takes it as written, because that
 driver reads a password up to the last `@` before the last `/`. A URL written with
 such a character raw is refused, and the error says so.
 
+Ptah also masks the password in `user/password@host`, with or without
+`oracle://`. For an Oracle connection, use `oracle://user:password@host/service`.
+
 Ptah never repeats a password. Output, errors and reports show an address with
 its password as `***` and the value of a secret parameter, such as `sslpassword`,
 `authToken` or `TOKEN`, as `redacted`, in every form an engine takes: a URL, a
@@ -802,7 +805,7 @@ run's own rules:
 - In `all`, every file runs in one transaction, committed after the last.
 
 ```sh
-ptah migrations validate --dir migrations --dev-url "$DEV_URL" --tx-mode none
+ptah migrations validate --migrations-dir migrations --dev-url "$DEV_URL" --tx-mode none
 ```
 
 A PostgreSQL migration file that opens and closes its own transaction replays
@@ -1092,7 +1095,7 @@ or a schema the dev database held when the run claimed it and an extension
 update, and refuses the same rest.
 
 ```bash
-PTAH_DEV_SERVER_DISPOSABLE=1 ptah migrations validate --dir migrations --dev-url "$DEV_URL"
+PTAH_DEV_SERVER_DISPOSABLE=1 ptah migrations validate --migrations-dir migrations --dev-url "$DEV_URL"
 ```
 
 The declaration covers the whole server, its default database (`postgres`)
@@ -1132,7 +1135,7 @@ takes precedence over the variable. With neither, the guard refuses as
 described above, and each refusal that trust would lift says so.
 
 ```bash
-ptah migrations validate --dir migrations --dev-url "$DEV_URL" --trust-replay-sql
+ptah migrations validate --migrations-dir migrations --dev-url "$DEV_URL" --trust-replay-sql
 PTAH_TRUST_REPLAY_SQL=1 ptah-compat migrate validate --dir file://migrations --dev-url "$DEV_URL"
 ```
 

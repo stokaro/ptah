@@ -35,7 +35,7 @@ func TestBaselineVersionValidatesExplicitValue(t *testing.T) {
 	c := qt.New(t)
 
 	resolver := migrator.NewMigrator(nil, nil)
-	version, err := baselineVersion("42", resolver, nil)
+	version, err := baselineVersion("42", resolver, []*migrator.Migration{{Version: 42}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(version, qt.Equals, int64(42))
 

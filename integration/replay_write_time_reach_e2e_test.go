@@ -145,7 +145,7 @@ func TestReplayUserTableWriteE2E_HappyPath(t *testing.T) {
 			h, dev := newPgDumpHistory(c, test.engine)
 			writePgDumpMigration(c, h, 1, "user_table", test.body, "SELECT 1;\n")
 
-			got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+			got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 
 			c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 			c.Assert(pgDumpQuery[int](c, dev, "SELECT count(*) FROM pg_catalog.pg_namespace WHERE nspname IN ('admin', 'app')"), qt.Equals, 0)
@@ -189,7 +189,7 @@ func TestReplayServerFileE2E_HappyPath(t *testing.T) {
 	h, dev := newPgDumpHistory(c, dbtarget.PostgreSQL)
 	writePgDumpMigration(c, h, 1, "server_file", serverFileRead, "SELECT 1;\n")
 
-	got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev, "--trust-replay-sql")
+	got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev, "--trust-replay-sql")
 
 	c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 }
@@ -224,7 +224,7 @@ func TestReplayCrossDatabaseE2E_HappyPath(t *testing.T) {
 	compatDriftExec(c, other, "CREATE TABLE t (id INT8)")
 	writePgDumpMigration(c, h, 1, "other_database", "INSERT INTO "+devDatabaseName(c, other)+".t VALUES (1);\n", "SELECT 1;\n")
 
-	got := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev, "--trust-replay-sql")
+	got := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev, "--trust-replay-sql")
 
 	c.Assert(got, qt.Contains, "migration SQL validated on dev database")
 	c.Assert(pgDumpQuery[int](c, other, "SELECT count(*) FROM t"), qt.Equals, 1)

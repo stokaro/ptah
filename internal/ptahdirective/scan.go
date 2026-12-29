@@ -12,6 +12,12 @@ import (
 	"ptah.run/internal/lexer"
 )
 
+// Online DDL directives are shared by the reader and the tool runner.
+const (
+	DirectiveTool     = "online_ddl_tool"
+	DirectiveFallback = "online_ddl_fallback"
+)
+
 const prefix = "+ptah"
 
 type marker struct {

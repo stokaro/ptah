@@ -152,7 +152,7 @@ func TestMigrateUnknownDirectoryFormatDiagnosticsE2E(t *testing.T) {
 
 		stdout, stderr, err := runCLIProcess(ctx, dir, nativeBinary,
 			"migrations", "validate",
-			"--dir", dir,
+			"--migrations-dir", dir,
 			"--dir-format", "bogus",
 		)
 

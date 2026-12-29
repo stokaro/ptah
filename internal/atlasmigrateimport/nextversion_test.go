@@ -77,6 +77,10 @@ func TestNextVersions_HappyPath(t *testing.T) {
 		files: []string{"20301231235959_a.sql"},
 		count: 1, want: []string{"20310101000000"},
 	}, {
+		name: "Flyway, a split plan at an occupied second", format: atlasmigrateimport.FormatFlyway,
+		files: []string{"V20261225180000__a.sql", "U20261225180000__a.sql"},
+		count: 2, want: []string{"20261225180001", "20261225180002"},
+	}, {
 		name: "Flyway, a version the time runs behind", format: atlasmigrateimport.FormatFlyway,
 		files: []string{"V1.9__a.sql", "R__view.sql"},
 		count: 1, want: []string{"20261225180000"},

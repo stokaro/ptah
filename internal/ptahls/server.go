@@ -54,18 +54,19 @@ func RunWithOptions(ctx context.Context, reader io.Reader, writer io.Writer, opt
 }
 
 type server struct {
-	reader   *bufio.Reader
-	writer   io.Writer
-	mu       sync.Mutex
-	docs     map[string]string
-	version  string
-	catalog  annotationmeta.Catalog
-	shutdown bool
+	reader      *bufio.Reader
+	writer      io.Writer
+	mu          sync.Mutex
+	docs        map[string]string
+	version     string
+	catalog     annotationmeta.Catalog
+	initialized bool
+	shutdown    bool
 }
 
 type rpcMessage struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      any             `json:"id,omitempty"`
+	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  any             `json:"result,omitempty"`
@@ -145,6 +146,16 @@ type markupContent struct {
 	Value string `json:"value"`
 }
 
+// frameError identifies a bad body whose boundary is still known.
+// A framing or transport failure cannot be recovered this way.
+type frameError struct {
+	code    int
+	message string
+	discard int64
+}
+
+func (e *frameError) Error() string { return e.message }
+
 func (s *server) run(ctx context.Context) error {
 	for {
 		select {
@@ -154,6 +165,12 @@ func (s *server) run(ctx context.Context) error {
 		}
 		msg, err := s.readMessage()
 		if err != nil {
+			if bad, ok := errors.AsType[*frameError](err); ok {
+				if err := s.rejectFrame(bad); err != nil {
+					return err
+				}
+				continue
+			}
 			if err == io.EOF {
 				return nil
 			}
@@ -168,9 +185,31 @@ func (s *server) run(ctx context.Context) error {
 	}
 }
 
+func (s *server) rejectFrame(bad *frameError) error {
+	if _, err := io.CopyN(io.Discard, s.reader, bad.discard); err != nil {
+		return fmt.Errorf("discard LSP body: %w", err)
+	}
+	return s.respondError(json.RawMessage("null"), bad.code, bad.message)
+}
+
 func (s *server) handle(msg rpcMessage) error {
+	if msg.Method == "" {
+		return nil
+	}
+	if msg.Method != "exit" {
+		switch {
+		case s.shutdown || msg.Method == "initialize" && s.initialized:
+			return s.respondError(msg.ID, -32600, "invalid request for server state")
+		case !s.initialized && msg.Method != "initialize":
+			return s.respondError(msg.ID, -32002, "server not initialized")
+		}
+	}
 	switch msg.Method {
 	case "initialize":
+		if msg.ID == nil {
+			return nil
+		}
+		s.initialized = true
 		serverInfo := map[string]string{
 			"name": "ptah-ls",
 		}
@@ -188,6 +227,9 @@ func (s *server) handle(msg rpcMessage) error {
 			"serverInfo": serverInfo,
 		})
 	case "shutdown":
+		if msg.ID == nil {
+			return nil
+		}
 		s.shutdown = true
 		return s.respond(msg.ID, nil)
 	case "exit":
@@ -195,6 +237,13 @@ func (s *server) handle(msg rpcMessage) error {
 			return errExit
 		}
 		return errExitBeforeShutdown
+	default:
+		return s.handleDocument(msg)
+	}
+}
+
+func (s *server) handleDocument(msg rpcMessage) error {
+	switch msg.Method {
 	case "textDocument/didOpen":
 		var params didOpenParams
 		if err := json.Unmarshal(msg.Params, &params); err != nil {
@@ -242,9 +291,6 @@ func (s *server) handle(msg rpcMessage) error {
 		text := s.docs[params.TextDocument.URI]
 		return s.respond(msg.ID, toCompletionItems(Complete(s.catalog, text, fromLSPPosition(text, params.Position))))
 	default:
-		if msg.ID == nil {
-			return nil
-		}
 		return s.respondError(msg.ID, -32601, "method not found")
 	}
 }
@@ -285,7 +331,7 @@ func (s *server) readMessage() (rpcMessage, error) {
 		return rpcMessage{}, fmt.Errorf("missing Content-Length header")
 	}
 	if contentLength > maxContentLength {
-		return rpcMessage{}, fmt.Errorf("Content-Length %d exceeds limit", contentLength)
+		return rpcMessage{}, &frameError{code: -32600, message: fmt.Sprintf("Content-Length %d exceeds limit", contentLength), discard: int64(contentLength)}
 	}
 	body := make([]byte, contentLength)
 	if _, err := io.ReadFull(s.reader, body); err != nil {
@@ -293,12 +339,22 @@ func (s *server) readMessage() (rpcMessage, error) {
 	}
 	var msg rpcMessage
 	if err := json.Unmarshal(body, &msg); err != nil {
-		return rpcMessage{}, fmt.Errorf("decode LSP message: %w", err)
+		code := -32600
+		if !json.Valid(body) {
+			code = -32700
+		}
+		return rpcMessage{}, &frameError{code: code, message: "decode LSP message: " + err.Error()}
+	}
+	if bytes.Equal(bytes.TrimSpace(body), []byte("null")) {
+		return rpcMessage{}, &frameError{code: -32600, message: "expected an LSP object"}
 	}
 	return msg, nil
 }
 
-func (s *server) respond(id, result any) error {
+func (s *server) respond(id json.RawMessage, result any) error {
+	if id == nil {
+		return nil
+	}
 	return s.writePayload(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
@@ -306,7 +362,10 @@ func (s *server) respond(id, result any) error {
 	})
 }
 
-func (s *server) respondError(id any, code int, message string) error {
+func (s *server) respondError(id json.RawMessage, code int, message string) error {
+	if id == nil {
+		return nil
+	}
 	return s.writeMessage(rpcMessage{
 		JSONRPC: "2.0",
 		ID:      id,

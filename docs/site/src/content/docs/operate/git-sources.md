@@ -147,8 +147,11 @@ to a server it was not meant for. A redirect to a host with a byte outside
 printable ASCII is refused with or without one, and hosts are compared ignoring
 ASCII case only.
 
-Over SSH, `--known-hosts-file` is required: Ptah never trusts a host key on
-first use, and a key the file does not hold is refused.
+Over SSH, supply `--known-hosts-file`. Ptah chooses a host key type listed
+for the server and port, then verifies the key. An unknown host or a different
+key stops the pull. Connecting, completing the SSH handshake and starting
+`git-upload-pack` share a 30-second limit. An interrupt closes the connection
+even during the handshake.
 
 ```sh
 PTAH_GIT_SSH_KEY_FILE=/run/secrets/deploy-key \

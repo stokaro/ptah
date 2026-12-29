@@ -93,7 +93,7 @@ func TestMigrateDirectorySchemeDiagnosticsE2E(t *testing.T) {
 		c.Assert(stderr, qt.Equals, "")
 
 		_, stderr, err = runCLIProcess(ctx, root, nativeBinary,
-			"migrations", "validate", "--dir", migrationDir, "--dir-format", "atlas",
+			"migrations", "validate", "--migrations-dir", migrationDir, "--dir-format", "atlas",
 		)
 		c.Assert(err, qt.IsNil)
 		c.Assert(stderr, qt.Equals, "")

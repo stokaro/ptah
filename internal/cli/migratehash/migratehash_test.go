@@ -32,7 +32,7 @@ func TestHash_WritesSumFileForMigrations(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.down.sql"),
 		[]byte("DROP TABLE t;\n"), 0o600), qt.IsNil)
 
-	stdout, err := execute("--dir", dir)
+	stdout, err := execute("--migrations-dir", dir)
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "2 migration file(s) hashed")
 
@@ -52,7 +52,7 @@ func TestHash_AtlasFormatWritesAtlasSum(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "1_initial.sql"),
 		[]byte("CREATE TABLE t (id INT);\n"), 0o600), qt.IsNil)
 
-	stdout, err := execute("--dir", dir, "--dir-format", "atlas")
+	stdout, err := execute("--migrations-dir", dir, "--dir-format", "atlas")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "atlas.sum")
 	c.Assert(stdout, qt.Contains, "1 migration file(s) hashed")
@@ -68,7 +68,7 @@ func TestHash_AutoAtlas(t *testing.T) {
 	dir := t.TempDir()
 	for _, file := range []string{"20240101000000_a.sql", "20240102000000_b.sql"} {
 		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte("SELECT 1;"), 0o600), qt.IsNil)
-		out, err := execute("--dir", dir)
+		out, err := execute("--migrations-dir", dir)
 		c.Assert(err, qt.IsNil)
 		c.Assert(out, qt.Contains, "atlas.sum")
 		result, err := migratesum.VerifyDir(dir)
@@ -83,7 +83,7 @@ func TestHash_AutoAmbiguous(t *testing.T) {
 	for _, file := range []string{"ptah.sum", "atlas.sum"} {
 		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte("original"), 0o600), qt.IsNil)
 	}
-	_, err := execute("--dir", dir)
+	_, err := execute("--migrations-dir", dir)
 	c.Assert(err, qt.ErrorMatches, ".*both ptah.sum and atlas.sum exist.*")
 	for _, file := range []string{"ptah.sum", "atlas.sum"} {
 		data, err := os.ReadFile(filepath.Join(dir, file))
@@ -98,7 +98,7 @@ func TestHash_UpdatesSumFileAfterAddingAMigration(t *testing.T) {
 	dir := t.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"),
 		[]byte("CREATE TABLE t (id INT);\n"), 0o600), qt.IsNil)
-	_, err := execute("--dir", dir)
+	_, err := execute("--migrations-dir", dir)
 	c.Assert(err, qt.IsNil)
 
 	// Add a migration; the directory now drifts from the recorded sum.
@@ -109,7 +109,7 @@ func TestHash_UpdatesSumFileAfterAddingAMigration(t *testing.T) {
 	c.Assert(res.OK(), qt.IsFalse)
 
 	// Re-hash: the sum file is updated and validation passes again.
-	_, err = execute("--dir", dir)
+	_, err = execute("--migrations-dir", dir)
 	c.Assert(err, qt.IsNil)
 	res, err = migratesum.VerifyDir(dir)
 	c.Assert(err, qt.IsNil)
@@ -119,7 +119,7 @@ func TestHash_UpdatesSumFileAfterAddingAMigration(t *testing.T) {
 func TestHash_MissingDirectoryExitsTwo(t *testing.T) {
 	c := qt.New(t)
 
-	_, err := execute("--dir", filepath.Join(t.TempDir(), "nope"))
+	_, err := execute("--migrations-dir", filepath.Join(t.TempDir(), "nope"))
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 }
 

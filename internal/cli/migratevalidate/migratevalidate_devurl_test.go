@@ -24,7 +24,7 @@ func TestMigrateValidate_DevURLReplaysAtlasMigration(t *testing.T) {
 		"CREATE TABLE native_validate_dev_url (id INTEGER PRIMARY KEY);\n")
 
 	stdout, _, err := executeValidate(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", "sqlite://"+devDBPath,
 	)
@@ -43,7 +43,7 @@ func TestMigrateValidate_DevURLFailureExitsTwo(t *testing.T) {
 		"INSERT INTO missing_native_validate_table (id) VALUES (1);\n")
 
 	_, stderr, err := executeValidate(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", "sqlite://"+devDBPath,
 	)
@@ -71,7 +71,7 @@ func TestMigrateValidate_DevURLReplaysCheckDirectiveMigration(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	stdout, stderr, err := executeValidate(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dev-url", "sqlite://"+devDBPath,
 	)
 
@@ -92,7 +92,7 @@ func TestMigrateValidate_DriftSkipsDevURL(t *testing.T) {
 		[]byte("CREATE TABLE native_validate_drift (id TEXT);\n"), 0o600), qt.IsNil)
 
 	_, stderr, err := executeValidate(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", "unsupported://must-not-connect",
 	)
@@ -150,7 +150,7 @@ func TestMigrateValidate_DevURLAnswersForTheTxMode_HappyPath(t *testing.T) {
 	writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
 
 	stdout, _, err := executeValidate(
-		"--dir", migrationsDir,
+		"--migrations-dir", migrationsDir,
 		"--dir-format", "atlas",
 		"--dev-url", "sqlite://"+devDBPath,
 		"--tx-mode", "none",
@@ -171,7 +171,7 @@ func TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath(t *testing.T) {
 		writeAtlasMigration(c, migrationsDir, "1_vacuum.sql", validateVacuumSQL)
 
 		stdout, stderr, err := executeValidate(
-			"--dir", migrationsDir,
+			"--migrations-dir", migrationsDir,
 			"--dir-format", "atlas",
 			"--dev-url", "sqlite://"+devDBPath,
 		)
@@ -183,7 +183,7 @@ func TestMigrateValidate_DevURLAnswersForTheTxMode_FailurePath(t *testing.T) {
 	t.Run("a malformed tx-mode", func(t *testing.T) {
 		c := qt.New(t)
 
-		_, stderr, err := executeValidate("--dir", filepath.Join(t.TempDir(), "missing"), "--tx-mode", "bogus")
+		_, stderr, err := executeValidate("--migrations-dir", filepath.Join(t.TempDir(), "missing"), "--tx-mode", "bogus")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 		c.Assert(stderr, qt.Contains, `invalid tx-mode "bogus": expected file, all, or none`)
@@ -216,7 +216,7 @@ func TestMigrateValidate_ProjectConfigRunSettings_HappyPath(t *testing.T) {
 		t.Chdir(root)
 
 		stdout, stderr, err := executeValidate(
-			"--dir", "migrations",
+			"--migrations-dir", "migrations",
 			"--dir-format", "atlas",
 			"--dev-url", "sqlite://"+filepath.Join(t.TempDir(), "dev.db"),
 		)
@@ -229,7 +229,7 @@ func TestMigrateValidate_ProjectConfigRunSettings_HappyPath(t *testing.T) {
 		root, configPath := writeValidateProject(c, config, validateVacuumSQL)
 
 		stdout, stderr, err := executeValidate(
-			"--dir", filepath.Join(root, "migrations"),
+			"--migrations-dir", filepath.Join(root, "migrations"),
 			"--dir-format", "atlas",
 			"--dev-url", "sqlite://"+filepath.Join(t.TempDir(), "dev.db"),
 			"--config", configPath,
@@ -278,7 +278,7 @@ func TestMigrateValidate_ProjectConfigRunSettings_FailurePath(t *testing.T) {
 			root, configPath := writeValidateProject(c, test.config, test.body)
 
 			stdout, stderr, err := executeValidate(append([]string{
-				"--dir", filepath.Join(root, "migrations"),
+				"--migrations-dir", filepath.Join(root, "migrations"),
 				"--dir-format", "atlas",
 				"--dev-url", "sqlite://" + filepath.Join(t.TempDir(), "dev.db"),
 				"--config", configPath,

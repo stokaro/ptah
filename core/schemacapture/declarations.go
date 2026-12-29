@@ -110,12 +110,9 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	}
 	declaration.Indexes = nilWhenEmpty(indexes)
 
-	qualified := table.QualifiedName()
-	tableKey := semantics.QualifiedTableIdentityKey(qualified)
 	triggers := make([]schemamodel.Trigger, 0, len(desired.Triggers))
 	for _, trigger := range desired.Triggers {
-		if semantics.QualifiedTableIdentityKey(trigger.Table) == tableKey ||
-			trigger.Table == table.Name && bareTriggerOwner(desired, qualified, trigger.Table, semantics) {
+		if OwnsTrigger(desired, table, trigger, semantics) {
 			triggers = append(triggers, trigger.Clone())
 		}
 	}
@@ -185,4 +182,16 @@ func ConstraintSubject(table objectidentity.ID, kind, name string, semantics ide
 	subject.Database, subject.Namespace = table.Database, table.Namespace
 	subject.Catalog, subject.Schema, subject.Parent = table.Catalog, table.Schema, table.Name
 	return subject, !subject.Name.Empty()
+}
+
+// OwnsTrigger reports whether DeclareTable includes trigger. A bare target
+// must resolve to one table under the same rules as schema validation.
+// A nil database has no trigger owners.
+func OwnsTrigger(desired *schemamodel.Database, table schemamodel.Table, trigger schemamodel.Trigger, semantics identifier.Semantics) bool {
+	if desired == nil {
+		return false
+	}
+	qualified := table.QualifiedName()
+	return semantics.QualifiedTableIdentityKey(trigger.Table) == semantics.QualifiedTableIdentityKey(qualified) ||
+		trigger.Table == table.Name && bareTriggerOwner(desired, qualified, trigger.Table, semantics)
 }

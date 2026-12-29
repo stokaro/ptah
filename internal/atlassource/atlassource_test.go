@@ -150,7 +150,12 @@ func TestClassify_Errors(t *testing.T) {
 		{
 			name: "ent",
 			url:  "ent://schema",
-			want: `unsupported desired-state URL scheme "ent": supported sources are local schema files, migration directories, database URLs, and env:// references`,
+			want: `unsupported desired-state URL scheme "ent": use data\.external_schema with the Go loader in examples/orm-loaders/ent`,
+		},
+		{
+			name: "unrecognized scheme",
+			url:  "other://schema",
+			want: `unsupported desired-state URL scheme "other": supported sources are local schema files, migration directories, database URLs, and env:// references`,
 		},
 	}
 	for _, tc := range tests {

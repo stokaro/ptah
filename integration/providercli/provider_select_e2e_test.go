@@ -18,6 +18,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/lexerext"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/providerselect"
@@ -107,6 +108,33 @@ func fixtureSpec(c *qt.C, command string) providerhost.Spec {
 	c.Assert(err, qt.IsNil)
 	digest := sha256.Sum256(data)
 	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+}
+
+func TestLazyScannerFollowsCommandCancellation(t *testing.T) {
+	c := qt.New(t)
+	f := newProviderCLI(c, fixtureSpec(c, "sql-scan"))
+	changeManifest(c, f, func(config *providerconfig.Configuration) { config.Providers[0].Engines[0].ID = "fixture-scan" })
+	config, err := providerconfig.Load(f.manifestPath)
+	c.Assert(err, qt.IsNil)
+	lazy := providerselect.NewLazy(config, true, &providerconfig.Resolver{})
+	defer lazy.Close()
+	command, interrupt := context.WithCancel(c.Context())
+	defer interrupt()
+	connect, stopConnecting := context.WithCancel(lazy.With(command))
+	_, found, err := lazy.NativeRegistration(connect, "fixture-scan")
+	stopConnecting()
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	scanner := lexerext.Provided("fixture-scan")
+	c.Assert(scanner, qt.IsNotNil)
+	scan := func(text string) error {
+		status, ok := scanner.Scan(text, 0, true).(interface{ Err() error })
+		c.Assert(ok, qt.IsTrue)
+		return status.Err()
+	}
+	c.Assert(scan("SELECT one"), qt.IsNil)
+	interrupt()
+	c.Assert(scan("SELECT two"), qt.ErrorMatches, "(?i).*provider example.org/fixture.*scan SQL.*cancel.*")
 }
 
 func TestLazyProviderSession_HappyPath(t *testing.T) {

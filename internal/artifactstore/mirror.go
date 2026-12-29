@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
@@ -36,7 +37,10 @@ type onceTagger interface {
 // stopped primary once per layer multiplies every client's retry delay by the
 // layer count.
 type Mirror struct {
-	stores []Store
+	// AttemptTimeout reserves time for backups when the first store
+	// stays silent. Zero leaves the limit to the caller.
+	AttemptTimeout time.Duration
+	stores         []Store
 
 	mu      sync.Mutex
 	skipped int
@@ -93,43 +97,76 @@ func (m *Mirror) ServedBy() (name string, cause error) {
 // read runs op against each store in turn until one answers. Only an
 // unavailable store passes the read on; every other answer, "not found"
 // included, is the answer.
-func (m *Mirror) read(ctx context.Context, op func(Store) error) error {
+func (m *Mirror) read(ctx context.Context, op readAttempt) (io.ReadCloser, error) {
 	var failures []error
 	for index := m.firstReadable(); index < len(m.stores); index++ {
 		store := m.stores[index]
-		err := op(store)
+		body, err := m.attempt(ctx, index, op)
 		if err == nil {
 			m.markServed(index)
-			return nil
+			return body, nil
 		}
 		failure := fmt.Errorf("%s: %w", store.Name, err)
 		failures = append(failures, failure)
 		if ctx.Err() != nil || !IsUnavailable(err) {
-			return errors.Join(failures...)
+			return nil, errors.Join(failures...)
 		}
 		m.markUnavailable(index, failure)
 	}
-	return errors.Join(failures...)
+	return nil, errors.Join(failures...)
+}
+
+type readAttempt func(context.Context, Store) (io.ReadCloser, error)
+
+func (m *Mirror) attempt(ctx context.Context, index int, op readAttempt) (io.ReadCloser, error) {
+	store := m.stores[index]
+	if index == len(m.stores)-1 || m.AttemptTimeout <= 0 {
+		return op(ctx, store)
+	}
+	first, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(m.AttemptTimeout, func() { cancel(context.DeadlineExceeded) })
+	// Redirects, authentication challenges and retries are part of the wait.
+	// Only a requested object can switch to the full transfer budget.
+	body, err := op(context.WithValue(first, attemptTimerKey{}, timer), store)
+	timer.Stop()
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(first), context.DeadlineExceeded) && !isRefusal(err) {
+		err = fmt.Errorf("no response within %s: %w", m.AttemptTimeout, context.DeadlineExceeded)
+	}
+	if body == nil || err != nil {
+		cancel(nil)
+		return body, err
+	}
+	return &mirrorBody{ReadCloser: body, cancel: cancel}, nil
+}
+
+// attemptTimerKey lets a bucket that buffers a layer inside Fetch signal
+// when it has received the response headers for that layer.
+type attemptTimerKey struct{}
+
+type mirrorBody struct {
+	io.ReadCloser
+	cancel context.CancelCauseFunc
+}
+
+func (b *mirrorBody) Close() error {
+	defer b.cancel(nil)
+	return b.ReadCloser.Close()
 }
 
 // Fetch reads a blob from the first available store.
 func (m *Mirror) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	var content io.ReadCloser
-	err := m.read(ctx, func(store Store) error {
-		fetched, err := store.Target.Fetch(ctx, desc)
-		content = fetched
-		return err
+	return m.read(ctx, func(attempt context.Context, store Store) (io.ReadCloser, error) {
+		return store.Target.Fetch(attempt, desc)
 	})
-	return content, err
 }
 
 // Resolve answers a tag or a digest from the first available store.
 func (m *Mirror) Resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
 	var desc ocispec.Descriptor
-	err := m.read(ctx, func(store Store) error {
-		resolved, err := store.Target.Resolve(ctx, reference)
+	_, err := m.read(ctx, func(attempt context.Context, store Store) (io.ReadCloser, error) {
+		resolved, err := store.Target.Resolve(attempt, reference)
 		desc = resolved
-		return err
+		return nil, err
 	})
 	return desc, err
 }

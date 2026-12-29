@@ -83,8 +83,8 @@ not synced. It writes no files.
 ## The lifecycle both share
 
 ```bash
-ptah migrations hash --dir ./migrations
-ptah migrations validate --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
+ptah migrations validate --migrations-dir ./migrations
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -137,4 +138,19 @@ func TestProviderCommonObjects_FailurePath(t *testing.T) {
 			c.Assert(os.IsNotExist(err), qt.IsTrue)
 		})
 	}
+}
+
+func TestProviderSequenceInAnotherSchemaKeepsItsOwner(t *testing.T) {
+	c := qt.New(t)
+	spec := fixtureReleaseSpec(c, "common-objects", testutils.FixtureRelease{})
+	spec.Environment = append(spec.Environment, "FIXTURE_SEQUENCE_OWNER=app")
+	f := newProviderCLI(c, spec)
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "sequence.go"), []byte(`package models
+
+//ptah:schema:sequence name="items_seq" as="bigint" owned_by="app.items.id"
+type Sequences struct{}
+`), 0o600), qt.IsNil)
+	plan := f.success(c, "plan", "--root-dir", dir, "--output", f.planPath, "--json")
+	c.Assert(plan, qt.Contains, `"outcome": "no-changes"`)
 }

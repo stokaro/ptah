@@ -57,3 +57,36 @@ func TestAzure_FailurePath(t *testing.T) {
 		c.Assert(target, qt.IsNil)
 	})
 }
+
+func TestAzureVerifiesTheBlobEndpointAccount(t *testing.T) {
+	c := qt.New(t)
+	isolateAzure(c)
+	c.Setenv("AZURE_STORAGE_CONNECTION_STRING", "BlobEndpoint=https://team1.blob.core.windows.net;SharedAccessSignature=sig=test")
+	ref, err := artifactstore.ParseReference("azureblob://container/app?storage_account=team1")
+	c.Assert(err, qt.IsNil)
+
+	_, err = artifactstore.Open(c.Context(), ref)
+	c.Assert(err, qt.IsNil)
+}
+
+func TestAzureRefusesAnUnconfirmedAccount(t *testing.T) {
+	for _, row := range []struct{ name, connection string }{
+		{"different", "BlobEndpoint=https://team2.blob.core.windows.net"},
+		{"custom", "BlobEndpoint=https://files.example.org/container"},
+		{"conflict", "AccountName=team1;BlobEndpoint=https://team2.blob.core.windows.net"},
+		{"repeated", "AccountName=team1;AccountName=team2"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			isolateAzure(c)
+			c.Setenv("AZURE_STORAGE_CONNECTION_STRING", row.connection+";SharedAccessSignature=sig=TESTSECRET")
+			ref, err := artifactstore.ParseReference("azureblob://container/app?storage_account=team1")
+			c.Assert(err, qt.IsNil)
+
+			_, err = artifactstore.Open(c.Context(), ref)
+
+			c.Assert(err, qt.ErrorMatches, `.*AZURE_STORAGE_CONNECTION_STRING.*team1.*`)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "TESTSECRET")
+		})
+	}
+}

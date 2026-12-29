@@ -204,7 +204,7 @@ func TestNativeMigrationsLintReadsIndexesAndCollationsFromTheDevDatabaseE2E(t *t
 
 			stdout, stderr, err := runLintE2EBinary(ctx, nativeBinary,
 				"migrations", "lint",
-				"--dir", migrationsDir,
+				"--migrations-dir", migrationsDir,
 				"--dir-format", "atlas",
 				"--dev-url", replaceDatabaseName(c, dbURL, testDBName),
 				"--latest", "1",
@@ -266,7 +266,7 @@ func TestNativeMigrationsLintReadsAnInheritedCollationFromTheDevDatabaseE2E(t *t
 			writeLintE2EFile(c, dir, "2.sql", test.change)
 
 			stdout, stderr, err := runLintE2EBinary(ctx, ptahBinary,
-				"migrations", "lint", "--dir", dir, "--dir-format", "atlas", "--dev-url", dev,
+				"migrations", "lint", "--migrations-dir", dir, "--dir-format", "atlas", "--dev-url", dev,
 				"--latest", "1", "--fail-on", "none")
 
 			c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))

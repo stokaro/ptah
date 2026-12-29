@@ -499,3 +499,28 @@ func TestProviderRefusesMembershipOptionChanges(t *testing.T) {
 	})
 	c.Assert(err, qt.ErrorMatches, want)
 }
+
+func TestCommonSchemaExpandsEmbeddedFields(t *testing.T) {
+	c := qt.New(t)
+	nodes, err := commonObjectTarget(protocol.CommonObjectSupport_VIEW).commonSchema(embeddedSchema())
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 1)
+	table, ok := nodes[0].(*ast.CreateTableNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(table.Columns, qt.HasLen, 2)
+	c.Assert(table.Columns[1].Name, qt.Equals, "created_at")
+}
+
+func TestCommonSequenceReadKeepsOwner(t *testing.T) {
+	for _, tc := range []struct{ schema, table, want string }{
+		{"app", "items", "app.items.id"}, {"audit", "items", "items.id"}, {"audit", "a.b", `"a.b".id`},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			c := qt.New(t)
+			db := &catalog.Database{}
+			observed := &protocol.ObservedCommonObjects{Sequences: []*protocol.ObservedSequence{{Identity: ref("sequence", "audit", "items_seq"), OwnedBy: ref("column", tc.schema, "id", tc.table)}}}
+			c.Assert(reader{}.commonObjects(db, observed), qt.IsNil)
+			c.Assert(db.Sequences[0].OwnedBy, qt.Equals, tc.want)
+		})
+	}
+}

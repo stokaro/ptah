@@ -22,6 +22,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"ptah.run/internal/asciihost"
 	"ptah.run/internal/dburldisplay"
@@ -154,6 +155,9 @@ func CredentialsFromEnvironment(getenv func(string) string) (Credentials, error)
 
 // Options say what to fetch and how.
 type Options struct {
+	// IdleTimeout limits the wait for headers and each read from the body.
+	// A nonpositive value selects 30 seconds.
+	IdleTimeout time.Duration
 	Reference   Reference
 	Credentials Credentials
 	// CAFile holds the only roots the server's certificate may chain to.
@@ -194,6 +198,9 @@ func Fetch(ctx context.Context, o Options) (Result, error) {
 	}
 	if err := sourcearchive.Check(o.Archive); err != nil {
 		return Result{}, err
+	}
+	if o.IdleTimeout <= 0 {
+		o.IdleTimeout = 30 * time.Second
 	}
 	client, err := newClient(o)
 	if err != nil {
@@ -247,6 +254,7 @@ func newClient(o Options) (*http.Client, error) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
+	transport.ResponseHeaderTimeout = o.IdleTimeout
 	return &http.Client{Transport: transport, CheckRedirect: redirects(o.Reference, o.Credentials)}, nil
 }
 
@@ -286,7 +294,9 @@ type download struct {
 // fetchToFile downloads the reference into a new temporary file. The caller
 // removes the file.
 func fetchToFile(ctx context.Context, client *http.Client, o Options) (download, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, o.Reference.URL.String(), nil)
+	requestCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, o.Reference.URL.String(), nil)
 	if err != nil {
 		return download{}, fmt.Errorf("%w %q: %w", ErrReference, o.Reference.Raw, err)
 	}
@@ -301,13 +311,7 @@ func fetchToFile(ctx context.Context, client *http.Client, o Options) (download,
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		// The client wraps a refused redirect in the request it was making.
-		if refused, ok := errors.AsType[*url.Error](err); ok && errors.Is(refused.Err, ErrRedirect) {
-			return download{}, refused.Err
-		}
-		// The server can redirect to a presigned URL, and the client names the
-		// address of the request that failed.
-		return download{}, fmt.Errorf("download %s: %w", o.Reference.Raw, httpguard.RedactError(err))
+		return download{}, requestFailure(ctx, o, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 	switch encoding := response.Header.Get("Content-Encoding"); {
@@ -324,8 +328,11 @@ func fetchToFile(ctx context.Context, client *http.Client, o Options) (download,
 		return download{}, fmt.Errorf("create the download's temporary file: %w", err)
 	}
 	hash := sha256.New()
-	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, MaxDownloadBytes+1))
+	body := idleReader{reader: response.Body, limit: o.IdleTimeout, cancel: cancel}
+	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, MaxDownloadBytes+1))
 	switch {
+	case requestCtx.Err() != nil:
+		err = fmt.Errorf("download %s: %w", o.Reference.Raw, context.Cause(requestCtx))
 	case written > MaxDownloadBytes:
 		err = fmt.Errorf("%w: %s served more than %d bytes", ErrTooLarge, o.Reference.Raw, MaxDownloadBytes)
 	case errors.Is(err, io.ErrUnexpectedEOF), err == nil && response.ContentLength >= 0 && written != response.ContentLength:
@@ -341,4 +348,38 @@ func fetchToFile(ctx context.Context, client *http.Client, o Options) (download,
 		return download{}, err
 	}
 	return download{file: file, size: written, digest: "sha256:" + hex.EncodeToString(hash.Sum(nil))}, nil
+}
+
+// Only time spent waiting for bytes counts. Progress, even on a large
+// download, gives the server a fresh interval for the next read.
+type idleReader struct {
+	reader io.Reader
+	limit  time.Duration
+	cancel context.CancelCauseFunc
+}
+
+func (r idleReader) Read(p []byte) (int, error) {
+	done := make(chan struct{})
+	timer := time.AfterFunc(r.limit, func() {
+		r.cancel(fmt.Errorf("no response data for %s: %w", r.limit, context.DeadlineExceeded))
+		close(done)
+	})
+	n, err := r.reader.Read(p)
+	if !timer.Stop() {
+		<-done
+	}
+	return n, err
+}
+
+func requestFailure(ctx context.Context, o Options, err error) error {
+	// The client wraps a refused redirect in the request it was making.
+	if refused, ok := errors.AsType[*url.Error](err); ok && errors.Is(refused.Err, ErrRedirect) {
+		return refused.Err
+	}
+	// The server can redirect to a presigned URL, and the client names the
+	// address of the request that failed.
+	if timeout, ok := errors.AsType[*url.Error](err); ok && timeout.Timeout() && ctx.Err() == nil {
+		return fmt.Errorf("download %s: no response within %s: %w", o.Reference.Raw, o.IdleTimeout, httpguard.RedactError(err))
+	}
+	return fmt.Errorf("download %s: %w", o.Reference.Raw, httpguard.RedactError(err))
 }

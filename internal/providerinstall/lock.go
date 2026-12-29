@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -30,7 +31,7 @@ type storeLock struct {
 // the directory and the lock file when they are missing. While another install
 // holds the lock it waits, until ctx ends. The caller releases the lock with
 // [storeLock.Close].
-func lockProvider(ctx context.Context, dir string) (*storeLock, error) {
+func lockProvider(ctx context.Context, dir string, progress io.Writer) (*storeLock, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -46,6 +47,10 @@ func lockProvider(ctx context.Context, dir string) (*storeLock, error) {
 		}
 		if locked {
 			return &storeLock{file: file}, nil
+		}
+		if progress != nil {
+			fmt.Fprintf(progress, "Waiting for another provider installation in %s\n", dir)
+			progress = nil
 		}
 		select {
 		case <-ctx.Done():

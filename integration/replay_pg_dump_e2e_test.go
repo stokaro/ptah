@@ -154,7 +154,7 @@ func writePgDumpMigration(c *qt.C, h postgresHistory, version int, name, up, dow
 	stem := filepath.Join(h.dir, fmt.Sprintf("%010d_%s", version, name))
 	c.Assert(os.WriteFile(stem+".up.sql", []byte(up), 0o600), qt.IsNil)     // #nosec G703 -- the path is c.TempDir() plus a constant name
 	c.Assert(os.WriteFile(stem+".down.sql", []byte(down), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
-	pgDumpRun(c, h, "migrations", "hash", "--dir", h.dir)
+	pgDumpRun(c, h, "migrations", "hash", "--migrations-dir", h.dir)
 }
 
 // takeGeneratedPgDumpMigration removes the one migration generate wrote under
@@ -226,7 +226,7 @@ func TestReplayPgDumpHistoryE2E_HappyPath(t *testing.T) {
 	next := writePgDumpEntities(c, h, "next", pgDumpEntitiesNext)
 	applyPgDumpHistory(c, h, base, "postgres-18.sql", "--shadow-db", h.shadow)
 
-	validated := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	validated := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 	drift := pgDumpRun(c, h, "migrations", "drift", "--db-url", h.target, "--migrations-dir", h.dir,
 		"--shadow-db", h.shadow)
 	pgDumpRun(c, h, "migrations", "generate", "--db-url", h.target, "--migrations-dir", h.dir,
@@ -252,7 +252,7 @@ func TestReplayPgDumpHistoryE2E_HappyPathYugabyteDB(t *testing.T) {
 	h, dev := newPgDumpHistory(c, dbtarget.YugabyteDB)
 	applyPgDumpHistory(c, h, writePgDumpEntities(c, h, "base", pgDumpEntitiesBase), "yugabytedb-2026.1.sql")
 
-	validated := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	validated := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 	drift := pgDumpRun(c, h, "migrations", "drift", "--db-url", h.target, "--migrations-dir", h.dir,
 		"--shadow-db", h.shadow)
 
@@ -286,7 +286,7 @@ func TestReplayPgDumpHeaderE2E_HappyPathCockroachDB(t *testing.T) {
 		"DROP TABLE reports.daily;\nDROP SCHEMA reports;\n")
 	pgDumpRun(c, h, "migrations", "up", "--db-url", h.target, "--migrations-dir", h.dir)
 
-	validated := pgDumpRun(c, h, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	validated := pgDumpRun(c, h, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 	drift := pgDumpRun(c, h, "migrations", "drift", "--db-url", h.target, "--migrations-dir", h.dir,
 		"--shadow-db", h.shadow)
 
@@ -302,7 +302,7 @@ func TestReplayPgDumpHeaderE2E_HappyPathCockroachDB(t *testing.T) {
 func pgDumpRefused(c *qt.C, h postgresHistory, dev, up string) string {
 	c.Helper()
 	writePgDumpMigration(c, h, 1, "refused", up, "SELECT 1;\n")
-	got := h.run(c, nil, "migrations", "validate", "--dir", h.dir, "--dev-url", dev)
+	got := h.run(c, nil, "migrations", "validate", "--migrations-dir", h.dir, "--dev-url", dev)
 	c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 	return got.Stdout + got.Stderr
 }

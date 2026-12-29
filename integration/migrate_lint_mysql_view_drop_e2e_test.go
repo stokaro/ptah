@@ -60,7 +60,7 @@ func TestMigrateLintDropOfATableAViewReadsE2E(t *testing.T) {
 			c.Assert(mysqlDatabaseObjects(c, scratch, devName), qt.Equals, 0)
 
 			stdout, stderr, err = runLintE2EBinary(ctx, ptahBinary,
-				"migrations", "lint", "--dir", dir, "--dev-url", dev, "--latest", "1")
+				"migrations", "lint", "--migrations-dir", dir, "--dev-url", dev, "--latest", "1")
 
 			c.Assert(exitStatusOf(c, err), qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 			c.Assert(stdout, qt.Contains, "20240102000000_drop.sql:1 [error] destructive/drop-table: DROP TABLE permanently deletes table t")

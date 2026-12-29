@@ -164,6 +164,7 @@ type FSMigrationProvider struct {
 	// repeatables then holds in execution order; see
 	// [WithRepeatableMigrations].
 	loadsRepeatables bool
+	omitRepeatables  bool
 	// atlasRepeatables reads R__<identity>.sql in a directory read in the
 	// Atlas format as a repeatable migration rather than as version R; see
 	// [WithAtlasRepeatableMigrations].
@@ -372,7 +373,8 @@ func (p *FSMigrationProvider) atlasRevisionDescription(migrationFile migrationfi
 // NewFSMigrationProvider creates a new filesystem-based migration provider.
 // It scans the provided filesystem for migration files and validates that all migrations
 // have both up and down files. Returns an error if the filesystem cannot be scanned
-// or if any migrations are incomplete.
+// or if any migrations are incomplete. In Ptah format it loads R__<identity>.sql
+// unless the caller selects [WithoutRepeatableMigrations].
 func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationProvider, error) {
 	visible, err := projectedvolume.Visible(fsys)
 	if err != nil {
@@ -381,6 +383,9 @@ func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationP
 	p := &FSMigrationProvider{fsys: visible}
 	for _, opt := range opts {
 		opt(p)
+	}
+	if p.format != migrationfile.DirFormatAtlas && !p.omitRepeatables {
+		p.loadsRepeatables = true
 	}
 	p.hooks.ownTransactions = p.ownTransactions
 	if err := p.load(); err != nil {

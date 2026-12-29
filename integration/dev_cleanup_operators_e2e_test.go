@@ -89,9 +89,9 @@ func TestDevCleanupDropsOperatorsE2E(t *testing.T) {
 				migrations := filepath.Join(dir, "migrations")
 				c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
 				writeReplayCleanupMigration(c, migrations, "0000000001_operators", history.up, "SELECT 1;\n")
-				hash := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--dir", migrations)
+				hash := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "hash", "--migrations-dir", migrations)
 				c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hash.Stdout, hash.Stderr))
-				args := append([]string{"migrations", "validate", "--dev-url", devURL, "--dir", migrations}, history.flags...)
+				args := append([]string{"migrations", "validate", "--dev-url", devURL, "--migrations-dir", migrations}, history.flags...)
 
 				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, args...)
 

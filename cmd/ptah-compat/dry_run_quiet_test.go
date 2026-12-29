@@ -585,3 +585,31 @@ func TestCompatBinaryDryRunFailuresStillReportOnStderr(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatBinaryMigrationWarningsFollowLogger(t *testing.T) {
+	c := qt.New(t)
+	bin := buildCompatBinary(c)
+	dir := dryRunQuietDir(c)
+	c.Assert(os.WriteFile(filepath.Join(dir, "1_init.sql"), []byte("CREATE TABLE quiet_users(id integer);\n-- atlas:txmode none\nSELECT 1;"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	for _, tc := range []struct {
+		level string
+		want  int
+	}{{"warn", 1}, {"error", 0}} {
+		t.Run(tc.level, func(t *testing.T) {
+			c := qt.New(t)
+			run := newCompatProcess(bin, "migrate", "apply", "--url", "sqlite://"+filepath.ToSlash(filepath.Join(t.TempDir(), "target.db")), "--dir", "file://"+filepath.ToSlash(dir))
+			run.Env = append(run.Environ(), "PTAH_LOG_FORMAT=json", "PTAH_LOG_LEVEL="+tc.level)
+			var stderr bytes.Buffer
+			run.Stderr = &stderr
+			c.Assert(run.Run(), qt.IsNil, qt.Commentf("%s", stderr.String()))
+			lines := strings.FieldsFunc(stderr.String(), func(r rune) bool { return r == '\n' })
+			c.Assert(lines, qt.HasLen, tc.want)
+			for _, line := range lines {
+				c.Assert(json.Valid([]byte(line)), qt.IsTrue, qt.Commentf("%s", line))
+				c.Assert(line, qt.Contains, "directive")
+			}
+		})
+	}
+}

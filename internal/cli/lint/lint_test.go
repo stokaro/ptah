@@ -106,7 +106,7 @@ func TestRunLint_DefaultTextKeepsNativePtahDiagnostics(t *testing.T) {
 	writeLintTestFile(c, dir, "0000000001_drop.down.sql", "CREATE TABLE users (id INT);\n")
 
 	stdout, stderr, err := execute(
-		"--dir", dir,
+		"--migrations-dir", dir,
 		"--dir-format", "ptah",
 		"--fail-on", "none",
 	)
@@ -162,7 +162,7 @@ func TestRunLint_MultiTargetDropFingerprintsEveryTable(t *testing.T) {
 	writeLintTestFile(c, dir, "0000000002_drop.up.sql", "DROP TABLE zeta, alpha, mid;\n")
 	writeLintTestFile(c, dir, "0000000002_drop.down.sql", "CREATE TABLE mid (id INT);\n")
 
-	stdout, _, err := execute("--dir", dir, "--dir-format", "ptah", "--format", "sarif", "--fail-on", "none")
+	stdout, _, err := execute("--migrations-dir", dir, "--dir-format", "ptah", "--format", "sarif", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	assertSARIFSchemaValid(c, stdout)
@@ -192,7 +192,7 @@ func TestRunLint_MultiTargetDropFingerprintsEveryTable(t *testing.T) {
 func TestRunLint_CuratedFixtureProducesExpectedRuleHits(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/bad", "--format", "json")
+	stdout, _, err := execute("--migrations-dir", "testdata/bad", "--format", "json")
 
 	// The fixture contains DS errors, so the default --fail-on=error exits 1.
 	c.Assert(err, qt.IsNotNil)
@@ -218,7 +218,7 @@ func TestRunLint_CuratedFixtureProducesExpectedRuleHits(t *testing.T) {
 func TestRunLint_GitHubActionsFormatAnnotatesFileAndLine(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/bad", "--format", "github-actions")
+	stdout, _, err := execute("--migrations-dir", "testdata/bad", "--format", "github-actions")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -230,7 +230,7 @@ func TestRunLint_GitHubActionsFormatAnnotatesFileAndLine(t *testing.T) {
 func TestRunLint_SARIFFormat(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/bad", "--format", "sarif", "--fail-on", "none")
+	stdout, _, err := execute("--migrations-dir", "testdata/bad", "--format", "sarif", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	assertSARIFSchemaValid(c, stdout)
@@ -258,7 +258,7 @@ func TestRunLint_SARIFFormat(t *testing.T) {
 func TestRunLint_SARIFGoldenOutput(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/sarif/migrations", "--format", "sarif", "--fail-on", "none")
+	stdout, _, err := execute("--migrations-dir", "testdata/sarif/migrations", "--format", "sarif", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	assertSARIFSchemaValid(c, stdout)
@@ -271,7 +271,7 @@ func TestRunLint_SARIFGoldenOutput(t *testing.T) {
 func TestRunLint_SARIFCleanOutputValidatesForUpload(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/clean", "--format", "sarif", "--fail-on", "none")
+	stdout, _, err := execute("--migrations-dir", "testdata/clean", "--format", "sarif", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	assertSARIFSchemaValid(c, stdout)
@@ -285,7 +285,7 @@ func TestRunLint_SARIFCleanOutputValidatesForUpload(t *testing.T) {
 func TestRunLint_ConfigFileDisablesRulesAndSetsDialect(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/with-config", "--format", "json")
+	stdout, _, err := execute("--migrations-dir", "testdata/with-config", "--format", "json")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("DS errors remain, so the run still fails"))
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -314,7 +314,7 @@ func TestRunLint_LatestRestrictsToLatestMigrationVersions(t *testing.T) {
 	writeLintTestFile(c, dir, "0000000002_new.up.sql", "ALTER TABLE users DROP COLUMN legacy;\n")
 	writeLintTestFile(c, dir, "0000000002_new.down.sql", "ALTER TABLE users ADD COLUMN legacy TEXT;\n")
 
-	stdout, _, err := execute("--dir", dir, "--format", "json", "--fail-on", "none", "--latest", "1")
+	stdout, _, err := execute("--migrations-dir", dir, "--format", "json", "--fail-on", "none", "--latest", "1")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -437,7 +437,7 @@ func TestRunLint_GitBaseRestrictsToChangedMigrationVersions(t *testing.T) {
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	stdout, _, err := execute("--dir", "migrations", "--format", "json", "--fail-on", "none", "--git-base", "master")
+	stdout, _, err := execute("--migrations-dir", "migrations", "--format", "json", "--fail-on", "none", "--git-base", "master")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -522,7 +522,7 @@ func TestRunLint_GitBaseRejectsUnversionedSQLFiles(t *testing.T) {
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	_, stderr, err := execute("--dir", "migrations", "--git-base", "master")
+	_, stderr, err := execute("--migrations-dir", "migrations", "--git-base", "master")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "--git-base requires versioned migration files")
@@ -552,7 +552,7 @@ func TestRunLint_GitBaseHonorsExplicitAtlasDirFormat(t *testing.T) {
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	stdout, _, err := execute("--dir", "migrations", "--dir-format", "atlas", "--git-base", "master")
+	stdout, _, err := execute("--migrations-dir", "migrations", "--dir-format", "atlas", "--git-base", "master")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stdout, qt.Contains, "destructive/drop-table")
@@ -565,7 +565,7 @@ func TestRunLint_GitBaseRejectsOptionShapedRef(t *testing.T) {
 	dir := t.TempDir()
 	writeLintTestFile(c, dir, "0000000001_base.up.sql", "CREATE TABLE users (id INT);\n")
 
-	_, stderr, err := execute("--dir", dir, "--git-base=-c")
+	_, stderr, err := execute("--migrations-dir", dir, "--git-base=-c")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, `--git-base "-c" is not a safe Git ref`)
@@ -605,7 +605,7 @@ func TestRunLint_ProjectConfigGitBaseRejectsOptionShapedRef(t *testing.T) {
 func TestRunLint_LatestRejectsZero(t *testing.T) {
 	c := qt.New(t)
 
-	_, stderr, err := execute("--dir", "testdata/clean", "--latest", "0")
+	_, stderr, err := execute("--migrations-dir", "testdata/clean", "--latest", "0")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "--latest must be greater than zero")
@@ -618,7 +618,7 @@ func TestRunLint_LatestRejectsUnversionedSQLFiles(t *testing.T) {
 	writeLintTestFile(c, dir, "0000000002_new.down.sql", "DROP TABLE users;\n")
 	writeLintTestFile(c, dir, "misnamed.sql", "DROP TABLE hidden;\n")
 
-	_, stderr, err := execute("--dir", dir, "--latest", "1")
+	_, stderr, err := execute("--migrations-dir", dir, "--latest", "1")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr, qt.Contains, "--latest requires versioned migration files")
@@ -631,7 +631,7 @@ func TestRunLint_LatestHonorsExplicitAtlasDirFormat(t *testing.T) {
 	writeLintTestFile(c, dir, "1_init.sql", "CREATE TABLE users (id INT);\n")
 	writeLintTestFile(c, dir, "2_drop_users.sql", "DROP TABLE users;\n")
 
-	stdout, _, err := execute("--dir", dir, "--dir-format", "atlas", "--latest", "1")
+	stdout, _, err := execute("--migrations-dir", dir, "--dir-format", "atlas", "--latest", "1")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stdout, qt.Contains, "destructive/drop-table")
@@ -656,7 +656,7 @@ func TestRunLint_ProjectConfigDisablesRulesAndSetsDialect(t *testing.T) {
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	stdout, _, err := execute("--dir", badDir, "--format", "json")
+	stdout, _, err := execute("--migrations-dir", badDir, "--format", "json")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("DS errors remain, so the run still fails"))
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -735,7 +735,7 @@ func TestRunLint_AtlasProjectConfigConcurrentIndexPolicyRaisesSeverity(t *testin
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	stdout, _, err := execute("--env", "ci", "--dir", migrationsDir, "--dialect", "postgres", "--format", "json", "--fail-on", "none")
+	stdout, _, err := execute("--env", "ci", "--migrations-dir", migrationsDir, "--dialect", "postgres", "--format", "json", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -784,7 +784,7 @@ ALTER TABLE users ADD COLUMN legacy TEXT;
 		c.Assert(os.Chdir(originalWD), qt.IsNil)
 	}()
 
-	stdout, _, err := execute("--env", "ci", "--dir", migrationsDir, "--dialect", "postgres", "--format", "sarif", "--fail-on", "none")
+	stdout, _, err := execute("--env", "ci", "--migrations-dir", migrationsDir, "--dialect", "postgres", "--format", "sarif", "--fail-on", "none")
 
 	c.Assert(err, qt.IsNil)
 	var report sarifForTest
@@ -830,7 +830,7 @@ func TestRunLint_ConfigRuleSeverityAndExclude(t *testing.T) {
 	write("main/0000000002_main.up.sql", "ALTER TABLE users DROP COLUMN old_main;\n")
 	write("main/0000000002_main.down.sql", "ALTER TABLE users ADD COLUMN old_main TEXT;\n")
 
-	stdout, _, err := execute("--dir", dir, "--format", "json")
+	stdout, _, err := execute("--migrations-dir", dir, "--format", "json")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -881,7 +881,7 @@ func TestRunLint_SeverityDecidesTheExitCode(t *testing.T) {
 				0o600,
 			), qt.IsNil)
 
-			stdout, stderr, err := execute("--dir", dir, "--format", "json")
+			stdout, stderr, err := execute("--migrations-dir", dir, "--format", "json")
 
 			c.Assert(exitcode.Code(err, 0), qt.Equals, test.wantExit)
 			var report struct {
@@ -972,7 +972,7 @@ func TestRunLint_InfoSeverityIsASARIFNote(t *testing.T) {
 				0o600,
 			), qt.IsNil)
 
-			stdout, _, err := execute("--dir", dir, "--format", "sarif", "--fail-on", "none")
+			stdout, _, err := execute("--migrations-dir", dir, "--format", "sarif", "--fail-on", "none")
 
 			c.Assert(err, qt.IsNil)
 			var report sarifForTest
@@ -996,7 +996,7 @@ func TestRunLint_UnknownSeverityIsStillRefused(t *testing.T) {
 		0o600,
 	), qt.IsNil)
 
-	_, stderr, err := execute("--dir", dir)
+	_, stderr, err := execute("--migrations-dir", dir)
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, `unsupported severity "informational"`)
@@ -1021,7 +1021,7 @@ func TestRunLint_MalformedExclusionGlobFailsBeforeAnalysis(t *testing.T) {
 		0o600,
 	), qt.IsNil)
 
-	stdout, stderr, err := execute("--dir", dir)
+	stdout, stderr, err := execute("--migrations-dir", dir)
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stdout, qt.Equals, "")
@@ -1032,19 +1032,19 @@ func TestRunLint_FailOnThresholds(t *testing.T) {
 	c := qt.New(t)
 
 	// none: findings are reported but the exit code stays zero.
-	stdout, _, err := execute("--dir", "testdata/bad", "--fail-on", "none")
+	stdout, _, err := execute("--migrations-dir", "testdata/bad", "--fail-on", "none")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "destructive/drop-table")
 
 	// any: even warning-only runs fail. Disable the destructive error rules and keep
 	// warnings; the exit code must still be 1.
-	_, _, err = execute("--dir", "testdata/bad", "--fail-on", "any", "--disable", "destructive")
+	_, _, err = execute("--migrations-dir", "testdata/bad", "--fail-on", "any", "--disable", "destructive")
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
 
 	// error (default): warnings alone do not fail. misnamed.sql is an error
 	// too, file-form/refused-file, since the migrator refuses the directory for it.
-	stdout, _, err = execute("--dir", "testdata/bad", "--disable", "destructive", "--disable", "file-form/refused-file")
+	stdout, _, err = execute("--migrations-dir", "testdata/bad", "--disable", "destructive", "--disable", "file-form/refused-file")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "locking/create-index")
 }
@@ -1052,41 +1052,41 @@ func TestRunLint_FailOnThresholds(t *testing.T) {
 func TestRunLint_InvalidFlagValuesExitCode2(t *testing.T) {
 	c := qt.New(t)
 
-	_, stderr, err := execute("--dir", "testdata/bad", "--format", "yaml")
+	_, stderr, err := execute("--migrations-dir", "testdata/bad", "--format", "yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "invalid --format")
 
-	_, stderr, err = execute("--dir", "testdata/bad", "--fail-on", "sometimes")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--fail-on", "sometimes")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "invalid --fail-on")
 
-	_, stderr, err = execute("--dir", "testdata/bad", "--dialect", "oracle")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--dialect", "oracle")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "invalid --dialect")
 	c.Assert(stderr, qt.Contains, "clickhouse")
 	c.Assert(stderr, qt.Contains, "yugabytedb")
 
-	stdout, _, err := execute("--dir", "testdata/clean", "--dialect", "clickhouse")
+	stdout, _, err := execute("--migrations-dir", "testdata/clean", "--dialect", "clickhouse")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "No lint findings.")
 
-	_, stderr, err = execute("--dir", "testdata/does-not-exist")
+	_, stderr, err = execute("--migrations-dir", "testdata/does-not-exist")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "migrations directory testdata/does-not-exist")
 
-	_, stderr, err = execute("--dir", "testdata/bad", "--config", "testdata/nope.yaml")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--config", "testdata/nope.yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "lint config")
 
-	_, stderr, err = execute("--dir", "testdata/bad", "--config", "testdata/invalid-dialect.yaml")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--config", "testdata/invalid-dialect.yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, `unsupported lint dialect "oracle"`)
 
-	_, stderr, err = execute("--dir", "testdata/bad", "--no-such-flag")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--no-such-flag")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "unknown flag")
 
-	// Positional arguments would silently lint the default --dir instead of
+	// Positional arguments would silently lint the default --migrations-dir instead of
 	// what the user pointed at — a silent false negative in CI.
 	_, stderr, err = execute("testdata/bad")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -1110,23 +1110,23 @@ func TestRunLint_LocalSourceValidationPrecedence(t *testing.T) {
 	}{
 		{
 			name: "dialect before directory",
-			args: []string{"--dir", missingDir, "--dialect", "oracle"},
+			args: []string{"--migrations-dir", missingDir, "--dialect", "oracle"},
 			want: "invalid --dialect",
 		},
 		{
 			name: "positional arguments before directory",
-			args: []string{"--dir", missingDir, "unexpected"},
+			args: []string{"--migrations-dir", missingDir, "unexpected"},
 			want: "unexpected positional arguments",
 		},
 		{
 			name: "directory before directory format",
-			args: []string{"--dir", missingDir, "--dir-format", "custom"},
+			args: []string{"--migrations-dir", missingDir, "--dir-format", "custom"},
 			want: "migrations directory",
 		},
 		{
 			name: "directory format before dev url",
 			args: []string{
-				"--dir", validDir,
+				"--migrations-dir", validDir,
 				"--dir-format", "custom",
 				"--dev-url", "postgres://localhost/dev",
 			},
@@ -1135,7 +1135,7 @@ func TestRunLint_LocalSourceValidationPrecedence(t *testing.T) {
 		{
 			name: "dev url before directory capture",
 			args: []string{
-				"--dir", invalidMetadataDir,
+				"--migrations-dir", invalidMetadataDir,
 				"--dev-url", "db2://localhost/dev",
 			},
 			want: `unsupported --dev-url dialect "db2://localhost/dev"`,
@@ -1158,7 +1158,7 @@ func TestRunLint_ExplicitEmptyDialectOverridesConfig(t *testing.T) {
 
 	// The config sets dialect: postgres; an explicit --dialect "" must win
 	// and re-enable the MY family.
-	stdout, _, err := execute("--dir", "testdata/with-config", "--format", "json", "--dialect", "")
+	stdout, _, err := execute("--migrations-dir", "testdata/with-config", "--format", "json", "--dialect", "")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 1)
@@ -1181,7 +1181,7 @@ func TestRunLint_ExplicitEmptyDialectOverridesConfig(t *testing.T) {
 func TestRunLint_JSONReportsEmptyFindingsAsArray(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, _, err := execute("--dir", "testdata/clean", "--format", "json")
+	stdout, _, err := execute("--migrations-dir", "testdata/clean", "--format", "json")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, `"findings": []`,
@@ -1284,9 +1284,9 @@ func TestRunLint_TextAndJSONCarryTheRuleName(t *testing.T) {
 	c := qt.New(t)
 	dir := writeDropFixture(c)
 
-	text, _, err := execute("--dir", dir, "--dir-format", "ptah", "--fail-on", "none")
+	text, _, err := execute("--migrations-dir", dir, "--dir-format", "ptah", "--fail-on", "none")
 	c.Assert(err, qt.IsNil)
-	jsonOut, _, err := execute("--dir", dir, "--dir-format", "ptah", "--fail-on", "none", "--format", "json")
+	jsonOut, _, err := execute("--migrations-dir", dir, "--dir-format", "ptah", "--fail-on", "none", "--format", "json")
 	c.Assert(err, qt.IsNil)
 
 	var report struct {
@@ -1322,7 +1322,7 @@ func TestRunLint_DisableByName(t *testing.T) {
 			dir := writeDropFixture(c)
 			writeLintTestFile(c, dir, migrationlint.ConfigFileName, row.policy)
 
-			stdout, _, err := execute(append([]string{"--dir", dir, "--dir-format", "ptah", "--fail-on", "none", "--format", "json"}, row.args...)...)
+			stdout, _, err := execute(append([]string{"--migrations-dir", dir, "--dir-format", "ptah", "--fail-on", "none", "--format", "json"}, row.args...)...)
 
 			c.Assert(err, qt.IsNil)
 			var report struct {
@@ -1340,7 +1340,7 @@ func TestRunLint_DisableByName_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir := writeDropFixture(c)
 
-	stdout, stderr, err := execute("--dir", dir, "--dir-format", "ptah", "--disable", "destructive/drop")
+	stdout, stderr, err := execute("--migrations-dir", dir, "--dir-format", "ptah", "--disable", "destructive/drop")
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(reportStream(stdout, stderr), qt.Contains,
@@ -1354,7 +1354,7 @@ func TestRunLint_SARIFCommandFailure(t *testing.T) {
 		args   []string
 		reason string
 	}{
-		{name: "missing directory", args: []string{"--dir", "testdata/does-not-exist"}, reason: "migrations directory testdata/does-not-exist"},
+		{name: "missing directory", args: []string{"--migrations-dir", "testdata/does-not-exist"}, reason: "migrations directory testdata/does-not-exist"},
 		{name: "invalid threshold", args: []string{"--fail-on", "bogus"}, reason: "invalid --fail-on"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

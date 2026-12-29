@@ -165,6 +165,15 @@ ptah introspect \
 ```
 
 Expected output includes `Generated 2 Go file(s)` and `Imported 2 table(s)`.
+Read standard error for warnings about objects outside the model.
+For example, PostgreSQL aggregates and collations need separate handling.
+`introspect` reports these omissions even when it generates the files
+successfully.
+
+If names collide, Ptah adds numeric suffixes to keep enum types, table
+types, holder types and enum constants distinct across the whole package.
+The database names and enum values keep their spelling.
+
 Ptah keeps the first letter of each name, including non-ASCII letters.
 For example, `états` becomes `États`. With `--lowercase-fields`, a Go
 keyword gains a suffix. A column named `type` becomes `typeValue` and
@@ -289,7 +298,7 @@ DOWN: .../<timestamp>_init.down.sql
 Seal the selected result:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 Expected output on standard output:
@@ -312,7 +321,13 @@ Expected output on standard output:
 ```text
 === DRY RUN BASELINE ===
 No metadata rows will be written.
+Target schema not verified. With --shadow-db this preview only checks the connection.
 ```
+
+If you supply `--version`, choose a version in the directory. Ptah refuses
+a missing version even with `--force` or `--dry-run`. The preview lists every
+migration the baseline covers. The Atlas revision format records a single
+row at the baseline version, even when it covers several migrations.
 
 The rest of that preview names the version it would write, which is the
 timestamp `generate` chose:
@@ -518,7 +533,7 @@ ALTER TABLE "orders" ADD COLUMN "note" TEXT;
 Seal and apply the new pair:
 
 ```console
-ptah migrations hash --dir ./migrations
+ptah migrations hash --migrations-dir ./migrations
 ```
 
 ```console

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -69,7 +70,7 @@ func (b *s3Bucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte,
 		return nil, classifyS3Read(err)
 	}
 	defer func() { _ = output.Body.Close() }()
-	return readBounded(output.Body, maxBytes, key)
+	return readBounded(ctx, output.Body, maxBytes, key)
 }
 
 func (b *s3Bucket) Exists(ctx context.Context, key string) (bool, error) {
@@ -125,6 +126,9 @@ func (c s3Credentials) Retrieve(ctx context.Context) (aws.Credentials, error) {
 // read names the permission that is likely missing.
 func classifyS3Read(err error) error {
 	err = classifyS3(err)
+	if errors.Is(err, errCredentials) {
+		return err
+	}
 	if response, ok := errors.AsType[*smithyhttp.ResponseError](err); ok && response.HTTPStatusCode() == http.StatusForbidden {
 		return fmt.Errorf("%w (S3 answers 403 rather than 404 for a key that does not exist "+
 			"when the credential lacks s3:ListBucket on the bucket)", err)
@@ -144,6 +148,11 @@ func classifyS3(err error) error {
 		return nil
 	}
 	err = httpguard.RedactError(err)
+	// Metadata services use the same HTTP status codes as S3. Their
+	// responses say nothing about the presence of a bucket or object.
+	if errors.Is(err, errCredentials) {
+		return err
+	}
 	var noSuchKey *types.NoSuchKey
 	var notFound *types.NotFound
 	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
@@ -172,7 +181,10 @@ func classifyS3(err error) error {
 
 // readBounded reads at most maxBytes from r and refuses an object larger than
 // that without reading the rest.
-func readBounded(r io.Reader, maxBytes int64, key string) ([]byte, error) {
+func readBounded(ctx context.Context, r io.Reader, maxBytes int64, key string) ([]byte, error) {
+	if timer, ok := ctx.Value(attemptTimerKey{}).(*time.Timer); ok {
+		timer.Stop()
+	}
 	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", key, err)

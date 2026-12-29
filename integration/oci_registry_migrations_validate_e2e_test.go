@@ -17,7 +17,7 @@ import (
 // stokaro/ptah#1499 against a real registry over plain HTTP.
 //
 // The defect it closes is not a wrong answer but a missing one: `migrations
-// validate --dir oci://…` reported `stat oci://…: no such file or directory`,
+// validate --migrations-dir oci://…` reported `stat oci://…: no such file or directory`,
 // so the read-only integrity question had no spelling at all for a registry
 // source. Only `up --verify-sum` and `down --verify-sum` could ask it, and both
 // answer by writing to a database.
@@ -44,7 +44,7 @@ func TestOCIRegistryMigrationsValidateHashedArtifactE2E(t *testing.T) {
 	localOutput, localErr := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"migrations", "validate",
-		"--dir", dir,
+		"--migrations-dir", dir,
 	)
 	c.Assert(exitStatusOf(c, localErr), qt.Equals, 0,
 		qt.Commentf("local output:\n%s", localOutput))
@@ -60,7 +60,7 @@ func TestOCIRegistryMigrationsValidateHashedArtifactE2E(t *testing.T) {
 	artifactOutput, artifactErr := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"migrations", "validate",
-		"--dir", reference,
+		"--migrations-dir", reference,
 		"--plain-http",
 	)
 	c.Assert(exitStatusOf(c, artifactErr), qt.Equals, 0,
@@ -141,7 +141,7 @@ func TestOCIRegistryMigrationsValidateFailurePathE2E(t *testing.T) {
 			localOutput, localErr := runPtahInDir(
 				ctx, repoRoot, binaryPath,
 				"migrations", "validate",
-				"--dir", dir,
+				"--migrations-dir", dir,
 			)
 			c.Assert(exitStatusOf(c, localErr), qt.Equals, test.wantExit,
 				qt.Commentf("local output:\n%s", localOutput))
@@ -153,7 +153,7 @@ func TestOCIRegistryMigrationsValidateFailurePathE2E(t *testing.T) {
 			artifactOutput, artifactErr := runPtahInDir(
 				ctx, repoRoot, binaryPath,
 				"migrations", "validate",
-				"--dir", reference,
+				"--migrations-dir", reference,
 				"--plain-http",
 			)
 			c.Assert(exitStatusOf(c, artifactErr), qt.Equals, test.wantExit,
@@ -197,7 +197,7 @@ func TestOCIRegistryMigrationsValidateDigestSourceIsNotQualifiedE2E(t *testing.T
 	output, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"migrations", "validate",
-		"--dir", pinned,
+		"--migrations-dir", pinned,
 		"--plain-http",
 	)
 
@@ -230,7 +230,7 @@ func TestOCIRegistryMigrationsValidateWithoutPlainHTTPE2E(t *testing.T) {
 	output, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"migrations", "validate",
-		"--dir", reference,
+		"--migrations-dir", reference,
 	)
 
 	c.Assert(exitStatusOf(c, err), qt.Not(qt.Equals), 0, qt.Commentf("output:\n%s", output))
