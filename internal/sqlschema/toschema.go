@@ -654,6 +654,7 @@ func toDatabase(
 	}
 
 	// Process all statements and categorize them
+	defer func() { document.declarations = declarationIndex{} }()
 	for _, stmt := range statements.Statements {
 		if document.skips(stmt) {
 			if err := document.refuseSkippedRename(stmt); err != nil {
@@ -665,6 +666,7 @@ func toDatabase(
 		if err := appendStatement(ctx, &database, document, stmt, sourcePlatform); err != nil {
 			return schemamodel.Database{}, document.atStatement(stmt, err)
 		}
+		document.declarations.after(stmt)
 		if source, ok := document.notes.(interface{ SourceDefiner(ast.Node) string }); ok {
 			if account := source.SourceDefiner(stmt); account != "" {
 				switch {
@@ -945,7 +947,7 @@ func appendPrivilegeDeclaration(
 	switch node := stmt.(type) {
 	case *ast.GrantPrivilegeNode:
 		resolved := *node
-		kind, err := declaredTargetKind(database, document.base, "GRANT", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
+		kind, err := document.declaredTargetKind(database, "GRANT", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
 		if err != nil {
 			return true, err
 		}
@@ -953,7 +955,7 @@ func appendPrivilegeDeclaration(
 		return true, appendGrant(database, &resolved, sourcePlatform)
 	case *ast.RevokePrivilegeNode:
 		resolved := *node
-		kind, err := declaredTargetKind(database, document.base, "REVOKE", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
+		kind, err := document.declaredTargetKind(database, "REVOKE", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
 		if err != nil {
 			return true, err
 		}
@@ -961,7 +963,7 @@ func appendPrivilegeDeclaration(
 		return true, appendRevoke(database, document.base, &resolved, sourcePlatform)
 	case *ast.DenyPrivilegeNode:
 		resolved := *node
-		kind, err := declaredTargetKind(database, document.base, "DENY", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
+		kind, err := document.declaredTargetKind(database, "DENY", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)
 		if err != nil {
 			return true, err
 		}
@@ -985,7 +987,10 @@ func appendCreateTable(
 	if err := refuseExistingEnum(declared, tableSchema.QualifiedName(), sourcePlatform); err != nil {
 		return err
 	}
-	tableSchema.StructName = uniqueStructName(declared, tableSchema)
+	document.declarations.extend(database)
+	if base != nil || document.declarations.structs[tableSchema.StructName] {
+		tableSchema.StructName = uniqueStructName(declared, tableSchema)
+	}
 	database.Tables = append(database.Tables, tableSchema)
 
 	// Extract fields from table columns
@@ -997,7 +1002,7 @@ func appendCreateTable(
 		document.declareSerialSequence(tableSchema.StructName, fieldSchema.Name, column)
 	}
 	statement := "CREATE TABLE " + node.Name
-	_, columns := tableColumns([]*schemamodel.Database{database}, tableSchema.StructName)
+	columns := document.keyColumns(database, tableSchema)
 	if err := resolvePrimaryKeyColumns(statement, sourcePlatform, &database.Tables[len(database.Tables)-1], columns); err != nil {
 		return err
 	}
@@ -1031,7 +1036,7 @@ func appendCreateTable(
 	// gives it, which is the name the other side of a comparison reads from the
 	// catalog.
 	if err := nameCreatedConstraints(
-		database, base, tableSchema, createdRange{fields: fieldsStart, constraints: constraintsStart, places: places, fieldPlaces: fieldPlaces, owned: owned},
+		database, document, tableSchema, createdRange{fields: fieldsStart, constraints: constraintsStart, places: places, fieldPlaces: fieldPlaces, owned: owned},
 		sourcePlatform,
 	); err != nil {
 		return err
@@ -1180,7 +1185,10 @@ func appendAlterTable(
 	database *schemamodel.Database, document *Document, node *ast.AlterTableNode, sourcePlatform string,
 ) error {
 	base := document.base
-	target, declared := findAlterTarget(database, base, node.Name, sourcePlatform)
+	target, declared := document.alterTarget(database, node.Name, sourcePlatform)
+	if !declared && node.IfExists {
+		return nil
+	}
 	statement := newAlterStatement(target, node.Operations)
 	for i, op := range node.Operations {
 		if comment, ok := op.(*ast.SetConstraintCommentOperation); ok {
@@ -1203,7 +1211,12 @@ func appendAlterTable(
 		}
 		// A primary key an operation added may have come from a table in
 		// base; the lookup is repeated so the next operation sees it.
-		target, _ = findAlterTarget(database, base, node.Name, sourcePlatform)
+		if _, dropped := op.(*ast.DropColumnOperation); dropped {
+			document.declarations = declarationIndex{}
+		}
+		if i+1 < len(node.Operations) {
+			target, _ = document.alterTarget(database, node.Name, sourcePlatform)
+		}
 	}
 	return nil
 }
@@ -1392,6 +1405,11 @@ func describeAlterOperation(op ast.AlterOperation) string {
 // its parent, and the server answers `cannot add column to a partition`. Read as a
 // field, the column would render nowhere and compare with nothing.
 func refuseColumnOfDefinedTable(database, base *schemamodel.Database, target alterTarget, column string) error {
+	if base == nil {
+		if _, defined := schemaext.DefiningKind(target.table.Facets); !defined {
+			return nil
+		}
+	}
 	declared := [][]schemamodel.Table{database.Tables}
 	if base != nil {
 		declared = append(declared, base.Tables)
@@ -1418,28 +1436,14 @@ func applyAlterTableAddColumn(
 	if operation.Column == nil {
 		return fmt.Errorf("ALTER TABLE %s ADD COLUMN carries no column", tableName)
 	}
-	declares := func(table schemamodel.Table) bool { return table.StructName == structName }
-	if !slices.ContainsFunc(database.Tables, declares) &&
-		(base == nil || !slices.ContainsFunc(base.Tables, declares)) {
-		return undeclared(fmt.Errorf(
-			"%w: ALTER TABLE %s ADD COLUMN %s names a table this schema does not declare",
-			ErrUnmodeledStatement, tableName, operation.Column.Name))
-	}
 	if err := refuseColumnOfDefinedTable(database, base, target, operation.Column.Name); err != nil {
 		return err
 	}
 	field := fieldFromColumn(operation.Column, structName, sourcePlatform)
-	known := database.Fields
-	if base != nil {
-		known = append(slices.Clip(base.Fields), database.Fields...)
-	}
-	var names []string
-	var columns []schemamodel.Field
-	for _, existing := range known {
-		if existing.StructName == structName {
-			names = append(names, existing.Name)
-			columns = append(columns, existing)
-		}
+	columns := target.fields()
+	names := make([]string, 0, len(columns))
+	for _, existing := range columns {
+		names = append(names, existing.Name)
 	}
 	if declared := resolveDeclaredName(sourcePlatform, field.Name, names); declared >= 0 {
 		if !operation.IfNotExists {
@@ -1447,7 +1451,7 @@ func applyAlterTableAddColumn(
 				"ALTER TABLE %s ADD COLUMN %s names a column the table already declares",
 				tableName, operation.Column.Name)
 		}
-		if err := refuseRestatedColumnKey(field, columns[declared], target, operation.Column.Name); err != nil {
+		if err := refuseRestatedColumnKey(field, *columns[declared], target, operation.Column.Name); err != nil {
 			return err
 		}
 		// The server skips the statement and keeps the column it has, as it
@@ -1549,8 +1553,12 @@ func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNod
 	if err := resolvePrimaryKeyColumns(statement, sourcePlatform, target.table, target.keyColumns()); err != nil {
 		return err
 	}
-	for _, database := range target.databases {
-		markPrimaryFields(database.Fields, target.structName, target.table.PrimaryKey)
+	if len(target.table.PrimaryKey) == 1 {
+		for _, field := range target.fields() {
+			if field.Name == target.table.PrimaryKey[0] {
+				field.Primary = true
+			}
+		}
 	}
 	return nil
 }

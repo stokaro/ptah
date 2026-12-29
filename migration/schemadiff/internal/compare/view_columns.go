@@ -539,9 +539,46 @@ var columnKeywords = []string{
 	"escape", "case", "when", "then", "else", "end", "distinct", "all", "any", "some", "exists", "by", "asc", "desc",
 	"interval", "with", "recursive", "over", "rows", "range", "groups", "preceding", "following", "current", "row",
 	"unbounded", "div", "mod", "binary", "collate", "charset", "char", "character", "set", "separator", "lateral",
-	"natural", "outer", "full", "year", "quarter", "month", "week", "day", "hour", "minute", "second", "microsecond",
-	"both", "leading", "trailing", "date", "time", "timestamp", "default", "offset", "share", "update", "of",
-	"nowait", "skip", "locked", "dual", "signed", "unsigned", "decimal", "json", "nchar", "values",
+	"natural", "outer", "full",
+	"both", "leading", "trailing", "default", "share", "update", "of",
+	"nowait", "skip", "locked", "dual", "signed", "unsigned", "decimal", "nchar", "values",
+}
+
+// viewGrammarWord recognizes contextual keywords. In SELECT x.id, date,
+// a declared column named date still needs its table qualifier.
+func viewGrammarWord(tokens []lexer.Token, i int) bool {
+	switch {
+	case isWord(tokens, i, "date", "time", "timestamp"):
+		return i+1 < len(tokens) && tokens[i+1].Type == lexer.TokenString
+	case isWord(tokens, i, "offset"):
+		return isWord(tokens, i-2, "limit")
+	case isWord(tokens, i, "year", "quarter", "month", "week", "day", "hour", "minute", "second", "microsecond"):
+		if isOperator(tokens, i-1, "(") && isWord(tokens, i-2, "extract", "timestampadd", "timestampdiff") {
+			return true
+		}
+		// An interval unit follows the value. The value itself may also
+		// be a column named day, as in INTERVAL day DAY.
+		if i < 2 || isWord(tokens, i-1, "interval") {
+			return false
+		}
+		for j, depth := i-1, 0; j >= 0; j-- {
+			switch {
+			case isOperator(tokens, j, ")"):
+				depth++
+			case isOperator(tokens, j, "("):
+				if depth == 0 {
+					return false
+				}
+				depth--
+			case depth != 0:
+			case isWord(tokens, j, "interval"):
+				return true
+			case isOperator(tokens, j, ",") || isWord(tokens, j, "select", "from", "where", "and", "or", "order", "group", "on"):
+				return false
+			}
+		}
+	}
+	return false
 }
 
 // bareColumn reports whether the token at index may name a column without a
@@ -550,7 +587,7 @@ var columnKeywords = []string{
 // alias, window or list.
 func (q queryBlocks) bareColumn(tokens []lexer.Token, index int) bool {
 	if q.named[index] || !isName(tokens, index) || isOperator(tokens, index-1, ".") || isOperator(tokens, index+1, ".") ||
-		isOperator(tokens, index+1, "(") || isWord(tokens, index-1, "as") || isWord(tokens, index, columnKeywords...) {
+		isOperator(tokens, index+1, "(") || isWord(tokens, index-1, "as") || isWord(tokens, index, columnKeywords...) || viewGrammarWord(tokens, index) {
 		return false
 	}
 	value := tokens[index].Value

@@ -214,8 +214,14 @@ func parseRoutineSQL(sql, dialect string, kind ast.RoutineKind, options lexer.Op
 			return nil, err
 		}
 	}
+	if h.word("EDITIONABLE") {
+		h.pos++
+	}
 	if err := h.expect(strings.ToUpper(string(kind))); err != nil {
 		return nil, err
+	}
+	if h.word("IF") {
+		return nil, h.at("IF NOT EXISTS is not supported for a %s in a schema file", kind)
 	}
 	name, err := h.name()
 	if err != nil {

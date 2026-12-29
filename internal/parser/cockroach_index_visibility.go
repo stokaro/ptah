@@ -177,7 +177,7 @@ func (p *Parser) parseCockroachAlterIndex() (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
 	start := p.current.Start
-	table, err := p.parseQualifiedIdentifier("table name")
+	table, err := p.parseFoundName("table name", pathRelation)
 	if err != nil {
 		return nil, ptaherr.At(start, fmt.Errorf("ALTER INDEX: %w", err))
 	}

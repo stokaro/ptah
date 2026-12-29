@@ -263,3 +263,22 @@ func TestRenderAutoIncrementRequiresInteger(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderTriggerBlock(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "postgres"} {
+		for _, test := range []struct{ name, body, want string }{
+			{"no terminator", "DELETE FROM a WHERE id < 0", "BEGIN\nDELETE FROM a WHERE id < 0;\nEND;"},
+			{"terminated", "DELETE FROM a WHERE id < 0;", "BEGIN\nDELETE FROM a WHERE id < 0;\nEND;"},
+			{"comment", "DELETE FROM a -- end", "BEGIN\nDELETE FROM a; -- end\nEND;"},
+			{"block", "BEGIN DELETE FROM a; END;", "BEGIN DELETE FROM a; END;"},
+		} {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				sql, err := builtin.RenderSQL(dialect, ast.NewCreateTrigger("tr", "a").SetTiming("AFTER").SetEvent("INSERT").SetBody(test.body))
+				c.Assert(err, qt.IsNil)
+				c.Assert(sql, qt.Contains, test.want)
+				c.Assert(sql, qt.Not(qt.Contains), "BEGIN\nBEGIN")
+			})
+		}
+	}
+}

@@ -762,7 +762,7 @@ func parseErrorFinding(source Source, statement sourceStatement, opts Options, e
 	// A temporary object is refused by a schema read, and a server runs the
 	// statement, so it is not a syntax error.
 	_, temporary := errors.AsType[*parser.TemporaryObjectError](err)
-	if temporary || strings.Contains(strings.ToLower(err.Error()), "unsupported") {
+	if temporary || errors.Is(err, ptaherr.ErrUnsupportedFeature) || strings.Contains(strings.ToLower(err.Error()), "unsupported") {
 		finding.Rule = RuleUnsupportedStatement
 		finding.Title = "Unsupported SQL statement"
 		finding.Message = "the SQL parser does not read this statement, which a server may still accept: " + message

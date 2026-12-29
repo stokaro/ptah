@@ -50,6 +50,10 @@ func TestAC102_ReportsAStatementNoServerRuns(t *testing.T) {
 		want     string
 	}{
 		{
+			name: "trailing table comma", dialect: "postgres", up: "CREATE TABLE t(id int primary key,);", down: "DROP TABLE t;",
+			scope: lint.UnparsedAll, wantFile: "0000000001_x.up.sql", wantLine: 1, want: "unexpected ')' after a comma in CREATE TABLE: expected another column or constraint",
+		},
+		{
 			name: "up file", dialect: "sqlite", up: "SELECT 1;\nCREATE TABLE b BOGUS;", down: "SELECT 1;",
 			scope: lint.UnparsedAll, wantFile: "0000000001_x.up.sql", wantLine: 2, want: "unsupported table option: BOGUS",
 		},

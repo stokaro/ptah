@@ -113,7 +113,8 @@ func TestWithJSONCheck_AColumnThatStatesACheckKeepsIt(t *testing.T) {
 		wantCheck string
 	}{
 		{"a JSON column", schemamodel.Field{Name: "c", Type: "json"}, "mariadb", "json_valid(`c`)"},
-		{"a JSON column that states one", schemamodel.Field{Name: "c", Type: "json", Check: "json_length(c) < 5"}, "mariadb", "json_length(c) < 5"},
+		{"a JSON column that states one", schemamodel.Field{Name: "c", Type: "json", Check: "json_length(c) < 5"}, "mariadb", "json_valid(`c`) AND (json_length(c) < 5)"},
+		{"a JSON column with a named table check", schemamodel.Field{Name: "c", Type: "json", Check: "c IS NOT NULL", CheckName: "ck"}, "mariadb", "c IS NOT NULL"},
 		{"another type", schemamodel.Field{Name: "c", Type: "text"}, "mariadb", ""},
 		{"another engine", schemamodel.Field{Name: "c", Type: "json"}, "mysql", ""},
 	}

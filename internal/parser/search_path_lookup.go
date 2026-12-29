@@ -170,7 +170,7 @@ func (p *Parser) foundOnPath(start int, parts []string, kind string) ([]string, 
 func (p *Parser) foundSchema(kind, written string) (string, error) {
 	name := p.pathName(written)
 	for _, element := range p.path {
-		if p.pathObjects[pathObject{kind, element.name, name}] {
+		if p.pathObjects[pathObject{kind, element.name, name}] != "" {
 			return element.written, nil
 		}
 	}

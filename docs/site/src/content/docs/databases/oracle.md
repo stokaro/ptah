@@ -960,7 +960,10 @@ point, such as `END BEFORE STATEMENT`. A call spec, such as `FUNCTION f RETURN
 NUMBER AS LANGUAGE JAVA NAME '...'`, holds no block and ends at its own
 semicolon, standalone or inside a package body. The `EDITIONABLE` and
 `NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
-are read past, so the text it returns for one unit applies as it comes.
+do not change where a migration statement ends. In a desired schema, Ptah
+accepts `EDITIONABLE` on a function, procedure or trigger. It refuses
+`NONEDITIONABLE` and `IF NOT EXISTS` on those declarations because it cannot
+represent their effects.
 
 `FUNCTION` and `PROCEDURE` start a subprogram only as the first word of a
 declaration in a declaration section, after modifiers such as `MEMBER` or

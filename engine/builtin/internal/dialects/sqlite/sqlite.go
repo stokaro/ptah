@@ -519,8 +519,8 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	if node.Replace {
 		r.w.WriteLinef("DROP TRIGGER IF EXISTS %s;", escapeIdentifier(node.Name))
 	}
-	body := strings.TrimSuffix(strings.TrimSpace(node.Body), ";")
-	r.w.WriteLinef("CREATE TRIGGER %s %s %s ON %s FOR EACH ROW %s;",
+	body := triggerdef.Block(node.Body, DialectName)
+	r.w.WriteLinef("CREATE TRIGGER %s %s %s ON %s FOR EACH ROW %s",
 		escapeIdentifier(node.Name),
 		node.Timing,
 		node.Event,

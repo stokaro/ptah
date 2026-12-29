@@ -326,6 +326,7 @@ END;`,
 		// default, (SYSDATE()) and (USER()) answer ORA-00920 and
 		// (CURRENT_DATE()) ORA-00907.
 		Grammar: descriptor.Grammar{
+			ReferencesPrimaryKey: true,
 			Columns: descriptor.ColumnGrammar{
 				TimestampLocalTimeZone: true,
 				CurrentTimeKeywords:    true,

@@ -47,7 +47,12 @@ func keyableColumns(databases []*schemamodel.Database, table schemamodel.Table) 
 // table's, and the ones the statement's later operations add or rename to,
 // which the server does before it builds the key.
 func (t alterTarget) keyColumns() []string {
-	names := keyableColumns(t.databases, *t.table)
+	var names []string
+	if t.document != nil {
+		names = t.document.keyColumns(t.databases[0], *t.table)
+	} else {
+		names = keyableColumns(t.databases, *t.table)
+	}
 	for _, added := range t.statement.laterColumns {
 		if !slices.Contains(names, added) {
 			names = append(names, added)
@@ -228,7 +233,7 @@ func resolveElementColumns(
 // resolveReferencedColumns writes the columns each foreign key references as
 // the referenced table declares them. A table or a column the declarations do
 // not hold keeps its name, and the comparison refuses it.
-func resolveReferencedColumns(databases []*schemamodel.Database, sourcePlatform string) {
+func resolveReferencedColumns(databases []*schemamodel.Database, sourcePlatform string) error {
 	resolve := func(table string, columns []string) {
 		referenced := resolveTable(databases, table, sourcePlatform)
 		if referenced == nil {
@@ -247,6 +252,17 @@ func resolveReferencedColumns(databases []*schemamodel.Database, sourcePlatform 
 			if !isForeignKey(*constraint) {
 				continue
 			}
+			if len(constraint.ForeignColumns) == 0 && constraint.ForeignColumn == "" {
+				columns, err := referencedPrimaryKey(databases, sourcePlatform, constraint.ForeignTable, constraint.Name, len(constraint.Columns))
+				if err != nil {
+					return err
+				}
+				constraint.ForeignColumn = columns[0]
+				if len(columns) > 1 {
+					constraint.ForeignColumns = slices.Clone(columns)
+				}
+				continue
+			}
 			resolve(constraint.ForeignTable, constraint.ForeignColumns)
 			if constraint.ForeignColumn != "" {
 				column := []string{constraint.ForeignColumn}
@@ -254,15 +270,53 @@ func resolveReferencedColumns(databases []*schemamodel.Database, sourcePlatform 
 				constraint.ForeignColumn = column[0]
 			}
 		}
-		for i := range database.Fields {
-			field := &database.Fields[i]
-			open := strings.LastIndex(field.Foreign, "(")
-			if open < 0 || !strings.HasSuffix(field.Foreign, ")") {
-				continue
-			}
-			column := []string{field.Foreign[open+1 : len(field.Foreign)-1]}
-			resolve(field.Foreign[:open], column)
-			field.Foreign = field.Foreign[:open+1] + column[0] + ")"
+		if err := resolveFieldReferences(databases, database.Fields, sourcePlatform, resolve); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// Resolve omitted targets after all tables and ALTER statements so a child
+// may precede its parent. A composite key uses the declared key order.
+func resolveFieldReferences(databases []*schemamodel.Database, fields []schemamodel.Field, sourcePlatform string, resolve func(string, []string)) error {
+	for i := range fields {
+		field := &fields[i]
+		open := strings.LastIndex(field.Foreign, "(")
+		if open < 0 && field.Foreign != "" {
+			columns, err := referencedPrimaryKey(databases, sourcePlatform, field.Foreign, field.Name, 1)
+			if err != nil {
+				return err
+			}
+			field.Foreign += "(" + columns[0] + ")"
+			continue
+		}
+		if open < 0 || !strings.HasSuffix(field.Foreign, ")") {
+			continue
+		}
+		column := []string{field.Foreign[open+1 : len(field.Foreign)-1]}
+		resolve(field.Foreign[:open], column)
+		field.Foreign = field.Foreign[:open+1] + column[0] + ")"
+	}
+	return nil
+}
+
+func referencedPrimaryKey(databases []*schemamodel.Database, dialect, table, key string, width int) ([]string, error) {
+	parent := resolveTable(databases, table, dialect)
+	if parent == nil {
+		return nil, fmt.Errorf("foreign key %s: cannot resolve the primary key of undeclared table %s", key, table)
+	}
+	columns := parent.PrimaryKey
+	if len(columns) == 0 {
+		fields, _ := tableColumns(databases, parent.StructName)
+		for _, field := range fields {
+			if field.Primary {
+				columns = append(columns, field.Name)
+			}
+		}
+	}
+	if len(columns) != width || len(columns) == 0 {
+		return nil, fmt.Errorf("foreign key %s has %d columns but the primary key of %s has %d", key, width, table, len(columns))
+	}
+	return columns, nil
 }

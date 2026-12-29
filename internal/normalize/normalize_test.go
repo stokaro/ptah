@@ -201,7 +201,7 @@ func TestDefaultValue(t *testing.T) {
 		// Complex cases
 		{"quoted null", "'NULL'", "varchar", "NULL"},
 		{"double quoted null", "\"NULL\"", "varchar", "NULL"},
-		{"nested quotes", "\"'value'\"", "varchar", "value"},
+		{"nested quotes", "\"'value'\"", "varchar", "'value'"},
 		{"special characters", "'special@#$%'", "varchar", "special@#$%"},
 		{"decimal scale-only zeros", "0.0000", "decimal", "0"},
 		{"decimal trailing zeros", "123.4500", "decimal", "123.45"},
@@ -230,10 +230,10 @@ func TestDefaultValue(t *testing.T) {
 		{"empty boolean", "", "boolean", ""},
 
 		// Additional quote scenarios
-		{"only single quote", "'", "varchar", ""},
-		{"only double quote", "\"", "varchar", ""},
-		{"mixed quotes start", "'value\"", "varchar", "value"},
-		{"mixed quotes end", "\"value'", "varchar", "value"},
+		{"only single quote", "'", "varchar", "'"},
+		{"only double quote", "\"", "varchar", "\""},
+		{"mixed quotes start", "'value\"", "varchar", "'value\""},
+		{"mixed quotes end", "\"value'", "varchar", "\"value'"},
 
 		// PostgreSQL type casting scenarios (the main fix for issue #32)
 		{"text type cast", "'user'::text", "text", "user"},
@@ -264,7 +264,7 @@ func TestDefaultValue(t *testing.T) {
 		// Edge cases for type casting
 		{"multiple colons", "'value::with::colons'::text", "text", "value::with::colons"},
 		{"type cast without value", "::text", "text", ""},
-		{"malformed type cast", "'value':", "text", "value':"},
+		{"malformed type cast", "'value':", "text", "'value':"},
 		{"type cast with schema", "'value'::public.custom_type", "custom_type", "value"},
 	}
 

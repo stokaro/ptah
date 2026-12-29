@@ -309,6 +309,8 @@ func cockroachDB() descriptor.Dialect {
 		// INDEX table@index changes. A DO block that writes no LANGUAGE is
 		// read as PL/pgSQL.
 		Grammar: descriptor.Grammar{
+			ReferencesPrimaryKey: true,
+			AlterTableIfExists:   true,
 			Columns: descriptor.ColumnGrammar{
 				RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 				CurrentTimeKeywords:  true,

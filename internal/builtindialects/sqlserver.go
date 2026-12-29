@@ -387,6 +387,8 @@ END`,
 		// table before its timing. A column is an identity column through the
 		// IDENTITY property, which is how `db read` describes one.
 		Grammar: descriptor.Grammar{
+			ReferencesPrimaryKey: true,
+			TrailingTableComma:   true,
 			Columns: descriptor.ColumnGrammar{
 				MaxLength:               true,
 				IdentityProperty:        true,

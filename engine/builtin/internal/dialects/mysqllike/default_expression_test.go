@@ -77,6 +77,10 @@ func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
 		{name: "an IPv4 address", columnType: "INET4", value: "127.0.0.1", want: "`c` INET4 DEFAULT '127.0.0.1'"},
 		{name: "a time name in an enum", columnType: "enum('now','at_time')", value: "now", want: "`c` enum('now','at_time') DEFAULT 'now'"},
 		{name: "a date name in a set", columnType: "set ('now','update')", value: "now", want: "`c` set ('now','update') DEFAULT 'now'"},
+		{name: "a number", columnType: "INT", value: "42", want: "`c` INT DEFAULT 42"},
+		{name: "a boolean", columnType: "BOOLEAN", value: "TRUE", want: "`c` BOOLEAN DEFAULT 1"},
+		{name: "a bit string", columnType: "BIT(2)", value: "b'10'", want: "`c` BIT(2) DEFAULT b'10'"},
+		{name: "a hexadecimal value", columnType: "INT", value: "X'FF'", want: "`c` INT DEFAULT X'FF'"},
 		{name: "an IPv6 address", columnType: "INET6", value: "::1", want: "`c` INET6 DEFAULT '::1'"},
 	}
 	for _, test := range tests {

@@ -1,6 +1,7 @@
 package schemaprep
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -291,4 +292,27 @@ func ConstraintBelongsToTable(constraint schemamodel.Constraint, table schemamod
 // IsForeignKeyConstraint reports whether constraint declares a foreign key.
 func IsForeignKeyConstraint(constraint schemamodel.Constraint) bool {
 	return strings.EqualFold(constraint.Type, "FOREIGN KEY")
+}
+
+// ConstraintsByTable groups declarations by the same rule as ConstraintBelongsToTable.
+// A namespace pass only needs each table's names. Scanning every constraint
+// again for every table makes a sequence of ALTER TABLE statements cubic.
+func ConstraintsByTable(declared []schemamodel.Constraint) func(schemamodel.Table) []schemamodel.Constraint {
+	byTable := make(map[string][]schemamodel.Constraint)
+	byStruct := make(map[string][]schemamodel.Constraint)
+	for _, constraint := range declared {
+		if constraint.Table != "" {
+			byTable[constraint.Table] = append(byTable[constraint.Table], constraint)
+		} else {
+			byStruct[constraint.StructName] = append(byStruct[constraint.StructName], constraint)
+		}
+	}
+	return func(table schemamodel.Table) []schemamodel.Constraint {
+		named := byTable[table.QualifiedName()]
+		members := byStruct[table.StructName]
+		if len(named) == 0 {
+			return members
+		}
+		return append(slices.Clip(named), members...)
+	}
 }

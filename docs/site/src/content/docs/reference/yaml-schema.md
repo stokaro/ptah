@@ -209,6 +209,10 @@ database name. A `struct_name` identifies the model in the Go schema.
 | `grants` | `struct_name`, `role`, `privilege` or `privileges`, one target, `with_option`, `comment` |
 | `revokes` | `struct_name`, `role`, `privilege` or `privileges`, one target, `comment` |
 
+On SQLite and PostgreSQL, a trigger's `body` accepts statements with or
+without a `BEGIN ... END` block. Ptah adds the block and the last semicolon
+when needed. Separate statements inside the body with semicolons.
+
 For a grant or revoke, choose one of `on_table`, `on_schema`, `on_sequence`,
 `on_function`, `on_procedure` or `on_database`. YDB also accepts `on_topic`,
 `on_coordination_node`, `on_secret`, `on_external_data_source`,

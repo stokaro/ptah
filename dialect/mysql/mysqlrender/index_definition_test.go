@@ -36,7 +36,7 @@ func TestIndexDefinition(t *testing.T) {
 		{"MariaDB's word", "mariadb", "", full,
 			"UNIQUE INDEX `k``s` (`name` (7) DESC, (lower(email)), `app.id`) USING HASH KEY_BLOCK_SIZE=8 COMMENT 'it''s' IGNORED"},
 		{"a FULLTEXT parser", "mysql", "", mysqlast.Index{Name: "ft", Type: "FULLTEXT", Parser: "ngram", Parts: []mysqlast.IndexPart{{Column: "body"}}},
-			"FULLTEXT INDEX `ft` (`body`) /*!50100 WITH PARSER `ngram` */"},
+			"FULLTEXT INDEX `ft` (`body`) WITH PARSER `ngram`"},
 		// A primary key is written as its constraint always was: no name,
 		// each column quoted whole, the method after the parts.
 		{"a primary key", "mysql", "", mysqlast.Index{Name: "PRIMARY", Primary: true, Type: "HASH", Comment: "id", KeyBlockSize: 4,
