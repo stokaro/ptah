@@ -82,6 +82,33 @@ jobs:
           comment: "true"
 ```
 
+To review several databases on one pull request, give each matrix entry a
+stable `name`. The Action updates one comment per name and creates checks
+such as `Ptah destructive-change verdict (orders)`. An unnamed run keeps
+the shared comment and the check name without a suffix. Use 1 to 80 ASCII
+letters, digits, dots, underscores or dashes. Start with a letter or digit.
+
+Use the permissions above and set a database secret in each GitHub environment.
+
+```yaml
+jobs:
+  plan:
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [orders, billing]
+    runs-on: ubuntu-latest
+    environment: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: stokaro/ptah-action@v1
+        with:
+          name: ${{ matrix.service }}
+          db-url: ${{ secrets.PTAH_DATABASE_URL }}
+          schema-file: services/${{ matrix.service }}/schema.sql
+          migration-dir: services/${{ matrix.service }}/migrations
+```
+
 Behind the scenes the action runs:
 
 ```bash

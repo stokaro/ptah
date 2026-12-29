@@ -229,7 +229,44 @@ async function verify(name, code, enabled) {
   assert.ok(script);
   assert.equal(spawnSync("bash", ["-ec", script], { env: env(title) }).status, code);
 }
+async function verifyUnits() {
+  const comment = require(action + "comment.js");
+  const original = process.env;
+  const comments = [];
+  const checks = [];
+  const github = {
+    paginate: async () => comments,
+    rest: {
+      issues: {
+        createComment: ({ body }) => comments.push({ body, id: comments.length, user: { type: "Bot" } }),
+        updateComment: ({ comment_id, body }) => { comments[comment_id].body = body; },
+      },
+      checks: { create: result => checks.push(result) },
+    },
+  };
+  const context = { repo: {}, payload: { pull_request: { number: 1, head: { sha: "test" } } } };
+  assert.equal(yaml.split("PTAH_UNIT_NAME: ${{ inputs.name }}").length - 1, 2);
+  for (const [name, status] of [["orders", "1"], ["billing", "0"], ["billing", "1"], ["", "0"], ["", "0"]]) {
+    process.env = { PTAH_UNIT_NAME: name, PTAH_PLAN_EXIT_CODE: "0", PTAH_GENERATE_EXIT_CODE: "0",
+      PTAH_LINT_EXIT_CODE: "0", PTAH_SAFETY_EXIT_CODE: status };
+    await comment({ context, github });
+    await check({ context, github });
+  }
+  assert.equal(comments.length, 3);
+  assert.match(comments[0].body, /## Ptah migration plan \(orders\)/);
+  assert.match(comments[1].body, /## Ptah migration plan \(billing\)/);
+  assert.match(comments[1].body, /Safety command: exit 1/);
+  assert.ok(comments[2].body.startsWith("<!-- ptah-action-comment -->\n## Ptah migration plan\n"));
+  assert.equal(checks[0].name, "Ptah destructive-change verdict (orders)");
+  assert.equal(checks[1].name, "Ptah destructive-change verdict (billing)");
+  assert.equal(checks[3].name, "Ptah destructive-change verdict");
+  assert.deepEqual(checks.map(check => check.conclusion), ["failure", "success", "failure", "success", "success"]);
+  process.env.PTAH_UNIT_NAME = "orders\n## billing";
+  assert.throws(buildComment, /name/);
+  process.env = original;
+}
 (async () => {
+  await verifyUnits();
   await verify("refused", 2, true);
   await verify("default", 0, true);
   await verify("disabled", 0, false);

@@ -1,4 +1,5 @@
 const fs = require("fs");
+const unit = require("./unit.js");
 
 module.exports = async ({ github, context, core }) => {
   const { owner, repo } = context.repo;
@@ -35,7 +36,7 @@ function buildCheckRun(headSha) {
   const lintFindings = lint && Array.isArray(lint.findings) ? lint.findings.length : "unknown";
 
   return {
-    name: "Ptah destructive-change verdict",
+    name: "Ptah destructive-change verdict" + unit().suffix,
     head_sha: headSha,
     status: "completed",
     conclusion: conclusion({ planExitCode, safetyExitCode, lintExitCode, generateExitCode }),

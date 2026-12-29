@@ -1,6 +1,6 @@
 const fs = require("fs");
 
-const marker = "<!-- ptah-action-comment -->";
+const unit = require("./unit.js");
 const maxBlockBytes = 18000;
 const maxCommentBytes = 60000;
 
@@ -11,6 +11,7 @@ module.exports = async ({ github, context, core }) => {
     return;
   }
 
+  const { marker } = unit();
   const body = buildComment();
   const { owner, repo } = context.repo;
   const issue_number = pullRequest.number;
@@ -24,7 +25,7 @@ module.exports = async ({ github, context, core }) => {
     const existing = comments.find(
       (comment) =>
         comment.body &&
-        comment.body.includes(marker) &&
+        comment.body.split("\n", 1)[0].trim() === marker &&
         comment.user &&
         comment.user.type === "Bot",
     );
@@ -55,6 +56,7 @@ module.exports = async ({ github, context, core }) => {
 };
 
 function buildComment() {
+  const { marker, suffix } = unit();
   const plan = readText(process.env.PTAH_PLAN_PATH);
   const safetyText = readText(process.env.PTAH_SAFETY_PATH);
   const safetyErrorText = readText(process.env.PTAH_SAFETY_ERROR_PATH);
@@ -65,7 +67,7 @@ function buildComment() {
 
   const lines = [
     marker,
-    "## Ptah migration plan",
+    "## Ptah migration plan" + suffix,
     "",
     `Safety: ${formatSafety(safety)}.`,
     `Plan command: exit ${process.env.PTAH_PLAN_EXIT_CODE || "unknown"}.`,
