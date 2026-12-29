@@ -31,15 +31,16 @@ const (
 )
 
 type schemaLineageOptions struct {
-	rootDirs    []string
-	schemaFiles []string
-	dbURL       string
-	schemas     string
-	dialect     string
-	format      string
-	plainHTTP   bool
-	configPath  string
-	envName     string
+	rootDirs       []string
+	schemaFiles    []string
+	connectTimeout string
+	dbURL          string
+	schemas        string
+	dialect        string
+	format         string
+	plainHTTP      bool
+	configPath     string
+	envName        string
 }
 
 // NewSchemaLineageCommand returns the native `schema lineage` command.
@@ -82,6 +83,7 @@ read as one that reads nothing.`,
 		},
 	}
 	flags := cmd.Flags()
+	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	flags.StringArrayVar(&opts.rootDirs, lineageRootDirFlag, nil,
 		"Directory to scan for annotated Go entities (repeatable)")
 	flags.StringArrayVar(&opts.schemaFiles, lineageSchemaFileFlag, nil,
@@ -209,7 +211,13 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	conn, err := dbschema.ConnectToDatabase(cmd.Context(), opts.dbURL)
+	timeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), timeout)
+	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	cancel()
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to database: %w", err))
 	}

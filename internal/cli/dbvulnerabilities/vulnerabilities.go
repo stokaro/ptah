@@ -16,12 +16,14 @@ import (
 	"ptah.run/internal/advisorysource"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/vulnerability"
 )
 
 type options struct {
+	connectTimeout string
 	dbURLs         []string
 	advisories     string
 	advisorySource string
@@ -73,6 +75,7 @@ source does not wait 5 seconds to find that out.`,
 	}
 	severities := strings.Join(vulnerability.SeverityNames(), ", ")
 	flags := cmd.Flags()
+	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	flags.StringArrayVar(&opts.dbURLs, dbURLFlag, nil, "Database URL to scan; repeat to scan several databases (required)")
 	flags.StringVar(&opts.advisories, "advisories", "", "Local advisory snapshot JSON for every target; empty reads --advisory-source")
 	flags.StringVar(&opts.advisorySource, "advisory-source", advisorysource.Repository,
@@ -117,6 +120,10 @@ func dbURLFlagAsTyped(cmd *cobra.Command) string {
 }
 
 func run(cmd *cobra.Command, opts options) error {
+	timeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	policy, err := validate(opts)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -140,7 +147,7 @@ func run(cmd *cobra.Command, opts options) error {
 	targets := make([]targetReport, 0, len(opts.dbURLs))
 	var failures []error
 	for _, dbURL := range opts.dbURLs {
-		target, err := scan(cmd, dbURL, opts, scanInput{policy: policy, snapshots: snapshots, now: now,
+		target, err := scan(cmd, dbURL, opts, scanInput{connectTimeout: timeout, policy: policy, snapshots: snapshots, now: now,
 			// The flag or PTAH_ADVISORY_SOURCE named the source, which a default
 			// run does not; Changed answers for both.
 			requireSource: cmd.Flags().Changed("advisory-source")})
@@ -197,16 +204,19 @@ func validate(opts options) (vulnerability.Policy, error) {
 
 // scanInput is what every target of one run shares.
 type scanInput struct {
-	policy        vulnerability.Policy
-	snapshots     vulnerability.SnapshotSource
-	now           time.Time
-	requireSource bool
+	connectTimeout time.Duration
+	policy         vulnerability.Policy
+	snapshots      vulnerability.SnapshotSource
+	now            time.Time
+	requireSource  bool
 }
 
 // scan assesses one target. A failure is returned with the target's report so
 // the other targets are still scanned and every one is written.
 func scan(cmd *cobra.Command, dbURL string, opts options, input scanInput) (targetReport, error) {
-	conn, err := dbschema.ConnectToDatabase(cmd.Context(), dbURL)
+	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), input.connectTimeout)
+	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
+	cancel()
 	if err != nil {
 		return failedTarget(dbURL, vulnerability.Inventory{}, "not_assessed", "database connection failed"),
 			dburldisplay.RedactError(dbURL, fmt.Errorf("connect to --%s %s: %w", dbURLFlagAsTyped(cmd), dburldisplay.Format(dbURL), err))

@@ -21,8 +21,9 @@ const (
 )
 
 type schemaStatsOptions struct {
-	dbURL   string
-	schemas string
+	connectTimeout string
+	dbURL          string
+	schemas        string
 }
 
 // NewSchemaStatsCommand returns the native `schema stats` command, so the
@@ -71,6 +72,7 @@ reading several databases can tell them apart without a job per database.`,
 		},
 	}
 	flags := cmd.Flags()
+	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	flags.StringVar(&opts.dbURL, statsDBURLFlag, "",
 		"Database URL to read (required). Example: postgres://localhost:5432/dbname")
 	flags.StringVar(&opts.schemas, statsSchemaFlag, "",
@@ -93,7 +95,13 @@ func runSchemaStats(cmd *cobra.Command, opts schemaStatsOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	conn, err := dbschema.ConnectToDatabase(cmd.Context(), opts.dbURL)
+	timeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), timeout)
+	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	cancel()
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to --%s: %w", statsDBURLFlag, err))
 	}

@@ -52,13 +52,14 @@ const (
 )
 
 type schemaSecurityOptions struct {
-	dbURL     string
-	schemas   string
-	format    string
-	failOn    string
-	roleUsage string
-	reachWarn int
-	reachErr  int
+	connectTimeout string
+	dbURL          string
+	schemas        string
+	format         string
+	failOn         string
+	roleUsage      string
+	reachWarn      int
+	reachErr       int
 }
 
 // NewSchemaSecurityCommand returns the native `schema security` command.
@@ -134,6 +135,7 @@ nothing else. It also reads only what Ptah models, so a clean report means
 		},
 	}
 	flags := cmd.Flags()
+	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	flags.StringVar(&opts.dbURL, securityDBURLFlag, "",
 		"Database URL to analyze (required). Example: postgres://localhost:5432/dbname")
 	flags.StringVar(&opts.schemas, securitySchemaFlag, "",
@@ -181,7 +183,13 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 
-	conn, err := dbschema.ConnectToDatabase(cmd.Context(), opts.dbURL)
+	timeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), timeout)
+	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	cancel()
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to --%s: %w", securityDBURLFlag, err))
 	}
