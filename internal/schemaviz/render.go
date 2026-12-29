@@ -78,6 +78,7 @@ func Render(db *schemamodel.Database, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("schema is required")
 	}
 	model := buildModel(db, opts.ExcludeTables)
+	opts.Unattached = unattachedNotes(model, opts)
 	switch opts.Format {
 	case FormatDOT:
 		return []byte(renderDOT(model, opts)), nil
@@ -535,4 +536,23 @@ func isExcludedTable(excluded map[string]struct{}, names ...string) bool {
 		}
 	}
 	return false
+}
+
+// A table can be left out of the drawing after the analysis has run.
+func unattachedNotes(model graphModel, opts Options) []string {
+	if len(opts.Annotations) == 0 {
+		return opts.Unattached
+	}
+	drawn := make(map[string]bool, len(model.Tables))
+	for _, table := range model.Tables {
+		drawn[table.QualifiedName()] = true
+	}
+	var extra []string
+	for name, annotation := range opts.Annotations {
+		if !drawn[name] {
+			extra = append(extra, "table "+name+": "+annotation.Severity+" "+strings.Join(annotation.Labels, " "))
+		}
+	}
+	slices.Sort(extra)
+	return slices.Concat(opts.Unattached, extra)
 }

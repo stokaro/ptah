@@ -637,6 +637,7 @@ func TestAnalyze_ARoleNamedPUBLICHoldsItsOwnGrants(t *testing.T) {
 // grant with no kind, `GRANT EXECUTE ON dbo.p`, and its grants carry it in
 // OnTable. A routine keeps its schema in its name, and a read of SQL Server
 // names one of dbo, the default schema, without it while the grant names dbo.
+// A finding identifies a table by its declared name so it matches a diagram node.
 // A name a table or a view holds as well as a routine, as PostgreSQL allows,
 // is the relation, and a grant on a name no such object holds is reported.
 func TestAnalyze_GrantedTablesLeaveOtherObjectsOut_HappyPath(t *testing.T) {
@@ -655,7 +656,7 @@ func TestAnalyze_GrantedTablesLeaveOtherObjectsOut_HappyPath(t *testing.T) {
 					{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.t"},
 				},
 			},
-			wantSubjects: []string{"dbo.t"},
+			wantSubjects: []string{"t"},
 		},
 		{
 			name: "a sequence a read converts", dialect: "sqlserver", defaultSchema: "dbo",
@@ -667,7 +668,7 @@ func TestAnalyze_GrantedTablesLeaveOtherObjectsOut_HappyPath(t *testing.T) {
 					{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.t"},
 				},
 			},
-			wantSubjects: []string{"dbo.t"},
+			wantSubjects: []string{"t"},
 		},
 		{
 			name: "a synonym a read converts", dialect: "sqlserver", defaultSchema: "dbo",
@@ -787,4 +788,33 @@ func TestAnalyze_RoutineGrants(t *testing.T) {
 	c.Assert(report.Findings[1].Subject, qt.Equals, schemasecurity.Subject{Kind: "function", Name: "app.copy(text)"})
 	c.Assert(report.Findings[2].Detail.Privileges, qt.DeepEquals, []string{"EXECUTE ON function app.copy(integer)", "EXECUTE ON function app.copy(text)"})
 	c.Assert(report.Findings[3].Detail.Privileges, qt.DeepEquals, []string{"EXECUTE ON function app.copy(integer)"})
+}
+
+func TestGrantFindingsDescribeTheRelationAndPrivileges(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Views:  []schemamodel.View{{Name: "v"}},
+		Tables: []schemamodel.Table{{Name: "orders"}},
+		Grants: []schemamodel.Grant{
+			{Role: "PUBLIC", Privileges: []string{"SELECT"}, OnTable: "orders"},
+			{Role: "PUBLIC", Privileges: []string{"DELETE", "SELECT"}, OnTable: "public.orders"},
+			{Role: "writer", Privileges: []string{"DELETE", "TRUNCATE"}, OnTable: "logs"},
+			{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "v"},
+		},
+	}
+	opts := schemasecurity.Options{Capabilities: capability.ForDialect("postgres"), DefaultSchema: "public"}
+	report := schemasecurity.Analyze(db, opts)
+	c.Assert(codes(report), qt.DeepEquals, []string{"PRV01", "PRV01", "PRV01", "PRV03"})
+	c.Assert(report.Findings[0].Message, qt.Contains, "DELETE, TRUNCATE")
+	c.Assert(report.Findings[0].Message, qt.Not(qt.Contains), "reads every row")
+	c.Assert(report.Findings[2].Subject.Kind, qt.Equals, "view")
+	c.Assert(report.Findings[2].Suggestion, qt.Contains, "underlying tables")
+	c.Assert(report.Findings[3].Message, qt.Contains, "DELETE, SELECT")
+	c.Assert(report.Findings[3].Detail.Privileges, qt.DeepEquals, []string{"DELETE", "SELECT"})
+
+	db.RLSEnabledTables = []schemamodel.RLSEnabledTable{{Table: "orders"}}
+	report = schemasecurity.Analyze(db, opts)
+	c.Assert(codes(report), qt.DeepEquals, []string{"PRV01", "PRV01", "PRV03"})
+	c.Assert(report.Findings[0].Subject.Name, qt.Equals, "logs")
+	c.Assert(report.Findings[1].Subject.Name, qt.Equals, "v")
 }

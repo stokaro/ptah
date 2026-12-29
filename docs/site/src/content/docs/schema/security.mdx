@@ -118,7 +118,7 @@ OWN01              info      role ptah        role ptah can log in and owns 2 ob
 PRV01              info      table customers  table customers is granted to a role and has no row-level security enabled, so a granted role reads every row
 PRV01              info      table orders     table orders is granted to a role and has no row-level security enabled, so a granted role reads every row
 PRV02              info      routine bump     routine bump runs as its owner, so every caller that may execute it acts with the owner's privileges
-PRV03              warning   table customers  privileges on table customers are granted to PUBLIC, which every role holds
+PRV03              warning   table customers  privileges on table customers are granted to PUBLIC, which every role holds (SELECT)
 roles/read-reach   warning   role ptah        role ptah can read 2 of 2 relations (100%), above the warning threshold of 50%
 roles/read-reach   warning   role reporting   role reporting can read 2 of 2 relations (100%), above the warning threshold of 50%
 roles/write-reach  warning   role ptah        role ptah can change the rows of 2 of 2 relations (100%), above the warning threshold of 50%

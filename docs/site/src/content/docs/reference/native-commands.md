@@ -857,7 +857,7 @@ The rules:
 
 | Code | Finding | Severity |
 | --- | --- | --- |
-| `PRV01` | a table or a view whose privileges reach a role, with row-level security not enabled; a grant on a routine, a sequence or a synonym is not one | info |
+| `PRV01` | a table granted without row-level security, or a view whose grants call for a review of the underlying tables; a grant on a routine, a sequence or a synonym is not one | info |
 | `PRV02` | a `SECURITY DEFINER` routine, which runs with its owner's privileges | info |
 | `PRV03` | a privilege granted to `PUBLIC`, which every current and future role holds | warning |
 | `ROL01` | a role holding privileges on an object it was not observed using | warning |
@@ -883,8 +883,7 @@ to a named role on an object absent from the list is reported.
 
 Use `function` or `procedure` as the kind for a routine. Include its argument
 types in the name, such as `app.copy(integer)` or `wipe()`, so each overload
-has a separate usage record. `PRV03` reports every `PUBLIC` grant the
-reader returns, including default `EXECUTE` privileges visible in PostgreSQL
+has a separate usage record. `PRV03` groups `PUBLIC` privileges by object, including default `EXECUTE` privileges visible in PostgreSQL
 routine grants.
 
 The severity is `warning` rather than `error` because the signal is a window,
