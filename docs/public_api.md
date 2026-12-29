@@ -5537,6 +5537,7 @@ Atlas filename.
 `FilterCases`, run against an ephemeral or explicit throwaway database, and
 render text, JSON, or HTML reports. See [Declarative database
 testing](testing.md).
+
 Both `Options.Runtime` and `SchemaOptions.Runtime` require an explicitly
 selected `engine.SchemaRuntime`. A missing runtime or canceled context
 is refused before any database is opened. The same runtime converts and

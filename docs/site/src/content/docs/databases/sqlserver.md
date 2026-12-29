@@ -493,6 +493,7 @@ that directory.
 transaction (error 226), so every filegroup and file statement runs outside
 one. Mark a handwritten migration that contains `ALTER DATABASE` with
 `-- +ptah no_transaction`. Ptah refuses it in a transaction before it runs.
+
 Migration generation writes those statements to a migration of their own
 that runs without a transaction. Adding a filegroup or a file runs before the
 migration that holds the rest of the change, so a scheme that names the

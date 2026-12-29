@@ -4000,6 +4000,7 @@ database or the system catalogs, `CREATE DATABASE` and `DROP DATABASE`,
 `DROP TABLESPACE`, `ALTER TABLE ... DETACH PARTITION ... CONCURRENTLY`,
 and `DISCARD ALL`. This also applies to `CREATE SUBSCRIPTION` unless
 `connect = false` or `create_slot = false` prevents slot creation.
+
 A migration that holds one runs in a file
 marked `-- +ptah no_transaction` (`-- atlas:txmode none` in an Atlas
 directory). In a file the migrator wraps in a transaction, the migrator refuses
