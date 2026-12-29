@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"os/exec"
@@ -56,6 +57,12 @@ var strictSearchPathCommands = map[string]struct {
 			return []string{"schema", "diff", "--from", withURLParameter(database, "search_path", "e"), "--to", selected}
 		},
 	},
+	"--to quoted": {
+		label: "--to",
+		args: func(database, selected string) []string {
+			return []string{"schema", "diff", "--from", withURLParameter(database, "search_path", "e"), "--to", `"` + selected + `"`}
+		},
+	},
 	"the atlas.hcl env url": {
 		label: `the url of env "x"`,
 		args: func(string, string) []string {
@@ -68,13 +75,15 @@ var strictSearchPathCommands = map[string]struct {
 // tables the pinned binary v1.4.0 reads for each and its exit code, measured
 // against PostgreSQL 18. It reads `a,b` as the one schema a,b through -u and
 // an env url, and refuses it through --to as `missing scheme`, because it
-// splits that flag on the comma. It reads `$user` as a schema of that name,
+// splits that flag on the comma. CSV quotes keep the URL together, so
+// strict mode can check the path. It reads `$user` as a schema of that name,
 // and refuses it with `schema "$user" was not found` where there is none; the
 // server reads the schema named after the session's user.
 var strictSearchPathRows = []struct {
 	source, value   string
 	referenceTables []string
 	referenceExit   int
+	sourceError     string
 }{
 	{source: "-u", value: "%20a", referenceTables: []string{`CREATE TABLE "t_lead" ("id" integer NULL);`}},
 	{source: "-u", value: "a%20", referenceTables: []string{`CREATE TABLE "t_trail" ("id" integer NULL);`}},
@@ -84,7 +93,8 @@ var strictSearchPathRows = []struct {
 	{source: "--to", value: "%20a", referenceTables: []string{`CREATE TABLE "t_lead" ("id" integer NULL);`}},
 	{source: "--to", value: "a%20", referenceTables: []string{`CREATE TABLE "t_trail" ("id" integer NULL);`}},
 	{source: "--to", value: "A", referenceTables: []string{`CREATE TABLE "t_upper" ("id" integer NULL);`}},
-	{source: "--to", value: "a,b", referenceExit: 1},
+	{source: "--to", value: "a,b", referenceExit: 1, sourceError: "--to mixes desired-state source kinds:"},
+	{source: "--to quoted", value: "a,b", referenceTables: []string{`CREATE TABLE "t_comma" ("id" integer NULL);`}},
 	{source: "--to", value: "$user", referenceTables: []string{`CREATE TABLE "t_dollar" ("id" integer NULL);`}},
 	{source: "the atlas.hcl env url", value: "%20a", referenceTables: []string{`CREATE TABLE "t_lead" ("id" integer NULL);`}},
 	{source: "the atlas.hcl env url", value: "a%20", referenceTables: []string{`CREATE TABLE "t_trail" ("id" integer NULL);`}},
@@ -123,7 +133,8 @@ func TestStrictSearchPathRefusesWhatTheReferenceReadsLiterallyE2E(t *testing.T) 
 			c.Assert(strictSearchPathCreatedTables(referenceOutput), qt.DeepEquals, row.referenceTables)
 			c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stdout, qt.Equals, "")
-			c.Assert(got.Stderr, qt.Contains, "strict compatibility refuses search_path="+row.value+" in "+command.label+": ")
+			pathError := "strict compatibility refuses search_path=" + row.value + " in " + command.label + ": "
+			c.Assert(got.Stderr, qt.Contains, cmp.Or(row.sourceError, pathError))
 		})
 	}
 }

@@ -576,7 +576,7 @@ func (s *Set) validate() error {
 		if source.Kind != s.Kind {
 			first := s.Sources[0]
 			return fmt.Errorf("%s mixes desired-state source kinds: %q is a %s, but %q is a %s; use one source kind per flag",
-				s.Flag, first.Raw, first.Kind, source.Raw, source.Kind)
+				s.Flag, displayed(first.Raw), first.Kind, displayed(source.Raw), source.Kind)
 		}
 	}
 	if s.Kind != KindLocalFile && len(s.Sources) > 1 {
