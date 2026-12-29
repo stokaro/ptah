@@ -361,8 +361,11 @@ leaves its properties out. Properties are
 emitted after every object one can hang off, and dropped before the objects
 they belong to.
 
-`MS_Description` is refused by name. Ptah models it as the object's comment,
-and a second owner of one value would plan against the first.
+Go and HCL declarations reserve `MS_Description` in every letter case.
+Set the schema, table or column comment instead. A property on an index
+with the same numeric identifier as a column cannot supply its comment.
+If a declaration names a property the read cannot describe, comparison
+reports the reason and leaves the property in place.
 
 **A value Ptah cannot write back is reported and left alone.**
 `sp_addextendedproperty` takes a `sql_variant`, so a property may hold an `int`
@@ -390,7 +393,7 @@ synonym "current_orders" {
   target = "sales.orders"
 }
 
-extended_property "MS_Description" {
+extended_property "MS_Label" {
   schema = schema.app
   table  = "orders"
   column = "total"
@@ -459,7 +462,15 @@ below).
 SQL literals, such as `100` or `'2024-01-01'`. SQL Server reports a boundary
 in its own spelling, so a comparison reads a number and a date or time as a
 value of the input type: `1.5` matches the `1.50` a `decimal(10,2)` function
-reports, and `'2024-01-01'` matches `2024-01-01T00:00:00`. A scheme names one filegroup
+reports, and `'2024-01-01'` matches `2024-01-01T00:00:00`.
+
+SQL Server sorts boundaries. Ptah compares their values in any order and
+rejects duplicates after conversion to the input type. For example, `int`
+and `integer` give the same partitions, and `datetime` rounds to the nearest
+tick. The read keeps all four decimal places of a `money` or `smallmoney`
+boundary and enough digits to restore a `float` or `real`.
+
+A scheme names one filegroup
 for each partition, one more than the function has values, or a single
 filegroup for every partition, which is written as `ALL TO`. A scheme whose
 filegroup count fits neither is refused.
@@ -488,7 +499,9 @@ placed in the directory that holds the database's primary data file, as
 when it runs. A plan applied to another server therefore writes the file
 beside that database's own files, and never into a directory the declaration
 did not name. Give an explicit path only where every server you apply to has
-that directory.
+that directory. A plan refuses to move a file when the declaration and
+the database name different paths. An omitted path leaves a retained file
+where it is, including when a migration rolls back.
 
 **Transactions.** SQL Server refuses `ALTER DATABASE` inside a user
 transaction (error 226), so every filegroup and file statement runs outside
@@ -557,6 +570,10 @@ CREATE TABLE [orders] (
 ) ON [fg_hot];
 CREATE INDEX [ix_orders_amount] ON [orders] ([amount]) ON [ps_orders]([amount]);
 ```
+
+SQL output quotes a filegroup or partition column name that contains a
+parenthesis. The Go `on` attribute reserves parentheses for the column of a
+partition scheme. Go export refuses names it cannot express in that form.
 
 A table is stored where its heap or its clustered index is, so a clustered
 primary key follows the table's `on`. An index declared with
@@ -652,6 +669,9 @@ when the destination code page uses a different encoding. Ptah checks the
 values in the destination collation and reports any that would change.
 
 ## Identifier collation
+
+Ptah asks SQL Server to compare names under the database collation.
+The lookup works at database compatibility levels below 130 as well.
 
 SQL Server compares object identifiers and routine execution principals using catalog collation rules — case,
 accent, locale, kana, and width sensitivity all depend on the target catalog.
@@ -885,6 +905,9 @@ width and in kana, and refuses when the answers differ. The refusal names both
 collations and the clause to create the dev or shadow database with, such as
 `COLLATE SQL_Latin1_General_CP1_CI_AS`. Ptah does not provision a SQL Server
 database from a `docker://` URL, so you create it.
+
+SQL Server database roles cannot declare `NOINHERIT`. Ptah refuses
+`inherit="false"` when rendering the role.
 
 A database role belongs to the database that holds it, so `schema apply
 --dev-url` runs the `CREATE ROLE` of a role the plan adds on the dev database,
@@ -1813,7 +1836,16 @@ before it. That clause has to name a type to change a nullability too, so under
 `--dev-url` a clause that names the type the column holds is not reported, and `data-dependent/set-not-null`
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
+A read keeps the dimensions of `vector(n)` and the spelling and schema of
+an alias type such as `app.PhoneNumber`. Create user-defined types before
+applying the exported SQL. The read lists their names and omits the type
+definitions.
+
 ## Sequences
+
+The read keeps the precision of a `decimal(p,0)` or `numeric(p,0)` sequence.
+If the bounds exceed the signed 64-bit range, Ptah reports the sequence and
+leaves it alone. The read continues with the other objects.
 
 A SQL schema file takes `NO CACHE` as two words. Brackets preserve a dot
 in a name, so `[a.b].[s1]` names sequence `s1` in schema `a.b`.
@@ -1917,6 +1949,9 @@ in table 'events' cannot be persisted because the column is non-deterministic.
 `VIRTUAL`.
 
 ## Routines
+
+A routine header accepts `EXEC AS` and `EXECUTE AS`. A quoted name,
+a comment or a string that contains `AS` does not start the body.
 
 A function or a procedure is written `CREATE OR ALTER`. Its header's `WITH`
 list states how it runs, and `sys.sql_modules` reports each option back:

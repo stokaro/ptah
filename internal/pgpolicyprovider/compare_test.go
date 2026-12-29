@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
@@ -23,6 +24,24 @@ var (
 // clause, permissive.
 func held(using string) pgpolicy.ObservedPolicy {
 	return pgpolicy.ObservedPolicy{Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{public}, Using: new(using), Composition: pgpolicy.Permissive}
+}
+
+func TestCockroachPolicyComment(t *testing.T) {
+	for _, row := range []struct {
+		expr    string
+		changes int
+	}{{"tenant_id = 1", 0}, {"tenant_id = 2", 1}} {
+		t.Run(row.expr, func(t *testing.T) {
+			c := qt.New(t)
+			policy := pgpolicy.DesiredPolicy{Using: new(row.expr), Comment: "tenant"}
+			request := comparison(c, []schemaext.Object{desiredPolicy(c, "orders", "tenant", policy)}, []schemaext.Object{observedPolicy(c, "orders", "tenant", held("tenant_id = 1"))}, surviving("orders"))
+			request.Target = "cockroachdb"
+			request.Capabilities = capability.ForDialect(request.Target)
+			result, err := newRuntime(c).CompareObjects(t.Context(), request)
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, row.changes)
+		})
+	}
 }
 
 // TestComparePolicies_FoldsWhatPostgreSQLFolds pins the declarations that ask

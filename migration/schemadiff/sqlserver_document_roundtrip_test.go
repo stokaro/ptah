@@ -113,7 +113,7 @@ func sqlServerDatabaseWithUnwritableObjects() *catalog.Database {
 		Tables:  []catalog.Table{{Schema: "dbo", Name: "users"}},
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			mssqlproperty.ObservedObject(mssqlproperty.ObservedProperty{
-				Property: mssqlproperty.Property{Name: "MS_Description", Value: "the users", Schema: "dbo", Table: "users"}, ValueType: "nvarchar",
+				Property: mssqlproperty.Property{Name: "MS_Label", Value: "the users", Schema: "dbo", Table: "users"}, ValueType: "nvarchar",
 			}),
 			synonym.ObservedObject(synonym.ObservedSynonym{Synonym: synonym.Synonym{Schema: "dbo", Name: "s_users", Target: "other.dbo.users"}}),
 		)),
@@ -132,7 +132,7 @@ func describedSQLServerSchema() *schemamodel.Database {
 		Fields:  []schemamodel.Field{{StructName: "T", Name: "id", Type: "INT", Primary: true}},
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			mssqlproperty.DeclaredObject(mssqlproperty.DesiredProperty{
-				Property: mssqlproperty.Property{Name: "MS_Description", Value: "the users", Schema: "dbo", Table: "users"},
+				Property: mssqlproperty.Property{Name: "MS_Label", Value: "the users", Schema: "dbo", Table: "users"},
 			}),
 			synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: "s_users", Schema: "dbo", Target: "other.dbo.users"}}),
 		)),

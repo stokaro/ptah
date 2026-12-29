@@ -15,6 +15,7 @@
 package oracletype
 
 import (
+	"strconv"
 	"strings"
 
 	"ptah.run/internal/pgtypename"
@@ -42,6 +43,16 @@ import (
 func Map(declaredType string) string {
 	declared := strings.TrimSpace(declaredType)
 	base, arguments := splitTypeArguments(strings.ToUpper(declared))
+	if base == "BINARY" || base == "VARBINARY" {
+		// A short binary key needs RAW. Oracle cannot index a BLOB.
+		// STANDARD databases limit a RAW column to 2000 bytes.
+		if size, err := strconv.Atoi(strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(arguments, "("), ")"))); err == nil && size > 0 && size <= 2000 {
+			return "RAW(" + strconv.Itoa(size) + ")"
+		}
+	}
+	if base == "TIMESTAMP" && strings.HasSuffix(arguments, " WITHOUT TIME ZONE") {
+		return "TIMESTAMP" + strings.TrimSuffix(arguments, " WITHOUT TIME ZONE")
+	}
 
 	if qualified, ok := zonedPrecision(base, arguments); ok {
 		return qualified
@@ -67,6 +78,7 @@ func Map(declaredType string) string {
 var fixedTypes = map[string]string{
 	"BOOLEAN":          "NUMBER(1)",
 	"BOOL":             "NUMBER(1)",
+	"TINYINT":          "NUMBER(3)",
 	"SMALLINT":         "NUMBER(5)",
 	"INT2":             "NUMBER(5)",
 	"INTEGER":          "NUMBER(10)",
@@ -99,10 +111,11 @@ var fixedTypes = map[string]string{
 	// 16 raw bytes rather than the 36-character text form: RAW(16) is what
 	// Oracle's own SYS_GUID() produces, so a column declared UUID here and one
 	// filled by the database agree.
-	"UUID":                     "RAW(16)",
-	"TIMESTAMPTZ":              "TIMESTAMP WITH TIME ZONE",
-	"TIMESTAMP WITH TIME ZONE": "TIMESTAMP WITH TIME ZONE",
-	"DATETIME":                 "TIMESTAMP",
+	"UUID":                        "RAW(16)",
+	"TIMESTAMP WITHOUT TIME ZONE": "TIMESTAMP",
+	"TIMESTAMPTZ":                 "TIMESTAMP WITH TIME ZONE",
+	"TIMESTAMP WITH TIME ZONE":    "TIMESTAMP WITH TIME ZONE",
+	"DATETIME":                    "TIMESTAMP",
 	// Measured accepted on 23.26 and 21.3 alike, reported back as
 	// data_type=JSON.
 	"JSON":  "JSON",

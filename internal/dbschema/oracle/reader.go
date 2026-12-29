@@ -30,9 +30,12 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/feature/oratype"
 	"ptah.run/internal/builtindialects"
 	lockbuiltin "ptah.run/internal/dblockext/builtin"
 	"ptah.run/internal/oraclecollation"
+	"ptah.run/internal/oracleroutine"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
@@ -217,7 +220,6 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
-	markUndescribedGrants(schema, slices.Concat(undescribed.temporary, undescribed.kept))
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -234,6 +236,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		}
 	}
 
+	markUndescribedGrants(schema, slices.Concat(undescribed.temporary, undescribed.kept))
 	if err := r.readRoutines(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read functions: %w", err)
 	}
@@ -438,7 +441,12 @@ func withoutTables(schema *catalog.Database, account string, names []string, rec
 func markUndescribedGrants(schema *catalog.Database, tables []string) {
 	for i := range schema.Grants {
 		grant := &schema.Grants[i]
-		if grant.ObjectType == "TABLE" && slices.Contains(tables, grant.ObjectName) {
+		// Oracle uses one namespace for types and tables. A grant on
+		// either is spelled ON name, so neither can be removed based on
+		// a missing definition.
+		ref := oratype.Ref(oratype.ObjectTypeKind, "", grant.ObjectName)
+		unknownType := schema.FeatureCoverage.Lookup(oratype.ObjectTypeKind, ref).State == schemaext.Unrepresentable
+		if grant.ObjectType == "TABLE" && (slices.Contains(tables, grant.ObjectName) || unknownType) {
 			grant.UndescribedObject = true
 		}
 	}
@@ -504,7 +512,9 @@ const columnQueryTail = `,
        cc.comments,
        ic.generation_type,
        c.collation,
-       t.default_collation
+       t.default_collation,
+       c.data_type_owner,
+       c.data_type_mod
 FROM all_tab_cols c
 LEFT JOIN all_tables t
        ON t.owner = c.owner
@@ -562,10 +572,11 @@ func (r *Reader) readColumns(ctx context.Context) (map[string][]catalog.Column, 
 			generation   sql.NullString
 			collation    sql.NullString
 			tableDefault sql.NullString
+			owner, mod   sql.NullString
 		)
 		if err := rows.Scan(&table, &column.Name, &column.DataType, &vectorInfo, &charLength, &charUsed,
 			&precision, &scale, &nullable, &position, &identity, &virtual, &def,
-			&comment, &generation, &collation, &tableDefault); err != nil {
+			&comment, &generation, &collation, &tableDefault, &owner, &mod); err != nil {
 			return nil, err
 		}
 		column.Collate, column.EffectiveCollate = oraclecollation.Read(collation.String, tableDefault.String)
@@ -577,7 +588,11 @@ func (r *Reader) readColumns(ctx context.Context) (map[string][]catalog.Column, 
 		// and the raw catalog spelling is not one. Filling it with DATA_TYPE
 		// made the comparison read `number` where the composed type says
 		// `NUMBER(10)`, so a live schema did not match itself.
-		column.DataType = formatColumnType(column.DataType, vectorInfo, charLength, precision, scale, charUsed.String)
+		if owner.Valid {
+			column.DataType = r.objectTypeName(column.DataType, owner.String, mod.String)
+		} else {
+			column.DataType = formatColumnType(column.DataType, vectorInfo, charLength, precision, scale, charUsed.String)
+		}
 		column.IsNullable = nullableWord(nullable)
 		column.OrdinalPosition = int(position.Int64)
 		column.IsAutoIncrement = identity == "YES"
@@ -1498,4 +1513,19 @@ func defaultPointer(value sql.NullString) *string {
 		return nil
 	}
 	return &trimmed
+}
+
+// Columns and attributes use the same schema and quoting rules as
+// routine signatures. XMLTYPE has a built-in public synonym.
+func (r *Reader) objectTypeName(name, owner, modifier string) string {
+	var typ string
+	if name == "XMLTYPE" && owner == "SYS" {
+		typ = "XMLTYPE"
+	} else {
+		typ = oracleroutine.TypeName("", owner, name, "", r.schema)
+	}
+	if strings.TrimSpace(modifier) == "REF" {
+		return "REF " + typ
+	}
+	return typ
 }

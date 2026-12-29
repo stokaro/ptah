@@ -108,6 +108,18 @@ func (v *ObservedProperty) Desired() *DesiredProperty {
 	return &DesiredProperty{Property: v.Property}
 }
 
+// Go and HCL share this rule because the property and comment owners
+// would otherwise plan independent writes to the same catalog row.
+func validatePropertyName(name, schema string) error {
+	if !IsCommentName(name) {
+		return nil
+	}
+	if strings.TrimSpace(schema) == "" {
+		return fmt.Errorf("%w: Ptah does not manage MS_Description on the database", schemaext.ErrInvalidValue)
+	}
+	return fmt.Errorf("%w: extended property MS_Description is the object comment, which Ptah already manages. Declare it with the comment attribute of the object it belongs to", schemaext.ErrInvalidValue)
+}
+
 // IsCommentName reports whether name is MS_Description, the extended property
 // SQL Server tools keep an object's description in, compared without case and
 // without surrounding spaces. Ptah models that property as the comment of the

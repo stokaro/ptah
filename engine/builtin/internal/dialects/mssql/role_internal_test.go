@@ -48,6 +48,7 @@ func TestRenderer_CreateRoleRefusesServerLevelAttributes(t *testing.T) {
 		{name: "createdb", node: ast.NewCreateRole("r").SetCreateDB(true), want: "CREATEDB"},
 		{name: "createrole", node: ast.NewCreateRole("r").SetCreateRole(true), want: "CREATEROLE"},
 		{name: "replication", node: ast.NewCreateRole("r").SetReplication(true), want: "REPLICATION"},
+		{name: "no inheritance", node: ast.NewCreateRole("r").SetInherit(false), want: "NOINHERIT"},
 	}
 
 	for _, test := range tests {

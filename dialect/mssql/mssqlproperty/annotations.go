@@ -1,8 +1,6 @@
 package mssqlproperty
 
 import (
-	"fmt"
-
 	"ptah.run/core/annotation"
 	"ptah.run/core/schemaext"
 )
@@ -40,9 +38,8 @@ func Annotations() annotation.Extension {
 // without its schema or a column without its table, is refused too.
 func decode(declaration annotation.Declaration) ([]annotation.Contribution, error) {
 	kv := declaration.Attributes
-	if IsCommentName(kv["name"]) {
-		return nil, fmt.Errorf("extended property MS_Description is the object comment, which Ptah already manages; " +
-			"declare it with the comment attribute of the object it belongs to")
+	if err := validatePropertyName(kv["name"], kv["schema"]); err != nil {
+		return nil, err
 	}
 	property := DesiredProperty{StructName: declaration.Struct, Comment: kv["comment"], Property: Property{
 		Name: kv["name"], Schema: kv["schema"], Table: kv["table"], Column: kv["column"], Value: kv["value"],

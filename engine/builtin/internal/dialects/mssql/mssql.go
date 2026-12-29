@@ -1140,6 +1140,7 @@ func refuseServerLevelRoleAttributes(operation string, node *ast.CreateRoleNode)
 		{"CREATEDB", node.CreateDB},
 		{"CREATEROLE", node.CreateRole},
 		{"REPLICATION", node.Replication},
+		{"NOINHERIT", !node.Inherit},
 	}
 	unhonored := make([]string, 0, len(declared))
 	for _, attribute := range declared {

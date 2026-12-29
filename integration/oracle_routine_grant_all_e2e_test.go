@@ -375,3 +375,18 @@ func oracleRoutinePrivilegesOf(c *qt.C, db *sql.DB, grantee, account string) []s
 	c.Assert(rows.Err(), qt.IsNil)
 	return held
 }
+
+func TestSchemaApplyOracleObjectTypeGrantE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccount(c)
+	const definitions = "CREATE ROLE {role};\nCREATE OR REPLACE TYPE addr AS OBJECT (a NUMBER);\n"
+	apply := account.applier(c, "", definitions+"GRANT EXECUTE ON addr TO {role};\n")
+	created := apply("--auto-approve")
+	c.Assert(created.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", created.Stdout, created.Stderr))
+	settled := apply("--dry-run")
+	c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", settled.Stdout, settled.Stderr))
+	c.Assert(settled.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+	removed := account.applier(c, "", definitions)("--dry-run")
+	c.Assert(removed.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", removed.Stdout, removed.Stderr))
+	c.Assert(removed.Stdout, qt.Contains, "REVOKE EXECUTE")
+}

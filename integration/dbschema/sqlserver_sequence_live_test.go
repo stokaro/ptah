@@ -230,3 +230,45 @@ func sqlServerSequenceSchema(schemaName string) *schemamodel.Database {
 		},
 	}
 }
+
+func TestSQLServerLiveCatalogFidelity(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(t, dbtarget.SQLServer))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	schema := fmt.Sprintf("ptah_catalog_%d", time.Now().UnixNano())
+	quoted := quoteSQLServerIdentifier(schema)
+	_, err = conn.ExecContext(ctx, "CREATE SCHEMA "+quoted)
+	c.Assert(err, qt.IsNil)
+	defer func() {
+		for _, statement := range []string{"DROP PROCEDURE IF EXISTS " + quoted + ".[header]", "DROP TABLE IF EXISTS " + quoted + ".[contacts]", "DROP SEQUENCE IF EXISTS " + quoted + ".[seq]", "DROP TYPE IF EXISTS " + quoted + ".[PhoneNumber]", "DROP SCHEMA IF EXISTS " + quoted} {
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), statement)
+		}
+	}()
+	for _, statement := range []string{
+		"CREATE TYPE " + quoted + ".[PhoneNumber] FROM nvarchar(20) NULL",
+		"CREATE TABLE " + quoted + ".[contacts] (id int PRIMARY KEY, p " + quoted + ".[PhoneNumber] NULL)",
+		"CREATE INDEX ix_contacts ON " + quoted + ".[contacts](p)",
+		"EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'index only', @level0type=N'SCHEMA', @level0name=N'" + schema + "', @level1type=N'TABLE', @level1name=N'contacts', @level2type=N'INDEX', @level2name=N'ix_contacts'",
+		"CREATE SEQUENCE " + quoted + ".seq AS decimal(12,0) START WITH 1 INCREMENT BY 1",
+		"CREATE PROCEDURE " + quoted + ".[header] WITH EXEC AS OWNER /* AS */ AS SELECT 1 AS answer",
+	} {
+		_, err = conn.ExecContext(ctx, statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
+	live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schema})
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.Tables, qt.HasLen, 1)
+	c.Assert(live.Tables[0].Columns, qt.HasLen, 2)
+	c.Assert(live.Tables[0].Columns[0].Comment, qt.Equals, "")
+	c.Assert(live.Tables[0].Columns[1].Comment, qt.Equals, "")
+	c.Assert(live.Tables[0].Columns[1].ColumnType, qt.Equals, schema+".PhoneNumber")
+	c.Assert(sequenceNamed(live.Sequences, "seq").DataType, qt.Equals, "decimal(12,0)")
+	c.Assert(sqlServerFunctionNamed(live.Functions, "header").Body, qt.Contains, "SELECT 1 AS answer")
+	var names []string
+	for _, object := range live.UnmodeledObjects {
+		names = append(names, object.Kind+" "+object.Name)
+	}
+	c.Assert(names, qt.Contains, "type PhoneNumber")
+}

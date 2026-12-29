@@ -297,3 +297,85 @@ func TestCodecs_RoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestReverseFileChange(t *testing.T) {
+	c := qt.New(t)
+	declared := mssqlstorage.DesiredFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{{Name: "fg_hot_1"}, {Name: "fg_hot_2"}}}
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(declared)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(c.Context(), comparison(desired, observed(&hotHeld)))
+	c.Assert(err, qt.IsNil)
+	statements, _, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.HasLen, 1)
+	c.Assert(statements[0], qt.Contains, "ADD FILE")
+	reversed, err := mssqlstorage.ReverseService{}.ReverseChanges(c.Context(), schemaext.ReversalRequest{Target: platform.SQLServer, Changes: result.Changes})
+	c.Assert(err, qt.IsNil)
+	c.Assert(reversed, qt.HasLen, 1)
+	rollback, _, err := plan(c, []schemaext.ChangeRecord{reversed[0].Change})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rollback, qt.DeepEquals, []string{"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_2];"})
+}
+
+func TestCatalogBoundaries(t *testing.T) {
+	for _, test := range []struct{ input, held, x, y string }{
+		{"decimal(10)", "decimal(10,0)", "100", "100"},
+		{"integer", "int", "200", "200"},
+		{"dec(10,2)", "decimal(10,2)", "1.5", "1.50"},
+		{"float(53)", "float", "1.23456789", "1.2345678899999999e+000"},
+		{"real", "real", "1.23", "1.2300000190734863e+000"},
+		{"uniqueidentifier", "uniqueidentifier", "'ef014c37-8234-4437-8044-a42cc93e4ae2'", "'EF014C37-8234-4437-8044-A42CC93E4AE2'"},
+		{"datetime", "datetime", "'2023-12-31T23:59:59.999'", "'2024-01-01T00:00:00'"},
+		{"char(5)", "char(5)", "'m'", "'m    '"},
+	} {
+		t.Run(test.input, func(t *testing.T) {
+			c := qt.New(t)
+			want := mssqlstorage.DesiredFunction{Name: "pf", Input: test.input, Values: []string{test.x}}
+			got := mssqlstorage.ObservedFunction{Name: "pf", Input: test.held, Values: []string{test.y}}
+			desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFunction(want)))
+			result, err := mssqlstorage.CompareService{}.CompareObjects(c.Context(), comparison(desired, observed(&got)))
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, 0)
+		})
+	}
+}
+func TestDuplicateBoundary(t *testing.T) {
+	for _, test := range []struct{ input, x, y string }{{"int", "1", "1.0"}, {"date", "'20240101'", "'2024-01-01'"}} {
+		t.Run(test.input, func(t *testing.T) {
+			c := qt.New(t)
+			err := mssqlstorage.ValidateFunction(mssqlstorage.PartitionFunction{Name: "pf", Input: test.input, Values: []string{test.x, test.y}})
+			c.Assert(err, qt.ErrorMatches, ".*boundary value .* twice")
+		})
+	}
+}
+
+func TestUnsortedBoundaries(t *testing.T) {
+	c := qt.New(t)
+	want := mssqlstorage.DesiredFunction{Name: "pf", Input: "integer", Values: []string{"200", "100"}}
+	got := mssqlstorage.ObservedFunction{Name: "pf", Input: "int", Values: []string{"100", "200"}}
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFunction(want)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(c.Context(), comparison(desired, observed(&got)))
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+}
+
+func TestReverseFileRemoval(t *testing.T) {
+	c := qt.New(t)
+	current := mssqlstorage.ObservedFilegroup{Name: "fg_hot", Files: []mssqlstorage.File{
+		{Name: "fg_hot_1", Path: "/data/fg_hot_1.ndf"},
+		{Name: "fg_hot_2", Path: "/data/fg_hot_2.ndf"},
+	}}
+	desired := must.Must(schemaext.NewObjects(mssqlstorage.DeclaredFilegroup(hot)))
+	result, err := mssqlstorage.CompareService{}.CompareObjects(t.Context(), comparison(desired, observed(&current)))
+	c.Assert(err, qt.IsNil)
+	statements, _, err := plan(c, result.Changes)
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{"ALTER DATABASE CURRENT REMOVE FILE [fg_hot_2];"})
+	reversed, err := mssqlstorage.ReverseService{}.ReverseChanges(t.Context(), schemaext.ReversalRequest{Target: platform.SQLServer, Changes: result.Changes})
+	c.Assert(err, qt.IsNil)
+	c.Assert(reversed, qt.HasLen, 1)
+	rollback, _, err := plan(c, []schemaext.ChangeRecord{reversed[0].Change})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rollback, qt.HasLen, 1)
+	c.Assert(rollback[0], qt.Contains, "ADD FILE")
+	c.Assert(rollback[0], qt.Contains, "/data/fg_hot_2.ndf")
+}

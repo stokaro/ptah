@@ -486,6 +486,11 @@ than build it visible.
 
 ## Trigger conditions
 
+CockroachDB supports triggers from 24.3. On 24.3 and 25, Ptah drops a changed
+trigger and creates it again. The 26 preset supports `CREATE OR REPLACE
+TRIGGER`. A policy comment alone does not change a row-level security
+policy on a server that lacks `COMMENT ON POLICY`.
+
 A trigger's `WHEN` condition is read through `pg_get_triggerdef`, which
 CockroachDB 25.4 does not have. On that line Ptah reads each trigger without
 its condition and does not compare one, so a declared condition is neither

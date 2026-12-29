@@ -782,6 +782,7 @@ var Cells = []Cell{
 var PresetsWithoutCell = map[string]string{
 	"Postgres12": "the release is outside upstream support and has no measured cell; the fallback disables " +
 		"ALTER COLUMN DROP EXPRESSION, which the PostgreSQL 13 release notes identify as new",
+	"CockroachDB243": "describes the historical 24.3 line with triggers and transactional DDL, below the maintained 25.x line",
 	"CockroachDB23": "is the conservative historical preset below the maintained 25.x and 26.x lines; " +
 		"the matrix tests the vendor-supported lines through CockroachDB25 and CockroachDB26",
 	"MySQLLegacy": "describes MySQL before 8.0.13, which left vendor support on 2026-04-30; the 8.0 line " +

@@ -39,6 +39,11 @@ func TestBareReferenceInExpression_TerminatesForEveryColumnName(t *testing.T) {
 			expression: "size * 2",
 			want:       false,
 		},
+		{name: "a string literal", columnName: "size", expression: "label = 'size'"},
+		{name: "a comment", columnName: "size", expression: "/* size */ 3"},
+		{name: "a date literal", columnName: "date", expression: "DATE '2020-01-01'"},
+		{name: "a timestamp literal", columnName: "timestamp", expression: "timestamp '2020-01-01 10:11:12'"},
+		{name: "a cast type", columnName: "number", expression: "CAST(amount AS NUMBER(5))"},
 		{
 			name:       "a quoted column referenced bare is still reported",
 			columnName: "size",

@@ -187,6 +187,45 @@ func parameterList(source string) string {
 	return ""
 }
 
+// SourceTypes reads each parameter's type and the result type from
+// ALL_SOURCE. ALL_ARGUMENTS resolves aliases and anchored references to
+// SQL types and omits the NOCOPY hint.
+func SourceTypes(source string) (map[string]string, string) {
+	stated := make(map[string]string)
+	for _, p := range parameters(parameterList(source)) {
+		if len(p) < 2 {
+			continue
+		}
+		tail := p[1:].trimmed()
+		if at := slices.IndexFunc(tail, opensDefault); at >= 0 {
+			tail = tail[:at].trimmed()
+		}
+		for len(tail) > 0 && (tail[0].MatchIdentifierValue("IN") || tail[0].MatchIdentifierValue("OUT")) {
+			tail = tail[1:].trimmed()
+		}
+		if len(tail) > 0 {
+			stated[p.name()] = tail.text()
+		}
+	}
+	start := -1
+	for w := range words(source) {
+		if w.depth != 0 {
+			continue
+		}
+		if start >= 0 && (w.endsHeader() || OpensHeaderClause(w.text)) {
+			result := parameter(slices.Collect(tokens(source[start:w.start])))
+			return stated, lowerOutsideQuotes(result.trimmed().text())
+		}
+		if w.endsHeader() || w.text == "WRAPPED" || strings.HasPrefix(w.text, "$") {
+			break
+		}
+		if w.text == "RETURN" {
+			start = w.end
+		}
+	}
+	return stated, ""
+}
+
 // LostDefault is the default value of a parameter that a held parameter list
 // states and a declared one leaves out.
 type LostDefault struct{ Parameter, Value string }

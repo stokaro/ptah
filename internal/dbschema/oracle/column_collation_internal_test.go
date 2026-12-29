@@ -51,7 +51,7 @@ func answeringCollationCatalog(query string, _ []driver.NamedValue) (dbtest.Quer
 	}
 	row := func(name, typ string, id int64, collation, tableDefault driver.Value) []driver.Value {
 		return []driver.Value{
-			"NAMES", name, typ, nil, nil, nil, nil, nil, "Y", id, "NO", "NO", nil, nil, nil, collation, tableDefault,
+			"NAMES", name, typ, nil, nil, nil, nil, nil, "Y", id, "NO", "NO", nil, nil, nil, collation, tableDefault, nil, nil,
 		}
 	}
 	return dbtest.QueryResult{
@@ -59,7 +59,7 @@ func answeringCollationCatalog(query string, _ []driver.NamedValue) (dbtest.Quer
 			"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
 			"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID",
 			"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
-			"COLLATION", "DEFAULT_COLLATION",
+			"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 		},
 		Rows: [][]driver.Value{
 			row("ID", "NUMBER", 1, nil, "BINARY_AI"),

@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
@@ -70,7 +71,7 @@ func uninspected(c *qt.C, representation schemaext.Representation) schemaext.Cov
 func comparison(c *qt.C, desired, current []schemaext.Object, parents ...schemaext.ParentState) schemaext.ObjectComparisonRequest {
 	c.Helper()
 	return schemaext.ObjectComparisonRequest{
-		Target: "postgres", Identifiers: postgres,
+		Target: "postgres", Identifiers: postgres, Capabilities: capability.ForDialect("postgres"),
 		Desired: schemaext.ObjectState{Objects: objects(c, desired...), Coverage: complete(c, schemaext.Desired)},
 		Current: schemaext.ObjectState{Objects: objects(c, current...), Coverage: complete(c, schemaext.Observed)},
 		Parents: parents,

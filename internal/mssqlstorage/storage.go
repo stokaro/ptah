@@ -13,7 +13,9 @@ package mssqlstorage
 import (
 	"fmt"
 	"math/big"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -290,6 +292,27 @@ var defaultLengths = map[string]string{
 // datetime2(7) the server holds.
 func CanonicalType(input string) string {
 	spelled := strings.ToLower(strings.Join(strings.Fields(input), ""))
+	base, args, sized := strings.Cut(spelled, "(")
+	switch base {
+	case "integer":
+		base = "int"
+	case "dec":
+		base = "decimal"
+	case "float":
+		if bits, err := strconv.Atoi(strings.TrimSuffix(args, ")")); sized && strings.HasSuffix(args, ")") && err == nil && bits > 0 && bits <= 53 {
+			if bits <= 24 {
+				return "real"
+			}
+			return "float"
+		}
+	}
+	if sized {
+		if (base == "decimal" || base == "numeric") && !strings.Contains(args, ",") && strings.HasSuffix(args, ")") {
+			args = strings.TrimSuffix(args, ")") + ",0)"
+		}
+		return base + "(" + args
+	}
+	spelled = base
 	if suffix, found := defaultLengths[spelled]; found {
 		return spelled + suffix
 	}
@@ -317,27 +340,51 @@ func BoundaryText(value string) string {
 // SQL Server stores a boundary as a value of that type and reports it in its
 // own spelling, so a declaration compared as text would differ from every
 // read: 1.5 comes back from a decimal(10,2) parameter as 1.50, and '2024-01-01'
-// from a datetime2 one as 2024-01-01T00:00:00. Numbers are compared as exact
-// rationals and dates and times as instants, each after [BoundaryText]; a value
+// from a datetime2 one as 2024-01-01T00:00:00. Exact numbers compare as rationals. A float uses its binary precision.
+// A date or time compares as an instant after [BoundaryText]. A value
 // either side cannot parse as its type is compared as text.
 func SameBoundary(input, a, b string) bool {
-	x, y := BoundaryText(a), BoundaryText(b)
-	if x == y {
-		return true
-	}
+	input = CanonicalType(input)
+	return boundaryKey(input, a) == boundaryKey(input, b)
+}
+
+// Validation and comparison must agree on duplicates. Normalize both
+// declared and observed values using the precision of the input type.
+func boundaryKey(input, value string) string {
+	text := BoundaryText(value)
 	base, _, _ := strings.Cut(input, "(")
 	switch base {
-	case "tinyint", "smallint", "int", "bigint", "decimal", "numeric", "float", "real", "money", "smallmoney":
-		left, okLeft := new(big.Rat).SetString(x)
-		right, okRight := new(big.Rat).SetString(y)
-		return okLeft && okRight && left.Cmp(right) == 0
+	case "float", "real":
+		bits := 64
+		if base == "real" {
+			bits = 32
+		}
+		if number, err := strconv.ParseFloat(text, bits); err == nil {
+			if number == 0 {
+				return "0"
+			}
+			return strconv.FormatFloat(number, 'g', -1, bits)
+		}
+	case "tinyint", "smallint", "int", "bigint", "decimal", "numeric", "money", "smallmoney":
+		if n, ok := new(big.Rat).SetString(text); ok {
+			return n.RatString()
+		}
 	case "date", "datetime", "datetime2", "smalldatetime", "datetimeoffset", "time":
-		left, okLeft := boundaryInstant(x)
-		right, okRight := boundaryInstant(y)
-		return okLeft && okRight && left.Equal(right)
-	default:
-		return false
+		if instant, ok := boundaryInstant(text); ok {
+			if base == "datetime" {
+				// DATETIME stores 300 ticks per second. The last tick can
+				// round into the next day.
+				ticks := (int64(instant.Nanosecond())*300 + 500000000) / 1000000000
+				instant = instant.Truncate(time.Second).Add(time.Duration(ticks) * time.Second / 300)
+			}
+			return instant.UTC().Format(time.RFC3339Nano)
+		}
+	case "char", "nchar":
+		return strings.TrimRight(text, " ")
+	case "uniqueidentifier":
+		return strings.ToUpper(text)
 	}
+	return text
 }
 
 // boundaryLayouts are the date and time spellings a boundary is written in:
@@ -584,7 +631,7 @@ func ValidateFunction(f PartitionFunction) error {
 		if err := schemaext.ValidText("partition function boundary value", value); err != nil {
 			return err
 		}
-		text := BoundaryText(value)
+		text := boundaryKey(CanonicalType(f.Input), value)
 		if strings.TrimSpace(value) == "" {
 			return fmt.Errorf("%w: partition function %q has an empty boundary value", schemaext.ErrInvalidValue, f.Name)
 		}
@@ -617,20 +664,11 @@ func literal(value string) bool {
 	if text != strings.TrimSpace(value) {
 		return false
 	}
-	text = strings.TrimPrefix(strings.TrimPrefix(text, "-"), "+")
-	digits, dot := 0, false
-	for _, r := range text {
-		switch {
-		case r >= '0' && r <= '9':
-			digits++
-		case r == '.' && !dot:
-			dot = true
-		default:
-			return false
-		}
-	}
-	return digits > 0
+	return numberLiteral.MatchString(text)
 }
+
+// CONVERT style 3 prints a floating-point boundary in scientific notation.
+var numberLiteral = regexp.MustCompile("^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$")
 
 // ValidateDesiredScheme refuses nil and a scheme SQL Server cannot create;
 // see [ValidateScheme].

@@ -86,7 +86,7 @@ func TestGrantObjectTypeFor_SpellsAViewTheWayADeclarationDoes(t *testing.T) {
 
 // TestReadRolesInto_DescribesWhatAPrivilegedAccountSees is the reading half.
 // A grant on a package is read and marked as one on an object no read
-// describes; a grant on a type is not read.
+// describes. The type read determines whether a type grant is managed.
 func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringRoleCatalog)
@@ -124,6 +124,10 @@ func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 		{
 			Role: "APP_READER", Privilege: "EXECUTE", ObjectType: "TABLE",
 			ObjectName: "TOUCH", GrantedBy: "APP",
+		},
+		{
+			Role: "APP_READER", Privilege: "EXECUTE", ObjectType: "TABLE",
+			ObjectName: "TT", GrantedBy: "APP",
 		},
 	})
 	c.Assert(schema.WideGrants, qt.DeepEquals, []catalog.WideGrant{
@@ -382,6 +386,7 @@ func grantRows() dbtest.QueryResult {
 			{"APP_READER", "SELECT", "TITLES", "NO", "VIEW", "APP"},
 			{"APP_READER", "EXECUTE", "TOUCH", "NO", "PROCEDURE", "APP"},
 			{"APP_READER", "EXECUTE", "TT", "NO", "TYPE", "APP"},
+			{"APP_READER", "READ", "LOGS", "NO", "DIRECTORY", "APP"},
 		},
 	}
 }

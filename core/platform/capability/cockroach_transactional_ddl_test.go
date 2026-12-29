@@ -8,6 +8,24 @@ import (
 	"ptah.run/core/platform/capability"
 )
 
+func TestCockroachTriggerReleases(t *testing.T) {
+	for _, row := range []struct {
+		version           string
+		triggers, replace bool
+	}{
+		{"23.2.0", false, false}, {"24.2.0", false, false}, {"24.3.0", true, false}, {"25.4.0", true, false}, {"26.2.0", true, true},
+	} {
+		t.Run(row.version, func(t *testing.T) {
+			c := qt.New(t)
+			caps := capability.ResolveServerVersion("cockroachdb", "CockroachDB CCL v"+row.version).Capabilities
+			c.Check(caps.Has(capability.Triggers), qt.Equals, row.triggers)
+			c.Check(caps.Has(capability.CreateOrReplaceTrigger), qt.Equals, row.replace)
+			c.Check(caps.Has(capability.DropConstraintGeneric), qt.Equals, row.replace)
+			c.Check(caps.Has(capability.DropConstraintIfExists), qt.Equals, row.replace)
+		})
+	}
+}
+
 // rollbackRow is one CockroachDB banner and whether a migration wrapped in a
 // transaction rolls back as a unit on the server that printed it.
 //

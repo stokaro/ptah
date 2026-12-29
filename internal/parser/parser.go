@@ -2525,6 +2525,8 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	}
 	p.skipWhitespace()
 
+	view := ast.NewCreateView(viewName)
+	p.claimTypedViewColumns(view)
 	columns, err := p.parseViewColumnAliases()
 	if err != nil {
 		return nil, err
@@ -2537,7 +2539,6 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	view := ast.NewCreateView(viewName)
 	p.claimOwnerViewClauses(sqlext.PlainViewClause, "view", viewName, &view.Facets)
 	security := ""
 	if p.current.MatchIdentifierValue("SQL") && p.nextIsWord("SECURITY") {
@@ -2746,6 +2747,20 @@ func (p *Parser) collectRelationOptionPart(ends func(*lexer.Token) bool) string 
 		p.advance()
 	}
 	return part.String()
+}
+
+// A type after the first column name belongs to the target's grammar.
+// Leave untyped aliases to the common path that folds them into the body.
+func (p *Parser) claimTypedViewColumns(view *ast.CreateViewNode) {
+	if !p.current.MatchOperatorValue("(") {
+		return
+	}
+	scan := p.scanAhead()
+	scan.next() // (
+	scan.next() // name
+	if after := scan.next(); !after.MatchOperatorValue(",") && !after.MatchOperatorValue(")") {
+		p.claimOwnerViewClauses(sqlext.PlainViewClause, "view", view.Name, &view.Facets)
+	}
 }
 
 // parseViewColumnAliases reads the optional column name list that follows a

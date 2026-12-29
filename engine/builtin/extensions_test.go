@@ -194,11 +194,11 @@ func oraTypeDropFixture() extensionFixture {
 		wantSQL: "DROP DOMAIN email_d;\n"}
 }
 
-// synonymFixture creates a synonym for a table in another database.
+// synonymFixture names a table in another schema on either target.
 func synonymFixture() extensionFixture {
 	return extensionFixture{payload: &synonym.Operation{Action: synonym.Create, Synonym: synonym.DesiredSynonym{
-		Synonym: synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.dbo.orders"},
-	}}, wantSQL: "CREATE SYNONYM [app].[orders] FOR [sales].[dbo].[orders];\n"}
+		Synonym: synonym.Synonym{Schema: "app", Name: "orders", Target: "sales.orders"},
+	}}, wantSQL: "CREATE SYNONYM [app].[orders] FOR [sales].[orders];\n"}
 }
 
 // extendedPropertyFixture adds a property to a column.

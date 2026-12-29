@@ -5,6 +5,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/annotation"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/mssqlplacement"
 )
@@ -93,4 +95,25 @@ func TestValidateFacets_FailurePath(t *testing.T) {
 	err = mssqlplacement.ValidateFacets(facets)
 
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+}
+
+func TestObservedPlacement(t *testing.T) {
+	c := qt.New(t)
+	value := mssqlplacement.Placement{DataSpace: "FG (2023)", Column: "Owner's id"}
+	facets, err := mssqlplacement.WithObserved(schemaext.Facets{}, value)
+	c.Assert(err, qt.IsNil)
+	got, ok, err := mssqlplacement.Of(facets)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(got, qt.Equals, value)
+}
+
+func TestGoPlacementEncoding(t *testing.T) {
+	c := qt.New(t)
+	facets, err := mssqlplacement.Declared(mssqlplacement.Placement{DataSpace: "FG (2023)"})
+	c.Assert(err, qt.IsNil)
+	_, err = mssqlplacement.Annotations().Encoder.EncodeAnnotations(t.Context(), annotation.EncodeRequest{Slots: []annotation.SlotFacets{{
+		Slot: annotation.Slot{Directive: "ptah:schema:table"}, Facets: facets,
+	}}})
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 }

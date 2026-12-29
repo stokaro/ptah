@@ -24,6 +24,10 @@ func TestToDatabase_ASQLServerRoutineRunsAsItsHeaderSays(t *testing.T) {
 		wantSecurity string
 		wantBody     string
 	}{
+		{name: "short owner", sql: "CREATE PROCEDURE dbo.po WITH EXEC AS OWNER AS BEGIN SELECT 1; END",
+			wantName: "dbo.po", wantSecurity: "DEFINER", wantBody: "BEGIN SELECT 1; END"},
+		{name: "short caller", sql: "CREATE FUNCTION dbo.f() RETURNS INT WITH EXEC AS CALLER AS BEGIN RETURN 1; END",
+			wantName: "dbo.f", wantSecurity: "INVOKER", wantBody: "BEGIN RETURN 1; END"},
 		{name: "owner", sql: "CREATE PROCEDURE dbo.po WITH EXECUTE AS OWNER AS BEGIN SELECT 1; END",
 			wantName: "dbo.po", wantSecurity: "DEFINER", wantBody: "BEGIN SELECT 1; END"},
 		{name: "caller", sql: "CREATE PROCEDURE dbo.pc WITH EXECUTE AS CALLER AS BEGIN SELECT 1; END",

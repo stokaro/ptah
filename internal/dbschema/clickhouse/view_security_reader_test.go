@@ -28,7 +28,7 @@ func securedViewsQuery(clause string) dbtest.QueryHandler {
 		}
 		result, err := clickHouseViewReaderQuery(query, args)
 		if err == nil && strings.Contains(query, "engine = 'View'") {
-			result.Rows[0][3] = "CREATE VIEW analytics.active_users (`id` UInt64) " + clause + "AS SELECT id FROM analytics.users"
+			result.Rows[0][3] = "CREATE VIEW analytics.active_users (`id` UInt64, `name` String) " + clause + "AS SELECT id, name FROM analytics.users WHERE active = true"
 		}
 		materialized := strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine_full, partition_key") &&
 			!strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil")

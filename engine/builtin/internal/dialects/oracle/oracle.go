@@ -949,6 +949,12 @@ func (r *Renderer) renderAlterTableForceRLS(node *ast.AlterTableForceRLSNode) er
 // No IF NOT EXISTS guard, measured on 23.26.2.0.0: a second CREATE ROLE answers
 // ORA-01921, and the clause is not accepted (stokaro/ptah#1920).
 func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
+	switch {
+	case node.Replication:
+		return unsupportedFeaturef("role %q declares REPLICATION, which Oracle roles do not support", node.Name)
+	case !node.Inherit && oracleUserOnlyRoleAttribute(node) == "":
+		return unsupportedFeaturef("role %q declares NOINHERIT, which Oracle roles do not support", node.Name)
+	}
 	if attribute := oracleUserOnlyRoleAttribute(node); attribute != "" {
 		return unsupportedFeaturef(
 			"role %q declares %s, which in Oracle describes a USER rather than a ROLE; "+
@@ -1006,8 +1012,7 @@ func (r *Renderer) renderDropRole(node *ast.DropRoleNode) error {
 // ast.AlterRoleNode carries, because a role has none of them. Rendering it
 // would answer a different question than the one asked.
 func (r *Renderer) renderAlterRole(node *ast.AlterRoleNode) error {
-	r.notSupported("ALTER ROLE", node.Name)
-	return nil
+	return unsupportedFeaturef("Oracle ALTER ROLE %q cannot set the attributes of a PostgreSQL role", node.Name)
 }
 
 // renderGrantPrivilege renders both grant shapes Oracle has: an object privilege

@@ -39,13 +39,13 @@ func globalTemporaryCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRe
 				"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
 				"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID",
 				"IDENTITY_COLUMN", "VIRTUAL_COLUMN", "DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE",
-				"COLLATION", "DEFAULT_COLLATION",
+				"COLLATION", "DEFAULT_COLLATION", "DATA_TYPE_OWNER", "DATA_TYPE_MOD",
 			},
 			Rows: [][]driver.Value{
-				{"GTT", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"GTT", "A", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"T1", "A", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
+				{"GTT", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"GTT", "A", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
+				{"T1", "A", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil, nil, nil},
 			},
 		}, nil
 	case strings.Contains(folded, "nvl(c.r_owner"):

@@ -40,7 +40,7 @@ func TestRenderWritesTheSQLServerBlocksHCLHadNoWordFor(t *testing.T) {
 	c.Assert(document, qt.Contains,
 		"synonym \"s_users\" {\n  schema = schema.dbo\n  target = \"other.dbo.users\"\n}")
 	c.Assert(document, qt.Contains,
-		"extended_property \"MS_Description\" {\n  schema = schema.dbo\n"+
+		"extended_property \"MS_Label\" {\n  schema = schema.dbo\n"+
 			"  table = \"users\"\n  column = \"title\"\n  value = \"the title\"\n}")
 }
 
@@ -83,7 +83,7 @@ func sqlServerObjects() *schemamodel.Database {
 				Synonym: synonym.Synonym{Name: "s_users", Schema: "dbo", Target: "other.dbo.users"},
 			}),
 			mssqlproperty.DeclaredObject(mssqlproperty.DesiredProperty{
-				Property: mssqlproperty.Property{Name: "MS_Description", Schema: "dbo", Table: "users", Column: "title", Value: "the title"},
+				Property: mssqlproperty.Property{Name: "MS_Label", Schema: "dbo", Table: "users", Column: "title", Value: "the title"},
 			}),
 		)),
 	}

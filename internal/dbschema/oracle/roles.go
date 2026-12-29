@@ -140,7 +140,7 @@ const grantQuery = `
 SELECT p.grantee, p.privilege, p.table_name, p.grantable, p.type, p.grantor
 FROM all_tab_privs p
 WHERE p.table_schema = :1
-  AND p.type IN ('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE', 'PACKAGE')
+  AND p.type IN ('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE', 'PACKAGE', 'TYPE')
 ORDER BY p.grantee, p.table_name, p.privilege`
 
 // readGrants reads the object privileges held on this schema's objects.

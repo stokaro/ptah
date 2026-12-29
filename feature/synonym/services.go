@@ -52,11 +52,11 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: synonym comparison takes only its own kind and no change request", schemaext.ErrInvalidValue)
 	}
-	desired, err := collect[*DesiredSynonym](request.Identifiers, request.Desired.Objects)
+	desired, err := collect[*DesiredSynonym](request.Target, request.Identifiers, request.Desired.Objects)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
-	current, err := collect[*ObservedSynonym](request.Identifiers, request.Current.Objects)
+	current, err := collect[*ObservedSynonym](request.Target, request.Identifiers, request.Current.Objects)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
@@ -82,7 +82,10 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 		wanted, held := desired[key], current[key]
 		declared, observed := wanted.value, held.value
 		switch {
-		case observed == nil && unrepresentable[key]:
+		case observed == nil && unrepresentable[key].State == schemaext.Unrepresentable:
+			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
+				Kind: Kind, Subject: wanted.ref, Reason: unrepresentable[key].Reason,
+			})
 			// The read found the alias and could not describe it, so an add
 			// would fail on the synonym the database holds.
 		case observed == nil:
@@ -131,12 +134,12 @@ func identityKey(builder objectidentity.Builder, ref objectidentity.ID) objectid
 
 // unrepresentableKeys is every synonym a read found and could not describe,
 // such as one through an Oracle database link, keyed like [collect] keys it.
-func unrepresentableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]bool {
+func unrepresentableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]schemaext.Knowledge {
 	builder := objectidentity.NewBuilder(semantics)
-	keys := make(map[objectidentity.Key]bool)
+	keys := make(map[objectidentity.Key]schemaext.Knowledge)
 	for _, record := range coverage.SubjectRecords() {
 		if record.Kind == Kind && record.Knowledge.State == schemaext.Unrepresentable {
-			keys[identityKey(builder, record.Subject)] = true
+			keys[identityKey(builder, record.Subject)] = record.Knowledge
 		}
 	}
 	return keys
@@ -169,7 +172,7 @@ type entry[V any] struct {
 func collect[V interface {
 	schemaext.Value
 	comparable
-}](semantics identifier.Semantics, objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
+}](target string, semantics identifier.Semantics, objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
 	builder := objectidentity.NewBuilder(semantics)
 	all, err := objects.All()
 	if err != nil {
@@ -184,6 +187,11 @@ func collect[V interface {
 		var zero V
 		if !ok || value == zero {
 			return nil, fmt.Errorf("%w: unexpected synonym value %T", schemaext.ErrInvalidValue, object.Value)
+		}
+		if declaration, isDeclared := object.Value.(*DesiredSynonym); isDeclared {
+			if err := validateTarget(target, declaration.Synonym); err != nil {
+				return nil, err
+			}
 		}
 		key := identityKey(builder, object.Ref)
 		if previous, seen := values[key]; seen {
@@ -249,6 +257,11 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 		if err := ValidateChange(value); err != nil {
 			return featureplan.Result{}, err
 		}
+		if value.After != nil {
+			if err := validateTarget(request.Target, value.After.Synonym); err != nil {
+				return featureplan.Result{}, err
+			}
+		}
 		phase, strategy := changePhase(request.Target)
 		step := planStep(request.Identifiers, index, value, phase)
 		contribution.Steps = append(contribution.Steps, step)
@@ -302,6 +315,9 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 			return featureplan.DeclarationResult{}, fmt.Errorf("%w: expected a desired synonym, got %T", schemaext.ErrInvalidValue, object.Value)
 		}
 		if err := ValidateDesired(declared); err != nil {
+			return featureplan.DeclarationResult{}, err
+		}
+		if err := validateTarget(request.Target, declared.Synonym); err != nil {
 			return featureplan.DeclarationResult{}, err
 		}
 		phase, strategy, last := declarationPlacement(request.Target)

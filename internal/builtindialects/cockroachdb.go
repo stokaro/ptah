@@ -58,6 +58,7 @@ func cockroachDB() descriptor.Dialect {
 				Scheme: "dotted",
 				Floor:  "CockroachDB23",
 				Steps: []descriptor.VersionStep{
+					{Min: "24.3", Preset: "CockroachDB243"},
 					{Min: "25", Preset: "CockroachDB25"},
 					{Min: capabilityline.CockroachDB26, Preset: "CockroachDB26"},
 					{Min: capabilityline.CockroachDB263, Preset: "CockroachDB263"},

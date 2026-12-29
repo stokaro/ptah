@@ -163,6 +163,9 @@ func sqlServerRoutineOptionList(sql string, tokens []lexer.Token, start, end int
 			first = i
 		}
 		last = i
+		if len(current.Words) == 0 && tok.MatchIdentifierValue("EXEC") {
+			tok.Value = "EXECUTE"
+		}
 		current.Words = append(current.Words, tok.Value)
 		word := strings.ToUpper(tok.Value)
 		if tok.Type == lexer.TokenString {
@@ -268,7 +271,7 @@ func opensSQLServerRoutineBody(tokens []lexer.Token, idx int) bool {
 	if prev == -1 {
 		return true
 	}
-	if tokens[prev].MatchOperatorValue("@") || tokens[prev].MatchIdentifierValue("EXECUTE") {
+	if tokens[prev].MatchOperatorValue("@") || tokens[prev].MatchIdentifierValue("EXECUTE") || tokens[prev].MatchIdentifierValue("EXEC") {
 		return false
 	}
 	return !sqlServerRoutinePreviousSignificantIsOperator(tokens, prev, "@")

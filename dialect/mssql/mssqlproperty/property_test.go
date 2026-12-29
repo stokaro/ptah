@@ -197,13 +197,13 @@ func TestCompareService_LeavesAnUnwritableValueAlone(t *testing.T) {
 	flag := property("app", "docs", "", "ptah_flag", "on")
 	current := schemaext.ObjectState{Coverage: complete(schemaext.Observed,
 		schemaext.SubjectCoverage{Kind: mssqlproperty.Kind, Subject: flag.Ref(), Knowledge: mssqlproperty.UnrepresentableValue("int")})}
-	for _, desired := range []schemaext.ObjectState{
-		{Objects: objects(qt.New(t), declared(flag)), Coverage: complete(schemaext.Desired)},
-		{Coverage: complete(schemaext.Desired)},
-	} {
-		c := qt.New(t)
-		c.Assert(compare(c, desired, current).Changes, qt.HasLen, 0)
-	}
+	c := qt.New(t)
+	result := compare(c, schemaext.ObjectState{Objects: objects(c, declared(flag)), Coverage: complete(schemaext.Desired)}, current)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{Kind: mssqlproperty.Kind, Subject: flag.Ref(), Reason: mssqlproperty.UnrepresentableValue("int").Reason}})
+	silent := compare(c, schemaext.ObjectState{Coverage: complete(schemaext.Desired)}, current)
+	c.Assert(silent.Changes, qt.HasLen, 0)
+	c.Assert(silent.Undecided, qt.HasLen, 0)
 }
 
 // propertyRuntime selects the extended property owner on SQL Server and

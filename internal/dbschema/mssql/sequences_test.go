@@ -48,3 +48,34 @@ func TestReader_ReadsTheCounterOfASequence(t *testing.T) {
 		{Kind: "sequence", Schema: "app", Name: "wide", Reason: "it counts past the 64-bit range, which is all Ptah holds of a sequence"},
 	})
 }
+
+func TestReaderCatalogTypes(t *testing.T) {
+	c := qt.New(t)
+	var queries []string
+	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		queries = append(queries, query)
+		return dbtest.QueryResult{}, nil
+	})
+	_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+	c.Assert(err, qt.IsNil)
+	all := strings.Join(queries, " ")
+	c.Check(strings.Contains(all, "sq.precision"), qt.IsTrue)
+	c.Check(strings.Contains(all, "typ.is_user_defined"), qt.IsTrue)
+	c.Check(strings.Contains(all, "vector_dimensions"), qt.IsFalse)
+	c.Check(strings.Contains(all, "ep.class = 1 AND ep.major_id = c.object_id"), qt.IsTrue, qt.Commentf("catalog query must include ep.class = 1 AND ep.major_id = c.object_id"))
+	c.Check(strings.Contains(all, "ep.class = 1 AND ep.major_id = t.object_id"), qt.IsTrue, qt.Commentf("catalog query must include ep.class = 1 AND ep.major_id = t.object_id"))
+}
+
+func TestCatalogPartitionBoundaryStyle(t *testing.T) {
+	c := qt.New(t)
+	var queries []string
+	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		queries = append(queries, query)
+		return dbtest.QueryResult{}, nil
+	})
+	_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+	c.Assert(err, qt.IsNil)
+	all := strings.Join(queries, " ")
+	c.Check(strings.Contains(all, "CONVERT(money, rv.value), 2)"), qt.IsTrue, qt.Commentf("catalog query must include CONVERT(money, rv.value), 2)"))
+	c.Check(strings.Contains(all, "CONVERT(float, rv.value), 3)"), qt.IsTrue, qt.Commentf("catalog query must include CONVERT(float, rv.value), 3)"))
+}

@@ -28,7 +28,7 @@ func twoHostCandidates() schemamodel.Database {
 			{StructName: "A", FieldName: "ID", Name: "id", Type: "BIGINT", Primary: true},
 			{StructName: "B", FieldName: "ID", Name: "id", Type: "BIGINT", Primary: true},
 		},
-		Roles: []schemamodel.Role{{Name: "reader"}},
+		Roles: []schemamodel.Role{{Name: "reader", Inherit: true}},
 		Functions: []schemamodel.Function{{
 			Name: "touch", Returns: "trigger", Language: "plpgsql",
 			Body: "BEGIN RETURN NEW; END;",

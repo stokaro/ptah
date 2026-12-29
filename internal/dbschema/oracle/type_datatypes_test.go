@@ -39,6 +39,9 @@ func TestReadSchema_PreservesNumericAndNationalTypeDimensions(t *testing.T) {
 		{Name: "FLOAT_SIZED", Type: "FLOAT(10)"},
 		{Name: "TEXT_N", Type: "NVARCHAR2(10)"},
 		{Name: "TEXT_B", Type: "VARCHAR2(20)"},
+		{Name: "ADDRESS", Type: "crm.address_t"},
+		{Name: "PERSON", Type: "REF person_t"},
+		{Name: "CITY", Type: `"City"`},
 	}})
 }
 
@@ -82,16 +85,19 @@ func nativeDatatypeCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 		)
 	case strings.Contains(folded, "from all_type_attrs"):
 		return projectedTypeRows(query,
-			[]string{"type_name", "attr_name", "attr_type_name", "length", "precision", "scale", "char_used"},
+			[]string{"type_name", "attr_name", "attr_type_name", "length", "precision", "scale", "char_used", "attr_type_owner", "attr_type_mod"},
 			[][]driver.Value{
-				{"RECORD_T", "DECIMAL_N", "DECIMAL", nil, int64(5), int64(2), "B"},
-				{"RECORD_T", "DECIMAL_NEGATIVE", "DECIMAL", nil, int64(5), int64(-2), "B"},
-				{"RECORD_T", "DECIMAL_ZERO", "DECIMAL", nil, int64(5), int64(0), "B"},
-				{"RECORD_T", "DECIMAL_DEFAULT", "DECIMAL", nil, nil, int64(0), "B"},
-				{"RECORD_T", "FLOAT_N", "FLOAT", nil, nil, nil, "B"},
-				{"RECORD_T", "FLOAT_SIZED", "FLOAT", nil, int64(10), nil, "B"},
-				{"RECORD_T", "TEXT_N", "NVARCHAR2", int64(10), nil, nil, "C"},
-				{"RECORD_T", "TEXT_B", "VARCHAR2", int64(20), nil, nil, "B"},
+				{"RECORD_T", "DECIMAL_N", "DECIMAL", nil, int64(5), int64(2), "B", nil, nil},
+				{"RECORD_T", "DECIMAL_NEGATIVE", "DECIMAL", nil, int64(5), int64(-2), "B", nil, nil},
+				{"RECORD_T", "DECIMAL_ZERO", "DECIMAL", nil, int64(5), int64(0), "B", nil, nil},
+				{"RECORD_T", "DECIMAL_DEFAULT", "DECIMAL", nil, nil, int64(0), "B", nil, nil},
+				{"RECORD_T", "FLOAT_N", "FLOAT", nil, nil, nil, "B", nil, nil},
+				{"RECORD_T", "FLOAT_SIZED", "FLOAT", nil, int64(10), nil, "B", nil, nil},
+				{"RECORD_T", "TEXT_N", "NVARCHAR2", int64(10), nil, nil, "C", nil, nil},
+				{"RECORD_T", "TEXT_B", "VARCHAR2", int64(20), nil, nil, "B", nil, nil},
+				{"RECORD_T", "ADDRESS", "ADDRESS_T", nil, nil, nil, nil, "CRM", nil},
+				{"RECORD_T", "PERSON", "PERSON_T", nil, nil, nil, nil, "APP", "REF"},
+				{"RECORD_T", "CITY", "City", nil, nil, nil, nil, "APP", nil},
 			},
 		)
 	case strings.Contains(folded, "from all_types"):

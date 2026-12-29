@@ -30,6 +30,8 @@ func clickHouseViewReaderQuery(
 ) (dbtest.QueryResult, error) {
 	switch {
 	// The columns a view's query gives are the ones its statement below lists.
+	case strings.HasPrefix(query, "DESCRIBE TABLE view(SELECT id, name"):
+		return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: [][]driver.Value{{"id", "UInt64"}, {"name", "String"}}}, nil
 	case strings.HasPrefix(query, "DESCRIBE TABLE view("):
 		return dbtest.QueryResult{Columns: []string{"name", "type"}, Rows: [][]driver.Value{{"c", "UInt64"}}}, nil
 	case strings.Contains(query, "FROM system.columns"):
@@ -143,9 +145,8 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	// The catalog reads include checking system.grants for wildcard
 	// support and system.tables for objects missing from the first read.
-	// Only the materialized view needs its own DESCRIBE. This bound
-	// catches an extra query per role, policy or plain view.
-	c.Assert(db.QueryCount(), qt.Equals, 14)
+	// Both views state column types and need a DESCRIBE.
+	c.Assert(db.QueryCount(), qt.Equals, 15)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",
@@ -401,4 +402,39 @@ func TestReaderReadSchema_AFailedRefreshCatalogRead_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, errViewRefreshes)
 	c.Assert(schema, qt.IsNil)
+}
+
+func TestReaderReadSchema_ReadsTypedViews(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, typedViewsQuery)
+	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.Views, qt.HasLen, 2)
+	c.Assert(schema.Views[0].Facets.Kinds(), qt.DeepEquals, []schemaext.Kind{chschema.ViewStorageKind})
+	c.Assert(schema.Views[1].Facets.IsZero(), qt.IsTrue)
+	c.Assert(schema.MatViews, qt.HasLen, 1)
+	storage, _, err := schemaext.FacetAs[*chschema.ObservedViewStorage](schema.MatViews[0].Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(storage, qt.IsNotNil)
+	c.Assert(storage.Inner.Columns, qt.Equals, "c UInt64")
+}
+func typedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	switch {
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		return storageQuery("analytics", withUUID(cleanupRow("mv", "MaterializedView", "CREATE MATERIALIZED VIEW analytics.mv REFRESH EVERY 1 YEAR APPEND (c UInt64) ENGINE = MergeTree ORDER BY c AS SELECT toUInt64(count()) AS c FROM analytics.mv"), "u-mv"), withUUID(cleanupRow(".inner_id.u-mv", "MergeTree", "CREATE TABLE analytics.`.inner_id.u-mv` (c UInt64) ENGINE = MergeTree ORDER BY c"), "t-mv")).result, nil
+	case strings.Contains(query, "engine_full, partition_key"):
+		return clickHouseViewReaderQuery(query, args)
+	case strings.Contains(query, "FROM system.view_refreshes"):
+		return dbtest.QueryResult{Columns: []string{"view"}, Rows: [][]driver.Value{{"mv"}}}, nil
+	case strings.Contains(query, "engine = 'View'"):
+		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
+			{"pv", "SELECT c FROM analytics.src", "", "CREATE VIEW analytics.pv (c UInt128) AS SELECT c FROM analytics.src"},
+			{"same", "SELECT c FROM analytics.src", "", "CREATE VIEW analytics.same (c UInt64) AS SELECT c FROM analytics.src"},
+		}}, nil
+	case strings.Contains(query, "engine = 'MaterializedView'"):
+		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
+			{"mv", "SELECT toUInt64(count()) AS c FROM analytics.mv", "", "CREATE MATERIALIZED VIEW analytics.mv REFRESH EVERY 1 YEAR APPEND (c UInt64) ENGINE = MergeTree ORDER BY c AS SELECT toUInt64(count()) AS c FROM analytics.mv"},
+		}}, nil
+	}
+	return clickHouseViewReaderQuery(query, args)
 }
