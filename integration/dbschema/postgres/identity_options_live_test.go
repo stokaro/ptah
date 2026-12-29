@@ -44,7 +44,8 @@ type identityOptionsRead struct {
 // whose sequences differ from a default one, reads the schema, and compares
 // what the read reports for each with the options the column declared.
 //
-// A default start of 1 and an increment of 1 are left out, as are bounds
+// A start of 1 is left out only when the bounds and direction imply it.
+// An increment of 1 is left out, as are bounds
 // the column type supplies. A smallint identity whose sequence ends at 32767 reports
 // nothing. A sequence that counts down takes -1 as its largest value by
 // default, so t_down_default reports its increment alone and t_down its

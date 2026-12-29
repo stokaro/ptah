@@ -57,6 +57,14 @@ func (p *Parser) prefixedLiteral(upper string) (*ast.DefaultValue, bool) {
 	return nil, false
 }
 
+func (p *Parser) introducesString(prefix string) bool {
+	if !p.target.mysqlStrings || len(prefix) < 2 || prefix[0] != '_' {
+		return false
+	}
+	p.skipWhitespace()
+	return p.current.Type == lexer.TokenString && !isDoubleQuotedIdentifierToken(p.current)
+}
+
 // A character set introducer tells the server how to interpret the bytes.
 // Only drop it when the literal keeps its meaning in UTF-8.
 func (p *Parser) readIntroducedString(prefix string) (*ast.DefaultValue, error) {

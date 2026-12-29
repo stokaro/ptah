@@ -186,6 +186,7 @@ func TestDistinctPageOrder(t *testing.T) {
 	}{
 		{"limit", query.Select("name").Distinct().From("users").Limit(1).Build(), "ORDER BY 1 OFFSET"},
 		{"offset", query.Select("name").Distinct().From("users").Offset(1).Build(), "ORDER BY 1 OFFSET"},
+		{"explicit order", query.Select("name").Distinct().From("users").OrderBy(query.Desc("name")).Limit(1).Build(), "ORDER BY [name] DESC OFFSET"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)

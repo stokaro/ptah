@@ -1078,21 +1078,48 @@ func (t alterTarget) removeNamedConstraint(name, kind string) bool {
 			if field.StructName != t.structName {
 				continue
 			}
-			if kind == "" && field.Foreign != "" && field.ForeignKeyName == name {
-				field.Foreign, field.ForeignKeyName, field.OnDelete, field.OnUpdate = "", "", "", ""
-				field.Deferrable, field.Initially = false, ""
-				field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
-				return true
-			}
-			if kind == "" && field.DefaultConstraintName == name {
-				field.Default, field.DefaultSet, field.DefaultExpr, field.DefaultConstraintName = "", false, "", ""
-				return true
-			}
-			if kind != "UNIQUE" && field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, name) {
-				field.Check, field.CheckName, field.CheckNotEnforced = "", "", false
+			if t.removeFieldConstraint(field, name, kind) {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+func (t alterTarget) removeFieldConstraint(field *schemamodel.Field, name, kind string) bool {
+	if kind == "" && field.Foreign != "" && field.ForeignKeyName == name {
+		field.Foreign, field.ForeignKeyName, field.OnDelete, field.OnUpdate = "", "", "", ""
+		field.Deferrable, field.Initially = false, ""
+		field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
+		return true
+	}
+	if kind == "" && field.DefaultConstraintName == name {
+		field.Default, field.DefaultSet, field.DefaultExpr, field.DefaultConstraintName = "", false, "", ""
+		return true
+	}
+	if kind != "UNIQUE" && field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, name) {
+		field.Check, field.CheckName, field.CheckNotEnforced = "", "", false
+		return true
+	}
+	return false
+}
+
+func (t alterTarget) renameFieldConstraint(field *schemamodel.Field, from, to string) bool {
+	if field.Foreign != "" && field.ForeignKeyName == from {
+		field.ForeignKeyName = to
+		return true
+	}
+	if field.DefaultConstraintName == from {
+		field.DefaultConstraintName = to
+		return true
+	}
+	if field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, from) {
+		field.CheckName = to
+		return true
+	}
+	if !field.Nullable && field.NotNullConstraintName == from {
+		field.NotNullConstraintName = to
+		return true
 	}
 	return false
 }
@@ -1287,20 +1314,7 @@ func (t alterTarget) renameNamedConstraint(from, to string) bool {
 			if field.StructName != t.structName {
 				continue
 			}
-			if field.Foreign != "" && field.ForeignKeyName == from {
-				field.ForeignKeyName = to
-				return true
-			}
-			if field.DefaultConstraintName == from {
-				field.DefaultConstraintName = to
-				return true
-			}
-			if field.Check != "" && sameIndexName(t.sourcePlatform, field.CheckName, from) {
-				field.CheckName = to
-				return true
-			}
-			if !field.Nullable && field.NotNullConstraintName == from {
-				field.NotNullConstraintName = to
+			if t.renameFieldConstraint(field, from, to) {
 				return true
 			}
 		}

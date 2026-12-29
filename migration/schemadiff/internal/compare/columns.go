@@ -1781,9 +1781,6 @@ func nationalCharMatchesCatalog(declared string, current catalog.Column, dialect
 	default:
 		return false
 	}
-	if rest != "" && rest[0] != '(' && rest[0] != '[' {
-		return false
-	}
 	if facts.NationalCharCharset != "" && !nationalCharCollationMatches(current.EffectiveCollate, facts.NationalCharCharset) {
 		return false
 	}

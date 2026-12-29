@@ -102,10 +102,11 @@ func tableQueryBoundary(token listToken) bool {
 }
 
 func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
-	clause, body, closing, err := cutQuery(strings.TrimSpace(body), dialect)
+	parts, err := cutQuery(strings.TrimSpace(body), dialect)
 	if err != nil {
 		return "", err
 	}
+	body = parts.body
 	list, err := readSelectList(body, dialect)
 	if err != nil {
 		return "", err
@@ -115,7 +116,7 @@ func withAliases(body, dialect string, names []string, spell func(selectItem, in
 			ErrUnreadableSelectList, len(list.items), len(names))
 	}
 	var rewritten strings.Builder
-	rewritten.WriteString(clause)
+	rewritten.WriteString(parts.prefix)
 	rewritten.WriteString(strings.TrimSpace(body[:list.start]))
 	for i, item := range list.items {
 		name := names[i]
@@ -141,7 +142,7 @@ func withAliases(body, dialect string, names []string, spell func(selectItem, in
 		separate(&rewritten)
 		rewritten.WriteString(suffix)
 	}
-	rewritten.WriteString(closing)
+	rewritten.WriteString(parts.suffix)
 	return rewritten.String(), nil
 }
 

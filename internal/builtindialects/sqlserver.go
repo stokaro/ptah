@@ -84,14 +84,9 @@ func sqlServer() descriptor.Dialect {
 
 		// T-SQL has no LIMIT. It accepts OFFSET and FETCH, and only after an
 		// ORDER BY, so a row limit the caller ordered by nothing gets `ORDER
-		// BY (SELECT NULL)`, its spelling of "no particular order"
+		// BY (SELECT NULL)`, or `ORDER BY 1` for DISTINCT
 		// (stokaro/ptah#941). GO ends a batch in sqlcmd and SSMS.
-		Query: descriptor.Query{
-			OffsetFetch:  true,
-			FetchOrderBy: "(SELECT NULL)", WithBeforeInsert: true,
-			UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
-				"a different statement with its own source, join condition and match clauses",
-		},
+		Query:   sqlServerQuery(),
 		Scripts: descriptor.Scripts{BatchSeparator: "GO", ClientDelimiters: true, Bodies: descriptor.BodiesTransactSQL},
 
 		// Migrations: what the migrator reads.
@@ -499,6 +494,16 @@ END`,
 	}
 }
 
+func sqlServerQuery() descriptor.Query {
+	return descriptor.Query{
+		OffsetFetch:      true,
+		FetchOrderBy:     "(SELECT NULL)",
+		WithBeforeInsert: true,
+		UpsertRefusal: "SQL Server has no ON CONFLICT: it expresses an upsert as MERGE, " +
+			"a different statement with its own source, join condition and match clauses",
+	}
+}
+
 // sqlServerRevisionTable is how SQL Server keeps the migrator's tables. T-SQL
 // has no CREATE TABLE IF NOT EXISTS, so each statement asks OBJECT_ID first,
 // and no CREATE SCHEMA IF NOT EXISTS, so the schema statement asks SCHEMA_ID
@@ -508,6 +513,7 @@ END`,
 // that differ only in case stay two revisions. The SQL Server writer runs a
 // real transaction that DDL joins; no live revision-completion test drives it
 // yet.
+
 func sqlServerRevisionTable() descriptor.RevisionTable {
 	return descriptor.RevisionTable{
 		Create: `IF OBJECT_ID({object}, N'U') IS NULL
