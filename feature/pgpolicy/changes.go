@@ -39,6 +39,9 @@ func (v *PolicyChange) AroundColumnChanges() schemaext.ChangeValue {
 	rebuilt := v.Copy()
 	if rebuilt != nil {
 		rebuilt.Rebuild = true
+		if rebuilt.Access.Reason == reasonCommentOnly {
+			rebuilt.Access.Reason = "the plan rebuilds the policy around a column type change"
+		}
 	}
 	return rebuilt
 }
@@ -213,7 +216,7 @@ func ChangeCodecs() []schemaext.Codec {
 // change has none.
 var (
 	policyChangeShape = schemaext.ObjectShape{Name: "policy change",
-		Allowed:  []string{"before", "after", "access", "comment_only"},
+		Allowed:  []string{"before", "after", "access", "comment_only", "rebuild"},
 		Required: []string{"before", "after", "access", "comment_only"}, Nullable: []string{"before", "after"}}
 	tableStateChangeShape = schemaext.ObjectShape{Name: "table state change",
 		Allowed:  []string{"before", "after", "access"},
@@ -230,7 +233,7 @@ func PolicyChangeCodec() schemaext.Codec {
 	desired, observed := models[0], models[1]
 	return schemaext.ModelCodec[*PolicyChange]{
 		Prototype: &PolicyChange{}, Representation: schemaext.Change, Version: 1,
-		Definition: changeDefinition(policyChangeShape, observed, desired, `,"comment_only":{"type":"boolean"}`),
+		Definition: changeDefinition(policyChangeShape, observed, desired, `,"comment_only":{"type":"boolean"},"rebuild":{"type":"boolean"}`),
 		Shape:      operandsShape(policyChangeShape, observed, desired),
 		Validate:   (*PolicyChange).Validate, Canonical: canonicalPolicyChange, Clone: (*PolicyChange).Copy,
 	}.Codec()
@@ -285,7 +288,7 @@ func operandsShape(shape schemaext.ObjectShape, observed, desired schemaext.Code
 // canonicalPolicyChange orders each operand as its model's codec does, so an
 // operand encodes to the same bytes inside a change as on its own.
 func canonicalPolicyChange(value *PolicyChange) *PolicyChange {
-	canonical := &PolicyChange{CommentOnly: value.CommentOnly, Access: value.Access}
+	canonical := &PolicyChange{CommentOnly: value.CommentOnly, Access: value.Access, Rebuild: value.Rebuild}
 	if value.Before != nil {
 		canonical.Before = canonicalObservedPolicy(value.Before)
 	}

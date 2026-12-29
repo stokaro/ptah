@@ -65,3 +65,30 @@ func TestCompareObjects_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestDroppedPublicationQualifiesItsObservedMembers(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	current := held(schemaext.Knowledge{State: schemaext.Complete}, "keep")
+	bare := pgpublication.ObservedPublication{
+		Publish: pgpublication.PublishOperations(),
+		Tables:  []pgpublication.Member{{Table: "b"}},
+	}
+	drop := must.Must(pgpublication.ObservedObject(pgpublication.Ref("drop"), bare))
+	keep := must.Must(pgpublication.ObservedObject(pgpublication.Ref("keep"), pgpublication.ObservedPublication{Publish: pgpublication.PublishOperations()}))
+	current.Objects = must.Must(schemaext.NewObjects(keep, drop))
+	result, err := publicationcompare.Service{}.CompareObjects(c.Context(), schemaext.ObjectComparisonRequest{
+		Target: platform.Postgres, Kinds: []schemaext.Kind{pgpublication.PublicationKind}, Desired: declared("keep"), Current: current,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 1)
+	codec := pgpublication.ChangeCodec()
+	data, err := codec.Encode(result.Changes[0].Value)
+	c.Assert(err, qt.IsNil)
+	decoded, err := codec.Decode(data)
+	c.Assert(err, qt.IsNil)
+	c.Assert(decoded.(*pgpublication.Change).Before.Tables, qt.DeepEquals, []pgpublication.Member{{Schema: "public", Table: "b"}})
+	c.Assert(bare.Tables[0].Schema, qt.Equals, "")
+	_, err = pgpublication.Codecs()[1].Encode(&bare)
+	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+}

@@ -62,7 +62,7 @@ func Codecs() []schemaext.Codec {
 		}.Codec(),
 		schemaext.ModelCodec[*ObservedPublication]{
 			Prototype: &ObservedPublication{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(observedDefinition),
-			Shape: shape(observedShape, observedMemberShape), Validate: ValidateObserved, Canonical: canonicalObserved,
+			Shape: shape(observedShape, observedMemberShape), Validate: validateObservedWire, Canonical: canonicalObserved,
 		}.Codec(),
 	}
 }
@@ -113,4 +113,18 @@ func nilIfEmpty[T any](values []T) []T {
 		return nil
 	}
 	return values
+}
+
+// A prediction may leave a table unqualified until comparison supplies the
+// default schema. A serialized observation must name every schema.
+func validateObservedWire(v *ObservedPublication) error {
+	if err := ValidateObserved(v); err != nil {
+		return err
+	}
+	for _, member := range v.Tables {
+		if member.Schema == "" {
+			return fmt.Errorf("%w: publication member %q requires a schema", schemaext.ErrInvalidValue, member.Table)
+		}
+	}
+	return nil
 }

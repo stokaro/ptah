@@ -3537,7 +3537,9 @@ names a column the plan retypes.
 A policy that names a column the plan retypes is rebuilt around that change,
 whether your schema keeps it, changes it or removes it, and whether it sits on that
 table or on a table that reads it: the plan drops it ahead of the column step and
-creates it from your schema after, with its comment. The test reads the names in its
+creates it from your schema after, with its comment. In the JSON diff,
+`rebuild: true` marks the policy even when access stays the same.
+The test reads the names in its
 expressions. An expression that reads the column through the whole row of the table
 names no column, so the server's refusal stands there. The `DROP` and the `CREATE`
 run inside the migration. In a migration that runs without a transaction, other
@@ -3742,7 +3744,9 @@ publication "orders_feed" {
 ```
 
 A publication is identified by its exact name. A table that names no schema is
-in the default schema. The publish set, `publish_via_partition_root` and
+in the default schema. The JSON diff names that schema on each observed
+table, including the members of a publication the plan drops.
+The publish set, `publish_via_partition_root` and
 `publish_generated_columns` are compared as the server applies them, so a
 declaration with no `publish` matches a publication that publishes all four
 operations. The owner is compared only when the declaration names one.

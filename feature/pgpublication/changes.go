@@ -87,7 +87,7 @@ func (v *Change) Validate() error {
 		return fmt.Errorf("%w: a publication change requires a before or after operand", schemaext.ErrInvalidValue)
 	}
 	if v.Before != nil {
-		if err := ValidateObserved(v.Before); err != nil {
+		if err := validateObservedWire(v.Before); err != nil {
 			return err
 		}
 	}
