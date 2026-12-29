@@ -89,7 +89,14 @@ import (
 // internal/parser/grouped_tuple_default_test.go what GroupedTupleRefusal refuses,
 // internal/parser/bare_word_default_test.go what BareWordRefusal,
 // BareWordExpressions and QuotedNameStrings read,
-// internal/sqlschema/sequence_nocache_test.go what SequenceNoCache selects,
+// internal/sqlschema/sequence_nocache_test.go what the negative sequence
+// options select, migration/planner/removed_sequence_test.go how
+// QualifiedSequenceNames keeps a dotted name apart from its schema,
+// internal/parser/column_clause_test.go how MaxLength, RejectNullConflict
+// and NotNullWins apply, internal/parser/prefixed_literal_test.go how
+// LiteralCasts, BitStringDefaults and HexStringDefaults apply,
+// internal/sqlschema/declaration_fidelity_test.go how TriggerDefaultsBefore
+// and ArrayTypeKeyword apply,
 // internal/sqlschema/search_path_test.go what SearchPath and BindsBody read,
 // internal/sqlschema/view_if_not_exists_test.go what ViewIfNotExists selects,
 // internal/parser/indexed_view_test.go what ViewAttributes and Clustered read,
@@ -101,14 +108,16 @@ import (
 // BareExpressions read.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
-	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "MaxLength", "RejectNullConflict", "NotNullWins", "ArrayTypeKeyword", "LiteralCasts", "BitStringDefaults", "HexStringDefaults", "EmptyCallFunctions", "EmptyCallRefusal",
+	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "MaxLength", "RejectNullConflict", "NotNullWins",
+		"ArrayTypeKeyword", "LiteralCasts", "BitStringDefaults", "HexStringDefaults", "EmptyCallFunctions", "EmptyCallRefusal",
 		"DefaultOperatorRefusal", "DefaultPredicates", "DefaultPipesRefusal",
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
 		"BareWordRefusal", "BareWordExpressions", "QuotedNameStrings"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding", "BareExpressions"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
-	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "SequenceNoCacheWords", "SequenceJoinedNegatives", "SequenceNoOrder", "EngineArguments",
+	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache",
+		"QualifiedSequenceNames", "SequenceNoCacheWords", "SequenceJoinedNegatives", "SequenceNoOrder", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
 		"TriggerDefaultsBefore", "TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames",
 		"SelectIntoVariables", "TableQueryWithoutAs"),

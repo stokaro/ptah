@@ -1248,6 +1248,16 @@ func FromFunctionFor(function schemamodel.Function, targetPlatform string) *ast.
 	return functionNode
 }
 
+// SequenceLeaf encodes a model name as one component for CREATE, ALTER
+// and DROP alike. Quoting it on a renderer that already treats Name as a
+// single component would make the quote characters part of the name.
+func SequenceLeaf(name, target string) string {
+	if describe(target).Grammar.Statements.QualifiedSequenceNames && strings.Contains(name, ".") {
+		return tableref.Canonical("", name)
+	}
+	return name
+}
+
 // FromSequence converts a schemamodel.Sequence into a CreateSequenceNode.
 //
 // The returned node faithfully carries every declared option, including OWNED
@@ -1256,13 +1266,7 @@ func FromFunctionFor(function schemamodel.Function, targetPlatform string) *ast.
 // sequence referenced by a column DEFAULT must be created before its table
 // while OWNED BY requires the table to already exist.
 func FromSequence(sequence schemamodel.Sequence) *ast.CreateSequenceNode {
-	// A sequence name in the model is one part. A renderer also accepts
-	// qualified names in the AST, so quote a literal dot at this boundary.
-	name := sequence.Name
-	if strings.Contains(name, ".") && !strings.HasPrefix(name, "\"") {
-		name = tableref.Canonical("", name)
-	}
-	sequenceNode := ast.NewCreateSequence(name)
+	sequenceNode := ast.NewCreateSequence(sequence.Name)
 	if sequence.Schema != "" {
 		sequenceNode.SetSchema(sequence.Schema)
 	}
@@ -1941,6 +1945,7 @@ func appendPreTableStatements(
 	// A sequence may back a column DEFAULT. Its OWNED BY association is emitted
 	// later, after the referenced table and column exist.
 	for _, sequence := range database.Sequences {
+		sequence.Name = SequenceLeaf(sequence.Name, targetPlatform)
 		sequenceNode := FromSequence(sequence)
 		sequenceNode.OwnedBy = ""
 		if err := visit(sequenceNode); err != nil {

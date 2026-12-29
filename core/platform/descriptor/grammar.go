@@ -717,6 +717,9 @@ type StatementGrammar struct {
 	// as a cache of 0, which is what such an engine's catalog reports for it.
 	// Without it NOCACHE is refused.
 	SequenceNoCache bool `json:"sequence_no_cache,omitempty"`
+	// QualifiedSequenceNames means the renderer can read a qualified name
+	// in a sequence node's Name field. A model name is always one part.
+	QualifiedSequenceNames bool `json:"qualified_sequence_names,omitempty"`
 	// SequenceNoCacheWords permits NO CACHE as separate words.
 	SequenceNoCacheWords bool `json:"sequence_no_cache_words,omitempty"`
 	// SequenceJoinedNegatives reads NOMINVALUE, NOMAXVALUE and NOCYCLE

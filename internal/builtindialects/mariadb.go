@@ -11,6 +11,7 @@ import (
 // there.
 func mariaDB() descriptor.Dialect {
 	statements := mysqlStatementGrammar()
+	statements.QualifiedSequenceNames = true
 	statements.SequenceNoCache = true
 	statements.SequenceJoinedNegatives = true
 	return descriptor.Dialect{

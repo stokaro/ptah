@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/modelast"
-	"ptah.run/internal/tableref"
 )
 
 // planSequences emits real sequence DDL for a target in this family that hosts
@@ -38,6 +37,7 @@ func (p *Planner) planSequences(result []ast.Node, diff *difftypes.SchemaDiff) [
 	// (stokaro/ptah#2315), so a name the desired schema cannot resolve still
 	// plans its statement.
 	for _, sequence := range diff.SequencesAdded {
+		sequence.Name = modelast.SequenceLeaf(sequence.Name, p.targetDialect())
 		result = append(result, modelast.FromSequence(sequence))
 	}
 	for _, sequenceDiff := range diff.SequencesModified {
@@ -45,6 +45,7 @@ func (p *Planner) planSequences(result []ast.Node, diff *difftypes.SchemaDiff) [
 		if sequence.Name == "" {
 			continue
 		}
+		sequence.Name = modelast.SequenceLeaf(sequence.Name, p.targetDialect())
 		node := alterSequenceFromDiff(sequence, sequenceDiff.Changes)
 		if p.describes() {
 			node.SetComment(fmt.Sprintf("Modify sequence %s: %s",
@@ -95,14 +96,13 @@ func (p *Planner) removeSequences(result []ast.Node, diff *difftypes.SchemaDiff)
 		return result
 	}
 	for _, sequence := range diff.SequencesRemoved {
-		schemaName, sequenceName := splitQualifiedSequenceName(sequence.QualifiedName())
-		node := ast.NewDropSequence(sequenceName).
+		node := ast.NewDropSequence(modelast.SequenceLeaf(sequence.Name, p.targetDialect())).
 			SetIfExists()
 		if p.describes() {
 			node.SetComment("WARNING: Ensure no column default still draws from this sequence")
 		}
-		if schemaName != "" {
-			node.SetSchema(schemaName)
+		if sequence.Schema != "" {
+			node.SetSchema(sequence.Schema)
 		}
 		result = append(result, node)
 	}
@@ -156,12 +156,4 @@ func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]strin
 // changed options, for the comment above the statement.
 func summarizeSequenceChanges(sequenceDiff difftypes.SequenceDiff) string {
 	return strings.Join(slices.Sorted(maps.Keys(sequenceDiff.Changes)), ", ")
-}
-
-func splitQualifiedSequenceName(name string) (schema, sequence string) {
-	ref, ok := tableref.Parse(name)
-	if !ok {
-		return "", name
-	}
-	return ref.Schema, ref.Name
 }
