@@ -139,7 +139,8 @@ func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
 	if len(args) == 0 {
 		return false
 	}
-	if matchesAny(args[0], "TRANSACTION", "IMPLICIT_TRANSACTIONS") {
+	if matchesAny(args[0], "TRANSACTION", "IMPLICIT_TRANSACTIONS") ||
+		services.SetOptionLists && setsImplicitTransactions(args) {
 		return true
 	}
 	if matchesAny(args[0], "SESSION", "GLOBAL", "LOCAL") {
@@ -151,6 +152,20 @@ func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
 		}
 	}
 	return services.AutocommitControl && assignsAutocommit(args)
+}
+
+// T-SQL accepts SET NOCOUNT, IMPLICIT_TRANSACTIONS ON. Read option
+// names up to the shared switch, stopping at an assignment or expression.
+func setsImplicitTransactions(args []lexer.Token) bool {
+	found := false
+	for len(args) >= 2 && args[0].Type == lexer.TokenIdentifier {
+		found = found || args[0].MatchIdentifierValue("IMPLICIT_TRANSACTIONS")
+		if args[1].Value != "," {
+			return found && matchesAny(args[1], "ON", "OFF")
+		}
+		args = args[2:]
+	}
+	return false
 }
 
 // Only a target of SET changes the mode. @autocommit is a user variable,
