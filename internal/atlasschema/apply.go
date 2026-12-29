@@ -766,8 +766,8 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	current, desired := selected.current, selected.desired
-	if opts.snapshot != nil && len(opts.Include) > 0 {
-		opts.snapshot.scope.supportSchemas = modelSchemaNames(schemaprep.ServerDatabases(desired))
+	if opts.snapshot != nil {
+		opts.snapshot.keepSelectedSchemas(desired)
 	}
 
 	basePlan, err := captureApplyTarget(conn.Info())
@@ -1250,6 +1250,14 @@ func scopeApplyStates(
 		return result
 	}
 	return project(pairScope)
+}
+
+// keepSelectedSchemas records the desired side of pairApplySchemas for
+// later reads that have only the target and the plan.
+func (s *planSnapshot) keepSelectedSchemas(desired *schemamodel.Database) {
+	if len(s.include) > 0 {
+		s.scope.supportSchemas = modelSchemaNames(schemaprep.ServerDatabases(desired))
+	}
 }
 
 // pairApplySchemas keeps a schema on both projected sides of a comparison

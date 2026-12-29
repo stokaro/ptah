@@ -216,8 +216,9 @@ func desiredSchemaForMigrationCases(annotations annotation.Set, rootDir string, 
 
 func casesUseStepKind(cases []Case, want stepKind) bool {
 	for i := range cases {
-		for j := range cases[i].Steps {
-			kind, _ := cases[i].Steps[j].kind()
+		steps := cases[i].Steps
+		for j := range steps {
+			kind, _ := steps[j].kind()
 			if kind == want {
 				return true
 			}
