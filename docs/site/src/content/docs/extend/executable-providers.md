@@ -925,8 +925,13 @@ a redirect. Omit credentials, query parameters and fragments from the base URL.
 
 A mirror cannot list releases, so `--download-base-url` needs `--version`; without
 it the command fails with `provider_version_required` before it sends a request.
-The mirror changes where the bytes come from and nothing else: the release's
-`checksums.txt` still decides what is accepted. Add `--json` for a
+Use a trusted mirror over HTTPS. The mirror supplies the archive and
+`checksums.txt`, so it can replace both. The checksums detect damage but
+cannot prove who published the archive. To verify the publisher, check the
+artifact independently, for example with a GitHub attestation. Select the
+verified executable by absolute path and digest.
+
+Add `--json` for a
 machine-readable report.
 
 ## Which provider serves an engine

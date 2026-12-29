@@ -75,7 +75,7 @@ func newInstallCommand(base providerinstall.Installer) *cobra.Command {
 	command.Flags().StringVar(&opts.version, "version", "",
 		"Release to install, such as 0.2.0; refused when this Ptah does not meet its minimum contract version. Required with --download-base-url")
 	command.Flags().StringVar(&opts.baseURL, "download-base-url", "",
-		"Mirror that replaces https://github.com and serves the GitHub release download layout; the release's checksums.txt still decides what is accepted")
+		"Trusted mirror with the GitHub release layout. It supplies both the archive and checksums.txt. Checksums only detect damage")
 	command.Flags().BoolVar(&opts.json, "json", false, "Print one JSON document")
 	for _, name := range []string{"version", "json"} {
 		if err := cmdflags.DisableEnvBinding(command.Flags(), name); err != nil {

@@ -38,15 +38,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh pr list --state open --limit 200 --json number,headRefName >"$RUNNER_TEMP/security-prs.json"
-          count="$(jq '[.[] | select(.headRefName | startswith("automation/cve-refresh-"))] | length' "$RUNNER_TEMP/security-prs.json")"
+          gh pr list --state open --limit 200 --json number,headRefName,isCrossRepository |
+            jq '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("automation/cve-refresh-")))]' >"$RUNNER_TEMP/security-prs.json"
+          count="$(jq 'length' "$RUNNER_TEMP/security-prs.json")"
           if [ "$count" -gt 1 ]; then
             echo "More than one advisory refresh pull request is open" >&2
             exit 1
           fi
           if [ "$count" -eq 1 ]; then
-            branch="$(jq -r '.[] | select(.headRefName | startswith("automation/cve-refresh-")) | .headRefName' "$RUNNER_TEMP/security-prs.json")"
-            number="$(jq -r '.[] | select(.headRefName | startswith("automation/cve-refresh-")) | .number' "$RUNNER_TEMP/security-prs.json")"
+            branch="$(jq -r '.[0].headRefName' "$RUNNER_TEMP/security-prs.json")"
+            number="$(jq -r '.[0].number' "$RUNNER_TEMP/security-prs.json")"
             git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
             git checkout -q -B "$branch" "origin/$branch"
             git merge --no-edit -q origin/master

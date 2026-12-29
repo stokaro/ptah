@@ -66,11 +66,11 @@ fi
 echo
 echo "check-action-run-selftest: removing one hand-off at a time and requiring the check to go red"
 run_mutation "lint always uses the current directory flag" \
-	'lint_dir_flag=--dir' \
-	'lint_dir_flag=--migrations-dir'
+	'echo --dir' \
+	'echo --migrations-dir'
 run_mutation "lint always uses the released directory flag" \
-	'lint_dir_flag=--migrations-dir' \
-	'lint_dir_flag=--dir'
+	'echo --migrations-dir' \
+	'echo --dir'
 run_mutation "allow-value-rounding no longer reaches the plans" \
 	'	common_args+=(--allow-value-rounding)' \
 	'	:'
@@ -103,9 +103,9 @@ run_mutation "the marker passes as a schema" \
 	'schemas_unset=unset-marker'
 run_mutation "the generate step no longer runs" \
 	'if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
-	migration_dir=' \
+	mkdir -p ' \
 	'if false; then
-	migration_dir='
+	mkdir -p '
 
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run-selftest: $failures mutation(s) were not refused" >&2

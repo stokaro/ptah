@@ -1367,9 +1367,11 @@ directive metadata as this page. Build it from the repository root:
 go build -o bin/ptah-ls ./cmd/ptah-ls
 ```
 
-A Visual Studio Code extension that starts `ptah-ls` for Go files lives in
-[`editors/vscode`](https://github.com/stokaro/ptah/tree/master/editors/vscode);
-its `ptah.languageServer.path` setting points at the built binary. Any other
+To run the [Visual Studio Code sample](../../extend/editor-and-shell/) from
+the repository root, run `npm install --prefix editors/vscode` and
+`code --extensionDevelopmentPath="$PWD/editors/vscode" .`. In a trusted
+workspace, set `ptah.languageServer.path` to the executable if it is outside
+`PATH`. Any other
 LSP-capable editor can run `ptah-ls` directly as a stdio language server.
 
 Serve mode takes no arguments. `ptah-ls version` and `ptah-ls --version` print

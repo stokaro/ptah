@@ -5,6 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
+        This form is public. [Report vulnerabilities privately](https://github.com/stokaro/ptah/security/advisories/new).
+
         Please search existing issues first. Ptah is pre-GA and moves quickly,
         so a surprising behavior is often already recorded, sometimes with the
         measurement that explains it.

@@ -6286,10 +6286,9 @@ CI runs four public API checks:
   measured reason rather than by name. It reads both categories; every other
   check below reads the stable one alone.
 - `scripts/check-public-api-released.sh` compares each stable package against
-  the latest `v0.x` release tag with `apidiff -incompatible`. Until the first
-  `v0.x` tag exists, the script reports that no released baseline is available
-  and exits successfully. Once a `v0.x` tag exists, CI checks out repository
-  tags and uses that real release tag as the baseline.
+  the latest final `v0.x.y` tag with `apidiff -incompatible`. It checks both
+  ledgers to catch removed or reclassified packages. CI requires a final
+  release tag and at least one package comparison.
 - `scripts/check-exported-docs.sh` fails when a package listed here carries an
   exported function or type with no doc comment. Methods are exempt because an
   implementation of a documented interface repeats what the interface already
@@ -6310,9 +6309,10 @@ to the stable embedder API. Intentional approval must be explicit in the same
 reviewed change:
 
 - update this document if packages move between stable and non-public surfaces;
-- add one package-level approval line to `docs/public_api_approvals.txt` when
-  `scripts/check-public-api-released.sh` reports an incompatibility against the
-  latest `v0.x` baseline;
+- review the full report from `scripts/check-public-api-released.sh` and put
+  the tag, package and SHA-256 digest from `Missing approval` in
+  `docs/public_api_approvals.txt`. Update that line if the report for the
+  package changes. A different set of breaks needs a new review.
 - include the compatibility rationale in the PR description.
 
 Do not weaken the CI checks, broaden exclusions, or silently remove packages

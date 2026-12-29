@@ -314,8 +314,8 @@ refuses before it sends any request. The operator of an internal mirror decides
 which releases it holds, so naming the version costs them nothing they do not
 already know. The API address is `https://api.github.com` and is not configurable.
 
-The checksum rules apply to a mirror unchanged. A mirror changes where the bytes
-come from, not what is accepted.
+Choose a trusted mirror. It supplies both the archive and `checksums.txt`.
+The checksums detect damage but cannot prove who published the archive.
 
 Offline use needs no extra command:
 

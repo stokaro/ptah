@@ -212,6 +212,17 @@ async function verify(name, code, enabled) {
   await check({ context: { repo: {}, sha: "test", payload: {} },
     github: { rest: { checks: { create: result => { verdict = result; } } } } });
   assert.equal(verdict.conclusion, code === 0 ? "success" : "failure");
+  if (name === "default") {
+    fs.writeFileSync(process.env.PTAH_SAFETY_PATH, JSON.stringify({ destructive: true, highest: "destructive" }));
+    for (const [safety, expected] of [["1", "failure"], ["0", "success"]]) {
+      process.env.PTAH_SAFETY_EXIT_CODE = safety;
+      await check({ context: { repo: {}, sha: "test", payload: {} },
+        github: { rest: { checks: { create: result => { verdict = result; } } } } });
+      assert.equal(verdict.conclusion, expected);
+      assert.match(verdict.output.title, /destructive/);
+      assert.equal(verdict.output.title.includes("allowed"), safety === "0");
+    }
+  }
   process.env = original;
   const title = "Fail on Ptah errors";
   const script = step(title).split("      run: |\n")[1];

@@ -142,7 +142,7 @@ which tests Ptah without Ptah importing it.
 Commercial enquiries go to <span class="contact-email" data-contact-email data-u="ksa" data-d="moc.orakots"><span>ask</span><span class="contact-email__at" aria-hidden="true"></span><span>stokaro.com</span></span>. Keep
 bug reports and feature requests on the
 [issue tracker](https://github.com/stokaro/ptah/issues) instead, where they stay
-public and get labeled.
+public and get labeled. [Report security vulnerabilities privately](https://github.com/stokaro/ptah/security/advisories/new).
 
 ## Two binaries: ptah and ptah-compat {#g-binaries}
 

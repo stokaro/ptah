@@ -2,6 +2,9 @@
 # turns somebody away costs more than an unstructured issue costs to triage.
 blank_issues_enabled: true
 contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/stokaro/ptah/security/advisories/new
+    about: Send sensitive details directly to the maintainers.
   - name: Question about using Ptah
     url: https://github.com/stokaro/ptah/discussions/categories/q-a
     about: Ask in Discussions, where an answer stays findable for the next reader. The documentation at docs.ptah.run covers the workflows and the troubleshooting paths.

@@ -270,7 +270,8 @@ The database marks above identify the engines Ptah supports and nothing more.
 Each belongs to its owner, and none of those owners endorses or sponsors Ptah.
 [NOTICE](NOTICE) says where each file came from and under which license.
 
-Ask questions and share ideas in
+[Report security vulnerabilities privately](SECURITY.md). For other topics,
+ask questions and share ideas in
 [Discussions](https://github.com/stokaro/ptah/discussions); report bugs and
 request features in the [issue tracker](https://github.com/stokaro/ptah/issues).
 [CONTRIBUTING.md](CONTRIBUTING.md) covers what makes a report actionable and
