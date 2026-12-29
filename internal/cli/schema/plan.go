@@ -125,7 +125,6 @@ environment variable.`,
 	flags.StringVar(&opts.devURL, planDevURLFlag, "", "Dev database URL; must match the target dialect when set")
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
 	flags.StringArrayVar(&opts.include, planIncludeFlag, nil, "Schema objects to include in planning (Atlas-style selectors)")
-	dbcli.RefuseEmptyListEnv(flags, planIncludeFlag, dbcli.OmittedInclude)
 	flags.StringArrayVar(&opts.exclude, planExcludeFlag, nil, "Schema objects to exclude from planning (Atlas-style selectors)")
 	// The values are read by name in nativeDiffPolicy.
 	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))

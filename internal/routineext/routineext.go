@@ -94,3 +94,17 @@ type OptionSpan struct {
 	Words        []string
 	Start        int
 }
+
+// HeaderError rejects a routine declaration but keeps its independently
+// parsed SQL body available for diagnostics. A schema reader must reject
+// the declaration even when the linter can analyze the body.
+type HeaderError struct {
+	Err     error
+	Routine *ast.RoutineNode
+}
+
+// Error reports the unsupported header clause.
+func (e *HeaderError) Error() string { return e.Err.Error() }
+
+// Unwrap preserves the position and category of the header error.
+func (e *HeaderError) Unwrap() error { return e.Err }

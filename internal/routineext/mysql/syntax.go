@@ -81,6 +81,14 @@ func (p mysqlRoutineParser) parse() (*ast.RoutineNode, error) {
 	}
 	routine.Options, err = p.collectRoutineCharacteristics(optionsIdx, bodyIdx)
 	if err != nil {
+		// The compound statement reader can locate a block even when the
+		// text between the parameter list and BEGIN is unsupported.
+		if p.tokens[bodyIdx].MatchIdentifierValue("BEGIN") {
+			if body, bodyErr := p.parseRoutineBody(bodyIdx); bodyErr == nil {
+				routine.Body = body
+				return nil, &routineext.HeaderError{Err: err, Routine: routine}
+			}
+		}
 		return nil, err
 	}
 	if routine.Comment, err = p.collectRoutineComment(optionsIdx, bodyIdx); err != nil {

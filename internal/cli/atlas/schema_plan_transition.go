@@ -90,7 +90,6 @@ func registerAtlasSchemaPlanTransitionFlags(flags *pflag.FlagSet, opts *atlasSch
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from planning")
 	flags.StringArrayVar(&opts.include, "include", nil, "Schema objects to include in planning")
-	dbcli.RefuseEmptyListEnv(flags, "include", dbcli.OmittedInclude)
 	registerAtlasSchemaFlag(flags, &opts.schemas, "Schemas to plan when database URLs are used", atlascompatpolicy.Full())
 	// Declared for CLI-surface parity and rejected loudly: see
 	// rejectUnimplementedAtlasSchemaPlanFlags. --auto-approve is one exception

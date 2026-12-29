@@ -95,7 +95,9 @@ SQL:
   header, both in a schema file and when reading a server. An SQL schema
   file must put `RETURNS` immediately after the function parameters.
   An unknown clause before the return type or between the type and the
-  body stops the read and names the clause.
+  body stops the read and names the clause. If the header is unsupported
+  but the `BEGIN` block can be read, `ptah sql lint` can report dynamic SQL
+  in that block alongside the header error.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and
