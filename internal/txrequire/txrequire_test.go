@@ -15,7 +15,7 @@ func analyze(sql ...string) txrequire.Result {
 	for index, statement := range sql {
 		statements = append(statements, txrequire.Statement{Index: index, Line: index + 1, SQL: statement})
 	}
-	return txrequire.Analyze(platform.Postgres, capability.Postgres16(), statements)
+	return txrequire.Analyze(platform.Postgres, capability.Postgres17(), statements)
 }
 
 // TestAnalyze_ConcurrentIndexAlwaysNeedsAutocommit pins the unconditional rule.
@@ -239,16 +239,16 @@ func TestAnalyze_ReadsTheWholeTypeName(t *testing.T) {
 	}{
 		{name: "another type of the same schema",
 			sql:  []string{`CREATE TYPE "public"."a" AS ENUM ('1')`, `ALTER TYPE "public"."b" ADD VALUE 'y'`},
-			want: `pre-existing enum type "public"."b",`},
+			want: `enum type "public"."b",`},
 		{name: "a type of the same name in another schema",
 			sql:  []string{"CREATE TYPE app.b AS ENUM ('1')", "ALTER TYPE public.b ADD VALUE 'y'"},
-			want: "pre-existing enum type public.b,"},
+			want: "enum type public.b,"},
 		{name: "a type of another letter case",
 			sql:  []string{`CREATE TYPE "B" AS ENUM ('1')`, "ALTER TYPE b ADD VALUE IF NOT EXISTS 'y'"},
-			want: "pre-existing enum type b,"},
+			want: "enum type b,"},
 		{name: "a dot in a quoted name",
 			sql:  []string{"CREATE TYPE app.b AS ENUM ('1')", `ALTER TYPE "app.b" ADD VALUE 'y'`},
-			want: `pre-existing enum type "app.b",`},
+			want: `enum type "app.b",`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -283,4 +283,16 @@ func TestAnalyze_ATypeTheFileCreatesUnderAnotherSpelling(t *testing.T) {
 			c.Assert(result.RequiresAutocommit(), qt.IsFalse)
 		})
 	}
+}
+
+func TestAnalyze_NewEnumValueNeedsACommitOnPostgres16(t *testing.T) {
+	c := qt.New(t)
+	result := txrequire.Analyze(platform.Postgres, capability.Postgres16(), []txrequire.Statement{
+		{SQL: "CREATE TYPE m AS ENUM ('a')"},
+		{SQL: "ALTER TYPE m ADD VALUE 'b'"},
+		{SQL: "CREATE TABLE t (c m DEFAULT 'b')"},
+	})
+	c.Assert(result.Findings, qt.HasLen, 1)
+	c.Assert(result.Findings[0].Reason, qt.Equals, txrequire.ReasonEnumValueUsed)
+	c.Assert(result.Findings[0].Remedy, qt.Contains, "no_transaction")
 }

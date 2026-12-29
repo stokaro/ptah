@@ -816,7 +816,8 @@ func TestExecuteStatement_CredentialFileCleanedAfterCancellation(t *testing.T) {
 		"ALTER TABLE users ADD COLUMN bio TEXT",
 		map[string]string{DirectiveTool: ToolGhost})
 
-	c.Assert(err, qt.ErrorMatches, "online-DDL tool gh-ost failed for table users: context canceled")
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.ErrorMatches, "online-DDL tool gh-ost failed for table users: context canceled[.] Check table users .*")
 	requireCredentialFileRemoved(t, credentialFile)
 }
 

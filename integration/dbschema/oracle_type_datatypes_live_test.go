@@ -95,3 +95,32 @@ func oracleDatatypeDomain(c *qt.C, schema *catalog.Database, name string) string
 	c.Assert(found, qt.IsTrue, qt.Commentf("domain %s is present", name))
 	return object.Value.(*oratype.ObservedDomain).BaseType
 }
+
+func TestOracleRoutineSourceTypesLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(t, dbtarget.Oracle23))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	defer func() {
+		for _, statement := range []string{"DROP PROCEDURE IF EXISTS ptah_arg_aliases", "DROP TABLE IF EXISTS ptah_arg_source"} {
+			c.Check(conn.SchemaWriter().ExecuteSQL(context.WithoutCancel(ctx), statement), qt.IsNil)
+		}
+	}()
+	for _, statement := range []string{
+		"CREATE TABLE ptah_arg_source (id RAW(16) PRIMARY KEY, v RAW(32) UNIQUE)",
+		"CREATE PROCEDURE ptah_arg_aliases(p IN OUT NOCOPY VARCHAR2, q INTEGER, v ptah_arg_source.v%TYPE, n PLS_INTEGER) AS BEGIN NULL; END;",
+	} {
+		c.Assert(conn.SchemaWriter().ExecuteSQL(ctx, statement), qt.IsNil)
+	}
+	live, err := conn.Reader().ReadSchemaContext(ctx)
+	c.Assert(err, qt.IsNil)
+	arguments := make(map[string]string)
+	for _, f := range live.Functions {
+		arguments[strings.ToUpper(f.Name)] = strings.ToLower(f.Parameters)
+	}
+	c.Assert(arguments["PTAH_ARG_ALIASES"], qt.Contains, "p in out nocopy varchar2")
+	c.Assert(arguments["PTAH_ARG_ALIASES"], qt.Contains, "q in integer")
+	c.Assert(arguments["PTAH_ARG_ALIASES"], qt.Contains, "v in ptah_arg_source.v%type")
+	c.Assert(arguments["PTAH_ARG_ALIASES"], qt.Contains, "n in pls_integer")
+}

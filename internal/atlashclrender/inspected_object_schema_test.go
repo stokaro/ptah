@@ -243,10 +243,10 @@ func TestRenderInspectedKeepsASchemaTheReaderReported(t *testing.T) {
 			name: "an extended property",
 			declare: func(db *schemamodel.Database) {
 				db.FeatureObjects = must.Must(schemaext.NewObjects(mssqlproperty.DeclaredObject(mssqlproperty.DesiredProperty{
-					Property: mssqlproperty.Property{Name: "MS_Description", Schema: "reporting", Table: "t", Value: "the table"},
+					Property: mssqlproperty.Property{Name: "MS_Label", Schema: "reporting", Table: "t", Value: "the table"},
 				})))
 			},
-			want: "extended_property \"MS_Description\" {\n  schema = schema.reporting\n",
+			want: "extended_property \"MS_Label\" {\n  schema = schema.reporting\n",
 		},
 	}
 

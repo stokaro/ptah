@@ -88,10 +88,6 @@ func TestValidateAtlasSchemaApplyDiffPolicy_FailurePath(t *testing.T) {
 }
 
 // TestValidateAtlasSchemaApplyDiffPolicy_HappyPath pins what it accepts.
-//
-// The created-type row is why the recognition reads the plan in order rather
-// than matching keywords: PostgreSQL accepts a value added to a type the same
-// transaction created, and a keyword check would refuse it.
 func TestValidateAtlasSchemaApplyDiffPolicy_HappyPath(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -114,15 +110,6 @@ func TestValidateAtlasSchemaApplyDiffPolicy_HappyPath(t *testing.T) {
 			statements: []string{`CREATE INDEX CONCURRENTLY IF NOT EXISTS "idx_widgets_a" ON "widgets" ("a")`},
 		},
 		{
-			name:   "a value added to a type the same plan creates",
-			txMode: migrator.MigrationTxModeFile,
-			statements: []string{
-				`CREATE TYPE "fresh_status" AS ENUM ('draft')`,
-				`ALTER TYPE "fresh_status" ADD VALUE 'archived'`,
-				`ALTER TABLE "messages" ADD COLUMN "archive_state" fresh_status NOT NULL DEFAULT 'archived'`,
-			},
-		},
-		{
 			name:   "an ordinary plan",
 			txMode: migrator.MigrationTxModeFile,
 			statements: []string{
@@ -138,4 +125,21 @@ func TestValidateAtlasSchemaApplyDiffPolicy_HappyPath(t *testing.T) {
 			c.Assert(validateAtlasSchemaApplyDiffPolicy(tt.txMode, postgresInfo(), tt.statements), qt.IsNil)
 		})
 	}
+}
+
+// A newly created type and an existing type have different rules on
+// servers that allow a new enum value in the creating transaction.
+func TestAtlasApplyNewEnumValueFollowsServerCapabilities(t *testing.T) {
+	c := qt.New(t)
+	statements := []string{
+		`CREATE TYPE "fresh_status" AS ENUM ('draft')`,
+		`ALTER TYPE "fresh_status" ADD VALUE 'archived'`,
+		`ALTER TABLE "messages" ADD COLUMN "archive_state" fresh_status NOT NULL DEFAULT 'archived'`,
+	}
+	info := postgresInfo()
+	err := validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, statements)
+	c.Assert(err, qt.ErrorMatches, `(?s)the planned changes cannot run inside a transaction: statement 3 of 3: it uses 'archived'.*rerun with --tx-mode none.*`)
+	info.Capabilities = capability.Postgres17()
+	c.Assert(validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, statements), qt.IsNil)
+	c.Assert(validateAtlasSchemaApplyDiffPolicy(migrator.MigrationTxModeFile, info, enumValueUsedPlan), qt.ErrorMatches, `(?s).*it uses 'archived'.*`)
 }

@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/triggerdef"
 )
 
 // Renderer provides PostgreSQL-specific SQL rendering
@@ -2669,7 +2670,7 @@ func routineAttributes(node *ast.CreateFunctionNode) ([]string, error) {
 	if language == "" {
 		language = pgroutine.Language
 	}
-	attributes := []string{fmt.Sprintf("LANGUAGE %s", language)}
+	attributes := []string{"LANGUAGE " + routineLanguage(language)}
 	if node.Security != "" {
 		attributes = append(attributes, fmt.Sprintf("SECURITY %s", node.Security))
 	}
@@ -3683,7 +3684,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	// An external function is referenced, never defined: emitting a body for it
 	// would overwrite whatever it already contains.
 	if !node.ExternalFunction {
-		body := renderPostgreSQLTriggerFunctionBody(node.Body)
+		body := triggerdef.Block(node.Body, r.dialect)
 		quote := dollarQuote(body)
 		// The function is the trigger's own, so it exists exactly when the
 		// trigger does: a replaced trigger replaces it, and a new one creates
@@ -3762,18 +3763,21 @@ func triggerWhenClause(node *ast.CreateTriggerNode) string {
 	return " WHEN (" + strings.TrimSpace(node.When) + ")"
 }
 
-func renderPostgreSQLTriggerFunctionBody(body string) string {
-	body = strings.TrimSpace(body)
-	upperBody := strings.ToUpper(body)
-	if strings.HasPrefix(upperBody, "BEGIN") {
-		return body
+// routineLanguage receives a catalog name, never a SQL fragment.
+func routineLanguage(name string) string {
+	// SQL and PLPGSQL are also accepted as keywords in declarations.
+	if strings.EqualFold(name, "sql") || strings.EqualFold(name, "plpgsql") {
+		return name
 	}
-	return "BEGIN\n" + body + "\nEND;"
+	for i, c := range name {
+		if c >= 'a' && c <= 'z' || c == '_' || i > 0 && c >= '0' && c <= '9' {
+			continue
+		}
+		return sqlident.Quote(platform.Postgres, name)
+	}
+	return name
 }
 
-// renderDropTrigger renders a DROP TRIGGER statement and drops the function Ptah
-// generated for the trigger. A trigger that runs a separately declared function
-// keeps it: that function is part of the schema in its own right.
 func (r *Renderer) renderDropTrigger(node *ast.DropTriggerNode) error {
 	if r.refuses(capability.Triggers, "trigger", node.Name) {
 		return nil

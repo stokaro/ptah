@@ -154,8 +154,10 @@ For the Sigstore bundle type, Ptah also requires the descriptor annotation
 a bundle without this annotation cannot satisfy the requirement. A standalone
 cosign 2 `sha256-<digest>.sig` tag is outside referrer discovery.
 
-Every requirement is evaluated rather than stopping at the first failure, so a
-pipeline being fixed gets the whole list instead of one violation per run.
+The report lists every failed requirement. When you supply a tag, Ptah looks
+up signatures by the digest of the manifest it inspected. Moving the tag
+during verification cannot change the subject of that report. Use the
+reported digest when you apply the artifact.
 
 :::caution
 `require_signature` checks that a signature is **attached**. It does not verify

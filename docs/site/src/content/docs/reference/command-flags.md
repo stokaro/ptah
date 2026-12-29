@@ -328,6 +328,7 @@ Read the columns as follows.
 | --- | --- | --- | --- | --- |
 | `--advisories` | `string` | — | `PTAH_ADVISORIES` | — |
 | `--advisory-source` | `string` | `repository` | `PTAH_ADVISORY_SOURCE` | — |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `stringArray` | `[]` | `PTAH_DB_URL` | — |
 | `--deployment` | `string` | `self-managed` | `PTAH_DEPLOYMENT` | — |
 | `--fail-on` | `string` | `both` | `PTAH_FAIL_ON` | — |
@@ -1034,6 +1035,7 @@ Read the columns as follows.
 | `--git-base` | `string` | — | `PTAH_GIT_BASE` | — |
 | `--git-dir` | `string` | `.` | `PTAH_GIT_DIR` | — |
 | `--latest` | `uint` | `0` | `PTAH_LATEST` | — |
+| `--lint-config` | `string` | — | `PTAH_LINT_CONFIG` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -1948,6 +1950,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dialect` | `string` | `postgres` | `PTAH_DIALECT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
@@ -1979,6 +1982,7 @@ Read the columns as follows.
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
+| `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
@@ -2076,6 +2080,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--fail-on` | `string` | `error` | `PTAH_FAIL_ON` | — |
 | `--format` | `string` | `table` | `PTAH_FORMAT` | — |
@@ -2115,6 +2120,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -2806,6 +2812,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
 

@@ -25,6 +25,11 @@ func validate(ctx renderer.ExtensionContext, value *Operation) error {
 	if err := value.Validate(); err != nil {
 		return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff, Message: err.Error()}
 	}
+	if value.Action == Create || value.Action == Retarget {
+		if err := validateTarget(ctx.Target, value.Synonym.Synonym); err != nil {
+			return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff, Message: err.Error()}
+		}
+	}
 	if value.Action == Compile && platform.NormalizeDialect(ctx.Target) != platform.Oracle {
 		return &ptaherr.RenderError{Dialect: ctx.Target, Err: ptaherr.ErrInvalidSchemaDiff,
 			Message: "compiling a synonym is Oracle's ALTER SYNONYM ... COMPILE, and " + ctx.Target + " has no such statement"}

@@ -79,6 +79,13 @@ stay two distinct cases.
 
 ## Atlas `.test.hcl` Files
 
+For `ptah-compat migrate test`, `ptah-compat schema test` and
+`ptah-compat schema plan test`, pass any mix of files and directories.
+The runner reads paths in argument order and files in each directory in
+name order. Case names must be unique across the selected kind. `file()`
+reads relative to the document that calls it. An explicit file must be a
+test document.
+
 Both commands also read Atlas-format `*.test.hcl` files from `--dir` alongside
 the YAML above. A file is a sequence of `test` blocks, each labeled with its
 kind and its name, whose body is an ordered list of step blocks:
@@ -294,10 +301,21 @@ removed, and `match` tests it against an unanchored regular expression. Writing
 both is refused. A step with neither only asserts a successful exit, which is
 what a fixture whose job is a side effect wants.
 
+The combined standard output and standard error must fit in 1 MiB. A larger
+result fails the step even if its final lines match. A timeout or cancellation
+stops the program and its process group on Unix.
+
 There is no `timeout` attribute. The bound belongs to the runner rather than the
 document, so a test file can neither raise nor remove it.
 
 ### What an `exec` compares
+
+A case keeps its SQL session across `exec`, assertions and cleanup. For
+example, you can start a transaction in one step and roll it back in another.
+On PostgreSQL and SQLite an open transaction after cleanup fails the case and
+Ptah rolls it back. Finish the transaction before a migration, seed or schema
+step. Those steps may run on another connection. On SQLite, `migrate_to`
+shares the SQL session so it can use a database you attach in an `exec` step.
 
 A step runs its statements in order on one connection and stops on the
 first error. It checks the result of the final statement. A temporary table
@@ -308,6 +326,11 @@ answering more rows or columns than the author expected fails instead of passing
 on the first one it finds. `format` selects the rendering: `csv`, the default,
 puts one row per line with values separated by commas; `table` draws a header, a
 rule beneath it, and one padded cell per value.
+
+Write `format = table` or `format = csv`. Quoted values work too. A
+table comparison ignores the optional space before the first heading,
+padding at the end of each line and the last newline of a heredoc.
+CSV comparison preserves whitespace.
 
 In a result set, Ptah writes `NULL` as `<nil>`. A date reads `2024-01-23`.
 A timestamp reads `2024-01-23 00:51:54`, with a fractional part when needed.

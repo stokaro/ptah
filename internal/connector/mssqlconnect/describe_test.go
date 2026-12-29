@@ -96,3 +96,21 @@ func TestDescribe_Schema_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `failed to get the SQL Server default schema: .*permission denied`)
 	c.Assert(info.Schema, qt.Equals, "")
 }
+
+func TestResolveIdentifierWithoutOpenJSON(t *testing.T) {
+	c := qt.New(t)
+	var sql, payload string
+	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		sql = query
+		payload = args[0].Value.(string)
+		return dbtest.QueryResult{Columns: []string{"position", "key"}, Rows: [][]driver.Value{{0, 0}, {1, 1}}}, nil
+	})
+	info := catalog.ServerInfo{}
+	info.IdentifierSemantics.CatalogCollation = "Latin1_General_CI_AS"
+	info.IdentifierSemantics.DefaultSchema = "dbo"
+	_, err := mssqlconnect.Service{}.ResolveIdentifierSemantics(c.Context(), db.SQL, info, []string{"a<&"})
+	c.Assert(err, qt.IsNil)
+	c.Check(sql, qt.Not(qt.Contains), "OPENJSON")
+	c.Check(sql, qt.Contains, "COLLATE CATALOG_DEFAULT")
+	c.Check(payload, qt.Contains, "61003c002600")
+}

@@ -119,7 +119,9 @@ the file they write keeps a bare name bare.
 
 The comment `ptah-compat` writes above a statement, such as
 `-- Drop index "i" from table: "t"`, keeps the bare name, as the community
-binary writes it. View and routine bodies, defaults and other expressions are
+binary writes it. Ptah quotes a routine language or index operator class
+whose name needs quotes, such as `"MyOps"`. Parameters of the operator class
+follow the closing quote. View and routine bodies, defaults and other expressions are
 SQL text and keep the names they were written with. A URL that pins
 `search_path` resolves a bare name in that schema, and its plans name an object
 of that schema bare.
@@ -2657,7 +2659,9 @@ it out.
 PostgreSQL also takes `GRANT SELECT ON s1` and `GRANT SELECT ON TABLE s1` on a
 sequence `s1`. A SQL schema file that declares the sequence, and no table or
 view of that name, reads either as a grant on the sequence, so it compares with
-what the read reports. Measured on PostgreSQL 19.
+what the read reports. This also applies to a sequence created by a `SERIAL`
+or identity column, including one named with `SEQUENCE NAME`. A later
+`REVOKE` can use either spelling.
 
 A grant or a trigger can name its relation without a schema. A declared view of
 that name takes it when the view names no schema, or is in a schema of the
@@ -3087,6 +3091,10 @@ PostgreSQL that is what `ALL` names. On CockroachDB it also takes `DROP`,
 grant the catalog reports as one `ALL` row. A grant after the revoke in a SQL
 file is what the role keeps, and it keeps the grant option only where that
 grant says `WITH GRANT OPTION`.
+
+For table grants, Ptah reads the option stored on the grant. A superuser
+or a member of the owning role can grant privileges without an explicit
+`WITH GRANT OPTION`. That authority does not add the option to the plan.
 
 A role the schema does not manage keeps a grant option it holds unless the file
 takes it. A `GRANT` without `WITH GRANT OPTION` alone takes the option only
@@ -3537,7 +3545,9 @@ names a column the plan retypes.
 A policy that names a column the plan retypes is rebuilt around that change,
 whether your schema keeps it, changes it or removes it, and whether it sits on that
 table or on a table that reads it: the plan drops it ahead of the column step and
-creates it from your schema after, with its comment. The test reads the names in its
+creates it from your schema after, with its comment. In the JSON diff,
+`rebuild: true` marks the policy even when access stays the same.
+The test reads the names in its
 expressions. An expression that reads the column through the whole row of the table
 names no column, so the server's refusal stands there. The `DROP` and the `CREATE`
 run inside the migration. In a migration that runs without a transaction, other
@@ -3646,6 +3656,14 @@ and a policy on each is two policies.
 
 ## Extensions
 
+Before a full cleanup, `ptah db drop-all` and `ptah-compat schema clean`
+check for extensions whose members might lie outside the selected schema.
+A refusal also stops a dry run and appears before the confirmation prompt.
+For selected objects, cleanup qualifies names to distinguish them from
+objects in `pg_catalog`. A foreign table takes its lock through
+`DROP FOREIGN TABLE`, and an aggregate declared with `(*)` keeps that
+signature in the plan.
+
 `//ptah:schema:extension` manages `CREATE EXTENSION`. Some extensions are
 pre-installed and should not be migration-managed, so Ptah keeps an ignore
 list, with `plpgsql` ignored by default. An ignored extension is neither
@@ -3742,7 +3760,11 @@ publication "orders_feed" {
 ```
 
 A publication is identified by its exact name. A table that names no schema is
-in the default schema. The publish set, `publish_via_partition_root` and
+in the default schema. The JSON diff names that schema on each observed
+table, including the members of a publication the plan drops. When a Go
+caller encodes a prediction from a declaration, the publication model
+preserves a bare table name until comparison resolves the schema.
+The publish set, `publish_via_partition_root` and
 `publish_generated_columns` are compared as the server applies them, so a
 declaration with no `publish` matches a publication that publishes all four
 operations. The owner is compared only when the declaration names one.

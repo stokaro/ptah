@@ -463,9 +463,8 @@ read from `ptah.yaml` is named as the dev database named in the project file.
 
 ## Invisible indexes
 
-CockroachDB hides an index from the optimizer while it keeps the index up to
-date. The clause comes last in `CREATE INDEX`, after the key parts and after
-`WHERE`, and `NOT VISIBLE WHERE ...` is a syntax error:
+CockroachDB maintains hidden indexes but excludes them from query plans.
+Place `NOT VISIBLE` last, after `WHERE`. The reverse order is a syntax error.
 
 ```sql
 CREATE INDEX k_a ON ic (a) WHERE a > 0 NOT VISIBLE;
@@ -476,15 +475,18 @@ and from a schema file, where MySQL's `INVISIBLE` is taken as a synonym. It
 writes `NOT VISIBLE` and changes a visibility in place with
 `ALTER INDEX ic@k_a VISIBLE`. The server refuses to hide a primary key.
 
-A partially visible index, `VISIBILITY 0.5`, is refused by name, in a schema
-file and in a database read. The model holds a visible or a hidden index, and
-either reading would move the index on the next apply. `VISIBILITY 0.0` and
-`VISIBILITY 1.0` are read as hidden and visible. Measured on CockroachDB
-26.3.2; the capability probe measures the 25.4 and 26.2 lines. PostgreSQL and
-YugabyteDB have no such index, and Ptah refuses an invisible index there rather
-than build it visible.
+Ptah refuses partial visibility such as `VISIBILITY 0.5` in files and live
+reads. Rounding would change the index. It reads `0.0` as hidden and `1.0`
+as visible. These cases were measured on CockroachDB 26.3.2. The capability
+probe covers 25.4 and 26.2. PostgreSQL and YugabyteDB lack invisible indexes,
+so Ptah refuses them.
 
 ## Trigger conditions
+
+CockroachDB supports triggers from 24.3. On 24.3 and 25, Ptah drops a changed
+trigger and creates it again. The 26 preset supports `CREATE OR REPLACE
+TRIGGER`. A policy comment alone does not change a row-level security
+policy on a server that lacks `COMMENT ON POLICY`.
 
 A trigger's `WHEN` condition is read through `pg_get_triggerdef`, which
 CockroachDB 25.4 does not have. On that line Ptah reads each trigger without

@@ -54,7 +54,8 @@ ORDER BY t.type_name`
 // CHAR_USED says whether a VARCHAR2 or CHAR length counts characters (C) or
 // bytes (B). ALL_TYPE_ATTRS carries it, unlike ALL_DOMAIN_COLS.
 const compositeAttributeQuery = `
-SELECT a.type_name, a.attr_name, a.attr_type_name, a.length, a.precision, a.scale, a.char_used
+SELECT a.type_name, a.attr_name, a.attr_type_name, a.length, a.precision, a.scale, a.char_used,
+       a.attr_type_owner, a.attr_type_mod
 FROM all_type_attrs a
 WHERE a.owner = :1
 ORDER BY a.type_name, a.attr_no`
@@ -162,15 +163,19 @@ func (r *Reader) readCompositeAttributes(ctx context.Context) (map[string][]orat
 	for rows.Next() {
 		var typeName, attrName, dataType string
 		var length, precision, scale sql.NullInt64
-		var charUsed sql.NullString
-		if err := rows.Scan(&typeName, &attrName, &dataType, &length, &precision, &scale, &charUsed); err != nil {
+		var charUsed, owner, mod sql.NullString
+		if err := rows.Scan(&typeName, &attrName, &dataType, &length, &precision, &scale, &charUsed, &owner, &mod); err != nil {
 			return nil, err
+		}
+		spelled := formatAttributeType(strings.TrimSpace(dataType), length, precision, scale, strings.TrimSpace(charUsed.String))
+		if owner.Valid {
+			spelled = r.objectTypeName(dataType, owner.String, mod.String)
 		}
 		attributes[typeName] = append(attributes[typeName], oratype.Attribute{
 			Name: attrName,
 			// ALL_TYPE_ATTRS carries no vector description, so an attribute of that
 			// type reads as a bare VECTOR here.
-			Type: formatAttributeType(strings.TrimSpace(dataType), length, precision, scale, strings.TrimSpace(charUsed.String)),
+			Type: spelled,
 		})
 	}
 	return attributes, rows.Err()

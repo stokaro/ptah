@@ -116,8 +116,8 @@ Across the 220 capabilities below:
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 63 |
-| Ptah has it and neither Atlas edition does | 29 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 64 |
+| Ptah has it and neither Atlas edition does | 28 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
 | An Atlas column is ❔ — not established by this page's evidence | 15 |
 
@@ -202,7 +202,7 @@ seven of them as open capabilities regardless.
 | Inspect split/write file exports | ✅ | ❌ | ✅ | `{{ hcl . \| split \| write "dir" }}` writes object/schema/type trees; pinned Atlas CE rejects split, write, hcl as non-community. |
 | Inspected document declares what it does not describe | ✅ | ❌ | ❌ | A compat inspect document records the block kinds it omitted, in its own header and in every split member, so a later apply reads the omission as unknown rather than as deletion intent. |
 | JSON output for native schema diff | ✅ | ➖ | ➖ | Native ptah schema diff `--format` json emits a machine-readable statements document; the Go-template row only states that {{ json . }} fails on the compat diff, leaving native JSON unstated. |
-| Local pre-approved plan files | ✅ | ❌ | ✅ | `schema plan` writes Atlas `.plan.hcl` by default (`.json` keeps the native plan); `apply --plan` reads both, Atlas-authored included, verified by replay against `--to` plus an end-state check. |
+| Local pre-approved plan files | ✅ | ❌ | ✅ | `schema plan` writes Atlas `.plan.hcl` by default. `--include` selects JSON to keep the reviewed scope. `apply --plan` reads both formats and replays Atlas plans against `--to`. |
 | schema apply against a live database | ✅ | ✅ | ✅ | Diffs `--url` against the `--to` desired state, prints the SQL plan, applies after confirmation. Verified end to end on SQLite. |
 | schema clean | ✅ | ✅ | ✅ | `--include`/`--exclude` narrow cleanup. MySQL checks foreign keys and views across databases before a drop. PostgreSQL rolls back a failed plan. CockroachDB and YugabyteDB keep earlier drops. |
 | schema diff between two schema states | ✅ | ✅ | ✅ | SQLite rebuilds a table for changes ALTER TABLE cannot express, including one other tables refer to: the plan brackets itself in PRAGMA foreign_keys. |
@@ -244,7 +244,7 @@ seven of them as open capabilities regardless.
 | Migration linting | ✅ | 🟡 | ✅ | CE registers `migrate lint` with Open rules; its features page marks the CLI Pro. Compat requires `--dev-url`. `--latest 0` disables latest selection but preserves Git; opt-ins lift each precondition. |
 | Migration lock, lock timeout, `--lock-name`, `--skip-lock` | ✅ | 🟡 | ✅ | Compat `--lock-timeout` bounds directory and dev-db locks. Native migration verbs take `--migration-lock-name` and refuse a lock timeout where the dialect cannot lock. `--lock-name` is Pro. |
 | Migration status report | ✅ | ✅ | ✅ | Compat status mirrors the Atlas default report shape and renders Go templates over .Env, .Available, .Applied, .Pending, .Current, .Next. Native ptah keeps its own block. |
-| Online DDL routing via gh-ost or pt-osc | ✅ | ❌ | ❌ | ptah.yaml online_ddl.tool (ghost\|pt-osc), threshold_rows, args, and fallback (error\|plain) route large-table ALTERs through an online-DDL tool during migrations up/down. CE has no such routing. |
+| Online DDL routing via gh-ost or pt-osc | ✅ | ❌ | ✅ | Native Ptah selects a tool with online_ddl in ptah.yaml or a migration directive. Atlas Pro supports named executors. ptah-compat migrate apply refuses marked migrations before running SQL. |
 | Positive selection when generating a migration | ✅ | ❌ | ❔ | `migrations generate --include`, `migrations plan --include` and compat `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` keep only the selected objects on both sides. A selection matching nothing fails. |
 | Pre-migration database backups (`--pg-dump-to`) | ✅ | ❌ | ❌ | `--pg-dump-to` writes a pg_dump custom-format backup and `--mysqldump-to` a SQL backup before applying or rolling back; ptah.yaml key migration.pg_dump_to. |
 | Pre-migration webhook and shell hook gates | ✅ | ❌ | ❌ | `--webhook` POSTs migration metadata and requires HTTP 200; `--pre-up-hook`/`--pre-down-hook` run a shell command that must exit 0, else the run aborts. Also ptah.yaml migration.webhook/pre_up_hook. |
@@ -304,7 +304,7 @@ seven of them as open capabilities regardless.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
-| Atlas `.test.hcl` ingestion | ✅ | ❌ | ✅ | Implemented: `.test.hcl` runs beside YAML on `schema test`, `migrate test` and `schema plan test`, with `for_each`, `var`, `self`, `catch`, `assert`, `log`, cleanup, gated `external` and `parallel`. |
+| Atlas `.test.hcl` ingestion | ✅ | ❌ | ✅ | Test commands accept several paths. `.test.hcl` supports `table`, `csv`, `for_each`, `var`, `self`, `catch`, `assert`, `log`, cleanup, gated `external` and `parallel`. |
 | Atlas CE strict oracle profile | ✅ | ➖ | ➖ | Strict mode builds the CE tree and refuses unsafe sources, migration extensions, and catalog-only live objects before output, comparison, or mutation. Default retains the full surface. |
 | Atlas-shaped migrate test / schema test verbs | ✅ | ❌ | ✅ | Reports and seed directories are exposed. schema test accepts `-s/--schema`, Go, SQL/HCL, database or `env://` sources; `--var` reaches HCL files. |
 | Dev / shadow database verification | ✅ | ✅ | ✅ | `--shadow-db` on generate, checkpoint, baseline and down; `schema apply --dry-run` runs the real rehearsal. All four resolve a `docker://` shadow value. |

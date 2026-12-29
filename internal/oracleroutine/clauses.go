@@ -30,7 +30,7 @@ func OpensHeaderClause(word string) bool {
 
 // UnmodeledClauses names what the header of source, a routine's text as
 // ALL_SOURCE stores it, states beside the clauses the schema model holds: each
-// other clause by the words that open it, and a parameter's NOCOPY. A name is
+// other clause by the words that open it. A name is
 // given once, in the order the header has them.
 func UnmodeledClauses(source string) []string {
 	var clauses []string
@@ -41,7 +41,6 @@ func UnmodeledClauses(source string) []string {
 			return clauses
 		case word.depth == 0 && OpensHeaderClause(clause) && !slices.Contains(modeledClauses, clause):
 			clause = cmp.Or(clauseNames[clause], clause)
-		case word.depth == 1 && clause == "NOCOPY":
 		default:
 			continue
 		}

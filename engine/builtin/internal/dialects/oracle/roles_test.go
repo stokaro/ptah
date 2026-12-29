@@ -30,7 +30,7 @@ func TestOracleRoleStatements(t *testing.T) {
 	}{
 		{
 			name: "a plain role renders unguarded",
-			node: &ast.CreateRoleNode{Name: "app_reader"},
+			node: ast.NewCreateRole("app_reader"),
 			// No IF NOT EXISTS: a second CREATE ROLE answers ORA-01921 and the
 			// clause is not accepted.
 			want: "CREATE ROLE app_reader;",
@@ -60,6 +60,9 @@ func TestOracleRoleStatements(t *testing.T) {
 			node: &ast.DropRoleNode{Name: "app_reader"},
 			want: "DROP ROLE app_reader;",
 		},
+		{name: "replication", node: ast.NewCreateRole("app_reader").SetReplication(true), wantErr: "REPLICATION"},
+		{name: "no inheritance", node: ast.NewCreateRole("app_reader").SetInherit(false), wantErr: "NOINHERIT"},
+		{name: "alter", node: &ast.AlterRoleNode{Name: "app_reader"}, wantErr: "ALTER ROLE"},
 		{
 			name: "an object privilege carries its ON clause",
 			node: &ast.GrantPrivilegeNode{

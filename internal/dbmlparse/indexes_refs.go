@@ -173,6 +173,7 @@ func (p *parser) refBlock(name string) error {
 // refBody reads one `a.b > c.d [settings]` relationship. Either side may name
 // several columns, as `a.(x, y)`, for a composite key.
 func (p *parser) refBody(name string) error {
+	pos := p.tok
 	leftTable, leftColumns, err := p.refEndpoint()
 	if err != nil {
 		return err
@@ -197,21 +198,11 @@ func (p *parser) refBody(name string) error {
 	// The many-to-many operator has no foreign key behind it: a database
 	// expresses it with a join table, and inventing one here would put a table
 	// in the schema that the document never declared.
-	if operator == "<>" {
-		return p.errorf(
-			"a many-to-many relationship has no foreign key; declare the join table and two references to it")
-	}
-	if len(leftColumns) != len(rightColumns) {
-		return p.errorf("a reference pairs %d columns with %d", len(leftColumns), len(rightColumns))
-	}
-
-	// `<` points from the one side to the many side, so the foreign key lives
-	// on the right-hand table. `>` and `-` put it on the left.
-	if operator == "<" {
-		leftTable, rightTable = rightTable, leftTable
-		leftColumns, rightColumns = rightColumns, leftColumns
-	}
-	return p.recordReference(name, leftTable, leftColumns, rightTable, rightColumns, settings)
+	p.references = append(p.references, reference{
+		pos: pos, name: name, operator: operator, settings: settings,
+		left: leftTable, leftColumns: leftColumns, right: rightTable, rightColumns: rightColumns,
+	})
+	return nil
 }
 
 // refEndpoint reads `table.column`, `schema.table.column`, or either with a
@@ -272,6 +263,62 @@ func (p *parser) refOperator() (string, error) {
 	}
 }
 
+type reference struct {
+	pos                       token
+	name, operator            string
+	left, right               string
+	leftColumns, rightColumns []string
+	settings                  []setting
+	// An unqualified inline endpoint inherits the enclosing schema.
+	schema string
+}
+
+type columnKey struct{ table, column string }
+
+func (p *parser) resolveReferences() error {
+	if len(p.references) == 0 {
+		return nil
+	}
+	p.columns = make(map[columnKey]*schemamodel.Field, len(p.db.Fields))
+	for i := range p.db.Fields {
+		f := &p.db.Fields[i]
+		p.columns[columnKey{f.StructName, f.Name}] = f
+	}
+	for _, r := range p.references {
+		p.tok = r.pos
+		if err := p.resolveReference(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *parser) resolveReference(r reference) error {
+	if r.operator == "<>" {
+		return p.errorf("a many-to-many relationship has no foreign key; declare the join table and two references to it")
+	}
+	if len(r.leftColumns) != len(r.rightColumns) {
+		return p.errorf("a reference pairs %d columns with %d", len(r.leftColumns), len(r.rightColumns))
+	}
+	r.left = p.endpointName(r.left, "")
+	r.right = p.endpointName(r.right, r.schema)
+	if r.operator == "<" {
+		r.left, r.right = r.right, r.left
+		r.leftColumns, r.rightColumns = r.rightColumns, r.leftColumns
+	}
+	return p.recordReference(r.name, r.left, r.leftColumns, r.right, r.rightColumns, r.settings)
+}
+
+func (p *parser) endpointName(name, schema string) string {
+	if alias, ok := p.aliases[name]; ok && alias != name {
+		return alias
+	}
+	if schema != "" && !strings.Contains(name, ".") {
+		return structNameFor(schema, name)
+	}
+	return name
+}
+
 // recordReference records one foreign key.
 //
 // A key over one column is carried by that column, which is how every other
@@ -285,6 +332,11 @@ func (p *parser) recordReference(
 	for _, column := range fromColumns {
 		if p.field(fromTable, column) == nil {
 			return p.errorf("reference names %s.%s, which no table declares", fromTable, column)
+		}
+	}
+	for _, column := range toColumns {
+		if p.field(toTable, column) == nil {
+			return p.errorf("reference names %s.%s, which no table declares", toTable, column)
 		}
 	}
 	if len(fromColumns) == 1 {
@@ -319,12 +371,7 @@ func (p *parser) recordReference(
 
 // field is the declared column of a table, or nil.
 func (p *parser) field(structName, column string) *schemamodel.Field {
-	for i := range p.db.Fields {
-		if p.db.Fields[i].StructName == structName && p.db.Fields[i].Name == column {
-			return &p.db.Fields[i]
-		}
-	}
-	return nil
+	return p.columns[columnKey{structName, column}]
 }
 
 // applyRefSettings maps a relationship's bracketed list.

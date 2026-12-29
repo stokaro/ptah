@@ -91,7 +91,13 @@ SQL:
   (`external_routine_languages`). A routine in a language Ptah does not
   model is refused by name when it is read. A community MySQL server stores a
   JavaScript routine and refuses to call one with Error 6001, as its JavaScript
-  component is not installed.
+  component is not installed. Ptah refuses `USING` library imports in a routine
+  header, both in a schema file and when reading a server. An SQL schema
+  file must put `RETURNS` immediately after the function parameters.
+  An unknown clause before the return type or between the type and the
+  body stops the read and names the clause. If the header is unsupported
+  but the `BEGIN` block can be read, `ptah sql lint` can report dynamic SQL
+  in that block alongside the header error.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and
@@ -533,7 +539,9 @@ SQL:
   and one written on the table `CONSTRAINT_<n>`, with the smallest number no
   check of the table holds, the names the same statement writes included.
   MariaDB takes one check on a column and answers `ERROR 1064` to a second,
-  and Ptah refuses it the same way.
+  and Ptah refuses it the same way. For a `JSON` column with an unnamed
+  check, Ptah combines `json_valid` and the declared condition in one
+  `CHECK` with `AND`. A check with a separate name belongs to the table.
 - A `CHECK` name the declaration writes is held where the server holds it.
   MySQL holds it once per schema, across its tables, and compares it without
   case but with accents: `ck` and `CK` are one name, `ek` and `ék` two.
@@ -1078,6 +1086,9 @@ The community binary leaves such a table out of what it reads without a word,
 so `ptah-compat` is stricter here, deliberately. The measurement is under
 [A MariaDB system-versioned table](../../atlas/retained-divergences/#a-mariadb-system-versioned-table).
 
+A MariaDB `UUID`, `INET4` or `INET6` column takes a string literal as a
+default. Ptah quotes values such as `::1` when rendering the declaration.
+
 ## A column default with an operator
 
 MySQL and MariaDB take an expression default only in parentheses. MySQL 26.10
@@ -1213,10 +1224,12 @@ transaction: where the referenced table fails with Error 1366 after the
 referencing one converted, the key stays dropped, and the next plan finishes
 the change and adds it back, as it does after a failed change of type.
 
-A change of a column's character set converts every value the column holds,
-and is rated destructive: a character the new character set cannot hold fails
-the statement with Error 1366, or is lost where the session is not strict.
-`ptah schema drift` reports it as `column_charsets_converted`. The table's
+Changing a column from `utf8mb3` to `utf8mb4`, or from `ascii` to either
+of those character sets, keeps every existing character at the same byte
+length. Ptah warns about the collation change. It rates other character set
+conversions as destructive and reports `column_charsets_converted` in
+`ptah schema drift`. For example, converting a long `latin1` value to
+`utf8mb4` can exceed a `TEXT` column's byte limit. The table's
 change and the column resets are one statement, so a value that fails the
 conversion leaves the table's default and its columns as they were.
 
@@ -1271,6 +1284,8 @@ and YAML state it for each target that should write it:
 An HCL index block takes `parser`, as Atlas writes it, for MySQL and MariaDB
 alike, and a schema file's `WITH PARSER` reads the same way. A parser that is
 not a name of letters, digits and underscores is refused where it is written.
+Ptah writes `WITH PARSER` directly so the dev database can replay the
+statement. It refuses executable version comments during replay.
 Ptah reads the parser from `SHOW CREATE TABLE`. Adding, changing or
 removing a parser rebuilds the index. Another target leaves it out.
 
@@ -1751,6 +1766,11 @@ comparison reads each the way the server stores it:
   names another character set or collation, such as `charset=latin1`. A view
   stored with another character set is another query, so a view a `utf8mb4`
   session created is replaced when a `latin1` session applies the file.
+- Spaces around binary operators make no difference to a view comparison.
+  `a=1` and `a = 1` compare alike. Spaces inside a string literal count.
+- A bare `date`, `year` or `day` names a column when a single table in the
+  query provides it. A unit in `INTERVAL 1 DAY` or `EXTRACT(YEAR FROM d)`
+  keeps its meaning.
 - MySQL puts each condition, and each select-list expression that holds an
   operator, in parentheses: `WHERE a > 1 AND id < 5` is stored as
   `where ((a > 1) and (id < 5))`. A group of an `OR` under an `AND` changes

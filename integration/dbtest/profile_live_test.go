@@ -444,14 +444,17 @@ func TestProfile_ASensitiveStatementIsReportedWithoutItsValues(t *testing.T) {
 // after the step finds the session idle in that transaction with the lock
 // still held, which is what a migration that leaves a transaction open looks
 // like. The control closes the transaction in the same step: the lock is seen
-// while the step runs and is gone when it ends.
+// while the step runs and is gone when it ends. The open case rolls back in
+// a separate step so the observer samples the held lock before cleanup.
 func TestProfile_ALockAStepLeavesHeldIsReportedAfterItsStatement(t *testing.T) {
 	tests := []struct {
 		name      string
 		change    string
+		cleanup   []dbtest.Step
 		wantAfter bool
 	}{
-		{name: "left open", change: "BEGIN; LOCK TABLE t IN SHARE MODE; " + waitForObserverSample, wantAfter: true},
+		{name: "left open", change: "BEGIN; LOCK TABLE t IN SHARE MODE; " + waitForObserverSample,
+			cleanup: []dbtest.Step{{Name: "release", Exec: "ROLLBACK"}}, wantAfter: true},
 		{name: "committed", change: "BEGIN; LOCK TABLE t IN SHARE MODE; " + waitForObserverSample + "; COMMIT"},
 	}
 	for _, server := range profiledServers {
@@ -461,8 +464,9 @@ func TestProfile_ALockAStepLeavesHeldIsReportedAfterItsStatement(t *testing.T) {
 					c := qt.New(t)
 					serverURL := dbtarget.URL(c, server.engine)
 
-					report := runProfile(c, serverURL, &dbtest.ProfileOptions{},
-						profiledCase(test.name, dbtest.Step{Exec: test.change}))
+					scenario := profiledCase(test.name, dbtest.Step{Exec: test.change})
+					scenario.Steps = append(scenario.Steps, test.cleanup...)
+					report := runProfile(c, serverURL, &dbtest.ProfileOptions{}, scenario)
 
 					c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
 					held := findLock(report.Cases[0].Profile.Steps[0].Locks, "ShareLock", "public.t", true)

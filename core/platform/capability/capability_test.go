@@ -181,6 +181,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"ClickHouse266":  capability.ClickHouse266(),
 		"SQLite3":        capability.SQLite3(),
 		"CockroachDB23":  capability.CockroachDB23(),
+		"CockroachDB243": capability.CockroachDB243(),
 		"CockroachDB25":  capability.CockroachDB25(),
 		"CockroachDB26":  capability.CockroachDB26(),
 		"CockroachDB263": capability.CockroachDB263(),
@@ -299,7 +300,8 @@ func TestPresets_KeyDifferences(t *testing.T) {
 	c.Assert(capability.Postgres16().Has(capability.Functions), qt.IsTrue)
 	c.Assert(capability.Postgres16().Has(capability.Triggers), qt.IsTrue)
 	c.Assert(cockroach.Has(capability.MaterializedViews), qt.IsTrue)
-	c.Assert(cockroach.Has(capability.Triggers), qt.IsTrue)
+	c.Assert(cockroach.Has(capability.Triggers), qt.IsFalse)
+	c.Assert(capability.CockroachDB243().Has(capability.Triggers), qt.IsTrue)
 	c.Assert(yugabyte.Has(capability.MaterializedViews), qt.IsTrue)
 	c.Assert(yugabyte.Has(capability.Triggers), qt.IsTrue)
 

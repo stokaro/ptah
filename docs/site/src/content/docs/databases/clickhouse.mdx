@@ -2741,6 +2741,13 @@ qualified names and query bodies, and reads ordinary views from
 `system.tables`. An empty query body, `WITH CHECK OPTION`, or
 `DROP VIEW ... CASCADE` fails instead of being ignored.
 
+A SQL schema can state the types a view exposes. For example,
+`CREATE VIEW pv (id UInt64, v UInt64) AS SELECT id, v FROM t` keeps
+`pv.v` at `UInt64` even when `t.v` is `UInt32`. The SQL export states the
+stored column types. When the query supplies the same columns, a SQL
+schema can state the list or omit it. Comparison reports a differing list
+so you can re-create the view with the required types.
+
 A read of one database reports its views and materialized views without that
 database's name, as it does for tables. References to that database inside a view
 query become local references too. For example, a view read from `app` with
@@ -3060,8 +3067,10 @@ SELECT day, count() AS c FROM events GROUP BY day
 ```
 
 ClickHouse stores a column list for every view. The read asks the server which
-columns the query gives, with `DESCRIBE`, which does not run the query. The
-description leaves the list out where the two are the same.
+columns the query gives, with `DESCRIBE`, which does not run the query. For a
+materialized view the description leaves the list out where the two are the same. A refreshable
+view that reads itself keeps its list so ClickHouse can resolve its own
+columns when it creates the view.
 
 The two also differ after a source table changed: the query gives the new type,
 and the view keeps the old one. A file that states the storage without a list is

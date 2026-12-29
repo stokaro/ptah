@@ -74,6 +74,11 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	var o options
 	set := flag.NewFlagSet("ptah-provider-conformance", flag.ContinueOnError)
 	set.SetOutput(stderr)
+	set.Usage = func() {
+		fmt.Fprintf(stderr, "Usage of %s:\n", set.Name())
+		set.PrintDefaults()
+		fmt.Fprintf(stderr, "\n%s sets the live database address.\n%s sets the credential probe address. Use %s as its credential.\n", addressVariable, credentialVariable, conformance.Canary)
+	}
 	set.StringVar(&o.executable, "executable", "", "the provider executable")
 	set.StringVar(&o.digest, "sha256", "", "the executable's SHA-256 digest; computed from the file when empty")
 	set.StringVar(&o.providerID, "provider-id", "", "the provider identity the executable must describe")

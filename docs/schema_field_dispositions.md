@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-612 fields are reachable from the desired schema, and each one carries
+613 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 486 | reaches rendered SQL on at least one target |
+| `ddl` | 487 | reaches rendered SQL on at least one target |
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
 | `planning` | 13 | read while a change set is assembled or ordered |
 | `derived` | 20 | computed from other fields rather than authored |
@@ -164,7 +164,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-77 exemptions, each with the reason it is right.
+78 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -188,6 +188,7 @@ migration nobody asked for.
 | `chschema.GranularitySetting.State` | `clickhouse` | both | a granularity's state changes only with its value: an explicit one carries a value and no other state may, so no single change of the state is valid. The value beside it is reached |
 | `chschema.RoleSelection.All` | `clickhouse` | both | TO ALL changes only with its exceptions: exceptions stand only beside TO ALL, and the fixture that sets it names one. The selection's names and exceptions are reached |
 | `chschema.Setting.State` | `clickhouse` | both | a setting's state changes only with its value: an explicit one carries a value and no other state may, so no single change of the state is valid. The value beside it is reached |
+| `chschema.DesiredViewStorage.PlainColumns` | `clickhouse` | both | the comparison reports both column lists and asks the operator to re-create the view because ClickHouse cannot change its column types in place |
 | `chschema.DesiredViewStorage.ViewTarget` | `clickhouse` | both | a target names a table, and a view without TO carries no value of the kind: a cleared target is refused where it is rendered, which is the comparison reading it |
 | `chschema.ViewTarget.Schema` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
 | `chschema.ViewTarget.Table` | `clickhouse` | both | ClickHouse changes no materialized view's target in place (26.11 answers ALTER TABLE mv MODIFY TO dst with a syntax error), and the comparison reports a changed target undecided, naming both tables, rather than replacing the view to move its rows |
@@ -309,6 +310,7 @@ migration nobody asked for.
 | `chschema.DesiredTable.TTL` | `ddl` | — |
 | `chschema.DesiredViewSecurity.ViewSecurity` | `ddl` | — |
 | `chschema.DesiredViewStorage.Inner` | `ddl` | — |
+| `chschema.DesiredViewStorage.PlainColumns` | `ddl` | — |
 | `chschema.DesiredViewStorage.ViewTarget` | `ddl` | — |
 | `chschema.DesiredWorkloadEntity.WorkloadEntity` | `ddl` | — |
 | `chschema.GranularitySetting.State` | `ddl` | — |

@@ -56,3 +56,6 @@ func innerTable(storage *chschema.ObservedViewStorage) *chschema.ObservedTable {
 	table.ReplicaDefaults = storage.ReplicaDefaults
 	return table
 }
+
+// SameColumnList compares the names and types of two view column lists.
+func SameColumnList(a, b string) bool { return sameColumnList(a, b) }

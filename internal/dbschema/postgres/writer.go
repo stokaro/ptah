@@ -735,6 +735,12 @@ func keptCleanupExtensions(system, keep []string) []string {
 	return slices.Compact(kept)
 }
 
+// ValidateFullCleanup checks the extension boundary before a caller presents
+// a full cleanup plan. The writer repeats the check at execution time.
+func (w *PostgreSQLWriter) ValidateFullCleanup(ctx context.Context) error {
+	return w.rejectSchemaScopedExtensions(ctx, w.db, nil)
+}
+
 func (w *PostgreSQLWriter) rejectSchemaScopedExtensions(ctx context.Context, tx cleanupConn, keep []string) error {
 	// DROP EXTENSION removes every member regardless of the member's schema.
 	// Refuse it here because a schema-scoped cleanup cannot safely own that
@@ -1463,23 +1469,29 @@ const flatViewDependencies = `SELECT c.oid AS dependent_oid, c.oid AS referenced
 
 // realViewDependencies is the pg_rewrite walk that pairs a view with the views
 // it selects from. It is only substituted where the server has views at all.
-const realViewDependencies = `SELECT
+const realViewDependencies = `SELECT DISTINCT
 				dependent.oid AS dependent_oid,
 				referenced.oid AS referenced_oid
 			FROM pg_rewrite rewrite
-			JOIN pg_class dependent ON dependent.oid = rewrite.ev_class
-			JOIN managed_namespaces dependent_namespace
-				ON dependent_namespace.oid = dependent.relnamespace
+			JOIN managed_views dependent ON dependent.oid = rewrite.ev_class
 			JOIN pg_depend dependency
 				ON dependency.classid = 'pg_rewrite'::regclass
 			   AND dependency.objid = rewrite.oid
 			   AND dependency.refclassid = 'pg_class'::regclass
-			JOIN pg_class referenced ON referenced.oid = dependency.refobjid
-			JOIN managed_namespaces referenced_namespace
-				ON referenced_namespace.oid = referenced.relnamespace
-			WHERE dependent.relkind IN ('v', 'm')
-			  AND referenced.relkind IN ('v', 'm')
-			  AND dependent.oid <> referenced.oid`
+			JOIN managed_views referenced ON referenced.oid = dependency.refobjid
+			WHERE dependent.oid <> referenced.oid`
+
+// A view has a dependency per column and may reach the same view by many
+// paths. Keep one edge per pair above and one row per view and depth here.
+const viewDepthRecursion = `UNION
+			SELECT dependency.dependent_oid, depth.depth + 1
+			FROM view_depths depth
+			JOIN view_dependencies dependency
+				ON dependency.referenced_oid = depth.oid`
+
+// Only an aggregate spells an empty argument list as (*).
+const cleanupRoutineArguments = `CASE WHEN p.prokind = 'a' AND p.pronargs = 0 THEN '*'
+					   ELSE pg_get_function_identity_arguments(p.oid) END`
 
 // cleanupDropExpressions are the server-side statement builders, one per
 // branch of cleanup_objects, in the order the branches appear.
@@ -1520,7 +1532,7 @@ var cleanupDropExpressions = []string{
 					END,
 					n.nspname,
 					p.proname,
-					pg_get_function_identity_arguments(p.oid)
+					` + cleanupRoutineArguments + `
 				)`,
 	`format('DROP OPERATOR CLASS IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opc.opcname, am.amname)`,
 	`format('DROP OPERATOR FAMILY IF EXISTS %I.%I USING %I RESTRICT', n.nspname, opf.opfname, am.amname)`,
@@ -1753,16 +1765,10 @@ func applyViewOrderingShape(query string, shape viewOrderingShape) string {
 		query = strings.ReplaceAll(query, "{{VIEW_DEPENDENCIES}}", flatViewDependencies)
 		return strings.ReplaceAll(query, "{{VIEW_DEPTH_RECURSION}}", "")
 	}
-	recursive, dependencies, depthRecursion := "RECURSIVE", realViewDependencies, `
-			UNION ALL
-
-			SELECT dependency.dependent_oid, depth.depth + 1
-			FROM view_depths depth
-			JOIN view_dependencies dependency
-				ON dependency.referenced_oid = depth.oid`
+	recursive := "RECURSIVE"
 	query = strings.ReplaceAll(query, "{{RECURSIVE}}", recursive)
-	query = strings.ReplaceAll(query, "{{VIEW_DEPENDENCIES}}", dependencies)
-	return strings.ReplaceAll(query, "{{VIEW_DEPTH_RECURSION}}", depthRecursion)
+	query = strings.ReplaceAll(query, "{{VIEW_DEPENDENCIES}}", realViewDependencies)
+	return strings.ReplaceAll(query, "{{VIEW_DEPTH_RECURSION}}", viewDepthRecursion)
 }
 
 func (w *PostgreSQLWriter) lockManagedRelations(
@@ -1772,8 +1778,8 @@ func (w *PostgreSQLWriter) lockManagedRelations(
 ) error {
 	relations := make([]string, 0, len(objects))
 	for _, object := range objects {
-		switch object.Kind {
-		case "table", "foreign table":
+		// PostgreSQL rejects LOCK TABLE on foreign tables. DROP FOREIGN TABLE takes its own lock.
+		if object.Kind == "table" {
 			relations = append(relations, quoteIdent(object.Schema)+"."+quoteIdent(object.Name))
 		}
 	}

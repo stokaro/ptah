@@ -117,6 +117,7 @@ func postgres() descriptor.Dialect {
 		// against, and CockroachDB and YugabyteDB plans stay conservative
 		// until theirs are.
 		Cleanup: descriptor.Cleanup{
+			QualifiedDrops:    true,
 			ForeignKeys:       true,
 			Views:             true,
 			MaterializedViews: true,
@@ -323,7 +324,9 @@ func postgres() descriptor.Dialect {
 		// writes no LANGUAGE is PL/pgSQL. ALTER TABLE ... ADD CONSTRAINT k
 		// UNIQUE USING INDEX i makes the unique index i the key k, renaming it.
 		Grammar: descriptor.Grammar{
-			Columns: postgresColumnGrammar(),
+			ReferencesPrimaryKey: true,
+			AlterTableIfExists:   true,
+			Columns:              postgresColumnGrammar(),
 			Constraints: descriptor.ConstraintGrammar{
 				TableNotNull: true,
 				Enforcement:  descriptor.Enforcement{Checks: true, ForeignKeys: true, Once: true},

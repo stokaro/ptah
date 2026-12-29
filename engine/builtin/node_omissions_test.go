@@ -389,7 +389,7 @@ func TestGetOrderedCreateStatementsReportingOmissions_ASchemaDeclaringNoneOfThis
 func TestGetOrderedCreateStatementsReportingOmissions_NamesWhatSQLServerHasNoWordFor(t *testing.T) {
 	c := qt.New(t)
 	database := nodeSchema()
-	database.Roles = []schemamodel.Role{{Name: "app"}}
+	database.Roles = []schemamodel.Role{{Name: "app", Inherit: true}}
 	database.Grants = []schemamodel.Grant{{Role: "app", OnSchema: "dbo", Privileges: []string{"USAGE", "EXECUTE"}}}
 	database.Sequences = []schemamodel.Sequence{{Name: "s", OwnedBy: "docs.id"}}
 

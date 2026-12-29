@@ -28,7 +28,8 @@ func Services() migratorext.Services {
 		TransactionMark:   transactionMark{},
 		// T-SQL's BEGIN and END delimit a block; BEGIN TRAN opens a
 		// transaction.
-		BlockBegin: true,
+		BlockBegin:     true,
+		SetOptionLists: true,
 		// A name that begins with # is a temporary table.
 		HashTemporaryNames: true,
 		// DDL rolls back with the transaction, and a database DDL trigger can

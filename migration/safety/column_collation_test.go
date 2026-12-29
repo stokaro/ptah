@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/safety"
 )
@@ -332,4 +333,76 @@ func TestColumnVerdicts_AChangedCollationTakesTheNodesReason(t *testing.T) {
 
 	c.Assert(safety.StatementAssessment{Severity: got.Severity, Reason: got.Reason}, qt.DeepEquals,
 		safety.StatementAssessment{Severity: safety.Warning, Reason: collationChangeReason})
+}
+
+func TestAssess_CharacterSetExpansions(t *testing.T) {
+	for _, tc := range []struct {
+		from, to string
+		want     safety.Severity
+	}{
+		{"utf8mb3", "utf8mb4", safety.Warning}, {"ascii", "utf8mb3", safety.Warning}, {"ascii", "utf8mb4", safety.Warning},
+		{"latin1", "utf8mb4", safety.Destructive}, {"utf8mb4", "utf8mb3", safety.Destructive}, {"unknown", "utf8mb4", safety.Destructive},
+	} {
+		t.Run(tc.from+" to "+tc.to, func(t *testing.T) {
+			c := qt.New(t)
+			got := safety.Assess([]ast.Node{modifyColumn(&ast.ModifyColumnOperation{
+				Column: ast.NewColumn("c", "text"), Changed: ast.ColumnProperties{Collation: true}, HasChanged: true,
+				PreviousCharset: tc.from, Charset: tc.to,
+			})})
+			c.Assert(got[0].Severity, qt.Equals, tc.want)
+			diff := &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "c", CharsetChange: &difftypes.CharsetChange{Current: tc.from, Desired: tc.to}}}}}}
+			c.Assert(safety.Highest(safety.ClassifySchemaDiff(diff)), qt.Equals, tc.want)
+		})
+	}
+}
+
+func TestAssess_AddColumnFillsExistingRows(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		column *ast.ColumnNode
+		want   safety.Severity
+	}{
+		{"required", &ast.ColumnNode{Name: "c", Type: "int"}, safety.Warning},
+		{"literal", &ast.ColumnNode{Name: "c", Type: "int", Default: &ast.DefaultValue{Value: "0"}}, safety.Safe},
+		{"identity", &ast.ColumnNode{Name: "c", Type: "int", IdentityGeneration: "ALWAYS"}, safety.Safe},
+		{"computed", &ast.ColumnNode{Name: "c", Type: "int", GeneratedExpression: "a+1"}, safety.Safe},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			node := &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{&ast.AddColumnOperation{Column: tc.column}}}
+			c.Assert(safety.Classify(node), qt.Equals, tc.want)
+		})
+	}
+}
+
+func TestAssessSQL_AddColumnFillsExistingRows(t *testing.T) {
+	for _, tc := range []struct {
+		definition string
+		want       safety.Severity
+	}{
+		{"b int NOT NULL", safety.Warning},
+		{"b int NOT NULL DEFAULT 0", safety.Safe},
+		{"b int NOT NULL DEFAULT NULL", safety.Warning},
+		{"b int NOT NULL GENERATED ALWAYS AS IDENTITY", safety.Safe},
+		{"b int NOT NULL GENERATED ALWAYS AS (a+1) STORED", safety.Safe},
+		{"b int NOT NULL, ADD COLUMN c int DEFAULT 0", safety.Warning},
+		{"b int NOT NULL, MODIFY c INT", safety.Warning},
+		{"n int NOT NULL CHECK (CAST(n AS text) <> '')", safety.Warning},
+		{"n int CHECK (n IS NOT NULL)", safety.Safe},
+		{"serial int NOT NULL", safety.Warning},
+		{"IF NOT EXISTS bigserial int NOT NULL", safety.Warning},
+		{"n serial NOT NULL", safety.Safe},
+		{"n serial.my_type NOT NULL", safety.Warning},
+		{"n identity NOT NULL", safety.Warning},
+		{"n int NOT NULL REFERENCES identity(id)", safety.Warning},
+		{"n int NOT NULL CONSTRAINT identity CHECK (n > 0)", safety.Warning},
+		{"n int NOT NULL REFERENCES parent(id) ON DELETE SET DEFAULT", safety.Warning},
+	} {
+		t.Run(tc.definition, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := safety.AssessSQL(c.Context(), must.Must(builtin.New()), "postgres", []string{"ALTER TABLE t ADD COLUMN " + tc.definition})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got[0].Severity, qt.Equals, tc.want)
+		})
+	}
 }

@@ -2156,7 +2156,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			COALESCE((
 				SELECT json_agg(
 					json_build_object(
-						'name', op.opcname::text,
+						'name', quote_ident(op.opcname),
 						'is_default', COALESCE(op.opcdefault, false),
 						'params', COALESCE(array_to_string(keyatt.attoptions, ', '), '')
 					)

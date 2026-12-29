@@ -344,7 +344,7 @@ synonym "current_orders" {
   target = "sales.orders"
 }
 
-extended_property "MS_Description" {
+extended_property "MS_Label" {
   schema = schema.app
   table  = "orders"
   column = "total"

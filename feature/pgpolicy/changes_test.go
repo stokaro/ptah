@@ -426,3 +426,24 @@ func TestChanges_RemovesState(t *testing.T) {
 		})
 	}
 }
+
+func TestRebuildSurvivesThePolicyChangeWire(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	after := declared(pgpolicy.CommandAll, pgpolicy.Permissive, permissive.Roles...)
+	change, err := permissive.RebuildChange(after)
+	c.Assert(err, qt.IsNil)
+	codec := pgpolicy.PolicyChangeCodec()
+	data, err := codec.Encode(change)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, `"rebuild":true`)
+	decoded, err := codec.Decode(data)
+	c.Assert(err, qt.IsNil)
+	got := decoded.(*pgpolicy.PolicyChange)
+	c.Assert(got.Rebuild, qt.IsTrue)
+	c.Assert(got.Access.Access, qt.Equals, schemaext.AccessUnchanged)
+	c.Assert(got.Access.Reason, qt.Contains, "rebuild")
+	c.Assert(got.CommentOnly, qt.IsFalse)
+	c.Assert(got.Before, qt.IsNotNil)
+	c.Assert(got.After, qt.IsNotNil)
+}

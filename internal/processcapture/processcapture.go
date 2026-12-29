@@ -79,6 +79,8 @@ type Command struct {
 	// CombineOutput sends both streams to the bounded stderr tail.
 	// Use it for diagnostics whose order matters even on failure.
 	CombineOutput bool
+	// RequireCompleteOutput refuses a truncated combined stream when a test asserts its contents.
+	RequireCompleteOutput bool
 }
 
 // Result is one successful bounded capture.
@@ -153,7 +155,7 @@ func Run(ctx context.Context, cmd Command) (Result, error) {
 	if err != nil {
 		return Result{}, &Failure{Kind: FailureStartOrExit, Err: err, Stderr: result.Stderr}
 	}
-	if stdout.truncated {
+	if stdout.truncated || cmd.CombineOutput && cmd.RequireCompleteOutput && stderr.truncated {
 		return Result{}, &Failure{Kind: FailureOutputLimit, Stderr: result.Stderr}
 	}
 	return result, nil
@@ -273,9 +275,9 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 		return written, nil
 	}
 	if len(p) >= b.limit {
+		b.truncated = b.truncated || b.buf.Len() > 0 || len(p) > b.limit
 		b.buf.Reset()
 		b.buf.Write(p[len(p)-b.limit:])
-		b.truncated = true
 		return written, nil
 	}
 	overflow := b.buf.Len() + len(p) - b.limit

@@ -209,7 +209,12 @@ func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	declaredVars, err := dbcli.DeclaredVars(cmd)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	rendered, err := atlasschema.InspectSource(cmd.Context(), atlasschema.InspectSourceOptions{
+		Vars:                declaredVars,
 		Runtime:             runtime,
 		URLs:                sourceURLs,
 		URLFlag:             inspectSourceFlag(opts),

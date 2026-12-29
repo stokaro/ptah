@@ -39,6 +39,7 @@ var registry = []Entry{
 	{Field: "chschema.ViewSecurity.Definer", Disposition: DDL},
 	{Field: "chschema.ViewSecurity.Mode", Disposition: DDL},
 	{Field: "chschema.DesiredViewStorage.Inner", Disposition: DDL},
+	{Field: "chschema.DesiredViewStorage.PlainColumns", Disposition: DDL},
 	{Field: "chschema.DesiredViewStorage.ViewTarget", Disposition: DDL},
 	{Field: "chschema.InnerStorage.Columns", Disposition: DDL},
 	{Field: "chschema.InnerStorage.Engine", Disposition: DDL},

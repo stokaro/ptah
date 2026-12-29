@@ -3,7 +3,6 @@ package mssqlproperty
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"ptah.run/core/annotation"
 	"ptah.run/core/platform"
@@ -57,7 +56,7 @@ func encodedDeclaration(object schemaext.Object) (annotation.EncodedDirective, e
 	if len(object.Targets) != 0 && (len(object.Targets) != 1 || object.Targets[0] != platform.SQLServer) {
 		return annotation.EncodedDirective{}, fmt.Errorf("%w: Go annotations cannot preserve extended property %s target scope %v", ptaherr.ErrUnsupportedFeature, object.Ref, object.Targets)
 	}
-	if strings.EqualFold(strings.TrimSpace(value.Name), "MS_Description") {
+	if IsCommentName(value.Name) {
 		return annotation.EncodedDirective{}, fmt.Errorf("%w: Go annotations represent MS_Description as an object comment", ptaherr.ErrUnsupportedFeature)
 	}
 	var attributes []annotation.EncodedAttribute

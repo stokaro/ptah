@@ -1,6 +1,7 @@
 package root_test
 
 import (
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -138,4 +139,50 @@ func commandPath(cmd *cobra.Command) string {
 		parts = append([]string{strings.Fields(current.Use)[0]}, parts...)
 	}
 	return strings.Join(parts, " ")
+}
+
+func TestNativeSchemaVariablesReachTheFile(t *testing.T) {
+	const document = `variable "label" {
+  type = string
+}
+schema "main" {}
+table "accounts" {
+  schema = schema.main
+  column "id" {
+    type = int
+  }
+  column "name" {
+    type = text
+    default = var.label
+  }
+}
+`
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}},
+		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}},
+		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}},
+		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}},
+	} {
+		for _, source := range []struct {
+			name      string
+			configure func(*testing.T, []string) []string
+		}{
+			{"flag", func(_ *testing.T, args []string) []string { return append(args, "--var", "label=example") }},
+			{"environment", func(t *testing.T, args []string) []string { t.Setenv("PTAH_VAR", "label=example"); return args }},
+		} {
+			t.Run(test.name+"/"+source.name, func(t *testing.T) {
+				c := qt.New(t)
+				t.Chdir(t.TempDir())
+				c.Assert(os.WriteFile("schema.hcl", []byte(document), 0o600), qt.IsNil)
+				c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+				args := source.configure(t, test.args)
+				stdout, stderr, code := runRoot(c, args...)
+				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
+				c.Assert(stdout, qt.Contains, "accounts")
+			})
+		}
+	}
 }

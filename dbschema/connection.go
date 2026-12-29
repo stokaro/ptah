@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
@@ -759,8 +760,8 @@ type schemaTransactionRunnerProvider interface {
 // only connection owns the database lifetime, so Ptah rolls back and returns it
 // to the pool. The callback cannot control a transaction or reach Ptah schema
 // writers. opts reaches database/sql unchanged on every driver that can carry
-// it; where one cannot, the request is moved to the server rather than dropped
-// (see isolatedSessionReadOnly). This method provides lifecycle isolation, not
+// it. SQLite enforces ReadOnly with PRAGMA query_only. ClickHouse refuses
+// ReadOnly before the callback. This method provides lifecycle isolation, not
 // SQL read-only validation: callers must restrict statements themselves.
 //
 // On a native connection whose provider runs operator statements, the queries
@@ -799,9 +800,33 @@ func (dc *DatabaseConnection) WithIsolatedQuerySession(
 	}()
 	service := dc.engine()
 	if !service.Transactional() {
+		if opts != nil && opts.ReadOnly {
+			return fmt.Errorf("%s cannot provide a read-only query session", dc.info.Dialect)
+		}
 		return use(isolatedQueryer{runner: session})
 	}
+	return runIsolatedQuery(ctx, session, service, opts, use)
+}
 
+// A session setting must outlive the transaction and be restored before
+// releasing the connection, even if the caller cancels the query.
+func runIsolatedQuery(ctx context.Context, session *sql.Conn, service connector.Service, opts *sql.TxOptions, use func(IsolatedQueryer) error) (resultErr error) {
+	prepare, ok := service.(interface {
+		PrepareReadOnly(context.Context, *sql.Conn) (func(context.Context) error, error)
+	})
+	if ok && opts != nil && opts.ReadOnly {
+		restore, err := prepare.PrepareReadOnly(ctx, session)
+		if err != nil {
+			return fmt.Errorf("prepare read-only query session: %w", err)
+		}
+		if restore != nil {
+			defer func() {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				resultErr = errors.Join(resultErr, restore(cleanup))
+			}()
+		}
+	}
 	txOpts, readOnlyStatement := isolatedSessionReadOnly(service, opts)
 	tx, err := sessiontx.Begin(ctx, session, txOpts)
 	if err != nil {

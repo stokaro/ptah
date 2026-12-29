@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
@@ -18,7 +21,7 @@ import (
 // other shape becomes an [Undecided] naming what stopped it, because a view
 // whose dependencies were not resolved must not be indistinguishable from a
 // view with none.
-func deriveView(name, body string, materialized bool, columns map[string][]string, reading bodyReading) Result {
+func deriveView(name, body string, materialized bool, columns columnIndex, reading bodyReading) Result {
 	undecided := func(reason string) Result {
 		return Result{Undecided: []Undecided{{View: name, Reason: reason, Materialized: materialized}}}
 	}
@@ -26,13 +29,21 @@ func deriveView(name, body string, materialized bool, columns map[string][]strin
 	if len(tokens) == 0 {
 		return undecided("the body is empty")
 	}
-	selectStart, fromStart, err := selectAndFrom(tokens)
+	selectStart, fromStart, err := selectAndFrom(tokens, reading)
 	if err != nil {
 		return undecided(err.Error())
 	}
 	source, err := singleSource(tokens, fromStart, reading)
 	if err != nil {
 		return undecided(err.Error())
+	}
+	resolved, key, ok := columns.resolve(source.table)
+	if !ok {
+		return undecided(fmt.Sprintf("the source %q names tables in several schemas", source.table))
+	}
+	source.table, source.columnsKey = resolved, key
+	if selectStart > 3 && tokens[1].MatchIdentifierValue("distinct") && tokens[2].MatchIdentifierValue("on") {
+		source.clauses = slices.Concat(tokens[4:selectStart-1], source.clauses)
 	}
 	if slices.ContainsFunc(source.clauses, func(token lexer.Token) bool {
 		return token.MatchIdentifierValue("select")
@@ -46,7 +57,7 @@ func deriveView(name, body string, materialized bool, columns map[string][]strin
 
 	var edges []Edge
 	for _, item := range items {
-		itemEdges, err := resolveSelectItem(item, name, source, materialized, columns)
+		itemEdges, err := resolveSelectItem(item, name, source, materialized, columns.fields)
 		if err != nil {
 			return undecided(err.Error())
 		}
@@ -56,7 +67,7 @@ func deriveView(name, body string, materialized bool, columns map[string][]strin
 	if len(source.clauses) == 0 {
 		return result
 	}
-	names := columns[lowerName(source.columnsKey)]
+	names := columns.fields[source.columnsKey]
 	if len(names) == 0 {
 		return undecided(fmt.Sprintf("the query refers to clauses over %q whose columns are unknown here", source.table))
 	}
@@ -93,14 +104,16 @@ func clauseExpressions(clauses []lexer.Token) []lexer.Token {
 // bodyReading is how one dialect's view bodies are read.
 type bodyReading struct {
 	// options are the lexer's: the scanner of a dialect that has a lexer of
-	// its own, or the shared lexer's lenient rules.
+	// its own, or the shared lexer configured for the dialect.
 	options lexer.Options
+	fold    identifier.Fold
 	// dialect names the bodies' dialect, whose names sqlident reads.
 	dialect string
 	// paths reports that a FROM source is one identifier holding a table's
 	// path, as sqlident.NamesArePaths answers for the dialect.
-	paths     bool
-	qualified bool
+	paths       bool
+	qualified   bool
+	transactSQL bool
 }
 
 // readingFor is the reading of dialect's view bodies. A dialect with a lexer
@@ -109,9 +122,17 @@ type bodyReading struct {
 // name, and a quote inside an @@...@@ string opens no other string. Every
 // other dialect is read by the shared lexer's lenient rules.
 func readingFor(dialect string) bodyReading {
-	reading := bodyReading{dialect: dialect, paths: sqlident.NamesArePaths(dialect)}
-	if options := dialectlexer.Options(dialect); options.Scanner != nil {
+	described, _ := platform.Lookup(dialect)
+	reading := bodyReading{dialect: dialect, paths: sqlident.NamesArePaths(dialect), transactSQL: described.Grammar.Routines.Body == descriptor.RoutineTransactSQL}
+	reading.fold = identifier.ForDialect(dialect).UnquotedFold
+	if reading.fold == "" && described.Comparison.QuotedNamesKeepCase {
+		reading.fold = identifier.FoldLower
+	}
+	if options := dialectlexer.Options(dialect); options.Scanner != nil || reading.fold != "" {
 		reading.options = options
+	}
+	if reading.fold != "" {
+		reading.options.DoubleQuotedNames = true
 	}
 	return reading
 }
@@ -139,14 +160,13 @@ func tokenize(body string, reading bodyReading) []lexer.Token {
 // Depth tracking is what keeps a subquery's own FROM from being mistaken for
 // this statement's. Without it `SELECT (SELECT x FROM inner) AS c FROM outer`
 // would read `inner` as the source.
-func selectAndFrom(tokens []lexer.Token) (selectStart, fromStart int, err error) {
+func selectAndFrom(tokens []lexer.Token, reading bodyReading) (selectStart, fromStart int, err error) {
 	if !tokens[0].MatchIdentifierValue("select") {
 		return 0, 0, fmt.Errorf("the body does not begin with SELECT")
 	}
-	if len(tokens) > 1 && (tokens[1].MatchIdentifierValue("distinct") || tokens[1].MatchIdentifierValue("all")) {
-		selectStart = 2
-	} else {
-		selectStart = 1
+	selectStart, err = projectionStart(tokens, reading)
+	if err != nil {
+		return 0, 0, err
 	}
 	depth := 0
 	for i := selectStart; i < len(tokens); i++ {
@@ -155,6 +175,8 @@ func selectAndFrom(tokens []lexer.Token) (selectStart, fromStart int, err error)
 			depth++
 		case tokens[i].MatchOperatorValue(")"):
 			depth--
+		case depth == 0 && reading.transactSQL && tokens[i].MatchIdentifierValue("into"):
+			return 0, 0, fmt.Errorf("SELECT INTO creates a table")
 		case depth == 0 && tokens[i].MatchIdentifierValue("from") && !distinctFrom(tokens, i):
 			if i == selectStart {
 				return 0, 0, fmt.Errorf("the select list is empty")
@@ -185,13 +207,23 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 	if rest[0].MatchOperatorValue("(") {
 		return sourceRef{}, fmt.Errorf("the FROM clause is a subquery, which this analysis does not resolve")
 	}
-	table, consumed, err := qualifiedName(rest)
+	_, consumed, err := qualifiedName(rest)
 	if err != nil {
 		return sourceRef{}, err
 	}
+	stored := func(token lexer.Token) string {
+		if reading.fold == "" {
+			return unquote(token.Value)
+		}
+		if name := sqlident.UnquoteDoubleQuoted(token.Value); name != token.Value {
+			return name
+		}
+		return reading.fold.Apply(token.Value)
+	}
+	table := stored(rest[consumed-1])
 	source := sourceRef{table: table, alias: table, columnsKey: table}
-	if reading.qualified && consumed >= 3 {
-		source.table = tableref.Canonical(unquote(rest[consumed-3].Value), table)
+	if consumed >= 3 {
+		source.table = tableref.Canonical(stored(rest[consumed-3]), table)
 		source.columnsKey = source.table
 	}
 	if reading.paths {
@@ -216,7 +248,12 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 // second source that would make an unqualified reference ambiguous.
 func sourceWithClauses(source sourceRef, rest []lexer.Token) (sourceRef, error) {
 	clauses := false
+	depth := 0
 	for i, token := range rest {
+		depth = trackDepth(token, depth)
+		if depth != 0 {
+			continue
+		}
 		if !clauses && isPostSourceClause(token) {
 			source.clauses = rest[i:]
 			clauses = true
@@ -226,7 +263,7 @@ func sourceWithClauses(source sourceRef, rest []lexer.Token) (sourceRef, error) 
 				"the FROM clause names more than one source, so an unqualified column cannot be attributed")
 		}
 		if token.MatchIdentifierValue("union") || token.MatchIdentifierValue("intersect") ||
-			token.MatchIdentifierValue("except") {
+			token.MatchIdentifierValue("except") || token.MatchIdentifierValue("minus") {
 			return sourceRef{}, fmt.Errorf("the body combines queries, which this analysis does not resolve")
 		}
 	}
@@ -254,11 +291,11 @@ func pathSource(token lexer.Token, dialect string) sourceRef {
 		value = unquote(token.Value)
 	}
 	directory, name := sqlident.SplitPath(value)
-	return sourceRef{table: tableref.Canonical(directory, name), alias: value, columnsKey: name}
+	return sourceRef{table: tableref.Canonical(directory, name), alias: value, columnsKey: tableref.Canonical(directory, name)}
 }
 
 func isJoinKeyword(token lexer.Token) bool {
-	return slices.ContainsFunc([]string{"join", "inner", "left", "right", "full", "cross", "natural"}, token.MatchIdentifierValue)
+	return slices.ContainsFunc([]string{"join", "inner", "left", "right", "full", "cross", "natural", "outer", "apply"}, token.MatchIdentifierValue)
 }
 
 func isPostSourceClause(token lexer.Token) bool {
@@ -269,7 +306,7 @@ func isPostSourceClause(token lexer.Token) bool {
 
 func isClauseKeyword(token lexer.Token) bool {
 	return isPostSourceClause(token) || isJoinKeyword(token) ||
-		slices.ContainsFunc([]string{"union", "intersect", "except"}, token.MatchIdentifierValue)
+		slices.ContainsFunc([]string{"union", "intersect", "except", "minus"}, token.MatchIdentifierValue)
 }
 
 // qualifiedName reads a possibly schema-qualified name and returns its last
@@ -290,4 +327,58 @@ func qualifiedName(tokens []lexer.Token) (string, int, error) {
 
 func unquote(value string) string {
 	return strings.Trim(value, `"`+"`"+`[]`)
+}
+
+// projectionStart leaves modifiers outside the expression and its alias.
+func projectionStart(tokens []lexer.Token, reading bodyReading) (int, error) {
+	i := 1
+	if i < len(tokens) && tokens[i].MatchIdentifierValue("distinct") {
+		i++
+		if i < len(tokens) && tokens[i].MatchIdentifierValue("on") {
+			return afterGroup(tokens, i+1, "DISTINCT ON")
+		}
+	} else if i < len(tokens) && tokens[i].MatchIdentifierValue("all") {
+		i++
+	}
+	if !reading.transactSQL || i >= len(tokens) || !tokens[i].MatchIdentifierValue("top") {
+		return i, nil
+	}
+	return afterTop(tokens, i+1)
+}
+
+func afterTop(tokens []lexer.Token, i int) (int, error) {
+	switch {
+	case i >= len(tokens):
+		return 0, fmt.Errorf("TOP has no row count")
+	case tokens[i].MatchOperatorValue("("):
+		next, err := afterGroup(tokens, i, "TOP")
+		if err != nil {
+			return 0, err
+		}
+		i = next
+	case len(tokens[i].Value) > 0 && tokens[i].Value[0] >= '0' && tokens[i].Value[0] <= '9':
+		i++
+	default:
+		return 0, fmt.Errorf("TOP has an unsupported row count")
+	}
+	if i < len(tokens) && tokens[i].MatchIdentifierValue("percent") {
+		i++
+	}
+	if i+1 < len(tokens) && tokens[i].MatchIdentifierValue("with") && tokens[i+1].MatchIdentifierValue("ties") {
+		i += 2
+	}
+	return i, nil
+}
+
+func afterGroup(tokens []lexer.Token, start int, form string) (int, error) {
+	if start < len(tokens) && tokens[start].MatchOperatorValue("(") {
+		depth := 0
+		for i := start; i < len(tokens); i++ {
+			depth = trackDepth(tokens[i], depth)
+			if depth == 0 && i > start+1 {
+				return i + 1, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("%s requires a parenthesized expression", form)
 }

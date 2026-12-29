@@ -164,15 +164,15 @@ const TableConstraints = `SELECT
 // grantor. The view lists a grant only where its grantor or grantee is a role the
 // connecting role is a member of, which is the condition left out.
 //
-// As in the view, an object with no ACL reads as holding its default one, the owner
-// of an object can always grant what it holds, and only the SQL-standard privileges
-// on the SQL-standard relation kinds are listed.
+// An object without an ACL has its default privileges. Read the grant option
+// from the entry itself. The view also counts a grantee's ability to act as
+// the owner, which a REVOKE GRANT OPTION cannot remove.
 const TableGrants = `SELECT
 			COALESCE(grantee.rolname, 'PUBLIC') AS grantee,
 			acl.privilege_type,
 			nc.nspname AS table_schema,
 			c.relname AS table_name,
-			CASE WHEN acl.is_grantable OR (acl.grantee <> 0 AND pg_has_role(acl.grantee, c.relowner, 'USAGE'))
+			CASE WHEN acl.is_grantable
 				THEN 'YES' ELSE 'NO' END AS is_grantable,
 			grantor.rolname AS grantor
 		FROM pg_class c

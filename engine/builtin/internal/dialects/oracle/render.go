@@ -10,6 +10,8 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/sqlident"
@@ -107,71 +109,38 @@ func mapColumnType(column *ast.ColumnNode) string {
 	return oracletype.Map(column.Type)
 }
 
-// bareReferenceInExpression reports the expression that names a quoted column
-// without quoting it.
-//
-// A column Oracle refuses bare -- a reserved word like `size`, or a name with a
-// character outside a plain identifier -- is rendered quoted, while the CHECK,
-// DEFAULT or generated expression beside it is author text this renderer does
-// not rewrite. Bare `size` in that text folds to SIZE, which is not the column
-// `size`, and the server answers something that names neither: measured on
-// 23.26, `"size" NUMBER(10), doubled NUMBER(10) GENERATED ALWAYS AS (size * 2)
-// VIRTUAL` answers ORA-00936, missing expression.
-//
-// The column may arrive spelled, as `"Status"`, when it was read from a
-// catalog or quoted in a SQL file (stokaro/ptah#6243). The scan looks for the
-// name the column is stored under, Status, which is what escapeIdentifier
-// writes inside its quotes: `"Status"` in the expression is the column, and a
-// bare status folds to STATUS, which is not. Scanning for the spelling itself
-// would refuse the quoted reference and miss the bare one.
-//
-// This is a scan for the name as a whole word, not a parse, so it is
-// deliberately one-directional: what it finds is always a real mismatch, and an
-// expression it does not recognize still reaches the server, which refuses it
-// the way it always did. Converting the common case into a message that names
-// the column and says what to write instead is the whole of the claim.
+// A quoted column may share its spelling with a literal, a comment,
+// a function or a type. Only a bare reference needs a diagnostic.
 func bareReferenceInExpression(columnName, expression string) bool {
-	// A column with no name names nothing in an expression, and it is also the
-	// one input the scan below cannot survive: strings.Index answers 0 for an
-	// empty needle in every haystack, so `index += len(target)` never advances
-	// and the loop has no other exit. `ptah schema render --dialect oracle`
-	// spun at 100% of one core and did not stop for SIGTERM
-	// (stokaro/ptah#2608).
-	//
-	// engine/builtin.prepareColumnNode now refuses an unnamed column before this
-	// renderer is reached, so this is stated twice on purpose: a scan that
-	// cannot terminate should not depend on a caller having validated its
-	// input.
-	if expression == "" || columnName == "" {
+	if columnName == "" || expression == "" {
 		return false
 	}
 	stored, quoted := writtenName(columnName)
 	if !quoted || stored == "" {
 		return false
 	}
-	lowered := strings.ToLower(expression)
-	target := strings.ToLower(stored)
-	for index := 0; ; {
-		found := strings.Index(lowered[index:], target)
-		if found < 0 {
-			return false
-		}
-		found += index
-		index = found + len(target)
-		if found > 0 {
-			previous := lowered[found-1]
-			if previous == '"' || isIdentifierByte(previous) {
-				continue
+	scan := lexer.NewLexerWithOptions(expression, dialectlexer.Options(platform.Oracle))
+	next := func() lexer.Token {
+		for {
+			tok := scan.NextToken()
+			if tok.Type != lexer.TokenComment && tok.Type != lexer.TokenWhitespace {
+				return tok
 			}
 		}
-		if index < len(lowered) {
-			next := lowered[index]
-			if next == '"' || isIdentifierByte(next) {
-				continue
-			}
-		}
-		return true
 	}
+	var prev lexer.Token
+	tok := next()
+	for tok.Type != lexer.TokenEOF {
+		after := next()
+		literal := after.Type == lexer.TokenString && (tok.MatchIdentifierValue("DATE") ||
+			tok.MatchIdentifierValue("TIMESTAMP") || tok.MatchIdentifierValue("INTERVAL"))
+		if tok.MatchIdentifierValue(stored) && !prev.MatchIdentifierValue("AS") &&
+			!after.MatchOperatorValue("(") && !after.MatchOperatorValue(".") && !literal {
+			return true
+		}
+		prev, tok = tok, after
+	}
+	return false
 }
 
 // writtenName returns the name a column is stored under and whether a
@@ -184,11 +153,6 @@ func writtenName(name string) (string, bool) {
 		return written, false
 	}
 	return unquoteIdentifier(written), true
-}
-
-func isIdentifierByte(b byte) bool {
-	return b == '_' || b == '$' || b == '#' ||
-		(b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
 // identityClause is the identity clause of a column declared with generation:
@@ -293,6 +257,9 @@ func renderModifiedColumn(op *ast.ModifyColumnOperation, caps capability.Capabil
 		return renderIdentityChange(op)
 	}
 	column := op.Column
+	if strings.EqualFold(strings.TrimSpace(op.PreviousType), "BLOB") && oracletype.Base(mapColumnType(column)) == "RAW" {
+		return nil, unsupportedFeaturef("Oracle cannot change column %q from BLOB to RAW in place (ORA-22859). Copy the values to a new column or declare BLOB explicitly", column.Name)
+	}
 	if losesUnique(op) && !op.Changed.Any() {
 		// Nothing about the column itself changes, and the key goes with a
 		// statement of its own.

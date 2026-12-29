@@ -3,6 +3,7 @@
 package dbtestfiles
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func IsAtlas(name string) bool {
 
 type origin struct{ name, file string }
 
-// Names indexes cases of one kind in one directory.
+// Names indexes cases of one kind in one run.
 type Names map[string]origin
 
 // Add rejects a repeated name. File may be empty for Go-authored cases.
@@ -45,4 +46,17 @@ func (n Names) Add(name, file string) error {
 	}
 	return fmt.Errorf("duplicate test case %q%s: %q and %q differ only in surrounding whitespace",
 		key, where, first.name, name)
+}
+
+type caseDirectory struct{}
+
+// WithDirectory records the base for relative schema and plan URLs in a case.
+func WithDirectory(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, caseDirectory{}, dir)
+}
+
+// Directory returns the directory containing the current test document.
+func Directory(ctx context.Context) string {
+	dir, _ := ctx.Value(caseDirectory{}).(string)
+	return dir
 }

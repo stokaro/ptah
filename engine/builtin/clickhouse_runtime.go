@@ -96,7 +96,7 @@ func registerClickHouseServices(provider *engine.Provider, name string) {
 			Kinds: []schemaext.Kind{chschema.RefreshKind}, ChangeKinds: []schemaext.Kind{chdiff.RefreshKind}, Service: chcompare.RefreshService{},
 		},
 		{
-			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindMatView},
+			Target: name, OwnerKinds: []objectidentity.Kind{objectidentity.KindView, objectidentity.KindMatView},
 			Kinds: []schemaext.Kind{chschema.ViewStorageKind}, Service: chcompare.ViewStorageService{},
 		},
 		{

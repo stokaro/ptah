@@ -109,7 +109,7 @@ func validateViewCreationFacets(description *protocol.Description, engine *proto
 		return commonObjectError("an observed view operand requires a negotiated replacement")
 	}
 	view, ref := creation.GetView(), current.GetIdentity()
-	if !validValueReference(ref, engine.GetId()) || ref.GetKind() != declaredViewKind(view) || ref.GetSchema() != view.GetSchema() || ref.GetName() != view.GetName() || !comparisonReason(current.GetBody()) {
+	if !validValueReference(ref, engine.GetId()) || ref.GetKind() != declaredViewKind(view) || ref.GetSchema() != view.GetSchema() || ref.GetName() != view.GetName() || !validSQLText(current.GetBody()) {
 		return commonObjectError("replacement observation differs from its declared view")
 	}
 	return validateObservedViewFacets(description, engine, features, []*protocol.ObservedView{current})

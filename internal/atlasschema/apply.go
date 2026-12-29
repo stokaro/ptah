@@ -221,6 +221,8 @@ type ApplyOptions struct {
 	// for the session it was planned on: a saved plan runs later, on a session
 	// the plan cannot name. See [backslashmode.ForLater].
 	forLater bool
+	// A verified drop can leave both sides of the recorded scope empty.
+	empty    emptyRule
 	snapshot *planSnapshot
 	// roundingsOnly skips the managed-row stage after reading and rendering
 	// schema changes. A saved plan whose format records no rounding metadata
@@ -740,7 +742,7 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	if opts.forLater {
-		opts.snapshot = &planSnapshot{exclude: opts.Exclude}
+		opts.snapshot = &planSnapshot{include: opts.Include, exclude: opts.Exclude}
 	}
 	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database, opts.snapshot, opts.Runtime)
 	if err != nil {
@@ -764,6 +766,9 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	current, desired := selected.current, selected.desired
+	if opts.snapshot != nil {
+		opts.snapshot.keepSelectedSchemas(desired)
+	}
 
 	basePlan, err := captureApplyTarget(conn.Info())
 	if err != nil {
@@ -1122,7 +1127,7 @@ func selectApplyStates(
 	// claiming success for work it did not do, with the target untouched, so
 	// schema apply refuses instead. One empty side is left alone: that is what
 	// a pure create or a pure drop looks like.
-	if emptySelection(currentErr) && emptySelection(desiredErr) {
+	if opts.empty == refuseEmpty && emptySelection(currentErr) && emptySelection(desiredErr) {
 		return nil, nil, fmt.Errorf(
 			"%w; schema apply would change nothing",
 			currentErr,
@@ -1245,6 +1250,14 @@ func scopeApplyStates(
 		return result
 	}
 	return project(pairScope)
+}
+
+// keepSelectedSchemas records the desired side of pairApplySchemas for
+// later reads that have only the target and the plan.
+func (s *planSnapshot) keepSelectedSchemas(desired *schemamodel.Database) {
+	if len(s.include) > 0 {
+		s.scope.supportSchemas = modelSchemaNames(schemaprep.ServerDatabases(desired))
+	}
 }
 
 // pairApplySchemas keeps a schema on both projected sides of a comparison
@@ -1718,7 +1731,7 @@ func PrepareApply(
 	}
 	planning.naming = naming
 	if opts.RecheckTarget {
-		planning.snapshot = &planSnapshot{exclude: opts.Exclude}
+		planning.snapshot = &planSnapshot{include: opts.Include, exclude: opts.Exclude}
 	}
 	computation, err := computeApplyPlan(ctx, conn, planning)
 	if err != nil {

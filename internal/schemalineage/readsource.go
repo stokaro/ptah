@@ -20,10 +20,10 @@ type readSourceRef struct {
 // It reports false for anything with more than one table in scope. That is the
 // same line the view half draws, and for the same reason: an unqualified column
 // cannot be attributed when two tables could own it.
-func readSource(tokens []lexer.Token) (readSourceRef, bool) {
+func readSource(tokens []lexer.Token, reading bodyReading) (readSourceRef, bool) {
 	switch lowerRoutineWord(tokens) {
 	case "SELECT", "PERFORM":
-		return selectReadSource(tokens)
+		return selectReadSource(tokens, reading)
 	case "UPDATE":
 		return updateReadSource(tokens)
 	case "DELETE":
@@ -34,12 +34,12 @@ func readSource(tokens []lexer.Token) (readSourceRef, bool) {
 }
 
 // selectReadSource resolves a SELECT or PERFORM over one source.
-func selectReadSource(tokens []lexer.Token) (readSourceRef, bool) {
-	_, fromStart, err := selectAndFrom(tokens)
+func selectReadSource(tokens []lexer.Token, reading bodyReading) (readSourceRef, bool) {
+	_, fromStart, err := selectAndFrom(tokens, reading)
 	if err != nil {
 		return readSourceRef{}, false
 	}
-	ref, err := singleSource(tokens, fromStart, bodyReading{})
+	ref, err := singleSource(tokens, fromStart, reading)
 	if err != nil {
 		return readSourceRef{}, false
 	}
@@ -52,23 +52,21 @@ func selectReadSource(tokens []lexer.Token) (readSourceRef, bool) {
 // brings a second table into scope, and an unqualified column stops being
 // attributable to either.
 func updateReadSource(tokens []lexer.Token) (readSourceRef, bool) {
-	if len(tokens) < 2 {
+	table, offset, ok := updateParts(tokens)
+	if !ok {
 		return readSourceRef{}, false
 	}
-	table, next, err := qualifiedName(tokens[1:])
-	if err != nil {
+	targets := assignedColumnPositions(tokens[offset:])
+	if len(targets) == 0 {
 		return readSourceRef{}, false
 	}
-	rest := tokens[1+next:]
-	setIdx := indexOfKeyword(rest, "SET")
-	if setIdx < 0 || indexOfKeyword(rest, "FROM") >= 0 {
-		return readSourceRef{}, false
-	}
-	offset := 1 + next + setIdx + 1
-	targets := assignedColumnPositions(rest[setIdx+1:])
 	written := make(map[int]bool, len(targets))
 	for _, position := range targets {
 		written[offset+position] = true
+		for position >= 2 && tokens[offset+position-1].MatchOperatorValue(".") {
+			position -= 2
+			written[offset+position] = true
+		}
 	}
 	return readSourceRef{table: table, statement: "update", written: written}, true
 }
@@ -78,47 +76,6 @@ func updateReadSource(tokens []lexer.Token) (readSourceRef, bool) {
 // A USING clause is refused for the reason an UPDATE's FROM is: it puts a
 // second table in scope.
 func deleteReadSource(tokens []lexer.Token) (readSourceRef, bool) {
-	if len(tokens) < 3 || !equalFold(tokens[1].Value, "FROM") {
-		return readSourceRef{}, false
-	}
-	table, _, err := qualifiedName(tokens[2:])
-	if err != nil {
-		return readSourceRef{}, false
-	}
-	if indexOfKeyword(tokens, "USING") >= 0 || indexOfKeyword(tokens, "JOIN") >= 0 {
-		return readSourceRef{}, false
-	}
-	return readSourceRef{table: table, statement: "delete"}, true
-}
-
-// assignedColumnPositions returns the token indexes of the columns a SET clause
-// assigns to, relative to the tokens it is given.
-//
-// It walks the clause the way assignedColumns does, and returns positions
-// instead of names because that is what separates the two roles a column can
-// have in one statement: in `UPDATE t SET c = c + 1` the first c is written and
-// the second is read.
-func assignedColumnPositions(tokens []lexer.Token) []int {
-	var positions []int
-	depth := 0
-	expectName := true
-	for index := range tokens {
-		token := tokens[index]
-		depth = trackDepth(token, depth)
-		if depth > 0 {
-			continue
-		}
-		if endsSetClause(token, depth) {
-			break
-		}
-		if token.Value == "," {
-			expectName = true
-			continue
-		}
-		if expectName && token.Type == lexer.TokenIdentifier {
-			positions = append(positions, index)
-			expectName = false
-		}
-	}
-	return positions
+	target, ok := deleteTarget(tokens)
+	return readSourceRef{table: target.table, statement: "delete"}, ok
 }

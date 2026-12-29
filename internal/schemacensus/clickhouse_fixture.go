@@ -103,6 +103,19 @@ func matViewStorageFixture() schemamodel.Database {
 	}})
 }
 
+// viewColumnsFixture keeps a column type on a plain view independently
+// of the type its query supplies.
+func viewColumnsFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t"})
+	storage := &chschema.DesiredViewStorage{PlainColumns: "`id` UInt64"}
+	db.Views = []schemamodel.View{{
+		StructName: "V", Name: "daily", Body: "SELECT id FROM t",
+		Facets: must.Must(must.Must(schemaext.NewFacets(storage)).WithTargetScope(chschema.ViewStorageKind, "clickhouse")),
+	}}
+	db.FeatureCoverage = must.Must(chschema.ViewStorageCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))
+	return db
+}
+
 // viewDefinerFixture declares a plain view that runs with the rights of a named
 // account.
 func viewDefinerFixture() schemamodel.Database {

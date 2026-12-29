@@ -31,7 +31,8 @@ func ViewStorageDefinitions() []schemaext.ReportDefinition {
 }
 
 // ReportValues returns both ordered counts per valid value in the requested
-// representation, one of them 1. Invalid values, nil context, and cancellation
+// representation. A plain view contributes to neither count.
+// Invalid values, nil context, and cancellation
 // return no partial batch.
 func (ViewStorageService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
 	reports, err := countValues(ctx, request, "view storage", chschema.ViewStorageKind, viewTargets, validateViewStorageValue)
@@ -40,7 +41,9 @@ func (ViewStorageService) ReportValues(ctx context.Context, request schemaext.Re
 	}
 	for i, value := range request.Values {
 		engines, targets := 0, 1
-		if statesInner(value) {
+		if plainColumns(value) {
+			targets = 0
+		} else if statesInner(value) {
 			engines, targets = 1, 0
 		}
 		reports[i].Counts = []schemaext.MetricCount{{Name: viewEngines, Value: engines}, {Name: viewTargets, Value: targets}}
@@ -60,4 +63,14 @@ func statesInner(value schemaext.Value) bool {
 
 func validateViewStorageValue(value schemaext.Value, representation schemaext.Representation) error {
 	return validateRepresented(value, representation, "view storage", chschema.ValidateDesiredViewStorage, chschema.ValidateObservedViewStorage)
+}
+
+func plainColumns(value schemaext.Value) bool {
+	switch v := value.(type) {
+	case *chschema.DesiredViewStorage:
+		return v.PlainColumns != ""
+	case *chschema.ObservedViewStorage:
+		return v.IsPlainView()
+	}
+	return false
 }

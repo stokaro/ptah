@@ -78,6 +78,9 @@ func (annotationEncoder) EncodeAnnotations(ctx context.Context, request annotati
 		if !declared {
 			continue
 		}
+		if err := placement.validateAnnotation(); err != nil {
+			return annotation.EncodeResult{}, fmt.Errorf("%w: Go annotation: %w", ptaherr.ErrUnsupportedFeature, err)
+		}
 		result.Attributes = append(result.Attributes, annotation.SlotAttributes{Slot: slot.Slot,
 			Attributes: []annotation.EncodedAttribute{{Name: attribute, Value: placement.Spelling()}}})
 	}

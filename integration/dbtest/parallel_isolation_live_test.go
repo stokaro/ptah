@@ -89,3 +89,27 @@ func TestRunMigrationTest_AScratchDatabaseIsRemovedAfterTheRun(t *testing.T) {
 	c.Assert(report.Failed(), qt.IsFalse)
 	c.Assert(scratchDatabasesOf(c, serverURL, role), qt.HasLen, 0)
 }
+
+func TestDatabaseTestPostgresSessionLive(t *testing.T) {
+	c := qt.New(t)
+	opts := dbtest.Options{Runtime: must.Must(builtin.New()), MigrationsDir: t.TempDir(), DBURL: dbtarget.URL(c, dbtarget.PostgreSQL), Cases: []dbtest.Case{
+		{Name: "rollback", Steps: []dbtest.Step{
+			{Exec: "CREATE TEMP TABLE products(id int)"},
+			{Exec: "BEGIN"},
+			{Exec: "INSERT INTO products VALUES (1)"},
+			{Exec: "ROLLBACK"},
+			{Assert: &dbtest.Assertion{Query: "SELECT count(*) FROM products", Scalar: new("0")}},
+			{Exec: "BEGIN; INSERT INTO products VALUES (2)"},
+		}, Cleanup: []dbtest.Step{{Exec: "ROLLBACK"}}},
+		{Name: "open", Steps: []dbtest.Step{{Exec: "BEGIN"}}},
+		{Name: "mixed", Steps: []dbtest.Step{{Exec: "BEGIN"}, {MigrateTo: "latest"}}, Cleanup: []dbtest.Step{{Exec: "ROLLBACK"}}},
+	}}
+	report, err := dbtest.RunMigrationTest(t.Context(), opts)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Cases, qt.HasLen, 3)
+	c.Assert(report.Cases[0].Passed, qt.IsTrue, qt.Commentf("%+v", report.Cases[0]))
+	c.Assert(report.Cases[1].CleanupFailed, qt.IsTrue)
+	c.Assert(report.Cases[1].Steps[1].Detail, qt.Contains, "transaction open")
+	c.Assert(report.Cases[2].Steps[1].Detail, qt.Contains, "roll back the open transaction")
+	c.Assert(report.Cases[2].CleanupFailed, qt.IsFalse)
+}

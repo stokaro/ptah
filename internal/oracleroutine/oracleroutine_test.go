@@ -298,7 +298,7 @@ func TestUnmodeledClauses(t *testing.T) {
 		{name: "an alternative-quoted default", source: "FUNCTION f(p VARCHAR2 := q'[it's ( ]') RETURN NUMBER PIPELINED IS BEGIN RETURN 1; END;", want: []string{"PIPELINED"}},
 		{name: "PIPELINED", source: "FUNCTION pf(p IN NUMBER) RETURN nums PIPELINED IS BEGIN PIPE ROW(p); RETURN; END;", want: []string{"PIPELINED"}},
 		{name: "several clauses", source: "FUNCTION f(p IN OUT NOCOPY VARCHAR2) RETURN NUMBER RESULT_CACHE\nPARALLEL_ENABLE ACCESSIBLE BY (tax) AS BEGIN RETURN 1; END;",
-			want: []string{"NOCOPY", "RESULT_CACHE", "PARALLEL_ENABLE", "ACCESSIBLE BY"}},
+			want: []string{"RESULT_CACHE", "PARALLEL_ENABLE", "ACCESSIBLE BY"}},
 		{name: "a comment and a quoted name", source: "FUNCTION f(\"DEFAULT\" IN NUMBER /* := 1 */) RETURN NUMBER -- PIPELINED\nIS BEGIN RETURN 1; END;"},
 		{name: "a word of the body", source: "PROCEDURE p IS x NUMBER DEFAULT 1; y NUMBER := 2; BEGIN NULL; END;"},
 		{name: "a text without a header end", source: "FUNCTION f(p NUMBER DEFAULT 1) RETURN NUMBER"},

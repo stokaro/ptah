@@ -71,7 +71,9 @@ func TestMigrateGenerateShadowDatabaseE2E(t *testing.T) {
 		)
 
 		c.Assert(err, qt.IsNotNil)
-		c.Assert(output, qt.Contains, "shadow check failed: missing column users.name")
+		c.Assert(output, qt.Matches, `(?s).*shadow check failed: replay migrations: failed to apply migration [0-9]+: .*`)
+		c.Assert(output, qt.Contains, "SQLSTATE 42703")
+		c.Assert(output, qt.Contains, `SQL: ALTER TABLE "public"."users" ALTER COLUMN "name" DROP NOT NULL`)
 		matches, globErr := filepath.Glob(filepath.Join(migrationsDir, "*.sql"))
 		c.Assert(globErr, qt.IsNil)
 		c.Assert(matches, qt.HasLen, 2)

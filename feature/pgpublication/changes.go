@@ -87,7 +87,7 @@ func (v *Change) Validate() error {
 		return fmt.Errorf("%w: a publication change requires a before or after operand", schemaext.ErrInvalidValue)
 	}
 	if v.Before != nil {
-		if err := ValidateObserved(v.Before); err != nil {
+		if err := validateChangeObservation(v.Before); err != nil {
 			return err
 		}
 	}
@@ -182,8 +182,8 @@ var changeShape = schemaext.ObjectShape{Name: "publication change",
 // the comparison established. Every refusal is a
 // [schemaext.InvalidModelError].
 func ChangeCodec() schemaext.Codec {
-	models := Codecs()
-	desired, observed := models[0], models[1]
+	desired := Codecs()[0]
+	observed := observedCodec(qualifiedMemberDefinition, qualifiedMemberShape, validateChangeObservation)
 	return schemaext.ModelCodec[*Change]{
 		Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
 		Definition: json.RawMessage(fmt.Sprintf(`{"type":"object","required":["%s"],"additionalProperties":false,"properties":{`+

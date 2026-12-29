@@ -201,6 +201,10 @@ writing files:
 shadow check failed: missing column users.email
 ```
 
+If a SQL statement fails during replay, the error names the migration and
+the statement. PostgreSQL also reports the SQLSTATE. A replay failure stops
+verification before Ptah can compare the schemas.
+
 Ptah also runs an `up -> down -> up` round-trip on the candidate migration and
 aborts if either direction fails.
 

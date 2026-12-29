@@ -1009,7 +1009,7 @@ func inspectedRichDatabase() *schemamodel.Database {
 // which is the same test [TestRenderInspectedForAtlasCLIKeepsEverythingElse]
 // applies to the twelve blocks it keeps.
 func TestRenderInspectedForAtlasCLIKeepsTheSQLServerBlocks(t *testing.T) {
-	for _, block := range []string{"synonym \"s_users\"", "extended_property \"MS_Description\""} {
+	for _, block := range []string{"synonym \"s_users\"", "extended_property \"MS_Label\""} {
 		t.Run(block, func(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)

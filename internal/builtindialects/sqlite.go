@@ -209,7 +209,8 @@ func sqlite() descriptor.Dialect {
 		// and reserves INDEX in a table body. SQLite 3.54 takes CREATE VIEW
 		// IF NOT EXISTS, and skips it over a table or a view.
 		Grammar: descriptor.Grammar{
-			Statements: descriptor.StatementGrammar{ViewIfNotExists: true, TriggerIfNotExists: true, TriggerDefaultsBefore: true},
+			ReferencesPrimaryKey: true,
+			Statements:           descriptor.StatementGrammar{ViewIfNotExists: true, TriggerIfNotExists: true, TriggerDefaultsBefore: true},
 			Constraints: descriptor.ConstraintGrammar{
 				Match: descriptor.Match{
 					Clause: true,

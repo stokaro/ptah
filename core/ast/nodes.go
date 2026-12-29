@@ -24,6 +24,8 @@ type Node interface {
 // or modifying existing columns. Each operation is represented by a specific
 // AlterOperation implementation.
 type AlterTableNode struct {
+	// IfExists skips the whole statement if the table is absent.
+	IfExists bool
 	// Name is the name of the table to alter
 	Name string
 	// Operations contains the list of operations to perform on the table, in an

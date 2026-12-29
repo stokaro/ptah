@@ -11,7 +11,7 @@ const (
 	desiredMemberDefinition = `{"type":"object","required":["table"],"additionalProperties":false,"properties":{` +
 		`"schema":{"type":"string","minLength":1},"table":{"type":"string","minLength":1},` +
 		`"row_filter":{"type":"string","minLength":1},"columns":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}}}`
-	observedMemberDefinition = `{"type":"object","required":["schema","table"],"additionalProperties":false,"properties":{` +
+	qualifiedMemberDefinition = `{"type":"object","required":["schema","table"],"additionalProperties":false,"properties":{` +
 		`"schema":{"type":"string","minLength":1},"table":{"type":"string","minLength":1},` +
 		`"row_filter":{"type":"string","minLength":1},"columns":{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}}}`
 	publishDefinition = `{"type":"array","uniqueItems":true,"items":{"enum":["insert","update","delete","truncate"]}}`
@@ -23,11 +23,16 @@ var (
 		`"all_tables":{"const":true},"tables":{"type":"array","minItems":1,"items":` + desiredMemberDefinition + `},` +
 		`"schemas":` + namesDefinition + `,"publish":{"anyOf":[{"type":"null"},` + publishDefinition + `]},` +
 		`"via_partition_root":{"const":true},"generated_columns":{"enum":["none","stored"]},"owner":{"type":"string","minLength":1}}}`
-	observedDefinition = `{"type":"object","required":["all_tables","publish","via_partition_root"],"additionalProperties":false,"properties":{` +
-		`"all_tables":{"type":"boolean"},"tables":{"type":"array","minItems":1,"items":` + observedMemberDefinition + `},` +
+)
+
+// A predicted observation can carry an unqualified member until comparison
+// resolves the default schema. A change records the resolved member.
+func observedDefinition(memberDefinition string) string {
+	return `{"type":"object","required":["all_tables","publish","via_partition_root"],"additionalProperties":false,"properties":{` +
+		`"all_tables":{"type":"boolean"},"tables":{"type":"array","minItems":1,"items":` + memberDefinition + `},` +
 		`"schemas":` + namesDefinition + `,"publish":` + publishDefinition + `,` +
 		`"via_partition_root":{"type":"boolean"},"generated_columns":{"enum":["none","stored"]},"owner":{"type":"string","minLength":1}}}`
-)
+}
 
 // The wire shapes. A key the encoder leaves out while it is empty is
 // NonEmpty.
@@ -42,7 +47,7 @@ var (
 		NonEmpty: []string{"tables", "schemas", "generated_columns", "owner"}}
 	desiredMemberShape = schemaext.ObjectShape{Name: "publication member",
 		Allowed: []string{"schema", "table", "row_filter", "columns"}, Required: []string{"table"}, NonEmpty: []string{"schema", "row_filter", "columns"}}
-	observedMemberShape = schemaext.ObjectShape{Name: "publication member",
+	qualifiedMemberShape = schemaext.ObjectShape{Name: "publication member",
 		Allowed: []string{"schema", "table", "row_filter", "columns"}, Required: []string{"schema", "table"}, NonEmpty: []string{"row_filter", "columns"}}
 )
 
@@ -60,10 +65,7 @@ func Codecs() []schemaext.Codec {
 			Prototype: &DesiredPublication{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredDefinition),
 			Shape: shape(desiredShape, desiredMemberShape), Validate: ValidateDesired, Canonical: canonicalDesired,
 		}.Codec(),
-		schemaext.ModelCodec[*ObservedPublication]{
-			Prototype: &ObservedPublication{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(observedDefinition),
-			Shape: shape(observedShape, observedMemberShape), Validate: ValidateObserved, Canonical: canonicalObserved,
-		}.Codec(),
+		observedCodec(desiredMemberDefinition, desiredMemberShape, ValidateObserved),
 	}
 }
 
@@ -113,4 +115,24 @@ func nilIfEmpty[T any](values []T) []T {
 		return nil
 	}
 	return values
+}
+
+func observedCodec(definition string, member schemaext.ObjectShape, validate func(*ObservedPublication) error) schemaext.Codec {
+	return schemaext.ModelCodec[*ObservedPublication]{
+		Prototype: &ObservedPublication{}, Representation: schemaext.Observed, Version: 1,
+		Definition: json.RawMessage(observedDefinition(definition)),
+		Shape:      shape(observedShape, member), Validate: validate, Canonical: canonicalObserved,
+	}.Codec()
+}
+
+func validateChangeObservation(v *ObservedPublication) error {
+	if err := ValidateObserved(v); err != nil {
+		return err
+	}
+	for _, member := range v.Tables {
+		if member.Schema == "" {
+			return fmt.Errorf("%w: publication member %q requires a schema", schemaext.ErrInvalidValue, member.Table)
+		}
+	}
+	return nil
 }

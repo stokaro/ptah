@@ -853,9 +853,22 @@ func (r *Reader) serverAllowsNullableKey(ctx context.Context) (bool, error) {
 // readViews reads the plain views of one database. It returns the views whose
 // security clause it cannot describe beside them; see viewSecurities.
 func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, []schemaext.SubjectCoverage, error) {
-	views, statements, err := r.readViewRows(ctx, dbName)
+	views, stored, err := r.readViewRows(ctx, dbName)
 	if err != nil || len(views) == 0 {
 		return views, nil, err
+	}
+	statements := make([]string, len(views))
+	for i, view := range stored {
+		statements[i] = view.statement
+		columns, err := r.plainViewColumns(ctx, view)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read columns of view %q: %w", views[i].Name, err)
+		}
+		if columns != nil {
+			if views[i].Facets, err = observedViewStorage(columns); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	limits, err := r.readViewSecurity(ctx, views, statements)
 	if err != nil {
@@ -873,7 +886,7 @@ func (r *Reader) readViews(ctx context.Context, dbName string) ([]catalog.View, 
 //
 // A query is read without its credentials on every line. 26.12 hides them all in
 // the query, and 24.10 prints the ones in the address of url('http://u:p@host/').
-func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []string, error) {
+func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.View, []storedView, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT name, as_select, comment, create_table_query
 		FROM system.tables
@@ -888,7 +901,7 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 	defer rows.Close()
 
 	var views []catalog.View
-	var statements []string
+	var statements []storedView
 	for rows.Next() {
 		view := catalog.View{CheckOption: "NONE"}
 		var statement string
@@ -898,13 +911,13 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 		if view.Name == chast.ProbeViewSecurityName {
 			continue
 		}
+		statements = append(statements, storedView{statement: statement, query: view.Body})
 		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
 		view.Body, view.LoginDigests = chsecret.Hide(view.Body), chsecret.LoginDigests(view.Body)
 		views = append(views, view)
-		statements = append(statements, statement)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err

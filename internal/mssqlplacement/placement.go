@@ -48,7 +48,7 @@ type Placement struct {
 }
 
 // Validate refuses a placement without a data space, and a name SQL Server
-// cannot take or that the attribute spelling cannot write back.
+// cannot take. The Go annotation has a separate spelling restriction.
 func (p Placement) Validate() error {
 	if err := validName("data space", p.DataSpace); err != nil {
 		return err
@@ -91,7 +91,7 @@ func parse(text string) (Placement, error) {
 	open := strings.IndexByte(written, '(')
 	if open < 0 {
 		placement := Placement{DataSpace: written}
-		return placement, placement.Validate()
+		return placement, placement.validateAnnotation()
 	}
 	if !strings.HasSuffix(written, ")") {
 		return Placement{}, fmt.Errorf("%w: SQL Server placement %q opens a partition column it does not close", schemaext.ErrInvalidValue, text)
@@ -103,7 +103,7 @@ func parse(text string) (Placement, error) {
 	if placement.Column == "" {
 		return Placement{}, fmt.Errorf("%w: SQL Server placement %q names no partition column", schemaext.ErrInvalidValue, text)
 	}
-	return placement, placement.Validate()
+	return placement, placement.validateAnnotation()
 }
 
 func validName(label, name string) error {
@@ -112,6 +112,23 @@ func validName(label, name string) error {
 		return fmt.Errorf("%w: a SQL Server placement needs a %s", schemaext.ErrInvalidValue, label)
 	case len([]rune(name)) > 128:
 		return fmt.Errorf("%w: SQL Server %s %q is longer than 128 characters", schemaext.ErrInvalidValue, label, name)
+	default:
+		return schemaext.ValidText(label, name)
+	}
+}
+
+func (p Placement) validateAnnotation() error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	if err := annotationName("data space", p.DataSpace); err != nil {
+		return err
+	}
+	return annotationName("partition column", p.Column)
+}
+
+func annotationName(label, name string) error {
+	switch {
 	case name != strings.TrimSpace(name) || strings.ContainsAny(name, "()[],\"'"):
 		return fmt.Errorf("%w: SQL Server %s %q has a character a placement cannot spell", schemaext.ErrInvalidValue, label, name)
 	default:

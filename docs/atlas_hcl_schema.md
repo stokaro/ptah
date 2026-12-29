@@ -999,5 +999,6 @@ a value, and the file that needs it may be the `atlas.hcl` an `--env` selects or
 the schema file `--schema-file` names, so both evaluators read the same
 resolution rather than each carrying its own. Every native command that
 registers `--var` and reads a schema file honors it, among them `ptah schema
-render`, `ptah schema inspect`, `ptah schema plan`, `ptah viz` and `ptah
-migrations generate`; a command's `--help` says whether it registers `--var`.
+render`, `ptah schema inspect`, `ptah schema diff`, `ptah schema plan`,
+`ptah viz` and `ptah migrations generate`. The native commands also read
+`PTAH_VAR` when you omit `--var`.

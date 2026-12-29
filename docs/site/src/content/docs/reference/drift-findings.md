@@ -118,7 +118,7 @@ The report also counts changes to names, settings, and parts of objects.
 
 | Category | Severity | What it counts |
 | --- | --- | --- |
-| `column_charsets_converted` | destructive | Column modifications that change a column's character set with its collation, on MySQL and MariaDB. The server converts every value, and fails on a character the new character set cannot hold, or loses it where the session is not strict. Each is one of the `columns_modified` as well. |
+| `column_charsets_converted` | destructive | MySQL and MariaDB character set conversions that can lose data. A change from `ascii` to `utf8mb3` or `utf8mb4`, or from `utf8mb3` to `utf8mb4`, preserves the bytes of every existing character. Those changes count only under `columns_modified`. |
 | `column_identities_removed` | destructive | Columns that lose an identity and take none. The server drops the identity's sequence, and an insert that leaves the column out fails. Each is one of the `columns_modified` as well. |
 | `column_types_narrowed` | destructive | Column modifications whose new type cannot hold every value of the old one: a shorter string, a smaller text or blob type, fewer bytes or bits, a smaller integer, decimal or float, fewer enum members, or a temporal type with a lower precision, a smaller range or fewer fields. Each is one of the `columns_modified` as well. |
 | `columns_renamed` | warning | Columns the plan renames in place. The values stay in the column, and queries using its former name may fail. |

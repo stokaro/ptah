@@ -48,7 +48,7 @@ const publicRole = "PUBLIC"
 // Subject is the object a finding is about, so a caller can attach the finding
 // to a node of a graph rather than to a line of text.
 type Subject struct {
-	// Kind is the object kind: table, routine, or schema.
+	// Kind identifies the object, such as a table, view, routine or schema.
 	Kind string `json:"kind"`
 	// Name is the object's name as the schema states it.
 	Name string `json:"name"`
@@ -284,7 +284,7 @@ func Analyze(db *schemamodel.Database, opts Options) Report {
 
 	report := Report{Findings: make([]Finding, 0), SkippedRules: make([]SkippedRule, 0)}
 	if !opts.PublicIsRole {
-		report.Findings = append(report.Findings, findPublicGrants(db, opts.DatabasePath)...)
+		report.Findings = append(report.Findings, findPublicGrants(db, opts.DatabasePath, opts.DefaultSchema)...)
 	}
 	report.Findings = append(report.Findings, findDefinerRoutines(db)...)
 
@@ -363,8 +363,9 @@ func Analyze(db *schemamodel.Database, opts Options) Report {
 // A grant to PUBLIC reaches every current and future role, including ones
 // created after the grant was written, so it is the one privilege statement
 // whose blast radius is not visible from the statement.
-func findPublicGrants(db *schemamodel.Database, databasePath string) []Finding {
-	findings := make([]Finding, 0)
+func findPublicGrants(db *schemamodel.Database, databasePath, defaultSchema string) []Finding {
+	relations := grantRelations(db, defaultSchema)
+	byObject := make(map[Subject][]string)
 	for _, grant := range db.Grants {
 		if !strings.EqualFold(grant.Role, publicRole) {
 			continue
@@ -376,13 +377,22 @@ func findPublicGrants(db *schemamodel.Database, databasePath string) []Finding {
 		if object == "" {
 			continue
 		}
+		subject := Subject{Kind: kind, Name: object}
+		if kind == "table" {
+			subject = relations.subject(object, defaultSchema)
+		}
+		byObject[subject] = append(byObject[subject], grant.Privileges...)
+	}
+	findings := make([]Finding, 0, len(byObject))
+	for subject, grants := range byObject {
+		privileges := normalizedPrivileges(grants)
 		findings = append(findings, Finding{
 			Code:     "PRV03",
 			Severity: risk.Warning,
-			Subject:  Subject{Kind: kind, Name: object},
-			Message: "privileges on " + kind + " " + object + " are granted to " + publicRole +
-				", which every role holds",
-			Detail:     Detail{Privileges: normalizedPrivileges(grant.Privileges), Roles: []string{publicRole}},
+			Subject:  subject,
+			Message: "privileges on " + subject.Kind + " " + subject.Name + " are granted to " + publicRole +
+				", which every role holds (" + strings.Join(privileges, ", ") + ")",
+			Detail:     Detail{Privileges: privileges, Roles: []string{publicRole}},
 			Suggestion: "grant to a named role and let members inherit it, so the grant names who holds it",
 		})
 	}
@@ -418,10 +428,8 @@ func findDefinerRoutines(db *schemamodel.Database) []Finding {
 
 // findGrantedTablesWithoutRLS implements PRV01.
 //
-// A table whose privileges reach a role returns every row to that role unless a
-// policy narrows it. On a target that models row-level security, that is a
-// decision worth making explicitly rather than by omission -- so the finding is
-// info: plenty of tables are meant to be read whole.
+// Group privileges by relation. A DELETE grant does not imply SELECT,
+// and a view needs a review of its base relations.
 //
 // Row-level security is a property of a table, so a grant on a routine, a
 // sequence or a synonym is not one. SQL Server and Oracle name such an object
@@ -431,25 +439,27 @@ func findDefinerRoutines(db *schemamodel.Database) []Finding {
 // ([otherObjectTargets]).
 func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string) []Finding {
 	others := otherObjectTargets(db, defaultSchema)
+	relations := grantRelations(db, defaultSchema)
 	protected := make(map[string]bool, len(db.RLSEnabledTables))
 	for _, enabled := range db.RLSEnabledTables {
-		protected[enabled.Table] = true
+		protected[relationKey(enabled.Table, defaultSchema)] = true
 	}
 	// The row-security owner's switches are a facet of the table.
 	for _, table := range db.Tables {
 		state, found, err := schemaext.FacetAs[*pgpolicy.DesiredTableState](table.Facets, pgpolicy.TableStateKind)
 		if err == nil && found && state.Enabled {
-			protected[table.QualifiedName()] = true
+			protected[relationKey(table.QualifiedName(), defaultSchema)] = true
 		}
 	}
 
 	roles := make(map[string]map[string]bool, len(db.Grants))
 	privileges := make(map[string]map[string]bool, len(db.Grants))
 	for _, grant := range db.Grants {
-		table := strings.TrimSpace(grant.OnTable)
-		if table == "" || protected[table] || others[relationKey(table, defaultSchema)] {
+		key := relationKey(grant.OnTable, defaultSchema)
+		if key == "" || protected[key] || others[key] {
 			continue
 		}
+		table := relations.subject(grant.OnTable, defaultSchema).Name
 		if roles[table] == nil {
 			roles[table] = make(map[string]bool)
 			privileges[table] = make(map[string]bool)
@@ -462,18 +472,21 @@ func findGrantedTablesWithoutRLS(db *schemamodel.Database, defaultSchema string)
 
 	findings := make([]Finding, 0, len(roles))
 	for _, table := range tableNames(roles) {
+		subject := relations.subject(table, defaultSchema)
+		detail := Detail{Privileges: sortedKeys(privileges[table]), Roles: sortedKeys(roles[table])}
+		message := "table " + table + " has no row-level security enabled for " + strings.Join(detail.Privileges, ", ")
+		suggestion := "review these privileges and the row policies that apply to each operation"
+		switch {
+		case subject.Kind == "view":
+			message = "view " + table + " grants " + strings.Join(detail.Privileges, ", ") + " to a role"
+			suggestion = "review the view definition, its execution identity and the policies on the underlying tables"
+		case privileges[table]["SELECT"]:
+			message = "table " + table + " is granted to a role and has no row-level security enabled, so a granted role reads every row"
+			suggestion = "enable row-level security and declare a policy, or record that the whole table is meant to be readable by these roles"
+		}
 		findings = append(findings, Finding{
-			Code:     "PRV01",
-			Severity: risk.Info,
-			Subject:  Subject{Kind: "table", Name: table},
-			Message: "table " + table + " is granted to a role and has no row-level security enabled, " +
-				"so a granted role reads every row",
-			Detail: Detail{
-				Privileges: sortedKeys(privileges[table]),
-				Roles:      sortedKeys(roles[table]),
-			},
-			Suggestion: "enable row-level security and declare a policy, or record that the whole " +
-				"table is meant to be readable by these roles",
+			Code: "PRV01", Severity: risk.Info, Subject: subject, Detail: detail,
+			Message: message, Suggestion: suggestion,
 		})
 	}
 	return findings
@@ -976,4 +989,29 @@ func summarize(findings []Finding) Summary {
 		}
 	}
 	return summary
+}
+
+// grantSubjects keeps the spelling used by the schema and its diagram.
+type grantSubjects map[string]Subject
+
+func grantRelations(db *schemamodel.Database, defaultSchema string) grantSubjects {
+	subjects := make(grantSubjects, len(db.Tables)+len(db.Views))
+	for _, table := range db.Tables {
+		name := table.QualifiedName()
+		subjects[relationKey(name, defaultSchema)] = Subject{Kind: "table", Name: name}
+	}
+	for _, view := range db.Views {
+		subjects[relationKey(view.Name, defaultSchema)] = Subject{Kind: "view", Name: view.Name}
+	}
+	for _, view := range db.MaterializedViews {
+		subjects[relationKey(view.Name, defaultSchema)] = Subject{Kind: "view", Name: view.Name}
+	}
+	return subjects
+}
+
+func (set grantSubjects) subject(name, defaultSchema string) Subject {
+	if subject, found := set[relationKey(name, defaultSchema)]; found {
+		return subject
+	}
+	return Subject{Kind: "table", Name: name}
 }

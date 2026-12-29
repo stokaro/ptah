@@ -211,3 +211,15 @@ func TestFunctionBody_OptionalAS(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) { c := qt.New(t); c.Assert(functionBody(test.definition), qt.Equals, test.body) })
 	}
 }
+
+func TestModuleHeaders(t *testing.T) {
+	c := qt.New(t)
+	c.Check(viewBody("CREATE VIEW dbo.[fiyatı]]('] AS SELECT 1"), qt.Equals, "SELECT 1")
+	c.Check(procedureBody("CREATE PROCEDURE dbo.p WITH EXEC AS OWNER AS BEGIN SELECT 1 END"), qt.Equals, "BEGIN SELECT 1 END")
+	c.Check(procedureBody("CREATE PROCEDURE dbo.pg @größe AS int AS BEGIN SELECT @größe END"), qt.Equals, "BEGIN SELECT @größe END")
+	c.Check(procedureBody("CREATE TRIGGER dbo.tr ON dbo.[satıcı]]('] WITH EXEC AS CALLER AFTER INSERT AS RETURN"), qt.Equals, "RETURN")
+	c.Check(functionBody("CREATE FUNCTION dbo.[a]]b]() RETURNS int WITH EXEC AS OWNER AS BEGIN RETURN 1 END"), qt.Equals, "BEGIN RETURN 1 END")
+	c.Check(functionBody("CREATE FUNCTION dbo.\"sold as is\"() RETURNS int AS BEGIN RETURN 1 END"), qt.Equals, "BEGIN RETURN 1 END")
+	c.Check(routineInlineOption("CREATE FUNCTION dbo.[a]]b]() RETURNS int WITH EXEC AS 'x,y', INLINE = OFF AS BEGIN RETURN 1 END", "FN"), qt.Equals, "INLINE = OFF")
+	c.Check(functionBody("CREATE FUNCTION dbo.fn2(@a int) RETURNS @r TABLE (satır int, satıcı int) AS BEGIN RETURN END"), qt.Equals, "BEGIN RETURN END")
+}

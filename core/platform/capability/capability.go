@@ -302,6 +302,10 @@ const (
 	// replace syntax and an explicit drop/create sequence. Requires Triggers.
 	CreateOrReplaceTrigger Capability = "create_or_replace_trigger"
 
+	// ImmediateNewEnumValue allows a value added to an enum created in
+	// the same transaction to be used before commit.
+	ImmediateNewEnumValue Capability = "immediate_new_enum_value"
+
 	// AlterGeneratedColumnExpression marks support for changing a generated
 	// column expression in place. PostgreSQL added
 	// ALTER TABLE ... ALTER COLUMN ... SET EXPRESSION AS (...) in 17. Older
@@ -2303,6 +2307,9 @@ var registry = map[Capability]spec{
 		doc:      "single-statement trigger replacement (PostgreSQL/MariaDB CREATE OR REPLACE, SQL Server CREATE OR ALTER; not MySQL)",
 		requires: []Capability{Triggers},
 	},
+	ImmediateNewEnumValue: {
+		doc: "A transaction may create an enum, add a value and use that value before commit.",
+	},
 	AlterGeneratedColumnExpression: {
 		doc: "in-place ALTER COLUMN SET EXPRESSION for generated columns (PostgreSQL 17+)",
 	},
@@ -3081,6 +3088,7 @@ func buildMySQL84() Capabilities {
 		TransactionalDDL:                false,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3444,6 +3452,7 @@ func buildMariaDB1011() Capabilities {
 		TransactionalDDL:                false,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3705,6 +3714,7 @@ func buildPostgres16() Capabilities {
 		TransactionalDDL:                true,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3838,7 +3848,7 @@ var presetPostgres17 = sync.OnceValue(buildPostgres17)
 
 // buildPostgres17 builds the [Postgres17] set; the preset builds it once and shares it.
 func buildPostgres17() Capabilities {
-	return Postgres16().With(AlterGeneratedColumnExpression, true)
+	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true)
 }
 
 // Postgres18 is the preset for PostgreSQL 18+.
@@ -4118,6 +4128,7 @@ func buildClickHouse24() Capabilities {
 		MigrationLockTimeout:         false,
 		MigrationStatementTimeout:    false,
 		TransactionalDDL:             false,
+		ImmediateNewEnumValue:        false,
 		DDLInsideTransaction:         false,
 		CheckGrantStatement:          false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
@@ -4430,6 +4441,7 @@ func buildSQLite3() Capabilities {
 		// recursive query (stokaro/ptah#3191).
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -4792,6 +4804,7 @@ func buildSQLServer2022() Capabilities {
 		// recursive query.
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -4941,10 +4954,8 @@ func buildSQLServer2022() Capabilities {
 // reports 2 while the materialized view still reports 0, so the result is
 // stored rather than recomputed.
 //
-// The trigger row is the one worth spelling out, because this preset is named
-// for a line that did not have triggers — CockroachDB added them in v24.3.
-// The exported historical preset retains its pre-matrix behavior; the live
-// resolver now selects CockroachDB25 or CockroachDB26 for those measured lines.
+// Releases below 24.3 have no triggers. The later presets enable creation
+// and replacement separately because the two statements differ by release.
 //
 // The same v26.2.5 probe accepted CREATE ROLE plus GRANT SELECT, ALTER TABLE
 // ... ENABLE ROW LEVEL SECURITY plus CREATE POLICY, CREATE SEQUENCE, and
@@ -4968,6 +4979,10 @@ var presetCockroachDB23 = sync.OnceValue(buildCockroachDB23)
 // buildCockroachDB23 builds the [CockroachDB23] set; the preset builds it once and shares it.
 func buildCockroachDB23() Capabilities {
 	return Postgres16().
+		With(Triggers, false).
+		With(DropConstraintGeneric, false).
+		With(DropConstraintIfExists, false).
+		With(CreateOrReplaceTrigger, false).
 		With(DropStoredGeneratedExpression, false).
 		// No planner here plans a membership of a role in another, so a
 		// declared one is refused rather than planned unmeasured.
@@ -5056,6 +5071,14 @@ func buildCockroachDB23() Capabilities {
 		With(VirtualGeneratedColumns, true)
 }
 
+// CockroachDB243 supports triggers but requires a drop and a create
+// to replace one. Its default DDL transaction mode matches 23.x.
+func CockroachDB243() Capabilities { return presetCockroachDB243() }
+
+var presetCockroachDB243 = sync.OnceValue(func() Capabilities {
+	return CockroachDB23().With(Triggers, true)
+})
+
 // CockroachDB25 is the preset measured on CockroachDB 25.4. The line refuses
 // both generic DROP CONSTRAINT and CREATE OR REPLACE TRIGGER, which the 26.2
 // line accepts. The remaining registered capabilities match CockroachDB26.
@@ -5065,10 +5088,7 @@ var presetCockroachDB25 = sync.OnceValue(buildCockroachDB25)
 
 // buildCockroachDB25 builds the [CockroachDB25] set; the preset builds it once and shares it.
 func buildCockroachDB25() Capabilities {
-	return CockroachDB23().
-		With(DropConstraintGeneric, false).
-		With(DropConstraintIfExists, false).
-		With(CreateOrReplaceTrigger, false).
+	return CockroachDB243().
 		// CockroachDB added the session setting `autocommit_before_ddl` for
 		// PostgreSQL compatibility, and its default became on in v25: a schema
 		// statement arriving inside an open transaction commits that
@@ -5085,8 +5105,7 @@ func buildCockroachDB25() Capabilities {
 		//	v26.2.5   setting default on  1
 		//	v26.3.0   setting default on  1
 		//
-		// So CockroachDB23, which covers both lines below this one, keeps the
-		// true it was written with.
+		// The presets for 23.x and 24.3 keep transactional DDL.
 		//
 		// Turning the setting off is not the way to keep the capability, and
 		// this was measured rather than assumed: with it off, v26.2.5 refuses
@@ -5105,20 +5124,17 @@ func buildCockroachDB25() Capabilities {
 		With(TransactionalDDL, false)
 }
 
-// CockroachDB26 is the preset measured on CockroachDB 26.2. It retains the
-// full current CockroachDB surface documented by CockroachDB23 while giving
-// the version resolver a truthful current-line name.
+// CockroachDB26 is the preset measured on CockroachDB 26.2.
 func CockroachDB26() Capabilities { return presetCockroachDB26() }
 
 var presetCockroachDB26 = sync.OnceValue(buildCockroachDB26)
 
 // buildCockroachDB26 builds the [CockroachDB26] set; the preset builds it once and shares it.
 func buildCockroachDB26() Capabilities {
-	return CockroachDB23().
-		// Stated here as well as on CockroachDB25 because this line derives
-		// from CockroachDB23, which is below the boundary and keeps the true.
-		// The measurement and the reason are on CockroachDB25.
-		With(TransactionalDDL, false).
+	return CockroachDB25().
+		With(DropConstraintGeneric, true).
+		With(DropConstraintIfExists, true).
+		With(CreateOrReplaceTrigger, true).
 		// Measured 2026-09-26 on v26.2.7 and v26.3.1, where v25.4.16 has no
 		// such function. This line prints a WHEN condition without the
 		// parentheses PostgreSQL writes -- `WHEN (new).a > 0:::INT8` -- which
@@ -5484,6 +5500,7 @@ func buildOracle23() Capabilities {
 		CatalogRecursiveCTE: false,
 		// The statement is accepted inside a transaction; it is the rollback
 		// above that does not hold.
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -5720,6 +5737,7 @@ func NamedPresets() []NamedPreset {
 		{"ClickHouse266", ClickHouse266()},
 		{"ClickHouse2611", ClickHouse2611()},
 		{"CockroachDB23", CockroachDB23()},
+		{"CockroachDB243", CockroachDB243()},
 		{"CockroachDB25", CockroachDB25()},
 		{"CockroachDB26", CockroachDB26()},
 		{"CockroachDB263", CockroachDB263()},

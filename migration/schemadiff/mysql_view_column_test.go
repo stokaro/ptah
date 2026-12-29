@@ -393,3 +393,39 @@ func TestMySQLViewUsingAfterJoin_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLViewWordsAndOperators(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		for _, test := range []struct {
+			name, declared, held string
+			changes              int
+		}{
+			{"date", "SELECT x.id, date FROM t x", "SELECT x.id, x.date FROM t x", 0},
+			{"quoted", "SELECT x.id, `date` FROM t x", "SELECT x.id, x.date FROM t x", 0},
+			{"year", "SELECT x.id FROM t x WHERE year=2", "SELECT x.id FROM t x WHERE (x.year = 2)", 0},
+			{"day", "SELECT x.id, day FROM t x ORDER BY date", "SELECT x.id, x.day FROM t x ORDER BY x.date", 0},
+			{"unit", "SELECT x.id, EXTRACT(YEAR FROM date) AS y FROM t x", "SELECT x.id, EXTRACT(YEAR FROM x.date) AS y FROM t x", 0},
+			{"interval", "SELECT x.id, date + INTERVAL 1 DAY AS v FROM t x", "SELECT x.id, x.date + INTERVAL 1 DAY AS v FROM t x", 0},
+			{"grammar", "SELECT x.id, CAST(date AS DATE) AS c, DATE '2001-01-01' AS d FROM t x", "SELECT x.id, CAST(x.date AS DATE) AS c, DATE '2001-01-01' AS d FROM t x", 0},
+			{"comparisons", "SELECT id FROM t WHERE id>=1 AND a<3", "SELECT t.id FROM t WHERE ((t.id >= 1) AND (t.a < 3))", 0},
+			{"plus", "SELECT id+1 AS m FROM t", "SELECT (t.id + 1) AS m FROM t", 0},
+			{"product", "SELECT id*a AS m FROM t", "SELECT (t.id * t.a) AS m FROM t", 0},
+			{"join", "SELECT t.id FROM t JOIN u ON t.id=u.id", "SELECT t.id FROM t JOIN u ON (t.id = u.id)", 0},
+			{"literal", "SELECT id FROM t WHERE s='a=b'", "SELECT t.id FROM t WHERE t.s = 'a = b'", 1},
+			{"operator", "SELECT id FROM t WHERE a>=1", "SELECT t.id FROM t WHERE t.a > 1", 1},
+			{"number", "SELECT id FROM t WHERE a=1", "SELECT t.id FROM t WHERE t.a = 2", 1},
+			{"column", "SELECT x.id, year FROM t x", "SELECT x.id, x.day FROM t x", 1},
+		} {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				desired, current := mysqlViewColumnBodies(test.declared, test.held)
+				for _, name := range []string{"date", "year", "day"} {
+					desired.Fields = append(desired.Fields, schemamodel.Field{StructName: "T", Name: name, Type: "INT", Nullable: true})
+				}
+				diff, err := schemadiff.CompareWithOptions(t.Context(), desired, current, mysqlWholeServerOptions(dialect), must.Must(builtin.New()))
+				c.Assert(err, qt.IsNil)
+				c.Assert(diff.ViewsModified, qt.HasLen, test.changes)
+			})
+		}
+	}
+}

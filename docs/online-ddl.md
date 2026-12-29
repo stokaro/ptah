@@ -10,6 +10,18 @@ in with a near-instant rename.
 `ptah migrations up` / `ptah migrations down` can invoke these tools for you
 (issue #173). Routing happens two ways.
 
+## Interrupted migrations
+
+On Unix, Ptah sends the tool SIGTERM when you cancel a migration. It waits
+up to five seconds for cleanup before forcing the tool to stop. On systems
+without this signal, cancellation can stop the tool immediately.
+
+After an interruption, check the table before retrying. In particular,
+pt-online-schema-change can leave triggers that copy writes to a shadow
+table. Verify which table holds the live data and which triggers belong to
+the interrupted run. Drop those triggers first. Dropping their shadow table
+while the triggers still run can break writes to the live table.
+
 ## Per-migration directive
 
 The tools use their own connections. On MySQL and MariaDB the default
@@ -22,6 +34,11 @@ file, or run with `--tx-mode none`.
 -- +ptah online_ddl_tool=ghost
 ALTER TABLE users ADD COLUMN bio TEXT;
 ```
+
+Use the native commands for these migrations. `ptah-compat migrate apply`
+refuses a migration that selects a tool with `online_ddl_tool` or names an
+`atlas:executor`. This check runs before the first statement, even when the
+environment lists no executors. It prevents an unexpected blocking ALTER.
 
 The directive selects a tool (`ghost` or `pt-osc`) for `ALTER TABLE` statements
 in the migration. Other statements run on the migration connection.

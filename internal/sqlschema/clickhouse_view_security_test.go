@@ -176,3 +176,36 @@ func TestRead_ClickHouseRenderedViewSecurityReadsBack(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(statedViewSecurity(c, database.Views[0].Facets), qt.DeepEquals, security)
 }
+
+func TestRead_ClickHouseTypedView(t *testing.T) {
+	c := qt.New(t)
+	db, _, err := readWithOwners([]byte("CREATE VIEW pv (id UInt64, v Decimal(18, 2)) SQL SECURITY INVOKER AS SELECT id, v FROM t;"), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Views, qt.HasLen, 1)
+	node := ast.NewCreateView("pv").SetBody(db.Views[0].Body)
+	node.Facets = db.Views[0].Facets
+	rendered, err := builtin.RenderSQL(platform.ClickHouse, node)
+	c.Assert(err, qt.IsNil)
+	c.Assert(rendered, qt.Contains, "(id UInt64, v Decimal(18, 2)) SQL SECURITY INVOKER AS")
+}
+
+func TestRead_ClickHouseTypedViewWithDefiner(t *testing.T) {
+	c := qt.New(t)
+	observed := &chschema.ObservedViewStorage{StoredColumns: "`definer` UInt64"}
+	columns, err := observed.Desired()
+	c.Assert(err, qt.IsNil)
+	node := ast.NewCreateView("pv").SetBody("SELECT toUInt64(1) AS definer")
+	node.Facets, err = schemaext.NewFacets(columns, bobsRights())
+	c.Assert(err, qt.IsNil)
+	rendered, err := builtin.RenderSQL(platform.ClickHouse, node)
+	c.Assert(err, qt.IsNil)
+
+	db, _, err := readWithOwners([]byte(rendered), platform.ClickHouse)
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Views, qt.HasLen, 1)
+	value, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](db.Views[0].Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(value, qt.DeepEquals, columns)
+	c.Assert(statedViewSecurity(c, db.Views[0].Facets), qt.DeepEquals, bobsRights())
+	c.Assert(db.Views[0].Body, qt.Equals, node.Body)
+}

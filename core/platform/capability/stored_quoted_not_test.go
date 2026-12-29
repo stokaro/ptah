@@ -42,6 +42,7 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"ClickHouse266":  false,
 		"ClickHouse2611": true,
 		"CockroachDB23":  true,
+		"CockroachDB243": true,
 		"CockroachDB25":  true,
 		"CockroachDB26":  true,
 		"CockroachDB263": true,

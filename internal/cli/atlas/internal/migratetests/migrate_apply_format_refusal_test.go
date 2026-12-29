@@ -79,3 +79,18 @@ func TestCompatMigrateApplyFormat_UpFrontStatementRefusalIsReported(t *testing.T
 	c.Assert(reported, qt.Matches, `(?s)`+refusal)
 	c.Assert(userTables(c, dbPath), qt.HasLen, 0)
 }
+
+func TestCompatMigrateApply_RefusesOnlineExecutorBeforeFirstStatement(t *testing.T) {
+	for _, marker := range []string{"-- +ptah online_ddl_tool=ghost", "-- atlas:executor pt-osc"} {
+		t.Run(marker, func(t *testing.T) {
+			c := qt.New(t)
+			dir := filepath.Join(c.TempDir(), "migrations")
+			dbPath := filepath.Join(c.TempDir(), "online.db")
+			atlastest.WriteAtlasApplyProjectMigration(c, dir, "1_a.sql", "CREATE TABLE t(id int);\n")
+			atlastest.WriteHashedAtlasDir(c, dir, "2_b.sql", marker+"\nALTER TABLE t ADD COLUMN v int;\n")
+			_, _, err := atlastest.RunCompatStreams(c, "migrate", "apply", "--url", "sqlite://"+dbPath, "--dir", "file://"+dir)
+			c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 specifies .*`)
+			c.Assert(userTables(c, dbPath), qt.HasLen, 0)
+		})
+	}
+}

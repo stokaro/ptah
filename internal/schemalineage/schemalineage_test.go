@@ -279,3 +279,89 @@ func isDigits(value string) bool {
 	}
 	return true
 }
+
+func TestProjectionAndClauses(t *testing.T) {
+	for _, test := range []struct {
+		dialect, query string
+	}{
+		{"postgres", "SELECT email FROM users WHERE id IN (1, 2)"},
+		{"postgres", "SELECT email FROM users GROUP BY id, email"},
+		{"postgres", "SELECT email FROM users ORDER BY email, id"},
+		{"postgres", "SELECT email FROM users WHERE left(email, 1) = 'a'"},
+		{"postgres", "SELECT DISTINCT ON (id) email FROM users"},
+		{"sqlserver", "SELECT TOP 10 email FROM users"},
+		{"sqlserver", "SELECT TOP (10) email FROM users"},
+		{"sqlserver", "SELECT TOP (10) PERCENT WITH TIES email FROM users ORDER BY id"},
+	} {
+		t.Run(test.query, func(t *testing.T) {
+			c := qt.New(t)
+			db := schemaWith(schemamodel.View{Name: "v", Body: test.query})
+			result := schemalineage.DeriveForDialect(db, test.dialect)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+			c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+				{FromTable: "users", FromColumn: "email", ToView: "v", ToColumn: "email"},
+			})
+		})
+	}
+}
+
+func TestDistinctReadsAreNotOutputColumns(t *testing.T) {
+	c := qt.New(t)
+	db := schemaWith(schemamodel.View{Name: "v", Body: "SELECT DISTINCT ON (id) email FROM users"})
+	c.Assert(schemalineage.Derive(db).Reads, qt.DeepEquals, []schemalineage.ViewRead{
+		{Table: "users", Column: "id", ByView: "v"},
+	})
+}
+
+func TestUnresolvedSources(t *testing.T) {
+	for _, clause := range []string{"MINUS SELECT id FROM x", "OUTER APPLY f(id)", "CROSS APPLY f(id)", ", other"} {
+		t.Run(clause, func(t *testing.T) {
+			c := qt.New(t)
+			db := schemaWith(schemamodel.View{Name: "v", Body: "SELECT email FROM users " + clause})
+			result := schemalineage.Derive(db)
+			c.Assert(result.Edges, qt.HasLen, 0)
+			c.Assert(result.Undecided, qt.HasLen, 1)
+		})
+	}
+}
+
+func TestSourcesKeepTheirSchema(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables:    []schemamodel.Table{{StructName: "A", Schema: "a", Name: "t"}, {StructName: "B", Schema: "b", Name: "t"}},
+		Fields:    []schemamodel.Field{{StructName: "A", Name: "x"}, {StructName: "B", Name: "y"}},
+		Views:     []schemamodel.View{{Name: "v", Body: "SELECT * FROM a.t"}, {Name: "w", Body: "SELECT * FROM b.t"}, {Name: "u", Body: "SELECT x FROM t"}},
+		Functions: []schemamodel.Function{{Name: "r", Language: "plpgsql", Body: "BEGIN DELETE FROM a.t WHERE x = 1; END;"}},
+	}
+	result := schemalineage.DeriveForDialect(db, "postgres")
+	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+		{FromTable: "a.t", FromColumn: "x", ToView: "v", ToColumn: "x"},
+		{FromTable: "b.t", FromColumn: "y", ToView: "w", ToColumn: "y"},
+	})
+	c.Assert(result.Undecided, qt.HasLen, 1)
+	c.Assert(result.Undecided[0].View, qt.Equals, "u")
+	routines := deriveRoutines(c, db, "postgres")
+	c.Assert(readTargets(routines), qt.DeepEquals, []string{"a.t.x:delete"})
+	c.Assert(writeTargets(routines), qt.DeepEquals, []string{"a.t:delete"})
+}
+
+func TestDeriveQualifiedKeepsQuotedSourceNames(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{Schema: "Sales", Name: "t", StructName: "Capital"},
+			{Schema: "sales", Name: "t", StructName: "Lower"},
+		},
+		Fields: []schemamodel.Field{{StructName: "Capital", Name: "x"}, {StructName: "Lower", Name: "y"}},
+		Views: []schemamodel.View{
+			{Name: "v", Body: `SELECT * FROM "Sales".t`},
+			{Name: "w", Body: "SELECT * FROM Sales.T"},
+		},
+	}
+	result := schemalineage.DeriveQualified(db, "postgres")
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+		{FromTable: "Sales.t", FromColumn: "x", ToView: "v", ToColumn: "x"},
+		{FromTable: "sales.t", FromColumn: "y", ToView: "w", ToColumn: "y"},
+	})
+}

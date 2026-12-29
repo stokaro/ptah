@@ -808,8 +808,8 @@ every key and status.
 ## Column lineage
 
 `ptah schema lineage` derives column-to-column dependencies from the view and
-materialized-view bodies a schema declares. The analysis is static and local: it
-reads the schema Ptah already models and contacts nothing.
+materialized-view bodies a schema declares. It can read a local source or
+connect to a database with `--db-url`.
 
 A body it cannot fully resolve is reported under `undecided` with a reason
 rather than omitted, because "nothing reads this column" and "I could not tell"
@@ -820,6 +820,8 @@ call for different decisions.
 | `--schema-file` | none | Schema file to read. Repeatable. |
 | `--root-dir` | working directory | Go annotation tree to read instead. Repeatable. |
 | `--dialect` | `postgres` | How the source is parsed. Not a render target. |
+| `--db-url` | none | Read the database instead of a local source. |
+| `--connect-timeout` | `10s` | Limit the initial connection. Set `0` to disable it or set `PTAH_CONNECT_TIMEOUT`. |
 | `--format` | `table` | `table` or `json`. |
 
 The run exits `0` whether or not any view landed in `undecided`, so a gate reads
@@ -838,6 +840,7 @@ reporter fails the command before it writes the scrape.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--db-url` | none | Database to read. Required; a `ptah.yaml` `url:` does not satisfy it. |
+| `--connect-timeout` | `10s` | Limit the initial connection. Set `0` to disable it or set `PTAH_CONNECT_TIMEOUT`. |
 | `--schemas` | connection default | Comma-separated schemas. Selects what is counted on the PostgreSQL family, and adds a `schemas` label carrying the flag's value as one string on every engine. |
 
 Every gauge is named `ptah_schema_<kind>` and carries a `dialect` label. The
@@ -850,6 +853,8 @@ set.
 `ptah schema security` reads a live database and reports findings over what it
 declares — who holds which privilege, which tables are reachable with no
 row-level policy, which routines run as their owner.
+`--connect-timeout` or `PTAH_CONNECT_TIMEOUT` limits the initial connection
+to `10s` by default. Use `0` to disable that limit.
 [Report schema security findings](../../schema/security/) is the guide; this
 section is the per-code and per-engine detail behind a report.
 
@@ -857,7 +862,7 @@ The rules:
 
 | Code | Finding | Severity |
 | --- | --- | --- |
-| `PRV01` | a table or a view whose privileges reach a role, with row-level security not enabled; a grant on a routine, a sequence or a synonym is not one | info |
+| `PRV01` | a table granted without row-level security, or a view whose grants call for a review of the underlying tables; a grant on a routine, a sequence or a synonym is not one | info |
 | `PRV02` | a `SECURITY DEFINER` routine, which runs with its owner's privileges | info |
 | `PRV03` | a privilege granted to `PUBLIC`, which every current and future role holds | warning |
 | `ROL01` | a role holding privileges on an object it was not observed using | warning |
@@ -883,8 +888,7 @@ to a named role on an object absent from the list is reported.
 
 Use `function` or `procedure` as the kind for a routine. Include its argument
 types in the name, such as `app.copy(integer)` or `wipe()`, so each overload
-has a separate usage record. `PRV03` reports every `PUBLIC` grant the
-reader returns, including default `EXECUTE` privileges visible in PostgreSQL
+has a separate usage record. `PRV03` groups `PUBLIC` privileges by object, including default `EXECUTE` privileges visible in PostgreSQL
 routine grants.
 
 The severity is `warning` rather than `error` because the signal is a window,

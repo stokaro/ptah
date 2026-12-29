@@ -67,13 +67,15 @@ func (p *Parser) parseAlterOwnerTo(target string) (ast.Node, error) {
 	// ambiguous. pg_dump writes `ALTER SCHEMA app OWNER TO ...` after `SELECT
 	// pg_catalog.set_config('search_path', '', false)`; read through the
 	// path, the dump is refused.
-	readName := p.parseTableName
+	var name string
+	var err error
 	if kind == descriptor.OwnerKindSchema {
-		readName = p.parseQualifiedIdentifier
+		name, err = p.parseQualifiedIdentifier("name")
+	} else {
+		name, err = p.parseFoundName("name", commentPathKinds[kind])
 	}
-	name, err := readName("name")
 	if err != nil {
-		return nil, p.refuseHead(start, "ALTER", target, "unsupported ALTER target: %s")
+		return nil, err
 	}
 	p.skipWhitespace()
 	routine := kind == descriptor.OwnerKindFunction || kind == descriptor.OwnerKindProcedure

@@ -81,11 +81,18 @@ func ReferencesIdentifier(body, name string) bool {
 // Only the code of the body counts; see [ReferencesIdentifier]. A relation that
 // [tableref.Parse] does not accept names nothing.
 func ReferencesRelation(body, relation string, semantics identifier.Semantics) bool {
-	ref, ok := tableref.Parse(relation)
-	if !ok {
-		return false
+	return RelationMatcher(body, semantics)(relation)
+}
+
+// RelationMatcher answers [ReferencesRelation] for several names without
+// lexing the same SQL for every edge of a dependency graph.
+func RelationMatcher(body string, semantics identifier.Semantics) func(string) bool {
+	names := codeNames(body, "")
+	resolution := sessionResolution(semantics)
+	return func(relation string) bool {
+		ref, ok := tableref.Parse(relation)
+		return ok && namesRead(names, ref, resolution)
 	}
-	return namesRead(codeNames(body, ""), ref, sessionResolution(semantics))
 }
 
 // QueryReadsRelation is [ReferencesRelation] for a query, whose names count

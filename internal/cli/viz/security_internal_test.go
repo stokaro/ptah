@@ -200,3 +200,26 @@ func orEmptySlice(values []string) []string {
 // reach: nothing was read about superusers or server-wide privileges.
 const reachSkipReason = "the access no object grant states -- superuser, predefined roles, server-wide privileges -- " +
 	"was not read for this source, so a role's reach would be measured short"
+
+func TestSecurityAnnotationsKeepViewsAndExcludedTables(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Orders", Name: "orders"}},
+		Views:  []schemamodel.View{{Name: "recent"}},
+		Grants: []schemamodel.Grant{
+			{Role: "PUBLIC", Privileges: []string{"SELECT"}, OnTable: "public.orders"},
+			{Role: "app", Privileges: []string{"SELECT"}, OnTable: "recent"},
+		},
+	}
+	annotations, unattached, err := securityAnnotations(db, options{security: true, dialect: "postgres"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(annotations["orders"].Labels, qt.DeepEquals, []string{"PRV01", "PRV03"})
+	for _, format := range []string{schemaviz.FormatDOT, schemaviz.FormatMermaid} {
+		rendered, err := schemaviz.Render(db, schemaviz.Options{
+			Format: format, ExcludeTables: []string{"orders"}, Annotations: annotations, Unattached: unattached,
+		})
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(rendered), qt.Contains, "table orders: warning PRV01 PRV03")
+		c.Assert(string(rendered), qt.Contains, "view recent: info PRV01")
+	}
+}

@@ -23,6 +23,45 @@ import (
 	"ptah.run/internal/tablelookup"
 )
 
+// Keys holds the candidate keys for one validation pass. The schema and
+// materialized fields must stay unchanged while the pass runs.
+type Keys struct {
+	tables      []schemamodel.Table
+	fields      map[string][]*schemamodel.Field
+	constraints map[string][]*schemamodel.Constraint
+	indexes     map[string][]*schemamodel.Index
+}
+
+// New indexes the fields expanded by the caller, before it adds inherited
+// columns. A partition's parent is checked separately under the unique-key
+// policy. A materialized column can exist without its source struct.
+func New(db schemamodel.Database, fields []schemamodel.Field) *Keys {
+	keys := &Keys{
+		tables:      db.Tables,
+		fields:      make(map[string][]*schemamodel.Field),
+		constraints: make(map[string][]*schemamodel.Constraint),
+		indexes:     make(map[string][]*schemamodel.Index),
+	}
+	for i := range fields {
+		name := fields[i].StructName
+		keys.fields[name] = append(keys.fields[name], &fields[i])
+	}
+	for i := range db.Constraints {
+		constraint := &db.Constraints[i]
+		if !strings.EqualFold(constraint.Type, "PRIMARY KEY") && !strings.EqualFold(constraint.Type, "UNIQUE") {
+			continue
+		}
+		if owner := constraintOwnerTable(db.Tables, *constraint); owner != nil {
+			name := owner.QualifiedName()
+			keys.constraints[name] = append(keys.constraints[name], constraint)
+		}
+	}
+	for i, name := range schemamodel.ResolveIndexTableNames(db.Indexes, db.Tables) {
+		keys.indexes[name] = append(keys.indexes[name], &db.Indexes[i])
+	}
+	return keys
+}
+
 // Check refuses a foreign key that references columns of target the policy in
 // caps does not accept as a key, with a [ptaherr.CapabilityError] that
 // satisfies errors.Is(err, ptaherr.ErrUnsupportedFeature). database is the
@@ -30,8 +69,7 @@ import (
 // unique-key policy a key of a partition's declared parent serves a reference
 // to the partition, and a partition whose parent the schema does not declare
 // is accepted, since only the server can say what keys that parent holds.
-func Check(
-	database schemamodel.Database,
+func (k *Keys) Check(
 	dialect string,
 	caps capability.Capabilities,
 	target schemamodel.Table,
@@ -42,15 +80,15 @@ func Check(
 		// A partition holds a copy of each key of its parent, so a key declared
 		// there serves a reference to the partition. Above a parent no table
 		// declares, only the server can say.
-		ancestors, complete := schemamodel.FacetAncestors(database.Tables, target)
-		if !complete || tableHasUniqueKey(database, dialect, target, columns) || slices.ContainsFunc(ancestors, func(ancestor schemamodel.Table) bool {
-			return tableHasUniqueKey(database, dialect, ancestor, columns)
+		ancestors, complete := schemamodel.FacetAncestors(k.tables, target)
+		if !complete || tableHasUniqueKey(k, dialect, target, columns) || slices.ContainsFunc(ancestors, func(ancestor schemamodel.Table) bool {
+			return tableHasUniqueKey(k, dialect, ancestor, columns)
 		}) {
 			return nil
 		}
-		return uniqueReferenceError(database, dialect, target, columns)
+		return uniqueReferenceError(k, dialect, target, columns)
 	case caps.Has(capability.ForeignKeysRequireIndexedReference):
-		if !tableHasIndexedKey(database, target, columns) {
+		if !tableHasIndexedKey(k, target, columns) {
 			return indexedReferenceError(dialect, target, columns)
 		}
 	case caps.Has(capability.ForeignKeysCreateBackingIndex):
@@ -59,10 +97,10 @@ func Check(
 	return nil
 }
 
-func tableHasUniqueKey(database schemamodel.Database, dialect string, table schemamodel.Table, columns []string) bool {
+func tableHasUniqueKey(database *Keys, dialect string, table schemamodel.Table, columns []string) bool {
 	same := referencedKeyMatcher(dialect)
 	return tablePrimaryKeyEquals(table, columns, same) ||
-		tableFieldsHaveUniqueKey(allDatabaseFields(database), table, columns, same) ||
+		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same) ||
 		tableConstraintsHaveUniqueKey(database, table, columns, same) ||
 		tableIndexesHaveUniqueKey(database, table, columns, same)
 }
@@ -93,12 +131,9 @@ func tablePrimaryKeyEquals(table schemamodel.Table, columns []string, same func(
 			same(primaryKeyPartNames(table.PrimaryKeyParts), columns))
 }
 
-func tableFieldsHaveUniqueKey(fields []schemamodel.Field, table schemamodel.Table, columns []string, same func(key, referenced []string) bool) bool {
+func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, same func(key, referenced []string) bool) bool {
 	var primaryFields []string
 	for _, field := range fields {
-		if field.StructName != table.StructName {
-			continue
-		}
 		if field.Primary {
 			primaryFields = append(primaryFields, field.Name)
 		}
@@ -110,16 +145,13 @@ func tableFieldsHaveUniqueKey(fields []schemamodel.Field, table schemamodel.Tabl
 }
 
 func tableConstraintsHaveUniqueKey(
-	database schemamodel.Database,
+	database *Keys,
 	table schemamodel.Table,
 	columns []string,
 	same func(key, referenced []string) bool,
 ) bool {
-	for _, constraint := range database.Constraints {
-		owner := constraintOwnerTable(database.Tables, constraint)
-		if owner != nil && owner.QualifiedName() == table.QualifiedName() &&
-			(strings.EqualFold(constraint.Type, "PRIMARY KEY") || strings.EqualFold(constraint.Type, "UNIQUE")) &&
-			same(constraint.Columns, columns) {
+	for _, constraint := range database.constraints[table.QualifiedName()] {
+		if same(constraint.Columns, columns) {
 			return true
 		}
 	}
@@ -127,7 +159,7 @@ func tableConstraintsHaveUniqueKey(
 }
 
 func tableIndexesHaveUniqueKey(
-	database schemamodel.Database,
+	database *Keys,
 	table schemamodel.Table,
 	columns []string,
 	same func(key, referenced []string) bool,
@@ -139,18 +171,17 @@ func tableIndexesHaveUniqueKey(
 	// SQLite read both keep a per-key COLLATE as the key's text, `code COLLATE
 	// NOCASE`, which names no column, so such a key is refused even where the
 	// collation is the column's own.
-	indexOwners := schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables)
-	for i, index := range database.Indexes {
-		indexColumns, valid := fullIndexColumnNames(index)
+	for _, index := range database.indexes[table.QualifiedName()] {
+		indexColumns, valid := fullIndexColumnNames(*index)
 		if index.Unique && valid && strings.TrimSpace(index.Condition) == "" &&
-			indexOwners[i] == table.QualifiedName() && same(indexColumns, columns) {
+			same(indexColumns, columns) {
 			return true
 		}
 	}
 	return false
 }
 
-func tableHasIndexedKey(database schemamodel.Database, table schemamodel.Table, columns []string) bool {
+func tableHasIndexedKey(database *Keys, table schemamodel.Table, columns []string) bool {
 	if isColumnPrefix(table.PrimaryKey, columns) ||
 		(primaryKeyPartsAreFullColumns(table.PrimaryKeyParts) &&
 			isColumnPrefix(primaryKeyPartNames(table.PrimaryKeyParts), columns)) {
@@ -158,10 +189,7 @@ func tableHasIndexedKey(database schemamodel.Database, table schemamodel.Table, 
 	}
 
 	var primaryFields []string
-	for _, field := range allDatabaseFields(database) {
-		if field.StructName != table.StructName {
-			continue
-		}
+	for _, field := range database.fields[table.StructName] {
 		if field.Primary {
 			primaryFields = append(primaryFields, field.Name)
 		}
@@ -173,25 +201,17 @@ func tableHasIndexedKey(database schemamodel.Database, table schemamodel.Table, 
 		return true
 	}
 
-	for _, constraint := range database.Constraints {
-		owner := constraintOwnerTable(database.Tables, constraint)
-		if owner != nil && owner.QualifiedName() == table.QualifiedName() &&
-			(strings.EqualFold(constraint.Type, "PRIMARY KEY") || strings.EqualFold(constraint.Type, "UNIQUE")) &&
-			isColumnPrefix(constraint.Columns, columns) {
+	for _, constraint := range database.constraints[table.QualifiedName()] {
+		if isColumnPrefix(constraint.Columns, columns) {
 			return true
 		}
 	}
-	indexOwners := schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables)
-	for i, index := range database.Indexes {
-		if indexOwners[i] == table.QualifiedName() && indexHasFullColumnPrefix(index, columns) {
+	for _, index := range database.indexes[table.QualifiedName()] {
+		if indexHasFullColumnPrefix(*index, columns) {
 			return true
 		}
 	}
 	return false
-}
-
-func allDatabaseFields(database schemamodel.Database) []schemamodel.Field {
-	return schemaprep.FieldsWithEmbeddedMaterializations(&database)
 }
 
 func isColumnPrefix(keyColumns, referencedColumns []string) bool {
@@ -266,7 +286,7 @@ func indexHasFullColumnPrefix(index schemamodel.Index, columns []string) bool {
 // operator class never names one. Where no key covers the columns, PostgreSQL
 // answers CREATE TABLE with 42830, and SQLite takes the table and fails the
 // first write to it with "foreign key mismatch".
-func uniqueReferenceError(database schemamodel.Database, dialect string, table schemamodel.Table, columns []string) error {
+func uniqueReferenceError(database *Keys, dialect string, table schemamodel.Table, columns []string) error {
 	order := ""
 	if !matchesKeyInAnyOrder(dialect) {
 		order = " in that order"
@@ -299,24 +319,21 @@ func uniqueReferenceError(database schemamodel.Database, dialect string, table s
 // index keying anything else is not described, since nothing about it is near
 // the request.
 func refusedUniqueIndexes(
-	database schemamodel.Database,
+	database *Keys,
 	table schemamodel.Table,
 	columns []string,
 	same func(key, referenced []string) bool,
 ) []string {
 	tableColumns := make(map[string]bool)
-	for _, field := range allDatabaseFields(database) {
-		if field.StructName == table.StructName {
-			tableColumns[field.Name] = true
-		}
+	for _, field := range database.fields[table.StructName] {
+		tableColumns[field.Name] = true
 	}
 	var refused []string
-	indexOwners := schemamodel.ResolveIndexTableNames(database.Indexes, database.Tables)
-	for i, index := range database.Indexes {
-		if !index.Unique || indexOwners[i] != table.QualifiedName() {
+	for _, index := range database.indexes[table.QualifiedName()] {
+		if !index.Unique {
 			continue
 		}
-		bare, other, near := indexKeys(index, columns, tableColumns)
+		bare, other, near := indexKeys(*index, columns, tableColumns)
 		if !near || len(bare)+len(other) != len(columns) || (len(other) == 0 && !same(bare, columns)) {
 			continue
 		}
@@ -422,8 +439,10 @@ func indexServesNoForeignKey(index schemamodel.Index) bool {
 // FOREIGN KEY constraints. A key whose owner or referenced table database does
 // not declare is left out; reporting those is another rule's work.
 func Problems(database schemamodel.Database, dialect string, caps capability.Capabilities) []error {
+	fields := schemaprep.FieldsWithEmbeddedMaterializations(&database)
+	keys := New(database, fields)
 	var problems []error
-	for _, field := range schemamodel.WithParentColumns(database.Tables, allDatabaseFields(database)) {
+	for _, field := range schemamodel.WithParentColumns(database.Tables, fields) {
 		if field.Foreign == "" {
 			continue
 		}
@@ -436,7 +455,7 @@ func Problems(database schemamodel.Database, dialect string, caps capability.Cap
 		if target == nil {
 			continue
 		}
-		if err := Check(database, dialect, caps, *target, reference.ReferencedColumns()); err != nil {
+		if err := keys.Check(dialect, caps, *target, reference.ReferencedColumns()); err != nil {
 			problems = append(problems, err)
 		}
 	}
@@ -452,7 +471,7 @@ func Problems(database schemamodel.Database, dialect string, caps capability.Cap
 		if target == nil {
 			continue
 		}
-		if err := Check(database, dialect, caps, *target, constraint.ForeignColumnsOrDefault()); err != nil {
+		if err := keys.Check(dialect, caps, *target, constraint.ForeignColumnsOrDefault()); err != nil {
 			problems = append(problems, err)
 		}
 	}

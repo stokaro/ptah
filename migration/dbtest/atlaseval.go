@@ -472,5 +472,6 @@ func usesDevURLInSteps(block *hclsyntax.Block) bool {
 // AtlasBindings resolves an HCL case's step expressions after provisioning.
 // The loader captures the case name, iteration and variables for each case.
 type AtlasBindings struct {
+	dir     string
 	bindDev func(string) (*atlasCaseBody, error)
 }

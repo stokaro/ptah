@@ -514,3 +514,32 @@ func TestDatabaseConnection_SeedsIsNilWhereSeedsRunAsStatements(t *testing.T) {
 
 	c.Assert(conn.Seeds(), qt.IsNil)
 }
+
+func TestDatabaseConnectionWithIsolatedQuerySession_SQLiteReadOnly(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, "sqlite://:memory:")
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	_, err = conn.ExecContext(ctx, "CREATE TABLE test_readonly(id int)")
+	c.Assert(err, qt.IsNil)
+	err = conn.WithIsolatedQuerySession(ctx, &sql.TxOptions{ReadOnly: true}, func(q dbschema.IsolatedQueryer) error {
+		return insertOnReadOnlySession(ctx, q)
+	})
+	c.Assert(err, qt.ErrorMatches, "(?s).*readonly.*")
+	_, err = conn.ExecContext(ctx, "INSERT INTO test_readonly VALUES (8)")
+	c.Assert(err, qt.IsNil)
+}
+
+func insertOnReadOnlySession(ctx context.Context, q dbschema.IsolatedQueryer) error {
+	rows, err := q.QueryContext(ctx, "INSERT INTO test_readonly VALUES (7) RETURNING id")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var id int
+		return rows.Scan(&id)
+	}
+	return rows.Err()
+}

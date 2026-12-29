@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/parser"
+	routinesyntax "ptah.run/internal/routineext"
 	"ptah.run/internal/servertarget"
 	"ptah.run/internal/sourcepos"
 	"ptah.run/migration/risk"
@@ -242,6 +243,7 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	for i, item := range items {
 		if item.findings != nil {
 			findings = append(findings, item.findings...)
+			findings = append(findings, item.bodyFindings(source, bodies, opts)...)
 			continue
 		}
 		statementFindings, unanalyzed := lintParsedStatement(source, item, fileTables, bodies, namesJudged, opts, caps)
@@ -426,18 +428,38 @@ func unsupportedStatementFinding(source Source, statement sourceStatement, opts 
 // rule runs, or the nodes it parsed into, with the word it opens with.
 type sourceItem struct {
 	statement sourceStatement
-	findings  []Finding
-	nodes     []ast.Node
-	keyword   string
+	// A rejected declaration can still have a readable body. Keep it
+	// separate from nodes so no rule treats the declaration as valid.
+	rejected *ast.RoutineNode
+	findings []Finding
+	nodes    []ast.Node
+	keyword  string
 }
 
 // parseSourceStatement parses one statement, or reports why it could not.
 func parseSourceStatement(source Source, statement sourceStatement, opts Options, caps capability.Capabilities, keyword string) sourceItem {
 	stmtList, err := parser.NewParser(statementParserSQL(statement.sql), parserOptions(opts, caps)...).Parse()
 	if err != nil {
-		return sourceItem{statement: statement, findings: []Finding{parseErrorFinding(source, statement, opts, err)}}
+		item := sourceItem{statement: statement, findings: []Finding{parseErrorFinding(source, statement, opts, err)}}
+		if header, ok := errors.AsType[*routinesyntax.HeaderError](err); ok {
+			item.rejected = header.Routine
+		}
+		return item
 	}
 	return sourceItem{statement: statement, nodes: stmtList.Statements, keyword: keyword}
+}
+
+// bodyFindings reports runtime SQL inside an otherwise refused routine.
+func (item sourceItem) bodyFindings(source Source, bodies map[ast.Node]routineext.Reading, opts Options) []Finding {
+	if item.rejected == nil || ruleDisabled(RuleDynamicSQL, opts.DisabledRules) {
+		return nil
+	}
+	for _, rule := range effectiveRules(opts) {
+		if rule.ID() == RuleDynamicSQL {
+			return rule.CheckStatement(Context{Source: source, statement: item.statement, Dialect: opts.Dialect, Version: opts.Version, bodies: bodies}, item.rejected)
+		}
+	}
+	return nil
 }
 
 // nodelessStatement names a statement the parser read and that gave no rule a node to
@@ -456,7 +478,11 @@ func readRoutineBodies(ctx context.Context, items []sourceItem, opts Options) (m
 	var nodes []ast.Node
 	var request routineext.ReadRequest
 	for _, item := range items {
-		for _, node := range item.nodes {
+		candidates := item.nodes
+		if item.rejected != nil {
+			candidates = []ast.Node{item.rejected}
+		}
+		for _, node := range candidates {
 			if body, ok := routineBodyOf(node); ok {
 				nodes = append(nodes, node)
 				request.Bodies = append(request.Bodies, body)
@@ -762,7 +788,7 @@ func parseErrorFinding(source Source, statement sourceStatement, opts Options, e
 	// A temporary object is refused by a schema read, and a server runs the
 	// statement, so it is not a syntax error.
 	_, temporary := errors.AsType[*parser.TemporaryObjectError](err)
-	if temporary || strings.Contains(strings.ToLower(err.Error()), "unsupported") {
+	if temporary || errors.Is(err, ptaherr.ErrUnsupportedFeature) || strings.Contains(strings.ToLower(err.Error()), "unsupported") {
 		finding.Rule = RuleUnsupportedStatement
 		finding.Title = "Unsupported SQL statement"
 		finding.Message = "the SQL parser does not read this statement, which a server may still accept: " + message

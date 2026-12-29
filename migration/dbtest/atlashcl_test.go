@@ -289,3 +289,27 @@ func TestLoadCasesOfKind_RejectsDuplicateInOneHCLFile(t *testing.T) {
 	_, err := dbtest.LoadCasesOfKind(dir, dbtest.AtlasTestKindSchema)
 	c.Assert(err, qt.ErrorMatches, `a\.test\.hcl: duplicate test case "dup"`)
 }
+
+func TestLoadCasePathsChecksAllNamesAndFileRoots(t *testing.T) {
+	c := qt.New(t)
+	first, second := t.TempDir(), t.TempDir()
+	write := func(dir, name string) string {
+		path := filepath.Join(dir, "suite.test.hcl")
+		c.Assert(os.WriteFile(filepath.Join(dir, "query.sql"), []byte("SELECT "+name), 0o600), qt.IsNil)
+		c.Assert(os.WriteFile(path, []byte(`test "schema" "`+name+`" {
+  exec { sql = file("query.sql") }
+}`), 0o600), qt.IsNil)
+		return path
+	}
+	one, two := write(first, "one"), write(second, "two")
+	cases, err := dbtest.LoadCasePaths([]string{one, second}, dbtest.AtlasTestKindSchema)
+	c.Assert(err, qt.IsNil)
+	c.Assert(cases, qt.HasLen, 2)
+	c.Assert(cases[0].Steps[0].Exec, qt.Equals, "SELECT one")
+	c.Assert(cases[1].Steps[0].Exec, qt.Equals, "SELECT two")
+	write(second, "one")
+	_, err = dbtest.LoadCasePaths([]string{one, two}, dbtest.AtlasTestKindSchema)
+	c.Assert(err, qt.ErrorMatches, `duplicate test case "one" in .*suite.test.hcl and .*suite.test.hcl`)
+	_, err = dbtest.LoadCasePaths([]string{first, filepath.Join(first, "query.sql")}, dbtest.AtlasTestKindSchema)
+	c.Assert(err, qt.ErrorMatches, `.*query.sql is not a test document.*`)
+}

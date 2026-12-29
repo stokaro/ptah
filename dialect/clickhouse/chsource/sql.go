@@ -36,6 +36,7 @@ const (
 
 	sqlViewDefiner       = "view-definer"
 	sqlViewSecurity      = "view-security"
+	sqlPlainViewColumns  = "plain-view-columns"
 	sqlPlainViewDefiner  = "plain-view-definer"
 	sqlPlainViewSecurity = "plain-view-security"
 )
@@ -97,6 +98,7 @@ func SQL() sqlext.Extension {
 			{Name: sqlViewColumns, Site: sqlext.ViewClause, Words: []string{"("}, Targeted: true},
 			{Name: sqlViewDefiner, Site: sqlext.ViewClause, Words: []string{"DEFINER"}, Targeted: true},
 			{Name: sqlViewSecurity, Site: sqlext.ViewClause, Words: []string{"SQL", "SECURITY"}, Targeted: true},
+			{Name: sqlPlainViewColumns, Site: sqlext.PlainViewClause, Words: []string{"("}, Targeted: true},
 			{Name: sqlPlainViewDefiner, Site: sqlext.PlainViewClause, Words: []string{"DEFINER"}, Targeted: true},
 			{Name: sqlPlainViewSecurity, Site: sqlext.PlainViewClause, Words: []string{"SQL", "SECURITY"}, Targeted: true},
 			columnPatterns()[0], columnPatterns()[1],
@@ -252,10 +254,13 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 			return sqlext.Value{}, err
 		}
 		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
-	case sqlViewColumns:
-		inner, err := tokens.viewColumns(claim.Subject)
+	case sqlPlainViewColumns, sqlViewColumns:
+		inner, err := tokens.viewColumns(claim)
 		if err != nil {
 			return sqlext.Value{}, err
+		}
+		if claim.Pattern == sqlPlainViewColumns {
+			return viewStorageValue(&chschema.DesiredViewStorage{PlainColumns: inner.Columns})
 		}
 		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
 	case sqlTarget:
@@ -615,13 +620,19 @@ func (t *sqlTokens) viewStorage(view string) (chschema.InnerStorage, error) {
 // <type>, ...) ENGINE [=] <engine>` and its clauses, into the storage of the
 // table the view keeps its rows in. The list is kept as it is written: whether
 // it repeats the columns the query gives is known to the server alone, and the
-// comparison takes it from the read. A list with no ENGINE after it is refused,
+// comparison takes it from the read. A plain view states the list alone.
+// A materialized view list with no ENGINE after it is refused,
 // as is one in front of TO: Ptah does not model the columns of a view that
 // sends its rows to a table.
-func (t *sqlTokens) viewColumns(view string) (chschema.InnerStorage, error) {
+func (t *sqlTokens) viewColumns(claim sqlext.Claim) (chschema.InnerStorage, error) {
+	view, plain := claim.Subject, claim.Pattern == sqlPlainViewColumns
 	at := t.position(t.current())
 	refuse := func(message string) (chschema.InnerStorage, error) {
-		return chschema.InnerStorage{}, ptaherr.At(at, fmt.Errorf("%w: materialized view %s: %s", ptaherr.ErrUnsupportedFeature, view, message))
+		kind := "materialized view"
+		if plain {
+			kind = "view"
+		}
+		return chschema.InnerStorage{}, ptaherr.At(at, fmt.Errorf("%w: %s %s: %s", ptaherr.ErrUnsupportedFeature, kind, view, message))
 	}
 	t.next() // (
 	list, _ := t.expression(func() bool { return false })
@@ -637,6 +648,12 @@ func (t *sqlTokens) viewColumns(view string) (chschema.InnerStorage, error) {
 	}
 	t.next() // )
 	t.skipWhitespace()
+	if plain {
+		if strings.TrimSpace(t.rest()) != "" {
+			return refuse("unexpected clause after the column list")
+		}
+		return chschema.InnerStorage{Columns: list}, nil
+	}
 	if next := t.current(); !next.MatchIdentifierValue("ENGINE") {
 		return refuse("a column list is read only in front of ENGINE; state the engine after it, or leave the list out")
 	}

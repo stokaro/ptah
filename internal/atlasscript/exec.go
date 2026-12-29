@@ -63,6 +63,9 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 		return nil, fmt.Errorf(
 			"script %q is a %s script; only exec scripts run here", script.Name, script.Kind)
 	}
+	if err := validateRowCounts(script, opts); err != nil {
+		return nil, err
+	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -257,9 +260,7 @@ func runExecStep(
 
 	if step.ExpectRows != nil {
 		if outcome.Affected < 0 {
-			return ExecOutcome{}, fmt.Errorf(
-				"exec %q (%s:%d): expect_rows is %d, and this driver does not report a row count, so the assertion cannot be made",
-				step.Name, step.Range.Filename, step.Range.Start.Line, *step.ExpectRows)
+			return ExecOutcome{}, unreportedRowCount(step)
 		}
 		if outcome.Affected != int64(*step.ExpectRows) {
 			return ExecOutcome{}, fmt.Errorf(
@@ -309,4 +310,21 @@ func failedSteps(tx *sql.Tx, attempted []Step, opts RunOptions, cause error) err
 		return fmt.Errorf("%v. %s", cause, warning)
 	}
 	return fmt.Errorf("%w. %s", cause, warning)
+}
+
+func validateRowCounts(script Script, opts RunOptions) error {
+	if opts.RowCountsUnreported {
+		for _, step := range script.Steps {
+			if step.ExpectRows != nil {
+				return unreportedRowCount(step)
+			}
+		}
+	}
+	return nil
+}
+
+func unreportedRowCount(step Step) error {
+	return fmt.Errorf(
+		"exec %q (%s:%d): expect_rows is %d, and this driver does not report a row count, so the assertion cannot be made",
+		step.Name, step.Range.Filename, step.Range.Start.Line, *step.ExpectRows)
 }

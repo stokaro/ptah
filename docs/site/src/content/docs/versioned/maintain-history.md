@@ -476,13 +476,10 @@ Current version is 5 (2 set, 1 removed):
   - 6 (drop_legacy)
 ```
 
-Each line names the row by the identity the revision table holds, which is the
-string that finds it: an Atlas repeatable is `R` or `3R`, not the number beside
-it. The removals are listed in ascending order.
+Removals appear in ascending order by revision identity. An Atlas repeatable
+uses `R` or `3R` even when the file has a number beside it.
 
-`--version 0` names the state where no migration is applied. It removes every
-revision row and records none, and it says so instead of naming a version the
-migration directory has no file for:
+`--version 0` removes all revision rows and records none.
 
 ```text
 No migration is recorded as applied (2 removed):
@@ -491,30 +488,27 @@ No migration is recorded as applied (2 removed):
   - 2 (add_orders)
 ```
 
-That is what clears the row a rollback finished by hand leaves behind when the
-migration it reverted was the oldest one in the directory: `--force` would
-record that migration applied, which is the opposite outcome. A negative
-version is refused.
+Use zero after you manually revert the oldest migration. `--force` would
+mark it applied. Ptah refuses negative versions.
 
-This is a metadata-only operation for databases whose schema was changed
-outside the migration flow. It never runs or reverts migration SQL — the
-database schema itself is untouched. `--revision-format atlas` targets Atlas
-revision bookkeeping (`atlas_schema_revisions`) instead of Ptah's native
-table, and `--dry-run` validates the inputs without changing anything.
+This command changes metadata only. It never runs migration SQL.
+`--revision-format atlas` targets `atlas_schema_revisions`. Use `--dry-run`
+to validate inputs without writing.
 
-Rows that Ptah writes in Atlas revision mode preserve Atlas's filename
-description, empty successful error fields, checksum hash, and operator
-metadata. Missing rows created by this metadata-only operation store the write
-timestamp with zero duration; existing rows keep their timing metadata. A row
-that a failed migration left keeps its counts and its error as well. Its type
-says that it was set by hand, and Ptah reads such a row as applied.
+Atlas rows preserve the filename description, empty error fields on success,
+checksum and operator metadata. New rows record the write time and zero
+duration. Existing rows keep their timing, counts and errors. The manual
+revision type marks even a failed row as applied.
 
-When Ptah executes migration SQL, it instead stores the migration lifecycle
-start and full elapsed duration in nanoseconds. Atlas CE can read both forms,
-but exact dynamic timing equality is not claimed: Atlas CE v1.2.0 can persist
-a near-final timestamp and write-order-dependent duration. PostgreSQL-family
-revision tables use `TIMESTAMPTZ` for `executed_at`, matching Atlas-created
-tables.
+For migration SQL, Ptah records the start time and elapsed nanoseconds.
+Atlas CE reads both forms. Its v1.2.0 timing can differ with write order.
+PostgreSQL-family tables match Atlas's `TIMESTAMPTZ` for `executed_at`.
+
+On MySQL and MariaDB, Ptah sets `DEFAULT CURRENT_TIMESTAMP` for native
+`applied_at` and Atlas `executed_at`. A failed rollback then preserves the
+timestamp even with `explicit_defaults_for_timestamp` off. Ptah leaves
+existing columns intact. If `SHOW CREATE TABLE` shows an implicit `ON UPDATE`,
+change that column to `TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP`.
 
 ## Who owns the metadata tables
 

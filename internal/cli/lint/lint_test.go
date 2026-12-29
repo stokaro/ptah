@@ -1074,11 +1074,11 @@ func TestRunLint_InvalidFlagValuesExitCode2(t *testing.T) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "migrations directory testdata/does-not-exist")
 
-	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--config", "testdata/nope.yaml")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--lint-config", "testdata/nope.yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "lint config")
 
-	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--config", "testdata/invalid-dialect.yaml")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--lint-config", "testdata/invalid-dialect.yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, `unsupported lint dialect "oracle"`)
 

@@ -232,3 +232,58 @@ func fieldsByName(db *schemamodel.Database, structName string) map[string]schema
 	}
 	return fields
 }
+
+func TestReferencesResolveAfterTheLastDeclaration(t *testing.T) {
+	for _, row := range []struct{ name, doc, table, target string }{
+		{"forward", "Ref: posts.author > users.id\nTable users { id int [pk] }\nTable posts { author int }", "posts", "users(id)"},
+		{"both aliases", "Ref: P.author > U.id\nTable app.users as U { id int [pk] }\nTable posts as P { author int }", "posts", "app.users(id)"},
+		{"inline", "Table posts { author int [ref: > app.users.id, not null] }\nTable app.users { id int [pk] }", "posts", "app.users(id)"},
+		{"same schema", "Table app.posts { author int [ref: > users.id] }\nTable app.users { id int [pk] }", "app.posts", "app.users(id)"},
+		{"one to one", "Table posts { author int [unique, ref: - U.id] }\nTable users as U { id int [pk] }", "posts", "users(id)"},
+		{"reverse", "Table users { id int [pk, ref: < P.author] }\nTable posts as P { author int }", "posts", "users(id)"},
+		{"quoted", "Table users { id int [pk] }\nTable posts { author int [ref: \"> users.id\"] }", "posts", "users(id)"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := dbmlparse.Parse(row.doc, dbmlparse.Options{})
+			c.Assert(err, qt.IsNil)
+			refs := referencesByField(db)
+			c.Assert(refs, qt.DeepEquals, map[string]string{row.table + ".author": row.target})
+		})
+	}
+}
+
+func TestReferenceErrorsKeepTheirLocation(t *testing.T) {
+	for _, row := range []struct{ name, doc, want string }{
+		{"unknown column", "Ref: posts.missing > users.id\nTable users { id int }\nTable posts { author int }", `schema.dbml:1:6: .*posts.missing.*`},
+		{"many to many", "Table t {\n id int [ref: <> u.id]\n}", `schema.dbml:2:.*many-to-many.*`},
+		{"ambiguous alias", "Table t as U { id int }\nTable u2 as U { id int }", `schema.dbml:2:.*U.*`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := dbmlparse.Parse(row.doc, dbmlparse.Options{File: "schema.dbml"})
+			c.Assert(err, qt.ErrorMatches, row.want)
+		})
+	}
+}
+
+func TestSignedDefaultsAndHeaderColor(t *testing.T) {
+	c := qt.New(t)
+	db, err := dbmlparse.Parse("Table t [headercolor: #3498DB] {\n a int [default: -1]\n b decimal [default: -1.5, not null]\n}", dbmlparse.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Fields, qt.HasLen, 2)
+	c.Assert(db.Fields[0].DefaultSet, qt.IsTrue)
+	c.Assert(db.Fields[0].Default, qt.Equals, "-1")
+	c.Assert(db.Fields[1].Default, qt.Equals, "-1.5")
+	c.Assert(db.Fields[1].Nullable, qt.IsFalse)
+}
+
+func referencesByField(db *schemamodel.Database) map[string]string {
+	refs := make(map[string]string)
+	for _, field := range db.Fields {
+		if field.Foreign != "" {
+			refs[field.StructName+"."+field.Name] = field.Foreign
+		}
+	}
+	return refs
+}

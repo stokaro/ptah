@@ -214,6 +214,9 @@ func alternates() map[string][]any {
 		// A mode is one of three keywords, and INVOKER is refused on a
 		// materialized view.
 		"chschema.ViewSecurity.Mode": {"NONE"},
+		// Change the column to another valid type so the comparison reaches
+		// the decision about replacing the view.
+		"chschema.DesiredViewStorage.PlainColumns": {"`id` UInt32"},
 		// A key layout facet requires a valid keyword. Change NONCLUSTERED
 		// to CLUSTERED to measure an explicit layout change in both directions.
 		"mssqlkey.Clustering.Layout": {mssqlkey.Clustered},
@@ -423,6 +426,8 @@ var roundTripExemptions = []Unreached{
 	{Field: "chschema.GranularitySetting.State", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledGranularity},
 	{Field: "chschema.RoleSelection.All", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledRoleSelection},
 	{Field: "chschema.Setting.State", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptCoupledSetting},
+	{Field: "chschema.DesiredViewStorage.PlainColumns", Dialects: []string{"clickhouse"}, Directions: nil,
+		Reason: "the comparison reports both column lists and asks the operator to re-create the view because ClickHouse cannot change its column types in place"},
 	{Field: "chschema.DesiredViewStorage.ViewTarget", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetRequired},
 	{Field: "chschema.ViewTarget.Schema", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},
 	{Field: "chschema.ViewTarget.Table", Dialects: []string{"clickhouse"}, Directions: nil, Reason: exemptViewTargetMove},

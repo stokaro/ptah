@@ -279,3 +279,28 @@ func TestPlanningColumnRefusesMissingContextAndFacetScope(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanningSQLText(t *testing.T) {
+	t.Parallel()
+	c := qt.New(t)
+	d, request := plannedColumnRequest()
+	table := request.Tables[0]
+	table.Desired.Name, table.Current.Name = " C ", " C "
+	column := table.Desired.Columns[0]
+	column.Name, column.Type = " city", " STRUCT(\n\ta INTEGER,\n\tb VARCHAR) "
+	table.Current.Columns = []*protocol.ObservedColumn{{Name: " city"}}
+	step := request.CommonSteps[0].AddedColumn
+	step.Name, step.Type = " cost ", "DECIMAL(10,\n 2)"
+	data, err := proto.Marshal(request)
+	c.Assert(err, qt.IsNil)
+	wire := new(protocol.PlanFeaturesRequest)
+	c.Assert(proto.Unmarshal(data, wire), qt.IsNil)
+	c.Assert(provider.ValidatePlanningRequest(d, wire), qt.IsNil)
+	c.Assert(proto.Equal(wire, request), qt.IsTrue)
+	for _, bad := range []string{"\t ", "a\x00b", "\xff"} {
+		column.Type = bad
+		err := provider.ValidatePlanningRequest(d, request)
+		c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+		c.Assert(err, qt.ErrorMatches, `.*table " C ".*column " city".*`)
+	}
+}

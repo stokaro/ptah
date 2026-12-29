@@ -318,6 +318,9 @@ type Services struct {
 	// HashTemporaryNames reports that a name beginning with # names a
 	// temporary object.
 	HashTemporaryNames bool
+	// SetOptionLists reports that SET accepts several options with a
+	// shared ON or OFF, including IMPLICIT_TRANSACTIONS.
+	SetOptionLists bool
 	// AutocommitControl reports that SET autocommit controls the
 	// transaction.
 	AutocommitControl bool

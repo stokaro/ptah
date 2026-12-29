@@ -87,6 +87,9 @@ func hclProperty(claim hclext.Claim) (DesiredProperty, error) {
 	}
 	property := DesiredProperty{Comment: claim.Attributes["comment"].Text, Property: Property{Name: claim.Name, Schema: claim.Schema,
 		Table: table, Column: column, Value: claim.Attributes["value"].Text}}
+	if err := validatePropertyName(property.Name, property.Schema); err != nil {
+		return DesiredProperty{}, err
+	}
 	if err := ValidateDesired(&property); err != nil {
 		return DesiredProperty{}, err
 	}

@@ -32,7 +32,7 @@ import (
 // still carried one would plan sp_dropextendedproperty for a property the
 // operator declared.
 //
-// Three exclusions, and each is a row that would otherwise be described as
+// Each exclusion covers a row that would otherwise be described as
 // something Ptah manages when it is not.
 //
 //   - MS_Description, at every class. The reader already turns it into the
@@ -40,8 +40,9 @@ import (
 //     comparator and the property comparator plan the same change from two
 //     places, each unaware of the other.
 //   - a class 1 property whose major_id is not a table. sys.extended_properties
-//     addresses views, procedures, functions, indexes and types through the
-//     same class, and each takes a different @level1type in the statement that
+//     addresses views, procedures and functions through the same class.
+//     Indexes use class 7 and types use class 6. Each takes a different
+//     @level1type in the statement that
 //     writes it. The join to sys.tables is what restricts this to the level
 //     the renderer can write, rather than describing a property nothing could
 //     re-emit.

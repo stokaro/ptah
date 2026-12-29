@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 	"ptah.run/internal/viewcheck"
 	"ptah.run/internal/viewcolumns"
@@ -180,18 +181,10 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
-	roles, unused, err := r.readRoles(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read roles: %w", err)
+	if err := r.recordUserTypes(ctx, schema); err != nil {
+		return nil, fmt.Errorf("sqlserver: read user-defined types: %w", err)
 	}
-	schema.Roles = roles
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unused...)
-
-	if err := r.readPermissions(ctx, schema); err != nil {
-		return nil, err
-	}
-
-	if err := r.readRoleGraph(ctx, schema); err != nil {
+	if err := r.readRoleCatalog(ctx, schema); err != nil {
 		return nil, err
 	}
 
@@ -405,7 +398,7 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 		FROM sys.tables AS t
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
 		LEFT JOIN sys.extended_properties AS ep
-		  ON ep.major_id = t.object_id
+		  ON ep.class = 1 AND ep.major_id = t.object_id
 		 AND ep.minor_id = 0
 		 AND ep.name = 'MS_Description'
 		WHERE t.is_ms_shipped = 0
@@ -470,7 +463,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 				-- same name for both.
 				c.collation_name,
 				CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS NVARCHAR(128)),
-				typ.is_user_defined
+				CASE WHEN typ.is_user_defined = 1 THEN SCHEMA_NAME(typ.schema_id) END
 		FROM sys.columns AS c
 		JOIN sys.tables AS t ON t.object_id = c.object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -480,7 +473,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		LEFT JOIN sys.default_constraints AS dc
 		  ON dc.object_id = c.default_object_id
 		LEFT JOIN sys.extended_properties AS ep
-		  ON ep.major_id = c.object_id
+		  ON ep.class = 1 AND ep.major_id = c.object_id
 		 AND ep.minor_id = c.column_id
 		 AND ep.name = 'MS_Description'
 		WHERE t.is_ms_shipped = 0
@@ -494,6 +487,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 	defer rows.Close()
 
 	columns := make(map[catalogTableKey][]catalog.Column)
+	vectors := make(map[catalogObjectKey]int)
 	for rows.Next() {
 		var (
 			schemaName, tableName string
@@ -508,7 +502,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			generatedPersisted    sql.NullBool
 			comment               sql.NullString
 			collation             sql.NullString
-			userDefinedType       bool
+			typeSchema            sql.NullString
 			databaseCollation     sql.NullString
 			column                catalog.Column
 		)
@@ -532,20 +526,13 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 			&comment,
 			&collation,
 			&databaseCollation,
-			&userDefinedType,
+			&typeSchema,
 		); err != nil {
 			return nil, err
 		}
-		column.CollationReadOnly = collation.Valid && (generatedExpression.Valid || userDefinedType)
+		column.CollationReadOnly = collation.Valid && (generatedExpression.Valid || typeSchema.Valid)
 		recordColumnCollation(&column, collation.String, databaseCollation.String)
-		column.DataType = strings.ToUpper(typeName)
-		// The catalog answers with SQL Server's own type name, and the portable
-		// mapping uses some of those names for something else: a declared
-		// VARCHAR becomes NVARCHAR, which is two bytes per character rather
-		// than one. Marking it is what stops a description of this database
-		// from replaying as a Unicode column (stokaro/ptah#2147).
-		column.TypeIsDeclaredText = true
-		column.ColumnType = sqlServerColumnType(typeName, maxLength, precision, scale)
+		recordColumnType(&column, typeSchema, typeName, maxLength, precision, scale)
 		column.IsNullable = "NO"
 		if nullable {
 			column.IsNullable = "YES"
@@ -587,24 +574,20 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		// property that exists, which answers `Property cannot be added.
 		// Property already exists` (stokaro/ptah#2168).
 		column.Comment = comment.String
-		if maxLength > 0 && supportsCharacterLength(typeName) {
-			length := maxLength
-			if isUnicodeType(typeName) {
-				length /= 2
-			}
-			column.CharacterMaxLength = &length
-		}
-		if precision > 0 && supportsPrecision(typeName) {
-			p := precision
-			s := scale
-			column.NumericPrecision = &p
-			column.NumericScale = &s
-		}
+
 		key := catalogTableKey{schema: schemaName, table: tableName}
+		if column.DataType == "VECTOR" {
+			vectors[catalogObjectKey{table: key, name: column.Name}] = len(columns[key])
+		}
 		columns[key] = append(columns[key], column)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(vectors) > 0 {
+		if err := r.readVectorDimensions(ctx, columns, vectors); err != nil {
+			return nil, err
+		}
 	}
 	return columns, nil
 }
@@ -1966,4 +1949,116 @@ const userSchemaPredicate = "(s.schema_id = 1 OR s.schema_id BETWEEN 5 AND 16383
 
 func userSchemas(ctx context.Context, q dbreset.Querier) ([]string, error) {
 	return dbreset.QueryNames(ctx, q, "SELECT s.name FROM sys.schemas AS s WHERE "+userSchemaPredicate+" ORDER BY s.name")
+}
+
+// SQL Server releases without the vector type do not have these catalog
+// fields. Only query them if a column has the built-in type.
+func (r *Reader) readVectorDimensions(ctx context.Context, columns map[catalogTableKey][]catalog.Column, pending map[catalogObjectKey]int) error {
+	const query = `
+  SELECT s.name,t.name,c.name,c.vector_dimensions,c.vector_base_type
+  FROM sys.columns AS c
+  JOIN sys.tables AS t ON t.object_id=c.object_id
+  JOIN sys.schemas AS s ON s.schema_id=t.schema_id
+  WHERE c.vector_dimensions IS NOT NULL AND (` + schemaPredicatePlaceholder + `)`
+	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key catalogObjectKey
+		var dimensions, base int
+		if err := rows.Scan(&key.table.schema, &key.table.table, &key.name, &dimensions, &base); err != nil {
+			return err
+		}
+		index, ok := pending[key]
+		if !ok {
+			continue
+		}
+		var extra string
+		switch base {
+		case 0:
+		case 1:
+			extra = ", FLOAT16"
+		default:
+			return fmt.Errorf("%w: SQL Server VECTOR base type %d", ptaherr.ErrUnsupportedFeature, base)
+		}
+		columns[key.table][index].ColumnType = fmt.Sprintf("VECTOR(%d%s)", dimensions, extra)
+		delete(pending, key)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(pending) > 0 {
+		return fmt.Errorf("%w: missing dimensions for %d SQL Server VECTOR columns", ptaherr.ErrUnsupportedFeature, len(pending))
+	}
+	return nil
+}
+
+// An alias type is part of the column declaration but has no corresponding
+// CREATE TYPE in the export. Report unused types as well.
+func (r *Reader) recordUserTypes(ctx context.Context, schema *catalog.Database) error {
+	const query = `
+  SELECT s.name,typ.name
+  FROM sys.types AS typ
+  JOIN sys.schemas AS s ON s.schema_id=typ.schema_id
+  WHERE typ.is_user_defined=1 AND (` + schemaPredicatePlaceholder + `)
+  ORDER BY s.name,typ.name`
+	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var missing []catalog.UnmodeledObject
+	for rows.Next() {
+		var owner, name string
+		if err := rows.Scan(&owner, &name); err != nil {
+			return err
+		}
+		missing = append(missing, catalog.UnmodeledObject{
+			Kind: "type", Schema: r.outputSchema(owner), Name: name,
+			Reason: "Ptah keeps the type name on columns. Create the user-defined type separately before applying the exported schema.",
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, missing...)
+	return r.refuseSnapshotWithout(ctx, schema, missing)
+}
+
+// The catalog reports SQL Server types. A native VARCHAR must not pass
+// through the portable mapping to NVARCHAR, and an alias owns its length.
+func recordColumnType(column *catalog.Column, owner sql.NullString, name string, length, precision, scale int) {
+	column.TypeIsDeclaredText = true
+	if owner.Valid {
+		column.DataType = sqlident.BareOrQuoted(platform.SQLServer, owner.String) + "." + sqlident.BareOrQuoted(platform.SQLServer, name)
+		column.ColumnType = column.DataType
+		return
+	}
+	column.DataType = strings.ToUpper(name)
+	column.ColumnType = sqlServerColumnType(name, length, precision, scale)
+	if length > 0 && supportsCharacterLength(name) {
+		if isUnicodeType(name) {
+			length /= 2
+		}
+		column.CharacterMaxLength = &length
+	}
+	if precision > 0 && supportsPrecision(name) {
+		column.NumericPrecision = &precision
+		column.NumericScale = &scale
+	}
+}
+
+func (r *Reader) readRoleCatalog(ctx context.Context, schema *catalog.Database) error {
+	roles, unused, err := r.readRoles(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read roles: %w", err)
+	}
+	schema.Roles = roles
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unused...)
+	if err := r.readPermissions(ctx, schema); err != nil {
+		return err
+	}
+	return r.readRoleGraph(ctx, schema)
 }

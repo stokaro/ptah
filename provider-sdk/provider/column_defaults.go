@@ -60,7 +60,7 @@ func ValidateColumnDefaultsReply(description *protocol.Description, request *pro
 				return columnsError("a literal cannot invent an absent default")
 			}
 		case protocol.ColumnDefaultReceipt_EXPRESSION:
-			if !comparisonReason(input.Column.GetDefaultExpression()) || !comparisonReason(receipt.Value) {
+			if !validSQLText(input.Column.GetDefaultExpression()) || !validSQLText(receipt.Value) {
 				return columnsError("an expression requires nonempty input and output")
 			}
 		default:

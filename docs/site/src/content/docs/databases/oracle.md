@@ -124,7 +124,9 @@ way everywhere: a table declared `"customers"` and referenced bare in a
 foreign key or an index is refused, and the error names the quoted
 declaration. A CHECK, a DEFAULT or a virtual column names a quoted column
 quoted, as Oracle requires, such as `CHECK ("Status" IN ('a', 'b'))`; a bare
-`status` there is refused before the server sees it.
+`status` there is refused before the server sees it. A string such as
+`'status'` can share the column name. A date or timestamp literal and the
+type after `AS` in a cast can use those words too.
 
 A name read from the catalog is the stored spelling, and two spellings that
 differ only in case are two objects. A table created as `"orders"` is stored
@@ -151,6 +153,10 @@ both.
 
 The second drop carries `IF EXISTS` because the plan's existence guard compares
 names without case, so it cannot tell the two tables apart.
+
+Oracle roles cannot declare `REPLICATION` or `NOINHERIT`. Ptah refuses
+`replication="true"` and `inherit="false"`. It also refuses plans that
+would need `ALTER ROLE` to set these attributes.
 
 Role names follow the same rule. A declared `CREATE ROLE reader` is the role
 Oracle stores as `READER`, so the next plan finds it and creates nothing, and
@@ -204,7 +210,16 @@ MONTH`. A lower size on a column with a row is refused by the server with `ORA-3
 for a date or an interval and `ORA-01440` for a number, so the plan rated destructive
 stops there and every value stays. A change of type needs an empty column too
 (`ORA-01439`), so `BINARY_DOUBLE` declared `BINARY_FLOAT` is rated destructive, and it
-stops the same way with a row in place. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
+stops the same way with a row in place.
+
+A `BINARY(n)` or `VARBINARY(n)` column up to 2000 bytes renders as `RAW(n)`
+so it can hold a key. Longer or unsized declarations use `BLOB`. Ptah
+refuses to change `BLOB` to `RAW` in place (`ORA-22859`). Declare `BLOB`
+explicitly to keep the column, or copy its values into a new column.
+`TINYINT` maps to `NUMBER(3)`. `SERIAL4` and `SERIAL8` follow `SERIAL`
+and `BIGSERIAL`. `TIMESTAMP WITHOUT TIME ZONE` maps to `TIMESTAMP`.
+
+`RAW`
 is compared by its bytes, and a lower length runs if the row fits. See
 [how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
 
@@ -589,6 +604,12 @@ to case and types in the spelling the catalog reports, so `NUMERIC(5,2)` and
 `TIMESTAMP(6)` agree. One whose attributes changed is replaced with the same statement,
 which Oracle refuses with `ORA-02303` while a column uses the type.
 
+Columns and attributes keep a foreign type's schema, quoted mixed-case
+names and `REF`. Types in the same schema and `XMLTYPE` read without an
+owner. On a domain or attribute, `CHARACTER VARYING` agrees with `VARCHAR2`,
+`DEC` with `NUMBER` at the same precision and scale, and `BOOL` with
+`BOOLEAN`. A catalog `VECTOR` without dimensions agrees with `VECTOR(3)`.
+
 Object attribute reads preserve `DECIMAL` precision and scale, including a
 negative scale. An unconstrained `FLOAT` remains `FLOAT`. A `TIMESTAMP` keeps
 its fractional precision, an `INTERVAL` its two precisions, and a `VARCHAR2` or
@@ -626,8 +647,10 @@ writes `CREATE SYNONYM`, reads the schema's own synonyms back from
 records the target's owner even when the statement left it out, so a declared
 `orders` and a stored `APP.ORDERS` are one target for a connection whose schema
 is `APP`. A synonym through a database link is left as it is: a declaration has
-no place for the link, so it is neither dropped nor declared again. Public
-synonyms belong to `PUBLIC` and are not read.
+no place for the link. If a declaration names that synonym, comparison
+reports why it cannot decide the change. Every schema source must name a
+local object or `schema.object`. A quoted object name may contain `@`.
+Public synonyms belong to `PUBLIC` and are outside the read.
 
 The name and the target of a synonym follow the naming rule of tables. `CREATE
 SYNONYM "aL" FOR "mixedCase"` declares the alias stored as `aL` for the object
@@ -891,6 +914,11 @@ directive in the header, before `IS` or `AS`, is refused and the error names
 it: the compilation flags choose which header the server creates, so the file
 cannot state one. A directive inside the body is kept as body text.
 
+Ptah takes argument and return types from `ALL_SOURCE` where it can read
+the header. This keeps `NOCOPY`, PL/SQL names such as `INTEGER` and
+`PLS_INTEGER`, and references such as `users.name%TYPE` and `users%ROWTYPE`.
+If the source does not supply a type, Ptah uses `ALL_ARGUMENTS`.
+
 A parameter or a result may be a user-defined type, such as a nested table, a
 varray or an object type. The read names it as a declaration writes it:
 `rv_nums` for a type of the schema read, `pk.tt` for a type declared in a
@@ -960,7 +988,10 @@ point, such as `END BEFORE STATEMENT`. A call spec, such as `FUNCTION f RETURN
 NUMBER AS LANGUAGE JAVA NAME '...'`, holds no block and ends at its own
 semicolon, standalone or inside a package body. The `EDITIONABLE` and
 `NONEDITIONABLE` that `DBMS_METADATA.GET_DDL` writes after `CREATE OR REPLACE`
-are read past, so the text it returns for one unit applies as it comes.
+do not change where a migration statement ends. In a desired schema, Ptah
+accepts `EDITIONABLE` on a function, procedure or trigger. It refuses
+`NONEDITIONABLE` and `IF NOT EXISTS` on those declarations because it cannot
+represent their effects.
 
 `FUNCTION` and `PROCEDURE` start a subprogram only as the first word of a
 declaration in a declaration section, after modifiers such as `MEMBER` or
@@ -1234,6 +1265,10 @@ is revoked from a role the schema creates, as on a table, and `ptah db read`
 prints one as `GRANT EXECUTE ON FN_DOUBLE TO READER;`. Measured on 21.3
 and 23.26.
 
+A grant on an object type, such as `GRANT EXECUTE ON addr TO reader`,
+compares like one on a table. Ptah leaves grants on types it cannot describe
+in place. Examples include collections and types with methods.
+
 A SQL schema file may grant a privilege on a package it does not create, as
 `GRANT EXECUTE ON pkg TO READER`. The read finds the grant, so the next plan
 is empty. A privilege on a package that the schema does not grant is left in
@@ -1493,7 +1528,7 @@ creates the object without it.
 | Sequence | `ORDER`, `SESSION`, `SCALE`, `KEEP` |
 | View | the column names, where they cannot be written into its query |
 | Materialized view | `BUILD`, `REFRESH`, `ENABLE QUERY REWRITE`, `FOR UPDATE`, `ON PREBUILT TABLE` |
-| Function or procedure | `NOCOPY`, each header clause but `AUTHID` and `DETERMINISTIC`, and a default value of a parameter that the text does not say |
+| Function or procedure | each header clause but `AUTHID` and `DETERMINISTIC`, and a default value of a parameter that the text does not say |
 
 `schema compare` lists them on standard output, and every other command that
 reads the database prints one warning:

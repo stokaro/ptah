@@ -129,7 +129,7 @@ script "exec" "purge" {
 
 // A driver whose row count is not a measurement -- ydb-go-sdk on YDB -- leaves
 // expect_rows nothing to be judged against, so the assertion is refused and the
-// script rolls back, even where the number the driver gives would match. The
+// script never starts, even where the number the driver gives would match. The
 // SQLite driver here counts honestly; the option is what says it does not.
 func TestRunExec_AnUnreportedRowCountRefusesExpectRows(t *testing.T) {
 	c := qt.New(t)
@@ -354,4 +354,19 @@ func TestRunExecNamesPossibleSurvivors(t *testing.T) {
 			c.Assert(report.String(), qt.Not(qt.Contains), "unreached")
 		})
 	}
+}
+
+func TestRunExec_UnreportedRowCountRefusesBeforeFirstStatement(t *testing.T) {
+	c := qt.New(t)
+	scripts := parse(c, `
+script "exec" "copy" {
+ exec "first" { sql = "INSERT INTO absent SELECT 1" }
+ exec "second" {
+ sql = "DELETE FROM users"
+ expect_rows = 0
+ }
+}
+`)
+	_, err := atlasscript.RunExec(t.Context(), seeded(c), scripts[0], atlasscript.RunOptions{RowCountsUnreported: true})
+	c.Assert(err, qt.ErrorMatches, `.*expect_rows is 0, and this driver does not report.*`)
 }

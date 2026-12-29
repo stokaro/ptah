@@ -74,6 +74,9 @@ writes the apply log in the schema that holds the revision table. If there is
 no revision table on the path, it uses the schema of an existing apply log
 or starts the log in the current schema. Both entries use the same schema.
 
+Ptah escapes invalid UTF-8 in the error and the failed statement. Each
+invalid byte appears as `\xNN` with its hexadecimal value.
+
 ## Naming the run
 
 `--actor` names the run, as it does for `ptah migrations up`. It is unverified:

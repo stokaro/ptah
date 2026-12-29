@@ -467,3 +467,20 @@ func TestColumns_AFunctionAliasIsTheFunction(t *testing.T) {
 		})
 	}
 }
+
+func TestColumns_QuoteCharacters(t *testing.T) {
+	for _, dialect := range []string{platform.Postgres, platform.MySQL} {
+		for _, test := range []struct{ name, desired, held string }{
+			{"double quotes", "'hi'", `'"hi"'`},
+			{"single quotes", "'''hi'''", "'hi'"},
+			{"one quote", "''", `'"'`},
+		} {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				field := schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Default: test.desired}
+				column := catalog.Column{Name: "c", ColumnType: field.Type, DataType: field.Type, IsNullable: "YES", ColumnDefault: new(test.held)}
+				c.Assert(compare.ColumnsWithDialect(field, column, dialect).Changes, qt.HasLen, 1)
+			})
+		}
+	}
+}

@@ -7,8 +7,8 @@ import (
 )
 
 func validateDeclaredColumn(column *protocol.DeclaredColumn) error {
-	if !comparisonReason(column.GetName()) || !comparisonReason(column.GetType()) {
-		return fmt.Errorf("%w: declared planning column requires name and type", ErrProtocol)
+	if !validSQLText(column.GetName()) || !validSQLText(column.GetType()) {
+		return fmt.Errorf("%w: column %q requires a valid name and type", ErrProtocol, column.GetName())
 	}
 	return nil
 }
@@ -17,7 +17,7 @@ func validateDeclaredTable(table *protocol.DeclaredTable) error {
 	names := make([]string, 0, len(table.GetColumns()))
 	for _, column := range table.GetColumns() {
 		if err := validateDeclaredColumn(column); err != nil {
-			return err
+			return fmt.Errorf("table %q: %w", table.GetName(), err)
 		}
 		names = append(names, column.GetName())
 	}
@@ -38,7 +38,7 @@ func validateDeclaredTable(table *protocol.DeclaredTable) error {
 		}
 	}
 	for _, value := range table.GetIndexes() {
-		if value == nil || !comparisonReason(value.GetName()) {
+		if value == nil || !validSQLText(value.GetName()) {
 			return fmt.Errorf("%w: invalid declared planning index", ErrProtocol)
 		}
 		if err := validateComparisonIdentities(value.GetRequires()); err != nil {
@@ -46,7 +46,7 @@ func validateDeclaredTable(table *protocol.DeclaredTable) error {
 		}
 	}
 	for _, value := range table.GetEnums() {
-		if value == nil || !comparisonReason(value.GetName()) {
+		if value == nil || !validSQLText(value.GetName()) {
 			return fmt.Errorf("%w: invalid declared planning enum", ErrProtocol)
 		}
 	}
@@ -56,8 +56,8 @@ func validateDeclaredTable(table *protocol.DeclaredTable) error {
 func validateObservedTable(table *protocol.ObservedTable) error {
 	names := make([]string, 0, len(table.GetColumns()))
 	for _, column := range table.GetColumns() {
-		if column == nil || !comparisonReason(column.GetName()) {
-			return fmt.Errorf("%w: invalid observed planning column", ErrProtocol)
+		if column == nil || !validSQLText(column.GetName()) {
+			return fmt.Errorf("%w: table %q has an invalid observed column %q", ErrProtocol, table.GetName(), column.GetName())
 		}
 		names = append(names, column.GetName())
 	}
@@ -73,7 +73,7 @@ func validateObservedTable(table *protocol.ObservedTable) error {
 		}
 	}
 	for _, value := range table.GetIndexes() {
-		if value == nil || !comparisonReason(value.GetName()) {
+		if value == nil || !validSQLText(value.GetName()) {
 			return fmt.Errorf("%w: invalid observed planning index", ErrProtocol)
 		}
 		if err := validateComparisonIdentities(value.GetRequires()); err != nil {

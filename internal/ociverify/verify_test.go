@@ -178,3 +178,37 @@ func TestRefuseOtherBundleContent(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyFollowsTheInspectedDigestWhenATagMoves(t *testing.T) {
+	c := qt.New(t)
+	registry := ociregistrytest.Start(c, "team/app")
+	registry.EnableIndex()
+	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true})
+	c.Assert(err, qt.IsNil)
+	ref := registry.Reference("prod")
+	next := registry.Reference("next")
+	files := fstest.MapFS{"a.sql": &fstest.MapFile{Data: []byte("SELECT 1")}}
+	options := ociartifact.PushOptions{ArtifactType: ociartifact.LintArtifactType}
+	first, err := client.Push(c.Context(), ref, files, options)
+	c.Assert(err, qt.IsNil)
+	files["a.sql"].Data = []byte("SELECT 2")
+	second, err := client.Push(c.Context(), next, files, options)
+	c.Assert(err, qt.IsNil)
+	c.Assert(first.Descriptor.Digest, qt.Not(qt.Equals), second.Descriptor.Digest)
+	_, err = client.Attach(c.Context(), next, files, ociartifact.AttachmentOptions{
+		ArtifactType: "application/vnd.cncf.notary.signature",
+	})
+	c.Assert(err, qt.IsNil)
+	registry.MoveAfterRead("prod", second.Descriptor.Digest)
+	policy := ociverify.Policy{Version: 1, RequireSignature: true}
+	report, err := ociverify.Verify(c.Context(), client, ref, policy)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Digest, qt.Equals, first.Descriptor.Digest.String())
+	c.Assert(report.Err(), qt.ErrorMatches, "(?s).*require_signature: no referrers found.*")
+	c.Assert(report.Satisfied, qt.HasLen, 0)
+
+	report, err = ociverify.Verify(c.Context(), client, ref, policy)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Digest, qt.Equals, second.Descriptor.Digest.String())
+	c.Assert(report.Err(), qt.IsNil)
+}

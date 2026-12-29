@@ -346,11 +346,11 @@ or `PTAH_INCLUDE`, replaces the list:
 
 | Command | With `env.include` |
 | --- | --- |
-| `ptah-compat schema apply`, `diff`, `inspect` and `clean` | the default for `--include` |
-| `ptah` `schema apply`, `diff`, `inspect`, `compare`, `drift`, and `migrations generate` and `plan` | the default for `--include` |
+| `ptah-compat schema apply`, `plan`, `diff`, `inspect` and `clean` | the default for `--include` |
+| `ptah` `schema apply`, `plan`, `diff`, `inspect`, `compare`, `drift`, and `migrations generate` and `plan` | the default for `--include` |
 | `ptah-compat migrate diff` | the selection; `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it |
 | `migrate apply` drift check, `migrations up --check-drift`, `migrations drift`, `schema serve` | narrows the comparison |
-| `schema plan`, `schema apply --plan`, `migrations down --plan` | refused before anything is planned |
+| `schema apply --plan`, `migrations down --plan` | refused before anything is planned |
 
 An object the list does not select is not compared, created or dropped. A
 selection that matches nothing on either side, a child selector such as

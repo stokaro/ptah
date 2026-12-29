@@ -38,7 +38,7 @@ plus the flag translation rules are on the
 | `ptah-compat migrate diff` | Replays local migrations on `--dev-url`, diffs them against the desired state, and writes the selected layout with `atlas.sum` updated atomically. |
 | `ptah-compat migrate import` | Imports local `file://` migration directories from Atlas-supported formats into a separate Atlas single-file directory. |
 | `ptah-compat migrate checkpoint [name]` | Forwards to `ptah migrations checkpoint`; writes a cumulative-schema checkpoint, Atlas single-file format by default or the ptah pair under `--dir-format ptah`. |
-| `ptah-compat migrate test [paths]` | Forwards to `ptah migrations test` with Ptah-native YAML test cases. |
+| `ptah-compat migrate test [paths]` | Runs YAML and Atlas `.test.hcl` cases from files or directories through `ptah migrations test`. |
 | `ptah-compat migrate edit {name \| version}` | Forwards to `ptah migrations edit` and rewrites the directory checksum. |
 | `ptah-compat migrate rebase {name \| version}` | Forwards to `ptah migrations rebase`; one migration per run. |
 | `ptah-compat migrate rm {name \| version}` | Forwards to `ptah migrations rm` and rewrites the directory checksum. |
@@ -789,6 +789,12 @@ and exits `0` under `--skip-lock` in the same state. It cannot be combined with
 advisory-lock semantics — SQLite, ClickHouse, and CockroachDB — an
 explicit `--lock-name` prints a note on stderr naming the lock that was not
 acquired.
+
+For MySQL online DDL, `ptah-compat migrate apply` rejects a selected migration
+that names an `atlas:executor` or requests a tool with `+ptah online_ddl_tool`.
+It stops before running the first migration, even if the environment lists
+no executor. Use the native `ptah migrations up` command with the Ptah
+directive to run gh-ost or pt-online-schema-change.
 
 Atlas migration files may override global `file` or `none` with a leading
 header. A blank line after the header is accepted but not required:

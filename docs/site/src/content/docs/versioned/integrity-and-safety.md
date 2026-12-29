@@ -916,6 +916,10 @@ engine:
   evaluated again right before the statement without one, and the run warns
   for each table and says why.
 
+If the locked read fails, Ptah reports the database error. Only a completed
+second read that fails the assertion reports a value written since the
+migration started.
+
 The same warning covers a check whose name does not read as `table.column`, a
 body in which no statement reads as the conversion, a statement an interceptor
 runs, and a body that opens its own transaction. A failure of the second

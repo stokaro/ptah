@@ -15,9 +15,8 @@ import (
 	"ptah.run/dialect/clickhouse/internal/chsql"
 )
 
-// ViewStorageService compares where the materialized views both sides hold
-// keep their rows: in the table a TO clause names, or in an inner table of
-// their own with the storage the view states. A view that carries no value has
+// ViewStorageService compares a plain view's column types and where
+// materialized views keep their rows. A materialized view without a value has
 // [chschema.DefaultInnerStorage].
 //
 // A view either side could not describe is undecided, with the reason that
@@ -65,9 +64,9 @@ func (ViewStorageService) CompareFacets(ctx context.Context, request schemaext.F
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		if owner.Subject.Kind != objectidentity.KindMatView || owner.Subject.Name.Empty() ||
+		if owner.Subject.Kind != objectidentity.KindMatView && owner.Subject.Kind != objectidentity.KindView || owner.Subject.Name.Empty() ||
 			seen[owner.Subject.Key()] || (!owner.Desired && !owner.Current) {
-			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse materialized view owner", schemaext.ErrInvalidValue)
+			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse view owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
 		if !owner.Desired || !owner.Current || !request.Includes(chschema.ViewStorageKind, owner.Subject) {
@@ -106,6 +105,13 @@ func compareViewStorage(request schemaext.FacetComparisonRequest, subject object
 		if err := chschema.ValidateObservedViewStorage(current); err != nil {
 			return err
 		}
+	}
+	plain := subject.Kind == objectidentity.KindView
+	if declared && (desired.PlainColumns != "") != plain || held && current.IsPlainView() != plain {
+		return fmt.Errorf("%w: ClickHouse view storage does not match the view kind", schemaext.ErrInvalidValue)
+	}
+	if plain {
+		return comparePlainColumns(request, subject, result, desired, current)
 	}
 	if !declared && request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete {
 		return adoptViewStorage(result, subject, current)
@@ -229,4 +235,28 @@ func undescribed(request schemaext.FacetComparisonRequest, kind schemaext.Kind, 
 		}
 	}
 	return schemaext.UndecidedChange{}, false
+}
+
+func comparePlainColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult, desired *chschema.DesiredViewStorage, current *chschema.ObservedViewStorage) error {
+	var want, held string
+	switch {
+	case desired != nil:
+		want = desired.PlainColumns
+	case current == nil || current.PlainColumns == "":
+		// The query supplies the stored types, so leaving them implicit is safe.
+		return nil
+	case request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete:
+		return adoptViewStorage(result, subject, current)
+	}
+	if current != nil {
+		held = cmp.Or(current.PlainColumns, current.StoredColumns)
+	}
+	if want == held || chsql.SameColumnList(want, held) {
+		return nil
+	}
+	result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
+		Kind: chschema.ViewStorageKind, Subject: subject,
+		Reason: fmt.Sprintf("the database holds view columns %q and the source states %q. ClickHouse view columns cannot be changed in place. Re-create the view with the required types", held, want),
+	})
+	return nil
 }

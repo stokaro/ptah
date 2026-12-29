@@ -34,12 +34,15 @@ func ValidateMaterializedViewFacets(facets schemaext.Facets) error {
 }
 
 // ValidateViewFacets is [ValidateMaterializedViewFacets] for a plain view, of
-// which this renderer consumes one value: whose rights the view runs with.
+// which this renderer consumes a typed column list and a security clause.
 func ValidateViewFacets(facets schemaext.Facets) error {
 	for _, kind := range facets.Kinds() {
-		if kind != chschema.ViewSecurityKind {
+		if kind != chschema.ViewSecurityKind && kind != chschema.ViewStorageKind {
 			return fmt.Errorf("%w: ClickHouse view facet %q is not supported", ptaherr.ErrUnsupportedFeature, kind)
 		}
+	}
+	if _, err := plainViewColumns(facets); err != nil {
+		return err
 	}
 	_, err := declaredViewSecurity(facets)
 	return err
@@ -90,6 +93,9 @@ func declaredViewStorage(facets schemaext.Facets) (*chschema.DesiredViewStorage,
 	value, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](facets, chschema.ViewStorageKind)
 	if err != nil || value == nil {
 		return nil, err
+	}
+	if value.PlainColumns != "" {
+		return nil, fmt.Errorf("%w: a ClickHouse materialized view needs storage for its column list", ptaherr.ErrUnsupportedFeature)
 	}
 	if err := chschema.ValidateDesiredViewStorage(value); err != nil {
 		return nil, err
@@ -155,4 +161,18 @@ func declaredRefresh(facets schemaext.Facets) (*chschema.DesiredRefresh, error) 
 		return nil, err
 	}
 	return value, nil
+}
+
+func plainViewColumns(facets schemaext.Facets) (string, error) {
+	value, _, err := schemaext.FacetAs[*chschema.DesiredViewStorage](facets, chschema.ViewStorageKind)
+	if err != nil || value == nil {
+		return "", err
+	}
+	if err := chschema.ValidateDesiredViewStorage(value); err != nil {
+		return "", err
+	}
+	if value.PlainColumns == "" {
+		return "", fmt.Errorf("%w: a plain ClickHouse view cannot store rows", ptaherr.ErrUnsupportedFeature)
+	}
+	return "(" + value.PlainColumns + ") ", nil
 }

@@ -39,7 +39,10 @@ func TestSchemaApplyViewWithARewrittenExpressionConvergesE2E(t *testing.T) {
 			scratch := newMySQLFamilyScratch(c, engine.admin)
 			name, target := scratch.database(c, "view_expression")
 			schema := filepath.Join(c.TempDir(), "schema.sql")
-			c.Assert(os.WriteFile(schema, []byte(mysqlViewExpressionTables+`CREATE SQL SECURITY INVOKER VIEW n1 AS SELECT id, ABS(-3) AS b, -a AS x, 1 - -3 AS m FROM t;
+			c.Assert(os.WriteFile(schema, []byte(mysqlViewExpressionTables+`CREATE TABLE reports (id int PRIMARY KEY, date date, year int, day int);
+CREATE SQL SECURITY INVOKER VIEW report_dates AS SELECT r.id, date, day FROM reports r WHERE year=2 ORDER BY date;
+CREATE SQL SECURITY INVOKER VIEW arithmetic AS SELECT id+1 AS m, id*a AS n FROM t WHERE id>=1 AND a<3;
+CREATE SQL SECURITY INVOKER VIEW n1 AS SELECT id, ABS(-3) AS b, -a AS x, 1 - -3 AS m FROM t;
 CREATE SQL SECURITY INVOKER VIEW n2 AS SELECT id FROM t WHERE a > -3;
 CREATE SQL SECURITY INVOKER VIEW d1 AS SELECT d.c FROM (SELECT 4) AS d (c);
 CREATE SQL SECURITY INVOKER VIEW d2 AS SELECT d.c, d.e FROM (SELECT 1 + 2, 'x') d (c, e);

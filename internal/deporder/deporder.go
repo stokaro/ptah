@@ -756,6 +756,7 @@ func newViewLikeGraph(objects []ViewLike, dialect string, scope orderScope) view
 		// routine anywhere an expression can. A routine's body writes
 		// relations in more places than a query reads them. Both are read
 		// whole.
+		scan := scanViewBody(object.Body, dialect)
 		var reads *relationReads
 		if !object.Routine {
 			read := relationsReadBy(object.Body, dialect)
@@ -767,7 +768,7 @@ func newViewLikeGraph(objects []ViewLike, dialect string, scope orderScope) view
 				scoped = nil
 			}
 			if candidateName == object.Name ||
-				!referencesViewLikeIdentifier(object.Body, candidateName, dialect, scope, bareNameCounts, scoped) {
+				!scan.references(candidateName, dialect, scope, bareNameCounts, scoped) {
 				continue
 			}
 			graph.reads[id] = append(graph.reads[id], candidateIDs...)
@@ -840,6 +841,20 @@ func viewLikeBareNameCounts(idsByName map[string][]string) map[string]int {
 	return counts
 }
 
+// A body can be compared with every other object. Reuse its token masks
+// and identifiers across all those comparisons.
+type viewBody struct {
+	text  string
+	masks sqlMasks
+	names []dottedName
+}
+
+func scanViewBody(body, dialect string) *viewBody {
+	text := strings.ToLower(body)
+	masks := sqlMasksForDialect(text, dialect)
+	return &viewBody{text: text, masks: masks, names: dottedNames(text, masks)}
+}
+
 // referencesViewLikeIdentifier is the creation order's test of whether body
 // reads the object called name.
 //
@@ -866,82 +881,45 @@ func referencesViewLikeIdentifier(
 	bareNameCounts map[string]int,
 	reads *relationReads,
 ) bool {
-	if dialect == "" {
-		return ReferencesIdentifier(body, name)
-	}
+	return scanViewBody(body, dialect).references(name, dialect, scope, bareNameCounts, reads)
+}
 
+func (b *viewBody) references(name, dialect string, scope orderScope, bareNameCounts map[string]int, reads *relationReads) bool {
 	ref, ok := tableref.Parse(name)
 	if !ok {
-		return ReferencesIdentifier(body, name)
+		return false
+	}
+	if dialect == "" {
+		return namesRead(b.names, ref, sessionResolution(identifier.Semantics{}))
 	}
 	var positions []bool
-	names := func() []dottedName { return codeNames(body, dialect) }
+	names := b.names
 	if reads != nil {
 		positions = reads.positions
-		names = func() []dottedName { return reads.names }
+		names = reads.names
 	}
-	if ref.Qualified && referencesIdentifierSpellings(body, []string{
-		name,
-		tableref.Canonical(ref.Schema, ref.Name),
-		sqlident.Qualified(dialect, ref.Schema, ref.Name),
-	}, dialect, positions) {
+	if namesRead(names, ref, scope.resolution()) {
 		return true
 	}
-	if !ref.Qualified && referencesIdentifierSpellings(body, []string{
-		name,
-		tableref.Canonical("", ref.Name),
-		sqlident.Quote(dialect, ref.Name),
-	}, dialect, positions) {
+	if b.matches(name, positions, hasStandaloneIdentifierBoundaries) ||
+		b.matches(tableref.Canonical(ref.Schema, ref.Name), positions, hasStandaloneIdentifierBoundaries) ||
+		b.matches(sqlident.Qualified(dialect, ref.Schema, ref.Name), positions, hasStandaloneIdentifierBoundaries) {
 		return true
 	}
-	if namesRead(names(), ref, scope.resolution()) {
-		return true
-	}
-
 	if bareNameCounts[strings.ToLower(ref.Name)] != 1 {
 		return false
 	}
-	return referencesUnqualifiedIdentifier(body, ref.Name, dialect, positions)
+	return b.matches(ref.Name, positions, hasUnquotedIdentifierBoundaries) ||
+		b.matches(tableref.Canonical("", ref.Name), positions, hasStandaloneIdentifierBoundaries) ||
+		b.matches(sqlident.Quote(dialect, ref.Name), positions, hasStandaloneIdentifierBoundaries)
 }
 
-// The spelling tests below take positions, the bytes of the lowered body a
-// match may start at, or nil for any byte.
-
-func referencesIdentifierSpellings(body string, spellings []string, dialect string, positions []bool) bool {
-	for _, spelling := range spellings {
-		if referencesIdentifierSpelling(body, spelling, dialect, positions) {
-			return true
-		}
-	}
-	return false
-}
-
-func referencesUnqualifiedIdentifier(body, name, dialect string, positions []bool) bool {
-	return referencesUnquotedIdentifierSpelling(body, name, dialect, positions) ||
-		referencesIdentifierSpelling(body, tableref.Canonical("", name), dialect, positions) ||
-		referencesIdentifierSpelling(body, sqlident.Quote(dialect, name), dialect, positions)
-}
-
-func referencesIdentifierSpelling(body, spelling, dialect string, positions []bool) bool {
-	return referencesIdentifierSpellingWithBoundary(body, spelling, dialect, positions, hasStandaloneIdentifierBoundaries)
-}
-
-func referencesUnquotedIdentifierSpelling(body, spelling, dialect string, positions []bool) bool {
-	return referencesIdentifierSpellingWithBoundary(body, spelling, dialect, positions, hasUnquotedIdentifierBoundaries)
-}
-
-func referencesIdentifierSpellingWithBoundary(
-	body, spelling, dialect string,
-	positions []bool,
-	hasBoundaries func(string, int, int) bool,
-) bool {
-	body = strings.ToLower(body)
+func (b *viewBody) matches(spelling string, positions []bool, hasBoundaries func(string, int, int) bool) bool {
+	body, masks := b.text, b.masks
 	spelling = strings.ToLower(strings.TrimSpace(spelling))
-	if body == "" || spelling == "" {
+	if spelling == "" {
 		return false
 	}
-
-	masks := sqlMasksForDialect(body, dialect)
 	for start := 0; start < len(body); {
 		index := strings.Index(body[start:], spelling)
 		if index < 0 {
@@ -950,8 +928,7 @@ func referencesIdentifierSpellingWithBoundary(
 		index += start
 		end := index + len(spelling)
 		if (positions == nil || index < len(positions) && positions[index]) &&
-			spanIsCode(masks.code, index, end) &&
-			hasBoundaries(body, index, end) &&
+			spanIsCode(masks.code, index, end) && hasBoundaries(body, index, end) &&
 			spanMatchesIdentifierQuoting(body, spelling, masks, index, end) {
 			return true
 		}

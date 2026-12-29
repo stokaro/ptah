@@ -126,6 +126,15 @@ func (p bodyParser) classifyStatement(startIdx int) kind {
 		return kindRaw
 	}
 	switch keyword := strings.ToUpper(p.tokens[startIdx].Value); keyword {
+	case "SELECT":
+		// SELECT INTO creates and fills a table. Pass the SQL to the
+		// consumer so it can resolve the write or report it as unknown.
+		for _, token := range p.tokens[startIdx+1:] {
+			if token.MatchIdentifierValue("into") {
+				return kindRaw
+			}
+		}
+		return kindSelect
 	case "BEGIN":
 		return p.classifyBegin(startIdx)
 	case "EXEC", "EXECUTE":
@@ -144,7 +153,6 @@ func (p bodyParser) classifyStatement(startIdx int) kind {
 var kindsByKeyword = map[string]kind{
 	"DECLARE": kindDeclaration,
 	"RETURN":  kindReturn,
-	"SELECT":  kindSelect,
 	"INSERT":  kindInsert,
 	"SET":     kindAssignment,
 }

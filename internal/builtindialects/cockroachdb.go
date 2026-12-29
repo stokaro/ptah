@@ -58,6 +58,7 @@ func cockroachDB() descriptor.Dialect {
 				Scheme: "dotted",
 				Floor:  "CockroachDB23",
 				Steps: []descriptor.VersionStep{
+					{Min: "24.3", Preset: "CockroachDB243"},
 					{Min: "25", Preset: "CockroachDB25"},
 					{Min: capabilityline.CockroachDB26, Preset: "CockroachDB26"},
 					{Min: capabilityline.CockroachDB263, Preset: "CockroachDB263"},
@@ -126,6 +127,7 @@ func cockroachDB() descriptor.Dialect {
 
 		// Cleanup: what a development database cleanup reads.
 		Cleanup: descriptor.Cleanup{
+			QualifiedDrops:    true,
 			ForeignKeys:       true,
 			Views:             true,
 			MaterializedViews: true,
@@ -309,6 +311,8 @@ func cockroachDB() descriptor.Dialect {
 		// INDEX table@index changes. A DO block that writes no LANGUAGE is
 		// read as PL/pgSQL.
 		Grammar: descriptor.Grammar{
+			ReferencesPrimaryKey: true,
+			AlterTableIfExists:   true,
 			Columns: descriptor.ColumnGrammar{
 				RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 				CurrentTimeKeywords:  true,

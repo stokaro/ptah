@@ -83,7 +83,10 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 		wanted, held := desired[key], current[key]
 		declared, observed := wanted.value, held.value
 		switch {
-		case observed == nil && unreadable[key]:
+		case observed == nil && unreadable[key].State == schemaext.Unrepresentable:
+			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
+				Kind: Kind, Subject: wanted.ref, Reason: unreadable[key].Reason,
+			})
 			// Nobody read the value, so "differs" is not a fact this comparison
 			// has, and an add would fail on the property the database holds.
 		case observed == nil:
@@ -128,14 +131,14 @@ func record(subject objectidentity.ID, before *ObservedProperty, after *DesiredP
 // value of, keyed as [collect] keys a property, so a declaration that spells
 // the table another way finds the one the read recorded where the collation
 // makes the two spellings one.
-func unreadableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]bool {
-	keys := make(map[objectidentity.Key]bool)
+func unreadableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]schemaext.Knowledge {
+	keys := make(map[objectidentity.Key]schemaext.Knowledge)
 	for _, record := range coverage.SubjectRecords() {
 		if record.Kind != Kind || record.Knowledge.State != schemaext.Unrepresentable {
 			continue
 		}
 		if property, ok := RefAddress(record.Subject); ok {
-			keys[property.RefWith(semantics).Key()] = true
+			keys[property.RefWith(semantics).Key()] = record.Knowledge
 		}
 	}
 	return keys

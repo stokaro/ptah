@@ -158,18 +158,27 @@ func TestCompatCommand_MigrateTestRejectsUnsupportedDirFormat(t *testing.T) {
 		`atlas migrate test --dir-format: Atlas accepts --dir-format=goose, but Ptah does not implement that directory format yet`)
 }
 
-func TestCompatCommand_MigrateTestRejectsMultiplePaths(t *testing.T) {
+func TestCompatCommand_MigrateTestCombinesPaths(t *testing.T) {
 	c := qt.New(t)
-
+	migrations, tests, more := t.TempDir(), t.TempDir(), t.TempDir()
+	writeMigrateTestFixture(c, migrations, tests)
+	file := filepath.Join(more, "more.test.hcl")
+	c.Assert(os.WriteFile(file, []byte(`test "migrate" "extra" {
+  exec {
+    sql = "SELECT 2"
+    format = csv
+    output = "2"
+  }
+}`), 0o600), qt.IsNil)
 	cmd := atlas.NewCompatCommand("atlas")
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"migrate", "test", "tests-a", "tests-b"})
-
+	cmd.SetArgs([]string{"migrate", "test", tests, file, "--dir", "file://" + migrations})
 	err := cmd.Execute()
-
-	c.Assert(err, qt.ErrorMatches, `atlas migrate test accepts one paths argument, got \["tests-a" "tests-b"\]`)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+	c.Assert(out.String(), qt.Contains, `PASS  case "extra"`)
+	c.Assert(out.String(), qt.Contains, `PASS  case "users table accepts rows"`)
 }
 
 func TestCompatCommand_MigrateTestUsesAtlasProjectConfig(t *testing.T) {

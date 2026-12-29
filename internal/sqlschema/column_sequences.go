@@ -255,7 +255,7 @@ func (t alterTarget) serialSequenceName(field *schemamodel.Field) string {
 func (t alterTarget) keepSerialSequence(field *schemamodel.Field, newName string) {
 	old := serialColumn{table: t.structName, column: field.Name}
 	name := ""
-	if isSerialType(field.Type) {
+	if isSerialType(field.Type) || field.IdentityGeneration != "" {
 		name = t.serialSequenceName(field)
 	}
 	delete(t.document.serialSequences, old)

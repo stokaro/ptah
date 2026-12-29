@@ -100,7 +100,8 @@ func clickHouse() descriptor.Dialect {
 				"with the materialized _block_number column, which a statement cannot declare; use " +
 				"ALTER TABLE … UPDATE, or enable enable_block_number_column on the table",
 		},
-		Scripts:    descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesNone},
+		// clickhouse-go reports zero for every successful Exec.
+		Scripts:    descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesNone, RowCountsUnmeasured: true},
 		Statements: descriptor.Statements{DropTableReachesViews: true},
 
 		// Migrations: what the migrator reads.
@@ -390,7 +391,9 @@ func clickHouse() descriptor.Dialect {
 		// An engine such as ReplacingMergeTree(ver) takes its arguments in
 		// the ENGINE clause.
 		Grammar: descriptor.Grammar{
-			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
+			AlterTableIfExists: true,
+			TrailingTableComma: true,
+			Constraints:        descriptor.ConstraintGrammar{BareCheck: true},
 			// ClickHouse 26.12 takes LIKE as a column name, in CREATE TABLE
 			// and in ADD COLUMN.
 			Columns: descriptor.ColumnGrammar{

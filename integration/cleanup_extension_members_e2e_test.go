@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"regexp"
 	"testing"
 	"time"
@@ -27,12 +28,9 @@ CREATE FUNCTION f(i integer) RETURNS integer LANGUAGE sql AS 'SELECT i';
 CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);
 `
 
-// TestCleanupPlanLeavesOutExtensionMembersE2E plans `ptah db drop-all
-// --dry-run` on PostgreSQL over a schema holding citext and pg_trgm, and reads
-// the plan: it lists the table, the function and the operator the database
-// created, and nothing an extension owns. An extension's member goes with
-// its extension, and the server refuses to drop one alone; listed, they made
-// a plan of 49 changes, 46 of them drops nobody makes.
+// Both full previews refuse a cleanup that could drop other extension members.
+// A scoped cleanup still lists the table, function and operator outside those
+// extensions, with no attempt to drop any member on its own.
 func TestCleanupPlanLeavesOutExtensionMembersE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
@@ -51,13 +49,24 @@ func TestCleanupPlanLeavesOutExtensionMembersE2E(t *testing.T) {
 	_, err = db.ExecContext(ctx, extensionMembersSchema)
 	c.Assert(err, qt.IsNil)
 
-	plan := clirun.Run(c, clirun.Ptah, clirun.Options{}, "db", "drop-all", "--db-url", target, "--dry-run")
+	native := clirun.Run(c, clirun.Ptah, clirun.Options{}, "db", "drop-all", "--db-url", target, "--dry-run")
+	compat := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "clean", "--url", target, "--dry-run")
+	c.Assert(native.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(native.Stderr, qt.Contains, `refusing to clean schema "public": extension`)
+	c.Assert(compat.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(compat.Stderr, qt.Contains, `refusing to clean schema "public": extension`)
+	scoped, err := url.Parse(target)
+	c.Assert(err, qt.IsNil)
+	query := scoped.Query()
+	query.Set("search_path", "public")
+	scoped.RawQuery = query.Encode()
+	plan := clirun.Run(c, clirun.Compat, clirun.Options{}, "schema", "clean", "--url", scoped.String(), "--dry-run", "--include", "*")
 
 	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
 	c.Assert(plannedCleanupChanges(plan.Stdout), qt.DeepEquals, []string{
-		`DROP TABLE IF EXISTS "t" RESTRICT`,
+		`DROP FUNCTION IF EXISTS "public"."f"(i integer) RESTRICT`,
 		`DROP OPERATOR IF EXISTS public.===(integer, integer) RESTRICT`,
-		`DROP FUNCTION IF EXISTS "f"(i integer) RESTRICT`,
+		`DROP TABLE IF EXISTS "public"."t" RESTRICT`,
 	}, qt.Commentf("stdout:\n%s", plan.Stdout))
 }
 

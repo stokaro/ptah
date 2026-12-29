@@ -440,6 +440,10 @@ func (p *Parser) parseRevokeStatement() (*ast.RevokePrivilegeNode, error) {
 	if err := p.expect(lexer.TokenIdentifier, "REVOKE"); err != nil {
 		return nil, err
 	}
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("ADMIN") && p.nextIsWord("OPTION") {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: REVOKE ADMIN OPTION FOR a role", ptaherr.ErrUnsupportedFeature))
+	}
 	grantOptionFor, onObject, err := p.parseRevokeGrantOptionForPrefix()
 	if err != nil {
 		return nil, err
@@ -520,11 +524,11 @@ func (p *Parser) parseDenyStatement() (ast.Node, error) {
 	p.skipWhitespace()
 	switch {
 	case p.current.MatchIdentifierValue("CASCADE"):
-		return nil, ptaherr.At(p.current.Start, fmt.Errorf(
+		return nil, ptaherr.At(p.current.Start, unsupportedPrivilegef(
 			"DENY ... CASCADE is not supported: it also denies the privileges to whoever the grantee granted "+
 				"them to, which a desired-state file cannot see"))
 	case p.current.MatchIdentifierValue("AS"):
-		return nil, ptaherr.At(p.current.Start, fmt.Errorf(
+		return nil, ptaherr.At(p.current.Start, unsupportedPrivilegef(
 			"DENY ... AS is not supported: grants are not keyed by grantor here"))
 	}
 	denies := &ast.StatementList{}
@@ -545,10 +549,10 @@ func (p *Parser) parseRevokeSuffix() error {
 		return ptaherr.At(p.current.Start, fmt.Errorf(
 			"REVOKE names one grantee here, not a list: write one statement per role"))
 	case p.current.MatchIdentifierValue("GRANTED"):
-		return ptaherr.At(p.current.Start, fmt.Errorf(
+		return ptaherr.At(p.current.Start, unsupportedPrivilegef(
 			"REVOKE ... GRANTED BY is not supported: grants are not keyed by grantor here"))
 	case p.current.MatchIdentifierValue("CASCADE"):
-		return ptaherr.At(p.current.Start, fmt.Errorf(
+		return ptaherr.At(p.current.Start, unsupportedPrivilegef(
 			"REVOKE ... CASCADE is not supported: it also revokes what the role granted onward, "+
 				"which a desired-state file cannot see"))
 	case p.current.MatchIdentifierValue("RESTRICT"):
@@ -597,6 +601,9 @@ func (p *Parser) parseObjectPrivileges(statement string) (privileges, columns []
 		if p.current.MatchIdentifierValue("ON") {
 			p.advance()
 			return privileges, columns, nil
+		}
+		if statement == "REVOKE" && p.current.MatchIdentifierValue("FROM") && p.targetHas(capability.RoleMembership) {
+			return nil, nil, ptaherr.At(p.current.Start, fmt.Errorf("%w: REVOKE role membership", ptaherr.ErrUnsupportedFeature))
 		}
 		return nil, nil, ptaherr.At(p.current.Start, fmt.Errorf("expected ',' or ON in %s privileges", statement))
 	}
@@ -691,6 +698,21 @@ type grantTarget struct {
 	arguments  string
 }
 
+func (p *Parser) refuseUnmodeledGrantTarget(statement, keyword string) error {
+	// A word immediately before TO or FROM is the table's name.
+	if !p.target.grammar.Statements.SearchPath || p.nextIsWord("TO") || p.nextIsWord("FROM") {
+		return nil
+	}
+	switch keyword {
+	case "TYPE", "DOMAIN", "DATABASE", "LANGUAGE", "TABLESPACE", "LARGE", "FOREIGN", "PARAMETER":
+		if keyword == "FOREIGN" && p.nextIsWord("SERVER") {
+			keyword = "FOREIGN SERVER"
+		}
+		return ptaherr.At(p.current.Start, fmt.Errorf("%w: %s ON %s", ptaherr.ErrUnsupportedFeature, statement, keyword))
+	}
+	return nil
+}
+
 // parseGrantTarget reads the object after ON.
 //
 // A routine target must name its argument types. PostgreSQL resolves a bare
@@ -703,7 +725,7 @@ func (p *Parser) parseGrantTarget(statement string) (grantTarget, error) {
 	p.skipWhitespace()
 	target := grantTarget{objectType: "TABLE"}
 	if p.current.MatchIdentifierValue("ALL") {
-		return grantTarget{}, ptaherr.At(p.current.Start, fmt.Errorf(
+		return grantTarget{}, ptaherr.At(p.current.Start, unsupportedPrivilegef(
 			"%s ... ON ALL ... IN SCHEMA is not supported: it applies to the objects that exist "+
 				"when it runs, so name each object instead", statement))
 	}
@@ -718,6 +740,9 @@ func (p *Parser) parseGrantTarget(statement string) (grantTarget, error) {
 	}
 	if p.current.Type == lexer.TokenIdentifier {
 		keyword := strings.ToUpper(p.current.Value)
+		if err := p.refuseUnmodeledGrantTarget(statement, keyword); err != nil {
+			return grantTarget{}, err
+		}
 		if grantObjectTypes[keyword] {
 			target.objectType = keyword
 			p.advance()
@@ -986,4 +1011,15 @@ func (p *Parser) parseSchemaQualifiedName(label string) (schema, name string, er
 // splitLastPart keeps dots inside a quoted name in their original part.
 func splitLastPart(parts []string) (schema, name string) {
 	return strings.Join(parts[:len(parts)-1], "."), parts[len(parts)-1]
+}
+
+// Preserve the grant diagnostic for schema readers. Lint classifies it by
+// identity, since a valid privilege outside the model is a coverage gap.
+type unsupportedPrivilege string
+
+func (e unsupportedPrivilege) Error() string        { return string(e) }
+func (e unsupportedPrivilege) Is(target error) bool { return target == ptaherr.ErrUnsupportedFeature }
+
+func unsupportedPrivilegef(format string, args ...any) error {
+	return unsupportedPrivilege(fmt.Sprintf(format, args...))
 }

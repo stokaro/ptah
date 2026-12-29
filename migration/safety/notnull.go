@@ -2,9 +2,11 @@ package safety
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/internal/lintkit"
+	"ptah.run/internal/notnullfill"
 )
 
 // The reasons a statement that restates a column NOT NULL is reported with.
@@ -118,4 +120,33 @@ func alterTableClauses(words []string) [][]string {
 		clauses = append(clauses, words[start:lintkit.ClauseEnd(words, start)])
 	}
 	return clauses
+}
+
+const addedNotNullReason = "ADD COLUMN with NOT NULL can fail on existing rows"
+
+func needsRowValue(column *ast.ColumnNode) bool {
+	return column != nil && !column.Nullable && !notnullfill.DeclaresDefault(column) && column.GeneratedExpression == "" && column.IdentityGeneration == "" && !column.AutoInc && !serialType(strings.ToUpper(column.Type))
+}
+
+func serialType(name string) bool {
+	switch name {
+	case "SERIAL", "SMALLSERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+		return true
+	}
+	return false
+}
+
+// Read the same top-level column options as migration lint. A CAST inside
+// a CHECK and a column named serial supply no value for an existing row.
+func addsUnfilledColumn(words []string) bool {
+	if !lintkit.IsAlterTable(words) {
+		return false
+	}
+	for _, column := range lintkit.AddedColumns(words, false) {
+		shape := column.Constraints(words)
+		if shape.NotNull && !shape.DefaultValue && !shape.Generated {
+			return true
+		}
+	}
+	return false
 }

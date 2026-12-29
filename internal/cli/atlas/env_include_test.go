@@ -91,6 +91,12 @@ func TestAtlasSchema_EnvInclude_HappyPath(t *testing.T) {
 			without: "orders",
 		},
 		{
+			name:    "plan",
+			args:    []string{"schema", "plan", "--env", "local", "--dry-run"},
+			want:    `"include"`,
+			without: "orders",
+		},
+		{
 			name:    "dry run",
 			args:    []string{"schema", "apply", "--env", "local", "--dry-run"},
 			want:    `ADD COLUMN "age"`,
@@ -146,12 +152,6 @@ func TestAtlasSchema_EnvInclude_FailurePath(t *testing.T) {
 		args    []string
 		want    string
 	}{
-		{
-			name:    "plan",
-			project: envIncludeProject,
-			args:    []string{"schema", "plan", "--env", "local", "--save"},
-			want:    `atlas schema plan cannot honor the atlas\.hcl env include: .*`,
-		},
 		{
 			name:    "apply a plan file",
 			project: envIncludeProject,

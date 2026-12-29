@@ -182,3 +182,26 @@ func TestRunTest_AnExternalStepRunsInItsWorkingDirectory(t *testing.T) {
 	c.Assert(report.Failed(), qt.IsFalse,
 		qt.Commentf("detail: %s", report.Cases[0].Steps[0].Detail))
 }
+
+func TestRunTest_ExternalBoundsChildProcessesAndOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name, program, reason string
+		timeout               time.Duration
+	}{
+		{"child holds output", "sleep 20 & echo started; wait", "context deadline exceeded", 300 * time.Millisecond},
+		{"large combined output", "head -c 700000 /dev/zero; head -c 700000 /dev/zero >&2", "combined output exceeds", 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			started := time.Now()
+			report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+				Runtime: selectedRuntime(c), AllowExternalCommands: true, ExternalTimeout: tc.timeout,
+				Cases: []dbtest.Case{{Name: tc.name, Steps: []dbtest.Step{{External: &dbtest.ExternalStep{Program: []string{"sh", "-c", tc.program}}}}}},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps[0].Detail, qt.Contains, tc.reason)
+			c.Assert(time.Since(started) < 10*time.Second, qt.IsTrue)
+		})
+	}
+}

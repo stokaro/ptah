@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -128,6 +129,11 @@ type PlanFile struct {
 	FromFingerprint string               `json:"from_fingerprint"`
 	ToFingerprint   string               `json:"to_fingerprint"`
 	Exclude         []string             `json:"exclude,omitempty"`
+	// Include selects the objects covered by both fingerprints.
+	Include []string `json:"include,omitempty"`
+	// SupportSchemas names the schemas needed by selected desired objects.
+	// Even an empty schema can decide whether the plan needs CREATE SCHEMA.
+	SupportSchemas []string `json:"support_schemas,omitempty"`
 	// Schemas is the explicit schema selection the plan was computed at,
 	// sorted, as [PlanFileOptions.Schemas] named it. When it is set, the source
 	// fingerprint describes these schemas and no other, [VerifyPlanTarget]
@@ -254,6 +260,9 @@ type PlanFileOptions struct {
 	// variable scopes; see [ApplyOptions.ToSources].
 	ToSources []schemafile.Source
 	Exclude   []string
+	// Include and IncludeSource have the same meaning as in ApplyOptions.
+	Include       []string
+	IncludeSource string
 	// ExcludeSources names where the run read each Exclude selector, for the
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
@@ -407,7 +416,9 @@ func PreparePlanFileReportingUndecided(
 		ToURLs:           opts.ToURLs,
 		ToSources:        opts.ToSources,
 		Exclude:          opts.Exclude,
+		Include:          opts.Include,
 		ExcludeSources:   opts.ExcludeSources,
+		IncludeSource:    opts.IncludeSource,
 		HistoryTables:    opts.HistoryTables,
 		UnmatchedExclude: opts.UnmatchedExclude,
 		Schemas:          opts.Schemas,
@@ -488,8 +499,10 @@ func PreparePlanFileReportingUndecided(
 		FromFingerprint:  fromFingerprint,
 		ToFingerprint:    toFingerprint,
 		Exclude:          opts.Exclude,
+		Include:          opts.Include,
 		Schemas:          scope.schemas,
 		SchemasBeyondURL: scope.schemasBeyondURL,
+		SupportSchemas:   scope.supportSchemas,
 		Scope:            new(planScopeOf(conn.Info())),
 		PlacedSchema:     computation.naming.schema,
 		ManagedRows:      computation.snapshot.rowSets,
@@ -559,6 +572,7 @@ func classifyComputedUnits(
 type planSnapshot struct {
 	scope           planReadScope
 	exclude         []string
+	include         []string
 	before          *catalog.Database
 	rowSets         []PlanRowSet
 	rowsFingerprint string
@@ -573,7 +587,9 @@ func (s *planSnapshot) capture(
 		s.scope.schemasBeyondURL = beyond
 	}
 	var err error
-	s.before, err = planTargetState(ctx, conn, s.scope, s.exclude, runtime)
+	// The desired selection determines the schemas to retain. Capture the
+	// full read now and project it once the comparison has made that choice.
+	s.before, err = readPlanTarget(ctx, conn, s.scope, s.include, s.exclude, runtime)
 	return err
 }
 
@@ -581,11 +597,15 @@ func (s *planSnapshot) verify(
 	ctx context.Context, conn *dbschema.DatabaseConnection, statements []PlanStatement,
 	runtime PlanTargetRuntime,
 ) (string, error) {
-	before, err := planSourceFingerprint(ctx, s.before, conn.Info(), statements, runtime)
+	selected, err := selectPlanCurrent(ctx, s.before, s.include, s.exclude, conn.Info(), runtime, s.scope.supportSchemas...)
+	if err != nil {
+		return "", fmt.Errorf("apply plan selectors to starting schema: %w", err)
+	}
+	before, err := planSourceFingerprint(ctx, selected, conn.Info(), statements, runtime)
 	if err != nil {
 		return "", err
 	}
-	current, err := planTargetState(ctx, conn, s.scope, s.exclude, runtime)
+	current, err := planTargetState(ctx, conn, s.scope, s.include, s.exclude, runtime)
 	if err != nil {
 		return "", err
 	}
@@ -607,11 +627,12 @@ type planReadScope struct {
 	// schemasBeyondURL is read together with the URL's scope when there is
 	// no selection.
 	schemasBeyondURL []string
+	supportSchemas   []string
 }
 
 // recordedReadScope is the scope plan recorded.
 func recordedReadScope(plan PlanFile) planReadScope {
-	return planReadScope{schemas: plan.Schemas, schemasBeyondURL: plan.SchemasBeyondURL}
+	return planReadScope{schemas: plan.Schemas, schemasBeyondURL: plan.SchemasBeyondURL, supportSchemas: plan.SupportSchemas}
 }
 
 // PlanTargetRuntime fingerprints a database state with its owners' models,
@@ -638,12 +659,29 @@ type PlanTargetRuntime interface {
 func planTargetState(ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	scope planReadScope,
-	exclude []string,
+	include, exclude []string,
+	runtime selectext.Runtime,
+) (*catalog.Database, error) {
+	current, err := readPlanTarget(ctx, conn, scope, include, exclude, runtime)
+	if err != nil {
+		return nil, err
+	}
+	current, err = selectPlanCurrent(ctx, current, include, exclude, conn.Info(), runtime, scope.supportSchemas...)
+	if err != nil {
+		return nil, fmt.Errorf("apply plan selectors to current schema: %w", err)
+	}
+	return current, nil
+}
+
+func readPlanTarget(ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	scope planReadScope,
+	include, exclude []string,
 	runtime selectext.Runtime,
 ) (*catalog.Database, error) {
 	// Read as computeApplyPlan read it, with every schema named, or the
 	// fingerprint of an unchanged database would differ.
-	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, runtime.Selections(), exclude, nil))
+	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, runtime.Selections(), exclude, include))
 	names := schemascope.Union(scope.schemas, nil)
 	if len(names) == 0 {
 		urlScope, err := schemascope.ReadNames(ctx, conn.Info(), nil, conn)
@@ -656,14 +694,10 @@ func planTargetState(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("read database schema: %w", errorkind.TargetRead(err))
 	}
-	current, err = excludeCurrentWithBindings(ctx, current, exclude, conn.Info(), runtime)
-	if err != nil {
-		return nil, fmt.Errorf("apply plan exclude patterns to current schema: %w", err)
-	}
 	return current, nil
 }
 
-// excludeCurrentWithBindings subtracts a saved plan's exclude patterns from a
+// selectPlanCurrent applies a saved plan's object selectors to a
 // fresh read the way the plan was computed: unqualified objects owned by the
 // connection's default schema, patterns counted against the scope
 // [ConnectionIsRealmScoped] answers, as computeApplyPlan counts them, and each
@@ -671,11 +705,11 @@ func planTargetState(ctx context.Context,
 // Counted against the default schema on a realm-scoped URL, a
 // `schema.table.child` pattern the plan was computed with is refused here as
 // too deep, and `ptah schema plan` refuses the plan it has just computed.
-func excludeCurrentWithBindings(ctx context.Context, current *catalog.Database, exclude []string, info catalog.ServerInfo,
-	runtime selectext.Runtime,
+func selectPlanCurrent(ctx context.Context, current *catalog.Database, include, exclude []string, info catalog.ServerInfo,
+	runtime selectext.Runtime, supportSchemas ...string,
 ) (*catalog.Database, error) {
 	scope := atlasfilter.Scope{
-		Exclude: exclude, DefaultSchema: info.Schema, RealmRelativePatterns: ConnectionIsRealmScoped(info), Selections: runtime.Selections(),
+		Include: include, Exclude: exclude, DefaultSchema: info.Schema, RealmRelativePatterns: ConnectionIsRealmScoped(info), Selections: runtime.Selections(),
 		Dialect: info.Dialect, NameFolding: info.NameFolding,
 	}
 	var err error
@@ -688,7 +722,16 @@ func excludeCurrentWithBindings(ctx context.Context, current *catalog.Database, 
 	}
 	// The plan was computed with both states, which is where a selector
 	// written for a constraint a rewrite would lose is refused.
-	current, _, err = atlasfilter.ExcludeDatabaseScopeReport(current, scope)
+	all := current
+	current, _, err = scopeDatabaseSide(current, scope, "plan target")
+	if len(supportSchemas) > 0 && all != nil && current != nil {
+		current.Schemas = atlasfilter.PairSchemas(all.Schemas, current.Schemas, supportSchemas, catalogSchemaName)
+	}
+	// A plan may create the first selected object or drop the last one.
+	// Only the paired comparison can reject a selection empty on both sides.
+	if emptySelection(err) {
+		return current, nil
+	}
 	return current, err
 }
 
@@ -911,7 +954,7 @@ func (p PlanFile) withStatementsFromSQL(ctx context.Context, runtime safety.Runt
 // refuses the plan as it would have. Nothing else about edited changes, and an
 // edit that names no new role leaves the fingerprint as it was.
 func RescopeEditedPlan(ctx context.Context, conn *dbschema.DatabaseConnection, planned, edited PlanFile, runtime PlanTargetRuntime) (PlanFile, error) {
-	current, err := planTargetState(ctx, conn, recordedReadScope(planned), planned.Exclude, runtime)
+	current, err := planTargetState(ctx, conn, recordedReadScope(planned), planned.Include, planned.Exclude, runtime)
 	if err != nil {
 		return PlanFile{}, err
 	}
@@ -1164,7 +1207,7 @@ func decodePlanJSON(contents []byte, path string) (PlanFile, error) {
 
 // VerifyPlanTarget checks that the connected database is the state the plan
 // was computed against: the dialects must be compatible and the current
-// schema, filtered with the plan's recorded exclude patterns and with its role
+// schema, filtered with the plan's recorded selectors and with its role
 // memberships narrowed as [rolegraph.ForPlan] says, must match the plan's source
 // fingerprint. A plan that holds a backslash is refused on a session whose
 // sql_mode names NO_BACKSLASH_ESCAPES, since it is written for the default
@@ -1199,7 +1242,7 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 		return PlanFile{}, err
 	}
 
-	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
+	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Include, plan.Exclude, runtime)
 	if err != nil {
 		return PlanFile{}, err
 	}
@@ -1263,7 +1306,7 @@ func ReadPlanStatements(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if conn == nil {
 		return PlanFile{}, errors.New("reading the statements of a plan requires a database connection")
 	}
-	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Exclude, runtime)
+	current, err := planTargetState(ctx, conn, recordedReadScope(plan), plan.Include, plan.Exclude, runtime)
 	if err != nil {
 		return PlanFile{}, err
 	}
@@ -1432,11 +1475,25 @@ func fingerprintRowReads(read []planRowRead) (string, error) {
 	if len(read) == 0 {
 		return "", nil
 	}
+	read = slices.Clone(read)
 	for index, set := range read {
-		rows := set.Rows
+		rows := slices.Clone(set.Rows)
 		qualified := schemamodel.QualifyTableName(set.Schema, set.Table)
 		keyed := make([]string, len(rows))
 		for i, row := range rows {
+			// The PostgreSQL driver scans timestamptz in the process location.
+			// Normalize before sorting keys and encoding the rows.
+			cloned := false
+			for column, value := range row {
+				if instant, ok := value.(time.Time); ok {
+					if !cloned {
+						row = maps.Clone(row)
+						rows[i] = row
+						cloned = true
+					}
+					row[column] = instant.UTC()
+				}
+			}
 			values := make([]any, len(set.Keys))
 			for position, key := range set.Keys {
 				values[position] = row[key]

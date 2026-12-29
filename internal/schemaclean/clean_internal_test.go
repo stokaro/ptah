@@ -199,7 +199,7 @@ func TestPostgresFamilyScopedExecutionRetriesSelectedDependencies(t *testing.T) 
 }
 
 // TestPlannedRelationsAreTheTablesAScopedPlanDrops pins what a scoped plan
-// hands its engine's catalog to lock: its tables and foreign tables, in the
+// hands its engine's catalog to lock: its ordinary tables, in the
 // plan's order, and nothing else it drops.
 func TestPlannedRelationsAreTheTablesAScopedPlanDrops(t *testing.T) {
 	c := qt.New(t)
@@ -207,13 +207,14 @@ func TestPlannedRelationsAreTheTablesAScopedPlanDrops(t *testing.T) {
 		{Type: ObjectTypeView, Schema: "public", Name: "active_users"},
 		{Type: ObjectTypeTable, Schema: "tenant", Name: "users"},
 		{Type: ObjectTypeForeignTable, Schema: "public", Name: "remote_users"},
+		{Type: ObjectTypeTable, Name: "pg_settings"},
 		{Type: ObjectTypeSequence, Schema: "public", Name: "users_id_seq"},
 		{Type: ObjectTypeTable, Schema: "tenant", Name: "users"},
 	}
 
-	c.Assert(plannedRelations(changes), qt.DeepEquals, []dbreset.Relation{
+	c.Assert(plannedRelations(changes, "public"), qt.DeepEquals, []dbreset.Relation{
 		{Schema: "tenant", Name: "users"},
-		{Schema: "public", Name: "remote_users"},
+		{Schema: "public", Name: "pg_settings"},
 		{Schema: "tenant", Name: "users"},
 	})
 }

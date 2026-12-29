@@ -8,6 +8,18 @@ import (
 	"ptah.run/internal/oracletype"
 )
 
+func TestPortableOracleColumns(t *testing.T) {
+	for _, row := range []struct{ input, want string }{
+		{"BINARY(16)", "RAW(16)"}, {"VARBINARY(32)", "RAW(32)"}, {"VARBINARY(2000)", "RAW(2000)"}, {"BINARY(2001)", "BLOB"},
+		{"TINYINT", "NUMBER(3)"}, {"SERIAL4", "NUMBER(10)"}, {"SERIAL8", "NUMBER(19)"}, {"TIMESTAMP WITHOUT TIME ZONE", "TIMESTAMP"},
+	} {
+		t.Run(row.input, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(oracletype.Map(row.input), qt.Equals, row.want)
+		})
+	}
+}
+
 // TestMap_DropsAnExplicitZeroScale pins that a declared scale of zero is not
 // part of the type.
 //

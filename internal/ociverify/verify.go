@@ -138,7 +138,8 @@ func Verify(
 	}
 
 	if policy.RequireSignature {
-		_, discovered, err := client.DiscoverReferrers(ctx, reference, "")
+		// A tag can move between reading the manifest and looking up its signatures.
+		_, discovered, err := client.DiscoverReferrers(ctx, ref.PinnedString(report.Digest), "")
 		if err != nil {
 			return Report{}, err
 		}

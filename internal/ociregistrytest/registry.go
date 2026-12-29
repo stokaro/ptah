@@ -48,8 +48,9 @@ type Registry struct {
 	// written is what each manifest PUT stored under a reference, and tags is
 	// what a read of that reference answers. They differ only for a tag passed
 	// to RepointReads.
-	written map[string]digest.Digest
-	tags    map[string]digest.Digest
+	written   map[string]digest.Digest
+	tags      map[string]digest.Digest
+	afterRead map[string]digest.Digest
 	// repointed holds the tags RepointReads fixed, which a PUT no longer moves.
 	repointed map[string]bool
 	refused   map[string]bool
@@ -210,10 +211,25 @@ func (r *Registry) finishUpload(writer http.ResponseWriter, request *http.Reques
 	writer.WriteHeader(http.StatusCreated)
 }
 
+// MoveAfterRead changes tag immediately after the next manifest GET selects
+// its digest. Later requests see the new subject, including HEAD requests.
+func (r *Registry) MoveAfterRead(tag string, next digest.Digest) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.afterRead == nil {
+		r.afterRead = make(map[string]digest.Digest)
+	}
+	r.afterRead[tag] = next
+}
+
 func (r *Registry) serveManifest(writer http.ResponseWriter, request *http.Request) {
 	reference := request.PathValue("reference")
 	r.mu.Lock()
 	dgst, tagged := r.tags[reference]
+	if next, move := r.afterRead[reference]; move && tagged && request.Method == http.MethodGet {
+		r.tags[reference] = next
+		delete(r.afterRead, reference)
+	}
 	if !tagged {
 		dgst = digest.Digest(reference)
 	}

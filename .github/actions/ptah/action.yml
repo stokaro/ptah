@@ -68,6 +68,10 @@ inputs:
       default is a marker no schema list uses; do not pass it.
     required: false
     default: "<from-url>"
+  name:
+    description: Optional unit name for separate pull request comments and checks.
+    required: false
+    default: ""
   comment:
     description: Post or update a sticky pull request comment.
     required: false
@@ -255,6 +259,7 @@ runs:
         PTAH_LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
         PTAH_DESTRUCTIVE: ${{ steps.run.outputs.destructive }}
         PTAH_GENERATED_LIST_PATH: ${{ steps.run.outputs.generated-list-path }}
+        PTAH_UNIT_NAME: ${{ inputs.name }}
         PTAH_ACTION_PATH: ${{ github.action_path }}
       with:
         script: |
@@ -274,6 +279,7 @@ runs:
         PTAH_GENERATE_EXIT_CODE: ${{ steps.run.outputs.generate-exit-code }}
         PTAH_LINT_EXIT_CODE: ${{ steps.run.outputs.lint-exit-code }}
         PTAH_DESTRUCTIVE: ${{ steps.run.outputs.destructive }}
+        PTAH_UNIT_NAME: ${{ inputs.name }}
         PTAH_ACTION_PATH: ${{ github.action_path }}
       with:
         script: |

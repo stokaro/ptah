@@ -272,6 +272,7 @@ func mariaDB() descriptor.Dialect {
 		// takes IF [NOT] EXISTS on a column (stokaro/ptah#3877).
 		Statements: descriptor.Statements{DropViewIfExistsSkipsOtherKinds: true},
 		Grammar: descriptor.Grammar{
+			AlterTableIfExists: true,
 			Columns: descriptor.ColumnGrammar{
 				DefaultOperatorRefusal: "MariaDB 12.3 takes an expression default only in parentheses and answers " +
 					"ERROR 1064 (42000) to an operator outside them",

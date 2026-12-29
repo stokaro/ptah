@@ -412,9 +412,6 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	previousVersion := latestMigrationVersion(prior)
 	if err := replayVerified(ctx, conn, lease, provider, mig, previousVersion, opts.MigrationsEngine); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return newVerificationError("replay", "replay_error", description, err)
-		}
 		return newVerificationError("replay", "replay_error", "replay migrations", err)
 	}
 	if err := assertSchemaMatches(ctx, conn, opts, exclusion, inclusion); err != nil {

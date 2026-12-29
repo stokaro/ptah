@@ -215,3 +215,18 @@ func TestDynamicSQL_TheBoundaryIsFoundAtAnyDepth(t *testing.T) {
 		})
 	}
 }
+
+func TestDynamicSQLInRejectedRoutineHeader(t *testing.T) {
+	c := qt.New(t)
+	source := sqllint.Source{Name: "routine.sql", SQL: "CREATE PROCEDURE p() AS $$\nBEGIN\nEXECUTE stmt;\nEND;\n$$ LANGUAGE plpgsql;"}
+	opts := sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.MySQL}
+	findings, err := sqllint.LintSource(t.Context(), source, opts)
+	c.Assert(err, qt.IsNil)
+	c.Assert(dynamicSQLFindings(findings), qt.HasLen, 1)
+	c.Assert(findings[0].Rule, qt.Equals, sqllint.RuleUnsupportedStatement)
+	opts.DisabledRules = []string{sqllint.RuleDynamicSQL}
+	findings, err = sqllint.LintSource(t.Context(), source, opts)
+	c.Assert(err, qt.IsNil)
+	c.Assert(dynamicSQLFindings(findings), qt.HasLen, 0)
+	c.Assert(findings[0].Rule, qt.Equals, sqllint.RuleUnsupportedStatement)
+}

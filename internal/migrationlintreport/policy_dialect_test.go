@@ -18,7 +18,7 @@ func policyFS(content string) fstest.MapFS {
 }
 
 // A run's policy names its dialect in the policy file of the linted
-// directory, in an explicit --config file, or else in the project file; a
+// directory, in an explicit --lint-config file, or else in the project file; a
 // policy that is invalid elsewhere still names its dialect, and the load that
 // validates it gives the refusal.
 func TestPolicyDialect_HappyPath(t *testing.T) {

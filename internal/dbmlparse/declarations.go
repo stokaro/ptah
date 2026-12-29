@@ -55,16 +55,15 @@ func (p *parser) table() error {
 	if err != nil {
 		return err
 	}
-	if err := p.tableHeader(); err != nil {
+	structName := structNameFor(schema, name)
+	if err := p.tableHeader(structName); err != nil {
 		return err
 	}
 	if err := p.expectPunct("{"); err != nil {
 		return err
 	}
 
-	structName := structNameFor(schema, name)
 	table := schemamodel.Table{StructName: structName, Name: name, Schema: schema}
-	p.tableStruct[structName] = name
 
 	for !p.isPunct("}") {
 		if p.tok.kind == tokenEOF {
@@ -81,17 +80,25 @@ func (p *parser) table() error {
 	return p.advance()
 }
 
-// tableHeader reads what may stand between a table's name and its body. `as
-// alias` names the table for the diagram and nothing in the database, so it
-// is read and dropped; a settings list may carry only what the export writes.
-func (p *parser) tableHeader() error {
+// tableHeader records both names so an alias cannot shadow a real table.
+func (p *parser) tableHeader(table string) error {
+	if named, ok := p.aliases[table]; ok && named != table {
+		return p.errorf("table %q conflicts with an alias of %q", table, named)
+	}
+	p.aliases[table] = table
 	if p.isWord("as") {
 		if err := p.advance(); err != nil {
 			return err
 		}
-		if _, err := p.name(); err != nil {
+		pos := p.tok
+		alias, err := p.name()
+		if err != nil {
 			return err
 		}
+		if named, ok := p.aliases[alias]; ok && named != table {
+			return fmt.Errorf("%s: alias %q already names %q", pos.position(p.file), alias, named)
+		}
+		p.aliases[alias] = table
 	}
 	if !p.isPunct("[") {
 		return nil
@@ -202,7 +209,7 @@ func (p *parser) column(structName, schema string) error {
 		if err != nil {
 			return err
 		}
-		if err := applyColumnSettings(&field, settings, schema); err != nil {
+		if err := p.applyColumnSettings(&field, settings, schema); err != nil {
 			return p.wrapAt(err)
 		}
 	}

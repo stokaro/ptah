@@ -538,3 +538,54 @@ func TestDeriveRoutines_ATSQLTransactionAndDynamicStatementAreNamed(t *testing.T
 		})
 	}
 }
+
+func TestRoutineTargetForms(t *testing.T) {
+	for _, test := range []struct {
+		dialect, sql string
+		want         []string
+	}{
+		{"postgres", "UPDATE ONLY customers SET email = 'a' WHERE id = 1", []string{"customers.email:update"}},
+		{"postgres", "DELETE FROM ONLY customers WHERE id = 1", []string{"customers:delete"}},
+		{"postgres", "INSERT INTO customers (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET email = 'x'", []string{"customers.email:update", "customers.id:insert"}},
+		{"mysql", "INSERT INTO customers (id) VALUES (1) ON DUPLICATE KEY UPDATE email = 'x'", []string{"customers.email:update", "customers.id:insert"}},
+		{"postgres", "INSERT INTO customers VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET email = 'x'", []string{"customers:insert", "customers.email:update"}},
+		{"postgres", "INSERT INTO customers AS u (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET email = 'x'", []string{"customers.email:update", "customers.id:insert"}},
+		{"mysql", "INSERT INTO customers VALUES (1,'a') ON DUPLICATE KEY UPDATE email = 'x'", []string{"customers:insert", "customers.email:update"}},
+		{"mysql", "UPDATE IGNORE customers SET email = 'x'", []string{"customers.email:update"}},
+		{"mysql", "UPDATE customers u JOIN orders o ON o.id = u.id SET u.email = 'x', o.total = 2", nil},
+		{"sqlserver", "UPDATE u SET u.email = 'x' FROM customers u WHERE u.id = 1", nil},
+		{"sqlserver", "UPDATE customers SET customers.email = 'x' WHERE customers.id = 1", []string{"customers.email:update"}},
+		{"sqlserver", "SELECT id INTO dbo.archive FROM customers", nil},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			body, language := routineBodyForTarget(test.dialect, test.sql)
+			result := deriveRoutines(c, customersSchema("procedure", language, body), test.dialect)
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			checkRoutineTargets(c, result, test.want)
+		})
+	}
+}
+
+func routineBodyForTarget(dialect, sql string) (body, language string) {
+	body, language = "BEGIN "+sql+"; END", "sql"
+	switch dialect {
+	case "postgres":
+		language, body = "plpgsql", body+";"
+	case "sqlserver":
+		body = sql + ";"
+	}
+	return body, language
+}
+
+func checkRoutineTargets(c *qt.C, result schemalineage.RoutineResult, want []string) {
+	c.Helper()
+	if want == nil {
+		c.Assert(result.Writes, qt.HasLen, 0)
+		c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are not complete")
+		return
+	}
+	c.Assert(writeTargets(result), qt.DeepEquals, want)
+	c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are complete")
+	c.Assert(readTargets(result), qt.Not(qt.Contains), "customers.email:update")
+}

@@ -32,6 +32,9 @@ func TestCodecs_HappyPath(t *testing.T) {
 			ViaPartitionRoot: true, GeneratedColumns: pgpublication.GeneratedColumnsStored, Owner: "Replicator"},
 			wire: `{"tables":[{"table":"items"},{"schema":"public","table":"orders"}],"schemas":["a","b"],"publish":["insert","update"],` +
 				`"via_partition_root":true,"generated_columns":"stored","owner":"Replicator"}`},
+		{name: "a prediction without a default schema", codec: observed,
+			value: &pgpublication.ObservedPublication{Tables: []pgpublication.Member{{Table: "orders"}}, Publish: make([]string, 0)},
+			wire:  `{"all_tables":false,"tables":[{"table":"orders"}],"publish":[],"via_partition_root":false}`},
 		{name: "an observation publishing nothing", codec: observed, value: &pgpublication.ObservedPublication{AllTables: true},
 			wire: `{"all_tables":true,"publish":[],"via_partition_root":false}`},
 		{name: "an all-tables declaration", codec: desired, value: &pgpublication.DesiredPublication{AllTables: true},
@@ -74,8 +77,8 @@ func TestCodecs_FailurePath(t *testing.T) {
 		{name: "an unknown generated columns value", codec: desired, wire: `{"publish":null,"generated_columns":"virtual"}`},
 		{name: "all tables beside a table", codec: desired, wire: `{"all_tables":true,"tables":[{"table":"orders"}],"publish":null}`},
 		{name: "a table named twice", codec: desired, wire: `{"tables":[{"table":"orders"},{"table":"orders"}],"publish":null}`},
-		{name: "an observed member without its schema", codec: observed,
-			wire: `{"all_tables":false,"tables":[{"table":"orders"}],"publish":[],"via_partition_root":false}`},
+		{name: "an explicitly empty observed schema", codec: observed,
+			wire: `{"all_tables":false,"tables":[{"schema":"","table":"orders"}],"publish":[],"via_partition_root":false}`},
 		{name: "an observation without its publish set", codec: observed, wire: `{"all_tables":false,"via_partition_root":false}`},
 	}
 	for _, test := range tests {

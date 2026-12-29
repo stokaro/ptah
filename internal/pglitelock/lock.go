@@ -7,12 +7,11 @@ package pglitelock
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"os"
-	"path/filepath"
 	"time"
+
+	"ptah.run/internal/privatelock"
 )
 
 // ErrHeld reports that the same local PGlite lock is already held.
@@ -27,9 +26,8 @@ func Acquire(ctx context.Context, cluster, database, name string, timeout time.D
 	if cluster == "" || database == "" || name == "" {
 		return nil, errors.New("PGlite lock identity is incomplete")
 	}
-	digest := sha256.Sum256([]byte(cluster + "\x00" + database + "\x00" + name))
-	path := filepath.Join(os.TempDir(), "ptah-pglite-locks", fmt.Sprintf("%x.lock", digest))
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	path, err := privatelock.Path("ptah-pglite-locks", cluster+"\x00"+database+"\x00"+name)
+	if err != nil {
 		return nil, err
 	}
 	started := time.Now()
@@ -37,7 +35,7 @@ func Acquire(ctx context.Context, cluster, database, name string, timeout time.D
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+		file, err := privatelock.Open(path)
 		if err != nil {
 			return nil, err
 		}

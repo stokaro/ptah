@@ -65,7 +65,7 @@ func (r *Reader) viewStorages(ctx context.Context, dbName string, views []catalo
 		storage, reason := readViewStorage(stored[i].statement, tables.rows[view.Name], dbName)
 		if reason == "" {
 			var err error
-			if storage, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name]); err != nil {
+			if storage, err = r.withColumns(ctx, storage, stored[i], tables.rows[view.Name], view.Name); err != nil {
 				return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 			}
 		}
@@ -119,7 +119,7 @@ type storedView struct {
 // A description with the list creates the view whatever the query gives, so a
 // server that does not say what the query gives leaves the list in it, and its
 // exception is recorded. Any other failure is an error.
-func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows string) (*chschema.ObservedViewStorage, error) {
+func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedViewStorage, view storedView, rows, name string) (*chschema.ObservedViewStorage, error) {
 	if storage != nil && storage.Inner == nil {
 		return storage, nil
 	}
@@ -129,7 +129,9 @@ func (r *Reader) withColumns(ctx context.Context, storage *chschema.ObservedView
 		return nil, fmt.Errorf("read the columns the query gives: %w", err)
 	}
 	refused := unread != ""
-	repeated := list == "" || !refused && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string])
+	// A refreshable view can read itself once it exists. Re-creating it
+	// without the list would require resolving that query before it exists.
+	repeated := list == "" || !refused && !readsView(view.query, name) && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string])
 	if storage == nil && repeated {
 		return nil, nil
 	}
@@ -846,4 +848,63 @@ func formerStorageTables(objects []catalogObject) map[string]string {
 		}
 	}
 	return tables
+}
+
+// readsView recognizes a reference in a FROM or JOIN, including a qualified
+// relation. A namesake in another database can only retain a redundant list.
+func readsView(query, name string) bool {
+	tokens := chengine.Tokens(query)
+	for i, tok := range tokens {
+		if !tok.MatchIdentifierValue("FROM") && !tok.MatchIdentifierValue("JOIN") {
+			continue
+		}
+		at := i + 1
+		if at+2 < len(tokens) && tokens[at+1].MatchOperatorValue(".") {
+			at += 2
+		}
+		if at < len(tokens) && columnTokens(tokens[at : at+1])[0] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// A plain view stores the result types beside its query. Only a DESCRIBE of
+// the query itself can tell whether a list changes those types.
+func (r *Reader) plainViewColumns(ctx context.Context, view storedView) (*chschema.ObservedViewStorage, error) {
+	list := plainColumnList(view.statement)
+	if list == "" {
+		return nil, nil
+	}
+	given, unread, err := r.givenColumns(ctx, view.query)
+	if err != nil {
+		return nil, err
+	}
+	if unread == "" && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string]) {
+		// An explicit list in a schema still has to match the stored types.
+		return &chschema.ObservedViewStorage{StoredColumns: list}, nil
+	}
+	return &chschema.ObservedViewStorage{PlainColumns: list, ColumnsUnread: unread}, nil
+}
+
+func plainColumnList(statement string) string {
+	tokens := chengine.Tokens(statement)
+	depth, open := 0, 0
+	for i, tok := range tokens {
+		switch {
+		case depth == 0 && tok.MatchIdentifierValue("AS") && !objectNamePart(tokens, i):
+			return ""
+		case tok.MatchOperatorValue("("):
+			if depth == 0 {
+				open = tok.End
+			}
+			depth++
+		case tok.MatchOperatorValue(")") && depth > 0:
+			depth--
+			if depth == 0 {
+				return strings.TrimSpace(statement[open:tok.Start])
+			}
+		}
+	}
+	return ""
 }

@@ -104,7 +104,7 @@ func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectCompa
 			if !manages || unknown(desired) || desired.State == schemaext.Defaulted {
 				continue
 			}
-			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: &pgpublication.Change{Before: pair.observed}})
+			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: &pgpublication.Change{Before: qualifyObserved(pair.observed, defaultSchema)}})
 			result.Counts[0].Removed++
 		default:
 			result.Counts[0].Matched++
@@ -133,6 +133,12 @@ func Qualify(desired *pgpublication.DesiredPublication, defaultSchema string) *p
 	return qualified
 }
 
+func qualifyObserved(current *pgpublication.ObservedPublication, defaultSchema string) *pgpublication.ObservedPublication {
+	observed := current.Copy()
+	observed.Tables = qualifyMembers(observed.Tables, defaultSchema)
+	return observed
+}
+
 func qualifyMembers(members []pgpublication.Member, defaultSchema string) []pgpublication.Member {
 	for i := range members {
 		if members[i].Schema == "" {
@@ -148,8 +154,7 @@ func Difference(current *pgpublication.ObservedPublication, declared *pgpublicat
 	defaultSchema string,
 ) (*pgpublication.Change, bool) {
 	desired := Qualify(declared, defaultSchema)
-	observed := current.Copy()
-	observed.Tables = qualifyMembers(observed.Tables, defaultSchema)
+	observed := qualifyObserved(current, defaultSchema)
 	change := &pgpublication.Change{Before: observed, After: desired}
 	if desired.AllTables != observed.AllTables {
 		change.Rebuild = true

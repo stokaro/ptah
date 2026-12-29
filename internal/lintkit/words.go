@@ -906,15 +906,6 @@ func (a AddedColumn) Constraints(w []string) ColumnConstraints {
 				shape.NotNull = shape.NotNull || HasWordPrefix(w[j:end], "NOT", "NULL")
 			case "PRIMARY":
 				shape.NotNull = shape.NotNull || HasWordPrefix(w[j:end], "PRIMARY", "KEY")
-			case "GENERATED", "IDENTITY", "AUTO_INCREMENT":
-				shape.Generated = true
-			case "AS":
-				shape.Generated = shape.Generated || HasWordPrefix(w[j:end], "AS", "(")
-			case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
-				shape.Generated = shape.Generated || j == start
-			case "DEFAULT":
-				value := w[j+1 : end]
-				shape.DefaultValue = !HasWordPrefix(value, "NULL") && !HasWordPrefix(value, "(", "NULL", ")")
 			case "UNIQUE":
 				shape.Unique = true
 				shape.NullsNotDistinct = HasWordPrefix(w[j+1:end], "NULLS", "NOT", "DISTINCT")
@@ -922,10 +913,37 @@ func (a AddedColumn) Constraints(w []string) ColumnConstraints {
 				shape.Check = true
 			case "REFERENCES":
 				shape.References = true
+			default:
+				shape.readFill(w[start:end], j-start)
 			}
 		}
 	}
 	return shape
+}
+
+// readFill recognizes a value supplied by the type or a top-level option.
+// The definition starts with the type and excludes the column name.
+func (s *ColumnConstraints) readFill(definition []string, i int) {
+	switch definition[i] {
+	case "GENERATED", "IDENTITY", "AUTO_INCREMENT":
+		// A type, constraint or referenced table can have a name
+		// such as IDENTITY without supplying a value.
+		if i > 0 && definition[i-1] != "CONSTRAINT" && definition[i-1] != "REFERENCES" && definition[i-1] != "." {
+			s.Generated = true
+		}
+	case "AS":
+		s.Generated = s.Generated || HasWordPrefix(definition[i:], "AS", "(")
+	case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+		s.Generated = s.Generated || i == 0 && (len(definition) < 2 || definition[1] != ".")
+	case "DEFAULT":
+		// ON DELETE or ON UPDATE SET DEFAULT uses the column's default.
+		// The action does not declare one.
+		if i > 0 && definition[i-1] == "SET" {
+			return
+		}
+		value := definition[i+1:]
+		s.DefaultValue = !HasWordPrefix(value, "NULL") && !HasWordPrefix(value, "(", "NULL", ")")
+	}
 }
 
 // RiskyUnique reports whether building the inline index can reject

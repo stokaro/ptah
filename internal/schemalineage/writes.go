@@ -37,18 +37,18 @@ type RoutineWrite struct {
 // procedural routine: a body whose writes were resolved and whose reads were
 // not must not read as a body that reads nothing, which is the same rule the
 // view half draws its undecided line on (stokaro/ptah#2394).
-func readingWrites(statements []routineext.Statement, routine, kind string) (writes []RoutineWrite, unresolved []string) {
+func readingWrites(statements []routineext.Statement, routine, kind string, columns columnIndex) (writes []RoutineWrite, unresolved []string) {
 	for _, statement := range statements {
 		var stmtWrites []RoutineWrite
 		var stmtUnresolved []string
 		switch statement.Kind {
 		case routineext.StatementControl:
-			stmtWrites, stmtUnresolved = descendOrRefuse(statement, routine, kind)
+			stmtWrites, stmtUnresolved = descendOrRefuse(statement, routine, kind, columns)
 		case routineext.StatementInert:
 		case routineext.StatementDynamic:
 			stmtUnresolved = []string{dynamicReason(statement.Label)}
 		default:
-			stmtWrites, stmtUnresolved = classifyRawStatement(statement.SQL, routine, kind)
+			stmtWrites, stmtUnresolved = classifyRawStatement(statement.SQL, routine, kind, columns)
 		}
 		writes = append(writes, stmtWrites...)
 		unresolved = append(unresolved, stmtUnresolved...)
@@ -63,11 +63,11 @@ func readingWrites(statements []routineext.Statement, routine, kind string) (wri
 // branch, and the branch text is still in SQL. Reporting nothing there would
 // credit the routine with writing nothing inside an IF the analysis never
 // opened.
-func descendOrRefuse(statement routineext.Statement, routine, kind string) (writes []RoutineWrite, unresolved []string) {
+func descendOrRefuse(statement routineext.Statement, routine, kind string, columns columnIndex) (writes []RoutineWrite, unresolved []string) {
 	if statement.Opaque {
 		return nil, []string{unreadableContents(statement.Label)}
 	}
-	return readingWrites(statement.Statements, routine, kind)
+	return readingWrites(statement.Statements, routine, kind, columns)
 }
 
 // unreadableContents is the sentence a control-flow statement gets when its
@@ -86,8 +86,8 @@ func unreadableContents(label string) string {
 }
 
 // classifyRawStatement reads a plain statement's leading word.
-func classifyRawStatement(sql, routine, kind string) (writes []RoutineWrite, unresolved []string) {
-	tokens := tokenize(sql, bodyReading{})
+func classifyRawStatement(sql, routine, kind string, columns columnIndex) (writes []RoutineWrite, unresolved []string) {
+	tokens := tokenize(sql, columns.reading)
 	if len(tokens) == 0 {
 		return nil, nil
 	}
@@ -95,6 +95,9 @@ func classifyRawStatement(sql, routine, kind string) (writes []RoutineWrite, unr
 		return nil, nil
 	}
 	leading := strings.ToUpper(unquote(tokens[0].Value))
+	if leading == "SELECT" && columns.reading.transactSQL && indexOfKeyword(tokens, "INTO") >= 0 {
+		return nil, []string{"SELECT INTO writes a new table"}
+	}
 	if readingOrControlWord(leading) {
 		return nil, nil
 	}
@@ -102,6 +105,11 @@ func classifyRawStatement(sql, routine, kind string) (writes []RoutineWrite, unr
 	if !ok {
 		return nil, []string{fmt.Sprintf("a statement beginning %s was not recognized", leading)}
 	}
+	table, _, ok := columns.resolve(target.table)
+	if !ok {
+		return nil, []string{fmt.Sprintf("the target %q names tables in several schemas", target.table)}
+	}
+	target.table = table
 	return target.writes(routine, kind), nil
 }
 

@@ -22,8 +22,11 @@ package onlineddl
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 )
@@ -52,4 +55,17 @@ func TestExecuteStatement_CredentialFileIs0600AndCleanedAfterToolFailure(t *test
 
 	c.Assert(err, qt.ErrorMatches, "online-DDL tool gh-ost failed for table users: exit status 1")
 	requireCredentialFileRemoved(t, credentialFile)
+}
+
+func TestOnlineToolReceivesTerminationBeforeKill(t *testing.T) {
+	c := qt.New(t)
+	marker := filepath.Join(t.TempDir(), "cleaned")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	run := commandRunner(io.Discard, io.Discard)
+	err := run(ctx, "/bin/sh", []string{"-c", `trap 'echo cleaned > "$1"; exit 1' TERM; while :; do sleep 0.1; done`, "tool", marker})
+	c.Assert(err, qt.IsNotNil)
+	data, err := os.ReadFile(marker)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Equals, "cleaned\n")
 }

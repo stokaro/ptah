@@ -54,3 +54,23 @@ func TestCompareSQLServerHeldType_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareSQLServerCatalogTypeNames(t *testing.T) {
+	for _, test := range []struct{ base, held, declared string }{
+		{"app.PhoneNumber", "app.PhoneNumber", "app.PhoneNumber"},
+		{"VECTOR", "VECTOR(1536)", "vector(1536)"},
+	} {
+		t.Run(test.declared, func(t *testing.T) {
+			c := qt.New(t)
+			column := catalog.Column{Name: "c", IsNullable: "YES", DataType: test.base, ColumnType: test.held, TypeIsDeclaredText: true}
+			current := &catalog.Database{Tables: []catalog.Table{{Name: "t", Type: "BASE TABLE", Columns: []catalog.Column{column}}}}
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+				Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: test.declared, Nullable: true, TypeIsDeclaredText: true}},
+			}
+			diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "sqlserver", builtintest.Runtime())
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.TablesModified, qt.HasLen, 0)
+		})
+	}
+}

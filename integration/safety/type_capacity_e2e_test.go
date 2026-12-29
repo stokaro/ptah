@@ -299,31 +299,33 @@ func TestSchemaPlanE2E_OracleChangesACapacityAsTheServerAllows(t *testing.T) {
 		})
 	}
 	// A LOB takes no change at all, with a row or without one.
-	neverRunning := []struct {
-		name            string
-		before, after   string
-		wantDestructive bool
-		wantRefusal     string
-	}{
-		{"a blob to a length", "BLOB", "RAW(50)", true, "ORA-22859"},
-		{"a length to a blob", "RAW(50)", "BLOB", false, "ORA-22858"},
-	}
-	for _, row := range neverRunning {
-		t.Run(row.name, func(t *testing.T) {
-			c := qt.New(t)
-			conn, address := oracleScratch(c)
-			_, err := conn.ExecContext(c.Context(), fmt.Sprintf(oracleTypeTable, row.before))
-			c.Assert(err, qt.IsNil)
-			schema := schemaFile(c, fmt.Sprintf(oracleTypeTable, row.after))
-
-			plan := planOf(c, address, schema)
-			c.Assert(plan.Plan.Destructive, qt.Equals, row.wantDestructive, qt.Commentf("%+v", plan.Plan.Statements))
-
-			refused := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", address, "--schema-file", schema, "--auto-approve")
+	t.Run("a blob to a length", func(t *testing.T) {
+		c := qt.New(t)
+		conn, address := oracleScratch(c)
+		_, err := conn.ExecContext(c.Context(), fmt.Sprintf(oracleTypeTable, "BLOB"))
+		c.Assert(err, qt.IsNil)
+		schema := schemaFile(c, fmt.Sprintf(oracleTypeTable, "RAW(50)"))
+		for _, cmd := range [][]string{{"schema", "plan", "--dry-run", "--json"}, {"schema", "apply", "--auto-approve"}} {
+			refused := clirun.Run(c, clirun.Ptah, clirun.Options{}, append(cmd, "--db-url", address, "--schema-file", schema)...)
 			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-			c.Assert(refused.Stdout+refused.Stderr, qt.Contains, row.wantRefusal)
-		})
-	}
+			c.Assert(refused.Stderr, qt.Contains, "from BLOB to RAW in place (ORA-22859)")
+			c.Assert(refused.Stderr, qt.Contains, "declare BLOB explicitly")
+		}
+		kept := schemaFile(c, fmt.Sprintf(oracleTypeTable, "BLOB"))
+		c.Assert(planOf(c, address, kept).Outcome, qt.Equals, "no-changes")
+	})
+	t.Run("a length to a blob", func(t *testing.T) {
+		c := qt.New(t)
+		conn, address := oracleScratch(c)
+		_, err := conn.ExecContext(c.Context(), fmt.Sprintf(oracleTypeTable, "RAW(50)"))
+		c.Assert(err, qt.IsNil)
+		schema := schemaFile(c, fmt.Sprintf(oracleTypeTable, "BLOB"))
+		plan := planOf(c, address, schema)
+		c.Assert(plan.Plan.Destructive, qt.IsFalse, qt.Commentf("%+v", plan.Plan.Statements))
+		refused := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", address, "--schema-file", schema, "--auto-approve")
+		c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+		c.Assert(refused.Stdout+refused.Stderr, qt.Contains, "ORA-22858")
+	})
 	running := []struct {
 		name            string
 		engine          temporalEngine

@@ -96,7 +96,7 @@ func (f tableGrantFixture) read(c *qt.C) *catalog.Database {
 // was named is kept.
 type tableGrantRead struct {
 	Privilege, Schema, ObjectName string
-	GrantorNamed                  bool
+	GrantorNamed, WithOption      bool
 }
 
 // grantsTo keeps the table grants to role. The connecting user also holds the
@@ -112,6 +112,7 @@ func grantsTo(grants []catalog.Grant, role string) []tableGrantRead {
 			Schema:       grant.Schema,
 			ObjectName:   grant.ObjectName,
 			GrantorNamed: grant.GrantedBy != "",
+			WithOption:   grant.WithOption,
 		})
 	}
 	return kept
@@ -155,4 +156,44 @@ func TestTableGrant_LiveSchemaFileComparesEqual(t *testing.T) {
 			c.Assert(diff.GrantsRemoved, qt.HasLen, 0, qt.Commentf("%+v", diff.GrantsRemoved))
 		})
 	}
+}
+
+func TestTableGrant_LiveStoredOption(t *testing.T) {
+	c := qt.New(t)
+	f := newTableGrantFixture(c, dbtarget.PostgreSQL)
+	table := pgx.Identifier{f.schema, "docs"}.Sanitize()
+	owner := pgx.Identifier{f.role}.Sanitize()
+	roles := []string{f.role + "_member", f.role + "_super"}
+	run := func(sql string) {
+		c.Helper()
+		_, err := f.conn.ExecContext(c.Context(), sql)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", sql))
+	}
+	run("ALTER TABLE " + table + " OWNER TO " + owner)
+	for i, name := range roles {
+		quoted := pgx.Identifier{name}.Sanitize()
+		attributes := []string{"IN ROLE " + owner, "SUPERUSER"}
+		run("CREATE ROLE " + quoted + " NOLOGIN " + attributes[i])
+		c.Cleanup(func() {
+			for _, sql := range []string{"REVOKE ALL ON " + table + " FROM " + quoted, "DROP ROLE " + quoted} {
+				_, err := f.conn.ExecContext(context.Background(), sql)
+				c.Check(err, qt.IsNil)
+			}
+		})
+		run("GRANT SELECT ON " + table + " TO " + quoted)
+	}
+	checkGrants := func(withOption bool) {
+		c.Helper()
+		live := f.read(c)
+		for _, name := range roles {
+			c.Assert(grantsTo(live.Grants, name), qt.DeepEquals, []tableGrantRead{
+				{Privilege: "SELECT", Schema: f.schema, ObjectName: "docs", GrantorNamed: true, WithOption: withOption},
+			}, qt.Commentf("%s", name))
+		}
+	}
+	checkGrants(false)
+	for _, name := range roles {
+		run("GRANT SELECT ON " + table + " TO " + pgx.Identifier{name}.Sanitize() + " WITH GRANT OPTION")
+	}
+	checkGrants(true)
 }

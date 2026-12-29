@@ -360,3 +360,9 @@ func TestParseCreateTrigger_TransactSQL_RefusesWhatPtahDoesNotModel(t *testing.T
 		})
 	}
 }
+
+func TestShortExecuteAsCaller(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(parseTransactSQLTriggers(c, "CREATE TRIGGER trg ON t WITH EXEC AS CALLER AFTER INSERT AS SET NOCOUNT ON;"), qt.DeepEquals,
+		parseTransactSQLTriggers(c, "CREATE TRIGGER trg ON t WITH EXECUTE AS CALLER AFTER INSERT AS SET NOCOUNT ON;"))
+}

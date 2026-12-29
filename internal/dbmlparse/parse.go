@@ -47,6 +47,9 @@ func Parse(source string, opts Options) (*schemamodel.Database, error) {
 			return nil, err
 		}
 	}
+	if err := p.resolveReferences(); err != nil {
+		return nil, err
+	}
 	return p.db, nil
 }
 
@@ -56,14 +59,15 @@ type parser struct {
 	file string
 	tok  token
 	db   *schemamodel.Database
-	// tables indexes the struct name a table was recorded under, so a column
-	// can find the table it belongs to without a second pass.
-	tableStruct map[string]string
+	// A reference can precede either endpoint and its alias.
+	aliases    map[string]string
+	references []reference
+	columns    map[columnKey]*schemamodel.Field
 }
 
 // prime reads the first token.
 func (p *parser) prime() error {
-	p.tableStruct = make(map[string]string)
+	p.aliases = make(map[string]string)
 	return p.advance()
 }
 

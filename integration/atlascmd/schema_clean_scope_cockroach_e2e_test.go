@@ -41,8 +41,8 @@ func TestSchemaCleanScopeRetriesASelectedCockroachViewDependency(t *testing.T) {
 	)
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "a_base" RESTRICT`)
-	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "z_child" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "public"."a_base" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "public"."z_child" RESTRICT`)
 	c.Assert(stderr, qt.Equals, "")
 	c.Assert(crdbScopedCleanRelations(c, dbURL), qt.DeepEquals, []string{"base_t"})
 }
@@ -73,8 +73,8 @@ func TestSchemaCleanScopeKeepsEarlierCockroachDropsWhenRestrictRefuses(t *testin
 	)
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "free_t" RESTRICT`)
-	c.Assert(stdout, qt.Contains, `DROP TYPE IF EXISTS "mood" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "public"."free_t" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP TYPE IF EXISTS "public"."mood" RESTRICT`)
 	c.Assert(stderr, qt.Contains, `drop schema object enum "mood"`)
 	c.Assert(stderr, qt.Contains, `the server commits each drop as it runs; dropped before the failure: table "free_t"`)
 	c.Assert(stderr, qt.Not(qt.Contains), "savepoint")

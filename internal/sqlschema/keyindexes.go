@@ -23,7 +23,9 @@ import (
 // than for a declaration, and a later statement needs that to name an index
 // and to know what `DROP FOREIGN KEY` leaves behind; see [keyIndex].
 type Document struct {
-	base *schemamodel.Database
+	declarations    declarationIndex
+	base            *schemamodel.Database
+	deferReferences bool
 	// nameFolding is the connected MySQL-family server's table name policy.
 	nameFolding catalog.NameFolding
 	// checkCrossFile reports unguarded declarations of objects held by an

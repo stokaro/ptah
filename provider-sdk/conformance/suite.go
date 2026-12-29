@@ -88,6 +88,9 @@ func validateConfig(config Config) error {
 	if config.CallTimeout < 0 {
 		return fmt.Errorf("%w: the call timeout is negative", ErrConfig)
 	}
+	if config.CredentialAddress != "" && !strings.Contains(config.CredentialAddress, Canary) {
+		return fmt.Errorf("%w: credential address must contain %s", ErrConfig, Canary)
+	}
 	names := make(map[string]bool)
 	for _, call := range config.Calls {
 		if err := validName(names, "call", call.Name); err != nil {
@@ -97,6 +100,9 @@ func validateConfig(config Config) error {
 			return fmt.Errorf("%w: call %s does not send a request of an offline service", ErrConfig, call.Name)
 		}
 	}
+	return validateLiveConfig(config)
+}
+func validateLiveConfig(config Config) error {
 	live := config.Live
 	if live == nil {
 		return nil
@@ -104,7 +110,7 @@ func validateConfig(config Config) error {
 	if live.Address == "" {
 		return fmt.Errorf("%w: the live part needs an address", ErrConfig)
 	}
-	names = make(map[string]bool)
+	names := make(map[string]bool)
 	for _, change := range live.Changes {
 		if (change.Apply.Render != nil && len(change.Apply.Units) != 0) || (change.Revert.Render != nil && len(change.Revert.Units) != 0) {
 			return fmt.Errorf("%w: change %s specifies both render and units", ErrConfig, change.Name)

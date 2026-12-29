@@ -139,7 +139,7 @@ func TestLoadConfigFSRefusesAnUndiscoveredYMLFile(t *testing.T) {
 	snapshot, err := migrationsnapshot.Capture(fsys)
 	c.Assert(err, qt.IsNil)
 	_, err = lint.LoadConfigFS(builtintest.Runtime(), snapshot, lint.ConfigFileName)
-	c.Assert(err, qt.ErrorMatches, ".*.ptah-lint.yml.*.ptah-lint.yaml.*--config.*")
+	c.Assert(err, qt.ErrorMatches, ".*.ptah-lint.yml.*.ptah-lint.yaml.*--lint-config.*")
 	fsys[lint.ConfigFileName] = &fstest.MapFile{Data: []byte("dialect: mysql")}
 	cfg, err := lint.LoadConfigFS(builtintest.Runtime(), fsys, lint.ConfigFileName)
 	c.Assert(err, qt.IsNil)

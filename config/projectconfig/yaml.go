@@ -146,7 +146,7 @@ func loadPtahFile(path, envName string, source ptahConfigSource, selection ptahE
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && source == discoveredPtahConfig:
 		if filepath.Base(path) == PtahFileName {
-			return Config{}, configpath.CheckYML(os.DirFS(filepath.Dir(path)), PtahFileName)
+			return Config{}, configpath.CheckYML(os.DirFS(filepath.Dir(path)), PtahFileName, "--config")
 		}
 		return Config{}, nil
 	case err != nil:

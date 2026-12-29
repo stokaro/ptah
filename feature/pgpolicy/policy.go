@@ -259,7 +259,8 @@ func (v *ObservedPolicy) RebuildChange(desired schemaext.Value) (schemaext.Chang
 	if !ok || after == nil {
 		return nil, fmt.Errorf("%w: a policy is rebuilt from a declared policy, got %T", schemaext.ErrInvalidValue, desired)
 	}
-	return &PolicyChange{Before: v, After: after, Rebuild: true, Access: PolicyAccess(v, after, ExpressionsSame)}, nil
+	change := &PolicyChange{Before: v, After: after, Access: PolicyAccess(v, after, ExpressionsSame)}
+	return change.AroundColumnChanges(), nil
 }
 
 // Equal compares observations field by field, the role list as a set.

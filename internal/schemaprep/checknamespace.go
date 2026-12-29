@@ -65,6 +65,7 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 	}
 	tableSchemas := make(map[string]string, len(database.Tables))
 	fields := FieldsByStruct(database.Fields)
+	constraints := ConstraintsByTable(database.Constraints)
 	for _, table := range database.Tables {
 		tableSchemas[table.QualifiedName()] = table.Schema
 		if !in(table.Name, table.Schema) {
@@ -73,7 +74,7 @@ func NamesBesideChecks(database *schemamodel.Database, schema, dialect string) [
 		if namespace.Tables {
 			names = append(names, leaf(table.Name))
 		}
-		for name := range declaredConstraintNames(table, database.Constraints) {
+		for name := range declaredConstraintNames(table, constraints(table)) {
 			names = append(names, name)
 		}
 		names = append(names, declaredMemberNames(table, fields[table.StructName])...)

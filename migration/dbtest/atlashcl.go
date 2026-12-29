@@ -302,6 +302,17 @@ func atlasTestStep(step *hclsyntax.Block, scope atlasScope, kind AtlasTestKind) 
 	}
 }
 
+// A bare layout is a keyword only in the format attribute. Other
+// expressions still evaluate in the case's own scope.
+func atlasLayoutValue(step *hclsyntax.Block, scope atlasScope) (string, bool, error) {
+	if attr := step.Body.Attributes["format"]; attr != nil {
+		if keyword := hcl.ExprAsKeyword(attr.Expr); validResultLayout(ResultLayout(keyword)) {
+			return keyword, true, nil
+		}
+	}
+	return atlasOptionalString(step, "format", scope)
+}
+
 // atlasExecStep translates `exec`. The `output` attribute turns it into an
 // assertion, because that is what it means in Atlas.
 func atlasExecStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
@@ -317,7 +328,7 @@ func atlasExecStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 	if err != nil {
 		return Step{}, err
 	}
-	layout, hasLayout, err := atlasOptionalString(step, "format", scope)
+	layout, hasLayout, err := atlasLayoutValue(step, scope)
 	if err != nil {
 		return Step{}, err
 	}

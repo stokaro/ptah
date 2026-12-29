@@ -256,7 +256,6 @@ func TestSchemaPlanNewRefusesUnimplementedTransitionFlags(t *testing.T) {
 		// --format left this table: `new` produces a plan document, so it
 		// renders one. TestSchemaPlanNewFormatRendersTheTemplate has it.
 		{name: "lock_timeout", args: []string{"--lock-timeout", "10s"}, want: "accepts --lock-timeout, but Ptah does not implement"},
-		{name: "include", args: []string{"--include", "public.*"}, want: "accepts --include, but Ptah only supports"},
 		{name: "schema", args: []string{"--schema", "public"}, want: "accepts --schema, but Ptah only supports"},
 	}
 
@@ -323,4 +322,20 @@ func TestSchemaPlanNewEditRoundTripsTheStatementsVerbatim(t *testing.T) {
 	c.Assert(readErr, qt.IsNil)
 	c.Assert(string(edited), qt.Equals, string(plain))
 	c.Assert(string(edited), qt.Contains, "DROP TABLE")
+}
+
+func TestSchemaPlanNewSavesAnIncludeSelection(t *testing.T) {
+	c := qt.New(t)
+	dir := chdirToScratchC(c)
+	fixture := newSubverbFixture(c, "included")
+	stdout, stderr, err := runSchemaPlanSubverbStreams(atlas.NewCompatCommand("atlas"), "new", fixture.args("--include", "added")...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s%s", stdout, stderr))
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	plan, format, err := readPlanDocument(c, files[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(format, qt.Equals, atlasschema.PlanFormatJSON)
+	c.Assert(plan.Include, qt.DeepEquals, []string{"added"})
+	c.Assert(plan.SQL(), qt.Contains, `CREATE TABLE "added"`)
 }

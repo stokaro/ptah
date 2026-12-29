@@ -99,7 +99,7 @@ func validatePlanningTables(description *protocol.Description, request *protocol
 			return err
 		}
 		if desired != nil {
-			if !comparisonReason(desired.GetName()) {
+			if !validSQLText(desired.GetName()) {
 				return fmt.Errorf("%w: missing declared table name", ErrProtocol)
 			}
 			if err := validateDeclaredTable(desired); err != nil {
@@ -110,7 +110,7 @@ func validatePlanningTables(description *protocol.Description, request *protocol
 			}
 		}
 		if current != nil {
-			if !comparisonReason(current.GetName()) {
+			if !validSQLText(current.GetName()) {
 				return fmt.Errorf("%w: missing observed table name", ErrProtocol)
 			}
 			if err := validateObservedTable(current); err != nil {
@@ -193,7 +193,7 @@ func validateCommonPlanningOperand(description *protocol.Description, request *p
 			return fmt.Errorf("%w: column addition requires its captured parent", ErrProtocol)
 		}
 		if err := validatePlanningColumn(description, request, column); err != nil {
-			return err
+			return fmt.Errorf("table %q, column %q: %w", step.GetParent().GetName().GetSource(), column.GetName(), err)
 		}
 	}
 	return validateIndexRename(description, request, step)

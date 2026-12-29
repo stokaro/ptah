@@ -41,7 +41,7 @@ extended_property "schema_note" {
   value  = "schema scope"
 }
 
-extended_property "MS_Description" {
+extended_property "MS_Label" {
   schema = schema.dbo
   table  = "users"
   column = "title"
@@ -61,7 +61,7 @@ extended_property "MS_Description" {
 	c.Assert(properties, qt.ContentEquals, []mssqlproperty.Property{
 		{Name: "ptah_flag", Value: "database scope"},
 		{Name: "schema_note", Schema: "dbo", Value: "schema scope"},
-		{Name: "MS_Description", Schema: "dbo", Table: "users", Column: "title", Value: "the title"},
+		{Name: "MS_Label", Schema: "dbo", Table: "users", Column: "title", Value: "the title"},
 	})
 }
 
@@ -112,6 +112,19 @@ func TestParseRefusesAnAddressThatNamesNothing(t *testing.T) {
 		document string
 		want     string
 	}{
+		{
+			name:     "database description",
+			document: `extended_property "ms_description" { value = "x" }`,
+			want:     "Ptah does not manage.*database",
+		},
+		{
+			name: "object description",
+			document: `extended_property "Ms_Description" {
+  schema = schema.dbo
+  value = "x"
+}`,
+			want: "MS_Description is the object comment",
+		},
 		{
 			name: "a table with no schema",
 			document: `

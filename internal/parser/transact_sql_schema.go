@@ -116,7 +116,7 @@ func (p *Parser) parseNotExistsGuard(unsupported error) (ast.Node, error) {
 // schema, a table or a column. Any other EXEC runs something the model does not
 // hold, and stays refused.
 func (p *Parser) parseCommentCall() (ast.Node, error) {
-	unsupported := ptaherr.At(p.current.Start, fmt.Errorf("unsupported SQL statement: EXEC"))
+	unsupported := ptaherr.At(p.current.Start, fmt.Errorf("unsupported SQL statement: %s", strings.ToUpper(p.current.Value)))
 	if next := p.peekSignificantToken(); next.MatchIdentifierValue("sp_executesql") {
 		return p.parseResolvedSchemaComment(unsupported)
 	}
@@ -217,7 +217,20 @@ func schemaCommentOf(arguments map[string]string) (schema, comment string, ok bo
 // extendedPropertyCall consumes `EXEC sp_addextendedproperty` and answers its
 // arguments by lowercase name.
 func (p *Parser) extendedPropertyCall() (map[string]string, bool) {
-	if err := p.expectWords("EXEC", "sp_addextendedproperty"); err != nil {
+	if !p.current.MatchIdentifierValue("EXEC") && !p.current.MatchIdentifierValue("EXECUTE") {
+		return nil, false
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("sys") {
+		p.advance()
+		p.skipWhitespace()
+		if err := p.expect(lexer.TokenOperator, "."); err != nil {
+			return nil, false
+		}
+		p.skipWhitespace()
+	}
+	if err := p.expectWords("sp_addextendedproperty"); err != nil {
 		return nil, false
 	}
 	arguments := make(map[string]string, 8)

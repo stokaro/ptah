@@ -41,6 +41,7 @@ func TestStoredNullSafeComparison_PresetValues(t *testing.T) {
 		"ClickHouse266":  true,
 		"ClickHouse2611": true,
 		"CockroachDB23":  true,
+		"CockroachDB243": true,
 		"CockroachDB25":  true,
 		"CockroachDB26":  true,
 		"CockroachDB263": true,

@@ -113,6 +113,7 @@ func yugabyteDB() descriptor.Dialect {
 
 		// Cleanup: what a development database cleanup reads.
 		Cleanup: descriptor.Cleanup{
+			QualifiedDrops:    true,
 			ForeignKeys:       true,
 			Views:             true,
 			MaterializedViews: true,
@@ -255,6 +256,8 @@ func yugabyteDB() descriptor.Dialect {
 		// for each partition's copy of an index. A DO block that writes no
 		// LANGUAGE is read as PL/pgSQL.
 		Grammar: descriptor.Grammar{
+			ReferencesPrimaryKey: true,
+			AlterTableIfExists:   true,
 			Columns: descriptor.ColumnGrammar{
 				RejectNullConflict: true, ArrayTypeKeyword: true, LiteralCasts: true, BitStringDefaults: true, HexStringDefaults: true,
 				CurrentTimeKeywords:  true,
