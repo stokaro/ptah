@@ -3,6 +3,7 @@ package migratetests_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -109,8 +110,10 @@ func (h sourceHistory) diff(c *qt.C) (stdout, stderr string, err error) {
 		"CREATE TABLE first_t (id INTEGER PRIMARY KEY);\n"+
 			"CREATE TABLE second_t (id INTEGER PRIMARY KEY);\n"+
 			"CREATE TABLE third_t (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	// A temporary path can include a comma from the subtest name.
+	source := `"file://` + strings.ReplaceAll(filepath.ToSlash(target), `"`, `""`) + `"`
 	return runCompatExit("migrate", "diff", "third", "--dir", h.dirURL(),
-		"--to", "file://"+filepath.ToSlash(target), "--dev-url", "sqlite://file?mode=memory")
+		"--to", source, "--dev-url", "sqlite://file?mode=memory")
 }
 
 // TestCompatMigrateNewAndDiff_RefuseWhereNoVersionRunsLast covers a directory whose
