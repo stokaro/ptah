@@ -100,3 +100,47 @@ func TestToDatabase_AMySQLRoutineInJavaScriptKeepsItsSource_FailurePath(t *testi
 		})
 	}
 }
+
+func TestReadMySQLFunctionHeader_FailurePath(t *testing.T) {
+	for _, test := range []struct{ header, want string }{
+		{"WIBBLE RETURNS INT DETERMINISTIC", "WIBBLE"},
+		{"RETURNS INT WIBBLE DETERMINISTIC", "WIBBLE"},
+		{"RETURNS INT WIBBLE (x)", "WIBBLE"},
+		{"RETURNS INT UNSIGNED /* tail */ WIBBLE", "WIBBLE"},
+		{"RETURNS VARCHAR(15) CHARACTER SET utf8mb4 WIBBLE", "WIBBLE"},
+		{"RETURNS DECIMAL(12,2) DETERMINISTIC WIBBLE", "WIBBLE"},
+		{"RETURNS INT LANGUAGE JAVASCRIPT USING (lib AS l)", "USING"},
+		{"RETURNS INT SQL SECURITY WIBBLE", "WIBBLE"},
+		{"DETERMINISTIC", "RETURNS"},
+		{"RETURNS", "return type"},
+	} {
+		t.Run(test.header, func(t *testing.T) {
+			c := qt.New(t)
+			sql := "CREATE FUNCTION f()\n" + test.header + "\nRETURN 1;"
+			db, _, err := sqlschema.Read([]byte(sql), "mysql")
+			c.Assert(err, qt.ErrorMatches, "(?s).*"+test.want+".*")
+			c.Assert(db.Functions, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestReadMySQLFunctionHeader_HappyPath(t *testing.T) {
+	for _, typ := range []string{
+		"int(10) unsigned zerofill", "double precision", "decimal(12, 2) signed",
+		"character varying(10) character set utf8mb4 collate utf8mb4_bin",
+		"varchar(10) charset utf8mb4 binary", "long varchar", "char(10) ascii",
+		"enum('DETERMINISTIC','USING','COMMENT') character set utf8mb4",
+		"set('a','b')", "timestamp(6)", "json",
+	} {
+		t.Run(typ, func(t *testing.T) {
+			c := qt.New(t)
+			sql := "CREATE FUNCTION f() /* header */ RETURNS " + typ + " DETERMINISTIC RETURN 1;"
+			db, _, err := sqlschema.Read([]byte(sql), "mysql")
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Functions, qt.HasLen, 1)
+			c.Assert(db.Functions[0].Returns, qt.Equals, typ)
+			c.Assert(db.Functions[0].Volatility, qt.Equals, "IMMUTABLE")
+			c.Assert(db.Functions[0].Body, qt.Equals, "RETURN 1")
+		})
+	}
+}

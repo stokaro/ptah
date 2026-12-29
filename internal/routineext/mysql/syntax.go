@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -68,17 +69,21 @@ func (p mysqlRoutineParser) parse() (*ast.RoutineNode, error) {
 		return nil, ptaherr.At(p.tokens[afterParamsIdx].Start, fmt.Errorf("unsupported MySQL routine body"))
 	}
 
+	optionsIdx := afterParamsIdx
 	if routine.Kind == ast.RoutineKindFunction {
-		routine.Returns = p.collectFunctionReturns(afterParamsIdx, bodyIdx)
+		routine.Returns, optionsIdx, err = p.collectFunctionReturns(afterParamsIdx, bodyIdx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if p.tokens[bodyIdx].MatchIdentifierValue("USING") {
 		return nil, ptaherr.At(p.tokens[bodyIdx].Start, fmt.Errorf("%w: USING library imports on a MySQL routine", ptaherr.ErrUnsupportedFeature))
 	}
-	routine.Options, err = p.collectRoutineCharacteristics(afterParamsIdx, bodyIdx)
+	routine.Options, err = p.collectRoutineCharacteristics(optionsIdx, bodyIdx)
 	if err != nil {
 		return nil, err
 	}
-	if routine.Comment, err = p.collectRoutineComment(afterParamsIdx, bodyIdx); err != nil {
+	if routine.Comment, err = p.collectRoutineComment(optionsIdx, bodyIdx); err != nil {
 		return nil, err
 	}
 
@@ -263,25 +268,89 @@ func (p mysqlRoutineParser) isOuterBodyLabel(idx int) bool {
 	return beginIdx != -1 && p.tokens[beginIdx].MatchIdentifierValue("BEGIN")
 }
 
-func (p mysqlRoutineParser) collectFunctionReturns(startIdx, bodyIdx int) string {
-	returnsIdx := p.findIdentifierBetween("RETURNS", startIdx, bodyIdx)
-	if returnsIdx == -1 {
-		return ""
+// collectFunctionReturns consumes the type and returns the first token
+// outside it. Searching ahead for the first known characteristic would
+// absorb an unknown clause into the type. The body opens with a
+// significant token, so the search always finds a token by bodyIdx.
+func (p mysqlRoutineParser) collectFunctionReturns(startIdx, bodyIdx int) (string, int, error) {
+	returns := p.nextSignificant(startIdx)
+	if returns >= bodyIdx || !p.tokens[returns].MatchIdentifierValue("RETURNS") {
+		return "", 0, ptaherr.At(p.tokens[returns].Start, fmt.Errorf("%w: expected RETURNS after MySQL function parameters, found %s",
+			ptaherr.ErrUnsupportedFeature, abbreviatedToken(p.rawToken(returns))))
+	}
+	first := p.nextSignificant(returns + 1)
+	if first >= bodyIdx || !returnTypeWord(p.tokens[first]) {
+		return "", 0, ptaherr.At(p.tokens[returns].Start, fmt.Errorf("%w: expected a MySQL function return type after RETURNS, found %s",
+			ptaherr.ErrUnsupportedFeature, abbreviatedToken(p.rawToken(first))))
 	}
 
-	valueStartIdx := p.nextSignificant(returnsIdx + 1)
-	if valueStartIdx == -1 || valueStartIdx >= bodyIdx {
-		return ""
+	end := p.returnTypeNameEnd(first, bodyIdx)
+	if open := p.nextSignificant(end); open >= 0 && open < bodyIdx && p.tokens[open].MatchOperatorValue("(") {
+		closeIdx, err := p.matchingParen(open)
+		if err != nil || closeIdx >= bodyIdx {
+			return "", 0, ptaherr.At(p.tokens[open].Start, fmt.Errorf("%w: unterminated MySQL function return type", ptaherr.ErrUnsupportedFeature))
+		}
+		end = closeIdx + 1
 	}
-
-	valueEnd := p.tokens[bodyIdx].Start
-	for i := valueStartIdx; i < bodyIdx; i++ {
-		if isMySQLRoutineCharacteristicStart(p.tokens[i]) {
-			valueEnd = p.tokens[i].Start
+	for i := p.nextSignificant(end); i >= 0 && i < bodyIdx; i = p.nextSignificant(end) {
+		next := p.returnTypeModifierEnd(i, bodyIdx)
+		if next == i {
 			break
 		}
+		end = next
 	}
-	return strings.TrimSpace(p.rawFragment(p.tokens[valueStartIdx].Start, valueEnd))
+	return p.rawFragment(p.tokens[first].Start, p.tokens[end-1].End), end, nil
+}
+
+func returnTypeWord(tok lexer.Token) bool {
+	return tok.Type == lexer.TokenIdentifier && !isMySQLRoutineCharacteristicStart(tok) && !tok.MatchIdentifierValue("USING")
+}
+
+func (p mysqlRoutineParser) returnTypeNameEnd(first, bodyIdx int) int {
+	second := p.nextSignificant(first + 1)
+	if second < 0 || second >= bodyIdx {
+		return first + 1
+	}
+	tok := p.tokens[second]
+	switch strings.ToUpper(p.tokens[first].Value) {
+	case "DOUBLE":
+		return p.afterOptionalKeyword(first, bodyIdx, "PRECISION")
+	case "NATIONAL":
+		if tok.MatchIdentifierValue("VARCHAR") {
+			return second + 1
+		}
+		if tok.MatchIdentifierValue("CHAR") || tok.MatchIdentifierValue("CHARACTER") {
+			return p.afterOptionalKeyword(second, bodyIdx, "VARYING")
+		}
+	case "CHAR", "CHARACTER", "NCHAR":
+		return p.afterOptionalKeyword(first, bodyIdx, "VARYING")
+	case "LONG":
+		if tok.MatchIdentifierValue("VARCHAR") || tok.MatchIdentifierValue("VARBINARY") {
+			return second + 1
+		}
+	}
+	return first + 1
+}
+
+// returnTypeModifierEnd leaves the cursor on any word outside the type
+// grammar so collectRoutineCharacteristics can check it by name.
+func (p mysqlRoutineParser) returnTypeModifierEnd(i, bodyIdx int) int {
+	switch strings.ToUpper(p.tokens[i].Value) {
+	case "SIGNED", "UNSIGNED", "ZEROFILL", "BINARY", "ASCII", "UNICODE", "BYTE":
+		return i + 1
+	case "CHARACTER", "CHARSET", "COLLATE":
+		value := p.nextSignificant(i + 1)
+		if p.tokens[i].MatchIdentifierValue("CHARACTER") {
+			if value < 0 || value >= bodyIdx || !p.tokens[value].MatchIdentifierValue("SET") {
+				return i
+			}
+			value = p.nextSignificant(value + 1)
+		}
+		if value >= 0 && value < bodyIdx && (returnTypeWord(p.tokens[value]) || p.tokens[value].Type == lexer.TokenString) {
+			return value + 1
+		}
+	}
+	return i
 }
 
 func (p mysqlRoutineParser) collectRoutineCharacteristics(startIdx, bodyIdx int) ([]ast.RoutineOption, error) {
@@ -295,7 +364,7 @@ func (p mysqlRoutineParser) collectRoutineCharacteristics(startIdx, bodyIdx int)
 			i = nextIdx - 1
 			continue
 		}
-		if !isMySQLRoutineTrivia(p.tokens[i]) && (p.tokens[i].MatchIdentifierValue("USING") || p.kind == ast.RoutineKindFunction && len(characteristics) > 0) {
+		if !isMySQLRoutineTrivia(p.tokens[i]) {
 			return nil, ptaherr.At(p.tokens[i].Start, fmt.Errorf("%w: MySQL routine clause %s", ptaherr.ErrUnsupportedFeature, abbreviatedToken(p.tokens[i].Value)))
 		}
 	}
@@ -351,7 +420,11 @@ func (p mysqlRoutineParser) routineCharacteristicEnd(startIdx, bodyIdx int) int 
 		return p.afterOptionalKeywords(startIdx, bodyIdx, "SQL", "DATA")
 	case "SQL":
 		if nextIdx := p.nextSignificant(startIdx + 1); nextIdx != -1 && nextIdx < bodyIdx && p.tokens[nextIdx].MatchIdentifierValue("SECURITY") {
-			return p.afterSignificantTokens(startIdx, bodyIdx, 2)
+			mode := p.nextSignificant(nextIdx + 1)
+			if mode >= 0 && mode < bodyIdx && (p.tokens[mode].MatchIdentifierValue("DEFINER") || p.tokens[mode].MatchIdentifierValue("INVOKER")) {
+				return mode + 1
+			}
+			return nextIdx + 1
 		}
 	}
 	return min(startIdx+1, bodyIdx)
@@ -479,15 +552,6 @@ func (p mysqlRoutineParser) findFirstIdentifier(value string) int {
 	return -1
 }
 
-func (p mysqlRoutineParser) findIdentifierBetween(value string, startIdx, endIdx int) int {
-	for i := startIdx; i < endIdx && i < len(p.tokens); i++ {
-		if p.tokens[i].MatchIdentifierValue(value) {
-			return i
-		}
-	}
-	return -1
-}
-
 func (p mysqlRoutineParser) nextSignificant(startIdx int) int {
 	return nextSignificantMySQLRoutineToken(p.tokens, startIdx)
 }
@@ -548,6 +612,11 @@ func parseRoutine(p routineext.Cursor, statementStart int, kind ast.RoutineKind)
 		return nil, err
 	}
 	routine, err := parseMySQLRoutineSQL(sql, p.Dialect(), kind)
+	// Preserve the diagnostic for a known unsupported header. An opaque
+	// routine reports only its first line, which may omit the clause.
+	if errors.Is(err, ptaherr.ErrUnsupportedFeature) {
+		return nil, err
+	}
 	if err != nil {
 		return ast.NewOpaqueRoutine(sql, p.Dialect(), kind), nil
 	}
