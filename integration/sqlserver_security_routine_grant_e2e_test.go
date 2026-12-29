@@ -47,13 +47,9 @@ func TestSQLServerSchemaSecurityLeavesRoutineGrantsOutOfPRV01E2E(t *testing.T) {
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	var report reachReport
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &report), qt.IsNil, qt.Commentf("%s", result.Stdout))
-	subjects := make([]string, 0)
+	subjects := make(map[string][]string)
 	for _, finding := range report.Findings {
-		subjects = append(subjects, finding.Code+" "+finding.Subject.Name)
+		subjects[finding.Code] = append(subjects[finding.Code], finding.Subject.Name)
 	}
-	c.Assert(subjects, qt.Contains, "PRV01 dbo.t")
-	c.Assert(subjects, qt.Not(qt.Contains), "PRV01 dbo.p")
-	c.Assert(subjects, qt.Not(qt.Contains), "PRV01 dbo.f")
-	c.Assert(subjects, qt.Not(qt.Contains), "PRV01 dbo.order_seq")
-	c.Assert(subjects, qt.Not(qt.Contains), "PRV01 dbo.syn")
+	c.Assert(subjects["PRV01"], qt.DeepEquals, []string{"t"})
 }

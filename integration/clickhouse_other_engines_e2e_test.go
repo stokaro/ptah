@@ -156,8 +156,10 @@ func TestClickHouseRehearsalBesideTablesOfOtherEnginesE2E(t *testing.T) {
 				c := qt.New(t)
 				url := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 				dev := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+				home := c.TempDir()
+				env := append([]string{"HOME=" + home, "LocalAppData=" + home}, surface.env...)
 				run := func(schema string, extra ...string) clirun.Result {
-					return clirun.Run(c, surface.binary, clirun.Options{Dir: c.TempDir(), Env: surface.env}, surface.args(url, dev, writtenSchema(c, schema), extra...)...)
+					return clirun.Run(c, surface.binary, clirun.Options{Dir: c.TempDir(), Env: env}, surface.args(url, dev, writtenSchema(c, schema), extra...)...)
 				}
 				conn := connectDevDialect(c, url)
 				for _, statement := range []string{

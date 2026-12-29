@@ -49,7 +49,9 @@ func TestGenerateMigrationShadowVerificationWithRealDB(t *testing.T) {
 		})
 
 		c.Assert(files, qt.IsNil)
-		c.Assert(err.Error(), qt.Contains, "shadow check failed: missing column users.name: ")
+		c.Assert(err.Error(), qt.Matches, `(?s).*shadow check failed: replay migrations: failed to apply migration [0-9]+: .*`)
+		c.Assert(err.Error(), qt.Contains, "SQLSTATE 42703")
+		c.Assert(err.Error(), qt.Contains, `SQL: ALTER TABLE "public"."users" ALTER COLUMN "name" DROP NOT NULL`)
 		var shadowErr *shadow.VerificationError
 		c.Assert(err, qt.ErrorAs, &shadowErr)
 		c.Assert(shadowErr.Result.Stage, qt.Equals, "replay")

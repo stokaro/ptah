@@ -19,6 +19,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
+	"ptah.run/engine/builtin"
+	"ptah.run/feature/pgpublication"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -397,4 +400,34 @@ CREATE POLICY visible ON account USING (id > 0);`)
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 	c.Assert(result.Stdout, qt.Contains, `ptah_schema_row_security_policies{dialect="postgres"} 1`)
 	c.Assert(result.Stdout, qt.Not(qt.Contains), "ptah_schema_rls_policies")
+}
+
+// TestSchemaDiffDecodesADroppedPublicationE2E reads a file comparison with
+// the public codec. Keeping one publication tells Ptah to manage the set.
+func TestSchemaDiffDecodesADroppedPublicationE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := postgresScratchDevURL(c, "ptah_publication_json")
+	const keep = "CREATE TABLE a(id int PRIMARY KEY);\nCREATE TABLE b(id int PRIMARY KEY);\nCREATE PUBLICATION p1 FOR TABLE a;\n"
+	dir := c.TempDir()
+	from, to := filepath.Join(dir, "from.sql"), filepath.Join(dir, "to.sql")
+	c.Assert(os.WriteFile(from, []byte(keep+"CREATE PUBLICATION p2 FOR TABLE b;\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(to, []byte(keep), 0o600), qt.IsNil)
+	result := runPtahIn(c, "schema", "diff", "--from", from, "--to", to, "--dev-url", dev, "--format", "json")
+	c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
+	var report struct {
+		Changes struct {
+			Features []schemaext.EncodedChange `json:"feature_changes"`
+		} `json:"changes"`
+	}
+	c.Assert(json.Unmarshal([]byte(result.Stdout), &report), qt.IsNil)
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	changes, err := runtime.Codecs().DecodeChanges(c.Context(), report.Changes.Features)
+	c.Assert(err, qt.IsNil)
+	c.Assert(changes, qt.HasLen, 1)
+	c.Assert(changes[0].Subject, qt.DeepEquals, pgpublication.Ref("p2"))
+	drop := changes[0].Value.(*pgpublication.Change)
+	c.Assert(drop.After, qt.IsNil)
+	c.Assert(drop.Before, qt.IsNotNil)
+	c.Assert(drop.Before.Tables, qt.DeepEquals, []pgpublication.Member{{Schema: "public", Table: "b"}})
 }

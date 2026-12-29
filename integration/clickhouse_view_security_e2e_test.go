@@ -454,8 +454,8 @@ func TestClickHouseCheckpointLeavesOutTheReplayAccountE2E(t *testing.T) {
 				"--migrations-dir", writeStepDirectory(c, [][]string{history}))
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
-			c.Assert(got.Stdout, qt.Contains, "CREATE VIEW `v_bob` DEFINER = `"+bob+"` SQL SECURITY DEFINER AS\n")
-			c.Assert(got.Stdout, qt.Contains, "CREATE VIEW `v_own` SQL SECURITY DEFINER AS\n")
+			c.Assert(got.Stdout, qt.Contains, "CREATE VIEW `v_bob` (`id` UInt64) DEFINER = `"+bob+"` SQL SECURITY DEFINER AS\n")
+			c.Assert(got.Stdout, qt.Contains, "CREATE VIEW `v_own` (`id` UInt64) SQL SECURITY DEFINER AS\n")
 			c.Assert(got.Stdout, qt.Contains, "CREATE MATERIALIZED VIEW `m_own` ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192 SQL SECURITY DEFINER AS\n")
 		})
 	}

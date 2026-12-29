@@ -190,7 +190,7 @@ func TestApplyingAnOfflineSQLServerRolePlan_FailurePath(t *testing.T) {
 	url, read := sqlServerRead(c, "Latin1_General_100_CI_AS", "CREATE ROLE [App]")
 	runtime := must.Must(builtin.New())
 
-	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &schemamodel.Database{Roles: []schemamodel.Role{{Name: "APP"}}},
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), &schemamodel.Database{Roles: []schemamodel.Role{{Name: "APP", Inherit: true}}},
 		read, catalog.ServerInfo{Dialect: platform.SQLServer}, nil, runtime)
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, platform.SQLServer)

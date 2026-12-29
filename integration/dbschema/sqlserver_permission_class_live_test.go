@@ -106,6 +106,8 @@ func TestSQLServerLiveReaderNamesEachPermissionClass(t *testing.T) {
 		return catalog.UnmodeledObject{Kind: "permission", Name: name, Reason: reason}
 	}
 	c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{
+		{Kind: "type", Schema: "dbo", Name: "money_t",
+			Reason: "Ptah keeps the type name on columns. Create the user-defined type separately before applying the exported schema."},
 		unmodeled("GRANT ALTER ON ROLE::rb_other TO r"),
 		unmodeled("GRANT ALTER ON APPLICATION ROLE::ar TO r"),
 		unmodeled("GRANT ALTER ON XML SCHEMA COLLECTION::app.xc TO r"),
