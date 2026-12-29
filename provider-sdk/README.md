@@ -1119,13 +1119,15 @@ go run ptah.run/provider-sdk/cmd/ptah-provider-conformance \
 `request` in the Protobuf JSON mapping and `refused`), `models`, and `live`
 with `schemas`, `lock_name`, `in_process_locks`, `changes` (each `apply` and
 `revert` a `render` request or a list of `units`) and `refused` units.
+
 `PTAH_CONFORMANCE_ADDRESS` names the live database and
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS` the credential address; neither is a
 flag, so a credential never appears in a process list. Use
 `ptah-conformance-canary-3f9c1a` as the credential in the probe address.
 If a nonempty address omits that text, `Check` returns `ErrConfig` and
-the command exits 2. `models` as the first
-argument prints the provider's model identities for a later release's
+the command exits 2.
+
+`models` as the first argument prints the provider's model identities for a later release's
 fixtures. The command exits 0 when no check failed, 1 when one did and 2 when
 it could not run. Stray arguments, trailing content after the fixture
 object and a step with both `render` and `units` are input errors (exit 2).

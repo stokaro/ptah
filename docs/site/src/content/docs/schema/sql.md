@@ -971,6 +971,7 @@ key references `public.users`; once the file declares `app.users`, the same
 key references `app.users`. After `DROP TABLE app.users`, the next lookup
 finds `public.users` again. Ptah also follows the path for `ALTER VIEW ...
 OWNER TO` and for the table in CockroachDB's `ALTER INDEX t@k`.
+
 A function or an enum that an expression names
 is found the same way, and one the file declares in no schema of the path
 stays as written. A relation the file declares in no schema of the path is
