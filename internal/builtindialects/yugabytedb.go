@@ -113,6 +113,7 @@ func yugabyteDB() descriptor.Dialect {
 
 		// Cleanup: what a development database cleanup reads.
 		Cleanup: descriptor.Cleanup{
+			QualifiedDrops:    true,
 			ForeignKeys:       true,
 			Views:             true,
 			MaterializedViews: true,

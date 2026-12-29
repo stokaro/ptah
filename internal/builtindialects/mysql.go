@@ -458,14 +458,15 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
 
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
-		Create: revisionDDL("LONGTEXT") + " DEFAULT CHARSET=utf8mb4",
+		// An explicit default prevents ON UPDATE when explicit_defaults_for_timestamp is off.
+		Create: revisionDDL("LONGTEXT", "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP") + " DEFAULT CHARSET=utf8mb4",
 		CreateAtlas: `CREATE TABLE IF NOT EXISTS {table} (
     version VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin PRIMARY KEY,
     description TEXT NOT NULL,
     type BIGINT NOT NULL DEFAULT 2,
     applied BIGINT NOT NULL DEFAULT 0,
     total BIGINT NOT NULL DEFAULT 0,
-    executed_at TIMESTAMP NOT NULL,
+    executed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     execution_time BIGINT NOT NULL,
     error LONGTEXT NULL,
     error_stmt LONGTEXT NULL,
@@ -478,8 +479,9 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
     version BIGINT NOT NULL,
     recorded_at TIMESTAMP NOT NULL
 ) ENGINE=InnoDB`,
-		TagMatch:          "CAST(tag AS BINARY) = CAST(? AS BINARY)",
-		CreateLog:         createLog,
+		TagMatch: "CAST(tag AS BINARY) = CAST(? AS BINARY)",
+		// Failure text can include a long statement in any character set.
+		CreateLog:         logDDL("LONGTEXT CHARACTER SET utf8mb4"),
 		CreateApplyLog:    mysqlCreateApplyLog,
 		CreateRepeatables: mysqlCreateRepeatables,
 		LogInsertPrefix:   logInsertPrefix,

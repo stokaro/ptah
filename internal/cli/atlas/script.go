@@ -120,7 +120,13 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 	}
 	if script.Kind == atlasscript.KindQuery {
 		runOpts.ProviderReadOnly = !conn.Info().Provider.IsZero()
-		err := conn.WithIsolatedQuerySession(cmd.Context(), &sql.TxOptions{ReadOnly: true}, func(q dbschema.IsolatedQueryer) error {
+		// A nontransactional driver uses the script's SQL validation and a
+		// disposable session. It cannot provide a read-only transaction.
+		readOnly := true
+		if service, ok := builtinconnectors.Registry().Lookup(platform.NormalizeDialect(conn.Info().Dialect)); ok {
+			readOnly = service.Transactional()
+		}
+		err := conn.WithIsolatedQuerySession(cmd.Context(), &sql.TxOptions{ReadOnly: readOnly}, func(q dbschema.IsolatedQueryer) error {
 			_, err := atlasscript.RunQuery(cmd.Context(), q, script, runOpts)
 			return err
 		})

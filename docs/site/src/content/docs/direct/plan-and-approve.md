@@ -266,6 +266,10 @@ themselves are not written into the plan file. A plan that declares no rows
 carries neither field, and the Atlas `.plan.hcl` format, which has no place for
 them, refuses a plan that does.
 
+For PostgreSQL `timestamptz` values, Ptah uses UTC for both the row key
+and the stored value in the digest. A different local time zone on the
+machine applying the plan leaves the fingerprint unchanged.
+
 A plan with a type change that rounds or cuts stored values records `roundings`, each
 column with the type the database held and the type the plan converts it to.
 Applying the plan reads those columns again and refuses while a row holds a value
@@ -382,6 +386,7 @@ same whether it gives up a `NOT NULL`, a default or nothing.
 | destructive | `DROP NOT NULL`, also where a restated column gives it up | A writer can store `NULL` |
 | destructive | `DROP IDENTITY` | The server drops the sequence with it, as `DROP SEQUENCE` does, and an insert that leaves the column out fails |
 | warning | `DROP DEFAULT`, also where a restated column gives it up | No row changes. An insert that leaves the column out fails on `NOT NULL` or writes `NULL` |
+| warning | `ADD COLUMN ... NOT NULL` without a default or a generated value | The server needs a value for every existing row |
 | warning | `SET GENERATED`, and `ADD GENERATED ALWAYS` | No row changes. `ALWAYS` refuses an insert that names the column, and `BY DEFAULT` accepts one whose value can collide with a later one |
 | safe | A wider type, a higher precision, or a type that holds every value of the old one | Every value survives. `ptah migrations plan` reports it as a warning, because the column's type still changes. One type in two spellings plans nothing, so nothing is rated |
 
@@ -642,6 +647,10 @@ for each table that a value written between the read and the change is converted
 without being read. A plan of provider operations warns the same way, since no lock
 statement can stand between them. Stop writes to the table for the apply there when
 every stored value has to be kept.
+
+On MySQL and MariaDB, converting `FLOAT(M,D)` or `DOUBLE(M,D)` to
+`DECIMAL` or an integer checks the stored values against the target precision.
+For example, converting 12.5 to an integer would round it and stops the plan.
 
 To round the values, pass `--allow-value-rounding` to `ptah schema plan` or
 `ptah schema apply`. The command reads no rows, warns once for each column, and the

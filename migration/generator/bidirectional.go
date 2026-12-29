@@ -357,6 +357,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		Capabilities:            caps,
 		ConcurrentIndexRefs:     reverseCreate,
 		ConcurrentIndexDropRefs: reverseDrop,
+		OnlineAlter:             opts.Policy.OnlineAlter,
 		OmitNullBackfill:        opts.Policy.OmitNullBackfill,
 		AllowTableRebuild:       opts.Policy.AllowTableRebuild,
 		TableRebuildRequest:     opts.Policy.TableRebuildRequest,

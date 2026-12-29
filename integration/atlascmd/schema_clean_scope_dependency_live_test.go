@@ -58,7 +58,7 @@ func TestSchemaCleanScopeRefusesUnselectedPostgresDependents(t *testing.T) {
 	)
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "users" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "`+schemaName+`"."users" RESTRICT`)
 	c.Assert(stdout, qt.Not(qt.Contains), "CASCADE")
 	c.Assert(stderr, qt.Contains, "would leave dependents behind")
 	c.Assert(postgresScopedDependencyObjectCount(t, scopedURL), qt.Equals, 4)
@@ -83,8 +83,8 @@ func TestSchemaCleanScopeOrdersSelectedPostgresViewDependencies(t *testing.T) {
 	)
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "a_base" RESTRICT`)
-	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "z_child" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "`+postgresCleanupSearchPath(c, scopedURL)+`"."a_base" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP VIEW IF EXISTS "`+postgresCleanupSearchPath(c, scopedURL)+`"."z_child" RESTRICT`)
 	c.Assert(stderr, qt.Equals, "")
 	c.Assert(postgresCleanupDependencyCount(t, scopedURL), qt.Equals, 0)
 }
@@ -111,9 +111,18 @@ func TestSchemaCleanScopeRollsBackPostgresPlanWhenRestrictRefuses(t *testing.T) 
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
 	c.Assert(stdout, qt.Contains, `DROP CONSTRAINT "b_child_parent_id_fkey"`)
-	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "z_blocked" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "`+postgresCleanupSearchPath(c, scopedURL)+`"."z_blocked" RESTRICT`)
 	c.Assert(stderr, qt.Contains, "would leave dependents behind")
 	c.Assert(postgresCleanupDependencyCount(t, scopedURL), qt.Equals, 5)
+}
+
+func postgresCleanupSearchPath(c *qt.C, scopedURL string) string {
+	c.Helper()
+	u, err := url.Parse(scopedURL)
+	c.Assert(err, qt.IsNil)
+	schema := u.Query().Get("search_path")
+	c.Assert(schema, qt.Not(qt.Equals), "")
+	return schema
 }
 
 func postgresCleanupDependencySchema(t *testing.T, suffix string) string {
@@ -228,7 +237,7 @@ func TestSchemaCleanScopeRollsBackWhenAForeignKeyBlocksTheDrop(t *testing.T) {
 	)
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "a_parent" RESTRICT`)
+	c.Assert(stdout, qt.Contains, `DROP TABLE IF EXISTS "`+postgresCleanupSearchPath(c, scopedURL)+`"."a_parent" RESTRICT`)
 	// The server's own sentence, not the pre-check's: this dependency is
 	// invisible to pg_rewrite, which is the point of the case.
 	c.Assert(stderr, qt.Contains, "other objects depend on it")

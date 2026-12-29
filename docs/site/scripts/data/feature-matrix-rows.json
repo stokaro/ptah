@@ -1786,9 +1786,9 @@
     "feature": "Online DDL routing via gh-ost or pt-osc",
     "ptah": "yes",
     "atlas_oss": "no",
-    "atlas_pro": "no",
-    "note": "ptah.yaml online_ddl.tool (ghost|pt-osc), threshold_rows, args, and fallback (error|plain) route large-table ALTERs through an online-DDL tool during migrations up/down. CE has no such routing.",
-    "evidence": "config/projectconfig/config.go:22-35,407-447 defines the config; internal/cli/migrateup/migrateup.go:374 consumes it; config/projectconfig/online_ddl_test.go. docs/site/src/content/docs/reference/configuration.mdx:89 documents the four keys. Measured 2026-08-03, pinned community binary (reports \"atlas community version v1.3.0\") vs ptah-compat built from this branch, against PostgreSQL 16 in Docker. `atlas migrate apply --help` inventories the full flag set: --url, --dir, --format, --revisions-schema, --dry-run, --lock-timeout, --baseline, --tx-mode, --exec-order, --allow-dirty. No gh-ost or pt-osc routing, and no flag that would select an external DDL tool."
+    "atlas_pro": "yes",
+    "note": "Native Ptah selects a tool with online_ddl in ptah.yaml or a migration directive. Atlas Pro supports named executors. ptah-compat migrate apply refuses marked migrations before running SQL.",
+    "evidence": "Atlas Pro v1.4.5 documents -- atlas:executor and migration.executors in skills/atlas-mysql/references/migrations.md at ac90f89 (stokaro/ptah#8356). The community measurement below applies only to CE. config/projectconfig/config.go:22-35,407-447 defines the config; internal/cli/migrateup/migrateup.go:374 consumes it; config/projectconfig/online_ddl_test.go. docs/site/src/content/docs/reference/configuration.mdx:89 documents the four keys. Measured 2026-08-03, pinned community binary (reports \"atlas community version v1.3.0\") vs ptah-compat built from this branch, against PostgreSQL 16 in Docker. `atlas migrate apply --help` inventories the full flag set: --url, --dir, --format, --revisions-schema, --dry-run, --lock-timeout, --baseline, --tx-mode, --exec-order, --allow-dirty. No gh-ost or pt-osc routing, and no flag that would select an external DDL tool."
   },
   {
     "area": "Versioned migrations",

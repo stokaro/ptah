@@ -58,6 +58,9 @@ func TestWriterDropAllTables_CommitsAllCatalogObjects(t *testing.T) {
 	c.Assert(catalogQueries[1], qt.Contains, "FROM pg_extension")
 	c.Assert(catalogQueries[2], qt.Contains, "cleanup_objects")
 	c.Assert(catalogQueries[2], qt.Contains, "view_dependencies")
+	c.Assert(catalogQueries[2], qt.Contains, "SELECT DISTINCT\n\t\t\t\tdependent.oid")
+	c.Assert(catalogQueries[2], qt.Contains, "UNION\n\t\t\tSELECT dependency.dependent_oid")
+	c.Assert(catalogQueries[2], qt.Contains, "p.pronargs = 0 THEN '*'")
 	c.Assert(catalogQueries[2], qt.Contains, "ORDER BY priority, dependency_depth DESC")
 	c.Assert(catalogQueries[2], qt.Contains, "FROM pg_constraint")
 	c.Assert(catalogQueries[2], qt.Contains, "con.contype = 'f'")
@@ -80,7 +83,7 @@ func TestWriterDropAllTables_CommitsAllCatalogObjects(t *testing.T) {
 	c.Assert(catalogArgs[3], qt.DeepEquals, []driver.NamedValue{{Ordinal: 1, Value: "public"}})
 	c.Assert(catalogArgs[4], qt.DeepEquals, []driver.NamedValue{{Ordinal: 1, Value: "public"}})
 	c.Assert(execQueries[0], qt.Equals,
-		`LOCK TABLE "public"."remote_users", "public"."users" IN ACCESS EXCLUSIVE MODE`)
+		`LOCK TABLE "public"."users" IN ACCESS EXCLUSIVE MODE`)
 	c.Assert(events[0], qt.Contains, "query: SELECT version()")
 	c.Assert(events[1], qt.Contains, "FROM pg_extension")
 	c.Assert(events[2], qt.Contains, "cleanup_objects")

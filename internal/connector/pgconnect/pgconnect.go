@@ -414,3 +414,30 @@ func (Service) KeepDDLInTransaction(ctx context.Context, tx *sql.Tx, info catalo
 	}
 	return nil
 }
+
+// OperatorTransactionOpen uses pgx's last ReadyForQuery message. An
+// aborted transaction also needs a rollback before the case ends.
+func (Service) OperatorTransactionOpen(session connector.OperatorSession) (bool, error) {
+	conn, ok := session.(*sql.Conn)
+	if !ok {
+		return false, nil
+	}
+	open := false
+	err := conn.Raw(func(raw any) error {
+		if driver, ok := raw.(*stdlib.Conn); ok {
+			open = driver.Conn().PgConn().TxStatus() != txStatusIdle
+		}
+		return nil
+	})
+	return open, err
+}
+
+// RollbackOperatorTransaction closes a transaction left open by a test case.
+func (s Service) RollbackOperatorTransaction(ctx context.Context, session connector.OperatorSession) (bool, error) {
+	open, err := s.OperatorTransactionOpen(session)
+	if err != nil || !open {
+		return false, err
+	}
+	_, err = session.ExecContext(ctx, "ROLLBACK")
+	return err == nil, err
+}

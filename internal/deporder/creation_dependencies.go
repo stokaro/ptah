@@ -35,6 +35,7 @@ func CreationDependenciesIn(objects []ViewLike, dialect string, semantics identi
 	}
 	dependencies := make([][]int, len(objects))
 	for i, object := range objects {
+		scan := scanViewBody(object.Body, dialect)
 		relations, calls := creationNameReads(object.Body, dialect)
 		if !object.Routine {
 			relations = relationsReadBy(object.Body, dialect)
@@ -47,7 +48,7 @@ func CreationDependenciesIn(objects []ViewLike, dialect string, semantics identi
 			if candidate.Routine {
 				reads = &calls
 			}
-			if referencesViewLikeIdentifier(object.Body, candidate.Name, dialect, scope, counts[candidate.Routine], reads) {
+			if scan.references(candidate.Name, dialect, scope, counts[candidate.Routine], reads) {
 				dependencies[i] = append(dependencies[i], before)
 			}
 		}

@@ -790,6 +790,12 @@ advisory-lock semantics — SQLite, ClickHouse, and CockroachDB — an
 explicit `--lock-name` prints a note on stderr naming the lock that was not
 acquired.
 
+For MySQL online DDL, `ptah-compat migrate apply` rejects a selected migration
+that names an `atlas:executor` or requests a tool with `+ptah online_ddl_tool`.
+It stops before running the first migration, even if the environment lists
+no executor. Use the native `ptah migrations up` command with the Ptah
+directive to run gh-ost or pt-online-schema-change.
+
 Atlas migration files may override global `file` or `none` with a leading
 header. A blank line after the header is accepted but not required:
 

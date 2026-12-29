@@ -249,6 +249,11 @@ func runAtlasSchemaClean(
 	// So is a plan that keeps an object the server drops with one it lists:
 	// the run refuses it before it drops anything, and a dry run that printed
 	// the plan would promise a run that does not happen.
+	if !opts.scoped() && !policy.IsStrictCE() && !schemaclean.IsServer(conn) {
+		if err := schemaclean.ValidateFullCleanup(cmd.Context(), conn); err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+	}
 	if err := schemaclean.RefuseCollateralDrops(cmd.Context(), conn, plan); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

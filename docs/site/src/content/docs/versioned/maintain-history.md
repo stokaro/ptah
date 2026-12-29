@@ -516,6 +516,14 @@ a near-final timestamp and write-order-dependent duration. PostgreSQL-family
 revision tables use `TIMESTAMPTZ` for `executed_at`, matching Atlas-created
 tables.
 
+On MySQL and MariaDB, Ptah creates `applied_at` in the native revision
+table and `executed_at` in the Atlas revision table with an explicit
+`DEFAULT CURRENT_TIMESTAMP`. This prevents a failed rollback from moving the
+timestamp when `explicit_defaults_for_timestamp` is off. Check an existing
+table with `SHOW CREATE TABLE`. If it has an implicit `ON UPDATE`, change that
+column to `TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP` to remove it. Ptah
+leaves existing column definitions in place.
+
 ## Who owns the metadata tables
 
 Ptah creates the revision table and the operation log with `CREATE TABLE IF

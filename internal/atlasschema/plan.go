@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -1432,11 +1433,25 @@ func fingerprintRowReads(read []planRowRead) (string, error) {
 	if len(read) == 0 {
 		return "", nil
 	}
+	read = slices.Clone(read)
 	for index, set := range read {
-		rows := set.Rows
+		rows := slices.Clone(set.Rows)
 		qualified := schemamodel.QualifyTableName(set.Schema, set.Table)
 		keyed := make([]string, len(rows))
 		for i, row := range rows {
+			// The PostgreSQL driver scans timestamptz in the process location.
+			// Normalize before sorting keys and encoding the rows.
+			cloned := false
+			for column, value := range row {
+				if instant, ok := value.(time.Time); ok {
+					if !cloned {
+						row = maps.Clone(row)
+						rows[i] = row
+						cloned = true
+					}
+					row[column] = instant.UTC()
+				}
+			}
 			values := make([]any, len(set.Keys))
 			for position, key := range set.Keys {
 				values[position] = row[key]

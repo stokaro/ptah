@@ -115,7 +115,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 					ELSE 'function'
 				END,
 				n.nspname,
-				format('%s(%s)', p.proname, pg_get_function_identity_arguments(p.oid)),
+				format('%s(%s)', p.proname, `+cleanupRoutineArguments+`),
 				p.proname,
 				false,
 				'',
@@ -128,7 +128,7 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 					END,
 					n.nspname,
 					p.proname,
-					pg_get_function_identity_arguments(p.oid)
+					`+cleanupRoutineArguments+`
 				)
 			FROM pg_proc p
 			JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -323,17 +323,7 @@ func (postgresCleanupCatalog) ViewDepths(ctx context.Context, q dbreset.Querier,
 			WHERE n.nspname = $1 AND c.relkind IN ('v', 'm')
 		),
 		view_dependencies AS (
-			SELECT
-				dependent.oid AS dependent_oid,
-				referenced.oid AS referenced_oid
-			FROM pg_rewrite rewrite
-			JOIN managed_views dependent ON dependent.oid = rewrite.ev_class
-			JOIN pg_depend dependency
-				ON dependency.classid = 'pg_rewrite'::regclass
-			   AND dependency.objid = rewrite.oid
-			   AND dependency.refclassid = 'pg_class'::regclass
-			JOIN managed_views referenced ON referenced.oid = dependency.refobjid
-			WHERE dependent.oid <> referenced.oid
+			`+realViewDependencies+`
 		),
 		view_depths AS (
 			SELECT view.oid, 0 AS depth
@@ -344,12 +334,7 @@ func (postgresCleanupCatalog) ViewDepths(ctx context.Context, q dbreset.Querier,
 				WHERE dependency.dependent_oid = view.oid
 			)
 
-			UNION ALL
-
-			SELECT dependency.dependent_oid, depth.depth + 1
-			FROM view_depths depth
-			JOIN view_dependencies dependency
-				ON dependency.referenced_oid = depth.oid
+			`+viewDepthRecursion+`
 		)
 		SELECT
 			view.relname,

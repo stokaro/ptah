@@ -294,10 +294,20 @@ removed, and `match` tests it against an unanchored regular expression. Writing
 both is refused. A step with neither only asserts a successful exit, which is
 what a fixture whose job is a side effect wants.
 
+The combined standard output and standard error must fit in 1 MiB. A larger
+result fails the step even if its final lines match. A timeout or cancellation
+stops the program and its process group on Unix.
+
 There is no `timeout` attribute. The bound belongs to the runner rather than the
 document, so a test file can neither raise nor remove it.
 
 ### What an `exec` compares
+
+A case keeps its SQL session across `exec`, assertions and cleanup. For
+example, you can start a transaction in one step and roll it back in another.
+On PostgreSQL and SQLite an open transaction after cleanup fails the case and
+Ptah rolls it back. Finish the transaction before a migration, seed or schema
+step. Those steps use the database pool and may run on another connection.
 
 A step runs its statements in order on one connection and stops on the
 first error. It checks the result of the final statement. A temporary table

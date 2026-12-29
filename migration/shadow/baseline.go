@@ -169,9 +169,6 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateUp(ctx); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return baselineErrorWithDisplayMessage("replay", "replay_error", description, err)
-		}
 		return baselineError("replay", "replay_error", "replay migrations", err)
 	}
 	if err := shadowdb.DropMigrationMetadata(

@@ -37,6 +37,9 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	if script.Iterator == nil {
 		return LoopOutcome{}, fmt.Errorf("loop %q has no iterator", script.Name)
 	}
+	if err := validateRowCounts(script, opts); err != nil {
+		return LoopOutcome{}, err
+	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now

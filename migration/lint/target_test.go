@@ -309,3 +309,24 @@ func mustTarget(c *qt.C, dialect, version string) lint.Target {
 	c.Assert(err, qt.IsNil)
 	return target
 }
+
+func TestLintFS_EnumValueUsedInCreatingTransaction(t *testing.T) {
+	for _, test := range []struct {
+		version string
+		want    int
+	}{{"16", 1}, {"17", 0}, {"18", 0}} {
+		t.Run(test.version, func(t *testing.T) {
+			c := qt.New(t)
+			fsys := fixture(map[string]string{
+				"0000000001_x.up.sql": `CREATE TYPE mood AS ENUM ('a');
+ALTER TYPE mood ADD VALUE 'b';
+CREATE TABLE t(m mood DEFAULT 'b');`,
+				"0000000001_x.down.sql": "DROP TABLE t; DROP TYPE mood;",
+			})
+			opts := lint.Options{Dialect: "postgres", Target: mustTarget(c, "postgres", test.version)}
+			findings, err := lint.LintFS(c.Context(), builtintest.Runtime(), fsys, opts)
+			c.Assert(err, qt.IsNil)
+			c.Assert(findingsFor(findings, "transaction/mixed-statements"), qt.HasLen, test.want)
+		})
+	}
+}

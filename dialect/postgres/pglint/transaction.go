@@ -78,16 +78,16 @@ func checkTransactionMix(file *lintkit.File) []lintext.Violation {
 	}}
 }
 
-// transactionMixCapabilities is the server a file is judged against offline.
-//
-// PostgreSQL 16 carries the concurrent-index keys. Hypertables is added
-// because [txrequire.Analyze] keys the per-chunk build on it, and the linter
-// has no connection to ask: a statement that names TimescaleDB's own storage
-// parameter is the evidence that the target has the extension, the way a
-// schema that declares the extension is for the renderer
-// ([capability.WithDeclaredExtensions]). On a server without it the statement
-// is refused whatever the transaction, so no file is misjudged by assuming it.
-var transactionMixCapabilities = capability.Postgres16().With(capability.Hypertables, true)
+// The file's target supplies version-dependent rules. Treat a per-chunk
+// build as evidence of TimescaleDB because offline lint cannot inspect
+// extensions on the server.
+func transactionMixCapabilities(file *lintkit.File) capability.Capabilities {
+	caps := file.Target.Capabilities
+	if caps.Len() == 0 {
+		caps = capability.ForDialect(platform.Postgres)
+	}
+	return caps.With(capability.Hypertables, true)
+}
 
 func isReportedStatement(result txrequire.Result, index int) bool {
 	for _, finding := range result.Findings {
@@ -123,7 +123,7 @@ func transactionRequirements(file *lintkit.File) ([]txrequire.Statement, txrequi
 			SQL:   statement.SQL,
 		})
 	}
-	return statements, txrequire.Analyze(platform.Postgres, transactionMixCapabilities, statements)
+	return statements, txrequire.Analyze(platform.Postgres, transactionMixCapabilities(file), statements)
 }
 
 // Each finding names the statement and remedy the apply preflight uses.

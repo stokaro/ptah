@@ -193,6 +193,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:          {true, "ACCEPTED CREATE TABLE xmlt (c XML)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -413,6 +414,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 1064 (42000)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -633,6 +635,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 4161 (HY000): Unknown data type: 'XML'"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,

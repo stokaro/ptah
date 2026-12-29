@@ -1017,8 +1017,8 @@ func classifyAlterOperation(op ast.AlterOperation) (Severity, string) {
 	case *ast.AddConstraintOperation:
 		return Warning, "ADD CONSTRAINT can fail on existing rows"
 	case *ast.AddColumnOperation:
-		if o.Column != nil && !o.Column.Nullable {
-			return Warning, "ADD COLUMN with NOT NULL can fail on existing rows"
+		if needsRowValue(o.Column) {
+			return Warning, addedNotNullReason
 		}
 		return Safe, "ADD COLUMN is additive"
 	case *ast.ModifyColumnOperation:
@@ -1088,7 +1088,7 @@ func lostByModification(op *ast.ModifyColumnOperation) string {
 	if op.RemovesCheckProtection {
 		return "MODIFY COLUMN removes an existing CHECK protection"
 	}
-	if op.PreviousCharset != "" && op.Charset != "" {
+	if op.PreviousCharset != "" && op.Charset != "" && !charsetExpansion(op.PreviousCharset, op.Charset) {
 		return fmt.Sprintf("the column's character set changes from %s to %s: the server converts every value, "+
 			"and the statement fails on a character %s cannot hold, or loses it where the session is not strict",
 			op.PreviousCharset, op.Charset, op.Charset)
@@ -1226,6 +1226,9 @@ func assessWords(statement *lintext.Statement, target string, known nodeKnowledg
 	case addsNotNullConstraint(words):
 		assessment.Severity = Warning
 		assessment.Reason = "ADD CONSTRAINT ... NOT NULL can fail when existing rows contain NULL"
+	case addsUnfilledColumn(words):
+		assessment.Severity = Warning
+		assessment.Reason = addedNotNullReason
 	case !known.keepsNullability && restatedNotNullReason(words) != "":
 		assessment.Severity = Warning
 		assessment.Reason = restatedNotNullReason(words)
@@ -1650,7 +1653,7 @@ func narrowedTypes(columns []difftypes.ColumnDiff) int {
 func convertedCharsets(columns []difftypes.ColumnDiff) int {
 	converted := 0
 	for _, column := range columns {
-		if column.CharsetChange != nil {
+		if change := column.CharsetChange; change != nil && !charsetExpansion(change.Current, change.Desired) {
 			converted++
 		}
 	}
@@ -1788,4 +1791,11 @@ func renderedFragmentStatements(result renderer.Result, index int, dialect strin
 		return []string{strings.TrimSpace(fragment)}
 	}
 	return statements
+}
+
+// charsetExpansion requires both a superset and the same byte length for
+// each existing character. A larger encoding can overflow a TEXT column.
+func charsetExpansion(current, desired string) bool {
+	current, desired = strings.ToLower(current), strings.ToLower(desired)
+	return current == "ascii" && (desired == "utf8mb3" || desired == "utf8mb4") || current == "utf8mb3" && desired == "utf8mb4"
 }

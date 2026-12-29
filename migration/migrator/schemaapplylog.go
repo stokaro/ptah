@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/revisiontext"
 	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/servercode"
 )
@@ -337,7 +338,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.qualifiedMetadataT
 		l.runID, seq, m.nullableText(l.runReference), string(entry.State),
 		m.nullableText(l.actor), string(l.actorSource), m.nullableText(l.actorOrigin),
 		m.nullableText(l.plan.Name), m.nullableText(l.plan.Digest), l.plan.Statements, position,
-		time.Now().UTC(), m.nullableText(marks.Text(entry.Error)), m.nullableText(marks.Statement(entry.Statement)))
+		time.Now().UTC(), m.nullableText(revisiontext.ValidUTF8(marks.Text(entry.Error))),
+		m.nullableText(revisiontext.ValidUTF8(marks.Statement(entry.Statement))))
 	return err
 }
 

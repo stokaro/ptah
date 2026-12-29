@@ -133,6 +133,9 @@ func dropAllCommand(cmd *cobra.Command, opts *options) error {
 	}
 	fmt.Fprintln(out)
 
+	if err := schemaclean.ValidateFullCleanup(cmd.Context(), conn); err != nil {
+		return err
+	}
 	plan, err := schemaclean.Inspect(cmd.Context(), conn)
 	if err != nil {
 		return err

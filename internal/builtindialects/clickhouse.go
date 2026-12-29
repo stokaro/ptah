@@ -100,7 +100,8 @@ func clickHouse() descriptor.Dialect {
 				"with the materialized _block_number column, which a statement cannot declare; use " +
 				"ALTER TABLE … UPDATE, or enable enable_block_number_column on the table",
 		},
-		Scripts:    descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesNone},
+		// clickhouse-go reports zero for every successful Exec.
+		Scripts:    descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesNone, RowCountsUnmeasured: true},
 		Statements: descriptor.Statements{DropTableReachesViews: true},
 
 		// Migrations: what the migrator reads.

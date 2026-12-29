@@ -117,6 +117,7 @@ func postgres() descriptor.Dialect {
 		// against, and CockroachDB and YugabyteDB plans stay conservative
 		// until theirs are.
 		Cleanup: descriptor.Cleanup{
+			QualifiedDrops:    true,
 			ForeignKeys:       true,
 			Views:             true,
 			MaterializedViews: true,

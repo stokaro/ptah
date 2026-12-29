@@ -331,9 +331,7 @@ func readsLaterObjects(diff *difftypes.SchemaDiff, body string) bool {
 // readsAny reports whether body names one of names, an unqualified name of
 // either resolving in schema; see [deporder.ReferencesRelation].
 func readsAny(body string, names []string, semantics identifier.Semantics) bool {
-	return slices.ContainsFunc(names, func(name string) bool {
-		return deporder.ReferencesRelation(body, name, semantics)
-	})
+	return slices.ContainsFunc(names, deporder.RelationMatcher(body, semantics))
 }
 
 // firstRead is the first of held, in name order, that body names, an
@@ -344,8 +342,9 @@ func firstRead(body string, held map[string]rebuildCause, semantics identifier.S
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	reads := deporder.RelationMatcher(body, semantics)
 	for _, name := range names {
-		if deporder.ReferencesRelation(body, name, semantics) {
+		if reads(name) {
 			return name, true
 		}
 	}
@@ -389,12 +388,13 @@ type reachedCandidate struct {
 // that reads a namesake in another schema is not a dependent.
 func dependents(candidates []rebuildCandidate, frontier []rebuildFrontier, semantics identifier.Semantics) []reachedCandidate {
 	var found []reachedCandidate
+	reads := relationCache(semantics)
 	taken := make([]bool, len(candidates))
 	for len(frontier) > 0 {
 		reached := frontier[0]
 		frontier = frontier[1:]
 		for i, candidate := range candidates {
-			if taken[i] || !dependsOn(candidate, reached, semantics) {
+			if taken[i] || !dependsOn(candidate, reached, reads) {
 				continue
 			}
 			taken[i] = true
@@ -410,15 +410,29 @@ func dependents(candidates []rebuildCandidate, frontier []rebuildFrontier, seman
 	return found
 }
 
+// A view has the same body for relation references and routine calls.
+// Share that scan across both searches and every object in the frontier.
+func relationCache(semantics identifier.Semantics) func(string, string) bool {
+	cache := make(map[string]func(string) bool)
+	return func(body, name string) bool {
+		match := cache[body]
+		if match == nil {
+			match = deporder.RelationMatcher(body, semantics)
+			cache[body] = match
+		}
+		return match(name)
+	}
+}
+
 // dependsOn reports whether candidate depends on the object reached names.
-func dependsOn(candidate rebuildCandidate, reached rebuildFrontier, semantics identifier.Semantics) bool {
+func dependsOn(candidate rebuildCandidate, reached rebuildFrontier, reads func(string, string) bool) bool {
 	switch {
 	case reached.routine:
-		return deporder.ReferencesRelation(candidate.calls, reached.name, semantics)
+		return reads(candidate.calls, reached.name)
 	case candidate.object.Routine && !reached.viewLike:
 		return false
 	default:
-		return deporder.ReferencesRelation(candidate.reads, reached.name, semantics)
+		return reads(candidate.reads, reached.name)
 	}
 }
 
@@ -833,12 +847,13 @@ func removedViewLikes(diff *difftypes.SchemaDiff) []deporder.ViewLike {
 func readersOf(candidates []deporder.ViewLike, names []string, semantics identifier.Semantics) []deporder.ViewLike {
 	var found []deporder.ViewLike
 	taken := make([]bool, len(candidates))
+	reads := relationCache(semantics)
 	frontier := append([]string(nil), names...)
 	for len(frontier) > 0 {
 		name := frontier[0]
 		frontier = frontier[1:]
 		for i, candidate := range candidates {
-			if taken[i] || !deporder.ReferencesRelation(candidate.Body, name, semantics) {
+			if taken[i] || !reads(candidate.Body, name) {
 				continue
 			}
 			taken[i] = true

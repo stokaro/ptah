@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/privatelock"
 )
 
 const (
@@ -205,7 +205,11 @@ func Acquire(
 	}
 	switch realm.FileLock {
 	case fileLockLocal, fileLockLoopback:
-		file, err := acquireFile(ctx, localLockPath(lockName), timeout)
+		path, err := privatelock.Path("ptah-dev-replay-locks", lockName)
+		if err != nil {
+			return nil, fmt.Errorf("dev database lock directory: %w", err)
+		}
+		file, err := acquireFile(ctx, path, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("acquire %s dev database realm lock: %w", dialect, err)
 		}
@@ -509,15 +513,7 @@ func validateLocalFileLockURL(dialect, rawURL string) error {
 	)
 }
 
-func localLockPath(identity string) string {
-	hash := sha256.Sum256([]byte(identity))
-	return filepath.Join(os.TempDir(), "ptah-dev-replay-locks", fmt.Sprintf("%x.lock", hash))
-}
-
 func acquireFile(ctx context.Context, path string, timeout time.Duration) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
 	startedAt := time.Now()
 	for {
 		file, err := tryAcquireFile(path)
@@ -540,7 +536,7 @@ func acquireFile(ctx context.Context, path string, timeout time.Duration) (*os.F
 }
 
 func tryAcquireFile(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	file, err := privatelock.Open(path)
 	if err != nil {
 		return nil, err
 	}

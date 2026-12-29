@@ -1,6 +1,7 @@
 package deporder_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -192,4 +193,15 @@ func TestCreationDependenciesIn_HidesADollarQuotedBodyOnPostgreSQL(t *testing.T)
 	dependencies := deporder.CreationDependenciesIn(objects, "postgres", identifier.Semantics{})
 
 	c.Assert(dependencies[1], qt.IsNil)
+}
+
+func BenchmarkCreationDependenciesIn_WideGraph(b *testing.B) {
+	views := make([]deporder.ViewLike, 250)
+	for i := range views {
+		views[i] = deporder.ViewLike{Name: fmt.Sprintf("v%d", i), Body: fmt.Sprintf("SELECT x.id,x.a,x.b,x.c,x.d FROM v%d x WHERE x.c > 0 AND x.a IS NOT NULL AND x.b <> 'none' ORDER BY x.id", i-1)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		deporder.CreationDependenciesIn(views, "postgres", identifier.Semantics{})
+	}
 }

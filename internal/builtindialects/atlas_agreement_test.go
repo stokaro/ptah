@@ -37,8 +37,8 @@ var switchDockerDrivers = []string{"postgres", "mysql", "maria", "mariadb", "cli
 
 // switchUnmeasuredRowCounts is rowCountsUnreported of internal/cli/atlas: the
 // dialects whose driver answers a write with a row count it did not measure.
-// No built-in dialect's driver does.
-var switchUnmeasuredRowCounts []string
+// clickhouse-go returns zero even for an insert that writes rows.
+var switchUnmeasuredRowCounts = []string{"clickhouse"}
 
 // switchDefaultPorts is defaultPorts of internal/atlasurl.
 var switchDefaultPorts = map[string]uint16{

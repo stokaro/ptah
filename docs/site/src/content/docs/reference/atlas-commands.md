@@ -142,7 +142,9 @@ declares more than one of that kind. Strict mode removes the group.
 Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
 `mask` on a `query` step. Both `expect_rows` and `keep_right` take
-nonnegative whole numbers.
+nonnegative whole numbers. ClickHouse and YDB do not report the affected
+row count. On those engines Ptah refuses a script with `expect_rows` before
+it runs any step, including an iterator.
 
 A query writes its header and rows as CSV. An `output` step writes its
 message to standard output in step order, even with `--quiet`. Omit
