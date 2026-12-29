@@ -698,6 +698,21 @@ type grantTarget struct {
 	arguments  string
 }
 
+func (p *Parser) refuseUnmodeledGrantTarget(statement, keyword string) error {
+	// A word immediately before TO or FROM is the table's name.
+	if !p.target.grammar.Statements.SearchPath || p.nextIsWord("TO") || p.nextIsWord("FROM") {
+		return nil
+	}
+	switch keyword {
+	case "TYPE", "DOMAIN", "DATABASE", "LANGUAGE", "TABLESPACE", "LARGE", "FOREIGN", "PARAMETER":
+		if keyword == "FOREIGN" && p.nextIsWord("SERVER") {
+			keyword = "FOREIGN SERVER"
+		}
+		return ptaherr.At(p.current.Start, fmt.Errorf("%w: %s ON %s", ptaherr.ErrUnsupportedFeature, statement, keyword))
+	}
+	return nil
+}
+
 // parseGrantTarget reads the object after ON.
 //
 // A routine target must name its argument types. PostgreSQL resolves a bare
@@ -725,14 +740,8 @@ func (p *Parser) parseGrantTarget(statement string) (grantTarget, error) {
 	}
 	if p.current.Type == lexer.TokenIdentifier {
 		keyword := strings.ToUpper(p.current.Value)
-		if p.target.grammar.Statements.SearchPath && !p.nextIsWord("TO") && !p.nextIsWord("FROM") {
-			switch keyword {
-			case "TYPE", "DOMAIN", "DATABASE", "LANGUAGE", "TABLESPACE", "LARGE", "FOREIGN", "PARAMETER":
-				if keyword == "FOREIGN" && p.nextIsWord("SERVER") {
-					keyword = "FOREIGN SERVER"
-				}
-				return grantTarget{}, ptaherr.At(p.current.Start, fmt.Errorf("%w: %s ON %s", ptaherr.ErrUnsupportedFeature, statement, keyword))
-			}
+		if err := p.refuseUnmodeledGrantTarget(statement, keyword); err != nil {
+			return grantTarget{}, err
 		}
 		if grantObjectTypes[keyword] {
 			target.objectType = keyword

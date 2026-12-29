@@ -2,6 +2,7 @@ package sqlschema
 
 import (
 	"maps"
+	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemamodel"
@@ -81,8 +82,7 @@ func (t alterTarget) fields() []*schemamodel.Field {
 		return fields
 	}
 	var fields []*schemamodel.Field
-	for i := len(t.databases) - 1; i >= 0; i-- {
-		db := t.databases[i]
+	for _, db := range slices.Backward(t.databases) {
 		for j := range db.Fields {
 			if db.Fields[j].StructName == t.structName {
 				fields = append(fields, &db.Fields[j])

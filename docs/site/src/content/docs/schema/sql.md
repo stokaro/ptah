@@ -776,7 +776,8 @@ procedure may carry its argument list. After a view or a materialized view the
 statement declares the view's owner, as it does in any SQL file; see [View and
 materialized view owners](../../databases/postgresql/#view-and-materialized-view-owners).
 PostgreSQL also accepts `ALTER TABLE v OWNER TO app` for a view or
-materialized view `v`. Ptah records that owner under either spelling.
+materialized view `v`. Ptah records that owner under either spelling, even
+when an earlier file in the same schema directory declares the view.
 After any other object it declares nothing: the role is not a role of the
 schema, and the statement plans no `CREATE ROLE`, `GRANT` or `OWNER TO`.
 
