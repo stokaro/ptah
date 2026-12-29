@@ -225,6 +225,10 @@ with, whatever dev database the apply names; see
 `ptah schema apply --include orders`. A selection that matches nothing on
 either side fails. The JSON plan records `include`. Applying it checks
 that selection, so changes to other tables do not make the plan stale.
+The plan also records the schemas that selected objects need in
+`support_schemas`. If a plan creates `app.orders` in an empty `app` schema,
+dropping `app` makes the plan stale. A plan that drops the last selected
+table can verify an empty result.
 Omit `--include` and the environment's `include` when applying a saved plan.
 
 `--schemas`, or `schemas` in `ptah.yaml`, names the schemas to plan for, as it

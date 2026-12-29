@@ -94,6 +94,8 @@ type PlanRehearsalOptions struct {
 	DesiredURLs []string
 	// Include selects the same resources as the saved plan.
 	Include []string
+	// SupportSchemas preserves the owning schemas the plan selected.
+	SupportSchemas []string
 	// Exclude filters the introspected current schema and both sides of the
 	// end-state comparison with the plan's recorded exclude patterns.
 	Exclude []string
@@ -174,7 +176,7 @@ func RehearsePlanStatements(
 	current := read.current
 	// Same default schema computeApplyPlan uses, so the rehearsal subtracts
 	// exactly the objects the plan was computed without.
-	current, err = selectPlanCurrent(ctx, current, opts.Include, opts.Exclude, conn.Info(), opts.Runtime)
+	current, err = selectPlanCurrent(ctx, current, opts.Include, opts.Exclude, conn.Info(), opts.Runtime, opts.SupportSchemas...)
 	if err != nil {
 		return fmt.Errorf("apply plan selectors to current schema: %w", err)
 	}

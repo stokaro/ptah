@@ -142,12 +142,13 @@ func verifyAtlasSchemaPlanFile(
 		// Never skip the replay: a matching from-fingerprint says the plan was
 		// computed against this database, not that its statements reach --to,
 		// and the second question is the one these verbs exist to answer.
-		policy:     rehearseAlways,
-		format:     planFormat,
-		statements: statements,
-		desired:    desired,
-		include:    plan.Include,
-		exclude:    plan.Exclude,
+		policy:         rehearseAlways,
+		format:         planFormat,
+		statements:     statements,
+		desired:        desired,
+		include:        plan.Include,
+		supportSchemas: plan.SupportSchemas,
+		exclude:        plan.Exclude,
 		// The replay answers "do these statements reach --to", not "do they
 		// apply under a particular transaction mode": Atlas registers no
 		// --tx-mode on these sub-verbs, so there is no operator input to honor,

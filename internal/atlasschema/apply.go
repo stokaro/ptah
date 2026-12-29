@@ -766,6 +766,9 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	current, desired := selected.current, selected.desired
+	if opts.snapshot != nil && len(opts.Include) > 0 {
+		opts.snapshot.scope.supportSchemas = modelSchemaNames(schemaprep.ServerDatabases(desired))
+	}
 
 	basePlan, err := captureApplyTarget(conn.Info())
 	if err != nil {
@@ -1720,7 +1723,7 @@ func PrepareApply(
 	}
 	planning.naming = naming
 	if opts.RecheckTarget {
-		planning.snapshot = &planSnapshot{exclude: opts.Exclude}
+		planning.snapshot = &planSnapshot{include: opts.Include, exclude: opts.Exclude}
 	}
 	computation, err := computeApplyPlan(ctx, conn, planning)
 	if err != nil {

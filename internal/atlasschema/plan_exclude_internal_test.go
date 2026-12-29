@@ -64,3 +64,27 @@ func TestSelectPlanCurrent_CountsASchemaBoundScope_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s).*too many parts in pattern "public\.notes\.p\[type=policy\]".*`)
 	c.Assert(current, qt.IsNil)
 }
+
+func TestSelectPlanCurrentKeepsEmptySchemaForDesiredTable(t *testing.T) {
+	c := qt.New(t)
+	info := catalog.ServerInfo{Dialect: platform.Postgres, Schema: "public", URL: "postgres://localhost/app"}
+	runtime := must.Must(builtin.New())
+	plan := PlanFile{Include: []string{"app.orders"}, SupportSchemas: []string{"app"}}
+	scope := recordedReadScope(plan)
+	source := &catalog.Database{
+		Schemas: []catalog.Schema{{Name: "app"}, {Name: "unrelated"}},
+		Tables:  []catalog.Table{{Schema: "app", Name: "customers"}},
+	}
+	present, err := selectPlanCurrent(t.Context(), source, plan.Include, nil, info, runtime, scope.supportSchemas...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(present.Schemas, qt.DeepEquals, []catalog.Schema{{Name: "app"}})
+	c.Assert(present.Tables, qt.HasLen, 0)
+	missing, err := selectPlanCurrent(t.Context(), &catalog.Database{}, plan.Include, nil, info, runtime, scope.supportSchemas...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(missing.Schemas, qt.HasLen, 0)
+	before, err := planSourceFingerprint(t.Context(), present, info, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	after, err := planSourceFingerprint(t.Context(), missing, info, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(after, qt.Not(qt.Equals), before)
+}

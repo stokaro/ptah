@@ -1064,6 +1064,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			transactions:        plan.OwnerTransactions(),
 			desired:             desired,
 			include:             plan.Include,
+			supportSchemas:      plan.SupportSchemas,
 			exclude:             plan.Exclude,
 			placedSchema:        plan.PlacedSchema,
 			txMode:              txMode,
@@ -1121,13 +1122,14 @@ type rehearsePlanParams struct {
 	runtime engine.SchemaRuntime
 	// policy selects whether a plan whose fingerprint already verified may
 	// skip the replay.
-	policy       planRehearsalPolicy
-	format       atlasschema.PlanFormat
-	statements   []string
-	transactions [][]plangraph.Transaction
-	desired      *schemamodel.Database
-	include      []string
-	exclude      []string
+	policy         planRehearsalPolicy
+	format         atlasschema.PlanFormat
+	statements     []string
+	transactions   [][]plangraph.Transaction
+	desired        *schemamodel.Database
+	include        []string
+	supportSchemas []string
+	exclude        []string
 	// placedSchema is the plan's [atlasschema.PlanFile.PlacedSchema].
 	placedSchema string
 	txMode       migrator.MigrationTxMode
@@ -1269,6 +1271,7 @@ func rehearseAtlasSchemaApplyPlan(
 		TargetURL:           params.targetURL,
 		DesiredURLs:         params.desiredURLs,
 		Include:             params.include,
+		SupportSchemas:      params.supportSchemas,
 		Exclude:             params.exclude,
 		PlacedSchema:        params.placedSchema,
 		TxMode:              params.txMode,
