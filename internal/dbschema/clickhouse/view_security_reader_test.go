@@ -88,7 +88,7 @@ func TestReadSchemaRecordsAnUndescribedViewSecurity(t *testing.T) {
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(schema.Views[0].Facets.IsZero(), qt.IsTrue)
+	c.Assert(schema.Views[0].Facets.Kinds(), qt.DeepEquals, []schemaext.Kind{chschema.ViewStorageKind})
 	c.Assert(schema.MatViews[0].Facets.IsZero(), qt.IsTrue)
 	identities := objectidentity.NewBuilder(identifier.ForDialect("clickhouse"))
 	for _, subject := range []objectidentity.ID{

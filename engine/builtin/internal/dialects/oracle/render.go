@@ -132,9 +132,10 @@ func bareReferenceInExpression(columnName, expression string) bool {
 	tok := next()
 	for tok.Type != lexer.TokenEOF {
 		after := next()
+		literal := after.Type == lexer.TokenString && (tok.MatchIdentifierValue("DATE") ||
+			tok.MatchIdentifierValue("TIMESTAMP") || tok.MatchIdentifierValue("INTERVAL"))
 		if tok.MatchIdentifierValue(stored) && !prev.MatchIdentifierValue("AS") &&
-			!after.MatchOperatorValue("(") && !after.MatchOperatorValue(".") &&
-			!((tok.MatchIdentifierValue("DATE") || tok.MatchIdentifierValue("TIMESTAMP") || tok.MatchIdentifierValue("INTERVAL")) && after.Type == lexer.TokenString) {
+			!after.MatchOperatorValue("(") && !after.MatchOperatorValue(".") && !literal {
 			return true
 		}
 		prev, tok = tok, after

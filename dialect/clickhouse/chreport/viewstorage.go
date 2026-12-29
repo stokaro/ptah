@@ -70,7 +70,7 @@ func plainColumns(value schemaext.Value) bool {
 	case *chschema.DesiredViewStorage:
 		return v.PlainColumns != ""
 	case *chschema.ObservedViewStorage:
-		return v.PlainColumns != ""
+		return v.IsPlainView()
 	}
 	return false
 }

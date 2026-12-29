@@ -147,7 +147,12 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	// support and system.tables for objects missing from the first read.
 	// Both views state column types and need a DESCRIBE.
 	c.Assert(db.QueryCount(), qt.Equals, 15)
+	types, err := schemaext.NewFacets(&chschema.ObservedViewStorage{StoredColumns: "`id` UInt64, `name` String"})
+	c.Assert(err, qt.IsNil)
+	types, err = types.WithTargetScope(chschema.ViewStorageKind, "clickhouse")
+	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
+		Facets:      types,
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",
 		CheckOption: "NONE",
@@ -411,7 +416,15 @@ func TestReaderReadSchema_ReadsTypedViews(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema.Views, qt.HasLen, 2)
 	c.Assert(schema.Views[0].Facets.Kinds(), qt.DeepEquals, []schemaext.Kind{chschema.ViewStorageKind})
-	c.Assert(schema.Views[1].Facets.IsZero(), qt.IsTrue)
+	same, found, err := schemaext.FacetAs[*chschema.ObservedViewStorage](schema.Views[1].Facets, chschema.ViewStorageKind)
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(same.StoredColumns, qt.Equals, "c UInt64")
+	c.Assert(same.PlainColumns, qt.Equals, "")
+	list, err := same.Desired()
+	c.Assert(err, qt.IsNil)
+	c.Assert(chschema.ValidateDesiredViewStorage(list), qt.IsNil)
+	c.Assert(list.PlainColumns, qt.Equals, "c UInt64")
 	c.Assert(schema.MatViews, qt.HasLen, 1)
 	storage, _, err := schemaext.FacetAs[*chschema.ObservedViewStorage](schema.MatViews[0].Facets, chschema.ViewStorageKind)
 	c.Assert(err, qt.IsNil)

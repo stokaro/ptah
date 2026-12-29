@@ -918,7 +918,6 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 		}
 		view.Body, view.LoginDigests = chsecret.Hide(view.Body), chsecret.LoginDigests(view.Body)
 		views = append(views, view)
-
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
