@@ -25,6 +25,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withTemporalKeys(withKeys, normalized)
 	withKeys = withVirtualGeneratedColumns(withKeys, normalized)
 	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
+	withKeys = withImmediateNewEnumValue(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
 	withKeys = withRefreshDependency(withKeys, normalized)
@@ -38,6 +39,19 @@ func planFor(dialect string) (plan, bool) {
 	withTableSettings := withTableSettingKeys(withObjects, normalized)
 	withWorkloads := withWorkloadEntities(withWorkloadKeys(withFullTextKeys(withVectorKeys(withTableSettings, normalized), normalized)), normalized)
 	return withSessionModeKeys(withRoutineReplacement(withColumnStoreKeys(withExternalKeys(withSecretKeys(withWorkloads)), normalized))), true
+}
+
+// A DO block runs all three commands in one transaction. Reading the
+// label distinguishes a successful ADD VALUE from permission to use it.
+func withImmediateNewEnumValue(p plan, dialect string) plan {
+	key := capability.ImmediateNewEnumValue
+	if dialect != platform.Postgres {
+		p.undecided[key] = "Ptah applies the immediate enum label exception only to native PostgreSQL"
+		return p
+	}
+	p.experiments = append(p.experiments, acceptance(key, nil,
+		`DO $$ BEGIN CREATE TYPE p_ine AS ENUM ('a'); ALTER TYPE p_ine ADD VALUE 'b'; PERFORM 'b'::p_ine; END $$`))
+	return p
 }
 
 func withDropStoredGeneratedExpression(p plan, dialect string) plan {

@@ -92,20 +92,8 @@ func (t typeName) names(other typeName) bool {
 	return t.name == other.name && (t.schema == other.schema || t.schema == "" || other.schema == "")
 }
 
-// createdType names the type a CREATE TYPE statement creates.
-//
-// It is the exception that keeps a valid workflow working: a value added to a
-// type created in the SAME transaction is usable immediately, so a file that
-// creates its enum and then uses a new value needs no autocommit. A file that
-// creates mood and adds to public.mood is read as one that adds to its own
-// type: refusing it would stop a file the server runs, and the server refuses
-// the other reading itself.
-//
-// It does not check that the type is an enum, because a non-enum registration
-// cannot mask a finding: a value can only be added to an enum, so an
-// `ALTER TYPE ... ADD VALUE` against a composite fails on its own before any
-// of this matters. Requiring the ENUM keyword would be a branch no valid SQL
-// can reach.
+// createdType reads the name CREATE TYPE declares. PostgreSQL 17 and
+// later let a transaction use a value it adds to an enum it creates.
 func createdType(words, sourceWords []string) (typeName, bool) {
 	if !hasPrefixWords(words, "CREATE", "TYPE") {
 		return typeName{}, false
@@ -114,11 +102,8 @@ func createdType(words, sourceWords []string) (typeName, bool) {
 	return name, read > 0
 }
 
-// recordAddedEnumValue records the values an ALTER TYPE ... ADD VALUE
-// statement adds to a type this file did not create.
-//
-// A value added to a type the file created is not recorded, because using it
-// in the same transaction is allowed.
+// recordAddedEnumValue remembers an added label unless the engine
+// permits immediate use on a type in created.
 func recordAddedEnumValue(words, sourceWords []string, created []typeName, pending map[string]string) {
 	if !hasPrefixWords(words, "ALTER", "TYPE") {
 		return
@@ -145,7 +130,7 @@ func recordAddedEnumValue(words, sourceWords []string, created []typeName, pendi
 }
 
 // usesPendingValue reports whether a statement mentions a value this file has
-// already added to a pre-existing enum type.
+// already added to an enum type that requires a commit.
 //
 // The match is on the quoted LITERAL rather than on the type name, because
 // that is what PostgreSQL refuses: the value, not the type. The literal keeps

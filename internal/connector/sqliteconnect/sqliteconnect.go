@@ -266,3 +266,32 @@ func (Service) NewWriter(_ *connector.Pool, info catalog.ServerInfo, runner sqlr
 func (Service) RestrictUntrustedSQL(ctx context.Context, session *sql.Conn) error {
 	return sqlite.RestrictSession(ctx, session)
 }
+
+// RollbackOperatorTransaction also protects an in-memory database, whose
+// only session cannot be discarded without losing the database.
+func (Service) RollbackOperatorTransaction(ctx context.Context, session connector.OperatorSession) (bool, error) {
+	_, err := session.ExecContext(ctx, "ROLLBACK")
+	if err != nil && strings.Contains(err.Error(), "no transaction is active") {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// PrepareReadOnly preserves query_only on a connection that may be returned
+// to an in-memory database's pool. SQLite's BEGIN alone permits writes.
+func (Service) PrepareReadOnly(ctx context.Context, session *sql.Conn) (func(context.Context) error, error) {
+	var current int
+	if err := session.QueryRowContext(ctx, "PRAGMA query_only").Scan(&current); err != nil {
+		return nil, err
+	}
+	if current != 0 {
+		return nil, nil
+	}
+	if _, err := session.ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
+		return nil, err
+	}
+	return func(cleanup context.Context) error {
+		_, err := session.ExecContext(cleanup, "PRAGMA query_only=OFF")
+		return err
+	}, nil
+}

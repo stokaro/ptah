@@ -2,13 +2,19 @@ package atlas
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
+	"slices"
+	"strings"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/migrateclean"
+	"ptah.run/internal/ptahdirective"
+	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
 
@@ -105,7 +111,10 @@ func runAtlasMigrateApplyRefusals(ctx context.Context, operands atlasMigrateAppl
 	// baseline's band position as "authored earlier". Whether a baseline may
 	// run against a database that already has history is a separate question,
 	// and one Atlas CE answers three incompatible ways (stokaro/ptah#1003).
-	return checkFlywayBaselineHistory(operands.linearity.baseline, operands.execOrder, operands.plan)
+	if err := checkFlywayBaselineHistory(operands.linearity.baseline, operands.execOrder, operands.plan); err != nil {
+		return err
+	}
+	return refuseOnlineExecutors(operands.plan, operands.conn.Info().Dialect)
 }
 
 // checkConnectedDatabaseClean refuses to adopt a database that already holds
@@ -165,4 +174,25 @@ func checkConnectedDatabaseClean(ctx context.Context, operands atlasMigrateApply
 		scope.KeepsRepeatables = holds
 	}
 	return scope.Refusal()
+}
+
+// Refuse the selected batch before executing any of it. Running a marked
+// ALTER directly could lock a table for the duration of a copy.
+func refuseOnlineExecutors(plan atlasmigrate.ApplyPlan, dialect string) error {
+	for _, migration := range plan.Migrations {
+		if !slices.Contains(plan.SelectedVersions, migration.Version) {
+			continue
+		}
+		source := migration.UpSQL
+		if tool, marked := migrationfile.ParseDirectivesForDialect(source, dialect)[ptahdirective.DirectiveTool]; marked && !strings.EqualFold(tool, "none") {
+			return fmt.Errorf("migration %d specifies +ptah online_ddl_tool. Use ptah migrations up to run the online DDL tool", migration.Version)
+		}
+		for comment := range ptahdirective.LineComments(source, dialectlexer.Options(dialect)) {
+			fields := strings.Fields(strings.TrimPrefix(comment.Text, "--"))
+			if len(fields) > 0 && strings.EqualFold(fields[0], "atlas:executor") {
+				return fmt.Errorf("migration %d specifies atlas:executor. ptah-compat cannot route this statement to an external executor", migration.Version)
+			}
+		}
+	}
+	return nil
 }

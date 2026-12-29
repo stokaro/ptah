@@ -289,9 +289,6 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateTo(ctx, replayBoundary(mig, opts.TargetVersion)); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: replay migrations: %s", description)
-		}
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: replay migrations: %w", err)
 	}
 

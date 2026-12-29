@@ -266,3 +266,17 @@ func TestSchemaApplyLog_ReportReturnsACopy_HappyPath(t *testing.T) {
 	c.Assert(first, qt.DeepEquals, &migrator.SchemaApplyLogReport{Written: 1})
 	c.Assert(log.Report(), qt.DeepEquals, &migrator.SchemaApplyLogReport{Written: 2})
 }
+
+func TestSchemaApplyLog_EscapesInvalidBytes(t *testing.T) {
+	c := qt.New(t)
+	conn := newApplyLogDatabase(c)
+	log := migrator.NewSchemaApplyLog(conn, migrator.SchemaApplyLogOptions{Actor: "alice"})
+	log.Start(t.Context(), conn, migrator.SchemaApplyLogPlan{Statements: 1})
+	log.Finish(t.Context(), migrator.SchemaApplyLogOutcome{
+		State: migrator.SchemaApplyLogFailed, Position: 1, Error: "invalid byte \xe9", Statement: "SELECT 'caf\xe9'",
+	})
+	rows := applyLogRows(c, conn)
+	c.Assert(rows, qt.HasLen, 2)
+	c.Assert(rows[1].Error, qt.Equals, `invalid byte \xE9`)
+	c.Assert(rows[1].ErrorStatement, qt.Equals, `SELECT 'caf\xE9'`)
+}

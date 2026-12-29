@@ -362,10 +362,9 @@ provider runs the cases in a dev realm in that database.
   SQLite, ClickHouse, and
   CockroachDB use an operating-system file lock keyed by the normalized
   database identity. That file lock coordinates only Ptah processes that
-  resolve the same temporary lock path and can access it, normally processes
-  running as the same operating-system user with the same temporary-directory
-  configuration. Different users, different temporary directories, other
-  hosts, and non-Ptah clients are not coordinated. Cross-host ClickHouse and
+  use the same private lock directory in the same user's cache. PGlite also
+  uses private per-user locks. Different users, cache directories, hosts,
+  and non-Ptah clients are not coordinated. Cross-host ClickHouse and
   CockroachDB replay is unsupported because neither engine provides the
   required effective session advisory lock.
 - **Match the target engine.** Replay verification proves the SQL executes on

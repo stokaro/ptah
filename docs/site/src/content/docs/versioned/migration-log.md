@@ -147,6 +147,15 @@ that may not alter the table loses the run's entries, and the run reports them
 as it reports any lost entry. Measured on PostgreSQL 18, MySQL 26.10, MariaDB
 12.3, ClickHouse 26.10, CockroachDB 26.3, YugabyteDB 2026.1 and Oracle Free 23.
 
+In new MySQL and MariaDB logs, `error` is `LONGTEXT CHARACTER SET utf8mb4`
+so it can hold Unicode text within the log's 32 KiB reporting limit. The actor keeps the
+database character set. Ptah leaves an existing column in place. If it is
+too small or uses a limited character set, change the log's `error` column
+to `LONGTEXT CHARACTER SET utf8mb4 NULL`.
+
+Ptah escapes each invalid UTF-8 byte in a failure as `\xNN`, where
+`NN` is the byte in hexadecimal.
+
 ## When an entry cannot be written
 
 A write to the log can fail: the server refuses the value, the account may not

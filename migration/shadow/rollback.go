@@ -167,9 +167,6 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 	}
 
 	if err := mig.MigrateTo(ctx, opts.CurrentVersion); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return fmt.Errorf("rollback verification failed: replay migrations: %s", description)
-		}
 		return fmt.Errorf("rollback verification failed: replay migrations: %w", err)
 	}
 	if err := mig.MigrateDownTo(ctx, opts.TargetVersion); err != nil {

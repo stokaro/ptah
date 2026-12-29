@@ -102,7 +102,8 @@ func Loss(dialect string, change Change) (typechange.Loss, bool) {
 		sqlservertype.CodePageString(change.HeldType) && sqlservertype.CodePageString(change.DeclaredType) {
 		return typechange.Loss{Kind: typechange.LossCharacters}, true
 	}
-	return engine.Loses(change.HeldType, change.DeclaredType)
+	loss, loses, _ := engine.Conversion(nil, change.HeldType, change.DeclaredType)
+	return loss, loses
 }
 
 // engineOf is how dialect's descriptor reads a type change, and how a type

@@ -51,7 +51,7 @@ const (
 	// ReasonConcurrentIndex is CREATE or DROP INDEX CONCURRENTLY, which
 	// PostgreSQL refuses inside a transaction block unconditionally.
 	ReasonConcurrentIndex Reason = "concurrent_index"
-	// ReasonEnumValueUsed is a value added to a pre-existing enum type and then
+	// ReasonEnumValueUsed is a value added to an enum type and then
 	// used before the transaction commits.
 	ReasonEnumValueUsed Reason = "enum_value_used"
 	// ReasonPerChunkIndex is a TimescaleDB per-chunk index build, which
@@ -123,7 +123,7 @@ func Analyze(dialect string, caps capability.Capabilities, statements []Statemen
 	for _, statement := range statements {
 		words := tokenize(dialect, statement.SQL)
 		sourceWords := tokenizeSource(dialect, statement.SQL)
-		if name, ok := createdType(words, sourceWords); ok {
+		if name, ok := createdType(words, sourceWords); ok && caps.Has(capability.ImmediateNewEnumValue) {
 			created = append(created, name)
 		}
 		if concurrentIndex(words) && concurrentIndexesAllowed(caps) {
@@ -195,7 +195,7 @@ func enumValueFinding(dialect string, statement Statement, pending map[string]st
 		Statement: statement,
 		Reason:    ReasonEnumValueUsed,
 		Message: fmt.Sprintf(
-			"it uses %s, a value an earlier statement in the same transaction adds to the pre-existing enum type %s, "+
+			"it uses %s, a value an earlier statement in the same transaction adds to the enum type %s, "+
 				"and a new enum value is not usable until the transaction that added it commits",
 			value, typeName),
 		Remedy: "mark the file `-- +ptah no_transaction`, or add the value in an earlier migration",

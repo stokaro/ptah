@@ -247,10 +247,11 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 		}
 		return planFromObjects(objects, dialect, nil), nil
 	}
-	objects := cleanupObjects(schema, dialect)
+	qualifier := ""
 	if cleanupOf(dialect).QualifiedDrops {
-		objects = inConnectedSchema(objects, dialect, conn.Info().Schema)
+		qualifier = conn.Info().Schema
 	}
+	objects := inConnectedSchema(cleanupObjects(schema, dialect, qualifier), dialect, qualifier)
 	runtimeObjects, err := inspectRuntimeObjects(ctx, conn, nil)
 	if err != nil {
 		return Plan{}, err
@@ -264,6 +265,7 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if err != nil {
 		return Plan{}, err
 	}
+	revisionObjects = inConnectedSchema(revisionObjects, dialect, qualifier)
 	if cleanupOf(dialect).RevisionTablesEverywhere {
 		// The reader leaves these names out of every directory, so none is
 		// listed already, and two directories may each hold one.
@@ -290,7 +292,19 @@ func refuseUnlistedTables(ctx context.Context, schema *catalog.Database, noted [
 	return nil
 }
 
+// ValidateFullCleanup checks the writer's full cleanup scope before a
+// preview or a prompt. A selected plan drops only the named objects.
+func ValidateFullCleanup(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	if validator, ok := conn.SchemaWriter().(interface{ ValidateFullCleanup(context.Context) error }); ok {
+		return validator.ValidateFullCleanup(ctx)
+	}
+	return nil
+}
+
 func Execute(ctx context.Context, conn *dbschema.DatabaseConnection, opts Options) (Plan, error) {
+	if err := ValidateFullCleanup(ctx, conn); err != nil {
+		return Plan{}, err
+	}
 	plan, err := Inspect(ctx, conn)
 	if err != nil {
 		return Plan{}, err
@@ -463,7 +477,7 @@ func applyScopedPlan(
 		return fmt.Errorf("begin scoped schema cleanup: %w", err)
 	}
 	if strategy := cleanupCatalogOf(conn); strategy != nil {
-		if err := strategy.LockRelations(ctx, tx, plannedRelations(changes)); err != nil {
+		if err := strategy.LockRelations(ctx, tx, plannedRelations(changes, conn.Info().Schema)); err != nil {
 			return errors.Join(err, cleanupRollbackError(tx.Rollback()))
 		}
 	}
@@ -521,16 +535,19 @@ func applyUnheldScopedPlan(
 	return applyUnheldScopedPlanChanges(ctx, conn.Writer(), changes)
 }
 
-// plannedRelations are the tables and foreign tables a scoped plan drops, in
-// the plan's order: the relations its engine's catalog locks before the first
-// drop; see [dbreset.CleanupCatalog.LockRelations].
-func plannedRelations(changes []Change) []dbreset.Relation {
+// plannedRelations locks ordinary tables by schema. PostgreSQL rejects a
+// separate LOCK TABLE on a foreign table.
+func plannedRelations(changes []Change, connectedSchema string) []dbreset.Relation {
 	var relations []dbreset.Relation
 	for _, change := range changes {
-		if change.Type != ObjectTypeTable && change.Type != ObjectTypeForeignTable {
+		if change.Type != ObjectTypeTable {
 			continue
 		}
-		relations = append(relations, dbreset.Relation{Schema: change.Schema, Name: change.Name})
+		schema := change.Schema
+		if schema == "" {
+			schema = connectedSchema
+		}
+		relations = append(relations, dbreset.Relation{Schema: schema, Name: change.Name})
 	}
 	return relations
 }
@@ -767,7 +784,7 @@ func PlanFromSchema(schema *catalog.Database, dialect string) Plan {
 	if schema == nil {
 		return Plan{}
 	}
-	return PlanFromObjects(cleanupObjects(schema, dialect), dialect)
+	return PlanFromObjects(cleanupObjects(schema, dialect, ""), dialect)
 }
 
 func PlanFromObjects(objects []Object, dialect string) Plan {
@@ -936,7 +953,7 @@ func inConnectedSchema(objects []Object, dialect, schema string) []Object {
 // unconditional; every other kind is gated on this dialect's writer coverage,
 // paired with its collector below so a coverage field can never be added
 // without a collector or the other way round.
-func cleanupObjects(schema *catalog.Database, dialect string) []Object {
+func cleanupObjects(schema *catalog.Database, dialect, qualifier string) []Object {
 	if schema == nil {
 		return nil
 	}
@@ -960,7 +977,7 @@ func cleanupObjects(schema *catalog.Database, dialect string) []Object {
 		objects = append(objects, kind.collect(schema)...)
 	}
 	if coverage.functions {
-		objects = append(objects, functionObjects(schema, dialect)...)
+		objects = append(objects, functionObjects(schema, dialect, qualifier)...)
 	}
 	return objects
 }
@@ -1066,7 +1083,7 @@ func ownerTypeObjects(schema *catalog.Database, kind objectidentity.Kind, object
 // pre-rendered command uses PostgreSQL's distinct overload identity. Older or
 // synthetic snapshots without identity metadata retain the former Parameters
 // fallback instead of losing their executable cleanup capability.
-func functionObjects(schema *catalog.Database, dialect string) []Object {
+func functionObjects(schema *catalog.Database, dialect, qualifier string) []Object {
 	objects := make([]Object, 0, len(schema.Functions))
 	for _, function := range schema.Functions {
 		// Procedures are enumerated by inspectRuntimeObjects, which already
@@ -1081,7 +1098,11 @@ func functionObjects(schema *catalog.Database, dialect string) []Object {
 		if function.IdentityArguments != nil {
 			identityArguments = *function.IdentityArguments
 		}
-		name := sqlident.Qualified(dialect, function.Schema, function.Name)
+		schemaName := function.Schema
+		if schemaName == "" {
+			schemaName = qualifier
+		}
+		name := sqlident.Qualified(dialect, schemaName, function.Name)
 		objects = append(objects, Object{
 			Type:       ObjectTypeFunction,
 			Schema:     function.Schema,

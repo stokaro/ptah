@@ -19,6 +19,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/migrator"
 )
 
@@ -530,6 +531,74 @@ func TestRepeatableMigrationsOnEnginesLive_FailurePath(t *testing.T) {
 				engine.dialect+` does not roll schema changes back as a unit, .*`)
 			c.Assert(r.columns(c, "widgets"), qt.Equals, 0)
 			c.Assert(r.columns(c, "widget_ids"), qt.Equals, 0)
+		})
+	}
+}
+
+func TestMySQLFamilyRevisionTimestampsLive(t *testing.T) {
+	for _, engine := range repeatableMySQLFamilyEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, engine)
+			r.url = withSessionVariable(c, r.url, "explicit_defaults_for_timestamp", "0")
+			conn, err := dbschema.ConnectToDatabase(t.Context(), r.url)
+			c.Assert(err, qt.IsNil)
+			defer dbschema.CloseAndWarn(conn)
+			for _, tc := range []struct {
+				format        migrator.RevisionTableFormat
+				table, column string
+			}{
+				{migrator.RevisionTableFormatPtah, "native_history", "applied_at"},
+				{migrator.RevisionTableFormatAtlas, "atlas_history", "executed_at"},
+			} {
+				m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider()).WithRevisionTableFormat(tc.format).WithMigrationsTable("", tc.table)
+				c.Assert(m.Initialize(t.Context()), qt.IsNil)
+				var extra string
+				c.Assert(conn.QueryRowContext(t.Context(), "SELECT EXTRA FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?", tc.table, tc.column).Scan(&extra), qt.IsNil)
+				c.Assert(extra, qt.Not(qt.Matches), `(?i).*on update.*`)
+			}
+		})
+	}
+}
+
+func TestMySQLFamilyLogKeepsLongUnicodeErrorsLive(t *testing.T) {
+	for _, engine := range repeatableMySQLFamilyEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, engine)
+			c.Assert(r.conn.Writer().ExecuteSQL(t.Context(), "ALTER DATABASE CHARACTER SET latin1"), qt.IsNil)
+			text := "привет" + strings.Repeat("x", 65500)
+			m := migrator.NewMigrator(r.conn, migrator.NewRegisteredMigrationProvider(
+				migrator.CreateMigrationFromSQL(1, "bad", "INSERT INTO absent VALUES ('"+text+"')", "SELECT 1"))).WithActor("release-bot")
+			c.Assert(m.Initialize(t.Context()), qt.IsNil)
+			c.Assert(m.MigrateUp(t.Context()), qt.IsNotNil)
+			attempts, err := m.MigrationLog(t.Context(), 0)
+			c.Assert(err, qt.IsNil)
+			c.Assert(attempts, qt.HasLen, 1)
+			c.Assert(attempts[0].Outcome.State, qt.Equals, migrator.MigrationLogFailed)
+			// The log keeps the start and the number of omitted bytes for a
+			// statement beyond its 32 KiB reporting limit.
+			c.Assert(attempts[0].Outcome.Error, qt.Matches, `(?s).*приветx+\.\.\. \([0-9]+ more bytes\)`)
+		})
+	}
+}
+
+func TestMySQLFamilyHeldFloatRoundingLive(t *testing.T) {
+	for _, engine := range repeatableMySQLFamilyEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, engine)
+			ctx := t.Context()
+			c.Assert(r.conn.Writer().ExecuteSQL(ctx, "CREATE TABLE prices (a FLOAT(8,2), b DOUBLE(8,2))"), qt.IsNil)
+			changes := []roundingscan.Change{
+				{Table: "prices", Column: "a", HeldType: "float(8,2)", DeclaredType: "decimal(10,2)"},
+				{Table: "prices", Column: "b", HeldType: "double(8,2)", DeclaredType: "int"},
+			}
+			c.Assert(roundingscan.Refuse(ctx, r.conn, changes, "apply"), qt.IsNil)
+			c.Assert(r.conn.Writer().ExecuteSQL(ctx, "INSERT INTO prices VALUES (12.50, 12)"), qt.IsNil)
+			c.Assert(roundingscan.Refuse(ctx, r.conn, changes, "apply"), qt.IsNil)
+			c.Assert(r.conn.Writer().ExecuteSQL(ctx, "INSERT INTO prices VALUES (12.50, 12.5)"), qt.IsNil)
+			c.Assert(roundingscan.Refuse(ctx, r.conn, changes, "apply"), qt.ErrorMatches, `(?s).*column "b" of table "prices" .*where 1 row holds.*`)
 		})
 	}
 }

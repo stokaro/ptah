@@ -135,16 +135,66 @@ func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
 	if !tokens[0].MatchIdentifierValue("SET") {
 		return false
 	}
-	for _, token := range tokens[1:] {
-		if token.Type == lexer.TokenSemicolon {
-			return false
+	args := tokens[1:]
+	if len(args) == 0 {
+		return false
+	}
+	if matchesAny(args[0], "TRANSACTION", "IMPLICIT_TRANSACTIONS") {
+		return true
+	}
+	if matchesAny(args[0], "SESSION", "GLOBAL", "LOCAL") {
+		if len(args) > 1 && args[1].MatchIdentifierValue("TRANSACTION") {
+			return true
 		}
-		if token.MatchIdentifierValue("TRANSACTION") || token.MatchIdentifierValue("IMPLICIT_TRANSACTIONS") ||
-			services.AutocommitControl && (token.MatchIdentifierValue("AUTOCOMMIT") || token.MatchIdentifierValue("`autocommit`")) {
+		if len(args) > 3 && args[1].MatchIdentifierValue("CHARACTERISTICS") && args[2].MatchIdentifierValue("AS") && args[3].MatchIdentifierValue("TRANSACTION") {
 			return true
 		}
 	}
-	return false
+	return services.AutocommitControl && assignsAutocommit(args)
+}
+
+// Only a target of SET changes the mode. @autocommit is a user variable,
+// whereas @@autocommit and @@session.autocommit name the system variable.
+func assignsAutocommit(args []lexer.Token) bool {
+	depth := 0
+	start := 0
+	for i, token := range args {
+		if token.Type == lexer.TokenSemicolon {
+			return autocommitTarget(args[start:i])
+		}
+		switch token.Value {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case ",":
+			if depth == 0 {
+				if autocommitTarget(args[start:i]) {
+					return true
+				}
+				start = i + 1
+			}
+		}
+	}
+	return autocommitTarget(args[start:])
+}
+
+func autocommitTarget(tokens []lexer.Token) bool {
+	if len(tokens) < 2 {
+		return false
+	}
+	if matchesAny(tokens[0], "GLOBAL", "SESSION", "LOCAL", "PERSIST", "PERSIST_ONLY") {
+		tokens = tokens[1:]
+	} else if tokens[0].Value == "@" && tokens[1].Value == "@" {
+		tokens = tokens[2:]
+		if len(tokens) > 1 && tokens[1].Value == "." {
+			tokens = tokens[2:]
+		}
+	}
+	if len(tokens) < 2 || !matchesAny(tokens[0], "AUTOCOMMIT", "`autocommit`") {
+		return false
+	}
+	return tokens[1].Value == "=" || tokens[1].Value == ":=" || tokens[1].Value == ":" && len(tokens) > 2 && tokens[2].Value == "="
 }
 
 // plsqlControls is [Controls] for a statement of a dialect whose bodies are

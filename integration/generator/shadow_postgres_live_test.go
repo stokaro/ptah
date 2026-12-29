@@ -13,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
@@ -57,18 +58,16 @@ func TestVerifyBaseline_ReplayErrorWithRealPostgres(t *testing.T) {
 		Capabilities:      target.Info().Capabilities,
 		Runtime:           must.Must(builtin.New())})
 
-	c.Assert(err, qt.ErrorMatches, `baseline shadow check failed: missing column users\.name`)
+	c.Assert(err, qt.ErrorMatches, `(?s)baseline shadow check failed: replay migrations: .*migration 1.*SQLSTATE 42703.*ALTER TABLE users DROP COLUMN name.*`)
+	var server *pgconn.PgError
+	c.Assert(err, qt.ErrorAs, &server)
+	c.Assert(server.Code, qt.Equals, "42703")
 	var shadowErr *shadow.VerificationError
 	c.Assert(err, qt.ErrorAs, &shadowErr)
-	c.Assert(shadowErr.Result, qt.DeepEquals, shadow.VerificationResult{
-		Stage: "replay",
-		Mismatches: []shadow.Mismatch{
-			{
-				Kind:    "replay_error",
-				Message: "missing column users.name",
-			},
-		},
-	})
+	c.Assert(shadowErr.Result.Stage, qt.Equals, "replay")
+	c.Assert(shadowErr.Result.Mismatches, qt.HasLen, 1)
+	c.Assert(shadowErr.Result.Mismatches[0].Kind, qt.Equals, "replay_error")
+	c.Assert(shadowErr.Result.Mismatches[0].Message, qt.Matches, `(?s)replay migrations: .*migration 1.*SQLSTATE 42703.*ALTER TABLE users DROP COLUMN name.*`)
 	c.Assert(shadowErr.Err, qt.IsNotNil)
 	c.Assert(shadowErr.Err.Error(), qt.Contains, `column "name" of relation "users" does not exist`)
 	c.Assert(err, qt.ErrorIs, shadowErr.Err)

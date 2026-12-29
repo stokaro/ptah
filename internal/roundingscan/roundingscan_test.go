@@ -897,3 +897,18 @@ func TestWordingOf_SQLServerTimeText(t *testing.T) {
 		"of the destination collation")
 	c.Assert(got.Keep, qt.Equals, "declare nchar(25) or nvarchar(25), which hold the text of any value in any language,")
 }
+
+func TestCheck_HeldFloatWithDigits(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			for _, pair := range [][2]string{{"double(8,2)", "decimal(8,2)"}, {"float(8,2)", "decimal(10,2)"}, {"double(8,2)", "int"}} {
+				change := roundingscan.Change{Table: "prices", Column: "amount", HeldType: pair[0], DeclaredType: pair[1]}
+				c.Assert(roundingscan.Check(dialect, change), qt.IsNil)
+				condition, err := roundingscan.Condition(dialect, "amount", change)
+				c.Assert(err, qt.IsNil)
+				c.Assert(condition, qt.Contains, "amount")
+			}
+		})
+	}
+}

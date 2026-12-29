@@ -322,3 +322,18 @@ func TestMigrationLog_RecordsABatchThatRolledBackAsFailed(t *testing.T) {
 	c.Assert(attempts[1].Start.Version, qt.Equals, int64(1),
 		qt.Commentf("the migration that ran before the failure is recorded failed with it"))
 }
+
+func TestMigrationLog_EscapesInvalidBytes(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	m := newBatchLogMigrator(t, "INSERT INTO missing VALUES ('caf\xe9');")
+	c.Assert(m.MigrateUp(ctx), qt.IsNotNil)
+	attempts, err := m.MigrationLog(ctx, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(attempts, qt.HasLen, 2)
+	var messages []string
+	for _, attempt := range attempts {
+		messages = append(messages, attempt.Outcome.Error)
+	}
+	c.Assert(messages, qt.Any(qt.Contains), `caf\xE9`)
+}

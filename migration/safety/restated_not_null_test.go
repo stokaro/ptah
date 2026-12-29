@@ -79,7 +79,7 @@ func TestAssessSQL_NotNullWordsThatRestateNothing(t *testing.T) {
 		{name: "a string literal", statement: "ALTER TABLE t MODIFY c VARCHAR(10) COMMENT 'may be NOT NULL later'"},
 		{name: "an unclosed string literal", statement: "ALTER TABLE t MODIFY c VARCHAR(10) COMMENT 'may be NOT NULL later"},
 		{name: "a comment", statement: "-- NOT NULL\nALTER TABLE t MODIFY c INT"},
-		{name: "NOT NULL in the clause that adds a column", statement: "ALTER TABLE t ADD COLUMN d INT NOT NULL, MODIFY c INT"},
+		{name: "NOT NULL in an added column with a default", statement: "ALTER TABLE t ADD COLUMN d INT NOT NULL DEFAULT 0, MODIFY c INT"},
 		{name: "SQL Server ALTER COLUMN to NULL", statement: "ALTER TABLE [t] ALTER COLUMN [c] INT NULL"},
 		{name: "MySQL ALTER COLUMN SET DEFAULT", statement: "ALTER TABLE t ALTER COLUMN c SET DEFAULT 5"},
 		{name: "PostgreSQL ALTER COLUMN TYPE", statement: `ALTER TABLE "t" ALTER COLUMN "c" TYPE bigint`},

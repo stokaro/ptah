@@ -349,3 +349,66 @@ func postgresRelationExists(c *qt.C, ctx context.Context, conn *dbschema.Databas
 	c.Assert(row.Scan(&count), qt.IsNil)
 	return count > 0
 }
+
+func TestPostgresCleanupCatalogObjectsLive(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		apply func(context.Context, *dbschema.DatabaseConnection, schemaclean.Plan) error
+	}{
+		{"scoped", schemaclean.ApplyPlan},
+		{"full", func(ctx context.Context, conn *dbschema.DatabaseConnection, _ schemaclean.Plan) error {
+			return schemaclean.Apply(ctx, conn)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			conn := newPostgresCleanupLiveConnection(c, ctx)
+			for _, stmt := range []string{
+				"CREATE FOREIGN DATA WRAPPER dummy",
+				"CREATE SERVER remote FOREIGN DATA WRAPPER dummy",
+				"CREATE FOREIGN TABLE remote_t(id int) SERVER remote",
+				"CREATE AGGREGATE mycount(*) (sfunc=int8inc, stype=int8, initcond='0')",
+				"CREATE TABLE public.pg_settings(id int)",
+				"CREATE TYPE public.interval AS ENUM ('a')",
+				"CREATE FUNCTION public.gen_random_uuid() RETURNS uuid LANGUAGE sql AS $$ SELECT NULL::uuid $$",
+				"CREATE TABLE base (a int,b int,c int,d int,e int,f int,g int,h int,i int,j int,k int,l int)",
+			} {
+				c.Assert(conn.Writer().ExecuteSQL(ctx, stmt), qt.IsNil)
+			}
+			prior := "base"
+			for i := range 10 {
+				name := fmt.Sprintf("wide%d", i)
+				c.Assert(conn.Writer().ExecuteSQL(ctx, "CREATE VIEW "+name+" AS SELECT * FROM "+prior), qt.IsNil)
+				prior = name
+			}
+			plan, err := schemaclean.Inspect(ctx, conn)
+			c.Assert(err, qt.IsNil)
+			var commands []string
+			for _, change := range plan.Changes {
+				commands = append(commands, change.Cmd)
+			}
+			c.Assert(commands, qt.Contains, "DROP AGGREGATE IF EXISTS public.mycount(*) RESTRICT")
+			c.Assert(commands, qt.Contains, `DROP TABLE IF EXISTS "public"."pg_settings" RESTRICT`)
+			c.Assert(tc.apply(ctx, conn, plan), qt.IsNil)
+			var remaining int
+			c.Assert(conn.QueryRowContext(ctx, `SELECT
+ (SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace) +
+ (SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace) +
+ (SELECT count(*) FROM pg_type WHERE typnamespace='public'::regnamespace)`).Scan(&remaining), qt.IsNil)
+			c.Assert(remaining, qt.Equals, 0)
+		})
+	}
+}
+
+func TestPostgresCleanupPreviewRefusesExtensionLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn := newPostgresCleanupLiveConnection(c, ctx)
+	c.Assert(conn.Writer().ExecuteSQL(ctx, "CREATE EXTENSION pgcrypto"), qt.IsNil)
+	c.Assert(conn.Writer().ExecuteSQL(ctx, "CREATE TABLE keep(id int)"), qt.IsNil)
+	_, err := schemaclean.Execute(ctx, conn, schemaclean.Options{DryRun: true})
+	c.Assert(err, qt.ErrorMatches, `.*refusing to clean schema "public": extension "pgcrypto".*`)
+	c.Assert(postgresRelationExists(c, ctx, conn, "keep"), qt.IsTrue)
+}

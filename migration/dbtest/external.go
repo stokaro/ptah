@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
+
+	"ptah.run/internal/processcapture"
 )
 
 // ErrExternalNotAuthorized is returned when a case contains an external step
@@ -81,22 +82,22 @@ func (r *runner) runExternal(ctx context.Context, step *ExternalStep) (passed bo
 	if timeout <= 0 {
 		timeout = DefaultExternalTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	// #nosec G204 -- the argument vector is authorized configuration, not user
-	// input: an external step runs only when the caller set
-	// Options.AllowExternalCommands, and Program is executed as argv with no
-	// shell, so its elements cannot become command syntax.
-	command := exec.CommandContext(ctx, step.Program[0], step.Program[1:]...)
-	command.Dir = step.WorkingDir
-
-	raw, err := command.CombinedOutput()
-	output := strings.TrimSpace(string(raw))
+	// The operator grants permission for the program through AllowExternalCommands.
+	const limit = 1 << 20
+	result, err := processcapture.Run(ctx, processcapture.Command{
+		Args: step.Program, Dir: step.WorkingDir, Timeout: timeout,
+		CombineOutput: true, RequireCompleteOutput: true, MaxStderr: limit,
+	})
 	if err != nil {
-		return false, fmt.Sprintf("external %v failed: %v: %s", step.Program, err, output)
+		if failure, ok := errors.AsType[*processcapture.Failure](err); ok {
+			if failure.Kind == processcapture.FailureOutputLimit {
+				return false, fmt.Sprintf("external %v failed: combined output exceeds the %d byte limit", step.Program, limit)
+			}
+			return false, fmt.Sprintf("external %v failed: %v: %s", step.Program, err, strings.TrimSpace(failure.Stderr))
+		}
+		return false, fmt.Sprintf("external %v failed: %v", step.Program, err)
 	}
-	return checkExternalOutput(step, output)
+	return checkExternalOutput(step, strings.TrimSpace(result.Stderr))
 }
 
 // checkExternalOutput applies whichever expectation the step carries.

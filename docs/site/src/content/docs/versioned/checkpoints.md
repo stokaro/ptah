@@ -45,6 +45,11 @@ ptah migrations checkpoint \
   --shadow-db postgres://user:pass@localhost/shadow
 ```
 
+When replay fails, the error identifies the migration and failed statement.
+For example, dropping a missing PostgreSQL column reports the failed SQL and
+the database error. A schema mismatch means replay finished and the resulting
+schema differed from the desired one.
+
 The shadow database is dropped and replayed from scratch, so it must be an
 ephemeral, disposable database — never a real environment. Ptah refuses one
 that holds anything the reset would drop, and empties it again when the command

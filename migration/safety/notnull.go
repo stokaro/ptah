@@ -2,9 +2,11 @@ package safety
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/internal/lintkit"
+	"ptah.run/internal/notnullfill"
 )
 
 // The reasons a statement that restates a column NOT NULL is reported with.
@@ -118,4 +120,42 @@ func alterTableClauses(words []string) [][]string {
 		clauses = append(clauses, words[start:lintkit.ClauseEnd(words, start)])
 	}
 	return clauses
+}
+
+const addedNotNullReason = "ADD COLUMN with NOT NULL can fail on existing rows"
+
+func needsRowValue(column *ast.ColumnNode) bool {
+	return column != nil && !column.Nullable && !notnullfill.DeclaresDefault(column) && column.GeneratedExpression == "" && column.IdentityGeneration == "" && !column.AutoInc && !serialType(strings.ToUpper(column.Type))
+}
+
+func serialType(name string) bool {
+	switch name {
+	case "SERIAL", "SMALLSERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+		return true
+	}
+	return false
+}
+
+// Match one column clause at a time. A default for an adjacent ADD cannot
+// supply the missing value, and IS NOT NULL in a CHECK is not a declaration.
+func addsUnfilledColumn(words []string) bool {
+	for _, clause := range alterTableClauses(words) {
+		if len(clause) < 4 || clause[0] != "ADD" || !declaresNotNull(clause) {
+			continue
+		}
+		switch clause[1] {
+		case "CONSTRAINT", "CHECK", "FOREIGN", "PRIMARY", "UNIQUE", "NOT":
+			continue
+		}
+		if !slices.ContainsFunc(clause[2:], func(word string) bool {
+			switch word {
+			case "DEFAULT", "IDENTITY", "AUTO_INCREMENT", "GENERATED", "AS":
+				return true
+			}
+			return serialType(word)
+		}) {
+			return true
+		}
+	}
+	return false
 }

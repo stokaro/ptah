@@ -307,14 +307,14 @@ name. A plan that adds `archived` to an existing enum and a column
 defaulting to it stops with exit code `2`:
 
 ```text illustration
-error: the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived', a value an earlier statement in the same transaction adds to the pre-existing enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
+error: the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived', a value an earlier statement in the same transaction adds to the enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
 SQL: ALTER TABLE "messages" ADD COLUMN "archive_state" probe_status NOT NULL DEFAULT 'archived'
 ```
 
 `--tx-mode none` runs each statement in its own transaction, where each is
-allowed. If a later statement then fails, the earlier ones stay applied. A value
-added to an enum type that the same plan creates is usable at once, so a saved
-or edited plan that creates the type, adds the value and uses it is not refused.
+allowed. If a later statement then fails, the earlier ones stay applied. PostgreSQL 16 also requires a commit before using an added enum
+value when the same transaction creates the type. PostgreSQL 17 and later
+allow immediate use when that transaction creates the type.
 The check covers `--plan` and `--edit` as well as a computed plan.
 
 ## Separate review from execution with a plan file

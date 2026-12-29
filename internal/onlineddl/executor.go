@@ -258,7 +258,7 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 	}
 	e.logger.Info("Running online-DDL tool", "tool", binary, "table", target.Table, "alter", target.Clause)
 	if err := e.run(ctx, binary, invocation.args); err != nil {
-		return false, fmt.Errorf("online-DDL tool %s failed for table %s: %w", binary, target.Table, err)
+		return false, toolFailure(ctx, binary, target.Table, err)
 	}
 	e.logger.Info("Online-DDL tool finished", "tool", binary, "table", target.Table)
 	return true, nil
@@ -601,6 +601,8 @@ func (e *Executor) WithOutput(out io.Writer) *Executor {
 func commandRunner(stdout, stderr io.Writer) CommandRunner {
 	return func(ctx context.Context, binary string, args []string) error {
 		cmd := exec.CommandContext(ctx, binary, args...)
+		gracefulStop(cmd)
+		cmd.WaitDelay = 5 * time.Second
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		return cmd.Run()
@@ -651,4 +653,15 @@ func readTableRows(ctx context.Context, conn Conn, schema, table string) (int64,
 		return 0, err
 	}
 	return rows, nil
+}
+
+func toolFailure(ctx context.Context, binary, table string, err error) error {
+	failure := fmt.Errorf("online-DDL tool %s failed for table %s: %w", binary, table, err)
+	if ctx.Err() == nil && !stoppedBySignal(err) {
+		return failure
+	}
+	if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		failure = errors.Join(failure, ctx.Err())
+	}
+	return fmt.Errorf("%w. Check table %s for remaining online-DDL triggers and a shadow table. Remove the tool's triggers before dropping its shadow table", failure, table)
 }

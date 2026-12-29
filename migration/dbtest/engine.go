@@ -23,8 +23,11 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/internal/builtinconnectors"
+	"ptah.run/internal/connector"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/htmlstyle"
+	"ptah.run/internal/sqlrunner"
 	"ptah.run/migration/internal/dataset"
 	"ptah.run/migration/internal/scratchdb"
 	"ptah.run/migration/internal/shadowdb"
@@ -883,26 +886,71 @@ func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 	result := CaseResult{Name: c.Name, Passed: true, Steps: make([]StepResult, 0, len(c.Steps))}
 	bodyErr := r.runCaseBody(ctx, c, &result)
 	r.runCaseCleanup(ctx, c, &result)
+	r.finishSQL(ctx, &result)
 	if err := errors.Join(bodyErr, r.releaseStatements()); err != nil {
 		return result, err
 	}
 	return result, nil
 }
 
-// statements returns the handle the case's exec and assert steps run their
-// SQL on: the connection itself on a database/sql engine, and the provider's
-// statement handle on a provider's engine, opened by the first step that needs
-// it and released when the case ends. The steps run the author's own SQL, so
-// they never reach a provider as anything but its statements.
-func (r *runner) statements() (dbschema.OperatorStatements, error) {
-	if r.operator == nil {
-		statements, release, err := r.conn.OperatorStatements()
-		if err != nil {
-			return nil, err
-		}
-		r.operator, r.releaseOperator = statements, release
+// statements holds a physical SQL session through the final cleanup step.
+// A pool can discard an open transaction between calls. A single-session
+// database already uses one connection and other steps need its pool too.
+func (r *runner) statements(ctx context.Context) (dbschema.OperatorStatements, error) {
+	if r.operator != nil {
+		return r.operator, nil
 	}
-	return r.operator, nil
+	operator, release, err := r.conn.OperatorStatements()
+	if err != nil {
+		return nil, err
+	}
+	if r.conn.SingleSession() {
+		r.operator, r.releaseOperator = operator, release
+		return operator, nil
+	}
+	pool, ok := operator.(interface {
+		Conn(context.Context) (*sql.Conn, error)
+	})
+	if !ok {
+		return nil, errors.Join(errors.New("the case needs a single SQL session"), release())
+	}
+	session, err := pool.Conn(ctx)
+	if err != nil {
+		return nil, errors.Join(err, release())
+	}
+	r.operator = session
+	r.releaseOperator = func() error {
+		return errors.Join(sqlrunner.Discard(session, "database test case"), release())
+	}
+	return session, nil
+}
+
+// finishSQL checks the engine's transaction state even after a failed step.
+// The case fails if its cleanup forgot to close an explicit transaction.
+func (r *runner) finishSQL(ctx context.Context, result *CaseResult) {
+	if r.operator == nil {
+		return
+	}
+	service, _ := builtinconnectors.Registry().Lookup(r.conn.Info().Dialect)
+	cleanup, ok := service.(interface {
+		RollbackOperatorTransaction(context.Context, connector.OperatorSession) (bool, error)
+	})
+	if !ok {
+		return
+	}
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
+	defer cancel()
+	rolledBack, err := cleanup.RollbackOperatorTransaction(detached, r.operator)
+	if err == nil && !rolledBack {
+		return
+	}
+	detail := "the case left a transaction open. Ptah rolled it back"
+	if err != nil {
+		detail = fmt.Sprintf("check and roll back the case transaction: %v", err)
+	}
+	result.Steps = append(result.Steps, StepResult{Kind: StepKindCleanup, Name: "transaction", Detail: detail})
+	result.Passed = false
+	result.CleanupFailed = true
 }
 
 // releaseStatements releases the handle [runner.statements] opened, if any.
@@ -917,7 +965,7 @@ func (r *runner) releaseStatements() error {
 
 // query runs an assert step's query on the case's statement handle.
 func (r *runner) query(ctx context.Context, query string) (*sql.Rows, error) {
-	statements, err := r.statements()
+	statements, err := r.statements(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1012,6 +1060,12 @@ func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult)
 func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail string) {
 	kind, _ := step.kind()
 	switch kind {
+	case stepKindMigrateTo, stepKindApplySchema, stepKindSeed, stepKindDataset, stepKindEstablishSchema, stepKindApplyPlan:
+		if err := r.checkPoolStep(); err != nil {
+			return false, err.Error()
+		}
+	}
+	switch kind {
 	case stepKindMigrateTo:
 		return r.migrateTo(ctx, step.MigrateTo)
 	case stepKindApplySchema:
@@ -1036,6 +1090,30 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 	default:
 		return false, "step performs no action"
 	}
+}
+
+// A pool operation can wait forever on a lock held by this case's SQL
+// session. Require the case to end that transaction itself first.
+func (r *runner) checkPoolStep() error {
+	if r.operator == nil || r.conn.SingleSession() {
+		return nil
+	}
+	if r.conn.PoolLimit() == 1 {
+		return errors.New("this step needs another database connection while the case holds its SQL session")
+	}
+	service, _ := builtinconnectors.Registry().Lookup(r.conn.Info().Dialect)
+	if inspector, ok := service.(interface {
+		OperatorTransactionOpen(connector.OperatorSession) (bool, error)
+	}); ok {
+		open, err := inspector.OperatorTransactionOpen(r.operator)
+		if err != nil {
+			return fmt.Errorf("check the case transaction: %w", err)
+		}
+		if open {
+			return errors.New("commit or roll back the open transaction before a step that uses the database pool")
+		}
+	}
+	return nil
 }
 
 func (r *runner) runApplySchema(ctx context.Context) (passed bool, detail string) {
@@ -1119,7 +1197,7 @@ func (r *runner) newMigrator() (*migrator.Migrator, error) {
 }
 
 func (r *runner) runExec(ctx context.Context, statement string) (passed bool, detail string) {
-	statements, err := r.statements()
+	statements, err := r.statements(ctx)
 	if err != nil {
 		return false, fmt.Sprintf("exec failed: %v", err)
 	}
@@ -1655,7 +1733,7 @@ func resultCell(value any, dbType string) string {
 // runSQLStep keeps the statements of one step on the same connection.
 // A catch can match a statement failure, never a failure to open the session.
 func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail string) {
-	operator, err := r.statements()
+	operator, err := r.statements(ctx)
 	if err != nil {
 		return false, fmt.Sprintf("run the step's SQL: %v", err)
 	}
@@ -1670,25 +1748,8 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 		return false, "the step has no SQL statement"
 	}
 	if len(parts) > 1 {
-		// Both database/sql pools and Ptah connections lend a session through Conn.
-		pool, ok := operator.(interface {
-			Conn(context.Context) (*sql.Conn, error)
-		})
-		if !ok {
-			return false, "the step needs a single SQL session"
-		}
-		conn, err := pool.Conn(ctx)
-		if err != nil {
-			return false, fmt.Sprintf("pin the step's SQL session: %v", err)
-		}
-		defer func() {
-			r.operator = operator
-			if err := conn.Close(); err != nil {
-				passed = false
-				detail += fmt.Sprintf("; release the step's SQL session: %v", err)
-			}
-		}()
-		r.operator = stepSession{Conn: conn, prefix: parts[:len(parts)-1]}
+		defer func() { r.operator = operator }()
+		r.operator = stepSession{OperatorStatements: operator, prefix: parts[:len(parts)-1]}
 	}
 	last := parts[len(parts)-1]
 	if step.Assert == nil {
@@ -1702,13 +1763,13 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 // stepSession reports prefix errors through the same assertion as the
 // last statement. Only the last statement supplies rows to the assertion.
 type stepSession struct {
-	*sql.Conn
+	dbschema.OperatorStatements
 	prefix []string
 }
 
 func (s stepSession) runPrefix(ctx context.Context) error {
 	for _, stmt := range s.prefix {
-		if _, err := s.Conn.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.OperatorStatements.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
 	}
@@ -1718,11 +1779,11 @@ func (s stepSession) ExecContext(ctx context.Context, stmt string, args ...any) 
 	if err := s.runPrefix(ctx); err != nil {
 		return nil, err
 	}
-	return s.Conn.ExecContext(ctx, stmt, args...)
+	return s.OperatorStatements.ExecContext(ctx, stmt, args...)
 }
 func (s stepSession) QueryContext(ctx context.Context, stmt string, args ...any) (*sql.Rows, error) {
 	if err := s.runPrefix(ctx); err != nil {
 		return nil, err
 	}
-	return s.Conn.QueryContext(ctx, stmt, args...)
+	return s.OperatorStatements.QueryContext(ctx, stmt, args...)
 }

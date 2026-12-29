@@ -529,7 +529,7 @@ func (m *Migrator) logEvent(
 		RunReference: m.runReference,
 	}
 	if failure != nil {
-		entry.Error = recordedText(failure.Error())
+		entry.Error = failure.Error()
 	}
 	stored, err := m.writeMigrationLogEntry(ctx, entry)
 	if err != nil {
@@ -686,6 +686,7 @@ func (m *Migrator) latchLogTableRefusal(err error) error {
 // provider's store holds no run reference or actor origin, so those come back
 // empty from it.
 func (m *Migrator) writeMigrationLogEntry(ctx context.Context, entry MigrationLogEntry) (MigrationLogEntry, error) {
+	entry.Error = recordedText(entry.Error)
 	store, err := m.conn.MigrationLogStore()
 	if err != nil {
 		return MigrationLogEntry{}, err

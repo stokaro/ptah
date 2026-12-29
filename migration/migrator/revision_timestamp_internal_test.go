@@ -24,19 +24,19 @@ func TestPtahRevisionsTableDDL_TimestampType(t *testing.T) {
 		dialect string
 		want    string
 	}{
-		{name: "postgres", dialect: platform.Postgres, want: "TIMESTAMP"},
-		{name: "cockroachdb", dialect: platform.CockroachDB, want: "TIMESTAMP"},
-		{name: "yugabytedb", dialect: platform.YugabyteDB, want: "TIMESTAMP"},
-		{name: "mysql", dialect: platform.MySQL, want: "TIMESTAMP"},
-		{name: "mariadb", dialect: platform.MariaDB, want: "TIMESTAMP"},
-		{name: "sqlite", dialect: platform.SQLite, want: "TIMESTAMP"},
-		{name: "clickhouse", dialect: platform.ClickHouse, want: "TIMESTAMP"},
+		{name: "postgres", dialect: platform.Postgres, want: "TIMESTAMP NOT NULL"},
+		{name: "cockroachdb", dialect: platform.CockroachDB, want: "TIMESTAMP NOT NULL"},
+		{name: "yugabytedb", dialect: platform.YugabyteDB, want: "TIMESTAMP NOT NULL"},
+		{name: "mysql", dialect: platform.MySQL, want: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"},
+		{name: "mariadb", dialect: platform.MariaDB, want: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP"},
+		{name: "sqlite", dialect: platform.SQLite, want: "TIMESTAMP NOT NULL"},
+		{name: "clickhouse", dialect: platform.ClickHouse, want: "TIMESTAMP NOT NULL"},
 		{
 			// A zero-value Migrator has no connection and no dialect, and its
 			// generated statements are asserted by the guard tests.
 			name:    "no dialect at all",
 			dialect: "",
-			want:    "TIMESTAMP",
+			want:    "TIMESTAMP NOT NULL",
 		},
 	}
 
@@ -44,7 +44,7 @@ func TestPtahRevisionsTableDDL_TimestampType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(ptahRevisionsTableDDL(test.dialect, "t", "", ""), qt.Contains, "\n    applied_at "+test.want+" NOT NULL,\n")
+			c.Assert(ptahRevisionsTableDDL(test.dialect, "t", "", ""), qt.Contains, "\n    applied_at "+test.want+",\n")
 		})
 	}
 }

@@ -317,6 +317,9 @@ func (g *valueLossGuard) recheck(ctx context.Context, conn *dbschema.DatabaseCon
 		group.checks = append(group.checks, guarded.check)
 	}
 	if err := runCheckGroup(ctx, conn, g.rule, g.version, group); err != nil {
+		if failed, ok := errors.AsType[*CheckFailedError](err); !ok || failed.Err != nil {
+			return fmt.Errorf("could not repeat the check under the table lock: %w", err)
+		}
 		return fmt.Errorf("%w. The check held when the migration started; a row written since holds such a value", err)
 	}
 	return nil

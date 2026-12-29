@@ -96,12 +96,10 @@ Most rules, including `data-dependent/alter-column-type`, read only
 - `transaction/requires-autocommit` reports statements such as `VACUUM` and
   `REINDEX ... CONCURRENTLY` that need `-- +ptah no_transaction`.
 - `transaction/mixed-statements` — a file mixing autocommit-only statements with transactional DDL.
-  The classification is semantic, not keyword-based: a file that adds a value to
-  an enum type it creates itself is not a mix, because PostgreSQL allows the new
-  value immediately when the type is new in the same transaction, while a file
-  adding a value to a pre-existing type and then using it is one. The migrator
-  refuses that second shape before the run applies its first file, using the
-  same classification, so lint and apply cannot disagree about one file.
+  PostgreSQL requires a commit before use of a value added to an existing
+  enum. PostgreSQL 16 also requires it when the same transaction creates the
+  type. PostgreSQL 17 and later allow immediate use on a type created in the
+  same transaction. Lint and the migrator apply the same version check.
 
 Useful controls:
 

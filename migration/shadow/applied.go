@@ -294,9 +294,6 @@ func replayApplied(
 	metadata := []string{mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier()}
 	lease.DropsMetadata(metadata...)
 	if err := mig.MigrateUp(ctx); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return appliedErrorWithDisplayMessage("replay", "replay_error", description, err)
-		}
 		return appliedError("replay", "replay_error", "replay the applied migrations", err)
 	}
 	if err := shadowdb.DropMigrationMetadata(ctx, shadowConn, metadata...); err != nil {

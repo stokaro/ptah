@@ -568,9 +568,6 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
 	if err := mig.MigrateUp(ctx); err != nil {
-		if description := shadowdb.DescribeReplayError(err); description != "" {
-			return "", "", fmt.Errorf("checkpoint generation failed: %s", description)
-		}
 		return "", "", fmt.Errorf("checkpoint generation failed: replay migrations: %w", err)
 	}
 	if err := shadowdb.DropMigrationMetadata(ctx, shadowConn, mig.MigrationsTableIdentifier()); err != nil {

@@ -180,3 +180,18 @@ func TestPlanBidirectionalSchemaDiff_PrimaryKeyMethodAndComment(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, "PRIMARY KEY (`id`) USING HASH COMMENT 'old'")
 }
+
+func TestPlanBidirectionalSchemaDiff_OnlineRollback(t *testing.T) {
+	c := qt.New(t)
+	desired, current := blockSizeSchemas(c, "CREATE TABLE t (id int PRIMARY KEY,v varchar(20))", "CREATE TABLE t (id int PRIMARY KEY,v varchar(40))")
+	runtime := must.Must(builtin.New())
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), &desired, current, "mysql", runtime))
+	plan, err := generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: &desired, CurrentSchema: current, Dialect: "mysql",
+		Capabilities: capability.MySQL84(), Policy: generator.BidirectionalPlanPolicy{OnlineAlter: true},
+	})
+	c.Assert(err, qt.IsNil)
+	reverse, err := builtin.RenderSQLWithCapabilities("mysql", capability.MySQL84(), plan.Reverse.Nodes...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(reverse, qt.Contains, "ALGORITHM=INPLACE, LOCK=NONE")
+}

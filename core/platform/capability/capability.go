@@ -302,6 +302,10 @@ const (
 	// replace syntax and an explicit drop/create sequence. Requires Triggers.
 	CreateOrReplaceTrigger Capability = "create_or_replace_trigger"
 
+	// ImmediateNewEnumValue allows a value added to an enum created in
+	// the same transaction to be used before commit.
+	ImmediateNewEnumValue Capability = "immediate_new_enum_value"
+
 	// AlterGeneratedColumnExpression marks support for changing a generated
 	// column expression in place. PostgreSQL added
 	// ALTER TABLE ... ALTER COLUMN ... SET EXPRESSION AS (...) in 17. Older
@@ -2303,6 +2307,9 @@ var registry = map[Capability]spec{
 		doc:      "single-statement trigger replacement (PostgreSQL/MariaDB CREATE OR REPLACE, SQL Server CREATE OR ALTER; not MySQL)",
 		requires: []Capability{Triggers},
 	},
+	ImmediateNewEnumValue: {
+		doc: "A transaction may create an enum, add a value and use that value before commit.",
+	},
 	AlterGeneratedColumnExpression: {
 		doc: "in-place ALTER COLUMN SET EXPRESSION for generated columns (PostgreSQL 17+)",
 	},
@@ -3081,6 +3088,7 @@ func buildMySQL84() Capabilities {
 		TransactionalDDL:                false,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3444,6 +3452,7 @@ func buildMariaDB1011() Capabilities {
 		TransactionalDDL:                false,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3705,6 +3714,7 @@ func buildPostgres16() Capabilities {
 		TransactionalDDL:                true,
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3838,7 +3848,7 @@ var presetPostgres17 = sync.OnceValue(buildPostgres17)
 
 // buildPostgres17 builds the [Postgres17] set; the preset builds it once and shares it.
 func buildPostgres17() Capabilities {
-	return Postgres16().With(AlterGeneratedColumnExpression, true)
+	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true)
 }
 
 // Postgres18 is the preset for PostgreSQL 18+.
@@ -4118,6 +4128,7 @@ func buildClickHouse24() Capabilities {
 		MigrationLockTimeout:         false,
 		MigrationStatementTimeout:    false,
 		TransactionalDDL:             false,
+		ImmediateNewEnumValue:        false,
 		DDLInsideTransaction:         false,
 		CheckGrantStatement:          false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
@@ -4430,6 +4441,7 @@ func buildSQLite3() Capabilities {
 		// recursive query (stokaro/ptah#3191).
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -4792,6 +4804,7 @@ func buildSQLServer2022() Capabilities {
 		// recursive query.
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -5484,6 +5497,7 @@ func buildOracle23() Capabilities {
 		CatalogRecursiveCTE: false,
 		// The statement is accepted inside a transaction; it is the rollback
 		// above that does not hold.
+		ImmediateNewEnumValue:           false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,

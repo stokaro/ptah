@@ -8,13 +8,13 @@ import "ptah.run/core/platform/descriptor"
 
 // createRevisions is the revision table in Ptah's layout, as an engine with
 // BIGINT, TEXT and an inline PRIMARY KEY spells it.
-var createRevisions = revisionDDL("TEXT")
+var createRevisions = revisionDDL("TEXT", "TIMESTAMP NOT NULL")
 
-func revisionDDL(diagnosticType string) string {
+func revisionDDL(diagnosticType, appliedAt string) string {
 	return `CREATE TABLE IF NOT EXISTS {table} (
     version BIGINT PRIMARY KEY,
     description TEXT NOT NULL,
-    applied_at TIMESTAMP NOT NULL,
+    applied_at ` + appliedAt + `,
     state VARCHAR(32) NOT NULL DEFAULT 'applied',
     applied INTEGER NOT NULL DEFAULT 1,
     total INTEGER NOT NULL DEFAULT 1,
@@ -75,7 +75,10 @@ const createTags = `CREATE TABLE IF NOT EXISTS {table} (
 // differently and the order the log needs is the order the migrator wrote
 // its entries in. run_reference, actor_origin and repeatable come last
 // because the migrator adds them there to a log an older layout created.
-const createLog = `CREATE TABLE IF NOT EXISTS {table} (
+var createLog = logDDL("TEXT")
+
+func logDDL(diagnosticType string) string {
+	return `CREATE TABLE IF NOT EXISTS {table} (
     run_id VARCHAR(64) NOT NULL,
     seq BIGINT NOT NULL,
     operation VARCHAR(32) NOT NULL,
@@ -85,12 +88,13 @@ const createLog = `CREATE TABLE IF NOT EXISTS {table} (
     actor_source VARCHAR(32) NOT NULL,
     checksum VARCHAR(64) NULL,
     logged_at TIMESTAMP NOT NULL,
-    error TEXT NULL,
+    error ` + diagnosticType + ` NULL,
     run_reference VARCHAR(255) NULL,
     actor_origin VARCHAR(64) NULL,
     repeatable VARCHAR(255) NULL,
     PRIMARY KEY (run_id, seq)
 ){engine}`
+}
 
 // createApplyLog is the log `ptah schema apply` keeps, keyed as the operation
 // log is: one run writes a start and an outcome under one run_id.

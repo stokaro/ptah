@@ -3656,6 +3656,14 @@ and a policy on each is two policies.
 
 ## Extensions
 
+Before a full cleanup, `ptah db drop-all` and `ptah-compat schema clean`
+check for extensions whose members might lie outside the selected schema.
+A refusal also stops a dry run and appears before the confirmation prompt.
+For selected objects, cleanup qualifies names to distinguish them from
+objects in `pg_catalog`. A foreign table takes its lock through
+`DROP FOREIGN TABLE`, and an aggregate declared with `(*)` keeps that
+signature in the plan.
+
 `//ptah:schema:extension` manages `CREATE EXTENSION`. Some extensions are
 pre-installed and should not be migration-managed, so Ptah keeps an ignore
 list, with `plpgsql` ignored by default. An ignored extension is neither

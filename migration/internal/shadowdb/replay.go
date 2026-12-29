@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -48,22 +47,6 @@ func loadMigrationsFromDir(dir string, opts ...migrator.FSProviderOption) ([]*mi
 	}
 
 	return LoadMigrations(os.DirFS(dir), dir, opts...)
-}
-
-var missingColumnErrorRe = regexp.MustCompile(`column "([^"]+)" of relation "([^"]+)" does not exist`)
-
-// DescribeReplayError renders a replay failure as the schema fact behind it,
-// and returns the empty string when it recognizes nothing.
-//
-// A replay fails against the database, so the driver reports the statement that
-// broke rather than the difference that broke it. The caller wants the second
-// one: "missing column users.email" names what the migration did not create.
-func DescribeReplayError(err error) string {
-	match := missingColumnErrorRe.FindStringSubmatch(err.Error())
-	if match == nil {
-		return ""
-	}
-	return fmt.Sprintf("missing column %s.%s", match[2], match[1])
 }
 
 // SameDialect answers whether two dialect spellings name the same dialect.

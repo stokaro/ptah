@@ -492,3 +492,8 @@ func NormalizedNames(names []string) []string {
 	slices.Sort(names)
 	return slices.Compact(names)
 }
+
+// OperatorSession runs SQL on the session held for a case.
+type OperatorSession interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
