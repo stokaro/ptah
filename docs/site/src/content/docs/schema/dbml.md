@@ -69,7 +69,7 @@ part of what it says, and the others carry no order to preserve.
 | `Table`, with `schema.name` | a table, in that schema |
 | a column, with its type | a column |
 | `pk`, `increment`, `unique`, `not null` | the matching column property |
-| `default: 'text'` | a literal default |
+| `default: 'text'`, `default: -1` or `default: -1.5` | a literal default |
 | `default: null` | no default, so an omitted value is SQL `NULL` for a nullable column |
 | ``default: `expr` `` | an expression default |
 | `note:` and `Note:` | a column or table comment |
@@ -84,6 +84,12 @@ A primary key `name` is refused on ClickHouse, whose grammar has no named
 primary key. Created there, the key would lose the name without a word. MySQL
 and MariaDB accept the name, as their grammar does, and the server names the
 key `PRIMARY`.
+
+A `Ref` may come before its tables. Either endpoint can use a table
+alias, such as `U.id` for `Table users as U`. Inline references accept
+`>`, `-` and `<`. With `[ref: < posts.author]` on `users.id`, the foreign
+key belongs to `posts.author`. A table's `headercolor: #3498DB` affects
+only the diagram.
 
 A **literal default and an expression default stay apart** in both directions.
 `default: 'now()'` is the six-character string; ``default: `now()` `` is the

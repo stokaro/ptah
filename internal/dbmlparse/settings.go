@@ -10,6 +10,7 @@ import (
 // setting is one entry of a bracketed list: a flag with no value, or a key and
 // a value.
 type setting struct {
+	ref *reference
 	key string
 	// value is the value as written, and kind says which spelling it had, so a
 	// literal default and an expression default stay apart.
@@ -74,6 +75,7 @@ func (p *parser) settings() ([]setting, error) {
 
 // setting reads one entry.
 func (p *parser) setting() (setting, error) {
+	pos := p.tok
 	key, err := p.settingKey()
 	if err != nil {
 		return setting{}, err
@@ -92,6 +94,22 @@ func (p *parser) setting() (setting, error) {
 	// actions -- so words are joined until the entry ends. Reading only the
 	// first turned `update: no action` into the value `no` and a second setting
 	// called `action`.
+	switch {
+	case key == "ref":
+		return p.inlineReference(pos)
+	case key == "default" && (p.isPunct("-") || p.isPunct("+")):
+		sign := p.tok.text
+		if err := p.advance(); err != nil {
+			return setting{}, err
+		}
+		if p.tok.kind != tokenNumber {
+			return setting{}, p.errorf("expected a signed number")
+		}
+		entry := setting{key: key, kind: tokenNumber, value: sign + p.tok.text, hasValue: true}
+		return entry, p.advance()
+	case key == "headercolor" && p.isPunct("#"):
+		return p.colorSetting(key)
+	}
 	if p.tok.kind != tokenWord {
 		entry := setting{key: key, value: p.tok.text, kind: p.tok.kind, hasValue: true}
 		return entry, p.advance()
@@ -132,7 +150,7 @@ func (p *parser) settingKey() (string, error) {
 // differently than it reads, and silently dropping the difference is how a
 // declared property disappears from a database (stokaro/ptah#2065 asks for
 // exactly this: an unsupported property fails rather than being removed).
-func applyColumnSettings(field *schemamodel.Field, settings []setting, schema string) error {
+func (p *parser) applyColumnSettings(field *schemamodel.Field, settings []setting, schema string) error {
 	for _, entry := range settings {
 		if err := rejectExportMetadataSetting("column", entry); err != nil {
 			return err
@@ -173,9 +191,12 @@ func applyColumnSettings(field *schemamodel.Field, settings []setting, schema st
 			}
 			field.Check = entry.value
 		case "ref":
-			if err := applyInlineRef(field, entry, schema); err != nil {
-				return err
+			if entry.ref == nil {
+				return fmt.Errorf("inline ref on column %q names no target", field.Name)
 			}
+			ref := *entry.ref
+			ref.left, ref.leftColumns, ref.schema = field.StructName, []string{field.Name}, schema
+			p.references = append(p.references, ref)
 		default:
 			return fmt.Errorf("unsupported column setting %q", entry.key)
 		}
@@ -203,31 +224,49 @@ func applyDefault(field *schemamodel.Field, entry setting) {
 	field.DefaultSet = true
 }
 
-// applyInlineRef reads the `ref: > table.column` form a column carries.
-func applyInlineRef(field *schemamodel.Field, entry setting, schema string) error {
-	target := strings.TrimSpace(entry.value)
-	target = strings.TrimPrefix(target, ">")
-	target = strings.TrimSpace(target)
-	if target == "" {
-		return fmt.Errorf("inline ref on column %q names no target", field.Name)
+// A hex color can straddle word and number tokens.
+func (p *parser) colorSetting(key string) (setting, error) {
+	if err := p.advance(); err != nil {
+		return setting{}, err
 	}
-	table, column, ok := splitTargetColumn(target)
-	if !ok {
-		return fmt.Errorf("inline ref on column %q is not table.column", field.Name)
+	var value strings.Builder
+	value.WriteByte('#')
+	for p.tok.kind == tokenNumber || p.tok.kind == tokenWord {
+		value.WriteString(p.tok.text)
+		if err := p.advance(); err != nil {
+			return setting{}, err
+		}
 	}
-	if !strings.Contains(table, ".") && schema != "" {
-		table = schema + "." + table
-	}
-	field.Foreign = table + "(" + column + ")"
-	return nil
+	return setting{key: key, kind: tokenWord, value: value.String(), hasValue: true}, nil
 }
 
-// splitTargetColumn separates a dotted reference into its table and its last
-// component, which is the column.
-func splitTargetColumn(target string) (table, column string, ok bool) {
-	dot := strings.LastIndex(target, ".")
-	if dot <= 0 || dot == len(target)-1 {
-		return "", "", false
+// inlineReference uses the same endpoint grammar for bare and quoted values.
+func (p *parser) inlineReference(pos token) (setting, error) {
+	reader := p
+	if p.tok.kind == tokenQuoted || p.tok.kind == tokenString {
+		reader = &parser{lex: newLexer(p.tok.text), file: p.file}
+		if err := reader.advance(); err != nil {
+			return setting{}, err
+		}
+		if err := p.advance(); err != nil {
+			return setting{}, err
+		}
 	}
-	return target[:dot], target[dot+1:], true
+	operator := ">"
+	if reader.tok.kind == tokenPunct {
+		op, err := reader.refOperator()
+		if err != nil {
+			return setting{}, err
+		}
+		operator = op
+	}
+	table, columns, err := reader.refEndpoint()
+	if err != nil {
+		return setting{}, err
+	}
+	if reader != p && reader.tok.kind != tokenEOF {
+		return setting{}, p.errorf("unexpected text in inline reference")
+	}
+	ref := &reference{pos: pos, operator: operator, right: table, rightColumns: columns}
+	return setting{key: "ref", hasValue: true, ref: ref}, nil
 }
