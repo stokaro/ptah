@@ -3088,6 +3088,10 @@ grant the catalog reports as one `ALL` row. A grant after the revoke in a SQL
 file is what the role keeps, and it keeps the grant option only where that
 grant says `WITH GRANT OPTION`.
 
+For table grants, Ptah reads the option stored on the grant. A superuser
+or a member of the owning role can grant privileges without an explicit
+`WITH GRANT OPTION`. That authority does not add the option to the plan.
+
 A role the schema does not manage keeps a grant option it holds unless the file
 takes it. A `GRANT` without `WITH GRANT OPTION` alone takes the option only
 from a role the schema manages. A `REVOKE GRANT OPTION FOR` after the `GRANT`

@@ -56,12 +56,14 @@ func TestPGCatalogViewAgreesWithInformationSchemaLive(t *testing.T) {
 			floor: 14,
 		},
 		{
+			// The view reports effective grant authority. The catalog query
+			// reports the stored option, tested on roles with owner access.
 			name: "table grants",
 			catalog: `SELECT grantee::text, privilege_type::text, table_schema::text, table_name::text,
-					is_grantable::text, grantor::text
+					grantor::text
 				FROM (` + pgcatalogview.TableGrants + `) v`,
 			view: `SELECT grantee::text, privilege_type::text, table_schema::text, table_name::text,
-					is_grantable::text, grantor::text
+					grantor::text
 				FROM information_schema.role_table_grants`,
 			floor: 100,
 		},
