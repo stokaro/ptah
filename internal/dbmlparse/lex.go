@@ -160,6 +160,11 @@ func (l *lexer) quoted(delim rune, kind tokenKind, line, col int) (token, error)
 		r, width := utf8.DecodeRuneInString(l.src[l.pos:])
 		if r == delim {
 			l.advance(width)
+			if kind == tokenQuoted && l.pos < len(l.src) && l.src[l.pos] == '"' {
+				out.WriteRune(r)
+				l.advance(1)
+				continue
+			}
 			return token{kind: kind, text: out.String(), line: line, col: col}, nil
 		}
 		if r == '\n' {

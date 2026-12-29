@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tableref"
 )
 
 // enum reads `Enum name { value ... }`.
@@ -38,6 +39,10 @@ func (p *parser) enum() error {
 				if err := rejectExportMetadataSetting("enum value", entry); err != nil {
 					return p.wrapAt(err)
 				}
+				if entry.key != "note" {
+					return p.errorf("unsupported enum value setting %q", entry.key)
+				}
+				p.opts.diagnosef("%s: note on enum value %q is not applied", p.tok.position(p.file), value)
 			}
 		}
 		enum.Values = append(enum.Values, value)
@@ -56,14 +61,13 @@ func (p *parser) table() error {
 		return err
 	}
 	structName := structNameFor(schema, name)
-	if err := p.tableHeader(structName); err != nil {
+	table := schemamodel.Table{StructName: structName, Name: name, Schema: schema}
+	if err := p.tableHeader(&table); err != nil {
 		return err
 	}
 	if err := p.expectPunct("{"); err != nil {
 		return err
 	}
-
-	table := schemamodel.Table{StructName: structName, Name: name, Schema: schema}
 
 	for !p.isPunct("}") {
 		if p.tok.kind == tokenEOF {
@@ -81,7 +85,8 @@ func (p *parser) table() error {
 }
 
 // tableHeader records both names so an alias cannot shadow a real table.
-func (p *parser) tableHeader(table string) error {
+func (p *parser) tableHeader(declared *schemamodel.Table) error {
+	table := declared.StructName
 	if named, ok := p.aliases[table]; ok && named != table {
 		return p.errorf("table %q conflicts with an alias of %q", table, named)
 	}
@@ -111,6 +116,14 @@ func (p *parser) tableHeader(table string) error {
 		if err := rejectExportMetadataSetting("table", entry); err != nil {
 			return p.wrapAt(err)
 		}
+		switch entry.key {
+		case "note":
+			declared.Comment = entry.value
+		case "headercolor":
+			p.opts.diagnosef("%s: headercolor on table %q affects only the diagram and is not applied", p.tok.position(p.file), table)
+		default:
+			return p.errorf("unsupported table setting %q", entry.key)
+		}
 	}
 	return nil
 }
@@ -119,11 +132,13 @@ func (p *parser) tableHeader(table string) error {
 // Note, or a column.
 func (p *parser) tableEntry(table *schemamodel.Table) error {
 	switch {
-	case p.isWord("indexes"):
+	case p.isPunct("~"):
+		return p.errorf("TablePartial references are not supported. Expand the columns in this table")
+	case p.isWord("indexes") && p.nextPunct("{"):
 		return p.indexes(table)
-	case p.isWord("checks"):
+	case p.isWord("checks") && p.nextPunct("{"):
 		return p.checks(table)
-	case p.isWord("note"):
+	case p.isWord("note") && (p.nextPunct(":") || p.nextPunct("{")):
 		note, err := p.noteValue()
 		if err != nil {
 			return err
@@ -226,11 +241,14 @@ func (p *parser) wrapAt(err error) error {
 // columnType reads a type name, with its optional parenthesized arguments and
 // array suffix kept verbatim.
 func (p *parser) columnType() (string, error) {
-	base, err := p.name()
+	schema, base, err := p.qualifiedName()
 	if err != nil {
 		return "", err
 	}
 	var out strings.Builder
+	if schema != "" {
+		base = tableref.Canonical(schema, base)
+	}
 	out.WriteString(base)
 	if p.isPunct("(") {
 		out.WriteString("(")
@@ -241,7 +259,11 @@ func (p *parser) columnType() (string, error) {
 			if p.tok.kind == tokenEOF {
 				return "", p.errorf("unterminated type arguments for %q", base)
 			}
-			out.WriteString(p.tok.text)
+			if p.tok.kind == tokenString {
+				out.WriteString("'" + strings.ReplaceAll(p.tok.text, "'", "''") + "'")
+			} else {
+				out.WriteString(p.tok.text)
+			}
 			if err := p.advance(); err != nil {
 				return "", err
 			}
@@ -251,7 +273,7 @@ func (p *parser) columnType() (string, error) {
 			return "", err
 		}
 	}
-	for p.isPunct("[") && p.peekIsArraySuffix() {
+	for p.isPunct("[") && p.nextPunct("]") {
 		out.WriteString("[]")
 		if err := p.advance(); err != nil {
 			return "", err
@@ -263,21 +285,18 @@ func (p *parser) columnType() (string, error) {
 	return out.String(), nil
 }
 
-// peekIsArraySuffix distinguishes `type[]` from `type [settings]` by looking at
-// what follows the bracket.
-func (p *parser) peekIsArraySuffix() bool {
+// nextPunct distinguishes a block keyword from a column name and an
+// array suffix from a settings list without consuming the next token.
+func (p *parser) nextPunct(want string) bool {
 	saved := *p.lex
 	next, err := p.lex.next()
 	*p.lex = saved
-	return err == nil && next.kind == tokenPunct && next.text == "]"
+	return err == nil && next.kind == tokenPunct && next.text == want
 }
 
 // structNameFor derives the identity a table is recorded under. Ptah keys
 // fields and indexes by struct name, and a DBML document has no structs, so the
 // qualified table name stands in for one.
 func structNameFor(schema, name string) string {
-	if schema == "" {
-		return name
-	}
-	return schema + "." + name
+	return tableref.Canonical(schema, name)
 }

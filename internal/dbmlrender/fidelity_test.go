@@ -1,0 +1,65 @@
+package dbmlrender_test
+
+import (
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/schemamodel"
+	"ptah.run/internal/dbmlparse"
+	"ptah.run/internal/dbmlrender"
+)
+
+func TestRender_QuotedValuesAndReferences(t *testing.T) {
+	c := qt.New(t)
+	const note = "line one\nends with 'q'"
+	db := &schemamodel.Database{
+		Enums:  []schemamodel.Enum{{Name: "st", Values: []string{"a", `say "hi"`}}},
+		Tables: []schemamodel.Table{{StructName: "T", Name: "we.ird"}, {StructName: "C", Name: "c"}},
+		Fields: []schemamodel.Field{
+			{StructName: "T", Name: "id", Type: "int", Primary: true},
+			{StructName: "C", Name: `od"d`, Type: "int", Comment: note, Foreign: `"we.ird"(id)`},
+		},
+	}
+	result, err := renderDBML(c, db, dbmlrender.Options{})
+	c.Assert(err, qt.IsNil)
+	next, err := dbmlparse.Parse(result.DBML, dbmlparse.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(next.Enums[0].Values, qt.DeepEquals, db.Enums[0].Values)
+	c.Assert(next.Fields[0].Name, qt.Equals, `od"d`)
+	c.Assert(next.Fields[0].Comment, qt.Equals, note)
+	c.Assert(next.Fields[0].Foreign, qt.Equals, `"we.ird"(id)`)
+}
+
+func TestRender_IndexAndColumnLosses(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "users"}},
+		Fields: []schemamodel.Field{{StructName: "T", Name: "email", Type: "text", Collate: "C", DefaultExpr: "lower(`address`)"}, {StructName: "T", Name: "full", Type: "text", GeneratedExpression: "upper(email)"}},
+		Indexes: []schemamodel.Index{
+			{StructName: "T", Name: "u_active", Fields: []string{"email"}, Unique: true, Condition: "deleted_at IS NULL"},
+			{StructName: "T", Name: "u_lower", Parts: []schemamodel.IndexPart{{Expr: "lower(email)"}}, Unique: true},
+			{StructName: "T", Name: "i_order", Parts: []schemamodel.IndexPart{{Name: "email", Desc: true, Operator: "text_pattern_ops"}}},
+			{StructName: "T", Name: "i_prefix", Parts: []schemamodel.IndexPart{{Name: "email", Prefix: "10"}}},
+			{StructName: "T", Name: "u_nulls", Fields: []string{"email"}, Unique: true, NullsDistinct: new(false)},
+		},
+	}
+	result, err := renderDBML(c, db, dbmlrender.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.DBML, qt.Not(qt.Contains), "u_active")
+	c.Assert(result.DBML, qt.Not(qt.Contains), "default:")
+	warnings := strings.Join(result.Warnings(), "\n")
+	for _, property := range []string{"predicates", "sort order", "operator classes", "prefix lengths", "NULLS NOT DISTINCT", "generated", "collations", "expression defaults"} {
+		c.Check(warnings, qt.Contains, property)
+	}
+	next, err := dbmlparse.Parse(result.DBML, dbmlparse.Options{})
+	c.Assert(err, qt.IsNil)
+	var expressions []string
+	for _, idx := range next.Indexes {
+		for _, part := range idx.Parts {
+			expressions = append(expressions, part.Expr)
+		}
+	}
+	c.Assert(expressions, qt.DeepEquals, []string{"lower(email)"})
+}

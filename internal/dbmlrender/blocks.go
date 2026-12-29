@@ -177,7 +177,7 @@ func columnSettings(field schemamodel.Field, key primaryKey, dialect string) []s
 // and `default: `now()“ is the call. A renderer that emitted one for the other
 // would change what the column does.
 func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
-	if field.DefaultExpr != "" {
+	if field.DefaultExpr != "" && expressible(field.DefaultExpr) {
 		return "default: `" + field.DefaultExpr + "`", true
 	}
 	if field.DefaultSet || field.Default != "" {
@@ -200,7 +200,10 @@ func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
 func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
 	lines := make([]string, 0, 4)
 	for _, index := range b.indexes[table.QualifiedName()] {
-		lines = append(lines, indexLine(index))
+		columns, _, safe := indexColumns(index)
+		if safe {
+			lines = append(lines, indexLine(index, columns))
+		}
 	}
 	for _, constraint := range b.constraintsOf(table, constraintUnique) {
 		if inlineUniqueColumn(table, constraint) == "" {
@@ -215,11 +218,7 @@ func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
 }
 
 // indexLine renders one index entry.
-func indexLine(index schemamodel.Index) string {
-	columns := make([]string, 0, len(index.Fields))
-	for _, field := range index.Fields {
-		columns = append(columns, quote(field))
-	}
+func indexLine(index schemamodel.Index, columns []string) string {
 	settings := make([]string, 0, 3)
 	if index.Unique {
 		settings = append(settings, "unique")
@@ -235,4 +234,59 @@ func indexLine(index schemamodel.Index) string {
 		return line
 	}
 	return line + " [" + strings.Join(settings, ", ") + "]"
+}
+
+// indexColumns makes one decision for the document and its warnings.
+// Dropping a predicate could extend a unique constraint to every row.
+// Changing a key's equality rules could also reject legitimate rows.
+func indexColumns(index schemamodel.Index) (columns, losses []string, safe bool) {
+	safe = index.Condition == ""
+	if !safe {
+		losses = append(losses, "indexes with predicates")
+	}
+	if index.NullsDistinct != nil {
+		clause := "NULLS DISTINCT"
+		if !*index.NullsDistinct {
+			clause = "NULLS NOT DISTINCT"
+		}
+		losses = append(losses, clause+" on indexes")
+	}
+	if len(index.Parts) == 0 {
+		for _, field := range index.Fields {
+			if field == "" {
+				safe = false
+				losses = append(losses, "index keys without a name or expression")
+				continue
+			}
+			columns = append(columns, quote(field))
+		}
+		return columns, losses, safe && len(columns) > 0
+	}
+	for _, part := range index.Parts {
+		if part.Desc || part.NullsOrder != "" {
+			losses = append(losses, "index sort order")
+		}
+		if part.Operator != "" {
+			losses = append(losses, "index operator classes")
+		}
+		if part.Prefix != "" {
+			losses = append(losses, "index prefix lengths")
+		}
+		if index.Unique && (part.Operator != "" || part.Prefix != "" || part.Collation != "") {
+			safe = false
+		}
+		switch {
+		case part.Expr != "" && expressible(part.Expr):
+			columns = append(columns, "`"+part.Expr+"`")
+		case part.Expr != "":
+			safe = false
+			losses = append(losses, "index expressions DBML cannot quote")
+		case part.Name != "":
+			columns = append(columns, quote(part.Name))
+		default:
+			safe = false
+			losses = append(losses, "index keys without a name or expression")
+		}
+	}
+	return columns, losses, safe && len(columns) > 0
 }

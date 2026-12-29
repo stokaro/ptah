@@ -109,7 +109,7 @@ func (p *parser) declaration() error {
 	case "project", "tablegroup", "note", "sticky note":
 		return p.presentation()
 	case "tablepartial":
-		return p.presentation()
+		return p.errorf("TablePartial is not supported. Expand its columns in each table")
 	case "records", "tablerecords":
 		return p.records()
 	case "use", "reuse", "include", "import":

@@ -17,12 +17,25 @@ func (b *builder) omittedStorage() []string {
 		schemaexportloss.CountTableStorage(counts, table)
 		for _, field := range b.fieldsOf(table) {
 			schemaexportloss.CountColumnIdentity(counts, field)
+			if field.Collate != "" {
+				counts["column collations"]++
+			}
+			if field.GeneratedExpression != "" || field.GeneratedKind != "" {
+				counts["generated column expressions and kinds"]++
+			}
+			if field.DefaultExpr != "" && !expressible(field.DefaultExpr) {
+				counts["expression defaults DBML cannot quote"]++
+			}
 			if b.losesOwnType(field) {
 				counts["the engine's own types under a portable name"]++
 			}
 		}
 		for _, index := range b.indexes[table.QualifiedName()] {
 			schemaexportloss.CountIndexStorage(counts, index)
+			_, losses, _ := indexColumns(index)
+			for _, loss := range losses {
+				counts[loss]++
+			}
 		}
 	}
 	return schemaexportloss.Descriptions(counts)

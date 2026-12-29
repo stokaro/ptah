@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tableref"
 )
 
 // indexes reads the `Indexes { ... }` block inside a table.
@@ -33,6 +34,9 @@ func (p *parser) indexes(table *schemamodel.Table) error {
 		if len(table.PrimaryKey) > 0 {
 			return p.errorf("table %q declares a second primary key in Indexes", table.Name)
 		}
+		if len(index.Parts) > 0 {
+			return p.errorf("a primary key needs column names, not expressions")
+		}
 		table.PrimaryKey = index.Fields
 		table.PrimaryKeyName = index.Name
 	}
@@ -44,24 +48,9 @@ func (p *parser) indexes(table *schemamodel.Table) error {
 // the table's primary key.
 func (p *parser) index(structName string) (index schemamodel.Index, primary bool, err error) {
 	index = schemamodel.Index{StructName: structName, Unstated: schemamodel.UnstatedIndexClauses()}
-	switch {
-	case p.isPunct("("):
-		if err := p.advance(); err != nil {
-			return index, false, err
-		}
-		columns, err := p.columnListBody()
-		if err != nil {
-			return index, false, err
-		}
-		index.Fields = columns
-	default:
-		column, err := p.name()
-		if err != nil {
-			return index, false, err
-		}
-		index.Fields = []string{column}
+	if err := p.indexKeys(&index); err != nil {
+		return index, false, err
 	}
-
 	if !p.isPunct("[") {
 		return index, false, nil
 	}
@@ -229,13 +218,13 @@ func (p *parser) refEndpoint() (table string, columns []string, err error) {
 			if err != nil {
 				return "", nil, err
 			}
-			return strings.Join(parts, "."), columns, nil
+			return endpointTable(parts), columns, nil
 		}
 	}
 	if len(parts) < 2 {
 		return "", nil, p.errorf("a reference endpoint needs a table and a column")
 	}
-	return strings.Join(parts[:len(parts)-1], "."), []string{parts[len(parts)-1]}, nil
+	return endpointTable(parts[:len(parts)-1]), []string{parts[len(parts)-1]}, nil
 }
 
 // refOperator reads the relationship operator.
@@ -390,6 +379,71 @@ func applyRefSettings(field *schemamodel.Field, settings []setting) error {
 		default:
 			return fmt.Errorf("unsupported reference setting %q", entry.key)
 		}
+	}
+	return nil
+}
+
+func endpointTable(parts []string) string {
+	if len(parts) == 1 {
+		return tableref.Canonical("", parts[0])
+	}
+	if len(parts) == 2 {
+		return tableref.Canonical(parts[0], parts[1])
+	}
+	return strings.Join(parts, ".")
+}
+
+// indexKeys admits expressions only in an index. A reference endpoint
+// always goes through columnListBody and names actual columns.
+func (p *parser) indexKeys(index *schemamodel.Index) error {
+	list := p.isPunct("(")
+	if list {
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+	var parts []schemamodel.IndexPart
+	expression := false
+	for !list || !p.isPunct(")") {
+		var part schemamodel.IndexPart
+		switch p.tok.kind {
+		case tokenEOF:
+			return p.errorf("unterminated column list")
+		case tokenExpr:
+			if strings.TrimSpace(p.tok.text) == "" {
+				return p.errorf("empty index expression")
+			}
+			expression = true
+			part.Expr = p.tok.text
+			if err := p.advance(); err != nil {
+				return err
+			}
+		default:
+			name, err := p.name()
+			if err != nil {
+				return err
+			}
+			part.Name = name
+		}
+		parts = append(parts, part)
+		index.Fields = append(index.Fields, part.Name+part.Expr)
+		if !list {
+			break
+		}
+		if p.isPunct(",") {
+			if err := p.advance(); err != nil {
+				return err
+			}
+		}
+	}
+	if expression {
+		index.Parts = parts
+	}
+	if len(parts) == 0 {
+		return p.errorf("a column list names no column")
+	}
+	if list {
+		return p.advance()
 	}
 	return nil
 }

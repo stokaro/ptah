@@ -27,7 +27,7 @@ func quote(value string) string {
 func quoteNote(value string) string {
 	escaped := strings.ReplaceAll(value, `\`, `\\`)
 	if strings.ContainsAny(value, "\n\r") {
-		return "'''" + strings.ReplaceAll(escaped, "'''", `\'\'\'`) + "'''"
+		return "'''" + strings.ReplaceAll(escaped, "'", `\'`) + "'''"
 	}
 	return "'" + strings.ReplaceAll(escaped, `'`, `\'`) + "'"
 }
