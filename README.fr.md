@@ -281,6 +281,7 @@ Les logos ci-dessus identifient uniquement les moteurs pris en charge par Ptah.
 Chacun appartient à son propriétaire, qui n’approuve ni ne parraine Ptah.
 [NOTICE](NOTICE) précise la provenance et la licence de chaque fichier.
 
+[Signalez les failles de sécurité en privé](SECURITY.md).
 Posez vos questions et partagez vos idées dans les
 [Discussions](https://github.com/stokaro/ptah/discussions). Signalez les bugs
 et proposez des fonctionnalités dans le

@@ -266,6 +266,7 @@ Atlas のソースコードは使っておらず、Ariga との提携も推奨�
 それぞれの所有者に帰属し、いずれの所有者も Ptah を推奨・後援していません。各ファイルの
 出所と適用ライセンスは [NOTICE](NOTICE) に書かれています。
 
+セキュリティ上の脆弱性は[非公開で報告してください](SECURITY.md)。
 質問とアイデアの共有は
 [Discussions](https://github.com/stokaro/ptah/discussions) で、バグ報告と機能要望は
 [issue トラッカー](https://github.com/stokaro/ptah/issues) でお願いします。

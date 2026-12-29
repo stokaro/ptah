@@ -314,7 +314,8 @@ docker run --rm -v "$PWD:/src:ro" -w /src \
   migrations lint --migrations-dir ./migrations --dialect postgres --git-base origin/main --format json
 ```
 
-Use an image with Git installed and a full checkout including `.git`.
+Use a Ptah image that includes Git and accepts `--migrations-dir`.
+Mount a full checkout including `.git`.
 The example trusts only the mounted checkout if the container runs as a
 different user. Use it only with a repository you trust. Fetch the target
 branch and replace `origin/main` with your review base. Omit `--git-base` to

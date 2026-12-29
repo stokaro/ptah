@@ -35,11 +35,9 @@ file:
 ptah.sum
 ```
 
-- **Versions order execution.** Native migration versions start at 1.
-  Version 0 means no migration has run. Generated and manually created migrations use
-  a timestamp; imported migrations keep their source tool's versions.
-- **Each version needs both directions.** Ptah refuses a directory with
-  a missing up or down file.
+- **Versions order execution.** Native versions must be positive. Zero means
+  an empty history. Ptah uses timestamps and preserves imported versions.
+- **Each version requires both up and down files.**
 - **`ptah.sum`** hashes the directory and its migration files. Commit it
   with them so Ptah detects edits before applying them.
 - **A checkpoint** is a special pair carrying a `.checkpoint` marker that
