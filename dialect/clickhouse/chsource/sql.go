@@ -254,16 +254,13 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 			return sqlext.Value{}, err
 		}
 		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
-	case sqlPlainViewColumns:
-		inner, err := tokens.viewColumns(claim.Subject, true)
+	case sqlPlainViewColumns, sqlViewColumns:
+		inner, err := tokens.viewColumns(claim)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
-		return viewStorageValue(&chschema.DesiredViewStorage{PlainColumns: inner.Columns})
-	case sqlViewColumns:
-		inner, err := tokens.viewColumns(claim.Subject, false)
-		if err != nil {
-			return sqlext.Value{}, err
+		if claim.Pattern == sqlPlainViewColumns {
+			return viewStorageValue(&chschema.DesiredViewStorage{PlainColumns: inner.Columns})
 		}
 		return viewStorageValue(&chschema.DesiredViewStorage{Inner: &inner})
 	case sqlTarget:
@@ -627,7 +624,8 @@ func (t *sqlTokens) viewStorage(view string) (chschema.InnerStorage, error) {
 // A materialized view list with no ENGINE after it is refused,
 // as is one in front of TO: Ptah does not model the columns of a view that
 // sends its rows to a table.
-func (t *sqlTokens) viewColumns(view string, plain bool) (chschema.InnerStorage, error) {
+func (t *sqlTokens) viewColumns(claim sqlext.Claim) (chschema.InnerStorage, error) {
+	view, plain := claim.Subject, claim.Pattern == sqlPlainViewColumns
 	at := t.position(t.current())
 	refuse := func(message string) (chschema.InnerStorage, error) {
 		kind := "materialized view"

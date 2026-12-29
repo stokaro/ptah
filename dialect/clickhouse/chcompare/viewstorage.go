@@ -106,7 +106,11 @@ func compareViewStorage(request schemaext.FacetComparisonRequest, subject object
 			return err
 		}
 	}
-	if subject.Kind == objectidentity.KindView {
+	plain := subject.Kind == objectidentity.KindView
+	if declared && (desired.PlainColumns != "") != plain || held && current.IsPlainView() != plain {
+		return fmt.Errorf("%w: ClickHouse view storage does not match the view kind", schemaext.ErrInvalidValue)
+	}
+	if plain {
 		return comparePlainColumns(request, subject, result, desired, current)
 	}
 	if !declared && request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete {
@@ -235,13 +239,17 @@ func undescribed(request schemaext.FacetComparisonRequest, kind schemaext.Kind, 
 
 func comparePlainColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult, desired *chschema.DesiredViewStorage, current *chschema.ObservedViewStorage) error {
 	var want, held string
-	if desired != nil {
+	switch {
+	case desired != nil:
 		want = desired.PlainColumns
-	} else if current != nil && request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete {
+	case current == nil || current.PlainColumns == "":
+		// The query supplies the stored types, so leaving them implicit is safe.
+		return nil
+	case request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete:
 		return adoptViewStorage(result, subject, current)
 	}
 	if current != nil {
-		held = current.PlainColumns
+		held = cmp.Or(current.PlainColumns, current.StoredColumns)
 	}
 	if want == held || chsql.SameColumnList(want, held) {
 		return nil

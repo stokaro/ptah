@@ -881,7 +881,8 @@ func (r *Reader) plainViewColumns(ctx context.Context, view storedView) (*chsche
 		return nil, err
 	}
 	if unread == "" && slices.EqualFunc(columnElements(list), given, slices.Equal[[]string]) {
-		return nil, nil
+		// An explicit list in a schema still has to match the stored types.
+		return &chschema.ObservedViewStorage{StoredColumns: list}, nil
 	}
 	return &chschema.ObservedViewStorage{PlainColumns: list, ColumnsUnread: unread}, nil
 }

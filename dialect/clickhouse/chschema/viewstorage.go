@@ -141,10 +141,10 @@ type DesiredViewStorage struct {
 // engine declared without them, as [ObservedTable.ReplicaDefaults] records
 // them for a table. Its zero value means the read reported none.
 //
-// StoredColumns is a server fact too: the column list of the inner table,
-// whether or not the query gives those columns. A declaration may state a list
-// that repeats what the query gives, and only this one says so. It is empty
-// where the read reported none.
+// StoredColumns records the list of the inner table of a materialized
+// view. For a plain view it holds the list when the query gives the same
+// columns. A source may repeat that list or leave it out. Otherwise,
+// PlainColumns holds the list the view needs to retain its types.
 //
 // ColumnsUnread is the server's answer where it did not say which columns the
 // view's query gives, such as to an account that may not read what the query
@@ -267,14 +267,23 @@ func (v *DesiredViewStorage) Observed() (*ObservedViewStorage, error) {
 }
 
 // Desired returns the declaration that creates the view again with the same
-// storage, the engine with the arguments the server reported. ReplicaDefaults,
-// StoredColumns and ColumnsUnread, server facts, have no desired counterpart. An
-// invalid observation returns a schemaext.InvalidModelError.
+// storage and the engine arguments the server reported. A plain view keeps
+// its exact column types, even when the query gives those types too.
+// An invalid observation returns a schemaext.InvalidModelError.
 func (v *ObservedViewStorage) Desired() (*DesiredViewStorage, error) {
 	if err := ValidateObservedViewStorage(v); err != nil {
 		return nil, err
 	}
-	return &DesiredViewStorage{ViewTarget: v.ViewTarget, PlainColumns: v.PlainColumns, Inner: cloneInner(v.Inner)}, nil
+	if v.IsPlainView() {
+		return &DesiredViewStorage{PlainColumns: cmp.Or(v.PlainColumns, v.StoredColumns)}, nil
+	}
+	return &DesiredViewStorage{ViewTarget: v.ViewTarget, Inner: cloneInner(v.Inner)}, nil
+}
+
+// IsPlainView reports whether the observation describes the columns of
+// a plain view, including columns that match the query's result.
+func (v *ObservedViewStorage) IsPlainView() bool {
+	return v != nil && v.Inner == nil && v.ViewTarget == (ViewTarget{}) && (v.PlainColumns != "" || v.StoredColumns != "")
 }
 
 // ValidateDesiredViewStorage requires exactly one of a plain view's columns,
@@ -293,6 +302,12 @@ func ValidateDesiredViewStorage(v *DesiredViewStorage) error {
 func ValidateObservedViewStorage(v *ObservedViewStorage) error {
 	if v == nil {
 		return viewStorageModelError(schemaext.Observed, errNilViewStorage)
+	}
+	if v.Inner == nil && v.StoredColumns != "" {
+		if !v.IsPlainView() || v.PlainColumns != "" || v.ColumnsUnread != "" || v.ReplicaDefaults != (ReplicaDefaults{}) {
+			return viewStorageModelError(schemaext.Observed, fmt.Errorf("%w: inferred ClickHouse view columns require a described plain view with no other clauses", schemaext.ErrInvalidValue))
+		}
+		return viewStorageModelError(schemaext.Observed, validateColumnList(v.StoredColumns))
 	}
 	if err := validateViewStorage(v.ViewTarget, v.PlainColumns, v.Inner); err != nil {
 		return viewStorageModelError(schemaext.Observed, err)
@@ -374,6 +389,8 @@ func viewStorageModelError(representation schemaext.Representation, err error) e
 const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v5","values":{"oneOf":[` +
 	`{"type":"object","additionalProperties":false,"required":["plain_columns"],` +
 	`"properties":{"plain_columns":{"type":"string","minLength":1},"columns_unread":{"type":"string","description":"observed only"}}},` +
+	`{"type":"object","additionalProperties":false,"required":["stored_columns"],` +
+	`"properties":{"stored_columns":{"type":"string","minLength":1,"description":"observed only, plain view columns given by the query"}}},` +
 	`{"type":"object","additionalProperties":false,"required":["table"],` +
 	`"properties":{"schema":{"type":"string"},"table":{"type":"string","minLength":1}}},` +
 	`{"type":"object","additionalProperties":false,"required":["inner"],"properties":{` +
@@ -430,8 +447,8 @@ func ViewStorageCodecs() []schemaext.Codec {
 // It is nil for a view with [DefaultInnerStorage]: a read attaches no value to
 // one whose query it knows to give the view's columns.
 func (v *ObservedViewStorage) sharedByAccounts() *ObservedViewStorage {
-	if v != nil && v.PlainColumns != "" {
-		return &ObservedViewStorage{PlainColumns: v.PlainColumns}
+	if v.IsPlainView() {
+		return &ObservedViewStorage{PlainColumns: cmp.Or(v.PlainColumns, v.StoredColumns)}
 	}
 	if v == nil || v.Inner == nil {
 		return v
