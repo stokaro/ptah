@@ -61,7 +61,7 @@ func TestSchemaDiffSQLServerLive_HappyPath(t *testing.T) {
 		target.exec(c, sqlServerDiffSchema)
 		desired := writeSQLServerDiffSchema(c, sqlServerDiffSchema)
 
-		out, err := runCompatVerb("schema", "diff", "--from", target.url, "--to", "file://"+filepath.ToSlash(desired),
+		out, err := runCompatVerb("schema", "diff", "--from", target.url, "--to", compatSourceFile(desired),
 			"--dev-url", dev.url)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -84,8 +84,8 @@ func TestSchemaDiffSQLServerLive_HappyPath(t *testing.T) {
 		from := writeSQLServerDiffSchema(c, sqlServerDiffSchema)
 		to := writeSQLServerDiffSchema(c, sqlServerDiffSchema)
 
-		out, err := runCompatVerb("schema", "diff", "--from", "file://"+filepath.ToSlash(from),
-			"--to", "file://"+filepath.ToSlash(to), "--dev-url", dev.url)
+		out, err := runCompatVerb("schema", "diff", "--from", compatSourceFile(from),
+			"--to", compatSourceFile(to), "--dev-url", dev.url)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Schemas are synced")

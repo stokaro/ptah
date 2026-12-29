@@ -265,9 +265,9 @@ func TestMCPInferenceProviderIsNotTheClientsToNameE2E(t *testing.T) {
 		status := server.call(c, "inference_status", map[string]any{"run_id": "first"})
 
 		c.Assert(planned.IsError, qt.IsTrue)
-		c.Assert(resultText(c, planned), qt.Contains, "database_unreachable: connect: ")
+		c.Assert(resultText(c, planned), qt.Contains, "connection_failed: connect: ")
 		c.Assert(status.IsError, qt.IsTrue)
-		c.Assert(resultText(c, status), qt.Contains, "database_unreachable: connect: ")
+		c.Assert(resultText(c, status), qt.Contains, "connection_failed: connect: ")
 		server.close(c)
 	})
 }

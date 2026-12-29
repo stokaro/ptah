@@ -365,7 +365,7 @@ func TestMigrateDiffFindsAServerRewrittenDeclarationSyncedE2E(t *testing.T) {
 			dev, _ := scratchReplayDatabase(c)
 
 			out, err := runCompatVerb("migrate", "diff", "--dir", "file://"+dir,
-				"--to", "file://"+schema, "--dev-url", dev, "--dry-run")
+				"--to", compatSourceFile(schema), "--dev-url", dev, "--dry-run")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "The migration directory is synced with the desired state")
@@ -421,7 +421,7 @@ func TestMigrateDiffPlansAServerRewrittenDeclarationThatChangedE2E(t *testing.T)
 			dev, _ := scratchReplayDatabase(c)
 
 			out, err := runCompatVerb("migrate", "diff", "--dir", "file://"+dir,
-				"--to", "file://"+schema, "--dev-url", dev, "--dry-run")
+				"--to", compatSourceFile(schema), "--dev-url", dev, "--dry-run")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, test.wantInPlan)

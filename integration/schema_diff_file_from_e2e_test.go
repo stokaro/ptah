@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -44,8 +45,8 @@ func TestSchemaDiffFromAFileToItsDirectoryIsSyncedE2E(t *testing.T) {
 			dir, schema := writeRewrittenMigrationProject(c, test.sql, test.sql)
 			dev, _ := scratchReplayDatabase(c)
 
-			out, err := runCompatVerb("schema", "diff", "--from", "file://"+schema,
-				"--to", "file://"+dir, "--dev-url", dev)
+			out, err := runCompatVerb("schema", "diff", "--from", compatSourceFile(schema),
+				"--to", compatSourceFile(dir), "--dev-url", dev)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "Schemas are synced")
@@ -63,8 +64,8 @@ func TestSchemaDiffFromAFileToItselfIsSyncedE2E(t *testing.T) {
 			_, schema := writeRewrittenMigrationProject(c, test.sql, test.sql)
 			dev, _ := scratchReplayDatabase(c)
 
-			out, err := runCompatVerb("schema", "diff", "--from", "file://"+schema,
-				"--to", "file://"+schema, "--dev-url", dev)
+			out, err := runCompatVerb("schema", "diff", "--from", compatSourceFile(schema),
+				"--to", compatSourceFile(schema), "--dev-url", dev)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "Schemas are synced")
@@ -149,4 +150,10 @@ func TestSchemaDiffFromAFileKeepsItsCoverageRecordE2E(t *testing.T) {
 	c.Assert(out, qt.Contains, "Schemas are synced")
 	c.Assert(out, qt.Contains, "PostgreSQL extension citext could not be compared between --from and --to: "+
 		"whether the extension is installed was not established")
+}
+
+// compatSourceFile passes a single file as a CSV field to a source flag.
+// A subtest name can put commas in the temporary directory.
+func compatSourceFile(path string) string {
+	return `"file://` + strings.ReplaceAll(filepath.ToSlash(path), `"`, `""`) + `"`
 }

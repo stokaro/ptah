@@ -107,7 +107,7 @@ func TestSchemaInspectSQLReadsBackAGuardedIndexOnSQLServerE2E(t *testing.T) {
 
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
 	c.Assert(inspected.Stdout, qt.Contains,
-		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'child_note' AND object_id = OBJECT_ID('app.child'))\n"+
+		"IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'child_note' AND object_id = OBJECT_ID(N'app.child'))\n"+
 			"CREATE INDEX [child_note] ON [app].[child] ([note]);")
 	file := writeInspected(c, inspected.Stdout)
 

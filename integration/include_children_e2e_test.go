@@ -139,7 +139,7 @@ func (f includeChildFixture) expand(text string) string {
 }
 
 func (f includeChildFixture) schemaURL() string {
-	return "file://" + filepath.ToSlash(f.schema)
+	return compatSourceFile(f.schema)
 }
 
 func (f includeChildFixture) compare(c *qt.C, flags ...string) clirun.Result {
