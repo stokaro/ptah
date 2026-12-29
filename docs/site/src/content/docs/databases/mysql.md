@@ -92,7 +92,10 @@ SQL:
   model is refused by name when it is read. A community MySQL server stores a
   JavaScript routine and refuses to call one with Error 6001, as its JavaScript
   component is not installed. Ptah refuses `USING` library imports in a routine
-  header, both in a schema file and when reading a server.
+  header, both in a schema file and when reading a server. An SQL schema
+  file must put `RETURNS` immediately after the function parameters.
+  An unknown clause before the return type or between the type and the
+  body stops the read and names the clause.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name with different parameters is refused before any
   statement is planned. Applied, the second `CREATE` fails with Error 1304 and
