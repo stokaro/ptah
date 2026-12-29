@@ -97,6 +97,11 @@ func (m *Migrator) withBodySession(ctx context.Context, use func(*dbschema.Datab
 	if err := m.refusePoolTooSmall(m.bodySessionHolders(ctx)); err != nil {
 		return fmt.Errorf("cannot run the migration: %w", err)
 	}
+	// A caller can supply an already pinned session for a database with
+	// attachments. A nontransactional body needs those same attachments.
+	if m.services().PoolSessions {
+		return m.conn.WithSessionOrCurrent(ctx, use)
+	}
 	return m.conn.WithSession(ctx, use)
 }
 

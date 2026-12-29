@@ -30,28 +30,28 @@ func Services() migratorext.Services {
 
 type catalog struct{}
 
+func revisionSchema(table migratorext.Table) string {
+	if schema := table.ConfiguredOrConnectionSchema(); schema != "" {
+		return schema
+	}
+	return "main"
+}
+
 // PresenceQuery asks the sqlite_schema of the configured or connected
 // database, main when there is neither, comparing the name as SQLite does.
 func (catalog) PresenceQuery(table migratorext.Table) (string, []any, error) {
-	schema := table.ConfiguredOrConnectionSchema()
-	if schema == "" {
-		schema = "main"
-	}
+	schema := revisionSchema(table)
 	return fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s.sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE",
 		table.Quote(schema),
 	), []any{table.Name}, nil
 }
 
-// ColumnExists reads PRAGMA table_info on a connection of its own.
+// ColumnExists uses the caller's session so PRAGMA can see an attached
+// revision database even when the case has pinned that connection.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
-	conn, err := q.Conn(ctx)
-	if err != nil {
-		return false, fmt.Errorf("failed to inspect migrations metadata column %s: %w", column, err)
-	}
-	defer conn.Close()
-
-	rows, err := conn.QueryContext(ctx, "PRAGMA table_info("+table.Quote(table.Name)+")")
+	schema := revisionSchema(table)
+	rows, err := q.QueryContext(ctx, "PRAGMA "+table.Quote(schema)+".table_info("+table.Quote(table.Name)+")")
 	if err != nil {
 		return false, fmt.Errorf("failed to inspect migrations metadata column %s: %w", column, err)
 	}

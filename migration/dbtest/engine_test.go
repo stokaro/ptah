@@ -174,6 +174,36 @@ func TestRunMigrationTest_MigrateToLatest(t *testing.T) {
 
 // A step that names a version no migration carries fails, and applies none of
 // the migrations below it.
+func TestRunMigrationTest_AttachedDatabaseThroughMigrateTo(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(
+		filepath.Join(dir, "20240101000001_init.sql"),
+		[]byte("CREATE TABLE alt.items (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(
+		filepath.Join(dir, "20240101000002_insert.sql"),
+		[]byte("-- atlas:txmode none\n\nINSERT INTO alt.items VALUES (1);"), 0o600), qt.IsNil)
+
+	report, err := dbtest.RunMigrationTest(c.Context(), dbtest.Options{
+		Runtime:         selectedRuntime(c),
+		MigrationsDir:   dir,
+		DirFormat:       migrationfile.DirFormatAtlas,
+		RevisionsSchema: "alt",
+		Cases: []dbtest.Case{{
+			Name: "migrations see the case's attachment",
+			Steps: []dbtest.Step{
+				{Exec: "ATTACH DATABASE ':memory:' AS alt"},
+				{MigrateTo: "latest"},
+				{Assert: &dbtest.Assertion{Query: "SELECT id FROM alt.items", Scalar: new("1")}},
+				{Assert: &dbtest.Assertion{Query: "SELECT count(*) FROM alt.schema_migrations", Scalar: new("2")}},
+			},
+			Cleanup: []dbtest.Step{{Exec: "DETACH DATABASE alt"}},
+		}},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}
+
 func TestRunMigrationTest_MigrateToAnUnknownVersion_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	migrationsDir := t.TempDir()

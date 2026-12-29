@@ -103,8 +103,9 @@ A case keeps one session for its SQL steps and assertions through cleanup.
 This lets `BEGIN`, a write and `ROLLBACK` run in separate steps. On PostgreSQL
 and SQLite, a transaction left open after cleanup fails the case and Ptah
 rolls it back. Close the transaction before `migrate_to`, `seed` or
-`apply_schema`. They use the database pool and can run on a different session.
-PostgreSQL refuses these steps while a case transaction is open.
+`apply_schema`. These steps can run on a different session. PostgreSQL
+refuses them while a case transaction is open. On SQLite, `migrate_to`
+shares the SQL session so it sees databases you attach in an `exec` step.
 
 A SQL step can run several statements on one connection. The first error
 stops the step. Result checks apply to the last statement.
