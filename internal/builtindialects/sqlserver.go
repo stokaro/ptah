@@ -451,7 +451,8 @@ END`,
 			// NULL for such a view. It is refused.
 			Statements: descriptor.StatementGrammar{
 				UseSwitchesDatabase: true, DatabaseNames: true, SequenceNoCacheWords: true,
-				ViewAttributes: []string{"SCHEMABINDING", "VIEW_METADATA"},
+				QualifiedSequenceNames: true,
+				ViewAttributes:         []string{"SCHEMABINDING", "VIEW_METADATA"},
 			},
 			Forms: sqlServerStatementForms(),
 			Routines: descriptor.RoutineGrammar{
@@ -521,7 +522,6 @@ func sqlServerQuery() descriptor.Query {
 // that differ only in case stay two revisions. The SQL Server writer runs a
 // real transaction that DDL joins; no live revision-completion test drives it
 // yet.
-
 func sqlServerRevisionTable() descriptor.RevisionTable {
 	return descriptor.RevisionTable{
 		Create: `IF OBJECT_ID({object}, N'U') IS NULL

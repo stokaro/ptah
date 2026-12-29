@@ -12,7 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
-	"ptah.run/internal/modelast"
+
 	"ptah.run/internal/parser"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
@@ -57,8 +57,9 @@ func TestRead_SequenceOptionsRoundTrip(t *testing.T) {
 			seq := db.Sequences[0]
 			c.Assert(seq.Cache, qt.DeepEquals, new(int64(0)))
 			c.Assert(seq.Cycle, qt.IsFalse)
-			sql, err := builtin.RenderSQL(row.dialect, modelast.FromSequence(seq))
+			statements, err := builtin.GetOrderedCreateStatements(&db, row.dialect)
 			c.Assert(err, qt.IsNil)
+			sql := strings.Join(statements, "\n")
 			c.Assert(sql, qt.Contains, row.want)
 			again := readModel(c, row.dialect, sql)
 			c.Assert(again.Sequences, qt.DeepEquals, db.Sequences)

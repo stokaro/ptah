@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -45,6 +46,50 @@ func onSequence(plan []string) []string {
 		}
 	}
 	return named
+}
+
+// A change to a dotted name must leave the sequence y in schema x alone.
+func TestSequencePlan_DottedLeaf(t *testing.T) {
+	for _, row := range []struct{ dialect, schema, want, other string }{
+		{platform.SQLServer, "dbo", "[dbo].[x.y]", "[x].[y]"},
+		{platform.MariaDB, "app", "`app`.`x.y`", "`x`.`y`"},
+		{platform.SQLServer, "", "[x.y]", "[x].[y]"},
+		{platform.MariaDB, "", "`x.y`", "`x`.`y`"},
+		{platform.Postgres, "public", `"public"."x.y"`, `"x"."y"`},
+		{platform.CockroachDB, "public", `"public"."x.y"`, `"x"."y"`},
+		{platform.YugabyteDB, "public", `"public"."x.y"`, `"x"."y"`},
+		{platform.Oracle, "app", `app."x.y"`, `x.y`},
+	} {
+		t.Run(row.dialect+"/"+row.schema, func(t *testing.T) {
+			runtime := must.Must(builtin.New())
+			held := &catalog.Database{Sequences: []catalog.Sequence{{Schema: row.schema, Name: "x.y", Increment: new(int64(1))}, {Schema: "x", Name: "y", Increment: new(int64(1))}}}
+			kept := schemamodel.Sequence{Schema: "x", Name: "y", Increment: new(int64(1))}
+			target := schemamodel.Sequence{Schema: row.schema, Name: "x.y", Increment: new(int64(2))}
+			for _, change := range []struct {
+				action  string
+				held    *catalog.Database
+				desired []schemamodel.Sequence
+			}{
+				{"DROP", held, []schemamodel.Sequence{kept}},
+				{"ALTER", held, []schemamodel.Sequence{kept, target}},
+				{"CREATE", &catalog.Database{Sequences: held.Sequences[1:]}, []schemamodel.Sequence{kept, target}},
+			} {
+				t.Run(change.action, func(t *testing.T) {
+					c := qt.New(t)
+					diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{Sequences: change.desired}, change.held, row.dialect, runtime)
+					c.Assert(err, qt.IsNil)
+					statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), runtime, diff, row.dialect, planext.Options{Capabilities: capability.ForDialect(row.dialect), Statements: planext.StatementStyleExact})
+					c.Assert(err, qt.IsNil)
+					planned := onSequence(statements)
+					c.Assert(planned, qt.HasLen, 1)
+					sql := planned[0]
+					c.Assert(sql, qt.Contains, change.action+" SEQUENCE")
+					c.Assert(sql, qt.Contains, row.want)
+					c.Assert(sql, qt.Not(qt.Contains), " SEQUENCE "+row.other)
+				})
+			}
+		})
+	}
 }
 
 // TestRemovedSequence_TheDefaultLeavesBeforeTheSequence pins the order the server
