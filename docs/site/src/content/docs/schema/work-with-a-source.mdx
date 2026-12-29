@@ -20,10 +20,7 @@ owns:
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 Ptah reads the desired schema from SQL, YAML, HCL, or DBML files, OCI schema
-artifacts, Go annotations, and explicit or configured external loaders. Every
-source parses into the same internal representation before anything is planned
-or rendered, so the operations on this page work the same way whichever you
-keep.
+artifacts, Go annotations, and explicit or configured external loaders. The commands below differ in which sources they accept.
 
 What differs is one flag.
 
@@ -137,8 +134,10 @@ and `--ignore tables=audit_log` excludes objects Ptah does not manage.
 
 ## Turn the difference into a change
 
-The difference a source describes reaches a database two ways, and both take
-any source:
+`schema render`, `migrations plan` and `migrations generate` accept an
+external loader. For `schema apply`, `schema plan` and `schema validate`,
+run the loader separately and pass its output with `--schema-file`. Those
+commands do not run `--schema-cmd` or the `external_schema` configuration.
 
 | | |
 | --- | --- |
@@ -181,11 +180,10 @@ ptah schema validate \
   --dialect mysql
 ```
 
-It prints nothing and exits `0` when every named dialect can express the
-schema. Otherwise it exits `1` and prints every structural problem it found,
-one line per problem, each naming the dialect it was found under. That is the
-cheapest check to put in front of a review: it needs no server and no migration
-directory.
+Exit status `0` means that the structural checks passed. To check for
+rendering errors and skipped declarations too, add `--no-skipped`. For
+example, a `SERIAL` field can pass structural validation for ClickHouse
+even though the renderer refuses it.
 [Validate and format schema files](../validate-and-format/) covers the verb in
 full, and `ptah schema fmt` beside it.
 

@@ -26,6 +26,17 @@ for expected in 'Found 4 tables' '=== POSTGRES ===' 'CREATE TABLE "users"' '=== 
 	}
 done
 
+for engine in MYSQL MARIADB; do
+	awk -v header="=== $engine ===" '/^=== / { active = ($0 == header) } active' "$work_dir/annotation.txt" >"$work_dir/$engine.sql"
+	if [ "$(grep -c 'CREATE TABLE' "$work_dir/$engine.sql")" -ne 4 ] ||
+		grep -q 'JSONB' "$work_dir/$engine.sql" ||
+		! grep -Ei 'email.*VARCHAR\(255\)' "$work_dir/$engine.sql" >/dev/null ||
+		! grep -Ei 'meta_data.*JSON' "$work_dir/$engine.sql" >/dev/null; then
+		echo "check-examples: expected four $engine tables with indexable email and JSON metadata" >&2
+		exit 1
+	fi
+done
+
 run_go run ./examples/extension_ignore >"$work_dir/extensions.txt"
 for expected in \
 	"1. Default Behavior (ignores 'plpgsql'):" \

@@ -110,14 +110,28 @@ ptah inference backfill --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
 [Plan provider capacity](../../strategies/plan-provider-capacity/) is the page
 for a corpus large enough that this matters.
 
+## Record the active generation
+
+After verification, cut over the first generation before your application
+starts querying it. Use the same specification and run ID as the build.
+
+```bash
+ptah inference cutover --spec spec.yaml --db-url "$DB" --run-id "$RUN"
+```
+
+If the policy requires approval, review the plan and supply the approval
+it requests. Confirm that cutover reports this generation as active.
+The active pointer protects it from retirement and lets the next cutover
+record a previous generation for rollback. Direct SQL queries do not
+update that pointer.
+
 ## Then connect your application
 
 For an `outbox` source, schedule `ptah inference catchup` with the same
 specification and run ID for as long as you search this generation. Without
 that job, new rows have no vectors and edits leave stale search results.
 
-There is no cutover step here, because there is no previous generation to switch
-away from. Point your search query at the column and the metric the
+Point your search query at the column and the metric the
 specification named:
 
 ```sql

@@ -386,3 +386,15 @@ func TestSchemaApplyPublishesGeneratedColumnsWhereTheServerHasThemE2E(t *testing
 		qt.DeepEquals, want.published)
 	c.Assert(second.Stdout, qt.Contains, want.second)
 }
+
+func TestSchemaStatsReportsPostgresPoliciesE2E(t *testing.T) {
+	c := qt.New(t)
+	target := postgresScratchDevURL(c, "ptah_policy_stats")
+	execPostgresFamilySQL(c, c.Context(), target, `CREATE TABLE account (id int PRIMARY KEY);
+ALTER TABLE account ENABLE ROW LEVEL SECURITY;
+CREATE POLICY visible ON account USING (id > 0);`)
+	result := runPtahIn(c, "schema", "stats", "--db-url", target)
+	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
+	c.Assert(result.Stdout, qt.Contains, `ptah_schema_row_security_policies{dialect="postgres"} 1`)
+	c.Assert(result.Stdout, qt.Not(qt.Contains), "ptah_schema_rls_policies")
+}

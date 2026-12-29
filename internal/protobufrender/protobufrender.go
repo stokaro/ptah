@@ -668,7 +668,7 @@ func (b *builder) registerEnum(table schemamodel.Table, messageName string, f sc
 	// referencing the same enum by name took the named branch. Both would
 	// produce the same identifier from different keys and the export would fail
 	// with a spurious "produced by more than one source".
-	named := !mapProtoType(f.Type).Known
+	named := !schemaexport.IsInlineEnum(f.Type) && !mapProtoType(f.Type).Known
 	key := fmt.Sprintf("col:%q/%q", table.QualifiedName(), f.Name)
 	if named {
 		key = "type:" + f.Type

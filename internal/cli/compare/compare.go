@@ -116,7 +116,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		"Only Oracle needs one; every other engine stores the expression it was given. Defaults to dev in the project file")
 	flags.BoolVar(&opts.exitOnDiff, exitCodeFlag, false, "Exit with 1 when the schema diff is non-empty, or when a declared object or the expression of a generated column could not be decided")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
-	flags.String(dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
+	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterProjectEnvFlag(flags)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)

@@ -21,6 +21,12 @@ You have a working generation and you are changing the model. The new vectors go
 in a **new column**, beside the old ones, and your queries switch when you say
 so.
 
+Check that the current generation is active in Ptah. If your application
+reads the column directly and you never cut over this generation, first
+[record it as active](../create-first-generation/#record-the-active-generation)
+with its own specification and run ID. Otherwise the next cutover has no
+previous generation for rollback, even with `--stabilize-for`.
+
 ## Copy the specification and change two fields
 
 ```yaml

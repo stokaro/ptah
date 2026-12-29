@@ -5,8 +5,7 @@ GORM. `load-schema.sh` runs the official standalone provider command in an
 ephemeral copy of the model module and pins `atlas-provider-gorm` to `v0.6.1`.
 The provider and its transitive dependencies therefore do not become part of
 the application module's dependency graph. The model module also overrides
-GORM's older `golang.org/x/text` requirement with the current fixed `v0.40.0`
-release.
+GORM's `golang.org/x/text` requirement with the version in `go.mod`.
 
 The first loader run needs network access to download the pinned provider and
 its transitive modules into the Go cache. It does not modify this example's

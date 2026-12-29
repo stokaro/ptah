@@ -400,6 +400,13 @@ none:
 ptah schema render --schema-file ./schema/main.sql --dialect sqlite
 ```
 
+Use an empty output directory for each snapshot. A repeated export
+overwrites current files and keeps files it cannot identify as its own.
+Review warnings about files outside the export before using the directory
+as a schema source. For example, a `views.hcl` from another run can cause
+`schema diff` to recreate a dropped view. Move obsolete files out of the
+directory after reviewing them.
+
 For SQL output split by object, `main.sql` imports the files in statement order.
 This puts each schema before its comments and each table before its indexes.
 For `--split type` or `--split schema`, pass the directory as the schema source.

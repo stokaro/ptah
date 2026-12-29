@@ -62,8 +62,8 @@ type Article struct {
 	AuditInfo // Results in: audit_by, audit_reason columns
 
 	// Mode 3: json - Serializes struct into one JSON/JSONB column
-	//ptah:embedded mode="json" name="meta_data" type="JSONB"
-	Meta // Results in: meta_data JSONB column
+	//ptah:embedded mode="json" name="meta_data" type="JSONB" platform.mysql.type="JSON" platform.mariadb.type="JSON"
+	Meta // JSON on MySQL and MariaDB, JSONB on PostgreSQL.
 
 	// Mode 4: relation - Adds foreign key field + constraint
 	//ptah:embedded mode="relation" field="author_id" ref="embedded_users(id)" on_delete="CASCADE"

@@ -392,8 +392,7 @@ part of the compatibility state, so all of them must be committed together.`,
 			"merged with --root-dir into one composite schema when both are given; "+
 			"not supported for --to hcl)")
 	flags.StringVar(&dialect, exportDialectFlag, "",
-		"Dialect a SQL --schema-file is read in, such as postgres, which resolves a name the engine cuts "+
-			"(default: read it without a dialect)")
+		"Source dialect for SQL parsing and API type mapping. SQL Server BIT is boolean. Without a dialect BIT is binary")
 	flags.StringVar(&outPath, exportOutFlag, "", "Output file (optional for openapi-v3/graphql; required for protobuf)")
 	flags.StringSliceVar(&includeTables, exportIncludeTablesFlag, nil, "Only export these tables (comma-separated); applies to openapi-v3/graphql/protobuf")
 	flags.StringVar(&fieldPolicy, exportFieldPolicyFlag, string(schemaexport.FieldPolicyAll),
@@ -515,6 +514,19 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 	}
 	// Parsed once, before any target runs, so an unknown value is refused with
 	// the same message whichever format was asked for.
+	// The API renderers share a field model. Resolve the meaning of BIT
+	// here, before applying explicit API type overrides. Documentation
+	// and database exports must keep the original spelling.
+	switch opts.to {
+	case exportFormatGraphQL, exportFormatOpenAPI, exportFormatProtobuf:
+		if source, ok := platform.Lookup(opts.dialect); ok && source.Comparison.BitStoresBoolean {
+			for i := range db.Fields {
+				if strings.EqualFold(strings.TrimSpace(db.Fields[i].Type), "BIT") {
+					db.Fields[i].Type = "BOOLEAN"
+				}
+			}
+		}
+	}
 	policy, err := schemaexport.ParseFieldPolicy(opts.fieldPolicy)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("--%s: %w", exportFieldPolicyFlag, err))

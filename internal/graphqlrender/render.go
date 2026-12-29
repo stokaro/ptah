@@ -847,7 +847,7 @@ func (b *builder) enumType(
 }
 
 func (b *builder) enumSourceKey(table schemamodel.Table, field schemamodel.Field) string {
-	if !mapGraphQLScalar(field.Type).Known {
+	if !schemaexport.IsInlineEnum(field.Type) && !mapGraphQLScalar(field.Type).Known {
 		return "type:" + field.Type // named enum type shared across columns
 	}
 	return "col:" + table.QualifiedName() + "." + field.Name // inline enum, unique per column
@@ -855,7 +855,7 @@ func (b *builder) enumSourceKey(table schemamodel.Table, field schemamodel.Field
 
 func (b *builder) desiredEnumName(table schemamodel.Table, field schemamodel.Field) string {
 	var raw string
-	if !mapGraphQLScalar(field.Type).Known {
+	if !schemaexport.IsInlineEnum(field.Type) && !mapGraphQLScalar(field.Type).Known {
 		raw = schemaexport.PascalCase(strings.TrimPrefix(field.Type, "enum_"))
 	} else {
 		raw = schemaexport.TypeName(schemaexport.TableAPIName(table, schemaexport.TargetGraphQL)) +

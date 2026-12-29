@@ -374,9 +374,11 @@ default. The file is one YAML document. A later document after `---` that sets
 anything is refused with the line it starts on, because Ptah would not read it;
 a trailing `---` with nothing after it is accepted.
 
-`--config` takes a `ptah.yaml` file. Pointing it at an `atlas.hcl` is refused by
-name rather than reported as a YAML parse failure: the Atlas project config is
-discovered as `./atlas.hcl` and selected with `--env`.
+For schema and migration commands, `--config` selects an Atlas project
+when the path ends in `.hcl`. Other paths select Ptah YAML. Without the
+flag, discovery checks `./ptah.yaml` and `./atlas.hcl`. The project management
+commands `ptah project inspect` and `ptah project adopt` expect Ptah YAML
+on `--config`.
 
 Every native command that accepts `--env` also accepts `--var name=value`, which
 supplies a value for an `atlas.hcl` `variable` block that declares no default.
@@ -585,19 +587,34 @@ webhooks, lint defaults, and online-DDL policy.
 The `dev` value supplies the disposable database for migration generation and
 the shadow rehearsal that `migrations down` performs before touching its target.
 
-| Setting area | Example keys |
+Write these keys at the root of `ptah.yaml` or under `env.<name>`.
+
+| Setting area | Ptah YAML keys |
 | --- | --- |
-| Database target | `url`, `src`, `schema.src`, `dev`, `schemas`, `exclude` |
+| Database target | `url`, `dev`, `schemas`, `exclude` |
 | Ignored PostgreSQL extensions | `ignore_extensions`; see [an extension the schema does not describe](../../direct/compare-and-drift/#an-extension-the-schema-does-not-describe) |
 | External desired schema | `external_schema.program`, `external_schema.format`, `external_schema.working_dir`, `external_schema.env` |
-| Migration directory and revisions | `migration.dir`, `migration.format`, `migration.runner`, `migration.revisions_table`, `migration.revision_format` |
-| Safety and operations | `migration.pre_up_hook`, `migration.pg_dump_to`, `migration.webhook`, `migration.exec_order`, `migration.tx_mode` |
+| Migration directory and revisions | `migration.dir`, `migration.format`, `migration.runner`, `migration.revisions_schema`, `migration.revisions_table`, `migration.revision_format` |
+| Timeouts and locks | `migration.lock_timeout`, `migration.statement_timeout`, `migration.connect_timeout`, `migration.migration_lock_timeout`, `migration.migration_lock_name` |
+| Generation | `migrate.generate.shadow_db` |
+| Safety and operations | `migration.pre_up_hook`, `migration.pre_down_hook`, `migration.pg_dump_to`, `migration.mysqldump_to`, `migration.webhook`, `migration.exec_order`, `migration.tx_mode` |
 | Run records | `migration.log`, `schema_apply.log`; see [the migration log](../../versioned/migration-log/) and [the schema apply log](../../direct/apply-log/) |
-| Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest`, `lint.git.base`, `lint.destructive.error`, `lint.concurrent_index.error`, `lint.naming` |
+| Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest` |
 | Online DDL | `online_ddl.tool`, `online_ddl.threshold_rows`, `online_ddl.args`, `online_ddl.fallback` |
 | Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
+
+The following paths belong to `atlas.hcl`. Do not copy them into `ptah.yaml`.
+
+| Setting area | Atlas project keys |
+| --- | --- |
+| Desired schema | `src`, `schema.src` |
+| Lint policy | `lint.git.base`, `lint.destructive.error`, `lint.concurrent_index.error`, `lint.naming` |
 | Atlas-compatible output | `format.schema.inspect`, `format.schema.apply`, `format.schema.clean`, `format.schema.diff`, `format.migrate.apply`, `format.migrate.diff`, `format.migrate.lint`, `format.migrate.status` |
 | Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.skip.drop_schema`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
+
+Use a separate `.ptah-lint.yaml` for rule severities, disabled rules and
+path exclusions. See [Changing what a rule does](../lint-rules/#changing-what-a-rule-does)
+for selectors and examples.
 
 The `diff` block shapes what `ptah migrations generate` writes and what
 `ptah schema apply`, `schema plan` and `schema diff` plan. An `atlas.hcl`
@@ -669,9 +686,9 @@ nothing about what it computes.
 
 The Atlas-compatible command tree lives in the separate `ptah-compat` binary,
 the drop-in replacement for scripts that expect Atlas-style root commands.
-Atlas project flags such as `--config`, `-c`, `--env`, and repeated
-`--var name=value` belong to that tree only; it is not a separate
-configuration surface.
+Both binaries accept `--config`, `--env` and repeated `--var name=value`
+on commands that read Atlas projects. The `-c` shorthand belongs to
+`ptah-compat`.
 
 ## External desired schema
 

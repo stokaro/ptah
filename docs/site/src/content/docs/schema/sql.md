@@ -1547,10 +1547,10 @@ CREATE TABLE "pets" (
 
 ## Failure modes
 
-- A change that a SQLite dev database cannot express as an in-place `ALTER`
-  is refused loudly rather than turned into an incomplete diff. For example,
-  adding a `NOT NULL` column to an existing table exits with
-  `sqlite: adding column email to table users requires a table rebuild plan`.
+- When SQLite cannot change a table in place, Ptah can plan a rebuild.
+  It creates a replacement, copies the rows, drops the old table and renames
+  the replacement. Adding a required column without a value for existing
+  rows still fails with `sqlite: rebuilding table users cannot add NOT NULL column email without a default`.
 - A refusal names the file, line and column where the reader stopped, in the
   form an editor and a terminal open:
 

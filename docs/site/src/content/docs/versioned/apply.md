@@ -602,7 +602,6 @@ ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations 
   "out_of_order_migrations": [],
   "total_migrations": 1,
   "has_pending_changes": false,
-  "current_version_key": "1785255952",
   "contract_version": 2,
   "command": "migrations status",
   "dialect": "sqlite",
@@ -610,16 +609,24 @@ ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations 
     {
       "version": 1785255952,
       "version_key": "1785255952",
-      "description": "Create users",
-      "checksum": "h1:Ow4bDq9rLuGUoQxXSbCJn/y4Q1oZbLvBg9wEQ8B4V0M=",
-      "applied_checksum": "h1:Ow4bDq9rLuGUoQxXSbCJn/y4Q1oZbLvBg9wEQ8B4V0M=",
-      "applied_at": "2026-07-28T16:25:53.104771Z",
-      "execution_time_ms": 4,
+      "description": "Init",
+      "checksum": "f5302f1c152d171a4201dfcdc7f32d236aa1e3489a70c01691dd21d8fa037da1",
+      "applied_checksum": "f5302f1c152d171a4201dfcdc7f32d236aa1e3489a70c01691dd21d8fa037da1",
+      "applied_at": "2026-12-29T09:28:57.197104Z",
+      "execution_time_ms": 13,
       "state": "applied"
     }
-  ]
+  ],
+  "current_version_key": "1785255952"
 }
 ```
+
+For the numbered Ptah file above, `description` comes from `init` in the
+filename. `checksum` covers the current SQL and `applied_checksum` records
+what ran. Both are hexadecimal SHA-256 values here. An Atlas directory
+with `--revision-format atlas` reports base64 without the `h1:` prefix.
+Repeatable migrations use the `h1:` form. Compare the fields for the
+same migration and format.
 
 `contract_version` is the version of the document, not of Ptah. A consumer that
 does not know the version it reads should refuse the document rather than read

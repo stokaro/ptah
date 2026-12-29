@@ -79,7 +79,9 @@ ptah db capabilities --db-url "$DATABASE_URL" --format json
 For an undeclared version, the report explicitly says that the preset is a
 fallback rather than a measured match. The capability-probe pipeline is stricter
 than runtime behavior: a result it cannot attribute to a declared line is not
-accepted as evidence for that line.
+accepted as evidence for that line. On PostgreSQL, the probe tests
+schema publications in its own temporary schema. Cleanup drops the
+publications that the server accepted.
 
 ## Support and capability answer different questions
 

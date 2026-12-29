@@ -49,7 +49,7 @@ type session struct {
 	// namespace does not remove them.
 	roles []string
 	// serverObjects are the statements that remove the same kind of leftover
-	// on ClickHouse: row policies and workload entities. Measured on
+	// for PostgreSQL publications and ClickHouse policies and workloads. Measured on
 	// 26.7.3.19: dropping the database a policy names leaves the policy behind
 	// in system.row_policies, so a run that forgot them would make the next one
 	// inherit objects it did not create. A workload belongs to the server and
@@ -514,7 +514,7 @@ func dropRoleStatements(dialect, role string) []string {
 }
 
 // dropRoles removes the cluster-scoped roles the probe created, and the
-// ClickHouse objects of serverObjects. Both outlive the schema, so a run that
+// publications, policies and workloads in serverObjects. Both outlive the schema, so a run that
 // forgot them would leave the server dirtier every time it ran.
 func (s *session) dropRoles(ctx context.Context) []Attempt {
 	attempts := make([]Attempt, 0, 2*len(s.roles)+len(s.serverObjects))

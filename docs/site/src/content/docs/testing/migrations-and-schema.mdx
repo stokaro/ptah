@@ -87,41 +87,63 @@ named, ordered list of steps, and each step performs exactly one action:
   seed and masked before they are written, in one transaction. Set
   `manifest` to the manifest's path. PostgreSQL only; see
   [Datasets](../../reference/test-cases/#datasets).
-- `assert` — run a query and check exactly one condition: `row_count`, `scalar`
-  (the first column of the first row, compared as text), or `error_contains`
-  (the query is expected to fail with a message containing the substring).
-
-```yaml
-cases:
-  - name: users table accepts rows
-    steps:
-      - migrate_to: latest
-      - apply_schema: true
-      - seed: { dir: ./seeds, env: test }
-      - exec: INSERT INTO users (name) VALUES ('ada')
-      - assert: { query: SELECT id FROM users, row_count: 2 }
-      - assert: { query: SELECT name FROM users ORDER BY id LIMIT 1, scalar: seeded }
-      - assert: { query: SELECT * FROM does_not_exist, error_contains: does_not_exist }
-```
+- `assert` — run a query and check one condition. Use `row_count`, `scalar`,
+  `result_set`, `match` or `true` for results. Use `error_contains`,
+  `error_matches` or `expect_any_error` for an expected failure.
 
 ## Running tests
 
+Use separate directories because each command reads all test files under
+`--dir`. For this SQLite example, save the following statement as both
+`migrations/0000000001_users.up.sql` and `schema.sql`.
+
+```sql
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+```
+
+Add `DROP TABLE users;` to `migrations/0000000001_users.down.sql` to
+complete the migration pair. Save the migration case as `tests/migrations/users.yaml`.
+
+```yaml
+cases:
+  - name: users migration accepts rows
+    steps:
+      - migrate_to: latest
+      - exec: INSERT INTO users (name) VALUES ('ada')
+      - assert: { query: SELECT id FROM users, row_count: 1 }
+```
+
 ```bash
-# Migration tests: apply the migrations directory, then assert.
-ptah migrations test --dir ./tests --migrations-dir ./migrations --seed-dir ./seeds
+ptah migrations test --dir ./tests/migrations --migrations-dir ./migrations
+```
 
-# Schema tests: apply a static desired schema, then assert.
-ptah schema test --dir ./tests --schema-file ./schema.sql --seed-dir ./seeds
+Save the schema case as `tests/schema/users.yaml`.
 
+```yaml
+cases:
+  - name: users schema accepts rows
+    steps:
+      - apply_schema: true
+      - exec: INSERT INTO users (name) VALUES ('ada')
+      - assert: { query: SELECT name FROM users, scalar: ada }
+```
+
+```bash
+ptah schema test --dir ./tests/schema --schema-file ./schema.sql
+```
+
+For other schema sources, use a test directory with cases for that schema.
+
+```bash
 # Repeatable --var values reach an HCL desired schema and a .test.hcl
 # document's own variable blocks.
-ptah schema test --dir ./tests --schema-file ./schema.hcl --var tenant=test
+ptah schema test --dir ./tests/schema --schema-file ./schema.hcl --var tenant=test
 
 # Go annotations.
-ptah schema test --dir ./tests --root-dir ./models --seed-dir ./seeds
+ptah schema test --dir ./tests/schema --root-dir ./models --seed-dir ./seeds
 
 # A live database, introspected. --db-url stays the throwaway target.
-ptah schema test --dir ./tests --source-db-url sqlite://source.db \
+ptah schema test --dir ./tests/schema --source-db-url sqlite://source.db \
   --db-url sqlite://throwaway.db
 ```
 

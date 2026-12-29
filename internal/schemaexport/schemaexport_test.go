@@ -186,3 +186,24 @@ func names(tables []schemamodel.Table) []string {
 	}
 	return out
 }
+
+func TestResolveEnumValuesReadsQuotedMembers(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  []string
+	}{
+		{`ENUM('a,b','don''t','')`, []string{"a,b", "don't", ""}},
+		{`enum("a,b", "say \"ok\"")`, []string{"a,b", `say "ok"`}},
+		{`enum('a',)`, nil},
+		{`enum('broken)`, nil},
+		{`enum('a' 'b')`, nil},
+		{`set('a','b')`, nil},
+	} {
+		t.Run(test.input, func(t *testing.T) {
+			c := qt.New(t)
+			got, ok := schemaexport.ResolveEnumValues(schemamodel.Field{Type: test.input}, nil)
+			c.Assert(ok, qt.Equals, test.want != nil)
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

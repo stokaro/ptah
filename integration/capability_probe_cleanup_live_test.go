@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/capabilityprobe"
 	"ptah.run/internal/dbtarget"
 )
@@ -50,7 +51,8 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			name: "PostgreSQL", engine: dbtarget.PostgreSQL, dropDatabase: "DROP DATABASE IF EXISTS %s WITH (FORCE)",
 			dropsOwned: true,
 			leftovers: "SELECT (SELECT count(*) FROM pg_roles WHERE starts_with(rolname, 'ptah_capprobe')) + " +
-				"(SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, 'ptah_capprobe'))",
+				"(SELECT count(*) FROM pg_namespace WHERE starts_with(nspname, 'ptah_capprobe')) + " +
+				"(SELECT count(*) FROM pg_publication)",
 		},
 	}
 
@@ -73,6 +75,24 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			var left int64
 			c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
 			c.Assert(left, qt.Equals, int64(0))
+			if test.engine == dbtarget.PostgreSQL {
+				second, runErr := capabilityprobe.Run(c.Context(), target)
+				c.Assert(runErr, qt.IsNil)
+				c.Assert(publicationAnswers(report), qt.HasLen, 2)
+				c.Assert(publicationAnswers(second), qt.DeepEquals, publicationAnswers(report))
+				c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
+				c.Assert(left, qt.Equals, int64(0))
+			}
 		})
 	}
+}
+
+func publicationAnswers(report *capabilityprobe.Report) map[capability.Capability]bool {
+	answers := make(map[capability.Capability]bool)
+	for _, row := range report.Rows {
+		if row.Observed && (row.Capability == capability.PublicationSchemas || row.Capability == capability.PublicationGeneratedColumns) {
+			answers[row.Capability] = row.ServerDoes
+		}
+	}
+	return answers
 }

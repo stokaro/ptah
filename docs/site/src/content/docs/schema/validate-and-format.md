@@ -253,18 +253,15 @@ order and uniqueness.
 It also covers what a whole object declares: a table's partitioning, a schema's
 character set and collation, and a role's comment.
 
-Two cases are still outside it, and
-[stokaro/ptah#2983](https://github.com/stokaro/ptah/issues/2983) tracks them. The
-`DROP` path is one, because this check renders creates and never reaches a
-`DROP`. The other is an index's type, which needs a rule for telling a
-normalized default from a discarded declaration before it can be reported at
-all: neither PostgreSQL nor the MySQL family writes `USING BTREE`, so a report
-built today would call a normalized default a loss.
+The check renders creates, so it cannot check a `DROP`. It reports an
+index type that a target skips, such as `HASH` on SQLite, SQL Server or
+Oracle.
 
-A comment is reported wherever the target does not store it, including where the
-render writes it as a `-- text` line. SQLite and SQL Server keep none of a
-table, column or index comment. Oracle and ClickHouse keep the first two and
-have no clause for the third. The MySQL family and PostgreSQL keep all three.
+A comment rendered only as a SQL comment does not reach the catalog.
+SQLite loses table, column and index comments. SQL Server stores table and
+column comments as `MS_Description` extended properties. Oracle and ClickHouse
+also keep table and column comments. All three skip index comments. The MySQL
+family and PostgreSQL keep all three kinds.
 
 A partial index reports its condition wherever the target drops it. That one is
 worth a gate on its own: the MySQL family and ClickHouse render the index over
@@ -307,8 +304,9 @@ declared. The MySQL family refuses this partition key instead of dropping it:
 its own partitioning holds partition definitions the key does not, and is
 declared with `PARTITION BY` or the `partition_by` platform property (see
 [MySQL table partitioning](../../databases/mysql/#table-partitioning)). CockroachDB
-refuses it too. SQLite and Oracle report a schema and a role as unsupported objects
-outright, so they name the loss already and add no second line about a property.
+refuses it too. SQLite reports a schema and a role as unsupported objects.
+Oracle reports a schema as unsupported. It renders a role and reports any
+role comment it skips.
 
 Ptah reports a key setting when the target loses its effect. PostgreSQL
 writes an auto-increment integer as `SMALLSERIAL`, `SERIAL` or `BIGSERIAL`
@@ -428,9 +426,7 @@ See [Exit codes](../../reference/exit-codes/) for the contract these follow.
   trusting a target.
 - `--no-skipped` reports the declarations the render path names, the table
   options a target cannot carry, and the properties a target reads past on a
-  column, an index or a whole object. Coverage is widened deliberately rather
-  than assumed complete, and `stokaro/ptah#2983` records what is left. It is not
-  a portability verdict either: two targets that both keep every declaration can
+  column, an index or a whole object. This check cannot establish portability. Two targets that both keep every declaration can
   still store and compare the data differently.
 - `ptah schema fmt` reads `.hcl` files only. A YAML, SQL or DBML schema file in
   the same directory is left alone and not reported, so a formatting gate over a

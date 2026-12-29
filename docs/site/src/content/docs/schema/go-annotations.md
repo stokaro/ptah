@@ -103,7 +103,7 @@ foreign key. Ptah also checks referenced-key policy, compatible column types,
 constraint-name scope, and dialect-specific index or storage restrictions.
 
 Always pass `--dialect` when redirecting executable SQL. Without it, Ptah
-attempts the built-in review targets and emits separate labeled sections only
+attempts every built-in dialect, including Oracle, and emits separate labeled sections only
 if every target can render the schema. Any unsupported feature fails atomically
 with empty standard output.
 

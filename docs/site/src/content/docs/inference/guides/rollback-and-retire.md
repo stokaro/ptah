@@ -136,8 +136,10 @@ ptah inference retire --spec spec.yaml --db-url "$DB" \
   --approve <digest> --approver "your name"
 ```
 
-It is refused while queries still read the generation, and it takes the same
-digest-bound approval a cutover does.
+Retirement refuses the generation named by the active pointer. Ptah cannot
+detect an application that queries a column directly. Check that every
+reader has switched before retiring a generation. The same approval policy
+applies as for cutover.
 
 ## When to retire
 

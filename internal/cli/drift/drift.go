@@ -131,7 +131,7 @@ func NewDriftCommand() *cobra.Command {
 		dbcli.DefaultConnectTimeout.String(),
 		"Maximum time to wait when establishing the initial database connection (for example 5s or 1m). Use 0 to disable the timeout.",
 	)
-	cmd.Flags().StringVar(&configPath, dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
+	cmd.Flags().StringVar(&configPath, dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterIgnoreExtensionFlag(cmd.Flags(), &ignoreExtensions)
 	dbcli.RegisterProjectEnvFlag(cmd.Flags())
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &plainHTTP)

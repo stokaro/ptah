@@ -67,7 +67,7 @@ func Collect(ctx context.Context, db *schemamodel.Database, target string, runti
 		{Name: "tables", Help: "Tables", Value: len(db.Tables)},
 		{Name: "columns", Help: "Columns across tables, excluding external tables", Value: len(db.Fields)},
 		{Name: "indexes", Help: "Indexes", Value: len(db.Indexes)},
-		{Name: "constraints", Help: "Table-level constraints", Value: len(db.Constraints)},
+		{Name: "constraints", Help: "Constraints the engine reports as separate table constraints, excluding keys modeled only on columns or indexes", Value: len(db.Constraints)},
 		{Name: "enums", Help: "Enum types", Value: len(db.Enums)},
 		{Name: "functions", Help: "Functions and procedures", Value: len(db.Functions)},
 		{Name: "sequences", Help: "Standalone sequences", Value: len(db.Sequences)},
@@ -76,7 +76,6 @@ func Collect(ctx context.Context, db *schemamodel.Database, target string, runti
 		{Name: "views", Help: "Views", Value: len(db.Views)},
 		{Name: "materialized_views", Help: "Materialized views", Value: len(db.MaterializedViews)},
 		{Name: "triggers", Help: "Triggers", Value: len(db.Triggers)},
-		{Name: "rls_policies", Help: "Row-level security policies", Value: len(db.RLSPolicies)},
 		{Name: "roles", Help: "Roles", Value: len(db.Roles)},
 		{Name: "grants", Help: "Privilege grants", Value: len(db.Grants)},
 	}

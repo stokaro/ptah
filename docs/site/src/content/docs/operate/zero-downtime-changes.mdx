@@ -404,7 +404,7 @@ Add, backfill, switch, drop.
 | Engine | What it can do |
 | --- | --- |
 | PostgreSQL | Concurrent index builds, `NOT VALID` constraints, and a lock timeout that fails instead of queueing. The rules prove the most here. |
-| MySQL and MariaDB | `ALGORITHM=INPLACE, LOCK=NONE` makes the server refuse a change that would copy the table, which turns a silent outage into an error. The `MY1xx` rules name the operations that cannot take it, and configured online DDL routing sends those to an external tool. |
+| MySQL and MariaDB | `ALGORITHM=INPLACE, LOCK=NONE` makes the server refuse a change that would copy the table, which turns a silent outage into an error. Native lint reports `locking/blocking-alter-table` and, for a type change, `data-dependent/alter-column-type`. Online DDL routing can send the change to an external tool. |
 | SQLite | Rebuilds the table for nearly every change, holding a database-wide write lock while it does. It is the wrong engine for this promise, which is worth knowing rather than working around. |
 
 [Migration lint rules](../../reference/lint-rules/) is the reference for every
