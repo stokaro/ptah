@@ -312,7 +312,7 @@ func (r *Registry) referrers(w http.ResponseWriter, request *http.Request) {
 		http.NotFound(w, request)
 		return
 	}
-	index := ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: []ocispec.Descriptor{}}
+	index := ocispec.Index{MediaType: ocispec.MediaTypeImageIndex, Manifests: make([]ocispec.Descriptor, 0)}
 	index.SchemaVersion = 2
 	r.mu.Lock()
 	for dgst, stored := range r.manifests {

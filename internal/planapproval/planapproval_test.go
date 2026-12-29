@@ -237,11 +237,7 @@ func TestVerifyRequiresAnUnambiguousSigner(t *testing.T) {
 	for _, test := range []struct {
 		list, signer, want string
 	}{
-		{"*@example.com", "", ""},
-		{"!eve@example.com,*@example.com", "", ""},
-		{"*@example.com", "*@example.com", ""},
 		{"*@example.com", "alice@example.com", "alice@example.com"},
-		{`"build bot,release bot"`, "", ""},
 		{`"build bot,release bot"`, "release bot", "release bot"},
 		{`"build bot"`, "", "build bot"},
 	} {
@@ -252,12 +248,29 @@ func TestVerifyRequiresAnUnambiguousSigner(t *testing.T) {
 			approval, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
 				PlanPath: plan, Plan: readPlan(c, plan), AllowedSigners: allowed, Signer: test.signer,
 			})
-			if test.want == "" {
-				c.Assert(err, qt.ErrorMatches, "(?s).*--signer.*")
-				return
-			}
 			c.Assert(err, qt.IsNil)
 			c.Assert(approval.Signer, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestVerifyRefusesAmbiguousSigner(t *testing.T) {
+	for _, test := range []struct {
+		list, signer string
+	}{
+		{"*@example.com", ""},
+		{"!eve@example.com,*@example.com", ""},
+		{"*@example.com", "*@example.com"},
+		{`"build bot,release bot"`, ""},
+	} {
+		t.Run(test.list+"/"+test.signer, func(t *testing.T) {
+			c := qt.New(t)
+			plan, key, allowed := approvalFixture(c, test.list)
+			c.Assert(planapproval.Sign(c.Context(), plan, key), qt.IsNil)
+			_, err := planapproval.Verify(c.Context(), planapproval.VerifyOptions{
+				PlanPath: plan, Plan: readPlan(c, plan), AllowedSigners: allowed, Signer: test.signer,
+			})
+			c.Assert(err, qt.ErrorMatches, "(?s).*--signer.*")
 		})
 	}
 }

@@ -422,7 +422,9 @@ func TestStoreReadsOnlyConfiguredHelpers(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", home)
 	const address = "registry.example.com"
 	for _, helper := range []string{"secretservice", "pass", "osxkeychain", "broken"} {
-		c.Assert(os.WriteFile(filepath.Join(home, "docker-credential-"+helper), []byte("#!/bin/sh\nexit 1\n"), 0o700), qt.IsNil)
+		executable := filepath.Join(home, "docker-credential-"+helper)
+		c.Assert(os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o600), qt.IsNil)
+		c.Assert(os.Chmod(executable, 0o700), qt.IsNil)
 	}
 	docker := []byte(`{"auths":{"registry.example.com":{"auth":"dXNlcjpwYXNz"}}}`)
 	c.Assert(os.WriteFile(filepath.Join(home, "config.json"), docker, 0o600), qt.IsNil)

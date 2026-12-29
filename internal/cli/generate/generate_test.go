@@ -225,13 +225,17 @@ func TestGenerateCommand_OmittedDialectCoversEveryBuiltIn(t *testing.T) {
 	stdout, stderr, err := executeGenerate(c, cmd)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("generate stderr:\n%s", stderr))
+	c.Assert(renderedDialects(stdout), qt.DeepEquals, capability.DefaultDialects())
+}
+
+func renderedDialects(stdout string) []string {
 	var sections []string
 	for line := range strings.SplitSeq(stdout, "\n") {
 		if name, ok := strings.CutPrefix(line, "-- "); ok && strings.HasSuffix(name, " schema") {
 			sections = append(sections, strings.TrimSuffix(name, " schema"))
 		}
 	}
-	c.Assert(sections, qt.DeepEquals, capability.DefaultDialects())
+	return sections
 }
 
 // A SQL Server trigger's body runs to the end of its batch, so rendered with

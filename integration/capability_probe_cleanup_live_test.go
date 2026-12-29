@@ -75,14 +75,7 @@ func TestCapabilityProbeCleanupRefusesNothingLive(t *testing.T) {
 			var left int64
 			c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
 			c.Assert(left, qt.Equals, int64(0))
-			if test.engine == dbtarget.PostgreSQL {
-				second, runErr := capabilityprobe.Run(c.Context(), target)
-				c.Assert(runErr, qt.IsNil)
-				c.Assert(publicationAnswers(report), qt.HasLen, 2)
-				c.Assert(publicationAnswers(second), qt.DeepEquals, publicationAnswers(report))
-				c.Assert(connectDevDialect(c, target).QueryRowContext(c.Context(), test.leftovers).Scan(&left), qt.IsNil)
-				c.Assert(left, qt.Equals, int64(0))
-			}
+
 		})
 	}
 }
@@ -95,4 +88,21 @@ func publicationAnswers(report *capabilityprobe.Report) map[capability.Capabilit
 		}
 	}
 	return answers
+}
+
+func TestPostgreSQLPublicationProbeIsRepeatable(t *testing.T) {
+	c := qt.New(t)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.PostgreSQL), "DROP DATABASE IF EXISTS %s WITH (FORCE)", renameInPath)
+	db := connectDevDialect(c, target)
+	probe := func() map[capability.Capability]bool {
+		report, err := capabilityprobe.Run(c.Context(), target)
+		c.Assert(err, qt.IsNil)
+		var left int64
+		c.Assert(db.QueryRowContext(c.Context(), "SELECT count(*) FROM pg_publication").Scan(&left), qt.IsNil)
+		c.Assert(left, qt.Equals, int64(0))
+		return publicationAnswers(report)
+	}
+	first := probe()
+	c.Assert(first, qt.HasLen, 2)
+	c.Assert(probe(), qt.DeepEquals, first)
 }

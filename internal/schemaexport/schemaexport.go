@@ -580,7 +580,7 @@ func inlineEnum(raw string) ([]string, bool) {
 
 // SQL doubles the single quote in a label. HCL writes a quoted string
 // with backslash escapes. Neither allows splitting the list on every comma.
-func enumLabel(text string) (string, string, bool) {
+func enumLabel(text string) (label, remaining string, ok bool) {
 	if len(text) < 2 || (text[0] != '\'' && text[0] != '"') {
 		return "", "", false
 	}
