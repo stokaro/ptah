@@ -725,6 +725,9 @@ func postgresIndexStateProblem(state migratorext.IndexState) string {
 		return fmt.Sprintf("target table %s cannot be resolved", quotedTarget(state))
 	}
 	if !state.RelationExists {
+		if state.RelationID != "" {
+			return fmt.Sprintf("the observed index %s on target table %s is missing", quotedName(state), quotedTarget(state))
+		}
 		return fmt.Sprintf("index %s is missing from target table %s", quotedName(state), quotedTarget(state))
 	}
 	if !isIndex(state) {

@@ -108,7 +108,8 @@ func (indexGuard) Refresh(ctx context.Context, q migratorext.RowsQueryer, identi
 	if err != nil {
 		return migratorext.IndexState{}, fmt.Errorf("resolve observed index: %w", err)
 	}
-	if rows.Next() {
+	observed := rows.Next()
+	if observed {
 		if err := rows.Scan(&ref.Schema, &ref.Table, &ref.Name); err != nil {
 			_ = rows.Close()
 			return migratorext.IndexState{}, err
@@ -120,5 +121,19 @@ func (indexGuard) Refresh(ctx context.Context, q migratorext.RowsQueryer, identi
 	if err := rows.Close(); err != nil {
 		return migratorext.IndexState{}, err
 	}
-	return indexState(ctx, q, ref)
+	if observed {
+		state, err := indexState(ctx, q, ref)
+		if err != nil || state.RelationID == identity.RelationID {
+			return state, err
+		}
+	}
+	// A replacement may have the original name and a different definition.
+	// Never let its state stand in for the index the statement observed.
+	return migratorext.IndexState{
+		TargetFound:  identity.TargetFound,
+		TargetSchema: identity.TargetSchema,
+		TargetTable:  identity.TargetTable,
+		RelationID:   identity.RelationID,
+		Name:         identity.Name,
+	}, nil
 }

@@ -176,3 +176,37 @@ func TestPostgreSQLConditionalIndexAcrossSchemaMove(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(valid, qt.IsTrue)
 }
+
+// Reusing the name does not release the obligation to verify each
+// conditional create. A constraint rename affects only the second index.
+const reuseConditionalIndexName = `
+ ALTER TABLE %[1]s.members ADD COLUMN other int;
+ CREATE INDEX IF NOT EXISTS idx ON %[1]s.members(other);
+ ALTER INDEX %[1]s.idx RENAME TO idx_old;
+ CREATE UNIQUE INDEX IF NOT EXISTS idx ON %[1]s.members(id);
+ ALTER TABLE %[1]s.members ADD CONSTRAINT members_key UNIQUE USING INDEX idx;`
+
+func TestPostgreSQLConditionalIndexReusesName(t *testing.T) {
+	c := qt.New(t)
+	db, conn := indexConstraintConnections(c)
+	mig := indexConstraintMigrator(conn, fmt.Sprintf(reuseConditionalIndexName, indexConstraintSchema))
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
+	assertIndexConstraintApplied(c, db, mig)
+}
+
+func TestPostgreSQLConditionalIndexRefusesLostIdentity(t *testing.T) {
+	for _, test := range []struct{ name, body string }{
+		{"reused name and dropped constraint", reuseConditionalIndexName + " ALTER TABLE %[1]s.members DROP CONSTRAINT members_key;"},
+		{"unrelated replacement", "CREATE UNIQUE INDEX IF NOT EXISTS idx ON %[1]s.members(id); DROP INDEX %[1]s.idx; CREATE INDEX idx ON %[1]s.members(id DESC);"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, conn := indexConstraintConnections(c)
+			mig := indexConstraintMigrator(conn, fmt.Sprintf(test.body, indexConstraintSchema))
+			c.Assert(mig.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*failed to verify migration.*cannot provide the intended index state.*`)
+			status, err := mig.GetMigrationStatus(c.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(status.CurrentVersion, qt.Equals, int64(0))
+		})
+	}
+}
