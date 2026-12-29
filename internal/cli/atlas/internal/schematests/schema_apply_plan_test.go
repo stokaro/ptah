@@ -357,3 +357,23 @@ func rewritePlanDocument(c *qt.C, path string, mutate func(map[string]any)) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(path, rewritten, 0o600), qt.IsNil)
 }
+
+func TestSchemaPlanVerifiesDropOfLastSelectedTable(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "selected.db")
+	seedSQLiteSchema(c, dbPath, "CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE TABLE orders (id INTEGER PRIMARY KEY);")
+	schemaPath := filepath.Join(dir, "schema.sql")
+	c.Assert(os.WriteFile(schemaPath, []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	planPath := filepath.Join(dir, "drop.plan.json")
+	target, desired := sqliteURLFromPath(dbPath), "file://"+schemaPath
+	out, err := runSchemaPlan(atlas.NewCompatCommand("atlas"), "--from", target, "--to", desired, "--include", "orders", "--output", planPath)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	out, err = runSchemaPlanSubverb(atlas.NewCompatCommand("atlas"), "validate", "--from", target, "--to", desired, "--file", "file://"+planPath)
+	c.Check(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(atlastest.SqliteTableCount(c, dbPath, "orders"), qt.Equals, 1)
+	out, err = runSchemaApplyPlan(atlas.NewCompatCommand("atlas"), "", dbPath, planPath, "--to", desired, "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(atlastest.SqliteTableCount(c, dbPath, "orders"), qt.Equals, 0)
+	c.Assert(atlastest.SqliteTableCount(c, dbPath, "users"), qt.Equals, 1)
+}

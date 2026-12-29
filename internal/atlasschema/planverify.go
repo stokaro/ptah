@@ -205,6 +205,7 @@ func RehearsePlanStatements(
 		naming = recorded
 	}
 	computation, err := compareRehearsedState(ctx, devConn, conn.Info(), ApplyOptions{
+		empty:    compareEmpty,
 		Runtime:  opts.Runtime,
 		Desired:  desired,
 		Include:  opts.Include,
@@ -299,6 +300,7 @@ func VerifyAppliedPlanState(
 		}
 	}
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
+		empty:   compareEmpty,
 		Runtime: runtime,
 		Desired: desired,
 		Include: plan.Include,
