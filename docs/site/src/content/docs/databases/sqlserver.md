@@ -491,7 +491,9 @@ that directory.
 
 **Transactions.** SQL Server refuses `ALTER DATABASE` inside a user
 transaction (error 226), so every filegroup and file statement runs outside
-one. Migration generation writes those statements to a migration of their own
+one. Mark a handwritten migration that contains `ALTER DATABASE` with
+`-- +ptah no_transaction`. Ptah refuses it in a transaction before it runs.
+Migration generation writes those statements to a migration of their own
 that runs without a transaction. Adding a filegroup or a file runs before the
 migration that holds the rest of the change, so a scheme that names the
 filegroup finds it. Removing one runs after that migration, once nothing it
@@ -883,9 +885,9 @@ database from a `docker://` URL, so you create it.
 
 A database role belongs to the database that holds it, so `schema apply
 --dev-url` runs the `CREATE ROLE` of a role the plan adds on the dev database,
-and creates there the roles the target holds. A verification on a shadow
-database, such as `ptah migrations down --shadow-db`, runs the `CREATE ROLE`
-and `DROP ROLE` a migration history writes the same way. The cleanup after the
+and creates there the roles the target holds. Both `ptah migrations
+validate --dev-url` and `ptah migrations down --shadow-db` can replay
+`CREATE ROLE` and `DROP ROLE` in a migration history. The cleanup after the
 rehearsal or the replay drops each role the database did not hold when the run
 began, with its memberships, so no role outlives the run. A dev or shadow
 database that holds a role of its own is refused, because the cleanup cannot

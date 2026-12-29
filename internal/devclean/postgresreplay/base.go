@@ -238,9 +238,6 @@ func isGlobalPostgresDDL(tokens []lexer.Token) bool {
 // host, or reads or writes a file there: `COPY ... PROGRAM`, `COPY ... TO
 // 'file'` and `COPY table FROM 'file'`.
 func isExternalPostgresCopy(tokens []lexer.Token) bool {
-	if replay.ContainsIdentifier(tokens, "PROGRAM") {
-		return true
-	}
 	return copiesServerFile(tokens, "TO") || copiesServerFile(tokens, "FROM")
 }
 
@@ -260,7 +257,7 @@ func copiesServerFile(tokens []lexer.Token, direction string) bool {
 			depth--
 		case depth == 0 && wordAt(tokens, index) == direction:
 			next := tokens[index+1]
-			return next.Type == lexer.TokenString && !quotedIdentifier(next)
+			return wordAt(tokens, index+1) == "PROGRAM" || next.Type == lexer.TokenString && !quotedIdentifier(next)
 		}
 	}
 	return false

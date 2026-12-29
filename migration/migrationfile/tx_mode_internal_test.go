@@ -68,7 +68,7 @@ func Test_parseAtlasFileTxMode_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql)
+			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql, "")
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsTrue)
 			c.Assert(mode, qt.Equals, test.want)
@@ -127,7 +127,7 @@ func Test_parseAtlasFileTxMode_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql)
+			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql, "")
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Equals, test.wantErr)
 			c.Assert(found, qt.IsTrue)
@@ -182,7 +182,7 @@ func Test_parseAtlasFileTxMode_Ignored(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql)
+			mode, found, err := parseAtlasFileTxMode("001_create_users.sql", test.sql, "")
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsFalse)
 			c.Assert(mode, qt.Equals, FileTxModeUnspecified)

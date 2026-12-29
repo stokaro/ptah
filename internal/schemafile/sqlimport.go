@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pathguard"
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/sqlschema"
 )
@@ -173,7 +174,16 @@ func walkSQLImports(
 	visited[path] = struct{}{}
 	defer delete(visited, path)
 
-	data, err := os.ReadFile(path)
+	var data []byte
+	var err error
+	if depth == 0 {
+		data, err = os.ReadFile(path)
+	} else {
+		data, err = pathguard.ReadFileWithinRoot(path, root)
+		if errors.Is(err, pathguard.ErrOutsideRoot) {
+			return fmt.Errorf("%w: %q resolves outside %s", ErrSQLImportEscapes, path, root)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("read SQL schema file: %w", err)
 	}
@@ -188,6 +198,9 @@ func walkSQLImports(
 		resolved, err := resolveSQLImport(root, path, value)
 		if err != nil {
 			return err
+		}
+		if _, err := pathguard.ResolveWithinRoot(resolved, root); errors.Is(err, pathguard.ErrOutsideRoot) {
+			return fmt.Errorf("%w: %q resolves outside %s", ErrSQLImportEscapes, value, root)
 		}
 		info, err := os.Stat(resolved)
 		if err != nil {

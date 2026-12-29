@@ -827,7 +827,9 @@ func NoopMigrationFunc(_ctx context.Context, _conn *dbschema.DatabaseConnection)
 	return nil
 }
 
-// Migration represents a database migration
+// Migration represents a database migration. A Go literal needs a positive
+// Version and an Up function. Supply Down to support rollback. To run SQL,
+// use [CreateMigrationFromSQL].
 type Migration struct {
 	repeatablePath string
 	Version        int64
@@ -862,9 +864,9 @@ type Migration struct {
 	hasRevisionDescription bool
 	Up                     MigrationFunc
 	Down                   MigrationFunc
-	// UpSQL and DownSQL are the SQL of a migration written in SQL. A
-	// migration written in a native format holds no SQL, and leaves both
-	// empty; its bodies are in nativeUp and nativeDown.
+	// UpSQL and DownSQL describe the SQL. Setting the text alone does not
+	// install the functions that run it. A native migration stores its
+	// bodies in nativeUp and nativeDown and leaves both SQL fields empty.
 	UpSQL   string
 	DownSQL string
 	// nativeFormat is the native migration format both files of the

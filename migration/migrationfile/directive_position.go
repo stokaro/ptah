@@ -140,27 +140,21 @@ func directiveHeaderLine(line, dialect string) bool {
 	return token.Type == lexer.TokenComment
 }
 
-// atlasDirectiveHeaderLength returns the byte length of the block Atlas reads a
-// `-- atlas:` file directive from: the unbroken run of line comments that
-// begins at the first byte of the file, each starting in column 0.
-//
-// It is deliberately stricter than [directiveHeaderLength]. Measured on the
-// pinned community binary with `--tx-mode all` over one-statement SQLite
-// directories, `-- atlas:txmode none` is honored on line 1 and on line 2 below
-// another comment (exit 1 both times), and dropped when a blank line precedes
-// it, when it is indented, when a blank line separates it from an earlier
-// comment, and when it follows the statement (exit 0 all four times).
-// [parseAtlasFileTxMode] already matched that, and this function exists so the
-// diagnosis can name the same boundary the parser uses instead of guessing at
-// one.
-func atlasDirectiveHeaderLength(sql string) int {
-	if !strings.HasPrefix(sql, "--") {
-		return 0
+// atlasComment keeps transaction mode parsing and misplaced directive
+// diagnostics on the same header boundary. Atlas requires column one.
+func atlasComment(line, dialect string) (string, bool) {
+	if body, ok := strings.CutPrefix(line, "--"); ok {
+		return body, true
 	}
+	body, ok := strings.CutPrefix(line, "#")
+	return body, ok && dialect != "" && directiveHeaderLine("#", dialect)
+}
+
+func atlasDirectiveHeaderLength(sql, dialect string) int {
 	offset := 0
 	for rest := sql; rest != ""; {
 		line, tail, hasNewline := strings.Cut(rest, "\n")
-		if strings.TrimSpace(line) == "" || !strings.HasPrefix(line, "--") {
+		if _, ok := atlasComment(line, dialect); !ok {
 			return offset
 		}
 		offset += len(line)
@@ -300,7 +294,7 @@ func MisplacedDirectives(sql, dialect string) []MisplacedDirective {
 		})
 	}
 
-	atlasHeaderLength := atlasDirectiveHeaderLength(sql)
+	atlasHeaderLength := atlasDirectiveHeaderLength(sql, dialect)
 	for comment := range ptahdirective.LineComments(sql, options) {
 		if comment.Start < atlasHeaderLength {
 			continue

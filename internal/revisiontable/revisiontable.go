@@ -20,6 +20,7 @@
 package revisiontable
 
 import (
+	"errors"
 	"slices"
 	"strings"
 
@@ -88,6 +89,8 @@ const (
 	// marker instead, so a Flyway row with this generic value is eligible for
 	// older ordering-key recovery.
 	PtahOperatorVersion = "Ptah"
+	// DownOperatorVersion identifies an unfinished Atlas rollback by Ptah.
+	DownOperatorVersion = "Ptah/down"
 
 	// SourceBaselineOperatorVersion marks a baseline boundary that selected a
 	// source migration whose provider identified it as an executed baseline.
@@ -308,3 +311,7 @@ func keep[T any](values []T, keep func(T) bool) []T {
 	}
 	return out
 }
+
+// ErrMissingBaseColumns means a table lacks the columns shared by every
+// version of Ptah's native revision layout.
+var ErrMissingBaseColumns = errors.New("invalid migrations metadata layout: missing base columns")

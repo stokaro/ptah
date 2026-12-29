@@ -257,6 +257,8 @@ as Ctrl-C asks `ptah migrations up`, and stops at a safe point. On Windows the
 rollout sends a run nothing: a Ctrl-C in the console reaches it directly, and
 otherwise it finishes. The outcomes of the runs in progress are recorded, the
 state file says `interrupted`, and the command exits with the signal status.
+If an interrupt stops a resume while Ptah checks a completed target, the
+target keeps its recorded result. The rollout reports the interruption.
 A run that fails once the interrupt has arrived is recorded as `unknown`, not
 `failed`, because the interrupt reaches the run too: a pre-migration hook it
 stops reports a failure. `resume` continues from there, and reads each such

@@ -975,9 +975,41 @@ func readAtlasSumHashes(fsys fs.FS) (map[string]string, error) {
 
 func sortMigrations(migrations []*Migration) {
 	sort.Slice(migrations, func(i, j int) bool {
+		if migrations[i] == nil || migrations[j] == nil {
+			return migrations[i] == nil && migrations[j] != nil
+		}
 		if migrations[i].atlasOrderKey != "" || migrations[j].atlasOrderKey != "" {
 			return migrations[i].atlasOrderKey < migrations[j].atlasOrderKey
 		}
 		return migrations[i].Version < migrations[j].Version
 	})
+}
+
+// A provider can register more migrations between runs. Check each run
+// before initialization creates metadata or a selection reads a version.
+func validateProviderVersions(provider MigrationProvider) error {
+	if provider == nil {
+		return nil
+	}
+	if _, ok := provider.(*FSMigrationProvider); ok {
+		// Discovery already checked these entries. Atlas can order them
+		// by a source identity rather than a numeric file version.
+		return nil
+	}
+	var previous int64
+	for i, migration := range provider.Migrations() {
+		if migration == nil {
+			return fmt.Errorf("migration provider returned a nil migration at position %d", i+1)
+		}
+		switch {
+		case migration.Version < 1:
+			return fmt.Errorf("invalid migration version %d: versions start at 1", migration.Version)
+		case migration.Version == previous:
+			return fmt.Errorf("duplicate migration version %d", migration.Version)
+		case migration.Version < previous:
+			return fmt.Errorf("migration version %d follows %d: the provider must return versions in ascending order", migration.Version, previous)
+		}
+		previous = migration.Version
+	}
+	return nil
 }

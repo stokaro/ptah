@@ -57,7 +57,11 @@ func (m *Migrator) observePostgresIndexStatement(
 		if err != nil {
 			return err
 		}
-		m.appendPostgresIndexIdentity(postgresIndexIdentityState(state, ref))
+		identity := postgresIndexIdentityState(state, ref)
+		if guard.Usable(state) {
+			identity.RelationID = state.RelationID
+		}
+		m.appendPostgresIndexIdentity(identity)
 	}
 	return m.observePostgresIndexConstraintAttachments(ctx, conn, statement, postgresSearchPathKnown)
 }
@@ -454,11 +458,7 @@ func (m *Migrator) refreshPostgresIndexObservations(
 			states = append(states, identity)
 			continue
 		}
-		state, err := m.services().Indexes.State(ctx, indexQueryer(conn), migratorext.IndexRef{
-			Schema: identity.TargetSchema,
-			Table:  identity.TargetTable,
-			Name:   identity.Name,
-		})
+		state, err := m.services().Indexes.Refresh(ctx, indexQueryer(conn), identity)
 		if err != nil {
 			return nil, err
 		}
@@ -561,7 +561,11 @@ func planUpIndexPreflight(
 	run ownTransactionRun,
 ) upIndexPreflightPlan {
 	plan := make(upIndexPreflightPlan, len(statements))
-	for i, statement := range statements {
+	// A table change or rename only matters if a subsequent conditional
+	// create could reuse the name. Keep a plain DROP INDEX observable.
+	laterCreate := false
+	for i := len(statements) - 1; i >= 0; i-- {
+		statement := statements[i]
 		plan[i] = upIndexPreflightStatement{text: statement}
 		switch {
 		// A lock changes no name a statement resolves, and outside a
@@ -572,8 +576,18 @@ func planUpIndexPreflight(
 		case ownTransactionResumeAction(i, statement, grammar, run) == noTransactionPrefixReplay &&
 			!locksTables(statement, grammar.dialect):
 			plan[i].step = upIndexPreflightReplay
-		case i+1 >= max(resumeFrom, 1) && (len(guard.ConditionalCreates(statement)) > 0 || len(guard.Drops(statement)) > 0):
+		case i+1 < resumeFrom:
+			continue
+		case len(guard.ConditionalCreates(statement)) > 0:
+			laterCreate = true
 			plan[i].step = upIndexPreflightInspect
+		default:
+			for _, ref := range guard.Drops(statement) {
+				if laterCreate || (ref.Table == "" && !ref.Renamed) {
+					plan[i].step = upIndexPreflightInspect
+					break
+				}
+			}
 		}
 	}
 	return plan
@@ -627,11 +641,11 @@ func (m *Migrator) collectPostgresDroppedIndexNames(
 ) error {
 	guard := m.services().Indexes
 	for _, ref := range guard.Drops(statement) {
-		name, found, err := guard.ResolveDropped(ctx, indexQueryer(conn), ref)
+		names, err := guard.ResolveDropped(ctx, indexQueryer(conn), ref)
 		if err != nil {
 			return err
 		}
-		if found {
+		for _, name := range names {
 			dropped[name] = struct{}{}
 		}
 	}

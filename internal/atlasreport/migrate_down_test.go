@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlasreport"
+	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
 
@@ -253,4 +254,37 @@ func TestWriteMigrateDownFormat_HidesASensitiveStatement(t *testing.T) {
 			c.Assert(out.String(), qt.Equals, test.want)
 		})
 	}
+}
+
+func TestWriteMigrateDownFormat_PaddedVersions(t *testing.T) {
+	c := qt.New(t)
+	files := fstest.MapFS{
+		"001_a.up.sql":   {Data: []byte("CREATE TABLE a(id int);")},
+		"002_b.up.sql":   {Data: []byte("CREATE TABLE b(id int);")},
+		"002_b.down.sql": {Data: []byte("DROP TABLE b;")},
+	}
+	provider, err := migrator.NewFSMigrationProvider(files, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+	c.Assert(err, qt.IsNil)
+	opts := atlasreport.MigrateDownResultOptions{FS: files, Migrations: provider.Migrations(), CurrentVersion: 2, TargetVersion: 1, PlannedVersions: []int64{2}}
+	var out bytes.Buffer
+	c.Assert(atlasreport.WriteMigrateDownFormat(&out, "{{.Current}} {{.Target}} {{(index .Planned 0).Name}}", opts), qt.IsNil)
+	c.Assert(out.String(), qt.Equals, "002 001 002_b.up.sql")
+	out.Reset()
+	opts.Reverted = true
+	opts.RevertedVersions = []int64{2}
+	c.Assert(atlasreport.WriteMigrateDownFormat(&out, "{{range .Reverted}}{{.Version}} {{index .Applied 0}}{{end}}", opts), qt.IsNil)
+	c.Assert(out.String(), qt.Equals, "002 DROP TABLE b")
+	out.Reset()
+	opts.RevertedVersions = nil
+	opts.DownError = errors.New("failed to revert migration 2")
+	c.Assert(atlasreport.WriteMigrateDownFormat(&out, "{{range .Reverted}}{{.Name}} {{.Error.Text}}{{end}}", opts), qt.IsNil)
+	c.Assert(out.String(), qt.Equals, "002_b.up.sql failed to revert migration 2")
+}
+
+func TestWriteMigrateDownFormat_AbsentFile(t *testing.T) {
+	c := qt.New(t)
+	var out bytes.Buffer
+	opts := atlasreport.MigrateDownResultOptions{FS: migrateDownReportFS(), PlannedVersions: []int64{3}}
+	err := atlasreport.WriteMigrateDownFormat(&out, "{{.Total}}", opts)
+	c.Assert(err, qt.ErrorMatches, ".*migration 3: migration file not found")
 }

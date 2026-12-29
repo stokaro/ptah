@@ -35,7 +35,8 @@ file:
 ptah.sum
 ```
 
-- **Versions order execution.** Generated and manually created migrations use
+- **Versions order execution.** Native migration versions start at 1.
+  Version 0 means no migration has run. Generated and manually created migrations use
   a timestamp; imported migrations keep their source tool's versions.
 - **Each version needs both directions.** Ptah refuses a directory with
   a missing up or down file.

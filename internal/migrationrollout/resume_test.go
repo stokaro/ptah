@@ -379,3 +379,31 @@ func TestResume_UnreadableTableKeepsTheRecordedFailure(t *testing.T) {
 		})
 	}
 }
+
+type interruptedInspect struct {
+	fakeExecutor
+	cancel context.CancelFunc
+}
+
+func (e *interruptedInspect) Inspect(ctx context.Context, _ migrationrollout.Target) (*migrator.MigrationStatus, error) {
+	e.cancel()
+	return nil, ctx.Err()
+}
+
+func TestResume_InterruptDuringReadBack(t *testing.T) {
+	c := qt.New(t)
+	plan := mustPlan(c, `
+targets: [{name: a, url: sqlite://a.db}]
+stages: [{name: s, canary: true, targets: [a]}]
+`, nil)
+	state := newState(plan)
+	c.Assert((&migrationrollout.Runner{Executor: &fakeExecutor{}}).Run(context.Background(), plan, state), qt.IsNil)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.Cleanup(cancel)
+
+	err := (&migrationrollout.Runner{Executor: &interruptedInspect{cancel: cancel}}).Resume(ctx, plan, state, migrationrollout.ResumeOptions{})
+
+	c.Check(err, qt.ErrorIs, context.Canceled)
+	c.Check(state.Status, qt.Equals, migrationrollout.RunInterrupted)
+	c.Check(statuses(state)["a"], qt.Equals, migrationrollout.TargetSucceeded)
+}

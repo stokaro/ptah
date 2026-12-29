@@ -33,10 +33,10 @@ func validateSQLiteReplayStatement(tokens []lexer.Token, scope replay.Scope) err
 		}
 	}
 
-	if replay.ContainsIdentifier(tokens, "LOAD_EXTENSION") {
+	if callsLoadExtension(tokens) {
 		return replay.Refuse(platform.SQLite, "load_extension")
 	}
-	if mutatesSQLiteRealm(first) && containsQualifiedIdentifier(tokens, "temp") {
+	if mutatesSQLiteRealm(first) && tempTarget(tokens) {
 		return replay.Refuse(platform.SQLite, "TEMP schema target")
 	}
 	return nil
@@ -76,10 +76,25 @@ func isRestorableSQLitePragma(tokens []lexer.Token) bool {
 	}
 }
 
-func containsQualifiedIdentifier(tokens []lexer.Token, value string) bool {
-	for index := range len(tokens) - 1 {
-		if replay.NormalizedIdentifier(tokens[index]) == strings.ToUpper(value) &&
-			tokens[index+1].MatchOperatorValue(".") {
+func callsLoadExtension(tokens []lexer.Token) bool {
+	for i := 1; i < len(tokens); i++ {
+		if tokens[i].MatchOperatorValue("(") && replay.NormalizedIdentifier(tokens[i-1]) == "LOAD_EXTENSION" {
+			return true
+		}
+	}
+	return false
+}
+
+func tempTarget(tokens []lexer.Token) bool {
+	// Limit the qualifier check to the target. An alias named temp can
+	// qualify an expression in a SELECT, a SET list or a predicate.
+	for i := 1; i+1 < len(tokens); i++ {
+		if tokens[i].MatchOperatorValue("(") || tokens[i].MatchIdentifierValue("SELECT") ||
+			tokens[i].MatchIdentifierValue("SET") || tokens[i].MatchIdentifierValue("WHERE") ||
+			tokens[i].MatchIdentifierValue("AS") || tokens[i].MatchIdentifierValue("VALUES") {
+			return false
+		}
+		if strings.EqualFold(replay.IdentifierValue(tokens[i]), "temp") && tokens[i+1].MatchOperatorValue(".") {
 			return true
 		}
 	}

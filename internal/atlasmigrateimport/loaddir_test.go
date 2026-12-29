@@ -9,7 +9,11 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/atlasurl"
+	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 func TestLoadDir_ConvertsEachFormatToUpOnlyEntries(t *testing.T) {
@@ -385,4 +389,47 @@ func entryNames(loaded *atlasmigrateimport.Loaded) []string {
 		names = append(names, entry.Name)
 	}
 	return names
+}
+
+func TestImport_ForwardDescriptionEndingInDown(t *testing.T) {
+	for _, test := range []struct {
+		format                atlasmigrateimport.Format
+		first, second, header string
+	}{
+		{atlasmigrateimport.FormatGoose, "1_a.sql", "2_scale.down.sql", "-- +goose Up\n"},
+		{atlasmigrateimport.FormatDBMate, "1_a.sql", "2_scale.down.sql", "-- migrate:up\n"},
+		{atlasmigrateimport.FormatFlyway, "V1__a.sql", "V2__scale.down.sql", ""},
+		{atlasmigrateimport.FormatLiquibase, "1_a.sql", "2_scale.down.sql", "--liquibase formatted sql\n--changeset app:"},
+	} {
+		t.Run(string(test.format), func(t *testing.T) {
+			c := qt.New(t)
+			dir, out := c.TempDir(), c.TempDir()
+			writeLoadFile(c, dir, test.first, test.header+"-- 1\nCREATE TABLE a(id int);\n")
+			writeLoadFile(c, dir, test.second, test.header+"-- 2\nCREATE TABLE b(id int);\n")
+			loaded, err := atlasmigrateimport.LoadDir(dir, test.format)
+			c.Assert(err, qt.IsNil)
+			c.Assert(loaded.Entries, qt.HasLen, 2)
+			c.Assert(loaded.Entries[1].Source, qt.Equals, test.second)
+			_, err = atlasmigrateimport.Import(t.Context(), atlasmigrateimport.Options{
+				FromURL: "file://" + filepath.ToSlash(dir) + "?format=" + string(test.format),
+				ToURL:   "file://" + filepath.ToSlash(out),
+			})
+			c.Assert(err, qt.IsNil)
+			for _, files := range []fs.FS{loaded.FS(), os.DirFS(out)} {
+				provider, err := migrator.NewFSMigrationProvider(files, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+				c.Assert(err, qt.IsNil)
+				migrations := provider.Migrations()
+				c.Assert(migrations, qt.HasLen, 2)
+				c.Assert(migrations[0].UpSQL, qt.Contains, "CREATE TABLE a")
+				c.Assert(migrations[1].UpSQL, qt.Contains, "CREATE TABLE b")
+				conn, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "import.db")))
+				c.Assert(err, qt.IsNil)
+				c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+				c.Assert(migrator.NewMigrator(conn, provider).MigrateUp(c.Context()), qt.IsNil)
+				var tables int
+				c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('a','b')").Scan(&tables), qt.IsNil)
+				c.Assert(tables, qt.Equals, 2)
+			}
+		})
+	}
 }

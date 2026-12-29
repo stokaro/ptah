@@ -89,6 +89,8 @@ func TestMySQLUnwitnessedStateChange_Absent(t *testing.T) {
 		"SET SESSION sql_mode = 'ANSI_QUOTES'",
 		"SET @@SESSION.sql_mode = 'ANSI_QUOTES'",
 		"SET @migration_tenant = 7",
+		"SET @password = 1",
+		"SET @default = 1",
 		"SET NAMES utf8mb4",
 		"SET NAMES DEFAULT",
 		"SET CHARACTER SET utf8mb4",
@@ -900,4 +902,27 @@ func TestMySQLConversionLockParents(t *testing.T) {
 	c := qt.New(t)
 	sql := "ALTER TABLE prices MODIFY amount decimal(8,1), ADD CONSTRAINT fk1 FOREIGN KEY (pid) REFERENCES parent(id), ADD FOREIGN KEY (tid) REFERENCES `app`.`tenant`(id)"
 	c.Assert(referencedTables(sql, "mysql"), qt.DeepEquals, []string{"parent", "app.tenant"})
+}
+
+func TestMySQLQualifiedUpsertAssignment(t *testing.T) {
+	c := qt.New(t)
+	tokens := significantSQLTokens("INSERT INTO t(id,n) VALUES (1,1) ON DUPLICATE KEY UPDATE t.n=t.n+1", "mysql")
+	c.Assert(mysqlReferencesNamedRelation(tokens, "app", "t", "n"), qt.IsFalse)
+}
+
+func TestMySQLRoutineNameInTablePosition(t *testing.T) {
+	for _, stmt := range []string{"CREATE TABLE audit (id int)", "INSERT INTO audit (id) VALUES (1)", "INSERT INTO app.audit(id) VALUES (1)"} {
+		t.Run(stmt, func(t *testing.T) {
+			c := qt.New(t)
+			_, called := mysqlInvokedRoutine(significantSQLTokens(stmt, "mysql"), map[string]struct{}{"audit": {}})
+			c.Assert(called, qt.IsFalse)
+		})
+	}
+}
+
+func TestMySQLRoutineInValues(t *testing.T) {
+	c := qt.New(t)
+	name, called := mysqlInvokedRoutine(significantSQLTokens("INSERT INTO audit(id) VALUES (audit(1))", "mysql"), map[string]struct{}{"audit": {}})
+	c.Assert(called, qt.IsTrue)
+	c.Assert(name, qt.Equals, "audit")
 }

@@ -31,6 +31,12 @@ func refusedStatement(dialect string, words []string) (descriptor.TransactionRef
 			continue
 		}
 		rest := words[len(refusal.StartsWith):]
+		if hasPrefixWords(words, "CREATE", "SUBSCRIPTION") && subscriptionWithoutSlot(rest) {
+			continue
+		}
+		if hasPrefixWords(words, "ALTER", "TABLE") && !detachesPartitionConcurrently(rest) {
+			continue
+		}
 		if len(refusal.Keywords) == 0 || slices.ContainsFunc(refusal.Keywords, func(keyword string) bool { return containsWord(rest, keyword) }) {
 			return refusal, true
 		}
@@ -169,4 +175,32 @@ func usesPendingValue(words []string, pending map[string]string) bool {
 
 func isStringLiteral(word string) bool {
 	return len(word) >= 2 && word[0] == '\''
+}
+
+func detachesPartitionConcurrently(words []string) bool {
+	for i := range words {
+		if hasPrefixWords(words[i:], "DETACH", "PARTITION") && containsWord(words[i+2:], "CONCURRENTLY") {
+			return true
+		}
+	}
+	return false
+}
+
+// A subscription can run inside a transaction when it does not create
+// a remote replication slot. Disabling the connection implies that too.
+func subscriptionWithoutSlot(words []string) bool {
+	for i, word := range words {
+		if word != "WITH" || !hasPrefixWords(words[i+1:], "(") {
+			continue
+		}
+		for j := i + 2; j+2 < len(words); j++ {
+			if (words[j] == "CONNECT" || words[j] == "CREATE_SLOT") && words[j+1] == "=" {
+				switch strings.ToUpper(strings.Trim(words[j+2], "'")) {
+				case "FALSE", "OFF", "NO", "0":
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

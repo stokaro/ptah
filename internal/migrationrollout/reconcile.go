@@ -25,13 +25,17 @@ func (r *Runner) reconcile(ctx context.Context, plan Plan, state *State, opts Re
 				break
 			}
 			workers.Go(func() {
+				defer func() { <-slots }()
 				status, err := r.Executor.Inspect(ctx, target)
+				if err != nil && ctx.Err() != nil {
+					// Cancellation leaves the last observation intact.
+					return
+				}
 				r.update(state, func() Event {
 					reconcileTarget(targetState, target, status, err, opts)
 					stageState.Succeeded = countSuccesses(stageState)
 					return Event{Kind: EventTargetReconciled, Stage: cloneStage(stageState), Target: *targetState}
 				})
-				<-slots
 			})
 		}
 		workers.Wait()

@@ -68,3 +68,23 @@ type catalogQueryer struct{ *sql.DB }
 func (q catalogQueryer) QueryRowContext(ctx context.Context, query string, args ...any) dataext.Row {
 	return q.DB.QueryRowContext(ctx, query, args...)
 }
+
+type clickHouseColumns struct {
+	catalogQueryer
+	args []any
+}
+
+func (q *clickHouseColumns) QueryRowContext(ctx context.Context, _ string, args ...any) dataext.Row {
+	q.args = args
+	return q.DB.QueryRowContext(ctx, "SELECT 1")
+}
+
+func TestCatalog_ClickHouseAsksTheConfiguredDatabase(t *testing.T) {
+	c := qt.New(t)
+	q := &clickHouseColumns{catalogQueryer: informationSchema(c)}
+	table := migratorext.Table{ConfiguredSchema: "ptah_meta", ConnectionSchema: "app", Name: "schema_migrations"}
+	found, err := builtin.Lookup(platform.ClickHouse).Catalog.ColumnExists(c.Context(), q, table, "state")
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(q.args, qt.DeepEquals, []any{"ptah_meta", "schema_migrations", "state"})
+}

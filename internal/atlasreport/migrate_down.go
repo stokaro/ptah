@@ -2,6 +2,7 @@ package atlasreport
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"regexp"
@@ -86,6 +87,31 @@ func buildAtlasMigrateDownResult(opts MigrateDownResultOptions) (atlasMigrateDow
 	if err != nil {
 		return atlasMigrateDownResult{}, err
 	}
+	// The plan carries numeric order keys. Recover the exact revision
+	// spelling from the same migrations for dry runs and execution.
+	keys := make(map[int64]string, len(opts.Migrations))
+	for _, migration := range opts.Migrations {
+		if migration != nil {
+			keys[migration.Version] = migration.RevisionVersion()
+		}
+	}
+	versionKey := func(version int64) string {
+		if key, ok := keys[version]; ok {
+			return key
+		}
+		return atlasMigrateApplyVersionString(version)
+	}
+	planned := make([]string, len(opts.PlannedVersions))
+	for i, version := range opts.PlannedVersions {
+		planned[i] = versionKey(version)
+	}
+	for _, versions := range [][]int64{opts.PlannedVersions, opts.RevertedVersions} {
+		for _, version := range versions {
+			if _, ok := files.byVersion[versionKey(version)]; !ok {
+				return atlasMigrateDownResult{}, fmt.Errorf("cannot report rollback of migration %s: migration file not found", versionKey(version))
+			}
+		}
+	}
 	env := atlasEnv{
 		Driver: opts.Driver,
 		URL:    atlasRedactedURL(opts.URL),
@@ -94,43 +120,31 @@ func buildAtlasMigrateDownResult(opts MigrateDownResultOptions) (atlasMigrateDow
 	result := atlasMigrateDownResult{
 		atlasEnv: env,
 		Env:      env,
-		Planned:  atlasMigrateApplyPendingFiles(files, opts.PlannedVersions, nil),
-		Current:  atlasMigrateApplyVersionString(opts.CurrentVersion),
-		Target:   atlasMigrateDownTarget(opts),
-		Total:    len(opts.PlannedVersions),
-		Start:    opts.StartedAt,
-		End:      opts.EndedAt,
-		Error:    opts.ErrorText,
+		Planned:  atlasMigrateApplyPendingFiles(files, opts.PlannedVersions, planned),
+		Current:  versionKey(opts.CurrentVersion),
+		// A request beyond the current version leaves it unchanged.
+		Target: versionKey(min(opts.CurrentVersion, opts.TargetVersion)),
+		Total:  len(opts.PlannedVersions),
+		Start:  opts.StartedAt,
+		End:    opts.EndedAt,
+		Error:  opts.ErrorText,
 	}
 	if opts.Reverted {
-		result.Reverted = atlasMigrateDownRevertedFiles(files.byVersion, opts)
+		result.Reverted = atlasMigrateDownRevertedFiles(files.byVersion, opts, versionKey)
 	}
 	return result, nil
-}
-
-// atlasMigrateDownTarget reports the version state the run aims at: the
-// requested target version (or the current version when nothing is above it).
-// A rollback that empties the revision history reports an empty Target,
-// matching the empty Current a fresh database reports on apply.
-func atlasMigrateDownTarget(opts MigrateDownResultOptions) string {
-	target := int64(0)
-	if opts.CurrentVersion <= opts.TargetVersion {
-		target = opts.CurrentVersion
-	} else if opts.TargetVersion > 0 {
-		target = opts.TargetVersion
-	}
-	return atlasMigrateApplyVersionString(target)
 }
 
 func atlasMigrateDownRevertedFiles(
 	files map[string]atlasMigrateApplyFile,
 	opts MigrateDownResultOptions,
+	versionKey func(int64) string,
 ) []*atlasMigrateDownRevertedFile {
 	migrations := atlasMigrateApplyMigrationsByVersion(opts.Migrations)
 	dialect := opts.Driver
 	reverted := make([]*atlasMigrateDownRevertedFile, 0, len(opts.RevertedVersions)+1)
 	for _, version := range opts.RevertedVersions {
-		key := strconv.FormatInt(version, 10)
+		key := versionKey(version)
 		file, ok := files[key]
 		if !ok {
 			continue
@@ -148,7 +162,7 @@ func atlasMigrateDownRevertedFiles(
 	if opts.DownError == nil {
 		return reverted
 	}
-	failedVersion := strconv.FormatInt(atlasMigrateDownFailedVersion(opts), 10)
+	failedVersion := versionKey(atlasMigrateDownFailedVersion(opts))
 	file, ok := files[failedVersion]
 	if !ok {
 		return reverted

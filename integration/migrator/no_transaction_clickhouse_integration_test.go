@@ -4,8 +4,10 @@ package migrator_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -153,4 +155,24 @@ func dropNoTransactionClickHouseTable(c *qt.C, conn *dbschema.DatabaseConnection
 	c.Helper()
 	_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS "+table+" SYNC")
 	c.Assert(err, qt.IsNil)
+}
+
+func TestClickHouseHistoryInAnotherDatabase(t *testing.T) {
+	c := qt.New(t)
+	conn := openNoTransactionClickHouse(t)
+	defer dbschema.CloseAndWarn(conn)
+	database := fmt.Sprintf("ptah_history_%d", time.Now().UnixNano())
+	defer func() {
+		_, err := conn.ExecContext(c.Context(), "DROP DATABASE IF EXISTS "+database+" SYNC")
+		c.Check(err, qt.IsNil)
+	}()
+	for range 2 {
+		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(
+			migrator.CreateMigrationFromSQL(1, "check", "SELECT 1;", "SELECT 2;"),
+		)).WithMigrationsTable(database, "history")
+		c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
+		status, err := m.GetMigrationStatus(c.Context())
+		c.Assert(err, qt.IsNil)
+		c.Assert(status.CurrentVersion, qt.Equals, int64(1))
+	}
 }

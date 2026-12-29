@@ -468,7 +468,7 @@ END`,
 
 		// Migrations: the engine's reading decides a migration file's
 		// directives when its dialect is unknown.
-		Migration: descriptor.Migration{DirectivesWithoutDialect: true},
+		Migration: sqlServerMigration(),
 
 		// Reach: the constructs of SQL Server that reach outside the
 		// database, which a scan refuses on every engine.
@@ -652,5 +652,14 @@ func sqlServerSchemas() descriptor.Schemas {
 		// a user whose default schema app holds no u it references dbo.u
 		// too.
 		BareReferenceInSessionSchema: true,
+	}
+}
+
+func sqlServerMigration() descriptor.Migration {
+	return descriptor.Migration{
+		DirectivesWithoutDialect: true,
+		RefusedInTransaction: []descriptor.TransactionRefusal{
+			{Statement: "ALTER DATABASE", StartsWith: []string{"ALTER", "DATABASE"}},
+		},
 	}
 }

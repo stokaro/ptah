@@ -1203,6 +1203,10 @@ accepts:
   `UNFREEZE`, `FETCH PARTITION` and `FETCH PART`, and `INTO OUTFILE`;
 - on SQLite, `VACUUM INTO`.
 
+These checks distinguish an operation from an ordinary name or value.
+For example, a column named `outfile` does not write a file, and a join
+condition that starts with `ON cluster.id` does not run DDL on a cluster.
+
 A refusal that protects the run itself stays under trust. That covers a
 statement that changes the replay session, the identity it runs as or its
 transaction; a MySQL or MariaDB statement that reaches the account the run
