@@ -80,3 +80,32 @@ func TestMariaDBRemovedColumnCarriesJSONCheck(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Join(plan, " "), qt.Contains, "CHECK ("+clause+")")
 }
+
+func TestMariaDBJSONColumnCheckRoundTrip(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+		Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: "JSON", Nullable: true, Check: "json_length(c) > 0"}},
+	}
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, &catalog.Database{}, platform.MariaDB, runtime)
+	c.Assert(err, qt.IsNil)
+	plan, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.MariaDB)
+	c.Assert(err, qt.IsNil)
+	sql := strings.Join(plan, " ")
+	c.Assert(strings.Count(sql, "CHECK ("), qt.Equals, 1, qt.Commentf("%s", sql))
+	c.Assert(sql, qt.Contains, "CHECK (json_valid(`c`) AND (json_length(c) > 0))")
+
+	// MariaDB 11.4 reports one column check and removes the extra parentheses.
+	clause := "json_valid(`c`) and json_length(`c`) > 0"
+	current := &catalog.Database{
+		Tables:      []catalog.Table{{Name: "t", Columns: []catalog.Column{{Name: "c", DataType: "longtext", IsNullable: "YES"}}}},
+		Constraints: []catalog.Constraint{{Name: "c", TableName: "t", Type: "CHECK", ColumnName: "c", ColumnLevelCheck: true, CheckClause: &clause}},
+	}
+	diff, err = schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MariaDB, runtime)
+	c.Assert(err, qt.IsNil)
+	plan, err = planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, platform.MariaDB)
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan, qt.HasLen, 0)
+}

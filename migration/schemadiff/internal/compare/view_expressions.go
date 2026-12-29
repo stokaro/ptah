@@ -54,7 +54,50 @@ func foldViewExpressions(body, dialect string) string {
 		}
 		body = applyEdits(body, edits)
 	}
+	body = operatorSpacing(body, viewTokens(body, dialect))
 	return collapseWhitespaceOutsideQuotedSQL(parenthesisSpacing(body, quoting), quoting)
+}
+
+// operatorSpacing inserts the spaces the server writes around binary
+// operators. Token boundaries keep literal text and exponents intact. The
+// lexer emits each operator character separately, even in >= and <=>.
+func operatorSpacing(body string, tokens []lexer.Token) string {
+	var edits []bodyEdit
+	for i := 1; i+1 < len(tokens); i++ {
+		token := tokens[i]
+		if token.Type != lexer.TokenOperator || !strings.ContainsAny(token.Value, "=<>!+-*/%&|^") {
+			continue
+		}
+		prev := tokens[i-1]
+		if prev.Type == lexer.TokenOperator && !prev.MatchOperatorValue(")") ||
+			isWord(tokens, i-1, "select", "distinct", "all", "where", "and", "or", "by", "on", "then", "else", "when", "having", "between", "interval") {
+			continue
+		}
+		end := i
+		for end+1 < len(tokens) && tokens[end].End == tokens[end+1].Start {
+			op := body[token.Start:tokens[end+1].End]
+			if !compoundViewOperator(op) {
+				break
+			}
+			end++
+		}
+		if token.Start == prev.End {
+			edits = append(edits, bodyEdit{start: prev.End, end: prev.End, text: " "})
+		}
+		i = end
+		if i+1 < len(tokens) && tokens[i].End == tokens[i+1].Start {
+			edits = append(edits, bodyEdit{start: tokens[i].End, end: tokens[i].End, text: " "})
+		}
+	}
+	return applyEdits(body, edits)
+}
+
+func compoundViewOperator(op string) bool {
+	switch op {
+	case ">=", "<=", "<=>", "!=", "<>", "<<", ">>", "||", "&&", "->", "->>":
+		return true
+	}
+	return false
 }
 
 // expressionEdits answers the edits of one pass of [foldViewExpressions]

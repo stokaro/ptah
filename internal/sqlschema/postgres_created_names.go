@@ -158,19 +158,19 @@ type createdNames struct {
 // A derived NOT NULL name is left out, because PostgreSQL keeps one only from
 // version 18, and a written one is refused by no version before it.
 func nameCreatedConstraints(
-	database, base *schemamodel.Database,
+	database *schemamodel.Database, document *Document,
 	table schemamodel.Table,
 	created createdRange,
 	sourcePlatform string,
 ) error {
 	if namesConstraintsForTheServer(sourcePlatform) {
-		nameConstraintsForTheServer(database, base, table, created, sourcePlatform)
+		nameConstraintsForTheServer(database, document, table, created, sourcePlatform)
 		return nil
 	}
 	if !namesConstraintsLikePostgres(sourcePlatform) {
 		return nil
 	}
-	names := statementNames(database, base, table, created)
+	names := statementNames(database, document, table, created, sourcePlatform)
 	names.checkNamesRefused = factsOf(sourcePlatform).checkNamesRefused
 	statement := &createdStatement{
 		table:       table,
@@ -206,20 +206,21 @@ func nameCreatedConstraints(
 // nameConstraintsForTheServer names the unnamed UNIQUE and CHECK constraints one CREATE
 // TABLE declares on the table, on a server whose own names differ by database. A name the
 // statement writes is taken wherever the statement writes it.
-func nameConstraintsForTheServer(database, base *schemamodel.Database, table schemamodel.Table, created createdRange, sourcePlatform string) {
+func nameConstraintsForTheServer(database *schemamodel.Database, document *Document, table schemamodel.Table, created createdRange, sourcePlatform string) {
 	constraints := database.Constraints[created.constraints:]
 	// The names below are read from every table read so far, which a table
 	// with nothing to name does not pay for.
 	if !slices.ContainsFunc(constraints, func(constraint schemamodel.Constraint) bool { return constraint.Name == "" }) {
 		return
 	}
-	names := statementNames(database, base, table, created)
+	names := statementNames(database, document, table, created, sourcePlatform)
 	for i := range constraints {
 		names.constraints.Claim(constraints[i].Name)
 		names.relations.Claim(constraints[i].Name)
 	}
-	claimNamesBesideChecks(names.constraints, []*schemamodel.Database{database, base}, table.Schema, sourcePlatform)
-	claimColumnCheckNames(names.constraints, []*schemamodel.Database{database, base}, table.Schema, sourcePlatform)
+	current := []*schemamodel.Database{{Tables: []schemamodel.Table{table}, Fields: database.Fields[created.fields:], Constraints: constraints}}
+	claimNamesBesideChecks(names.constraints, current, table.Schema, sourcePlatform)
+	claimColumnCheckNames(names.constraints, current, table.Schema, sourcePlatform)
 	columns := make([]string, 0, len(database.Fields)-created.fields)
 	for _, field := range database.Fields[created.fields:] {
 		columns = append(columns, field.Name)
@@ -289,19 +290,12 @@ func numberedAddedColumnKey(field schemamodel.Field, target alterTarget) (schema
 // statementNames collects the names the schema of table holds before the
 // statement that creates it: every name this file and the earlier ones give,
 // the statement's own constraints left out, and the table itself.
-func statementNames(
-	database, base *schemamodel.Database, table schemamodel.Table, created createdRange,
-) *createdNames {
-	earlier := *database
-	earlier.Tables = database.Tables[:len(database.Tables)-1]
-	earlier.Fields = database.Fields[:created.fields]
-	earlier.Constraints = database.Constraints[:created.constraints]
-	databases := []*schemamodel.Database{&earlier, base}
-	relations := pgnamespace.RelationNames(databases, table.Schema)
-	relations.Claim(table.Name)
+func statementNames(database *schemamodel.Database, document *Document, table schemamodel.Table, created createdRange, dialect string) *createdNames {
+	names := document.declarations.earlierNames(database, document.base, table, created, dialect)
+	names.relations.Claim(table.Name)
 	return &createdNames{
-		constraints:   constraintNamesInSchema(databases, table.Schema),
-		relations:     relations,
+		constraints:   names.constraints,
+		relations:     names.relations,
 		held:          make(map[string]string),
 		writtenChecks: make(map[string]bool),
 		table:         table.QualifiedName(),

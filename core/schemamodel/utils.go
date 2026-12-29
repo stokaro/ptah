@@ -226,9 +226,10 @@ func analyzeSequenceDefaults(r *Database) {
 // sequenceOrderColumns describes the columns of r whose table r declares, as
 // [sequenceorder.Dependencies] reads them.
 func sequenceOrderColumns(r *Database) []sequenceorder.Column {
+	tables := tablesByStructName(r.Tables)
 	columns := make([]sequenceorder.Column, 0, len(r.Fields))
 	for _, field := range r.Fields {
-		table := findTableByStructName(r.Tables, field.StructName)
+		table := tables[field.StructName]
 		if table == nil {
 			continue
 		}
@@ -721,13 +722,14 @@ func resetDependencyMaps(r *Database) {
 // analyzeFieldForeignKeys reads finalized columns and materializes any missing
 // embedded columns for callers holding a raw declaration.
 func analyzeFieldForeignKeys(r *Database) {
+	tables := tablesByStructName(r.Tables)
 	analyze := func(field Field) {
 		if field.Foreign == "" {
 			return
 		}
 
 		refTable, _, _ := strings.Cut(field.Foreign, "(")
-		table := findTableByStructName(r.Tables, field.StructName)
+		table := tables[field.StructName]
 		if table == nil {
 			return
 		}
@@ -873,14 +875,15 @@ func ColumnsComeFromElsewhere(fields []Field, table Table) bool {
 	return defined && !slices.ContainsFunc(fields, func(field Field) bool { return field.StructName == table.StructName })
 }
 
-// findTableByStructName finds a table by its struct name
-func findTableByStructName(tables []Table, structName string) *Table {
-	for _, table := range tables {
-		if table.StructName == structName {
-			return &table
+func tablesByStructName(tables []Table) map[string]*Table {
+	byName := make(map[string]*Table, len(tables))
+	for i := range tables {
+		name := tables[i].StructName
+		if byName[name] == nil {
+			byName[name] = &tables[i]
 		}
 	}
-	return nil
+	return byName
 }
 
 // processForeignKeyDependency processes a foreign key dependency, handling self-references appropriately

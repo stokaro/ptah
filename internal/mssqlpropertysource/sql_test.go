@@ -178,3 +178,17 @@ func TestSQL_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLQualifiedProcedure(t *testing.T) {
+	for _, call := range []string{"EXEC sys.sp_addextendedproperty", "EXECUTE sp_addextendedproperty", "EXECUTE sys.sp_addextendedproperty"} {
+		t.Run(call, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := readSQL(c, "CREATE TABLE dbo.t (id INT);\nGO\n"+call+" @name=N'MS_Description', @value=N'hello', @level0type=N'SCHEMA',@level0name=N'dbo',@level1type=N'TABLE',@level1name=N't'\nGO\n"+call+" @name=N'owner',@value=N'team'\nGO\n")
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Tables[0].Comment, qt.Equals, "hello")
+			objects := must.Must(db.FeatureObjects.All())
+			c.Assert(objects, qt.HasLen, 1)
+			c.Assert(objects[0].Value, qt.DeepEquals, &mssqlproperty.DesiredProperty{Property: mssqlproperty.Property{Name: "owner", Value: "team"}})
+		})
+	}
+}

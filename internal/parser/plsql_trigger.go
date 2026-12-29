@@ -32,6 +32,26 @@ var systemTriggerEvents = map[string]bool{
 	"RENAME": true, "REVOKE": true,
 }
 
+// readRoutineEdition accepts the default edition property on exported
+// routines and triggers. The routine reader also sees the original header.
+func (p *Parser) readRoutineEdition() error {
+	if !p.readsPLSQLTriggers() {
+		return nil
+	}
+	if p.current.MatchIdentifierValue("NONEDITIONABLE") {
+		return ptaherr.At(p.current.Start, fmt.Errorf("NONEDITIONABLE is not supported in a schema file: Ptah cannot preserve the edition property"))
+	}
+	if !p.current.MatchIdentifierValue("EDITIONABLE") {
+		return nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("PROCEDURE") && !p.current.MatchIdentifierValue("FUNCTION") && !p.current.MatchIdentifierValue("TRIGGER") {
+		return ptaherr.At(p.current.Start, fmt.Errorf("expected PROCEDURE, FUNCTION or TRIGGER after EDITIONABLE"))
+	}
+	return nil
+}
+
 // parsePLSQLTrigger reads an Oracle CREATE TRIGGER after its TRIGGER keyword:
 //
 //	[IF NOT EXISTS] name {BEFORE | AFTER | INSTEAD OF} events ON table

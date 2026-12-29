@@ -21,6 +21,8 @@ func TestRenderSQL_ARoutineWithoutALanguageIsInPLpgSQL(t *testing.T) {
 		want     string
 	}{
 		{name: "no language", language: "", want: "LANGUAGE plpgsql"},
+		{name: "mixed case", language: "MyLang", want: `LANGUAGE "MyLang"`},
+		{name: "an embedded quote", language: `My"Lang`, want: `LANGUAGE "My""Lang"`},
 		{name: "a stated language", language: "sql", want: "LANGUAGE sql"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

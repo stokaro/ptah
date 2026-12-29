@@ -348,14 +348,13 @@ func DefaultValue(defaultValue, typeName string) string {
 }
 
 // withoutSurroundingQuotes removes the quotes around a default for comparison.
-// A single-quoted literal loses its own pair alone, since a quote inside it is
-// part of the string: the literal of two double quotes is not the empty one.
-// Any other value loses the quotes of either kind at its ends.
+// Strip one matching pair. A stray quote or a quote inside that pair
+// belongs to the value.
 func withoutSurroundingQuotes(value string) string {
-	if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+	if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
 		return value[1 : len(value)-1]
 	}
-	return strings.Trim(value, "'\"")
+	return value
 }
 
 func normalizeTemporalDefaultExpression(defaultValue, typeName string) string {

@@ -126,6 +126,7 @@ var noOldSwitch = cmp.Options{
 
 var oldParserSwitches = map[string]descriptor.Grammar{
 	platform.Postgres: {
+		ReferencesPrimaryKey: true, AlterTableIfExists: true,
 		Columns: descriptor.ColumnGrammar{
 			CurrentTimeKeywords: true, StoredStringDefaults: true, QualifiedCollations: true, DropStoredExpression: true,
 			// No switch read a niladic function beside the current-time ones.
@@ -185,6 +186,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.MariaDB: {
+		AlterTableIfExists: true,
 		Columns: descriptor.ColumnGrammar{
 			SecondCheckRefusal: "MariaDB accepts one CHECK on a column and answers ERROR 1064 (42000) to the " +
 				"second; write it at table level",
@@ -219,6 +221,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.ClickHouse: {
+		AlterTableIfExists: true, TrailingTableComma: true,
 		Columns: descriptor.ColumnGrammar{
 			TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true,
 			ComputedKinds: []descriptor.ComputedKind{
@@ -232,6 +235,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Statements: descriptor.StatementGrammar{UseSelectsDatabase: true, RoleIfNotExists: true},
 	},
 	platform.SQLite: {
+		ReferencesPrimaryKey: true,
 		Constraints: descriptor.ConstraintGrammar{
 			Match: descriptor.Match{Clause: true, Refusal: "SQLite 3.51 accepts the clause and records NONE, so " +
 				"the key it builds is MATCH SIMPLE; declare the key without the clause"},
@@ -246,6 +250,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Indexes:  descriptor.IndexGrammar{NameSchema: true, KeyCalls: true},
 	},
 	platform.SQLServer: {
+		ReferencesPrimaryKey: true, TrailingTableComma: true,
 		Columns: descriptor.ColumnGrammar{
 			IdentityProperty: true, CurrentTimestampNiladic: true, NextValueClause: "NEXT VALUE FOR",
 			NiladicFunctions:         []string{"CURRENT_DATE", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER"},
@@ -260,6 +265,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Routines:    descriptor.RoutineGrammar{Body: descriptor.RoutineTransactSQL, Trigger: descriptor.TriggerTransactSQL},
 	},
 	platform.CockroachDB: {
+		ReferencesPrimaryKey: true, AlterTableIfExists: true,
 		Columns: descriptor.ColumnGrammar{
 			CurrentTimeKeywords: true, StoredStringDefaults: true,
 			NiladicFunctions: []string{
@@ -280,6 +286,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.YugabyteDB: {
+		ReferencesPrimaryKey: true, AlterTableIfExists: true,
 		Columns: descriptor.ColumnGrammar{
 			CurrentTimeKeywords: true, StoredStringDefaults: true,
 			NiladicFunctions: []string{
@@ -297,6 +304,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.Oracle: {
+		ReferencesPrimaryKey: true,
 		Columns: descriptor.ColumnGrammar{
 			TimestampLocalTimeZone: true,
 			CurrentTimeKeywords:    true,

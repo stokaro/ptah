@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
 )
 
@@ -25,13 +26,13 @@ import (
 // The kind is settled as the statement is read, so a later REVOKE in either
 // spelling takes back an earlier GRANT. A GRANT before its CREATE SEQUENCE is
 // moved once the file is converted; see [resolveSequenceGrants].
-func declaredTargetKind(
-	database, base *schemamodel.Database, statement, objectType, objectName string, columns []string, sourcePlatform string,
+func (d *Document) declaredTargetKind(
+	database *schemamodel.Database, statement, objectType, objectName string, columns []string, sourcePlatform string,
 ) (string, error) {
 	if !strings.EqualFold(objectType, "TABLE") || len(columns) > 0 || !factsOf(sourcePlatform).sequenceGrantsByName {
 		return objectType, nil
 	}
-	onSequence, err := grantOnSequence(modelsSoFar(database, base), statement, normalizeSQLTableReference(sourcePlatform, objectName), sourcePlatform)
+	onSequence, err := d.grantOnSequence(modelsSoFar(database, d.base), statement, normalizeSQLTableReference(sourcePlatform, objectName), sourcePlatform)
 	if err != nil || !onSequence {
 		return objectType, err
 	}
@@ -40,12 +41,12 @@ func declaredTargetKind(
 
 // resolveSequenceGrants moves each grant and revoke on a table name that
 // reaches a sequence the file declares after it onto the sequence, by the rule
-// of [declaredTargetKind].
-func resolveSequenceGrants(database, base *schemamodel.Database, sourcePlatform string) error {
+// of [Document.declaredTargetKind].
+func (d *Document) resolveSequenceGrants(database *schemamodel.Database, sourcePlatform string) error {
 	if !factsOf(sourcePlatform).sequenceGrantsByName {
 		return nil
 	}
-	databases := modelsSoFar(database, base)
+	databases := modelsSoFar(database, d.base)
 	declared := []struct {
 		statement string
 		grants    []schemamodel.Grant
@@ -56,7 +57,7 @@ func resolveSequenceGrants(database, base *schemamodel.Database, sourcePlatform 
 			if grant.OnTable == "" || len(grant.Columns) > 0 {
 				continue
 			}
-			onSequence, err := grantOnSequence(databases, of.statement, grant.OnTable, sourcePlatform)
+			onSequence, err := d.grantOnSequence(databases, of.statement, grant.OnTable, sourcePlatform)
 			if err != nil {
 				return err
 			}
@@ -91,8 +92,8 @@ type grantTarget struct {
 // APP.S1`. Where more than one object matches that way and one of them is a
 // sequence, the account decides which the grant reaches, and the grant is
 // refused.
-func grantOnSequence(databases []*schemamodel.Database, statement, qualified, sourcePlatform string) (bool, error) {
-	targets := grantTargets(databases)
+func (d *Document) grantOnSequence(databases []*schemamodel.Database, statement, qualified, sourcePlatform string) (bool, error) {
+	targets := d.grantTargets(databases, sourcePlatform)
 	written := unqualified(qualified, sourcePlatform)
 	var exact []grantTarget
 	for _, target := range targets {
@@ -138,7 +139,7 @@ func connectionSchemaMatches(targets []grantTarget, qualified, sourcePlatform st
 }
 
 // grantTargets lists the sequences, tables and views databases declare.
-func grantTargets(databases []*schemamodel.Database) []grantTarget {
+func (d *Document) grantTargets(databases []*schemamodel.Database, sourcePlatform string) []grantTarget {
 	var targets []grantTarget
 	for _, database := range databases {
 		for _, sequence := range database.Sequences {
@@ -147,9 +148,40 @@ func grantTargets(databases []*schemamodel.Database) []grantTarget {
 		for _, table := range database.Tables {
 			targets = append(targets, grantTarget{kind: "table", name: table.QualifiedName()})
 		}
+		if factsOf(sourcePlatform).serialOwnsSequence {
+			targets = d.appendColumnSequences(targets, database, sourcePlatform)
+		}
 		for _, view := range database.Views {
 			targets = append(targets, grantTarget{kind: "view", name: view.Name})
 		}
+	}
+	return targets
+}
+
+func (d *Document) appendColumnSequences(targets []grantTarget, database *schemamodel.Database, sourcePlatform string) []grantTarget {
+	tables := make(map[string]*schemamodel.Table, len(database.Tables))
+	for i := range database.Tables {
+		table := &database.Tables[i]
+		tables[table.StructName] = table
+	}
+	for _, field := range database.Fields {
+		table := tables[field.StructName]
+		if table == nil || field.IdentityGeneration == "" && !isSerialType(field.Type) {
+			continue
+		}
+		// PostgreSQL may have added a suffix to avoid an existing relation.
+		sequence := d.serialSequences[serialColumn{table: field.StructName, column: field.Name}]
+		if sequence == "" {
+			sequence = pgname.Sequence(table.Name, field.Name)
+		}
+		name := schemamodel.QualifyTableName(table.Schema, sequence)
+		if written, _, named := pgname.SplitIdentitySequence(field.IdentityOptions); named {
+			if written == "" {
+				continue
+			}
+			name = normalizeSQLTableReference(sourcePlatform, written)
+		}
+		targets = append(targets, grantTarget{kind: "sequence", name: name})
 	}
 	return targets
 }

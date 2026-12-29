@@ -1267,21 +1267,21 @@ func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) ([]s
 	// `CONSTRAINT <name> CHECK (...)` form so the constraint round-trips
 	// stably through introspection (which otherwise auto-names CHECKs as
 	// `<table>_chk_N` and would not match the drift detector's expected name).
-	if column.Check != "" && !r.rendersNamedColumnCheckAsTableConstraint(column) {
-		if column.CheckName != "" && !r.namesColumnCheckAfterColumn(column) {
-			parts = append(parts, fmt.Sprintf("CONSTRAINT %s CHECK (%s)", escapeIdentifier(column.CheckName), column.Check))
+	check := column.Check
+	if r.rendersNamedColumnCheckAsTableConstraint(column) {
+		check = ""
+	}
+	if check = schemaprep.ColumnCheck(column.Type, column.Name, check, r.dialect); check != "" {
+		if column.CheckName != "" && !r.namesColumnCheckAfterColumn(column) && !r.rendersNamedColumnCheckAsTableConstraint(column) {
+			parts = append(parts, fmt.Sprintf("CONSTRAINT %s CHECK (%s)", escapeIdentifier(column.CheckName), check))
 		} else {
-			parts = append(parts, fmt.Sprintf("CHECK (%s)", column.Check))
+			parts = append(parts, fmt.Sprintf("CHECK (%s)", check))
 		}
 		// The shared renderer has refused the clause on a target without it.
 		if column.CheckNotEnforced {
 			parts = append(parts, "NOT ENFORCED")
 		}
 	}
-	if r.needsMariaDBJSONCheck(column) {
-		parts = append(parts, fmt.Sprintf("CHECK (json_valid(%s))", escapeIdentifier(column.Name)))
-	}
-
 	return parts, nil
 }
 
@@ -1353,10 +1353,6 @@ func columnSettings(column *ast.ColumnNode) (charset, onUpdate string) {
 
 func (r *Renderer) isMariaDBJSONColumn(column *ast.ColumnNode) bool {
 	return schemaprep.JSONHeldAsText(column.Type, r.dialect)
-}
-
-func (r *Renderer) needsMariaDBJSONCheck(column *ast.ColumnNode) bool {
-	return schemaprep.NeedsJSONCheck(column.Type, column.Check, r.dialect)
 }
 
 func renderGeneratedColumn(column *ast.ColumnNode) string {

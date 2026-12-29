@@ -952,6 +952,10 @@ Declares a database trigger.
 | `timing` | Yes | Trigger timing, such as BEFORE or AFTER. |
 | `when` | No | WHEN condition; the trigger fires only where it is true. PostgreSQL family and Oracle. |
 
+On SQLite and PostgreSQL, write `body` as statements or as a `BEGIN ... END`
+block. Ptah wraps bare statements and terminates the last one if needed.
+Separate statements inside the body with semicolons.
+
 Write `function_arguments` as a quoted JSON array of strings. For example,
 `function_arguments="[\"first\",\"two, words\"]"` passes two arguments.
 

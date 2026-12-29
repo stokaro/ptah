@@ -119,7 +119,9 @@ the file they write keeps a bare name bare.
 
 The comment `ptah-compat` writes above a statement, such as
 `-- Drop index "i" from table: "t"`, keeps the bare name, as the community
-binary writes it. View and routine bodies, defaults and other expressions are
+binary writes it. Ptah quotes a routine language or index operator class
+whose name needs quotes, such as `"MyOps"`. Parameters of the operator class
+follow the closing quote. View and routine bodies, defaults and other expressions are
 SQL text and keep the names they were written with. A URL that pins
 `search_path` resolves a bare name in that schema, and its plans name an object
 of that schema bare.
@@ -2657,7 +2659,9 @@ it out.
 PostgreSQL also takes `GRANT SELECT ON s1` and `GRANT SELECT ON TABLE s1` on a
 sequence `s1`. A SQL schema file that declares the sequence, and no table or
 view of that name, reads either as a grant on the sequence, so it compares with
-what the read reports. Measured on PostgreSQL 19.
+what the read reports. This also applies to a sequence created by a `SERIAL`
+or identity column, including one named with `SEQUENCE NAME`. A later
+`REVOKE` can use either spelling.
 
 A grant or a trigger can name its relation without a schema. A declared view of
 that name takes it when the view names no schema, or is in a schema of the

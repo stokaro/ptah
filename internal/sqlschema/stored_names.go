@@ -132,7 +132,7 @@ type storedNames struct {
 	// the tables' namespace, and nil where the server compares the names it
 	// stores exactly; see [sharedNameKey].
 	sameName func(string) string
-	// serials is the sequence the server builds for each serial column, which
+	// serials holds each serial or identity column's sequence, which
 	// it numbers where a relation holds the plain name. It is keyed by the
 	// column's declaration, since a later statement may declare another column
 	// under the same name.
@@ -1122,9 +1122,7 @@ func (s *storedNames) claimColumnSequence(table relation, column *ast.ColumnNode
 	if column.IdentityGeneration != "" || isSerialType(column.Type) {
 		name := pgname.Constraint(table.stored, []string{stored}, "seq", s.taken(relationSpace, table.schema))
 		s.claimDerived(relationSpace, table.schema, "sequence", name, owned)
-		if isSerialType(column.Type) {
-			s.serials[column] = name
-		}
+		s.serials[column] = name
 	}
 }
 
@@ -1251,6 +1249,9 @@ func (s *storedNames) index(node *ast.IndexNode) error {
 
 func (s *storedNames) alterTable(node *ast.AlterTableNode) error {
 	table := s.relation(node.Name)
+	if node.IfExists && !s.taken(relationSpace, table.schema)(table.stored) {
+		return nil
+	}
 	for _, operation := range node.Operations {
 		if err := s.alterOperation(&table, operation); err != nil {
 			return err

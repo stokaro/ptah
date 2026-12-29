@@ -93,6 +93,28 @@ func (n namedIndex) rename(database *schemamodel.Database, to string) error {
 func findNamedIndex(
 	databases []*schemamodel.Database, document *Document, schema, name, sourcePlatform string,
 ) (namedIndex, bool) {
+	// Resolve only the owner of the matching index. A schema dump with an
+	// ATTACH PARTITION per index would otherwise visit every table's indexes
+	// for every attachment.
+	for _, owner := range databases {
+		for i := range owner.Indexes {
+			if !sameIndexName(sourcePlatform, owner.Indexes[i].Name, name) {
+				continue
+			}
+			holder, found := indexHolder(databases, owner.Indexes[i], sourcePlatform)
+			if !found || !sameSchema(sourcePlatform, schema, holder.schema) {
+				continue
+			}
+			index := namedIndex{owner: owner, position: i, index: &owner.Indexes[i]}
+			if holder.table == nil {
+				index.view = holder.qualified
+			} else {
+				index.target = tableTarget(holder.table, databases, document, sourcePlatform)
+			}
+			return index, true
+		}
+	}
+	// The name can also belong to a key the table declares as a constraint.
 	for _, holder := range databases {
 		for i := range holder.Tables {
 			if !sameSchema(sourcePlatform, schema, holder.Tables[i].Schema) {
@@ -101,24 +123,6 @@ func findNamedIndex(
 			target := tableTarget(&holder.Tables[i], databases, document, sourcePlatform)
 			if index, found := target.namedIndex(name); found {
 				return index, true
-			}
-		}
-	}
-	return viewIndex(databases, schema, name, sourcePlatform)
-}
-
-// viewIndex answers the declared index called name of a materialized view in
-// schema, by the rule [indexHolder] gives. A materialized view has no
-// constraint, so its index is always one the schema declares.
-func viewIndex(databases []*schemamodel.Database, schema, name, sourcePlatform string) (namedIndex, bool) {
-	for _, owner := range databases {
-		for i := range owner.Indexes {
-			if !sameIndexName(sourcePlatform, owner.Indexes[i].Name, name) {
-				continue
-			}
-			holder, found := indexHolder(databases, owner.Indexes[i], sourcePlatform)
-			if found && holder.table == nil && sameSchema(sourcePlatform, schema, holder.schema) {
-				return namedIndex{view: holder.qualified, owner: owner, position: i, index: &owner.Indexes[i]}, true
 			}
 		}
 	}
@@ -154,7 +158,7 @@ func (t alterTarget) namedIndex(name string) (namedIndex, bool) {
 			}
 		}
 		for i := range database.Indexes {
-			if t.ownsIndex(database.Indexes[i]) && sameIndexName(t.sourcePlatform, database.Indexes[i].Name, name) {
+			if sameIndexName(t.sourcePlatform, database.Indexes[i].Name, name) && t.ownsIndex(database.Indexes[i]) {
 				return namedIndex{target: t, owner: database, position: i, index: &database.Indexes[i]}, true
 			}
 		}

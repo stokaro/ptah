@@ -349,3 +349,15 @@ func TestRespell_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, mysqlstored.ErrUnreadableBody)
 	c.Assert(body, qt.Equals, "")
 }
+
+func TestBodyRefusesLibraryImports(t *testing.T) {
+	for _, head := range []string{"FUNCTION f() RETURNS int", "PROCEDURE p()"} {
+		t.Run(head, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := mysqlstored.Body(mysqlstored.Server{Dialect: platform.MySQL, VersionID: 90200},
+				"CREATE "+head+"\n LANGUAGE JAVASCRIPT\n USING (lib1 AS l)\nAS $$return l.f()$$")
+			c.Assert(err, qt.ErrorIs, mysqlstored.ErrUnreadableBody)
+			c.Assert(err, qt.ErrorMatches, ".*USING library imports.*")
+		})
+	}
+}

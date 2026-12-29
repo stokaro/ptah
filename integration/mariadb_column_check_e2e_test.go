@@ -20,6 +20,7 @@ func TestSchemaApplyChangesAMariaDBColumnCheckE2E(t *testing.T) {
 	}{
 		{name: "remove check", current: "CREATE TABLE t(c int CHECK(c > 0));", desired: "CREATE TABLE t(c int);"},
 		{name: "change check", current: "CREATE TABLE t(c int CHECK(c > 0));", desired: "CREATE TABLE t(c int CHECK(c > 1));", wantChecks: 1},
+		{name: "require a nonempty JSON document", current: "CREATE TABLE t(c longtext);", desired: "CREATE TABLE t(c JSON CHECK (json_length(c) > 0));", wantChecks: 1},
 		{name: "replace json with longtext", current: "CREATE TABLE t(c json);", desired: "CREATE TABLE t(c longtext);"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
