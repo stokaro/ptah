@@ -163,7 +163,7 @@ func LoadConfigFS(runtime lintext.Runtime, fsys fs.FS, name string) (*Config, er
 	raw, err := fs.ReadFile(fsys, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		if path.Base(name) == ConfigFileName {
-			if err := configpath.CheckYML(fsys, name); err != nil {
+			if err := configpath.CheckYML(fsys, name, "--lint-config"); err != nil {
 				return nil, err
 			}
 		}

@@ -135,7 +135,7 @@ func TestNativeAtlasConfigRelativePaths_FailurePathE2E(t *testing.T) {
 		{name: "repair", args: append([]string{"migrations", "repair", "--version", "1"}, config...)},
 		{name: "validate", args: append([]string{"migrations", "validate"}, config...)},
 		{name: "generate", args: append([]string{"migrations", "generate", "--schema-cmd", "true"}, config...)},
-		// lint takes no --config, so it reads ./atlas.hcl.
+		// Without --config, lint discovers ./atlas.hcl.
 		{name: "lint", dir: "deploy", args: []string{"migrations", "lint", "--env", "prod"}},
 	}
 

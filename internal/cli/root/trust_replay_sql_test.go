@@ -121,21 +121,12 @@ var trustExplicitConfigCommands = []struct {
 	name string
 	args []string
 }{
+	{"migrations lint", []string{"migrations", "lint", "--migrations-dir", "missing"}},
 	{"migrations generate", []string{"migrations", "generate", "--migrations-dir", "missing"}},
 	{"schema inspect", []string{"schema", "inspect", "--migrations-dir", "missing"}},
 	{"schema diff", []string{"schema", "diff", "--from", "file://missing.sql", "--to", "file://missing.sql"}},
 	{"schema apply", []string{"schema", "apply", "--to", "file://missing.sql"}},
 }
-
-// trustDiscoveredConfigCommands are the native replaying commands that read
-// a ptah.yaml they discover: the ones above, and migrations lint, whose
-// --config names a lint config instead.
-var trustDiscoveredConfigCommands = append([]struct {
-	name string
-	args []string
-}{
-	{"migrations lint", []string{"migrations", "lint", "--migrations-dir", "missing"}},
-}, trustExplicitConfigCommands...)
 
 // TestNativeProjectConfigCannotTrustReplaySQL_Discovered pins the decision for
 // a ptah.yaml the command discovers in the working directory: the key is
@@ -143,7 +134,7 @@ var trustDiscoveredConfigCommands = append([]struct {
 // does not trust the SQL and run on.
 func TestNativeProjectConfigCannotTrustReplaySQL_Discovered(t *testing.T) {
 	for _, config := range trustInProjectConfig {
-		for _, test := range trustDiscoveredConfigCommands {
+		for _, test := range trustExplicitConfigCommands {
 			t.Run(config.name+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 				envbooltest.Unset(replaytrust.EnvVar)(t)
@@ -188,7 +179,7 @@ func TestNativeProjectConfigCannotTrustReplaySQL_Explicit(t *testing.T) {
 // two tests above: with a ptah.yaml that sets nothing, the same invocations
 // fail on what they were given, so the refusal above is the key's.
 func TestNativeProjectConfigCommandsReachTheirOwnRefusal(t *testing.T) {
-	for _, test := range trustDiscoveredConfigCommands {
+	for _, test := range trustExplicitConfigCommands {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			envbooltest.Unset(replaytrust.EnvVar)(t)

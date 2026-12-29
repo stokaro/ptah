@@ -61,7 +61,7 @@ func NewLintCommand() *cobra.Command {
 	var dialect string
 	var serverVersion string
 	var format string
-	var configPath string
+	var configPath, lintConfigPath string
 	var atlasEnv string
 	var envName string
 	var devURL string
@@ -104,6 +104,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 				serverVersion:  serverVersion,
 				format:         format,
 				configPath:     configPath,
+				lintConfigPath: lintConfigPath,
 				atlasEnv:       atlasEnv,
 				devURL:         devURL,
 				gitBase:        gitBase,
@@ -128,7 +129,8 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 	cmd.Flags().StringVar(&dialect, "dialect", "", "Target dialect gating dialect-specific rules: "+lintdialect.Expected+" (empty runs every rule)")
 	serverversion.Register(cmd.Flags(), &serverVersion)
 	cmd.Flags().StringVar(&format, "format", formatText, "Output format: text, json, github-actions, sarif, gitlab")
-	cmd.Flags().StringVar(&configPath, "config", "", "Path to a lint config file (default: <dir>/"+migrationlint.ConfigFileName+" when present)")
+	dbcli.RegisterConfigFlag(cmd.Flags(), &configPath)
+	cmd.Flags().StringVar(&lintConfigPath, "lint-config", "", "Path to a lint policy file (default: <dir>/"+migrationlint.ConfigFileName+" when present)")
 	cmd.Flags().StringVar(&atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterEnvFlag(cmd.Flags(), &envName)
 	dbcli.RegisterAtlasProjectInternalFlags(cmd.Flags())
@@ -159,6 +161,7 @@ type runOptions struct {
 	serverVersion  string
 	format         string
 	configPath     string
+	lintConfigPath string
 	atlasEnv       string
 	devURL         string
 	gitBase        string
@@ -194,7 +197,7 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, "--"+advisorySourceFlag+": "+err.Error())
 	}
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, "")
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
 	if err != nil {
 		return writeCause(cmd.ErrOrStderr(), opts.format, opts.failOn, err)
 	}
@@ -408,7 +411,7 @@ func reportOptions(cmd *cobra.Command, opts runOptions) migrationlintreport.Opti
 		DirFormat:     opts.dirFormat,
 		Dialect:       opts.dialect,
 		ServerVersion: opts.serverVersion,
-		ConfigPath:    opts.configPath,
+		ConfigPath:    opts.lintConfigPath,
 		AtlasEnv:      opts.atlasEnv,
 		DevURL:        opts.devURL,
 		GitBase:       opts.gitBase,

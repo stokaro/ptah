@@ -10,7 +10,7 @@ import (
 
 // CheckYML checks the alternate extension only when the conventional .yaml
 // file is missing. A typo must not silently disable the project policy.
-func CheckYML(fsys fs.FS, name string) error {
+func CheckYML(fsys fs.FS, name, flag string) error {
 	alternate := strings.TrimSuffix(name, ".yaml") + ".yml"
 	_, err := fs.Stat(fsys, alternate)
 	switch {
@@ -19,6 +19,6 @@ func CheckYML(fsys fs.FS, name string) error {
 	case err != nil:
 		return fmt.Errorf("check for %s: %w", alternate, err)
 	default:
-		return fmt.Errorf("found %s: rename it to %s or select it explicitly with --config", alternate, name)
+		return fmt.Errorf("found %s: rename it to %s or select it explicitly with %s", alternate, name, flag)
 	}
 }

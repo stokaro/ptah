@@ -12,7 +12,7 @@ import (
 )
 
 // PolicyDialect returns the dialect the lint policy of a run names: the
-// dialect of the explicit --config file, or of the .ptah-lint.yaml in the
+// dialect of the explicit --lint-config file, or of the .ptah-lint.yaml in the
 // linted directory, and otherwise the lint dialect of the project file. It
 // reads nothing else and validates nothing. A command reads it to resolve a
 // runtime that serves the dialect before [Build] loads the policy, since an

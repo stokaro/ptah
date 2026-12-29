@@ -613,7 +613,9 @@ The following paths belong to `atlas.hcl`. Do not copy them into `ptah.yaml`.
 | Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.skip.drop_schema`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
 
 Use a separate `.ptah-lint.yaml` for rule severities, disabled rules and
-path exclusions. See [Changing what a rule does](../lint-rules/#changing-what-a-rule-does)
+path exclusions. On `ptah migrations lint`, `--config` (`PTAH_CONFIG`)
+names the project and `--lint-config` (`PTAH_LINT_CONFIG`) names the policy.
+See [Changing what a rule does](../lint-rules/#changing-what-a-rule-does)
 for selectors and examples.
 
 The `diff` block shapes what `ptah migrations generate` writes and what

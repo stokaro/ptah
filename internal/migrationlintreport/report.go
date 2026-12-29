@@ -1088,7 +1088,7 @@ func validateDevURLDialect(dialect, devDialect string, dev urlname.Source, serve
 	return fmt.Errorf("lint dialect %q does not match %s", dialect, dev.Attribute("dialect", devDialect))
 }
 
-// loadConfig reads the explicit --config file, or the conventional
+// loadConfig reads the explicit --lint-config file, or the conventional
 // .ptah-lint.yaml inside the linted directory when present.
 func loadConfig(opts Options, fsys fs.FS) (*lint.Config, error) {
 	if opts.ConfigPath != "" {
