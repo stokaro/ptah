@@ -92,6 +92,8 @@ type PlanRehearsalOptions struct {
 	TargetURL string
 	// DesiredURLs are the raw --to values, guarded like TargetURL.
 	DesiredURLs []string
+	// Include selects the same resources as the saved plan.
+	Include []string
 	// Exclude filters the introspected current schema and both sides of the
 	// end-state comparison with the plan's recorded exclude patterns.
 	Exclude []string
@@ -164,7 +166,7 @@ func RehearsePlanStatements(
 	// "app"."t" on a target whose current schema is public failed on the dev
 	// database with 3F000, schema "app" does not exist.
 	read, err := applyCurrentState(
-		atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, nil), conn, nil, desired, nil, opts.Runtime,
+		atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include), conn, nil, desired, nil, opts.Runtime,
 	)
 	if err != nil {
 		return err
@@ -172,9 +174,9 @@ func RehearsePlanStatements(
 	current := read.current
 	// Same default schema computeApplyPlan uses, so the rehearsal subtracts
 	// exactly the objects the plan was computed without.
-	current, err = excludeCurrentWithBindings(ctx, current, opts.Exclude, conn.Info(), opts.Runtime)
+	current, err = selectPlanCurrent(ctx, current, opts.Include, opts.Exclude, conn.Info(), opts.Runtime)
 	if err != nil {
-		return fmt.Errorf("apply plan exclude patterns to current schema: %w", err)
+		return fmt.Errorf("apply plan selectors to current schema: %w", err)
 	}
 
 	dev, err := connectSimulationDev(ctx, opts.DevURL, opts.DevServerDisposable, conn, opts.TargetURL, opts.DesiredURLs, opts.Names)
@@ -187,7 +189,7 @@ func RehearsePlanStatements(
 	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, devConn, dev.baseline)
 
-	seed := newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), nil, nil, opts.Exclude)
+	seed := newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), nil, opts.Include, opts.Exclude)
 	if err := rehearseStatementsOnDev(
 		ctx, conn, devConn, dev.baseline, current, seed.target(ctx, conn), opts.TxMode, statements, opts.Runtime,
 	); err != nil {
@@ -205,6 +207,7 @@ func RehearsePlanStatements(
 	computation, err := compareRehearsedState(ctx, devConn, conn.Info(), ApplyOptions{
 		Runtime:  opts.Runtime,
 		Desired:  desired,
+		Include:  opts.Include,
 		Exclude:  opts.Exclude,
 		baseline: dev.baseline,
 		naming:   naming,
@@ -298,6 +301,7 @@ func VerifyAppliedPlanState(
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
 		Runtime: runtime,
 		Desired: desired,
+		Include: plan.Include,
 		Exclude: plan.Exclude,
 		naming:  naming,
 	})
@@ -353,6 +357,7 @@ func ReviewPlanRoundings(
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
 		Runtime: runtime,
 		Desired: desired,
+		Include: plan.Include,
 		Exclude: plan.Exclude,
 		Policy:  policy,
 		naming:  naming,

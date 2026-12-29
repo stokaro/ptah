@@ -740,7 +740,7 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	if opts.forLater {
-		opts.snapshot = &planSnapshot{exclude: opts.Exclude}
+		opts.snapshot = &planSnapshot{include: opts.Include, exclude: opts.Exclude}
 	}
 	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database, opts.snapshot, opts.Runtime)
 	if err != nil {

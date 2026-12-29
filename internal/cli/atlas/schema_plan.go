@@ -60,7 +60,9 @@ target database to the local --to schema files and saved as a local plan
 file. The default format is the Atlas ` + "`.plan.hcl`" + ` shape (one plan block with
 from/to fingerprints and the migration SQL), so the saved file is readable by
 Atlas's own plan reader; an --output path ending in .json writes Ptah's
-native fingerprinted JSON plan (format version 1) instead. The from/to
+native fingerprinted JSON plan (format version 1) instead. With --include,
+Ptah selects objects on both sides and uses JSON by default. An explicit
+output path must end in .json to keep that selection. The from/to
 values in a ` + "`.plan.hcl`" + ` are Ptah's sha256 fingerprints — the official Atlas
 binary parses the file but verifies its own hashes, which have no local
 recipe.
@@ -216,14 +218,16 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	plan, err := atlasschema.PreparePlanFile(cmd.Context(), conn, atlasschema.PlanFileOptions{
-		Runtime:      runtime,
-		ProjectRoots: atlasRowFileRoots(cmd),
-		Name:         opts.name,
-		DevURL:       opts.devURL,
-		ToURLs:       opts.toURLs,
-		ToSources:    opts.toSources,
-		Exclude:      opts.exclude,
-		Policy:       policy,
+		Runtime:       runtime,
+		ProjectRoots:  atlasRowFileRoots(cmd),
+		Name:          opts.name,
+		DevURL:        opts.devURL,
+		ToURLs:        opts.toURLs,
+		ToSources:     opts.toSources,
+		Include:       opts.include,
+		IncludeSource: opts.includeSource,
+		Exclude:       opts.exclude,
+		Policy:        policy,
 
 		// Atlas-compatible surface; see internal/cli/atlas/schema_apply.go.
 		IgnoreUnknownHCLNames: true,
@@ -278,6 +282,10 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) error {
 	outputPath := strings.TrimSpace(opts.output)
 	outputMode := atlasSchemaPlanOutputModeFor(outputPath)
 	format := atlasSchemaPlanFormat(outputPath)
+	if outputPath == "" && len(plan.Include) > 0 {
+		// Only JSON can keep the selection for the target check.
+		format = atlasschema.PlanFormatJSON
+	}
 	if err := atlasschema.CheckPlanFormatSupported(plan, format); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -556,7 +564,7 @@ func rejectUnimplementedAtlasSchemaPlanFlags(
 		{"repo", "schema repositories require a hosted registry; Ptah plans are local files"},
 		{"lock-timeout", "Ptah does not implement database lock waiting yet"},
 	}
-	if !atlasSchemaPlanVerbsImplementingFormat[verb] {
+	if !atlasPlanWriters[verb] {
 		// `validate` and `lint` register --format because Atlas registers it
 		// there, and they report on a plan rather than producing one. Their
 		// payloads are a separate question from this one, and the refusal says
@@ -575,20 +583,20 @@ func rejectUnimplementedAtlasSchemaPlanFlags(
 	if len(transition.schemas) > 0 {
 		return fmt.Errorf("%s accepts --schema, but Ptah only supports local schema files for this command yet", verb)
 	}
-	if values, err := cmd.Flags().GetStringArray("include"); err == nil && len(values) > 0 {
+	if len(transition.include) > 0 && !atlasPlanWriters[verb] {
 		return fmt.Errorf("%s accepts --include, but Ptah only supports local schema files for this command yet", verb)
 	}
 	return nil
 }
 
-// atlasSchemaPlanVerbsImplementingFormat is the set of plan verbs whose
+// atlasPlanWriters is the set of plan verbs whose
 // --format renders something.
 //
 // It is the two that produce a plan document. `validate` and `lint` consume
 // one and report a verdict on it, which is a different payload with a
 // different shape, and shipping a plan-shaped document from a verb that
 // reports a verdict would be worse than refusing the flag.
-var atlasSchemaPlanVerbsImplementingFormat = map[string]bool{
+var atlasPlanWriters = map[string]bool{
 	atlasSchemaPlanVerb:    true,
 	atlasSchemaPlanNewVerb: true,
 }
@@ -631,6 +639,7 @@ func renderAtlasSchemaPlanFormat(format string, plan atlasschema.PlanFile) (stri
 		Dialect:       plan.Dialect,
 		From:          plan.FromFingerprint,
 		To:            plan.ToFingerprint,
+		Include:       plan.Include,
 		Exclude:       plan.Exclude,
 		Destructive:   plan.Destructive,
 		Statements:    changes,

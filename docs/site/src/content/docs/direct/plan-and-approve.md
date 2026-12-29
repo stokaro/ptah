@@ -221,6 +221,12 @@ rehearsal and the check after it compare with the names the plan was computed
 with, whatever dev database the apply names; see
 [PostgreSQL](../../databases/postgresql/).
 
+`ptah schema plan --include orders` selects the same objects as
+`ptah schema apply --include orders`. A selection that matches nothing on
+either side fails. The JSON plan records `include`. Applying it checks
+that selection, so changes to other tables do not make the plan stale.
+Omit `--include` and the environment's `include` when applying a saved plan.
+
 `--schemas`, or `schemas` in `ptah.yaml`, names the schemas to plan for, as it
 does for `ptah schema apply`, and takes precedence over the URL. `--schemas`
 outranks the file. The plan records the selection as `schemas`, and

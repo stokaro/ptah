@@ -34,6 +34,7 @@ const (
 	planSchemaFileFlag = "schema-file"
 	planDevURLFlag     = "dev-url"
 	planExcludeFlag    = "exclude"
+	planIncludeFlag    = "include"
 	planProtectedTable = "protected-table"
 	planNameFlag       = "name"
 	planOutputFlag     = "output"
@@ -48,6 +49,8 @@ type schemaPlanOptions struct {
 	schemaFiles     []string
 	devURL          string
 	schemas         string
+	include         []string
+	includeSource   string
 	exclude         []string
 	excludeSources  atlasfilter.ExcludeSources
 	protectedTables []string
@@ -86,7 +89,8 @@ document without saving it.
 --schemas, or schemas in ptah.yaml, selects the schemas both comparison sides
 see, as it does for "ptah schema apply", and the plan file records the
 selection: applying the plan reads the same schemas to verify the fingerprint,
-so a schema the plan never read cannot make it stale. --exclude subtracts from
+so a schema the plan never read cannot make it stale. --include selects objects
+on both sides and records the selection for verification. --exclude subtracts from
 the result, together with exclude in ptah.yaml or atlas.hcl, which the flag
 adds to and never replaces, and the plan file records both. An extension
 --ignore-extension or ignore_extensions in ptah.yaml names is neither created
@@ -120,6 +124,8 @@ environment variable.`,
 	flags.StringArrayVar(&opts.schemaFiles, planSchemaFileFlag, nil, "SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable)")
 	flags.StringVar(&opts.devURL, planDevURLFlag, "", "Dev database URL; must match the target dialect when set")
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
+	flags.StringArrayVar(&opts.include, planIncludeFlag, nil, "Schema objects to include in planning (Atlas-style selectors)")
+	dbcli.RefuseEmptyListEnv(flags, planIncludeFlag, dbcli.OmittedInclude)
 	flags.StringArrayVar(&opts.exclude, planExcludeFlag, nil, "Schema objects to exclude from planning (Atlas-style selectors)")
 	// The values are read by name in nativeDiffPolicy.
 	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
@@ -241,10 +247,6 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
-	// A plan file records no include filter, so the plan cannot honor the env's.
-	if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema plan"); err != nil {
-		return atlasschema.PlanEvidence{}, err
-	}
 	// Resolved as `schema apply` resolves it; the plan file records the
 	// result.
 	schemas, err := dbcli.EffectiveSchemas(cmd, opts.schemas, projectCfg.SchemasValue(), opts.dbURL)
@@ -262,6 +264,13 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	}
 	// The plan file records the result, so `schema apply --plan` runs under
 	// the selection the plan was computed with.
+	opts.include, opts.includeSource, err = dbcli.EffectiveInclude(cmd, planIncludeFlag, opts.include, projectCfg, owners.Selections())
+	if err != nil {
+		return atlasschema.PlanEvidence{}, err
+	}
+	if err := atlasfilter.ValidateIncludeSelectors(opts.include, owners.Selections()); err != nil {
+		return atlasschema.PlanEvidence{}, err
+	}
 	opts.exclude, opts.excludeSources, err = dbcli.EffectiveExclude(cmd, planExcludeFlag, opts.exclude, projectCfg, owners.Selections())
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
@@ -323,6 +332,8 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		Names:            dbcli.URLNames(cmd, planDBURLFlag, planDevURLFlag, opts.devURL),
 		ConnectTimeout:   connectTimeout,
 		Desired:          desired,
+		Include:          opts.include,
+		IncludeSource:    opts.includeSource,
 		Exclude:          opts.exclude,
 		ExcludeSources:   opts.excludeSources,
 		HistoryTables:    historyTables,

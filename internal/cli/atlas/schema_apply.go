@@ -1063,6 +1063,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			statements:          statements,
 			transactions:        plan.OwnerTransactions(),
 			desired:             desired,
+			include:             plan.Include,
 			exclude:             plan.Exclude,
 			placedSchema:        plan.PlacedSchema,
 			txMode:              txMode,
@@ -1125,6 +1126,7 @@ type rehearsePlanParams struct {
 	statements   []string
 	transactions [][]plangraph.Transaction
 	desired      *schemamodel.Database
+	include      []string
 	exclude      []string
 	// placedSchema is the plan's [atlasschema.PlanFile.PlacedSchema].
 	placedSchema string
@@ -1266,6 +1268,7 @@ func rehearseAtlasSchemaApplyPlan(
 		DevURL:              devURL,
 		TargetURL:           params.targetURL,
 		DesiredURLs:         params.desiredURLs,
+		Include:             params.include,
 		Exclude:             params.exclude,
 		PlacedSchema:        params.placedSchema,
 		TxMode:              params.txMode,
@@ -1306,7 +1309,7 @@ func validateAtlasSchemaApplyPlanOptions(cmd *cobra.Command, opts atlasSchemaApp
 		{atlasSchemaFlagName, "the plan file already fixes the planned schema objects"},
 		{"include", "the plan file already fixes the planned schema objects"},
 	}
-	// The plan file records no include filter, so the env's cannot limit it.
+	// The plan fixes its scope. The env cannot narrow a saved plan.
 	if opts.includeSource != "" {
 		return dbcli.RefuseInclude(opts.includeSource, "atlas schema apply --plan")
 	}

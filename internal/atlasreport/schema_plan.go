@@ -37,6 +37,8 @@ type SchemaPlan struct {
 	// same two values the plan file records.
 	From string
 	To   string
+	// Include lists the selected objects.
+	Include []string `json:",omitempty"`
 	// Exclude are the exclusion patterns the plan was computed with.
 	Exclude []string `json:",omitempty"`
 	// Destructive reports whether any statement was classified destructive.
@@ -76,6 +78,7 @@ type SchemaPlanOptions struct {
 	Dialect       string
 	From          string
 	To            string
+	Include       []string
 	Exclude       []string
 	Destructive   bool
 	Statements    []SchemaPlanChange
@@ -93,6 +96,7 @@ func NewSchemaPlan(opts SchemaPlanOptions) SchemaPlan {
 		Dialect:       opts.Dialect,
 		From:          opts.From,
 		To:            opts.To,
+		Include:       opts.Include,
 		Exclude:       opts.Exclude,
 		Destructive:   opts.Destructive,
 		Changes:       changes,

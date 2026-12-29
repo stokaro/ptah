@@ -117,15 +117,15 @@ func TestScopeInspectSchema_ScopesAPolicyWhole(t *testing.T) {
 	c.Assert(left.FeatureObjects.Len(), qt.Equals, 0)
 }
 
-// TestExcludeCurrentWithBindings_ScopesAPolicyWhole pins that the reread a
+// TestSelectPlanCurrent_ScopesAPolicyWhole pins that the reread a
 // saved plan is checked against subtracts its exclusions the way the plan was
 // computed, so a policy the plan left out is left out of the reread too.
-func TestExcludeCurrentWithBindings_ScopesAPolicyWhole(t *testing.T) {
+func TestSelectPlanCurrent_ScopesAPolicyWhole(t *testing.T) {
 	c := qt.New(t)
 	info := catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "dbo"}
 
-	left, err := excludeCurrentWithBindings(t.Context(), boundRead(), []string{"orders", "invoices"}, info, must.Must(builtin.New()))
-	split, splitErr := excludeCurrentWithBindings(t.Context(), boundRead(), []string{"orders"}, info, must.Must(builtin.New()))
+	left, err := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders", "invoices"}, info, must.Must(builtin.New()))
+	split, splitErr := selectPlanCurrent(t.Context(), boundRead(), nil, []string{"orders"}, info, must.Must(builtin.New()))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(left.FeatureObjects.Len(), qt.Equals, 0)

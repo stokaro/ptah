@@ -2012,6 +2012,11 @@ to its codec owner, version, and model definition. Missing codecs refuse fingerp
 with a different fingerprint format must be regenerated and reviewed before
 applying them.
 
+`schema plan` and `schema plan new` accept `--include`. They select the
+same objects as `schema apply` and keep that scope for verification.
+With a selection, the default is a JSON plan. Use a `.json` path for
+`--output` because Atlas HCL has no field for the selection.
+
 Positioned planner notes require JSON output. Notes retain their order beside
 SQL and native operations, including after the last operation. They do not
 count as statements or run during apply. The `.plan.hcl` format refuses them.

@@ -206,3 +206,26 @@ func TestSchemaApplyJSONRefusesAnExportedEdit(t *testing.T) {
 		Error:           &errorkind.Report{Message: refusal},
 	})
 }
+
+func TestSavedPlanVerifiesOnlyIncludedObjects(t *testing.T) {
+	c := qt.New(t)
+	url, schema := schemaJSONFixture(c)
+	file := filepath.Join(c.TempDir(), "selection.plan.json")
+	_, stderr, code := runRoot(c, "schema", "plan", "--db-url", url, "--schema-file", schema, "--include", "orders", "--output", file)
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	plan, err := atlasschema.ReadPlanFile(file)
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Include, qt.DeepEquals, []string{"orders"})
+	c.Assert(plan.SQL(), qt.Contains, `"orders"`)
+	c.Assert(plan.SQL(), qt.Not(qt.Contains), `"users"`)
+	_, stderr, code = runRoot(c, "schema", "apply", "--db-url", url, "--schema-file", schema, "--include", "users", "--auto-approve")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	_, stderr, code = runRoot(c, "schema", "apply", "--db-url", url, "--plan", file, "--auto-approve")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	_, stderr, code = runRoot(c, "schema", "apply", "--db-url", url, "--plan", file, "--dry-run")
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(stderr, qt.Contains, "stale")
+	_, stderr, code = runRoot(c, "schema", "plan", "--db-url", url, "--schema-file", schema, "--include", "missing", "--dry-run")
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(stderr, qt.Contains, "selection matched no objects")
+}

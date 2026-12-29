@@ -54,7 +54,8 @@ is to create the plan file.
 The plan file is written to --output when given, and to <name>` + atlasschema.PlanFileSuffixHCL + `
 in the working directory otherwise; a default-named plan file is never
 overwritten. An --output path ending in .json writes Ptah's native
-fingerprinted JSON plan instead of the Atlas ` + "`.plan.hcl`" + ` shape.
+fingerprinted JSON plan. With --include, use a .json path or omit --output
+for a default JSON path. Only an unfiltered plan can use the Atlas ` + "`.plan.hcl`" + ` shape.
 
 --edit, --name, --name-format and --format behave exactly as they do on
 ` + "`schema plan`" + `.

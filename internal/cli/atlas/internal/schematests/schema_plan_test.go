@@ -428,9 +428,9 @@ func TestSchemaPlanRejectsUnimplementedAtlasFlags(t *testing.T) {
 			want: `atlas schema plan accepts --schema, but Ptah only supports local schema files for this command yet`,
 		},
 		{
-			name: "include",
-			args: []string{"--include", "users"},
-			want: `atlas schema plan accepts --include, but Ptah only supports local schema files for this command yet`,
+			name: "include needs JSON",
+			args: []string{"--include", "u", "--output", "selection.plan.hcl"},
+			want: `the Atlas .*format has no field for include patterns.*`,
 		},
 	}
 

@@ -39,11 +39,13 @@ const (
 // TestAtlasSchemaPlanVerbFlagSetsMatchAtlas pins each verb's registered set
 // against that published list.
 type atlasSchemaPlanTransitionFlags struct {
-	fromURLs []string
-	toURLs   []string
-	devURL   string
-	exclude  []string
-	schemas  []string
+	fromURLs      []string
+	toURLs        []string
+	devURL        string
+	exclude       []string
+	include       []string
+	includeSource string
+	schemas       []string
 	// toSources is toURLs with the variable scope each one carries, filled only
 	// when the desired state came from the project's own schema sources. The
 	// plan verbs load local files directly instead of classifying, so this is
@@ -53,7 +55,7 @@ type atlasSchemaPlanTransitionFlags struct {
 	toSources []schemafile.Source
 	// format is the --format Go template. Every plan verb registers the flag,
 	// and rejectUnimplementedAtlasSchemaPlanFlags decides which of them acts on
-	// it; see atlasSchemaPlanVerbsImplementingFormat.
+	// it; see atlasPlanWriters.
 	format string
 	// excludeSources names the project file for the exclude selectors the
 	// env supplied; see [effectiveAtlasExclude].
@@ -87,6 +89,8 @@ func registerAtlasSchemaPlanTransitionFlags(flags *pflag.FlagSet, opts *atlasSch
 	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema state URL")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from planning")
+	flags.StringArrayVar(&opts.include, "include", nil, "Schema objects to include in planning")
+	dbcli.RefuseEmptyListEnv(flags, "include", dbcli.OmittedInclude)
 	registerAtlasSchemaFlag(flags, &opts.schemas, "Schemas to plan when database URLs are used", atlascompatpolicy.Full())
 	// Declared for CLI-surface parity and rejected loudly: see
 	// rejectUnimplementedAtlasSchemaPlanFlags. --auto-approve is one exception
@@ -96,7 +100,7 @@ func registerAtlasSchemaPlanTransitionFlags(flags *pflag.FlagSet, opts *atlasSch
 	flags.Bool("auto-approve", false, "Approve the plan without asking for confirmation")
 	flags.String("repo", "", "URL to the schema repository")
 	flags.StringVar(&opts.format, "format", "", "Atlas Go template output format")
-	flags.StringArray("include", nil, "Schema objects to include in planning")
+
 	flags.String("lock-timeout", "", "Timeout for acquiring the database lock")
 }
 
@@ -115,9 +119,12 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		return in, policy, err
 	}
 	if loaded {
-		// The plan verbs compare a state with a target and have no include
-		// filter to apply.
-		if err := dbcli.RefuseProjectInclude(projectCfg, verb); err != nil {
+		if atlasPlanWriters[verb] {
+			in.include, in.includeSource, err = effectiveAtlasInclude(cmd, in.include, projectCfg)
+			if err != nil {
+				return in, policy, err
+			}
+		} else if err := dbcli.RefuseProjectInclude(projectCfg, verb); err != nil {
 			return in, policy, err
 		}
 		databaseURL := projectCfg.StringValue(projectconfig.StringDatabaseURL)

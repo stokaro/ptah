@@ -587,7 +587,7 @@ func applySchema(
 		}
 	}
 	if strings.TrimSpace(opts.planPath) != "" {
-		// A plan file records no include filter, so the env's cannot limit it.
+		// A plan fixes its scope. The env cannot narrow a saved plan.
 		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema apply --"+applyPlanFlag); err != nil {
 			return "", err
 		}

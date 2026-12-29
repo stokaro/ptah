@@ -146,6 +146,7 @@ func verifyAtlasSchemaPlanFile(
 		format:     planFormat,
 		statements: statements,
 		desired:    desired,
+		include:    plan.Include,
 		exclude:    plan.Exclude,
 		// The replay answers "do these statements reach --to", not "do they
 		// apply under a particular transaction mode": Atlas registers no
