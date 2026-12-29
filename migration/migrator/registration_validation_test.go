@@ -37,7 +37,7 @@ func TestMigrateUp_ProviderVersions(t *testing.T) {
 		{"negative", migrator.NewRegisteredMigrationProvider(&migrator.Migration{Version: -5}), ".*migration version -5: versions start at 1"},
 		{"zero", migrator.NewRegisteredMigrationProvider(&migrator.Migration{}), ".*migration version 0: versions start at 1"},
 		{"unsorted", givenMigrations{{Version: 3}, first}, ".*migration version 1 follows 3.*"},
-		{"nil", migrator.NewRegisteredMigrationProvider(first, nil), ".*nil migration at position 1"},
+		{"nil", migrator.NewRegisteredMigrationProvider(first, nil), ".*migration provider entry 1 is nil"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
