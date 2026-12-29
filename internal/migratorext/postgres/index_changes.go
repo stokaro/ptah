@@ -121,11 +121,11 @@ func (indexGuard) Refresh(ctx context.Context, q migratorext.RowsQueryer, identi
 	if err := rows.Close(); err != nil {
 		return migratorext.IndexState{}, err
 	}
-	if observed {
-		state, err := indexState(ctx, q, ref)
-		if err != nil || state.RelationID == identity.RelationID {
-			return state, err
-		}
+	// When the OID disappears, look up the original name so the error
+	// can still tell the operator which non-index relation occupies it.
+	state, err := indexState(ctx, q, ref)
+	if err != nil || state.RelationID == identity.RelationID || (state.RelationExists && !isIndex(state)) {
+		return state, err
 	}
 	// A replacement may have the original name and a different definition.
 	// Never let its state stand in for the index the statement observed.

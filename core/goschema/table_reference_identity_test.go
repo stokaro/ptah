@@ -120,3 +120,24 @@ func TestQualifiedSchemaObjectNamesPreserveReferenceIdentity(t *testing.T) {
 	c.Assert(schemamodel.Sequence{Name: "tenant.data"}.QualifiedName(), qt.Equals, `"tenant.data"`)
 	c.Assert(schemamodel.Sequence{Schema: "tenant", Name: "data"}.QualifiedName(), qt.Equals, "tenant.data")
 }
+
+func TestParseSource_SequenceReferenceIdentity(t *testing.T) {
+	c := qt.New(t)
+	database, err := goschema.ParseSource(noOwners, "models.go", `package models
+
+//ptah:schema:sequence name="app.s"
+type Qualified struct{}
+
+//ptah:schema:sequence name="[app.s]"
+type Dotted struct{}
+
+//ptah:schema:sequence name="[a.b].[s.t]"
+type Both struct{}
+`)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(database.Sequences, qt.HasLen, 3)
+	c.Assert(database.Sequences[0].QualifiedName(), qt.Equals, "app.s")
+	c.Assert(database.Sequences[1].QualifiedName(), qt.Equals, `"app.s"`)
+	c.Assert(database.Sequences[2].QualifiedName(), qt.Equals, `"a.b"."s.t"`)
+}
