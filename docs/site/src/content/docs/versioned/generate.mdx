@@ -576,8 +576,11 @@ An explicit `--db-url` conflicts with `--replay`. Without `--replay`,
 `--dev-url` and `--dir-format` are invalid. Environment variables for
 flags outside the selected mode have no effect.
 
-`generate` writes Ptah migration pairs. It refuses to append them to an
-Atlas directory, including during replay. `--qualifier` prefixes every object
+`generate` can compare a schema against an Atlas directory with `--replay`.
+If the schemas match, it reports that no files were generated. If the plan
+needs files, `generate` refuses to append Ptah pairs to an Atlas directory.
+
+`--qualifier` prefixes every object
 in the generated statements with a custom schema qualifier for single-schema
 plans on dialects with schema-qualified names.
 

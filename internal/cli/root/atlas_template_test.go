@@ -60,10 +60,8 @@ CREATE TABLE dev_only (id INTEGER PRIMARY KEY);
 				return out
 			}
 			c.Assert(command("test", "--dir", "cases"), qt.Contains, "1 passed")
-			generate := []string{"migrations", "generate", "--replay", "--dev-url", "sqlite://replay.db", "--schema-file", "desired.sql", "--name", "delta",
-				"--migrations-dir", "history", "--dir-format", "atlas"}
-			_, err := runNative(append(generate, test.args...)...)
-			c.Assert(err, qt.ErrorMatches, "cannot write Ptah migration files into an Atlas directory")
+			out := command("generate", "--replay", "--dev-url", "sqlite://replay.db", "--schema-file", "desired.sql", "--name", "delta")
+			c.Assert(out, qt.Contains, "no migration files generated")
 			matches, err := filepath.Glob(filepath.Join("history", "*delta*"))
 			c.Assert(err, qt.IsNil)
 			c.Assert(matches, qt.HasLen, 0)
