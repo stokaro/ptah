@@ -192,58 +192,63 @@ env "dev" {
 // TestSchemaVerbsWithoutToRefuseARegistryStateWhereOnlyFilesAreRead names the
 // registry data source where a verb reads local schema files only, rather
 // than calling the env's source a local file it could not resolve.
-func TestSchemaVerbsWithoutToRefuseARegistryStateWhereOnlyFilesAreRead(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    []string
-		wantErr string
-	}{
-		{
-			name:    "schema plan",
-			args:    []string{"schema", "plan"},
-			wantErr: `.*does not support atlas\.hcl data\.remote_schema desired state yet; pass --to explicitly`,
-		},
-		{
-			name:    "schema test",
-			args:    []string{"schema", "test"},
-			wantErr: `atlas schema test does not support atlas\.hcl data\.remote_schema desired state yet; pass --url explicitly`,
-		},
-		{
-			name: "schema apply with a saved plan",
-			args: []string{"schema", "apply", "--plan", "file://plan.json", "--auto-approve"},
-			wantErr: `schema apply --plan does not support atlas\.hcl data\.remote_schema desired state yet; ` +
-				`pass --to explicitly`,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			t.Setenv(atlasregistry.NamespaceEnvVar, "registry.invalid/acme")
-			dir := t.TempDir()
-			config := filepath.Join(dir, "atlas.hcl")
-			c.Assert(os.WriteFile(config, []byte(`data "remote_schema" "app" {
+func TestSchemaVerbsReadRegistryEnvSource(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	t.Setenv(atlasregistry.PlainHTTP.Name(), "1")
+	host := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "prod", registryUsers())
+	t.Setenv(atlasregistry.NamespaceEnvVar, host+"/acme")
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`data "remote_schema" "app" {
   name = "app"
+  tag  = "prod"
 }
-
 env "dev" {
-  url = "`+atlasurl.SQLiteURLFromPath(filepath.Join(dir, "target.db"))+`"
-  dev = "sqlite://dev?mode=memory"
+  url = "sqlite://target.db"
+  dev = "sqlite://dev.db"
   src = data.remote_schema.app.url
 }
 `), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("users.test.hcl", []byte(`test "schema" "registry" {
+  exec {
+    sql = "SELECT count(id) FROM users"
+    output = "0"
+  }
+}`), 0o600), qt.IsNil)
+	plan := []string{"schema", "plan", "--env", "dev", "--output", "plan.json"}
+	check := []string{"schema", "test", "--env", "dev", "users.test.hcl"}
+	apply := []string{"schema", "apply", "--env", "dev", "--plan", "file://plan.json", "--auto-approve"}
+	out, err := atlastest.RunCompatCommand(t, plan...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	body, err := os.ReadFile("plan.json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(body), qt.Contains, "users")
+	out, err = atlastest.RunCompatCommand(t, check...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")
 
-			out, err := atlastest.RunCompatCommand(t,
-				append(test.args, "--config", "file://"+filepath.ToSlash(config), "--env", "dev")...)
-
-			c.Assert(err, qt.ErrorMatches, test.wantErr, qt.Commentf("%s", out))
-		})
+	// None of the commands may fall back to a file or a cached plan if the tag is missing.
+	missing := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "other", registryUsers())
+	t.Setenv(atlasregistry.NamespaceEnvVar, missing+"/acme")
+	for _, args := range [][]string{check, apply, plan} {
+		out, err := atlastest.RunCompatCommand(t, args...)
+		c.Assert(err, qt.ErrorMatches, `(?s).*acme/app:prod.*`, qt.Commentf("%v: %s", args, out))
 	}
+	c.Assert(atlastest.SqliteTableCount(c, "target.db", "users"), qt.Equals, 0)
+
+	// A resolved tag must still match the desired schema captured in the saved plan.
+	changed := registryUsers()
+	changed.Tables[0].Name = "accounts"
+	other := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "prod", changed)
+	t.Setenv(atlasregistry.NamespaceEnvVar, other+"/acme")
+	out, err = atlastest.RunCompatCommand(t, apply...)
+	c.Assert(err, qt.ErrorMatches, `(?s).*does not match the saved plan's desired fingerprint.*`, qt.Commentf("%s", out))
+	c.Assert(atlastest.SqliteTableCount(c, "target.db", "users"), qt.Equals, 0)
+	t.Setenv(atlasregistry.NamespaceEnvVar, host+"/acme")
+	out, err = atlastest.RunCompatCommand(t, apply...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(atlastest.SqliteTableCount(c, "target.db", "users"), qt.Equals, 1)
 }
 
-// TestSchemaTestWithoutURLReadsADatabaseEnvSource keeps the verb's one
-// non-file source: `schema test` reads a database URL `src` as its --url,
-// ahead of the refusal every other non-file state meets.
 func TestSchemaTestWithoutURLReadsADatabaseEnvSource(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
