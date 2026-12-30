@@ -9,6 +9,7 @@ import (
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/hcldiag"
 )
 
 var atlasLazyDataSourceTypes = map[string]struct{}{
@@ -46,6 +47,7 @@ const (
 
 type atlasEvaluator struct {
 	parser      *atlasParser
+	budget      hcldiag.LocalsBudget
 	localAttrs  hclsyntax.Attributes
 	localValues map[string]cty.Value
 	localState  map[string]atlasEvalState
@@ -230,7 +232,7 @@ func (e *atlasEvaluator) resolveExpressionDependencies(expr hclsyntax.Expression
 					return err
 				}
 			}
-		case "docker":
+		case "docker", "dev":
 			if key, ok := atlasDockerReference(traversal); ok {
 				if err := e.resolveDockerBlock(key); err != nil {
 					return err
@@ -323,6 +325,9 @@ func (e *atlasEvaluator) resolveLocal(name string) error {
 	value, diags := attr.Expr.Value(e.parser.ctx)
 	if diags.HasErrors() {
 		return e.parser.evaluationFailed(name, attr, diags)
+	}
+	if err := e.budget.Add(value, attr.NameRange); err != nil {
+		return err
 	}
 	e.localValues[name] = value
 	e.parser.ctx.Variables["local"] = cty.ObjectVal(e.localValues)

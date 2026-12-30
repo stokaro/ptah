@@ -104,6 +104,7 @@ func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 		{Name: "APP_READER", Inherit: true, PasswordState: catalog.RolePasswordAbsent},
 		{Name: "APP_SECRET", Inherit: true, PasswordState: catalog.RolePasswordPresent},
 	})
+	c.Assert(schema.RoleMemberships, qt.DeepEquals, []catalog.RoleMembership{{Role: "APP_READER", Member: "APP_SECRET", AdminOption: true}})
 	c.Assert(schema.Grants, qt.DeepEquals, []catalog.Grant{
 		{
 			Role: "APP_READER", Privilege: "SELECT", ObjectType: "TABLE",
@@ -129,6 +130,7 @@ func TestReadRolesInto_DescribesWhatAPrivilegedAccountSees(t *testing.T) {
 			Role: "APP_READER", Privilege: "EXECUTE", ObjectType: "TABLE",
 			ObjectName: "TT", GrantedBy: "APP",
 		},
+		{Role: "APP_READER", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "DOCS", GrantedBy: "APP", Column: "CHAPTER"},
 	})
 	c.Assert(schema.WideGrants, qt.DeepEquals, []catalog.WideGrant{
 		{Role: "APP_READER", Privilege: "SELECT", Grant: "SELECT ANY TABLE"},
@@ -351,10 +353,16 @@ func roleCatalogAnswerWith(query string, args []driver.NamedValue, roleErr, sysE
 			Columns: []string{"GRANTEE", "PRIVILEGE"},
 			Rows:    [][]driver.Value{{"APP_READER", "SELECT ANY TABLE"}, {"PUBLIC", "READ ANY TABLE"}},
 		}, sysErr
+	case strings.Contains(folded, "from dba_role_privs"):
+		return dbtest.QueryResult{Columns: []string{"GRANTED_ROLE", "GRANTEE", "ADMIN_OPTION"}, Rows: [][]driver.Value{{"APP_READER", "APP_SECRET", "YES"}}}, nil
 	case strings.Contains(folded, "from dba_roles"):
 		return roleRows(), roleErr
 	case strings.Contains(folded, "from all_tab_privs"):
-		return grantRowsAdmittedBy(query), nil
+		answer := grantRowsAdmittedBy(query)
+		if strings.Contains(folded, "from all_col_privs") && len(args) == 2 && args[1].Value == "APP" {
+			answer.Rows = append(answer.Rows, []driver.Value{"APP_READER", "UPDATE", "DOCS", "NO", "TABLE", "APP", "CHAPTER"})
+		}
+		return answer, nil
 	}
 	return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 }
@@ -378,15 +386,15 @@ func roleRows() dbtest.QueryResult {
 // one on a type it does not, in the order the query sorts them.
 func grantRows() dbtest.QueryResult {
 	return dbtest.QueryResult{
-		Columns: []string{"GRANTEE", "PRIVILEGE", "TABLE_NAME", "GRANTABLE", "TYPE", "GRANTOR"},
+		Columns: []string{"GRANTEE", "PRIVILEGE", "TABLE_NAME", "GRANTABLE", "TYPE", "GRANTOR", "COLUMN_NAME"},
 		Rows: [][]driver.Value{
-			{"APP_READER", "SELECT", "DOCS", "NO", "TABLE", "APP"},
-			{"APP_READER", "EXECUTE", "PK", "NO", "PACKAGE", "APP"},
-			{"APP_READER", "EXECUTE", "TALLY", "NO", "FUNCTION", "APP"},
-			{"APP_READER", "SELECT", "TITLES", "NO", "VIEW", "APP"},
-			{"APP_READER", "EXECUTE", "TOUCH", "NO", "PROCEDURE", "APP"},
-			{"APP_READER", "EXECUTE", "TT", "NO", "TYPE", "APP"},
-			{"APP_READER", "READ", "LOGS", "NO", "DIRECTORY", "APP"},
+			{"APP_READER", "SELECT", "DOCS", "NO", "TABLE", "APP", nil},
+			{"APP_READER", "EXECUTE", "PK", "NO", "PACKAGE", "APP", nil},
+			{"APP_READER", "EXECUTE", "TALLY", "NO", "FUNCTION", "APP", nil},
+			{"APP_READER", "SELECT", "TITLES", "NO", "VIEW", "APP", nil},
+			{"APP_READER", "EXECUTE", "TOUCH", "NO", "PROCEDURE", "APP", nil},
+			{"APP_READER", "EXECUTE", "TT", "NO", "TYPE", "APP", nil},
+			{"APP_READER", "READ", "LOGS", "NO", "DIRECTORY", "APP", nil},
 		},
 	}
 }

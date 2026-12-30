@@ -505,7 +505,7 @@ func TestPrepareSourceOptions_FailurePath_AnEngineTheRunDoesNotServe(t *testing.
 		{"a dev URL", "", "nosuch://host/dev", `unsupported --dev-url dialect "nosuch://host/dev"`},
 		{"a dialect the bundled runtime does not serve", "duckdb", "", `invalid --dialect value "duckdb": expected .*`},
 		{"a dialect", "nosuch", "", `invalid --dialect value "nosuch": expected .*`},
-		{"a built-in dialect lint does not analyze", "oracle", "", `invalid --dialect value "oracle": expected .*`},
+		{"an unregistered dialect", "otherdb", "", `invalid --dialect value "otherdb": expected .*`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)

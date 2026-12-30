@@ -33,6 +33,12 @@ import (
 // fingerprint it already had. [Database.NotDescribed] and [Field.APIExpose]
 // spell out the reasoning.
 type Database struct {
+	// FullTextCatalogs are SQL Server full-text containers.
+	FullTextCatalogs []schemaext.FullTextCatalog `json:",omitempty"`
+	// FullTextIndexes are keyed by the qualified table name.
+	FullTextIndexes []schemaext.FullTextIndex `json:",omitempty"`
+	// DefinedTypes holds scalar aliases and table types.
+	DefinedTypes []schemaext.SQLServerType `json:",omitempty"`
 	// ReferenceKeys retains the key declarations available to foreign keys
 	// before an exclusion. Validation can consult them, but rendering and
 	// comparison see only the selected keys. Nil uses the selected keys alone.
@@ -43,14 +49,16 @@ type Database struct {
 	// FeatureCoverage records the model definitions and scopes this source actually describes.
 	FeatureCoverage schemaext.Coverage `json:"feature_coverage,omitzero"`
 	// Facets carries typed settings owned by feature providers.
-	Facets                     schemaext.Facets `json:"facets,omitzero"`
-	Schemas                    []Schema
-	Tables                     []Table
-	Fields                     []Field
-	Indexes                    []Index
-	Constraints                []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
-	Enums                      []Enum
-	EmbeddedFields             []EmbeddedField
+	Facets         schemaext.Facets `json:"facets,omitzero"`
+	Schemas        []Schema
+	Tables         []Table
+	Fields         []Field
+	Indexes        []Index
+	Constraints    []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
+	Enums          []Enum
+	EmbeddedFields []EmbeddedField
+	// Dictionaries are lookup objects populated from a source relation.
+	Dictionaries               []schemaext.Dictionary         `json:",omitempty"`
 	Functions                  []Function                     // PostgreSQL custom functions
 	Sequences                  []Sequence                     // PostgreSQL standalone sequences (CREATE SEQUENCE)
 	Views                      []View                         // Database views
@@ -754,6 +762,12 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 //	    RoleID int64
 //	}
 type Table struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:",omitempty"`
+	// Projections lists the stored queries declared on this table.
+	Projections []schemaext.TableProjection `json:",omitempty"`
+	// ProjectionsStated distinguishes an explicitly empty set from no declaration.
+	ProjectionsStated bool `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Unique key that joins this table to Field.StructName and EmbeddedField.StructName.
@@ -1766,6 +1780,10 @@ type Role struct {
 	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
 	ValidUntil string `json:"valid_until,omitempty"`
 
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool `json:",omitempty"`
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets      schemaext.Facets `json:"facets,omitzero"`
 	StructName  string           // Name of the Go struct this role is associated with
@@ -2096,6 +2114,11 @@ func (g Grant) ByColumn() []Grant {
 // The key column(s) form each row's logical identity and are consumed by the
 // (later) data-diff phase to match a desired row against an existing one.
 type ManagedData struct {
+	// Mode selects INSERT, UPSERT, or SYNC. An empty value selects the
+	// full comparison used for external files.
+	Mode string `json:",omitempty"`
+	// MaxRows bounds both the live and desired sets. Zero means unbounded.
+	MaxRows    int      `json:",omitempty"`
 	StructName string   // Name of the Go struct this data annotation is associated with
 	Table      string   // Target table the rows belong to
 	Schema     string   // Database schema the table belongs to; empty targets the connection's default schema

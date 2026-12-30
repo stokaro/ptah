@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/pgroleaccess"
@@ -32,6 +33,17 @@ import (
 )
 
 func (p *parser) parseFunction(block *hclsyntax.Block) error {
+	if chlambda.Enabled(p.dialect) {
+		if len(block.Labels) != 1 || len(block.Body.Blocks) != 0 || len(block.Body.Attributes) != 1 || block.Body.Attributes["as"] == nil {
+			return p.blockError(block, "ClickHouse function requires one name and only the as attribute")
+		}
+		name, body := block.Labels[0], p.optionalString(block.Body.Attributes["as"])
+		if err := chlambda.Validate(name, body); err != nil {
+			return p.blockError(block, "%v", err)
+		}
+		p.db.Functions = append(p.db.Functions, schemamodel.Function{Name: name, Body: body})
+		return nil
+	}
 	return p.parseRoutine(block, routineBlockFunction, "")
 }
 
@@ -747,6 +759,9 @@ func (p *parser) parseTriggerEvent(block *hclsyntax.Block) (triggerEventSpec, er
 }
 
 func (p *parser) parseRole(block *hclsyntax.Block) error {
+	if block.Type == "user" && p.databaseUsers() {
+		return p.parseDatabaseUser(block)
+	}
 	if block.Type == "user" && !p.postgresTypeNames() {
 		return p.blockError(block, "user requires a PostgreSQL target")
 	}
@@ -1201,7 +1216,7 @@ func (p *parser) parseManagedData(block *hclsyntax.Block) error {
 	if err := p.rejectUnsupportedAttrs(block, map[string]bool{
 		"table": true,
 		"keys":  true,
-		"file":  true,
+		"file":  true, "rows": true, "mode": true, "max_rows": true,
 	}, "data"); err != nil {
 		return err
 	}
@@ -1240,23 +1255,22 @@ func (p *parser) parseManagedDataBody(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) == 0 {
-		return p.blockError(block, "data requires keys")
+	if block.Body.Attributes["keys"] != nil && len(keys) == 0 {
+		return p.blockError(block, "data requires keys to have at least one column")
 	}
 	file, err := p.stringAttr(block, "file", "data")
 	if err != nil {
 		return err
 	}
-	if file == "" {
-		return p.blockError(block, "data requires file")
+	declaration := schemamodel.ManagedData{
+		Table:  tableRef.Name,
+		Schema: tableRef.Schema,
+		Keys:   keys, File: file, SourceDir: p.sourceDir,
 	}
-	p.db.ManagedData = append(p.db.ManagedData, schemamodel.ManagedData{
-		Table:     tableRef.Name,
-		Schema:    tableRef.Schema,
-		Keys:      keys,
-		File:      file,
-		SourceDir: p.sourceDir,
-	})
+	if err := p.readDataValues(block, &declaration); err != nil {
+		return err
+	}
+	p.db.ManagedData = append(p.db.ManagedData, declaration)
 	return nil
 }
 

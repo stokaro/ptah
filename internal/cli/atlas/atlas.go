@@ -439,6 +439,7 @@ func newAtlasSchemaCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		cmd.AddCommand(newAtlasSchemaPlanCommand())
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaTestVerb()))
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaValidateVerb()))
+		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaLintVerb()))
 		cmd.AddCommand(newAtlasSchemaStatsCommand())
 		cmd.AddCommand(newAtlasSchemaPushCommand())
 	}
@@ -1845,7 +1846,7 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 		if err := requireAtlasVerbDirScheme(cmd, group, verb, project); err != nil {
 			return nil, nil, err
 		}
-		verbFlags, err := atlasEnvAwareSourceFlags(group, verb, project)
+		verbFlags, err := atlasEnvAwareSourceFlags(group, verb, &project)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1863,6 +1864,12 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 			// The adapter resolved the directory. Only its SQL template
 			// environment still needs to reach the native replay.
 			mapped = append(mapped, "--atlas-env="+project.project.EnvName)
+		}
+		if verb.use == "test" {
+			nativeTail, err = project.configuredTests(group, nativeTail)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		mapped = append(mapped, nativeTail...)
 		if verb.finishNativeArgs != nil {
@@ -2357,15 +2364,13 @@ func logFormatWritesReportDirectly(args []string) bool {
 // --config names without --env is loaded with no environment in it, so it is
 // such a run too, as it is for --to.
 func atlasEnvAwareSourceFlags(
-	group string,
-	verb atlasVerb,
-	project atlasVerbArgs,
+	group string, verb atlasVerb, project *atlasVerbArgs,
 ) ([]atlasargs.Flag, error) {
 	sourceFlag, mapper := "", atlasSchemaTestSourceValueWithEnv
 	switch verb.use {
 	case "test":
 		sourceFlag = "url"
-	case "validate":
+	case "validate", "lint":
 		sourceFlag, mapper = "schema-file", atlasSchemaValidateSourceValueWithEnv
 	}
 	if group != "schema" || sourceFlag == "" || !project.projectLoaded || project.projectFlags.envName == "" {
@@ -2380,6 +2385,9 @@ func atlasEnvAwareSourceFlags(
 		Config:   project.project.Config,
 		BaseDir:  baseDir,
 		Programs: execpolicy.From(project.context),
+	}
+	if verb.use == "test" {
+		project.context = schema.WithTestProjectEnv(project.context, projectEnv)
 	}
 	out := slices.Clone(verb.flags)
 	for i := range out {
@@ -2462,6 +2470,10 @@ func atlasSchemaTestSourceValueWithEnv(
 		// Raw, not Path: expandEnv already resolved the value against the
 		// project's base directory, and the existing mapper is what decides
 		// which kinds this verb reads.
+		switch set.Kind {
+		case atlassource.KindExternalSchema, atlassource.KindCompositeSchema, atlassource.KindRemoteSchema:
+			return trimmed, nil
+		}
 		return atlasSchemaTestSourceValue(set.Sources[0].Raw)
 	}
 }

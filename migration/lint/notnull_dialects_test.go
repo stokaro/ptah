@@ -199,3 +199,30 @@ func TestMemberListDoubleQuotes(t *testing.T) {
 		})
 	}
 }
+
+func TestModifyColumnAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		sql  string
+		want int
+	}{
+		{"MODIFY (total NOT NULL)", 1},
+		{"MODIFY total NUMBER(9,2) NOT NULL", 1},
+		{"MODIFY (id NUMBER(10), total CONSTRAINT nn NOT NULL)", 1},
+		{"MODIFY (id NOT NULL, total NUMBER)", 0},
+		{"MODIFY (total CHECK(total IS NOT NULL))", 0},
+		{"MODIFY (total NULL)", 0},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeNotNull(c, "oracle", "ALTER TABLE orders "+tc.sql+";", notNullColumn("total", "NUMBER", false), notNullColumn("id", "NUMBER", true))
+			c.Assert(findingsFor(analysis.Findings(), "data-dependent/set-not-null"), qt.HasLen, tc.want)
+		})
+	}
+}
+
+func TestModifyColumnNeedsTheOracleBaseline(t *testing.T) {
+	c := qt.New(t)
+	analysis := analyzeNotNull(c, "oracle", "ALTER TABLE orders MODIFY (total NOT NULL);")
+	c.Assert(analysis.UnmetInputs(), qt.IsNotNil)
+	c.Assert(rulesOf(analysis.Findings()), qt.Not(qt.Contains), "data-dependent/set-not-null")
+}

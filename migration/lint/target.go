@@ -120,12 +120,8 @@ func effectiveTarget(opts Options) (Target, error) {
 	if opts.Target.Named() || opts.Target.Capabilities.Len() > 0 {
 		return opts.Target, nil
 	}
-	// A run may analyze against a dialect this linter has no rules for. The
-	// apply-time gate does, on Oracle, and that is not an error there: the
-	// dialect-independent rules still run and still refuse a destructive
-	// change. So the default is resolved where there is a ladder and left
-	// unresolved where there is none, rather than refusing a run that asked
-	// for no version at all.
+	// A provider target can lack a built-in release ladder. Its independent
+	// rules still apply when the user requested no version.
 	if _, ok := lintdialect.Canonical(opts.Dialect); !ok {
 		return Target{Dialect: opts.Dialect}, nil
 	}
@@ -144,10 +140,7 @@ func effectiveTarget(opts Options) (Target, error) {
 // because Ptah has not measured that release would turn a note into an outage
 // in somebody's pipeline.
 func TargetFromServer(dialect, version string, capabilities capability.Capabilities, note string) Target {
-	// Canonicalized where it can be and passed through where it cannot. A
-	// server may name an engine this linter has no rules for -- Oracle is the
-	// one -- and blanking the name there would say the target is unknown when
-	// it is known and unanalyzed.
+	// A live target keeps its name even when it comes from a provider.
 	if canonical, ok := lintdialect.Canonical(dialect); ok {
 		dialect = canonical
 	}

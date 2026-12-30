@@ -41,12 +41,14 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/planner/columnchange"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlident"
 )
 
 // Planner implements the migration planner interface for ClickHouse.
@@ -137,8 +139,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff); err != nil {
-		return nil, err
+	if diff == nil {
+		return nil, ptaherr.ErrInvalidSchemaDiff
+	}
+	if len(diff.SchemasModified) > 0 {
+		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
 	}
 	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
 		return nil, err
@@ -159,6 +164,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	var result []ast.Node
+	for _, database := range diff.SchemasAdded {
+		if database.Charset != "" || database.Collate != "" {
+			return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+		}
+		result = append(result, schemaprecondition.Node(database.Name, diff.SchemasAdded, diff.EffectiveIdentifierSemantics(platform.ClickHouse)))
+	}
 
 	// The identity check alone. Nothing is resolved: an addition carries its
 	// own declaration (stokaro/ptah#2315).
@@ -181,9 +192,14 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	handovers := p.planNameHandovers(diff)
 	result = reportUnsupportedObjectsBeforeTables(result, diff)
+	result = reportFunctions(result, diff, true)
 	result = append(result, handovers.beforeTables...)
 	result = p.addNewTables(result, diff)
-	before := result
+	projectionDrops, projectionAdds, err := planProjections(diff, rebuilds)
+	if err != nil {
+		return nil, err
+	}
+	before := append(result, projectionDrops...)
 	checks := p.planCheckChanges(ctx, diff, rebuilds)
 	altered, err := p.modifyExistingTables(nil, diff, rebuilds)
 	if err != nil {
@@ -205,7 +221,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	indexes = p.removeIndexes(indexes, diff, rebuilds)
 	last := p.removeTables(nil, diff, handovers)
 
-	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: after, indexes: indexes, last: last})
+	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: slices.Concat(projectionAdds, after), indexes: indexes, last: last})
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +231,19 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		// names.
 		guards.Settle(nodes, guards.Options{HarmlessOwner: func(ast.Node) bool { return true }})
 	}
-	return nodes, nil
+	for _, routine := range diff.FunctionsRemoved {
+		if strings.Contains(routine.Body, "->") {
+			nodes = append(nodes, ast.NewRawSQL("DROP FUNCTION IF EXISTS "+sqlident.Quote(platform.ClickHouse, routine.Name)))
+		}
+	}
+	nodes, err = chdictionary.Arrange(nodes, diff.Dictionaries)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range diff.SchemasRemoved {
+		nodes = append(nodes, ast.NewRawSQL("DROP DATABASE "+sqlident.Quote(platform.ClickHouse, name)))
+	}
+	return materializeIndexes(ctx, diff, nodes), nil
 }
 
 // addNewTables emits CREATE TABLE for every declared table the diff creates.

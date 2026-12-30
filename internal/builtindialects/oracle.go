@@ -184,10 +184,10 @@ END;`,
 		// order, and the listing carries the revision tables the reader hides.
 		Cleanup: descriptor.Cleanup{WriterListing: true},
 
-		// Lint: what migration lint reads. Lint has no Oracle rule and no
-		// Oracle parser, so a run that names Oracle is refused rather than run
-		// clean against a grammar nothing parsed (stokaro/ptah#1875).
-		Lint: descriptor.Lint{},
+		Lint: descriptor.Lint{
+			Analyzed: true, ModifyAttributes: true,
+			NotNullConsequence: "a row holding NULL prevents the change",
+		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.
 		Names: descriptor.Names{Lookup: "ascii_case_insensitive"},
@@ -428,11 +428,10 @@ END;`,
 			},
 		},
 
-		// Clean checks: what internal/migrateclean reads. A dev database is
-		// checked although no run resets an Oracle one: the replay's lock and
-		// the rehearsal's identity check both refuse it first. The check
-		// keeps a path that reaches the reset without them from emptying one.
-		CleanCheck: descriptor.CleanCheck{Dev: true, Tables: oracleCleanTables},
+		// A service alias can reach the same PDB. Identify the container and
+		// connected account on the server. Refuse an altered current schema.
+		DevRealm:   descriptor.DevRealm{Identity: "query", AccountSchema: true, Query: OracleAccountIdentity},
+		CleanCheck: descriptor.CleanCheck{Dev: true, ResetListing: true},
 
 		// Migrations: the engine's reading takes no part in deciding the
 		// directives of a migration file whose dialect is unknown. The shared
@@ -696,3 +695,10 @@ func oracleAllPrivileges() descriptor.AllPrivileges {
 		RoutinesByName: true,
 	}
 }
+
+// OracleAccountIdentity names the account whose USER_OBJECTS a reset reads.
+// A session that writes elsewhere cannot use that reset.
+const OracleAccountIdentity = `SELECT CASE WHEN SYS_CONTEXT('USERENV','CURRENT_SCHEMA') = USER
+ AND SYS_CONTEXT('USERENV','SESSION_USER') = USER THEN
+ SYS_CONTEXT('USERENV','DB_UNIQUE_NAME') || ':' || SYS_CONTEXT('USERENV','CON_ID') || ':' || USER
+ END FROM dual`

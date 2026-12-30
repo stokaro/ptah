@@ -102,10 +102,11 @@ What holds it to reading is decided before any query is sent, and then
 enforced again while it runs:
 
 - The assertion is a single `SELECT`, proved from its text.
-- It names nothing outside the database it is sent to: `dblink`,
-  `postgres_fdw`, `INTO OUTFILE`, `LOAD_FILE`, `pg_read_file`, `xp_cmdshell`
-  and the rest of that set. No transaction can undo those, because what they
-  touch is not in it. This applies in join conditions too.
+- Ptah rejects known external reads such as `dblink`, `LOAD_FILE` and
+  `pg_read_file`. The check covers join conditions too. It rejects Oracle
+  database links and SQL Server linked servers, including four-part
+  names. SQL Server assertions and replay share the list of functions
+  that read host files, audit logs and traces.
 - PostgreSQL checks cannot consume logical replication slots, write standby
   snapshots or inspect server files. A read that peeks at a slot can run.
   ClickHouse checks and replay share the list of external table functions,

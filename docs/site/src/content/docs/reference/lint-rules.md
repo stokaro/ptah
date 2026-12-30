@@ -531,6 +531,11 @@ place does not match a name in another:
 - `USE` on SQL Server or CockroachDB also moves a name with a schema:
   `dbo.users` before it and behind it are two tables. That holds for a `USE` of the
   database the session is already in, because a file does not say which one that is.
+- `security/dynamic-sql-from-value` checks the format string itself in
+  PL/pgSQL. A computed pattern or a raw conversion such as `%1$s` can
+  insert SQL. Use a constant pattern with `%I` for names and `%L` for
+  literals, or pass values with `USING`. The rule also reads MariaDB
+  `EXECUTE IMMEDIATE` and qualified SQL Server `sp_executesql` calls.
 - `EXEC other.sys.sp_executesql N'...'` runs its text in the database `other`, as if
   behind `USE other`. `EXEC other.sys.sp_rename` renames no table of the session's
   database, and behind it the file counts no table as its own. With the name of a
@@ -772,7 +777,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 </div>
 
-### mysql, mariadb, clickhouse, sqlserver, spanner
+### mysql, mariadb, clickhouse, sqlserver, oracle, spanner
 
 <div class="ptah-wide-table">
 
@@ -843,7 +848,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 </div>
 
-### postgres, mysql, mariadb, clickhouse, sqlite, sqlserver, cockroachdb, yugabytedb
+### postgres, mysql, mariadb, clickhouse, sqlite, sqlserver, cockroachdb, yugabytedb, oracle
 
 <div class="ptah-wide-table">
 
@@ -921,7 +926,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 ### What the rules for every dialect do on YDB
 
-A YDB run reads migrations as YQL. Every rule with no dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement it reads does not exist in YQL, a YDB-specific rule replaces it, its subject is read by the provider rather than Ptah, or it needs a dev database, and a run without `--dev-url` names it as unmet.
+A YDB run reads migrations as YQL. The rules under [ydb](#ydb) apply to YDB alone. The table below covers rules with no dialect restriction. Some apply directly, some read statements YQL lacks, and some have a YDB-specific replacement. The provider checks some statements itself. A run without `--dev-url` lists rules that need a dev database as unmet.
 
 | Rule | On YDB | What it rests on |
 | --- | --- | --- |
@@ -1057,7 +1062,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | `integrity/drop-primary-key` | `CD103` | all |
 | `data-dependent/implicit-fill` | `MY101` | mysql, mariadb |
 | `data-dependent/add-not-null-column` | `MF103` | all |
-| `data-dependent/set-not-null` | `MF104` | mysql, mariadb, clickhouse, sqlserver, spanner |
+| `data-dependent/set-not-null` | `MF104` | mysql, mariadb, clickhouse, sqlserver, oracle, spanner |
 | `rollout/rename` | `BC101` | all |
 | `data-dependent/add-unique-index` | `MF101` | all |
 | `data-dependent/rebuild-index-as-unique` | `MF102` | all |
@@ -1068,7 +1073,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | `naming/foreign-key-name` | `NM105` | all |
 | `naming/check-name` | `NM106` | all |
 | `security/dynamic-sql-from-value` | `SA101` | all |
-| `transaction/explicit-transaction` | `TX201` | postgres, mysql, mariadb, clickhouse, sqlite, sqlserver, cockroachdb, yugabytedb |
+| `transaction/explicit-transaction` | `TX201` | postgres, mysql, mariadb, clickhouse, sqlite, sqlserver, cockroachdb, yugabytedb, oracle |
 | `rollout/drop-table` | `BC103` | all |
 | `rollout/drop-column` | `BC104` | all |
 | `side-effect/inline-reference` | `MY102` | mysql, mariadb |

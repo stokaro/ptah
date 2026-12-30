@@ -63,8 +63,9 @@ func CreateTablePrefix(target string, _ capability.Capabilities, _ string, facet
 }
 
 // PrepareTableFacets validates persistence and keeps only settings the target
-// renders. PostgreSQL retains the facet. Other targets omit it; YDB refuses a
-// true declaration. An explicit false is a default, not a lost setting.
+// renders. A target with a persistence policy retains or omits the facet
+// according to that policy. A target without a policy refuses every setting,
+// including an explicit false.
 func PrepareTableFacets(target string, facets schemaext.Facets) (schemaext.Facets, error) {
 	if err := preparePartitionMember(target, facets); err != nil {
 		return schemaext.Facets{}, err

@@ -1,8 +1,6 @@
-// Package chschema owns the ClickHouse models in their desired and observed
-// representations: the storage settings of tables and data-skipping indexes,
-// the refresh schedule of a materialized view and the coverage of its storage,
-// and row policies as feature objects of their own. It contains no provider
-// selection, database access, or DDL.
+// Package chschema owns the desired and observed ClickHouse models for
+// table and index settings, column codecs and TTLs, view storage, refresh
+// schedules, view security, row policies, disk resources and workloads.
 package chschema
 
 import (

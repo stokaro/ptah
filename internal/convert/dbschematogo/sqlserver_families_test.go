@@ -94,19 +94,23 @@ func readSliceFields() []string {
 
 // convertedFamilies maps each read family to the IR field it becomes.
 var convertedFamilies = map[string]string{
-	"Schemas":     "Schemas",
-	"Tables":      "Tables",
-	"Enums":       "Enums",
-	"Indexes":     "Indexes",
-	"Constraints": "Constraints",
-	"Functions":   "Functions",
-	"Sequences":   "Sequences",
-	"Views":       "Views",
-	"MatViews":    "MaterializedViews",
-	"Triggers":    "Triggers",
-	"RLSPolicies": "RLSPolicies",
-	"Roles":       "Roles",
-	"Grants":      "Grants",
+	"Schemas":          "Schemas",
+	"Tables":           "Tables",
+	"FullTextCatalogs": "FullTextCatalogs",
+	"FullTextIndexes":  "FullTextIndexes",
+	"DefinedTypes":     "DefinedTypes",
+	"Dictionaries":     "Dictionaries",
+	"Enums":            "Enums",
+	"Indexes":          "Indexes",
+	"Constraints":      "Constraints",
+	"Functions":        "Functions",
+	"Sequences":        "Sequences",
+	"Views":            "Views",
+	"MatViews":         "MaterializedViews",
+	"Triggers":         "Triggers",
+	"RLSPolicies":      "RLSPolicies",
+	"Roles":            "Roles",
+	"Grants":           "Grants",
 }
 
 // unconvertedFamilies are the read families that deliberately do not become

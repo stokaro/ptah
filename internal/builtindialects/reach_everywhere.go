@@ -215,7 +215,7 @@ func postgresEverywhere() []descriptor.ReachConstruct {
 // procedures that run a shell or list the host's directories, linked
 // servers, and the functions that query another server or data source.
 func sqlServerEverywhere() []descriptor.ReachConstruct {
-	return []descriptor.ReachConstruct{
+	rules := []descriptor.ReachConstruct{
 		{
 			Construct:  "BULK INSERT",
 			Reach:      "reads a file on the database server host",
@@ -251,5 +251,23 @@ func sqlServerEverywhere() []descriptor.ReachConstruct {
 			Reach:     "reads from another data source reached over the network",
 			Calls:     []string{"OPENDATASOURCE"},
 		},
+	}
+	for _, file := range SQLServerFileReaders() {
+		rules = append(rules, descriptor.ReachConstruct{Construct: file.Name, Reach: file.Reason, Calls: []string{file.Name}})
+	}
+	return rules
+}
+
+// SQLServerFileReaders supplies both assertion scanning and replay. A
+// file reader refused on one path must have the same scope on the other.
+func SQLServerFileReaders() []struct{ Name, Reason string } {
+	return []struct{ Name, Reason string }{
+		{Name: "DM_OS_ENUMERATE_FILESYSTEM", Reason: "lists the server's file system"},
+		{Name: "DM_OS_FILE_EXISTS", Reason: "tells whether a path exists on the server"},
+		{Name: "FN_GET_AUDIT_FILE", Reason: "reads audit files on the server"},
+		{Name: "FN_GET_AUDIT_FILE_V2", Reason: "reads audit files on the server"},
+		{Name: "FN_XE_FILE_TARGET_READ_FILE", Reason: "reads extended event files on the server"},
+		{Name: "FN_TRACE_GETTABLE", Reason: "reads trace files on the server"},
+		{Name: "FN_DUMP_DBLOG", Reason: "reads a backup file on the server"},
 	}
 }

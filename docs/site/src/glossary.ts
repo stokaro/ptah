@@ -58,7 +58,7 @@ export const glossary: Record<string, GlossaryEntry> = {
     group: 'support',
     learnMore: 'databases/support-policy',
     definition:
-      'A release line the capability probe runs against on every pull request, so its preset is checked by a server rather than by a paragraph.',
+      'A supported release line Ptah tests in CI through a capability probe, an integration job or the built-in SQLite engine. Probes run on pushes to master, nightly and on request in pull requests.',
     source: 'internal/capabilityprobe/cells.go',
   },
   'best-effort': {

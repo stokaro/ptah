@@ -351,11 +351,10 @@ func URLScope(rawURL string) (scope string, limited bool) {
 		// `database` parameter and its socket in the path, so a reader of the
 		// path answered "limited to the socket file". A URL that does not parse
 		// limits nothing here; connecting to it fails before anything is reset.
-		parsed, err := atlasurl.ParseMySQLURL(rawURL)
+		named, err := DatabaseName(rawURL)
 		if err != nil {
 			return "", false
 		}
-		named := parsed.Database()
 		return named, named != ""
 	default:
 		return "", false

@@ -41,6 +41,13 @@ func TestDescriptors_EverywhereAgreesWithTheRulesItReplaces(t *testing.T) {
 		platform.SQLServer: {
 			"BULK INSERT", "xp_cmdshell", "xp_dirtree", "sp_addlinkedserver", "OPENQUERY", "OPENROWSET",
 			"OPENDATASOURCE",
+			"DM_OS_ENUMERATE_FILESYSTEM",
+			"DM_OS_FILE_EXISTS",
+			"FN_GET_AUDIT_FILE",
+			"FN_GET_AUDIT_FILE_V2",
+			"FN_XE_FILE_TARGET_READ_FILE",
+			"FN_TRACE_GETTABLE",
+			"FN_DUMP_DBLOG",
 		},
 		platform.Oracle: nil,
 	}

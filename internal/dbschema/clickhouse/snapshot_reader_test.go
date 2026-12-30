@@ -201,13 +201,13 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 			name:    "a dictionary and a table that reads it",
 			handler: dictionaryObjectsQuery,
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
-				`the dictionary d \(Ptah does not model dictionaries\) and the object t \(Ptah does not read a table of the engine Dictionary\)`,
+				`the dictionary d \(the source or clauses are outside the supported dictionary grammar\) and the object t \(Ptah does not read a table of the engine Dictionary\)`,
 		},
 		{
 			name:    "a dictionary and an object of an engine the read leaves out",
 			handler: unmodeledObjectsQuery,
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
-				`the dictionary d \(Ptah does not model dictionaries\) and the object k \(Ptah does not model the Kafka engine\)`,
+				`the dictionary d \(the source or clauses are outside the supported dictionary grammar\) and the object k \(Ptah does not model the Kafka engine\)`,
 		},
 	}
 	for _, test := range tests {

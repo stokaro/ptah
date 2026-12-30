@@ -298,7 +298,14 @@ func (h replayHooks) sessionOptions() []devclean.SessionOption {
 // replayHooks are the optional callbacks a replay runs alongside the
 // migrations, and how it loads them. The zero value replays and observes
 // nothing.
+// ThroughVersion stops after the named revision. The migration directory
+// has already passed checksum verification in full.
+func ThroughVersion(version string) SnapshotOption {
+	return func(hooks *replayHooks) { hooks.version = version }
+}
+
 type replayHooks struct {
+	version  string
 	atlasEnv string
 	// observeVersion runs before each migration, with the connection bound to
 	// the state that migration starts from.
@@ -408,6 +415,20 @@ func replayOnLockedConnection(
 		if err != nil {
 			return fmt.Errorf("load migration directory: %w", err)
 		}
+		migrations := provider.Migrations()
+		if hooks.version != "" {
+			selected := 0
+			for i, migration := range migrations {
+				if migration.RevisionVersion() == hooks.version {
+					selected = i + 1
+					break
+				}
+			}
+			if selected == 0 {
+				return fmt.Errorf("migration version %q not found in directory", hooks.version)
+			}
+			migrations = migrations[:selected]
+		}
 		restoreSession, err := captureReplaySessionState(ctx, replayConn)
 		if err != nil {
 			return err
@@ -420,7 +441,7 @@ func replayOnLockedConnection(
 		return replayMigrations(
 			ctx,
 			replayConn,
-			provider.Migrations(),
+			migrations,
 			hooks,
 			&claim,
 		)

@@ -1037,7 +1037,7 @@ the directory is read. `PTAH_ATLAS_STRICT_COMPAT=1` refuses `PTAH_RUNNER` on
 every command, whatever its value, because the community binary has no runner
 to select.
 
-The pinned community binary v1.3.0 wraps these files in a transaction of its
+Atlas CE v1.3.0 wraps these files in a transaction of its
 own, and a file with its own block nests in it. Measured on PostgreSQL 18: over
 `BEGIN; CREATE TABLE t1 (id int); INSERT INTO t1 VALUES (1); COMMIT;` the
 binary applies the block, records it, and then exits `1` with
@@ -1062,7 +1062,7 @@ then `SET search_path = s1; CREATE TABLE t2 (id int);`, then
 | run | where `t3` lands |
 | --- | --- |
 | golang-migrate v4.20.1 `up`, through `postgres://` and `pgx5://` | `s1` |
-| the pinned community binary v1.3.0, golang-migrate and Atlas layouts, `--tx-mode` `file`, `none` and `all` | `s1` |
+| Atlas CE v1.3.0, golang-migrate and Atlas layouts, `--tx-mode` `file`, `none` and `all` | `s1` |
 | `ptah-compat migrate apply`, the same layouts and modes | `s1` |
 | `up 2` then `up`, or `migrate apply 2` then `migrate apply`, on each | `public` |
 
@@ -2190,9 +2190,24 @@ database the file is for.
 
 `docker://<engine>/<tag>[/<database>]` starts an engine's own image:
 `postgres`, `postgis` (`postgis/postgis`), `pgvector` (`pgvector/pgvector`),
-`mysql`, and `maria` or `mariadb`. The engine is matched as written, as Atlas
+`mysql`, `maria` or `mariadb`. The engine is matched as written, as Atlas
 matches it, so `POSTGRES` is refused. A `postgis` dev database is created empty;
 the image's extensions are created by a migration that needs them.
+
+The default profile also accepts these short names. Strict CE mode refuses
+each short name with `unsupported docker image`.
+
+| Example | Container image | Connection |
+| --- | --- | --- |
+| `docker://crdb/v25.1.1/dev` | `cockroachdb/cockroach` | Local Docker only, no password |
+| `docker://ysql/latest/dev` | `yugabytedb/yugabyte` | Local Docker only, no password |
+| `docker://clickhouse/24.8/dev` | `clickhouse/clickhouse-server` | Generated password |
+| `docker://sqlserver/2022-latest/dev` | `mcr.microsoft.com/mssql/server` | Generated password |
+
+The SQL Server image starts in Developer edition with `ACCEPT_EULA=Y`.
+Use it only if you accept Microsoft's terms for that edition. For a remote
+runtime, pass a directly connectable URL for CockroachDB or YugabyteDB.
+Their preset containers accept connections without a password.
 
 `docker://ydb` asks the YDB provider to start a YDB server for the run (see
 [YDB](../../extend/providers/ydb/usage/#dev-shadow-and-scratch-databases)). It is a Ptah
@@ -2214,9 +2229,9 @@ ptah-compat migrate diff --dev-url "docker+postgres://_/pgvector/pgvector:pg18/d
 The form is `docker+<driver>://[<host>/]<image>[:<tag>][/<database>]`, read as
 Atlas reads it, and native `ptah` verbs take it too:
 
-- The drivers are `postgres`, `mysql`, `maria` and `mariadb`. Ptah starts no
-  ClickHouse or SQL Server from a docker URL, so `docker+clickhouse://` and
-  `docker+sqlserver://` are refused by name.
+- The drivers are `postgres`, `mysql`, `maria`, `mariadb`, `clickhouse` and
+  `sqlserver`. An explicit image must accept the same startup environment
+  as the engine's default image.
 - `_` stands for no host. A host names a registry and leads the image:
   `docker+postgres://ghcr.io/acme/pg:17/dev` starts `ghcr.io/acme/pg:17`.
 - The last path segment is the database when it holds no colon. Without one, a

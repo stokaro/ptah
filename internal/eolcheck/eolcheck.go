@@ -9,14 +9,10 @@
 // line whose declaration overtakes its upstream support is not something a
 // build can notice.
 //
-// Nothing here removes a release line, and nothing here is a reason to refuse
-// a server. [capability.SupportLevel] states that contract: upstream end of
-// life lowers the testing guarantee Ptah offers and nothing else, and
-// KnownIncompatible needs a named technical incompatibility rather than a
-// date. So the outcome of a finding is a lower promise --
-// [capability.Certified] gives way to [capability.LegacyTested], which is the
-// level for a line kept past upstream end of life -- while the preset, the
-// probe job and the dialect stay exactly where they are.
+// The daily job proposes [capability.BestEffort] for a retired line and
+// marks it unprobed. The preset and dialect stay available. Maintainers can
+// choose [capability.LegacyTested] for a line they keep testing in CI.
+// A vendor date alone never establishes a technical incompatibility.
 package eolcheck
 
 import (

@@ -38,6 +38,7 @@ features, database implementations, or external modules.
 | `renderer-consumers-import-builtins` | Selected rendering consumers must not link built-in rendering factories. | 0 |
 | `neutral-packages-link-owners` | Models, contracts, the runtime, orchestration and Go export must not link a concrete dialect, feature or built-in owner. | 0 |
 | `sql-reader-links-owners` | The shared SQL reader must not link a concrete dialect, feature or built-in owner. | 0 |
+| `shared-imports-atlas-cli` | Only the compatibility command and the command reference generator may import the Atlas CLI from outside its tree. | 0 |
 | `native-programs-link-atlas-table` | The native programs must not link the Atlas check table, `internal/atlascodes`. | 0 |
 | `connectors-link-devclean` | A database connector must not link the disposable-database cleanup and replay guards, `internal/devclean` and the packages under it. | 0 |
 | `shared-packages-name-dialects` | Shared packages must not name a dialect, so that a new engine needs no edit to shared code. | per package, in the JSON |
@@ -183,6 +184,11 @@ native code refuses a word spelled as an Atlas check code
 ([#6393](https://github.com/stokaro/ptah/issues/6393)). The table from rule
 names to Atlas codes, `internal/atlascodes`, serves the compatibility surface
 and the documentation generator only.
+
+`shared-imports-atlas-cli` checks direct imports of `internal/cli/atlas`
+and its subpackages in every production package. It reports the importer
+even when neither native program links it. Outside the adapter tree only
+`cmd/ptah-compat` and `internal/cmdrefviews` can construct the command tree.
 
 `native-programs-link-atlas-table` follows the whole import graph of each
 native program, `cmd/ptah` and `cmd/ptah-ls`, and reports every package in it

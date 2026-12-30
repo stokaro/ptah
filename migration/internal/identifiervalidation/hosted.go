@@ -93,9 +93,10 @@ func DeclaredConstraints(desired *schemamodel.Database, dialect string) []Hosted
 		return nil
 	}
 	desired = schemaprep.NameCreatedPrimaryKeys(schemaprep.AssignDefaultConstraintNames(desired, dialect), dialect)
+	fieldsFor := generatedschema.TableFields(desired)
 	var hosted []Hosted
 	for _, table := range desired.Tables {
-		hosted = append(hosted, TableConstraints(table.QualifiedName(), table, generatedschema.FieldsForTable(desired, table), nil, dialect)...)
+		hosted = append(hosted, TableConstraints(table.QualifiedName(), table, fieldsFor(table), nil, dialect)...)
 	}
 	for _, constraint := range desired.Constraints {
 		if constraint.Name == "" {

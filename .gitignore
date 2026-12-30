@@ -96,3 +96,6 @@ internal/cli/atlas/dev
 # `gorm-shared-pool` beside go.mod, and one such build, 71 MB of darwin/arm64,
 # reached master. The workflows use `go run .`, so nothing needs the file.
 /examples/gorm-shared-pool/gorm-shared-pool
+
+# Generated for the union of GoReleaser build targets.
+/THIRD_PARTY_LICENSES.txt

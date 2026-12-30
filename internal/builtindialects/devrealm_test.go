@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/builtindialects"
 )
 
 // TestDescriptors_DevDatabases pins what each built-in descriptor states about
@@ -17,7 +18,6 @@ import (
 // migration/internal/scratchdb for the servers that create a database per
 // test case; migration/internal/shadowdb for the schema reset; and
 // migration/shadow for the engines whose schema is the selected database.
-// Oracle states none of it, and a dev database there is refused.
 func TestDescriptors_DevDatabases(t *testing.T) {
 	const currentDatabase = "SELECT current_database()"
 	tests := []struct {
@@ -50,7 +50,7 @@ func TestDescriptors_DevDatabases(t *testing.T) {
 		{dialect: platform.SQLite, want: descriptor.DevRealm{
 			Identity: "file", Query: "SELECT file FROM pragma_database_list WHERE name = 'main'", FileLock: "local",
 		}},
-		{dialect: platform.Oracle, want: descriptor.DevRealm{}},
+		{dialect: platform.Oracle, want: descriptor.DevRealm{Identity: "query", AccountSchema: true, Query: builtindialects.OracleAccountIdentity}},
 	}
 	c := qt.New(t)
 	c.Assert(tests, qt.HasLen, len(platform.Dialects().Dialects()))

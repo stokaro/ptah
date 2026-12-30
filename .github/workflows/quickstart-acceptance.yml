@@ -17,8 +17,8 @@ name: Quick Start Acceptance
 # The three legs are not redundant. The published pages carry a Bash tab and a
 # PowerShell tab, and the PowerShell one has no other coverage anywhere in this
 # repository: go-integration-tests.yml is ubuntu-only and is skipped for a
-# documentation-only change, and go-unit-tests.yml's Windows job runs a
-# hand-written package list.
+# documentation-only change, and go-unit-tests.yml's Windows job runs go test ./...
+# without executing the PowerShell examples.
 on:
   workflow_call:
   push:
@@ -39,10 +39,10 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true

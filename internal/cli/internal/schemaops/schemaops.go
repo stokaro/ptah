@@ -16,7 +16,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/core/schemasource"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
@@ -51,9 +50,7 @@ type Runtime interface {
 type CompareOptions struct {
 	// Runtime selects the model services used for the comparison.
 	Runtime        Runtime
-	RootDirs       []string
-	SchemaFiles    []string
-	Commands       []schemasource.Command
+	Source         schemaload.Options
 	DatabaseURL    string
 	ConnectTimeout time.Duration
 	IgnoredTables  []string
@@ -78,18 +75,6 @@ type CompareOptions struct {
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing. Nil writes no warning.
 	Diagnostics io.Writer
-	PlainHTTP   bool
-	// ProjectEnv is the atlas.hcl environment an `env://` schema file is
-	// expanded through; the zero value keeps the refusal (stokaro/ptah#1760).
-	ProjectEnv atlassource.ProjectEnv
-	// EnvSelectorFlag names the flag that selects a project environment on the
-	// running command; empty when it offers none.
-	EnvSelectorFlag string
-	// Vars supplies values for the `variable` blocks a schema file declares,
-	// in the `name=value` spelling `--var` takes. Resolve it with
-	// [ptah.run/internal/cli/internal/dbcli.DeclaredVars], which answers for
-	// both the atlas.hcl and the schema file.
-	Vars []string
 	// ManagedData asks for the reference rows the desired schema declares to be
 	// compared against the live table as well as its structure, filling
 	// [CompareResult.DataDrift]. The comparison runs on the connection the
@@ -223,16 +208,8 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	}
 	defer dbschema.CloseAndWarn(conn)
 
-	loadOpts := schemaload.Options{
-		RootDirs:        opts.RootDirs,
-		Owners:          opts.Runtime,
-		SchemaFiles:     opts.SchemaFiles,
-		ProjectEnv:      opts.ProjectEnv,
-		EnvSelectorFlag: opts.EnvSelectorFlag,
-		Commands:        opts.Commands,
-		PlainHTTP:       opts.PlainHTTP,
-		Vars:            opts.Vars,
-	}
+	loadOpts := opts.Source
+	loadOpts.Owners = opts.Runtime
 	desired, err := schemaload.LoadContext(ctx, loadOpts.ForServer(conn.Info()))
 	if err != nil {
 		return nil, err
@@ -361,7 +338,7 @@ func compareManagedData(
 	}
 	summary, err := datamigrate.Inspect(ctx, conn, datamigrate.Options{
 		Desired:  desired,
-		RowRoots: opts.ProjectEnv.RowFileRoots(opts.RootDirs, opts.SchemaFiles),
+		RowRoots: opts.Source.ProjectEnv.RowFileRoots(opts.Source.RootDirs, opts.Source.SchemaFiles),
 		Live:     live,
 		Data:     data,
 	})

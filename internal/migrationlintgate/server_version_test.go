@@ -65,11 +65,7 @@ func TestLoadPolicy_ServerVersion_FailurePath(t *testing.T) {
 	})
 }
 
-// The apply-time gate runs on engines the linter has no rules for: the DS
-// family is dialect-independent and protects an Oracle apply the same way it
-// protects every other. Refusing the policy there would fail every Oracle
-// apply before planning (stokaro/ptah#3420).
-func TestLoadPolicy_UnsupportedLintDialect_HappyPath(t *testing.T) {
+func TestLoadPolicy_Oracle_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	fsys := fstest.MapFS{
 		lint.ConfigFileName: {Data: []byte("disabled-rules:\n  - file-form/file-name\n")},
@@ -81,25 +77,24 @@ func TestLoadPolicy_UnsupportedLintDialect_HappyPath(t *testing.T) {
 	c.Assert(policy.BlockingRules(), qt.Contains, "destructive/drop-table")
 }
 
-// A version declared for such a connection cannot be honored, so it is refused
-// rather than accepted and ignored.
+// A version requires a release ladder.
 func TestLoadPolicy_UnsupportedLintDialect_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	fsys := fstest.MapFS{
 		lint.ConfigFileName: {Data: []byte("server-version: \"23\"\n")},
 	}
 
-	_, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), fsys, "oracle")
+	_, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), fsys, "otherdb")
 
 	c.Assert(err, qt.ErrorMatches,
-		`lint server-version "23" cannot be resolved against database dialect "oracle".*`)
+		`lint server-version "23" cannot be resolved against database dialect "otherdb".*`)
 }
 
 // The gate is what an Oracle apply actually runs, and it reaches further than
 // LoadPolicy: AnalyzeWithPolicy hands the policy's target to AnalyzeFS, which
 // resolves a default of its own when none was given. A refusal there fails
 // every Oracle apply just as surely (stokaro/ptah#3420).
-func TestAnalyze_UnsupportedLintDialect_HappyPath(t *testing.T) {
+func TestAnalyze_Oracle_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	fsys := fstest.MapFS{
 		lint.ConfigFileName: {Data: []byte("disabled-rules:\n  - file-form/file-name\n")},

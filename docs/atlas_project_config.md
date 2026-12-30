@@ -411,10 +411,29 @@ analyzer covers, `incompatible` to `rollout/rename`, `rollout/drop-table` and
 `rollout/drop-column`, `concurrent_index` to `locking/create-index` and
 `transaction/concurrent-index`, `nestedtx` to `transaction/explicit-transaction`,
 and `condrop` to the constraint-deletion rules plus
-`integrity/drop-untyped-constraint`. Atlas `check` blocks are rejected for now
-because Atlas check codes and Ptah rule names are not a stable one-to-one
-namespace; which Atlas code each Ptah rule reports is enumerated in
-[Lint rules](./site/src/content/docs/reference/lint-rules.md).
+`integrity/drop-untyped-constraint`. In `ptah-compat` outside strict mode, a `check` block takes
+precedence over the analyzer, regardless of order. `check "MF103" { error = true }`
+raises severity to error. Set `error = false` for a warning or `skip = true`
+to disable the rules that report the code. Unknown codes fail. Native Ptah
+refuses Atlas check labels. Set severity by rule name in `.ptah-lint.yaml`. See
+[Lint rules](./site/src/content/docs/reference/lint-rules.md) for rule names.
+
+A `statement` block tests the SQL against each regular expression in order.
+The first matching entry decides. A denial emits a warning unless the
+block sets `error = true`. For example:
+
+```hcl
+lint {
+  statement {
+    error = true
+    allow "temporary" { match = "(?i)CREATE TEMP " }
+    deny "create" {
+      match   = "(?i)CREATE "
+      message = "Get approval for new objects."
+    }
+  }
+}
+```
 
 `condrop` is a separate analyzer from `destructive` and from `data_depend`, not
 an alias for either. On the community binary, a migration dropping a foreign key
@@ -756,7 +775,7 @@ following and a path swapped for a link between the check and the read.
 supplies one without that protection has chosen a weaker boundary; the loaders
 in this package and in `internal/cli/atlas` supply a rooted one.
 
-This is deliberately stricter than Atlas. The pinned community v1.3.0 binary
+This is deliberately stricter than Atlas. Atlas CE v1.3.0
 reads all three shapes and exits 0, and the contents land somewhere observable,
 so matching it would give any author of a repository-controlled `atlas.hcl` an
 arbitrary-file read wherever the tool runs. The divergence is measured by the
@@ -821,7 +840,8 @@ migration directory, no migration file and no `atlas.sum`, and
 
 A `variable` block without a `default` is valid when the invocation provides a
 matching `--var name=value`. Variable blocks accept the `type` constraints
-`string`, `number`, `bool`, `list(string)`, and `map(string)`:
+`string`, `number`, `int` and `bool`. Nest them in `list`, `set`, `map`,
+`object` and `tuple` constraints, such as `list(object({name=string}))`.
 
 - `--var` overrides convert to the declared type: `--var latest=3` becomes a
   number and `--var concurrent=true` becomes a bool. Bool conversion follows
@@ -831,8 +851,7 @@ matching `--var name=value`. Variable blocks accept the `type` constraints
 - `map(string)` is available to defaults and HCL expressions. The string/list
   `--var` flag syntax does not encode map values.
 - A `default` that does not convert to the declared type, an override of the
-  wrong shape, and any other type constraint (for example `object(...)`,
-  `set(...)`, or `tuple(...)`) fail with named errors.
+  wrong shape or an unsupported type produces a named error.
 - `sensitive = true` is accepted. Parse-time conversion errors print
   `(sensitive value)` instead of the variable's value, or are withheld where
   what HCL reports holds a value of under five characters as a word and the
@@ -860,7 +879,10 @@ matching `--var name=value`. Variable blocks accept the `type` constraints
   or a `replace()` in a string a variable holds, cannot be read where the call
   fails, so every value it holds is masked in `atlas.hcl` errors, the user
   name and the host among them.
-- `validation` blocks are not accepted until Ptah implements their semantics.
+- Each `validation` block checks its boolean `condition` against the final
+  values, including defaults. A false condition reports `error_message`.
+- `glob(pattern)` uses the project directory and ordinary file globs. Use
+  `fileset(pattern)` for recursive `**` matches.
 
 A cloud-specific source outside the recognized lazy set fails during
 structural validation.
@@ -1074,13 +1096,27 @@ either spelling of `diff`; `git` under either spelling of `lint`; and
 `env`. Each was measured against the pinned community binary individually — the
 set is not "every block name", and it is not the same at every scope.
 
-`migrate` and `schema` under `test` obey the same rule at both spellings, and
-they are the one case where it applies inside a block that has no effect at all.
-Neither binary implements `test`: it is dropped whole and reported as ignored.
-The community binary still runs its object decoder on those two names within it,
-so `test { schema = { q = "v" } }` is exit 1 on both while
-`test { schema = {} }`, `test { schema = null }` and
-`test { schema "s" { src = ["file://t.hcl"] } }` are exit 0 on both.
+Outside strict mode, `schema test`, `migrate test`, `schema plan test` and
+`script test` read the matching `schema`, `migrate`, `plan` or `script` block
+inside `test`. The selected environment's `test` block replaces the entire
+top-level block. For example, to run named schema cases with a default variable,
+use the following configuration.
+
+```hcl
+test {
+  schema {
+    src  = ["a.test.hcl", "b.test.hcl"]
+    vars = { w = "7" }
+  }
+}
+```
+
+Sources can be files or directories relative to the project. Missing files
+fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
+An environment's separate `script { src = "file://scripts" }` supplies the
+scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+keeps the community behavior for `test`. It validates object values for
+`migrate` and `schema` but does not run cases.
 
 `diff` and `lint` are the two blocks that may sit at the top level as well as
 inside `env`, and Ptah routes both spellings through the same parser, so

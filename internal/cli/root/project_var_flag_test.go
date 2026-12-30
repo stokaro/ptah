@@ -2,6 +2,7 @@ package root_test
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -48,6 +49,7 @@ var projectEnvCommandPaths = []string{
 	"ptah schema drift",
 	"ptah schema inspect",
 	"ptah schema lineage",
+	"ptah schema lint",
 	"ptah schema plan",
 	"ptah schema render",
 	"ptah schema validate",
@@ -182,7 +184,89 @@ table "accounts" {
 				stdout, stderr, code := runRoot(c, args...)
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
 				c.Assert(stdout, qt.Contains, "accounts")
+				if test.name == "plan" {
+					c.Assert(stdout, qt.Contains, "'example'")
+				}
+				if test.name == "generate" {
+					files, err := filepath.Glob(filepath.Join("migrations", "*.up.sql"))
+					c.Assert(err, qt.IsNil)
+					c.Assert(files, qt.HasLen, 1)
+					data, err := os.ReadFile(files[0])
+					c.Assert(err, qt.IsNil)
+					c.Assert(string(data), qt.Contains, "'example'")
+				}
 			})
 		}
 	}
+}
+
+// A rejected number proves the evaluator saw the value. Dropping --var
+// gives a missing-variable error. Dropping --env fails before parsing HCL.
+// The input must fail before schema push can contact a registry.
+func TestNativeSchemaFileFlagsReachTheEvaluator(t *testing.T) {
+	c := qt.New(t)
+	extras := map[string][]string{
+		"ptah schema render":       {"--dialect", "sqlite"},
+		"ptah schema validate":     {"--dialect", "sqlite"},
+		"ptah schema inspect":      {"--dev-url", "sqlite://dev.db"},
+		"ptah schema lint":         {"--dialect", "sqlite"},
+		"ptah schema lineage":      {"--dialect", "sqlite"},
+		"ptah schema compare":      {"--db-url", "sqlite://live.db"},
+		"ptah schema drift":        {"--db-url", "sqlite://live.db"},
+		"ptah schema plan":         {"--db-url", "sqlite://live.db", "--dry-run"},
+		"ptah schema apply":        {"--db-url", "sqlite://live.db", "--dry-run"},
+		"ptah schema push":         {"oci://127.0.0.1:1/repo:test", "--plain-http", "--dialect", "sqlite"},
+		"ptah schema test":         {},
+		"ptah migrations plan":     {"--db-url", "sqlite://live.db"},
+		"ptah migrations generate": {"--db-url", "sqlite://live.db", "--name", "accounts", "--migrations-dir", "migrations"},
+		"ptah viz":                 {"--dialect", "sqlite"},
+	}
+	walkCommands(root.NewRootCommand(), func(cmd *cobra.Command) {
+		flags := cmd.Flags()
+		if flags.Lookup("schema-file") == nil || (flags.Lookup("var") == nil && flags.Lookup("env") == nil) {
+			return
+		}
+		path := commandPath(cmd)
+		extra, found := extras[path]
+		c.Assert(found, qt.IsTrue, qt.Commentf("exercise schema flags on %s", path))
+		delete(extras, path)
+		args := append(strings.Fields(path)[1:], extra...)
+		t.Run(path+"/file", func(t *testing.T) { checkSourceFlags(t, args, "schema.hcl") })
+		if flags.Lookup("env") != nil {
+			t.Run(path+"/env", func(t *testing.T) { checkSourceFlags(t, append(args, "--env", "local"), "env://src") })
+		}
+	})
+	c.Assert(extras, qt.HasLen, 0)
+}
+
+func checkSourceFlags(t *testing.T, args []string, source string) {
+	t.Helper()
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+	c.Assert(os.Mkdir("tests", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join("tests", "one.yaml"), []byte(`cases:
+  - name: orders
+    steps:
+      - assert:
+          query: "SELECT 1"
+          row_count: 1
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" { src = "file://schema.hcl" }
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("schema.hcl", []byte(`variable "required" {
+ type = number
+}
+schema "main" {}
+table "accounts" {
+ schema = schema.main
+ column "id" {
+  type = integer
+  default = var.required
+ }
+}
+`), 0o600), qt.IsNil)
+	stdout, stderr, code := runRoot(c, append(args, "--schema-file", source, "--var", "required=bad_number")...)
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(stdout+stderr, qt.Contains, `variable "required": a number is required`)
 }

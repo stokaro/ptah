@@ -255,6 +255,9 @@ func (p *parser) schemaBlockName(block *hclsyntax.Block) (string, error) {
 
 // parseDocumentBody parses the syntax of one document.
 func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
+	if err := hcldiag.CheckNesting(data, filename); err != nil {
+		return nil, err
+	}
 	file, diags := hclsyntax.ParseConfig(data, filename, hcl.Pos{Line: 1, Column: 1})
 	if diags.HasErrors() {
 		return nil, fmt.Errorf("parse HCL schema: %s", hcldiag.Stable(diags).Error())
@@ -264,6 +267,7 @@ func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
 		return nil, errors.New("parse HCL schema: unsupported body type")
 	}
 	keepDocumentText(body, data)
+	lowerForEach(body, data)
 	return body, nil
 }
 

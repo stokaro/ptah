@@ -253,6 +253,7 @@ func (s *Statement) hasEffect(fact lintext.Fact) bool {
 
 // File is one migration file prepared for linting.
 type File struct {
+	databaseChange DatabaseChange
 	// Path is the file path as it should appear in findings (reporting
 	// prefix included).
 	Path string
@@ -695,6 +696,9 @@ func validateOptions(runtime lintext.Runtime, opts Options) (migrationfile.DirFo
 	if err := validateRuleConfigs(opts.RuleConfigs); err != nil {
 		return "", nil, err
 	}
+	if opts.DatabaseChanges == nil && UsesDatabaseChanges(opts.RuleConfigs) {
+		return "", nil, errors.New("schema object lint rules require --dev-url to inspect the database after each migration")
+	}
 	if err := validateRuleSelectors(opts.Disabled); err != nil {
 		return "", nil, err
 	}
@@ -808,6 +812,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		if err != nil {
 			return Analysis{}, err
 		}
+		file.databaseChange = opts.DatabaseChanges[file.Path]
 		file.history = opts.Selection.History[name]
 		file.transactionOwner = opts.TransactionOwner
 		file.complexity = opts.Complexity

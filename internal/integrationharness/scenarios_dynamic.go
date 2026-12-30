@@ -26,12 +26,12 @@ func GetDynamicScenarios() []TestScenario {
 		// Basic functionality scenarios
 		{
 			Name:             "dynamic_basic_evolution",
-			Description:      "Test basic schema evolution using versioned entities: 000 → 013 (all versions)",
+			Description:      "Test basic schema evolution using versioned entities: versions 000 through 013",
 			EnhancedTestFunc: testDynamicBasicEvolution,
 		},
 		{
 			Name:             "dynamic_skip_versions",
-			Description:      "Test non-sequential migration: 000 → 002 → 003",
+			Description:      "Test non-sequential migration: 000 → 005 → 012",
 			EnhancedTestFunc: testDynamicSkipVersions,
 		},
 		{
@@ -296,7 +296,7 @@ func GetDynamicScenarios() []TestScenario {
 	}
 }
 
-// testDynamicBasicEvolution tests the basic evolution path through all versions
+// testDynamicBasicEvolution tests the evolution path from 000 through 013
 func testDynamicBasicEvolution(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	// Create versioned entity manager
 	vem, err := NewVersionedEntityManager(fixtures)
@@ -305,7 +305,7 @@ func testDynamicBasicEvolution(ctx context.Context, conn *dbschema.DatabaseConne
 	}
 	defer vem.Cleanup()
 
-	// Evolution path: 000 → 001 → 002 → 003 → 004 → 005 → 006 → 007 → 008 → 009 → 010 → 011 → 012
+	// Evolution path: 000 → 001 → 002 → 003 → 004 → 005 → 006 → 007 → 008 → 009 → 010 → 011 → 012 → 013
 	versions := []struct {
 		dir         string
 		description string

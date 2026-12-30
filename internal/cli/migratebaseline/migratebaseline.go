@@ -396,7 +396,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 	// Like the replay, this verification writes no SQL from what it reads.
 	result, err := schemaops.Compare(readscope.Report(ctx), schemaops.CompareOptions{
 		Runtime:        opts.runtime,
-		RootDirs:       []string{opts.rootDir},
+		Source:         schemaload.Options{RootDirs: []string{opts.rootDir}},
 		DatabaseURL:    opts.dbURL,
 		ConnectTimeout: opts.connectTimeout,
 		Schemas:        opts.schemas,

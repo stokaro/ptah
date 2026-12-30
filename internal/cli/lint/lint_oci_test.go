@@ -25,8 +25,8 @@ func TestRunLint_AttachRejectsLocalInput(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, `"error": "--attach requires an OCI migration source"`)
+	c.Assert(stderr, qt.Contains, "error: ")
+	c.Assert(stdout, qt.Contains, `"message":"--attach requires an OCI migration source"`)
 }
 
 func TestRunLint_AttachRejectsObjectStorageInput(t *testing.T) {
@@ -36,8 +36,8 @@ func TestRunLint_AttachRejectsObjectStorageInput(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, `"error": "--attach requires an OCI migration source: s3://bucket/app:prod?region=us-east-1 is in object storage, which keeps no referrers"`)
+	c.Assert(stderr, qt.Contains, "error: ")
+	c.Assert(stdout, qt.Contains, `"message":"--attach requires an OCI migration source: s3://bucket/app:prod?region=us-east-1 is in object storage, which keeps no referrers"`)
 }
 
 func TestRunLint_GitBaseRejectsObjectStorageInput(t *testing.T) {
@@ -47,8 +47,8 @@ func TestRunLint_GitBaseRejectsObjectStorageInput(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, `"error": "--git-base is not supported with OCI migration sources"`)
+	c.Assert(stderr, qt.Contains, "error: ")
+	c.Assert(stdout, qt.Contains, `"message":"--git-base is not supported with OCI migration sources"`)
 }
 
 func TestRunLint_OCIInputValidation(t *testing.T) {
@@ -58,8 +58,8 @@ func TestRunLint_OCIInputValidation(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, "invalid OCI reference")
+	c.Assert(stdout, qt.Contains, "invalid OCI reference")
+	c.Assert(stderr, qt.Contains, "error: ")
 }
 
 func TestRunLint_OCIInputRejectsGitBase(t *testing.T) {
@@ -76,6 +76,6 @@ func TestRunLint_OCIInputRejectsGitBase(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, `"error": "--git-base is not supported with OCI migration sources"`)
+	c.Assert(stderr, qt.Contains, "error: ")
+	c.Assert(stdout, qt.Contains, `"message":"--git-base is not supported with OCI migration sources"`)
 }

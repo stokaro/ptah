@@ -301,13 +301,13 @@ func TestVerifyMigration_ReplayHonorsCallerCancellation(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
 }
 
-// On these engines a shadow database is a different database by construction,
-// and its default schema is that database's name. The rows that matter are the
+// The shadow uses its own database or account. That name is its default
+// schema. The rows that matter are the
 // two sides of stokaro/ptah#3375 and stokaro/ptah#3389: a different name alone
 // must not make the semantics disagree, and a real difference in how names
 // compare still must, on the same dialect.
 func TestSemanticsAgreeIgnoresTheDatabaseAConnectionSelected(t *testing.T) {
-	for _, dialect := range []string{platform.MySQL, platform.MariaDB, platform.ClickHouse} {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB, platform.ClickHouse, platform.Oracle} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
@@ -321,7 +321,7 @@ func TestSemanticsAgreeIgnoresTheDatabaseAConnectionSelected(t *testing.T) {
 				qt.Commentf("the caller's value is not rewritten"))
 
 			folding := shadow.Clone()
-			folding.TableNames = identifier.ComparisonASCIIInsensitive
+			folding.TableNames = identifier.ComparisonUnicodeInsensitive
 			c.Assert(folding.TableNames, qt.Not(qt.Equals), target.TableNames)
 			c.Assert(semanticsAgree(dialect, target, folding), qt.IsFalse)
 		})
@@ -329,12 +329,9 @@ func TestSemanticsAgreeIgnoresTheDatabaseAConnectionSelected(t *testing.T) {
 }
 
 // Everywhere else the default schema is a static rule or a search_path someone
-// chose, so a difference there still disagrees. Oracle is in the table because
-// its default schema is the connected user, the shape ClickHouse's has, and is
-// compared here all the same: a shadow cannot reach this check on Oracle,
-// because devlock.SameRealm has no Oracle arm and refuses one first.
+// chose, so a difference there still disagrees.
 func TestSemanticsAgreeComparesADefaultSchemaThatIsAnIdentifierRule(t *testing.T) {
-	for _, dialect := range []string{platform.Postgres, platform.SQLite, platform.Oracle} {
+	for _, dialect := range []string{platform.Postgres, platform.SQLite} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 

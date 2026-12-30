@@ -160,7 +160,8 @@ rather than a person.
 | `ptah schema fmt` | Rewrites HCL schema files in the repository into canonical form; no database is opened | — |
 | `ptah schema inspect` | Reads a schema source and prints it; the dev database it names "is reset destructively" | — |
 | `ptah schema lineage` | Traces which columns each view and routine reads and writes; `--db-url` reads the target | — |
-| `ptah schema plan` | Saves a fingerprinted apply plan; the dev database is where the plan is rehearsed | — |
+| `ptah schema lint` | Checks the desired schema against naming and custom rules without opening a database | — |
+| `ptah schema plan` | Reads the live target or builds a starting schema on the dev database and saves a fingerprinted plan | — |
 | `ptah schema pull` | Downloads a desired-schema document from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
 | `ptah schema push` | Uploads a desired-schema document from disk to an OCI registry | — |
 | `ptah schema render` | Renders the desired schema as SQL with no connection at all; the dialect comes from a flag | — |
@@ -237,7 +238,7 @@ A banner naming a different server product than `--dialect` is refused too:
 request, and it would otherwise render MySQL DDL against MariaDB capabilities.
 Pass the banner with the dialect it names.
 
-`ptah sql lint` spells the same contract `--version`.
+`ptah sql lint` also takes `--server-version`.
 
 ## Schema file paths
 
@@ -591,6 +592,12 @@ another name leaves that index in the comparison. A desired schema
 that leaves the index out plans `DROP INDEX`, which Oracle refuses with
 `ORA-02429`; exclude the index as well.
 
+Use `ptah migrations plan --replay --dev-url sqlite://dev.db --migrations-dir migrations --schema-file schema.sql`
+to preview a change against migration history without connecting to a target.
+The command checks the directory and replays its contents on the disposable
+database. Ptah resets that database after the comparison. Omit `--db-url`.
+Use the same inputs with `migrations generate` to write the files.
+
 `ptah migrations plan` and `ptah migrations generate` take `--exclude` and
 `--include` with the same meaning, the include applied after the exclusion. The
 selection reaches the desired schema, the current state read from the database
@@ -608,24 +615,28 @@ gives the rule and the measurement.
 
 ## What a machine reads, and from where
 
-Every verb that has a machine-readable format writes that document to
-**stdout** whatever the outcome, and keeps stderr for diagnostics and notes.
-That includes the expected-negative cases: `ptah schema drift --format json`
+Read JSON results from **stdout** and diagnostics from stderr.
+When a verb runs in JSON mode and exits 2, read its report or a failure
+document with `command`, `contract_version` and `error.message`. This includes
+both lint verbs. Invalid command lines rejected before the run print only a
+diagnostic. See [Exit codes](../exit-codes/) for how to identify a target
+database failure.
+
+Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
 `ptah migrations status --json --exit-code` writes its report to stdout and
 exits 1 when migrations are pending, and `ptah migrations lint` and
 `ptah sql lint` write their reports to stdout and exit 1 when a finding reaches
 the failure threshold.
 
-For the lint verbs this holds in every format each one accepts: `text` and
+On exit 0 or 1, the lint verbs write reports to stdout in every format, including `text` and
 `json` for `ptah sql lint`, and `text`, `json`, `github-actions`, `sarif` and
 `gitlab` for `ptah migrations lint`. A note such as a rule running without the
 input it reads goes to stderr, so stdout stays a document a consumer can decode.
 A CI step can redirect stdout to a file and still fail on the exit code in the
 same run.
 
-The distinction a caller needs is the exit code, not the stream: `0` success,
-`1` an expected negative result, `2` a command or usage error.
+Exit `0` means success, `1` an expected negative result, and `2` a command or usage error.
 
 ## The banner, and where it is not
 
@@ -1024,6 +1035,7 @@ named beside it:
 | `ptah schema export` | `--schema-file` | desired schema |
 | `ptah schema inspect` | `--schema-file` | desired schema |
 | `ptah schema lineage` | `--schema-file` | desired schema |
+| `ptah schema lint` | `--schema-file` | desired schema |
 | `ptah schema compare` | `--schema-file` | desired schema |
 | `ptah schema drift` | `--schema-file` | desired schema |
 | `ptah schema plan` | `--schema-file` | desired schema |

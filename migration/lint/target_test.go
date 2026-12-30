@@ -43,9 +43,9 @@ func TestResolveTarget_HappyPath(t *testing.T) {
 	t.Run("a live server keeps a dialect the linter cannot analyze", func(t *testing.T) {
 		c := qt.New(t)
 
-		target := lint.TargetFromServer("oracle", "23.0.0", capability.Capabilities{}, "")
+		target := lint.TargetFromServer("otherdb", "23.0.0", capability.Capabilities{}, "")
 
-		c.Assert(target.Dialect, qt.Equals, "oracle")
+		c.Assert(target.Dialect, qt.Equals, "otherdb")
 	})
 
 	t.Run("a newer release line answers differently", func(t *testing.T) {
@@ -103,12 +103,12 @@ func TestResolveTarget_FailurePath(t *testing.T) {
 		c.Assert(target, qt.DeepEquals, lint.Target{})
 	})
 
-	t.Run("a dialect this linter has no rules for", func(t *testing.T) {
+	t.Run("an unknown dialect", func(t *testing.T) {
 		c := qt.New(t)
 
-		target, err := lint.ResolveTarget("oracle", "23")
+		target, err := lint.ResolveTarget("otherdb", "23")
 
-		c.Assert(err, qt.ErrorMatches, `unsupported lint dialect "oracle": expected postgres, mysql,.*`)
+		c.Assert(err, qt.ErrorMatches, `unsupported lint dialect "otherdb": expected postgres, mysql,.*`)
 		c.Assert(target, qt.DeepEquals, lint.Target{})
 	})
 

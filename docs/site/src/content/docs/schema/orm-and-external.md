@@ -41,8 +41,16 @@ ptah schema drift    --schema-cmd "<loader>" --db-url "$DATABASE_URL"
 ptah migrations plan --schema-cmd "<loader>" --db-url "$DATABASE_URL"
 ```
 
-Primary keys, foreign keys, unique constraints, and indexes in the emitted DDL
-are all captured, so the loaded schema diffs and migrates faithfully.
+Ptah reads primary keys, foreign keys, unique constraints, and indexes from
+the emitted DDL. It checks generated SQL by the same rules as a schema file.
+
+MySQL and MariaDB always name the primary key `PRIMARY`. Ptah refuses any
+other name because later statements that refer to it would fail. If the
+exporter names primary keys, configure it to omit their names or run a wrapper
+as the loader. Have the wrapper rewrite `CONSTRAINT users_id PRIMARY KEY (id)`
+as `PRIMARY KEY (id)` in each table definition. Keep the names of unique and
+foreign key constraints. Check any references to the removed names before
+applying the schema.
 
 ## Ent schema packages
 

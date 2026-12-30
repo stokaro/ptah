@@ -705,9 +705,12 @@ func (r *renderer) renderBody() {
 	r.renderUserTypes()
 	r.renderEnums()
 	r.renderRoles()
+	r.renderFullTextCatalogs()
+	r.renderDefinedTypes()
 	r.renderTables()
 	r.renderAfterTables()
 	r.renderFunctions()
+	r.renderDictionaries()
 	r.renderViews()
 	r.renderMaterializedViews()
 	r.renderTriggers()
@@ -901,6 +904,8 @@ func (r *renderer) renderTable(
 	slot := r.ownerSlot(hclext.Slot{Kind: hclext.SlotTable, Table: owner}, table.Facets)
 	r.reportSlotLosses("table."+table.QualifiedName(), slot)
 	r.linef(`table %s {`, quote(table.Name))
+	r.renderTableMode(table)
+	r.renderFullText(table)
 	if schema := r.schemaFor(table.Schema); schema != "" {
 		r.rawAttr(1, "schema", r.schemaRef(schema))
 	}
@@ -964,12 +969,20 @@ func (r *renderer) renderTable(
 			constraints = append(constraints, schemamodel.Constraint{Table: table.Name, Type: "UNIQUE", Name: pgname.Unique(table.Name, columns, nil, nil), Columns: columns})
 			field.Unique = false
 		}
-		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field)
+		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field, table.Mode)
 	}
 	r.renderPrimaryKey(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Primary: true}, table.PrimaryKeyFacets), table, fields)
 	r.renderFieldForeignKeys(table, fields, constraints)
 	for _, constraint := range constraints {
 		r.renderConstraint(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Name: constraint.Name}, constraint.Facets), constraint)
+	}
+	if table.ProjectionsStated && len(table.Projections) == 0 {
+		r.rawAttr(1, "projections", "[]")
+	}
+	for _, projection := range table.Projections {
+		r.linef("  projection %s {", quote(projection.Name))
+		r.stringAttr(2, "as", strings.TrimSuffix(strings.TrimPrefix(projection.Definition, "("), ")"))
+		r.line("  }")
 	}
 	for _, index := range indexes {
 		slot := hclext.Slot{Kind: hclext.SlotIndex, Table: owner, Name: index.Name}
@@ -983,9 +996,10 @@ func (r *renderer) renderTable(
 	r.line("")
 }
 
-func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
+func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *schemaext.TableMode) {
 	r.linef(`  column %s {`, quote(field.Name))
 	r.rawAttr(2, "type", r.columnTypeExpr(field))
+	r.renderBoundary(mode, field.Name)
 	r.stringAttr(2, "api_name", field.APIName)
 	r.stringAttr(2, "openapi_name", field.APINames.OpenAPI)
 	r.stringAttr(2, "graphql_name", field.APINames.GraphQL)
@@ -1405,7 +1419,9 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 	if index.Unique {
 		r.rawAttr(2, "unique", "true")
 	}
-	r.stringAttr(2, "type", index.Type)
+	if !r.renderSpecialIndex(index.Type) {
+		r.stringAttr(2, "type", index.Type)
+	}
 	if r.canonical {
 		index.Overrides = atlashcl.IndexOverrides(index.Overrides, map[string]string{"parser": slot.attributes["parser"].Text})
 	} else {
@@ -1460,7 +1476,9 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 			r.line("    }")
 		}
 	} else {
-		r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
+		if !r.clusteredColumnstore(index.Type) {
+			r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
+		}
 	}
 	r.line("  }")
 }

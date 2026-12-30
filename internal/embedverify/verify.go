@@ -341,7 +341,7 @@ func walkCorpus(report *Report, expectation Expectation, corpus Corpus) error {
 
 // corpusWalk is everything the fold has to remember.
 //
-// What it holds is the findings, which are bounded by `boundedKeys` where they
+// What it holds is the findings, which are bounded by `keySample` where they
 // are reported, plus a handful of counters and the previous key. Nothing here
 // grows with the corpus except a finding list, and a corpus that produced an
 // unbounded one is a corpus where every row is wrong.
@@ -639,7 +639,6 @@ func classifyRow(expectation Expectation, row SourceRow, found TargetRow) rowVer
 	return rowCovered
 }
 
-// reportOutOfScope names target rows the source no longer accounts for.
 // reportCoverage records what the walk above found.
 func reportCoverage(report *Report, missing, stale, wrongGeneration keySample) {
 	if missing.total > 0 {

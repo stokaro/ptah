@@ -28,6 +28,8 @@ import (
 // DiffPolicy holds Atlas-compatible schema diff policy that maps to Ptah's
 // local planning capabilities.
 type DiffPolicy struct {
+	// MergeTree carries the distributed DDL and index mutation settings of a labeled diff.
+	MergeTree projectconfig.MergeTreeDiffConfig
 	// SkipChangeKinds lists the destructive change kinds a plan leaves out:
 	// `diff.skip` in ptah.yaml, and `diff { skip { ... } }` in an Atlas
 	// project file. They are removed by [diffpolicy.ApplyForDialect], the

@@ -61,7 +61,7 @@ func EnumConversions(desired *schemamodel.Database, database *catalog.Database, 
 			fields := make(map[string]schemamodel.Field)
 			if wanted, ok := declared[tableMapIdentity(table.Schema, table.Name, dialect, semantics)]; ok {
 				conversion.TableName, conversion.Desired = wanted.QualifiedName(), schemacapture.DeclareTable(desired, wanted, semantics)
-				fields, _ = tableColumnMaps(desired, wanted, table, semantics)
+				fields, _ = tableColumnMaps(conversion.Desired.Fields, table, semantics)
 			}
 			for _, column := range columns {
 				field, ok := fields[semantics.ColumnIdentityKey(column.Name)]

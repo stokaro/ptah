@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
@@ -31,6 +32,9 @@ import (
 	"ptah.run/internal/grantcover"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/pgreservedrole"
@@ -158,6 +162,9 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
+		desired = keepUndeclaredDatabases(desired, database)
+	}
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -240,7 +247,9 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
-
+	if err := compareEngineObjects(diff, desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
+		return nil, Diagnostics{}, err
+	}
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)
 	if err != nil {
 		return nil, Diagnostics{}, err
@@ -275,7 +284,8 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
-	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
+	diff.UnmanagedFeatures = slices.Concat(keptTables, diff.UnmanagedFeatures, featureResult.Unmanaged)
+	slices.SortStableFunc(diff.UnmanagedFeatures, func(a, b schemaext.UnmanagedObject) int { return strings.Compare(a.Note(), b.Note()) })
 	diff.FeatureCounts = featureResult.Counts
 	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 
@@ -1196,5 +1206,36 @@ func validateComparisonInputs(ctx context.Context, runtime schemapreparation.Run
 	if desired == nil || database == nil {
 		return fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
+	return nil
+}
+
+func compareEngineObjects(diff *difftypes.SchemaDiff, desired *schemamodel.Database, database *catalog.Database, dialect, defaultSchema string) error {
+	var err error
+	diff.FullText, err = mssqlindex.Changes(desired, database, dialect)
+	if err != nil {
+		return err
+	}
+	if err := mssqlmode.Check(desired, database, dialect, defaultSchema); err != nil {
+		return err
+	}
+	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
+		if !mssqltypes.Enabled(dialect) {
+			return fmt.Errorf("alias and table types are unsupported for %s", dialect)
+		}
+		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, defaultSchema, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
+		if !chdictionary.Enabled(dialect) {
+			return fmt.Errorf("dictionary comparison is unsupported for %s", dialect)
+		}
+		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, defaultSchema, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

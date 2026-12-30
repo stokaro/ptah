@@ -99,7 +99,16 @@ func listedDevRefusal(ctx context.Context, conn *dbschema.DatabaseConnection, en
 	if !ok {
 		return fmt.Errorf("the %s writer cannot list what its reset drops", cmp.Or(engine.Name, conn.Info().Dialect))
 	}
+	if census, ok := conn.SchemaWriter().(interface {
+		DevObjects(context.Context) ([]dbreset.Object, error)
+	}); ok {
+		objects, err := census.DevObjects(ctx)
+		return refuseListed(objects, err)
+	}
 	objects, err := lister.ResetObjects(ctx, dbreset.Scope{})
+	return refuseListed(objects, err)
+}
+func refuseListed(objects []dbreset.Object, err error) error {
 	if err != nil {
 		return fmt.Errorf("clean check: %w", err)
 	}

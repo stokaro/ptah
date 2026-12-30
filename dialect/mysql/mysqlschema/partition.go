@@ -59,6 +59,8 @@ type PartitionDefinition struct {
 	// parentheses, or MAXVALUE for `VALUES LESS THAN MAXVALUE`. HASH and KEY
 	// partitions have none.
 	Values string `json:"values,omitempty"`
+	// Comment is the partition comment. Empty omits COMMENT.
+	Comment string `json:"comment,omitempty"`
 }
 
 // DesiredPartition is the partitioning a declaration states for a table.
@@ -250,7 +252,7 @@ func (p Partitioning) validateDefinitions() error {
 			return fail("partition %q of %s takes no bound", partition.Name, p.Method)
 		}
 		seen[folded] = true
-		for _, text := range []string{partition.Name, partition.Values} {
+		for _, text := range []string{partition.Name, partition.Values, partition.Comment} {
 			if err := schemaext.ValidText("partition definition", text); err != nil {
 				return err
 			}

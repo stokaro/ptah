@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -25,6 +26,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/cli/internal/checkscan"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -33,11 +35,13 @@ import (
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/providerurl"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemaload"
@@ -48,6 +52,7 @@ import (
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
+	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
@@ -69,6 +74,11 @@ const (
 )
 
 type options struct {
+	replay           bool
+	devURL           string
+	migrationsDir    string
+	dirFormat        string
+	atlasEnv         string
 	rootDirs         []string
 	schemaFiles      []string
 	schemaCmd        string
@@ -91,7 +101,9 @@ func NewMigrateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Plan migration SQL from schema differences",
-		Long: `Plan migration SQL from the difference between a desired schema and a live database.
+		Long: `Plan the SQL to reach a desired schema. Supply --db-url to inspect a target
+or --replay --dev-url URL --migrations-dir DIR to build the starting state on
+a disposable database. Replay resets the dev database after the comparison.
 
 The desired schema may come from repeatable SQL, YAML, HCL, or DBML files,
 directories of Go annotations, an OCI schema artifact, or an external program.
@@ -130,7 +142,13 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringArrayVar(&opts.schemaFiles, schemaFileFlag, nil, "SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable; combines with other sources)")
 	flags.StringVar(&opts.schemaCmd, schemaCmdFlag, "", `External program whose stdout is the desired schema; run without a shell, split on whitespace. Example: "go run ./loader"`)
 	flags.StringVar(&opts.schemaFormat, schemaFormatFlag, "sql", "Format of the --schema-cmd output: sql, hcl, or yaml")
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
+	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL to inspect unless --replay selects the migration directory")
+	flags.BoolVar(&opts.replay, generateReplayFlag, false, "Plan against the state built by replaying the migration directory on --dev-url")
+	flags.StringVar(&opts.devURL, generateDevURLFlag, "", "Disposable database for --replay. Ptah resets it after replay")
+	flags.StringVar(&opts.migrationsDir, generateMigrationsDirFlag, "", "Directory of migrations to read with --replay")
+	flags.StringVar(&opts.dirFormat, generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format for --replay (auto, ptah or atlas)")
+	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
+	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	flags.BoolVar(&opts.checkDestructive, checkDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.BoolVar(&opts.allowDestructive, allowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
 	flags.StringVar(&opts.reportFormat, reportFormatFlag, "text", "Safety report format: text, html, or json")
@@ -160,7 +178,23 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	out := cmd.OutOrStdout()
 	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
 
-	if err := sqlitevirtual.ValidateExplicitURLToggle(opts.dbURL); err != nil {
+	if !opts.replay {
+		flags, err := dbcli.ReplayFlagsOf(cmd)
+		if err != nil {
+			return err
+		}
+		if err = flags.Attach(cmd); err != nil {
+			return err
+		}
+		if err = flags.RequireDatabase(generateDevURLFlag); err != nil {
+			return err
+		}
+	}
+	target := opts.dbURL
+	if opts.replay {
+		target = opts.devURL
+	}
+	if err := sqlitevirtual.ValidateExplicitURLToggle(target); err != nil {
 		return err
 	}
 	configPath, err := cmd.Flags().GetString(dbcli.ConfigFlagName)
@@ -168,10 +202,6 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, configPath)
-	if err != nil {
-		return err
-	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
 	if err != nil {
 		return err
 	}
@@ -184,20 +214,30 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	dbURL := dbcli.EffectiveString(
-		cmd,
-		dbURLFlag,
-		opts.dbURL,
-		projectCfg.StringValue(projectconfig.StringDatabaseURL),
-	)
-
-	if dbURL == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
+	dbURL := dbcli.EffectiveString(cmd, dbURLFlag, opts.dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
+	devURL := dbcli.EffectiveString(cmd, generateDevURLFlag, opts.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
+	if err := validateGenerateMode(cmd, projectCfg, devURL, dbURL); err != nil {
+		return err
+	}
+	if !opts.replay && cmdflags.SetOnCommandLine(cmd.Flags(), generateMigrationsDirFlag) {
+		return fmt.Errorf("--migrations-dir requires --replay")
 	}
 	if reportFormat != "text" && reportFormat != "html" && reportFormat != "json" {
 		return fmt.Errorf("unsupported report format %q", reportFormat)
 	}
-	dialect, err := providerurl.DialectFromFlag(cmd.Context(), dbURL, "--db-url")
+	var replay generateReplayOptions
+	addressFlag := "--db-url"
+	if opts.replay {
+		resolved, release, err := resolvePlanReplay(cmd, opts, projectCfg, devURL)
+		if err != nil {
+			return err
+		}
+		defer release()
+		replay = resolved
+		dbURL = resolved.devURL
+		addressFlag = "--dev-url"
+	}
+	dialect, err := providerurl.DialectFromFlag(cmd.Context(), dbURL, addressFlag)
 	if err != nil {
 		return err
 	}
@@ -222,22 +262,15 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	declaredVars, err := dbcli.DeclaredVars(cmd)
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: runtime, PlainHTTP: opts.plainHTTP, Commands: commands,
+	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	loadOpts := schemaload.Options{
-		DatabaseURL:     dbURL,
-		RootDirs:        opts.rootDirs,
-		Owners:          runtime,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		Commands:        commands,
-		Dialect:         dialect,
-		PlainHTTP:       opts.plainHTTP,
-		Vars:            declaredVars,
-	}
+	loadOpts.DatabaseURL = dbURL
+	loadOpts.Dialect = dialect
 	rootsDisplay := loadOpts.Sources()
 
 	if reportFormat == "text" {
@@ -251,6 +284,29 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
+	request := migrationstate.Request{
+		Selections:           runtime.Selections(),
+		Schemas:              requested,
+		RevisionTables:       bookkeeping.Names,
+		RevisionTableSchemas: bookkeeping.Schemas,
+		Exclusion:            selection.exclusion,
+		ExcludeSources:       selection.excludeSources,
+		Inclusion:            selection.inclusion,
+		Diagnostics:          cmd.ErrOrStderr(),
+	}
+	preview := func(conn *dbschema.DatabaseConnection) error {
+		return previewConnected(cmd, opts, conn, runtime, projectCfg, loadOpts, request)
+	}
+	if opts.replay {
+		replay.connectTimeout = connectTimeout
+		return withReplayedPlan(cmd, replay, func(ctx context.Context, conn *dbschema.DatabaseConnection, baseline devclean.Baseline, _ fs.FS) error {
+			original := cmd.Context()
+			defer cmd.SetContext(original)
+			cmd.SetContext(readscope.Built(readscope.Qualified(ctx)))
+			request.Environment = baseline.Environment()
+			return preview(conn)
+		})
+	}
 	// 1. Connect first: the server names the dialect a SQL schema file is read
 	// in, because a postgres:// URL reaches CockroachDB too (stokaro/ptah#3952).
 	connectCtx, cancelConnect := dbcli.ConnectContext(cmd.Context(), connectTimeout)
@@ -263,6 +319,48 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 
 	// 2. Resolve the desired schema from Go entities, schema files, and/or an
 	// external command into one composite schema, then read the database.
+	return preview(conn)
+}
+
+func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Config, devURL string) (generateReplayOptions, func(), error) {
+	var replay generateReplayOptions
+	variables, err := resolveGenerateVariables(cmd)
+	if err != nil {
+		return replay, nil, err
+	}
+	if err = variables.replay.RequireDatabase(generateDevURLFlag, devURL); err != nil {
+		return replay, nil, err
+	}
+	dir, err := dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, opts.migrationsDir, cfg)
+	if err != nil {
+		return replay, nil, err
+	}
+	if strings.HasPrefix(dir, "oci://") {
+		return replay, nil, fmt.Errorf("--migrations-dir requires a local directory for --replay")
+	}
+	replay.migrationsDir, err = resolveGenerateOutputDir(dir, cfg)
+	if err != nil {
+		return replay, nil, err
+	}
+	replay.dirFormat, err = migrationfile.ParseDirFormat(opts.dirFormat)
+	if err != nil {
+		return replay, nil, err
+	}
+	replay.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, cfg.StringValue(projectconfig.StringEnvName))
+	replay.policy = variables.integrity
+	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, "", variables.devServerDisposable)
+	if err != nil {
+		return replay, nil, err
+	}
+	replay.devURL = databases.devURL
+	return replay, databases.release, nil
+}
+
+func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.DatabaseConnection, runtime *engine.Runtime, projectCfg projectconfig.Config, loadOpts schemaload.Options, request migrationstate.Request) error {
+	out := cmd.OutOrStdout()
+	reportFormat := strings.ToLower(strings.TrimSpace(opts.reportFormat))
+	rootsDisplay := loadOpts.Sources()
+	dbURL := loadOpts.DatabaseURL
 	loadOpts = loadOpts.ForServer(conn.Info())
 	loadResult, err := schemaload.LoadResult(cmd.Context(), loadOpts)
 	if err != nil {
@@ -279,19 +377,15 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 			loadResult.OCI.Reference,
 		)
 	}
-	// The states come from the read `migrations generate` plans from, so the
-	// statements printed here are the ones its file holds. The target is read
-	// as it is, so no environment is left out.
-	states, err := migrationstate.Read(cmd.Context(), conn, loadResult.Database, migrationstate.Request{
-		Selections:           runtime.Selections(),
-		Schemas:              requested,
-		RevisionTables:       bookkeeping.Names,
-		RevisionTableSchemas: bookkeeping.Schemas,
-		Exclusion:            selection.exclusion,
-		ExcludeSources:       selection.excludeSources,
-		Inclusion:            selection.inclusion,
-		Diagnostics:          cmd.ErrOrStderr(),
-	})
+	cmd.SetContext(atlasschema.ProjectDiffPolicy(projectCfg).PlanningContext(cmd.Context(), cmd.ErrOrStderr()))
+	desired := loadResult.Database
+	if opts.replay {
+		desired, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), desired)
+		if err != nil {
+			return err
+		}
+	}
+	states, err := migrationstate.Read(cmd.Context(), conn, desired, request)
 	if err != nil {
 		return err
 	}
@@ -307,7 +401,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	projectPolicy := atlasschema.ProjectDiffPolicy(projectCfg).ForDialect(info.Dialect)
-	diff, skipped, err := previewMigrationDiff(cmd, opts, conn, states, requested, projectCfg, projectPolicy, runtime)
+	diff, skipped, err := previewMigrationDiff(cmd, opts, conn, states, request.Schemas, projectCfg, projectPolicy, runtime)
 	if err != nil {
 		return err
 	}
@@ -564,6 +658,9 @@ func previewMigrationDiff(
 	compareOpts, err := planCompareOptions(cmd, opts, projectCfg, projectPolicy.CompareOptions())
 	if err != nil {
 		return nil, nil, err
+	}
+	if opts.replay {
+		compareOpts = replayedCompareOptions(compareOpts)
 	}
 	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
 	if err != nil {

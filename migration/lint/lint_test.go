@@ -1507,11 +1507,11 @@ func TestLoadConfig_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `failed to parse lint config .*unsupported severity "fatal".*`)
 	})
 
-	c.Assert(writeFile(dir+"/bad-dialect.yaml", "dialect: oracle\n"), qt.IsNil)
+	c.Assert(writeFile(dir+"/bad-dialect.yaml", "dialect: otherdb\n"), qt.IsNil)
 	t.Run("unsupported dialect", func(t *testing.T) {
 		c := qt.New(t)
 		_, err := lint.LoadConfig(builtintest.Runtime(), dir+"/bad-dialect.yaml")
-		c.Assert(err, qt.ErrorMatches, `failed to parse lint config .*unsupported lint dialect "oracle": expected postgres.*`)
+		c.Assert(err, qt.ErrorMatches, `failed to parse lint config .*unsupported lint dialect "otherdb": expected postgres.*`)
 	})
 
 	c.Assert(writeFile(dir+"/bad-exclude.yaml", "rules:\n  destructive/drop-column:\n    exclude:\n      - '[legacy/**'\n"), qt.IsNil)

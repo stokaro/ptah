@@ -189,7 +189,7 @@ func TestLintAndUpAgree_OnEveryPolicyShape(t *testing.T) {
 		},
 		{
 			name:        "unsupported dialect spelling",
-			policy:      "dialect: oracle\n",
+			policy:      "dialect: otherdb\n",
 			database:    "postgres",
 			wantRefused: true,
 		},

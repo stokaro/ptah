@@ -26,6 +26,8 @@ import (
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
@@ -206,16 +208,20 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 	}
 
 	out := &catalog.Database{
-		Facets:      db.Facets,
-		Schemas:     SchemaEntries(db.Schemas),
-		Tables:      toDBTables(db.Tables, db.Fields, db.RLSEnabledTables, dialect, readBack),
-		Enums:       toDBEnums(db.Enums),
-		Indexes:     toDBIndexes(db.Indexes, tableByStruct, dialect, readBack),
-		Constraints: toDBConstraints(db, tableByStruct, dialect),
-		Functions:   toDBFunctions(db.Functions),
-		Sequences:   toDBSequences(db.Sequences),
-		Views:       toDBViews(db.Views),
-		MatViews:    toDBMaterializedViews(db.MaterializedViews),
+		Facets:           db.Facets,
+		Schemas:          SchemaEntries(db.Schemas),
+		Tables:           toDBTables(db.Tables, db.Fields, db.RLSEnabledTables, dialect, readBack),
+		Enums:            toDBEnums(db.Enums),
+		Indexes:          toDBIndexes(db.Indexes, tableByStruct, dialect, readBack),
+		Constraints:      toDBConstraints(db, tableByStruct, dialect),
+		Functions:        toDBFunctions(db.Functions),
+		DefinedTypes:     slices.Clone(db.DefinedTypes),
+		FullTextCatalogs: slices.Clone(db.FullTextCatalogs),
+		FullTextIndexes:  slices.Clone(db.FullTextIndexes),
+		Dictionaries:     slices.Clone(db.Dictionaries),
+		Sequences:        toDBSequences(db.Sequences),
+		Views:            toDBViews(db.Views),
+		MatViews:         toDBMaterializedViews(db.MaterializedViews),
 		// The owner a document declares for a view is the owner the database
 		// it stands for holds, so a file compared with itself plans no OWNER TO.
 		ObjectOwners: toDBObjectOwners(db.Views, db.MaterializedViews),
@@ -277,16 +283,22 @@ func toDBTables(
 	out := make([]catalog.Table, 0, len(tables))
 	for _, table := range tables {
 		enablement, rlsEnabled := tableRLSEnablement(table, rlsEnabledTables)
+		var projections []catalog.Projection
+		for _, projection := range table.Projections {
+			projections = append(projections, catalog.Projection(projection))
+		}
 		out = append(out, catalog.Table{
-			Facets:     table.Facets,
-			Name:       table.Name,
-			Schema:     table.Schema,
-			Type:       "TABLE",
-			Comment:    table.Comment,
-			RowFormat:  table.Overrides[platform.NormalizeDialect(dialect)]["row_format"],
-			Columns:    toDBColumns(table, fieldsByStruct[table.StructName], dialect, readBack),
-			RLSEnabled: rlsEnabled,
-			RLSForced:  rlsEnabled && enablement.Forced,
+			Facets:      table.Facets,
+			Mode:        table.Mode,
+			Projections: projections,
+			Name:        table.Name,
+			Schema:      table.Schema,
+			Type:        "TABLE",
+			Comment:     table.Comment,
+			RowFormat:   table.Overrides[platform.NormalizeDialect(dialect)]["row_format"],
+			Columns:     toDBColumns(table, fieldsByStruct[table.StructName], dialect, readBack),
+			RLSEnabled:  rlsEnabled,
+			RLSForced:   rlsEnabled && enablement.Forced,
 		})
 	}
 	return out
@@ -543,6 +555,9 @@ func toDBIndexes(
 // a declared FULLTEXT or SPATIAL index compared with its own conversion read
 // as a plain one and was dropped and added again.
 func indexAccessMethod(indexType, dialect string, readBack schemaprojection.ReadBack) string {
+	if mssqlmode.Enabled(dialect) && mssqlindex.Special(indexType) {
+		return indexType
+	}
 	if described, _ := platform.Lookup(dialect); described.Conversion.IndexTypeIsMethod {
 		return indexType
 	}
@@ -595,10 +610,7 @@ func toDBIndexParts(parts []schemamodel.IndexPart, fields []string, indexOperato
 
 func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamodel.Table, dialect string) []catalog.Constraint {
 	tablesList, fields, constraints := declared.Tables, declared.Fields, declared.Constraints
-	fieldsByStruct := make(map[string][]schemamodel.Field)
-	for _, field := range fields {
-		fieldsByStruct[field.StructName] = append(fieldsByStruct[field.StructName], field)
-	}
+	members := schemaprep.IndexTableMembers(fields, constraints)
 
 	out := make([]catalog.Constraint, 0, len(constraints)+len(tablesList)+len(fields))
 	type constraintIdentity struct {
@@ -706,19 +718,20 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 	for _, table := range tablesList {
 		// The names the comparison's other side gives these CHECKs, so a
 		// document compared with itself pairs every one of them.
-		checkNames := schemaprep.ColumnCheckNames(table, fields, constraints, dialect)
-		for _, field := range fieldsByStruct[table.StructName] {
+		ownFields, ownConstraints := members.CheckInputs(table, fields, constraints)
+		checkNames := schemaprep.ColumnCheckNames(table, ownFields, ownConstraints, dialect)
+		for _, field := range ownFields {
 			for _, constraint := range toDBFieldConstraints(table, schemaprep.WithJSONCheck(field, dialect), checkNames[field.Name]) {
 				appendConstraint(constraint)
 			}
 		}
-		for _, key := range columnOwnKeys(declared, table, fieldsByStruct[table.StructName], dialect) {
+		for _, key := range columnOwnKeys(declared, table, ownFields, dialect) {
 			appendConstraint(key)
 		}
 		// A table's `checks` list renders as named CHECKs, and the comparison's
 		// other side holds them. Left out here, a document compared with itself
 		// planned every entry as an addition.
-		for _, check := range schemaprep.TableCheckConstraints(table, fields, constraints, dialect) {
+		for _, check := range schemaprep.TableCheckConstraints(table, ownFields, ownConstraints, dialect) {
 			appendConstraint(catalog.Constraint{
 				Name:        check.Name,
 				TableName:   table.Name,
@@ -1059,6 +1072,7 @@ func toDBRoles(roles []schemamodel.Role) []catalog.Role {
 			PasswordState: passwordState,
 			Comment:       role.Comment,
 			Group:         role.Group,
+			DatabaseUser:  role.DatabaseUser, LoginName: role.LoginName,
 		})
 	}
 	return out

@@ -71,8 +71,9 @@ var atlasDriftOnErrorValues = map[string]cty.Value{
 // it, such as the `allow` and `deny` rules of a pre-execution check, is
 // tolerated and reported as ignored, as an unknown block is.
 func (p atlasParser) parseCheck(block *hclsyntax.Block, cfg *Config) error {
-	if len(block.Labels) != 1 || block.Labels[0] != migrateApplyCheckLabel ||
-		!slices.ContainsFunc(block.Body.Blocks, func(nested *hclsyntax.Block) bool { return nested.Type == "drift" }) {
+	if len(block.Labels) != 1 || !slices.ContainsFunc(block.Body.Blocks, func(nested *hclsyntax.Block) bool {
+		return (block.Labels[0] == migrateApplyCheckLabel && nested.Type == "drift") || ((block.Labels[0] == migrateApplyCheckLabel || block.Labels[0] == "schema_apply") && applyRuleKind(nested.Type))
+	}) {
 		return p.tolerateUnknownBlock("env", block)
 	}
 	const scope = "env.check"
@@ -82,7 +83,13 @@ func (p atlasParser) parseCheck(block *hclsyntax.Block, cfg *Config) error {
 		}
 	}
 	for _, nested := range block.Body.Blocks {
-		if nested.Type != "drift" {
+		if applyRuleKind(nested.Type) {
+			if err := p.addApplyRule(cfg, block.Labels[0], nested); err != nil {
+				return err
+			}
+			continue
+		}
+		if nested.Type != "drift" || block.Labels[0] != migrateApplyCheckLabel {
 			if err := p.tolerateUnknownBlock(scope, nested); err != nil {
 				return err
 			}

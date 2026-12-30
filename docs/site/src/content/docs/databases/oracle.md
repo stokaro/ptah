@@ -1072,9 +1072,13 @@ before its first statement runs, and the error names the unit's first line. Sent
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
 
-Lint has no Oracle rule and does not read these units, so `ptah sql lint` and
-`ptah migrations lint` refuse `--dialect oracle`, with the exit code of any
-other dialect they do not take.
+Use `--dialect oracle` with `ptah sql lint` and `ptah migrations lint`.
+Both commands keep a PL/SQL unit together and read the SQL after a line
+with `/`. Migration lint checks drops, including `DROP (col)`, and renames.
+For `MODIFY (col NOT NULL)` it needs the starting schema to tell whether
+the column accepts nulls. Review coverage findings for statements the
+parser cannot read. Oracle commits DDL separately, so a failure can leave
+earlier changes in place.
 
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up
@@ -1156,7 +1160,26 @@ warning: 2 objects were left out: compound trigger "ORDERS_COMP" in the database
 A trigger whose body does not compile fails the apply, as a routine does; see
 [Functions and procedures](#functions-and-procedures).
 
+## Role memberships
+
+Declare both roles, then add `GRANT readers TO app` or `GRANT readers TO app
+WITH ADMIN OPTION`. In HCL, use `member_of = [role.readers]` in the `app`
+role. Ptah reads direct grants between user-defined roles from
+`DBA_ROLE_PRIVS`. To remove the admin option, the plan revokes the role
+and grants it back. The member loses access between these statements.
+
 ## Revokes on a table
+
+Ptah reads column grants from `ALL_COL_PRIVS`. Use `GRANT UPDATE (salary)
+ON employees TO payroll` for one column. Oracle also accepts column lists
+for `INSERT` and `REFERENCES`. The grantee must be eligible for the privilege.
+For example, Oracle cannot grant `REFERENCES` to a role.
+
+Oracle revokes the privilege across the table. To remove a column grant,
+declare the columns to keep. Ptah plans one revoke and grants the retained
+columns again. Access can lapse between statements. Ptah refuses this change
+when the privilege carries a grant option because a revoke could also remove
+grants made by that user.
 
 A `REVOKE` on a table takes only an object privilege granted on that table,
 and Oracle refuses a revoke of one the role does not hold there with
@@ -1194,7 +1217,7 @@ A grant to `PUBLIC` on the table keeps the privilege the same way. Measured on
 reads `t48`. Ptah refuses a declared revoke on a table that `PUBLIC` holds the
 privilege on, and names the grant: revoke `SELECT ON t48` from `PUBLIC`
 instead. A role the user holds keeps it too, and Ptah does not see that one,
-since the Oracle read leaves out the roles granted to a role or a user: the
+since the Oracle read leaves out the roles granted to users: the
 revoke is planned, and the role's grant stays.
 
 The revoke's table and role are compared with what the read found as Oracle
@@ -1612,11 +1635,24 @@ inside `CREATE TABLE` is refused too. Oracle answers `ORA-03075` there and
 takes the attributes of a key's index only in a `USING INDEX` clause, which
 Ptah does not read. Declare the index with `CREATE INDEX` to give it values.
 
-## Open work
+## Use a dedicated dev account
 
-What remains for Oracle is tracked by
-[#1875](https://github.com/stokaro/ptah/issues/1875) and
-[#1920](https://github.com/stokaro/ptah/issues/1920).
+Use an empty account on the Oracle service, for example
+`oracle://DEV@host:1521/FREEPDB1`. Give it a quota and permission to create
+tables and the schema objects the migration needs. Keep its privileges
+local to that account. The target and dev users must be different on the
+same database. Ptah checks the live container and user, including when
+the URLs use different aliases. It refuses a changed current schema.
+
+Migration replay, rehearsal and tests reserve the account with a temporary
+`PTAH_LOCKS` table. A busy or nonempty account is refused. Run test cases
+in sequence or give each worker its own account. On release Ptah removes
+the objects the run created, then the lock table. If the lock has changed,
+cleanup stops. Inspect the account before reusing it after an interrupted run.
+
+The default replay guard limits DDL to local objects. Review stored code
+before enabling trusted SQL. The account reset removes functions,
+procedures and packages, but cannot undo changes outside the account.
 
 ## Next steps
 

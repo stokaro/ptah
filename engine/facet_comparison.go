@@ -160,24 +160,24 @@ func (r *Runtime) snapshotFacetComparison(ctx context.Context, request schemaext
 	request.Kinds = slices.Clone(request.Kinds)
 	request.Owners = slices.Clone(request.Owners)
 	request.Identifiers = request.Identifiers.Clone()
-	seen := make(map[objectidentity.Key]bool)
+	owners := make(map[objectidentity.Key]schemaext.ParentState, len(request.Owners))
 	for _, owner := range request.Owners {
 		ref := owner.Subject
-		if ref.Kind == "" || ref.Name.Source == "" || ref.Name.Normalized == "" || (!owner.Desired && !owner.Current) || seen[ref.Key()] {
+		if _, duplicate := owners[ref.Key()]; ref.Kind == "" || ref.Name.Source == "" || ref.Name.Normalized == "" || (!owner.Desired && !owner.Current) || duplicate {
 			return schemaext.FacetComparisonRequest{}, fmt.Errorf("%w: invalid or duplicate facet owner %s", schemaext.ErrInvalidValue, ref)
 		}
-		seen[ref.Key()] = true
+		owners[ref.Key()] = owner
 	}
 	slices.SortFunc(request.Owners, func(a, b schemaext.ParentState) int { return schemaext.CompareRefs(a.Subject, b.Subject) })
-	request.DesiredConstraints, err = snapshotConstraintContexts(request.DesiredConstraints, request.Owners, schemaext.Desired)
+	request.DesiredConstraints, err = snapshotConstraintContexts(request.DesiredConstraints, owners, schemaext.Desired)
 	if err != nil {
 		return schemaext.FacetComparisonRequest{}, err
 	}
-	request.CurrentConstraints, err = snapshotConstraintContexts(request.CurrentConstraints, request.Owners, schemaext.Observed)
+	request.CurrentConstraints, err = snapshotConstraintContexts(request.CurrentConstraints, owners, schemaext.Observed)
 	if err != nil {
 		return schemaext.FacetComparisonRequest{}, err
 	}
-	if err := facetInputSubjects(request); err != nil {
+	if err := facetInputSubjects(request, owners); err != nil {
 		return schemaext.FacetComparisonRequest{}, err
 	}
 	if err := r.facetInputOwnerKinds(request); err != nil {
@@ -186,13 +186,13 @@ func (r *Runtime) snapshotFacetComparison(ctx context.Context, request schemaext
 	return request, nil
 }
 
-func facetInputSubjects(request schemaext.FacetComparisonRequest) error {
+func facetInputSubjects(request schemaext.FacetComparisonRequest, owners map[objectidentity.Key]schemaext.ParentState) error {
 	for _, source := range []struct {
 		state   schemaext.FacetState
 		desired bool
 	}{{request.Desired, true}, {request.Current, false}} {
 		for _, record := range source.state.Records {
-			owner, found := facetOwner(request.Owners, record.Subject)
+			owner, found := owners[record.Subject.Key()]
 			if !found || (source.desired && !owner.Desired) || (!source.desired && !owner.Current) {
 				return fmt.Errorf("%w: facet has no owner on its source side: %s", schemaext.ErrInvalidValue, record.Subject)
 			}
@@ -203,7 +203,7 @@ func facetInputSubjects(request schemaext.FacetComparisonRequest) error {
 			}
 		}
 		for _, record := range source.state.Coverage.SubjectRecords() {
-			if _, found := facetOwner(request.Owners, record.Subject); !found {
+			if _, found := owners[record.Subject.Key()]; !found {
 				return fmt.Errorf("%w: facet coverage has no common owner: %s", schemaext.ErrInvalidValue, record.Subject)
 			}
 		}

@@ -112,38 +112,24 @@ func TestSchemaInspect_ReadsACompositeDesiredState(t *testing.T) {
 // TestCompositeDesiredState_RefusedWhereOnlyLocalFilesAreRead names the
 // construct where a verb reads local schema files only, rather than refusing
 // the composition's internal marker as an unknown scheme.
-func TestCompositeDesiredState_RefusedWhereOnlyLocalFilesAreRead(t *testing.T) {
-	tests := []struct {
-		name    string
-		args    []string
-		wantErr string
-	}{
-		{
-			name: "schema apply with a saved plan",
-			args: []string{"schema", "apply", "--plan", "file://plan.json", "--auto-approve"},
-			wantErr: `schema apply --plan does not support atlas\.hcl data\.composite_schema desired state yet; ` +
-				`pass --to explicitly`,
-		},
-		{
-			name:    "schema plan",
-			args:    []string{"schema", "plan"},
-			wantErr: `.*does not support atlas\.hcl data\.composite_schema desired state yet; pass --to explicitly`,
-		},
-		{
-			name:    "schema test",
-			args:    []string{"schema", "test"},
-			wantErr: `atlas schema test does not support atlas\.hcl data\.composite_schema desired state yet; pass --url explicitly`,
-		},
+func TestCompositeDesiredStatePlanAndTest(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	dir := compositeSchemaProject(c)
+	run := func(args ...string) string {
+		c.Helper()
+		out, err := atlastest.RunCompatOutput(append(args, compositeProjectFlags(dir)...)...)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+		return out
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			dir := compositeSchemaProject(c)
-
-			out, err := atlastest.RunCompatOutput(append(test.args, compositeProjectFlags(dir)...)...)
-
-			c.Assert(err, qt.ErrorMatches, test.wantErr, qt.Commentf("%s", out))
-		})
-	}
+	run("schema", "plan", "--save", "--name", "combined")
+	c.Assert(os.WriteFile("case.yaml", []byte("cases:\n  - name: combined\n    steps:\n      - apply_schema: true\n      - exec: \"SELECT * FROM posts JOIN users ON posts.user_id = users.id\"\n"), 0o600), qt.IsNil)
+	run("schema", "test", "--url", "env://src", ".")
+	run("schema", "apply", "--plan", "file://combined.plan.hcl", "--auto-approve")
+	c.Assert(os.WriteFile(filepath.Join(dir, "posts.sql"), []byte("CREATE TABLE posts(id int PRIMARY KEY, extra text);"), 0o600), qt.IsNil)
+	run("schema", "plan", "--save", "--name", "reviewed")
+	c.Assert(os.WriteFile(filepath.Join(dir, "posts.sql"), []byte("CREATE TABLE posts(id int PRIMARY KEY, changed text);"), 0o600), qt.IsNil)
+	_, err := atlastest.RunCompatOutput(append([]string{"schema", "apply", "--plan", "file://reviewed.plan.hcl", "--auto-approve"}, compositeProjectFlags(dir)...)...)
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "desired fingerprint")
 }

@@ -164,6 +164,16 @@ type checks struct{}
 // Validate refuses an assertion that takes a NEXTVAL, which no transaction
 // rolls back anywhere, so the text is the only place it can be refused.
 func (checks) Validate(assertion string) error {
+	lex := lexer.NewLexerWithOptions(assertion, dialectlexer.Options(platform.Oracle))
+	for {
+		token := lex.NextToken()
+		if token.Type == lexer.TokenEOF {
+			break
+		}
+		if token.MatchOperatorValue("@") {
+			return errors.New("check assertion must not use an Oracle database link")
+		}
+	}
 	if migratorext.ContainsIdentifierSequence(assertion, dialectlexer.Options(platform.Oracle), "NEXTVAL") {
 		return errors.New("check assertion must not advance an Oracle sequence with NEXTVAL")
 	}

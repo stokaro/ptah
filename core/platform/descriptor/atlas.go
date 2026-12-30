@@ -21,6 +21,12 @@ type Atlas struct {
 	// docker://POSTGRES/... as an unsupported image. A name belongs to one
 	// dialect of a registry.
 	DockerImages []string `json:"docker_images,omitempty"`
+	// DockerImageExtension marks docker:// names supported only outside
+	// strict CE mode. It leaves the docker+ drivers and schema contract intact.
+	DockerImageExtension bool `json:"docker_image_extension,omitempty"`
+	// DockerDatabaseExists checks a database name with one bound parameter
+	// when the server lacks CREATE DATABASE IF NOT EXISTS.
+	DockerDatabaseExists string `json:"docker_database_exists,omitempty"`
 	// DockerDrivers are the drivers a docker+<driver>://_/<image> dev URL
 	// names for the engine, of those the pinned community binary registers
 	// after "docker+". It refuses every other driver as unknown. A driver
@@ -135,6 +141,9 @@ const (
 // internal/atlashcl and internal/atlashclrender read it. Every name uses the
 // alphabet of [Dialect.Name], and a list names each once.
 type AtlasHCL struct {
+	// MergeTreeStorage maps sort, partition, settings, TTL and skip-index granularity
+	// to the same storage properties as a platform block.
+	MergeTreeStorage bool `json:"merge_tree_storage,omitempty"`
 	// CheckEnforcement maps a check block's enforced attribute to SQL
 	// CHECK enforcement. Targets that model disabled constraints use Disabled.
 	CheckEnforcement bool `json:"check_enforcement,omitempty"`

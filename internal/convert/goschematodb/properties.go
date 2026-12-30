@@ -9,13 +9,13 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablemembers"
 )
 
 // Runtime selects source decoding, CREATE prediction, desired lowering and
@@ -93,9 +93,10 @@ func prepareSourceTableSets(
 		// table says which columns its key holds. The desired side of a
 		// comparison then reads its own column in the same parts.
 		database = schemaprep.NestedColumnsApart(database, selected.Name(), nil)
+		members := tablemembers.New(database, semantics)
 		for _, table := range database.Tables {
 			request.Tables = append(request.Tables, schemaprojection.TableCreationInput{
-				Subject: identities.TableParts(table.Schema, table.Name), Declaration: schemacapture.DeclareTable(database, table, semantics),
+				Subject: identities.TableParts(table.Schema, table.Name), Declaration: members.Declare(table),
 			})
 		}
 		databases[i] = database

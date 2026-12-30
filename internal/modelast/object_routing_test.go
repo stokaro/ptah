@@ -12,7 +12,9 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/modelast"
 )
 
@@ -195,6 +197,38 @@ func missingRoutedObjects(spellings []string) []string {
 	return missing
 }
 
+func sqlServerRoutingFixture() schemamodel.Database {
+	return schemamodel.Database{
+		DefinedTypes:     []schemaext.SQLServerType{{Name: "alias", Base: "int"}},
+		FullTextCatalogs: []schemaext.FullTextCatalog{{Name: "search"}},
+		FullTextIndexes:  []schemaext.FullTextIndex{{Table: "docs", Columns: []string{"body"}, Key: "pk_docs", Catalog: "search"}},
+	}
+}
+
+func dictionaryRoutingFixture() schemamodel.Database {
+	const sql = "CREATE DICTIONARY names (id UInt64, name String) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't')) LIFETIME(300) LAYOUT(HASHED())"
+	return schemamodel.Database{Dictionaries: []schemaext.Dictionary{must.Must(chdictionary.Parse(sql))}}
+}
+
+func TestCollectDatabase_DialectRoutes(t *testing.T) {
+	c := qt.New(t)
+	lower := modelast.Lowering{Context: t.Context()}
+	ms, err := modelast.CollectDatabase(sqlServerRoutingFixture(), "sqlserver", lower)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ms.Statements, qt.HasLen, 3)
+	c.Assert(ms.Statements[0], qt.Satisfies, func(n ast.Node) bool { _, ok := n.(*ast.CreateTypeNode); return ok })
+	c.Assert(ms.Statements[1].(*ast.RawSQLNode).SQL, qt.Contains, "CREATE FULLTEXT CATALOG [search]")
+	c.Assert(ms.Statements[2].(*ast.RawSQLNode).SQL, qt.Contains, "CREATE FULLTEXT INDEX ON [docs]")
+	ch, err := modelast.CollectDatabase(dictionaryRoutingFixture(), "clickhouse", lower)
+	c.Assert(err, qt.IsNil)
+	c.Assert(ch.Statements, qt.HasLen, 1)
+	c.Assert(ch.Statements[0].(*ast.RawSQLNode).SQL, qt.Contains, "CREATE DICTIONARY `names`")
+	_, err = modelast.CollectDatabase(dictionaryRoutingFixture(), "sqlserver", lower)
+	c.Assert(err, qt.ErrorMatches, ".*DICTIONARY.*")
+	_, err = modelast.CollectDatabase(sqlServerRoutingFixture(), "clickhouse", lower)
+	c.Assert(err, qt.ErrorMatches, ".*alias and table types.*")
+}
+
 // TestCollectDatabase_TheRoutingFixtureCoversEveryDeclaredCollection is the control
 // for the test above.
 //
@@ -238,6 +272,10 @@ func TestCollectDatabase_TheRoutingFixtureCoversEveryDeclaredCollection(t *testi
 		{field: "FeatureCoverage", fixture: loweringFeatureFixture("postgres")},
 		{field: "Facets", fixture: unloweredFacetsFixture()},
 		{field: "DeniedGrants", fixture: deniedGrantsFixture()},
+		{field: "DefinedTypes", fixture: sqlServerRoutingFixture()},
+		{field: "FullTextCatalogs", fixture: sqlServerRoutingFixture()},
+		{field: "FullTextIndexes", fixture: sqlServerRoutingFixture()},
+		{field: "Dictionaries", fixture: dictionaryRoutingFixture()},
 	} {
 		c.Assert(declaredCollectionNames(feature.fixture), qt.Contains, feature.field)
 		declared = append(declared, feature.field)

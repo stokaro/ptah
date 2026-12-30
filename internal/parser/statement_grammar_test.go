@@ -354,7 +354,7 @@ func TestParser_OpeningWordsNoEngineHas(t *testing.T) {
 	}{
 		{name: "a statement no reading holds here", sql: "EXPLAIN SELECT 1;"},
 		{name: "a DROP target an engine has", sql: "DROP AGGREGATE a(int);"},
-		{name: "a CREATE target an engine has", sql: "CREATE COLLATION c (locale = 'C');"},
+		{name: "a CREATE target an engine has", sql: "CREATE AGGREGATE a(integer) (SFUNC = int4pl, STYPE = integer);"},
 		{name: "an ALTER target an engine has", sql: "ALTER SYSTEM SET a = 1;"},
 		{name: "a word inside a statement the parser reads", sql: "CREATE TABLE b BOGUS;"},
 		{name: "a word after a statement with no semicolon", sql: "DROP TABLE t ON CLUSTER c;"},

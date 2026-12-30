@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
@@ -796,6 +797,12 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		}
 		lines = append(lines, checkConstraintLine(name, c.Expression))
 	}
+	for _, projection := range node.Projections {
+		if err := chcolumn.ProjectionQuery(projection.Definition); err != nil {
+			return nil, fmt.Errorf("projection %s: %w", projection.Name, err)
+		}
+		lines = append(lines, "PROJECTION "+quoteName(projection.Name)+" "+projection.Definition)
+	}
 	return lines, nil
 }
 
@@ -1434,7 +1441,21 @@ func (r *Renderer) renderDropType(node *ast.DropTypeNode) error {
 // renderCreateFunction is a no-op for ClickHouse. ClickHouse has UDFs but
 // the syntax is incompatible with the PostgreSQL-shaped CreateFunctionNode.
 func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
-	r.notSupported("CREATE FUNCTION", node.Name)
+	if node.IsProcedure() || node.Returns != "" || node.Parameters != "" || node.Language != "" || !strings.Contains(node.Body, "->") {
+		r.notSupported("CREATE FUNCTION", node.Name)
+		return nil
+	}
+	if err := chlambda.Validate(node.Name, node.Body); err != nil {
+		return err
+	}
+	if node.Security != "" || node.Comment != "" || node.DataAccess != "" || len(node.Settings) > 0 || node.SQLMode != nil || node.Volatility != "" && node.Volatility != "VOLATILE" {
+		return fmt.Errorf("ClickHouse SQL function %q accepts only a lambda", node.Name)
+	}
+	verb := "CREATE"
+	if node.Replace {
+		verb += " OR REPLACE"
+	}
+	r.w.WriteLinef("%s FUNCTION %s AS %s;", verb, quoteName(node.Name), node.Body)
 	return nil
 }
 

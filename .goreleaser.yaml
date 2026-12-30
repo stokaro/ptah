@@ -5,6 +5,7 @@ project_name: ptah
 before:
   hooks:
     - go mod tidy
+    - python3 scripts/release-licenses.py
 
 builds:
   - id: ptah
@@ -25,10 +26,12 @@ builds:
     # This hook requires the signed handoff only in the workflow that
     # publishes a tag. It runs before GoReleaser packages the binaries.
     hooks: &macos-release-hooks
-      post: >-
-        {{ if and (eq .Os "darwin") (not .IsSnapshot) (eq (index .Env "GITHUB_JOB") "release") -}}
-        scripts/release-macos.sh install "{{ .Arch }}" "{{ .Path }}"
-        {{- end }}
+      post:
+        - >-
+          {{ if and (eq .Os "darwin") (not .IsSnapshot) (eq (index .Env "GITHUB_JOB") "release") -}}
+          scripts/release-macos.sh install "{{ .Arch }}" "{{ .Path }}"
+          {{- end }}
+        - python3 scripts/release-licenses.py --verify "{{ .Path }}"
     ldflags:
       - >-
         -s -w
@@ -108,6 +111,8 @@ archives:
     files:
       - README.md
       - LICENSE
+      - NOTICE
+      - THIRD_PARTY_LICENSES.txt
 
 checksum:
   name_template: checksums.txt
@@ -217,6 +222,8 @@ dockers_v2:
     dockerfile: Dockerfile
     extra_files:
       - LICENSE
+      - NOTICE
+      - THIRD_PARTY_LICENSES.txt
     images:
       - "ghcr.io/stokaro/ptah"
       - "docker.io/stokaro/ptah"

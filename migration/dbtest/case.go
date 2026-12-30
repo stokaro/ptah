@@ -131,6 +131,8 @@ type Case struct {
 
 // Step performs exactly one action against the test database.
 type Step struct {
+	// Script runs one named HCL data operation against the case database.
+	Script *ScriptStep `yaml:"script"`
 	// Name is a human-readable label used in reporting. It is optional.
 	Name string `yaml:"name"`
 	// MigrateTo migrates the database to a target version. It accepts an integer
@@ -312,6 +314,7 @@ const (
 	stepKindExternal
 	stepKindLog
 	stepKindDataset
+	stepKindScript
 )
 
 // kind reports which single action the step performs and how many actions are
@@ -347,6 +350,10 @@ func (s Step) kind() (kind stepKind, setCount int) {
 	}
 	if s.ApplyPlan != nil {
 		kind = stepKindApplyPlan
+		setCount++
+	}
+	if s.Script != nil {
+		kind = stepKindScript
 		setCount++
 	}
 	if s.External != nil {
@@ -484,6 +491,9 @@ func (s Step) validate() error {
 	}
 	if s.Assert != nil {
 		return s.Assert.validate()
+	}
+	if s.Script != nil {
+		return s.Script.validate()
 	}
 	if s.External != nil {
 		return s.External.validate()

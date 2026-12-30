@@ -459,30 +459,31 @@ func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]strin
 		dependencies[table.QualifiedName()] = append([]string(nil), schema.Dependencies[table.QualifiedName()]...)
 	}
 
-	forEachGeneratedForeignKeyField(schema, func(table schemamodel.Table, field schemamodel.Field) {
-		addGeneratedTableDependency(dependencies, schema.Tables, table, foreignReferenceTable(field.Foreign))
+	lookup := indexGeneratedTables(schema.Tables)
+	forEachGeneratedForeignKeyField(schema, lookup, func(table schemamodel.Table, field schemamodel.Field) {
+		addGeneratedTableDependency(dependencies, lookup, table, foreignReferenceTable(field.Foreign))
 	})
 
 	for _, constraint := range schema.Constraints {
 		if constraint.ForeignTable == "" || !strings.EqualFold(constraint.Type, "FOREIGN KEY") {
 			continue
 		}
-		table := generatedTableReference(schema.Tables, constraint.StructName, constraint.Table)
+		table := lookup.reference(constraint.StructName, constraint.Table)
 		if table == nil {
 			continue
 		}
-		addGeneratedTableDependency(dependencies, schema.Tables, *table, constraint.ForeignTable)
+		addGeneratedTableDependency(dependencies, lookup, *table, constraint.ForeignTable)
 	}
 
 	for _, table := range schema.Tables {
 		if parent, found := schemamodel.FacetParentTable(schema.Tables, table); found {
-			addGeneratedTableDependency(dependencies, schema.Tables, table, parent)
+			addGeneratedTableDependency(dependencies, lookup, table, parent)
 		}
 	}
 
 	// The edges name tables as tables spell them already, so they join the
 	// graph without the resolution a written reference needs.
-	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(schema)) {
+	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(schema, lookup)) {
 		for _, creator := range creators {
 			if !slices.Contains(dependencies[tableName], creator) {
 				dependencies[tableName] = append(dependencies[tableName], creator)
@@ -517,8 +518,9 @@ func GeneratedSelfReferencingForeignKeys(
 			[]schemamodel.SelfReferencingFK(nil), schema.SelfReferencingForeignKeys[name]...)
 	}
 
-	forEachGeneratedForeignKeyField(schema, func(table schemamodel.Table, field schemamodel.Field) {
-		addGeneratedSelfReference(selfReferences, schema.Tables, table,
+	lookup := indexGeneratedTables(schema.Tables)
+	forEachGeneratedForeignKeyField(schema, lookup, func(table schemamodel.Table, field schemamodel.Field) {
+		addGeneratedSelfReference(selfReferences, lookup, table,
 			foreignReferenceTable(field.Foreign), schemamodel.SelfReferencingFK{
 				FieldName: field.Name, Foreign: field.Foreign,
 				ForeignKeyName: field.ForeignKeyName,
@@ -548,7 +550,7 @@ func GeneratedSelfReferencingForeignKeys(
 // forEachGeneratedForeignKeyField visits declared foreign keys once, whether
 // their embedded columns have already been materialized or only exist as raw
 // declarations.
-func forEachGeneratedForeignKeyField(schema *schemamodel.Database, visit func(schemamodel.Table, schemamodel.Field)) {
+func forEachGeneratedForeignKeyField(schema *schemamodel.Database, lookup generatedTables, visit func(schemamodel.Table, schemamodel.Field)) {
 	embeddingTables := make(map[string]bool)
 	for _, embedded := range schema.EmbeddedFields {
 		embeddingTables[embedded.StructName] = true
@@ -560,7 +562,7 @@ func forEachGeneratedForeignKeyField(schema *schemamodel.Database, visit func(sc
 			materialized[fieldKey{field.StructName, field.Name}] = true
 		}
 		if field.Foreign != "" {
-			if table := generatedTableByStructName(schema.Tables, field.StructName); table != nil {
+			if table := lookup.byStruct[field.StructName]; table != nil {
 				visit(*table, field)
 			}
 		}
@@ -581,13 +583,13 @@ func forEachGeneratedForeignKeyField(schema *schemamodel.Database, visit func(sc
 // itself and the declaration does not already carry it.
 func addGeneratedSelfReference(
 	selfReferences map[string][]schemamodel.SelfReferencingFK,
-	tables []schemamodel.Table,
+	lookup generatedTables,
 	table schemamodel.Table,
 	refTable string,
 	candidate schemamodel.SelfReferencingFK,
 ) {
 	tableName := table.QualifiedName()
-	if tableName != resolveGeneratedReferenceTableName(tables, table, refTable) {
+	if tableName != resolveGeneratedReferenceTableName(lookup, table, refTable) {
 		return
 	}
 	for _, held := range selfReferences[tableName] {
@@ -1059,10 +1061,10 @@ func generatedTableByName(tables []schemamodel.Table, tableName string) *schemam
 
 // sequenceOrderColumns describes the columns of schema whose table schema
 // declares, as [sequenceorder.Dependencies] reads them.
-func sequenceOrderColumns(schema *schemamodel.Database) []sequenceorder.Column {
+func sequenceOrderColumns(schema *schemamodel.Database, lookup generatedTables) []sequenceorder.Column {
 	columns := make([]sequenceorder.Column, 0, len(schema.Fields))
 	for _, field := range schema.Fields {
-		table := generatedTableByStructName(schema.Tables, field.StructName)
+		table := lookup.byStruct[field.StructName]
 		if table == nil {
 			continue
 		}
@@ -1075,52 +1077,75 @@ func sequenceOrderColumns(schema *schemamodel.Database) []sequenceorder.Column {
 	return columns
 }
 
-func generatedTableByStructName(tables []schemamodel.Table, structName string) *schemamodel.Table {
-	for i := range tables {
-		if tables[i].StructName == structName {
-			return &tables[i]
-		}
-	}
-	return nil
+type tableOwner struct{ structName, name string }
+
+// The first declaration wins for an exact match. A bare name without a
+// matching owner can only resolve when it identifies a single declaration.
+type generatedTables struct {
+	byStruct, exact, unique map[string]*schemamodel.Table
+	owned                   map[tableOwner]*schemamodel.Table
 }
 
-func generatedTableReference(tables []schemamodel.Table, structName, tableName string) *schemamodel.Table {
-	tableName = strings.TrimSpace(tableName)
-	if tableName == "" {
-		return generatedTableByStructName(tables, structName)
+func indexGeneratedTables(tables []schemamodel.Table) generatedTables {
+	lookup := generatedTables{
+		byStruct: make(map[string]*schemamodel.Table, len(tables)),
+		exact:    make(map[string]*schemamodel.Table, len(tables)),
+		unique:   make(map[string]*schemamodel.Table, len(tables)),
+		owned:    make(map[tableOwner]*schemamodel.Table, len(tables)),
 	}
 	for i := range tables {
-		if tables[i].QualifiedName() == tableName {
-			return &tables[i]
+		table := &tables[i]
+		if lookup.byStruct[table.StructName] == nil {
+			lookup.byStruct[table.StructName] = table
 		}
+		if name := table.QualifiedName(); lookup.exact[name] == nil {
+			lookup.exact[name] = table
+		}
+		if owner := (tableOwner{table.StructName, table.Name}); lookup.owned[owner] == nil {
+			lookup.owned[owner] = table
+		}
+		if _, exists := lookup.unique[table.Name]; exists {
+			lookup.unique[table.Name] = nil
+		} else {
+			lookup.unique[table.Name] = table
+		}
+	}
+	return lookup
+}
+
+func (lookup generatedTables) reference(structName, tableName string) *schemamodel.Table {
+	tableName = strings.TrimSpace(tableName)
+	if tableName == "" {
+		return lookup.byStruct[structName]
+	}
+	if exact := lookup.exact[tableName]; exact != nil {
+		return exact
 	}
 	ref, ok := tableref.Parse(tableName)
 	if !ok || ref.Qualified {
 		return nil
 	}
-	for i := range tables {
-		if tables[i].StructName == structName && tables[i].Name == ref.Name {
-			return &tables[i]
-		}
+	if owned := lookup.owned[tableOwner{structName, ref.Name}]; owned != nil {
+		return owned
 	}
-	return generatedTableByName(tables, tableName)
+	return lookup.unique[ref.Name]
 }
 
 func addGeneratedTableDependency(
 	dependencies map[string][]string,
-	tables []schemamodel.Table,
+	lookup generatedTables,
 	table schemamodel.Table,
 	refTable string,
 ) {
 	tableName := table.QualifiedName()
-	refTable = resolveGeneratedReferenceTableName(tables, table, refTable)
+	refTable = resolveGeneratedReferenceTableName(lookup, table, refTable)
 	if tableName == refTable || slices.Contains(dependencies[tableName], refTable) {
 		return
 	}
 	dependencies[tableName] = append(dependencies[tableName], refTable)
 }
 
-func resolveGeneratedReferenceTableName(tables []schemamodel.Table, table schemamodel.Table, refTable string) string {
+func resolveGeneratedReferenceTableName(lookup generatedTables, table schemamodel.Table, refTable string) string {
 	refTable = strings.TrimSpace(refTable)
 	ref, ok := tableref.Parse(refTable)
 	if !ok {
@@ -1132,23 +1157,13 @@ func resolveGeneratedReferenceTableName(tables []schemamodel.Table, table schema
 
 	if table.Schema != "" {
 		schemaQualified := schemamodel.QualifyTableName(table.Schema, ref.Name)
-		if ref := generatedTableByName(tables, schemaQualified); ref != nil {
+		if ref := lookup.exact[schemaQualified]; ref != nil {
 			return ref.QualifiedName()
 		}
 	}
 
-	var match string
-	for _, candidate := range tables {
-		if candidate.Name != ref.Name {
-			continue
-		}
-		if match != "" {
-			return refTable
-		}
-		match = candidate.QualifiedName()
-	}
-	if match != "" {
-		return match
+	if candidate := lookup.unique[ref.Name]; candidate != nil {
+		return candidate.QualifiedName()
 	}
 	return refTable
 }

@@ -76,6 +76,9 @@ type notNullSite struct {
 // whose new type is not Nullable, since that engine spells nullability in
 // the type and nowhere else.
 func notNullSites(file *File) []notNullSite {
+	if lintOf(file.dialect).ModifyAttributes {
+		return modifyAttributeSites(file)
+	}
 	if lintOf(file.dialect).NotNullByType {
 		return notNullTypeSites(file)
 	}
@@ -214,4 +217,57 @@ func notNullTypeSites(file *File) []notNullSite {
 		}
 	}
 	return sites
+}
+
+// modifyAttributeSites reads only column constraints at the outer level.
+// A CHECK expression or a default can contain IS NOT NULL without changing
+// whether the column accepts NULL.
+func modifyAttributeSites(file *File) []notNullSite {
+	var sites []notNullSite
+	for index := range file.Statements {
+		stmt := &file.Statements[index]
+		w := stmt.Words
+		if !lintkit.IsAlterTable(w) {
+			continue
+		}
+		table := lintkit.AlterTableReference(w, stmt.sourceWords)
+		for _, start := range lintkit.ClauseStarts(w) {
+			if start >= len(w) || w[start] != "MODIFY" {
+				continue
+			}
+			j := start + 1
+			list := j < len(w) && w[j] == "("
+			if list {
+				j++
+			}
+			for j < len(w) {
+				end := lintkit.ClauseEnd(w, j)
+				if lintkit.IdentLike(w[j]) && j < end && requiresValue(w[j+1:end]) {
+					sites = append(sites, notNullSite{statement: index, table: table, column: lintkit.SourceWordAt(w, stmt.sourceWords, j), clause: "MODIFY"})
+				}
+				if !list || end >= len(w) || w[end] != "," {
+					break
+				}
+				j = end + 1
+			}
+		}
+	}
+	return sites
+}
+
+func requiresValue(words []string) bool {
+	depth := 0
+	for i, word := range words {
+		switch word {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case "NOT":
+			if depth == 0 && (i == 0 || words[i-1] != "IS") && i+1 < len(words) && words[i+1] == "NULL" {
+				return true
+			}
+		}
+	}
+	return false
 }

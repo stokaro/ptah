@@ -48,9 +48,10 @@ jobs:
 | `schema-file` | empty | SQL, YAML, HCL, DBML, or `oci://` sources, one per line. |
 | `schema-cmd` | empty | External program whose standard output is the desired schema. |
 | `schema-format` | empty | Format of the `schema-cmd` output: `sql`, `hcl`, or `yaml`. |
-| `db-url` | required | Target database URL used to read the current schema. |
+| `db-url` | empty | Inspect an existing database. Set exactly one of `db-url` and `dev-url`. |
+| `dev-url` | empty | Replay `migration-dir` on a disposable database before each plan, safety check and generation. |
 | `dialect` | empty | Dialect passed to `ptah migrations lint`. |
-| `migration-dir` | `migrations` | Migration directory passed to lint. |
+| `migration-dir` | `migrations` | Migration directory for lint, replay and generation. |
 | `schemas` | unset | Comma-separated database schemas to inspect. Left out, `db-url` decides which schemas are read. A value that names no schema, such as an unset repository variable or `,` between two of them, is refused. |
 | `name` | empty | Give each database its own comment and check. Use 1 to 80 ASCII letters, digits, dots, underscores or dashes. Start with a letter or digit. |
 | `comment` | `true` | Whether to write a sticky PR comment. |

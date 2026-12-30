@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/constraintowner"
 	"ptah.run/internal/routineidentity"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 )
 
@@ -34,10 +35,12 @@ type facetOwnerSlot struct {
 func declaredFacetSlots(db *schemamodel.Database, target string, semantics identifier.Semantics) ([]facetOwnerSlot, error) {
 	slots := make([]facetOwnerSlot, 0, 2*len(db.Tables)+len(db.Fields)+len(db.Indexes)+len(db.Views)+len(db.MaterializedViews))
 	tables := make(map[string]objectidentity.ID, len(db.Tables))
+	members := tablemembers.New(db, semantics)
+	tableName := constraintowner.TableNames(db.Tables)
 	for i := range db.Tables {
 		table := &db.Tables[i]
 		subject := tableidentity.Subject(table.Schema, table.Name, target, semantics)
-		slots = append(slots, facetOwnerSlot{subject, &table.Facets}, facetOwnerSlot{objectidentity.PrimaryKeyOf(subject), schemacapture.DatabasePrimaryKeyFacets(db, table)})
+		slots = append(slots, facetOwnerSlot{subject, &table.Facets}, facetOwnerSlot{objectidentity.PrimaryKeyOf(subject), members.PrimaryKeyFacets(table)})
 		tables[table.StructName] = subject
 	}
 	slots = append(slots, unownedPrimaryKeySlots(db, slots, target, semantics)...)
@@ -46,7 +49,7 @@ func declaredFacetSlots(db *schemamodel.Database, target string, semantics ident
 		if strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") {
 			continue
 		}
-		owner, valid := tableref.Parse(constraintowner.TableName(*constraint, db.Tables))
+		owner, valid := tableref.Parse(tableName(*constraint))
 		if !valid {
 			continue
 		}

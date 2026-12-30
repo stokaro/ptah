@@ -3,6 +3,9 @@ package mssqlconnect
 // White-box testing required: the URL go-mssqldb receives is built by an unexported converter, and no exported result reports it without a live server.
 
 import (
+	"net/url"
+	"ptah.run/core/platform"
+	"ptah.run/internal/connector"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -46,5 +49,46 @@ func TestConvertSQLServerURL(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(convertSQLServerURL(tt.input), qt.Equals, tt.expected)
 		})
+	}
+}
+
+func TestLoginURL(t *testing.T) {
+	for _, tc := range []struct{ name, raw, method string }{
+		{"SQL login", "sqlserver://host?database=x", ""},
+		{"Entra default", "azuresql://host?database=x", "ActiveDirectoryDefault"},
+		{"explicit", "sqlserver://host?database=x&FedAuth=activedirectorydefault", "ActiveDirectoryDefault"},
+		{"token", "mssql://:example@host?database=x&fedauth=ActiveDirectoryServicePrincipalAccessToken&schema=audit", "ActiveDirectoryServicePrincipalAccessToken"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			dsn, entra, err := loginURL(tc.raw)
+			c.Assert(err, qt.IsNil)
+			c.Assert(entra, qt.Equals, tc.method != "")
+			parsed, err := url.Parse(dsn)
+			c.Assert(err, qt.IsNil)
+			c.Assert(parsed.Scheme, qt.Equals, "sqlserver")
+			c.Assert(parsed.Query().Get("fedauth"), qt.Equals, tc.method)
+			c.Assert(parsed.Query().Get("database"), qt.Equals, "x")
+			c.Assert(parsed.Query().Has("schema"), qt.IsFalse)
+			if entra {
+				db, err := openSQLServer(connector.Request{URL: tc.raw})
+				c.Assert(err, qt.IsNil)
+				c.Assert(db.Close(), qt.IsNil)
+			}
+		})
+	}
+}
+
+func TestEntraRejectsInvalidConfigBeforeDial(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(platform.NormalizeDialect("azuresql"), qt.Equals, platform.SQLServer)
+	for _, tc := range []struct{ query, pattern string }{
+		{"fedauth=Bogus", `.*unsupported SQL Server fedauth method "Bogus".*`},
+		{"fedauth=", `.*single nonempty method.*`},
+		{"FedAuth=ActiveDirectoryDefault&fedauth=Bogus", `.*single nonempty method.*`},
+		{"fedauth=ActiveDirectoryServicePrincipalAccessToken", `.*password.*ActiveDirectoryServicePrincipalAccessToken.*`},
+	} {
+		_, err := (Service{}).Open(t.Context(), connector.Request{URL: "sqlserver://127.0.0.1:1?" + tc.query})
+		c.Assert(err, qt.ErrorMatches, tc.pattern)
 	}
 }

@@ -13,7 +13,7 @@ func sqlServer() descriptor.Dialect {
 	return descriptor.Dialect{
 		DiffClauses:      descriptor.DiffClauses{DropTableIfExists: true},
 		Name:             "sqlserver",
-		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql"},
+		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql", "azuresql"},
 		DefaultSchema:    "dbo",
 		ConstraintNaming: descriptor.ConstraintNamingServerHash,
 		// Measured on SQL Server 2025: CREATE TABLE #t, dbo.#t2, [#q] and ##g
@@ -377,10 +377,10 @@ END`,
 		Lexical: descriptor.Lexical{BracketIdentifiers: true, HashNames: true, NestedComments: true},
 
 		// Database URLs and the Atlas contract: what internal/atlasurl reads.
-		// The pinned community binary takes docker+sqlserver and answers
-		// docker://sqlserver with "unknown driver".
-		URLs:  descriptor.URLs{DefaultPort: 1433},
-		Atlas: descriptor.Atlas{DockerDrivers: []string{"sqlserver"}},
+		URLs: descriptor.URLs{DefaultPort: 1433},
+		Atlas: descriptor.Atlas{DockerDrivers: []string{"sqlserver"},
+			DockerImages: []string{"sqlserver"}, DockerImageExtension: true,
+			DockerDatabaseExists: "SELECT CAST(CASE WHEN DB_ID(@p1) IS NULL THEN 0 ELSE 1 END AS bit)"},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// A table body declares an index with INDEX, and reserves KEY. DROP

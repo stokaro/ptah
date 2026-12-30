@@ -88,6 +88,7 @@ listed.
 | `ptah-compat schema diff` | Diff desired schema against another schema | — |
 | `ptah-compat schema fmt` | Format schema files | — |
 | `ptah-compat schema inspect` | Inspect a database schema | — |
+| `ptah-compat schema lint` | Check naming and custom rules over the desired schema | — |
 | `ptah-compat schema plan` | Plan a declarative migration for a schema transition | group |
 | `ptah-compat schema plan approve` | Approve a plan in a remote registry | — |
 | `ptah-compat schema plan lint` | Run analysis (migration linting) on a plan file | — |
@@ -107,6 +108,7 @@ listed.
 | `ptah-compat script exec` | Run a declared exec script | — |
 | `ptah-compat script loop` | Run a declared loop script | — |
 | `ptah-compat script query` | Run a declared query script | — |
+| `ptah-compat script test` | Run script tests against a dev database | — |
 | `ptah-compat security` | Security checks of connected databases | group, hidden |
 | `ptah-compat security scan` | Report known server vulnerabilities of connected databases | — |
 | `ptah-compat version` | Print Ptah version information | — |
@@ -137,8 +139,15 @@ published content.
 ## Script commands
 
 `ptah-compat script query`, `script exec` and `script loop` run one `script`
-block from `--file` against `--url`. `--run` names the block when the file
-declares more than one of that kind. Strict mode removes the group.
+block against `--url`. Repeat `--file` for local paths, `file://` URLs or
+directories of `.script.hcl` files. Use `--env` and optionally `--config`
+to read the environment's `url` and `script.src`. Explicit options take
+precedence. `--run` is a regular expression. Atlas runs every match. Ptah
+requires exactly one matching script of the requested kind to prevent an
+unintended write. Use `--var name=value` for inputs, `-q` for quiet mode
+and `--format '{{ json . }}'` for a structured report. Strict mode removes
+the group.
+
 Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
 `mask` on a `query` step. Both `expect_rows` and `keep_right` take
@@ -146,7 +155,8 @@ nonnegative whole numbers. ClickHouse and YDB do not report the affected
 row count. On those engines Ptah refuses a script with `expect_rows` before
 it runs any step, including an iterator.
 
-A query writes its header and rows as CSV. An `output` step writes its
+A query writes its header and rows as CSV by default. Set `format = CSV`
+to omit the header or `format = TABLE` for a table. An `output` step writes its
 message to standard output in step order, even with `--quiet`. Omit
 `output` steps if a program reads the rows as a single CSV file.
 
@@ -172,14 +182,33 @@ including a decimal sent as text, is true. The text values `true`, `t`, `yes`,
 `y` and `on` are true regardless of case. Zero, `false`, `f`, `no`, `n`, `off`
 and an empty result are false. `NULL` or an unreadable value fails the command.
 
-Only a loop takes a `do` block. Use one per loop and declare each part
-of its iterator once. The walk continues until a page returns no rows.
-A page that repeats the preceding cursor fails before its body runs.
+Use `variable` and `locals` for parameters, `assert` for a required result
+and `check` for a named check. A failed assertion in a transaction rolls
+back the exec script or the current loop batch. Earlier batches stay
+committed. A loop's `do` block can use a keyset iterator, a range, or no
+iterator. A keyset stops on an empty page and rejects a repeated cursor.
+Use `break`, `continue` and `log` inside the batch. A `policy` can set
+`schedule` limits and delays and ramp the page size. Script and query
+masks accept bare method names. Ptah rejects mask groups, `http`, `sleep`,
+`pause_when` and transaction mode overrides.
 
-In a loop, put guards before `do`. They run once before the first page.
-Put all other steps inside `do`, where they run once per batch. If a batch
-condition fails after a page commits, the command reports the batch and
-exits with an error.
+Run `ptah-compat script test --env ci --run items` to execute
+`test "script" "items"` on the dev database. Use `--dev-url` to select
+it explicitly. Schema, migration, plan and script cases can call a script
+on the same connection as the other steps. For example, after seeding rows:
+
+```hcl
+script "query" {
+  file   = "items.script.hcl"
+  run    = "^count$"
+  vars   = { id = 1 }
+  output = "1"
+}
+```
+
+Compare the output with `output` or a regular expression in `match`. Use
+`error` to require a matching execution failure. The same step is available
+to native database tests.
 
 ## Security commands
 
@@ -210,7 +239,7 @@ What an element may read depends on where it is written:
 
 | Where | What an element reads |
 | --- | --- |
-| A step of a `query` or `exec` script, and the iterator's `init` | Constants only. |
+| A step of a `query` or `exec` script, and the iterator's `init` | Constants, `var`, `local` and values from earlier named queries such as `query.ids.rows[*].id`. |
 | The iterator's `next` | `cursor.<col>`, the last row of the previous page. |
 | A step inside a loop's `do` | `iterator.keyset.cursor.<col>`, the last row of the page; `iterator.keyset.batch[*].<col>`, the page as a list; `self.index`, the 0-based iteration. |
 
@@ -348,6 +377,7 @@ the file name it was installed as.
 | `ptah-compat migrate rm` | refused | `1` | stderr | `ptah-compat migrate rm` |
 | `ptah-compat migrate show` | absorbed by the group | `0` | stdout | `ptah-compat migrate` |
 | `ptah-compat migrate test` | refused | `1` | stderr | `ptah-compat migrate test` |
+| `ptah-compat schema lint` | absorbed by the group | `0` | stdout | `ptah-compat schema` |
 | `ptah-compat schema plan` | refused | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan approve` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan lint` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
@@ -367,6 +397,7 @@ the file name it was installed as.
 | `ptah-compat script exec` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script loop` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script query` | unknown command | `1` | stderr | `ptah-compat script` |
+| `ptah-compat script test` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat security` | unknown command | `1` | stderr | `ptah-compat security` |
 | `ptah-compat security scan` | unknown command | `1` | stderr | `ptah-compat security` |
 
@@ -1794,8 +1825,11 @@ Native twin: [`ptah schema apply`](../native-commands/).
 
 ### `ptah-compat schema plan`
 
-Computes the declarative migration from the `--from` target database to local
-`--to` schema files and saves it as a local plan file. The default format is
+Computes a declarative migration between `--from` and `--to` and saves a
+local plan file. A file, published schema or selected project source in
+`--from` requires `--dev-url`. Ptah builds the starting state on that empty
+database, reads its fingerprint and restores the database. A live database
+URL still works directly. The default format is
 the Atlas `.plan.hcl` shape — one `plan` block with `from`/`to` fingerprints
 and the migration SQL — so the saved file is readable by Atlas's plan reader;
 an `--output` path ending in `.json` writes the native fingerprinted JSON
@@ -1986,8 +2020,8 @@ are **not registered** here, because Atlas does not register them here.
 #### `ptah-compat schema plan validate`
 
 Checks that the plan file named by `-f`/`--file` describes the transition from
-the `--from` target database to the local `--to` schema files, without changing
-the target database. On success it writes nothing to stdout and exits 0.
+the `--from` starting state to the `--to` schema. A file or published
+starting state is built and checked on the dev database. On success it writes nothing to stdout and exits 0.
 
 Two checks run, and they are the two `schema apply --plan` runs before it
 touches anything:

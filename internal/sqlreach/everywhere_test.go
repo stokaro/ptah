@@ -1,6 +1,7 @@
 package sqlreach_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -175,5 +176,20 @@ func TestScan_NamesTheFirstConstructInRegistryOrder(t *testing.T) {
 				c.Assert(finding.Construct, qt.Equals, test.want)
 			})
 		}
+	}
+}
+
+func TestSQLServerFileReaders(t *testing.T) {
+	for _, name := range []string{"dm_os_enumerate_filesystem", "dm_os_file_exists", "fn_get_audit_file", "fn_get_audit_file_v2", "fn_xe_file_target_read_file", "fn_trace_gettable", "fn_dump_dblog"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			finding, found, err := sqlreach.Scan("SELECT COUNT(*) FROM [sys].["+name+"]()", platform.SQLServer)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(finding.Construct, qt.Equals, strings.ToUpper(name))
+			_, found, err = sqlreach.Scan("SELECT '"+name+"()'", platform.SQLServer)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsFalse)
+		})
 	}
 }

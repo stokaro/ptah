@@ -65,6 +65,7 @@ func NewLintCommand() *cobra.Command {
 	var atlasEnv string
 	var envName string
 	var devURL string
+	var base string
 	var gitBase string
 	var gitDir string
 	var disabled []string
@@ -93,7 +94,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := replay.Attach(cmd); err != nil {
-				return writeError(cmd.ErrOrStderr(), format, failOn, err.Error())
+				return writeError(cmd, format, failOn, err.Error())
 			}
 			return runLint(cmd, runOptions{
 				dir:            dir,
@@ -107,6 +108,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 				lintConfigPath: lintConfigPath,
 				atlasEnv:       atlasEnv,
 				devURL:         devURL,
+				base:           base,
 				gitBase:        gitBase,
 				gitDir:         gitDir,
 				disabled:       disabled,
@@ -135,6 +137,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 	dbcli.RegisterEnvFlag(cmd.Flags(), &envName)
 	dbcli.RegisterAtlasProjectInternalFlags(cmd.Flags())
 	cmd.Flags().StringVar(&devURL, devURLFlag, "", "Dev database URL used to clean and replay migrations and infer the lint dialect")
+	cmd.Flags().StringVar(&base, "base", "", "Lint migrations absent from a published local, OCI or object storage directory")
 	cmd.Flags().StringVar(&gitBase, gitBaseFlag, "", "Run analysis against the base Git branch")
 	cmd.Flags().StringVar(&gitDir, gitDirFlag, ".", "Repository working directory for --git-base")
 	cmd.Flags().StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example destructive/drop-table or locking (repeatable)")
@@ -164,6 +167,7 @@ type runOptions struct {
 	lintConfigPath string
 	atlasEnv       string
 	devURL         string
+	base           string
 	gitBase        string
 	gitDir         string
 	disabled       []string
@@ -179,27 +183,27 @@ type runOptions struct {
 func runLint(cmd *cobra.Command, opts runOptions) error {
 	integrityPolicy, err := migrationintegrity.Resolve()
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	// Resolved with the integrity policy, before any early return, so a
 	// malformed declaration fails every lint and not only one that replays.
 	devServerDisposable, err := devdocker.DisposableServerDeclared()
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	if err := migrationlintreport.ValidateFormat(opts.format); err != nil {
-		return writeError(cmd.ErrOrStderr(), formatText, opts.failOn, err.Error())
+		return writeError(cmd, formatText, opts.failOn, err.Error())
 	}
 	if err := migrationlintreport.ValidateFailOn(opts.failOn); err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, failOnError, err.Error())
+		return writeError(cmd, opts.format, failOnError, err.Error())
 	}
 	advisoryLocation, err := advisorysource.ParseLocation(opts.advisorySource)
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, "--"+advisorySourceFlag+": "+err.Error())
+		return writeError(cmd, opts.format, opts.failOn, "--"+advisorySourceFlag+": "+err.Error())
 	}
 	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
 	if err != nil {
-		return writeCause(cmd.ErrOrStderr(), opts.format, opts.failOn, err)
+		return writeCause(cmd, opts.format, opts.failOn, err)
 	}
 	// The runtime a provider selection installed, or the bundled one. A
 	// selected provider owns its engine's split, rules and annotations here as
@@ -208,7 +212,13 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	// engine only a provider serves is a dialect only that runtime knows.
 	runtime, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
+	}
+	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{
+		Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"),
+		GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir"),
+	}); err != nil {
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	requested := reportOptions(cmd, opts)
 	requested.Runtime = runtime
@@ -216,7 +226,7 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	// directory, which the directory's layout does not say.
 	runner, err := dbcli.ResolveRunner(cmd, opts.runner, projectCfg)
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	reportOpts, provenance, err := prepareReportOptions(
 		cmd,
@@ -228,18 +238,28 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 		},
 	)
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	// A policy may name an engine no flag names. It selects that engine's
 	// provider as --dialect would, so the policy is read with a runtime that
 	// knows its dialect and the run lints with the provider's rules.
+	if opts.base != "" {
+		source, err := migrationsource.Resolve(cmd.Context(), opts.base, migrationsource.Options{DirFormat: migrationfile.DirFormat(reportOpts.DirFormat), PlainHTTP: opts.plainHTTP})
+		if err != nil {
+			return writeCause(cmd, opts.format, opts.failOn, fmt.Errorf("read --base: %w", err))
+		}
+		reportOpts.Published, err = migrationlintreport.PublishedFiles(source.FileSystem, reportOpts.FS)
+		if err != nil {
+			return writeCause(cmd, opts.format, opts.failOn, err)
+		}
+	}
 	reportOpts.Runtime, err = engineruntime.Serving(cmd.Context(), runtime, migrationlintreport.PolicyDialect(reportOpts, projectCfg))
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	devURL := dbcli.EffectiveString(cmd, devURLFlag, opts.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
 	if err := opts.replay.RequireDatabase(devURLFlag, devURL); err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	reportOpts.DevServerDisposable = devServerDisposable
 	// The extension rules match what the dev database installs against the
@@ -255,7 +275,7 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	revisionFormat, err := migrateflags.ParseRevisionTableFormat(dbcli.EffectiveString(cmd, dbcli.RevisionTableFormatFlagName,
 		opts.revisionFormat, projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat)))
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	reportOpts.AtlasRevisionTable = revisionFormat == migrator.RevisionTableFormatAtlas
 	// The shared integrity gate. Lint belongs to the class through --dev-url:
@@ -278,11 +298,11 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 		integrityPolicy,
 		migrationintegrity.Options{},
 	); err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	report, err := migrationlintreport.Build(cmd.Context(), reportOpts, projectCfg)
 	if err != nil {
-		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+		return writeError(cmd, opts.format, opts.failOn, err.Error())
 	}
 	if opts.attach {
 		if _, err := lintartifact.Publish(
@@ -293,7 +313,7 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 			report,
 		); err != nil {
 			return writeError(
-				cmd.ErrOrStderr(),
+				cmd,
 				opts.format,
 				opts.failOn,
 				"attach migration lint report: "+err.Error(),
@@ -308,16 +328,16 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	// stdout to a file gets the report on the run that fails too, which is the
 	// run it exists to publish (stokaro/ptah#3500).
 	if err := migrationlintreport.Write(cmd.OutOrStdout(), opts.format, report); err != nil {
-		return writeError(cmd.ErrOrStderr(), formatText, opts.failOn, err.Error())
+		return writeError(cmd, formatText, opts.failOn, err.Error())
 	}
 	if err := writeServerVersionNotice(cmd.ErrOrStderr(), opts.format, report); err != nil {
-		return writeError(cmd.ErrOrStderr(), formatText, opts.failOn, err.Error())
+		return writeError(cmd, formatText, opts.failOn, err.Error())
 	}
 	if err := migrationlintreport.WriteUnmetInputNotice(cmd.ErrOrStderr(), report); err != nil {
-		return writeError(cmd.ErrOrStderr(), formatText, opts.failOn, err.Error())
+		return writeError(cmd, formatText, opts.failOn, err.Error())
 	}
 	if err := migrationlintreport.WriteAdvisorySourceNotice(cmd.ErrOrStderr(), report); err != nil {
-		return writeError(cmd.ErrOrStderr(), formatText, opts.failOn, err.Error())
+		return writeError(cmd, formatText, opts.failOn, err.Error())
 	}
 	if report.Failed {
 		return exitcode.New(1, errLintFindings)
@@ -379,7 +399,7 @@ func prepareReportOptions(
 		opts.GitBase,
 		projectCfg.StringValue(projectconfig.StringLintGitBase),
 	)
-	if strings.TrimSpace(effectiveGitBase) != "" {
+	if !cmd.Flags().Changed("base") && strings.TrimSpace(effectiveGitBase) != "" {
 		return migrationlintreport.Options{}, nil, errors.New("--git-base is not supported with OCI migration sources")
 	}
 
@@ -450,7 +470,7 @@ func writeServerVersionNotice(w io.Writer, format string, report migrationlintre
 
 // ReportSetupFailure reports an error that stopped the command before it ran,
 // such as a provider that did not start, the way the command reports its own
-// errors: an error report in the requested format on stderr, and exit code 2.
+// errors. JSON failures go to stdout with a diagnostic on stderr.
 // A format or threshold the command would refuse falls back to its default, as
 // the command's own validation does.
 func ReportSetupFailure(cmd *cobra.Command, err error) error {
@@ -462,17 +482,22 @@ func ReportSetupFailure(cmd *cobra.Command, err error) error {
 	if migrationlintreport.ValidateFailOn(failOn) != nil {
 		failOn = failOnError
 	}
-	return writeError(cmd.ErrOrStderr(), format, failOn, err.Error())
+	return writeError(cmd, format, failOn, err.Error())
 }
 
-func writeError(w io.Writer, format, failOn, msg string) error {
-	return writeCause(w, format, failOn, errors.New(msg))
+func writeError(cmd *cobra.Command, format, failOn, msg string) error {
+	return writeCause(cmd, format, failOn, errors.New(msg))
 }
 
 // writeCause is [writeError] for a refusal whose cause a caller tests, such as
 // one wrapping envbinding.ErrEmptyValue: the report carries the message, and
 // the returned error wraps err.
-func writeCause(w io.Writer, format, failOn string, err error) error {
-	_ = migrationlintreport.Write(w, format, migrationlintreport.ErrorReport(failOn, err.Error()))
+func writeCause(cmd *cobra.Command, format, failOn string, err error) error {
+	if format == formatJSON {
+		err = cmdutil.Fail(cmd, err)
+		cmdutil.WriteJSONFailure(cmd, "migrations lint", err)
+		return err
+	}
+	_ = migrationlintreport.Write(cmd.ErrOrStderr(), format, migrationlintreport.ErrorReport(failOn, err.Error()))
 	return exitcode.New(2, err)
 }

@@ -49,8 +49,9 @@ Implemented so far:
 - `LIKE` and `NOT LIKE`, with the pattern bound rather than interpolated;
 - arithmetic (`+`, `-`, `*`, `/`, `%`) and non-aggregate function calls, in the
   projection and anywhere else an expression is accepted;
-- subqueries: `IN (SELECT …)`, `EXISTS` / `NOT EXISTS`, and a derived table in
-  `FROM`;
+- subqueries: `IN (SELECT …)`, `EXISTS` and `NOT EXISTS`. To read a
+  subquery as a source, give it a name with `With` and pass that name to
+  `From`. `From` quotes its input as an identifier.
 - window functions — an aggregate with `OVER (PARTITION BY … ORDER BY …)`;
 - common table expressions (`WITH name AS (…)`, one or more);
 - `ON CONFLICT DO NOTHING` and `ON CONFLICT DO UPDATE`, and `INSERT … SELECT`;
@@ -226,8 +227,9 @@ with `args` equal to `[]any{false, "in_use", "sold", int64(10), int64(24), int64
 
 The same statement rendered with `platform.MySQL` uses backtick-quoted
 identifiers and `?` placeholders; `platform.SQLite` uses double-quoted
-identifiers and `?` placeholders. The argument slice is identical across
-dialects.
+identifiers and `?` placeholders. These dialects bind the limit before the
+offset. SQL Server and Oracle write `OFFSET` before `FETCH NEXT` and bind
+`0` before `24` here. Use each rendered statement with its own arguments.
 
 ## Shared WHERE fragments
 

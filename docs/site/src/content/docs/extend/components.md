@@ -44,6 +44,7 @@ uses them internally.
 | Render SQL from schema IR | `engine/builtin`, `atlascompat` | Ordered DDL statements for supported dialects. |
 | Introspect live databases | `dbschema`, `catalog` | Database schema snapshots from live connections. |
 | Compare desired vs. live schemas | `migration/schemadiff`, `core/difftypes` | Structured schema diffs for planning and reporting. |
+| Scope and apply a schema change | `migration/declarative` | Select managed objects and execute a rendered plan on the target. |
 | Plan SQL migrations | `migration/planner` | Ordered AST or SQL statements for schema changes. |
 | Generate migration files | `migration/generator` | Versioned migration files from desired/live differences. |
 | Apply migrations | `migration/migrator` | Embedded migration runner with filesystem providers, revision metadata, dry-run planning, and transaction modes. |
@@ -315,7 +316,11 @@ reader among them.
 ### Inspect a live database and diff
 
 Use this when a tool needs to compare a desired schema against a live database.
-Use a database you control. Import `ptah.run/core/planext` for the planner options.
+Use a database you control. Import `ptah.run/core/planext`,
+`ptah.run/migration/declarative` and `ptah.run/migration/migrator`.
+The example manages tables outside the `legacy_*` namespace. Without a
+selection, an undeclared table can become a planned drop. Use `Include`
+to name the objects you own in a shared database.
 
 ```go
 ctx := context.Background()
@@ -325,7 +330,7 @@ if err != nil {
 }
 defer dbschema.CloseAndWarn(conn)
 
-live, err := conn.Reader().ReadSchemaContext(ctx)
+live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, nil)
 if err != nil {
 	return err
 }
@@ -339,23 +344,36 @@ desired, err := goschema.ParseDir(runtime.Annotations(), "./models")
 if err != nil {
 	return err
 }
+selection := declarative.Selection{Exclude: []string{"legacy_*"}, Diagnostics: os.Stderr}
+live, desired, err = selection.Filter(ctx, conn, runtime, live, desired)
+if err != nil {
+    return err
+}
 diff, err := schemadiff.CompareWithDatabase(ctx, conn, desired, live, nil, runtime)
 if err != nil {
 	return err
 }
 info := conn.Info()
-sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-	ctx,
-	runtime,
-	diff,
-	info.Dialect,
-	planext.Options{Capabilities: info.Capabilities},
+plan, err := planner.GenerateSchemaDiffRenderedPlan(
+    ctx, runtime, diff, info.Dialect,
+    planext.Options{Capabilities: info.Capabilities},
 )
 if err != nil {
-	return err
+    return err
 }
-fmt.Println(sql)
+return declarative.Apply(ctx, conn, plan, migrator.MigrationTxModeAll)
 ```
+
+Filter the observed and desired schemas together. The same selection rules
+as `schema apply` cover indexes, constraints and dependent objects.
+Your application controls review, approval and locking. Execute only
+a trusted plan for the same database while its starting state still holds.
+
+`Apply` uses the schema executor, including SQLite rebuilds, native provider
+operations and checks for conversions that change stored values. It writes
+no migration revision. The transaction mode must fit the server and each
+operation. If execution fails, `declarative.RolledBack(err)` reports a
+confirmed rollback. Otherwise inspect the target before retrying.
 
 For unit tests or offline planning, you can build a `catalog.Database`
 value directly and pass it to `schemadiff`.
@@ -771,53 +789,21 @@ been inspected.
 
 ## Use cases
 
-Each entry below names the stable packages for a common embedding shape, the
-end-to-end example above to start from, and what stays in the host tool.
+Choose the example closest to your application. The host owns the decisions
+in the last column.
 
-**Internal platform CLI** — start from
-[Inspect a live database and diff](#inspect-a-live-database-and-diff).
-Stable packages: `core/goschema`, `dbschema`, `migration/schemadiff`,
-`migration/planner`, `migration/migrator`, `migration/safety`.
-The host tool keeps approval, locking, and production rollout policy.
+| Application | Example | Host responsibility |
+| --- | --- | --- |
+| Internal CLI | [Compare and apply](#inspect-a-live-database-and-diff) | Approval, locking and rollout |
+| Migration CI gate | [Build a CI gate](#build-a-ci-gate) | Failure policy and replay on a dev database |
+| Documentation generator | [Render annotations](#render-sql-from-go-annotations) | Format the public schema model |
+| Atlas migration | [Embed the migrator](#embed-the-migrator) | Check measured compatibility in conformance reports |
+| Dialect extension | [Use capabilities](#use-capabilities) | Choose how to handle unsupported features |
+| Application startup | [Embed the migrator](#embed-the-migrator) | Startup locks, approval, logs and rollback |
+| Drift monitoring | [Inspect a live database](#inspect-a-live-database-and-diff) | Send findings for review before destructive changes |
 
-**Migration CI gate** — start from [Build a CI gate](#build-a-ci-gate).
-Stable packages: `atlascompat`, `migration/migrator`, `migration/lint`,
-`migration/safety`, `migration/risk`.
-The host tool keeps failure policy; add a dev database replay when live
-compatibility matters.
-
-**Schema documentation generator** — start from
-[Render SQL from Go annotations](#render-sql-from-go-annotations).
-Stable packages: `core/goschema`, `atlascompat`, `catalog`,
-`migration/schemadiff`, `core/platform/capability`.
-The host tool keeps output formatting; generate from the stable schema IR, not
-internal renderers.
-
-**Atlas-compatible transition** — start from
-[Embed the migrator](#embed-the-migrator).
-Stable packages: `atlascompat`, `migration/migrator`, `engine/builtin`.
-The host tool keeps parity expectations; use the conformance reports for
-measured compatibility.
-
-**Dialect extension research** — start from [Use capabilities](#use-capabilities).
-Stable packages: `core/platform/capability`, `core/ast`, `engine/builtin`,
-`migration/planner`, `migration/safety`.
 A separate module can implement `engine.Provider`. Use `core/planext` for
 planning, `core/renderer` for rendering and `core/lintext` for lint rules.
-The host tool decides how to handle unsupported features.
-
-**Application embedded migrations** — start from
-[Embed the migrator](#embed-the-migrator).
-Stable packages: `migration/migrator`, `dbschema`.
-The host tool keeps startup locking, approvals, observability, and rollback
-policy; avoid uncontrolled production startup migrations.
-
-**Schema drift bot** — start from
-[Inspect a live database and diff](#inspect-a-live-database-and-diff).
-Stable packages: `core/goschema`, `dbschema`, `migration/schemadiff`,
-`migration/planner`, `migration/safety`.
-The host tool keeps review delivery; require human review for destructive
-changes.
 
 ## Stability and boundaries
 

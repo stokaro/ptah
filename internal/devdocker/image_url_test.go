@@ -27,7 +27,9 @@ func TestParseImageURL_HappyPath(t *testing.T) {
 		wantDialect  string
 	}{
 		{
-			name:         "image and database",
+			name: "explicit SQL Server", rawURL: "docker+sqlserver://_/mcr.microsoft.com/mssql/server:2022-latest/dev", wantImage: "mcr.microsoft.com/mssql/server:2022-latest", wantDialect: "sqlserver", wantDatabase: "dev"},
+		{name: "explicit ClickHouse", rawURL: "docker+clickhouse://_/clickhouse/clickhouse-server:24/dev", wantImage: "clickhouse/clickhouse-server:24", wantDialect: "clickhouse", wantDatabase: "dev"},
+		{name: "image and database",
 			rawURL:       "docker+postgres://_/postgres:17/dev",
 			wantImage:    "postgres:17",
 			wantDatabase: "dev",
@@ -166,21 +168,6 @@ func TestParseImageURL_FailurePath(t *testing.T) {
 			name:    "no path at all",
 			rawURL:  "docker+postgres://_",
 			wantErr: `docker+postgres --dev-url names no image`,
-		},
-		{
-			// The binary registers these two and starts their engines. Ptah
-			// starts neither from a docker URL, and says so rather than
-			// answering an unknown driver for a scheme the binary knows.
-			name:   "clickhouse",
-			rawURL: "docker+clickhouse://_/clickhouse/clickhouse-server:24/dev",
-			wantErr: `docker+clickhouse --dev-url names an engine Ptah does not start from a docker URL;` +
-				` pass a directly connectable dev database URL instead`,
-		},
-		{
-			name:   "sqlserver",
-			rawURL: "docker+sqlserver://_/mcr.microsoft.com/mssql/server:2022-latest/dev",
-			wantErr: `docker+sqlserver --dev-url names an engine Ptah does not start from a docker URL;` +
-				` pass a directly connectable dev database URL instead`,
 		},
 		{
 			name:    "a query separator in the database name",

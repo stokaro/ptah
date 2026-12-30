@@ -255,6 +255,9 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// down the file, and before Finalize, which reads schemas off the same
 	// blocks for the positions it covers.
 	p.resolveDocumentTableRefs()
+	if err := p.inferDataKeys(); err != nil {
+		return nil, err
+	}
 	// Same reason, for the function a trigger's execute block names: the
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
@@ -546,23 +549,30 @@ func (p *parser) topLevelAttribute(attr *hclsyntax.Attribute) error {
 // each carry a measurement of the pinned Atlas community binary, and eighteen
 // two-line arms above them buried it.
 var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
-	"schema":       (*parser).parseSchema,
-	"enum":         (*parser).parseEnum,
-	"sequence":     (*parser).parseSequence,
-	"table":        (*parser).parseTable,
-	"function":     (*parser).parseFunction,
-	"procedure":    (*parser).parseProcedure,
-	"view":         (*parser).parseView,
-	"materialized": (*parser).parseMaterializedView,
-	"trigger":      (*parser).parseTrigger,
-	"role":         (*parser).parseRole,
-	"user":         (*parser).parseRole,
-	"permission":   (*parser).parsePermission,
-	"revoke":       (*parser).parseRevoke,
-	"data":         (*parser).parseManagedData,
+	"schema":           (*parser).parseSchema,
+	"enum":             (*parser).parseEnum,
+	"sequence":         (*parser).parseSequence,
+	"table":            (*parser).parseTable,
+	"function":         (*parser).parseFunction,
+	"fulltext_catalog": (*parser).parseFullTextCatalog,
+	"dictionary":       (*parser).parseDictionary,
+	"type_alias":       (*parser).parseDefinedType,
+	"type_table":       (*parser).parseDefinedType,
+	"procedure":        (*parser).parseProcedure,
+	"view":             (*parser).parseView,
+	"materialized":     (*parser).parseMaterializedView,
+	"trigger":          (*parser).parseTrigger,
+	"role":             (*parser).parseRole,
+	"user":             (*parser).parseRole,
+	"permission":       (*parser).parsePermission,
+	"revoke":           (*parser).parseRevoke,
+	"data":             (*parser).parseManagedData,
 }
 
 func (p *parser) parseTopLevelBlock(block *hclsyntax.Block) error {
+	if p.mergeTreeStorage() && (block.Type == "resource" || block.Type == "workload") {
+		return p.blockError(block, "unsupported %s block on a MergeTree target", block.Type)
+	}
 	if parse, modeled := objectBlockParsers[block.Type]; modeled {
 		if p.owners.Scoped(hclext.TopLevel, block.Type) {
 			return p.parseSharedBlock(block, parse)
@@ -774,6 +784,16 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		DependsOn: dependsOn,
 	}
 
+	if p.mergeTreeStorage() {
+		if err := p.mergeTreeTable(&table, block); err != nil {
+			return err
+		}
+	}
+	if p.transactSQL() {
+		if err := p.readTableMode(&table, block); err != nil {
+			return err
+		}
+	}
 	if err := p.parseTableChildren(&table, block); err != nil {
 		return err
 	}
@@ -913,6 +933,20 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal
 }
 
 func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hclsyntax.Block) error {
+	if p.transactSQL() && block.Type == "fulltext" {
+		return p.parseFullText(table, block)
+	}
+	if p.transactSQL() && (block.Type == "period" || block.Type == "system_versioned") {
+		return nil
+	}
+	if p.mergeTreeStorage() {
+		switch block.Type {
+		case "sort", "partition":
+			return p.mergeTreeKey(table, block)
+		case "projection":
+			return p.mergeTreeProjection(table, block)
+		}
+	}
 	switch block.Type {
 	case "constraint":
 		constraint, err := p.parseConstraint(table, block)
@@ -1037,6 +1071,11 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
 	// the targets that read them, where their owner does.
+	if p.mergeTreeStorage() {
+		if err := p.mergeTreeDefault(&field, block); err != nil {
+			return schemamodel.Field{}, err
+		}
+	}
 	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
 		"charset":   p.optionalString(block.Body.Attributes["charset"]),
 		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
@@ -1175,7 +1214,14 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 			return schemamodel.Index{}, err
 		}
 	}
-	if len(columns) == 0 {
+	indexType := p.optionalString(block.Body.Attributes["type"])
+	if p.transactSQL() {
+		indexType, err = p.specialIndexKind(block, indexType, len(columns) > 0)
+		if err != nil {
+			return schemamodel.Index{}, err
+		}
+	}
+	if len(columns) == 0 && !p.columnstoreTableIndex(indexType) {
 		return schemamodel.Index{}, p.blockError(block, "index %q requires columns or parts", block.Labels[0])
 	}
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
@@ -1185,7 +1231,6 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	indexType := p.optionalString(block.Body.Attributes["type"])
 	operator, err := p.stringAttr(block, "ops", "index")
 	if err != nil {
 		return schemamodel.Index{}, err
@@ -1208,6 +1253,14 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	overrides, err := p.parsePlatformOverrides(block, "index")
 	if err != nil {
 		return schemamodel.Index{}, err
+	}
+	if p.mergeTreeStorage() {
+		if attr := block.Body.Attributes["granularity"]; attr != nil {
+			overrides, err = p.mergeTreeGranularity(block, overrides, attr)
+			if err != nil {
+				return schemamodel.Index{}, err
+			}
+		}
 	}
 	return schemamodel.Index{
 		StructName:     structName,
@@ -2291,6 +2344,16 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 			allowed[attribute.Name] = true
 		}
 	}
+	if p.mergeTreeStorage() {
+		allowed["ttl"] = true
+		allowed["settings"] = true
+		allowed["projections"] = true
+	}
+	if p.transactSQL() {
+		allowed["graph"] = true
+		allowed["memory_optimized"] = true
+		allowed["system_versioned"] = true
+	}
 	return p.rejectUnsupportedAttrs(block, allowed, "table")
 }
 
@@ -2326,6 +2389,9 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 			}
 			supported[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		supported["default_kind"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, supported, "column")
 }
@@ -2408,6 +2474,13 @@ func (p *parser) rejectUnsupportedIndexAttrs(block *hclsyntax.Block) error {
 		for _, attribute := range shape.Block.Attributes {
 			attributes[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		attributes["granularity"] = true
+	}
+	if p.transactSQL() {
+		attributes["nonclustered"] = true
+		attributes["tessellation_scheme"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, attributes, "index")
 }
@@ -2511,7 +2584,7 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 		if supported[name] {
 			continue
 		}
-		if !p.tolerant || requiresEngineSetting(label, name) {
+		if !p.tolerant || requiresEngineSetting(label, name) || p.mergeTreeStorage() && mergeTreeRefuses(block.Type, name) {
 			return p.blockError(block, "unsupported %s attribute %q", label, name)
 		}
 		if err := p.tolerateUnknownAttr(label, block.Body.Attributes[name]); err != nil {
@@ -2526,6 +2599,9 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 // through the unknown-name gate.
 func (p *parser) rejectUnsupportedColumnBlocks(block *hclsyntax.Block) error {
 	for _, nested := range block.Body.Blocks {
+		if p.transactSQL() && nested.Type == "generated_always" {
+			continue
+		}
 		switch nested.Type {
 		case "as", "identity", "platform", "default":
 			continue
@@ -2869,6 +2945,9 @@ var ownTypeBlocks = []hclext.Block{
 // name a type: its shape, this package's own or an owner's, says so with
 // DeclaresType. The shapes are the one list of such blocks.
 func (p *parser) declaresType(block string) bool {
+	if (block == "type_alias" || block == "type_table") && p.supportsDefinedTypes() {
+		return true
+	}
 	return slices.ContainsFunc(ownTypeBlocks, func(shape hclext.Block) bool {
 		return shape.Type == block && shape.DeclaresType
 	}) || p.owners.DeclaresType(block)

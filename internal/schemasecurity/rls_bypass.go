@@ -38,7 +38,7 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 	}
 	var findings []Finding
 	for role := range bypass {
-		tables := bypassTables(db, opts, role)
+		tables := reachableBypassTables(db, opts, role)
 		for table := range tables {
 			if !protected[relationKey(table, opts.DefaultSchema)] {
 				continue
@@ -53,7 +53,7 @@ func findRLSBypasses(db *schemamodel.Database, opts Options) []Finding {
 	return findings
 }
 
-func bypassTables(db *schemamodel.Database, opts Options, role string) map[string]bool {
+func reachableBypassTables(db *schemamodel.Database, opts Options, role string) map[string]bool {
 	tables := make(map[string]bool)
 	if reach := opts.Reach; reach != nil {
 		inherited := roleClosure(role, reach.Memberships, func(m ReachMembership) bool { return !m.CannotInherit })

@@ -62,8 +62,10 @@ const (
 // pageShape is what a scope can read, as declared: the cursor and batch
 // columns of the loop's iterator.
 type pageShape struct {
-	cursor []Column
-	batch  []Column
+	bindings map[string]cty.Value
+	interval bool
+	cursor   []Column
+	batch    []Column
 }
 
 // parseColumns reads a cursor or batch block's columns in source order.
@@ -103,9 +105,13 @@ func parseArgs(attr *hclsyntax.Attribute, scope argScope, shape pageShape) ([]hc
 		return nil, &ParseError{Range: attr.SrcRange, Message: "args must be a list"}
 	}
 	evaluation := shape.context(scope)
+	attachBindings(evaluation, shape.bindings)
+	if shape.interval {
+		evaluation.Variables["iterator"] = rangeValue(0, 0)
+	}
 	args := make([]hcl.Expression, 0, len(list.Exprs))
 	for _, expr := range list.Exprs {
-		if err := checkReferences(expr, scope); err != nil {
+		if err := checkReferences(expr, scope, shape.bindings); err != nil {
 			return nil, err
 		}
 		value, diags := expr.Value(evaluation)
@@ -170,9 +176,12 @@ func writtenOutright(expr hclsyntax.Expression) bool {
 // mistake, a do body writing the bare cursor.<col> the iterator's next query
 // uses. That is accurate and does not help, so the refusal says which name
 // reads it from where it was written.
-func checkReferences(expr hclsyntax.Expression, scope argScope) error {
+func checkReferences(expr hclsyntax.Expression, scope argScope, bindings map[string]cty.Value) error {
 	for _, traversal := range expr.Variables() {
 		root := traversal.RootName()
+		if _, ok := bindings[root]; ok {
+			continue
+		}
 		text := traversalText(traversal)
 		switch scope {
 		case scopeConstant:

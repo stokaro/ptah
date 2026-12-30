@@ -355,7 +355,7 @@ func TestWriteMatrixSummary_IsTheSameMatrixNarrower(t *testing.T) {
 
 	matrix := capabilityprobe.CIMatrix()
 	c.Assert(rendered, qt.Contains, fmt.Sprintf(
-		"Declared release lines: %d. Probed on every pull request: %d.", matrix.Declared, len(matrix.Cells)))
+		"Declared release lines: %d. Probed on pushes to `master`, nightly and on request in pull requests: %d.", matrix.Declared, len(matrix.Cells)))
 	for _, cell := range matrix.Skipped {
 		c.Check(rendered, qt.Contains, fmt.Sprintf("- `%s` %s — %s.", cell.Dialect, cell.Line, cell.Skip),
 			qt.Commentf("the narrow table drops the reason column, so every skipped line must say why underneath"))

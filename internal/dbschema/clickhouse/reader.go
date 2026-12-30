@@ -22,9 +22,11 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chtype"
@@ -42,9 +44,12 @@ import (
 // (ClickHouse's read consistency is per-query against the storage engine,
 // and the system tables are MergeTree-backed views).
 type Reader struct {
-	db     sqlrunner.Runner
-	schema string
-	caps   capability.Capabilities
+	db          sqlrunner.Runner
+	schema      string
+	wholeServer bool
+	qualified   bool
+	databases   []string
+	caps        capability.Capabilities
 
 	// version is what `SELECT version()` answered, e.g. "26.7.3.19", or empty
 	// for a reader built without one. A failing catalog read names the server
@@ -95,12 +100,15 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // plus roles and grants when the target carries [capability.RoleManagement],
 // and the row policies on its tables, as the ClickHouse owner's objects, when
 // it carries [capability.RowLevelSecurity] and the run's selection does not
-// leave every row policy out ([readscope.Owned]). Functions and other shapes with no
-// direct equivalent in Ptah's ClickHouse model remain empty.
+// leave every row policy out ([readscope.Owned]). The read includes server-wide SQL functions and
+// leaves executable functions outside the description.
 //
 // A read whose context carries [readscope.Snapshot] refuses rather than report
 // a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
+	if r.wholeServer {
+		return r.readServer(ctx)
+	}
 	schema, err := r.readSchema(ctx)
 	if err != nil {
 		return nil, err
@@ -150,6 +158,9 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 		return nil, err
 	}
 	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
+	for _, d := range schema.Dictionaries {
+		described[d.Name] = true
+	}
 	for _, table := range schema.Tables {
 		described[table.Name] = true
 	}
@@ -182,6 +193,7 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	if len(names) == 0 {
 		return nil, nil
 	}
+
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
@@ -207,6 +219,10 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 		engine := engines[name]
 		reason, recorded := unread[name]
 		part := unmodeledPart(name, engine, reason)
+		if reason == dictionaryReason || (!recorded && engine == "Dictionary") {
+			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{Kind: "dictionary", Name: name, Reason: part.reason, DefinitionIncomplete: true})
+			slog.Warn("clickhouse: leaving out dictionary", "database", dbName, "name", name, "reason", part.reason)
+		}
 		parts = append(parts, part)
 		if !recorded && engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
 			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
@@ -224,6 +240,13 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
+	if chpolicy.From(ctx).Cluster != "" {
+		var engine string
+		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		}
+		chpolicy.RecordDatabase(ctx, dbName, engine, !r.qualified)
+	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, err
@@ -261,11 +284,17 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	}, revisiontable.IsNative)
 	noteRedactedViews(schema)
 	schema.UnreadTables = read.unread
+	schema.Dictionaries = read.dictionaries
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
 	}
-	if r.caps.Has(capability.RoleManagement) {
+	if !r.qualified {
+		if err := r.readLambdas(ctx, schema); err != nil {
+			return nil, err
+		}
+	}
+	if !r.qualified && r.caps.Has(capability.RoleManagement) {
 		if err := r.readRBACInto(ctx, dbName, schema); err != nil {
 			// An account that may not read the access catalog must not lose the
 			// whole description over it. Reading system.roles and system.grants
@@ -297,7 +326,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
 	// selectors leave them out, `*[type=workload_entity]`, sends no query to
 	// either catalog.
-	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+	if !r.qualified && readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
 		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
 			return nil, err
 		}
@@ -583,6 +612,18 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTabl
 	}
 	read := tableRead{unread: unread, indexes: make(map[string][]string, len(listed))}
 	for _, row := range listed {
+		if strings.HasPrefix(row.createQuery, "CREATE DICTIONARY") {
+			dictionary, err := chdictionary.Parse(row.createQuery)
+			if err != nil || dictionary.Name != row.name || dictionary.Schema != "" && dictionary.Schema != dbName {
+				semantics := identifier.ForDialect(platform.ClickHouse)
+				semantics.DefaultSchema = dbName
+				read.unread = append(read.unread, catalog.UnreadTable{Identity: objectidentity.NewBuilder(semantics).TablePartsVerbatim(dbName, row.name), Reason: dictionaryReason})
+				continue
+			}
+			dictionary.Schema = ""
+			read.dictionaries = append(read.dictionaries, dictionary)
+			continue
+		}
 		row = withStatedKeys(row, columnsByTable[row.name])
 		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment, KeptUndeclared: keptUndeclared(row.engine())}
 		t.Columns = columnsByTable[row.name]
@@ -647,7 +688,8 @@ func keptUndeclared(engine string) string {
 
 // tableRead is what one read of the tables of a database establishes.
 type tableRead struct {
-	tables []catalog.Table
+	dictionaries []schemaext.Dictionary
+	tables       []catalog.Table
 	// unread are the tables the read leaves out, with the reason for each.
 	unread []catalog.UnreadTable
 	// constraints are the CHECK constraints of the tables.
@@ -703,7 +745,7 @@ const readTableEnginesPredicate = `
 	AND engine NOT IN ('Alias', 'Dictionary', 'TimeSeries')
 `
 
-const dictionaryReason = "it is a dictionary, which Ptah does not model"
+const dictionaryReason = "the source or clauses are outside the supported dictionary grammar"
 
 // unreadReason says why the read leaves out the table of row, which is no view,
 // and is empty for a table [readTableEnginesPredicate] takes. Without a record, a
@@ -788,7 +830,7 @@ func (r *Reader) listTables(ctx context.Context, dbName string, storage viewTabl
 		if storage.has(row.name) {
 			continue
 		}
-		if reason := unreadReason(row); reason != "" {
+		if reason := unreadReason(row); reason != "" && reason != dictionaryReason {
 			unread = append(unread, catalog.UnreadTable{Identity: identities.TablePartsVerbatim("", row.name), Reason: reason})
 			continue
 		}
@@ -912,7 +954,9 @@ func (r *Reader) readViewRows(ctx context.Context, dbName string) ([]catalog.Vie
 			continue
 		}
 		statements = append(statements, storedView{statement: statement, query: view.Body})
-		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		if !r.qualified {
+			view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", view.Name, err)
 		}
@@ -996,7 +1040,9 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, table
 				Reason: "the refresh clause of the stored CREATE statement could not be read"})...)
 			continue
 		}
-		schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
+		if !r.qualified {
+			schedule.DependsOn = localDependencies(schedule.DependsOn, dbName)
+		}
 		refresh, err := observedRefresh(*schedule)
 		if err != nil {
 			return nil, nil, fmt.Errorf("refresh schedule of %s: %w", views[i].Name, err)
@@ -1054,7 +1100,9 @@ func (r *Reader) readMaterializedViewRows(ctx context.Context, dbName string) ([
 			continue
 		}
 		stored = append(stored, storedView{statement: statement, query: view.Body})
-		view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		if !r.qualified {
+			view.Body, err = sqlqualifier.LocalViewBody(view.Body, "clickhouse", dbName, chcolumn.UnquoteIdentifier)
+		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("materialized view %q: %w", view.Name, err)
 		}

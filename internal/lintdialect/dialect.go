@@ -15,7 +15,7 @@ import (
 // documented aliases are accepted too -- see [Canonical] -- but listing every
 // spelling here would bury the canonical names a reader is actually choosing
 // between.
-const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, cockroachdb, or yugabytedb"
+const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, oracle, cockroachdb, or yugabytedb"
 
 // Canonical resolves an accepted lint dialect spelling to the canonical name
 // the lint engine compares against, and reports whether it is supported.
@@ -33,13 +33,8 @@ const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, cockr
 // PostgreSQL rule and picking the hybrid lexer instead of the PostgreSQL one.
 // Every caller must therefore store what this returns, not what it was given.
 //
-// A dialect is supported when its descriptor says lint analyzes it. "Whatever
-// the registry resolves" is not enough, because a dialect Ptah knows need not
-// be one lint can read: Oracle has no lint rule and no scanner mode, so a run
-// that named it would exit 0 having matched no rule and scanned with the
-// hybrid lexer, which is the failure described above for aliases. An engine
-// becomes supported when its descriptor says so, once lint can analyze it
-// (stokaro/ptah#1875).
+// A built-in engine opts in through its descriptor when the scanner can
+// read its scripts and the rules can analyze the statements.
 //
 // The empty dialect is supported and resolves to itself: it means "run every
 // dialect-independent rule".
@@ -61,7 +56,7 @@ func Canonical(dialect string) (string, bool) {
 // not built-in dialects, such as one an executable provider serves. A name
 // Canonical refuses is supported when served registers it, and resolves to the
 // target name it selects: that target's owner splits and judges the
-// statements. A built-in dialect lint does not analyze, such as Oracle, stays
+// statements. A built-in dialect lint does not analyze stays
 // refused whatever served holds, and a nil served adds nothing.
 func CanonicalIn(dialect string, served schemaext.TargetResolver) (string, bool) {
 	if canonical, ok := Canonical(dialect); ok {

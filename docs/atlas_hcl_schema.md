@@ -69,6 +69,10 @@ current schema IR:
   and MariaDB primary keys support `type = HASH`. A temporal key may write
   `type = GIST`, the index it is always built on; `type = GIST` without
   `without_overlaps` is refused
+- ClickHouse tables accept `sort` and `partition` blocks with `columns` or
+  `on`, a `ttl` expression, a `settings` object and named `projection`
+  blocks. A table without a projection declaration leaves the set unmanaged.
+  Write `projections = []` to remove every projection.
 - `index` blocks with `columns`, `on { column = ..., prefix = ... }`,
   `on { expr = "..." }`, `desc`, `unique`, `type`, `where`, and `comment`;
   an `on` block also accepts `nulls_first` or `nulls_last` (not both) for a key
@@ -76,7 +80,7 @@ current schema IR:
   `NULLS LAST` for ascending and `NULLS FIRST` for descending;
   PostgreSQL indexes also support `include`, BRIN `page_per_range`, and
   `nulls_distinct`, a ClickHouse data-skipping index takes its `type` and
-  `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
+  `granularity` directly or in a nested `platform "clickhouse"` block, and the Ptah `ops`
   parity extension preserves the Go annotation operator class. An `on` block
   has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
   or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE
@@ -757,8 +761,17 @@ attributes are rejected instead of being silently dropped.
 
 For SQL Server, `seed` names the identity start. Do not set both `seed`
 and `start`. A view with `schema_bound = true` uses `SCHEMABINDING`.
+For SQL Server indexes use `type = COLUMNSTORE`, `XML` or `SPATIAL`.
+Omit `columns` for a clustered columnstore. A table `fulltext` block
+uses `columns`, `primary_key = true` or `unique_key = index.name`, and
+optionally `catalog = fulltext_catalog.name`.
+`type_alias` declares a scalar type with `schema`, `type` and `null`.
+`type_table` declares a table type with `column` blocks and an optional
+`primary_key`. A SQL Server table can set `memory_optimized = true`
+or `graph = NODE` or `EDGE`. For temporal tables, use `generated_always`
+on the period columns and `period` and `system_versioned` on the table.
 Both command trees refuse settings they cannot preserve, including
-`memory_optimized` and `fill_factor` on SQL Server, and `bitmap`,
+`fill_factor` on SQL Server and `bitmap`,
 `reversed` and `validated` on Oracle indexes or keys.
 
 ## Oracle Identity Columns
@@ -1019,7 +1032,10 @@ the schema file `--schema-file` names, so both evaluators read the same
 resolution rather than each carrying its own. Every native command that
 registers `--var` and reads a schema file honors it, among them `ptah schema
 render`, `ptah schema inspect`, `ptah schema diff`, `ptah schema plan`,
-`ptah viz` and `ptah migrations generate`. The native commands also read
+`ptah viz`, `ptah schema push` and `ptah migrations generate`. To read the
+selected project's source with `schema compare`, `schema render` or either
+migration command, pass `--env NAME --schema-file env://src`.
+The native commands also read
 `PTAH_VAR` when you omit `--var`.
 
 ## PostgreSQL Database Objects

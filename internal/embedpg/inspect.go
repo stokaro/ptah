@@ -302,7 +302,7 @@ func oneRelationVerificationQuery(spec embedgen.Spec, source *Source) string {
 	//
 	// With that predicate in the WHERE the walk reaches one row set and splits
 	// it into both sides, so every target row it produces is in scope by
-	// construction and `embedverify.reportOutOfScope` cannot fire through the
+	// construction and `corpusWalk.takeOutOfScope` cannot fire through the
 	// reader at all (stokaro/ptah#2649 finding 2). A generation carrying vectors
 	// for rows the specification excludes -- which catch-up creates on its own
 	// -- then passes every layer, and the reported target-row count is not the

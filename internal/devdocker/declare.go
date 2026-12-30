@@ -29,6 +29,13 @@ type Declaration struct {
 	// provisioner sets itself -- the superuser password and the database --
 	// are applied after it and win.
 	Env []string
+	// Command overrides the arguments to the container entrypoint.
+	Command []string
+	// Volumes holds the mounts validated by the project reader.
+	Volumes []string
+	// Init holds SQL scripts run in order after readiness and database creation,
+	// before the baseline.
+	Init []string
 	// ReadyTimeout bounds the readiness wait instead of [Options.ReadyTimeout]
 	// when it is positive.
 	ReadyTimeout time.Duration

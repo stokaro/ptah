@@ -214,3 +214,16 @@ func TestSchemaDiff_ReachesTheSameArtifactByBothSpellings(t *testing.T) {
 	c.Assert(viaFlag, qt.Contains, `CREATE TABLE "users"`)
 	c.Assert(viaFlag, qt.Equals, viaProject)
 }
+
+func TestSchemaPlanRegistryBase(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Setenv(atlasregistry.PlainHTTP.Name(), "1")
+	host := schemaartifacttest.StartSchemaArtifactRegistry(c, "acme/app", "prod", remoteSchemaArtifact())
+	c.Setenv(atlasregistry.NamespaceEnvVar, host+"/acme")
+	c.Assert(os.WriteFile("next.sql", []byte("CREATE TABLE users(id INTEGER PRIMARY KEY, email TEXT); CREATE TABLE extra(id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	out, err := atlastest.RunCompatOutput("schema", "plan", "--from", "atlas://app?tag=prod", "--to", "file://next.sql", "--dev-url", "sqlite://dev.db", "--dry-run")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "extra")
+	c.Assert(out, qt.Not(qt.Contains), "CREATE TABLE users")
+}

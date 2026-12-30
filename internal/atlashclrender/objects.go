@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinesetting"
@@ -107,6 +108,14 @@ func (r *renderer) renderRoles() {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	for _, role := range roles {
+		if role.DatabaseUser {
+			r.linef("user %s {", quote(role.Name))
+			r.stringAttr(1, "login_name", role.LoginName)
+			r.roleMemberships(role)
+			r.line("}")
+			r.line("")
+			continue
+		}
 		r.linef(`role %s {`, quote(role.Name))
 		if role.Login {
 			r.trueAttr(1, "login")
@@ -259,6 +268,13 @@ func routineBlock(function schemamodel.Function) string {
 func (r *renderer) renderFunction(function schemamodel.Function) {
 	// slotRequest keys the attributes by the catalog spelling. Canonicalizing
 	// parameters can change DEFAULT, OUT and VARIADIC to lowercase.
+	if chlambda.Enabled(r.dialect) && !function.IsProcedure() {
+		r.linef(`function %s {`, quote(function.Name))
+		r.stringAttr(1, "as", function.Body)
+		r.line("}")
+		r.line("")
+		return
+	}
 	slot := routineSlot(function)
 	function.Canonicalize()
 	block := routineBlock(function)
@@ -952,6 +968,11 @@ func (r *renderer) roleTarget(value string) string {
 	}
 	if value == "" || !r.documentDeclaresRole(value) {
 		return quote(value)
+	}
+	for _, role := range r.db.Roles {
+		if role.Name == value && role.DatabaseUser {
+			return "user" + objectRefPart(value)
+		}
 	}
 	return "role" + objectRefPart(value)
 }

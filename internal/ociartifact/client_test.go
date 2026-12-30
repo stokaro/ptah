@@ -14,6 +14,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ociregistrytest"
@@ -155,8 +156,12 @@ func TestTransferRenewsTimeoutAndReusesLayers(t *testing.T) {
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: true, OperationTimeout: time.Second})
 	c.Assert(err, qt.IsNil)
-	options := ociartifact.PushOptions{ArtifactType: releaseTestArtifactType}
-
+	// Both pushes must describe the same manifest even if the transfer
+	// crosses a second boundary. The creation time contributes to its digest.
+	options := ociartifact.PushOptions{
+		ArtifactType: releaseTestArtifactType,
+		Annotations:  map[string]string{ocispec.AnnotationCreated: fixedCreatedAt},
+	}
 	first, err := client.Push(c.Context(), ref, files, options)
 	c.Assert(err, qt.IsNil)
 	uploaded := registry.Uploads()

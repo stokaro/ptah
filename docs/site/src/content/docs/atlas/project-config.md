@@ -35,12 +35,13 @@ Ptah accepts these local configuration blocks:
 - `data "external"` for direct program output
 - `data "runtimevar"` for Go CDK runtime-variable URLs
 - `data "template_dir"` for rendered migration directories
+- top-level `dev` for a prepared PostgreSQL dev database
 - top-level `docker` for a dev database started from a container image; see
   [Docker dev database block](#docker-dev-database-block)
 - `env` blocks, with either one label or no label
 - top-level and env-local `lint`
 - top-level `exporter` for named output templates
-- env-local `schema`, `migration`, `format`, and `diff`
+- env-local `schema`, `migration`, `format`, `data`, and `diff`
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
 
@@ -752,10 +753,44 @@ A clean check prints
 `Drift check: the database matches the schema its 1 applied migration produces`
 on standard error, and the run goes on.
 
-Only the `drift` block runs. Pre-execution `allow` and `deny` rules inside the
-check, unknown drift settings, a `check` with another label, and a `check`
-without a label are reported as ignored. A second `check "migrate_apply"` in
+Unknown drift settings and checks without a supported command label are
+reported as ignored. A second `check "migrate_apply"` in
 one env, or a second `drift` block in one check, is refused.
+
+### Deployment rules
+
+Use a `check "migrate_apply"` or `check "schema_apply"` block to guard
+its own command. For example, to restrict file count and set a PostgreSQL
+timeout in each migration transaction, put these blocks inside `env`:
+
+```hcl
+check "migrate_apply" {
+  deny "file-limit" {
+    condition = length(self.planned_migration.files) > 3
+    message   = "Split the deployment."
+  }
+}
+hook "sql" "timeout" {
+  transaction {
+    after_begin   = ["SET LOCAL statement_timeout = '30s'"]
+    before_commit = ["INSERT INTO deployment_audit DEFAULT VALUES"]
+  }
+}
+```
+
+Ptah evaluates rules after planning, including on `--dry-run`. Every
+`allow` must be true and every `deny` must be false. A refusal names the
+rule and prints its message. A condition that cannot be evaluated stops
+the deployment. Rules can inspect `self.planned_migration.statements`
+on both commands. The schema plan has no migration files. Other commands
+do not evaluate conditions. Rules can run alongside a drift check.
+
+SQL hooks run in order on the transaction connection. The file rolls
+back on failure where the engine supports transactional SQL. A file with
+`txmode none` has no hooks. A shared `tx-mode all` transaction runs them
+once around the batch. Each entry must be one statement and must leave
+transaction control to Ptah. The native `ptah migrations up` command
+accepts the same arrays under `migration.transaction` in `ptah.yaml`.
 
 The pinned community binary has no drift check. It accepts `drift {}`, ignores
 it and applies on top of a drifted database, and it refuses `on_error = FAIL`
@@ -808,10 +843,13 @@ community binary does. Write it as `sqlite://file.db` to use them.
 The community binary drops the pair it cannot decode and keeps going, which
 removes part of the URL the author wrote.
 
-Three functions mean something different here than in a schema file, because
-their answer depends on where the file being evaluated lives: `file` and
-`fileset` read the directory holding `atlas.hcl`, and `getenv` reads the
-process environment. Everything else is shared.
+The functions `file`, `fileset` and `glob` read inside the directory holding
+`atlas.hcl`. Use `glob("s-*.hcl")` for ordinary patterns and `fileset` for
+recursive `**` matches. The function `getenv` reads the process environment.
+
+Both the project and schema readers limit nesting to 256 levels and reserve
+4 MiB for evaluated locals, including the cost of collection entries. A limit
+error gives the file and position.
 
 `print` is not available here, unlike in a schema file. It returns its argument
 and writes the value to stdout under `ptah-compat`. The project file is where a
@@ -957,8 +995,7 @@ env "local" {
 }
 ```
 
-This is stricter than the community binary, deliberately. Measured against the
-pinned community v1.3.0 build: an `atlas.hcl` calling `file("/etc/passwd")` or
+This is stricter than the community binary, deliberately. Measured against Atlas CE v1.3.0: an `atlas.hcl` calling `file("/etc/passwd")` or
 `file("../../../../etc/passwd")` exits 0 there with the file read, and the
 contents reach an observable place — a database URL, an error message on
 standard error. An `atlas.hcl` is repository-controlled and evaluated before
@@ -1184,8 +1221,8 @@ the refusal asks for the qualified name instead. A block with no label,
 
 `migrate diff`, `schema apply`, `schema diff` and `schema inspect --url
 env://src` read the composition. `schema plan`, `schema test` and `schema apply
---plan` read local schema files only, so they refuse it by name; pass `--to`, or
-`--url` for `schema test`.
+--plan` also resolve the selected env's composition. To name it explicitly,
+pass `--to env://src`, or `--url env://src` for `schema test`.
 
 The block resolves to an internal marker, `ptah-composite-schema://<name>`,
 which is valid only as an env's `src`; the same spelling on a
@@ -1617,8 +1654,10 @@ can name; see
 [Programs a project file names](../../reference/configuration/#programs-a-project-file-names).
 
 `ptah-compat schema diff`, `schema apply`, `schema inspect` (spelled
-`--url env://src`), and `migrate diff` consume the source. `schema plan` and
-`schema test` do not support it yet and fail explicitly.
+`--url env://src`), `schema plan`, `schema test` and `migrate diff` consume
+the source. Applying a Ptah plan with `schema apply --plan` resolves the
+selected program and checks the resulting desired schema fingerprint before
+executing the saved SQL.
 
 Community Atlas rejects this data source entirely: measured 2026-08-01 with a
 logged-out Atlas CE v1.2.0 binary, an `atlas.hcl` declaring
@@ -1655,6 +1694,56 @@ validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
 explicitly.
 
+## Row comparison
+
+For `schema apply`, set a policy in the env's `data` block. It applies to
+tables with [declared rows](../../versioned/reference-data/#row-comparison-modes)
+in SQL, HCL or a referenced YAML file. In strict CE mode the policy is refused.
+
+```hcl
+env "ci" {
+  url = getenv("DATABASE_URL")
+  dev = getenv("DEV_URL")
+  src = "file://schema.sql"
+  data {
+    mode     = SYNC
+    max_rows = 100
+    include  = ["public.countries", "tenant*.settings"]
+  }
+}
+```
+
+Use `INSERT` for missing rows only, `UPSERT` to also update declared
+columns, or `SYNC` to also delete rows with undeclared keys. Quoted mode
+names work too. A positive `max_rows` is required for `SYNC`. Omit
+`include` to compare all declared tables. A pattern without a schema
+matches table names across the selected schemas. Excluded tables keep
+their existing rows.
+
+## Prepare an empty PostgreSQL database
+
+An existing dev database can supply objects your migrations depend on. Give
+the project an empty scratch database that no other process uses.
+
+```hcl
+dev "postgres" "ci" {
+  url      = getenv("CI_DEV_URL")
+  baseline = "CREATE SCHEMA lookup;"
+}
+
+env "ci" {
+  dev = dev.postgres.ci.url
+}
+```
+
+Ptah checks the entire database for existing objects before running the
+baseline, even when the URL selects a schema. A nonempty database is refused.
+During replay, resets restore the declared schema state under the same rules
+as a PostgreSQL container baseline. A normal release returns the database to
+its empty state. A failed cleanup issues a warning. Use a disposable database
+and inspect it after an interrupted run. Engines without starting point
+restoration and strict CE mode refuse the reference.
+
 ## Docker dev database block
 
 A top-level `docker "<type>" "<name>"` block declares a dev database started
@@ -1688,6 +1777,17 @@ URL:
 
 - `build` runs `docker build` for `image` first, from a `context` relative to
   `atlas.hcl`, and the image is removed with the container.
+- `command` supplies server arguments after the image name. For example,
+  `command = ["-c", "max_locks_per_transaction=512"]` sets a PostgreSQL
+  server parameter. Arguments are visible to other users of the machine.
+- `init` takes SQL text or a list of SQL scripts. Ptah runs these in order
+  when the server answers, before the baseline. A failure removes the
+  container.
+- `volumes` mounts regular project files read-only with a local container
+  runtime. For example, `volumes = ["db.conf:/etc/db.conf:ro"]` mounts
+  `db.conf` next to `atlas.hcl`. The source must stay inside the project
+  after resolving symlinks. The destination must be an absolute container
+  path. A remote runtime cannot access files on the client machine.
 - `baseline` runs on the dev database once the server answers, before the
   command claims the database. A block that sets `schema` pins that schema,
   and the baseline's other schemas stay as they were, their grants included.
@@ -1721,7 +1821,8 @@ URL:
   the whole server.
 
 Ptah reads `postgres`, `mysql` and `mariadb` blocks with `image`, `schema`,
-`database` on PostgreSQL, `baseline`, `env`, `timeout`, and a `build` with
+`database` on PostgreSQL, `command`, `init`, `volumes`, `baseline`, `env`,
+`timeout`, and a `build` with
 `context`, `dockerfile`, `dockerfile_inline`, `target`, `args` and `platform`.
 Any other engine, attribute or nested block is refused with
 `unsupported atlas.hcl construct`. These names follow Atlas's configuration
@@ -1848,19 +1949,18 @@ scope closed against the flag but open to the environment would be no scope at
 all, and the leak would be silent: the run still passes, against a schema
 nobody asked for.
 
-Variable blocks accept the `type` constraints `string`, `number`, `bool`,
-`list(string)`, and `map(string)`. `--var` overrides convert to scalar types,
-and repeated flags fill a `list(string)` variable. `map(string)` values come
-from defaults or HCL expressions because the string/list flag syntax does not
-encode maps. Overrides of the wrong shape, defaults that do not match the
-declared type, and other constraints such as `object(...)` fail with named errors.
+Variable blocks accept `string`, `number`, `int` and `bool`, and nested
+`list`, `map`, `set`, `tuple` and `object` types. A single `--var` value
+can fill a list. Repeated flags supply multiple elements. Use defaults or HCL
+expressions for maps and objects. Ptah rejects values of the wrong type.
 `sensitive = true` is accepted; parse-time conversion errors print
 `(sensitive value)` instead of the variable's value, or are withheld where the
 value is too short to take out of them, though a sensitive value
 interpolated into a path can still appear in downstream errors that print that
 path. A value that reaches a URL's password is masked wherever an error shows
-it; see [Functions](#functions). `validation` blocks remain unsupported and fail
-explicitly.
+it; see [Functions](#functions). Each `validation` block reads the resulting values,
+including defaults, through `var`. When its boolean `condition` is false, Ptah
+reports the block's `error_message` and stops.
 
 `ptah-compat` evaluates an `env` block only when `--env` names it, as the
 Atlas community binary does, and reads `./atlas.hcl` only when `--env` or
@@ -2005,12 +2105,27 @@ decoded into those structures by the community binary, so top-level
 `schema { repo = { k = "v" } }` all exit 0 — Ptah drops the whole block with an
 ignored-block warning and exits 0 too.
 
-The `test` row is the one that applies inside a block with no effect at all.
-Neither binary implements `test`: it is dropped whole and reported as ignored.
-The community binary still runs its object decoder on `migrate` and `schema`
-within it, so `test { schema = { q = "v" } }` fails on both while
-`test { schema = {} }` and `test { schema "s" { src = ["file://t.hcl"] } }` do
-not.
+Outside strict mode, `schema test`, `migrate test`, `schema plan test` and
+`script test` read the matching `schema`, `migrate`, `plan` or `script` block
+inside `test`. The selected environment's `test` block replaces the entire
+top-level block. For example, to run named schema cases with a default variable,
+use the following configuration.
+
+```hcl
+test {
+  schema {
+    src  = ["a.test.hcl", "b.test.hcl"]
+    vars = { w = "7" }
+  }
+}
+```
+
+Sources can be files or directories relative to the project. Missing files
+fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
+An environment's separate `script { src = "file://scripts" }` supplies the
+scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+keeps the community behavior for `test`. It validates object values for
+`migrate` and `schema` but does not run cases.
 
 Writing any of these as a block is unaffected.
 

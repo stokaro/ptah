@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/tableref"
 )
 
@@ -27,6 +28,9 @@ type serverObject struct {
 // list on its own.
 func serverObjects(desired *schemamodel.Database) []serverObject {
 	var objects []serverObject
+	for _, dictionary := range desired.Dictionaries {
+		objects = append(objects, serverObject{kind: "dictionary", name: dictionary.Name, database: dictionary.Schema})
+	}
 	for _, table := range desired.Tables {
 		objects = append(objects, serverObject{kind: "table", name: table.Name, database: table.Schema})
 	}
@@ -105,13 +109,16 @@ func ServerDatabases(desired *schemamodel.Database) []schemamodel.Schema {
 // pinned community binary v1.3.0 refuses an HCL table without a schema for the
 // same reason, measured on MySQL 8.4.11: `cannot extract schema name for table
 // "t"`.
-func RequireServerDatabases(desired *schemamodel.Database) error {
+func RequireServerDatabases(desired *schemamodel.Database, dialect string) error {
 	if desired == nil {
 		return nil
 	}
 	for _, object := range serverObjects(desired) {
+		if object.kind == "function" && chlambda.Enabled(dialect) {
+			continue
+		}
 		if strings.TrimSpace(object.database) == "" {
-			return fmt.Errorf("the desired %s %q names no database, and a MySQL or MariaDB URL naming no database "+
+			return fmt.Errorf("the desired %s %q names no database, and a URL naming no database "+
 				"is compared as a whole server, database by database; declare the database the %s is in, "+
 				"or name a database in the URL", object.kind, object.name, object.kind)
 		}

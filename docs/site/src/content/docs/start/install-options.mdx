@@ -199,6 +199,11 @@ This comparison trusts `checksums.txt` as you downloaded it. To check that the
 release workflow signed that file, verify its signature first, as
 [Verify the release signature](#verify-the-release-signature) shows.
 
+Each binary archive and npm platform package includes `LICENSE`, `NOTICE`,
+and `THIRD_PARTY_LICENSES.txt`. The image stores them in
+`/usr/share/licenses/ptah/`. The third-party file covers all release platforms
+and tells you how to retrieve the module sources.
+
 The archive has no top-level directory. Extract it into a temporary directory,
 then install the three binaries by name so `LICENSE` and `README.md` do not land
 in the binary directory.

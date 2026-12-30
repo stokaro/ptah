@@ -1060,7 +1060,7 @@ func TestRunLint_InvalidFlagValuesExitCode2(t *testing.T) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "invalid --fail-on")
 
-	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--dialect", "oracle")
+	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--dialect", "otherdb")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "invalid --dialect")
 	c.Assert(stderr, qt.Contains, "clickhouse")
@@ -1080,7 +1080,7 @@ func TestRunLint_InvalidFlagValuesExitCode2(t *testing.T) {
 
 	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--lint-config", "testdata/invalid-dialect.yaml")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stderr, qt.Contains, `unsupported lint dialect "oracle"`)
+	c.Assert(stderr, qt.Contains, `unsupported lint dialect "otherdb"`)
 
 	_, stderr, err = execute("--migrations-dir", "testdata/bad", "--no-such-flag")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -1110,7 +1110,7 @@ func TestRunLint_LocalSourceValidationPrecedence(t *testing.T) {
 	}{
 		{
 			name: "dialect before directory",
-			args: []string{"--migrations-dir", missingDir, "--dialect", "oracle"},
+			args: []string{"--migrations-dir", missingDir, "--dialect", "otherdb"},
 			want: "invalid --dialect",
 		},
 		{
@@ -1384,5 +1384,26 @@ func TestRunLint_SARIFCommandFailure(t *testing.T) {
 			c.Assert(invocation.Notifications, qt.HasLen, 1)
 			c.Assert(invocation.Notifications[0].Message.Text, qt.Contains, tt.reason)
 		})
+	}
+}
+
+func TestOracleMigrationAfterProcedure(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	writeLintTestFile(c, dir, "0000000001_change.up.sql", `CREATE OR REPLACE PROCEDURE p AS
+ BEGIN
+   UPDATE orders SET note = 'x';
+ END;
+ /
+ DROP TABLE orders;
+ ALTER TABLE customers DROP (note);
+ ALTER TABLE products RENAME COLUMN code TO sku;
+ ALTER TABLE items MODIFY (note NOT NULL);
+ UNREADABLE EXAMPLE;
+ `)
+	out, _, err := execute("--migrations-dir", dir, "--dialect", "oracle")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", out))
+	for _, rule := range []string{":6 [error] destructive/drop-table", ":7 [error] destructive/drop-column", ":8 [warning] rollout/rename", ":10 [info] coverage/unparsed-statement"} {
+		c.Assert(out, qt.Contains, rule)
 	}
 }

@@ -250,8 +250,8 @@ func TestSQL_RefusesAVersionGuardedPartitionBy(t *testing.T) {
 				`of a table that states no ENGINE: Ptah does not model this form of MySQL or MariaDB partitioning`},
 		{name: "another partition option", dialect: platform.MySQL,
 			sql: "CREATE TABLE sales (id int NOT NULL) ENGINE=InnoDB /*!50100 PARTITION BY RANGE (id) " +
-				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB COMMENT = 'x') */;",
-			wantErr: `line 1, column 137: PARTITION BY on table sales: unsupported feature: partition option COMMENT on partition p0: ` +
+				"(PARTITION p0 VALUES LESS THAN (10) ENGINE = InnoDB MAX_ROWS = 100) */;",
+			wantErr: `line 1, column 137: PARTITION BY on table sales: unsupported feature: partition option MAX_ROWS on partition p0: ` +
 				`Ptah does not model this form of MySQL or MariaDB partitioning`},
 		{name: "more than the partitioning", dialect: platform.MariaDB,
 			sql:     "CREATE TABLE sales (id int NOT NULL) /*!50100 PARTITION BY KEY (id) PARTITIONS 2, ENGINE=InnoDB */;",

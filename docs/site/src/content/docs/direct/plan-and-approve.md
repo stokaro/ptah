@@ -75,6 +75,26 @@ Auto-approval enabled; applying schema changes.
 Schema apply completed successfully.
 ```
 
+## Plan from a file or published artifact
+
+To review changes without connecting to the target, build the starting
+schema on an empty dev database for the same dialect.
+
+```bash
+ptah schema plan --from baseline.sql --dev-url "sqlite://dev?mode=memory" \
+  --schema-file schema.sql --output reviewed.plan.json
+```
+
+`--from` also accepts an `oci://` schema artifact. Supply either `--from`
+or `--db-url`. Ptah reads the catalog after building the starting schema.
+The target must match that fingerprint at apply time. Use a disposable
+database for `--dev-url`. Ptah checks that it is empty and restores it
+after planning.
+
+A program can supply the desired schema with `--schema-cmd` and
+`--schema-format`. Running a configured `external_schema` needs
+[`--allow-config-exec`](../../reference/configuration/#external-desired-schema).
+
 ## Save the plan
 
 `ptah schema plan --save` compares the desired schema with the database and

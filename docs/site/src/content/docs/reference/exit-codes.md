@@ -48,21 +48,20 @@ Atlas CE uses `1` for both.
 
 ## Why a command failed
 
-Exit code `2` does not say why a command failed. When the reason is that the
-target database could not be opened, or that the connecting account cannot see
-what the command reads there, the machine-readable document of these commands
-says it:
+When a native verb runs with `--json`, `--format json` or `--report json`,
+read one JSON document from standard output. Exit `1` keeps the result, such
+as lint findings. On exit `2`, Ptah writes an `error:` diagnostic to standard
+error. It keeps a report the command has already produced. For example,
+`db vulnerabilities` can mark a target as unassessed. If there is no report,
+Ptah writes a failure document with `contract_version`, `command` and
+`error.message`. This also covers `migrations lint` and `sql lint`.
 
-- `ptah schema drift --format json`
-- `ptah schema plan --json`
-- `ptah schema apply --json`
-- `ptah migrations status --json`
-- `ptah migrations drift --json`
-- `ptah migrations up --json`
-- `ptah migrations down --json`
+A command line rejected before the verb starts has no run document. Examples
+include an unknown flag, a value that the flag parser rejects and conflicting
+flags. A broken output stream can also prevent delivery.
 
-The document carries an `error` object with a `message`, the sentence the
-command prints on standard error, and a `kind` from this list:
+When the target database cannot be opened, or the account cannot see
+what the command reads, `error.kind` can identify the reason.
 
 | Kind | Meaning | Where to look |
 | --- | --- | --- |
@@ -301,7 +300,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah schema test` | Every schema test case passed. | One or more cases failed. | Usage error (including two desired-schema selectors at once, a database source whose dialect differs from `--db-url`, or a non-SQLite database source with no `--db-url`), invalid or unreadable cases, connection failure, interrupted run, desired-schema parse/apply failure, or report error. |
 | `ptah migrations lint` | No findings above `--fail-on`, or `--fail-on=none`. | Findings meet `--fail-on`. | Usage error, invalid config, unreadable migration directory, dev-database connection failure, SQL replay failure, or report error. |
 | `ptah migrations test` | Every migration test case passed. | One or more cases failed. | Usage error, invalid or unreadable cases, connection failure, interrupted run, migration/schema setup failure, or report error. |
-| `ptah sql lint` | No SQL lint findings with `error` severity. | One or more SQL lint findings with `error` severity. | Usage error, unreadable SQL input, unsupported dialect, a `--version` value that names no server, or report error. |
+| `ptah sql lint` | No SQL lint findings with `error` severity. | One or more SQL lint findings with `error` severity. | Usage error, unreadable SQL input, unsupported dialect, a `--server-version` value that names no server, or report error. |
 | `ptah migrations plan` | Migration SQL generated, or no schema changes. | Not used. | Usage error, connection failure, parse failure, safety check failure, or render error. |
 | `ptah migrations generate` | Migration file generated, or no migration needed. | Not used. | Usage error, connection failure, parse failure, shadow verification failure, safety check failure, or write error. |
 | `ptah migrations create` | Empty migration files created. | Not used. | Usage error, invalid directory, or write error. |

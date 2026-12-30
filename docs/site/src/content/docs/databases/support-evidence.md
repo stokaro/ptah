@@ -80,6 +80,13 @@ records that measurement.
 
 ## Engines with no Ptah dialect
 
+Aurora DSQL and Microsoft Fabric Data Warehouse are unsupported.
+A `postgres://` URL selects PostgreSQL behavior on an unrecognized server.
+The planner can emit `CREATE TYPE` and column alterations without checking
+whether DSQL accepts them. A `sqlserver://` URL selects SQL Server behavior.
+The SQL reader rejects `NOT ENFORCED` on a primary key, so it cannot model
+a Fabric warehouse key.
+
 Snowflake, Amazon Redshift, and Databricks have no dialect entry. Naming one is
 an error instead of a fallback:
 

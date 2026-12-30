@@ -304,11 +304,13 @@ func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
 
 // allocatedByARun returns the bytes that applying a file of count statements
 // allocates. The file starts with directive, and head stands before the
-// statements.
+// statements. A short payload
+// makes the cost of scanning the file once per statement visible without
+// spending most of the test copying long strings through SQLite.
 func allocatedByARun(c *qt.C, directive, head string, count int) uint64 {
 	c.Helper()
 	body := directive + "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
-		strings.Repeat("INSERT INTO VAULT VALUES ('"+strings.Repeat("A WORD OF THE FILE ", 20)+"', 1);\n", count)
+		strings.Repeat("INSERT INTO VAULT VALUES ('"+strings.Repeat("A WORD OF THE FILE ", 4)+"', 1);\n", count)
 	directory := fstest.MapFS{"1_vault.up.sql": {Data: []byte(body)}, "1_vault.down.sql": {Data: []byte("DROP TABLE VAULT;\n")}}
 	mig, err := migrator.NewFSMigrator(memoryConnection(c), directory)
 	c.Assert(err, qt.IsNil)

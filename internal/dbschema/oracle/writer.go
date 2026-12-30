@@ -133,10 +133,14 @@ func (w *transactionWriter) Rollback() error {
 // domains last: an object type whose attribute names a domain depends on the
 // domain, and DROP DOMAIN answers ORA-11502 while anything still does,
 // measured on 23.26.3.0.0. Oracle 21 has no domains, and lists none.
-const cleanupObjectQuery = `
+const cleanupObjectQuery = cleanupObjectPrefix + cleanupObjectFilter
+const devCleanupObjectQuery = cleanupObjectPrefix + "'FUNCTION', 'PROCEDURE', 'PACKAGE', " + cleanupObjectFilter
+
+const cleanupObjectPrefix = `
 SELECT o.object_type, o.object_name
 FROM user_objects o
-WHERE o.object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'TRIGGER', 'TYPE', 'DOMAIN')
+WHERE o.object_type IN (`
+const cleanupObjectFilter = `'TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'TRIGGER', 'TYPE', 'DOMAIN')
   AND o.object_name NOT LIKE 'BIN$%'
   AND o.generated = 'N'
   AND NOT (o.object_type = 'TABLE' AND EXISTS (
@@ -145,6 +149,9 @@ WHERE o.object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNON
           AND ` + builtindialects.OracleKeptTable + `))
 ORDER BY CASE o.object_type
            WHEN 'TRIGGER' THEN 1
+           WHEN 'PACKAGE' THEN 1
+           WHEN 'FUNCTION' THEN 1
+           WHEN 'PROCEDURE' THEN 1
            WHEN 'MATERIALIZED VIEW' THEN 2
            WHEN 'VIEW' THEN 3
            WHEN 'TABLE' THEN 4
@@ -196,7 +203,16 @@ func (w *Writer) cleanupObjects(ctx context.Context) ([]cleanupObject, error) {
 // returns, since go-ora answers a second query with EOF while a result set
 // has rows left to read.
 func (w *Writer) listCleanupObjects(ctx context.Context) ([]cleanupObject, error) {
-	rows, err := w.db.QueryContext(ctx, cleanupObjectQuery)
+	query := cleanupObjectQuery
+	marker, claimed := ctx.Value(leaseKey{}).(accountLease)
+	if claimed {
+		if err := marker.check(ctx, w); err != nil {
+			return nil, err
+		}
+		// Only an empty, exclusively claimed account can lose stored code.
+		query = devCleanupObjectQuery
+	}
+	rows, err := w.db.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: list objects to drop: %w", err)
 	}
@@ -206,6 +222,9 @@ func (w *Writer) listCleanupObjects(ctx context.Context) ([]cleanupObject, error
 		if err := rows.Scan(&found.kind, &found.name); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("oracle: list objects to drop: %w", err)
+		}
+		if claimed && found.kind == "TABLE" && found.name == "PTAH_LOCKS" {
+			continue
 		}
 		objects = append(objects, found)
 	}
@@ -278,8 +297,8 @@ func dependentsFirst(domains []cleanupObject, references map[string][]string) []
 // the tables, views, materialized views, sequences, synonyms, triggers, types
 // and domains the connected account owns, in the order it drops them, each
 // with the statement it drops the object with. The schema of each is the
-// account. A routine or a package is not listed, since
-// the reset leaves it in place. The scope is PostgreSQL's and is not read.
+// account. Only a claimed dev account includes routines and packages.
+// The scope is PostgreSQL's and is not read.
 func (w *Writer) ResetObjects(ctx context.Context, _ dbreset.Scope) ([]dbreset.Object, error) {
 	if w.db == nil {
 		return nil, fmt.Errorf("no database connection")

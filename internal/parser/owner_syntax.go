@@ -404,6 +404,17 @@ func (p *Parser) claimOwnerTableElement(table *ast.CreateTableNode) bool {
 	index := &ast.IndexNode{Table: table.Name}
 	position := len(table.Elements)
 	claimed := p.claimOwnerSyntax(sqlext.TableElement, table.Name, func(value sqlext.Value) error {
+		if projection := value.Projection; projection != nil {
+			for _, prior := range table.Projections {
+				if prior.Name == projection.Name {
+					return fmt.Errorf("duplicate projection %q on table %s", projection.Name, table.Name)
+				}
+			}
+			table.Projections = append(table.Projections, *projection)
+			table.Indexes = slices.DeleteFunc(table.Indexes, func(candidate *ast.IndexNode) bool { return candidate == index })
+			table.Elements[position] = ast.TableElement{Projection: projection}
+			return nil
+		}
 		if value.Constraint != nil {
 			constraint, err := value.Constraint.Clone()
 			if err != nil {

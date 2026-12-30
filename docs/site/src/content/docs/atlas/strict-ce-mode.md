@@ -78,7 +78,9 @@ An engine no Atlas edition has a driver for is refused in the pinned binary's
 own words: a URL with `sql/sqlclient: unknown driver "<scheme>"`, and a
 `docker://` dev URL with `unsupported docker image "<engine>"`. That covers
 YDB and every official engine only an executable provider serves, such as
-DuckDB.
+DuckDB. Strict mode also refuses the `docker://` short names `crdb`, `ysql`,
+`clickhouse` and `sqlserver`. The explicit image forms `docker+clickhouse://`
+and `docker+sqlserver://` remain available.
 
 A MySQL or MariaDB URL carrying `ssl-ca` is refused with `Atlas Community
 Edition strict compatibility does not support the ssl-ca URL parameter`. The

@@ -65,7 +65,9 @@ on [Support evidence](../support-evidence/#engines-with-no-ptah-dialect).
 Every engine ships several versions at once, and Ptah models each release line
 with its own capability preset. The table below is the declared set: the line,
 the preset it claims, how much testing stands behind that claim, and whether the
-capability probe measures it against a live server on every pull request.
+capability probe measures it against a live server. Probes run on each push
+to `master` and nightly. On a pull request, request the full matrix with
+`/capability-matrix` or select an engine with `/capability-matrix postgres`.
 
 Declared is not the same as usable, and `Probed` is not the same as `Support`.
 A certified line can be unprobed when another CI path exercises it, or when the
@@ -118,7 +120,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `oracle` | 21 | best-effort | `Oracle21` | no |
 | `yugabytedb` | 2024.2 | best-effort | `YugabyteDB24` | no |
 
-Declared release lines: 38. Probed on every pull request: 31.
+Declared release lines: 38. Probed on pushes to `master`, nightly and on request in pull requests: 31.
 
 Support levels across the 38 declared lines: 29 certified, 2 legacy-tested, 7 best-effort.
 

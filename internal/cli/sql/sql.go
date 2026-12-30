@@ -38,10 +38,7 @@ const (
 // sqlLintDialects is the one spelling of the list --dialect advertises. The
 // flag's help and its refusal both read it, so the two cannot come to disagree
 // about what this command takes. It is the list `ptah migrations lint` takes,
-// and builtInDialect accepts the same dialects, so the two linters refuse the
-// same ones: Oracle among them, since lint has no Oracle rule and no Oracle
-// scanner (internal/lintdialect says why). An engine of a selected provider,
-// such as YDB, is accepted beside them; see providedDialect.
+// and selected providers can register additional targets.
 const sqlLintDialects = lintdialect.Expected
 
 var errSQLLintFindings = errors.New("sql lint findings found")
@@ -102,7 +99,7 @@ migration directory specific.`,
 	flags.StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example design/no-primary-key or naming (repeatable)")
 	cmdutil.ConfigureCommandArgs(cmd, cobra.ArbitraryArgs)
 	return providercommand.Configure(cmd, func(cmd *cobra.Command, err error) error {
-		return writeSQLLintError(cmd.ErrOrStderr(), format, err.Error())
+		return writeSQLLintError(cmd, format, err.Error())
 	})
 }
 
@@ -135,7 +132,7 @@ type sqlLintReport struct {
 
 func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 	if err := validateSQLLintOptions(opts); err != nil {
-		return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 	provider, provided := engineruntime.Selected(cmd.Context())
 	var normalizedDialect string
@@ -146,7 +143,7 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 		normalizedDialect, err = builtInDialect(opts.dialect)
 	}
 	if err != nil {
-		return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 
 	// Resolved before the SQL is read so an unusable --server-version is reported as
@@ -158,7 +155,7 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 		// remedy, and there are two of them — a value naming no server and a
 		// value naming a different server than --dialect. Re-stating one here
 		// is how the other comes to be reported as the wrong thing.
-		return writeSQLLintError(cmd.ErrOrStderr(), opts.format,
+		return writeSQLLintError(cmd, opts.format,
 			// Named from the constant, so the diagnostic cannot drift from
 			// the flag the way it did while this command spelled it its own
 			// way (stokaro/ptah#916).
@@ -167,12 +164,12 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 
 	sources, err := readSQLLintSources(cmd.InOrStdin(), opts)
 	if err != nil {
-		return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 
 	severities, err := sqlLintSeverities(cmd.Context())
 	if err != nil {
-		return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+		return writeSQLLintError(cmd, opts.format, err.Error())
 	}
 
 	lintOpts := sqllint.Options{
@@ -187,7 +184,7 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 	} else {
 		runtime, err := builtin.New()
 		if err != nil {
-			return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+			return writeSQLLintError(cmd, opts.format, err.Error())
 		}
 		lintOpts.SQL, lintOpts.Bodies = runtime.SQL(), runtime
 	}
@@ -195,7 +192,7 @@ func runSQLLint(cmd *cobra.Command, opts sqlLintOptions) error {
 	for _, source := range sources {
 		sourceFindings, err := sqllint.LintSource(cmd.Context(), source, lintOpts)
 		if err != nil {
-			return writeSQLLintError(cmd.ErrOrStderr(), opts.format, err.Error())
+			return writeSQLLintError(cmd, opts.format, err.Error())
 		}
 		findings = append(findings, sourceFindings...)
 	}
@@ -253,11 +250,7 @@ func validateSQLLintOptions(opts sqlLintOptions) error {
 }
 
 // builtInDialect is the canonical name of a dialect Ptah lints itself, empty
-// when the run names none. A dialect Ptah knows but lint does not analyze is
-// refused as an unknown one is: accepted, a run that named Oracle cut a
-// package body at a column named FUNCTION, ran no rule written for it, and
-// reported the script clean or flagged it for statements the migrator runs
-// (stokaro/ptah#6901).
+// when the run names none. Unregistered names fail before any file is read.
 func builtInDialect(dialect string) (string, error) {
 	normalized, ok := lintdialect.Canonical(dialect)
 	if !ok {
@@ -349,7 +342,13 @@ func writeSQLLintText(w io.Writer, report sqlLintReport) error {
 	return err
 }
 
-func writeSQLLintError(w io.Writer, format, msg string) error {
+func writeSQLLintError(cmd *cobra.Command, format, msg string) error {
+	if format == formatJSON {
+		err := cmdutil.Fail(cmd, errors.New(msg))
+		cmdutil.WriteJSONFailure(cmd, "sql lint", err)
+		return err
+	}
+	w := cmd.ErrOrStderr()
 	report := sqlLintReport{
 		Failed:   true,
 		Findings: make([]sqllint.Finding, 0),

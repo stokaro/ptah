@@ -29,8 +29,8 @@ func keptTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryResu
 		return dbtest.QueryResult{Columns: []string{"ROLE", "AUTHENTICATION_TYPE"}, Rows: [][]driver.Value{{"R", "NONE"}}}, nil
 	case strings.Contains(folded, "from all_tab_privs p"):
 		return dbtest.QueryResult{
-			Columns: []string{"GRANTEE", "PRIVILEGE", "TABLE_NAME", "GRANTABLE", "TYPE", "GRANTOR"},
-			Rows:    [][]driver.Value{{"R", "SELECT", "MLOG$_T1", "NO", "TABLE", "APP"}, {"R", "SELECT", "T1", "NO", "TABLE", "APP"}},
+			Columns: []string{"GRANTEE", "PRIVILEGE", "TABLE_NAME", "GRANTABLE", "TYPE", "GRANTOR", "COLUMN_NAME"},
+			Rows:    [][]driver.Value{{"R", "SELECT", "MLOG$_T1", "NO", "TABLE", "APP", nil}, {"R", "SELECT", "T1", "NO", "TABLE", "APP", nil}},
 		}, nil
 	}
 	return result, err

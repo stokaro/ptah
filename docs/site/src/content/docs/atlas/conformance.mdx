@@ -110,7 +110,7 @@ corrupts migration state.
 ### SQL inspect output
 
 `ptah-compat schema inspect --format '{{ sql . }}'` writes the plan that
-creates the inspected schema on a new database, as the pinned Atlas CE v1.3.0
+creates the inspected schema on a new database, as Atlas CE v1.3.0
 binary does, measured on PostgreSQL 18 and SQLite. Each statement is on one
 line under the comment that names its change. A foreign key sits inside the
 `CREATE TABLE` of its table, and that table comes after the one it references.
@@ -168,7 +168,7 @@ live and differential coverage is tracked in
 
 Findings 3.1 and 3.2 in
 [`stokaro/ptah#1235`](https://github.com/stokaro/ptah/issues/1235) were measured
-against the pinned Atlas CE v1.3.0 binary on August 11, 2026. Both tools exit 0
+against Atlas CE v1.3.0 on August 11, 2026. Both tools exit 0
 and write the same migration and `atlas.sum` artifacts; only their process
 output differed.
 
@@ -295,9 +295,9 @@ SHA-256, and exact version output. It runs every night, and on any pull request
 that changes the lock, the build scripts or the Go toolchain. Other runs reuse
 the built binary after checking the version it prints. CI then runs the
 migration-directory query, migrate-apply interoperability, and Flyway
-revision-identity controls through both command-line processes, runs
-differential migration-sum tests, regenerates the recorded corpus, and fails if
-the committed corpus changes. This is a black-box executable used only by tests;
+revision-identity controls through both command-line processes, regenerates the
+recorded corpus, and fails if the committed corpus changes. The integration
+suite runs the differential migration-sum tests. Tests use the binary directly.
 Atlas source and compiled code are not imported, vendored, or linked into Ptah.
 
 Atlas Cloud and commercial binaries are outside this oracle workflow.
@@ -319,9 +319,9 @@ GOWORK=off \
 GOWORK=off \
   PTAH_ATLAS_REFERENCE="$PWD/bin/atlas-ce-reference" \
   PTAH_ATLAS_FUZZ_N=200 \
-  go test -count=1 \
+  go test -tags=integration -count=1 \
   -run '^TestSumFileNamesDifferentialFuzz(RealisticFlyway|OtherFormats)?$' \
-  ./internal/atlasmigrateimport
+  ./integration/atlasreference/migratehash
 ```
 
 From `ptah-atlas-conformance`:

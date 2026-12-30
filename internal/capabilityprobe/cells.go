@@ -226,18 +226,9 @@ func (c Cell) String() string {
 // derives the check from those two files rather than from a list somebody has
 // to remember to edit.
 //
-// Five presets still have no cell, and each absence is deliberate:
-//
-//   - MySQLLegacy, MySQL8016 and MySQL8019 describe the MySQL 8.0 line, which
-//     left vendor support on 2026-04-30 and is not one line in any case: the
-//     three presets split it at 8.0.16 and 8.0.19, so a single "8.0" cell
-//     could not name one preset. Giving them cells means three cells keyed on
-//     the patch component, which the Line matcher already supports.
-//   - MariaDBLegacy describes MariaDB before 10.2, whose newest release left
-//     support in 2022.
-//
-// MariaDB 10.6 left community support on 2026-07-06 and is absent for that
-// reason alone.
+// [PresetsWithoutCell] records the reason for each missing cell. Some
+// presets split a release line at a patch boundary, as on MySQL 8.0.
+// A single cell keyed by the minor version cannot represent those splits.
 //
 // A nil Preset is a line the matrix wants and Ptah has not measured. Those are
 // the cells PRs bumping a container tag are waiting on, and probing a server
@@ -773,12 +764,8 @@ var Cells = []Cell{
 // PresetsWithoutCell names every capability preset Ptah ships that no cell
 // claims, and why that absence is deliberate.
 //
-// It exists because the five absences above are otherwise indistinguishable
-// from an oversight, and stokaro/ptah#1341 asks that a preset with no cell fail
-// the build. Written as data rather than prose, the claim is checkable in both
-// directions: a preset that loses its cell has to be added here with a reason,
-// and an entry here that a cell does claim, or that names a preset the
-// capability package no longer ships, fails too.
+// Coverage checks both directions. An unclaimed preset needs a reason,
+// and an entry must name a preset that exists and has no cell.
 var PresetsWithoutCell = map[string]string{
 	"Postgres12": "the release is outside upstream support and has no measured cell; the fallback disables " +
 		"ALTER COLUMN DROP EXPRESSION, which the PostgreSQL 13 release notes identify as new",

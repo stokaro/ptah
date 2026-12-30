@@ -305,10 +305,26 @@ nothing, which is why the checkout asks for history:
 
 ### Database, permissions, and pinning
 
-- The action requires a database URL; use a disposable database in pull
-  request workflows. For SQLite smoke tests,
-  `sqlite:///${{ runner.temp }}/ptah.db` is enough; for server databases,
-  start a service container or provide a secret URL.
+Set exactly one database input. Use `dev-url` to plan a pull request
+against its checked-in migration history. Ptah replays the directory on the
+disposable database for the plan, safety check and generation. It resets
+the database after each replay. Use a dedicated, empty database and a
+binary that supports `migrations plan --replay`.
+
+```yaml
+- uses: stokaro/ptah-action@v1
+  with:
+    schema-file: schema.sql
+    migration-dir: migrations
+    dev-url: sqlite:///${{ runner.temp }}/ptah-dev.db
+    dialect: sqlite
+```
+
+Use `db-url` to inspect a database as it stands. An empty database makes the
+plan create the whole schema and hides drops. To use this mode with a disposable
+database, first run `ptah migrations up --db-url "$DB_URL" --migrations-dir migrations`
+against it. Then pass the same URL as `db-url`.
+
 - `checks: write` is needed for the destructive-change check run;
   `issues: write` and `pull-requests: write` for the sticky comment. On forked
   pull requests without write-scoped tokens, the action skips those writes and

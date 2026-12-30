@@ -19,6 +19,7 @@ func TestCanIsolate_HappyPath(t *testing.T) {
 	for _, baseURL := range []string{
 		"",
 		"sqlite://file.db",
+		"oracle://localhost:1521/FREEPDB1",
 		"postgres://localhost:5432/app",
 		"cockroachdb://localhost:26257/app",
 		"yugabytedb://localhost:5433/app",
@@ -37,8 +38,6 @@ func TestCanIsolate_HappyPath(t *testing.T) {
 func TestCanIsolate_FailurePath(t *testing.T) {
 	for _, baseURL := range []string{
 		"clickhouse://localhost:9000/app",
-		"oracle://localhost:1521/FREEPDB1",
-		"oracle://localhost:1521/app",
 	} {
 		t.Run(baseURL, func(t *testing.T) {
 			c := qt.New(t)

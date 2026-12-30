@@ -37,8 +37,7 @@ type partitionRow struct {
 // comparison plans a change to it, and the table is named in the report a
 // read of the target gives. A read of what this run created names nothing,
 // since no source declares such a form. The catalog reports only some of
-// those forms -- subpartitions, MariaDB's SYSTEM_TIME partitioning, a
-// partition comment -- and reports others as a form the model holds: MariaDB
+// those forms -- subpartitions and MariaDB's SYSTEM_TIME partitioning -- and reports others as a form the model holds: MariaDB
 // gives the DEFAULT partition of a LIST table the bound 0, and no column
 // holds KEY ALGORITHM or a partition's MAX_ROWS. So the SHOW CREATE TABLE of
 // each partitioned table is read too, through [mysqlpartition.FromCreateTable],
@@ -207,13 +206,10 @@ func partitioningOf(rows []partitionRow) (*mysqlschema.ObservedPartition, string
 	}
 	ranged := method == mysqlschema.PartitionRange || method == mysqlschema.PartitionList
 	for _, row := range rows {
-		switch {
-		case row.subpartition != "":
+		if row.subpartition != "" {
 			return nil, "SUBPARTITION BY", nil
-		case row.comment != "":
-			return nil, "partition option COMMENT on partition " + row.name, nil
 		}
-		definition := mysqlschema.PartitionDefinition{Name: row.name}
+		definition := mysqlschema.PartitionDefinition{Name: row.name, Comment: row.comment}
 		if ranged {
 			definition.Values = row.description
 		}

@@ -18,6 +18,7 @@ func TestDialectFromURL_HappyPath(t *testing.T) {
 		rawURL string
 		want   string
 	}{
+		{name: "ClickHouse in the default profile", rawURL: "docker://clickhouse/24.8/dev", want: "clickhouse"},
 		{name: "empty", rawURL: "", want: ""},
 		{name: "postgres", rawURL: "postgres://localhost/dev", want: "postgres"},
 		{name: "postgresql alias", rawURL: "postgresql://localhost/dev", want: "postgres"},
@@ -76,7 +77,6 @@ func TestDialectFromURL_FailurePath(t *testing.T) {
 		{name: "docker engine with a colon", rawURL: "docker://postgres:16/dev", wantErr: `unsupported docker image "postgres:16"`},
 		{name: "docker maria alias with a colon", rawURL: "docker://maria:11/dev", wantErr: `unsupported docker image "maria:11"`},
 		{name: "docker engine in capitals", rawURL: "docker://POSTGRES/16/dev", wantErr: `unsupported docker image "POSTGRES"`},
-		{name: "docker engine the binary has no driver for", rawURL: "docker://clickhouse/24.8/dev", wantErr: `unsupported docker image "clickhouse"`},
 		{name: "docker engine that is a dialect but not an image", rawURL: "docker://sqlite/dev", wantErr: `unsupported docker image "sqlite"`},
 		{name: "unsupported", rawURL: "db2://localhost/dev", wantErr: `unsupported --dev-url dialect "db2://localhost/dev"`},
 		// The pinned binary answers `unknown driver "maria+tcp"`: the
@@ -906,4 +906,14 @@ func TestNamesAFile(t *testing.T) {
 			c.Assert(atlasurl.NamesAFile(test.url), qt.Equals, test.want)
 		})
 	}
+}
+
+func TestAccountBeforeLiveCheck(t *testing.T) {
+	c := qt.New(t)
+	same, err := atlasurl.MayAddressSameDatabaseBeforeLiveCheck("oracle://DEV@host/FREEPDB1", "oracle://APP@host/FREEPDB1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsFalse)
+	same, err = atlasurl.MayAddressSameDatabaseBeforeLiveCheck("oracle://APP@host/FREEPDB1", "oracle://APP@host/FREEPDB1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsTrue)
 }

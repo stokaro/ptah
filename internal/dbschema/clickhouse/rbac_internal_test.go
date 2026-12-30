@@ -368,7 +368,7 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{"is_wildcard"}}[:uint8OfBool[server.marksWildcards]]}, nil
 	case strings.Contains(query, "name IN ('resources', 'workloads')"):
 		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(2)}}}, nil
-	case strings.Contains(query, "FROM system.resources"), strings.Contains(query, "FROM system.workloads"):
+	case strings.Contains(query, "FROM system.resources"), strings.Contains(query, "FROM system.workloads"), strings.Contains(query, "FROM system.functions"):
 		return dbtest.QueryResult{Columns: []string{"name", "create_query"}}, nil
 	case strings.Contains(query, "SELECT count()"):
 		return dbtest.QueryResult{Columns: []string{"count()"}, Rows: [][]driver.Value{{uint64(0)}}}, nil

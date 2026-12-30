@@ -582,6 +582,9 @@ func (m *Migrator) applyRepeatableInTransaction(ctx context.Context, repeatable 
 		}
 		return m.repeatableFailed(ctx, repeatable, failure, false)
 	}
+	if err := m.runTransactionSQL(ctx, txConn, "after_begin", m.afterBegin); err != nil {
+		return rollback(err)
+	}
 	timeouts, err := m.effectiveUpTimeouts(migration)
 	if err != nil {
 		return rollback(err)
@@ -598,6 +601,9 @@ func (m *Migrator) applyRepeatableInTransaction(ctx context.Context, repeatable 
 	}
 	if err := m.completeRepeatableOn(ctx, txConn, repeatable); err != nil {
 		return rollback(fmt.Errorf("failed to record the applied digest: %w", err))
+	}
+	if err := m.runTransactionSQL(ctx, txConn, "before_commit", m.beforeCommit); err != nil {
+		return rollback(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return &RepeatableMigrationError{

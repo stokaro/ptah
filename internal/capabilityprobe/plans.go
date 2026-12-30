@@ -96,12 +96,6 @@ func familyPlan(dialect string) (plan, bool) {
 	}
 }
 
-// postgresPlan is the statement table for the PostgreSQL wire family.
-//
-// Every object name is unqualified so it lands in the throwaway schema the
-// session entered, and every experiment creates its own objects rather than
-// borrowing another's: an experiment that depends on a neighbor's setup
-// reports that neighbor's failure as its own answer.
 // tableSpelling writes throwaway tables for one dialect. The zero value is the
 // PostgreSQL spelling, which is what Postgres, CockroachDB and YugabyteDB have
 // always been measured with.
@@ -147,11 +141,6 @@ func deleteColumnListExperiment(t tableSpelling) experiment {
 	)
 }
 
-// postgresFamilyPlan is the statement table for the PostgreSQL wire family.
-//
-// The experiments are one list for every dialect in it. What varies is how a
-// throwaway table is spelled, which is a property of the dialect's DDL and not
-// of the question being asked.
 // notNullNameProbe asks whether the target reports back the name written on a
 // NOT NULL constraint.
 //
@@ -182,6 +171,9 @@ func rowDeletionPolicyProbe() experiment {
 	)
 }
 
+// postgresFamilyPlan shares experiments across the PostgreSQL wire family.
+// Each experiment creates its own objects in the session's throwaway schema.
+// Only the table spelling depends on the dialect.
 func postgresFamilyPlan(dialect string) plan {
 	t := tableSpelling{}
 	dcgSetup, dcgDrop := t.droppableConstraint("dcg", "dcg_uq")
@@ -767,6 +759,9 @@ func mysqlFamilyPlan(dialect string) plan {
 	}
 
 	undecided := mysqlFamilyUndecided()
+	if dialect == platform.MariaDB {
+		undecided[capability.SequenceStartCounterOnly] = "MariaDB supports CREATE SEQUENCE. The probe checks sequence creation without testing which counter options the server permits"
+	}
 	// Both dialects are asked. Declaring MariaDB undecided here would rest on
 	// the engine having SEQUENCE while Ptah's generator does not, which makes
 	// the server's answer an answer to a different question. Ptah renders,
@@ -802,9 +797,7 @@ func mysqlFamilyUndecided() map[capability.Capability]string {
 		capability.SchemaComments: "MySQL and MariaDB carry a comment on the table and on the column and " +
 			"have no COMMENT ON SCHEMA to accept or refuse, so there is no statement to send. Their " +
 			"renderer emits none either (stokaro/ptah#2651)",
-		capability.SequenceStartCounterOnly: "the key is a restriction on the CREATE SEQUENCE grammar, decided by a " +
-			"server that takes the bare statement and refuses an option clause beside it. This dialect has no " +
-			"CREATE SEQUENCE for the control to run, so its answer would be to a different question",
+		capability.SequenceStartCounterOnly: "MySQL has no CREATE SEQUENCE for the bare statement control",
 		// The key asks whether a recursive CTE may also read the pg catalogs.
 		// The MySQL family has no pg catalogs, so the statement cannot be put
 		// to it and an answer would be to a different question.

@@ -158,6 +158,37 @@ func TestSQLServerLiveRoleRefusesWhatTheRendererDeclines(t *testing.T) {
 
 // sqlServerRoleSchema declares one attribute-free role, a table, and two grants
 // on it -- one plain, one carrying the grant option.
+func TestSQLServerLiveDatabaseUserMembership(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(t, dbtarget.SQLServer))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	suffix := time.Now().UnixNano()
+	role := fmt.Sprintf("ptah_role_%d", suffix)
+	user := fmt.Sprintf("ptah_user_%d", suffix)
+	defer func() {
+		_, _ = conn.ExecContext(ctx, "DROP USER IF EXISTS "+quoteSQLServerIdentifier(user))
+		_, _ = conn.ExecContext(ctx, "DROP ROLE IF EXISTS "+quoteSQLServerIdentifier(role))
+	}()
+	description := &schemamodel.Database{Roles: []schemamodel.Role{{Name: role, Inherit: true}, {Name: user, DatabaseUser: true, Inherit: true, MemberOf: []string{role}}}}
+	stmts, err := builtin.GetOrderedCreateStatements(description, platform.SQLServer)
+	c.Assert(err, qt.IsNil)
+	for _, stmt := range stmts {
+		_, err = conn.ExecContext(ctx, stmt)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement %s", stmt))
+	}
+	live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(slices.ContainsFunc(live.Roles, func(r catalog.Role) bool { return r.Name == user && r.DatabaseUser && r.LoginName == "" }), qt.IsTrue)
+	settled := must.Must(schemadiff.CompareWithDialect(ctx, description, live, platform.SQLServer, must.Must(builtin.New())))
+	c.Assert(settled.RolesAdded, qt.HasLen, 0)
+	c.Assert(settled.RolesModified, qt.HasLen, 0)
+	c.Assert(settled.RoleMembershipsAdded, qt.HasLen, 0)
+	c.Assert(settled.RoleMembershipsModified, qt.HasLen, 0)
+	c.Assert(settled.RoleMembershipsRemoved, qt.HasLen, 0)
+}
+
 func sqlServerRoleSchema(role, table string) *schemamodel.Database {
 	return &schemamodel.Database{
 		Roles:  []schemamodel.Role{{StructName: "Access", Name: role, Inherit: true}},
