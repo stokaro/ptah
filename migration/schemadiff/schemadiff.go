@@ -273,7 +273,7 @@ func compareReportingUndecidedAdditions(
 		plannedChanges(runtime, opts.Dialect)); err != nil {
 		return nil, Diagnostics{}, err
 	}
-	database, err = catalogForPartitionMoves(database, diff, opts.Dialect, identifierSemantics)
+	database, err = catalogForPartitionMoves(database, desired, diff, opts.Dialect, identifierSemantics)
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}

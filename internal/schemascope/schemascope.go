@@ -3,6 +3,7 @@ package schemascope
 
 import (
 	"context"
+
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"

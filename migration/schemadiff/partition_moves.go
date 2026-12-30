@@ -10,7 +10,9 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // An owner reports an actual move. An absent parent facet alone does not
@@ -19,44 +21,67 @@ type partitionMove interface {
 	WithParentReferences([]string) schemaext.ChangeValue
 }
 
-func catalogForPartitionMoves(db *catalog.Database, diff *difftypes.SchemaDiff, dialect string, ids identifier.Semantics) (*catalog.Database, error) {
+func catalogForPartitionMoves(db *catalog.Database, desired *schemamodel.Database, diff *difftypes.SchemaDiff,
+	dialect string, ids identifier.Semantics) (*catalog.Database, error) {
 	key := func(schema, name string) objectidentity.Key {
 		return tableidentity.Subject(schema, name, dialect, ids).Key()
 	}
+	if !hasPartitionMove(diff) {
+		return db, nil
+	}
 	detached := make(map[objectidentity.Key]bool)
-	var parents map[objectidentity.Key]catalog.Table
-	var references map[objectidentity.Key][]string
+	parents := make(map[objectidentity.Key]catalog.Table, len(db.Tables))
+	for _, observed := range db.Tables {
+		parents[key(observed.Schema, observed.Name)] = observed
+	}
+	projected := changedLayouts(diff, key)
+	references := parentReferences(db, key)
 	for _, table := range diff.TablesModified {
 		for i, record := range table.FeatureChanges {
 			move, ok := record.Value.(partitionMove)
 			if !ok {
 				continue
 			}
-			if parents == nil {
-				parents = make(map[objectidentity.Key]catalog.Table, len(db.Tables))
-				for _, observed := range db.Tables {
-					parents[key(observed.Schema, observed.Name)] = observed
-				}
-				references = parentReferences(db, key)
-			}
 			child := table.Current.Table
-			if schema, name, found := schemaext.ParentTableOf(child.Facets); found {
-				table.FeatureChanges[i].Value = move.WithParentReferences(references[key(schema, name)])
+			oldSchema, oldName, member := schemaext.ParentTableOf(child.Facets)
+			if member {
+				table.FeatureChanges[i].Value = move.WithParentReferences(references[key(oldSchema, oldName)])
 			}
 			schema, name, attached := schemaext.ParentTableOf(table.Desired.Table.Facets)
 			if !attached {
 				detached[key(child.Schema, child.Name)] = true
 				continue
 			}
-			if parent, known := parents[key(schema, name)]; known {
-				if err := checkAttachment(child, parent); err != nil {
-					return nil, err
-				}
+			target := key(schema, name)
+			var err error
+			if layout, changed := projected[target]; changed {
+				err = checkPlannedAttachment(child, layout, desired, dialect, ids)
+			} else if parent, known := parents[target]; known {
+				err = checkAttachment(child, parent)
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
 	}
+	return releasedPartitionCopies(db, detached, key), nil
+}
+
+func hasPartitionMove(diff *difftypes.SchemaDiff) bool {
+	for _, table := range diff.TablesModified {
+		for _, record := range table.FeatureChanges {
+			if _, ok := record.Value.(partitionMove); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func releasedPartitionCopies(db *catalog.Database, detached map[objectidentity.Key]bool,
+	key func(string, string) objectidentity.Key) *catalog.Database {
 	if len(detached) == 0 {
-		return db, nil
+		return db
 	}
 
 	// DETACH runs before the table changes. Its copies are ordinary
@@ -75,7 +100,7 @@ func catalogForPartitionMoves(db *catalog.Database, diff *difftypes.SchemaDiff, 
 			result.Constraints[i].Inherited = false
 		}
 	}
-	return &result, nil
+	return &result
 }
 
 func parentReferences(db *catalog.Database, key func(string, string) objectidentity.Key) map[objectidentity.Key][]string {
@@ -120,6 +145,62 @@ func checkAttachment(child, parent catalog.Table) error {
 	for _, col := range child.Columns {
 		if _, extra := columns[col.Name]; extra {
 			return mismatch(col.Name, "is missing from the parent")
+		}
+	}
+	return nil
+}
+
+type parentLayout struct {
+	table   schemamodel.Table
+	dropped string
+}
+
+// ATTACH can follow a parent creation, column addition or change. Only those
+// plans need to compare a declaration against the child's live layout.
+func changedLayouts(diff *difftypes.SchemaDiff, key func(string, string) objectidentity.Key) map[objectidentity.Key]parentLayout {
+	tables := make(map[objectidentity.Key]parentLayout)
+	for _, addition := range diff.TablesAdded {
+		table := addition.Table
+		tables[key(table.Schema, table.Name)] = parentLayout{table: table}
+	}
+	for _, modification := range diff.TablesModified {
+		if len(modification.ColumnsAdded)+len(modification.ColumnsRemoved)+len(modification.ColumnsModified) > 0 {
+			table := modification.Desired.Table
+			layout := parentLayout{table: table}
+			if len(modification.ColumnsRemoved) > 0 {
+				layout.dropped = modification.ColumnsRemoved[0].Name
+			}
+			tables[key(table.Schema, table.Name)] = layout
+		}
+	}
+	return tables
+}
+
+func checkPlannedAttachment(child catalog.Table, planned parentLayout, desired *schemamodel.Database,
+	dialect string, ids identifier.Semantics) error {
+	parent := planned.table
+	mismatch := func(column, reason string) error {
+		return fmt.Errorf("%w: cannot attach partition %q to %q: column %q %s", ptaherr.ErrUnsupportedFeature,
+			catalog.QualifyTableName(child.Schema, child.Name), parent.QualifiedName(), column, reason)
+	}
+	// Column drops can run after ATTACH, while a competing partition
+	// can move DETACH ahead of the normal column-change window.
+	if planned.dropped != "" {
+		return mismatch(planned.dropped, "is being dropped from the parent, apply that change separately")
+	}
+	layout := compare.TableColumnsWithSemantics(parent, child, desired, dialect, ids)
+	if len(layout.ColumnsAdded) > 0 {
+		return mismatch(layout.ColumnsAdded[0].Name, "is missing from the partition")
+	}
+	if len(layout.ColumnsRemoved) > 0 {
+		return mismatch(layout.ColumnsRemoved[0].Name, "is missing from the parent")
+	}
+	for _, col := range layout.ColumnsModified {
+		if col.Changes["type"] != "" {
+			return mismatch(col.ColumnName, "has a different type from the parent")
+		}
+		if col.Changes["nullable"] != "" && !col.Desired.Nullable {
+			return mismatch(col.ColumnName, "must be NOT NULL")
 		}
 	}
 	return nil

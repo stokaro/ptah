@@ -1598,8 +1598,10 @@ When a partition becomes an ordinary table, PostgreSQL keeps copies of the
 parent's keys, checks and indexes. The plan drops the copies that the schema
 omits after it detaches the table.
 
-Before attaching an existing table to an existing parent, Ptah checks the live
-columns. Fix any extra or missing column, type mismatch or missing `NOT NULL`
+Before attaching an existing table, Ptah checks its columns against the parent,
+including columns the plan adds or changes. Apply parent column drops
+separately. When changing a partition bound, complete any incompatible
+column changes before the move. Fix any extra or missing column, type mismatch or missing `NOT NULL`
 constraint named in the error. A foreign key to the parent can block detachment
 if a row refers to the partition. The impact report names the keys to check.
 PostgreSQL checks the rows during the move.

@@ -1,8 +1,9 @@
 package schemaprep
 
 import (
-	"ptah.run/core/schemamodel"
 	"slices"
+
+	"ptah.run/core/schemamodel"
 )
 
 // TableMembers indexes positions in the original slices. Callers that assign

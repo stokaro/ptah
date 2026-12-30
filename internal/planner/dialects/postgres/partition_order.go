@@ -13,27 +13,10 @@ import (
 // new partition. Detaching a removed partition frees its bound while its
 // destructive drop can stay after the drops of its readers.
 func releasePartitionBounds(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
-	firstGain := make(map[string]int)
-	firstDrop := make(map[string]int)
 	key := func(member *pgtable.PartitionMember) string {
 		return semantics.QualifiedTableIdentityKey(tableref.Canonical(member.ParentSchema, member.Parent))
 	}
-	for at, node := range nodes {
-		// A foreign key normally drops early to release its referenced
-		// key. An inherited copy cannot drop until its table detaches.
-		if table, drops := constraintDropTable(node); drops {
-			name := semantics.QualifiedTableIdentityKey(table)
-			if _, present := firstDrop[name]; !present {
-				firstDrop[name] = at
-			}
-		}
-		if member := gainedPartitionMember(node); member != nil {
-			parent := key(member)
-			if _, present := firstGain[parent]; !present {
-				firstGain[parent] = at
-			}
-		}
-	}
+	firstGain, firstDrop := partitionDeadlines(nodes, semantics, key)
 	if len(firstGain) == 0 && len(firstDrop) == 0 {
 		return nodes
 	}
@@ -114,4 +97,27 @@ func constraintDropTable(node ast.Node) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func partitionDeadlines(nodes []ast.Node, semantics identifier.Semantics,
+	key func(*pgtable.PartitionMember) string) (map[string]int, map[string]int) {
+	firstGain := make(map[string]int)
+	firstDrop := make(map[string]int)
+	for at, node := range nodes {
+		// A foreign key normally drops early to release its referenced
+		// key. An inherited copy cannot drop until its table detaches.
+		if table, drops := constraintDropTable(node); drops {
+			name := semantics.QualifiedTableIdentityKey(table)
+			if _, present := firstDrop[name]; !present {
+				firstDrop[name] = at
+			}
+		}
+		if member := gainedPartitionMember(node); member != nil {
+			parent := key(member)
+			if _, present := firstGain[parent]; !present {
+				firstGain[parent] = at
+			}
+		}
+	}
+	return firstGain, firstDrop
 }

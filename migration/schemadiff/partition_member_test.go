@@ -203,7 +203,7 @@ func TestCompare_PartitionMembership_HappyPath(t *testing.T) {
 		name, source string
 		want         *pgtable.PartitionMemberChange
 	}{
-		{name: "another parent", source: partitionedParent + `CREATE TABLE other (id bigint) PARTITION BY LIST (id);
+		{name: "another parent", source: partitionedParent + `CREATE TABLE other (id bigint NOT NULL, note text) PARTITION BY LIST (id);
 CREATE TABLE e1 PARTITION OF other FOR VALUES IN (1);`,
 			want: &pgtable.PartitionMemberChange{Before: &pgtable.ObservedPartitionMember{Parent: "events", Bound: "FOR VALUES FROM (1) TO (10)"},
 				After: &pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "other", Bound: "FOR VALUES IN (1)"}}}},
@@ -321,4 +321,31 @@ func TestCompare_MoveNamesReferencesToTheParent(t *testing.T) {
 	c.Assert(diff.TablesModified[0].FeatureChanges, qt.HasLen, 1)
 	change := diff.TablesModified[0].FeatureChanges[0].Value.(*pgtable.PartitionMemberChange)
 	c.Assert(change.Effect().Reason, qt.Contains, `"attends" on "attendees"`)
+}
+
+func TestCompare_AttachUsesThePlannedParentColumns(t *testing.T) {
+	const membership = `CREATE TABLE candidate PARTITION OF events FOR VALUES FROM (1) TO (10);`
+	child := catalog.Table{Name: "candidate", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id", DataType: "integer", IsNullable: "NO"}}}
+	parent := partitionedCatalog().Tables[0]
+	parent.Columns = child.Columns
+	wider := parent
+	wider.Columns = append(slices.Clone(parent.Columns), catalog.Column{Name: "note", DataType: "text", IsNullable: "YES"})
+	for _, test := range []struct {
+		name, schema, mismatch string
+		tables                 []catalog.Table
+	}{
+		{"new parent", "id integer NOT NULL, note text", "note", []catalog.Table{child}},
+		{"added column", "id integer NOT NULL, note text", "note", []catalog.Table{parent, child}},
+		{"changed type", "id text NOT NULL", "id", []catalog.Table{parent, child}},
+		{"dropped column", "id integer NOT NULL", "note", []catalog.Table{wider, child}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &catalog.Database{Tables: test.tables, FeatureCoverage: observedTableCoverage()}
+			doc := partitionDocument(c, "CREATE TABLE events ("+test.schema+") PARTITION BY RANGE (id);"+membership)
+			_, err := schemadiff.CompareWithDialect(t.Context(), doc, db, "postgres", must.Must(builtin.New()))
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err.Error(), qt.Contains, `column "`+test.mismatch+`"`)
+		})
+	}
 }
