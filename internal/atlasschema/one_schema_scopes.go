@@ -80,7 +80,11 @@ func readAtOneSchema(state atlassource.State) bool {
 // placeInScope names the schema desired was read at as scope, or leaves its
 // objects in their schemas where the run named them.
 func placeInScope(scope string, desired atlassource.State, dialect string) (atlassource.State, error) {
-	if scope == "" || !readAtOneSchema(desired) || desired.Schema == nil || desired.DefaultSchema == scope {
+	if scope == "" || !readAtOneSchema(desired) || desired.Schema == nil {
+		return desired, nil
+	}
+	desired = withoutSourceLogin(desired)
+	if desired.DefaultSchema == scope {
 		return desired, nil
 	}
 	read := desired.DefaultSchema

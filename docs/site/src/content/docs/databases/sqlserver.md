@@ -2016,6 +2016,14 @@ A read keeps the history name and retention on the main table. Leave out
 `HISTORY_TABLE` to let SQL Server choose a name. The comparison accepts
 the server's choice. Changing the period or versioning requires an explicit
 migration. Ptah refuses an implicit drop of a system-versioned table.
+A migration or checkpoint that needs an automatic rollback cannot add
+a system-versioned table. The server refuses to drop the main table while
+versioning is on. The history table may have existed before the migration.
+Write the rollback explicitly and decide which history to retain.
+
+Go annotations cannot describe a period, a memory-optimized or graph table,
+a user-defined type, a database user or a full-text catalog or index.
+`ptah introspect` names the unsupported object. Use `ptah db read` for SQL.
 
 In HCL, mark the columns with `generated_always { as = ROW_START }` and
 `generated_always { as = ROW_END }`. The block also accepts `hidden = true`.
@@ -2542,6 +2550,16 @@ user "app" {
 Ptah reads SQL users without a login and users mapped to an existing SQL
 login. A missing or hidden login produces a warning. Ptah does not create
 server logins, change login mappings or manage contained passwords.
+
+When comparing individual schemas on live databases, Ptah leaves out the
+source connection's user unless a grant, membership or owner needs it.
+Reading the database for inspection still lists that user.
+
+A rehearsal leaves unrelated users, including the user that read the target,
+out of the dev database. A user named in the plan or needed for a grant,
+membership or object owner stays in scope. The dev database refuses
+`CREATE USER`, so a rehearsal that would create that user stops before it
+writes the baseline.
 
 Declare the member and role, then write `ALTER ROLE readers ADD MEMBER app`.
 In HCL, set `member_of = [role.readers]` on `app`. An explicit empty list

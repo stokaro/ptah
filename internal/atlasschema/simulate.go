@@ -885,7 +885,8 @@ func seedBaseline(
 		DefaultSchema: defaultSchemaOf(dev.info),
 		SearchPath:    dev.info.IdentifierSemantics.SearchPath,
 	}
-	seeded, err := devseed.Closure(current, outside.executed, render, outside.target, options)
+	baseline := rehearsalPrincipals(current, outside.executed, options)
+	seeded, err := devseed.Closure(baseline, outside.executed, render, outside.target, options)
 	if err != nil {
 		return nil, err
 	}
