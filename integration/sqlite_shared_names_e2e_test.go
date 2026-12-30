@@ -48,6 +48,8 @@ func TestSQLiteScratchNamesE2E(t *testing.T) {
 		{"mixed case", "CREATE TABLE NEW_T(k INT);", "CREATE TABLE NEW_T(k INT);", nil},
 		{"removed", "CREATE TABLE NEW_T(k INT);", "", nil},
 		{"excluded", "CREATE TABLE new_t(k INT);", "", []string{"--exclude", "new_t"}},
+		{"excluded index owner", "CREATE TABLE hidden(k INT);CREATE INDEX new_t ON hidden(k);", "", []string{"--exclude", "hidden"}},
+		{"excluded view", "CREATE VIEW new_t AS SELECT 1 AS one;", "", []string{"--exclude", "new_t"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)

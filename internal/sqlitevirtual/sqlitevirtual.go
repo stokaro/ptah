@@ -1327,7 +1327,8 @@ func (s pairedSide) table() Table {
 // declarationsMatch compares two virtual-table declarations.
 //
 // The module is an identifier, which SQLite resolves case-insensitively, so it
-// is folded the same way a table name is. The arguments are compared verbatim:
+// is folded the same way a table name is. Ignore space at the edges of the
+// argument list. Keep the arguments themselves verbatim because
 // they are not SQL, only the module interprets them, and normalizing whitespace
 // would equate `tokenize = 'a  b'` with `tokenize = 'a b'`, which are two
 // different tokenizers. Two catalogs written by the same statement carry the
@@ -1335,7 +1336,7 @@ func (s pairedSide) table() Table {
 // guessed at.
 func (s pairedSide) declarationsMatch(semantics identifier.Semantics) bool {
 	return semantics.TableIdentityKey(s.live.module) == semantics.TableIdentityKey(s.wanted.module) &&
-		s.live.arguments == s.wanted.arguments
+		strings.TrimSpace(s.live.arguments) == strings.TrimSpace(s.wanted.arguments)
 }
 
 // pairSides joins the two sides of the comparison on table identity, keeping

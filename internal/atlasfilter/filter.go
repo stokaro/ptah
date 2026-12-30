@@ -297,7 +297,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.noteSchemasOutOfScope(filtered.SchemasOutOfScope)
 	s.noteUnreadRoles(filtered.UnreadRoles)
 	s.noteUnregisteredVirtualTables(filtered.UnregisteredVirtualTables)
-	filtered.OutOfScope = outOfScopeParts(schema, filtered)
+	filtered.OutOfScope = outOfScopeParts(schema, filtered, target.dialect)
 	filtered.TablesOutOfScope = tablesOutOfScope(schema, filtered)
 	if err := keepHoldersInContext(schema, filtered, target.dialect); err != nil {
 		return nil, err
@@ -325,11 +325,15 @@ func tablesOutOfScope(read, filtered *catalog.Database) []string {
 	return slices.Compact(names)
 }
 
+var indexHoldsTableName = descriptortable.New(func(d descriptor.Dialect) bool {
+	return d.Identifiers.TableNamespace.Indexes
+})
+
 // outOfScopeParts returns the parts of the tables filtered keeps that read
 // reported and filtered left out, after the parts read already held out of
-// scope. The columns, indexes and constraints of a table filtered does not
-// keep are not among them: a table out of scope is not changed, so nothing has
-// to carry its parts. Every trigger and view filtered left out is, whatever
+// scope. An excluded table needs no rebuild. Its indexes still occupy
+// names on engines where they can block a scratch table. Keep every
+// trigger and view filtered left out too, whatever
 // table it belongs to or reads: a plan that writes a kept table anew must not
 // break one that names it.
 //
@@ -337,7 +341,7 @@ func tablesOutOfScope(read, filtered *catalog.Database) []string {
 // removed, so a part every rule below takes out is carried alike: a column a
 // selector names, an index that left with the constraint it enforces, a
 // trigger of a kept table.
-func outOfScopeParts(read, filtered *catalog.Database) catalog.TableParts {
+func outOfScopeParts(read, filtered *catalog.Database, dialect string) catalog.TableParts {
 	kept := make(map[partKey]catalog.Table, len(filtered.Tables))
 	for _, table := range filtered.Tables {
 		kept[partKey{schema: table.Schema, table: table.Name}] = table
@@ -367,9 +371,13 @@ func outOfScopeParts(read, filtered *catalog.Database) catalog.TableParts {
 			parts.Tables = append(parts.Tables, left)
 		}
 	}
-	parts.Indexes = leftOutParts(read.OutOfScope.Indexes, read.Indexes, filtered.Indexes, keptTable, indexPartKey, catalog.Index.Clone)
-	parts.Constraints = leftOutParts(read.OutOfScope.Constraints, read.Constraints, filtered.Constraints, keptTable, constraintPartKey, catalog.Constraint.Clone)
 	anyTable := func(string, string) bool { return true }
+	indexTable := keptTable
+	if indexHoldsTableName.Get(dialect) {
+		indexTable = anyTable
+	}
+	parts.Indexes = leftOutParts(read.OutOfScope.Indexes, read.Indexes, filtered.Indexes, indexTable, indexPartKey, catalog.Index.Clone)
+	parts.Constraints = leftOutParts(read.OutOfScope.Constraints, read.Constraints, filtered.Constraints, keptTable, constraintPartKey, catalog.Constraint.Clone)
 	parts.Triggers = leftOutParts(read.OutOfScope.Triggers, read.Triggers, filtered.Triggers, anyTable, triggerPartKey, catalog.Trigger.Clone)
 	parts.Views = leftOutParts(read.OutOfScope.Views, read.Views, filtered.Views, anyTable, viewPartKey, cloneViewPart)
 	parts.Grants = leftOutGrants(read, filtered)

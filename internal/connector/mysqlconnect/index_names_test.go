@@ -55,18 +55,7 @@ func TestResolveIdentifierSemantics_Blocks(t *testing.T) {
 			for i := 1; i < n; i++ {
 				names = append(names, fmt.Sprintf("поле%d", i))
 			}
-			db := dbtest.OpenWithExec(c, nil, func(sql string, _ []driver.NamedValue) (driver.Result, error) {
-				if strings.Count(sql, "KEY ") > 64 {
-					return nil, fmt.Errorf("more than 64 keys")
-				}
-				if strings.Contains(sql, "`userID`") && strings.Contains(sql, "`userId`") {
-					return nil, fmt.Errorf("unnecessary ASCII pair")
-				}
-				if strings.Contains(sql, "`K`") && (strings.Contains(sql, "`K`") || strings.Contains(sql, "`k`")) {
-					return nil, fmt.Errorf("Error 1061")
-				}
-				return driver.RowsAffected(0), nil
-			})
+			db := dbtest.OpenWithExec(c, nil, probeKeyBlock)
 			info := catalog.ServerInfo{Dialect: platform.MySQL, Schema: "app", IdentifierSemantics: identifier.ForDialect(platform.MySQL)}
 			s, err := mysqlconnect.Service{}.ResolveIdentifierSemantics(c.Context(), db.SQL, info, names)
 			c.Assert(err, qt.IsNil)
@@ -76,4 +65,17 @@ func TestResolveIdentifierSemantics_Blocks(t *testing.T) {
 			c.Assert(db.ExecCount() < 150, qt.IsTrue, qt.Commentf("%d calls", db.ExecCount()))
 		})
 	}
+}
+
+func probeKeyBlock(sql string, _ []driver.NamedValue) (driver.Result, error) {
+	if strings.Count(sql, "KEY ") > 64 {
+		return nil, fmt.Errorf("more than 64 keys")
+	}
+	if strings.Contains(sql, "`userID`") && strings.Contains(sql, "`userId`") {
+		return nil, fmt.Errorf("unnecessary ASCII pair")
+	}
+	if strings.Contains(sql, "`K`") && (strings.Contains(sql, "`K`") || strings.Contains(sql, "`k`")) {
+		return nil, fmt.Errorf("Error 1061")
+	}
+	return driver.RowsAffected(0), nil
 }

@@ -1346,6 +1346,10 @@ type SchemaDiff struct {
 	// read: a rollback recreates a table of that database too.
 	CurrentNotDescribed coverage.Set `json:"-"`
 
+	// CurrentTablesOutOfScope names the whole tables excluded by a selector.
+	// They keep their names while a planner creates scratch tables.
+	CurrentTablesOutOfScope []string `json:"-"`
+
 	// CurrentOutOfScope holds the database parts the desired state leaves
 	// unmanaged, including columns, indexes, constraints and triggers taken
 	// out by an exclude selector. It also holds an undescribed trigger that
