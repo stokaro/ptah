@@ -401,20 +401,9 @@ func TestCompatMigrateRead_RequiresTheSchemeToo(t *testing.T) {
 	}
 }
 
-// TestCompatMigrateNew_LeavesTheProjectFileSpellingToIssue1186 records a
-// divergence this change deliberately does not close, so that closing it later
-// has to come here and say so.
-//
-// atlas.hcl `migration.dir` is normalized by
-// config/projectconfig.normalizeAtlasMigrationDir, which strips `file://` at
-// parse time. By the time any verb sees the value, `file://mig` and `mig` are
-// the same string, so a requirement placed on it would refuse both — and the
-// community binary refuses only the second (measured: `migrate new addcol
-// --env local` against `dir = "mig"` exits 1 there with the scheme message,
-// against `dir = "file://mig"` exits 0). Recovering the spelling means changing
-// what the project loader keeps, which is a public-surface decision that
-// belongs to #1186 rather than to a `migrate new` change.
-func TestCompatMigrateNew_LeavesTheProjectFileSpellingToIssue1186(t *testing.T) {
+// The loader strips file://. Requiring a scheme after loading the project
+// would reject a valid file URL as well as a bare path.
+func TestCompatMigrateNew_AcceptsNormalizedProjectDirectory(t *testing.T) {
 	c := qt.New(t)
 	root := c.TempDir()
 	c.Setenv("HOME", root)

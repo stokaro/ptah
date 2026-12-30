@@ -155,9 +155,7 @@ match would target another object, and the plan would then act on that one.
 | Parse-time deduplication | `core/goschema` | Not migrated. |
 | Catalog readers | `internal/dbschema/*` | Not migrated, and not a target: those keys index rows of a result set rather than schema objects. |
 
-Everything listed as not migrated keeps a private key that is correct for its
-own use today. The remaining work is tracked in
-[#1344](https://github.com/stokaro/ptah/issues/1344).
+Each entry marked as not migrated uses a private key within its own scope.
 
 ### Primary key identity
 

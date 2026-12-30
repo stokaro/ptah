@@ -128,8 +128,7 @@ func runAtlasMigrateStatus(
 	// "nosuchfmt"`, so the dir-format diagnostic is reachable and only the
 	// scheme outranks it. Ptah answered `database URL is required` here.
 	//
-	// Only a command-line --dir is gated; a directory named by atlas.hcl is out
-	// of scope for stokaro/ptah#1186.
+	// Only the flag preserves the original scheme. The project loader strips it.
 	dirFromProject := loaded &&
 		!cmd.Flags().Changed("dir") &&
 		projectCfg.StringValue(projectconfig.StringMigrationDir).Present

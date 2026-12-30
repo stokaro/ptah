@@ -22,10 +22,11 @@ overlaps: []
 disposition: keep
 ---
 
-The drop-in rule has two directions and they are not symmetric. `ptah-compat`
-must never exit `0` where the pinned Atlas community binary exits `1`
-over a mistake in the invocation; that direction is a correctness failure and
-there are no entries for it. Where the binary fails for a reason the invocation
+The compatibility target is to refuse an invocation the pinned Atlas
+community binary rejects as a mistake. There is a known exception for
+[a directory without a scheme in a project file](#a-directory-without-a-scheme-in-a-project-file).
+
+Where the binary fails for a reason the invocation
 does not cause, there are three entries:
 [A YDB database URL](#a-ydb-database-url), an engine it has no driver for,
 [A golang-migrate file that runs its own transaction](#a-golang-migrate-file-that-runs-its-own-transaction),
@@ -38,10 +39,14 @@ refusal is more useful than the acceptance.
 Each retained case records what both binaries did, so a reader can evaluate the
 decision rather than only the outcome. The
 one-line status per capability is on the [Feature matrix](../feature-matrix/).
-Most entries came out of
-[`stokaro/ptah#1241`](https://github.com/stokaro/ptah/issues/1241); the project
-migration-directory boundary is tracked in
-[`stokaro/ptah#1118`](https://github.com/stokaro/ptah/issues/1118).
+## A directory without a scheme in a project file
+
+Atlas CE refuses `migration { dir = "migrations" }`. The project loader
+in `ptah-compat` strips `file://` before passing the directory to a command,
+so the command sees the same path for both spellings. A check at that point
+would also refuse a valid file URL. Use `dir = "file://migrations"` in
+`atlas.hcl` so both binaries read the same project. The command-line
+`--dir` flag reaches the command with its original spelling.
 
 ## What parity means, and what it does not
 
@@ -1865,7 +1870,7 @@ and refusing it in the default profile would remove a capability Ptah has.
 run in the default profile. The strict profile answers `unsupported docker image
 "ydb"`, as the binary does.
 
-**Tracking.** [`stokaro/ptah#4204`](https://github.com/stokaro/ptah/issues/4204)
+See the [YDB provider setup](../../extend/providers/ydb/).
 
 ## A golang-migrate file that runs its own transaction
 

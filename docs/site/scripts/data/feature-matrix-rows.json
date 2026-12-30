@@ -230,7 +230,7 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "The Databricks CLI issues a token for the selected endpoint and optional profile. Native Ptah requires --allow-config-exec. Strict mode refuses the block.",
+    "note": "The Databricks CLI issues a token for the selected endpoint and optional profile. Native Ptah requires `--allow-config-exec`. Strict mode refuses the block.",
     "evidence": "config/projectconfig TestParseAtlas_LakebaseToken uses a substitute CLI for the credential response and redaction. TestSchemaInspectLakebaseToken_StrictPolicyRefusesUnusedBlock covers the policy. Atlas edition support follows the Lakebase project example in stokaro/ptah#9406. No live Lakebase account was used."
   },
   {

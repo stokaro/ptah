@@ -767,9 +767,8 @@ Inputs that stay refused where Atlas CE exits 0, all of them loudly:
 - a query on a `--dir` that a later `--dir` overrides;
 - a stray positional argument, including one after `--`.
 
-None of them can produce a wrong checksum. They are tracked in
-[#990](https://github.com/stokaro/ptah/issues/990); the query rules are shared
-with `migrate apply`, so relaxing one widens what the integrity gate accepts.
+Ptah rejects these inputs to surface mistakes. The query checks also apply
+to `migrate apply`, which uses the selected layout to verify integrity.
 
 `migrate apply` registers no `--dir-format` at all, matching Atlas. It gates a
 directory read through `?format=` over the same per-layout file set `hash`
@@ -900,8 +899,7 @@ query outright, as the shared rules above record.
 `missing scheme for dir url. Did you mean "file://migrations"?` and creates
 nothing. The stderr line ends with the bytes `20 0a`: one ASCII space followed
 by the line feed. The same applies to its `PTAH_DIR` twin. A directory selected
-by `atlas.hcl` `migration.dir` still accepts a bare path
-([#1186](https://github.com/stokaro/ptah/issues/1186)).
+by `atlas.hcl` `migration.dir` [also accepts a bare path](../../atlas/retained-divergences/#a-directory-without-a-scheme-in-a-project-file).
 
 Omitted entirely, `--dir` defaults to `file://migrations`, so
 `ptah-compat migrate new add_users` creates `./migrations` and writes into it
@@ -2111,9 +2109,8 @@ divergence in one cannot silently rewrite the assertion for the other. Their
 settles nothing because it aborts the entire `schema plan` path. Ptah records
 that limitation in tests and documentation instead of printing development
 provenance during normal commands; successful `new` and `validate` runs keep
-stderr empty, and a `lint` run keeps stdout to its report. Runtime parity
-remains tracked in
-[`stokaro/ptah#1037`](https://github.com/stokaro/ptah/issues/1037).
+stderr empty, and a `lint` run keeps stdout to its report. The runtime comparison is limited
+to the behaviors covered by the artifact tests.
 
 The validation tests do not rely only on plans written by Ptah. They also run
 an Atlas-produced `.plan.hcl` artifact against live

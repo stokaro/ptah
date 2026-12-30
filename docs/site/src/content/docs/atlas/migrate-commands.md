@@ -3265,9 +3265,9 @@ The stderr line ends with the bytes `20 0a`: one ASCII space followed by the
 line feed. Nothing is created. The requirement applies to `PTAH_DIR` as well as
 the flag.
 
-A directory named by `atlas.hcl` `migration.dir` still accepts a bare path and
-remains looser than Atlas, as tracked in
-[#1186](https://github.com/stokaro/ptah/issues/1186). The native
+For `migration.dir` in `atlas.hcl`, use `file://migrations`. The project
+loader [also accepts a bare path](../retained-divergences/#a-directory-without-a-scheme-in-a-project-file).
+The native
 `PTAH_MIGRATIONS_DIR` is not read here; see
 [Native environment variables](#native-environment-variables).
 

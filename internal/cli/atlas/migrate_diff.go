@@ -229,9 +229,7 @@ func runAtlasMigrateDiff(
 	// own default carries `file://`, so an omitted --dir passes.
 	//
 	// Hash, validate, status and lint apply the same requirement to their
-	// command-line --dir. A directory named by atlas.hcl on either writing verb
-	// remains separate work in stokaro/ptah#1186 and is deliberately not closed
-	// here.
+	// command-line --dir. The project loader already stripped the scheme.
 	if err := atlasargs.RequireDirScheme(dirURLSpelled); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

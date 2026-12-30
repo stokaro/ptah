@@ -48,8 +48,6 @@ self-managed YDB version against the provider's pinned server advisories. Select
 `--deployment managed` when the service operator controls patching.
 The [install procedure](../../executable-providers/#install-an-official-provider)
 covers how a release is chosen, the checks, and where the file is stored.
-Remaining work on official providers is tracked in
-[issue #4204](https://github.com/stokaro/ptah/issues/4204).
 
 The releases v0.1.0 and v0.1.1 publish no `ptah-provider.json`, so the command
 cannot install them.
