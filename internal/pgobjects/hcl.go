@@ -23,8 +23,10 @@ func HCL() hclext.Extension {
 		{Type: Trigger, Naming: hclext.JoinedName, Attributes: []hclext.Attribute{text("on"), {Name: "tags", Kind: hclext.TextList}, ref("execute", "function"), text("mode")}},
 		{Type: Server, Naming: hclext.JoinedName, Attributes: []hclext.Attribute{ref("fdw", "extension"), options}},
 		{Type: Mapping, Naming: hclext.JoinedName, Attributes: []hclext.Attribute{ref("server", Server), text("user"), options}},
-		{Type: Foreign, Naming: hclext.SchemaAndQualifiedName, Attributes: []hclext.Attribute{ref("server", Server), options}, Children: []hclext.Child{{Type: "column", Attributes: []hclext.Attribute{{Name: "type", Kind: hclext.TypeName}, {Name: "null", Kind: hclext.Bool}}}}},
-		{Type: Collation, Naming: hclext.SchemaAndQualifiedName, Attributes: []hclext.Attribute{text("provider"), text("locale"), text("lc_collate"), text("lc_ctype"), text("rules"), text("version"), {Name: "deterministic", Kind: hclext.Bool}}},
+		{Type: Foreign, Naming: hclext.SchemaAndQualifiedName, Attributes: []hclext.Attribute{ref("server", Server), options},
+			Children: []hclext.Child{{Type: "column", Attributes: []hclext.Attribute{{Name: "type", Kind: hclext.TypeName}, {Name: "null", Kind: hclext.Bool}}}}},
+		{Type: Collation, Naming: hclext.SchemaAndQualifiedName, Attributes: []hclext.Attribute{text("provider"), text("locale"), text("lc_collate"), text("lc_ctype"),
+			text("rules"), text("version"), {Name: "deterministic", Kind: hclext.Bool}}},
 		{Type: Cast, Naming: hclext.JoinedName, Attributes: []hclext.Attribute{text("source"), text("target"), text("method"), text("context"), {Name: "function", Kind: hclext.Ref, Refers: "function", Optional: true}}},
 	}
 	for i := range blocks {
@@ -32,7 +34,8 @@ func HCL() hclext.Extension {
 		blocks[i].Dialects = []string{platform.Postgres}
 		blocks[i].Unscoped = true
 	}
-	return hclext.Extension{Owner: Owner, Kinds: []schemaext.Kind{Kind}, Blocks: blocks, Decoder: Service{}, Encoder: Service{}, Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
+	return hclext.Extension{Owner: Owner, Kinds: []schemaext.Kind{Kind}, Blocks: blocks, Decoder: Service{}, Encoder: Service{},
+		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
 }
 
 func (Service) DecodeHCL(ctx context.Context, r hclext.Request) (hclext.Result, error) {
@@ -160,7 +163,9 @@ func (Service) EncodeHCL(ctx context.Context, r hclext.EncodeRequest) (hclext.En
 		case Foreign:
 			b.SchemaRole = hclext.SchemaNamespace
 			for _, col := range d.Columns {
-				b.Children = append(b.Children, hclext.EncodedChild{Type: "column", Name: col.Name, Attributes: []hclext.EncodedAttribute{{Name: "type", Value: hclext.Value{Kind: hclext.SQL, Text: col.Type}}, {Name: "null", Value: hclext.Value{Kind: hclext.Bool, Bool: !col.Required}}}})
+				b.Children = append(b.Children, hclext.EncodedChild{Type: "column", Name: col.Name,
+					Attributes: []hclext.EncodedAttribute{{Name: "type", Value: hclext.Value{Kind: hclext.SQL, Text: col.Type}},
+						{Name: "null", Value: hclext.Value{Kind: hclext.Bool, Bool: !col.Required}}}})
 			}
 		case Cast:
 			b.Name = d.Name + "_as_" + d.Target

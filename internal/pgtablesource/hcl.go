@@ -15,7 +15,8 @@ import (
 // parameters, access methods and replica identity from typed HCL values.
 func HCL() hclext.Extension {
 	return hclext.Extension{Owner: pgtable.Owner, Kinds: append([]schemaext.Kind{pgtable.PersistenceKind, pgtable.PartitionKind, pgtable.PartitionMemberKind}, pgsettings.Kinds()...),
-		Blocks:  []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}, {Name: pgsettings.Access, Kind: hclext.Text}, {Name: pgsettings.Replica, Kind: hclext.Text}}}, partitionBlock(), memberBlock(), pgsettings.StorageBlock()},
+		Blocks: []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}, {Name: pgsettings.Access, Kind: hclext.Text},
+			{Name: pgsettings.Replica, Kind: hclext.Text}}}, partitionBlock(), memberBlock(), pgsettings.StorageBlock()},
 		Decoder: hclCodec{}, Encoder: hclCodec{}, Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) {
 			coverage, err := Coverage()
 			if err != nil {

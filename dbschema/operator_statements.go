@@ -44,11 +44,20 @@ type OperatorStatementProvider interface {
 // Go value names, so the provider can bind it at that type: an int or an int64
 // as a signed 64-bit integer, a uint or a uint64 as an unsigned one, a float64
 // as a double, a time.Duration as an interval, a named type as its underlying
-// kind, and a driver.Valuer as the value its Value method returns. An
-// argument the provider contract cannot carry exactly is refused with
-// ptaherr.ErrUnsupportedFeature before the statement is sent, rather than
-// converted: an integer narrower than 64 bits, a float32, a pointer, a
-// database/sql Null value, an array, and a slice other than a byte slice.
+// kind, and a driver.Valuer as the value its Value method returns.
+//
+// Without sessions.typed-arguments, the provider cannot carry an integer
+// narrower than 64 bits, a float32, a pointer, a database/sql Null value,
+// an array or a slice other than a byte slice.
+//
+// With sessions.typed-arguments, arguments retain their width, nullability
+// and list type. A pointer or database/sql Null can bind a typed null.
+// A slice other than a byte slice binds a list of its element type. Arrays,
+// nested lists, a second level of null and pointers or lists whose type
+// depends on a Value method remain unsupported.
+//
+// Unsupported arguments return ptaherr.ErrUnsupportedFeature before the
+// handle sends the statement.
 //
 // The contract carries arguments by position. A named argument binds where the
 // engine's query dialect declares the dollar-named placeholder style, whose Nth

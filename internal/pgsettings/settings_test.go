@@ -75,6 +75,35 @@ func TestPostgresSettingsRefuseMalformed(t *testing.T) {
 	c.Assert((&pgsettings.Setting{Class: pgsettings.Access}).Validate(), qt.IsNotNil)
 }
 
+func TestPostgresSettingsPreserveExplicitReset(t *testing.T) {
+	c := qt.New(t)
+	rt := builtintest.Runtime()
+	db, err := atlashcl.ParseWithOptions(t.Context(), []byte("table \"t\" {\n"+
+		"  storage_params {}\n"+
+		"  replica_identity = \"USING INDEX events_idx\"\n"+
+		"  column \"id\" { type = integer }\n}"), "table.hcl", atlashcl.Options{Dialect: "postgres", HCL: rt.HCL()})
+	c.Assert(err, qt.IsNil)
+	facets := db.Tables[0].Facets
+	storage, found, err := schemaext.FacetAs[*pgsettings.Setting](facets, pgsettings.Kind(pgsettings.Storage))
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(storage.Parameters, qt.HasLen, 0)
+	replica, found, err := schemaext.FacetAs[*pgsettings.Setting](facets, pgsettings.Kind(pgsettings.Replica))
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsTrue)
+	c.Assert(replica.Index, qt.Equals, "events_idx")
+}
+
+func TestPostgresSettingsReadOnlyAccess(t *testing.T) {
+	c := qt.New(t)
+	current := pgsettings.Setting{Class: pgsettings.Access, Value: "heap", ReadOnly: true}
+	desired := pgsettings.Setting{Class: pgsettings.Access, Value: "heap"}
+	c.Assert(current.Equal(&desired), qt.IsTrue)
+	desired.Value = "custom"
+	change := pgsettings.Change{Before: current, After: desired}
+	c.Assert(change.Validate(), qt.ErrorMatches, "SET ACCESS METHOD requires PostgreSQL 15 or later")
+}
+
 func TestPostgresSettingsAlter(t *testing.T) {
 	c := qt.New(t)
 	rt := builtintest.Runtime()

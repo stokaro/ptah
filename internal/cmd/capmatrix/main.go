@@ -1,14 +1,18 @@
 // Command capmatrix is the driver for Ptah's tiered capability-matrix
 // pipeline (stokaro/ptah#1341).
 //
-// It has one job in each tier and one job outside them. `matrix` turns the
-// release lines declared in internal/capabilityprobe into the fan-out both
-// tiers use, so the two tiers cannot disagree about which versions exist.
-// `probe` runs one cell. `record` folds a tier 3 cell's integration-suite
-// result into the cell it was probed on. `report` aggregates the cells back
-// into one verdict and fails when a declared cell produced no result at all.
-// `markdown` prints the documentation matrix, which the same declaration
-// generates so a third list cannot drift from the other two.
+// The matrix command builds the CI matrix from the release lines in
+// internal/capabilityprobe. The presets command checks that each line names
+// a capability preset. For one cell, docker-args prints the server arguments
+// and provision identifies the action for a server that needs one. The
+// suite-env command prints the integration runner's environment. Use
+// suite-skip to see why a cell has no integration target.
+//
+// The probe command runs one cell. The record command adds the integration
+// suite result to that probe. The report command aggregates the cells and
+// fails if a declared cell has no result. The markdown command prints the
+// documentation matrix. The status command writes the tracked capability
+// status file and its badges.
 //
 //	capmatrix matrix
 //	capmatrix probe --cell postgres-17 --result results/postgres-17.json

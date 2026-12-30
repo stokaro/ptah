@@ -92,7 +92,7 @@ func Valid(dialect string) bool {
 //     treats them identically, so the two names select an identical analysis.
 //     TestBuiltInRules_NoRuleSplitsTheMySQLFamily reddens if that stops holding.
 //   - The PostgreSQL family is grouped as a decision, not as a measurement. Its
-//     members do NOT select the same rule set: PG and TX rules name the literal
+//     members do NOT select the same rule set: PostgreSQL-specific rules name the literal
 //     "postgres", and a rule names cockroachdb or yugabytedb only
 //     where it was measured on that engine -- locking/set-not-null is the one that has been
 //     (stokaro/ptah#2958) -- so those databases run the dialect-independent
@@ -105,7 +105,7 @@ func Valid(dialect string) bool {
 //
 // Note what the declaration does NOT do: what gets linted is always the dialect
 // the connection reports, never the policy's. Declaring "postgres" against
-// CockroachDB does not turn the PG rules on, and it never did.
+// CockroachDB does not enable the PostgreSQL-specific rules.
 //
 // A cross-family mismatch is a different claim. "This directory targets
 // PostgreSQL" against a live MariaDB is a misconfigured --db-url or the wrong

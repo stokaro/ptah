@@ -18,13 +18,10 @@
 // So each name at least one side calls virtual is classified, and only the
 // answers a plan cannot express are refused:
 //
-//   - VIRTUAL LIVE, UNDECLARED. The comparator reads silence as intent and
-//     plans `DROP TABLE "docs"`. Measured: `ptah schema apply --auto-approve`
-//     against a desired state naming only the other table deleted an FTS5 index
-//     and its three rows, leaving `no such table: docs`, with `PRAGMA
-//     table_list` down from seven rows to one. Dropping one deletes the index
-//     and everything in it, which is not a plan to derive from an absence.
-//     Refused, waivable by [AllowDropEnvVar].
+//   - VIRTUAL LIVE, UNDECLARED. A source that cannot describe virtual
+//     tables leaves them alone. If the desired source covers virtual tables,
+//     omission requests removal. Dropping the table destroys its contents,
+//     so Ptah refuses unless [AllowDropEnvVar] permits the drop.
 //   - VIRTUAL ON ONE SIDE, ORDINARY ON THE OTHER. Two kinds of object under one
 //     name. Treating them as equal leaves an incompatible object in place while
 //     every surface reports the schema synced; comparing their columns plans
@@ -37,15 +34,6 @@
 //   - VIRTUAL DESIRED, ABSENT LIVE. An addition, which already works: the
 //     module declaration reaches the renderer and
 //     `CREATE VIRTUAL TABLE "docs" USING fts5(title, body);` is planned.
-//
-// The first of those is the one the native parser changed. A `.sql` desired
-// state can now name a virtual table and converge to nothing, so keeping it is
-// something a document can ask for -- which is why the refusal offers that
-// before it offers the two remedies that end with the index gone. Whether
-// silence in a source that *can* declare one should instead be read as a
-// request to drop is a question about behavior rather than about the
-// diagnostic, and it is open: the classification here does not look at which
-// kind of source the desired side came from.
 //
 // See stokaro/ptah#1028.
 //

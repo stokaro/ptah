@@ -2,12 +2,13 @@ package pgsettings
 
 import (
 	"fmt"
+	"strings"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/sqlident"
-	"strings"
 )
 
 func quote(identifier string) string { return sqlident.Quote(platform.Postgres, identifier) }

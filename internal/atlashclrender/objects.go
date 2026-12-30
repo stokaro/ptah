@@ -66,11 +66,11 @@ func (r *renderer) renderSequences() {
 }
 
 // renderUserTypes writes the type blocks owners place among the user types,
-// such as a domain, ordered as every placement is: by type, schema and name;
-// see [renderer.renderSlot]. Atlas writes none of these blocks, so no Atlas
+// such as a domain, ordered as every placement is: by type, schema, scope and name;
+// see [renderer.renderOwnerBlocks]. Atlas writes none of these blocks, so no Atlas
 // output fixes their order.
 func (r *renderer) renderUserTypes() {
-	r.renderSlot(hclext.UserTypes, nil)
+	r.renderOwnerBlocks(hclext.UserTypes, nil)
 }
 
 func (r *renderer) renderManagedData() {

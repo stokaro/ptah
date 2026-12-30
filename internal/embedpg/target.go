@@ -223,7 +223,6 @@ func (t *Target) removeSurplus(
 	return nil
 }
 
-// applyWrite writes one row.
 // existingWrites reads what the target holds for a batch's keys.
 //
 // FOR UPDATE, because two workers embedding the same row are exactly what the
@@ -324,6 +323,7 @@ func writeKey(key []string) string {
 	return strings.Join(key, "\x00")
 }
 
+// applyWrite writes one row.
 func (t *Target) applyWrite(ctx context.Context, transaction *sql.Tx, write embedrun.TargetWrite) error {
 	query, arguments := t.upsertStatement(write)
 	result, err := transaction.ExecContext(ctx, query, arguments...)

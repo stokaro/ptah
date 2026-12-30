@@ -109,8 +109,9 @@ Use the remaining diagnostics to plan the next repair.
 ## 4. Verify the outcome
 
 A successful response has `rolled_back: false` and no introduced errors. If the
-patch introduces a gate error, Ptah restores the files and checksum file,
-including their permissions. It returns `rolled_back: true` with the gate,
+patch introduces a gate error, Ptah restores the previous files and their
+permissions, including the original checksum file. It does not recompute the
+checksums during rollback. It returns `rolled_back: true` with the gate,
 rule, path, line, and message.
 
 If you see `rollback_failed`, inspect the files and checksums before retrying.

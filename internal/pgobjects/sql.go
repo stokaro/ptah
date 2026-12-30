@@ -21,7 +21,8 @@ func SQL() sqlext.Extension {
 		pattern := "CREATE " + strings.ToUpper(strings.ReplaceAll(class, "_", " "))
 		patterns = append(patterns, sqlext.Pattern{Name: "create-" + strings.ReplaceAll(class, "_", "-"), Site: sqlext.Statement, Words: strings.Fields(pattern)})
 	}
-	return sqlext.Extension{Owner: Owner, Targets: []string{platform.Postgres}, Kinds: []schemaext.Kind{Kind}, Patterns: patterns, Parser: Service{}, Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
+	return sqlext.Extension{Owner: Owner, Targets: []string{platform.Postgres}, Kinds: []schemaext.Kind{Kind}, Patterns: patterns,
+		Parser: Service{}, Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
 }
 
 func (Service) ParseSQL(ctx context.Context, r sqlext.Request) (sqlext.Result, error) {

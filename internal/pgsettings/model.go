@@ -65,23 +65,7 @@ func (s *Setting) Validate() error {
 	}
 	switch s.Class {
 	case Storage:
-		if s.Value != "" {
-			return fmt.Errorf("storage_params requires named parameters")
-		}
-		seen := map[string]bool{}
-		for _, option := range s.Parameters {
-			name, value, ok := strings.Cut(option, "=")
-			if !ok || seen[name] || !parameterName.MatchString(name) || !parameterValue.MatchString(value) {
-				return fmt.Errorf("invalid or duplicate PostgreSQL storage parameter %q", option)
-			}
-			if name == "fillfactor" {
-				n, err := strconv.Atoi(value)
-				if err != nil || n < 10 || n > 100 {
-					return fmt.Errorf("fillfactor must be an integer between 10 and 100")
-				}
-			}
-			seen[name] = true
-		}
+		return s.validateStorage()
 	case Access:
 		if strings.TrimSpace(s.Value) == "" {
 			return fmt.Errorf("table access method must be nonempty")
@@ -106,6 +90,27 @@ func (s *Setting) Validate() error {
 }
 
 // Change keeps the full prior value for a reversible migration.
+func (s *Setting) validateStorage() error {
+	if s.Value != "" {
+		return fmt.Errorf("storage_params requires named parameters")
+	}
+	seen := map[string]bool{}
+	for _, option := range s.Parameters {
+		name, value, ok := strings.Cut(option, "=")
+		if !ok || seen[name] || !parameterName.MatchString(name) || !parameterValue.MatchString(value) {
+			return fmt.Errorf("invalid or duplicate PostgreSQL storage parameter %q", option)
+		}
+		if name == "fillfactor" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 10 || n > 100 {
+				return fmt.Errorf("fillfactor must be an integer between 10 and 100")
+			}
+		}
+		seen[name] = true
+	}
+	return nil
+}
+
 type Change struct {
 	Before Setting `json:"before"`
 	After  Setting `json:"after"`
@@ -167,7 +172,8 @@ func Codecs() []schemaext.Codec {
 	var codecs []schemaext.Codec
 	for _, class := range Classes() {
 		s := Setting{Class: class}
-		def := `{"type":"object","required":["class"],"additionalProperties":false,"properties":{"class":{"enum":["` + class + `"]},"value":{"type":"string"},"index":{"type":"string"},"parameters":{"type":"array","items":{"type":"string"}},"read_only":{"type":"boolean"}}}`
+		def := `{"type":"object","required":["class"],"additionalProperties":false,"properties":{"class":{"enum":["` + class + `"]},"value":{"type":"string"},"index":{"type":"string"},
+"parameters":{"type":"array","items":{"type":"string"}},"read_only":{"type":"boolean"}}}`
 		for _, rep := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 			codecs = append(codecs, schemaext.ModelCodec[*Setting]{Prototype: &s, Representation: rep, Version: 1, Definition: json.RawMessage(def), Shape: settingShape, Validate: func(v *Setting) error {
 				if v == nil || v.Class != class {
@@ -185,8 +191,10 @@ func Codecs() []schemaext.Codec {
 			return change.Validate()
 		}
 		codecs = append(codecs,
-			schemaext.ModelCodec[*Change]{Prototype: &c, Representation: schemaext.Change, Version: 1, Definition: shape, Shape: changeShape, Validate: validate, Clone: (*Change).Copy}.Codec(),
-			schemaext.ModelCodec[*Operation]{Prototype: &Operation{c}, Representation: schemaext.Operation, Version: 1, Definition: shape, Shape: changeShape, Validate: func(op *Operation) error { return validate(&op.Change) }, Clone: (*Operation).Copy}.Codec())
+			schemaext.ModelCodec[*Change]{Prototype: &c, Representation: schemaext.Change, Version: 1, Definition: shape,
+				Shape: changeShape, Validate: validate, Clone: (*Change).Copy}.Codec(),
+			schemaext.ModelCodec[*Operation]{Prototype: &Operation{c}, Representation: schemaext.Operation, Version: 1, Definition: shape,
+				Shape: changeShape, Validate: func(op *Operation) error { return validate(&op.Change) }, Clone: (*Operation).Copy}.Codec())
 	}
 	return codecs
 }

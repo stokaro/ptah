@@ -134,7 +134,10 @@ Useful controls:
 - `--dialect` gates dialect-specific rules; accepted values are `postgres`,
   `mysql`, `mariadb`, `sqlite`, `sqlserver`, `clickhouse`, `cockroachdb` and
   `yugabytedb`, or an engine a provider serves, such as [`ydb`](../../extend/providers/ydb/)
-  or [`spanner`](../../extend/providers/spanner/). Aliases resolve to the canonical name —
+  or [`spanner`](../../extend/providers/spanner/). These dialects add
+  [rules for YDB](../../reference/lint-rules/#ydb) or
+  [rules for Spanner](../../reference/lint-rules/#spanner).
+  Aliases resolve to the canonical name —
   see [Dialects and capabilities](../../concepts/dialects-and-capabilities/). `--dev-url` infers the dialect and replays the
   directory on the dev database. Before each version, rules can read
   column types, nullability, defaults, character sets, collations, index

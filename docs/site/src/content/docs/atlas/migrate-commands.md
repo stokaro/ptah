@@ -1201,9 +1201,9 @@ ends in no semicolon gets one.
 
 ### Goose directive parsing
 
-Goose directives are parsed as a state machine, not filtered line by line. A
-line is a directive where Goose reads one: in any letter case, with any run of
-blanks or none after the dashes, so `-- +goose Up`, `-- +goose up` and
+Goose directives accept any letter case. Spaces or tabs after the dashes are
+optional. Separate the marker and the directive name with one or more spaces
+or tabs. For example, `-- +goose Up`, `-- +goose up` and
 `--+goose  Up` all open the up section. `ptah migrations import` reads a file by
 the same rules.
 

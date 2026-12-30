@@ -90,7 +90,7 @@ type Entry struct {
 // asked what it does there, so each one carries a verdict, declared here and
 // checked against the analyzer: [Validate] refuses such a rule without one,
 // and a test drives every rule marked [YDBApplies] over YQL it must report.
-// The YD family is YDB's own and needs none.
+// Rules for YDB alone need no verdict.
 type YDBVerdict string
 
 const (
@@ -101,7 +101,7 @@ const (
 	// refuses it as a syntax error or has no such object, so the rule cannot
 	// report on a migration YDB runs.
 	YDBNoSuchStatement YDBVerdict = "no such statement in YQL"
-	// YDBReplaced marks a rule whose every finding on YDB a YD rule reports
+	// YDBReplaced marks a rule whose every finding on YDB a YDB-specific rule reports
 	// instead, with the reason the statement fails there.
 	YDBReplaced YDBVerdict = "replaced"
 	// YDBNeedsDevDatabase marks a rule that reads the state a dev database

@@ -62,6 +62,25 @@ func secret(name string) bool {
 	return strings.Contains(k, "password") || k == "passfile" || k == "secret" || k == "token" || k == "sslkey"
 }
 
+func collationOption(key, value string) (string, error) {
+	switch key {
+	case "provider":
+		if value != "icu" && value != "libc" && value != "builtin" {
+			return "", fmt.Errorf("unsupported collation provider %q", value)
+		}
+		return "provider = " + value, nil
+	case "deterministic":
+		if value != "true" && value != "false" {
+			return "", fmt.Errorf("expected a Boolean deterministic value")
+		}
+		return key + " = " + value, nil
+	case "locale", "lc_collate", "lc_ctype", "rules", "version":
+		return key + " = " + literal(value), nil
+	default:
+		return "", fmt.Errorf("unsupported collation option %q", key)
+	}
+}
+
 func (d *Definition) optionList() (string, error) {
 	var options []string
 	names := map[string]bool{}
@@ -75,22 +94,11 @@ func (d *Definition) optionList() (string, error) {
 		}
 		names[key] = true
 		if d.Class == Collation {
-			switch key {
-			case "provider":
-				if value != "icu" && value != "libc" && value != "builtin" {
-					return "", fmt.Errorf("unsupported collation provider %q", value)
-				}
-				options = append(options, "provider = "+value)
-			case "deterministic":
-				if value != "true" && value != "false" {
-					return "", fmt.Errorf("expected a Boolean deterministic value")
-				}
-				options = append(options, key+" = "+value)
-			case "locale", "lc_collate", "lc_ctype", "rules", "version":
-				options = append(options, key+" = "+literal(value))
-			default:
-				return "", fmt.Errorf("unsupported collation option %q", key)
+			option, err := collationOption(key, value)
+			if err != nil {
+				return "", err
 			}
+			options = append(options, option)
 		} else {
 			options = append(options, quote(key)+" "+literal(value))
 		}
@@ -119,6 +127,64 @@ func (d *Definition) columnList() string {
 	return " (" + strings.Join(columns, ", ") + ")"
 }
 
+func (d *Definition) triggerStatement(s string) (string, error) {
+
+	switch d.Event {
+	case "ddl_command_start", "ddl_command_end", "sql_drop", "table_rewrite", "login":
+	default:
+		return "", fmt.Errorf("unsupported event trigger event %q", d.Event)
+	}
+	if d.Function == "" {
+		return "", fmt.Errorf("event trigger requires a function")
+	}
+	s += " ON " + d.Event
+	if len(d.Tags) != 0 {
+		tags := make([]string, len(d.Tags))
+		for i, tag := range d.Tags {
+			if tag == "" || strings.ContainsRune(tag, 0) {
+				return "", fmt.Errorf("invalid event trigger tag")
+			}
+			tags[i] = literal(tag)
+		}
+		s += " WHEN TAG IN (" + strings.Join(tags, ", ") + ")"
+	}
+	s += " EXECUTE FUNCTION " + function(d.Function) + "()"
+	switch d.Mode {
+	case "", "DISABLE", "ENABLE ALWAYS", "ENABLE REPLICA":
+	default:
+		return "", fmt.Errorf("unsupported event trigger mode %q", d.Mode)
+	}
+	return s, nil
+}
+
+func (d *Definition) castStatement(s string) (string, error) {
+
+	if !typeRE.MatchString(d.Name) || !typeRE.MatchString(d.Target) {
+		return "", fmt.Errorf("invalid source or target type for cast")
+	}
+	switch d.Method {
+	case "INOUT":
+		s += " WITH INOUT"
+	case "BINARY":
+		s += " WITHOUT FUNCTION"
+	case "FUNCTION":
+		if d.Function == "" {
+			return "", fmt.Errorf("cast requires a function")
+		}
+		s += " WITH FUNCTION " + function(d.Function) + "(" + d.Name + ")"
+	default:
+		return "", fmt.Errorf("cast requires INOUT, BINARY or FUNCTION")
+	}
+	switch d.Mode {
+	case "IMPLICIT", "ASSIGNMENT":
+		s += " AS " + d.Mode
+	case "":
+	default:
+		return "", fmt.Errorf("invalid cast context %q", d.Mode)
+	}
+	return s, nil
+}
+
 func (d *Definition) statement() (string, error) {
 	options, err := d.optionList()
 	if err != nil {
@@ -127,31 +193,7 @@ func (d *Definition) statement() (string, error) {
 	s := "CREATE " + d.target()
 	switch d.Class {
 	case Trigger:
-		switch d.Event {
-		case "ddl_command_start", "ddl_command_end", "sql_drop", "table_rewrite", "login":
-		default:
-			return "", fmt.Errorf("unsupported event trigger event %q", d.Event)
-		}
-		if d.Function == "" {
-			return "", fmt.Errorf("event trigger requires a function")
-		}
-		s += " ON " + d.Event
-		if len(d.Tags) != 0 {
-			tags := make([]string, len(d.Tags))
-			for i, tag := range d.Tags {
-				if tag == "" || strings.ContainsRune(tag, 0) {
-					return "", fmt.Errorf("invalid event trigger tag")
-				}
-				tags[i] = literal(tag)
-			}
-			s += " WHEN TAG IN (" + strings.Join(tags, ", ") + ")"
-		}
-		s += " EXECUTE FUNCTION " + function(d.Function) + "()"
-		switch d.Mode {
-		case "", "DISABLE", "ENABLE ALWAYS", "ENABLE REPLICA":
-		default:
-			return "", fmt.Errorf("unsupported event trigger mode %q", d.Mode)
-		}
+		return d.triggerStatement(s)
 	case Server:
 		if d.Wrapper == "" {
 			return "", fmt.Errorf("server requires a foreign data wrapper")
@@ -173,29 +215,7 @@ func (d *Definition) statement() (string, error) {
 		s += d.columnList() + " SERVER " + quote(d.Server)
 	case Collation:
 	case Cast:
-		if !typeRE.MatchString(d.Name) || !typeRE.MatchString(d.Target) {
-			return "", fmt.Errorf("invalid source or target type for cast")
-		}
-		switch d.Method {
-		case "INOUT":
-			s += " WITH INOUT"
-		case "BINARY":
-			s += " WITHOUT FUNCTION"
-		case "FUNCTION":
-			if d.Function == "" {
-				return "", fmt.Errorf("cast requires a function")
-			}
-			s += " WITH FUNCTION " + function(d.Function) + "(" + d.Name + ")"
-		default:
-			return "", fmt.Errorf("cast requires INOUT, BINARY or FUNCTION")
-		}
-		switch d.Mode {
-		case "IMPLICIT", "ASSIGNMENT":
-			s += " AS " + d.Mode
-		case "":
-		default:
-			return "", fmt.Errorf("invalid cast context %q", d.Mode)
-		}
+		return d.castStatement(s)
 	default:
 		return "", fmt.Errorf("%w: invalid PostgreSQL database object kind %q", schemaext.ErrInvalidValue, d.Class)
 	}

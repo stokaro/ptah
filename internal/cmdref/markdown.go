@@ -37,23 +37,13 @@ type Surface struct {
 // groups in the first place. The Notes column carries `group`, so a reader can
 // see which of the two a cell came from without being told.
 //
-// Measured on the native tree: 103 paths, 92 leaves and 11 groups; 92
-// classified verbs, none with an empty Reason. The eleven without one are
-// exactly the eleven groups, so there is no partial coverage to police, and
-// TestClassification_NamesEveryVerbTheBinaryHas guards that bidirectionally --
-// a new leaf without a Reason fails the build before this renderer sees it.
-// The refusal below is the second line of that defense rather than the first.
+// TestClassification_NamesEveryVerbTheBinaryHas checks that every leaf
+// has a reason. The renderer refuses a missing reason as a second check.
 //
-// Reason is the right cell because Short cannot be made to carry a reference
-// sentence: Short is printed in the parent's `Available Commands` listing,
-// where a long string wraps on an 80-column terminal. Measured against the
-// hand-written table this block replaced, Short averages 46 characters and the
-// page's purpose averaged 106; Reason averages 99.
-//
-// The compatibility tree has no classification and stays on Short for every
-// row. That asymmetry is deliberate rather than an oversight: its page carries
-// 38 per-verb prose sections holding the depth the native page has to fit in a
-// cell.
+// Keep Short brief so the parent's Available Commands list fits a terminal.
+// The native reference uses Reason to explain the purpose of each command.
+// The compatibility tree has no classification and uses Short for every row.
+// Its reference explains each verb in a separate section.
 func Commands(surface Surface) (string, error) {
 	if len(surface.Nodes) == 0 {
 		return "", errEmpty("the command tree of " + surface.Program)
@@ -100,33 +90,6 @@ func capitalized(sentence string) string {
 	return string(unicode.ToUpper(first)) + sentence[width:]
 }
 
-// Flags renders every flag every command of every surface registers, one row
-// per command and flag. Rows are grouped below their exact command path rather
-// than repeating that path in a sixth column. Besides fitting the documentation
-// column, the grouping makes one command's accepted inputs readable as a unit.
-//
-// One row per pair is the only shape that fits, and the limit is mechanical:
-// docs/site/scripts/check-style.mjs refuses a table cell over 350 characters.
-// Measured on this tree, a cell per command listing its flags puts four of the
-// 103 native rows over that, `migrations up` at 555; inverted, a cell per flag
-// listing its commands puts six over, `--db-url` at 695 across 38 commands.
-//
-// # There is no column carrying a flag's own words, and the measurement is why
-//
-// agentsurface.Flag.Usage holds the sentence `--help` prints, and rendering it
-// here would put the meaning of every flag on one page. The same 350-character
-// limit refuses it: 6 of the 937 usage strings are over, all of them
-// `--verify-sum`, from 409 characters on `migrations up` to 512 on
-// `migrations show`. Truncating a measured value would make the reference lie
-// about text the binary prints in full, and there is no third rendering. A
-// further 46 carry a bare `--flag`, which the same checker refuses because it
-// renders as an en dash, so the column would also need the renderer to rewrite
-// measured text on every row.
-//
-// Shortening those six registrations is a change to `--help` output and
-// belongs in its own commit; the column becomes a five-line addition the day
-// it lands. Until then `ptah <command> --help` is where a flag's own words
-// are, and the page says so rather than pointing at a verb page for them.
 // wideTableOpen and wideTableClose give a five-column table its own scroller.
 //
 // The column layout's wide-content shell is the article pane less its padding:
@@ -144,6 +107,9 @@ const (
 	wideTableClose = "\n</div>\n\n"
 )
 
+// Flags groups flags by command path, one row per flag. Combining all flags
+// or their usage text can exceed the cell limit. For the full description,
+// use the command's --help output.
 func Flags(surfaces []Surface) (string, error) {
 	var out strings.Builder
 	for _, surface := range surfaces {

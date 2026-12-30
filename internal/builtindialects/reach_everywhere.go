@@ -49,9 +49,9 @@ func sqliteEverywhere() []descriptor.ReachConstruct {
 // mysqlEverywhere are MySQL's, which MariaDB shares: reading and writing
 // files on the server or client host, a table stored on another server, a
 // connection to another server, native code loaded into the server, and table
-// data placed at a path on the host. MariaDB's descriptor states none of its
-// own, since every one of its constructs is in this list and the list is
-// refused on every engine.
+// data placed at a path on the host. The replay guard in
+// internal/devclean/mysqlreplay also covers MariaDB's INSTALL SONAME and the CONNECT and
+// SPIDER table engines.
 func mysqlEverywhere() []descriptor.ReachConstruct {
 	return []descriptor.ReachConstruct{
 		{

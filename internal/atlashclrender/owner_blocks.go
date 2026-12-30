@@ -45,7 +45,7 @@ func (r *renderer) encodeOwnerBlocks(owners hclext.Set) (hclext.EncodeResult, er
 	return owners.Encode(context.Background(), request)
 }
 
-// ownerTablePresent uses the same component comparison as renderSlot so
+// ownerTablePresent uses the same component comparison as renderOwnerBlocks so
 // omitted children cannot keep their dependencies in the rendered document.
 func (r *renderer) ownerTablePresent(block hclext.EncodedBlock) bool {
 	if block.Table == nil {
@@ -69,46 +69,34 @@ func (r *renderer) renderAfterTables() {
 	r.renderOwnerBlocks(hclext.AfterTables, nil)
 }
 
-// renderOwnerBlocks writes the blocks the owners placed at placement, in a
-// table when table is not nil; see [renderer.renderSlot].
+// renderOwnerBlocks writes the owners' blocks for the requested placement
+// and table. Ordering by type, schema, scope and name makes the output
+// independent of registration order. A schema used only as an installation
+// location does not affect the order.
 func (r *renderer) renderOwnerBlocks(placement hclext.Placement, table *hclext.Table) {
-	r.renderSlot(placement, table)
-}
-
-// slotEntry is one block of a placement waiting for its place, with what
-// orders it and what writes it.
-type slotEntry struct {
-	blockType string
-	schema    string
-	scope     string
-	name      string
-	write     func()
-}
-
-// renderSlot writes the blocks of a placement, this package's own entries
-// and the blocks the owners placed there, in a table when table is not nil,
-// ordered by type, schema, scope and name so a document's order does not
-// depend on which owner wrote a block or when its owner was registered. A
-// schema that is only where an object is installed does not order it.
-func (r *renderer) renderSlot(placement hclext.Placement, table *hclext.Table, entries ...slotEntry) {
-	for _, block := range r.ownerBlocks {
+	type entry struct {
+		block         *hclext.EncodedBlock
+		schema, order string
+	}
+	var entries []entry
+	for i := range r.ownerBlocks {
+		block := &r.ownerBlocks[i]
 		if block.Placement != placement || (table != nil && (block.Table.Schema != table.Schema || block.Table.Name != table.Name)) {
 			continue
 		}
-		schema := r.ownerSchema(block)
+		schema := r.ownerSchema(*block)
 		order := schema
 		if block.SchemaRole == hclext.SchemaPlacement {
 			order = ""
 		}
-		entries = append(entries, slotEntry{blockType: block.Type, schema: order, scope: block.Scope, name: block.Name,
-			write: func() { r.writeOwnerBlock(block, schema) }})
+		entries = append(entries, entry{block: block, schema: schema, order: order})
 	}
-	slices.SortStableFunc(entries, func(a, b slotEntry) int {
-		return cmp.Or(cmp.Compare(a.blockType, b.blockType), cmp.Compare(a.schema, b.schema),
-			cmp.Compare(a.scope, b.scope), cmp.Compare(a.name, b.name))
+	slices.SortStableFunc(entries, func(a, b entry) int {
+		return cmp.Or(cmp.Compare(a.block.Type, b.block.Type), cmp.Compare(a.order, b.order),
+			cmp.Compare(a.block.Scope, b.block.Scope), cmp.Compare(a.block.Name, b.block.Name))
 	})
-	for _, entry := range entries {
-		entry.write()
+	for _, e := range entries {
+		r.writeOwnerBlock(*e.block, e.schema)
 	}
 }
 

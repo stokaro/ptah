@@ -263,21 +263,6 @@ var escapeRules = []escapeRule{
 	},
 }
 
-// CheckPlanStatementsSandboxable lints pre-planned statements for known
-// dev-database escape constructs and refuses the plan when one matches. It
-// runs in front of every dev-database replay.
-//
-// It is a best-effort lint, NOT a containment boundary — see [escapeRules].
-// Real enforcement exists only on the ephemeral SQLite dev database Ptah
-// creates itself (see dbschema.DatabaseConnection.WithUntrustedSQLSession); an operator-supplied
-// --dev-url executes plan SQL for real and must be a database the operator is
-// willing to expose to a foreign plan file.
-//
-// dialect selects the same lexer behavior [SplitApplyStatements] uses, so the
-// scanner sees the statements the executor would run. Statements are
-// additionally scanned under both string-escape interpretations, and code
-// carried in routine bodies or handed to a dynamic executor is scanned as
-// code rather than as data.
 // Finding names one construct that reaches outside the connected database,
 // and what it can touch.
 type Finding struct {
@@ -563,14 +548,6 @@ func matchesKeywordSequence(tokens []lexer.Token, keywords []string) bool {
 	return true
 }
 
-// containsNameAnyOf reports whether any token names one of the given objects,
-// in any spelling the engine resolves to it.
-//
-// Quoting is the reason this is not [containsKeyword]: Oracle resolves
-// `"UTL_HTTP"."REQUEST"(...)` to the same package as the bare spelling, and
-// the lexer reports a quoted identifier as a string token, so a keyword match
-// sees nothing. [reachext.CallableName] already unquotes for call position and is the
-// same reading here.
 // packageCallAnyOf matches a name used to call something: qualified, as
 // `UTL_HTTP.REQUEST(...)`, or applied directly, as `HTTPURITYPE('http://...')`.
 //
@@ -705,10 +682,6 @@ var nameIntroducingKeywords = []string{
 	"REFERENCES", "INTO", "EXISTS", "ONLY", "KEY", "COLUMN", "RENAME", "TO", "AS",
 }
 
-// calledFunction matches an identifier in call position: immediately followed
-// by an opening parenthesis, and not sitting where DDL introduces an object
-// name. This separates `SELECT dblink_exec(...)` from a table called
-// `dblink_events (id integer)` or an index named `lo_import`.
 // calledFunctionAnyOf matches a call to any of the named functions.
 func calledFunctionAnyOf(names ...string) tokenMatcher {
 	matchers := make([]tokenMatcher, 0, len(names))
@@ -756,6 +729,8 @@ func alternativeQuoted(value string) bool {
 	return strings.HasPrefix(upper, "Q'") || strings.HasPrefix(upper, "NQ'")
 }
 
+// calledFunction matches a name followed by an opening parenthesis in a
+// call. A table or index declaration can have the same spelling.
 func calledFunction(name string) tokenMatcher {
 	return callPositionMatcher(name, false)
 }
@@ -863,10 +838,6 @@ func stringArgumentAfter(keywords ...string) tokenMatcher {
 	}
 }
 
-// IsKeyword reports whether a token is the given bare SQL keyword. Quoted
-// identifiers never match: the lexer emits double-quoted ones as strings and
-// keeps the quotes on backticked and bracketed ones, and a quoted keyword is
-// an ordinary identifier to the database anyway.
 // IsKeyword reports whether a token is the given bare keyword. It stays
 // strict about the token type on purpose: a quoted identifier spelled like a
 // keyword is a name, and a string literal carrying one is data.
@@ -895,7 +866,7 @@ var escapesByDialect = descriptortable.New(func(described descriptor.Dialect) bo
 
 // SignificantTokens tokenizes a statement, dropping whitespace and comments so
 // rules see the executable token sequence. The lexer options mirror
-// [SplitApplyStatements] for the same dialect, so the scanner and the executor
+// the statement splitter in internal/atlasschema for the same dialect, so the scanner and the executor
 // agree on what is a string, a comment, and a quoted identifier.
 func SignificantTokens(statement string, backslashEscapes bool, dialect string) []lexer.Token {
 	// The dialect's own options, with the escape mode overridden. Building a

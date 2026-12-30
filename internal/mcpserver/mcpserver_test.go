@@ -192,9 +192,8 @@ func TestServer_AnnotatesEveryReadingToolAsReadOnly(t *testing.T) {
 	}
 }
 
-// TestServer_MarksTheDatabaseReadAsOpenWorld pins the one reading tool that
-// dials an address the caller chose, which is a different exposure from the
-// three that read declared files.
+// TestServer_MarksTheDatabaseReadAsOpenWorld checks the annotation for
+// the tool that connects to a database configured by the operator.
 func TestServer_MarksTheDatabaseReadAsOpenWorld(t *testing.T) {
 	c := qt.New(t)
 	open := make(map[string]bool)

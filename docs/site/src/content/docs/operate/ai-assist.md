@@ -113,7 +113,6 @@ At a terminal the prompt is an edited line:
 | Backspace, Delete | Remove a character |
 | Ctrl-W, Ctrl-U | Delete the word before the cursor, or the line |
 | Tab | Complete a directive, where one matches |
-| Ctrl-L | Clear the screen |
 
 Press Esc or Ctrl-C to cancel the current question. At an approval prompt,
 either key declines the request. Ptah removes terminal control characters
@@ -123,12 +122,11 @@ before display. This also applies to saved conversations shown as text.
 A block pasted from the clipboard arrives as one question, so a schema or an
 error message keeps its line breaks instead of being asked a line at a time.
 
-The answer is rendered as Markdown: emphasis is emphasis, a list is a list, and
-a fenced block is highlighted for its language. It is rendered once the answer
-is complete rather than as it arrives, because a list, a fenced block and an
-emphasis run each need more than the line they begin on; while it streams, the
-last few lines are shown as they came. Word wrapping is left to the terminal,
-so a window resized afterwards reflows the answer.
+As the answer arrives, Ptah prints each complete Markdown block or finished
+line of prose to the terminal. It holds unfinished text until it can render it
+or the answer ends. The spinner stays visible while you wait. Ptah wraps the
+answer to the terminal width when it prints each part. Resizing the window
+does not reformat text that Ptah has already printed.
 
 The history lives in the session and is not written to disk. The conversation
 itself is saved under `.ptah/sessions` unless `--ephemeral` is passed, and a

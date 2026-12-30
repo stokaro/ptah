@@ -166,10 +166,10 @@ func groupByDialects(rules []Entry) []dialectGroup {
 func writeYDBVerdicts(w io.Writer, entries []Entry) error {
 	var out strings.Builder
 	out.WriteString("### What the rules for every dialect do on YDB\n\n")
-	out.WriteString("A YDB run reads migrations as YQL. Every rule with no " +
-		"dialect restriction runs there too. This table says what each of those does on YDB: it applies, the statement " +
-		"it reads does not exist in YQL, a YDB-specific rule replaces it, its subject is read by the provider rather than Ptah, " +
-		"or it needs a dev database, and a run without `--dev-url` names it as unmet.\n\n")
+	out.WriteString("A YDB run reads migrations as YQL. The rules under [ydb](#ydb) apply to YDB alone. " +
+		"The table below covers rules with no dialect restriction. Some apply directly, some read statements YQL lacks, " +
+		"and some have a YDB-specific replacement. The provider checks some statements itself. " +
+		"A run without `--dev-url` lists rules that need a dev database as unmet.\n\n")
 	out.WriteString("| Rule | On YDB | What it rests on |\n| --- | --- | --- |\n")
 	for _, entry := range entries {
 		if entry.YDB == "" {

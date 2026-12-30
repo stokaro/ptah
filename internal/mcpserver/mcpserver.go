@@ -247,7 +247,7 @@ func registerReadTools(server *mcp.Server, session *agentapi.Session) {
 			"Name a target from describe_session, or omit it when the " +
 			"process has exactly one. Connection details are the operator's and are not accepted " +
 			"here. Opens a connection, reads catalogs, and runs no DDL.",
-		// Open world: it dials whatever address the caller names.
+		// The tool connects to a database the operator configured.
 		Annotations: readOnly(true),
 	}, wrap(session.ReadDatabase))
 
@@ -637,9 +637,8 @@ func (n *needsInput) Error() string {
 // Approver asks the person driving the client, through the protocol's
 // multi-round-trip input requests.
 //
-// It is the MCP surface's implementation of [agentpolicy.Approver]. Ptah Assist
-// will have its own, and both answer the same interface, which is what keeps the
-// permission model one model rather than two.
+// This server implements [agentpolicy.Approver]. Ptah Assist connects as
+// an MCP client. Its terminalApprover answers the server's input requests.
 //
 // The shape is dictated by the protocol rather than chosen: revision 2026-07-28
 // forbids a server from sending elicitation/create while it is serving a

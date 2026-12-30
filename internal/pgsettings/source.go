@@ -29,7 +29,8 @@ func SQL() sqlext.Extension {
 	for _, prefix := range [][]string{{"ALTER", "TABLE"}, {"ALTER", "TABLE", "ONLY"}} {
 		patterns = append(patterns, sqlext.Pattern{Name: "replica-" + strings.ToLower(strings.Join(prefix, "-")), Site: sqlext.Statement, Words: prefix, AfterName: []string{"REPLICA", "IDENTITY"}})
 	}
-	return sqlext.Extension{Owner: Owner, Targets: []string{platform.Postgres}, Facets: Kinds(), Patterns: patterns, Parser: source{}, Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
+	return sqlext.Extension{Owner: Owner, Targets: []string{platform.Postgres}, Facets: Kinds(), Patterns: patterns,
+		Parser: source{}, Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return Coverage(schemaext.Desired) }}
 }
 
 func (source) ParseSQL(ctx context.Context, r sqlext.Request) (sqlext.Result, error) {
@@ -80,63 +81,87 @@ func parseSetting(claim sqlext.Claim) (*Setting, string, error) {
 		}
 	case "table-storage":
 		if len(tokens) > 3 && tokens[0] == "with" && tokens[1] == "(" && tokens[len(tokens)-1] == ")" {
-			setting := &Setting{Class: Storage}
-			parts := tokens[2 : len(tokens)-1]
-			for {
-				i := slices.Index(parts, ",")
-				if i < 0 {
-					i = len(parts)
-				}
-				part := parts[:i]
-				var value string
-				switch {
-				case len(part) == 1:
-					value = "true"
-				case len(part) == 3 && part[1] == "=":
-					value = part[2]
-					if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
-						value = value[1 : len(value)-1]
-					}
-				case len(part) == 4 && part[1] == "=" && (part[2] == "-" || part[2] == "+"):
-					value = part[2] + part[3]
-				default:
-					return nil, "", fmt.Errorf("invalid PostgreSQL storage parameter %q", strings.Join(part, " "))
-				}
-				key := sqlident.UnquoteDoubleQuoted(part[0])
-				setting.Parameters = append(setting.Parameters, key+"="+strings.ToLower(value))
-				if i == len(parts) {
-					break
-				}
-				parts = parts[i+1:]
-			}
-			slices.Sort(setting.Parameters)
-			return setting, "", nil
+			return parseStorage(tokens[2 : len(tokens)-1])
 		}
 	default:
-		if len(tokens) > 5 && tokens[0] == "alter" && tokens[1] == "table" {
-			tokens = tokens[2:]
-			if tokens[0] == "only" {
-				tokens = tokens[1:]
-			}
-			pos := slices.Index(tokens, "replica")
-			if pos > 0 && len(tokens) >= pos+3 && tokens[pos+1] == "identity" {
-				table := strings.Join(tokens[:pos], "")
-				clause := tokens[pos+2:]
-				switch {
-				case len(clause) == 1:
-					return &Setting{Class: Replica, Value: strings.ToUpper(clause[0])}, table, nil
-				case len(clause) == 3 && clause[0] == "using" && clause[1] == "index":
-					return &Setting{Class: Replica, Value: "USING INDEX", Index: sqlident.UnquoteDoubleQuoted(clause[2])}, table, nil
-				}
-			}
-		}
+		return parseReplica(tokens)
 	}
 	return nil, "", fmt.Errorf("invalid PostgreSQL table setting %q", claim.Text)
 }
 
+func parseStorage(parts []string) (*Setting, string, error) {
+	setting := &Setting{Class: Storage}
+
+	for {
+		i := slices.Index(parts, ",")
+		if i < 0 {
+			i = len(parts)
+		}
+		part := parts[:i]
+		var value string
+		switch {
+		case len(part) == 1:
+			value = "true"
+		case len(part) == 3 && part[1] == "=":
+			value = part[2]
+			if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+				value = value[1 : len(value)-1]
+			}
+		case len(part) == 4 && part[1] == "=" && (part[2] == "-" || part[2] == "+"):
+			value = part[2] + part[3]
+		default:
+			return nil, "", fmt.Errorf("invalid PostgreSQL storage parameter %q", strings.Join(part, " "))
+		}
+		key := sqlident.UnquoteDoubleQuoted(part[0])
+		setting.Parameters = append(setting.Parameters, key+"="+strings.ToLower(value))
+		if i == len(parts) {
+			break
+		}
+		parts = parts[i+1:]
+	}
+	slices.Sort(setting.Parameters)
+	return setting, "", nil
+}
+
+func parseReplica(tokens []string) (*Setting, string, error) {
+	if len(tokens) <= 5 || tokens[0] != "alter" || tokens[1] != "table" {
+		return nil, "", fmt.Errorf("expected ALTER TABLE before REPLICA IDENTITY")
+	}
+	tokens = tokens[2:]
+	if tokens[0] == "only" {
+		tokens = tokens[1:]
+	}
+	for i := 1; i+2 < len(tokens); i++ {
+		if tokens[i] != "replica" || tokens[i+1] != "identity" {
+			continue
+		}
+		table := strings.Join(tokens[:i], "")
+		clause := tokens[i+2:]
+		switch {
+		case len(clause) == 1:
+			return &Setting{Class: Replica, Value: strings.ToUpper(clause[0])}, table, nil
+		case len(clause) == 3 && clause[0] == "using" && clause[1] == "index":
+			return &Setting{Class: Replica, Value: "USING INDEX", Index: sqlident.UnquoteDoubleQuoted(clause[2])}, table, nil
+		}
+	}
+	return nil, "", fmt.Errorf("invalid PostgreSQL replica identity")
+}
+
 func StorageBlock() hclext.Block {
 	var attributes []hclext.Attribute
-	for _, name := range strings.Fields("fillfactor toast_tuple_target parallel_workers autovacuum_enabled autovacuum_vacuum_threshold autovacuum_vacuum_insert_threshold autovacuum_analyze_threshold autovacuum_vacuum_scale_factor autovacuum_vacuum_insert_scale_factor autovacuum_analyze_scale_factor autovacuum_vacuum_cost_delay autovacuum_vacuum_cost_limit autovacuum_freeze_min_age autovacuum_freeze_max_age autovacuum_freeze_table_age autovacuum_multixact_freeze_min_age autovacuum_multixact_freeze_max_age autovacuum_multixact_freeze_table_age log_autovacuum_min_duration vacuum_index_cleanup vacuum_truncate user_catalog_table") {
+	for _, name := range []string{
+		"fillfactor", "toast_tuple_target",
+		"parallel_workers", "autovacuum_enabled",
+		"autovacuum_vacuum_threshold", "autovacuum_vacuum_insert_threshold",
+		"autovacuum_analyze_threshold", "autovacuum_vacuum_scale_factor",
+		"autovacuum_vacuum_insert_scale_factor", "autovacuum_analyze_scale_factor",
+		"autovacuum_vacuum_cost_delay", "autovacuum_vacuum_cost_limit",
+		"autovacuum_freeze_min_age", "autovacuum_freeze_max_age",
+		"autovacuum_freeze_table_age", "autovacuum_multixact_freeze_min_age",
+		"autovacuum_multixact_freeze_max_age", "autovacuum_multixact_freeze_table_age",
+		"log_autovacuum_min_duration", "vacuum_index_cleanup",
+		"vacuum_truncate", "user_catalog_table",
+	} {
 		attributes = append(attributes, hclext.Attribute{Name: name, Kind: hclext.Text})
 	}
 	return hclext.Block{Site: hclext.InTable, Type: Storage, Attributes: attributes}

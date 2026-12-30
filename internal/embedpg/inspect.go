@@ -777,6 +777,8 @@ type contextExecer interface {
 
 // RetireIndex checks the registry row's table and column before removing
 // its index. The specification supplied for retirement may name a replacement.
+// Call RetireIndex before RetireColumns so the column still exists when
+// the ownership check runs.
 func RetireIndex(
 	ctx context.Context, db relationInspector, generation embedstore.Generation,
 ) error {
@@ -793,7 +795,6 @@ func RetireIndex(
 	return nil
 }
 
-// RetireColumns drops a generation's vector column and its metadata.
 // relationInspector is the SQL surface dropping an owned relation needs: the
 // DROP, and the question that has to be answered before it.
 type relationInspector interface {
@@ -848,6 +849,7 @@ func RetireTable(
 	return nil
 }
 
+// RetireColumns drops a generation's vector column and its metadata.
 func RetireColumns(
 	ctx context.Context, db contextExecer, generation embedstore.Generation,
 ) error {

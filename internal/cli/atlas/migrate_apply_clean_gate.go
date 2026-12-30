@@ -78,14 +78,8 @@ type migratecleanSnapshot struct {
 // inspectThenPrepareApply reads the not-clean gate's catalog and then prepares
 // the plan, in that order.
 //
-// The order is the whole reason this function exists rather than two statements
-// at the call site. atlasmigrate.PrepareApply creates the revision table in the
-// connected schema, and at realm scope that table belongs to no schema the
-// pinned binary exempts: reading the catalog afterwards made the gate refuse
-// `found schema "public"` against a database whose `public` held nothing but
-// the table this run had just created, where the binary applies at exit 0
-// (stokaro/ptah#1257). Keeping both calls here means the two cannot be
-// reordered without editing the sentence that says why they must not be.
+// Preparation can create the revision schema and table. The gate checks
+// what existed before the run added any of its own objects.
 func inspectThenPrepareApply(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
