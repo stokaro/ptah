@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/collatedkey"
@@ -105,6 +106,10 @@ func (r *Renderer) renderCreateDatabase(node *ast.CreateDatabaseNode) error {
 }
 
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
+	if node.SelectBody != "" && (len(node.Columns) > 0 || len(node.Constraints) > 0) {
+		return unsupportedFeaturef("CREATE TABLE %q cannot combine definitions with a SELECT body", node.Name)
+	}
+
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
@@ -142,7 +147,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if len(node.Columns) == 0 && len(node.Constraints) == 0 && node.SelectBody != "" {
 		r.w.Writef("CREATE TABLE%s %s", guard, escapeQualifiedIdentifier(node.Name))
 		r.writeTableOptions(node.Name, tableOptions)
-		r.writeCustomSQL(node)
+		ddlparts.CustomSQL(&r.w, node)
 		r.w.WriteLinef(" AS %s;", strings.TrimSpace(node.SelectBody))
 		return nil
 	}
@@ -178,21 +183,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	r.w.Write(")")
 	r.writeTableOptions(node.Name, tableOptions)
 	// The author's own raw tail closes the statement (stokaro/ptah#2590).
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(&r.w, node)
 	r.w.WriteLine(";")
 	return nil
-}
-
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		r.w.Write(" " + custom)
-	}
 }
 
 func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
@@ -251,7 +244,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.sink.RecordLostComment(renderdiag.IndexKind, node.Name, node.Comment)
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
-	r.recordLostOperatorClasses(node)
+	ddlparts.LostOperatorClasses(r.sink, node)
 	// Storage parameters are a PostgreSQL clause; this target has none.
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
 	// There is no clause here to name an access method, so a declared one
@@ -331,12 +324,7 @@ func (r *Renderer) renderEnum(node *ast.EnumNode) error {
 // renderComment writes a comment node -- a planner's note or warning -- as a
 // plain line comment. An empty comment is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(&r.w, node)
 }
 
 func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
@@ -347,8 +335,9 @@ func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}
-	parts = append(parts, strings.Join(escapeQualifiedIdentifierList(node.TableNames()), ", "))
-	r.w.WriteLinef("%s;", strings.Join(parts, " "))
+	for _, name := range node.TableNames() {
+		r.w.WriteLinef("%s %s;", strings.Join(parts, " "), escapeQualifiedIdentifier(name))
+	}
 	return nil
 }
 
@@ -432,16 +421,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 }
 
 func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
-	if node.Comment != "" {
-		r.w.WriteLinef("-- %s", node.Comment)
-	}
-	parts := []string{"DROP VIEW"}
-	if node.IfExists {
-		parts = append(parts, "IF EXISTS")
-	}
-	parts = append(parts, escapeQualifiedIdentifier(node.Name))
-	r.w.WriteLinef("%s;", strings.Join(parts, " "))
-	return nil
+	return ddlparts.DropView(&r.w, node, escapeQualifiedIdentifier)
 }
 
 // renderCreateMaterializedView refuses: SQLite has no materialized view object.
@@ -899,23 +879,11 @@ func renderConstraint(constraint *ast.ConstraintNode) (string, error) {
 }
 
 func renderInlineForeignKey(ref *ast.ForeignKeyRef) string {
-	prefix := ""
-	if ref.Name != "" {
-		prefix = "CONSTRAINT " + escapeIdentifier(ref.Name) + " "
-	}
-	return prefix + "REFERENCES " + escapeQualifiedIdentifier(ref.Table) + " (" +
-		strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref) + renderDeferral(ref)
+	return ddlparts.ForeignKey(ref.Name, nil, ref, escapeIdentifier, escapeQualifiedIdentifier, ddlparts.Actions(ref)+renderDeferral(ref))
 }
 
 func renderNamedForeignKey(name string, columns []string, ref *ast.ForeignKeyRef) string {
-	prefix := ""
-	if name != "" {
-		prefix = "CONSTRAINT " + escapeIdentifier(name) + " "
-	}
-	return prefix + "FOREIGN KEY (" + strings.Join(escapeIdentifierList(columns), ", ") + ") REFERENCES " +
-		escapeQualifiedIdentifier(ref.Table) + " (" + strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref) + renderDeferral(ref)
+	return ddlparts.ForeignKey(name, columns, ref, escapeIdentifier, escapeQualifiedIdentifier, ddlparts.Actions(ref)+renderDeferral(ref))
 }
 
 // renderDeferral renders DEFERRABLE and its timing.
@@ -938,36 +906,8 @@ func renderDeferral(ref *ast.ForeignKeyRef) string {
 	return " DEFERRABLE" + timings[strings.ToLower(strings.TrimSpace(ref.Initially))]
 }
 
-func renderReferentialActions(ref *ast.ForeignKeyRef) string {
-	var parts []string
-	if ref.OnDelete != "" {
-		parts = append(parts, "ON DELETE "+ref.OnDelete)
-	}
-	if ref.OnUpdate != "" {
-		parts = append(parts, "ON UPDATE "+ref.OnUpdate)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " " + strings.Join(parts, " ")
-}
-
 func renderIndexParts(parts []ast.IndexPart) []string {
-	rendered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		spec := escapeIdentifier(part.Name)
-		if part.Expr != "" {
-			spec = part.Expr
-		}
-		if part.Desc && part.Expr != "" && !separatesDirection(spec) {
-			spec = "(" + spec + ")"
-		}
-		if part.Desc {
-			spec += " DESC"
-		}
-		rendered = append(rendered, spec)
-	}
-	return rendered
+	return ddlparts.IndexParts(parts, escapeIdentifier, separatesDirection)
 }
 
 // separatesDirection reports whether a direction written after the expression of
@@ -1007,14 +947,6 @@ func escapeIdentifierList(identifiers []string) []string {
 	return escaped
 }
 
-func escapeQualifiedIdentifierList(identifiers []string) []string {
-	escaped := make([]string, len(identifiers))
-	for i, identifier := range identifiers {
-		escaped[i] = escapeQualifiedIdentifier(identifier)
-	}
-	return escaped
-}
-
 func unquoteIdentifier(identifier string) string {
 	if len(identifier) >= 2 {
 		switch {
@@ -1044,57 +976,11 @@ func unquoteIdentifier(identifier string) string {
 // and would be rewritten just as silently. A splitter owes its caller the bytes
 // it was given.
 func splitQualifiedIdentifier(identifier string) []string {
-	var parts []string
-	start := 0
-	inQuotes := false
-	inBackticks := false
-	for i := range len(identifier) {
-		switch identifier[i] {
-		case '"':
-			inQuotes = !inQuotes
-		case '`':
-			inBackticks = !inBackticks
-		case '.':
-			if !inQuotes && !inBackticks {
-				parts = append(parts, identifier[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, identifier[start:])
+	return ddlparts.SplitQualified(identifier)
 }
 
 func unsupportedFeaturef(format string, args ...any) error {
 	return fmt.Errorf("%w: sqlite: %s", ptaherr.ErrUnsupportedFeature, fmt.Sprintf(format, args...))
-}
-
-// recordLostOperatorClasses names every operator class the index declares.
-//
-// A class is declared per index or per part, and the distinct values are
-// recorded once each: two columns sharing a class lost one thing, not two.
-func (r *Renderer) recordLostOperatorClasses(node *ast.IndexNode) {
-	seen := make(map[string]struct{})
-	for _, class := range append([]string{node.Operator}, partOperatorClasses(node)...) {
-		if class == "" {
-			continue
-		}
-		if _, repeated := seen[class]; repeated {
-			continue
-		}
-		seen[class] = struct{}{}
-		r.sink.RecordLostProperty(
-			renderdiag.IndexKind, node.Name, renderdiag.OperatorClassProperty, class)
-	}
-}
-
-// partOperatorClasses returns the class each declared part carries.
-func partOperatorClasses(node *ast.IndexNode) []string {
-	parts := node.EffectiveParts()
-	classes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		classes = append(classes, part.Operator)
-	}
-	return classes
 }
 
 // renderObjectComment names a comment statement this dialect has no spelling

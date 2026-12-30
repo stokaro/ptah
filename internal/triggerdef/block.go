@@ -11,6 +11,21 @@ import (
 // statement before any trailing comment so the comment cannot hide the
 // terminator. Keep explicit blocks, including PL/pgSQL declarations.
 func Block(body, dialect string) string {
+	text, block := terminated(body, dialect)
+	if block {
+		return text
+	}
+	return "BEGIN\n" + text + "\nEND;"
+}
+
+// Terminate inserts a statement terminator before trailing comments without
+// wrapping a body in a procedural block.
+func Terminate(body, dialect string) string {
+	text, _ := terminated(body, dialect)
+	return text
+}
+
+func terminated(body, dialect string) (string, bool) {
 	body = strings.TrimSpace(body)
 	scan := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
 	var last lexer.Token
@@ -27,8 +42,5 @@ func Block(body, dialect string) string {
 	if last.End > 0 && last.Type != lexer.TokenSemicolon {
 		body = body[:last.End] + ";" + body[last.End:]
 	}
-	if block {
-		return body
-	}
-	return "BEGIN\n" + body + "\nEND;"
+	return body, block
 }

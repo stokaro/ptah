@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlrender"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/defaultlit"
@@ -31,7 +32,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlmode"
 	"ptah.run/internal/sqlqualifier"
-	"ptah.run/internal/sqlscript"
+
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 )
@@ -565,7 +566,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			r.w.Write(" ")
 			r.w.Write(options)
 		}
-		writeCustomSQL(r.w, node)
+		ddlparts.CustomSQL(r.w, node)
 		writePartitioning(r.w, partitioning)
 		r.w.WriteLinef(" %s;", strings.TrimSpace(node.SelectBody))
 		r.w.WriteLine("")
@@ -633,7 +634,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// SELECT the table is populated from (stokaro/ptah#2590). The
 	// partitioning follows both, as MySQL's grammar places partition options
 	// after the table options.
-	writeCustomSQL(r.w, node)
+	ddlparts.CustomSQL(r.w, node)
 	writePartitioning(r.w, partitioning)
 
 	if node.SelectBody != "" {
@@ -646,18 +647,6 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 
 	// Only one newline instead of two for better spacing
 	return nil
-}
-
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func writeCustomSQL(w *bufwriter.Writer, node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		w.Write(" " + custom)
-	}
 }
 
 // writePartitioning writes the table's PARTITION BY clause, preceded by one
@@ -752,7 +741,7 @@ func (r *Renderer) recordLostIndexProperties(node *ast.IndexNode) {
 	}
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
-	r.recordLostOperatorClasses(node)
+	ddlparts.LostOperatorClasses(r.sink, node)
 	// The FULLTEXT parser is written below; index storage parameters are a
 	// PostgreSQL clause and reach the output nowhere here.
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
@@ -808,12 +797,7 @@ func (r *Renderer) renderEnum(node *ast.EnumNode) error {
 // that ends in " --" then reads as "--;" (stokaro/ptah#3903). An empty comment
 // is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(r.w, node)
 }
 
 // renderDropTable renders MariaDB-specific DROP TABLE statements
@@ -905,16 +889,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 
 // renderDropView renders a DROP VIEW statement for MySQL/MariaDB.
 func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
-	if node.Comment != "" {
-		r.w.WriteLinef("-- %s", node.Comment)
-	}
-	parts := []string{"DROP VIEW"}
-	if node.IfExists {
-		parts = append(parts, "IF EXISTS")
-	}
-	parts = append(parts, escapeQualifiedIdentifier(node.Name))
-	r.w.WriteLinef("%s;", strings.Join(parts, " "))
-	return nil
+	return ddlparts.DropView(r.w, node, escapeQualifiedIdentifier)
 }
 
 // renderCreateMaterializedView refuses: MySQL and MariaDB have no materialized
@@ -988,7 +963,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	}
 	r.underSQLMode(node.SQLMode, func() {
 		r.w.WriteLinef("%s %s %s %s ON %s FOR EACH ROW %s%s",
-			create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, terminateStatement(node.Body))
+			create, triggerName(node.Name, node.Table), node.Timing, node.Event, escapeQualifiedIdentifier(node.Table), order, ddlparts.Terminate(node.Body))
 	})
 	return nil
 }
@@ -1042,25 +1017,6 @@ func unsupportedTriggerClause(node *ast.CreateTriggerNode) string {
 		return "names Oracle row aliases or a trigger status, which have no trigger here"
 	default:
 		return ""
-	}
-}
-
-// terminateStatement returns body with exactly one trailing semicolon. A body
-// annotation is naturally spelled as a complete SQL statement ending in ";", so
-// a body that ends in one gets no second one. A body that ends in a line
-// comment, as the catalog keeps one written before its semicolon, takes the
-// semicolon on a line of its own: on the comment's line the semicolon is part
-// of the comment, and the statement after it in a migration file runs into
-// this one.
-func terminateStatement(body string) string {
-	trimmed := strings.TrimSpace(body)
-	switch {
-	case sqlscript.EndsInLineComment(trimmed):
-		return trimmed + "\n;"
-	case strings.HasSuffix(trimmed, ";"):
-		return trimmed
-	default:
-		return trimmed + ";"
 	}
 }
 
@@ -1878,7 +1834,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 			"LANGUAGE "+strings.ToUpper(strings.TrimSpace(node.Language)),
 			"AS "+r.escapeValue(node.Body)+";")
 	} else {
-		parts = append(parts, terminateStatement(node.Body))
+		parts = append(parts, ddlparts.Terminate(node.Body))
 	}
 	r.underSQLMode(node.SQLMode, func() { r.w.WriteLinef("%s", strings.Join(parts, " ")) })
 	return nil
@@ -2226,35 +2182,6 @@ func (r *Renderer) renderRawSQL(node *ast.RawSQLNode) error {
 	}
 	r.w.WriteLine(sql)
 	return nil
-}
-
-// recordLostOperatorClasses names every operator class the index declares.
-//
-// A class is declared per index or per part, and the distinct values are
-// recorded once each: two columns sharing a class lost one thing, not two.
-func (r *Renderer) recordLostOperatorClasses(node *ast.IndexNode) {
-	seen := make(map[string]struct{})
-	for _, class := range append([]string{node.Operator}, partOperatorClasses(node)...) {
-		if class == "" {
-			continue
-		}
-		if _, repeated := seen[class]; repeated {
-			continue
-		}
-		seen[class] = struct{}{}
-		r.sink.RecordLostProperty(
-			renderdiag.IndexKind, node.Name, renderdiag.OperatorClassProperty, class)
-	}
-}
-
-// partOperatorClasses returns the class each declared part carries.
-func partOperatorClasses(node *ast.IndexNode) []string {
-	parts := node.EffectiveParts()
-	classes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		classes = append(classes, part.Operator)
-	}
-	return classes
 }
 
 // renderObjectComment names a comment statement this dialect has no spelling

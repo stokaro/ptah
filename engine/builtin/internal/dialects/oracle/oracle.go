@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
@@ -177,6 +178,10 @@ func tableLeafName(table string) string {
 }
 
 func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
+	if node.SelectBody != "" && (len(node.Columns) > 0 || len(node.Constraints) > 0) {
+		return unsupportedFeaturef("CREATE TABLE %q cannot combine definitions with a SELECT body", node.Name)
+	}
+
 	// Oracle has no trailing table-option clause, so every option the author
 	// declared is dropped here. It was dropped before this line too; what is
 	// new is that the loss is now reported rather than silent.
@@ -191,7 +196,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 
 	if len(node.Columns) == 0 && len(node.Constraints) == 0 && node.SelectBody != "" {
 		r.w.Writef("CREATE TABLE%s %s", guard, escapeQualifiedIdentifier(node.Name))
-		r.writeCustomSQL(node)
+		ddlparts.CustomSQL(&r.w, node)
 		r.w.WriteLinef(" AS %s;", strings.TrimSpace(node.SelectBody))
 		r.renderTableComments(node)
 		return nil
@@ -237,22 +242,10 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		return fmt.Errorf("table %s: %w", node.Name, err)
 	}
 	// The author's own raw tail closes the statement (stokaro/ptah#2590).
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(&r.w, node)
 	r.w.WriteLine(";")
 	r.renderTableComments(node)
 	return nil
-}
-
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		r.w.Write(" " + custom)
-	}
 }
 
 // renderTableComments writes the comments a table and its columns carry.
@@ -483,7 +476,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.sink.RecordLostComment(renderdiag.IndexKind, node.Name, node.Comment)
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
-	r.recordLostOperatorClasses(node)
+	ddlparts.LostOperatorClasses(r.sink, node)
 	// Storage parameters are a PostgreSQL clause; this target has none.
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
 	// There is no clause here to name an access method, so a declared one
@@ -559,12 +552,7 @@ func (r *Renderer) renderEnum(node *ast.EnumNode) error {
 // renderComment writes a comment node -- a planner's note or warning -- as a
 // plain line comment. An empty comment is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(&r.w, node)
 }
 
 func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
@@ -790,9 +778,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	}
 	// The semicolon after END belongs to the PL/SQL block: without it the
 	// server creates the trigger INVALID and reports no error.
-	if !strings.HasSuffix(body, ";") {
-		body += ";"
-	}
+	body = triggerdef.Terminate(body, DialectName)
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
@@ -1172,35 +1158,6 @@ func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) {
 		target += "." + escapeIdentifier(op.Column)
 	}
 	r.w.WriteLinef("COMMENT ON %s %s IS %s;", kind, target, escapeStringLiteral(op.Comment))
-}
-
-// recordLostOperatorClasses names every operator class the index declares.
-//
-// A class is declared per index or per part, and the distinct values are
-// recorded once each: two columns sharing a class lost one thing, not two.
-func (r *Renderer) recordLostOperatorClasses(node *ast.IndexNode) {
-	seen := make(map[string]struct{})
-	for _, class := range append([]string{node.Operator}, partOperatorClasses(node)...) {
-		if class == "" {
-			continue
-		}
-		if _, repeated := seen[class]; repeated {
-			continue
-		}
-		seen[class] = struct{}{}
-		r.sink.RecordLostProperty(
-			renderdiag.IndexKind, node.Name, renderdiag.OperatorClassProperty, class)
-	}
-}
-
-// partOperatorClasses returns the class each declared part carries.
-func partOperatorClasses(node *ast.IndexNode) []string {
-	parts := node.EffectiveParts()
-	classes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		classes = append(classes, part.Operator)
-	}
-	return classes
 }
 
 // renderObjectComment names a comment statement this dialect has no spelling
