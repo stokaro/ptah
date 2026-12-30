@@ -409,6 +409,7 @@ writes Atlas-style migration files. It:
 Ptah ships native linting, SARIF, inline suppression, severity config, and `ptah-compat migrate lint`. The compatibility verb:
 
 - lints `atlas` directories by default, and `golang-migrate`, `goose`, `flyway`, `liquibase` and `dbmate` directories through `--dir-format`;
+- compares a local directory with `--base file://published` or a registry reference such as `--base atlas://app` outside strict mode. Native `ptah migrations lint --base` accepts a path, OCI artifact or object storage. Both check that published SQL files still exist with identical bytes and lint additions only. An unreadable baseline fails. Use `--base` alone, without Git or latest selectors.
 - selects the linted changeset from `--latest`, `--git-base`, `--git-dir` and matching `atlas.hcl` defaults, including Atlas repeatable keys `R` and `<number>R`;
 - infers the lint dialect from `--dev-url` and treats a directly connectable dev database as a scratch database, cleaning it and replaying the migrations; a `docker://` dev URL replays them in a container the run starts and removes;
 - renders Atlas-style Go templates over `.Env`, `.Steps` and `.Files` from `--format`, `format.migrate.lint` and Atlas `lint { log = "…" }`. With no template, it reproduces measured Atlas wording, analyzer links, wrapping and suggested-fix layout for mapped diagnostics, and labels Ptah-only findings without fabricated Atlas links;

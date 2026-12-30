@@ -193,11 +193,13 @@ type Options struct {
 	AtlasEnv      string
 	DevURL        string
 	GitBase       string
-	GitDir        string
-	Disabled      []string
-	FailOn        string
-	Latest        uint
-	Positional    []string
+	// Published contains paths verified against --base. Nil disables this selector.
+	Published  map[string]bool
+	GitDir     string
+	Disabled   []string
+	FailOn     string
+	Latest     uint
+	Positional []string
 	// RevisionVersions maps converted execution-order keys to exact Atlas
 	// identities for replay diagnostics. Native callers leave it nil.
 	RevisionVersions map[int64]string
@@ -1186,6 +1188,9 @@ func lintVersions(
 	cfg projectconfig.Config,
 	fsys fs.FS,
 ) (lintVersionSelection, error) {
+	if opts.Published != nil {
+		return opts.unpublishedSelection(fsys)
+	}
 	atlasLatestZero := atlasExplicitLatestZero(opts)
 	projectSelectors := projectLintSelectorUse{
 		latest: !opts.Changed.GitBase,
