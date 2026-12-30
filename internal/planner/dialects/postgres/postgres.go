@@ -2114,9 +2114,6 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 // refuseUnplannedChanges validates the diff before any statements are planned.
 func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
-	if err := p.refuseForeignDialectChanges(diff); err != nil {
-		return err
-	}
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
 	}
@@ -2151,6 +2148,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	}
 	// CREATE OR REPLACE activates a disabled trigger. Do not change its
 	// firing behavior as a side effect of changing the declared events.
+	if err := p.refuseForeignDialectChanges(diff); err != nil {
+		return err
+	}
 	for _, trigger := range diff.TriggersModified {
 		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus && !trigger.StatusOnly() {
 			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
