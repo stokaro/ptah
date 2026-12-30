@@ -162,10 +162,8 @@ type Context struct {
 	Capabilities capability.Capabilities
 	// Schema is what names in the statement are resolved against, nil when the
 	// run supplied none.
-	Schema *schemamodel.Database
-	// fileTables are the tables this same file declares, which is where an
-	// index usually finds its table without any schema being supplied at all.
-	fileTables map[string]map[string]bool
+	Schema     *schemamodel.Database
+	fileTables fileDeclarations
 	statement  sourceStatement
 	// bodies are the owner's readings of the routine bodies the file
 	// defines, by the node that defines each.
@@ -238,7 +236,7 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 		findings = append(findings, *misread)
 	}
 	var unanalyzedKinds []string
-	fileTables := declaredTablesIn(source, opts, caps)
+	fileTables := declaredTablesIn(items, opts.Dialect)
 	nameFindings, namesJudged := storedNameFindings(source, items, opts)
 	for i, item := range items {
 		if item.findings != nil {
@@ -537,7 +535,7 @@ func routineBodyOf(node ast.Node) (routineext.Body, bool) {
 func lintParsedStatement(
 	source Source,
 	item sourceItem,
-	fileTables map[string]map[string]bool,
+	fileTables fileDeclarations,
 	bodies map[ast.Node]routineext.Reading,
 	namesJudged map[ast.Node]bool,
 	opts Options,
@@ -809,7 +807,7 @@ func (tablePrimaryKeyRule) CheckStatement(ctx Context, stmt ast.Node) []Finding 
 	if !ok {
 		return nil
 	}
-	if table.SelectBody != "" || createTableHasPrimaryKey(table) {
+	if table.SelectBody != "" || createTableHasPrimaryKey(table) || ctx.fileTables.keyAdded[table] {
 		return nil
 	}
 	// A table a facet defines has no key list of its own to read: a partition holds

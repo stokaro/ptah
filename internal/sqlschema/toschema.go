@@ -1209,6 +1209,9 @@ func appendAlterTable(
 		if err := applyAlterOperation(database, base, target, op, sourcePlatform); err != nil {
 			return err
 		}
+		if err := target.positionColumn(op); err != nil {
+			return err
+		}
 		// A primary key an operation added may have come from a table in
 		// base; the lookup is repeated so the next operation sees it.
 		if _, dropped := op.(*ast.DropColumnOperation); dropped {

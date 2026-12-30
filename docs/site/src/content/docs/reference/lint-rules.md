@@ -256,7 +256,11 @@ compatibility retains the `MF104` warning.
 For `correctness/index-on-undeclared-column`, SQL lint resolves the table
 name with the dialect's quoting and default schema rules. A partition or
 `CREATE TABLE AS SELECT` without a complete declared column list cannot
-establish that a column is missing.
+establish that a column is missing. The file contributes the columns
+declared up to each index, including additions, drops and renames.
+An unreadable `ALTER TABLE` makes that table's columns unknown.
+`design/no-primary-key` counts keys added later in the file, as in a
+PostgreSQL dump.
 
 The immutable routine check distinguishes calls such as `now()` from
 a field named `now` or a cast to `uuid`. SQL keywords such as `CURRENT_DATE`

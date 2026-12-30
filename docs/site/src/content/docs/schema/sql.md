@@ -505,7 +505,7 @@ These operations are read:
   declaration gave the constraint or, for a column's own `UNIQUE`, the name
   the server gives it. `RENAME CONSTRAINT` also reads a column's named
   `NOT NULL`; use `ALTER COLUMN ... DROP NOT NULL` to remove it;
-- the MySQL family's `MODIFY [COLUMN]`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
+- the MySQL family's `MODIFY [COLUMN]`, `CHANGE [COLUMN]`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
   `DROP CHECK`, `DROP INDEX` and `RENAME INDEX`, and SQL Server's
   `ALTER COLUMN` with a new definition.
 
@@ -513,6 +513,12 @@ On PostgreSQL, a plan that adds a column with its own primary key writes the
 column's `NOT NULL` and the `ADD PRIMARY KEY` as separate clauses of one
 `ALTER TABLE` statement. An explicit name on the column's `NOT NULL` stays
 with that column.
+
+On MySQL and MariaDB, `ADD`, `MODIFY` and `CHANGE` can place a column
+`FIRST` or `AFTER` another column. `CHANGE a b bigint` renames `a` to
+`b` and replaces its definition. `ALGORITHM` and `LOCK` on `ALTER TABLE`,
+`CREATE INDEX` and `DROP INDEX` describe how to run the operation and
+do not change the declared schema.
 
 `MODIFY` keeps the column's keys, as the server does. `UNIQUE` in it adds a
 key, so on a column with its own key it adds a second one, such as `x_2`

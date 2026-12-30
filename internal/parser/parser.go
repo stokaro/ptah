@@ -3812,6 +3812,9 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 		}
 
 		keyword := strings.ToUpper(p.current.Value)
+		if table == nil && p.target.grammar.Keys.Options && (keyword == "FIRST" || keyword == "AFTER") {
+			break
+		}
 		if p.isColumnAttribute(keyword) {
 			if err := p.parseColumnAttribute(columnClauseKind(last, lastCheck), &enforced); err != nil {
 				return err
@@ -8365,6 +8368,11 @@ func (p *Parser) parseDropIndex() (*ast.DropIndexNode, error) {
 	if err != nil {
 		return nil, err
 	}
+	if table != "" {
+		if err := p.onlineIndexOptions(); err != nil {
+			return nil, err
+		}
+	}
 
 	p.skipWhitespace()
 	if p.current.MatchOperatorValue(",") {
@@ -8476,6 +8484,14 @@ func (p *Parser) parseAlterOperation(table string) ([]ast.AlterOperation, error)
 	}
 
 	operation := strings.ToUpper(p.current.Value)
+	if p.target.grammar.Keys.Options {
+		switch operation {
+		case "ALGORITHM", "LOCK":
+			return nil, p.onlineOption()
+		case "CHANGE":
+			return p.parseChangeColumn()
+		}
+	}
 	switch operation {
 	case "ADD":
 		return p.parseAddOperation()
@@ -8767,7 +8783,11 @@ func (p *Parser) parseAddOperation() ([]ast.AlterOperation, error) {
 		return nil, err
 	}
 
-	return []ast.AlterOperation{&ast.AddColumnOperation{Column: column, IfNotExists: ifNotExists}}, nil
+	position, err := p.columnPosition()
+	if err != nil {
+		return nil, err
+	}
+	return []ast.AlterOperation{&ast.AddColumnOperation{Column: column, IfNotExists: ifNotExists, Position: position}}, nil
 }
 
 // takesAddList reports whether the dialect reads ADD (element, ...)
@@ -9225,13 +9245,21 @@ func (p *Parser) parseModifyOperation() (*ast.ModifyColumnOperation, error) {
 		p.advance()
 		p.skipWhitespace()
 	}
+	return p.modifiedDefinition()
+}
+
+func (p *Parser) modifiedDefinition() (*ast.ModifyColumnOperation, error) {
 	p.modifyColumn = true
 	column, err := p.parseColumnDefinition(nil)
 	p.modifyColumn = false
 	if err != nil {
 		return nil, err
 	}
-	return &ast.ModifyColumnOperation{Column: column}, nil
+	position, err := p.columnPosition()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.ModifyColumnOperation{Column: column, Position: position}, nil
 }
 
 // refuseModify refuses ALTER TABLE ... MODIFY where the dialect's MODIFY is
@@ -9538,6 +9566,9 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		return nil, err
 	}
 	indexType = cmp.Or(p.indexAccessMethod, indexType)
+	if err := p.onlineIndexOptions(); err != nil {
+		return nil, err
+	}
 	p.skipWhitespace()
 	includeColumns, err := p.parseCreateIndexIncludeColumns()
 	if err != nil {

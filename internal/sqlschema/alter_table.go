@@ -1345,3 +1345,46 @@ func (t alterTarget) renameNamedConstraint(from, to string) bool {
 	}
 	return false
 }
+
+// Shift only the target's field slots. A schema directory can keep columns
+// of one table in both the current document and the earlier declarations.
+func (t alterTarget) positionColumn(op ast.AlterOperation) error {
+	var position ast.ColumnPosition
+	var column *ast.ColumnNode
+	switch change := op.(type) {
+	case *ast.AddColumnOperation:
+		position, column = change.Position, change.Column
+	case *ast.ModifyColumnOperation:
+		position, column = change.Position, change.Column
+	}
+	if column == nil || position == (ast.ColumnPosition{}) {
+		return nil
+	}
+	fields := t.fields()
+	source := slices.Index(fields, t.field(column.Name))
+	if source < 0 {
+		return fmt.Errorf("cannot position unknown column %s on %s", column.Name, t.written)
+	}
+	dest := 0
+	if !position.First {
+		after := slices.Index(fields, t.field(position.After))
+		if after < 0 || after == source {
+			return fmt.Errorf("cannot place %s after %s on %s", column.Name, position.After, t.written)
+		}
+		dest = after
+		if source > after {
+			dest++
+		}
+	}
+	value := *fields[source]
+	for source < dest {
+		*fields[source] = *fields[source+1]
+		source++
+	}
+	for source > dest {
+		*fields[source] = *fields[source-1]
+		source--
+	}
+	*fields[dest] = value
+	return nil
+}
