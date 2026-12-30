@@ -3145,6 +3145,8 @@ func (n *AlterTableForceRLSNode) Accept(visitor Visitor) error { return visitor.
 type CreateRoleNode struct {
 	// BypassRLS allows this role to bypass row security policies.
 	BypassRLS bool `json:"bypass_rls,omitempty"`
+	// BypassRLSStated distinguishes explicit NOBYPASSRLS from an omitted option.
+	BypassRLSStated bool `json:"bypass_rls_stated,omitempty"`
 	// ConnectionLimit bounds concurrent sessions. Minus one removes the limit.
 	ConnectionLimit *int64 `json:"conn_limit,omitempty"`
 	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.

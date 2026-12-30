@@ -1552,6 +1552,7 @@ func FromRole(role schemamodel.Role) *ast.CreateRoleNode {
 	roleNode.LoginName = role.LoginName
 	roleNode.Facets = role.Facets
 	roleNode.BypassRLS = role.BypassRLS
+	roleNode.BypassRLSStated = role.BypassRLSStated
 	roleNode.ConnectionLimit = role.ConnectionLimit
 	roleNode.ValidUntil = role.ValidUntil
 

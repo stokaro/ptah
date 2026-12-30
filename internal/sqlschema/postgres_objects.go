@@ -71,6 +71,7 @@ func toRole(node *ast.CreateRoleNode, sourcePlatform string) schemamodel.Role {
 		Inherit:         node.Inherit,
 		Replication:     node.Replication,
 		BypassRLS:       node.BypassRLS,
+		BypassRLSStated: node.BypassRLSStated,
 		ConnectionLimit: node.ConnectionLimit,
 		ValidUntil:      node.ValidUntil,
 

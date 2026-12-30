@@ -1066,6 +1066,7 @@ func toDBRoles(roles []schemamodel.Role) []catalog.Role {
 			Inherit:         role.Inherit,
 			Replication:     role.Replication,
 			BypassRLS:       role.BypassRLS,
+			BypassRLSStated: role.BypassRLSStated,
 			ConnectionLimit: role.ConnectionLimit,
 			ValidUntil:      role.ValidUntil,
 
