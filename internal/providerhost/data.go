@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -261,19 +262,24 @@ func (s *session) ReadTableRows(ctx context.Context, schema, table string, colum
 	}
 	request := &protocol.ReadRowsRequest{SessionId: s.remote.GetId(), Table: tableReference(schema, table),
 		Columns: slices.Clone(columns), KeyColumns: slices.Clone(keys), MaxRows: provider.MaxRowsPerPage}
+	return readTablePages(ctx, request, s.target.host.client.ReadRows)
+}
+
+func readTablePages(ctx context.Context, request *protocol.ReadRowsRequest, next func(context.Context, *protocol.ReadRowsRequest) (*protocol.RowPage, error)) ([]map[string]any, error) {
 	var rows []map[string]any
+	var progress providerpage.Progress
 	for {
-		page, err := s.target.host.client.ReadRows(ctx, request)
+		page, err := next(ctx, request)
 		if err != nil {
 			return nil, err
 		}
 		if !page.GetExists() {
-			return nil, fmt.Errorf("the provider reports that table %q does not exist", table)
+			return nil, fmt.Errorf("the provider reports that table %q does not exist", request.GetTable().GetName())
 		}
-		if !page.GetComplete() && (len(page.GetRows()) == 0 || page.GetNextPageToken() == request.GetPageToken()) {
-			return nil, fmt.Errorf("%w: unfinished row page must contain rows and advance its token", provider.ErrProtocol)
+		if err := progress.Check("row", page.GetComplete(), len(page.GetRows()), page.GetNextPageToken()); err != nil {
+			return nil, err
 		}
-		read, err := hostRows(page.GetRows(), columns)
+		read, err := hostRows(page.GetRows(), request.GetColumns())
 		if err != nil {
 			return nil, err
 		}

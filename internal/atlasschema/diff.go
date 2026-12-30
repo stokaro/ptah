@@ -1016,27 +1016,27 @@ func sourceDatabaseURL(devURL string, sets ...atlassource.Set) string {
 	return devURL
 }
 
-func (o DiffOptions) comparison() schemacompare.Options {
+func (opts DiffOptions) comparison() schemacompare.Options {
 	return schemacompare.Options{
-		DevSource:              o.devURLSource().String(),
-		Runtime:                o.Runtime,
-		ChangeComments:         o.ChangeComments,
-		Shape:                  o.Shape,
-		DevURL:                 o.DevURL,
-		Exclude:                o.Exclude,
-		ExcludeSources:         o.ExcludeSources,
-		HistoryTables:          o.HistoryTables,
-		RefuseUnmatchedExclude: o.RefuseUnmatchedExclude,
-		Schemas:                o.Schemas,
-		Include:                o.Include,
-		IncludeSource:          o.IncludeSource,
-		Policy:                 o.Policy,
-		ShowRefusedChanges:     o.ShowRefusedChanges,
-		Diagnostics:            o.Diagnostics,
-		ReportDenies:           o.ReportDenies,
-		NoteOneSchemaReads:     o.NoteOneSchemaReads,
-		ServerVersionFlag:      o.ServerVersionFlag,
-		OmitNullBackfill:       o.OmitNullBackfill,
-		ToReplaysMigrations:    o.ToReplaysMigrations,
+		DevSource:              opts.devURLSource().String(),
+		Runtime:                opts.Runtime,
+		ChangeComments:         opts.ChangeComments,
+		Shape:                  opts.Shape,
+		DevURL:                 opts.DevURL,
+		Exclude:                opts.Exclude,
+		ExcludeSources:         opts.ExcludeSources,
+		HistoryTables:          opts.HistoryTables,
+		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
+		Schemas:                opts.Schemas,
+		Include:                opts.Include,
+		IncludeSource:          opts.IncludeSource,
+		Policy:                 opts.Policy,
+		ShowRefusedChanges:     opts.ShowRefusedChanges,
+		Diagnostics:            opts.Diagnostics,
+		ReportDenies:           opts.ReportDenies,
+		NoteOneSchemaReads:     opts.NoteOneSchemaReads,
+		ServerVersionFlag:      opts.ServerVersionFlag,
+		OmitNullBackfill:       opts.OmitNullBackfill,
+		ToReplaysMigrations:    opts.ToReplaysMigrations,
 	}
 }

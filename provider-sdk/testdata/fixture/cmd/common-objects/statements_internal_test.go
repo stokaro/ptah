@@ -8,9 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	qt "github.com/frankban/quicktest"
-
 	"example.com/ptah-fixture-provider/backend"
+	qt "github.com/frankban/quicktest"
 )
 
 func TestFixtureRequiresOneStatement(t *testing.T) {

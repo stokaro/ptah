@@ -92,8 +92,8 @@ func indexCheckTables(current *catalog.Database, semantics identifier.Semantics)
 	return held
 }
 
-func (tables checkTables) observed(held catalog.Constraint, semantics identifier.Semantics) (*protocol.ObservedTable, error) {
-	entry := tables[semantics.QualifiedTableIdentityKey(held.QualifiedTableName())]
+func (idx checkTables) observed(held catalog.Constraint, semantics identifier.Semantics) (*protocol.ObservedTable, error) {
+	entry := idx[semantics.QualifiedTableIdentityKey(held.QualifiedTableName())]
 	if entry == nil {
 		return nil, fmt.Errorf("provider CHECK comparison names table %s, which the held database does not hold", held.QualifiedTableName())
 	}

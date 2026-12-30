@@ -330,25 +330,6 @@ func Compare(
 	sides DevServerSides,
 	opts Options,
 ) (Result, error) {
-	// A side read from the dev database holds that database's own
-	// extensions and publications, which neither source declared,
-	// and the starting point a docker block gave it.
-	fromState, toState = fromState.WithoutEnvironment(toState.Holds()),
-		toState.WithoutEnvironment(fromState.Holds())
-	originalFrom := fromState
-	var err error
-	fromState, err = fromState.WithoutStartingPoint(ctx, toState, dialect, opts.Runtime)
-	if err != nil {
-		return Result{}, err
-	}
-	toState, err = toState.WithoutStartingPoint(ctx, originalFrom, dialect, opts.Runtime)
-	if err != nil {
-		return Result{}, err
-	}
-	fromState, toState, err = moveToFromContext(ctx, opts.Runtime, dialect, fromState, toState)
-	if err != nil {
-		return Result{}, err
-	}
 	opts.Policy = opts.Policy.ForDialect(dialect)
 	prepared, err := preparedDiffSides(ctx, conn, fromState, toState, dialect, sides, opts)
 	if err != nil {
@@ -1180,7 +1161,26 @@ func preparedDiffSides(
 	sides DevServerSides,
 	opts Options,
 ) (diffSides, error) {
-	from, to, err := scopedDiffSides(ctx, conn, opts.Runtime, from, to, dialect, sides, opts.DevSource, opts.DevURL)
+	// A side read from the dev database holds that database's own
+	// extensions and publications, which neither source declared,
+	// and the starting point a docker block gave it.
+	from, to = from.WithoutEnvironment(to.Holds()),
+		to.WithoutEnvironment(from.Holds())
+	originalFrom := from
+	var err error
+	from, err = from.WithoutStartingPoint(ctx, to, dialect, opts.Runtime)
+	if err != nil {
+		return diffSides{}, err
+	}
+	to, err = to.WithoutStartingPoint(ctx, originalFrom, dialect, opts.Runtime)
+	if err != nil {
+		return diffSides{}, err
+	}
+	from, to, err = moveToFromContext(ctx, opts.Runtime, dialect, from, to)
+	if err != nil {
+		return diffSides{}, err
+	}
+	from, to, err = scopedDiffSides(ctx, conn, opts.Runtime, from, to, dialect, sides, opts.DevSource, opts.DevURL)
 	if err != nil {
 		return diffSides{}, err
 	}
