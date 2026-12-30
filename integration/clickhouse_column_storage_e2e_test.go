@@ -4,7 +4,6 @@ package integration_test
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -82,18 +81,7 @@ func TestApplyClickHouseColumnStorageE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.server, func(t *testing.T) {
 			c := qt.New(t)
-			database := createdDevDialectDatabase(c, test.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			file := filepath.Join(c.TempDir(), "schema.sql")
-			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve", "--allow-value-rounding"}
-			apply := func(schema string) [2]string {
-				c.Helper()
-				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
-				applied := runPtahIn(c, args...)
-				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-				again := runPtahIn(c, args...)
-				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
-				return [2]string{applied.Stdout, again.Stdout}
-			}
+			database, apply := clickHouseApplyTwice(c, test.url, "--allow-value-rounding")
 
 			created := apply(clickHouseColumnStorageSchema)
 			conn := connectDevDialect(c, database)

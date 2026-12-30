@@ -141,6 +141,46 @@ func TestCompatMigrateDiffColumnTypeE2E_TheTypeChangesBothWays(t *testing.T) {
 			name: "unsigned on MariaDB", engine: columnTypeMariaDB, before: "int", after: "int unsigned",
 			wantBefore: "int(11)", wantAfter: "int(10) unsigned",
 		},
+		{
+			name: "a timestamp", engine: columnTypePostgres, before: "timestamp(3)", after: "timestamp(5)",
+			wantBefore: "timestamp(3) without time zone", wantAfter: "timestamp(5) without time zone",
+		},
+		{
+			name: "a timestamp to the default", engine: columnTypePostgres, before: "timestamp(3)", after: "timestamp",
+			wantBefore: "timestamp(3) without time zone", wantAfter: "timestamp without time zone",
+		},
+		{
+			name: "a zoned timestamp", engine: columnTypePostgres, before: "timestamptz", after: "timestamptz(0)",
+			wantBefore: "timestamp with time zone", wantAfter: "timestamp(0) with time zone",
+		},
+		{
+			name: "a time", engine: columnTypePostgres, before: "time(3)", after: "time(5)",
+			wantBefore: "time(3) without time zone", wantAfter: "time(5) without time zone",
+		},
+		{
+			name: "a zoned time", engine: columnTypePostgres, before: "timetz(3)", after: "timetz",
+			wantBefore: "time(3) with time zone", wantAfter: "time with time zone",
+		},
+		{
+			name: "an interval", engine: columnTypePostgres, before: "interval", after: "interval(3)",
+			wantBefore: "interval", wantAfter: "interval(3)",
+		},
+		{
+			name: "an array", engine: columnTypePostgres, before: "timestamp(3)[]", after: "timestamp(5)[]",
+			wantBefore: "timestamp(3) without time zone[]", wantAfter: "timestamp(5) without time zone[]",
+		},
+		{
+			name: "a timestamp on MySQL", engine: columnTypeMySQL, before: "timestamp(3) NULL", after: "timestamp(6) NULL",
+			wantBefore: "timestamp(3)", wantAfter: "timestamp(6)",
+		},
+		{
+			name: "a time on MySQL", engine: columnTypeMySQL, before: "time", after: "time(3)",
+			wantBefore: "time", wantAfter: "time(3)",
+		},
+		{
+			name: "a timestamp on MariaDB", engine: columnTypeMariaDB, before: "timestamp(3) NULL", after: "timestamp(6) NULL",
+			wantBefore: "timestamp(3)", wantAfter: "timestamp(6)",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

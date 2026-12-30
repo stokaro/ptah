@@ -374,19 +374,7 @@ func TestSchemaPlanE2E_OneTypeInTwoSpellingsPlansNothing(t *testing.T) {
 	for _, engine := range engines {
 		t.Run(engine.name, func(t *testing.T) {
 			conn, address := temporalScratch(qt.New(t), engine.engine)
-			for _, pair := range engine.pairs {
-				t.Run(pair[0]+" as "+pair[1], func(t *testing.T) {
-					c := qt.New(t)
-					_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
-					c.Assert(err, qt.IsNil)
-					_, err = conn.ExecContext(c.Context(), fmt.Sprintf(engine.engine.table, pair[0]))
-					c.Assert(err, qt.IsNil)
-
-					plan := planOf(c, address, schemaFile(c, fmt.Sprintf(engine.engine.table, pair[1])))
-
-					c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v", plan.Plan.Statements))
-				})
-			}
+			checkTypeSpellings(qt.New(t), conn, address, engine.engine.table, engine.pairs)
 		})
 	}
 }
@@ -625,4 +613,23 @@ func highestSeverity(statements []plannedStatement) string {
 	default:
 		return "safe"
 	}
+}
+
+// Each pair owns a table so serial and identity columns remain independent.
+// A failed plan names the table, and the assertion maps it to both spellings.
+func checkTypeSpellings(c *qt.C, conn *dbschema.DatabaseConnection, address, table string, pairs [][2]string) {
+	c.Helper()
+	var schema, labels strings.Builder
+	for i, pair := range pairs {
+		name := fmt.Sprintf("t%d", i+1)
+		pattern := strings.Replace(table, "CREATE TABLE t ", "CREATE TABLE "+name+" ", 1)
+		c.Assert(pattern, qt.Not(qt.Equals), table)
+		_, err := conn.ExecContext(c.Context(), fmt.Sprintf(pattern, pair[0]))
+		c.Assert(err, qt.IsNil, qt.Commentf("%s: %q as %q", name, pair[0], pair[1]))
+		schema.WriteString(fmt.Sprintf(pattern, pair[1]) + ";\n")
+		fmt.Fprintf(&labels, "%s: %q as %q\n", name, pair[0], pair[1])
+	}
+	plan := planOf(c, address, schemaFile(c, schema.String()))
+	c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v\n%s", plan.Plan.Statements, labels.String()))
+	c.Assert(plan.Plan.Statements, qt.HasLen, 0, qt.Commentf("%s", labels.String()))
 }

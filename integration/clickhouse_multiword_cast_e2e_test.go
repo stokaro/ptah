@@ -3,8 +3,6 @@
 package integration_test
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -74,26 +72,16 @@ func TestApplyConvergesOnAClickHouseMultiWordCastE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.server, func(t *testing.T) {
 			c := qt.New(t)
-			database := createdDevDialectDatabase(c, test.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			file := filepath.Join(c.TempDir(), "schema.sql")
-			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}
-			apply := func(schema string) [2]string {
-				c.Helper()
-				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
-				applied := runPtahIn(c, args...)
-				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-				again := runPtahIn(c, args...)
-				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
-				return [2]string{applied.Stdout, again.Stdout}
-			}
+			database, apply := clickHouseApplyTwice(c, test.url)
 
 			created := apply(clickHouseMultiWordCastSchema)
 			createdRead := catalogReadBack(c, database, multiWordCastReads)
 			changed := apply(clickHouseMultiWordCastSchemaChanged)
+			changedRead := catalogReadBack(c, database, multiWordCastReads)
 
 			synced := "Schema is synced, no changes to be made.\n"
 			c.Assert(created[1], qt.Equals, synced)
-			c.Assert(createdRead, qt.DeepEquals, [][]string{
+			want := [][]string{
 				{
 					"p CAST((e, e), 'Tuple(x DOUBLE PRECISION, y INT UNSIGNED)')",
 					test.wantS,
@@ -102,7 +90,10 @@ func TestApplyConvergesOnAClickHouseMultiWordCastE2E(t *testing.T) {
 					"w CAST(e, 'DOUBLE PRECISION')",
 				},
 				{"CAST(e, 'INT UNSIGNED') | id, CAST(e, 'DOUBLE PRECISION')"},
-			})
+			}
+			c.Assert(createdRead, qt.DeepEquals, want)
+			want[0][4] = "w CAST(e, 'INT UNSIGNED')"
+			c.Assert(changedRead, qt.DeepEquals, want)
 			c.Assert(changed[0], qt.Contains, "MODIFY COLUMN `w`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`v`")
 			c.Assert(changed[0], qt.Not(qt.Contains), "`p`")
