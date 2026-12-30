@@ -15,14 +15,14 @@ import (
 
 // ValidateBase keeps explicit empty selectors and ambiguous requests out of
 // both adapters before they fetch a directory or connect to a dev database.
-func ValidateBase(base string, set, latest, git bool) error {
-	if !set {
+func ValidateBase(base string, changed ChangedOptions) error {
+	if !changed.Base {
 		return nil
 	}
 	if strings.TrimSpace(base) == "" {
 		return errors.New("--base requires a published migration directory")
 	}
-	if latest || git {
+	if changed.Latest || changed.GitBase || changed.GitDir {
 		return errors.New("--base, --latest and --git-base are mutually exclusive")
 	}
 	return nil

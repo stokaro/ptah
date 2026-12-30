@@ -46,6 +46,9 @@ func parseIterator(block *hclsyntax.Block, bindings map[string]cty.Value) (*Iter
 		}
 	}
 
+	return parseKeyset(found, bindings)
+}
+func parseKeyset(found *hclsyntax.Block, bindings map[string]cty.Value) (*Iterator, error) {
 	iterator := &Iterator{Range: found.DefRange()}
 	var initBlock, nextBlock *hclsyntax.Block
 	for _, nested := range found.Body.Blocks {

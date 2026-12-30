@@ -214,7 +214,7 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
 	}
-	if err := migrationlintreport.ValidateBase(opts.base, cmd.Flags().Changed("base"), cmd.Flags().Changed(latestFlag), cmd.Flags().Changed(gitBaseFlag) || cmd.Flags().Changed(gitDirFlag)); err != nil {
+	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"), GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir")}); err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
 	}
 	requested := reportOptions(cmd, opts)

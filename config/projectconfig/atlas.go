@@ -4022,7 +4022,9 @@ func atlasFileFunc(fsys fs.FS) function.Function {
 	})
 }
 
-func atlasFilesetFunc(fsys fs.FS, recursive bool) function.Function {
+type recursiveGlob bool
+
+func atlasFilesetFunc(fsys fs.FS, recursive recursiveGlob) function.Function {
 	return function.New(&function.Spec{
 		Params: []function.Parameter{
 			{
@@ -4041,11 +4043,11 @@ func atlasFilesetFunc(fsys fs.FS, recursive bool) function.Function {
 	})
 }
 
-func atlasFileset(fsys fs.FS, pattern string, recursive bool) ([]string, error) {
+func atlasFileset(fsys fs.FS, pattern string, recursive recursiveGlob) ([]string, error) {
 	if err := validateAtlasLocalPathValue(pattern); err != nil {
 		return nil, err
 	}
-	if recursive && strings.Contains(pattern, "**") {
+	if bool(recursive) && strings.Contains(pattern, "**") {
 		return atlasRecursiveFileset(fsys, pattern)
 	}
 	localPattern, err := atlasLocalFSPath(pattern)

@@ -12,15 +12,15 @@ import (
 )
 
 // Resolve on a copy so a second virtual directory does not displace --dir.
-func (project atlasProject) publishedLintFiles(cmd *cobra.Command, ref string, current atlasDirCapture, sources map[int64]atlaslint.MigrateLintSource) (map[string]bool, error) {
+func (p atlasProject) publishedLintFiles(cmd *cobra.Command, ref string, current atlasDirCapture, sources map[int64]atlaslint.MigrateLintSource) (map[string]bool, error) {
 	if err := atlasargs.RequireDirScheme(ref); err != nil {
 		return nil, err
 	}
-	dir, err := project.resolveMigrationDirFlag(cmd.Context(), ref)
+	dir, err := p.resolveMigrationDirFlag(cmd.Context(), ref)
 	if err != nil {
 		return nil, err
 	}
-	source, err := project.captureLocal(dir)
+	source, err := p.captureLocal(dir)
 	if err != nil {
 		return nil, err
 	}

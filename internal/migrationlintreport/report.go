@@ -256,6 +256,7 @@ type Options struct {
 // command packages preserve their flag precedence without making report
 // construction depend on Cobra.
 type ChangedOptions struct {
+	Base          bool
 	Dir           bool
 	DirFormat     bool
 	Dialect       bool
@@ -687,7 +688,7 @@ func lintDirectory(
 	observed := newChangeObserver(opts, dialect)
 	lintOptions.Observed = observed.observed()
 	if opts.DevURL != "" && lint.UsesDatabaseChanges(lintOptions.RuleConfigs) {
-		lintOptions.DatabaseChanges = map[string]lint.DatabaseChange{}
+		lintOptions.DatabaseChanges = make(map[string]lint.DatabaseChange)
 	}
 	analysis, err := lint.AnalyzeFS(ctx, opts.Runtime, fsys, lintOptions)
 	if err != nil {

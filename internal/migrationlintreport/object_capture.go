@@ -27,7 +27,7 @@ func newObjectCapture(analysis lint.Analysis, url string, changes map[string]lin
 	if changes == nil {
 		return nil
 	}
-	c := &objectCapture{changes: changes, paths: map[string]string{}}
+	c := &objectCapture{changes: changes, paths: make(map[string]string)}
 	if scope := schemaselection.FromURL(url).Scope; scope != "" {
 		c.schemas = []string{scope}
 	}

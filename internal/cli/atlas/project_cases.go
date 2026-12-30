@@ -50,22 +50,22 @@ func caseVariables(flags atlasProjectFlagValues, test projectconfig.AtlasTests) 
 }
 
 // Keep test variables separate from a schema source's own scoped variables.
-func (project *atlasVerbArgs) configuredTests(group string, tail []string) ([]string, error) {
-	test, found := project.project.TestCases[group]
+func (p *atlasVerbArgs) configuredTests(group string, tail []string) ([]string, error) {
+	test, found := p.project.TestCases[group]
 	if !found {
 		return tail, nil
 	}
 	if len(test.Variables) > 0 {
-		vars, err := caseVariables(project.projectFlags, test)
+		vars, err := caseVariables(p.projectFlags, test)
 		if err != nil {
 			return nil, err
 		}
-		project.context = testpaths.WithVars(project.context, vars)
+		p.context = testpaths.WithVars(p.context, vars)
 	}
 	if len(tail) != 0 {
 		return tail, nil
 	}
-	paths, err := projectPaths(project.projectFlags, test.Sources)
+	paths, err := projectPaths(p.projectFlags, test.Sources)
 	if err != nil {
 		return nil, err
 	}

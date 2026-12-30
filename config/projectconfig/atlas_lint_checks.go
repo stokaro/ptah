@@ -118,12 +118,12 @@ func (p atlasParser) lintStatement(block *hclsyntax.Block, cfg *Config) error {
 	return nil
 }
 
-func (p atlasParser) statementEntry(entry *hclsyntax.Block) (string, string, error) {
+func (p atlasParser) statementEntry(entry *hclsyntax.Block) (pattern string, message string, err error) {
 	if (entry.Type != "allow" && entry.Type != "deny") || len(entry.Labels) != 1 || len(entry.Body.Blocks) != 0 || entry.Body.Attributes["match"] == nil {
 		return "", "", unsupportedBlock(entry)
 	}
-	message := "statement denied by " + entry.Labels[0]
-	var pattern string
+	message = "statement denied by " + entry.Labels[0]
+
 	for _, name := range sortedAttributeNames(entry.Body.Attributes) {
 		attr := entry.Body.Attributes[name]
 		value, err := p.stringAttr(name, attr)
