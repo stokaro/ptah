@@ -46,6 +46,49 @@ func TestRoundTrip_EveryRecordedLossIsStillMeasured(t *testing.T) {
 		qt.Commentf("recorded losses the round trip no longer has; remove them:\n%s", strings.Join(stale, "\n")))
 }
 
+// TestRoundTrip_SQLServerModeChangesAreRefused checks that every
+// mode and catalog exemption still produces a migration refusal. Losing
+// these fields in conversion would also yield no plan.
+func TestRoundTrip_SQLServerModeChangesAreRefused(t *testing.T) {
+	c := qt.New(t)
+	var checked []string
+	for _, reach := range sqlServerModeChecks() {
+		c.Assert(reach.Lost, qt.Equals, "refused", qt.Commentf("%s %s", reach.Field, reach.Direction))
+		c.Assert(reach.Refusal, qt.Matches, ".*requires (a rebuild|an explicit migration)", qt.Commentf("%s %s", reach.Field, reach.Direction))
+		checked = append(checked, reachKey(reach.Field, reach.Dialect, reach.Direction))
+	}
+	slices.Sort(checked)
+	c.Assert(checked, qt.DeepEquals, sqlServerModeRequirements())
+}
+
+func sqlServerModeField(field string) bool {
+	return strings.HasPrefix(field, "schemaext.SystemPeriod.") ||
+		strings.HasPrefix(field, "schemaext.TableMode.") || field == "schemamodel.Table.Mode" || field == "schemaext.FullTextCatalog.Default"
+}
+
+func sqlServerModeChecks() []schemacensus.Reach {
+	var checks []schemacensus.Reach
+	for _, reach := range measuredRoundTrip().Reach {
+		if reach.Dialect == "sqlserver" && sqlServerModeField(reach.Field) {
+			checks = append(checks, reach)
+		}
+	}
+	return checks
+}
+
+func sqlServerModeRequirements() []string {
+	var requirements []string
+	for _, field := range schemacensus.Fields() {
+		if sqlServerModeField(field) {
+			for _, direction := range schemacensus.RoundTripDirections() {
+				requirements = append(requirements, reachKey(field, "sqlserver", direction))
+			}
+		}
+	}
+	slices.Sort(requirements)
+	return requirements
+}
+
 // TestRoundTrip_EveryComparedFieldReachesThePlanExceptWhereRecorded is the
 // discrimination half: an empty plan proves nothing about a field both the
 // conversion and the comparison drop, so each compared field is changed on

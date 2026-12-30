@@ -139,6 +139,7 @@ const (
 		"changed clause undecided, naming the clause and both statements, rather than replacing the view and dropping its rows"
 	exemptViewTargetRequired = "a target names a table, and a view without TO carries no value of the kind: a cleared " +
 		"target is refused where it is rendered, which is the comparison reading it"
+	exemptSystemPeriod         = "SQL Server requires an explicit migration to change a system period, its history or its retention"
 	exemptYugabyteIndexStorage = "YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor " +
 		"and deduplicate_items are unrecognized, ybgin does not support fastupdate, and BRIN, which pages_per_range " +
 		"belongs to, is not supported"
@@ -224,6 +225,11 @@ func alternates() map[string][]any {
 		// text no statement may carry; another value of each setting is a
 		// change it can plan.
 		"pgrole.Setting.Value": {"'$user', app", "'45s'"},
+		// Trigger events and cast methods take a fixed vocabulary.
+		"pgobjects.Definition.Event":  {"ddl_command_start"},
+		"pgobjects.Definition.Method": {"BINARY"},
+		// Perturbing the two-word target type leaves an invalid SQL name.
+		"pgobjects.Definition.Target": {"uuid"},
 		// Constraint contexts reject unknown kinds. A different common kind
 		// lets the probe measure comparison rather than input validation.
 		"schemamodel.Constraint.Type": {"UNIQUE"},
@@ -405,6 +411,22 @@ var roundTripGaps = []Unreached{
 func RoundTripExemptions() []Unreached { return slices.Clone(roundTripExemptions) }
 
 var roundTripExemptions = []Unreached{
+	{Field: "schemaext.FullTextCatalog.Default", Dialects: []string{"sqlserver"}, Reason: "changing the default full-text catalog requires an explicit migration"},
+	{Field: "schemaext.SystemPeriod.End", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.HiddenEnd", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.HiddenStart", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.HistorySchema", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.HistoryTable", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.Retention", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.Start", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.Unit", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.SystemPeriod.Versioned", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemaext.TableMode.Graph", Dialects: []string{"sqlserver"}, Reason: "switching a table between ordinary, node and edge storage requires a rebuild"},
+	{Field: "schemaext.TableMode.MemoryOptimized", Dialects: []string{"sqlserver"}, Reason: "switching between memory-optimized and disk storage requires a rebuild"},
+	{Field: "schemaext.TableMode.Period", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
+	{Field: "schemamodel.Table.Mode", Dialects: []string{"sqlserver"}, Reason: "changing the storage mode or system period requires a rebuild or an explicit migration"},
+	{Field: "pgobjects.Definition.Class", Dialects: []string{"postgres"}, Reason: "the object class determines its required fields, so changing only the class leaves an invalid declaration"},
+	{Field: "schemamodel.Table.ProjectionsStated", Reason: "only an empty declaration distinguishes omission from removal, and the catalog records projections without the declaration's intent"},
 	{Field: "schemamodel.Grant.GrantOptionRevoked",
 		Dialects: []string{"cockroachdb", "mariadb", "mysql", "postgres", "sqlserver", "yugabytedb"}, Reason: exemptGrantOptionRevoked},
 	{Field: "pgtable.PartitionMember.Bound", Dialects: []string{"postgres", "yugabytedb"}, Reason: "a changed bound is compared once a connected server normalizes it; without one the owner leaves the change undecided"},

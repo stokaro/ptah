@@ -8,6 +8,23 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 )
 
+func dictionaryFixture() schemamodel.Database {
+	db := oneTable("T", schemamodel.Table{Name: "t", Schema: "app"},
+		schemamodel.Field{StructName: "T", Name: "n", Type: "String"})
+	db.Schemas = []schemamodel.Schema{{Name: "app"}}
+	db.Dictionaries = []schemaext.Dictionary{{
+		Schema: "app", Name: "names", Attributes: "id Int64, n String", Key: "id",
+		Source: "CLICKHOUSE(DB 'app' TABLE 't')", Layout: "HASHED()", Lifetime: "300",
+	}}
+	return db
+}
+
+func projectionFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t", ProjectionsStated: true,
+		Projections: []schemaext.TableProjection{{Name: "by_date", Definition: "(SELECT d, count() GROUP BY d)"}},
+	}, schemamodel.Field{StructName: "T", Name: "d", Type: "Date"})
+}
+
 func tableClickHouseSettingsFixture() schemamodel.Database {
 	settings := &chschema.DesiredTable{
 		Engine:      chschema.Setting{State: chschema.Explicit, Value: "ReplacingMergeTree(version)"},
