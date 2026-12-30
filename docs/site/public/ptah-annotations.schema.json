@@ -283,6 +283,70 @@
       ],
       "type": "object"
     },
+    "ptah.schema.collation": {
+      "additionalProperties": false,
+      "description": "Declares a PostgreSQL collation.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "deterministic": {
+              "description": "Use byte comparisons to break ties.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "lc_collate": {
+              "description": "Locale for sorting.",
+              "type": "string"
+            },
+            "lc_ctype": {
+              "description": "Locale for character classification.",
+              "type": "string"
+            },
+            "locale": {
+              "description": "Locale for sorting and character classification.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Collation name.",
+              "type": "string"
+            },
+            "provider": {
+              "description": "Collation provider. PostgreSQL supports libc, icu and builtin.",
+              "type": "string"
+            },
+            "rules": {
+              "description": "ICU collation rules.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Target schema/namespace.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:collation"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.columnfamily": {
       "additionalProperties": false,
       "description": "Directive owned by provider github.com/stokaro/ptah-ydb-plugin.",
@@ -3366,6 +3430,9 @@
     },
     {
       "$ref": "#/$defs/ptah.schema.data"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.collation"
     },
     {
       "$ref": "#/$defs/ptah.schema.continuousaggregate"
