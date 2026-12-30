@@ -53,6 +53,9 @@ the last `cache` value. Ptah refuses a repeated `mode`.
 
 ## What renders natively
 
+With `--server-version`, generated columns require SQLite 3.31 or later.
+Ptah reports `RETURNING` support from SQLite 3.35.
+
 The SQLite renderer and planner support:
 
 - `CREATE TABLE`, including the `STRICT` and `WITHOUT ROWID` table options,

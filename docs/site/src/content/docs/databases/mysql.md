@@ -30,6 +30,10 @@ SQL:
   string default even when the list also contains `'at_time'`.
 - MariaDB guards constraint and index drops with `IF EXISTS`; MySQL rejects
   that guard, so the `mysql` renderer strips it.
+- MySQL requires 8.0 for roles and 8.0.13 for expression defaults.
+  MariaDB requires 10.2 for expression defaults, 10.3 for sequences and
+  10.6 for `IGNORED` indexes. Older targets still accept literal defaults
+  and `CURRENT_TIMESTAMP` on temporal columns.
 - The `DROP CHECK` spelling exists only on MySQL 8.0.16+; MariaDB uses the
   generic `DROP CONSTRAINT` clause.
 - Portable foreign keys require InnoDB tables and compatible column types,

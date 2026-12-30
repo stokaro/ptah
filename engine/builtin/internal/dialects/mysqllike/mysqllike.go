@@ -141,6 +141,9 @@ func (r *Renderer) columnDefaultSQL(column *ast.ColumnNode) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", nil
 	}
+	if !r.caps.Has(capability.ExpressionDefaults) && !mysqlBareDefault(column.Type, value, r.caps) && !(r.dialect == platform.MariaDB && literal) {
+		return "", fmt.Errorf("%w: column %q requires expression_defaults (MySQL 8.0.13 or MariaDB 10.2 and later)", ptaherr.ErrUnsupportedFeature, column.Name)
+	}
 	if r.dialect != platform.MySQL {
 		if literal {
 			return value, nil
@@ -149,10 +152,6 @@ func (r *Renderer) columnDefaultSQL(column *ast.ColumnNode) (string, error) {
 	}
 	if mysqlBareDefault(column.Type, value, r.caps) {
 		return value, nil
-	}
-	if !r.caps.Has(capability.ExpressionDefaults) {
-		return "", fmt.Errorf("%w: MySQL column %q requires expression defaults (MySQL 8.0.13 or later)",
-			ptaherr.ErrUnsupportedFeature, column.Name)
 	}
 	if normalize.Expression(value) != strings.TrimSpace(value) {
 		return value, nil
@@ -2043,8 +2042,7 @@ func (r *Renderer) renderDropFunction(node *ast.DropFunctionNode) error {
 // and no diagnostic (stokaro/ptah#931 item 8).
 func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if !r.caps.Has(capability.Sequences) {
-		r.sequenceNotSupported("CREATE SEQUENCE", node.Name, node.Comment)
-		return nil
+		return r.sequenceNotSupported("CREATE SEQUENCE", node.Name, node.Comment)
 	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
@@ -2073,8 +2071,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 // between the two statements is the verb and the guard, not the options.
 func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 	if !r.caps.Has(capability.Sequences) {
-		r.sequenceNotSupported("ALTER SEQUENCE", node.Name, node.Comment)
-		return nil
+		return r.sequenceNotSupported("ALTER SEQUENCE", node.Name, node.Comment)
 	}
 	options := mariaDBSequenceOptions(
 		node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
@@ -2094,8 +2091,7 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 // renderDropSequence renders DROP SEQUENCE where the target has one.
 func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 	if !r.caps.Has(capability.Sequences) {
-		r.sequenceNotSupported("DROP SEQUENCE", node.Name, node.Comment)
-		return nil
+		return r.sequenceNotSupported("DROP SEQUENCE", node.Name, node.Comment)
 	}
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
@@ -2113,7 +2109,10 @@ func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 }
 
 // sequenceNotSupported names a sequence statement this target does not host.
-func (r *Renderer) sequenceNotSupported(statement, name, comment string) {
+func (r *Renderer) sequenceNotSupported(statement, name, comment string) error {
+	if r.dialect == platform.MariaDB {
+		return fmt.Errorf("%w: sequence %q requires MariaDB 10.3 or later", ptaherr.ErrUnsupportedFeature, name)
+	}
 	if comment != "" {
 		r.w.WriteLinef("-- %s %s not supported in %s: %s", statement, name, r.dialect, comment)
 	} else {
@@ -2125,6 +2124,7 @@ func (r *Renderer) sequenceNotSupported(statement, name, comment string) {
 		Kind:      sequenceKind,
 		Name:      name,
 	})
+	return nil
 }
 
 // sequenceKind is the object kind a skipped sequence statement is recorded as.

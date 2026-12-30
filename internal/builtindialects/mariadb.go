@@ -53,7 +53,10 @@ func mariaDB() descriptor.Dialect {
 				Floor:  "MariaDBLegacy",
 				Steps: []descriptor.VersionStep{
 					{Min: "10.2", Preset: "MariaDB102"},
-					{Min: "10.4", Preset: "MariaDB1011"},
+					{Min: "10.3", Preset: "MariaDB103"},
+					{Min: "10.4", Preset: "MariaDB104"},
+					{Min: "10.5.2", Preset: "MariaDB1052"},
+					{Min: "10.6", Preset: "MariaDB1011"},
 					{Min: "12.1", Preset: "MariaDB121"},
 				},
 				Attribution: "measured-lines",

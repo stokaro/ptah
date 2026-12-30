@@ -51,7 +51,9 @@ func sqlite() descriptor.Dialect {
 				Floor:  "SQLite324",
 				Steps: []descriptor.VersionStep{
 					{Min: "3.25", Preset: "SQLite325"},
-					{Min: "3.26", Preset: "SQLite352"},
+					{Min: "3.26", Preset: "SQLite326"},
+					{Min: "3.31", Preset: "SQLite331"},
+					{Min: "3.35", Preset: "SQLite352"},
 					{Min: "3.53", Preset: "SQLite3"},
 				},
 				Attribution: "through-newest",

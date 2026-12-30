@@ -19,6 +19,7 @@ import (
 func TestWorkloadEntities_PresetValues(t *testing.T) {
 	want := map[string]bool{
 		"MySQLLegacy":    false,
+		"MySQL80":        false,
 		"MySQL8013":      false,
 		"MySQL8016":      false,
 		"MySQL8019":      false,
@@ -28,6 +29,9 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"MySQL84":        false,
 		"MariaDBLegacy":  false,
 		"MariaDB102":     false,
+		"MariaDB103":     false,
+		"MariaDB104":     false,
+		"MariaDB1052":    false,
 		"MariaDB1011":    false,
 		"MariaDB121":     false,
 		"Postgres12":     false,
@@ -52,6 +56,8 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"YugabyteDB25":   false,
 		"SQLite324":      false,
 		"SQLite325":      false,
+		"SQLite326":      false,
+		"SQLite331":      false,
 		"SQLite352":      false,
 		"SQLite3":        false,
 		"SQLServer2022":  false,
