@@ -970,6 +970,9 @@ func resolveCheckExpressions(
 		if _, exists := held[key]; !exists && !serverNamed[exprkey.Table(semantics, constraint.Table)] {
 			continue
 		}
+		if stored := held[key]; stored != "" && strings.TrimSpace(constraint.CheckExpression) == stored {
+			continue
+		}
 		probes = append(probes, dbexprprobe.CheckExpressionProbe{
 			Key:        key,
 			Table:      live.name,

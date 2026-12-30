@@ -18,7 +18,7 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 	if r.dialect != platform.Postgres {
 		return nil
 	}
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		if err := r.readUnmodeledInSchema(ctx, database, schemaName); err != nil {
 			return err
 		}
@@ -133,16 +133,17 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 		JOIN pg_catalog.pg_namespace n ON n.oid = objects.namespace
 		WHERE n.nspname = $1
 		ORDER BY kind, name`
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		object := catalog.UnmodeledObject{Schema: r.outputSchema(schemaName), Reason: "Ptah does not compare this object kind"}
+		object := catalog.UnmodeledObject{Reason: "Ptah does not compare this object kind"}
 		if err := rows.Scan(&object.Kind, &object.Name, &object.Table); err != nil {
 			return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
 		}
+		object.Schema = r.outputSchema(rows.schema)
 		switch object.Kind {
 		case "function COST", "function ROWS":
 			object.Reason = "replacing this function resets this setting to the PostgreSQL default"

@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"slices"
 
@@ -52,13 +51,14 @@ func (r *Reader) readRoutineOwners(ctx context.Context, schema *catalog.Database
 		withheld bool
 	}
 	owners := make(map[routine]held, len(schema.Functions))
-	for _, schemaName := range r.schemasToRead() {
-		if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
-			found := routine{schema: r.outputSchema(schemaName)}
+	for _, schemaName := range r.catalogScopes() {
+		if err := r.eachRow(ctx, query, schemaName, func(rows *catalogRows) error {
+			var found routine
 			var owner held
 			if err := rows.Scan(&found.name, &found.arguments, &owner.owner, &owner.withheld); err != nil {
 				return err
 			}
+			found.schema = r.outputSchema(rows.schema)
 			owners[found] = owner
 			return nil
 		}, r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB, r.dialect == platform.YugabyteDB); err != nil {
@@ -111,7 +111,7 @@ func (r *Reader) readViewParts(ctx context.Context, schema *catalog.Database) er
 			})
 		}
 	}
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		if err := r.readViewColumns(ctx, schemaName, of); err != nil {
 			return err
 		}
@@ -159,13 +159,13 @@ func (r *Reader) readViewColumns(ctx context.Context, schemaName string, of map[
 		  AND NOT a.attisdropped
 		  AND (d.adbin IS NOT NULL OR col_description(c.oid, a.attnum::integer) IS NOT NULL)
 		ORDER BY c.relname, a.attnum`
-	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
+	if err := r.eachRow(ctx, query, schemaName, func(rows *catalogRows) error {
 		var name string
 		var column catalog.ViewColumn
 		if err := rows.Scan(&name, &column.Name, &column.Type, &column.Default, &column.Comment); err != nil {
 			return err
 		}
-		if view := of[viewID{schema: r.outputSchema(schemaName), name: name}]; view != nil {
+		if view := of[viewID{schema: r.outputSchema(rows.schema), name: name}]; view != nil {
 			view.Columns = append(view.Columns, column)
 		}
 		return nil
@@ -201,14 +201,14 @@ func (r *Reader) readViewRulesAndStatistics(ctx context.Context, schemaName stri
 		JOIN pg_namespace owner ON owner.oid = stats.stxnamespace
 		WHERE n.nspname = $1 AND c.relkind = 'm'
 		ORDER BY relation, kind, object_schema, name`
-	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
+	if err := r.eachRow(ctx, query, schemaName, func(rows *catalogRows) error {
 		var name string
 		var object catalog.ViewAttachment
 		if err := rows.Scan(&name, &object.Kind, &object.Schema, &object.Name, &object.Statement, &object.Comment); err != nil {
 			return err
 		}
 		object.Schema = r.outputSchema(object.Schema)
-		if view := of[viewID{schema: r.outputSchema(schemaName), name: name}]; view != nil {
+		if view := of[viewID{schema: r.outputSchema(rows.schema), name: name}]; view != nil {
 			view.Attached = append(view.Attached, object)
 		}
 		return nil
@@ -258,7 +258,7 @@ func (r *Reader) readViewPartDependencies(ctx context.Context, schemaName string
 		WHERE n.nspname = $1
 		  AND COALESCE(tn.nspname, pn.nspname) <> 'pg_catalog'
 		ORDER BY relation, kind, name, own, routine, object_schema, object, position, arguments`
-	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
+	if err := r.eachRow(ctx, query, schemaName, func(rows *catalogRows) error {
 		var relation, kind, name string
 		var own bool
 		var position int
@@ -266,7 +266,7 @@ func (r *Reader) readViewPartDependencies(ctx context.Context, schemaName string
 		if err := rows.Scan(&relation, &kind, &name, &own, &read.Routine, &read.Schema, &read.Name, &read.Column, &position, &read.Arguments); err != nil {
 			return err
 		}
-		view := of[viewID{schema: r.outputSchema(schemaName), name: relation}]
+		view := of[viewID{schema: r.outputSchema(rows.schema), name: relation}]
 		if view == nil {
 			return nil
 		}
@@ -324,8 +324,8 @@ func viewPart(view *catalog.ViewParts, kind catalog.ViewAttachmentKind, name str
 // eachRow runs query for one schema, with any further arguments after it, and
 // calls visit for each row of its answer. A result set that ends early is an
 // error, not a short answer.
-func (r *Reader) eachRow(ctx context.Context, query, schemaName string, visit func(*sql.Rows) error, arguments ...any) error {
-	rows, err := r.db.QueryContext(ctx, query, append([]any{schemaName}, arguments...)...)
+func (r *Reader) eachRow(ctx context.Context, query, schemaName string, visit func(*catalogRows) error, arguments ...any) error {
+	rows, err := r.catalogQuery(ctx, query, schemaName, arguments...)
 	if err != nil {
 		return err
 	}

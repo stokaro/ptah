@@ -239,6 +239,7 @@ func postgres() descriptor.Dialect {
 			IdentitySequenceOptions:        true,
 			SerialOwnsSequence:             true,
 			ExpressionProbes:               "pg-catalog",
+			BatchExpressionProbes:          true,
 			RolePasswords:                  true,
 			DefaultGeneratedKind:           "STORED",
 			RoutineTypeAliases:             "pg-aliases",

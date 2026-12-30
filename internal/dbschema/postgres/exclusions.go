@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"ptah.run/catalog"
@@ -33,7 +32,7 @@ func (r *Reader) readExclusions(ctx context.Context, database *catalog.Database)
 		knowledge = schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the server cannot read exclusion constraints from pg_constraint"}
 	}
 	if r.caps.Has(capability.PostgresCatalogFunctions) {
-		for _, schema := range r.schemasToRead() {
+		for _, schema := range r.catalogScopes() {
 			objects, err := r.readExclusionsForSchema(ctx, schema)
 			if err != nil {
 				return err
@@ -98,7 +97,7 @@ func (r *Reader) readExclusionsForSchema(ctx context.Context, schema string) ([]
 		AND n.nspname = $1
 		AND cl.relname NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY cl.relname, c.conname`
-	rows, err := r.db.QueryContext(ctx, query, schema)
+	rows, err := r.catalogQuery(ctx, query, schema)
 	if err != nil {
 		return nil, fmt.Errorf("read EXCLUDE constraints in schema %s: %w", schema, err)
 	}
@@ -117,7 +116,7 @@ func (r *Reader) readExclusionsForSchema(ctx context.Context, schema string) ([]
 	return objects, nil
 }
 
-func (r *Reader) scanExclusion(rows *sql.Rows) (catalogExclusion, error) {
+func (r *Reader) scanExclusion(rows *catalogRows) (catalogExclusion, error) {
 	var schema, name, table, constraintType, definition, requiredExtensions, comment, index string
 	var deferrable, deferred bool
 	if err := rows.Scan(&schema, &name, &table, &constraintType, &definition, &requiredExtensions, &comment, &deferrable, &deferred, &index); err != nil {

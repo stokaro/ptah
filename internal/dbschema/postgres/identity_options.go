@@ -60,7 +60,7 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 	if !r.caps.Has(capability.Sequences) || !r.caps.Has(capability.PostgresCatalogFunctions) || !holdsIdentity(columnsByTable) {
 		return nil
 	}
-	rows, err := r.db.QueryContext(ctx, identityOptionsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, identityOptionsQuery, schemaName)
 	if err != nil {
 		return fmt.Errorf("failed to query identity options: %w", err)
 	}
@@ -74,6 +74,7 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 			&sequence.cache, &sequence.cycle); err != nil {
 			return fmt.Errorf("failed to scan identity options: %w", err)
 		}
+		identity.schema = rows.schema
 		read = append(read, identity)
 	}
 	if err := rows.Err(); err != nil {
@@ -91,7 +92,7 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 		if r.dialect == platform.Postgres && identity.sequenceName != pgname.Sequence(identity.table, identity.column) {
 			identity.sequence.nameSQL = sqlident.QualifiedIdent(platform.Postgres, identity.sequenceSchema, identity.sequenceName)
 		}
-		columns := columnsByTable[identity.table]
+		columns := columnsByTable[catalogTableKey(schemaName, identity.schema, identity.table)]
 		for i := range columns {
 			if columns[i].Name == identity.column && columns[i].IdentityGeneration != "" {
 				columns[i].IdentityStart, columns[i].IdentityIncrement, columns[i].IdentityOptions =
@@ -105,6 +106,7 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 // identityColumn is a row of [identityOptionsQuery]: an identity column, its
 // type, and the sequence behind it.
 type identityColumn struct {
+	schema                       string
 	table, column, columnType    string
 	sequenceSchema, sequenceName string
 	sequence                     identitySequence

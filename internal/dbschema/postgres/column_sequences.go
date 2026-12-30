@@ -120,15 +120,20 @@ func (r *Reader) readColumnSequences(
 		}
 	}
 	for table, columns := range columnsByTable {
+		sourceSchema := schemaName
+		if sourceSchema == "" {
+			ref, _ := tableref.Parse(table)
+			sourceSchema = ref.Schema
+		}
 		for i := range columns {
 			column := &columns[i]
 			key := columnKey{table: table, column: column.Name}
 			if linked && column.OwnedSequence != "" &&
-				!slices.Contains(links.owns[key], sequenceRef{schema: schemaName, name: column.OwnedSequence}) {
+				!slices.Contains(links.owns[key], sequenceRef{schema: sourceSchema, name: column.OwnedSequence}) {
 				column.OwnedSequence = ""
 				column.IsAutoIncrement = false
 			}
-			column.OwnedSequenceType = differingSequenceType(*column, links.types[sequenceRef{schema: schemaName, name: column.OwnedSequence}])
+			column.OwnedSequenceType = differingSequenceType(*column, links.types[sequenceRef{schema: sourceSchema, name: column.OwnedSequence}])
 			if column.ColumnDefault == nil {
 				continue
 			}
@@ -148,7 +153,7 @@ func (r *Reader) queryColumnSequences(ctx context.Context, schemaName string) (c
 	links := columnSequenceLinks{
 		draws: make(map[columnKey][]sequenceRef), owns: make(map[columnKey][]sequenceRef), types: make(map[sequenceRef]string),
 	}
-	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(columnSequencesQuery, r.ownedSequenceTypeExpr()), schemaName)
+	rows, err := r.catalogQuery(ctx, fmt.Sprintf(columnSequencesQuery, r.ownedSequenceTypeExpr()), schemaName)
 	if err != nil {
 		return links, fmt.Errorf("failed to query the sequences columns own and draw from: %w", err)
 	}
@@ -160,6 +165,7 @@ func (r *Reader) queryColumnSequences(ctx context.Context, schemaName string) (c
 		if err := rows.Scan(&kind, &key.table, &key.column, &sequence.schema, &sequence.name, &sequenceType); err != nil {
 			return links, fmt.Errorf("failed to scan a sequence a column owns or draws from: %w", err)
 		}
+		key.table = catalogTableKey(schemaName, rows.schema, key.table)
 		byColumn := links.draws
 		if kind == "owns" {
 			byColumn = links.owns

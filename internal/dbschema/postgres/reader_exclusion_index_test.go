@@ -19,7 +19,7 @@ import (
 // the constraint. The same relation name in another schema stays independent.
 func TestReadSchemaContext_ExclusionIndexOwnership(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(c, exclusionIndexCatalog())
+	db := dbtest.Open(c, dbtest.PostgresSchemas(exclusionIndexCatalog()))
 	reader := postgres.NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.Postgres18())
 	reader.SetSchemas([]string{"public", "tenant"})
 	database, err := reader.ReadSchemaContext(c.Context())
