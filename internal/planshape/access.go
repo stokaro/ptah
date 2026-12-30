@@ -538,6 +538,8 @@ func (how arrangement) constraintAccess(use *access, fact constraintFact) {
 // as it is for tableResource.
 func columnSequenceAccess(use *access, table string, column *ast.ColumnNode) {
 	if sequence, ok := pgname.ColumnSequence(unqualified(table), column.Name, column.Type, column.IdentityGeneration, column.IdentityOptions); ok {
+		// ColumnSequence already removed the qualifier and quotes. Parsing
+		// this name again would split a dot inside a quoted identifier.
 		use.write("sequence " + strings.ToLower(sequence))
 	}
 	if column.Default != nil {

@@ -11,6 +11,7 @@ package sequenceorder
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
@@ -71,7 +72,9 @@ func Dependencies(columns []Column) map[string][]string {
 		if !ok {
 			continue
 		}
-		ref, parsed := tableref.Parse(spelled)
+		// Fold unquoted regclass components before Parse removes quotes.
+		// A quoted "NewCode" and an unquoted NewCode name different sequences.
+		ref, parsed := tableref.Parse(strings.Join(pgname.Tokens(spelled), " "))
 		if !parsed {
 			continue
 		}
