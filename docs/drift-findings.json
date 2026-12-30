@@ -130,6 +130,30 @@
       "qualified": false
     },
     {
+      "category": "defined_types_added",
+      "severities": [
+        "safe"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "defined_types_modified",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "defined_types_removed",
+      "severities": [
+        "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
       "category": "denies_added",
       "severities": [
         "warning"
@@ -141,6 +165,30 @@
       "category": "denies_removed",
       "severities": [
         "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "dictionaries_added",
+      "severities": [
+        "safe"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "dictionaries_modified",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "dictionaries_removed",
+      "severities": [
+        "destructive"
       ],
       "bare": true,
       "qualified": false
@@ -226,6 +274,38 @@
       ],
       "bare": true,
       "qualified": true
+    },
+    {
+      "category": "fulltext_catalogs_added",
+      "severities": [
+        "safe"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "fulltext_catalogs_removed",
+      "severities": [
+        "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "fulltext_indexes_added",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "fulltext_indexes_removed",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
     },
     {
       "category": "functions_added",
@@ -336,6 +416,22 @@
       "category": "materialized_views_removed",
       "severities": [
         "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "projections_added",
+      "severities": [
+        "warning"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
+      "category": "projections_removed",
+      "severities": [
+        "warning"
       ],
       "bare": true,
       "qualified": false

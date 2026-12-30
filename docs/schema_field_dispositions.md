@@ -79,12 +79,12 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-695 fields are reachable from the desired schema, and each one carries
+696 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 558 | reaches rendered SQL on at least one target |
+| `ddl` | 559 | reaches rendered SQL on at least one target |
 | `comparison` | 45 | read when two schemas are compared, and written into no statement |
 | `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
@@ -859,6 +859,7 @@ migration nobody asked for.
 | `schemamodel.ReferenceKeys.Indexes` | `derived` | original indexes used to recognize unique keys outside the selection |
 | `schemamodel.ReferenceKeys.Tables` | `derived` | original tables used to resolve the owners of referenced keys |
 | `schemamodel.Role.BypassRLS` | `ddl` | — |
+| `schemamodel.Role.BypassRLSStated` | `ddl` | — |
 | `schemamodel.Role.Comment` | `ddl` | — |
 | `schemamodel.Role.ConnectionLimit` | `ddl` | — |
 | `schemamodel.Role.CreateDB` | `ddl` | — |
