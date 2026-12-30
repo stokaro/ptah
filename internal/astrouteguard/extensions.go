@@ -45,7 +45,7 @@ func ExtensionKinds(root string) ([]ExtensionKind, error) {
 	loaded, err := packages.Load(&packages.Config{
 		Dir: root,
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
-			packages.NeedTypes | packages.NeedImports | packages.NeedDeps,
+			packages.NeedTypes | packages.NeedImports,
 	}, slices.Compact(patterns)...)
 	if err != nil {
 		return nil, fmt.Errorf("load extension payloads: %w", err)

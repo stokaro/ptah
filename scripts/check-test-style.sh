@@ -92,6 +92,7 @@ if [ ! -s "$path_list" ]; then
 	exit 1
 fi
 
+regular="$work_dir/regular"
 while IFS= read -r path; do
 	# Deliberate skip, not an oversight: a staged-but-deleted file, or a path whose
 	# name defeats line-based reading, must not abort the whole gate. It is
@@ -100,9 +101,19 @@ while IFS= read -r path; do
 		echo "teststyle: skipping $path (not a regular file in the working tree)" >&2
 		continue
 	fi
-	mkdir -p "$scan_root/$(dirname "$path")"
-	cp "$path" "$scan_root/$path"
-done <"$path_list"
+	printf '%s\0' "$path"
+done <"$path_list" >"$regular"
+
+if [ ! -s "$regular" ]; then
+	echo "teststyle: no regular test files selected from git; refusing to report success" >&2
+	exit 1
+fi
+
+# Use one archive for the whole list. Keep the commands separate so a
+# failed read stops the gate even on shells without pipefail. Dereference
+# file symlinks as cp does. NUL separates paths from archive options.
+tar -chf "$work_dir/tests.tar" --null -T "$regular"
+tar -xf "$work_dir/tests.tar" -C "$scan_root"
 
 # teststyle reports paths relative to -root, so the temporary root leaves baseline
 # keys unchanged. -baseline must be absolute: the CLI resolves it against the

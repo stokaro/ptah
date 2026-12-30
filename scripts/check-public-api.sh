@@ -50,23 +50,16 @@ else
 	go run ./internal/cmd/featureinventory --list-boundary | sort -u >"$allowlist"
 fi
 
-# The build configurations this census covers. A `go list` on the host answers
-# for the host, and a package selected by a build constraint no other
-# configuration selects would never be seen: `windows` and the `integration`
-# tag each add packages this repository really has. GOARCH stays fixed because
-# nothing here is selected by word size.
-#
-# This is the stated coverage, not a claim of completeness. A package gated on
-# a tag absent from this list is outside what the gate measures, which is why
-# adding such a tag means adding it here.
-build_configurations=(
-	"linux "
-	"darwin "
-	"windows "
-	"linux integration"
-	"darwin integration"
-	"windows integration"
-)
+# Use both lint configurations on every supported operating system. The
+# tag inventory refuses constraints the default and joined builds miss.
+tags="$(scripts/list-build-tags.sh --joined)"
+build_configurations=()
+for goos in linux darwin windows; do
+	build_configurations+=("$goos ")
+	if [[ -n "$tags" ]]; then
+		build_configurations+=("$goos $tags")
+	fi
+done
 
 # A package-loading failure is fatal. `go list` without -e exits non-zero when
 # it cannot load a package, and `set -e` carries that out of the loop: a broken

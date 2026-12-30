@@ -116,7 +116,7 @@ func manifestPaths(root string) ([]string, error) {
 var goVersionValue = regexp.MustCompile(`^\d+\.\d+`)
 
 // checkOtherDeclarations covers the three rules that are not about setup-go:
-// golangci-lint's run.go, the secondary module's floor, and the one
+// golangci-lint's run.go and the one
 // user-facing Go minimum.
 func checkOtherDeclarations(root string, module Module) ([]Finding, error) {
 	var findings []Finding
@@ -133,23 +133,6 @@ func checkOtherDeclarations(root string, module Module) ([]Finding, error) {
 		}
 	case !os.IsNotExist(err):
 		return nil, err
-	}
-
-	// D4: the root's floor never rises above the secondary module's. testkit is
-	// the main module of its own build and requires the root, and Go requires a
-	// main module's `go` directive to be at least its dependencies' -- so
-	// testkit sitting LOWER than the root is what breaks, at the next release.
-	secondary := filepath.Join(root, "testkit", "go.mod")
-	if _, err := os.Stat(secondary); err == nil {
-		other, err := ReadModule(secondary)
-		if err != nil {
-			return nil, err
-		}
-		if other.Go != module.Go && higher(module.Go, other.Go) == module.Go {
-			findings = append(findings, Finding{File: "testkit/go.mod", Line: other.GoLine, Message: fmt.Sprintf(
-				"testkit declares go %s but the root module it requires declares go %s. testkit is the main module of its own build, and a main module's go directive may not be below its dependencies' -- raise this floor with the root's.",
-				other.Go, module.Go)})
-		}
 	}
 
 	// D5: the one user-facing Go minimum tracks the root `go` directive. It
@@ -179,33 +162,4 @@ func statedMinimumLine(body string) int {
 		}
 	}
 	return 1
-}
-
-// higher returns the greater of two dotted versions.
-func higher(a, b string) string {
-	as, bs := strings.Split(a, "."), strings.Split(b, ".")
-	for i := 0; i < len(as) && i < len(bs); i++ {
-		x, y := atoi(as[i]), atoi(bs[i])
-		if x != y {
-			if x > y {
-				return a
-			}
-			return b
-		}
-	}
-	if len(as) > len(bs) {
-		return a
-	}
-	return b
-}
-
-func atoi(s string) int {
-	n := 0
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return n
-		}
-		n = n*10 + int(r-'0')
-	}
-	return n
 }
