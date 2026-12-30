@@ -1395,6 +1395,7 @@ var modeObjectTypes = []string{
 	"filegroup", "partition_function", "partition_scheme", "workload_entity",
 	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
 	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
+	"database_object",
 }
 
 // engineModeExclusion returns the exclude selector a false attribute of a

@@ -2,7 +2,6 @@ package schema_test
 
 import (
 	"os"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -22,5 +21,5 @@ func TestNativeVersionedSchemaSource(t *testing.T) {
 	out, err := runSchema("", "apply", "--db-url", "sqlite://target.db", "--dev-url", "sqlite://dev.db", "--to", "file://migrations?version=001", "--dry-run")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "first_state")
-	c.Assert(strings.Contains(out, "second_state"), qt.IsFalse)
+	c.Assert(out, qt.Not(qt.Contains), "second_state")
 }

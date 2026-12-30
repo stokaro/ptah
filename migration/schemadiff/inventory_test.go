@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -182,5 +183,46 @@ func TestCompareSchemas_CountsTheObjectsAFeatureOwnerCompares(t *testing.T) {
 		{Kind: string(pgpolicy.PolicyChangeKind), Desired: 1, Observed: 1},
 		{Kind: string(pgpolicy.TableStateChangeKind), Desired: 1, Observed: 1},
 		{Kind: "tables", Desired: 1, Observed: 1},
+	})
+}
+
+func TestCompareMatchedDialectObjects(t *testing.T) {
+	runtime := must.Must(builtin.New())
+	t.Run("SQL Server", func(t *testing.T) {
+		c := qt.New(t)
+		before := schemaext.SQLServerType{Schema: "dbo", Name: "code", Base: "int"}
+		after := before
+		after.Base = "bigint"
+		catalogEntry := schemaext.FullTextCatalog{Name: "search"}
+		index := schemaext.FullTextIndex{Schema: "dbo", Table: "docs", Key: "docs_pk", Catalog: "search", Columns: []string{"body"}}
+		current := &catalog.Database{DefinedTypes: []schemaext.SQLServerType{before}, FullTextCatalogs: []schemaext.FullTextCatalog{catalogEntry}, FullTextIndexes: []schemaext.FullTextIndex{index}}
+		desired := &schemamodel.Database{DefinedTypes: []schemaext.SQLServerType{after, {Name: "color", Base: "char(6)"}}, FullTextCatalogs: []schemaext.FullTextCatalog{catalogEntry}, FullTextIndexes: []schemaext.FullTextIndex{index}}
+		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.SQLServer, runtime)
+		c.Assert(err, qt.IsNil)
+		c.Assert(diff.FullText, qt.IsNil)
+		c.Assert(safety.Inventory(diff), qt.DeepEquals, []safety.InventoryEntry{
+			{Kind: "defined_types", Desired: 2, Observed: 1}, {Kind: "fulltext_catalogs", Desired: 1, Observed: 1}, {Kind: "fulltext_indexes", Desired: 1, Observed: 1},
+		})
+		desired.FullTextIndexes[0].Columns = []string{"title"}
+		diff, err = schemadiff.CompareWithDialect(t.Context(), desired, current, platform.SQLServer, runtime)
+		c.Assert(err, qt.IsNil)
+		c.Assert(diff.FullText.IndexesAdded, qt.HasLen, 1)
+		c.Assert(diff.FullText.IndexesRemoved, qt.HasLen, 1)
+		c.Assert(safety.Inventory(diff), qt.Contains, safety.InventoryEntry{Kind: "fulltext_indexes", Desired: 1, Observed: 1})
+	})
+	t.Run("ClickHouse", func(t *testing.T) {
+		c := qt.New(t)
+		lookup := schemaext.Dictionary{Name: "countries", Attributes: "id UInt64, country String", Key: "id", Source: "CLICKHOUSE(TABLE 'events')", Layout: "HASHED()", Lifetime: "300"}
+		projection := schemaext.TableProjection{Name: "by_id", Definition: "(SELECT id ORDER BY id)"}
+		current := &catalog.Database{Dictionaries: []schemaext.Dictionary{lookup}, Tables: []catalog.Table{
+			{Name: "events", Projections: []catalog.Projection{catalog.Projection(projection)}},
+		}}
+		desired := &schemamodel.Database{Dictionaries: []schemaext.Dictionary{lookup}, Tables: []schemamodel.Table{
+			{Name: "events", StructName: "Event", Projections: []schemaext.TableProjection{projection}},
+		}}
+		diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, platform.ClickHouse, runtime)
+		c.Assert(err, qt.IsNil)
+		c.Assert(safety.Inventory(diff), qt.Contains, safety.InventoryEntry{Kind: "dictionaries", Desired: 1, Observed: 1})
+		c.Assert(safety.Inventory(diff), qt.Contains, safety.InventoryEntry{Kind: "projections", Desired: 1, Observed: 1})
 	})
 }

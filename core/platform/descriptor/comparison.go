@@ -75,9 +75,10 @@ type Comparison struct {
 	// routine spellings, through PostgreSQL's catalog functions),
 	// "sys-catalog" (CHECK and computed column expressions, through SQL
 	// Server's), or empty for none.
-	ExpressionProbes string
-	// BatchExpressionProbes permits catalog reads for several temporary tables under one savepoint.
-	BatchExpressionProbes bool `json:"expression_probes,omitempty"`
+	ExpressionProbes string `json:"expression_probes,omitempty"`
+	// BatchExpressionProbes permits reusing temporary relation names after
+	// rolling back to a savepoint within one probe transaction.
+	BatchExpressionProbes bool `json:"batch_expression_probes,omitempty"`
 	// ProbeViewsInSchema reports that an expression probe creates its view
 	// in a schema rather than as a temporary view.
 	ProbeViewsInSchema bool `json:"probe_views_in_schema,omitempty"`

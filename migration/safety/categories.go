@@ -77,6 +77,9 @@ type countedCategory struct {
 // The changes a feature owner reports are classified apart from these; see
 // [featureCategories].
 var countedCategories = slices.Concat(kindCategories(), []countedCategory{
+	// SQL Server replaces a type with DROP TYPE followed by CREATE TYPE.
+	{name: "defined_types_modified", severity: Warning, count: countTypes(modifiedDefinition)},
+	{name: "dictionaries_modified", severity: Warning, count: countDictionaries(modifiedDefinition)},
 	// A changed character set or collation changes what a table created later
 	// in the database defaults to.
 	{name: "schemas_modified", severity: Warning, count: func(d *difftypes.SchemaDiff) int { return len(d.SchemasModified) }},

@@ -3924,7 +3924,7 @@ func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
 	}
 
 	access := ast.SetRoleAccessOperation{ConnectionLimit: node.ConnectionLimit, ValidUntil: node.ValidUntil}
-	if node.BypassRLS {
+	if node.BypassRLS || node.BypassRLSStated {
 		access.BypassRLS = &node.BypassRLS
 	}
 	extra, err := r.roleAccess(access)

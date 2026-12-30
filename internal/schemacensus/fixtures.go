@@ -1759,6 +1759,7 @@ func roleSettingsFixture() schemamodel.Database {
 	db := oneTable("T", schemamodel.Table{Name: "t"})
 	db.Roles = []schemamodel.Role{{
 		StructName: "RO", Name: "app_reader", Login: true, Inherit: true, Dialects: []string{"postgres"},
+		BypassRLSStated: true,
 		Facets: must.Must(pgrole.WithSettings(schemaext.Facets{}, []pgrole.Setting{
 			{Name: "search_path", Value: "'$user', public"}, {Name: "statement_timeout", Value: "'30s'"}, {Name: "work_mem", Reset: true},
 		})),

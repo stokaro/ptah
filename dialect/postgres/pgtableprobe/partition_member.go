@@ -43,22 +43,8 @@ func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schem
 	if err != nil {
 		return schemaext.FacetNormalizationResult{}, err
 	}
-	if request.Session != nil && len(jobs) > 0 {
-		var ran bool
-		ran, err = request.Session.WithRolledBackTransaction(ctx, "normalize table partition bound", func(ctx context.Context, tx *sql.Tx) error {
-			for _, group := range jobs {
-				if err := probeGroup(ctx, tx, group, len(jobs)); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return schemaext.FacetNormalizationResult{}, err
-		}
-		if !ran {
-			return result, ctx.Err()
-		}
+	if err := probeBounds(ctx, request, jobs); err != nil {
+		return schemaext.FacetNormalizationResult{}, err
 	}
 	for _, group := range jobs {
 		for _, job := range group {
@@ -75,6 +61,39 @@ func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schem
 		return schemaext.FacetNormalizationResult{}, err
 	}
 	return result, nil
+}
+
+// YSQL can retain a temporary child after ROLLBACK TO SAVEPOINT. A full
+// rollback removes it. Reuse a parent only on engines that undo temporary
+// table creation at a savepoint.
+func probeBounds(ctx context.Context, request schemaext.FacetNormalizationRequest, jobs [][]boundJob) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+	d, ok := platform.Lookup(request.Target)
+	if ok && d.Comparison.BatchExpressionProbes {
+		return probeTransaction(ctx, request.Session, jobs)
+	}
+	for _, group := range jobs {
+		for i := range group {
+			if err := probeTransaction(ctx, request.Session, [][]boundJob{group[i : i+1]}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func probeTransaction(ctx context.Context, session schemaext.ProbeSession, jobs [][]boundJob) error {
+	_, err := session.WithRolledBackTransaction(ctx, "normalize table partition bound", func(ctx context.Context, tx *sql.Tx) error {
+		for _, group := range jobs {
+			if err := probeGroup(ctx, tx, group, len(jobs)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return err
 }
 
 type boundJob struct {

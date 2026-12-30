@@ -63,7 +63,6 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	c.Assert(read.Stdout, qt.Contains, "CREATE COLLATION")
 	for _, message := range []string{read.Stderr, generated.Stderr} {
 		c.Assert(message, qt.Contains, `aggregate "ag1(integer)"`)
-
 	}
 }
 

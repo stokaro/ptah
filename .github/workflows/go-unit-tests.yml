@@ -93,11 +93,16 @@ jobs:
         run: |
           set -euo pipefail
           all_packages="$(go list ./...)"
+          # Run the long migration suites while other packages can still
+          # fill idle cores. They otherwise start near the end of go list.
+          migration_packages=()
           unit_packages=()
           census_found=false
           while IFS= read -r package; do
             if [ "$package" = "$SCHEMA_CENSUS_PACKAGE" ]; then
               census_found=true
+            elif [[ "$package" == ptah.run/migration/* ]]; then
+              migration_packages+=("$package")
             else
               unit_packages+=("$package")
             fi
@@ -106,7 +111,7 @@ jobs:
             echo "unit-test split requires the census package and remaining packages" >&2
             exit 1
           fi
-          go test -v -race -ldflags="-s -w" "${unit_packages[@]}" -timeout 10m
+          go test -v -race -ldflags="-s -w" "${migration_packages[@]}" "${unit_packages[@]}" -timeout 10m
 
   # The census already took over six minutes with -race on a green run. Sharing
   # its runner with compilation and the rest of the suite exhausted the job's

@@ -30,11 +30,8 @@ import (
 //     which reach a role the plan grants to, creates or drops before any object
 //     refers to it.
 //
-// Every membership comes back as the read reported it in two cases, because
-// neither can be narrowed without guessing. A target that compares memberships
-// and writes no statement naming both roles of an edge (see [comparesEveryEdge])
-// can have any edge change the plan. A read that does not say which role it ran as leaves the role running
-// the plan unknown.
+// Keep every membership when the target compares the whole graph (see
+// [comparesEveryEdge]) or when the read omits the identity running the plan.
 // An edge known to allow neither inheritance nor SET ROLE joins the plan only
 // when a statement names one of its roles.
 //
@@ -60,14 +57,19 @@ func ForPlan(database *catalog.Database, statements []string, scope descriptor.R
 	return sortMemberships(related)
 }
 
-// comparesEveryEdge reports a target whose plan can change with an edge that no
-// statement of the plan names. YDB's `ALTER GROUP g ADD USER m` is planned from
-// a comparison of the whole graph and carries no option. PostgreSQL, MySQL and
-// ClickHouse plan `GRANT g TO m` and `REVOKE g FROM m`, which name both roles,
-// so [Named] finds every edge such a plan touches, and they hold the admin
-// option, which is how this tells the two apart.
+// comparesEveryEdge preserves the whole graph for targets that compare group
+// principals (YDB). SQL Server also lacks an ADMIN option, but ALTER ROLE
+// names both the role and its member, so [Named] finds the relevant edges.
 func comparesEveryEdge(capabilities capability.Capabilities) bool {
-	return capabilities.Has(capability.RoleMembership) && !capabilities.Has(capability.RoleMembershipAdmin)
+	if !capabilities.Has(capability.RoleMembership) {
+		return false
+	}
+	if capabilities.Established(capability.GroupPrincipals) {
+		return capabilities.Has(capability.GroupPrincipals)
+	}
+	// A partial capability set with no evidence of role grants could
+	// describe a group comparison. Keep every edge in that case.
+	return !capabilities.Has(capability.RoleMembershipAdmin)
 }
 
 // An unreported option stays eligible. Only a known false/false pair proves

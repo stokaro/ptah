@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/lintext"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/lintcatalog"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
@@ -140,11 +141,13 @@ func TestMigrationsLintThroughAProviderOfTheNamedDialect_FailurePath(t *testing.
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 	var report struct {
+		errorkind.Failure
 		Findings []lintedFinding `json:"findings"`
-		Error    string          `json:"error"`
 	}
-	c.Assert(json.Unmarshal([]byte(out+diagnostics), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
-	c.Assert(report.Error, qt.Equals, `lint server-version: "26.2" names no release line of ydb: Ptah holds no `+
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
+	c.Assert(report.Command, qt.Equals, "migrations lint")
+	c.Assert(diagnostics, qt.Contains, report.Error.Message)
+	c.Assert(report.Error.Message, qt.Equals, `lint server-version: "26.2" names no release line of ydb: Ptah holds no `+
 		`release-line capabilities for an engine its provider serves, and the provider declares none`)
 	c.Assert(report.Findings, qt.HasLen, 0)
 }
@@ -235,12 +238,11 @@ func TestMigrationsLintReportsAProviderThatDoesNotStart(t *testing.T) {
 		[]string{"migrations", "lint", "--provider-config", f.manifest, "--migrations-dir", c.TempDir(), "--format", "json"})
 
 	c.Assert(code, qt.Equals, 2)
-	c.Assert(out, qt.Equals, "")
-	var report struct {
-		Error string `json:"error"`
-	}
-	c.Assert(json.Unmarshal([]byte(diagnostics), &report), qt.IsNil, qt.Commentf("%s", diagnostics))
-	c.Assert(report.Error, qt.Contains, "checksum")
+	var report errorkind.Failure
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("%s", diagnostics))
+	c.Assert(report.Command, qt.Equals, "migrations lint")
+	c.Assert(report.Error.Message, qt.Contains, "checksum")
+	c.Assert(diagnostics, qt.Contains, report.Error.Message)
 	_, err = os.Stat(f.pidPath)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }

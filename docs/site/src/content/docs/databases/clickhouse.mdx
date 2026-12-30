@@ -1636,10 +1636,12 @@ the storage itself for a table of `S3`, `GCS` or `HDFS`, so a changed value is n
 seen there. A password in an engine follows the rules of
 [a credential in a query](#a-credential-in-a-query).
 
-Ptah does not read a table created `AS` a table function, for which the server
-states no engine, a table of the `Alias`, `Dictionary` or `TimeSeries` engine, or
-a dictionary. `ptah schema inspect` names each on standard error, and a
-declaration of a table by that name is refused with the reason.
+Ptah skips a table created `AS` a table function when the server states no
+engine. It also skips tables with the `Alias`, `Dictionary` or `TimeSeries`
+engine. `ptah schema inspect` names each skipped table on standard error and
+exports supported [dictionaries](#dictionaries). A table and a dictionary
+cannot share a name in the same database. Drop the existing object in a
+separate migration before you reuse its name.
 
 ### The NULL-safe comparison in a stored expression
 

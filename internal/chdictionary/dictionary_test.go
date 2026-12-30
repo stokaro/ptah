@@ -6,8 +6,11 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/chdictionary"
 )
 
@@ -53,4 +56,22 @@ func TestDictionaryRefusals(t *testing.T) {
 			c.Assert(err.Error(), qt.Not(qt.Contains), "never-print")
 		})
 	}
+}
+
+func TestDictionaryAndTableShareANamespace(t *testing.T) {
+	c := qt.New(t)
+	dictionaries := []schemaext.Dictionary{{Schema: "app", Name: "words"}}
+	tables := []schemamodel.Table{{Name: "words"}}
+	desired := &schemamodel.Database{Tables: tables}
+	current := &catalog.Database{Dictionaries: dictionaries}
+
+	c.Assert(chdictionary.CheckTableNames(desired, current, "app"), qt.ErrorMatches, `.*words.*a dictionary has that name`)
+	c.Assert(chdictionary.CheckTableNames(desired, current, "other"), qt.IsNil)
+	desired.Dictionaries = dictionaries
+	current.Dictionaries = nil
+	c.Assert(chdictionary.CheckTableNames(desired, current, "app"), qt.ErrorMatches, `.*words.*a dictionary has that name`)
+	desired.Tables = nil
+	current.Tables = []catalog.Table{{Name: "words"}}
+	c.Assert(chdictionary.CheckTableNames(desired, current, "app"), qt.ErrorMatches, `.*words.*a table has that name`)
+	c.Assert(chdictionary.CheckTableNames(desired, current, "other"), qt.IsNil)
 }

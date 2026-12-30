@@ -433,17 +433,13 @@ and on a whole MySQL or MariaDB server the listed databases alone are dropped;
 see [Clean a database](../schema-commands/#clean-a-database). Atlas CE does not
 apply the list to this verb.
 
-`migrate checkpoint` and `schema test` read the attribute as well, through the
-same grammar. Atlas CE has neither verb: each answers
-`'atlas migrate checkpoint' is not supported by the community version`, with
-its own name, and exits 1. Ignoring the attribute there would drop a selection
-the file states, so Ptah applies it, as it does on the verbs CE has. The
-checkpoint covers the listed schemas, and the schema test applies only those
-schemas of the desired schema. The precedence is the one above, and on
-`migrate checkpoint` a `PTAH_SCHEMAS` that names a schema outranks the
-attribute as `PTAH_SCHEMA` does, and one that names none is refused. These
-verbs pass their names on as one comma-separated list, so an element naming a
-schema that holds a comma, such as
+`migrate checkpoint`, `schema lint` and `schema test` also read the attribute.
+Atlas CE does not run these commands. Ptah limits the checkpoint to the listed
+schemas. Lint checks only those schemas and the test applies only those schemas.
+On `migrate checkpoint` and `schema lint`, when both `--schema` and `PTAH_SCHEMA`
+are absent, `PTAH_SCHEMAS` takes precedence over the attribute. An empty value
+is refused. These commands pass their names on as one comma-separated list,
+so an element naming a schema that holds a comma, such as
 `schemas = ["\"a,b\""]`, is refused with a message that names the file and the
 env.
 
@@ -541,7 +537,7 @@ drop an object that a kept one depends on, such as a table under a view with
 | `funcs` | Functions and procedures. |
 | `triggers` | Triggers. |
 | `types` | Enums, domains, composite types, range types and alias types. |
-| `objects` | Kinds that only some engines have and no other setting names: extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events and operators. |
+| `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
 | `roles` | Roles and users. |
 | `permissions` | Grants and default privileges. |
 

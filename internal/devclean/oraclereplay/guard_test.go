@@ -1,8 +1,9 @@
 package oraclereplay_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/devclean/oraclereplay"
 	"ptah.run/internal/devclean/replay"

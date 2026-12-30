@@ -907,7 +907,7 @@ func emptyAtlasEnvVariable() (name, value string) {
 // project file at all: a run meant for an env whose revisions_schema names its
 // history reads the default one and reports every migration pending.
 //
-// Every command of the schema and migrate groups that parses its own flags
+// Every command of the schema, migrate and script groups that parses its own flags
 // asks before its own pre-run, in [wrapAtlasProjectFlagReset]; a forwarding
 // command reads --env out of its arguments and asks in
 // [resolveAtlasProjectArgs]. Either way the refusal comes before the command
@@ -1937,6 +1937,10 @@ func applyAtlasSchemaValidateProjectConfig(flags []atlasargs.Flag, args []string
 	}
 	if !atlasFlagValueSet(flags, args, "schema-file") && !atlasFlagValueSet(flags, args, "url") && !atlasFlagValueSet(flags, args, "root-dir") && project.SchemaSourcesValue().Present {
 		args = append(args, "--schema-file=env://src")
+	}
+	args, err = appendAtlasProjectSchemaArgs(flags, args, project.Config)
+	if err != nil {
+		return nil, nil, err
 	}
 	expanded, err := expandValidationSources(args, project, projectFlags)
 	return expanded, nil, err

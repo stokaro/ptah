@@ -145,8 +145,8 @@ func (r *renderer) renderRoles() {
 		} else {
 			r.rawAttr(1, "inherit", "false")
 		}
-		if role.BypassRLS {
-			r.trueAttr(1, "bypass_rls")
+		if role.BypassRLS || role.BypassRLSStated {
+			r.rawAttr(1, "bypass_rls", strconv.FormatBool(role.BypassRLS))
 		}
 		if role.ConnectionLimit != nil {
 			r.rawAttr(1, "conn_limit", strconv.FormatInt(*role.ConnectionLimit, 10))

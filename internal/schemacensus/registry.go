@@ -608,6 +608,7 @@ var registry = []Entry{
 	{Field: "schemamodel.RLSPolicy.UsingExpression", Disposition: Comparison, Reason: sharedRLSPolicyReason},
 	{Field: "schemamodel.RLSPolicy.WithCheckExpression", Disposition: Comparison, Reason: sharedRLSPolicyReason},
 	{Field: "schemamodel.Role.BypassRLS", Disposition: DDL},
+	{Field: "schemamodel.Role.BypassRLSStated", Disposition: DDL},
 	{Field: "schemamodel.Role.ConnectionLimit", Disposition: DDL},
 	{Field: "schemamodel.Role.DatabaseUser", Disposition: DDL},
 	{Field: "schemamodel.Role.LoginName", Disposition: DDL},

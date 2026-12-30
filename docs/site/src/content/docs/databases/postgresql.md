@@ -3026,8 +3026,10 @@ role "reader" {
 
 A date means midnight UTC. An ISO timestamp can include a zone. To
 remove a limit, use `conn_limit = -1` or `valid_until = "infinity"`.
-Omit either limit to preserve it on an existing role. `bypass_rls`
-defaults to false. `ptah schema security` warns with `RLS01` when a role
+Omit any of these attributes to preserve it on an existing role. New roles
+default to `NOBYPASSRLS`. To remove the bypass from an existing role, set
+`bypass_rls = false` or write `NOBYPASSRLS` in SQL.
+`ptah schema security` warns with `RLS01` when a role
 with `BYPASSRLS` can reach a table with row security enabled.
 
 ### Role settings
@@ -4768,6 +4770,11 @@ event trigger. Creating an event trigger requires a superuser. PostgreSQL
 records the collation version from its provider. Ptah refuses an explicit
 version in a collation declaration.
 
+When selecting schemas, include the types on both sides of each cast and
+its conversion function. Built-in types and functions are always in scope.
+PostgreSQL creates the cast from a range to its multirange when it creates
+the range. Ptah leaves that cast to PostgreSQL.
+
 A change to server options uses `ALTER SERVER` with an `OPTIONS` list, keeping
 the foreign tables and user mappings in place. Changing the wrapper of an
 existing server requires a separate migration. Ptah replaces other changed
@@ -4784,6 +4791,8 @@ Ptah checks a view against an empty local table with the foreign table's
 columns. The run does not connect to a foreign server, install a cast or
 fire an event trigger. Inspection and comparison of a replayed migration
 directory use the declared objects, including the server and its mappings.
+A schema selection limits the foreign tables in that read. Servers and user
+mappings belong to the database and remain visible across schemas.
 
 ## Table storage and replication
 

@@ -30,6 +30,7 @@ func compareProjections(change *difftypes.TableDiff, diff *difftypes.SchemaDiff,
 	for _, p := range desired.Projections {
 		prior, ok := current[p.Name]
 		if ok && chcolumn.SameProjection(prior.Definition, p.Definition) {
+			diff.Matched.Projections++
 			delete(current, p.Name)
 			continue
 		}

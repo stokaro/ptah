@@ -2,7 +2,6 @@ package atlas_test
 
 import (
 	"os"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -34,10 +33,10 @@ func TestVersionedSchemaSource(t *testing.T) {
 		check("schema", "apply", "--env", "baseline", "--dry-run"),
 	} {
 		c.Assert(out, qt.Contains, "before_cutoff")
-		c.Assert(strings.Contains(out, "after_cutoff"), qt.IsFalse)
+		c.Assert(out, qt.Not(qt.Contains), "after_cutoff")
 	}
 	out := check("schema", "diff", "--from", source, "--to", "file://wanted.sql", "--dev-url", "sqlite://dev.db")
-	c.Assert(strings.Contains(out, "after_cutoff"), qt.IsFalse)
+	c.Assert(out, qt.Not(qt.Contains), "after_cutoff")
 	full := check("schema", "inspect", "--url", "file://migrations?format=atlas", "--dev-url", "sqlite://dev.db")
 	c.Assert(full, qt.Contains, "after_cutoff")
 	for _, test := range []struct{ url, want string }{

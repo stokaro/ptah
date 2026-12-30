@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/catalog"
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -43,9 +44,27 @@ func newPlanSource(ctx context.Context, flag string, urls []string, env atlassou
 }
 
 func (s atlasPlanSource) resolve(ctx context.Context, conn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
-	scope, flag := schemafile.ScopeFromURLs(s.devURL, conn.Info().URL, "url")
+	return s.load(ctx, conn.Info())
+}
+
+// resolveDesired checks the dev scope before reading --to. A server plan
+// cannot rehearse in a single database. Letting the loader scope the file
+// first would hide this refusal behind a file-specific error.
+func (s atlasPlanSource) resolveDesired(ctx context.Context, info catalog.ServerInfo) (*schemamodel.Database, error) {
+	if err := atlasschema.RefuseServerDevDatabase(ctx, info, s.devURL, s.set, s.runtime.HCL()); err != nil {
+		return nil, err
+	}
+	desired, err := s.load(ctx, info)
+	if err != nil {
+		return nil, fmt.Errorf("load --to schema: %w", err)
+	}
+	return desired, nil
+}
+
+func (s atlasPlanSource) load(ctx context.Context, info catalog.ServerInfo) (*schemamodel.Database, error) {
+	scope, flag := schemafile.ScopeFromURLs(s.devURL, info.URL, "url")
 	state, err := s.set.Resolve(ctx, atlassource.ResolveOptions{
-		Runtime: s.runtime, DatabaseURL: conn.Info().URL, Dialect: conn.Info().Dialect, NameFolding: conn.Info().NameFolding,
+		Runtime: s.runtime, DatabaseURL: info.URL, Dialect: info.Dialect, NameFolding: info.NameFolding,
 		IgnoreUnknownHCLNames: true, SQLTypeNames: sqlschema.EngineTypeNames, Vars: s.vars, SchemaScope: scope, SchemaScopeFlag: flag,
 	})
 	if err != nil {

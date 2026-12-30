@@ -319,28 +319,24 @@ place cannot read. The refused forms include:
 `PTAH_ATLAS_STRICT_COMPAT=1` selects a separate Atlas Community Edition policy,
 which constructs a smaller command tree before dispatch. The
 [Atlas compatibility overview](../../atlas/overview/) states what that selector
-is for and what else it narrows. This section is the command-level answer: 31
-of the 55 paths above leave the surface, and they do not all answer the same
-way.
+is for and what else it narrows. The table below describes how the command
+line responds to a path that strict mode removes.
 
-- **refused** — 12 paths stay registered and hidden, so each one's own gate
-  answers and the message names the path that was invoked.
-- **refused by its group** — 10 paths sit below a group that is itself refused.
-  The group's gate answers and names **the group**, never the path invoked, so
-  a script searching the message for its own verb finds nothing.
-- **absorbed by the group** — 3 paths are unregistered below a group cobra will
-  run, so that group runs in their place.
-- **unknown command** — 6 paths are unregistered below the root, which cobra
-  cannot run, so it reports the first segment it could not resolve.
+- **refused** — The command stays registered but hidden. Its error names
+  the requested path.
+- **refused by its group** — The group rejects the command. The message names
+  the group and omits the requested verb.
+- **absorbed by the group** — The parent group runs in place of the missing
+  command.
+- **unknown command** — The root command reports the first segment it
+  cannot resolve.
 
-Three paths exit `0`, and they are the ones worth knowing about.
-`ptah-compat migrate drift`, `ptah-compat migrate ls` and
-`ptah-compat migrate show` are not registered under
-`PTAH_ATLAS_STRICT_COMPAT=1`, so the `migrate` group runs in their place:
-it writes its own help to standard output, writes nothing to standard error,
-and exits `0`. A caller testing only the exit code cannot tell that from the
-verb having run and found nothing. Test for the output the verb produces, or
-leave the variable unset.
+Check the output as well as the exit code. In strict mode, `ptah-compat
+migrate drift`, `ptah-compat migrate ls`, `ptah-compat migrate show` and
+`ptah-compat schema lint` can print their parent group's help and exit `0`.
+Without arguments, the group writes help to standard output and leaves
+standard error empty. Leave `PTAH_ATLAS_STRICT_COMPAT` unset to run these
+commands.
 
 A real invocation usually carries a flag, and that one fails:
 

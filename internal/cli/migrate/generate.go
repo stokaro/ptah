@@ -565,7 +565,6 @@ func withReplayedPlan(cmd *cobra.Command, opts generateReplayOptions,
 			)
 		},
 	)
-
 }
 
 // generateVariables are the `PTAH_*` variables generate owns, resolved

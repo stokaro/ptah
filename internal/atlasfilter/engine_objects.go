@@ -14,7 +14,9 @@ func (s *exclusionState) excludeEngineObjects(
 	types *[]schemaext.SQLServerType, dictionaries *[]schemaext.Dictionary,
 ) {
 	*indexes = slices.DeleteFunc(*indexes, func(index schemaext.FullTextIndex) bool {
-		return s.tableExcluded(index.Schema, index.Table) || s.schemaExcluded(index.Schema)
+		// An explicit key lets SQL declare the index without its table.
+		return s.tableExcluded(index.Schema, index.Table) || s.schemaExcluded(index.Schema) ||
+			s.matches("table", s.nameCandidates(index.Schema, index.Table)...)
 	})
 	*catalogs = slices.DeleteFunc(*catalogs, func(catalog schemaext.FullTextCatalog) bool {
 		return s.matches("fulltext_catalog", catalog.Name)
@@ -33,7 +35,7 @@ func (s *scopeSelection) selectEngineObjects(
 	types *[]schemaext.SQLServerType, dictionaries *[]schemaext.Dictionary,
 ) {
 	*indexes = slices.DeleteFunc(*indexes, func(i schemaext.FullTextIndex) bool {
-		return !s.tableKept(tables, i.Schema, i.Table)
+		return !s.tableKept(tables, i.Schema, i.Table) && !s.selected(typeList("table"), i.Schema, i.Table)
 	})
 	*catalogs = slices.DeleteFunc(*catalogs, func(c schemaext.FullTextCatalog) bool {
 		if s.selectedNames(typeList("fulltext_catalog"), c.Name) {

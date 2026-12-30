@@ -58,3 +58,35 @@ func TestEngineObjectsFollowBothSidesOfSelection(t *testing.T) {
 		})
 	}
 }
+
+// A full-text declaration with an explicit key can name an existing table
+// without declaring the table. The selector still applies to that name.
+func TestFullTextIndexOnExternalTable(t *testing.T) {
+	indexes := []schemaext.FullTextIndex{{Schema: "dbo", Table: "items", Columns: []string{"name"}, Key: "pk_items"}}
+	live := &catalog.Database{Tables: []catalog.Table{{Schema: "dbo", Name: "items"}}, FullTextIndexes: indexes}
+	desired := &schemamodel.Database{FullTextIndexes: indexes}
+	for _, tc := range []struct {
+		name             string
+		include, exclude []string
+		count            int
+	}{
+		{"excluded owner", nil, []string{"dbo.items"}, 0},
+		{"excluded by unqualified name", nil, []string{"items"}, 0},
+		{"unrelated exclusion", nil, []string{"audit"}, 1},
+		{"included owner", []string{"dbo.items"}, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{Selections: ownerSelections(), Include: tc.include, Exclude: tc.exclude}
+			got, err := atlasfilter.ScopeDatabase(live, scope)
+			c.Assert(err, qt.IsNil)
+			want, err := atlasfilter.ScopeGenerated(desired, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.FullTextIndexes, qt.HasLen, tc.count)
+			c.Assert(want.FullTextIndexes, qt.DeepEquals, got.FullTextIndexes)
+			changes, err := mssqlindex.Changes(want, got, "sqlserver")
+			c.Assert(err, qt.IsNil)
+			c.Assert(changes, qt.IsNil)
+		})
+	}
+}

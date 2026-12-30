@@ -965,12 +965,10 @@ func (p *parser) ownerListValue(block *hclsyntax.Block, attr *hclsyntax.Attribut
 		value, diags := attr.Expr.Value(p.ctx)
 		if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && (value.Type().IsObjectType() || value.Type().IsMapType()) {
 			return p.foreignOptionEntries(attr, value)
-
 		}
 	}
 	values, err := p.ownerTextList(block, attr)
 	return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
-
 }
 
 func (p *parser) foreignOptionEntries(attr *hclsyntax.Attribute, value cty.Value) (hclext.Value, bool, error) {

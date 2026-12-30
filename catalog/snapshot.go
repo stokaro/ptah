@@ -7,6 +7,12 @@ import (
 // Clone returns a table with independent columns and mutable settings.
 // Immutable facets retain their value ownership in both copies.
 func (t Table) Clone() Table {
+	if t.Mode != nil {
+		t.Mode = new(*t.Mode)
+		if t.Mode.Period != nil {
+			t.Mode.Period = new(*t.Mode.Period)
+		}
+	}
 	t.Columns = slices.Clone(t.Columns)
 	for i := range t.Columns {
 		t.Columns[i] = t.Columns[i].Clone()

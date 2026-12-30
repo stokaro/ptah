@@ -558,6 +558,14 @@ earlier, so a diff from a file to a 2024.2 database plans
 `GRANT CREATE ON SCHEMA "public" TO PUBLIC` for a privilege both hold.
 Measured on 2024.2.9.1.
 
+## Partition bounds on YugabyteDB
+
+A date in a partition bound can read back as a timestamp. Ptah asks the
+connected server to normalize differing bounds in temporary tables. Each
+bound gets its own transaction on YugabyteDB. On YSQL 2026.1.2 a rollback
+to a savepoint can leave the temporary partition in place. Rolling back
+the whole transaction removes it.
+
 ## YugabyteDB's own extensions
 
 Every YugabyteDB database starts with extensions the server installs into

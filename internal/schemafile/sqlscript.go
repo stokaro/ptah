@@ -100,11 +100,6 @@ func (s *sqlScript) read(ctx context.Context, opts Options) (*schemamodel.Databa
 	}
 	database := load.Database
 	schemamodel.Finalize(&database)
-	for _, file := range s.files {
-		if err := sqlschema.DeclareInserts(ctx, &database, nil, file.Text, opts.Dialect); err != nil {
-			return nil, sqlFileRefusal(file.Path, err)
-		}
-	}
 	return &database, nil
 }
 

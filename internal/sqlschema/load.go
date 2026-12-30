@@ -76,6 +76,11 @@ func ReadLoad(ctx context.Context, request sqlext.GrammarRequest, opts Options) 
 		return Load{}, err
 	}
 	schemamodel.Finalize(&database)
+	for _, file := range request.Files {
+		if err := declareInserts(ctx, &database, nil, file.Text, dialect); err != nil {
+			return Load{}, &sqlext.FileError{Path: file.Path, Err: err}
+		}
+	}
 	return Load{Database: database, Files: result.Files}, nil
 }
 

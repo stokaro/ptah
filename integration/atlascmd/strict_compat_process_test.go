@@ -1700,7 +1700,9 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 			"--dev-url", replayDevURL,
 		)
 		c.Assert(code, qt.Equals, 0, qt.Commentf("stdout=%q stderr=%q", stdout, stderr))
-		c.Assert(stderr, qt.Equals, `warning: collation "`+collationName+`" in --from is left out: Ptah does not compare this object kind`+"\n")
+		// An empty target makes no declaration about collations.
+		c.Assert(stderr, qt.Equals, "")
+		c.Assert(stdout, qt.Not(qt.Contains), "DROP COLLATION")
 	})
 
 	t.Run("migrate diff live desired source", func(t *testing.T) {

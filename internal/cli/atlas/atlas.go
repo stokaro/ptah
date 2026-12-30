@@ -336,6 +336,7 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	cmd.ValidArgsFunction = completeAtlasRootFlags
 	schemaCommand := newAtlasSchemaCommand(policy)
 	migrateCommand := newAtlasMigrateCommand(policy)
+	projectCommands := []*cobra.Command{schemaCommand, migrateCommand}
 	cmd.AddCommand(newAtlasVersionCommand())
 	cmd.AddCommand(newAtlasLicenseCommand())
 	cmd.AddCommand(schemaCommand)
@@ -347,7 +348,9 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 	// an Atlas Pro user's scripts keep working under ptah-compat
 	// (stokaro/ptah#1017, under the principle in stokaro/ptah#951).
 	if !policy.IsStrictCE() {
-		cmd.AddCommand(newAtlasScriptCommand(policy))
+		scriptCommand := newAtlasScriptCommand(policy)
+		cmd.AddCommand(scriptCommand)
+		projectCommands = append(projectCommands, scriptCommand)
 	}
 	// `security` is outside the strict CE profile for the same reason, and
 	// inside the full one it is hidden behind PTAH_ATLAS_SECURITY_SCAN: unset,
@@ -368,9 +371,10 @@ func newAtlasCommand(use, short, long string, policy atlascompatpolicy.Policy) *
 		gateAtlasMigrateDriftHelp(drift)
 		gated = append(gated, atlasGatedCommand{command: drift, variable: atlasMigrateDrift})
 	}
-	installAtlasProjectFlagResetTree(schemaCommand)
-	installAtlasProjectFlagResetTree(migrateCommand)
-	installAtlasProjectFlagResetRoot(cmd, schemaCommand, migrateCommand)
+	for _, group := range projectCommands {
+		installAtlasProjectFlagResetTree(group)
+	}
+	installAtlasProjectFlagResetRoot(cmd, projectCommands...)
 	gateAtlasRequests(cmd, gated...)
 	return cmd
 }

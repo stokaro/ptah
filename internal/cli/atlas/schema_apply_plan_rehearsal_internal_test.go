@@ -8,12 +8,18 @@ package atlas
 // directly; the SQLite branches are additionally covered end to end.
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/atlassource"
+	"ptah.run/internal/builtintest"
 )
 
 // desiredFixture is a non-nil desired schema; the decision only cares whether
@@ -218,6 +224,32 @@ func TestResolveAtlasSchemaApplyPlanRehearsalIgnoresFingerprintShape(t *testing.
 				rehearseWhenUnverified, atlasschema.PlanFormatHCL, dialect, "", desiredFixture())
 
 			c.Assert(err, qt.ErrorMatches, `verifying an Atlas plan file requires a dev database:.*`)
+		})
+	}
+}
+
+func TestPlanDesiredChecksDevDatabaseBeforeLoadingTheFile(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "realm.hcl")
+			c.Assert(os.WriteFile(path, []byte("schema \"kept\" {}\nschema \"added\" {}\n"), 0o600), qt.IsNil)
+			set, err := newPlanSource(t.Context(), "--to", []string{"file://" + filepath.ToSlash(path)}, atlassource.ProjectEnv{})
+			c.Assert(err, qt.IsNil)
+			server := catalog.ServerInfo{Dialect: dialect, WholeServer: true, URL: dialect + "://localhost/"}
+			source := atlasPlanSource{set: set, runtime: builtintest.Runtime(), devURL: server.URL + "kept"}
+			_, err = source.resolveDesired(t.Context(), server)
+			c.Assert(err, qt.ErrorMatches, `cannot use HCL with more than 1 schema when dev-url is limited to schema "kept"`)
+
+			// A materialized --from uses the dev connection itself. Its URL
+			// still limits a file to one database, even without a separate dev URL.
+			database := catalog.ServerInfo{Dialect: dialect, Schema: "kept", URL: source.devURL}
+			source.devURL = ""
+			_, err = source.resolveDesired(t.Context(), database)
+			c.Assert(err, qt.ErrorMatches, `(?s)load --to schema: cannot use HCL with more than 1 schema when url is limited to schema "kept".*`)
+			desired, err := source.resolveDesired(t.Context(), server)
+			c.Assert(err, qt.IsNil)
+			c.Assert(desired.Schemas, qt.HasLen, 2)
 		})
 	}
 }

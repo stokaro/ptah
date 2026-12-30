@@ -482,6 +482,25 @@ func classifiedAtlasApplyTo(ctx context.Context, opts atlasSchemaApplyOptions, p
 	return set
 }
 
+// resolveProjectSources keeps the desired URLs and file variable scopes together.
+// A saved plan verifies the same sources a direct apply would read.
+func (o *atlasSchemaApplyOptions) resolveProjectSources(cmd *cobra.Command, cfg projectconfig.Config) (atlassource.ProjectEnv, error) {
+	urls, sources, err := atlasSchemaApplyProjectFileSources(cmd, *o, cfg)
+	if err != nil {
+		return atlassource.ProjectEnv{}, err
+	}
+	o.toURLs, o.toSources = urls, sources
+	if !cmd.Flags().Changed("to") && !cmd.Flags().Changed(atlasFileFlagName) && atlasExpandedDesiredState(cfg) != "" {
+		o.toURLs = []string{"env://src"}
+	}
+	projectEnv, err := atlasSourceProjectEnv(cmd, cfg)
+	if err != nil {
+		return atlassource.ProjectEnv{}, err
+	}
+	projectEnv.ProjectSourceURLs = atlasProjectSourceURLs("--to", atlasSchemaFileSourceURLs(o.toSources))
+	return projectEnv, nil
+}
+
 func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error {
 	if cmd.Flags().Changed("plan") && strings.TrimSpace(opts.planURL) == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--plan must not be empty"))
@@ -553,36 +572,15 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return cmdutil.Fail(cmd, err)
 		}
 	}
-	// projectToURLs is the desired-state URL list this run took from the
-	// project's schema sources, and stays nil when --to or --file supplied it.
-	// See [atlasProjectSourceURLs].
-	//
-	// It is resolved BEFORE the saved-plan branch below, and the two arms after
-	// it are not: `--plan` verifies the plan against this same desired state,
-	// so it needs these resolved URLs and their variable scope, while env://src
-	// is a desired state that path has never expanded and an empty --to there
-	// means "verify nothing", which is a capability rather than an oversight.
+	var projectEnv atlassource.ProjectEnv
 	if loaded {
-		opts.toURLs, opts.toSources, err = atlasSchemaApplyProjectFileSources(cmd, opts, projectCfg)
+		projectEnv, err = opts.resolveProjectSources(cmd, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-	}
-	if loaded && !cmd.Flags().Changed("to") && !cmd.Flags().Changed(atlasFileFlagName) &&
-		atlasExpandedDesiredState(projectCfg) != "" {
-		opts.toURLs = []string{"env://src"}
 	}
 	if cmd.Flags().Changed(atlasFileFlagName) {
 		opts.toURLs = opts.filePaths
-	}
-
-	projectEnv := atlassource.ProjectEnv{}
-	if loaded {
-		projectEnv, err = atlasSourceProjectEnv(cmd, projectCfg)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
-		projectEnv.ProjectSourceURLs = atlasProjectSourceURLs("--to", atlasSchemaFileSourceURLs(opts.toSources))
 	}
 	if strings.TrimSpace(opts.planURL) != "" {
 		return runAtlasSchemaApplyPlanFile(cmd, opts, policy, projectEnv)

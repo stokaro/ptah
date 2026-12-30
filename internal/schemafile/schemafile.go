@@ -1211,9 +1211,6 @@ func readSQLFile(
 	if err != nil {
 		return nil, nil, sqlFileRefusal(path, err)
 	}
-	if err := sqlschema.DeclareInserts(ctx, &db, earlier, string(data), opts.Dialect); err != nil {
-		return nil, nil, sqlFileRefusal(path, err)
-	}
 	return &db, statements, nil
 }
 

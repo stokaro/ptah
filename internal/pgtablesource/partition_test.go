@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/hclext"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/postgres/pgtablerender"
@@ -58,4 +59,20 @@ func TestPartitionProperties_PreserveTargets(t *testing.T) {
 			c.Assert(returned, qt.DeepEquals, fragments)
 		})
 	}
+}
+
+func TestHCLReportsPartitionParentLossAlongsideTableAttributes(t *testing.T) {
+	c := qt.New(t)
+	facets, err := schemaext.NewFacets(&pgtable.ObservedPartitionMember{ParentSchema: "public", Parent: "events", Bound: "DEFAULT"}, &pgtable.DesiredPersistence{Unlogged: true})
+	c.Assert(err, qt.IsNil)
+	result, err := pgtablesource.HCL().Encoder.EncodeHCL(c.Context(), hclext.EncodeRequest{
+		Tables: []hclext.TableFacets{{Table: hclext.Table{Name: "archived"}, Facets: facets}},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Attributes, qt.HasLen, 1)
+	slot := result.Attributes[0]
+	c.Assert(slot.Slot.Table.Name, qt.Equals, "archived")
+	c.Assert(slot.Attributes, qt.HasLen, 1)
+	c.Assert(slot.Attributes[0].Name, qt.Equals, "unlogged")
+	c.Assert(slot.Losses, qt.DeepEquals, []string{"feature facet ptah.run/postgres/table-partition-member is not represented in HCL"})
 }

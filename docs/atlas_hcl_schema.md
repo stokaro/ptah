@@ -103,7 +103,9 @@ current schema IR:
   `op`, such as `column = column.during` and `op = "&&"`.
 - PostgreSQL `partition "june"` blocks with a `schema`, `of = table.invoices`
   and a `range` block. Write the lower and upper bounds as string lists
-  such as `from = ["2025-06-01"]` and `to = ["2025-07-01"]`.
+  such as `from = ["2025-06-01"]` and `to = ["2025-07-01"]`. HCL inspection
+  writes the child as a table and warns that it leaves out the parent and
+  bound. Use SQL to export the partition relationship.
 - PostgreSQL functions accept unnamed arguments such as `arg { type = integer }`.
   A `materialized` block can contain the same `index` blocks as a table.
 - `unique` blocks with `columns`; PostgreSQL unique constraints also support

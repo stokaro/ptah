@@ -582,9 +582,11 @@ By default the command prints a receipt with the canonical reference, manifest
 digest, version tag, and all applied tags. `--format reference` prints only the
 pinned reference of the manifest the push wrote, and `--format json` prints one
 document with that reference, the digest, media type, size, artifact type, tags
-and version; `schema push` takes the same flag. Both build the reference from
-the manifest the push wrote, never from a tag read back afterwards, and a push
-that fails prints nothing on standard output. The document's fields are listed
+and version. `schema push` takes the same flag. Both formats build the reference
+from the manifest the push wrote. A later tag lookup can return another digest.
+On failure, `--format reference` leaves standard output empty. With
+`--format json`, a failed push writes a [failure document](exit_codes.md#why-a-command-failed)
+there. The fields for a successful push are listed
 in [Read the result of a push from a
 script](site/src/content/docs/operate/oci-registry.md#read-the-result-of-a-push-from-a-script).
 

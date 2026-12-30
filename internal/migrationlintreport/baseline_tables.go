@@ -40,7 +40,7 @@ func baselineTablesByVersion(files []lint.File) map[int64]baselineTables {
 // A column edit can inspect all keys of its table. Keep every namesake so
 // ambiguity is preserved. Operations on other objects, references to another
 // table and executable expressions need the full state.
-func (tables baselineTables) collect(words []string) bool {
+func (set baselineTables) collect(words []string) bool {
 	if !lintkit.IsAlterTable(words) {
 		return false
 	}
@@ -73,12 +73,12 @@ func (tables baselineTables) collect(words []string) bool {
 		}
 	}
 	parts := strings.Split(ref.Normalized, ".")
-	tables[parts[len(parts)-1]] = true
+	set[parts[len(parts)-1]] = true
 	return true
 }
 
-func (tables baselineTables) project(schema *catalog.Database) *catalog.Database {
-	if len(tables) == 0 {
+func (set baselineTables) project(schema *catalog.Database) *catalog.Database {
+	if len(set) == 0 {
 		return schema
 	}
 	// A missing qualified schema changes how a rule resolves an unqualified
@@ -93,17 +93,17 @@ func (tables baselineTables) project(schema *catalog.Database) *catalog.Database
 	local.Indexes = nil
 	local.Constraints = nil
 	for _, table := range schema.Tables {
-		if tables[lintkit.NormalizeIdent(table.Name)] {
+		if set[lintkit.NormalizeIdent(table.Name)] {
 			local.Tables = append(local.Tables, table)
 		}
 	}
 	for _, index := range schema.Indexes {
-		if tables[lintkit.NormalizeIdent(index.TableName)] {
+		if set[lintkit.NormalizeIdent(index.TableName)] {
 			local.Indexes = append(local.Indexes, index)
 		}
 	}
 	for _, constraint := range schema.Constraints {
-		if tables[lintkit.NormalizeIdent(constraint.TableName)] {
+		if set[lintkit.NormalizeIdent(constraint.TableName)] {
 			local.Constraints = append(local.Constraints, constraint)
 		}
 	}

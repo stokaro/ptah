@@ -84,7 +84,7 @@ func checkPostgresDatabaseObjects(c *qt.C, db *catalog.Database) {
 	ctx := c.Context()
 	objects, err := db.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
-	classes := map[string]bool{}
+	classes := make(map[string]bool)
 	for _, o := range objects {
 		if d, ok := o.Value.(*pgobjects.Definition); ok {
 			classes[d.Class] = true
@@ -117,7 +117,7 @@ func TestPostgresObjectRehearsalLive(t *testing.T) {
 	target, err := dbschema.ConnectToDatabase(ctx, targetURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(target)
-	before := strings.Split(pgObjectDDL, "CREATE TYPE")[0]
+	before, _, _ := strings.Cut(pgObjectDDL, "CREATE TYPE")
 	before = strings.Replace(before, "CREATE VIEW report AS SELECT a FROM ft;", "", 1)
 	_, err = target.ExecContext(ctx, before)
 	c.Assert(err, qt.IsNil)
@@ -176,4 +176,43 @@ func TestPostgresTableSettingsLive(t *testing.T) {
 	_, err = conn.ExecContext(ctx, alter)
 	c.Assert(err, qt.IsNil)
 	c.Assert(plan(declaration), qt.Equals, "")
+}
+
+func TestPostgresCastsStayInScopeLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	_, err = conn.ExecContext(ctx, `
+ CREATE SCHEMA other;
+ CREATE TYPE public.status AS ENUM ('open');
+ CREATE TYPE other.stage AS ENUM ('draft');
+ CREATE CAST (public.status AS text) WITH INOUT;
+ CREATE CAST (text AS other.stage) WITH INOUT;
+ CREATE TYPE public.window_range AS RANGE (subtype = int);
+ `)
+	c.Assert(err, qt.IsNil)
+	for _, tc := range []struct {
+		schema, expected string
+	}{{"public", "status AS text"}, {"other", "stage"}} {
+		db, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{tc.schema})
+		c.Assert(err, qt.IsNil)
+		casts := postgresCastNames(c, db)
+		c.Assert(casts, qt.HasLen, 1, qt.Commentf("schema %s", tc.schema))
+		c.Assert(casts[0], qt.Contains, tc.expected)
+	}
+}
+
+func postgresCastNames(c *qt.C, db *catalog.Database) []string {
+	c.Helper()
+	objects, err := db.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	var casts []string
+	for _, o := range objects {
+		if d, ok := o.Value.(*pgobjects.Definition); ok && d.Class == pgobjects.Cast {
+			casts = append(casts, d.Name+" AS "+d.Target)
+		}
+	}
+	return casts
 }

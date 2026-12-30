@@ -69,12 +69,8 @@ func TestClassify_SeparatesTheFourAnswers(t *testing.T) {
 	}
 }
 
-// TestClassify_CountsTheRealPoliciesApart is the measurement the reference
-// prints, asserted where it can fail loudly.
-//
-// 12 + 10 + 3 + 6. The three that exit 0 are the ones a reader most needs
-// told, because a caller testing only the status cannot tell them from
-// success, and they are the ones a change to the policy is most likely to move.
+// Strict mode can run the parent command and exit successfully when a
+// requested verb is absent. Check that outcome separately from a refusal.
 func TestClassify_CountsTheRealPoliciesApart(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -83,8 +79,8 @@ func TestClassify_CountsTheRealPoliciesApart(t *testing.T) {
 	}{
 		{name: "refused by its own gate", class: cmdref.Refused, want: 12},
 		{name: "refused by its group", class: cmdref.RefusedByGroup, want: 10},
-		{name: "absorbed by the group", class: cmdref.AbsorbedByGroup, want: 3},
-		{name: "unknown command", class: cmdref.UnknownCommand, want: 6},
+		{name: "absorbed by the group", class: cmdref.AbsorbedByGroup, want: 4},
+		{name: "unknown command", class: cmdref.UnknownCommand, want: 7},
 	}
 
 	counted := make(map[cmdref.Availability]int)

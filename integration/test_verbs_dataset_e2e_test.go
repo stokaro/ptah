@@ -17,6 +17,7 @@ import (
 
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/errorkind"
 )
 
 // datasetProject writes a migration directory, a dataset of customers and
@@ -174,5 +175,8 @@ func TestMigrationsTestDataset_RefusesAMissingSaltBeforeRunning(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches,
 		`cannot load the dataset: test case "widen amount over a masked sample", step 2: .*shop.yaml: table customers: salt_env PTAH_E2E_DATASET_SALT is not set`)
-	c.Assert(stdout, qt.Equals, "")
+	var failure errorkind.Failure
+	c.Assert(json.Unmarshal([]byte(stdout), &failure), qt.IsNil)
+	c.Assert(failure.Command, qt.Equals, "migrations test")
+	c.Assert(failure.Error.Message, qt.Equals, err.Error())
 }

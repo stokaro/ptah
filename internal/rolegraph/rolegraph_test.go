@@ -453,10 +453,8 @@ func TestForPlan_KeepsEveryMembershipItCannotNarrow(t *testing.T) {
 	}
 }
 
-// TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge holds the fingerprint
-// to the edges a plan touches on the engines whose statements name both roles,
-// and to every edge on a target that compares memberships without options,
-// whose statements name the group alone.
+// Group comparisons cover every edge. A plan that names each role it
+// touches can ignore unrelated edges even without an ADMIN option.
 func TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge(t *testing.T) {
 	database := &catalog.Database{
 		ConnectedRole:   "runner",
@@ -467,9 +465,13 @@ func TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge(t *testing.T) {
 		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true, capability.RoleMembershipAdmin: true})
 		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, caps), qt.HasLen, 0)
 	})
-	t.Run("a target that compares memberships without options covers every edge", func(t *testing.T) {
+	t.Run("SQL Server names both roles", func(t *testing.T) {
 		c := qt.New(t)
-		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true})
+		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, capability.SQLServer2022()), qt.HasLen, 0)
+	})
+	t.Run("a target that compares group principals covers every edge", func(t *testing.T) {
+		c := qt.New(t)
+		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true, capability.GroupPrincipals: true})
 		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, caps), qt.HasLen, 1)
 	})
 }

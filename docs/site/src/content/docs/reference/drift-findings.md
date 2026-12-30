@@ -66,13 +66,18 @@ one it does not report, or when the two give a category different severities.
 | --- | --- | --- | --- |
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
+| `defined_types` | safe | destructive | warning |
 | `denies` | warning | warning | |
+| `dictionaries` | safe | destructive | warning |
 | `enum_values` | warning | destructive | warning |
 | `enums` | safe | destructive | |
+| `fulltext_catalogs` | safe | destructive | |
+| `fulltext_indexes` | warning | warning | |
 | `functions` | safe | destructive | warning |
 | `grants` | safe | warning | |
 | `indexes` | warning | warning | |
 | `materialized_views` | safe | destructive | destructive |
+| `projections` | warning | warning | |
 | `rls_enabled_tables` | safe | destructive | |
 | `rls_policies` | safe | destructive | warning |
 | `role_memberships` | safe | warning | warning |
@@ -98,6 +103,12 @@ privilege to every member a grant or a membership reaches. A modified materializ
 view is destructive because the plan drops it and creates it again; one whose
 only change is a setting its owner changes in place keeps its rows and is a
 warning.
+
+SQL Server replaces an alias or table type with `DROP TYPE` followed by
+`CREATE TYPE`. Replacing the type can break its callers. ClickHouse replaces
+a dictionary with `CREATE OR REPLACE DICTIONARY`. A changed SQL Server
+full-text index or ClickHouse projection counts as a removal and an addition.
+Both operations can affect query performance.
 
 The plan check rates the statements a plan writes for a change as this page
 rates the change, and tests plan each removal and each replacement on the

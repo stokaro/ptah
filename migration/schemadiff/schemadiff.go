@@ -157,11 +157,15 @@ func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel
 		if !chdictionary.Enabled(dialect) {
 			return fmt.Errorf("dictionary comparison is unsupported for %s", dialect)
 		}
+		if err := chdictionary.CheckTableNames(desired, database, defaultSchema); err != nil {
+			return err
+		}
 		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, defaultSchema, desired.NotDescribed)
 		if err != nil {
 			return err
 		}
 	}
+	countEngineMatches(diff, desired)
 	return nil
 }
 
@@ -1245,4 +1249,28 @@ func validateComparisonInputs(ctx context.Context, runtime schemapreparation.Run
 		return fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
 	return nil
+}
+
+// Each declared object that the planner does not add already has a counterpart.
+// Full-text index replacements appear in both lists, so a rebuild counts once
+// on each side without a separate match.
+func countEngineMatches(diff *difftypes.SchemaDiff, desired *schemamodel.Database) {
+	diff.Matched.FullTextIndexes = len(desired.FullTextIndexes)
+	diff.Matched.FullTextCatalogs = len(desired.FullTextCatalogs)
+	if full := diff.FullText; full != nil {
+		diff.Matched.FullTextIndexes -= len(full.IndexesAdded)
+		diff.Matched.FullTextCatalogs -= len(full.CatalogsAdded)
+	}
+	diff.Matched.DefinedTypes = len(desired.DefinedTypes)
+	for _, change := range diff.DefinedTypes {
+		if change.Before.Name == "" {
+			diff.Matched.DefinedTypes--
+		}
+	}
+	diff.Matched.Dictionaries = len(desired.Dictionaries)
+	for _, change := range diff.Dictionaries {
+		if change.Before.Name == "" {
+			diff.Matched.Dictionaries--
+		}
+	}
 }

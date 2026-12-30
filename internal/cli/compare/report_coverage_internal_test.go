@@ -286,6 +286,10 @@ func diffNonCategoryFieldNames() []string {
 	structType := reflect.TypeFor[difftypes.SchemaDiff]()
 	var names []string
 	for field := range structType.Fields() {
+		// TestWriteComparisonReportsEveryFullTextChange checks the nested lists.
+		if field.Type == reflect.TypeFor[*difftypes.FullTextChanges]() {
+			continue
+		}
 		if _, isCategory := categories[field.Name]; isCategory {
 			continue
 		}
@@ -327,4 +331,24 @@ func TestWriteComparisonWritesASkippedObjectBesideNoDifferences(t *testing.T) {
 
 	c.Assert(stdout.String(), qt.Equals, "No schema differences detected.\n")
 	c.Assert(stderr.String(), qt.Equals, "MYSQL: PostgreSQL extension pg_trgm is not supported by this target; skipped.\n")
+}
+
+func TestWriteComparisonReportsEveryFullTextChange(t *testing.T) {
+	c := qt.New(t)
+	group := reflect.TypeFor[difftypes.FullTextChanges]()
+	c.Assert(group.NumField() >= 4, qt.IsTrue)
+	for field := range group.Fields() {
+		t.Run(field.Name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(diffreport.IsChangeCategory(field), qt.IsTrue)
+			diff := &difftypes.SchemaDiff{FullText: &difftypes.FullTextChanges{}}
+			reflect.ValueOf(diff.FullText).Elem().FieldByIndex(field.Index).Set(reflect.MakeSlice(field.Type, 1, 1))
+			var stdout, stderr bytes.Buffer
+			writeComparison(c.Context(), &stdout, &stderr, diff, schemadiff.Diagnostics{}, nil, nil, nil, "sqlserver")
+			name := "fulltext_" + diffCategoryJSONName(field)
+			c.Assert(stdout.String(), qt.Contains, name+" (1):")
+			c.Assert(stderr.String(), qt.Contains, name)
+			c.Assert(exitcode.Code(nonEmptyDiffExitCode(diff, schemadiff.Diagnostics{}), 0), qt.Equals, 1)
+		})
+	}
 }

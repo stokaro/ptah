@@ -25,7 +25,7 @@ func TestDeclaredDataModes(t *testing.T) {
 		c.Helper()
 		out, code := applyCountries(c, "schema.sql", countriesDDL+rows, policy)
 		c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
-		c.Assert(strings.Contains(out, "is ignored"), qt.IsFalse)
+		c.Assert(out, qt.Not(qt.Contains), "is ignored")
 	}
 	run("INSERT INTO countries VALUES (1,'US'), (9,'GB');", "mode=INSERT")
 	check := func(want string) {

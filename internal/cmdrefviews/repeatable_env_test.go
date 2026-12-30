@@ -63,6 +63,7 @@ func TestEveryRepeatableVariableIsClassified(t *testing.T) {
 		"disable":                    "list",
 		"drift-exclude":              "list",
 		"exclude":                    "list",
+		"file":                       "one value",
 		"from":                       "one value",
 		"ignore":                     "list",
 		"ignore-extension":           "list",

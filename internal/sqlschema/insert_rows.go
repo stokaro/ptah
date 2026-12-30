@@ -15,9 +15,9 @@ import (
 	"ptah.run/internal/rowpolicy"
 )
 
-// DeclareInserts reads a schema file's literal rows during apply. Replaying
+// declareInserts reads a schema file's literal rows during apply. Replaying
 // migrations and reading DDL do not turn operational writes into desired rows.
-func DeclareInserts(ctx context.Context, db *schemamodel.Database, earlier *Document, source, dialect string) error {
+func declareInserts(ctx context.Context, db *schemamodel.Database, earlier *Document, source, dialect string) error {
 	if !rowpolicy.Enabled(ctx) {
 		return nil
 	}
