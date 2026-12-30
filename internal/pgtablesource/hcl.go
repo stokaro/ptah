@@ -13,8 +13,8 @@ import (
 // HCL reads and writes table persistence and partition keys. The frontend
 // evaluates HCL expressions; the owner receives typed values and returns facets.
 func HCL() hclext.Extension {
-	return hclext.Extension{Owner: pgtable.Owner, Kinds: []schemaext.Kind{pgtable.PersistenceKind, pgtable.PartitionKind},
-		Blocks:  []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}}}, partitionBlock()},
+	return hclext.Extension{Owner: pgtable.Owner, Kinds: []schemaext.Kind{pgtable.PersistenceKind, pgtable.PartitionKind, pgtable.PartitionMemberKind},
+		Blocks:  []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}}}, partitionBlock(), memberBlock()},
 		Decoder: hclCodec{}, Encoder: hclCodec{}, Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return Coverage() }}
 }
 
@@ -28,6 +28,14 @@ func (hclCodec) DecodeHCL(ctx context.Context, request hclext.Request) (hclext.R
 	for i, claim := range request.Claims {
 		if err := ctx.Err(); err != nil {
 			return hclext.Result{}, err
+		}
+		if claim.Block == "partition" && claim.Site == hclext.TopLevel {
+			member, err := hclMember(claim)
+			if err != nil {
+				return hclext.Result{}, &hclext.ClaimError{Claim: i, Err: err}
+			}
+			result.Declarations[i].TableSetting = member
+			continue
 		}
 		facets, err := hclPersistence(claim)
 		if err != nil {
