@@ -699,12 +699,18 @@ has no column list, and both implement `schemaext.TableParent`, which orders a
 partition after its parent. The observation does not define its table, so a source
 with no syntax for a partition still plans the removal of one it leaves out.
 
-`PartitionMemberService` converts and compares them and refuses a change of parent or
-bound by name. `pgtableprobe.PartitionMemberService` normalizes a held partition's
+`PartitionMemberService` converts and compares them. A `PartitionMemberChange`
+describes the detachment, attachment or change of bound. Its `ReferencingKeys`
+name foreign keys whose rows can block the detachment. When the partition
+becomes an ordinary table, comparison treats inherited constraints and indexes
+as independent after detachment.
+
+`pgtableprobe.PartitionMemberService` normalizes a held partition's
 bound in a rolled-back transaction, and `pgtablerender.CreateTablePartitionOf` renders
 the clause that takes the place of a column list. `catalog.Constraint.Inherited` marks
 a partition's copy of its parent's constraint, which no statement on the partition can
 change.
+
 `hclext.EncodedBlock.References` carries the SQL names a table child uses, so
 HCL export retains extensions required by key expressions and modifiers.
 

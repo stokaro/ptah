@@ -121,3 +121,12 @@ func TestGeneratedColumnDevContainerSelection(t *testing.T) {
 	_, err = applyCompareOptions(t.Context(), opts, "postgres", desired, &catalog.Database{})
 	c.Assert(err, qt.ErrorMatches, "resolve .*")
 }
+
+func TestRehearsalSequenceReadersFollowCatalogLinks(t *testing.T) {
+	c := qt.New(t)
+	db := &catalog.Database{Tables: []catalog.Table{
+		{Schema: "a", Columns: []catalog.Column{{OwnedSequence: "s"}}},
+		{Schema: "b", Columns: []catalog.Column{{OwnedSequence: "s"}, {DefaultSequenceSchema: "a", DefaultSequence: "s", ColumnDefault: new(`nextval('s'::regclass)`)}}},
+	}}
+	c.Assert(sequenceReaders(db), qt.DeepEquals, map[sequenceID]int{{"a", "s"}: 2, {"b", "s"}: 1})
+}

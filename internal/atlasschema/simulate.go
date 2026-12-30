@@ -1188,20 +1188,36 @@ func defaultSchemaOf(info catalog.ServerInfo) string {
 	return dialectDefaultSchema(info.Dialect)
 }
 
+type sequenceID struct {
+	schema, name string
+}
+
+// PostgreSQL spells defaults for the session's search path. Prefer the
+// catalog link, which also separates same-named sequences in other schemas.
+func sequenceReaders(state *catalog.Database) map[sequenceID]int {
+	counts := make(map[sequenceID]int)
+	for _, table := range state.Tables {
+		for _, column := range table.Columns {
+			switch {
+			case column.DefaultSequence != "":
+				counts[sequenceID{column.DefaultSequenceSchema, column.DefaultSequence}]++
+			case column.OwnedSequence != "":
+				counts[sequenceID{table.Schema, column.OwnedSequence}]++
+			case column.ColumnDefault != nil:
+				counts[sequenceID{table.Schema, nextvalSequenceName(*column.ColumnDefault)}]++
+			}
+		}
+	}
+	return counts
+}
+
 // A shared sequence must exist before either table. Bind its owner only
 // after both tables exist, so PostgreSQL enforces dependencies on a drop.
 func recreateOwnedSequences(baseline *schemamodel.Database, state *catalog.Database, dialect string) []string {
 	if !described(dialect).Conversion.OwnedSequences {
 		return nil
 	}
-	readers := make(map[string]int)
-	for _, table := range state.Tables {
-		for _, column := range table.Columns {
-			if column.ColumnDefault != nil {
-				readers[nextvalSequenceName(*column.ColumnDefault)]++
-			}
-		}
-	}
+	readers := sequenceReaders(state)
 	fields := make(map[string]*schemamodel.Field, len(baseline.Fields))
 	tables := make(map[string]schemamodel.Table, len(baseline.Tables))
 	for _, table := range baseline.Tables {
@@ -1224,7 +1240,7 @@ func recreateOwnedSequences(baseline *schemamodel.Database, state *catalog.Datab
 				continue
 			}
 			if typ, ok := serialTypeForBaseline(column.DataType); ok && column.DomainName == "" {
-				if column.OwnedSequence == read && readers[read] == 1 {
+				if column.OwnedSequence == read && readers[sequenceID{table.Schema, read}] == 1 && column.OwnedSequenceType == "" {
 					field.Type, field.DefaultExpr = typ, ""
 					continue
 				}
