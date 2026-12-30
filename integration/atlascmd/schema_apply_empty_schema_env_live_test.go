@@ -28,8 +28,8 @@ func newEmptySchemaEnvFixture(c *qt.C) emptySchemaEnvFixture {
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
 	fixture := emptySchemaEnvFixture{
-		targetURL:  createDisposableDatabase(c, dbURL, "ptah_empty_schema_env_"+suffix),
-		devURL:     createDisposableDatabase(c, dbURL, "ptah_empty_schema_env_dev_"+suffix),
+		targetURL:  dbtarget.NamedPostgres(c, dbURL, "ptah_empty_schema_env_"+suffix),
+		devURL:     dbtarget.NamedPostgres(c, dbURL, "ptah_empty_schema_env_dev_"+suffix),
 		schemaPath: filepath.Join(c.TempDir(), "schema.sql"),
 	}
 	seedDatabase(c, fixture.targetURL,

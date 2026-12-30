@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 )
 
 // The drift check replays each applied file as it ran, whatever --tx-mode the
@@ -83,7 +84,7 @@ func TestMigrateUpCheckDriftHappyPathReplaysEachFileAsItRan(t *testing.T) {
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "Drift check: the database matches the schema its 1 applied migration produces")
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 			c.Assert(tableCount(c, shadowURL), qt.Equals, 0)
 		})
 	}
@@ -110,7 +111,7 @@ func TestMigrateUpCheckDriftFailurePathReplaysEachFileAsItRan(t *testing.T) {
 
 			c.Assert(code, qt.Equals, 1, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "Drift check: the database differs from the schema its 1 applied migration produces")
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 			c.Assert(tableCount(c, shadowURL), qt.Equals, 0)
 		})
 	}

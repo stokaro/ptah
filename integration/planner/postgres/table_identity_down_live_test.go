@@ -11,6 +11,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -24,7 +25,6 @@ import (
 // identity-aware lookup the reverse plan is empty for the mismatched spellings
 // and the column stays dropped -- with a rollback that exits 0.
 func TestDownMigrationRestoresDroppedColumnLive(t *testing.T) {
-	adminURL := livePostgresURLForRLSEnable(t)
 
 	tests := []struct {
 		name         string
@@ -51,7 +51,7 @@ func TestDownMigrationRestoresDroppedColumnLive(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			dbURL := createRLSEnableDatabase(c, adminURL)
+			dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			executeSQL(c, dbURL, []string{
 				`CREATE TABLE users (id integer PRIMARY KEY, email text, legacy_note text)`,
 				`INSERT INTO users (id, email, legacy_note) VALUES (1, 'a@example.com', 'keep')`,

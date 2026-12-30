@@ -29,7 +29,7 @@ import (
 // environment that holds no other PTAH_ variable.
 func outlivedRunWith(c *qt.C, dir string, extra []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), extra...)}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), extra...)}, args...)
 }
 
 // outlivedMigrations writes files to a migration directory, hashes it in the

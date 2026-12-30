@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -63,38 +64,6 @@ func newSpellingMigrator(
 	return m.WithRevisionTableFormat(format)
 }
 
-// storedAtlasVersions reads the version column back, which is the only place
-// the spelling Atlas will compare against exists.
-func storedAtlasVersions(c *qt.C, conn *dbschema.DatabaseConnection) []string {
-	c.Helper()
-	rows, err := conn.QueryContext(c.Context(), "SELECT version FROM atlas_schema_revisions ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = rows.Close() }()
-	var versions []string
-	for rows.Next() {
-		var version string
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
-}
-
-func storedNativeVersions(c *qt.C, conn *dbschema.DatabaseConnection) []int64 {
-	c.Helper()
-	rows, err := conn.QueryContext(c.Context(), "SELECT version FROM schema_migrations ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = rows.Close() }()
-	var versions []int64
-	for rows.Next() {
-		var version int64
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
-}
-
 func revisionKeys(revisions []migrator.MigrationRevision) []string {
 	keys := make([]string, 0, len(revisions))
 	for _, revision := range revisions {
@@ -113,18 +82,18 @@ func TestAtlasVersionSpelling_AtlasTableRecordsTheFileNameToken(t *testing.T) {
 	m := newSpellingMigrator(c, conn, spelledAtlasDirectory(), migrator.RevisionTableFormatAtlas)
 
 	c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
-	c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002", "010"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002", "010"})
 
 	// A second run reads its own rows back under the same keys, so nothing is
 	// pending and nothing is written twice.
 	c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
-	c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002", "010"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002", "010"})
 	reconcile, err := m.VerifyAppliedChecksums(c.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(reconcile, qt.IsFalse)
 
 	c.Assert(m.MigrateDown(c.Context()), qt.IsNil)
-	c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002"})
 }
 
 // TestAtlasVersionSpelling_NativeTableKeysRowsByTheFileSpelling covers an
@@ -138,7 +107,7 @@ func TestAtlasVersionSpelling_NativeTableKeysRowsByTheFileSpelling(t *testing.T)
 	m := newSpellingMigrator(c, conn, spelledAtlasDirectory(), migrator.RevisionTableFormatPtah)
 
 	c.Assert(m.MigrateUp(c.Context()), qt.IsNil)
-	c.Assert(storedNativeVersions(c, conn), qt.DeepEquals, []int64{1, 2, 10})
+	c.Assert(migrationtest.RecordedVersions(c, conn), qt.DeepEquals, []int64{1, 2, 10})
 
 	revisions, err := m.GetRevisions(c.Context())
 	c.Assert(err, qt.IsNil)
@@ -148,7 +117,7 @@ func TestAtlasVersionSpelling_NativeTableKeysRowsByTheFileSpelling(t *testing.T)
 	c.Assert(reconcile, qt.IsFalse)
 
 	c.Assert(m.MigrateDown(c.Context()), qt.IsNil)
-	c.Assert(storedNativeVersions(c, conn), qt.DeepEquals, []int64{1, 2})
+	c.Assert(migrationtest.RecordedVersions(c, conn), qt.DeepEquals, []int64{1, 2})
 }
 
 // TestAtlasVersionSpelling_NativeRowWithoutAFileKeepsItsNumber is the control
@@ -186,7 +155,7 @@ func unspelledHistory(c *qt.C) *dbschema.DatabaseConnection {
 		newSpellingMigrator(c, conn, unspelledAtlasDirectory(), migrator.RevisionTableFormatAtlas).MigrateUp(c.Context()),
 		qt.IsNil,
 	)
-	c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"1", "10", "2"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1", "10", "2"})
 	return conn
 }
 
@@ -258,7 +227,7 @@ func TestAtlasVersionSpelling_RespelledHistoryIsRefused(t *testing.T) {
 				{Version: 2, Recorded: "2", File: "002"},
 				{Version: 10, Recorded: "10", File: "010"},
 			})
-			c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"1", "10", "2"})
+			c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1", "10", "2"})
 			c.Assert(spellingTables(c, conn), qt.DeepEquals, []string{"spelled_a", "spelled_b", "spelled_c"})
 		})
 	}
@@ -292,7 +261,7 @@ func TestAtlasVersionSpelling_RefusalCarriesTheStatementsThatRespell(t *testing.
 	c.Assert(status.PendingMigrations, qt.HasLen, 0)
 	c.Assert(status.MissingMigrations, qt.HasLen, 0)
 	c.Assert(m.MigrateDown(c.Context()), qt.IsNil)
-	c.Assert(storedAtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"001", "002"})
 	c.Assert(spellingTables(c, conn), qt.DeepEquals, []string{"spelled_a", "spelled_b"})
 }
 

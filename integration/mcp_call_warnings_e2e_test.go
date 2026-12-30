@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -48,7 +47,7 @@ func TestMCPCallCarriesTheWarningsItRaisedE2E(t *testing.T) {
 	// #nosec G204 -- the test runs the ptah binary clirun built from this checkout
 	cmd := exec.Command(clirun.Build(c, clirun.Ptah), "mcp", "--schema-source-root", dir)
 	// An exported PTAH_* variable would configure the server beside the flags.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	cmd.Stderr = errFile
 	client := mcp.NewClient(&mcp.Implementation{Name: "warnings-e2e", Version: "1"}, nil)
 	session, err := client.Connect(c.Context(), &mcp.CommandTransport{Command: cmd}, nil)
@@ -89,7 +88,7 @@ table "t" {
 `), 0o600), qt.IsNil)
 	// #nosec G204 -- clirun builds the binary from this checkout.
 	cmd := exec.Command(clirun.Build(c, clirun.Ptah), "mcp", "--schema-source-root", dir)
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	client := mcp.NewClient(&mcp.Implementation{Name: "hcl-e2e", Version: "1"}, nil)
 	session, err := client.Connect(c.Context(), &mcp.CommandTransport{Command: cmd}, nil)
 	c.Assert(err, qt.IsNil)

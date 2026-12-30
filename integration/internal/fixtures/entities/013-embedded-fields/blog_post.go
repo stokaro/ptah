@@ -33,7 +33,7 @@ type BlogPost struct {
 
 	// Mode 4: relation with pointer - Should add foreign key field + constraint
 	//ptah:embedded mode="relation" field="author_id" ref="users(id)" on_delete="CASCADE"
-	*User // Results in: author_id BIGINT + FK constraint (same as value User)
+	*User // PostgreSQL renders author_id INTEGER NOT NULL with a foreign key (same as value User)
 
 	// Mode 5: skip with pointer - Should ignore this embedded field completely
 	//ptah:embedded mode="skip"

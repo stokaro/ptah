@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -54,26 +55,6 @@ func removeAtlasRepeatableRecord(c *qt.C, dbPath string, fsys fstest.MapFS, iden
 	c.Assert(err, qt.IsNil)
 }
 
-// atlasRevisionVersions reads the versions the Atlas revision table at dbPath
-// records, in byte order.
-func atlasRevisionVersions(c *qt.C, dbPath string) []string {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	rows, err := conn.QueryContext(c.Context(), "SELECT version FROM atlas_schema_revisions ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer rows.Close()
-	versions := make([]string, 0)
-	for rows.Next() {
-		var version string
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
-}
-
 func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 	t.Run("the Atlas revision format keeps the record beside atlas_schema_revisions", func(t *testing.T) {
 		c := qt.New(t)
@@ -85,7 +66,7 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names"})
-		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "atlas_schema_revisions_repeatable"), qt.IsTrue)
 	})
 
 	t.Run("an Atlas directory reads R__ as a repeatable migration that runs again when it changes", func(t *testing.T) {
@@ -98,9 +79,9 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 		c.Assert(runAtlasUp(c, dbPath, first, migrator.WithAtlasRepeatableMigrations()), qt.IsNil)
 		c.Assert(runAtlasUp(c, dbPath, changed, migrator.WithAtlasRepeatableMigrations()), qt.IsNil)
 
-		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1"})
+		c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1"})
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names", "user_names"})
-		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "atlas_schema_revisions_repeatable"), qt.IsTrue)
 	})
 
 	t.Run("an empty record does not stop the Atlas reading", func(t *testing.T) {
@@ -113,7 +94,7 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 		err := runAtlasUp(c, dbPath, fsys)
 
 		c.Assert(err, qt.IsNil)
-		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "R"})
+		c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "R"})
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names", "user_names"})
 	})
 
@@ -126,8 +107,8 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 		err := runAtlasUp(c, dbPath, fsys)
 
 		c.Assert(err, qt.IsNil)
-		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "R"})
-		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 1)
+		c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "R"})
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "atlas_schema_revisions_repeatable"), qt.IsTrue)
 	})
 
 	t.Run("without the option R__ stays the one-time version R", func(t *testing.T) {
@@ -137,9 +118,9 @@ func TestAtlasRepeatableMigrations_HappyPath(t *testing.T) {
 
 		c.Assert(runAtlasUp(c, dbPath, first, migrator.WithRepeatableMigrations()), qt.IsNil)
 
-		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "R"})
+		c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "R"})
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names"})
-		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "atlas_schema_revisions_repeatable"), qt.IsFalse)
 	})
 }
 
@@ -158,7 +139,7 @@ func TestAtlasRepeatableMigrations_FailurePath(t *testing.T) {
 		c.Assert(refusal.Description, qt.Equals, "user_names")
 		c.Assert(err, qt.ErrorMatches, `the revision table "atlas_schema_revisions" records version R .* delete the row with version 'R' from "atlas_schema_revisions" .*`)
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names"})
-		c.Assert(repeatableTableCount(c, dbPath, "atlas_schema_revisions_repeatable"), qt.Equals, 0)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "atlas_schema_revisions_repeatable"), qt.IsFalse)
 	})
 
 	t.Run("a record the Atlas reading does not read is refused before anything runs", func(t *testing.T) {
@@ -174,7 +155,7 @@ func TestAtlasRepeatableMigrations_FailurePath(t *testing.T) {
 		c.Assert(refusal.Identities, qt.DeepEquals, []string{"user_names"})
 		c.Assert(refusal.Table, qt.Equals, `"atlas_schema_revisions_repeatable"`)
 		c.Assert(err, qt.ErrorMatches, `this database records repeatable migrations user_names in "atlas_schema_revisions_repeatable", which this run does not read: .*`)
-		c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1"})
+		c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1"})
 		c.Assert(repeatableAudit(c, dbPath), qt.DeepEquals, []string{"user_names"})
 	})
 

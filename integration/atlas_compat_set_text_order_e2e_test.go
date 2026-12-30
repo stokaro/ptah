@@ -3,10 +3,14 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/atlasreference"
+	"ptah.run/internal/clirun"
 )
 
 // setTextOrderCases set the revision to first and then to 2, with the rows
@@ -48,7 +52,7 @@ func TestCompatAtlasSetTextOrderE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, dir, run, tt.files)
 			database := filepath.Join(dir, "app.db")
 
@@ -70,13 +74,13 @@ func TestCompatAtlasSetTextOrderE2E(t *testing.T) {
 // the rows they leave and the status report after them to the pinned
 // community binary.
 func TestCompatAtlasSetTextOrderMatchesTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, tt := range setTextOrderCases {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			writeVersionOrderFiles(c, communityDir, community, tt.files)
 			writeVersionOrderFiles(c, compatDir, compat, tt.files)
 

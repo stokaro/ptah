@@ -103,7 +103,7 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 				[]byte("DROP TABLE t1;\nDROP TABLE t2;\n"), 0o600), qt.IsNil)
 			sqliteExec(c, database, "CREATE TABLE t2 (id int)")
 			ptah := func(args ...string) clirun.Result {
-				return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+				return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 					append(args, "--db-url", "sqlite://app.db", "--migrations-dir", "migrations")...)
 			}
 			first := ptah("migrations", "up")
@@ -153,7 +153,7 @@ func TestDirtyOwnTransactionsRefusalNamesTheRunner_FailurePath(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "migrations", "000001_a.down.sql"),
 		[]byte("DROP TABLE owntx_a;\n"), 0o600), qt.IsNil)
 	ptah := func(args ...string) clirun.Result {
-		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 			append(args, "--db-url", dbURL, "--migrations-dir", "migrations")...)
 	}
 	first := ptah("migrations", "up", "--runner", "golang-migrate")
@@ -241,7 +241,7 @@ func TestDirtyRollbackOverAChangedDownFile_FailurePath(t *testing.T) {
 	c.Assert(os.WriteFile(down, []byte("-- +ptah no_transaction\nDROP TABLE t1;\nDROP TABLE t_missing;\n"), 0o600),
 		qt.IsNil)
 	ptah := func(args ...string) clirun.Result {
-		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 			append(args, "--db-url", "sqlite://app.db", "--migrations-dir", "migrations")...)
 	}
 	up := ptah("migrations", "up")

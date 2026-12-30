@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/testutils"
 )
 
 // closingAddress is a listener that accepts each connection and closes it
@@ -69,7 +70,7 @@ func TestIsUnavailable_TransportErrors(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			proxies := map[bool]string{false: "", true: "http://" + closedAddress(c)}
+			proxies := map[bool]string{false: "", true: "http://" + testutils.RefusedAddress(c)}
 
 			err := transportError(c, test.scheme+"://"+closingAddress(c)+"/app", proxies[test.proxy])
 

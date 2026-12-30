@@ -3,21 +3,18 @@
 package applylock_test
 
 import (
-	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/jackc/pgx/v5"
 
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/locktest"
 )
 
 // A PostgreSQL-wire URL does not name its product, and the server does. These
@@ -61,7 +58,7 @@ func TestSchemaApplyLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing.T)
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_lock_wire_apply")
+	dbURL := emptyTargetDatabase(c)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"schema", "apply",
@@ -74,7 +71,7 @@ func TestSchemaApplyLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing.T)
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, refusalMessage)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.HasLen, 0)
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.HasLen, 0)
 }
 
 func TestSchemaApplySavedPlanLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing.T) {
@@ -82,7 +79,7 @@ func TestSchemaApplySavedPlanLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *t
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_lock_wire_plan")
+	dbURL := emptyTargetDatabase(c)
 	planPath := filepath.Join(work, "change.plan.json")
 
 	saved := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
@@ -106,7 +103,7 @@ func TestSchemaApplySavedPlanLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *t
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, refusalMessage)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.HasLen, 0)
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.HasLen, 0)
 }
 
 // TestSchemaApplyWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath is the
@@ -117,7 +114,7 @@ func TestSchemaApplyWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *testi
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_lock_wire_control")
+	dbURL := emptyTargetDatabase(c)
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"schema", "apply",
@@ -129,7 +126,7 @@ func TestSchemaApplyWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *testi
 	c.Assert(applied.ExitCode, qt.Equals, 0,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(applied.Stderr, qt.Not(qt.Contains), refusalMessage)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.DeepEquals, []string{probeTable, applyLogTable})
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.DeepEquals, []string{probeTable, applyLogTable})
 }
 
 // TestSchemaApplyEnvironmentLockTimeoutOnPostgresWireTargetE2E_HappyPath keeps
@@ -141,7 +138,7 @@ func TestSchemaApplyEnvironmentLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *t
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_lock_wire_env")
+	dbURL := emptyTargetDatabase(c)
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"schema", "apply",
@@ -153,7 +150,7 @@ func TestSchemaApplyEnvironmentLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *t
 	c.Assert(applied.ExitCode, qt.Equals, 0,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(strings.Count(applied.Stderr, ignoredNote), qt.Equals, 1)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.DeepEquals, []string{probeTable, applyLogTable})
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.DeepEquals, []string{probeTable, applyLogTable})
 }
 
 // TestSchemaApplyEnvironmentLockTimeoutOnAliasTargetE2E_HappyPath is the other
@@ -165,8 +162,8 @@ func TestSchemaApplyEnvironmentLockTimeoutOnAliasTargetE2E_HappyPath(t *testing.
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	wireURL := emptyTargetDatabase(c, "ptah_lock_alias_env")
-	aliasURL := productNamingURL(c, wireURL)
+	wireURL := emptyTargetDatabase(c)
+	aliasURL := locktest.CockroachURL(c, wireURL)
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"schema", "apply",
@@ -178,7 +175,7 @@ func TestSchemaApplyEnvironmentLockTimeoutOnAliasTargetE2E_HappyPath(t *testing.
 	c.Assert(applied.ExitCode, qt.Equals, 0,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(strings.Count(applied.Stderr, ignoredNote), qt.Equals, 1)
-	c.Assert(tableNames(c, c.Context(), wireURL), qt.DeepEquals, []string{probeTable, applyLogTable})
+	c.Assert(locktest.Tables(c, c.Context(), wireURL), qt.DeepEquals, []string{probeTable, applyLogTable})
 }
 
 // writeProbeSchema puts the desired schema where the command can read it and
@@ -203,10 +200,10 @@ func writeProbeSchema(c *qt.C, dir string) string {
 // pgx reads, and the result is also a URL ptah connects with. That is the shape
 // these tests are about: an address that says PostgreSQL to everything reading
 // the string, in front of a server that is not PostgreSQL.
-func emptyTargetDatabase(c *qt.C, name string) string {
+func emptyTargetDatabase(c *qt.C) string {
 	c.Helper()
 
-	serverURL := dbtarget.DriverDSN(c, dbtarget.CockroachDB)
+	serverURL := dbtarget.ScratchDSN(c, dbtarget.CockroachDB)
 
 	// The premise. Where the URL's own dialect has no apply lock, the decision
 	// taken from --db-url refuses on its own and these tests measure nothing
@@ -216,72 +213,5 @@ func emptyTargetDatabase(c *qt.C, name string) string {
 	c.Assert(atlasschema.ApplyLockSupported(urlDialect), qt.IsTrue,
 		qt.Commentf("the wire URL resolves to dialect %q, which must be one that locks", urlDialect))
 
-	execOnServer(c, c.Context(), serverURL, "DROP DATABASE IF EXISTS "+name+" CASCADE")
-	execOnServer(c, c.Context(), serverURL, "CREATE DATABASE "+name)
-	c.Cleanup(func() {
-		// t.Context is canceled before cleanup runs, so the drop carries its
-		// own bounded context.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		execOnServer(c, ctx, serverURL, "DROP DATABASE IF EXISTS "+name+" CASCADE")
-	})
-
-	parsed, err := url.Parse(serverURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
-}
-
-// productNamingURL rewrites a wire address to the scheme that names the
-// product, and asserts that the rewrite did name it.
-func productNamingURL(c *qt.C, wireURL string) string {
-	c.Helper()
-
-	parsed, err := url.Parse(wireURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Scheme = "cockroachdb"
-	aliasURL := parsed.String()
-
-	urlDialect, err := atlasurl.DialectFromURL(aliasURL)
-	c.Assert(err, qt.IsNil)
-	c.Assert(urlDialect, qt.Equals, "cockroachdb")
-	return aliasURL
-}
-
-// execOnServer runs one statement through a driver of its own, so the setup and
-// the read-back never pass through the reader the command used.
-func execOnServer(c *qt.C, ctx context.Context, dsn, statement string) {
-	c.Helper()
-
-	conn, err := pgx.Connect(ctx, dsn)
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = conn.Close(ctx) }()
-
-	_, err = conn.Exec(ctx, statement)
-	c.Assert(err, qt.IsNil)
-}
-
-// tableNames lists what the target database holds, sorted, so an empty answer
-// and a one-table answer are both assertable values.
-func tableNames(c *qt.C, ctx context.Context, dsn string) []string {
-	c.Helper()
-
-	conn, err := pgx.Connect(ctx, dsn)
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = conn.Close(ctx) }()
-
-	rows, err := conn.Query(ctx,
-		`SELECT table_name FROM information_schema.tables `+
-			`WHERE table_schema = 'public' ORDER BY table_name`)
-	c.Assert(err, qt.IsNil)
-	defer rows.Close()
-
-	names := make([]string, 0)
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		names = append(names, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return names
+	return serverURL
 }

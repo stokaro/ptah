@@ -92,7 +92,7 @@ func TestMigrationsGenerateIncludeKeepsWhatTheHistoryOwnsE2E(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_init.down.sql"),
 				[]byte("DROP VIEW public.unmanaged_v;\nDROP TABLE public.tasks;\n"), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(generationIncludeDesired), 0o600), qt.IsNil)
-			env := append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1")
+			env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1")
 
 			generated := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: env}, append([]string{
 				"migrations", "generate", "--replay", "--dev-url", postgresScratchDevURL(c, "ptah_generation_include_dev"),
@@ -100,7 +100,7 @@ func TestMigrationsGenerateIncludeKeepsWhatTheHistoryOwnsE2E(t *testing.T) {
 			}, test.native...)...)
 			c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", generated.Stdout, generated.Stderr))
 			target := postgresScratchDevURL(c, "ptah_generation_include_target")
-			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrations", "up", "--db-url", target, "--migrations-dir", migrations, "--allow-destructive")
 			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 
@@ -117,10 +117,10 @@ func TestAtlasCompatMigrateDiffIncludeKeepsWhatTheHistoryOwnsE2E(t *testing.T) {
 			c.Assert(os.MkdirAll(filepath.Join(dir, "migrations"), 0o755), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "migrations", "20240101000000_init.sql"), []byte(generationIncludeHistory), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(generationIncludeDesired), 0o600), qt.IsNil)
-			plain := environmentWithoutPtahVariables()
+			plain := clirun.WithoutPtahVariables(os.Environ())
 			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: plain}, "migrate", "hash", "--dir", "file://migrations")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
-			env := append(append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"), test.compat...)
+			env := append(append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"), test.compat...)
 
 			generated := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: env},
 				"migrate", "diff", "next", "--dir", "file://migrations", "--to", "file://schema.sql",

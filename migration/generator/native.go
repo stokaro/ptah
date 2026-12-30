@@ -8,8 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"slices"
-	"strconv"
 	"strings"
 
 	"ptah.run/catalog"
@@ -30,31 +28,7 @@ import (
 // nativeFormat is the native migration format the plan's files are written
 // in, or "" for SQL; see [GenerateMigrationOptions.MigrationFormat].
 func (opts GenerateMigrationOptions) nativeFormat(conn *dbschema.DatabaseConnection) (string, error) {
-	formats := migrator.MigrationFormatsOf(conn)
-	switch {
-	case opts.MigrationFormat != "" && slices.Contains(formats, opts.MigrationFormat):
-		return opts.MigrationFormat, nil
-	case opts.MigrationFormat != "" && len(formats) == 0:
-		return "", fmt.Errorf("the %s engine declares no migration format, so its migrations are written in SQL; "+
-			"migration format %q is not one", conn.Info().Dialect, opts.MigrationFormat)
-	case opts.MigrationFormat != "":
-		return "", fmt.Errorf("the %s engine declares no migration format %q; it declares %s",
-			conn.Info().Dialect, opts.MigrationFormat, quotedFormats(formats))
-	case len(formats) > 1:
-		return "", fmt.Errorf("the %s engine declares migration formats %s; name the one to write with --migration-format",
-			conn.Info().Dialect, quotedFormats(formats))
-	case len(formats) == 1:
-		return formats[0], nil
-	}
-	return "", nil
-}
-
-func quotedFormats(formats []string) string {
-	quoted := make([]string, len(formats))
-	for i, format := range formats {
-		quoted[i] = strconv.Quote(format)
-	}
-	return strings.Join(quoted, ", ")
+	return migrationsplit.NativeFormat(conn.Info().Dialect, opts.MigrationFormat, migrator.MigrationFormatsOf(conn))
 }
 
 // refuseNativeOptions refuses an option a file of a native format cannot

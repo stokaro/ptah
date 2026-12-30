@@ -17,7 +17,16 @@
 // wider count stokaro/ptah#2974 works through.
 package atlasreference
 
-import "os"
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
 
 // EnvVar names the environment variable holding the path to the pinned
 // binary.
@@ -53,4 +62,40 @@ const OperatorVersion = "Atlas CLI " + Release
 func Binary() (string, bool) {
 	path, ok := os.LookupEnv(EnvVar)
 	return path, ok && path != ""
+}
+
+var checkedBinaries sync.Map
+
+// Require skips a test without a configured binary and rejects a different
+// build before a comparison can mistake version drift for a Ptah failure.
+func Require(t *testing.T) string {
+	t.Helper()
+	path, ok := Binary()
+	if !ok {
+		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s)", EnvVar, Version)
+	}
+	check, _ := checkedBinaries.LoadOrStore(path, sync.OnceValue(func() error { return verify(path) }))
+	if err := check.(func() error)(); err != nil {
+		t.Fatalf("%s=%s %v", EnvVar, path, err)
+	}
+	return path
+}
+
+func verify(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, path, "version").Output() // #nosec G204 G702 -- operator-provided test binary
+	if err != nil {
+		return fmt.Errorf("is not runnable: %w", err)
+	}
+	first, _, _ := strings.Cut(string(output), "\n")
+	if got := strings.TrimSpace(first); got != Version {
+		return fmt.Errorf("reports %q, want %q", got, Version)
+	}
+	// Consume the first-use edition notice outside the measured commands.
+	cmd := exec.CommandContext(ctx, path, "schema", "inspect", "--url", "sqlite://file?mode=memory") // #nosec G204 G702 -- checked test binary
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("cannot inspect an empty SQLite database: %w: %s", err, out)
+	}
+	return nil
 }

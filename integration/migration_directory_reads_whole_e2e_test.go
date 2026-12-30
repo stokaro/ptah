@@ -38,7 +38,7 @@ func readsWholeDirectory(c *qt.C, files map[string]string) string {
 // readsWholePtah runs `ptah migrations <verb>` in dir against app.db there.
 func readsWholePtah(c *qt.C, dir, verb string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{"migrations", verb, "--db-url", "sqlite://app.db", "--migrations-dir", "migrations"}, args...)...)
 }
 
@@ -46,7 +46,7 @@ func readsWholePtah(c *qt.C, dir, verb string, args ...string) clirun.Result {
 // file-form/refused-file, with the further args given, and returns the exit code.
 func refusedByLint(c *qt.C, dir string, args ...string) ([]string, int) {
 	c.Helper()
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{"migrations", "lint", "--migrations-dir", "migrations", "--format", "json"}, args...)...)
 	var report struct {
 		Findings []struct {
@@ -269,7 +269,7 @@ func TestMigrationDirectoryReadsWhole_TwoFilesForOneDirectionOfAVersion_FailureP
 			up := readsWholePtah(c, dir, "up")
 			down := readsWholePtah(c, dir, "down", "--target", "0", "--confirm")
 			status := readsWholePtah(c, dir, "status")
-			checkpoint := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			checkpoint := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrations", "checkpoint", "--migrations-dir", "migrations", "--shadow-db", "sqlite://shadow.db")
 			refused, lintExit := refusedByLint(c, dir)
 			devRefused, devLintExit := refusedByLint(c, dir, devLint...)
@@ -334,7 +334,7 @@ func TestMigrationDirectoryReadsWhole_AVersionTheAtlasFormatReads_HappyPath(t *t
 func TestMigrationDirectoryReadsWhole_TheCompatibilitySurfaceReadsEveryFile_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	dir := readsWholeDirectory(c, ptahPair(map[string]string{"notes.sql": "CREATE TABLE notes (id INTEGER);\n"}))
-	compat := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+	compat := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	hash := clirun.Run(c, clirun.Compat, compat, "migrate", "hash", "--dir", "file://migrations")
 	status := clirun.Run(c, clirun.Compat, compat, "migrate", "status", "--dir", "file://migrations", "--url", "sqlite://app.db")

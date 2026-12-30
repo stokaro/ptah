@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestSchemaApplyOracleLongTextsE2E(t *testing.T) {
 	c := qt.New(t)
 	source := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
 	target := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	declared := writeDeclaredSchema(c, oracleLongTexts())
 
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", source.url, "--schema-file", declared, "--auto-approve")
@@ -61,7 +62,7 @@ func TestSchemaApplyOracleLongTextsE2E(t *testing.T) {
 func TestSchemaApplyOracleLongUnnamedCheckE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	list := func(column string, count int) string {
 		values := make([]string, 0, count)
 		for i := range count {

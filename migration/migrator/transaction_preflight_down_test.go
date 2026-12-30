@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -61,8 +62,8 @@ func TestMigrateDownTo_TransactionRefusalComesBeforeTheRollback_FailurePath(t *t
 	c.Assert(err, qt.ErrorMatches,
 		`(?s)0000000002_second\.down\.sql cannot run inside a transaction: line 2 VACUUM is refused inside a `+
 			`transaction block; mark the file .*\nSQL: VACUUM`)
-	c.Assert(tableExists(c, conn, "third"), qt.IsTrue)
-	c.Assert(tableExists(c, conn, "second"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "third"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "second"), qt.IsTrue)
 	c.Assert(revisionStates(c, m), qt.DeepEquals, map[int64]string{1: "applied", 2: "applied", 3: "applied"})
 }
 
@@ -75,7 +76,7 @@ func TestMigrateDownTo_TransactionRefusalComesBeforeTheRollback_HappyPath(t *tes
 	err := m.MigrateDownTo(c.Context(), 0)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(tableExists(c, conn, "third"), qt.IsFalse)
-	c.Assert(tableExists(c, conn, "second"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "third"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "second"), qt.IsFalse)
 	c.Assert(revisionStates(c, m), qt.DeepEquals, make(map[int64]string))
 }

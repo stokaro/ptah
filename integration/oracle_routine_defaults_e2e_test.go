@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ const oracleDefaultedRoutines = "-- ptah:target oracle\n" +
 func TestSchemaApplyOracleRoutineDefaultsE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	apply := func(declared string, arguments ...string) clirun.Result {
 		return clirun.Run(c, clirun.Ptah, options, append([]string{"schema", "apply", "--db-url", account.url,
 			"--schema-file", writeDeclaredSchema(c, declared)}, arguments...)...)
@@ -59,7 +60,7 @@ func TestMigrationsOracleRoutineDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
 	runOracleStatements(c, account, []string{"CREATE FUNCTION tax(p IN NUMBER, rate IN NUMBER DEFAULT 0.2) RETURN NUMBER IS BEGIN RETURN p * rate; END;"})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	routine := func(rate string) string {
 		return writeDeclaredSchema(c, "-- ptah:target oracle\nCREATE FUNCTION tax(p IN NUMBER, rate IN NUMBER"+rate+") RETURN NUMBER IS BEGIN RETURN p * rate; END;\n/\n")
 	}

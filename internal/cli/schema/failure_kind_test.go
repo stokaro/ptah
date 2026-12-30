@@ -14,17 +14,13 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 	"ptah.run/migration/safety"
 )
 
-// refusedPostgresURL is a PostgreSQL URL whose port nothing listens on.
 func refusedPostgresURL(c *qt.C) string {
 	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "postgres://ptah:secret@" + address + "/app?sslmode=disable"
+	return "postgres://ptah:secret@" + testutils.RefusedAddress(c) + "/app?sslmode=disable"
 }
 
 // postgresPlanFile writes a PostgreSQL plan with one statement, which apply

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/migrationtest"
 )
 
 // `--migration-lock-name` selects which advisory lock a run waits for. An empty
@@ -143,7 +145,7 @@ func TestMigrateUpWithoutMigrationLockNameStillApplies_HappyPath(t *testing.T) {
 	c.Assert(got.err, qt.IsNil, qt.Commentf("%s", got.out))
 	c.Assert(got.out, qt.Contains, "Migrations completed successfully")
 	c.Assert(got.out, qt.Not(qt.Contains), "Migration lock:")
-	c.Assert(queryCurrentVersion(c, got.dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, got.dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateUpHelpShowsTheMigrationLockNameBinding reads the help the shipped

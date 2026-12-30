@@ -24,6 +24,9 @@ type User struct {
 	//ptah:schema:field name="status" type="ENUM" enum="active,inactive,suspended" not_null="true" default="active"
 	Status string
 
+	//ptah:schema:field name="active" type="BOOLEAN" not_null="true" default_expr="true"
+	Active bool
+
 	//ptah:schema:field name="created_at" type="TIMESTAMP" not_null="true" default_expr="CURRENT_TIMESTAMP"
 	CreatedAt time.Time
 

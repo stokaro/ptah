@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -165,7 +166,7 @@ func changeCountProject(c *qt.C, files map[string]string) string {
 	for name, content := range files {
 		c.Assert(os.WriteFile(filepath.Join(migrations, name), []byte(content), 0o600), qt.IsNil)
 	}
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	return dir
@@ -199,7 +200,7 @@ func changeCountArgs(devURL, latest string, format ...string) []string {
 
 // strictEnvironment is the environment of a strict CE run.
 func strictEnvironment() []string {
-	return append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1")
+	return append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1")
 }
 
 // TestCompatMigrateLintChangeCountE2E holds the summary count of ptah-compat
@@ -210,7 +211,7 @@ func TestCompatMigrateLintChangeCountE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := changeCountProject(c, test.files)
-			full := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			full := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 			strict := clirun.Options{Dir: dir, Env: strictEnvironment()}
 
 			strictText := clirun.Run(c, clirun.Compat, strict, changeCountArgs(sqliteDevURL, test.latest)...)
@@ -231,7 +232,7 @@ func TestCompatMigrateLintChangeCountE2E(t *testing.T) {
 // TestCommunityMigrateLintChangeCountE2E runs the pinned community binary on
 // the same directories, so the expected counts above stay its measurement.
 func TestCommunityMigrateLintChangeCountE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range changeCountRows {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -417,7 +418,7 @@ func TestCompatMigrateLintChangeCountPostgresE2E(t *testing.T) {
 			c := qt.New(t)
 			admin := postgresAdmin(c, adminURL)
 			dir := changeCountProject(c, test.files)
-			full := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			full := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 			strict := clirun.Options{Dir: dir, Env: strictEnvironment()}
 
 			strictText := clirun.Run(c, clirun.Compat, strict, changeCountArgs(postgresDevURL(c, admin, adminURL), "1")...)
@@ -438,7 +439,7 @@ func TestCompatMigrateLintChangeCountPostgresE2E(t *testing.T) {
 // binary on the PostgreSQL rows, so their expected counts stay its
 // measurement.
 func TestCommunityMigrateLintChangeCountPostgresE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	adminURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	for _, test := range postgresChangeCountRows {
 		t.Run(test.name, func(t *testing.T) {
@@ -476,7 +477,7 @@ func TestMigrationsLintFirstVersionIfExistsDropE2E(t *testing.T) {
 			c := qt.New(t)
 			dir := changeCountProject(c, map[string]string{"1_init.sql": test.first})
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory", "--latest", "1")
 
 			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

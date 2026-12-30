@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestSchemaApplyCompatMySQLFamilyTriggerSchemaCaseE2E_HappyPath(t *testing.T
 			_, devURL := scratch.database(c, "trgdev")
 			declared := writeSchema(c, "schema.sql", fmt.Sprintf(triggerSchemaCase, strings.ToUpper(database), database))
 			options := clirun.Options{
-				Dir: c.TempDir(), Timeout: time.Minute, Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+				Dir: c.TempDir(), Timeout: time.Minute, Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 			}
 
 			applied := clirun.Run(c, clirun.Compat, options,

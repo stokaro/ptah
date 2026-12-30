@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/cli/migratestatus"
 	"ptah.run/internal/cli/migratevalidate"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -158,7 +159,7 @@ func TestMigrateUp_UnhashedDirStaysUngated(t *testing.T) {
 	out, err := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateUp_UnhashedAtlasDirStaysUngatedUnlessVerifySum pins the
@@ -210,7 +211,7 @@ func TestMigrateUp_ValidHashedPtahDirApplies(t *testing.T) {
 	out, err := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 func TestMigrateUp_AtlasCheckpointFreshDatabase(t *testing.T) {
@@ -226,7 +227,7 @@ func TestMigrateUp_AtlasCheckpointFreshDatabase(t *testing.T) {
 	// stokaro/ptah#954).
 	c.Assert(out, qt.Contains, "Pending migrations: 1")
 	c.Assert(out, qt.Contains, "Database is now at version: 20260801100335")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(20260801100335))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(20260801100335))
 
 	statusOut, err := runNativeStatus(dbPath, dir)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", statusOut))
@@ -244,7 +245,7 @@ func TestMigrateUp_AtlasCheckpointPreCheckpointDatabaseSkips(t *testing.T) {
 	dbPath := filepath.Join(c.TempDir(), "pre.db")
 	out, err := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", preDir)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(20250801000002))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(20250801000002))
 
 	// The checkpointed directory is silently skipped: no pending work, no new
 	// bookkeeping row, clean status (measured Atlas prints "No migration files
@@ -253,7 +254,7 @@ func TestMigrateUp_AtlasCheckpointPreCheckpointDatabaseSkips(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Pending migrations: 0")
 	c.Assert(out, qt.Contains, "Database is already up to date!")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(20250801000002))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(20250801000002))
 
 	statusOut, err := runNativeStatus(dbPath, fullDir)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", statusOut))

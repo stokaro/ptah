@@ -145,7 +145,7 @@ func TestSQLServerReplayRefusesAReferenceToAnotherDatabaseE2E(t *testing.T) {
 				regexp.QuoteMeta(strings.ReplaceAll(reference.operation, "{other}", name)) + ` because .*`
 
 			for _, args := range sqlServerEscapeCommands(dev, target, shadow) {
-				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()}, args...)
+				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 				c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 				c.Assert(got.Stderr, qt.Matches, refusal, qt.Commentf("%v", args))
@@ -168,7 +168,7 @@ func TestSQLServerReplayRefusesAReadOfAnotherDatabaseUntilTrustedE2E(t *testing.
 	declaredSQLServerExec(c, other, sqlServerReferenceFixture...)
 	writeSQLServerEscape(c, work, "", "INSERT INTO dbo.items SELECT id + 100 FROM "+name+".dbo.kept;")
 
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "validate", "--migrations-dir", "migrations", "--dev-url", dev)
 
 	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
@@ -290,7 +290,7 @@ func TestSQLServerReplayRefusesAWriteThroughADatabaseNamedWithAnAtE2E(t *testing
 				regexp.QuoteMeta(fmt.Sprintf("cross-database reference %q", strings.ReplaceAll(write.target, "{at}", at))) + ` because .*`
 
 			for _, args := range sqlServerEscapeCommands(dev, target, shadow) {
-				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()}, args...)
+				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 				c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 				c.Assert(got.Stderr, qt.Matches, refusal, qt.Commentf("%v", args))
@@ -387,7 +387,7 @@ func TestSQLServerReplayRefusesAWriteIntoADatabaseTheLoginCannotListE2E(t *testi
 	work := c.TempDir()
 	writeSQLServerEscape(c, work, "", "INSERT INTO "+name+".dbo.kept VALUES (2);")
 
-	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()},
+	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "validate", "--migrations-dir", "migrations", "--dev-url", asLogin)
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))

@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -148,24 +149,6 @@ func openStatementObserverSQLite(t *testing.T) *dbschema.DatabaseConnection {
 		c.Check(conn.Close(), qt.IsNil)
 	})
 	return conn
-}
-
-func statementObserverTableCount(
-	t *testing.T,
-	conn *dbschema.DatabaseConnection,
-	tableName string,
-) int {
-	c := qt.New(t)
-	t.Helper()
-
-	var count int
-	err := conn.QueryRowContext(
-		context.Background(),
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-		tableName,
-	).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count
 }
 
 func statementObserverRowCount(
@@ -364,7 +347,7 @@ func TestStatementObserver_NormalWriterExecutionIsObservedOnce(t *testing.T) {
 
 	c.Assert(migrations[0].Up(context.Background(), conn), qt.IsNil)
 
-	c.Assert(statementObserverTableCount(t, conn, "writer_observed"), qt.Equals, 1)
+	c.Assert(migrationtest.HasTable(c, conn, "writer_observed"), qt.IsTrue)
 	c.Assert(observer.events, qt.DeepEquals, []migrator.StatementEvent{
 		{
 			SourcePath: "0000000001_writer.up.sql",
@@ -534,7 +517,7 @@ func TestStatementObserver_InterceptorDeclinedStatementIsObservedOnce(t *testing
 
 	c.Assert(migrations[0].Up(context.Background(), conn), qt.IsNil)
 
-	c.Assert(statementObserverTableCount(t, conn, "interceptor_declined"), qt.Equals, 1)
+	c.Assert(migrationtest.HasTable(c, conn, "interceptor_declined"), qt.IsTrue)
 	c.Assert(interceptor.statements, qt.DeepEquals, []string{
 		"CREATE TABLE interceptor_declined (id INTEGER PRIMARY KEY)",
 	})
@@ -764,7 +747,7 @@ func TestStatementObserver_TransactionalFailureRollsBackAndRecordsZeroProgress(t
 	var observationErr *migrator.StatementObservationError
 	c.Assert(err, qt.ErrorAs, &observationErr)
 	c.Assert(err, qt.ErrorIs, observerFailure)
-	c.Assert(statementObserverTableCount(t, conn, "observer_transaction"), qt.Equals, 0)
+	c.Assert(migrationtest.HasTable(c, conn, "observer_transaction"), qt.IsFalse)
 	progress := readStatementObserverRevisionProgress(t, conn, migrationsTable, 1)
 	c.Assert(progress.applied, qt.Equals, 0)
 	c.Assert(progress.total, qt.Equals, 2)

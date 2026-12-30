@@ -69,7 +69,7 @@ func TestMigrationsUpOracleCompilesARoutineCreatedBeforeItsCalleeE2E(t *testing.
 			"CREATE OR REPLACE FUNCTION b_callee RETURN NUMBER IS\nBEGIN\n  RETURN 41;\nEND;\n/\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "20260101000000_callers.down.sql"),
 		[]byte("DROP FUNCTION a_caller;\nDROP FUNCTION b_callee;\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 	statuses := oracleFunctionStatuses(oracleFunctionIdentities(c, account.owner))

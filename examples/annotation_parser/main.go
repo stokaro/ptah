@@ -23,6 +23,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,12 +36,18 @@ import (
 
 func main() {
 	// Validate command line arguments
-	if len(os.Args) < 2 {
-		printUsage()
-		return
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) == 0 {
+		return errors.New(usage)
 	}
 
-	filename := os.Args[1]
+	filename := args[0]
 
 	// Parse the Go file and discover dependencies
 	fmt.Printf("Parsing Go file: %s\n", filename)
@@ -52,13 +59,11 @@ func main() {
 	// hypertable, so the parse reads every directive the renderer below knows.
 	annotations, err := builtin.Annotations()
 	if err != nil {
-		fmt.Printf("Error assembling the bundled owners: %v\n", err)
-		return
+		return fmt.Errorf("assemble bundled owners: %w", err)
 	}
 	database, err := goschema.ParseDir(annotations, dir)
 	if err != nil {
-		fmt.Printf("Error parsing directory %s: %v\n", dir, err)
-		return
+		return fmt.Errorf("parse directory %s: %w", dir, err)
 	}
 
 	// Generate DDL statements for all supported database dialects
@@ -67,7 +72,9 @@ func main() {
 	fmt.Println("\nGenerating DDL statements for supported dialects:")
 	fmt.Println(strings.Repeat("=", 60))
 
-	generateDDLForDialects(database)
+	if err := generateDDLForDialects(database); err != nil {
+		return err
+	}
 
 	// Display detailed schema information if requested
 	if shouldShowDetails() {
@@ -75,26 +82,24 @@ func main() {
 		fmt.Println(strings.Repeat("=", 60))
 		displaySchemaDetails(database.EmbeddedFields, database.Fields, database.Indexes, database.Tables, database.Enums)
 	}
+	return nil
 }
 
-// printUsage displays the command usage information
-func printUsage() {
-	fmt.Println("Annotation Parser - Database Schema DDL Generator")
-	fmt.Println()
-	fmt.Println("Usage:")
-	fmt.Println("  annotation_parser <filename.go>")
-	fmt.Println()
-	fmt.Println("Arguments:")
-	fmt.Println("  filename.go    Path to the Go file containing entity definitions")
-	fmt.Println()
-	fmt.Println("Environment Variables:")
-	fmt.Println("  SHOW_DETAILS=1    Show detailed schema information")
-	fmt.Println()
-	fmt.Println("Examples:")
-	fmt.Println("  annotation_parser ./entities/user.go")
-	fmt.Println("  annotation_parser ./models/product.go")
-	fmt.Println("  SHOW_DETAILS=1 annotation_parser ./entities/user.go")
-}
+const usage = `Annotation Parser - Database Schema DDL Generator
+
+Usage:
+  annotation_parser <filename.go>
+
+Arguments:
+  filename.go    Path to the Go file containing entity definitions
+
+Environment Variables:
+  SHOW_DETAILS=1    Show detailed schema information
+
+Examples:
+  annotation_parser ./entities/user.go
+  annotation_parser ./models/product.go
+  SHOW_DETAILS=1 annotation_parser ./entities/user.go`
 
 // shouldShowDetails checks if detailed schema information should be displayed
 func shouldShowDetails() bool {
@@ -102,7 +107,7 @@ func shouldShowDetails() bool {
 }
 
 // generateDDLForDialects generates and displays DDL statements for all supported dialects
-func generateDDLForDialects(database *schemamodel.Database) {
+func generateDDLForDialects(database *schemamodel.Database) error {
 	supportedDialects := []string{"postgres", "mysql", "mariadb"}
 
 	for _, dialect := range supportedDialects {
@@ -110,8 +115,7 @@ func generateDDLForDialects(database *schemamodel.Database) {
 
 		statements, err := builtin.GetOrderedCreateStatements(database, dialect)
 		if err != nil {
-			fmt.Printf("Error generating %s DDL: %v\n", dialect, err)
-			continue
+			return fmt.Errorf("generate %s DDL: %w", dialect, err)
 		}
 		if len(statements) == 0 {
 			fmt.Printf("No statements generated for %s\n", dialect)
@@ -123,6 +127,7 @@ func generateDDLForDialects(database *schemamodel.Database) {
 		}
 		fmt.Println()
 	}
+	return nil
 }
 
 // displaySchemaDetails shows detailed information about all parsed schema elements

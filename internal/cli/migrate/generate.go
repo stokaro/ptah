@@ -15,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemasource"
 	"ptah.run/core/selectext"
@@ -41,6 +42,7 @@ import (
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
@@ -49,6 +51,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
+	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/generator"
@@ -815,23 +818,6 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	// A `docker://` dev or shadow database is provisioned here, not handed to
-	// the connector: without this the value reached dbschema.ConnectToDatabase
-	// and came back as `unsupported database dialect: docker`, naming a dialect
-	// the user never wrote, while ptah-compat migrate diff provisioned the same
-	// value for the same workflow (stokaro/ptah#1701).
-	//
-	// After every refusal decidable from the flags, so a run that was going to
-	// be refused never starts a container -- the order migrate checkpoint
-	// already holds. A directly connectable URL passes through untouched, which
-	// is why both calls are unconditional.
-	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, shadowDB, variables.devServerDisposable)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	defer databases.release()
-	devURL, shadowDB = databases.devURL, databases.shadowDB
-
 	targetURL, flag := dbURL, "--db-url"
 	if replay {
 		targetURL, flag = devURL, "--dev-url"
@@ -843,10 +829,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return err
 	}
-	// The URLs may come from the project file, and a docker dev URL is a real
-	// address only now, so the runtime is resolved once they are known: an
-	// engine a provider serves starts that provider here.
-	runtime, err := engineruntime.Resolve(cmd.Context(), engineruntime.DatabaseURL(dbURL), engineruntime.DatabaseURL(devURL))
+	// A dev URL names its engine before Docker starts the server.
+	runtime, err := engineruntime.Resolve(cmd.Context(), engineruntime.DatabaseURL(dbURL), engineruntime.DevURL(devURL))
 	if err != nil {
 		return err
 	}
@@ -867,6 +851,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	if err := validateGenerateTarget(cmd.Context(), targetURL, dialect, migrationFormat, schemas); err != nil {
+		return err
+	}
 	priorMigrations, dirFormat, err := captureGeneratePriorMigrations(
 		cmd.Context(),
 		cmd.ErrOrStderr(),
@@ -888,6 +875,17 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	inputs, err := generateInputs(cmd, projectCfg, runtime, rootDirs, schemaFiles, commands)
 	if err != nil {
 		return err
+	}
+	// Provision only after flag validation. Planning and replay need the
+	// resolved connection URLs, including any shadow database.
+	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, shadowDB, variables.devServerDisposable)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	defer databases.release()
+	devURL, shadowDB = databases.devURL, databases.shadowDB
+	if replay {
+		targetURL = devURL
 	}
 	loadDesired, loadShadowDesired := desiredLoaders(cmd, runtime, inputs, shadowDB)
 
@@ -1174,4 +1172,26 @@ func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
 	}
 
 	return generationSafety{reportFormat: reportFormat, checkDestructive: checkDestructive, allowDestructive: allowDestructive}, nil
+}
+
+// validateGenerateTarget checks built-in engines without a connection.
+// Executable providers advertise native formats through their schema writer.
+func validateGenerateTarget(ctx context.Context, targetURL, dialect, migrationFormat string, schemas []string) error {
+	if _, provided := providerurl.Provided(ctx, targetURL); provided {
+		return nil
+	}
+	if _, err := migrationsplit.NativeFormat(dialect, migrationFormat, nil); err != nil {
+		return err
+	}
+	if len(schemas) == 0 || !devdocker.IsURL(targetURL) {
+		return nil
+	}
+	spec, err := devdocker.Parse(targetURL)
+	if err != nil {
+		return err
+	}
+	if spec.Dialect == platform.MySQL || spec.Dialect == platform.MariaDB {
+		return schemascope.RefuseOutsideNamedDatabase(spec.Database, schemas)
+	}
+	return nil
 }

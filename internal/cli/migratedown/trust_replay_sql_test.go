@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/internal/replaytrust"
 )
 
@@ -22,7 +23,7 @@ func TestMigrateDownTrustReplaySQL_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `--trust-replay-sql is used only with --shadow-db: a rollback without a shadow database replays no SQL`,
 		qt.Commentf("%s", out))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // The controls: the refusal reads what the operator typed. PTAH_TRUST_REPLAY_SQL,
@@ -62,7 +63,7 @@ func TestMigrateDownTrustReplaySQL_HappyPath(t *testing.T) {
 			out, err := runDownThroughRoot(args...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-			c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(1))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 		})
 	}
 }

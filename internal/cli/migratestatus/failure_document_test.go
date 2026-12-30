@@ -15,18 +15,9 @@ import (
 
 	"ptah.run/internal/cli/migratestatus"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 )
-
-// refusedAddress is a loopback host:port nothing listens on.
-func refusedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
-}
 
 // runStatusSplit runs the command with the two streams apart, because the
 // document is standard output and nothing else is.
@@ -70,7 +61,7 @@ func statusMigrations(c *qt.C) string {
 func TestMigrateStatusJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := runStatusSplit("--db-url", "mysql://ptah:secret@"+refusedAddress(c)+"/app",
+	stdout, stderr, err := runStatusSplit("--db-url", "mysql://ptah:secret@"+testutils.RefusedAddress(c)+"/app",
 		"--migrations-dir", statusMigrations(c), "--json")
 
 	c.Assert(err, qt.IsNotNil)
@@ -89,7 +80,7 @@ func TestMigrateStatusJSONGivesAnUnreachableRegistryNoKind(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, _, err := runStatusSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"),
-		"--migrations-dir", "oci://"+refusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
+		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
 
 	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 	document := decodeOnly[errorkind.Failure](c, stdout)

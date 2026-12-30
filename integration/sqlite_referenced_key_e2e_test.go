@@ -111,7 +111,7 @@ func renderSQLiteDocument(c *qt.C, document string) clirun.Result {
 	c.Helper()
 	root := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"), []byte(document), 0o600), qt.IsNil)
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"schema", "render", "--dialect", "sqlite", "--schema-file", "schema.sql")
 }
 

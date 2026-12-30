@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -196,46 +194,10 @@ func writeRevisionSpec(c *qt.C, endpoint, revision, column string) string {
 
 func writeEmbeddingSpec(c *qt.C, endpoint, revision, column, inputs string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: cli articles
-source:
-  schema: public
-  table: articles
-  key_fields: [id]
-  input_fields: [%s]
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: true
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: %q
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: public
-  table: articles
-  column: %s
-  representation: vector
-  metric: cosine
-consistency:
-  mode: outbox
-policy:
-  require_exact_approval: true
-  require_consistency_mode: true
-`, inputs, endpoint, revision, column)
-	path := filepath.Join(c.TempDir(), "spec-"+revision+".yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.column, spec.revision = column, revision
+	spec.inputFields = strings.Split(inputs, ", ")
+	return writeCLISpecFrom(c, spec)
 }
 
 // A second corpus can be prepared before the first one goes live. Cutover

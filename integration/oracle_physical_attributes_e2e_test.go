@@ -85,7 +85,7 @@ func TestOraclePhysicalAttributesE2E(t *testing.T) {
 	}()
 
 	root := c.TempDir()
-	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables(), Timeout: 2 * time.Minute}
+	options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: 2 * time.Minute}
 	for _, step := range oraclePhysicalSteps {
 		c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"), []byte("-- ptah:target oracle\n"+step.schema), 0o600), qt.IsNil)
 		applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", dbURL, "--schema-file", "schema.sql", "--auto-approve")

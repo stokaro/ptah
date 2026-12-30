@@ -11,6 +11,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 )
 
@@ -24,43 +25,25 @@ func testTimestampVerification(ctx context.Context, conn *dbschema.DatabaseConne
 	}
 
 	// Apply migrations
+	before := time.Now().UTC()
 	if err := helper.ApplyMigrations(ctx, migrationsFS); err != nil {
 		return fmt.Errorf("failed to apply migrations: %w", err)
 	}
 
 	// Query the schema_migrations table directly (it's excluded from schema introspection)
 	// Check that the table exists and has the expected structure
-	var count int
-	err = conn.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&count)
-	if err != nil {
-		return fmt.Errorf("schema_migrations table should exist and be queryable: %w", err)
+	after := time.Now().UTC()
+	// The database and the runner may have different clocks. Compare every
+	// row, including drivers that return timestamps as text.
+	const skew = 30 * time.Second
+	var total, valid int
+	query := sqlutil.Rebind(conn.Info().Dialect, "SELECT COUNT(*), COUNT(CASE WHEN version > 0 AND description <> '' AND applied_at BETWEEN ? AND ? THEN 1 END) FROM schema_migrations")
+	if err := conn.QueryRowContext(ctx, query, before.Add(-skew), after.Add(skew)).Scan(&total, &valid); err != nil {
+		return fmt.Errorf("read migration timestamps: %w", err)
 	}
-
-	// Verify we have the expected number of migrations applied
-	if count != 3 { // basic migrations has 3 migrations
-		return fmt.Errorf("expected 3 applied migrations, got %d", count)
+	if total != 3 || valid != total {
+		return fmt.Errorf("%d of %d migration records have a positive version, description and applied_at in the run window %s to %s (tolerance %s), want 3", valid, total, before, after, skew)
 	}
-
-	// Query a sample migration record to verify timestamp structure
-	var version int
-	var description string
-	var appliedAt string
-	err = conn.QueryRow("SELECT version, description, applied_at FROM schema_migrations ORDER BY version LIMIT 1").Scan(&version, &description, &appliedAt)
-	if err != nil {
-		return fmt.Errorf("failed to query migration record: %w", err)
-	}
-
-	// Verify the record has valid data
-	if version <= 0 {
-		return fmt.Errorf("migration version should be positive, got %d", version)
-	}
-	if description == "" {
-		return fmt.Errorf("migration description should not be empty")
-	}
-	if appliedAt == "" {
-		return fmt.Errorf("applied_at timestamp should not be empty")
-	}
-
 	return nil
 }
 

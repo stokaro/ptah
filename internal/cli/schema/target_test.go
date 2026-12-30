@@ -2,7 +2,6 @@ package schema_test
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,18 +12,13 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 	"ptah.run/migration/safety"
 )
 
-// refusedMySQLServerURL is a MySQL URL that names no database, on a port
-// nothing listens on.
 func refusedMySQLServerURL(c *qt.C) string {
 	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "mysql://root:secret@" + address + "/"
+	return "mysql://root:secret@" + testutils.RefusedAddress(c) + "/"
 }
 
 // mysqlServerPlanFile writes a MySQL plan with one statement, which apply

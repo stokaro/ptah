@@ -3,7 +3,6 @@ package artifactstore_test
 import (
 	"bytes"
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +17,7 @@ import (
 	"oras.land/oras-go/v2/errdef"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/testutils"
 )
 
 // fakeS3 answers every request with one status and S3 error code, and
@@ -56,16 +56,6 @@ func (f *fakeS3) signedWith() []string {
 	return append([]string(nil), f.keys...)
 }
 
-// closedAddress returns a loopback address nothing listens on.
-func closedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
-}
-
 // isolateAWS leaves the AWS SDK only what the test sets: no variables, no
 // files and no instance metadata endpoint that answers.
 func isolateAWS(c *qt.C) {
@@ -80,7 +70,7 @@ func isolateAWS(c *qt.C) {
 	}
 	c.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
 	c.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-	c.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://"+closedAddress(c))
+	c.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://"+testutils.RefusedAddress(c))
 	c.Setenv("AWS_MAX_ATTEMPTS", "1")
 }
 
@@ -137,7 +127,7 @@ func TestS3_FailurePath(t *testing.T) {
 
 		// The bucket's endpoint refuses connections too, so only the
 		// credential failure tells this apart from an outage.
-		target := openS3Target(c, "s3://bucket/app?use_path_style=true&endpoint=http://"+closedAddress(c))
+		target := openS3Target(c, "s3://bucket/app?use_path_style=true&endpoint=http://"+testutils.RefusedAddress(c))
 		_, err := target.Resolve(context.Background(), "prod")
 		c.Assert(err, qt.ErrorMatches, `(?s).*obtaining the credentials for the store failed.*`)
 		c.Assert(artifactstore.IsUnavailable(err), qt.IsFalse)
@@ -174,7 +164,7 @@ func TestS3PreservesMissingRoleErrors(t *testing.T) {
 	metadata := httptest.NewServer(http.NotFoundHandler())
 	c.Cleanup(metadata.Close)
 	c.Setenv("AWS_EC2_METADATA_SERVICE_ENDPOINT", metadata.URL)
-	store := openS3Target(c, "s3://bucket/app?use_path_style=true&endpoint=http://"+closedAddress(c))
+	store := openS3Target(c, "s3://bucket/app?use_path_style=true&endpoint=http://"+testutils.RefusedAddress(c))
 	data := []byte("body")
 	desc := blobDescriptor(data)
 

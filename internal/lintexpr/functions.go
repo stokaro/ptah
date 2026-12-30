@@ -23,6 +23,9 @@ import (
 // The overlay direction is [atlashcl.WithProjectBoundFunctions]: the bound side
 // wins, so this can never silently shadow a shared name with different
 // semantics -- and it deliberately shadows none.
+// All evaluations share this read-only map. Each context gets its own variables.
+var sharedRuleFunctions = ruleFunctions()
+
 func ruleFunctions() map[string]function.Function {
 	return atlashcl.WithProjectBoundFunctions(
 		atlashcl.ProjectFunctions(),

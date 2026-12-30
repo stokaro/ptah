@@ -3,20 +3,17 @@
 package migratelock_test
 
 import (
-	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/jackc/pgx/v5"
 
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/locktest"
 )
 
 // A PostgreSQL-wire URL does not name its product, and the server does. These
@@ -64,7 +61,7 @@ func TestMigrationsUpLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing.T
 	c := qt.New(t)
 	work := c.TempDir()
 	migrationsDir := writeProbeMigrations(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_migration_lock_wire_up")
+	dbURL := emptyTargetDatabase(c)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"migrations", "up",
@@ -76,7 +73,7 @@ func TestMigrationsUpLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing.T
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, flagRefusal)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.HasLen, 0)
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.HasLen, 0)
 }
 
 // TestMigrationsUpEnvironmentLockTimeoutOnPostgresWireTargetE2E_FailurePath is
@@ -89,7 +86,7 @@ func TestMigrationsUpEnvironmentLockTimeoutOnPostgresWireTargetE2E_FailurePath(t
 	c := qt.New(t)
 	work := c.TempDir()
 	migrationsDir := writeProbeMigrations(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_migration_lock_wire_env")
+	dbURL := emptyTargetDatabase(c)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"migrations", "up",
@@ -100,7 +97,7 @@ func TestMigrationsUpEnvironmentLockTimeoutOnPostgresWireTargetE2E_FailurePath(t
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, environmentRefusal)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.HasLen, 0)
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.HasLen, 0)
 }
 
 // TestMigrationsDownLockTimeoutOnPostgresWireTargetE2E_FailurePath is the
@@ -110,7 +107,7 @@ func TestMigrationsDownLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing
 	c := qt.New(t)
 	work := c.TempDir()
 	migrationsDir := writeProbeMigrations(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_migration_lock_wire_down")
+	dbURL := emptyTargetDatabase(c)
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"migrations", "up",
@@ -132,7 +129,7 @@ func TestMigrationsDownLockTimeoutOnPostgresWireTargetE2E_FailurePath(t *testing
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, flagRefusal)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.Contains, probeTable)
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.Contains, probeTable)
 }
 
 // TestMigrationsUpWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath is the
@@ -143,7 +140,7 @@ func TestMigrationsUpWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *test
 	c := qt.New(t)
 	work := c.TempDir()
 	migrationsDir := writeProbeMigrations(c, work)
-	dbURL := emptyTargetDatabase(c, "ptah_migration_lock_wire_control")
+	dbURL := emptyTargetDatabase(c)
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"migrations", "up",
@@ -154,7 +151,7 @@ func TestMigrationsUpWithoutLockTimeoutOnPostgresWireTargetE2E_HappyPath(t *test
 	c.Assert(applied.ExitCode, qt.Equals, 0,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(applied.Stderr, qt.Not(qt.Contains), flagRefusal)
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.DeepEquals,
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.DeepEquals,
 		[]string{probeTable, revisionTable, migrationLogTable})
 }
 
@@ -166,8 +163,8 @@ func TestMigrationsUpLockTimeoutOnAliasTargetE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	work := c.TempDir()
 	migrationsDir := writeProbeMigrations(c, work)
-	wireURL := emptyTargetDatabase(c, "ptah_migration_lock_alias")
-	aliasURL := productNamingURL(c, wireURL)
+	wireURL := emptyTargetDatabase(c)
+	aliasURL := locktest.CockroachURL(c, wireURL)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
 		"migrations", "up",
@@ -179,7 +176,7 @@ func TestMigrationsUpLockTimeoutOnAliasTargetE2E_FailurePath(t *testing.T) {
 	c.Assert(refused.ExitCode, qt.Equals, 2,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, flagRefusal)
-	c.Assert(tableNames(c, c.Context(), wireURL), qt.HasLen, 0)
+	c.Assert(locktest.Tables(c, c.Context(), wireURL), qt.HasLen, 0)
 }
 
 // writeProbeMigrations puts a one-migration ptah-format directory where the
@@ -210,10 +207,10 @@ func writeProbeMigrations(c *qt.C, dir string) string {
 // pgx reads, and the result is also a URL ptah connects with. That is the shape
 // these tests are about: an address that says PostgreSQL to everything reading
 // the string, in front of a server that is not PostgreSQL.
-func emptyTargetDatabase(c *qt.C, name string) string {
+func emptyTargetDatabase(c *qt.C) string {
 	c.Helper()
 
-	serverURL := dbtarget.DriverDSN(c, dbtarget.CockroachDB)
+	serverURL := dbtarget.ScratchDSN(c, dbtarget.CockroachDB)
 
 	// The premise. Where the URL's own dialect has no migration lock, the
 	// decision taken from --db-url refuses on its own and these tests measure
@@ -223,72 +220,5 @@ func emptyTargetDatabase(c *qt.C, name string) string {
 	c.Assert(dblock.Supported(urlDialect), qt.IsTrue,
 		qt.Commentf("the wire URL resolves to dialect %q, which must be one that locks", urlDialect))
 
-	execOnServer(c, c.Context(), serverURL, "DROP DATABASE IF EXISTS "+name+" CASCADE")
-	execOnServer(c, c.Context(), serverURL, "CREATE DATABASE "+name)
-	c.Cleanup(func() {
-		// t.Context is canceled before cleanup runs, so the drop carries its
-		// own bounded context.
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		execOnServer(c, ctx, serverURL, "DROP DATABASE IF EXISTS "+name+" CASCADE")
-	})
-
-	parsed, err := url.Parse(serverURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
-}
-
-// productNamingURL rewrites a wire address to the scheme that names the
-// product, and asserts that the rewrite did name it.
-func productNamingURL(c *qt.C, wireURL string) string {
-	c.Helper()
-
-	parsed, err := url.Parse(wireURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Scheme = "cockroachdb"
-	aliasURL := parsed.String()
-
-	urlDialect, err := atlasurl.DialectFromURL(aliasURL)
-	c.Assert(err, qt.IsNil)
-	c.Assert(urlDialect, qt.Equals, "cockroachdb")
-	return aliasURL
-}
-
-// execOnServer runs one statement through a driver of its own, so the setup and
-// the read-back never pass through the reader the command used.
-func execOnServer(c *qt.C, ctx context.Context, dsn, statement string) {
-	c.Helper()
-
-	conn, err := pgx.Connect(ctx, dsn)
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = conn.Close(ctx) }()
-
-	_, err = conn.Exec(ctx, statement)
-	c.Assert(err, qt.IsNil)
-}
-
-// tableNames lists what the target database holds, sorted, so an empty answer
-// and a populated answer are both assertable values.
-func tableNames(c *qt.C, ctx context.Context, dsn string) []string {
-	c.Helper()
-
-	conn, err := pgx.Connect(ctx, dsn)
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = conn.Close(ctx) }()
-
-	rows, err := conn.Query(ctx,
-		`SELECT table_name FROM information_schema.tables `+
-			`WHERE table_schema = 'public' ORDER BY table_name`)
-	c.Assert(err, qt.IsNil)
-	defer rows.Close()
-
-	names := make([]string, 0)
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		names = append(names, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return names
+	return serverURL
 }

@@ -237,7 +237,7 @@ func TestMigrationsDownPlanRefusesToRewriteStoredValuesOnALooseSessionE2E(t *tes
 			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
 			execStoredValues(c, target, "INSERT INTO c VALUES (1, 'ok'), (2, 'happy')")
 
-			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables(), Timeout: 2 * time.Minute},
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: 2 * time.Minute},
 				"migrations", "down", "--db-url", target, "--migrations-dir", migrations,
 				"--target", "1", "--plan", "--shadow-db", dev, "--confirm")
 
@@ -355,7 +355,7 @@ func TestMigrationsDownPlanGivesARecreatedTriggerTheSessionsModeE2E(t *testing.T
 				"--tx-mode", "none", "--allow-destructive")
 			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
 
-			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables(), Timeout: 2 * time.Minute},
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: 2 * time.Minute},
 				"migrations", "down", "--db-url", target, "--migrations-dir", migrations,
 				"--target", "1", "--plan", "--shadow-db", dev, "--trust-replay-sql", "--confirm")
 

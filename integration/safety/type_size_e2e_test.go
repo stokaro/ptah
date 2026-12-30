@@ -348,19 +348,7 @@ func TestSchemaPlanE2E_ATypeAndItsSizeAreOneType(t *testing.T) {
 	for _, engine := range engines {
 		t.Run(engine.name, func(t *testing.T) {
 			conn, address := temporalScratch(qt.New(t), engine.engine)
-			for _, pair := range engine.pairs {
-				t.Run(pair[0]+" as "+pair[1], func(t *testing.T) {
-					c := qt.New(t)
-					_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
-					c.Assert(err, qt.IsNil)
-					_, err = conn.ExecContext(c.Context(), fmt.Sprintf(engine.engine.table, pair[0]))
-					c.Assert(err, qt.IsNil)
-
-					plan := planOf(c, address, schemaFile(c, fmt.Sprintf(engine.engine.table, pair[1])))
-
-					c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v", plan.Plan.Statements))
-				})
-			}
+			checkTypeSpellings(qt.New(t), conn, address, engine.engine.table, engine.pairs)
 		})
 	}
 	oraclePairs := [][2]string{
@@ -377,19 +365,7 @@ func TestSchemaPlanE2E_ATypeAndItsSizeAreOneType(t *testing.T) {
 	}
 	t.Run("oracle", func(t *testing.T) {
 		conn, address := oracleScratch(qt.New(t))
-		for _, pair := range oraclePairs {
-			t.Run(pair[0]+" as "+pair[1], func(t *testing.T) {
-				c := qt.New(t)
-				_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
-				c.Assert(err, qt.IsNil)
-				_, err = conn.ExecContext(c.Context(), fmt.Sprintf(oracleTypeTable, pair[0]))
-				c.Assert(err, qt.IsNil)
-
-				plan := planOf(c, address, schemaFile(c, fmt.Sprintf(oracleTypeTable, pair[1])))
-
-				c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v", plan.Plan.Statements))
-			})
-		}
+		checkTypeSpellings(qt.New(t), conn, address, oracleTypeTable, oraclePairs)
 	})
 }
 

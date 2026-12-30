@@ -2,7 +2,6 @@ package migratedown_test
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -10,9 +9,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migrateup"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/migrationtest"
 )
 
 // `migrations down` takes the same session advisory lock as `migrations up`,
@@ -78,7 +77,7 @@ func TestMigrateDownRefusedMigrationLockTimeoutRollsBackNothing(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, fmtMigrationLockRefusal("--migration-lock-timeout", "sqlite"),
 		qt.Commentf("%s", out))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	c.Assert(tableCensus(c, dbPath), qt.Contains, "orders")
 }
 
@@ -101,7 +100,7 @@ func TestMigrateDownRefusesEnvironmentMigrationLockTimeout(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, fmtMigrationLockRefusal("PTAH_MIGRATION_LOCK_TIMEOUT", "sqlite"),
 		qt.Commentf("%s", out))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownWithoutMigrationLockTimeoutStillRollsBack is the control: the
@@ -121,7 +120,7 @@ func TestMigrateDownWithoutMigrationLockTimeoutStillRollsBack(t *testing.T) {
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(0))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(0))
 	c.Assert(tableCensus(c, dbPath), qt.Not(qt.Contains), "orders")
 }
 
@@ -155,7 +154,7 @@ func TestMigrateDownRefusesProjectConfigMigrationLockTimeout(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, fmtMigrationLockRefusal("migration.migration_lock_timeout", "sqlite"),
 		qt.Commentf("%s", out))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownKeepsMigrationLockTimeoutOnLockingDialect is the second
@@ -226,7 +225,7 @@ func seedAppliedMigrations(c *qt.C, dbPath, migrationsDir string) {
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", migrationsDir})
 	c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", out.String()))
-	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // runDownThroughRoot drives the shipped command tree. The PTAH_* binding is
@@ -240,19 +239,6 @@ func runDownThroughRoot(args ...string) (string, error) {
 	cmd.SetArgs(append([]string{"migrations", "down"}, args...))
 	err := cmd.Execute()
 	return out.String(), err
-}
-
-func downCurrentVersion(c *qt.C, dbPath string) int64 {
-	c.Helper()
-
-	conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	var version int64
-	err = conn.QueryRowContext(context.Background(),
-		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations WHERE state = 'applied'`).Scan(&version)
-	c.Assert(err, qt.IsNil)
-	return version
 }
 
 // fmtMigrationLockRefusal renders the refusal a dialect with no advisory lock

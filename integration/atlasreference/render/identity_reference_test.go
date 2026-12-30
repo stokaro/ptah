@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/builtintest"
 )
 
@@ -22,7 +23,7 @@ import (
 // one change from the rendered document, and asserts the binary's message, so
 // a refusal for another reason does not pass for this one.
 func TestReferenceReadsTheIdentityPtahRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	devURL := requireDevURL(t, platform.Postgres)
 	db := &schemamodel.Database{

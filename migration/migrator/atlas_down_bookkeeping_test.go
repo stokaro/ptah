@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -118,7 +119,7 @@ func TestMigrateDown_AtlasFormatFailedDownRecordsDirection(t *testing.T) {
 	err := m.MigrateDownTo(ctx, 1)
 
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(sqliteTableExists(t, conn, "child"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsTrue)
 	status, err := m.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(2))
@@ -144,8 +145,8 @@ func TestMigrateDown_AtlasFormatFailedNoTransactionDownRecordsPartialSchema(t *t
 
 	c.Assert(err, qt.IsNotNil)
 	// The first down statement completed and was not rolled back.
-	c.Assert(sqliteTableExists(t, conn, "child2"), qt.IsFalse)
-	c.Assert(sqliteTableExists(t, conn, "child1"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child2"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "child1"), qt.IsTrue)
 	status, err := m.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(2))
@@ -185,7 +186,7 @@ END`)
 
 	err = m.MigrateDownTo(ctx, 1)
 	c.Assert(err, qt.ErrorMatches, `(?s)failed to record migration reversion 2:.*blocked revision delete.*`)
-	c.Assert(sqliteTableExists(t, conn, "child"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsFalse)
 	var applied, total int
 	var partialHashes string
 	c.Assert(
@@ -201,16 +202,6 @@ END`)
 	c.Assert(err, qt.IsNil)
 	c.Assert(m.RepairMigration(ctx, migrator.RepairMigrationOptions{Version: 2}), qt.IsNil)
 	c.Assert(atlasRevisionTuples(t, conn), qt.HasLen, 1)
-}
-
-func sqliteTableExists(t *testing.T, conn *dbschema.DatabaseConnection, table string) bool {
-	c := qt.New(t)
-	t.Helper()
-	var count int
-	err := conn.QueryRow(
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count == 1
 }
 
 // TestMigrateDown_AtlasFormatSuccessfulDownDeletesRow is the other direction:
@@ -257,7 +248,7 @@ func TestMigrateDown_AtlasFormatRepairAfterFailedDownRunsDownBody(t *testing.T) 
 	c.Assert(repaired.RepairMigration(ctx, migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 1}), qt.IsNil)
 
 	c.Assert(atlasRevisionTuples(t, conn), qt.HasLen, 1)
-	c.Assert(sqliteTableExists(t, conn, "child"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsFalse)
 }
 
 // TestMigrateDown_PtahFormatFailedDownStillRecordsDirtyState pins the native

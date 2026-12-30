@@ -13,11 +13,12 @@ type RoundTrip struct {
 	Name             string
 	Description      string
 	Versions         []string
+	ExpectEmpty      bool
 	BlockedByDialect map[string]string
 }
 
 var roundTrips = []RoundTrip{
-	{Name: "empty_schema", Description: "empty entity package stays empty across generated up/down", Versions: []string{"024-roundtrip-empty"}},
+	{Name: "empty_schema", ExpectEmpty: true, Description: "empty entity package stays empty across generated up/down", Versions: []string{"024-roundtrip-empty"}},
 	{Name: "single_table", Description: "single table round-trips from generated migrations", Versions: []string{"025-roundtrip-single-table"}},
 	{Name: "composite_primary_key", Description: "table-level composite primary key survives apply -> introspect -> diff", Versions: []string{"026-roundtrip-composite-pk"}},
 	{Name: "self_referencing_fk", Description: "self-referencing foreign key goes through the generator path", Versions: []string{"027-roundtrip-self-reference"}},

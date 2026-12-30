@@ -65,9 +65,9 @@ func TestDynamicScenarioIdentification(t *testing.T) {
 		c.Assert(scenario.Name[:8], qt.Equals, "dynamic_", qt.Commentf("Dynamic scenario %s should have 'dynamic_' prefix", scenario.Name))
 	}
 
-	// All dynamic scenarios should have EnhancedTestFunc (based on current implementation)
+	// Dynamic scenarios record their progress in the report.
 	for _, scenario := range dynamicScenarios {
-		c.Assert(scenario.EnhancedTestFunc, qt.IsNotNil, qt.Commentf("Dynamic scenario %s should have EnhancedTestFunc", scenario.Name))
+		c.Assert(scenario.RecordsSteps(), qt.IsTrue, qt.Commentf("Dynamic scenario %s should record steps", scenario.Name))
 	}
 }
 

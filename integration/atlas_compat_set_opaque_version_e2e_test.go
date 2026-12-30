@@ -3,11 +3,15 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/atlasreference"
+	"ptah.run/internal/clirun"
 )
 
 // setOpaqueVersionFiles is a directory whose last version is not a number.
@@ -34,7 +38,7 @@ func prepareSetOpaqueVersion(c *qt.C, dir string, run versionOrderRun) {
 func TestCompatMigrateSetOpaqueVersion_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	prepareSetOpaqueVersion(c, dir, run)
 
 	got := run(append([]string{"migrate", "set", "R"}, versionOrderTarget...)...)
@@ -60,7 +64,7 @@ func TestCompatMigrateSetOpaqueVersion_FailurePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			prepareSetOpaqueVersion(c, dir, run)
 
 			got := run(append([]string{"migrate", "set", tt.operand}, versionOrderTarget...)...)
@@ -76,13 +80,13 @@ func TestCompatMigrateSetOpaqueVersion_FailurePath(t *testing.T) {
 // operand on the pinned community binary and on ptah-compat and holds the
 // summary, the refusal and the revision table to the community ones.
 func TestCompatMigrateSetOpaqueVersionMatchesTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, operand := range []string{"R", "nope", "0"} {
 		t.Run(operand, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			prepareSetOpaqueVersion(c, communityDir, community)
 			prepareSetOpaqueVersion(c, compatDir, compat)
 

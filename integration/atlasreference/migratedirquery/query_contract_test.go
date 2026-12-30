@@ -21,9 +21,7 @@ import (
 )
 
 const (
-	referenceEnv     = atlasreference.EnvVar
-	referenceVersion = atlasreference.Version
-	ignoredKey       = `ignoring migration directory URL query key "nonsense"`
+	ignoredKey = `ignoring migration directory URL query key "nonsense"`
 )
 
 type commandResult struct {
@@ -43,7 +41,7 @@ type verbRow struct {
 }
 
 func TestDirQueryContract_IgnoresUnknownKeysOnEveryCEVerb(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -57,7 +55,7 @@ func TestDirQueryContract_IgnoresUnknownKeysOnEveryCEVerb(t *testing.T) {
 }
 
 func TestDirQueryContract_FormatSelectsTheLayoutOnEveryCEVerb(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -71,7 +69,7 @@ func TestDirQueryContract_FormatSelectsTheLayoutOnEveryCEVerb(t *testing.T) {
 }
 
 func TestDirQueryContract_UnknownFormatFailsOnEveryCEVerb(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -85,7 +83,7 @@ func TestDirQueryContract_UnknownFormatFailsOnEveryCEVerb(t *testing.T) {
 }
 
 func TestDirQueryContract_QueryOutranksTheFlag(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -99,7 +97,7 @@ func TestDirQueryContract_QueryOutranksTheFlag(t *testing.T) {
 }
 
 func TestDirQueryContract_KeepsExtensionOnlyVerbsFailClosed(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -118,7 +116,7 @@ func TestDirQueryContract_KeepsExtensionOnlyVerbsFailClosed(t *testing.T) {
 func TestWithoutPtahEnvironment(t *testing.T) {
 	c := qt.New(t)
 
-	got := withoutPtahEnvironment([]string{
+	got := clirun.WithoutPtahVariables([]string{
 		"PATH=/bin",
 		"PTAH_ATLAS_STRICT_COMPAT=1",
 		"ptah_token=secret",
@@ -503,37 +501,5 @@ func runCommand(c *qt.C, binary string, args ...string) commandResult {
 }
 
 func cleanEnvironment() []string {
-	return withoutPtahEnvironment(os.Environ())
-}
-
-func withoutPtahEnvironment(environment []string) []string {
-	result := make([]string, 0, len(environment))
-	for _, item := range environment {
-		key, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
-			continue
-		}
-		result = append(result, item)
-	}
-	return result
-}
-
-func requireAtlasReference(t *testing.T) string {
-	t.Helper()
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the migrate-dir query conformance test",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rule under test",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
+	return clirun.WithoutPtahVariables(os.Environ())
 }

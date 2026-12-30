@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -260,7 +261,7 @@ func TestMigratorWithStatementValidator_FailurePathForAResumedRollback(t *testin
 	err := mig.WithStatementValidator(validator).RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 4})
 
 	c.Assert(err, qt.ErrorIs, errRunValidatorRefusal)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsTrue)
 }
 
 // The control: a validator that accepts every statement is asked about the

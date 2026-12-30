@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -54,7 +55,7 @@ func TestMigrateDiffReplaysASchemaCommentE2E(t *testing.T) {
 			document: "schema \"public\" {\n  comment = \"changed\"\n}\n",
 		},
 	}
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -132,7 +133,7 @@ func TestMigrateDiffRefusesWhatAResetCannotConfineE2E(t *testing.T) {
 			wantErr: `rejects protected namespace "pg_catalog" mutation`,
 		},
 	}
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

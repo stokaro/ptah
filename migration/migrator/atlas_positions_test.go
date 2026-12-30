@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -37,7 +38,7 @@ func TestAtlasPositions_ACheckpointNamedFirstRunsFirst(t *testing.T) {
 	err := runAtlasUp(c, dbPath, fsys)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"00", "1", "2"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"00", "1", "2"})
 }
 
 // TestAtlasPositions_TheHighestNumberBesideAVersionString applies a file
@@ -51,7 +52,7 @@ func TestAtlasPositions_TheHighestNumberBesideAVersionString(t *testing.T) {
 	err := runAtlasUp(c, dbPath, atlasLinearityFiles("9223372036854775807_x.sql", "v1_y.sql"))
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"9223372036854775807", "v1"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"9223372036854775807", "v1"})
 }
 
 // TestAtlasPositions_NumberAboveInt64OverANumericTable_FailurePath refuses a
@@ -125,7 +126,7 @@ func TestAtlasPositions_SetReadsExecutionOrder(t *testing.T) {
 			_, err = mig.SetRevision(c.Context(), version)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, tt.want)
+			c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, tt.want)
 		})
 	}
 }
@@ -155,7 +156,7 @@ func TestAtlasPositions_UpAndDownFilesShareAPosition(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	mig = mig.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"00", "1", "2"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"00", "1", "2"})
 	keys := make(map[string]int64)
 	for _, label := range []string{"00", "1", "2"} {
 		key, err := mig.ResolveVersion(label)
@@ -177,7 +178,7 @@ func TestAtlasPositions_UpAndDownFilesShareAPosition(t *testing.T) {
 	err = mig.MigrateDownTo(c.Context(), keys["1"])
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"00", "1"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"00", "1"})
 	c.Assert(sqliteTableNames(c, conn), qt.DeepEquals, []string{"a", "z"})
 }
 

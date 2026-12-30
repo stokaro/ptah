@@ -14,6 +14,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migratetag"
 	"ptah.run/internal/cli/migrateup"
+	"ptah.run/internal/migrationtest"
 )
 
 // `migrate down --to-tag` and `--skip-checks` are implemented rather than
@@ -291,7 +292,7 @@ func TestMigrateDownPlanRevertsAMissingDownBody(t *testing.T) {
 	// dropped the table but left the revision saying version 2 would leave
 	// `migrations status` reporting a migration that is no longer applied, and
 	// the next `up` would skip re-creating what was just removed.
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 // TestMigrateDownPlanKeepsTheRevisionTable is a regression test for a rollback
@@ -386,22 +387,6 @@ func TestMigrateDownPlanDryRunChangesNothing(t *testing.T) {
 	// indistinguishable from one that found nothing to do.
 	c.Assert(out, qt.Contains, `DROP TABLE "orphan"`)
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, before)
-}
-
-// recordedVersion reads the highest applied version straight from the revision
-// table, so the assertion is about what was recorded and not about what the
-// command said it recorded.
-func recordedVersion(c *qt.C, dbPath string) int64 {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-
-	var version int64
-	c.Assert(conn.QueryRowContext(context.Background(),
-		"SELECT COALESCE(MAX(version), 0) FROM schema_migrations WHERE state = 'applied'",
-	).Scan(&version), qt.IsNil)
-	return version
 }
 
 var (

@@ -90,7 +90,7 @@ func TestMigrationsGenerateNamesNoOracleAccountE2E(t *testing.T) {
 		[]byte("DROP VIEW vv;\nDROP PROCEDURE rp;\nDROP FUNCTION rt;\nDROP TABLE t PURGE;\n"), 0o600), qt.IsNil)
 	schema := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE t (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	for _, account := range []string{readURL, appliedURL} {
 		up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account, "--migrations-dir", dir)
 		c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
@@ -234,7 +234,7 @@ func TestMigrationsGenerateFromOneOracleAccountAppliesToAnotherE2E(t *testing.T)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"), []byte(accountObjectsRollback), 0o600), qt.IsNil)
 	schema := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(schema, []byte("CREATE TABLE keep_me (id NUMBER(10) PRIMARY KEY);\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	for _, account := range []string{readURL, appliedURL} {
 		up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account, "--migrations-dir", dir)
 		c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))

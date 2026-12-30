@@ -51,7 +51,7 @@ var (
 // withVariables is an environment that carries no PTAH_ variable but the
 // ones given.
 func withVariables(variables ...string) []string {
-	return append(environmentWithoutPtahVariables(), variables...)
+	return append(clirun.WithoutPtahVariables(os.Environ()), variables...)
 }
 
 // keepAndExtra writes initial.sql and desired.sql to a new directory, applies

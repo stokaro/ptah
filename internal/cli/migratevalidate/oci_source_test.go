@@ -1,7 +1,6 @@
 package migratevalidate_test
 
 import (
-	"net"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -22,23 +21,9 @@ import (
 // of one builder, so the disagreement is one field, and a field is exactly the
 // kind of thing a later edit unifies "for consistency".
 
-// closedRegistryPort returns host:port for a port nothing is listening on.
-//
-// The port is bound, read back and released rather than guessed, so it cannot
-// collide with a registry another test — or another agent on this machine — is
-// running, which would turn a refusal into a real pull.
-func closedRegistryPort(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	addr := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return addr
-}
-
 func TestValidate_NativeResolvesTheOCISchemeRatherThanStattingIt(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/migrations:v1"
 
 	_, stderr, err := execute("--migrations-dir", reference, "--plain-http")
 
@@ -55,7 +40,7 @@ func TestValidate_NativeResolvesTheOCISchemeRatherThanStattingIt(t *testing.T) {
 
 func TestValidate_NativeWithoutPlainHTTPDialsTLS(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/migrations:v1"
 
 	_, stderr, err := execute("--migrations-dir", reference)
 
@@ -65,7 +50,7 @@ func TestValidate_NativeWithoutPlainHTTPDialsTLS(t *testing.T) {
 
 func TestValidate_AtlasSurfaceLeavesTheOCISchemeToTheFilesystem(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryPort(c) + "/demo/migrations:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/migrations:v1"
 
 	_, stderr, err := executeAtlas("--migrations-dir", reference)
 

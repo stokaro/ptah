@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/atlasreference"
 )
 
 // atlasFeatureRefusal is the substring that separates the two refusals this
@@ -90,7 +91,7 @@ var atlasToleratedBlockTypes = map[string][]string{
 // probes collide inside the server with errors that read like verdicts about
 // the block under test.
 func TestReferenceAtlasRefusedBlockTypesMatchTheBinary(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 
 	c := qt.New(t)
 	dialects := atlashclrender.AtlasRefusedBlockDialects()
@@ -146,7 +147,7 @@ func TestReferenceAtlasRefusedBlockTypesMatchTheBinary(t *testing.T) {
 // gain. If one of them starts being refused, this run goes red rather than
 // ptah-compat quietly emitting a file its counterpart cannot read.
 func TestReferenceToleratesTheBlockTypesPtahStillRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 
 	c := qt.New(t)
 	c.Assert(atlasToleratedBlockTypes, qt.DeepEquals, map[string][]string{

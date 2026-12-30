@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
@@ -114,7 +115,7 @@ func writeLintTemplateDataProject(c *qt.C, test lintTemplateDataCase) string {
 	for name, body := range test.files {
 		writeLintE2EFile(c, migrations, name, body)
 	}
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations", "--dir-format", cmp.Or(test.dirFormat, "atlas"))
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	for name, body := range test.edited {
@@ -127,7 +128,7 @@ func writeLintTemplateDataProject(c *qt.C, test lintTemplateDataCase) string {
 // and the shipped ptah-compat on the same directory and template, and holds
 // the exit code and both streams to the community binary's.
 func TestCompatMigrateLintFormatTemplateDataE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range lintTemplateDataCases {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -156,7 +157,7 @@ func TestCompatMigrateLintFormatTemplateDataE2E(t *testing.T) {
 // trailing line feed, on both binaries. The bodies differ and are not
 // compared here.
 func TestCompatMigrateLintFormatSchemaFramingE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	root := writeLintTemplateDataProject(c, lintTemplateDataCase{files: lintTemplateDataTwoFiles})
 	args := []string{

@@ -13,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -80,7 +81,7 @@ func TestPgDump18RestrictLinesCompatE2E(t *testing.T) {
 			defer cancel()
 			target, db := pgDumpTargetDatabase(c, ctx, "compat")
 			dir := pgDumpAtlasDirectory(c)
-			options := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), profile.env...)}
+			options := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), profile.env...)}
 
 			hash := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://migrations")
 			apply := clirun.Run(c, clirun.Compat, options, "migrate", "apply", "--url", target, "--dir", "file://migrations")
@@ -98,7 +99,7 @@ func TestPgDump18RestrictLinesCompatE2E(t *testing.T) {
 // sends the `\restrict key` line to the server as part of the statement after
 // it, PostgreSQL refuses it with SQLSTATE 42601, and the migration fails.
 func TestPgDump18RestrictLinesOnTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(c.Context(), 5*time.Minute)
 	defer cancel()

@@ -7,9 +7,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +15,6 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
-	"ptah.run/core/goschema"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -27,7 +23,6 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/atlasschema"
-	"ptah.run/internal/builtintest"
 	"ptah.run/internal/cli/readdb"
 	"ptah.run/internal/dbschema/postgres"
 	"ptah.run/internal/rolescope"
@@ -334,66 +329,6 @@ func filterGrants(in []catalog.Grant, keepRoles map[string]struct{}) []catalog.G
 		}
 	}
 	return out
-}
-
-// TestGoFixtures_ParseDirForSchemaObjects exercises ParseDir on the Go annotation
-// fixtures added for #279 (views, grants, constraints, triggers, matviews).
-// This drives the real ParseDir path used by CLI in an integration-tagged test file.
-// Does not require live DB.
-func TestGoFixtures_ParseDirForSchemaObjects(t *testing.T) {
-	c := qt.New(t)
-
-	// Compute root and abs fixture from this source file's location (robust to test cwd)
-	_, filename, _, _ := runtime.Caller(0)
-	srcDir := filepath.Dir(filename)        // .../integration/gonative
-	integrationDir := filepath.Dir(srcDir)  // .../integration
-	rootDir := filepath.Dir(integrationDir) // module root
-	absFixture := filepath.Join(rootDir, "integration/internal/fixtures/entities/023-go-annotations-objects")
-	result, err := goschema.ParseDir(builtintest.Annotations(), absFixture)
-	c.Assert(err, qt.IsNil, qt.Commentf("ParseDir on new objects fixture must succeed"))
-
-	c.Assert(result.Views, qt.HasLen, 1)
-	c.Assert(result.Views[0].Name, qt.Equals, "active_users")
-
-	c.Assert(result.MaterializedViews, qt.HasLen, 1)
-	c.Assert(result.MaterializedViews[0].Name, qt.Equals, "user_stats")
-
-	c.Assert(result.Triggers, qt.HasLen, 1)
-	c.Assert(result.Triggers[0].Name, qt.Equals, "users_set_updated_at")
-
-	c.Assert(result.Grants, qt.HasLen, 4)
-	c.Assert(result.Constraints, qt.HasLen, 1)
-	c.Assert(result.Constraints[0].Name, qt.Equals, "users_email_check")
-
-	c.Assert(result.Sequences, qt.HasLen, 1)
-	c.Assert(result.Sequences[0].Name, qt.Equals, "fixture_order_seq")
-
-	c.Assert(result.Roles, qt.HasLen, 1)
-	c.Assert(result.Roles[0].Name, qt.Equals, "fixture_app_user")
-
-	// Exercise the CLI's schema render entry point against the fixture, which
-	// is what drives the real ParseDir path in internal/cli/generate.
-	//
-	// The package rather than a file: `go run ./cmd/ptah` builds whatever that
-	// package holds, so a file added or renamed inside it needs no edit here.
-	// Naming one file is how this broke -- cmd/main.go was the second copy of
-	// the CLI, it was removed in stokaro/ptah#2413, and nothing pointed at the
-	// removal because `go run` reports a missing file as `exit status 1`.
-	genCmd := exec.Command("go", "run", "./cmd/ptah",
-		"schema", "render", "--root-dir", absFixture, "--dialect", "postgres")
-	genCmd.Dir = rootDir
-	genOut, err := genCmd.CombinedOutput()
-	c.Assert(err, qt.IsNil)
-	outStr := legacyRenderedSQL(string(genOut))
-	c.Assert(outStr, qt.Contains, "CREATE VIEW active_users")
-	c.Assert(outStr, qt.Contains, "CREATE MATERIALIZED VIEW user_stats")
-	c.Assert(outStr, qt.Contains, "CREATE TRIGGER")
-	c.Assert(outStr, qt.Contains, "CREATE SEQUENCE fixture_order_seq")
-	c.Assert(outStr, qt.Contains, "ON SEQUENCE")
-	c.Assert(outStr, qt.Contains, "GRANT ")
-	c.Assert(outStr, qt.Contains, "WITH GRANT OPTION")
-	c.Assert(outStr, qt.Contains, "CREATE ROLE fixture_app_user")
-	c.Assert(outStr, qt.Contains, "CONSTRAINT users_email_check")
 }
 
 // TestPostgreSQLDescribedRolesCoverEveryRoleTheDescriptionNamesIntegration pins

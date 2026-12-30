@@ -77,7 +77,7 @@ func TestInspectedSourceKeepsItsRangeSilenceE2E(t *testing.T) {
 			out := filepath.Join(dir, test.output)
 			values := strings.NewReplacer("{file}", filepath.ToSlash(filepath.Join(dir, test.file)),
 				"{out}", filepath.ToSlash(out), "{db}", dbURL, "{dev}", postgresDevURL(c, admin, adminURL))
-			options := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			inspected := clirun.Run(c, test.target, options, replaceAll(values, test.inspect)...)
 			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))

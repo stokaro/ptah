@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"ptah.run/internal/agentapi"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/exeext"
 )
@@ -64,7 +64,7 @@ func (f inferenceFixture) serveMCP(c *qt.C, binary, specDir string, args ...stri
 	c.Cleanup(func() { c.Check(file.Close(), qt.IsNil) })
 	cmd := exec.Command(binary, arguments...) // #nosec G204 -- the test runs the ptah binary it built
 	// An exported PTAH_* variable would configure the server beside the flags.
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	cmd.Stderr = file
 	client := mcp.NewClient(&mcp.Implementation{Name: "providercli-e2e", Version: "1"}, nil)
 	session, err := client.Connect(c.Context(), &mcp.CommandTransport{Command: cmd}, nil)

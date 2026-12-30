@@ -168,6 +168,16 @@ func TestGenerateCommand_JsonEmbeddedFieldRendersOnce(t *testing.T) {
 	usersCreate := outputStatementContaining(stdout, `CREATE TABLE "users"`)
 	c.Assert(usersCreate, qt.Not(qt.Equals), "")
 	c.Assert(strings.Count(usersCreate, `"metadata" JSONB NOT NULL`), qt.Equals, 1)
+	outStr := strings.ReplaceAll(stdout, "\"", "")
+	c.Assert(outStr, qt.Contains, "CREATE VIEW active_users")
+	c.Assert(outStr, qt.Contains, "CREATE MATERIALIZED VIEW user_stats")
+	c.Assert(outStr, qt.Contains, "CREATE TRIGGER")
+	c.Assert(outStr, qt.Contains, "CREATE SEQUENCE fixture_order_seq")
+	c.Assert(outStr, qt.Contains, "ON SEQUENCE")
+	c.Assert(outStr, qt.Contains, "GRANT ")
+	c.Assert(outStr, qt.Contains, "WITH GRANT OPTION")
+	c.Assert(outStr, qt.Contains, "CREATE ROLE fixture_app_user")
+	c.Assert(outStr, qt.Contains, "CONSTRAINT users_email_check")
 }
 
 func TestGenerateCommand_StdoutIsExecutableSQL(t *testing.T) {

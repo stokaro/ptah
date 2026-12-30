@@ -1,6 +1,6 @@
 //go:build windows
 
-package errorkind_test
+package testutils
 
 import (
 	"syscall"

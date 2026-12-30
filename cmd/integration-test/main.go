@@ -416,7 +416,7 @@ func printScenarios(scenarios []integrationharness.TestScenario, indent string) 
 
 		// Determine if it has enhanced functionality (step recording)
 		enhancedIndicator := ""
-		if scenario.EnhancedTestFunc != nil {
+		if scenario.RecordsSteps() {
 			enhancedIndicator = " ✨"
 		}
 

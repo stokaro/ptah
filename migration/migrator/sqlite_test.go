@@ -7,8 +7,11 @@ import (
 	"testing"
 	"testing/fstest"
 
+	qt "github.com/frankban/quicktest"
+
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/migrationtest"
 )
 
 func TestFSMigratorSQLiteAppliesMigrations(t *testing.T) {
@@ -90,7 +93,7 @@ func TestFSMigratorSQLiteTxModeAllRollsBackAllPendingBodies(t *testing.T) {
 	if err == nil {
 		t.Fatalf("MigrateUp unexpectedly succeeded")
 	}
-	if sqliteTableExists(t, conn, "tx_all_first") {
+	if migrationtest.HasTable(qt.New(t), conn, "tx_all_first") {
 		t.Fatalf("tx-mode all left migration 1 table behind after migration 2 failed")
 	}
 
@@ -142,7 +145,7 @@ INSERT INTO missing_tx_none_table (id) VALUES (1);`),
 	if err == nil {
 		t.Fatalf("MigrateUp unexpectedly succeeded")
 	}
-	if !sqliteTableExists(t, conn, "tx_none_partial") {
+	if !migrationtest.HasTable(qt.New(t), conn, "tx_none_partial") {
 		t.Fatalf("tx-mode none rolled back the statement that ran before the failure")
 	}
 
@@ -190,7 +193,7 @@ func TestFSMigratorSQLiteTxModeAllRejectsNoTransactionBeforeWrites(t *testing.T)
 	if err.Error() != "migration 1 is marked no_transaction and cannot run with tx-mode all" {
 		t.Fatalf("MigrateUp error = %v", err)
 	}
-	if sqliteTableExists(t, conn, "tx_all_rejected") {
+	if migrationtest.HasTable(qt.New(t), conn, "tx_all_rejected") {
 		t.Fatalf("tx-mode all validation left schema changes behind")
 	}
 	status, statusErr := m.GetMigrationStatus(ctx)
@@ -231,7 +234,7 @@ func TestFSMigratorSQLiteTxModeNoneRejectsTimeoutsBeforeWrites(t *testing.T) {
 	if err.Error() != `migration 1 declares timeouts: migration timeouts are not supported for dialect "sqlite": this target has no session or transaction timeout Ptah sets and restores around a migration` {
 		t.Fatalf("MigrateUp error = %v", err)
 	}
-	if sqliteTableExists(t, conn, "tx_none_timeout") {
+	if migrationtest.HasTable(qt.New(t), conn, "tx_none_timeout") {
 		t.Fatalf("tx-mode none timeout validation left schema changes behind")
 	}
 	status, statusErr := m.GetMigrationStatus(ctx)
@@ -386,19 +389,6 @@ func TestMigrateDownToWithPreflightAbortPreventsRollback(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("guarded table count = %d, want 1", count)
 	}
-}
-
-func sqliteTableExists(t *testing.T, conn *dbschema.DatabaseConnection, name string) bool {
-	t.Helper()
-	var count int
-	if err := conn.QueryRowContext(
-		context.Background(),
-		"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-		name,
-	).Scan(&count); err != nil {
-		t.Fatalf("query SQLite table %q: %v", name, err)
-	}
-	return count > 0
 }
 
 func openSQLiteMigratorTestDB(t *testing.T) *dbschema.DatabaseConnection {

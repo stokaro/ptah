@@ -15,9 +15,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"sync"
-	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -87,32 +85,6 @@ func (s *fakeServer) accept() {
 			s.serve(conn)
 		})
 	}
-}
-
-// refusedAddress is a loopback address that refuses every connection for as
-// long as the test runs. A socket is bound to its port and never listens, so
-// a dial is refused and no other socket can take the port. A port read off a
-// listener and then closed is free again at once, and a fake server another
-// parallel test starts on 127.0.0.1:0 could be given it; the dial then reaches
-// that server and is not refused.
-func refusedAddress(c *qt.C) string {
-	c.Helper()
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(bindWithoutListening(c)))
-}
-
-// TestRefusedAddressHoldsItsPort holds the property the refused-dial tests
-// rest on: for as long as the test runs, no listener can take the port of a
-// refused address, so a fake server another parallel test starts cannot be
-// given it and answer the dial.
-func TestRefusedAddressHoldsItsPort(t *testing.T) {
-	t.Parallel()
-	c := qt.New(t)
-	address := refusedAddress(c)
-
-	listener, err := net.Listen("tcp", address)
-
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(listener, qt.IsNil)
 }
 
 // serverCertificate is a server configuration whose certificate is valid for

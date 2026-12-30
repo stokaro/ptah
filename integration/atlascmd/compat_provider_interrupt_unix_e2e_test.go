@@ -15,6 +15,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestCompatProviderInterrupt_FailurePath interrupts a ptah-compat command while
@@ -26,7 +28,7 @@ func TestCompatProviderInterrupt_FailurePath(t *testing.T) {
 	f := newCompatProviderFixture(c, buildCompatProviderBinaries(c))
 	cmd := exec.Command(f.binaries.compat, "migrate", "apply", "--dir", f.migrationsURL, "--url", f.address+"?fault=delay-after") // #nosec G204 -- the test runs the ptah-compat binary it built
 	cmd.Dir = f.dir
-	cmd.Env = append(environmentWithoutPtahVariables(), f.withManifest()...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), f.withManifest()...)
 	// The command writes while the test may read the output for a message.
 	var output syncBuffer
 	cmd.Stdout, cmd.Stderr = &output, &output

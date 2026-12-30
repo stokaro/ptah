@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -141,47 +139,11 @@ func recordedPhaseOf(c *qt.C, ctx context.Context, db *sql.DB, runID string) str
 	return phase
 }
 
-// writeFrozenSpec writes the specification the paused-source guide publishes.
 func writeFrozenSpec(c *qt.C, endpoint, column string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: frozen articles
-source:
-  schema: public
-  table: articles
-  key_fields: [id]
-  input_fields: [title, body]
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: false
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: "1"
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: public
-  table: articles
-  column: %s
-  representation: vector
-  metric: cosine
-  index_method: hnsw
-consistency:
-  mode: immutable
-policy:
-  require_exact_approval: true
-`, endpoint, column)
-	path := filepath.Join(c.TempDir(), "spec-frozen.yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.name, spec.column, spec.indexMethod = "frozen articles", column, "hnsw"
+	spec.mode, spec.mutable = "immutable", false
+	spec.omitConsistencyMode = true
+	return writeCLISpecFrom(c, spec)
 }

@@ -16,6 +16,10 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
+// Column renames check for NULLs and report one schema change. Table
+// renames check for an empty table and report two changes. Renaming an
+// object created in the same file retires no existing name.
+//
 // TestAtlasMigrateLintRenameAddSideE2E covers the last open scenario of
 // stokaro/ptah#1074 against a live PostgreSQL dev database.
 //

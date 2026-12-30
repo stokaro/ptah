@@ -7,12 +7,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
+	"ptah.run/core/schemamodel"
+	"strings"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/core/goschema"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -75,16 +74,7 @@ func testSchemaDiff(ctx context.Context, conn *dbschema.DatabaseConnection, fixt
 	}
 
 	// Parse entity definitions
-	entitiesDir := path.Join("fixtures", "entities", "000-initial")
-	if _, err := os.Stat(entitiesDir); os.IsNotExist(err) {
-		// Fallback to local development path
-		entitiesDir = "integration/internal/fixtures/entities/000-initial"
-	}
-	annotations, err := builtin.Annotations()
-	if err != nil {
-		return err
-	}
-	entityResult, err := goschema.ParseDir(annotations, entitiesDir)
+	entityResult, err := initialSchema(fixtures)
 	if err != nil {
 		return fmt.Errorf("failed to parse entities: %w", err)
 	}
@@ -120,10 +110,16 @@ func testFailureDiagnostics(ctx context.Context, conn *dbschema.DatabaseConnecti
 		return fmt.Errorf("expected migration to fail, but it succeeded")
 	}
 
-	// Verify the error contains useful information
-	errorMsg := err.Error()
-	if errorMsg == "" {
-		return fmt.Errorf("error message should not be empty")
+	message := strings.ToLower(err.Error())
+	if !strings.Contains(message, "migration 2") || !strings.Contains(message, "invalid_type_that_does_not_exist") && !strings.Contains(message, "nonexistent_table") && !strings.Contains(message, "foreign key") {
+		return fmt.Errorf("expected migration 2 to report its invalid type or foreign key: %w", err)
+	}
+	var state string
+	if scanErr := conn.QueryRowContext(ctx, "SELECT state FROM schema_migrations WHERE version = 2").Scan(&state); scanErr != nil {
+		return fmt.Errorf("read failed migration 2: %w", scanErr)
+	}
+	if state != "failed" {
+		return fmt.Errorf("migration 2 has state %q, want failed", state)
 	}
 
 	// Check that we can still query the database state
@@ -132,8 +128,7 @@ func testFailureDiagnostics(ctx context.Context, conn *dbschema.DatabaseConnecti
 		return fmt.Errorf("should be able to query version even after failure: %w", err)
 	}
 
-	// Version should be 0 or 1 depending on where the failure occurred
-	if version < 0 || version > 1 {
+	if version != 1 {
 		return fmt.Errorf("unexpected version after failure: %d", version)
 	}
 
@@ -254,33 +249,21 @@ func testParallelMigrateSmoke(ctx context.Context, conn *dbschema.DatabaseConnec
 	errChan := make(chan error, numParallelMigrations)
 
 	// Launch two parallel migrations
-	go func() {
-		m, err := migrator.NewFSMigrator(conn1, migrationsFS)
-		if err != nil {
-			errChan <- err
-			return
-		}
-
-		errChan <- m.MigrateUp(ctx)
-	}()
-
-	go func() {
-		m, err := migrator.NewFSMigrator(conn2, migrationsFS)
-		if err != nil {
-			errChan <- err
-			return
-		}
-
-		errChan <- m.MigrateUp(ctx)
-	}()
-
-	// Collect results
+	for _, connection := range []*dbschema.DatabaseConnection{conn1, conn2} {
+		go migrationWorker(errChan, func() error {
+			m, err := migrator.NewFSMigrator(connection, migrationsFS)
+			if err != nil {
+				return err
+			}
+			return m.MigrateUp(ctx)
+		})
+	}
 	err1 := <-errChan
 	err2 := <-errChan
 
 	// At least one should succeed, and if both succeed, that's also fine (idempotent)
-	if err1 != nil && err2 != nil {
-		return fmt.Errorf("both parallel migrations failed: err1=%v, err2=%v", err1, err2)
+	if failure := workerFailure(err1, err2); failure != nil {
+		return failure
 	}
 
 	// Verify final state is correct
@@ -383,6 +366,7 @@ func testMigrationGeneratorValidation(
 	if err != nil {
 		return fmt.Errorf("failed to create migrations directory: %w", err)
 	}
+	defer os.RemoveAll(migrationsDir)
 	migrationsFs := os.DirFS(migrationsDir)
 	dh := NewDatabaseHelper(conn)
 
@@ -635,6 +619,10 @@ func validateSchemaConsistency(ctx context.Context, conn *dbschema.DatabaseConne
 	}
 
 	// Read actual database schema
+	return compareLiveSchema(ctx, conn, vem, versionDir, expectedSchema)
+}
+
+func compareLiveSchema(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, versionDir string, expectedSchema *schemamodel.Database) error {
 	actualSchema, err := conn.Reader().ReadSchemaContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read database schema: %w", err)

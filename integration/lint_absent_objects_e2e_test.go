@@ -4,12 +4,14 @@ package integration_test
 
 import (
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devdocker"
@@ -305,7 +307,7 @@ var disposableServer = []string{devdocker.DisposableServerEnvVar + "=1"}
 func assertCompatAbsentObject(c *qt.C, row absentObjectRow, dev absentObjectDev) {
 	c.Helper()
 	dir := changeCountProject(c, row.files)
-	full := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), dev.env...)}
+	full := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), dev.env...)}
 	strict := clirun.Options{Dir: dir, Env: append(strictEnvironment(), dev.env...)}
 
 	strictText := clirun.Run(c, clirun.Compat, strict, changeCountArgs(dev.url(c), "1")...)
@@ -326,7 +328,7 @@ func assertCompatAbsentObject(c *qt.C, row absentObjectRow, dev absentObjectDev)
 func assertNativeAbsentObject(c *qt.C, row absentObjectRow, dev absentObjectDev) {
 	c.Helper()
 	dir := changeCountProject(c, row.files)
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), dev.env...)},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), dev.env...)},
 		"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", dev.url(c), "--latest", "1")
 
 	c.Assert(got.ExitCode, qt.Equals, row.nativeExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
@@ -472,7 +474,7 @@ func TestMigrationsLintAbsentObjectsE2E(t *testing.T) {
 // TestCommunityMigrateLintAbsentObjectsE2E runs the pinned community binary
 // on the same directories, so their community answers stay its measurement.
 func TestCommunityMigrateLintAbsentObjectsE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, row := range sqliteAbsentObjectRows {
 		t.Run("sqlite/"+row.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -525,7 +527,7 @@ func TestMigrateLintMySQLQualifiedDropBesideAViewE2E(t *testing.T) {
 	t.Run("ptah-compat", func(t *testing.T) {
 		c := qt.New(t)
 		dir, devURL := mysqlQualifiedDrop(c)
-		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 			changeCountArgs(devURL, "1")...)
 
 		c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
@@ -535,14 +537,14 @@ func TestMigrateLintMySQLQualifiedDropBesideAViewE2E(t *testing.T) {
 	t.Run("ptah migrations lint", func(t *testing.T) {
 		c := qt.New(t)
 		dir, devURL := mysqlQualifiedDrop(c)
-		got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+		got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 			"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", devURL, "--latest", "1")
 
 		c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 		c.Assert(ruleCodes(nativeRuleCode, got.Stdout), qt.DeepEquals, []string{"destructive/drop-table", "rollout/drop-table"})
 	})
 	t.Run("community binary", func(t *testing.T) {
-		reference := atlasReferenceBinary(t)
+		reference := atlasreference.Require(t)
 		c := qt.New(t)
 		dir, devURL := mysqlQualifiedDrop(c)
 		text, stderr, err := runCLIProcess(c.Context(), dir, reference,

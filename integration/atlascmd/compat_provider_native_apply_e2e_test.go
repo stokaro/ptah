@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 func compatNativeFixture(c *qt.C) (compatProviderFixture, string) {
@@ -50,7 +52,7 @@ func TestCompatProviderNativeApplyCancellation(t *testing.T) {
 	f, desired := compatNativeFixture(c)
 	command := exec.CommandContext(c.Context(), f.binaries.compat, "schema", "apply", "--url", f.address, "--to", desired, "--tx-mode", "none") // #nosec G204 -- the test runs its own compiled CLI
 	command.Dir = f.dir
-	command.Env = append(environmentWithoutPtahVariables(), f.withManifest()...)
+	command.Env = append(clirun.WithoutPtahVariables(os.Environ()), f.withManifest()...)
 	command.Stdin = strings.NewReader("n\n")
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output

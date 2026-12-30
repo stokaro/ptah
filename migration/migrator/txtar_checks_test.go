@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -361,22 +362,6 @@ func newSQLiteTxtarWedgeMigrator(t *testing.T) (*dbschema.DatabaseConnection, *m
 	return conn, m
 }
 
-func revisionVersions(t *testing.T, conn *dbschema.DatabaseConnection) []string {
-	c := qt.New(t)
-	t.Helper()
-	rows, err := conn.Query("SELECT version FROM atlas_schema_revisions ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = rows.Close() }()
-	var versions []string
-	for rows.Next() {
-		var version string
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
-}
-
 // TestMigrateUp_TxtarFailingCheckWritesNoRevisionRow pins the recovery contract
 // behind the check gate: because checks run before any bookkeeping write, a
 // failed check leaves the revision table exactly as it was. Recording the
@@ -394,7 +379,7 @@ func TestMigrateUp_TxtarFailingCheckWritesNoRevisionRow(t *testing.T) {
 	var checkErr *migrator.CheckFailedError
 	c.Assert(err, qt.ErrorAs, &checkErr, qt.Commentf("want CheckFailedError, got %v", err))
 	// Only migration 1's row exists: migration 2 was never started.
-	c.Assert(revisionVersions(t, conn), qt.DeepEquals, []string{"1"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1"})
 
 	// Status still reports the pre-failure version, with migration 2 merely
 	// pending rather than dirty.
@@ -420,7 +405,7 @@ func TestMigrateUp_TxtarRetryAfterFixingDataSucceeds(t *testing.T) {
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
 
 	c.Assert(usersHasEmailColumn(t, conn), qt.IsTrue)
-	c.Assert(revisionVersions(t, conn), qt.DeepEquals, []string{"1", "2"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1", "2"})
 	status, err := m.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(2))
@@ -483,7 +468,7 @@ func TestMigrateUp_FailingCheckOnNoTransactionPathWritesNoRevisionRow(t *testing
 
 	c.Assert(m.MigrateUp(ctx), qt.IsNotNil)
 
-	c.Assert(revisionVersions(t, conn), qt.DeepEquals, []string{"1"})
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1"})
 	c.Assert(usersHasEmailColumn(t, conn), qt.IsFalse)
 }
 

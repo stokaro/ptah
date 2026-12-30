@@ -54,7 +54,7 @@ CREATE TABLE dbo.[ne]]w] (id int NOT NULL PRIMARY KEY);
 // so nothing declares trust in the replayed SQL.
 func runSQLServerRename(c *qt.C, work string, args ...string) clirun.Result {
 	c.Helper()
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()}, args...)
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 	return got
 }
@@ -435,7 +435,7 @@ func TestSQLServerReplayRefusesAStatementThatReachesPastTheDevDatabaseE2E(t *tes
 				` because .*`
 
 			for _, args := range sqlServerEscapeCommands(dev, target, shadow) {
-				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: environmentWithoutPtahVariables()}, args...)
+				got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 				c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 				c.Assert(got.Stderr, qt.Matches, refusal, qt.Commentf("%v", args))

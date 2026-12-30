@@ -49,7 +49,7 @@ func (f ignoreExtensionsFixture) run(c *qt.C, args ...string) clirun.Result {
 	for _, arg := range args {
 		expanded = append(expanded, urls.Replace(arg))
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: environmentWithoutPtahVariables()}, expanded...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: clirun.WithoutPtahVariables(os.Environ())}, expanded...)
 }
 
 // newIgnoreExtensionsFixture writes a project file holding project and applies

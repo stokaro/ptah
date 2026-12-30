@@ -107,19 +107,7 @@ func TestApplyClickHouseComputedColumnsE2E(t *testing.T) {
 	for _, server := range clickHouseServers(c) {
 		t.Run(server.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
-			directory := c.TempDir()
-			apply := func(schema string) [2]string {
-				c.Helper()
-				file := filepath.Join(directory, "schema.sql")
-				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
-				args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}
-				applied := runPtahIn(c, args...)
-				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-				again := runPtahIn(c, args...)
-				c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
-				return [2]string{applied.Stdout, again.Stdout}
-			}
+			database, apply := clickHouseApplyTwice(c, server.url)
 
 			created := apply(clickHouseComputedColumns)
 			applyEngineFile(c, database, platform.ClickHouse, "INSERT INTO cc (id, a, b, e) VALUES (1, 1, 2, 10);\n")

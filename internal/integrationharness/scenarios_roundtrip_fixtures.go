@@ -195,8 +195,14 @@ func generateAndApplyRoundTripVersion(
 	if err != nil {
 		return false, fmt.Errorf("%s generate %s: %w", fixture.Name, version, err)
 	}
-	if files == nil {
+	if files == nil || len(files.Files) == 0 {
+		if !fixture.ExpectEmpty {
+			return false, fmt.Errorf("%s generate %s: expected a migration, got none", fixture.Name, version)
+		}
 		return false, nil
+	}
+	if fixture.ExpectEmpty {
+		return false, fmt.Errorf("%s generate %s: expected an empty plan, got %d migrations", fixture.Name, version, len(files.Files))
 	}
 	if err := dh.MigrateUp(ctx, migrationsFS); err != nil {
 		return false, fmt.Errorf("%s apply %s: %w", fixture.Name, version, err)

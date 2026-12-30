@@ -21,6 +21,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
@@ -1294,7 +1295,7 @@ func TestStrictCompatSchemaInspectAndCleanRefusePostgresWriterOnlyObjects(t *tes
 
 func TestStrictCompatSchemaInspectOmitsPostgresSystemBaselines(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_baseline_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1330,7 +1331,7 @@ func TestStrictCompatSchemaInspectOmitsPostgresSystemBaselines(t *testing.T) {
 // default compatibility surface, which keeps the publication.
 func TestStrictCompatSchemaInspectOmitsPublications(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_publication_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1355,7 +1356,7 @@ func TestStrictCompatSchemaInspectOmitsPublications(t *testing.T) {
 
 func TestStrictCompatSchemaCleanRevalidatesConfirmedSnapshotUnderRelationLock(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_clean_snapshot_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1380,7 +1381,7 @@ func TestStrictCompatSchemaCleanRevalidatesConfirmedSnapshotUnderRelationLock(t 
 	defer cancelCommand()
 	var stderr bytes.Buffer
 	command := exec.CommandContext(commandContext, compat, "schema", "clean", "--url", commandURL.String())
-	command.Env = append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1")
+	command.Env = append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1")
 	command.Stdin = stdinReader
 	command.Stdout = stdoutFile
 	command.Stderr = &stderr
@@ -1421,7 +1422,7 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	prefix := fmt.Sprintf("ptah_strict_sources_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	dbURL = createDisposableDatabase(c, dbURL, prefix+"_target")
+	dbURL = dbtarget.NamedPostgres(c, dbURL, prefix+"_target")
 	procedureSchema := prefix + "_procedure"
 	emptySchema := prefix + "_empty"
 
@@ -1570,7 +1571,7 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 			"--lock-timeout", "5s",
 			"--dry-run",
 		)
-		command.Env = environmentWithoutPtahVariables()
+		command.Env = clirun.WithoutPtahVariables(os.Environ())
 		command.Stdout = &stdoutBuffer
 		command.Stderr = &stderrBuffer
 		c.Assert(command.Start(), qt.IsNil)
@@ -1938,7 +1939,7 @@ func TestStrictCompatSchemaInspectValidatesMigrationBeforeDevReset(t *testing.T)
 
 func runAtlasBinary(binary string, additions []string, args ...string) (stdout, stderr string, code int) {
 	cmd := exec.Command(binary, args...)
-	cmd.Env = append(environmentWithoutPtahVariables(), additions...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), additions...)
 	var stdoutBuffer bytes.Buffer
 	var stderrBuffer bytes.Buffer
 	cmd.Stdout = &stdoutBuffer
@@ -1962,8 +1963,8 @@ func TestStrictCompatSchemaDiffPlansNoInspectedPublication(t *testing.T) {
 	c := qt.New(t)
 	server := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	fromURL := createDisposableDatabase(c, server, "ptah_strict_pubdiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, server, "ptah_strict_pubdiff_to_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, server, "ptah_strict_pubdiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, server, "ptah_strict_pubdiff_to_"+suffix)
 	seedDatabase(c, fromURL, "CREATE TABLE orders (id integer PRIMARY KEY)")
 	seedDatabase(c, toURL, "CREATE TABLE orders (id integer PRIMARY KEY)", "CREATE PUBLICATION feed FOR TABLE orders")
 	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")

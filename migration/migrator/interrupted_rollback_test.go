@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -50,8 +51,8 @@ func TestMigrateUp_AtlasFormatCanceledMigrationLeavesNoRevision(t *testing.T) {
 	err := m.MigrateUpWithOptions(ctx, migrator.MigrateUpOptions{DiscardRolledBackFailure: true})
 
 	c.Assert(err, qt.ErrorIs, context.Canceled)
-	c.Assert(atlasRevisionVersionList(c, conn), qt.DeepEquals, []string{"1"})
-	c.Assert(sqliteTableExists(t, conn, "gadgets"), qt.IsFalse)
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1"})
+	c.Assert(migrationtest.HasTable(c, conn, "gadgets"), qt.IsFalse)
 }
 
 // TestMigrateUp_AtlasFormatFailedMigrationLeavesNoRevision is the control the
@@ -64,8 +65,8 @@ func TestMigrateUp_AtlasFormatFailedMigrationLeavesNoRevision(t *testing.T) {
 	err := m.MigrateUpWithOptions(context.Background(), migrator.MigrateUpOptions{DiscardRolledBackFailure: true})
 
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(atlasRevisionVersionList(c, conn), qt.DeepEquals, []string{"1"})
-	c.Assert(sqliteTableExists(t, conn, "gadgets"), qt.IsFalse)
+	c.Assert(migrationtest.AtlasVersions(c, conn), qt.DeepEquals, []string{"1"})
+	c.Assert(migrationtest.HasTable(c, conn, "gadgets"), qt.IsFalse)
 }
 
 // newInterruptedRollbackMigrator builds a two-migration directory on SQLite in
@@ -96,21 +97,4 @@ func interceptorOptions(interceptor *cancelingInterceptor) []migrator.FSProvider
 		return nil
 	}
 	return []migrator.FSProviderOption{migrator.WithStatementInterceptor(interceptor)}
-}
-
-func atlasRevisionVersionList(c *qt.C, conn *dbschema.DatabaseConnection) []string {
-	c.Helper()
-
-	rows, err := conn.Query("SELECT version FROM atlas_schema_revisions ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer func() { _ = rows.Close() }()
-
-	var versions []string
-	for rows.Next() {
-		var version string
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
 }

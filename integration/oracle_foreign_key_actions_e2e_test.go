@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func TestSchemaApplyOracleForeignKeyActionE2E_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			refused := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file",
 				writeDeclaredSchema(c, "CREATE TABLE p (id NUMBER(10) PRIMARY KEY);\n"+
@@ -50,7 +51,7 @@ func TestSchemaApplyOracleForeignKeyActionE2E_FailurePath(t *testing.T) {
 func TestSchemaApplyOracleForeignKeyActionE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	schemaFile := writeDeclaredSchema(c, "CREATE TABLE p (id NUMBER(10) PRIMARY KEY);\n"+
 		"CREATE TABLE c (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b NUMBER(10), d NUMBER(10),\n"+
 		"  CONSTRAINT c_a FOREIGN KEY (a) REFERENCES p (id) ON DELETE RESTRICT ON UPDATE RESTRICT,\n"+

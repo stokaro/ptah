@@ -39,7 +39,7 @@ func runSQLiteDocumentDiff(c *qt.C, target clirun.Target, from, to string, env [
 	root := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(root, "from.sql"), []byte(from), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(root, "to.sql"), []byte(to), 0o600), qt.IsNil)
-	return clirun.Run(c, target, clirun.Options{Dir: root, Env: slices.Concat(environmentWithoutPtahVariables(), env)},
+	return clirun.Run(c, target, clirun.Options{Dir: root, Env: slices.Concat(clirun.WithoutPtahVariables(os.Environ()), env)},
 		"schema", "diff", "--from", "file://from.sql", "--to", "file://to.sql", "--dev-url", "sqlite://dev?mode=memory")
 }
 

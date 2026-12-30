@@ -22,6 +22,7 @@ import (
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -45,7 +46,7 @@ import (
 const rowTTLTable = "ptah_1027_crdb_sessions"
 
 func TestCockroachDBRowLevelTTL_RoundTripsLive(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)
@@ -107,7 +108,7 @@ func TestCockroachDBRowLevelTTL_RoundTripsLive(t *testing.T) {
 // covers the ordinary case, which is every table on every CockroachDB database
 // that does not use this feature.
 func TestCockroachDBRowLevelTTL_ATableWithoutOneReadsAsHavingNone(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)
@@ -149,7 +150,7 @@ func TestCockroachDBRowLevelTTL_IsReadBackVerbatim(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dsn := skipIfNoCockroachDB(t)
+			dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 			c := qt.New(t)
 			db, err := sql.Open("pgx", dsn)
 			c.Assert(err, qt.IsNil)
@@ -298,7 +299,7 @@ func TestCockroachDBRowLevelTTL_ExpireAfterRoundTripsLive(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dsn := skipIfNoCockroachDB(t)
+			dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 			c := qt.New(t)
 			db, err := sql.Open("pgx", dsn)
 			c.Assert(err, qt.IsNil)
@@ -327,7 +328,7 @@ func TestCockroachDBRowLevelTTL_ExpireAfterRoundTripsLive(t *testing.T) {
 // would plan a DROP COLUMN for a column the engine owns -- so the table would
 // never converge however well the interval compared.
 func TestCockroachDBRowLevelTTL_ExpireAfterHidesTheColumnItCreates(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)
@@ -360,7 +361,7 @@ func TestCockroachDBRowLevelTTL_ExpireAfterHidesTheColumnItCreates(t *testing.T)
 // third column of a two-column table. Nobody declared it and no other engine
 // could replay it.
 func TestCockroachDBRowLevelTTL_AKeylessTableHidesItsRowid(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)
@@ -440,7 +441,7 @@ func TestCockroachDBRowLevelTTL_RowStatsPollIntervalRoundTripsLive(t *testing.T)
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dsn := skipIfNoCockroachDB(t)
+			dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 			c := qt.New(t)
 			db, err := sql.Open("pgx", dsn)
 			c.Assert(err, qt.IsNil)
@@ -475,7 +476,7 @@ func TestCockroachDBRowLevelTTL_RowStatsPollIntervalRoundTripsLive(t *testing.T)
 // and then kept nowhere. Without this the refusal would rest on a claim about
 // an engine rather than on a measurement of one.
 func TestCockroachDBRowLevelTTL_RowStatsPollIntervalBelowASecondIsRefused(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)
@@ -523,7 +524,7 @@ func TestCockroachDBRowLevelTTL_SwitchesItsEnablerLive(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			dsn := skipIfNoCockroachDB(t)
+			dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 			c := qt.New(t)
 			db, err := sql.Open("pgx", dsn)
 			c.Assert(err, qt.IsNil)
@@ -549,7 +550,7 @@ func TestCockroachDBRowLevelTTL_SwitchesItsEnablerLive(t *testing.T) {
 // reverse capture, and the TTL reverse does not need it, so the plan exists in
 // both directions; this measures that each one runs and reaches its state.
 func TestCockroachDBRowLevelTTL_RollsBackBesideAnRLSToggleLive(t *testing.T) {
-	dsn := skipIfNoCockroachDB(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.CockroachDB)
 	c := qt.New(t)
 	db, err := sql.Open("pgx", dsn)
 	c.Assert(err, qt.IsNil)

@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestSchemaApplyOracleTypesOfOneSizeE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			for _, declared := range []string{test.first, test.second, test.first} {
 				schemaFile := writeDeclaredSchema(c, fmt.Sprintf("CREATE TABLE t (id NUMBER(10) PRIMARY KEY, c %s);\n", declared))
 

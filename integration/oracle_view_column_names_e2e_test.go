@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestSchemaApplyOracleViewColumnNamesE2E(t *testing.T) {
 	}
 	runOracleStatements(c, account, statements)
 	declared := strings.Join(statements, ";\n") + ";\n"
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	const columns = "SELECT c.table_name || ' ' || c.column_name FROM user_tab_columns c JOIN user_views v ON v.view_name = c.table_name ORDER BY c.table_name, c.column_id"
 	created := oracleTexts(c, account.owner, columns)
 
@@ -74,7 +75,7 @@ func TestSchemaApplyOracleUnnamedViewColumnsE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW, CREATE MATERIALIZED VIEW")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve",
 				"--schema-file", writeDeclaredSchema(c, table+test.view))
@@ -94,7 +95,7 @@ func TestSchemaApplyOracleUnnamedViewColumnsE2E(t *testing.T) {
 func TestSchemaCompareOracleMaterializedViewNamesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	schema := writeDeclaredSchema(c, "CREATE TABLE t (id NUMBER, b VARCHAR2(10));\n"+
 		"CREATE MATERIALIZED VIEW m1 AS SELECT COUNT(*) FROM t;\n"+
 		"CREATE MATERIALIZED VIEW m2 AS SELECT (id), id + 1, NVL(b, 'a text that is longer than the name of a column'), b other FROM t;\n"+
@@ -125,7 +126,7 @@ func TestSchemaCompareOracleUnusualViewNamesE2E(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW, CREATE MATERIALIZED VIEW")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			var file strings.Builder
 			file.WriteString("CREATE TABLE t (id NUMBER, x#y NUMBER, x$y NUMBER, höhe NUMBER, имя NUMBER);\n")
 			for position, query := range queries {

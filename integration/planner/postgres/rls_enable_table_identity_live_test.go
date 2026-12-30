@@ -5,7 +5,6 @@ package postgres_test
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -32,27 +31,6 @@ import (
 func livePostgresURLForRLSEnable(t *testing.T) string {
 	t.Helper()
 	return dbtarget.URL(t, dbtarget.PostgreSQL)
-}
-
-// createRLSEnableDatabase provisions one empty database per row and registers
-// its removal. The shared development server is dirty, and a row that asks
-// pg_class whether row-level security is on needs a relation nothing else
-// touched.
-func createRLSEnableDatabase(c *qt.C, adminURL string) string {
-	c.Helper()
-	name := fmt.Sprintf("ptah_rlsenable_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	conn, err := dbschema.ConnectToDatabase(context.Background(), adminURL)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-		dbschema.CloseAndWarn(conn)
-	})
-	_, err = conn.ExecContext(context.Background(), "CREATE DATABASE "+name)
-	c.Assert(err, qt.IsNil)
-	parsed, err := url.Parse(adminURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
 }
 
 // executeSQL runs every statement in order and fails on the first error.
@@ -195,7 +173,7 @@ func planFromLiveRead(c *qt.C, dbURL string, desired *schemamodel.Database, want
 // on. Enabling a table nothing in this plan creates would deny by default on
 // it, and disabling one would turn a security control off.
 func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t *testing.T) {
-	adminURL := livePostgresURLForRLSEnable(t)
+
 	legacy := func() *schemamodel.Database {
 		return withPolicy(&schemamodel.Database{
 			Tables: []schemamodel.Table{{Name: "legacy", StructName: "Legacy"}},
@@ -257,7 +235,7 @@ func TestPlannerEnablesRowSecurityForANewTableWhoseSpellingDiffersLivePostgres(t
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			dbURL := createRLSEnableDatabase(c, adminURL)
+			dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			executeSQL(c, dbURL, test.seed)
 			planFromLiveRead(c, dbURL, test.desired, test.wantWarnings...)
 			c.Assert(rlsPolicyRelations(c, dbURL), qt.DeepEquals, test.wantPolicies)
@@ -276,7 +254,7 @@ func TestPlannerRowSecurityBindsANonOwnerLivePostgres(t *testing.T) {
 	c := qt.New(t)
 	// The role first, so it is dropped after the database that grants to it.
 	reader := createReaderRole(c, adminURL)
-	dbURL := createRLSEnableDatabase(c, adminURL)
+	dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 
 	planFromLiveRead(c, dbURL, ordersSchema("", ""))
 	executeSQL(c, dbURL, []string{

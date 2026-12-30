@@ -3,13 +3,13 @@ package projectconfig_test
 import (
 	"context"
 	"io/fs"
-	"net"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/testutils"
 )
 
 // An env.schema.repo block names the storage the env's atlas:// desired state
@@ -112,7 +112,7 @@ func TestAtlasRemoteDirReadsThroughTheMigrationRepo_FailurePath(t *testing.T) {
 	t.Run("the repo url is where the directory is read from", func(t *testing.T) {
 		c := qt.New(t)
 		t.Setenv(atlasregistry.NamespaceEnvVar, "")
-		t.Setenv("STORAGE_EMULATOR_HOST", stoppedAddress(c))
+		t.Setenv("STORAGE_EMULATOR_HOST", testutils.RefusedAddress(c))
 
 		err := readRemoteDir(c, remoteDirProject("gs://bucket/registry"))
 
@@ -127,14 +127,4 @@ func TestAtlasRemoteDirReadsThroughTheMigrationRepo_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches, `atlas:// references resolve against one storage, and two are named: the atlas\.hcl repo url gs://bucket/registry and PTAH_ATLAS_REGISTRY=ghcr\.io/acme.*`)
 	})
-}
-
-// stoppedAddress is a loopback address nothing listens on.
-func stoppedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
 }

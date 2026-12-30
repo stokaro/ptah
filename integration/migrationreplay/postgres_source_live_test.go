@@ -18,6 +18,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrationfile"
@@ -69,7 +70,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(directory, "20260102000000_later.sql"), []byte("CREATE TABLE later(id int);"+otherForeignDDL+outsideCastDDL+localCastDDL), 0o600), qt.IsNil)
 	_, err := migratesum.WriteWithFormat(directory, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
-	dev := newPostgresReplayRealmDatabase(c)
+	dev := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	const source = "file://migrations?version=20260101000000"
 	output := runReplayCommand(c, atlas.NewCompatCommand("atlas"), "schema", "inspect", "--url", source, "--dev-url", dev)
 	for _, decl := range []string{`server "files"`, `foreign_table "ft"`, `user_mapping "`, `table "local_data"`} {
@@ -89,7 +90,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	for _, decl := range []string{"server \"files\"", "foreign_table \"ft\"", "user_mapping \"", "table \"later\"", "paint_as_text", "local_watch"} {
 		c.Assert(output, qt.Contains, decl)
 	}
-	target := newPostgresReplayRealmDatabase(c)
+	target := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	conn, err := dbschema.ConnectToDatabase(c.Context(), target)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
@@ -141,7 +142,7 @@ DROP EXTENSION file_fdw;`
 }
 `
 			c.Assert(os.WriteFile("atlas.hcl", []byte(project), 0o600), qt.IsNil)
-			dev := newPostgresReplayRealmDatabase(c)
+			dev := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 			args := []string{"--config", "atlas.hcl", "--env", "local", "--replay", "--dev-url", dev, "--schema-file", "schema.sql", "--migrations-dir", dir, "--schemas", "public"}
 			plan := runReplayCommand(c, root.NewRootCommand(), append([]string{"migrations", "plan"}, args...)...)
 			runReplayCommand(c, root.NewRootCommand(), append([]string{"migrations", "generate", "--name", "next"}, args...)...)
@@ -163,7 +164,7 @@ DROP EXTENSION file_fdw;`
 func TestPostgresServerOptionsLive(t *testing.T) {
 	c := qt.New(t)
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	const existing = `CREATE EXTENSION postgres_fdw;

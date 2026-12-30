@@ -69,7 +69,7 @@ func TestSchemaRenderWritesAnOracleColumnCollation_HappyPathE2E(t *testing.T) {
 			root := c.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(root, test.file), []byte(test.document), 0o600), qt.IsNil)
 
-			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"schema", "render", "--dialect", "oracle", test.flag, test.value)
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))
@@ -88,7 +88,7 @@ func TestSchemaRenderRefusesAnOracleColumnCollationOnANumber_FailurePathE2E(t *t
 	c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"),
 		[]byte("CREATE TABLE t (id NUMBER PRIMARY KEY, n NUMBER COLLATE BINARY_CI);\n"), 0o600), qt.IsNil)
 
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"schema", "render", "--dialect", "oracle", "--schema-file", "schema.sql")
 
 	c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)

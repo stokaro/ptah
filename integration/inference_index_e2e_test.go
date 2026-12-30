@@ -17,8 +17,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -84,52 +82,10 @@ func TestInferenceIndexE2E(t *testing.T) {
 	c.Assert(again, qt.Contains, "already has a valid index")
 }
 
-// writeIndexedCLISpec writes the CLI fixture's specification with an index
-// method, which the shared one deliberately does not declare.
 func writeIndexedCLISpec(c *qt.C, endpoint string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: cli articles
-source:
-  schema: public
-  table: articles
-  key_fields: [id]
-  input_fields: [title, body]
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: true
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: "1"
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: public
-  table: articles
-  column: embedding
-  representation: vector
-  metric: cosine
-  index_method: hnsw
-  index_options:
-    m: "16"
-    ef_construction: "64"
-consistency:
-  mode: outbox
-policy:
-  require_exact_approval: true
-  require_consistency_mode: true
-`, endpoint)
-	path := filepath.Join(c.TempDir(), "spec.yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.indexMethod = "hnsw"
+	spec.indexOptions = map[string]string{"m": "16", "ef_construction": "64"}
+	return writeCLISpecFrom(c, spec)
 }

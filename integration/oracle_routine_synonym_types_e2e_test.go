@@ -53,7 +53,7 @@ func TestSchemaApplyOracleRoutineTypesNamedThroughSynonymsE2E(t *testing.T) {
 //ptah:schema:function name="syn_h" params="p IN nums" returns="sys.odcinumberlist" language="plsql" body="BEGIN RETURN p; END;"
 type Routines struct{}
 `), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--root-dir", entities, "--auto-approve")
 

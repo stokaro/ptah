@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
 )
@@ -44,7 +45,7 @@ import (
 // database renders exactly it -- a `permission` block referencing a schema, with
 // no table anywhere to declare that schema from.
 func TestReferenceReadsTheInspectedDocumentPtahRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	c.Assert(inspectedReferenceDocuments, qt.HasLen, 4,
 		qt.Commentf("all whole-document controls must remain in the reference matrix"))
@@ -130,7 +131,7 @@ func TestReferenceReadsTheInspectedDocumentPtahRenders(t *testing.T) {
 // dev-url is limited to schema "main"` -- so there is no SQLite instance of this
 // shape to measure.
 func TestReferenceReadsTheTwoSchemaRelationDocumentPtahRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	devURL := dbtarget.URL(t, dbtarget.PostgreSQLRealmDev)
 	schema := schemaNameByDialect[platform.Postgres]
 
@@ -454,7 +455,7 @@ func inspectedReferenceGrantOnlyDocument(schema string) *schemamodel.Database {
 // ignores a column's unique attribute and a Ptah constraint block.
 func TestReferenceRetainsInspectedPostgresConstraints(t *testing.T) {
 	c := qt.New(t)
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	devURL := requireDevURL(t, platform.Postgres)
 	schema := schemaNameByDialect[platform.Postgres]
 	db := &schemamodel.Database{

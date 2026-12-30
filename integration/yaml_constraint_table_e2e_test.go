@@ -230,7 +230,7 @@ func TestMigrationSelectionCannotHideAnOrphanYAMLConstraintE2E(t *testing.T) {
 			dir := c.TempDir()
 			writeFiles(c, dir, yamlConstraintTableFiles)
 			c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o750), qt.IsNil)
-			options := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+			options := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)}
 
 			run := clirun.Run(c, test.target, options, test.args...)
 

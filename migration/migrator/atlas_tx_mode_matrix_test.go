@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -48,17 +49,6 @@ func newAtlasTxModeMatrixMigrator(
 		WithTransactionMode(globalMode)
 }
 
-func atlasTxModeTableExists(c *qt.C, conn *dbschema.DatabaseConnection) bool {
-	var count int
-	err := conn.QueryRowContext(
-		c.Context(),
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-		atlasTxModeMatrixTable,
-	).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count == 1
-}
-
 func atlasTxModeRevisionCount(c *qt.C, conn *dbschema.DatabaseConnection) int {
 	var count int
 	err := conn.QueryRowContext(
@@ -79,7 +69,7 @@ func assertAtlasTxModeBodyFailure(
 	err := mig.MigrateUp(c.Context())
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "no such table: "+atlasTxModeMissingTable)
-	c.Assert(atlasTxModeTableExists(c, conn), qt.Equals, wantTable)
+	c.Assert(migrationtest.HasTable(c, conn, atlasTxModeMatrixTable), qt.Equals, wantTable)
 	c.Assert(atlasTxModeRevisionCount(c, conn), qt.Equals, 1)
 
 	revisions, err := mig.GetRevisions(c.Context())
@@ -113,7 +103,7 @@ func assertAtlasTxModeRejectedBeforeWrites(
 	var txModeErr *migrationfile.AtlasTxModeDirectiveError
 	c.Assert(err, qt.ErrorAs, &txModeErr)
 	c.Assert(err.Error(), qt.Equals, wantErr)
-	c.Assert(atlasTxModeTableExists(c, conn), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, atlasTxModeMatrixTable), qt.IsFalse)
 	c.Assert(atlasTxModeRevisionCount(c, conn), qt.Equals, 0)
 
 	revisions, err := mig.GetRevisions(c.Context())

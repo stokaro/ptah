@@ -52,7 +52,7 @@ func checkpointWithRows(c *qt.C, history, shadow, fresh string) (string, clirun.
 	c.Assert(os.WriteFile(first, []byte(history), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"),
 		[]byte("DROP TABLE audit;\nDROP TABLE t1;\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	checkpoint := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 		"--shadow-db", shadow, "--trust-replay-sql", "--data-table", "t1", "--data-table", "audit")

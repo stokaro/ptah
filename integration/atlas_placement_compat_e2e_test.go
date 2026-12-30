@@ -62,7 +62,7 @@ func compatPublicHistory(c *qt.C) (root, target string) {
 	})
 	target, _ = scratchReplayDatabase(c)
 	target = searchPathURL(c, target, "")
-	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 	hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://m")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 	applied := clirun.Run(c, clirun.Compat, options,
@@ -130,7 +130,7 @@ func TestCompatMigrateRefusesAHistoryInTheConnectionsSchemaE2E(t *testing.T) {
 			c := qt.New(t)
 			root, target := compatPublicHistory(c)
 
-			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append(append([]string{"migrate"}, test.args...), "--url", target, "--dir", "file://m")...)
 
 			c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("%s%s", got.Stdout, got.Stderr))
@@ -160,7 +160,7 @@ func TestCompatMigrateStatusAndApplyReadTheHistoryWhereTheSchemaNamesItE2E(t *te
 			c := qt.New(t)
 			root, target := compatPublicHistory(c)
 
-			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append(append([]string{"migrate"}, test.args...),
 					"--url", target, "--dir", "file://m", "--revisions-schema", "public")...)
 
@@ -189,7 +189,7 @@ func TestCompatMigrateDownReadsTheHistoryWhereTheSchemaNamesItE2E(t *testing.T) 
 			c := qt.New(t)
 			root, target := compatPublicHistory(c)
 
-			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append([]string{"migrate", "down", "--url", target, "--dir", "file://m", "--to-tag", "v1",
 					"--revisions-schema", "public"}, test.args...)...)
 

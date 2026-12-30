@@ -16,6 +16,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
@@ -448,7 +449,7 @@ func TestDeclaredSchemaOnTheCommunityBinaryE2E(t *testing.T) {
 			wantCommunity: `DROP SCHEMA "es_app" CASCADE`, wantCompat: "synced",
 		},
 	}
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

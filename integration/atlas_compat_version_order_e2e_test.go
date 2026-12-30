@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
@@ -106,7 +107,7 @@ func revisionTableVersions(c *qt.C, path string) []string {
 func TestCompatAtlasLinearityByVersionString_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	prepareVersionOrder(c, dir, run, []string{"1_a.sql", "20260101000000_ts.sql"}, []string{"3__x.sql"})
 
 	got := run(append([]string{"migrate", "apply"}, versionOrderTarget...)...)
@@ -134,7 +135,7 @@ func TestCompatAtlasLinearityByVersionString_FailurePath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			run := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+			run := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 			prepareVersionOrder(c, dir, run, tt.first, []string{"10_b.sql"})
 
 			got := run(append([]string{"migrate", "apply"}, versionOrderTarget...)...)
@@ -152,7 +153,7 @@ func TestCompatAtlasLinearityByVersionString_FailurePath(t *testing.T) {
 // Available is left out: the binary omits it while a file is out of order,
 // and ptah-compat keeps listing the directory.
 func TestCompatAtlasLinearityMatchesTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name  string
 		first []string
@@ -167,8 +168,8 @@ func TestCompatAtlasLinearityMatchesTheCommunityBinaryE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			communityDir, compatDir := c.TempDir(), c.TempDir()
-			community := referenceVersionOrderRunner(c, communityDir, reference, environmentWithoutPtahVariables())
-			compat := compatVersionOrderRunner(c, compatDir, environmentWithoutPtahVariables())
+			community := referenceVersionOrderRunner(c, communityDir, reference, clirun.WithoutPtahVariables(os.Environ()))
+			compat := compatVersionOrderRunner(c, compatDir, clirun.WithoutPtahVariables(os.Environ()))
 			prepareVersionOrder(c, communityDir, community, tt.first, tt.added)
 			prepareVersionOrder(c, compatDir, compat, tt.first, tt.added)
 
@@ -195,13 +196,13 @@ func TestCompatAtlasLinearityMatchesTheCommunityBinaryE2E(t *testing.T) {
 func TestNativeAtlasFormatsKeepNumericLinearityE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	hash := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	hash := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	up := []string{
 		"migrations", "up", "--db-url", "sqlite://app.db", "--migrations-dir", "migrations",
 		"--dir-format", "atlas", "--revision-format", "atlas",
 	}
 	native := func() clirun.Result {
-		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, up...)
+		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, up...)
 	}
 	for _, name := range []string{"1_a.sql", "2_b.sql"} {
 		writeVersionOrderFiles(c, dir, hash, []string{name})
@@ -241,8 +242,8 @@ func readExecutedAt(c *qt.C, path string) string {
 // back under TZ=UTC, so the zone the row prints is the writer's.
 func observeExecutedAt(c *qt.C, dir string, runner func(env []string) versionOrderRun) (stored, printed string) {
 	c.Helper()
-	writer := runner(append(environmentWithoutPtahVariables(), "TZ=Asia/Tokyo"))
-	reader := runner(append(environmentWithoutPtahVariables(), "TZ=UTC"))
+	writer := runner(append(clirun.WithoutPtahVariables(os.Environ()), "TZ=Asia/Tokyo"))
+	reader := runner(append(clirun.WithoutPtahVariables(os.Environ()), "TZ=UTC"))
 	writeVersionOrderFiles(c, dir, writer, []string{"1_a.sql"})
 	applied := writer(append([]string{"migrate", "apply"}, versionOrderTarget...)...)
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
@@ -270,7 +271,7 @@ func TestCompatAtlasExecutedAtKeepsTheWriterOffsetE2E(t *testing.T) {
 // observation on the pinned community binary, so the shapes above are its.
 func TestCompatAtlasExecutedAtMatchesTheCommunityBinaryE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	dir := c.TempDir()
 
 	stored, printed := observeExecutedAt(c, dir, func(env []string) versionOrderRun {

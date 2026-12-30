@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/builtintest"
 )
 
@@ -39,7 +40,7 @@ import (
 // SQLite needs no server and produces the identical pair of verdicts, so this
 // run measures something even where no dev database is configured.
 func TestReferenceReadsTheReferenceSpellingPtahRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	c.Assert(
 		slices.Sorted(maps.Keys(schemaNameByDialect)),
@@ -136,8 +137,6 @@ func referenceSchema(schema string) *schemamodel.Database {
 // combined output and exit status.
 func runReference(c *qt.C, reference, devURL, source string) (string, int) {
 	c.Helper()
-
-	typeReferenceWarmup.Do(func() {})
 
 	path := filepath.Join(c.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)

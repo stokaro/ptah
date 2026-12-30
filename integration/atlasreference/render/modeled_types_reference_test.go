@@ -7,8 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -17,16 +15,6 @@ import (
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/atlasreference"
 )
-
-// referenceEnv names the environment variable holding the path to the pinned
-// Atlas CE binary this conformance run compares against.
-const referenceEnv = atlasreference.EnvVar
-
-// referenceVersion is the only build this conformance run trusts. A different
-// build may model a different set of types, which is the very thing under
-// measurement here, so comparing against it would report drift that is really
-// version drift.
-const referenceVersion = atlasreference.Version
 
 // devURLEnvByDialect names the environment variable carrying each dialect's dev
 // database URL.
@@ -98,7 +86,7 @@ var unmodeledControls = map[string][]string{
 // `type = uuid`", a parity finding about a type the binary accepts perfectly
 // well when asked on its own.
 func TestReferenceModeledColumnTypesMatchTheBinary(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	c.Assert(sortedDialects(), qt.DeepEquals, []string{platform.Postgres, platform.SQLite},
 		qt.Commentf("every measured dialect must remain in the reference matrix"))
@@ -148,7 +136,7 @@ func TestReferenceModeledColumnTypesMatchTheBinary(t *testing.T) {
 // direction: wrapping rescues a type the HCL schema does not MODEL, but does
 // nothing for a type the dev database does not HAVE.
 func TestReferenceAcceptsWrappedTypeExpressions(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	tests := []struct {
@@ -223,7 +211,7 @@ func TestReferenceAcceptsWrappedTypeExpressions(t *testing.T) {
 // TestReferenceRefusesUnsupportedTypeExpressions measures the unsafe alternatives
 // to the sql() fallback and its limit for a type absent from the dev database.
 func TestReferenceRefusesUnsupportedTypeExpressions(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	tests := []struct {
@@ -286,27 +274,6 @@ func sortedDialects() []string {
 	return atlashclrender.ModeledColumnTypeDialects()
 }
 
-func requireTypeReference(t *testing.T) string {
-	t.Helper()
-
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the column-type conformance run",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may model a different set of types",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
-}
-
 // requireDevURL returns the dev database URL for a dialect, skipping when a
 // dialect that needs a server was not given one.
 //
@@ -330,15 +297,6 @@ func requireDevURL(t *testing.T, dialect string) string {
 	return url
 }
 
-// typeReferenceWarmup absorbs a once-per-environment notice before the first
-// measurement.
-//
-// The binary prints an edition notice on its first `schema inspect` in a fresh
-// environment and on that run only. Nothing here compares output text, so the
-// notice cannot corrupt a verdict -- but it is spent on a throwaway anyway, so
-// the first subtest is not the one paying for it in an otherwise parallel run.
-var typeReferenceWarmup sync.Once
-
 func runTypeReference(c *qt.C, reference, devURL, dialect, typeExpression string) (string, int) {
 	c.Helper()
 
@@ -355,16 +313,6 @@ table "probe" {
   }
 }
 `, schema, schema, typeExpression)
-
-	typeReferenceWarmup.Do(func() {
-		path := filepath.Join(c.TempDir(), "warmup.hcl")
-		//nolint:errcheck // this run exists only to spend the notice
-		_ = os.WriteFile(path, []byte(source), 0o600)
-		// #nosec G204 -- operator-provided reference path, and path is a test temp dir
-		cmd := exec.Command(reference, "schema", "inspect", "-u", "file://"+path, "--dev-url", devURL)
-		//nolint:errcheck // output and status are both discarded
-		_, _ = cmd.CombinedOutput()
-	})
 
 	path := filepath.Join(c.TempDir(), "probe.hcl")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)

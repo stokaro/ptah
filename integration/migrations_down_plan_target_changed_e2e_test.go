@@ -55,7 +55,7 @@ func newDownPlanTargetRun(c *qt.C) downPlanTargetRun {
 // up is `ptah migrations up` over the directory, as another operator runs it.
 func (r downPlanTargetRun) up(c *qt.C) {
 	c.Helper()
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "up", "--db-url", r.target, "--migrations-dir", r.migrationsDir)
 	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 }
@@ -81,7 +81,7 @@ func (r downPlanTargetRun) down(c *qt.C, args ...string) clirun.Result {
 // downTo runs `ptah migrations down --plan --confirm` back to target.
 func (r downPlanTargetRun) downTo(c *qt.C, target string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables(), Timeout: 2 * time.Minute},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: 2 * time.Minute},
 		append([]string{"migrations", "down", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
 			"--target", target, "--plan", "--shadow-db", r.dev, "--confirm"}, args...)...)
 }
@@ -147,7 +147,7 @@ func (r downPlanTargetRun) startPrompted(c *qt.C, args ...string) *promptedDown 
 		append([]string{"migrations", "down", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
 			"--target", "1"}, args...)...)
 	cmd.Dir = c.TempDir()
-	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	stdin, err := cmd.StdinPipe()
 	c.Assert(err, qt.IsNil)
 	run := &promptedDown{cmd: cmd, stdin: stdin, stdout: &lockedBuffer{}, stderr: &lockedBuffer{}}
@@ -296,7 +296,7 @@ func TestMigrationsDownRefusesARollbackAnotherRunnerFinishedE2E_FailurePath(t *t
 	run := newDownPlanTargetRun(c)
 	prompted := run.startPromptedFileDown(c)
 
-	other := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	other := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "down", "--db-url", run.target, "--migrations-dir", run.migrationsDir, "--target", "1", "--confirm")
 	code := prompted.answer(c)
 

@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // webhookBodies starts a local listener that answers every request with 200
@@ -95,7 +97,7 @@ func writeReversibleFiles(c *qt.C, dir string, files []string) {
 		body := fmt.Sprintf("-- atlas:txtar\n\n-- migration.sql --\nCREATE TABLE %[1]s (id int);\n\n-- down.sql --\nDROP TABLE %[1]s;\n", table)
 		c.Assert(os.WriteFile(filepath.Join(migrations, name), []byte(body), 0o600), qt.IsNil)
 	}
-	hashed := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())("migrate", "hash", "--dir", "file://migrations")
+	hashed := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))("migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 }
 

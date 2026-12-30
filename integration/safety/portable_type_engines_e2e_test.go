@@ -79,16 +79,7 @@ func TestSchemaPlanE2E_ANameAndTheColumnTheServerBuildsAreOneType(t *testing.T) 
 	for _, engine := range engines {
 		t.Run(engine.engine.name, func(t *testing.T) {
 			conn, address := engine.engine.scratch(qt.New(t))
-			for _, pair := range engine.pairs {
-				t.Run(pair[0]+" as "+pair[1], func(t *testing.T) {
-					c := qt.New(t)
-					replaceTable(c, conn, engine.engine, pair[0])
-
-					plan := planOf(c, address, schemaFile(c, fmt.Sprintf(engine.engine.table, pair[1])))
-
-					c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v", plan.Plan.Statements))
-				})
-			}
+			checkTypeSpellings(qt.New(t), conn, address, engine.engine.table, engine.pairs)
 		})
 	}
 }

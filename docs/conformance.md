@@ -2736,13 +2736,11 @@ From this repository:
 make conformance
 ```
 
-The repository's Atlas-reference workflow independently rebuilds Atlas CE from an
-immutable source archive, verifies that the release tag resolves to the locked
-commit, checks the committed SHA-256 digest and the exact
-`atlas community version` line for the locked tag, then runs the migration-directory
-query, migrate-apply interoperability, and Flyway revision-identity controls,
-and regenerates the committed corpus. The integration suite runs the
-differential migration-sum tests.
+The Atlas reference workflow checks the committed checksum corpus against
+the pinned Atlas CE binary. Its nightly build verifies the release tag,
+archive checksum, and version line without using a cached binary.
+The integration suite runs the migration-directory query, migrate-apply,
+project data source, Flyway revision, and migration checksum tests.
 Reproduce that reference locally:
 
 ```bash

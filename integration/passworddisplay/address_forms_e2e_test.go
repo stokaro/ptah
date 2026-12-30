@@ -351,7 +351,7 @@ func formsOnlyAProviderServes() []addressForm {
 func noProviderInstalled(c *qt.C) []string {
 	c.Helper()
 	home := c.TempDir()
-	return append(slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") }),
+	return append(clirun.WithoutPtahVariables(os.Environ()),
 		"HOME="+home, "XDG_CACHE_HOME="+home, "LocalAppData="+home)
 }
 
@@ -394,7 +394,7 @@ func TestMCPPrintsNoPasswordE2E(t *testing.T) {
 			cmd := exec.Command(binary, withAddress(mcpArgs, form.address)...)
 			cmd.Dir = dir
 			// An exported PTAH_* variable would configure the server beside the flags.
-			cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+			cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 			client := mcp.NewClient(&mcp.Implementation{Name: "passworddisplay-e2e", Version: "1"}, nil)
 			session, err := client.Connect(c.Context(), &mcp.CommandTransport{Command: cmd}, nil)
 			c.Assert(err, qt.IsNil)

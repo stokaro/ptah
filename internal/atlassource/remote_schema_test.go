@@ -1,7 +1,6 @@
 package atlassource_test
 
 import (
-	"net"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -11,6 +10,7 @@ import (
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/schemaartifacttest"
+	"ptah.run/internal/testutils"
 )
 
 // remoteUsersSchema is the desired state the test registry serves.
@@ -168,7 +168,7 @@ func TestClassifySet_SchemaRepoStorage_HappyPath(t *testing.T) {
 		t.Setenv(atlasregistry.NamespaceEnvVar, "")
 		host := schemaartifacttest.StartSchemaArtifactRegistry(c, "mirror/app", "prod", remoteUsersSchema())
 		marker := projectconfig.RemoteSchemaMarkerScheme + "://atlas://app?tag=prod"
-		storage := projectconfig.RepoStorage{URL: "oci://" + stoppedAddress(c) + "/acme", Backups: []string{"oci://" + host + "/mirror"}}
+		storage := projectconfig.RepoStorage{URL: "oci://" + testutils.RefusedAddress(c) + "/acme", Backups: []string{"oci://" + host + "/mirror"}}
 
 		set, err := atlassource.ClassifySet("--to", []string{"env://src"}, envWithSchemaRepo(marker, storage), nil)
 		c.Assert(err, qt.IsNil)
@@ -188,14 +188,4 @@ func TestClassifySet_SchemaRepoStorage_FailurePath(t *testing.T) {
 		envWithSchemaRepo(marker, projectconfig.RepoStorage{URL: "gs://bucket"}), nil)
 	c.Assert(err, qt.ErrorMatches, `.*atlas:// references resolve against one storage, and two are named: the atlas.hcl repo url gs://bucket and PTAH_ATLAS_REGISTRY=ghcr.io/acme.*`)
 	c.Assert(set.Sources, qt.IsNil)
-}
-
-// stoppedAddress is a loopback address nothing listens on.
-func stoppedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
 }

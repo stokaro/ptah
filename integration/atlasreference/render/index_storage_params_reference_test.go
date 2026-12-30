@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/builtintest"
 )
 
@@ -33,7 +34,7 @@ import (
 // attribute for the first time: before it, no inspected document carried one and
 // the spelling could not be wrong in a way anyone reached.
 func TestReferenceKeepsTheIndexStorageParameterPtahRenders(t *testing.T) {
-	reference := requireTypeReference(t)
+	reference := atlasreference.Require(t)
 	devURL := requireDevURL(t, platform.Postgres)
 	schema := schemaNameByDialect[platform.Postgres]
 

@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -84,7 +85,7 @@ func concurrentIndexCensus(c *qt.C, url, revisionTable string) (int, []string) {
 // in an environment that carries no PTAH_ variable.
 func migrationsUp(c *qt.C, dir, target string, flags ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{"migrations", "up", "--migrations-dir", dir, "--db-url", target}, flags...)...)
 }
 
@@ -164,7 +165,7 @@ func TestAtlasMigrateApplyRefusesTheConcurrentIndexBeforeTheFirstFileE2E(t *test
 			c := qt.New(t)
 			dir := concurrentIndexDirectory(c, atlasFileName)
 			target, _ := scratchReplayDatabase(c)
-			options := clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}
 			hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://"+dir)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 

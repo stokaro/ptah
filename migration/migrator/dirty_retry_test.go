@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -71,20 +72,6 @@ func dirtyRetryUserCount(c *qt.C, conn *dbschema.DatabaseConnection) int {
 	var count int
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM users").Scan(&count), qt.IsNil)
 	return count
-}
-
-func dirtyRetryTableExists(c *qt.C, conn *dbschema.DatabaseConnection, table string) bool {
-	c.Helper()
-	var count int
-	c.Assert(
-		conn.QueryRowContext(
-			c.Context(),
-			"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-			table,
-		).Scan(&count),
-		qt.IsNil,
-	)
-	return count == 1
 }
 
 func newAtlasMappedPtahDirtyMigrator(
@@ -147,7 +134,7 @@ func TestMigrateUp_AllowDirtyRetryReusesTheDirtyRevisionRow(t *testing.T) {
 	c.Assert(after[1].Total, qt.Equals, 2)
 	// The rolled-back body ran in full, exactly once.
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 
 	status, err := fixed.GetMigrationStatus(c.Context())
 	c.Assert(err, qt.IsNil)
@@ -173,7 +160,7 @@ func TestMigrateUp_DiscardRolledBackFailureRefusesExistingZeroProgressDirty(t *t
 	c.Assert(revisions[1].Dirty, qt.IsTrue)
 	c.Assert(revisions[1].Applied, qt.Equals, 0)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 0)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureDiscardsCurrentFailure(t *testing.T) {
@@ -200,7 +187,7 @@ func TestMigrateUp_DiscardRolledBackFailureDiscardsCurrentFailure(t *testing.T) 
 	c.Assert(revisions[1].Dirty, qt.IsFalse)
 	c.Assert(revisions[1].Applied, qt.Equals, 2)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureDiscardsCurrentBatchFailure(t *testing.T) {
@@ -224,7 +211,7 @@ func TestMigrateUp_DiscardRolledBackFailureDiscardsCurrentBatchFailure(t *testin
 	c.Assert(revisions[0].Version, qt.Equals, int64(1))
 	c.Assert(revisions[1].Version, qt.Equals, int64(2))
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureTargetsCurrentVersion(t *testing.T) {
@@ -263,9 +250,9 @@ THIS IS A FAILING STATEMENT;
 	c.Assert(revisions[0].Version, qt.Equals, int64(2))
 	c.Assert(revisions[0].Dirty, qt.IsTrue)
 	c.Assert(revisions[0].Applied, qt.Equals, 0)
-	c.Assert(dirtyRetryTableExists(c, conn, "users"), qt.IsFalse)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
-	c.Assert(dirtyRetryTableExists(c, conn, "toys"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "toys"), qt.IsFalse)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureRefusesCommittedProgress(t *testing.T) {
@@ -281,7 +268,7 @@ func TestMigrateUp_DiscardRolledBackFailureRefusesCommittedProgress(t *testing.T
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(migrator.IsDirtyMigration(err), qt.IsTrue)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureDoesNotChangeNativePolicy(t *testing.T) {
@@ -297,7 +284,7 @@ func TestMigrateUp_DiscardRolledBackFailureDoesNotChangeNativePolicy(t *testing.
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(migrator.IsDirtyMigration(err), qt.IsTrue)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 0)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 // TestMigrateUp_AllowDirtyRetryResumesAfterCommittedStatements covers the
@@ -329,7 +316,7 @@ func TestMigrateUp_AllowDirtyRetryResumesAfterCommittedStatements(t *testing.T) 
 	// primary key would have rejected a repeat, so this also proves the retry
 	// did not merely swallow an error.
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 
 	after, err := fixed.GetRevisions(c.Context())
 	c.Assert(err, qt.IsNil)
@@ -507,8 +494,8 @@ THIS IS A FAILING STATEMENT;
 	})
 
 	c.Assert(err, qt.ErrorMatches, `migration 10 is dirty:.*`)
-	c.Assert(dirtyRetryTableExists(c, conn, "native_unowned_partial"), qt.IsTrue)
-	c.Assert(dirtyRetryTableExists(c, conn, "native_unowned_must_not_run"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "native_unowned_partial"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "native_unowned_must_not_run"), qt.IsFalse)
 	revisions, revisionErr := retried.GetRevisions(c.Context())
 	c.Assert(revisionErr, qt.IsNil)
 	c.Assert(revisions, qt.HasLen, 1)
@@ -549,8 +536,8 @@ CREATE TABLE pets (id INTEGER PRIMARY KEY);
 	c.Assert(err.Error(), qt.Contains, "applied 1 of 2 statements but the file now has 3")
 	c.Assert(err.Error(), qt.Contains, "ptah migrations repair --version 2")
 	// Nothing from the restructured file ran.
-	c.Assert(dirtyRetryTableExists(c, conn, "audit"), qt.IsFalse)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "audit"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 func TestMigrateUp_AllowDirtyRefusesChangedCommittedPrefix(t *testing.T) {
@@ -577,7 +564,7 @@ CREATE TABLE pets (id INTEGER PRIMARY KEY);
 
 			c.Assert(err, qt.ErrorMatches, `migration 2 cannot resume automatically: the already committed statement prefix changed.*`)
 			c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 		})
 	}
 }
@@ -725,7 +712,7 @@ func TestMigrateUp_AllowDirtyRefusesInvalidRevisionProgress(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 		})
 	}
 }
@@ -840,7 +827,7 @@ func TestRevisionReaders_RefuseInvalidMetadata(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.want)
 			err = m.MigrateUp(c.Context())
 			c.Assert(err, qt.ErrorMatches, test.want)
-			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 		})
 	}
 }
@@ -892,7 +879,7 @@ func TestMigrateUp_AllowDirtyRefusesToResumeAnUnknownStatementOutcome(t *testing
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "migration 2 cannot resume automatically")
 	c.Assert(err.Error(), qt.Contains, "the outcome of statement 2 is unknown")
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 func TestMigrateUp_DiscardRolledBackFailureRefusesExistingAtlasUnknownOutcome(t *testing.T) {
@@ -913,7 +900,7 @@ func TestMigrateUp_DiscardRolledBackFailureRefusesExistingAtlasUnknownOutcome(t 
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(migrator.IsDirtyMigration(err), qt.IsTrue)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 }
 
 // TestMigrateUp_TxModeAllAllowDirtyRetryReusesTheDirtyRevisionRow covers the
@@ -938,7 +925,7 @@ func TestMigrateUp_TxModeAllAllowDirtyRetryReusesTheDirtyRevisionRow(t *testing.
 	c.Assert(revisions, qt.HasLen, 1)
 	c.Assert(revisions[0].Version, qt.Equals, int64(2))
 	c.Assert(revisions[0].Applied, qt.Equals, 0)
-	c.Assert(dirtyRetryTableExists(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 
 	_, fixed := newDirtyRetryMigrator(c, dbPath, dirtyRetryFixedUp, migrator.MigrationTxModeAll, migrator.RevisionTableFormatPtah)
 	c.Assert(fixed.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
@@ -950,7 +937,7 @@ func TestMigrateUp_TxModeAllAllowDirtyRetryReusesTheDirtyRevisionRow(t *testing.
 	c.Assert(after[1].Dirty, qt.IsFalse)
 	c.Assert(after[1].Applied, qt.Equals, 2)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 }
 
 func TestMigrateUp_RetryFailurePreservesCommittedAppliedFloor(t *testing.T) {
@@ -981,7 +968,7 @@ func TestMigrateUp_RetryFailurePreservesCommittedAppliedFloor(t *testing.T) {
 			_, completed := newDirtyRetryMigrator(c, dbPath, dirtyRetryFixedUp, migrator.MigrationTxModeNone, migrator.RevisionTableFormatPtah)
 			c.Assert(completed.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
 			c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 		})
 	}
 }
@@ -1026,7 +1013,7 @@ func TestMigrateUp_RegisteredMigrationAllowDirtyRetryResumes(t *testing.T) {
 	c.Assert(fixed.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
 
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 }
 
 // TestMigrateUp_FirstAttemptRecordsOneRowPerVersion is the non-interference
@@ -1056,7 +1043,7 @@ func TestMigrateUp_FirstAttemptRecordsOneRowPerVersion(t *testing.T) {
 	c.Assert(status.CurrentVersion, qt.Equals, int64(2))
 	c.Assert(status.DirtyRevision, qt.IsNil)
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 }
 
 // TestMigrateUp_DirtyGuardStillRefusesWithoutAllowDirty keeps the escape hatch
@@ -1100,8 +1087,8 @@ func TestMigrateUp_AllowDirtyRefusesInterruptedRollback(t *testing.T) {
 	c.Assert(before.DirtyRevision, qt.IsNotNil)
 	c.Assert(before.DirtyRevision.Direction, qt.Equals, migrator.MigrationDirectionDown)
 	c.Assert(before.DirtyRevision.Applied, qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "parent"), qt.IsTrue)
-	c.Assert(dirtyRetryTableExists(c, conn, "child"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsFalse)
 
 	err = m.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
@@ -1111,8 +1098,8 @@ func TestMigrateUp_AllowDirtyRefusesInterruptedRollback(t *testing.T) {
 	c.Assert(after.DirtyRevision, qt.IsNotNil)
 	c.Assert(after.DirtyRevision.Direction, qt.Equals, migrator.MigrationDirectionDown)
 	c.Assert(after.DirtyRevision.Applied, qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "parent"), qt.IsTrue)
-	c.Assert(dirtyRetryTableExists(c, conn, "child"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsFalse)
 }
 
 func TestMigrateUp_AllowDirtyResumeSkipsObsoletePreMigrationChecks(t *testing.T) {
@@ -1137,7 +1124,7 @@ CREATE TABLE pets (id INTEGER PRIMARY KEY);
 	c.Assert(retried.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
 
 	c.Assert(dirtyRetryUserCount(c, conn), qt.Equals, 1)
-	c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 	status, err := retried.GetMigrationStatus(c.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.DirtyRevision, qt.IsNil)
@@ -1174,7 +1161,7 @@ func TestRepairMigration_UpResumePersistsAbsoluteProgress(t *testing.T) {
 	c.Assert(revisions[0].Applied, qt.Equals, 2)
 	c.Assert(revisions[0].Total, qt.Equals, 3)
 	c.Assert(revisions[0].ErrorStatement, qt.Contains, "missing_two")
-	c.Assert(dirtyRetryTableExists(c, conn, "second"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "second"), qt.IsTrue)
 
 	completed := migrator.CreateMigrationFromSQL(
 		1,
@@ -1189,5 +1176,5 @@ func TestRepairMigration_UpResumePersistsAbsoluteProgress(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.DirtyRevision, qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(1))
-	c.Assert(dirtyRetryTableExists(c, conn, "third"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "third"), qt.IsTrue)
 }

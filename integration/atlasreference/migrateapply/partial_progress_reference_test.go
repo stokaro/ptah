@@ -45,7 +45,7 @@ func TestReferencePartialProgressInteroperatesBidirectionally(t *testing.T) {
 	// The Ptah and Atlas children must see the same neutral environment. A
 	// caller's feature toggle can otherwise change only the Ptah half and make
 	// this look like a comparison of identical command surfaces.
-	c.Assert(commandEnvironmentWithoutPtahVariables([]string{
+	c.Assert(clirun.WithoutPtahVariables([]string{
 		"PTAH_ATLAS_STRICT_COMPAT=1",
 		"ptah_allow_external_schema=true",
 		"PATH=/usr/bin",
@@ -55,7 +55,7 @@ func TestReferencePartialProgressInteroperatesBidirectionally(t *testing.T) {
 		"ORACLE_NOTE=PTAH_ATLAS_STRICT_COMPAT=1",
 	})
 
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	compat := clirun.Build(c, clirun.Compat)
 
 	tests := []struct {

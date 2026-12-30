@@ -65,19 +65,7 @@ func TestSchemaPlanE2E_APortableNameBuiltByHandPlansNothing(t *testing.T) {
 		{"varchar(1)", "varchar"}, {"varchar(50)", "varchar(50)"}, {"varchar(50)", "character varying(50)"}, {"varchar(max)", "varchar(max)"},
 	}
 	conn, address := temporalScratch(qt.New(t), sqlServerTemporal)
-	for _, pair := range pairs {
-		t.Run(pair[0]+" as "+pair[1], func(t *testing.T) {
-			c := qt.New(t)
-			_, err := conn.ExecContext(c.Context(), "DROP TABLE IF EXISTS t")
-			c.Assert(err, qt.IsNil)
-			_, err = conn.ExecContext(c.Context(), fmt.Sprintf(temporalTable, pair[0]))
-			c.Assert(err, qt.IsNil)
-
-			plan := planOf(c, address, schemaFile(c, fmt.Sprintf(temporalTable, pair[1])))
-
-			c.Assert(plan.Outcome, qt.Equals, "no-changes", qt.Commentf("%+v", plan.Plan.Statements))
-		})
-	}
+	checkTypeSpellings(qt.New(t), conn, address, temporalTable, pairs)
 }
 
 // TestSchemaPlanE2E_PortableTimestampPrecisionIsWritten checks the SQL Server column,

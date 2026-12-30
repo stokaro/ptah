@@ -21,8 +21,8 @@ import (
 // capability. Strict CE policy remains covered by its separate refusal suite.
 func TestCompatSchemaApplyCreatesExtensionInDeclaredSchemaPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`
 schema "extensions" {}
@@ -46,8 +46,8 @@ extension "pgcrypto" {
 // fail before schema apply reports a synced state or emits SQL.
 func TestCompatSchemaApplyRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`schema "pg_catalog" {}`), 0o600), qt.IsNil)
 
@@ -63,8 +63,8 @@ func TestCompatSchemaApplyRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *t
 // without the pre-scope validation each case plans that table successfully.
 func TestCompatSchemaApplyScopeCannotHideDeclaredSystemSchemaPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`
 schema "pg_catalog" {}
@@ -149,7 +149,7 @@ func TestCompatSchemaDiffRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *te
 func TestCompatSchemaDiffRefusesUnsafeIntrospectedSystemSchemasPostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL := createDisposableDatabase(c, dbURL, "ptah_system_diff_"+uniqueScopeSuffix())
+	targetURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_diff_"+uniqueScopeSuffix())
 
 	for _, schema := range []string{"pg_catalog", "information_schema"} {
 		t.Run(schema, func(t *testing.T) {
@@ -179,8 +179,8 @@ func TestCompatSchemaDiffMigrationReplayRefusesAuthoredSystemSchemaPostgres(t *t
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	currentURL := createDisposableDatabase(c, dbURL, "ptah_system_replay_current_"+suffix)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_system_replay_dev_"+suffix)
+	currentURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_replay_current_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_replay_dev_"+suffix)
 	migrationsDir := t.TempDir()
 	c.Assert(os.WriteFile(
 		filepath.Join(migrationsDir, "20260813000000_system.sql"),

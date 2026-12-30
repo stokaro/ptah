@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -78,7 +79,7 @@ func nativeAtlasArgs(verb, dir, dbURL string) []string {
 // pinned binary reads what native Ptah wrote as applied, and has nothing left
 // to run.
 func TestReferenceReadsANativeAtlasHistoryOnPostgres(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	native := clirun.Build(c, clirun.Ptah)
 	dir := writeReferenceMigrationDir(c, reference, placementFiles())
@@ -102,7 +103,7 @@ func TestReferenceReadsANativeAtlasHistoryOnPostgres(t *testing.T) {
 // native run that missed the history would apply the directory again, and the
 // first CREATE TABLE would fail on the table the pinned binary created.
 func TestNativeReadsAReferenceAtlasHistoryOnPostgres(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	native := clirun.Build(c, clirun.Ptah)
 	dir := writeReferenceMigrationDir(c, reference, placementFiles())

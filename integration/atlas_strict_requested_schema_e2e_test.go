@@ -11,6 +11,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -42,7 +43,7 @@ var requestedSchemaVerbs = []struct {
 func TestStrictCompatRefusesASchemaTheSelectionLeavesOutE2E(t *testing.T) {
 	const want = `schema "es_app" from paths`
 	const wantWhy = `is not requested (all schemas in HCL must be requested)`
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, verb := range requestedSchemaVerbs {
 		t.Run(verb.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -81,7 +82,7 @@ func TestStrictCompatTakesASelectionThatNamesEverySchemaE2E(t *testing.T) {
 	document := filepath.Join(c.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(document, []byte("schema \"public\" {\n}\n"), 0o600), qt.IsNil)
 	args := []string{"schema", "apply", "-u", target, "--to", "file://" + filepath.ToSlash(document), "--schema", "public", "--dry-run"}
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 
 	community, err := exec.CommandContext(c.Context(), reference, args...).CombinedOutput() // #nosec G204 G702 -- operator-provided pinned reference binary
 	strict := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_ATLAS_STRICT_COMPAT=1")}, args...)
@@ -108,7 +109,7 @@ func TestCompatRefusesTheSingleNamespaceTheSelectionLeavesOutE2E(t *testing.T) {
 	const want = `schema "main" from paths`
 	const wantWhy = `is not requested (all schemas in HCL must be requested)`
 	const dev = "sqlite://file?mode=memory"
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, verb := range requestedSchemaVerbs {
 		t.Run(verb.name, func(t *testing.T) {
 			c := qt.New(t)

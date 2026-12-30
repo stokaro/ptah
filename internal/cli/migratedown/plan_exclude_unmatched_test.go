@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/migratedown"
 	"ptah.run/internal/cli/migrateup"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/shadow"
 )
@@ -142,7 +143,7 @@ func TestMigrateDownPlanUnmatchedExclude_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Not(qt.Contains), "matched no objects")
 			c.Assert(tableCensus(c, dbPath), qt.DeepEquals, test.wantTables)
-			c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(1))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 		})
 	}
 }
@@ -185,7 +186,7 @@ func TestMigrateDownPlanUnmatchedExclude_FailurePath(t *testing.T) {
 			c.Assert(out, qt.Not(qt.Contains), `DROP TABLE`)
 			c.Assert(tableCensus(c, dbPath), qt.DeepEquals, before)
 			c.Assert(before, qt.Contains, "external_audit")
-			c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 		})
 	}
 }
@@ -201,7 +202,7 @@ func TestMigrateDownPlanUnmatchedExcludeMessage_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(refusedUnmatchedAudit))
 	c.Assert(err, qt.ErrorIs, shadow.ErrUnmatchedExclude)
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownPlanAllowUnmatchedExclude_HappyPath sets the opt-in
@@ -217,7 +218,7 @@ func TestMigrateDownPlanAllowUnmatchedExclude_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `Warning: the exclude selection from ptah.yaml matched no objects: "external_audt".`+"\n")
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, []string{"parent", "schema_migrations", "schema_migrations_log"})
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 // TestMigrateDownPlanAllowUnmatchedExclude_FailurePath refuses a malformed
@@ -233,7 +234,7 @@ func TestMigrateDownPlanAllowUnmatchedExclude_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `invalid boolean value "yesplease" for PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE`)
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, before)
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownPlanRefusesWhatTheCleanupCannotEmpty_FailurePath replays a
@@ -254,7 +255,7 @@ func TestMigrateDownPlanRefusesWhatTheCleanupCannotEmpty_FailurePath(t *testing.
 		`because its effects cannot be confined to the disposable database realm\nSQL: CREATE TEMP VIEW replay_scratch AS SELECT 1`,
 		qt.Commentf("%s", out))
 	c.Assert(err, qt.Not(qt.ErrorIs), shadow.ErrUnmatchedExclude)
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownPlanUnmatchedExcludeAsksNothing_FailurePath runs without
@@ -270,7 +271,7 @@ func TestMigrateDownPlanUnmatchedExcludeAsksNothing_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(refusedUnmatchedAudit))
 	c.Assert(out, qt.Not(qt.Contains), "Type 'YES' to confirm")
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, before)
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownPlanAsksAfterTheDerivedPlan_HappyPath runs without
@@ -308,7 +309,7 @@ func TestMigrateDownPlanAsksAfterTheDerivedPlan_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Matches, `(?s).*Derived rollback plan: 1 statements\n  DROP TABLE "orphan"[^\n]*\n.*Type 'YES' to confirm: .*`)
 			c.Assert(tableCensus(c, dbPath), qt.DeepEquals, test.wantTables)
-			c.Assert(recordedVersion(c, dbPath), qt.Equals, test.wantVersion)
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, test.wantVersion)
 		})
 	}
 }
@@ -327,7 +328,7 @@ func TestMigrateDownAllowUnmatchedExcludeWithoutPlan_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `invalid boolean value "yesplease" for PTAH_ATLAS_ALLOW_UNMATCHED_EXCLUDE`)
 	c.Assert(tableCensus(c, dbPath), qt.DeepEquals, before)
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownAllowUnmatchedExcludeWithoutPlan_HappyPath is the control:
@@ -341,7 +342,7 @@ func TestMigrateDownAllowUnmatchedExcludeWithoutPlan_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(tableCensus(c, dbPath), qt.Not(qt.Contains), "child")
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 // createVirtualTable adds a SQLite virtual table to the target, out of band.
@@ -390,7 +391,7 @@ func TestMigrateDownPlanUnmatchedExcludeComesFirst_FailurePath(t *testing.T) {
 			_, err := runPlanDown(c, dir, dbPath)
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 		})
 	}
 }

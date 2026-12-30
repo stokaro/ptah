@@ -12,18 +12,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 )
-
-// refusedAddress is a loopback host:port nothing listens on.
-func refusedAddress(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return address
-}
 
 // decodeOnly reads stdout as exactly one JSON document of type T, refusing a
 // field T does not declare and anything after the document.
@@ -45,7 +36,7 @@ func decodeOnly[T any](c *qt.C, stdout string) T {
 func TestMigrateUpJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
-	stdout, stderr, err := runUpSplit("--db-url", "postgres://ptah:secret@"+refusedAddress(c)+"/app?sslmode=disable",
+	stdout, stderr, err := runUpSplit("--db-url", "postgres://ptah:secret@"+testutils.RefusedAddress(c)+"/app?sslmode=disable",
 		"--migrations-dir", writeUpMigrations(t), "--json")
 
 	c.Assert(err, qt.IsNotNil)
@@ -66,7 +57,7 @@ func TestMigrateUpJSONGivesAnUnreachableRegistryNoKind(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, _, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", "oci://"+refusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
+		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
 
 	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 	result := decodeOnly[migrator.RunResult](c, stdout)

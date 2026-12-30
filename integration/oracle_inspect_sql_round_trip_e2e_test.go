@@ -42,7 +42,7 @@ func TestSchemaInspectSQLOracleRoutinesAndSynonymsApplyE2E(t *testing.T) {
 		_, err := source.owner.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", source.url, "--format", "sql")
 

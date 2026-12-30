@@ -15,10 +15,11 @@ run_go() {
 cd "$repo_dir"
 
 run_go run ./examples/annotation_parser ./examples/annotation_parser/models/example_entities.go >"$work_dir/annotation.txt"
-if grep -qF 'Error ' "$work_dir/annotation.txt"; then
-	echo 'check-examples: annotation_parser printed an error' >&2
-	exit 1
+if run_go run ./examples/annotation_parser "$work_dir/missing/models.go" >"$work_dir/status.txt" 2>"$work_dir/error.txt"; then
+    echo 'check-examples: annotation_parser accepted a missing directory' >&2
+    exit 1
 fi
+grep -qF 'parse directory' "$work_dir/error.txt"
 for expected in 'Found 4 tables' '=== POSTGRES ===' 'CREATE TABLE "users"' '=== MYSQL ===' '=== MARIADB ==='; do
 	grep -qF "$expected" "$work_dir/annotation.txt" || {
 		echo "check-examples: annotation_parser did not print $expected" >&2

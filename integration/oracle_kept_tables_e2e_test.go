@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func TestDropAllOracleKeptTablesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE TYPE, CREATE SEQUENCE, CREATE MATERIALIZED VIEW")
 	runOracleStatements(c, account, oracleKeptTables)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	dropped := clirun.Run(c, clirun.Ptah, options, "db", "drop-all", "--db-url", account.url, "--auto-approve")
 
@@ -66,7 +67,7 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 		"CREATE MATERIALIZED VIEW LOG ON docs WITH PRIMARY KEY",
 		"GRANT SELECT ON MLOG$_DOCS TO " + account.role,
 	})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	const docs = "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n"
 	declared := writeDeclaredSchema(c, docs)
 
@@ -103,7 +104,7 @@ func TestSchemaApplyOracleVectorIndexTablesE2E(t *testing.T) {
 		"CREATE VECTOR INDEX docs_v ON docs (v) ORGANIZATION NEIGHBOR PARTITIONS DISTANCE COSINE",
 	})
 	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM user_tables WHERE table_name LIKE 'VECTOR$DOCS_V$%'"), qt.DeepEquals, []string{"2"})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file",
 		writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, v VECTOR(3, FLOAT32));\n"), "--dry-run")

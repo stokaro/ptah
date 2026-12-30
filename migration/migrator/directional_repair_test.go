@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -106,8 +107,8 @@ func TestDirectionalRepair_ResumeRunsDownBodyAndDeletesRevision(t *testing.T) {
 	// Statement 3 is the one that failed; the operator skips it and finishes.
 	c.Assert(mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 4}), qt.IsNil)
 
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsFalse)
-	c.Assert(noTransactionTableExists(c, conn, "log"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "log"), qt.IsTrue)
 	c.Assert(directionalRepairLogRows(c, conn), qt.Equals, 1)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 
@@ -134,7 +135,7 @@ func TestDirectionalRepair_RefusesChangedCommittedDownPrefix(t *testing.T) {
 	err = repaired.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 4})
 
 	c.Assert(err, qt.ErrorMatches, `migration 1 cannot resume the rollback: the already committed statement prefix changed.*`)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsTrue)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(1))
 }
 
@@ -153,7 +154,7 @@ func TestDirectionalRepair_AllowsChangedUnappliedDownSuffix(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(repaired.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 3}), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsFalse)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 }
 
@@ -237,7 +238,7 @@ func TestDirectionalRepair_ResumedRollbackFailureKeepsAbsoluteProgress(t *testin
 
 	// The row still describes a rollback, so the next resume finishes it.
 	c.Assert(mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 4}), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsFalse)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 }
 
@@ -399,7 +400,7 @@ func TestDirectionalRepair_UpResumeSurvivesEqualLengthBodies(t *testing.T) {
 	c.Assert(total, qt.Equals, 3)
 
 	c.Assert(mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 3}), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "child"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsTrue)
 	state, applied, total = directionalRepairRevision(c, conn)
 	c.Assert(state, qt.Equals, "applied")
 	c.Assert(applied, qt.Equals, 3)
@@ -440,15 +441,15 @@ func TestDirectionalRepair_CancelledMidRollbackResumesFromCommittedStatement(t *
 	c.Assert(migrator.NewMigrator(conn, provider).MigrateDownTo(ctx, 0), qt.ErrorIs, context.Canceled)
 
 	// The first down statement committed and survived the cancellation.
-	c.Assert(noTransactionTableExists(c, conn, "child"), qt.IsFalse)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "child"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsTrue)
 	state, applied, total := directionalRepairRevision(c, conn)
 	c.Assert(state, qt.Equals, "failed:down")
 	c.Assert(applied, qt.Equals, 1)
 	c.Assert(total, qt.Equals, 2)
 
 	c.Assert(plain.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2}), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "parent"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "parent"), qt.IsFalse)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 }
 

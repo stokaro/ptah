@@ -1,4 +1,4 @@
-// Package entities is integration fixture 004-field-rename: renames user
-// columns (age to user_age, bio to description) to exercise field-rename
-// diffs.
+// Package entities replaces age and bio with user_age and description by
+// dropping and adding columns. It also removes a foreign key, two indexes
+// and products.category and replaces an enum.
 package entities
