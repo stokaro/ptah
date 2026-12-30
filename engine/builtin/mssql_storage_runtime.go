@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
+	"ptah.run/core/sqlext"
 	"ptah.run/engine"
 	"ptah.run/internal/mssqlstorage"
 )
@@ -23,6 +24,7 @@ func mssqlStorageProvider() engine.Provider {
 		ID:          mssqlstorage.Owner,
 		Annotations: []annotation.Extension{mssqlstorage.Annotations()},
 		HCL:         []hclext.Extension{mssqlstorage.HCL()},
+		SQL:         []sqlext.Extension{mssqlstorage.SQL()},
 		Selections:  []selectext.Extension{mssqlstorage.Selections()},
 		Codecs:      mssqlstorage.Codecs(),
 		Conversions: []engine.Conversion{{Target: target, Kinds: models, Service: mssqlstorage.ConvertService{}}},
