@@ -62,12 +62,7 @@ func negotiateSQLStatements(engine *protocol.Engine, hostFeatures []string) {
 }
 
 func validateSQLStatementFragments(description *protocol.Description, engine string, document *protocol.SourceDocument, models map[string]bool) error {
-	var declaring *protocol.Engine
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			declaring = declared
-		}
-	}
+	declaring := engineByID(description, engine)
 	for _, fragment := range document.GetFragments() {
 		claim := fragment.GetSqlStatement()
 		if claim == nil {

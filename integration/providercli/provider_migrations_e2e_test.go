@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -28,17 +26,6 @@ func migrationProviderSpec(c *qt.C) providerhost.Spec {
 func migrationProviderCommandSpec(c *qt.C, name string) providerhost.Spec {
 	c.Helper()
 	return fixtureReleaseSpec(c, name, testutils.FixtureRelease{})
-}
-
-// fixtureReleaseSpec builds one fixture command as release selects and trusts
-// the digest of the executable it produced.
-func fixtureReleaseSpec(c *qt.C, name string, release testutils.FixtureRelease) providerhost.Spec {
-	c.Helper()
-	binary := testutils.BuildFixtureProviderRelease(c, name, release)
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
 }
 
 func migrationDirectory(c *qt.C) string {

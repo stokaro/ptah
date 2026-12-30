@@ -25,8 +25,8 @@ What the code does today:
   `planext.Options` (`core/planext/planning.go`) carries `AllowTableRebuild`
   and `TableRebuildRequest`, `OnlineAlter`, `ConcurrentIndexes` and
   `ConcurrentIndexRefs`, `ConcurrentIndexDrops` and `ConcurrentIndexDropRefs`,
-  `SkipChangeKinds` and `OmitNullBackfill`. `atlasschema.DiffPolicy`
-  (`internal/atlasschema/diff_policy.go`) fills them from the commands.
+  `SkipChangeKinds` and `OmitNullBackfill`. `schemacompare.DiffPolicy`
+  (`internal/schemacompare/diff_policy.go`) fills them from the commands.
   `--allow-table-rebuild` comes from `internal/cli/internal/tablerebuild`, and the
   compatibility surface reads `PTAH_ALLOW_TABLE_REBUILD` instead
   (`internal/cli/atlas/table_rebuild.go`) and names it in a refusal through

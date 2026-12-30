@@ -38,11 +38,11 @@ func ValidateScanSQLRequest(description *protocol.Description, request *protocol
 	if !slices.Contains(description.GetFeatures(), ScanSQLFeature) {
 		return sqlScanError("the provider does not scan SQL")
 	}
-	index := slices.IndexFunc(description.GetEngines(), func(engine *protocol.Engine) bool { return engine.GetId() == request.GetEngine() })
-	if request.GetEngine() == "" || index < 0 {
+	engine := engineByID(description, request.GetEngine())
+	if request.GetEngine() == "" || engine == nil {
 		return sqlScanError("the request names no engine this provider owns")
 	}
-	if !slices.Contains(description.GetEngines()[index].GetFeatures(), ScanSQLFeature) {
+	if !slices.Contains(engine.GetFeatures(), ScanSQLFeature) {
 		return sqlScanError("the engine does not scan SQL")
 	}
 	if !utf8.ValidString(request.GetText()) {

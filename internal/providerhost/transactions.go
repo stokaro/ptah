@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"ptah.run/catalog"
@@ -16,7 +15,7 @@ import (
 )
 
 func (t *target) supportsTransactions() bool {
-	return slices.Contains(t.engine.GetFeatures(), provider.TransactionsFeature) && slices.Contains(t.host.description.GetFeatures(), provider.TransactionsFeature)
+	return t.negotiated(provider.TransactionsFeature)
 }
 
 func (s *session) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {

@@ -5,14 +5,11 @@ package providercli_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,11 +25,7 @@ import (
 func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(testutils.ProcessRunning(os.Getpid()), qt.IsTrue)
-	binary := testutils.BuildFixtureProvider(c, "provider")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	spec := providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	spec := fixtureSpec(c, "provider")
 	providerSelectionCases(t, spec)
 	t.Run("inspect plan apply verify", func(t *testing.T) {
 		c := qt.New(t)
@@ -211,11 +204,7 @@ func (f providerCLI) plan(c *qt.C) string {
 }
 func (f providerCLI) assertStopped(c *qt.C) {
 	c.Helper()
-	data, err := os.ReadFile(f.pidPath)
-	c.Assert(err, qt.IsNil)
-	pid, err := strconv.Atoi(string(data))
-	c.Assert(err, qt.IsNil)
-	c.Assert(awaitProviderCLI(c.Context(), func() bool { return !testutils.ProcessRunning(pid) }), qt.IsNil)
+	assertProcessStopped(c, f.pidPath)
 }
 func awaitProviderCLI(ctx context.Context, ready func() bool) error {
 	wait, cancel := context.WithTimeout(ctx, 10*time.Second)

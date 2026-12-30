@@ -4,8 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
-	"slices"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -18,69 +16,39 @@ import (
 
 func metadataClientCall[Q proto.Message, R proto.Message](ctx context.Context, c *Client, request Q, scope *protocol.MetadataScope,
 	validate func(Q) error, invoke func(context.Context, Q, ...grpc.CallOption) (R, error), check func(Q, R) error, failureOutcome error) (R, error) {
-	var zero R
-	request = proto.CloneOf(request)
-	if err := ctx.Err(); err != nil {
-		return zero, err
+	call := metadataCall(scope, validate, check)
+	if failureOutcome != nil {
+		call.uncertain = func() error { return failureOutcome }
 	}
-	if !slices.Contains(c.description.GetFeatures(), provider.MetadataFeature) {
-		return zero, fmt.Errorf("%w: metadata service was not negotiated", provider.ErrProtocol)
-	}
-	if scope.GetTransactionId() != "" {
-		if err := c.requireTransactions(); err != nil {
-			return zero, err
-		}
-	}
-	if err := validate(request); err != nil {
-		return zero, err
-	}
-	call, cancel := context.WithTimeout(ctx, CallTimeout)
-	defer cancel()
-	result, err := invoke(call, proto.CloneOf(request))
-	if err != nil {
-		err = remoteError(call, c.description, "migration metadata", err)
-	} else {
-		err = check(request, result)
-	}
-	if err != nil {
-		return zero, errors.Join(failureOutcome, err)
-	}
-	return proto.CloneOf(result), nil
+	return call.call(ctx, c, request, invoke)
+}
+
+func metadataCall[Q, R proto.Message](scope *protocol.MetadataScope, validate func(Q) error, check func(Q, R) error) sessionCall[Q, R] {
+	return sessionCall[Q, R]{feature: provider.MetadataFeature, featureLabel: "metadata service", operation: "migration metadata",
+		timeout: CallTimeout, transaction: scope.GetTransactionId(), validateInput: validate, validateOutput: check}
 }
 
 func metadataServerCall[Q proto.Message, R proto.Message](ctx context.Context, s *serverAdapter, request Q, scope *protocol.MetadataScope,
 	validate func(Q) error, invoke func(context.Context, Q) (R, error), check func(Q, R) error, cleanup func(context.Context) error) (R, error) {
 	var zero R
-	if err := ctx.Err(); err != nil {
-		return zero, status.FromContextError(err).Err()
-	}
 	if nilService(s.server.Metadata) {
-		return zero, status.Error(codes.Unimplemented, "migration metadata is unavailable")
+		return zero, unavailable("migration metadata")
 	}
-	if scope.GetTransactionId() != "" && nilService(s.server.Transactions) {
-		return zero, status.Error(codes.Unimplemented, "transactions are unavailable")
-	}
-	request = proto.CloneOf(request)
-	if err := validate(request); err != nil {
-		return zero, status.Error(codes.InvalidArgument, err.Error())
-	}
-	result, err := invoke(s.owner(ctx), proto.CloneOf(request))
-	if err == nil {
-		if failure := check(request, result); failure != nil {
-			err = status.Error(codes.Internal, "provider returned an invalid metadata receipt")
+	// A rejected request must never close a reader. Only the owner call can
+	// have opened or advanced it, even when the caller has canceled.
+	dispatched := false
+	result, err := metadataCall(scope, validate, check).serve(ctx, s, request, func(call context.Context, message Q) (R, error) {
+		dispatched = true
+		return invoke(call, message)
+	})
+	if err != nil && dispatched && cleanup != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CallTimeout)
+		defer cancel()
+		if cleanupErr := cleanup(cleanupCtx); cleanupErr != nil {
+			return zero, status.Error(codes.Internal, "metadata operation and snapshot cleanup could not be confirmed")
 		}
 	}
-	if err != nil {
-		if cleanup != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), CallTimeout)
-			defer cancel()
-			if cleanupErr := cleanup(cleanupCtx); cleanupErr != nil {
-				return zero, status.Error(codes.Internal, "metadata operation and snapshot cleanup could not be confirmed")
-			}
-		}
-		return zero, err
-	}
-	return proto.CloneOf(result), nil
+	return result, err
 }
 
 // negotiatedMutation is the request check of MutateMetadata: the request

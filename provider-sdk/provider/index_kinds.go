@@ -119,12 +119,7 @@ func negotiateIndexKinds(engine *protocol.Engine, hostFeatures []string) {
 // the engine's claimed attributes of the format's index declaration in the
 // content.
 func validateIndexKindFragments(description *protocol.Description, engine string, document *protocol.SourceDocument, models map[string]bool) error {
-	var declaring *protocol.Engine
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			declaring = declared
-		}
-	}
+	declaring := engineByID(description, engine)
 	for _, fragment := range document.GetFragments() {
 		claim := fragment.GetIndexKind()
 		if claim == nil {

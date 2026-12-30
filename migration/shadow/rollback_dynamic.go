@@ -16,7 +16,6 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/objectowner"
@@ -24,6 +23,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -312,16 +312,10 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	// table the target version declares. The connections are bound to their
 	// sides, since a private in-memory target and dev database may share a
 	// URL.
-	project, _ := atlasschema.ProjectDiffPolicyFrom(ctx)
+	project, _ := schemacompare.ProjectDiffPolicyFrom(ctx)
 	readCtx, noted := readscope.Noting(ctx)
-	diff, structural, err := atlasschema.DiffReportingChanges(readCtx, atlasschema.DiffOptions{
-		Runtime:  opts.Runtime,
-		FromURLs: []string{opts.TargetConnection.Info().URL},
-		ToURLs:   []string{devConn.Info().URL},
-		FromHeld: opts.TargetConnection,
-		ToHeld:   devConn,
-		// Both sides are databases, so no third database is needed to
-		// materialize either one.
+	diff, structural, err := schemacompare.DiffConnections(readCtx, opts.TargetConnection, devConn, schemacompare.Options{
+		Runtime: opts.Runtime,
 		Exclude: opts.Exclude,
 		// The two sides record migrations in different tables: the target in
 		// the ones this run configured, the dev database in the default ones.
@@ -331,8 +325,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,
-		ReportDenies:           atlasschema.ReportRollbackUnmanagedDenies,
-		ConnectTimeout:         opts.ConnectTimeout,
+		ReportDenies:           schemacompare.ReportRollbackUnmanagedDenies,
 		// The dev database holds what the directory makes at TargetVersion,
 		// not the target's environment: a grant the target holds and the
 		// replay does not make is left alone unless the replay manages its
@@ -341,12 +334,12 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		ToReplaysMigrations: true,
 		// What a command leaves alone, such as an extension a bootstrap step
 		// creates and no migration declares; see
-		// [atlasschema.WithIgnoredExtensions]. A drop of an object the
+		// [schemacompare.WithIgnoredExtensions]. A drop of an object the
 		// project's schema.mode block leaves undecided is refused here as in
 		// `schema apply`: a target version of roles alone would drop every
 		// table of the database.
-		Policy: atlasschema.DiffPolicy{
-			IgnoredExtensions:      atlasschema.IgnoredExtensions(ctx),
+		Policy: schemacompare.DiffPolicy{
+			IgnoredExtensions:      schemacompare.IgnoredExtensions(ctx),
 			UndecidedSchemaObjects: project.UndecidedSchemaObjects,
 		},
 	})

@@ -52,7 +52,7 @@ func validateNotDescribedFeature(description *protocol.Description, engine *prot
 		return notDescribedError("engine " + engine.GetId() + " lists " + NotDescribedFeature + " and declares no kind")
 	}
 	for i, kind := range kinds {
-		if !removalBlockerKind.MatchString(kind) {
+		if !lowerToken(kind, 0) {
 			return notDescribedError(fmt.Sprintf("engine %s declares a kind %q that is not a lowercase token", engine.GetId(), kind))
 		}
 		if slices.Contains(kinds[:i], kind) {

@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,8 +12,6 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
-	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 	"ptah.run/provider-sdk/provider"
 )
@@ -33,12 +29,7 @@ const (
 // given environment.
 func executionReasonsCLI(c *qt.C, environment ...string) providerCLI {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "error-reasons")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return newProviderCLI(c, providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture",
-		Environment: environment})
+	return newProviderCLI(c, fixtureSpec(c, "error-reasons", environment...))
 }
 
 // oneMigration writes a directory whose one migration creates table.

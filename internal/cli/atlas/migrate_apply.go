@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrator"
 )
 
@@ -797,7 +798,7 @@ func resolveAtlasMigrateApplyNumericVersions(
 	// --baseline names a file in every layout, so
 	// [resolveAtlasMigrateApplyDirVersions] resolves it against the converted
 	// directory.
-	if format == atlasmigrateimport.FormatFlyway || atlasmigrate.ReadsNativeAtlasDir(format) {
+	if format == atlasmigrateimport.FormatFlyway || migrationwrite.ReadsNativeAtlasDir(format) {
 		return nil
 	}
 	var err error
@@ -823,7 +824,7 @@ func resolveAtlasMigrateApplyDirVersions(
 	opts atlasMigrateApplyOptions,
 	runOpts *atlasMigrateApplyRunOptions,
 ) (flywayVersionTokens, error) {
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return flywayVersionTokens{}, resolveNativeAtlasApplyVersions(converted, format, opts, runOpts)
 	}
 	if format != atlasmigrateimport.FormatFlyway {
@@ -947,7 +948,7 @@ func atlasApplyVersionKeyAt(versions []int64, keys []string, index int) string {
 // (#974). Apply keeps the dispatcher because it is the one verb that can also
 // reach a converted directory.
 func verifyAtlasApplyChecksum(cmd *cobra.Command, fsys fs.FS, format atlasmigrateimport.Format) error {
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return verifyNativeAtlasDirChecksum(cmd, fsys)
 	}
 	return verifyConvertedAtlasApplyChecksum(cmd, fsys, format)

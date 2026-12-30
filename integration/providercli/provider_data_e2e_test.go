@@ -3,9 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,7 +19,6 @@ import (
 	"ptah.run/core/query"
 	"ptah.run/dbschema"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/provider-sdk/provider"
 )
 
@@ -52,11 +49,7 @@ type dataCLI struct {
 
 func dataSpec(c *qt.C) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "data")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	return fixtureSpec(c, "data")
 }
 
 func newDataCLI(c *qt.C, spec providerhost.Spec) dataCLI {
@@ -279,16 +272,12 @@ func TestProviderQueryDialectReachesTheQueryBuilder(t *testing.T) {
 // rather than let the host write its own statements and tracker table.
 func TestProviderWithoutDataServicesRefusesRowsAndSeeds(t *testing.T) {
 	c := qt.New(t)
-	binary := testutils.BuildFixtureProvider(c, "provider")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	f := newDataCLI(c, providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"})
+	f := newDataCLI(c, fixtureSpec(c, "provider"))
 	f.declare(c, "- code: NO\n  name: Norway\n")
 	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--json")
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Matches, `(?s).*the fixture provider does not offer data\.type-rows.*`)
-	_, err = os.Stat(f.planPath)
+	_, err := os.Stat(f.planPath)
 	c.Assert(os.IsNotExist(err), qt.IsTrue)
 
 	f.seed(c, "001_regions.dev.sql", "CREATE TABLE \"regions\" (\"code\" TEXT NOT NULL PRIMARY KEY);\n")

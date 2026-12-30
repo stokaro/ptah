@@ -4,8 +4,6 @@ package providercli_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -46,13 +44,10 @@ type lintProvider struct{ manifest, pidPath string }
 func newLintProvider(c *qt.C, command, providerID, engineID string, environment ...string) lintProvider {
 	c.Helper()
 	executable := testutils.BuildFixtureProvider(c, command)
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
 	dir := c.TempDir()
 	f := lintProvider{manifest: filepath.Join(dir, "providers.json"), pidPath: filepath.Join(dir, "provider.pid")}
-	spec := providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: providerID,
-		Environment: append(environment, "PTAH_FIXTURE_PID_FILE="+f.pidPath)}
+	spec := trustedExecutable(c, executable, providerID)
+	spec.Environment = append(environment, "PTAH_FIXTURE_PID_FILE="+f.pidPath)
 	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
 		Providers: []providerconfig.Installation{{Spec: spec, Engines: []providerconfig.Engine{{ID: engineID, Aliases: fixtureAliases[command]}}}}})
 	c.Assert(err, qt.IsNil)
@@ -346,12 +341,9 @@ func recordedRules(c *qt.C) []lintext.Rule {
 // documentation renders from the record.
 func TestRuleCatalogReadsAProvidersPublishedRules(t *testing.T) {
 	c := qt.New(t)
-	executable := testutils.BuildFixtureProvider(c, "ydb-lint")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: ydbProviderID,
-		Environment: []string{"PTAH_FIXTURE_LINT_RULES=" + publishedYDBFamily(c)}})
+	spec := fixtureSpec(c, "ydb-lint", "PTAH_FIXTURE_LINT_RULES="+publishedYDBFamily(c))
+	spec.ProviderID = ydbProviderID
+	host, err := providerhost.Start(c.Context(), spec)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(host.Close)
 	provider, err := engine.New(host.Provider())

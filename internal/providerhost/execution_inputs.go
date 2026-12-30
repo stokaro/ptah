@@ -29,18 +29,12 @@ func (s *session) PrepareUnitInputs(ctx context.Context, fragments []renderer.Fr
 	if err != nil {
 		return nil, err
 	}
-	none, err := s.target.readNoInputs(ctx, units)
+	inputs, err := discoverInputs(ctx, units, s.target.executionInputs)
 	if err != nil {
 		return nil, err
 	}
-	if none {
-		return snapshots, ctx.Err()
-	}
-	for i, unit := range units {
-		snapshots[i].Inputs, err = s.target.renderedInputs(ctx, unit)
-		if err != nil {
-			return nil, err
-		}
+	for i, refs := range inputs {
+		snapshots[i].Inputs = refs
 	}
 	return snapshots, ctx.Err()
 }
@@ -56,25 +50,35 @@ func (t *target) executionInputs(ctx context.Context, units []*protocol.Unit) ([
 	return result.GetInputs(), ctx.Err()
 }
 
-// readNoInputs reports whether units, discovered as one batch, read no input.
-// Discovery describes the whole batch (units.sensitive-inputs), so a batch
-// that reads none has no unit that reads one, and the discovery of each unit
-// on its own is not needed: it took a call per unit, about 4,000 calls and 22
-// seconds of an apply that created 500 tables.
-func (t *target) readNoInputs(ctx context.Context, units []*protocol.Unit) (bool, error) {
-	inputs, err := t.executionInputs(ctx, units)
-	return err == nil && len(inputs) == 0, err
-}
-
-func (t *target) renderedInputs(ctx context.Context, unit *protocol.Unit) ([]renderer.InputReference, error) {
-	inputs, err := t.executionInputs(ctx, []*protocol.Unit{unit})
+// A batch with no references needs only one call. Split batches with
+// references until each input belongs to a single unit. A password in
+// one unit then costs two calls per level of the split.
+func discoverInputs(ctx context.Context, units []*protocol.Unit, describe func(context.Context, []*protocol.Unit) ([]*protocol.ExecutionInput, error)) ([][]renderer.InputReference, error) {
+	if len(units) == 0 {
+		return nil, ctx.Err()
+	}
+	inputs, err := describe(ctx, units)
+	if err != nil || len(inputs) == 0 {
+		return nil, err
+	}
+	refs := make([][]renderer.InputReference, len(units))
+	if len(units) == 1 {
+		for _, input := range inputs {
+			refs[0] = append(refs[0], renderer.InputReference{Source: renderer.InputEnvironment, Name: input.GetName()})
+		}
+		return refs, nil
+	}
+	mid := len(units) / 2
+	left, err := discoverInputs(ctx, units[:mid], describe)
 	if err != nil {
 		return nil, err
 	}
-	var refs []renderer.InputReference
-	for _, input := range inputs {
-		refs = append(refs, renderer.InputReference{Source: renderer.InputEnvironment, Name: input.GetName()})
+	right, err := discoverInputs(ctx, units[mid:], describe)
+	if err != nil {
+		return nil, err
 	}
+	copy(refs, left)
+	copy(refs[mid:], right)
 	return refs, nil
 }
 
@@ -90,27 +94,36 @@ func wireInputs(refs []renderer.InputReference) ([]*protocol.ExecutionInput, err
 }
 
 func (s *session) approvedInputs(ctx context.Context, fragments []renderer.Fragment, units []*protocol.Unit) ([]*protocol.ExecutionInput, error) {
-	none, err := s.target.readNoInputs(ctx, units)
-	if err != nil {
-		return nil, err
-	}
+	var empty []*protocol.Unit
 	byName := make(map[string]*protocol.ExecutionInput)
 	for i, fragment := range fragments {
 		expected, err := wireInputs(fragment.Inputs)
 		if err != nil {
 			return nil, err
 		}
-		var actual []*protocol.ExecutionInput
-		if !none {
-			if actual, err = s.target.executionInputs(ctx, units[i:i+1]); err != nil {
-				return nil, err
-			}
+		if len(expected) == 0 {
+			empty = append(empty, units[i])
+			continue
+		}
+		actual, err := s.target.executionInputs(ctx, units[i:i+1])
+		if err != nil {
+			return nil, err
 		}
 		if err := provider.CheckExecutionInputs(expected, actual); err != nil {
 			return nil, err
 		}
 		for _, input := range expected {
 			byName[input.GetName()] = input
+		}
+	}
+	// Each unit with no approved input must also read none as a group.
+	if len(empty) > 0 {
+		actual, err := s.target.executionInputs(ctx, empty)
+		if err != nil {
+			return nil, err
+		}
+		if err := provider.CheckExecutionInputs(nil, actual); err != nil {
+			return nil, err
 		}
 	}
 	var inputs []*protocol.ExecutionInput

@@ -18,7 +18,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 // TestPlanGeneratedMigrationSpecs_PlansInTheExactStatementStyle generates the
@@ -54,7 +54,7 @@ func TestPlanGeneratedMigrationSpecs_PlansInTheExactStatementStyle(t *testing.T)
 				100,
 				"remove_gone",
 				DiffPolicy{},
-				atlasmigrate.Qualifier{},
+				migrationwrite.Qualifier{},
 			)
 
 			c.Assert(err, qt.IsNil)

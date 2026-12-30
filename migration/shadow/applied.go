@@ -13,12 +13,12 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/mysqlgrants"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/shadowdb"
@@ -263,7 +263,7 @@ func (o AppliedVerifyOptions) readReplayedSchema(
 	// database. They are the target's own grants, so they are compared under
 	// the target's database.
 	target := o.TargetConn.Info()
-	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
+	predicted = schemacompare.RebindDatabase(predicted, shadowConn.Info(), target)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
 		return nil, nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)

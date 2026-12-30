@@ -4,10 +4,7 @@ package providercli_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,7 +19,6 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 	"ptah.run/provider-sdk/provider"
 )
@@ -155,11 +151,7 @@ func TestProviderTransactionsRefuseCommitAfterFailureAndPreserveUnknownCommit(t 
 
 func TestProviderTransactionsThroughNativeCLI(t *testing.T) {
 	c := qt.New(t)
-	executable := testutils.BuildFixtureProvider(c, "transactions")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	spec := providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	spec := fixtureSpec(c, "transactions")
 	t.Run("lost commit reply stays unknown in JSON", func(t *testing.T) {
 		c := qt.New(t)
 		fixture := newProviderCLI(c, spec)

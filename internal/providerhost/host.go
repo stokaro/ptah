@@ -31,14 +31,14 @@ import (
 // provider's.
 func startupFailure(ctx context.Context, spec Spec, elapsed time.Duration, err error) error {
 	timedOut := errors.Is(err, context.DeadlineExceeded) ||
-		(errors.Is(err, providerruntime.ErrStartup) && elapsed >= StartupTimeout)
+		(errors.Is(err, providerruntime.ErrStartup) && elapsed >= startupLimit(ctx))
 	if ctx.Err() != nil || !timedOut {
 		return err
 	}
 	return startupTimeoutError(fmt.Sprintf("provider %s (%s) did not finish its handshake within %s; it ran for %s. "+
 		"The first start of a new executable can take longer while the system checks it, so run the command again, "+
 		"and if it fails again, check the executable with `ptah providers check`",
-		spec.ProviderID, spec.Executable, StartupTimeout, elapsed.Round(100*time.Millisecond)))
+		spec.ProviderID, spec.Executable, startupLimit(ctx), elapsed.Round(100*time.Millisecond)))
 }
 
 // startupTimeoutError is the sentence [startupFailure] writes. It matches
@@ -472,6 +472,24 @@ var hostFeatures = []string{
 // can take longer than 10 seconds under load.
 const StartupTimeout = 30 * time.Second
 
+type startupLimitKey struct{}
+
+// WithStartupTimeout lets an in-process caller shorten the handshake limit
+// without canceling the command or changing what a provider manifest accepts.
+func WithStartupTimeout(ctx context.Context, limit time.Duration) context.Context {
+	if limit <= 0 || limit >= startupLimit(ctx) {
+		return ctx
+	}
+	return context.WithValue(ctx, startupLimitKey{}, limit)
+}
+
+func startupLimit(ctx context.Context) time.Duration {
+	if limit, ok := ctx.Value(startupLimitKey{}).(time.Duration); ok {
+		return limit
+	}
+	return StartupTimeout
+}
+
 // ErrStartupTimeout reports a provider that did not finish its handshake
 // within [StartupTimeout]. The error also matches [context.DeadlineExceeded].
 var ErrStartupTimeout = errors.New("provider startup timed out")
@@ -504,7 +522,7 @@ func startExecutable(ctx context.Context, spec Spec, executable string) (*Host, 
 		Environment:      slices.Clone(spec.Environment),
 		RequiredFeatures: []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature},
 		HostFeatures:     slices.Clone(hostFeatures),
-		StartupTimeout:   StartupTimeout,
+		StartupTimeout:   startupLimit(ctx),
 	})
 	if err != nil {
 		return nil, startupFailure(ctx, spec, time.Since(started), err)

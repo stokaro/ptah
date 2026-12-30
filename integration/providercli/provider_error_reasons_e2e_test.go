@@ -3,16 +3,11 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/provider-sdk/provider"
 )
 
@@ -28,11 +23,7 @@ const (
 // environment, on a database it refuses to inspect.
 func errorReasonsCLI(c *qt.C, environment ...string) providerCLI {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "error-reasons")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	f := newProviderCLI(c, providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture", Environment: environment})
+	f := newProviderCLI(c, fixtureSpec(c, "error-reasons", environment...))
 	f.address += "?fault=refuse"
 	return f
 }

@@ -8,8 +8,8 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/migrationwrite"
 )
 
 // changeCommentNodes is a plan of a new table and its index, then a planner's
@@ -34,12 +34,12 @@ func changeCommentNodes() []ast.Node {
 func TestBuildMigrationFileContents_WritesEachChangeUnderItsComment_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
-		format atlasmigrate.FileFormat
+		format migrationwrite.FileFormat
 		want   string
 	}{
 		{
 			name:   "a native file",
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
 			want: "-- Create \"owners\" table\n" +
 				"CREATE TABLE \"owners\" (\"id\" BIGINT PRIMARY KEY NOT NULL);\n" +
 				"-- Create index \"owners_id_idx\" to table: \"owners\"\n" +
@@ -50,7 +50,7 @@ func TestBuildMigrationFileContents_WritesEachChangeUnderItsComment_HappyPath(t 
 		},
 		{
 			name:   "a file another tool reads",
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(""), Foreign: true},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(""), Foreign: true},
 			want: "-- create \"owners\" table\n" +
 				"CREATE TABLE \"owners\" (\"id\" BIGINT PRIMARY KEY NOT NULL);\n" +
 				"-- create index \"owners_id_idx\" to table: \"owners\"\n" +
@@ -63,7 +63,7 @@ func TestBuildMigrationFileContents_WritesEachChangeUnderItsComment_HappyPath(t 
 			// The note ends its line, so the statement after it is not part
 			// of its line comment.
 			name:   "a template that writes every statement on one line",
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
 			want: "CREATE TABLE \"owners\" (\"id\" BIGINT PRIMARY KEY NOT NULL); " +
 				"CREATE INDEX \"owners_id_idx\" ON \"owners\" (\"id\"); " +
 				"-- NOTE: archive is dropped by request\n; " +
@@ -74,7 +74,7 @@ func TestBuildMigrationFileContents_WritesEachChangeUnderItsComment_HappyPath(t 
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			contents, err := atlasmigrate.BuildMigrationFileContents(
+			contents, err := migrationwrite.BuildMigrationFileContents(
 				t.Context(), selectedRuntime(c),
 				platform.Postgres, capability.ForDialect(platform.Postgres), tt.format, changeCommentNodes())
 
@@ -115,16 +115,16 @@ func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPa
 	tests := []struct {
 		name           string
 		note           ast.Node
-		format         atlasmigrate.FileFormat
+		format         migrationwrite.FileFormat
 		want           string
-		wantStatements []atlasmigrate.Statement
+		wantStatements []migrationwrite.Statement
 	}{
 		{
 			name:   "a native file",
 			note:   explaining,
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
 			want:   scan + ";\n-- Modify \"t\" table\n-- " + note + "\n" + add + ";\n" + scan + ";\n",
-			wantStatements: []atlasmigrate.Statement{
+			wantStatements: []migrationwrite.Statement{
 				{SQL: scan},
 				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
 				{SQL: scan},
@@ -133,9 +133,9 @@ func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPa
 		{
 			name:   "a file another tool reads",
 			note:   explaining,
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(""), Foreign: true},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(""), Foreign: true},
 			want:   scan + ";\n-- modify \"t\" table\n-- " + note + "\n" + add + ";\n" + scan + ";\n",
-			wantStatements: []atlasmigrate.Statement{
+			wantStatements: []migrationwrite.Statement{
 				{SQL: scan},
 				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
 				{SQL: scan},
@@ -144,9 +144,9 @@ func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPa
 		{
 			name:   "a template that writes every statement on one line",
 			note:   explaining,
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
 			want:   scan + "; -- " + note + "\n" + add + "; " + scan + "; ",
-			wantStatements: []atlasmigrate.Statement{
+			wantStatements: []migrationwrite.Statement{
 				{SQL: scan},
 				{SQL: "-- " + note + "\n" + add, Change: `modify "t" table`, ExplainingLines: 1},
 				{SQL: scan},
@@ -155,9 +155,9 @@ func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPa
 		{
 			name:   "an ordinary note",
 			note:   ast.NewComment(note),
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
 			want:   scan + ";\n-- " + note + "\n-- Modify \"t\" table\n" + add + ";\n" + scan + ";\n",
-			wantStatements: []atlasmigrate.Statement{
+			wantStatements: []migrationwrite.Statement{
 				{SQL: scan},
 				{SQL: "-- " + note},
 				{SQL: add, Change: `modify "t" table`},
@@ -169,7 +169,7 @@ func TestBuildMigrationFileContents_WritesAnExplainingNoteUnderItsChange_HappyPa
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			contents, err := atlasmigrate.BuildMigrationFileContents(
+			contents, err := migrationwrite.BuildMigrationFileContents(
 				t.Context(), selectedRuntime(c),
 				platform.ClickHouse, capability.ForDialect(platform.ClickHouse), tt.format, explainedCheckNodes(tt.note))
 

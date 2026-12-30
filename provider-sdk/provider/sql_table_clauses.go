@@ -125,12 +125,7 @@ func wordByte(b byte) bool {
 // its selector unchanged, its models in the document's scope, a table binding
 // that is also the subject, and content that opens with the claim's words.
 func validateSQLTableClauseFragments(description *protocol.Description, engine string, document *protocol.SourceDocument, models map[string]bool) error {
-	var declaring *protocol.Engine
-	for _, declared := range description.GetEngines() {
-		if declared.GetId() == engine {
-			declaring = declared
-		}
-	}
+	declaring := engineByID(description, engine)
 	for _, fragment := range document.GetFragments() {
 		claim := fragment.GetSqlTableClause()
 		if claim == nil {

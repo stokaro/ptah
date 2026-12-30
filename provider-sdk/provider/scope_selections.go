@@ -15,10 +15,7 @@ import (
 // the host lists it in DescribeRequest.host_features.
 const ScopeSelectionsFeature = "scope.selections"
 
-var (
-	selectorTypePattern    = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	grantObjectTypePattern = regexp.MustCompile(`^[A-Z]+( [A-Z]+)*$`)
-)
+var grantObjectTypePattern = regexp.MustCompile(`^[A-Z]+( [A-Z]+)*$`)
 
 // commonGrantTargets are the object types a grant names on the common objects
 // the host models. An engine's selection never claims one.
@@ -76,7 +73,7 @@ func validateScopeSelection(engine *protocol.Engine, selection *protocol.ScopeSe
 	default:
 		return scopeSelectionError("a selection needs a known naming")
 	}
-	if !selectorTypePattern.MatchString(selection.GetSelectorType()) {
+	if !lowerToken(selection.GetSelectorType(), 0) {
 		return scopeSelectionError("a selector type is not lower-case letters, digits and underscores starting with a letter")
 	}
 	if existing, defined := types[selection.GetSelectorType()]; defined &&

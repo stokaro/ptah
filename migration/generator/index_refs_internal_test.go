@@ -20,7 +20,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestSplitConcurrentIndexDiff_PreservesTableQualifiedIdentity(t *testing.T) {
@@ -112,7 +112,7 @@ func TestPlanGeneratedMigrationSpecs_SkipDropIndexPreservesPostgresSchemaMove(t 
 		100,
 		"move_index",
 		DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropIndex}},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)

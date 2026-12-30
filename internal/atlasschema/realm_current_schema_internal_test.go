@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/planrefusal"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/urlname"
 )
 
@@ -43,7 +44,7 @@ func movedNotes(created, dropped string) *difftypes.SchemaDiff {
 
 // unqualifiedNotes is a desired schema that wrote the table notes and the
 // sequence s1 without a schema.
-var unqualifiedNotes = unqualifiedNames{tables: map[string]bool{"notes": true}, sequences: map[string]bool{"s1": true}}
+var unqualifiedNotes = schemacompare.UnqualifiedNames{Tables: map[string]bool{"notes": true}, Sequences: map[string]bool{"s1": true}}
 
 // movedSequence is a diff that creates sequence s1 in created and drops the
 // one in dropped.
@@ -132,51 +133,51 @@ func TestNamingFor_HappyPath(t *testing.T) {
 		name   string
 		target catalog.ServerInfo
 		dev    *catalog.ServerInfo
-		want   desiredNaming
+		want   schemacompare.DesiredNaming
 	}{
 		{
 			name:   "no dev database, the current schema is the default",
 			target: realmInfo("", "public"),
-			want:   desiredNaming{resolved: true, schema: "public"},
+			want:   schemacompare.DesiredNaming{Resolved: true, Schema: "public"},
 		},
 		{
 			name:   "no dev database, another current schema",
 			target: realmInfo("", "rebase"),
-			want:   desiredNaming{resolved: true, schema: "rebase", other: "public"},
+			want:   schemacompare.DesiredNaming{Resolved: true, Schema: "rebase", Other: "public"},
 		},
 		{
 			name:   "a dev database that resolves alike",
 			target: realmInfo("", "public"),
 			dev:    new(realmInfo("", "public")),
-			want:   desiredNaming{resolved: true, schema: "public", fromDev: true},
+			want:   schemacompare.DesiredNaming{Resolved: true, Schema: "public", FromDev: true},
 		},
 		{
 			name:   "a dev database that resolves apart",
 			target: realmInfo("", "rebase"),
 			dev:    new(realmInfo("", "public")),
-			want:   desiredNaming{resolved: true, schema: "public", other: "rebase", fromDev: true},
+			want:   schemacompare.DesiredNaming{Resolved: true, Schema: "public", Other: "rebase", FromDev: true},
 		},
 		{
 			name:   "a dev database that pins its schema",
 			target: realmInfo("", "rebase"),
 			dev:    new(realmInfo("?search_path=rebase", "rebase")),
-			want:   desiredNaming{resolved: true, schema: "rebase"},
+			want:   schemacompare.DesiredNaming{Resolved: true, Schema: "rebase"},
 		},
 		{
 			name:   "a target that pins its schema",
 			target: realmInfo("?search_path=rebase", "rebase"),
 			dev:    new(realmInfo("", "public")),
-			want:   desiredNaming{resolved: true},
+			want:   schemacompare.DesiredNaming{Resolved: true},
 		},
 		{
 			name:   "an engine that resolves no search path",
 			target: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://root@db.example/app", Schema: "app"},
-			want:   desiredNaming{resolved: true},
+			want:   schemacompare.DesiredNaming{Resolved: true},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(namingFor(test.target, test.dev), qt.Equals, test.want)
+			c.Assert(schemacompare.NamingFor(test.target, test.dev), qt.Equals, test.want)
 		})
 	}
 }
@@ -184,32 +185,32 @@ func TestNamingFor_HappyPath(t *testing.T) {
 func TestCheckDevNaming_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name    string
-		planned desiredNaming
+		planned schemacompare.DesiredNaming
 		dev     catalog.ServerInfo
 	}{
 		{
 			name:    "the dev database resolves where the plan placed",
-			planned: namingFor(realmInfo("", "rebase"), new(realmInfo("", "public"))),
+			planned: schemacompare.NamingFor(realmInfo("", "rebase"), new(realmInfo("", "public"))),
 			dev:     realmInfo("", "public"),
 		},
 		{
 			name:    "the plan read no dev database",
-			planned: namingFor(realmInfo("", "rebase"), nil),
+			planned: schemacompare.NamingFor(realmInfo("", "rebase"), nil),
 			dev:     realmInfo("", "public"),
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(checkDevNaming(test.planned, realmInfo("", "rebase"), test.dev), qt.IsNil)
+			c.Assert(schemacompare.CheckDevNaming(test.planned, realmInfo("", "rebase"), test.dev), qt.IsNil)
 		})
 	}
 }
 
 func TestCheckDevNaming_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	planned := namingFor(realmInfo("", "rebase"), new(realmInfo("", "public")))
+	planned := schemacompare.NamingFor(realmInfo("", "rebase"), new(realmInfo("", "public")))
 
-	err := checkDevNaming(planned, realmInfo("", "rebase"), realmInfo("", "app"))
+	err := schemacompare.CheckDevNaming(planned, realmInfo("", "rebase"), realmInfo("", "app"))
 
 	c.Assert(err, qt.ErrorMatches, `the plan places a name the desired schema writes without a schema in "public", `+
 		`where the dev database resolved it, and the dev database now resolves it to "app"; plan again`)
@@ -220,7 +221,7 @@ func TestRefuseUnqualifiedMoves_HappyPath(t *testing.T) {
 		name        string
 		target      catalog.ServerInfo
 		dev         *catalog.ServerInfo
-		unqualified unqualifiedNames
+		unqualified schemacompare.UnqualifiedNames
 		diff        *difftypes.SchemaDiff
 	}{
 		{
@@ -277,8 +278,8 @@ func TestRefuseUnqualifiedMoves_HappyPath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			naming := namingFor(test.target, test.dev)
-			c.Assert(refuseUnqualifiedMoves(test.target, naming, test.unqualified, test.diff), qt.IsNil)
+			naming := schemacompare.NamingFor(test.target, test.dev)
+			c.Assert(schemacompare.RefuseUnqualifiedMoves(test.target, naming, test.unqualified, test.diff), qt.IsNil)
 		})
 	}
 }
@@ -324,7 +325,7 @@ func TestRefuseUnqualifiedMoves_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			target := realmInfo("", "rebase")
-			err := refuseUnqualifiedMoves(target, namingFor(target, test.dev), unqualifiedNotes, test.diff)
+			err := schemacompare.RefuseUnqualifiedMoves(target, schemacompare.NamingFor(target, test.dev), unqualifiedNotes, test.diff)
 			c.Assert(err, qt.ErrorAs, new(*planrefusal.DeclarationError))
 			c.Assert(err, qt.ErrorMatches, test.want)
 		})

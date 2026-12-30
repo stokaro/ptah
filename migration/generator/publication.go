@@ -12,9 +12,9 @@ import (
 	"io/fs"
 	"strings"
 
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 )
 
@@ -64,10 +64,10 @@ func recoverMigrationPublicationWithin(
 	root *pathguard.OpenedDirectory,
 	outputDir string,
 ) error {
-	if err := atlasmigrate.EnsureMigrationParent(root, outputDir); err != nil {
+	if err := migrationwrite.EnsureMigrationParent(root, outputDir); err != nil {
 		return err
 	}
-	if err := atlasmigrate.RecoverPendingPublication(ctx, outputDir); err != nil {
+	if err := migrationwrite.RecoverPendingPublication(ctx, outputDir); err != nil {
 		return fmt.Errorf("recover migration publication before planning: %w", err)
 	}
 	return nil
@@ -152,7 +152,7 @@ func (p *MigrationPlan) WriteFilesContext(ctx context.Context) (*MigrationFiles,
 		return nil, err
 	}
 	var files *MigrationFiles
-	err := atlasmigrate.WithMigrationDirectoryLock(ctx, p.outputDir, 0, func(context.Context) error {
+	err := migrationwrite.WithMigrationDirectoryLock(ctx, p.outputDir, 0, func(context.Context) error {
 		published, publishErr := p.publishLocked(ctx)
 		files = published
 		return publishErr
@@ -240,7 +240,7 @@ func (p *MigrationPlan) verifyAuthorizedPriorMigrations() error {
 // have appeared since -- Revalidate refuses that before this runs -- so the two
 // captures either both describe the bound object or both describe nothing.
 func captureMigrationDirectoryContents(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 ) (fsnapshot.Snapshot, error) {
 	if !writer.Exists() {
 		return fsnapshot.Snapshot{}, nil
@@ -271,7 +271,7 @@ func captureMigrationDirectoryContents(
 //
 // The diagnosis runs only after a failed capture, so the successful path pays
 // nothing for it.
-func explainMigrationDirectoryRead(writer *atlasmigrate.MigrationWriter, cause error) error {
+func explainMigrationDirectoryRead(writer *migrationwrite.MigrationWriter, cause error) error {
 	escaping := escapingMigrationEntries(writer)
 	if len(escaping) == 0 {
 		return cause
@@ -290,7 +290,7 @@ func explainMigrationDirectoryRead(writer *atlasmigrate.MigrationWriter, cause e
 // escapingMigrationEntries lists the migration directory's symbolic links that
 // do not resolve inside it, asked through the bound handle: the link itself is
 // visible as an entry, and a stat that cannot follow it is the escape.
-func escapingMigrationEntries(writer *atlasmigrate.MigrationWriter) []string {
+func escapingMigrationEntries(writer *migrationwrite.MigrationWriter) []string {
 	entries, err := writer.Entries()
 	if err != nil {
 		return nil

@@ -4,10 +4,7 @@ package providercli_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -15,16 +12,11 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 func TestHostResolvesProviderModelsInSharedRegistry(t *testing.T) {
 	c := qt.New(t)
-	executable := testutils.BuildFixtureProvider(c, "provider")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"})
+	host, err := providerhost.Start(c.Context(), fixtureSpec(c, "provider"))
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(host.Close)
 	descriptor := host.Provider()

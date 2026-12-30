@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/routineloss"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
@@ -319,7 +320,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), result.Undecided, "the database", "the desired schema")
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
-	atlasschema.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
+	schemacompare.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(cmd.ErrOrStderr(), result.Diff.KeptTablesDeclared)
 	viewrename.Report(cmd.ErrOrStderr(), result.Diff, result.Dialect)
 	routineloss.Report(cmd.ErrOrStderr(), result.Diff, result.Dialect)

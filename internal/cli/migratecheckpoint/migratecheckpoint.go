@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -28,6 +27,7 @@ import (
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/migrationversion"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"
@@ -380,7 +380,7 @@ func editWrittenCheckpoint(
 	if !opts.edit {
 		return nil
 	}
-	writer, err := atlasmigrate.OpenMigrationWriter(nil, opts.migrationsDir)
+	writer, err := migrationwrite.OpenMigrationWriter(nil, opts.migrationsDir)
 	if err != nil {
 		return fmt.Errorf("open migration directory before editing checkpoint: %w", err)
 	}

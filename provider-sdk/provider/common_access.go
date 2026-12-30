@@ -1,7 +1,6 @@
 package provider
 
 import (
-	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -28,7 +27,7 @@ func validateObservedAccess(engine *protocol.Engine, kinds, complete commonKinds
 		}
 		seenMemberships[key] = true
 	}
-	var owners []*protocol.Reference
+	owners := make(map[string]bool, len(observed.GetObjectOwners()))
 	for _, owner := range observed.GetObjectOwners() {
 		if !complete[protocol.CommonObjectSupport_OBJECT_OWNER] {
 			return commonObjectError("an object owner the read did not cover")
@@ -37,10 +36,11 @@ func validateObservedAccess(engine *protocol.Engine, kinds, complete commonKinds
 			return commonObjectError("an object owner needs an engine object and a principal")
 		}
 		identity := foldedOwnerReference(engine, owner.GetObject())
-		if slices.ContainsFunc(owners, func(other *protocol.Reference) bool { return compareReferences(other, identity) == 0 }) {
+		key := subjectKey("", identity)
+		if owners[key] {
 			return commonObjectError("an object has repeated or conflicting owners")
 		}
-		owners = append(owners, identity)
+		owners[key] = true
 	}
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/migrationwrite"
 )
 
 // atlasNativeEnvPrefix is the environment prefix cmdadapter installs on every
@@ -144,7 +145,7 @@ func newAtlasMigrateIntegrityCommand(
 		directRefusedDevURL := verb.use == atlasMigrateValidateVerb().use &&
 			atlasDevURLDriverDiagnostic(contextOrBackground(cmd), source.devURL) != nil
 		virtualSource := source.project.isVirtualMigrationDir(source.localDir)
-		if atlasmigrate.ReadsNativeAtlasDir(source.format) &&
+		if migrationwrite.ReadsNativeAtlasDir(source.format) &&
 			!directStrictReplay &&
 			!directRefusedDevURL &&
 			!virtualSource {

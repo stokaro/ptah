@@ -18,7 +18,10 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationreplay"
+	"ptah.run/internal/migrationwrite"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/searchednames"
 	"ptah.run/migration/migrationfile"
 )
@@ -47,7 +50,7 @@ type replayedDiffPlanner struct {
 // directory is synced, or a diff that writes a CHECK the dev database has to
 // spell before the files can be planned.
 type replayedDiffPlan struct {
-	contents []MigrationFileContent
+	contents []migrationwrite.MigrationFileContent
 	synced   bool
 	checks   *difftypes.SchemaDiff
 	// notPlanned counts the differences left as they are where nothing else
@@ -114,8 +117,8 @@ func (p replayedDiffPlanner) plan(
 			// Placed against the connection the comparison runs on, so a name the
 			// desired schema writes without a schema means the schema it is
 			// compared in, and the file names it; see
-			// [atlasschema.PlaceUnqualifiedNames].
-			desired, err := atlasschema.PlaceUnqualifiedNames(replayConn.Info(), p.desired)
+			// [schemacompare.PlaceUnqualifiedNames].
+			desired, err := schemacompare.PlaceUnqualifiedNames(replayConn.Info(), p.desired)
 			if err != nil {
 				return err
 			}
@@ -135,11 +138,11 @@ func (p replayedDiffPlanner) plan(
 			// the pinned community binary writes the same file without the
 			// change and without a word about it, and the file is what
 			// atlas.sum hashes. The notice goes beside the result instead.
-			diff, omitted := atlasschema.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
+			diff, omitted := schemacompare.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
 			if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, selected); err != nil {
 				return err
 			}
-			atlasschema.ReportOmitted(opts.Diagnostics, omitted)
+			schemacompare.ReportOmitted(opts.Diagnostics, omitted)
 			diff, kept := enumrebuild.KeepOrder(diff)
 			if !diff.HasChanges() {
 				enumrebuild.ReportKept(opts.Diagnostics, kept)
@@ -173,7 +176,7 @@ func (p replayedDiffPlanner) plan(
 }
 
 // refuseHiddenNames refuses a desired state with a name that the replayed
-// directory finds in another schema; see [atlassource.RefuseHiddenNames].
+// directory finds in another schema; see [schemastate.RefuseHiddenNames].
 func (p replayedDiffPlanner) refuseHiddenNames(ctx context.Context, replayed *dbschema.DatabaseConnection) error {
 	if p.sourceNames == nil {
 		return nil
@@ -182,7 +185,7 @@ func (p replayedDiffPlanner) refuseHiddenNames(ctx context.Context, replayed *db
 	if err != nil {
 		return err
 	}
-	return atlassource.RefuseHiddenNames(p.sourceNames, target)
+	return schemastate.RefuseHiddenNames(p.sourceNames, target)
 }
 
 // reportHeld copies what a replay reported into diag, which may be nil.

@@ -19,8 +19,9 @@ import (
 // copied, so a later change to it cannot alter the binding the reply is
 // checked against, and the reply is copied before it is returned.
 type sessionCall[Q proto.Message, R proto.Message] struct {
-	feature   string
-	operation string
+	feature      string
+	featureLabel string // Optional name in the client diagnostic.
+	operation    string
 	// A zero timeout leaves the deadline to the caller, including reads of later result pages.
 	timeout time.Duration
 	// transaction is the transaction the request names, empty for none.
@@ -41,7 +42,11 @@ func (s sessionCall[Q, R]) call(ctx context.Context, c *Client, request Q, invok
 		return zero, err
 	}
 	if !slices.Contains(c.description.GetFeatures(), s.feature) {
-		return zero, fmt.Errorf("%w: %s was not negotiated", provider.ErrProtocol, s.feature)
+		name := s.featureLabel
+		if name == "" {
+			name = s.feature
+		}
+		return zero, fmt.Errorf("%w: %s was not negotiated", provider.ErrProtocol, name)
 	}
 	if s.transaction != "" {
 		if err := c.requireTransactions(); err != nil {

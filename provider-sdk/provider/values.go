@@ -134,13 +134,7 @@ func valueTarget(description *protocol.Description, name string, targetFeatures 
 	if !validName(name) {
 		return nil, nil, fmt.Errorf("%w: value engine is missing", ErrProtocol)
 	}
-	var engine *protocol.Engine
-	for _, candidate := range description.GetEngines() {
-		if candidate.GetId() == name {
-			engine = candidate
-			break
-		}
-	}
+	engine := engineByID(description, name)
 	if engine == nil {
 		return nil, nil, fmt.Errorf("%w: value engine is not owned by this provider", ErrProtocol)
 	}

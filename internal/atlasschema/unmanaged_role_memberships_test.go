@@ -7,7 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // TestReportUnmanagedRoleMemberships_HappyPath pins the line written for each
@@ -24,7 +24,7 @@ func TestReportUnmanagedRoleMemberships_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		var out bytes.Buffer
 
-		atlasschema.ReportUnmanagedRoleMemberships(&out, memberships)
+		schemacompare.ReportUnmanagedRoleMemberships(&out, memberships)
 
 		c.Assert(out.String(), qt.Equals,
 			`UNMANAGED: role "app" is a member of the declared role "readers", and its declaration states no membership, `+
@@ -38,6 +38,6 @@ func TestReportUnmanagedRoleMemberships_HappyPath(t *testing.T) {
 	})
 	t.Run("no writer", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(func() { atlasschema.ReportUnmanagedRoleMemberships(nil, memberships) }, qt.Not(qt.PanicMatches), ".*")
+		c.Assert(func() { schemacompare.ReportUnmanagedRoleMemberships(nil, memberships) }, qt.Not(qt.PanicMatches), ".*")
 	})
 }

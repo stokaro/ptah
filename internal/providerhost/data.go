@@ -30,14 +30,8 @@ func (t *target) dataServices() dataext.Services {
 	return dataext.Services{Rows: rowTyper{target: t}, Writes: rowWriter{target: t}}
 }
 
-// offersData reports whether the provider and the engine both declare a data
-// feature.
-func (t *target) offersData(feature string) bool {
-	return slices.Contains(t.host.description.GetFeatures(), feature) && slices.Contains(t.engine.GetFeatures(), feature)
-}
-
 func (t *target) requireData(feature, operation string) error {
-	if t.offersData(feature) {
+	if t.negotiated(feature) {
 		return nil
 	}
 	return fmt.Errorf("%w: the %s provider does not offer %s, so it cannot %s", ptaherr.ErrUnsupportedFeature, t.engine.GetId(), feature, operation)
@@ -275,6 +269,9 @@ func (s *session) ReadTableRows(ctx context.Context, schema, table string, colum
 		}
 		if !page.GetExists() {
 			return nil, fmt.Errorf("the provider reports that table %q does not exist", table)
+		}
+		if !page.GetComplete() && (len(page.GetRows()) == 0 || page.GetNextPageToken() == request.GetPageToken()) {
+			return nil, fmt.Errorf("%w: unfinished row page must contain rows and advance its token", provider.ErrProtocol)
 		}
 		read, err := hostRows(page.GetRows(), columns)
 		if err != nil {

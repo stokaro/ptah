@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"slices"
 	"time"
 
 	"ptah.run/dbschema"
@@ -20,7 +19,7 @@ type migrationLogStore struct{ metadataStore }
 type migrationTagsStore struct{ metadataStore }
 
 func (s *session) metadataStore(kind protocol.MetadataScope_Kind) (metadataStore, error) {
-	if !slices.Contains(s.target.engine.GetFeatures(), provider.MetadataFeature) || !slices.Contains(s.target.host.description.GetFeatures(), provider.MetadataFeature) {
+	if !s.target.negotiated(provider.MetadataFeature) {
 		return metadataStore{}, unsupported("migration metadata for the selected engine")
 	}
 	return metadataStore{historyStore: historyStore{session: s}, kind: kind}, nil

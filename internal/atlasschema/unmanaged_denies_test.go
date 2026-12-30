@@ -7,7 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // TestReportUnmanagedDenies_HappyPath pins the line written for each DENY the
@@ -22,7 +22,7 @@ func TestReportUnmanagedDenies_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		var out bytes.Buffer
 
-		atlasschema.ReportUnmanagedDenies(&out, denies)
+		schemacompare.ReportUnmanagedDenies(&out, denies)
 
 		c.Assert(out.String(), qt.Equals,
 			`UNMANAGED: the database denies SELECT on TABLE dbo.t to "r", and the schema does not declare the DENY, `+
@@ -32,7 +32,7 @@ func TestReportUnmanagedDenies_HappyPath(t *testing.T) {
 	})
 	t.Run("no writer", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(func() { atlasschema.ReportUnmanagedDenies(nil, denies) }, qt.Not(qt.PanicMatches), ".*")
+		c.Assert(func() { schemacompare.ReportUnmanagedDenies(nil, denies) }, qt.Not(qt.PanicMatches), ".*")
 	})
 }
 
@@ -49,7 +49,7 @@ func TestReportRollbackUnmanagedDenies_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		var out bytes.Buffer
 
-		atlasschema.ReportRollbackUnmanagedDenies(&out, denies)
+		schemacompare.ReportRollbackUnmanagedDenies(&out, denies)
 
 		c.Assert(out.String(), qt.Equals,
 			`UNMANAGED: the database denies SELECT on TABLE dbo.t to "r", and the target version does not declare the DENY, `+
@@ -61,6 +61,6 @@ func TestReportRollbackUnmanagedDenies_HappyPath(t *testing.T) {
 	})
 	t.Run("no writer", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(func() { atlasschema.ReportRollbackUnmanagedDenies(nil, denies) }, qt.Not(qt.PanicMatches), ".*")
+		c.Assert(func() { schemacompare.ReportRollbackUnmanagedDenies(nil, denies) }, qt.Not(qt.PanicMatches), ".*")
 	})
 }

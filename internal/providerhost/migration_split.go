@@ -28,7 +28,7 @@ var (
 // negotiated description keeps units.migration-split only when the host lists
 // it too, and an engine that declares it declares its own transactions and
 // history, which the migrator runs units and checkpoints with.
-func (t *target) splitsMigrations() bool { return t.offers(provider.MigrationSplitFeature) }
+func (t *target) splitsMigrations() bool { return t.negotiated(provider.MigrationSplitFeature) }
 
 // SplitsMigrations reports whether the session's provider splits migration
 // bodies into the units its engine runs.

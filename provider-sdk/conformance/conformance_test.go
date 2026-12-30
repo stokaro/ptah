@@ -177,6 +177,7 @@ func TestCheck_FindsAShortCredentialAfterItsUser_FailurePath(t *testing.T) {
 	report, err := conformance.Check(c.Context(), config)
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(report.Err().Error(), qt.Contains, "session server version")
 	c.Assert(failed(report), qt.DeepEquals, []string{"reasons.redacted"}, qt.Commentf("%v", report.Err()))
 }
 
@@ -299,6 +300,17 @@ func TestCheck_WireFailurePath(t *testing.T) {
 		defects wireDefects
 		want    []string
 	}{
+		{"other major", wireDefects{acceptRevision: true}, []string{"handshake.other-major"}},
+		{"other contract", wireDefects{acceptContract: true}, []string{"handshake.contract-major"}},
+		{"missing requirement", wireDefects{acceptRequirement: true}, []string{"handshake.required-features"}},
+		{"future host", wireDefects{futureMinimum: true}, []string{"description.valid", "handshake.minimum-contract", "negotiation.description"}},
+		{"changed description", wireDefects{unstable: true}, []string{"description.stable"}},
+		{"unadvertised context", wireDefects{unadvertised: true}, []string{"services.unadvertised"}},
+		{"unknown session", wireDefects{unknownSession: true}, []string{"sessions.unknown"}},
+		{"refused open", wireDefects{failOpen: true}, []string{"live.open"}},
+		{"serves closed session", wireDefects{stillOpen: true}, []string{"live.close"}},
+		{"closes both sessions", wireDefects{closeBoth: true}, []string{"live.sessions"}},
+		{"error message quotes credential", wireDefects{leakStatus: true}, []string{"live.credentials", "reasons.redacted"}},
 		{
 			name:    "a description that ignores the host's features",
 			defects: wireDefects{describeAll: true},
@@ -416,4 +428,52 @@ func TestCheck_CanceledChangeReportsFailedCleanup(t *testing.T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c.Assert(m.sessions, qt.HasLen, 0)
+}
+
+func TestCheck_ContextCredential_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config := memoryConfig(conformance.Wire(wireTarget(c, newMemoryProvider(memoryDefects{}), wireDefects{leakContext: true})), "offline")
+	config.Live = nil
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.IsNil)
+	c.Assert(failed(report), qt.DeepEquals, []string{"database-context.credentials", "reasons.redacted"}, qt.Commentf("%v", report.Err()))
+}
+
+func TestCheck_SessionsWithoutInspection(t *testing.T) {
+	c := qt.New(t)
+	config := memoryConfig(conformance.Wire(wireTarget(c, newMemoryProvider(memoryDefects{}), wireDefects{noInspect: true})), "limited")
+	config.RequiredFeatures = nil
+	config.Live.Changes = nil
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.IsNil)
+	for _, id := range []string{"live.close", "live.sessions", "live.restart"} {
+		c.Assert(statuses(report)[id], qt.Equals, conformance.NotApplicable, qt.Commentf("%s", id))
+	}
+}
+
+func TestCheck_RefusedPrefixCleanup(t *testing.T) {
+	for _, answer := range []string{"unknown", "not applied", "wrong count", "applied"} {
+		t.Run(answer, func(t *testing.T) {
+			c := qt.New(t)
+			memory := newMemoryProvider(memoryDefects{})
+			config := memoryConfig(conformance.Wire(wireTarget(c, memory, wireDefects{prefix: answer})), "prefix")
+			report, err := conformance.Check(c.Context(), config)
+			c.Assert(err, qt.IsNil)
+			c.Assert(failed(report), qt.DeepEquals, []string{"live.refused"}, qt.Commentf("%v", report.Err()))
+			config.Target = conformance.InProcess(memory.server())
+			next, err := conformance.Check(c.Context(), config)
+			c.Assert(err, qt.IsNil)
+			c.Assert(next.Err(), qt.IsNil)
+		})
+	}
+}
+
+func TestCheck_AmbiguousPassword_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config := memoryConfig(conformance.InProcess(newMemoryProvider(memoryDefects{}).server()), "admin")
+	config.Live.Address = "memory://admin:admin@/admin"
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.ErrorIs, conformance.ErrConfig)
+	c.Assert(err.Error(), qt.Not(qt.Contains), "admin")
+	c.Assert(report, qt.IsNil)
 }

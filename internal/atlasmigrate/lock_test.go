@@ -7,7 +7,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestRecoverPendingPublication_ReusesHeldDirectoryLock(t *testing.T) {
@@ -16,8 +16,8 @@ func TestRecoverPendingPublication_ReusesHeldDirectoryLock(t *testing.T) {
 	defer cancel()
 	dir := c.TempDir()
 
-	err := atlasmigrate.WithMigrationDirectoryLock(ctx, dir, 0, func(lockedCtx context.Context) error {
-		return atlasmigrate.RecoverPendingPublication(lockedCtx, dir)
+	err := migrationwrite.WithMigrationDirectoryLock(ctx, dir, 0, func(lockedCtx context.Context) error {
+		return migrationwrite.RecoverPendingPublication(lockedCtx, dir)
 	})
 
 	c.Assert(err, qt.IsNil)
@@ -27,7 +27,7 @@ func TestRecoverPendingPublication_DoesNotReuseReleasedDirectoryLock(t *testing.
 	c := qt.New(t)
 	dir := c.TempDir()
 	var releasedCtx context.Context
-	err := atlasmigrate.WithMigrationDirectoryLock(
+	err := migrationwrite.WithMigrationDirectoryLock(
 		t.Context(),
 		dir,
 		0,
@@ -40,12 +40,12 @@ func TestRecoverPendingPublication_DoesNotReuseReleasedDirectoryLock(t *testing.
 
 	recoveryCtx, cancel := context.WithTimeout(releasedCtx, 50*time.Millisecond)
 	defer cancel()
-	err = atlasmigrate.WithMigrationDirectoryLock(
+	err = migrationwrite.WithMigrationDirectoryLock(
 		t.Context(),
 		dir,
 		0,
 		func(context.Context) error {
-			return atlasmigrate.RecoverPendingPublication(recoveryCtx, dir)
+			return migrationwrite.RecoverPendingPublication(recoveryCtx, dir)
 		},
 	)
 
@@ -59,17 +59,17 @@ func TestRecoverPendingPublication_DoesNotReuseAnotherDirectoryLock(t *testing.T
 	recoveryCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 
-	err := atlasmigrate.WithMigrationDirectoryLock(
+	err := migrationwrite.WithMigrationDirectoryLock(
 		t.Context(),
 		recoveryDir,
 		0,
 		func(context.Context) error {
-			return atlasmigrate.WithMigrationDirectoryLock(
+			return migrationwrite.WithMigrationDirectoryLock(
 				t.Context(),
 				heldDir,
 				0,
 				func(heldCtx context.Context) error {
-					return atlasmigrate.RecoverPendingPublication(recoveryCtx, recoveryDir)
+					return migrationwrite.RecoverPendingPublication(recoveryCtx, recoveryDir)
 				},
 			)
 		},

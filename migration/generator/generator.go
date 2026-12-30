@@ -18,15 +18,15 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasmigrate"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/routineloss"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/unreadtables"
@@ -381,7 +381,7 @@ type MigrationPlan struct {
 	// Close, which is the same release point named explicitly; relying on
 	// os.Root's finalizer instead leaves the directory held for as long as the
 	// collector takes to get there.
-	dir *atlasmigrate.MigrationWriter
+	dir *migrationwrite.MigrationWriter
 	// plannedContents is what dir held when the plan was built, and nothing
 	// else. Identity lives in dir, which is a handle, rather than beside the
 	// contents as a detached fs.FileInfo the operating system is free to
@@ -591,7 +591,7 @@ func planSQLMigrationFiles(
 	dbSchema *catalog.Database,
 	version int64,
 	opts GenerateMigrationOptions,
-	qualifier atlasmigrate.Qualifier,
+	qualifier migrationwrite.Qualifier,
 ) ([]generatedMigrationSpec, error) {
 	specs, assessments, err := planMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, qualifier)
 	if err != nil || len(specs) == 0 {
@@ -647,10 +647,10 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
-	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	schemacompare.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
-	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
-	atlasschema.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	schemacompare.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
+	schemacompare.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	viewrename.Report(opts.Diagnostics, diff, conn.Info().Dialect)
 	routineloss.Report(opts.Diagnostics, diff, conn.Info().Dialect)
@@ -683,14 +683,14 @@ func warnUndescribedSchemas(
 	return nil
 }
 
-func migrationQualifier(opts GenerateMigrationOptions, info catalog.ServerInfo) (atlasmigrate.Qualifier, error) {
-	qualifier, err := atlasmigrate.ParseQualifier(opts.SchemaQualifier)
+func migrationQualifier(opts GenerateMigrationOptions, info catalog.ServerInfo) (migrationwrite.Qualifier, error) {
+	qualifier, err := migrationwrite.ParseQualifier(opts.SchemaQualifier)
 	if err != nil {
-		return atlasmigrate.Qualifier{}, err
+		return migrationwrite.Qualifier{}, err
 	}
 	qualifier = qualifier.WithErrorLabel("--qualifier")
 	if err := qualifier.ValidateScope(info.Dialect, opts.Schemas); err != nil {
-		return atlasmigrate.Qualifier{}, err
+		return migrationwrite.Qualifier{}, err
 	}
 	return qualifier, nil
 }

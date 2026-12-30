@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/safety"
 )
 
@@ -41,7 +41,7 @@ func TestPlanGeneratedMigrationSpecs_SkipDropTable(t *testing.T) {
 		100,
 		"drop_legacy",
 		DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropTable}},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -87,7 +87,7 @@ func TestPlanGeneratedMigrationSpecs_SkipDropTableAlsoFiltersDown(t *testing.T) 
 		100,
 		"drop_legacy",
 		DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropTable}},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -136,7 +136,7 @@ func TestPlanGeneratedMigrationSpecs_SkipDropIndexKeepsRedefinition(t *testing.T
 		// concurrent_index policy is OFF; only skip: [drop_index] is set, proving
 		// the heuristic alone reaches the buggy path.
 		DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropIndex}},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -170,7 +170,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexPolicyForcesConcurrent(t *te
 		100,
 		"add_index",
 		DiffPolicy{ConcurrentIndex: true},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)

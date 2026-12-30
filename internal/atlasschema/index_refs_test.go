@@ -7,7 +7,7 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 func TestApplyDiffPolicy_PreservesSameNamedIndexOnKeptTable(t *testing.T) {
@@ -18,7 +18,7 @@ func TestApplyDiffPolicy_PreservesSameNamedIndexOnKeptTable(t *testing.T) {
 		{Name: "idx_shared", TableName: "orders"},
 	})
 
-	got, _ := atlasschema.ApplyDiffPolicy(diff, skipping(planext.DropTable), "")
+	got, _ := schemacompare.ApplyDiffPolicy(diff, skipping(planext.DropTable), "")
 
 	c.Assert(got.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_shared", TableName: "orders"},

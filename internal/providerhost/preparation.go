@@ -58,16 +58,16 @@ func (t *target) prepareOwnedTables(ctx context.Context, request schemapreparati
 		if err != nil {
 			return schemapreparation.Result{}, err
 		}
-		if t.offers(provider.IndexMethodsFeature) {
+		if t.negotiated(provider.IndexMethodsFeature) {
 			table.IndexMethods = preparedIndexMethods(output.GetIndexes())
 		}
-		if t.offers(provider.IndexNullsOrderFeature) {
+		if t.negotiated(provider.IndexNullsOrderFeature) {
 			table.IndexNulls = preparedIndexNulls(output.GetIndexes())
 		}
-		if t.offers(provider.IndexPredicatesFeature) {
+		if t.negotiated(provider.IndexPredicatesFeature) {
 			table.IndexConditions = preparedIndexConditions(output.GetIndexes())
 		}
-		if t.offers(provider.IndexStorageParametersFeature) {
+		if t.negotiated(provider.IndexStorageParametersFeature) {
 			table.IndexStorageParameters = preparedIndexStorageParameters(output.GetIndexes())
 		}
 	}

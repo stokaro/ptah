@@ -28,19 +28,17 @@ func validateSourceLimitsEngine(description *protocol.Description, engine *proto
 
 func validateSourceLimits(description *protocol.Description, engine string, document *protocol.SourceDocument) error {
 	var kinds []string
-	for _, target := range description.GetEngines() {
-		if target.GetId() == engine {
-			switch document.GetFormat() {
-			case protocol.SourceDocument_GO_ANNOTATIONS:
-				kinds = target.GetGoHeaderKinds()
-			case protocol.SourceDocument_HCL:
-				if !slices.Contains(target.GetFeatures(), SourceLimitsFeature) {
-					return nil // The negotiated HCL contract has its own header validation.
-				}
-				kinds = target.GetHclSource().GetHeaderKinds()
-			default:
-				return nil
+	if target := engineByID(description, engine); target != nil {
+		switch document.GetFormat() {
+		case protocol.SourceDocument_GO_ANNOTATIONS:
+			kinds = target.GetGoHeaderKinds()
+		case protocol.SourceDocument_HCL:
+			if !slices.Contains(target.GetFeatures(), SourceLimitsFeature) {
+				return nil // The negotiated HCL contract has its own header validation.
 			}
+			kinds = target.GetHclSource().GetHeaderKinds()
+		default:
+			return nil
 		}
 	}
 	return validateHeaderLimits(kinds, document.GetLimits())
@@ -62,15 +60,7 @@ func validateHeaderLimits(kinds []string, limits []*protocol.SchemaCoverageLimit
 // A claimed header authorizes its owner to interpret coverage. The SDK checks
 // the vocabulary and inventory, not the semantics of opaque header names.
 func sourceLimitsAvailable(description *protocol.Description, engine string, document *protocol.SourceDocument) bool {
-	if len(document.GetLimits()) == 0 || !slices.Contains(description.GetFeatures(), SourceLimitsFeature) {
-		return false
-	}
-	for _, target := range description.GetEngines() {
-		if target.GetId() == engine {
-			return slices.Contains(target.GetFeatures(), SourceLimitsFeature)
-		}
-	}
-	return false
+	return len(document.GetLimits()) > 0 && EngineOffers(description, engine, SourceLimitsFeature)
 }
 
 // sourceCoverageRequiresLimits reports whether the knowledge of coverage

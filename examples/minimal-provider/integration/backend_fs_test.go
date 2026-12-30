@@ -217,3 +217,34 @@ func checkDuringExecute(parent context.Context, tutorial *backend.Provider, requ
 	}
 	return nil, errors.New("lock ownership was not confirmed during execution")
 }
+
+func TestInspectSQLitePrefix_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	tutorial := &backend.Provider{}
+	_, location := address(c)
+	session := open(c, tutorial, location)
+	create := createNotes("create")
+	create.Object.Name = "sqlitedata"
+	request := &protocol.ExecuteRequest{SessionId: session.GetId(), RequestId: "create", Units: render(c, tutorial, create)}
+	result, err := tutorial.Execute(c.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(provider.CheckExecuted(request, result), qt.IsNil)
+	tables := inspect(c, tutorial, session).GetTables()
+	c.Assert(tables, qt.HasLen, 1)
+	c.Assert(tables[0].GetIdentity().GetName(), qt.Equals, "sqlitedata")
+}
+
+func TestInspectSQLitePrefix_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	tutorial := &backend.Provider{}
+	path, location := address(c)
+	db, err := sql.Open("sqlite", path)
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(c.Context(), "CREATE VIEW sqliteview AS SELECT 1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Close(), qt.IsNil)
+	session := open(c, tutorial, location)
+	snapshot, err := tutorial.Inspect(c.Context(), &protocol.InspectRequest{SessionId: session.GetId()})
+	c.Assert(status.Code(err), qt.Equals, codes.FailedPrecondition)
+	c.Assert(snapshot, qt.IsNil)
+}

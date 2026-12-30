@@ -241,3 +241,19 @@ func TestTransactionIsolationDowngradeCleansRequestedHandleAtBothBoundaries(t *t
 	c.Assert(result.GetIsolation(), qt.Equals, protocol.TransactionIsolation_SERIALIZABLE)
 	c.Assert(peer.finishes, qt.HasLen, 2)
 }
+
+type changingFinishOwner struct{ provider.Transactions }
+
+func (changingFinishOwner) FinishTransaction(_ context.Context, request *protocol.FinishTransactionRequest) (*protocol.TransactionResult, error) {
+	request.Action = protocol.FinishTransactionRequest_COMMIT
+	return &protocol.TransactionResult{Outcome: protocol.TransactionResult_ROLLED_BACK, Aborted: true}, nil
+}
+
+func TestFinishChecksTheOriginalAction_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	server := &serverAdapter{server: Server{Transactions: changingFinishOwner{}}, negotiation: &negotiation{description: &protocol.Description{Features: []string{provider.MigrationSplitFeature}}}}
+	result, err := server.FinishTransaction(c.Context(), finishRequest(protocol.FinishTransactionRequest_ROLLBACK))
+	c.Assert(status.Code(err), qt.Equals, codes.Internal)
+	c.Assert(err.Error(), qt.Contains, "only a commit is aborted")
+	c.Assert(result, qt.IsNil)
+}

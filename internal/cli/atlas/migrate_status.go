@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/migrationwrite"
 )
 
 type atlasMigrateStatusOptions struct {
@@ -272,7 +273,7 @@ func runAtlasMigrateStatus(
 		AppliedRevisions: result.AppliedRevisions,
 		RevisionVersions: tokens.revisionVersions(),
 		Repeatables:      readsRepeatables,
-		StringOrder:      atlasmigrate.ReadsNativeAtlasDir(format),
+		StringOrder:      migrationwrite.ReadsNativeAtlasDir(format),
 	}
 	if formatOutput {
 		if err := atlasreport.WriteMigrateStatusFormat(cmd.OutOrStdout(), opts.format, reportOpts); err != nil {

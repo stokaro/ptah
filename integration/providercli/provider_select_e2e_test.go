@@ -4,8 +4,6 @@ package providercli_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,20 +18,14 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/lexerext"
 	"ptah.run/internal/providerconfig"
-	"ptah.run/internal/providerhost"
 	"ptah.run/internal/providerselect"
-	"ptah.run/internal/testutils"
 )
 
 // TestProviderSelectStart starts the independently built fixture provider
 // through the shared resolver and reads back what the started runtime holds.
 func TestProviderSelectStart(t *testing.T) {
 	c := qt.New(t)
-	binary := testutils.BuildFixtureProvider(c, "provider")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	spec := providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	spec := fixtureSpec(c, "provider")
 
 	choose := func(c *qt.C, f providerCLI) *providerselect.Choice {
 		c.Helper()
@@ -97,17 +89,6 @@ func lazySession(c *qt.C, f providerCLI) (*providerselect.Lazy, context.Context)
 func sqliteAddress(c *qt.C) string {
 	c.Helper()
 	return atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "builtin.db"))
-}
-
-// fixtureSpec builds one command of the fixture module and describes it as an
-// installation.
-func fixtureSpec(c *qt.C, command string) providerhost.Spec {
-	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, command)
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
 }
 
 func TestLazyScannerFollowsCommandCancellation(t *testing.T) {

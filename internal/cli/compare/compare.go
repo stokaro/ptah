@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/routineloss"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -251,11 +252,11 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	}
 	// Placed and read as `schema apply` places and reads them, so the
 	// comparison shows the plan apply computes; see
-	// [atlasschema.PlaceUnqualifiedNames] and [readscope.Qualified]. Apply
+	// [schemacompare.PlaceUnqualifiedNames] and [readscope.Qualified]. Apply
 	// refuses some of those plans before it runs them, such as a bare name
 	// whose plan drops a table of another schema with its rows; compare shows
 	// such a plan as a difference.
-	result, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), result)
+	result, err = schemacompare.PlaceUnqualifiedNames(conn.Info(), result)
 	if err != nil {
 		return err
 	}
@@ -665,8 +666,8 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 		fmt.Fprintln(errOut, strings.ToUpper(object.Target)+": "+object.Note())
 	}
 	atlasschema.ReportUnmanaged(errOut, diff)
-	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
-	atlasschema.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
+	schemacompare.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
+	schemacompare.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(errOut, diff.KeptTablesDeclared)
 	invalidindex.ReportReplaced(errOut, diff.InvalidIndexesReplaced)
 }

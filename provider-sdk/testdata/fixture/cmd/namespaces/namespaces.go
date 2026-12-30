@@ -449,7 +449,7 @@ func (p *namespaces) CleanDevDatabase(ctx context.Context, request *protocol.Cle
 // storage left out, and with no schema named every table and the schemas the
 // file holds.
 func devObjects(ctx context.Context, access backend.Access, scope []string) (tables, schemas []string, err error) {
-	rows, err := access.Querier.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'ptah_fixture_%' ORDER BY name")
+	rows, err := access.Querier.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND name NOT LIKE 'ptah_fixture_%' ORDER BY name")
 	if err != nil {
 		return nil, nil, err
 	}

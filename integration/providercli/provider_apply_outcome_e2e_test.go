@@ -3,9 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -374,11 +372,8 @@ func minimalProviderBuild(c *qt.C) (manifest string) {
 	build.Env = append(os.Environ(), "GOWORK=off")
 	output, err := build.CombinedOutput()
 	c.Assert(err, qt.IsNil, qt.Commentf("go build:\n%s", output))
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
 	content, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion, Providers: []providerconfig.Installation{{
-		Spec:    providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.com/ptah-tutorial-provider"},
+		Spec:    trustedExecutable(c, executable, "example.com/ptah-tutorial-provider"),
 		Engines: []providerconfig.Engine{{ID: "tutorial"}},
 	}}})
 	c.Assert(err, qt.IsNil)

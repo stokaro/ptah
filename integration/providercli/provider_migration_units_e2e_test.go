@@ -5,8 +5,6 @@ package providercli_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -24,7 +22,6 @@ import (
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -41,11 +38,8 @@ type unitsFixture struct{ binary, digest string }
 
 func buildUnitsFixture(c *qt.C) unitsFixture {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "migration-units")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return unitsFixture{binary: binary, digest: hex.EncodeToString(digest[:])}
+	spec := fixtureSpec(c, "migration-units")
+	return unitsFixture{binary: spec.Executable, digest: spec.SHA256}
 }
 
 func (u unitsFixture) spec(environment ...string) providerhost.Spec {

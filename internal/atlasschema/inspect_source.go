@@ -27,7 +27,9 @@ import (
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rolescope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
@@ -839,7 +841,7 @@ func readValidatedInspectDevSchema(
 		return nil, InspectOptions{}, fmt.Errorf("restore replayed objects: %w", err)
 	}
 	if opts.withoutRevision {
-		schema = atlassource.WithoutRevisionTable(schema, devConn.Info())
+		schema = schemastate.WithoutRevisionTable(schema, devConn.Info())
 	}
 	schema, err = prepareInspectSchema(ctx, schema, devConn.Info(), opts.inspect.PrepareSchema)
 	if err != nil {
@@ -877,7 +879,7 @@ func connectInspectSource(
 
 // renderInspectStartingPoint applies owner baseline selection before export.
 func renderInspectStartingPoint(ctx context.Context, current, declared *catalog.Database, info catalog.ServerInfo, baseline devclean.Baseline, opts InspectOptions) (InspectResult, error) {
-	filtered, err := baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(info), opts.Runtime.Selections())
+	filtered, err := baseline.WithoutStartingPoint(ctx, current, declared, schemacompare.DefaultSchemaOf(info), opts.Runtime.Selections())
 	if err != nil {
 		return InspectResult{}, err
 	}

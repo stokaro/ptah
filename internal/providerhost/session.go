@@ -95,7 +95,7 @@ func (t *target) sessionInfo(remote *protocol.Session) (catalog.ServerInfo, erro
 	// The comparison pairs a renamed index under index_rename, and only an
 	// engine that renames has a step to receive the pair with: without one,
 	// every renamed index would refuse the plan.
-	if flags[capability.IndexRename] && !t.offers(provider.IndexRenamesFeature) {
+	if flags[capability.IndexRename] && !t.negotiated(provider.IndexRenamesFeature) {
 		return catalog.ServerInfo{}, fmt.Errorf("%w: provider session capabilities: %s needs %s, which engine %s does not negotiate",
 			provider.ErrProtocol, capability.IndexRename, provider.IndexRenamesFeature, t.engine.GetId())
 	}
@@ -111,10 +111,10 @@ func (s *session) Info() catalog.ServerInfo { return s.info }
 
 // VulnerabilityScanState returns the engine's advertised server scan policy.
 func (s *session) VulnerabilityScanState() string {
-	if s.target.offers(provider.VulnerabilityScanFeature) {
+	if s.target.negotiated(provider.VulnerabilityScanFeature) {
 		return "supported"
 	}
-	if s.target.offers("security.vulnerability-scan-not-applicable") {
+	if s.target.negotiated("security.vulnerability-scan-not-applicable") {
 		return "not_applicable"
 	}
 	return "unassessed"
@@ -122,7 +122,7 @@ func (s *session) VulnerabilityScanState() string {
 
 // ServerAdvisorySnapshot returns the provider's negotiated reviewed source.
 func (s *session) ServerAdvisorySnapshot() []byte {
-	if !s.target.offers(provider.SecurityAdvisorySnapshotFeature) {
+	if !s.target.negotiated(provider.SecurityAdvisorySnapshotFeature) {
 		return nil
 	}
 	return slices.Clone(s.target.engine.GetAdvisorySnapshotJson())
@@ -143,7 +143,7 @@ func (s *session) OpenSession(ctx context.Context) (dbschema.NativeSession, erro
 // is confined by its provider's replay guard, which judges every statement
 // before the host runs it; an engine without one cannot be confined.
 func (s *session) RestrictUntrustedSQL(context.Context) error {
-	if !s.target.offers(provider.ReplayGuardFeature) {
+	if !s.target.negotiated(provider.ReplayGuardFeature) {
 		return unsupported("untrusted SQL isolation")
 	}
 	return nil

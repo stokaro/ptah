@@ -5,16 +5,13 @@ import (
 	"regexp"
 
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"ptah.run/internal/projectpolicy"
 )
 
 // MergeTreeDiffConfig holds the execution scope and mutation choices of a
 // labeled diff. Empty settings leave DDL local and avoid indexing old parts.
-type MergeTreeDiffConfig struct {
-	// Cluster is the cluster name or server macro to which DDL is distributed.
-	Cluster string
-	// MaterializeIndex asks the plan to build new skip indexes on existing parts.
-	MaterializeIndex ConfigBool
-}
+type MergeTreeDiffConfig = projectpolicy.MergeTreeDiffConfig
 
 func atlasDialectDiffPolicyStructures() map[string]atlasBlockStructure {
 	blocks := atlasDiffPolicyStructures()

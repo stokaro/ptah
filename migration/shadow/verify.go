@@ -14,10 +14,10 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -338,7 +338,7 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 	if err != nil {
 		return newVerificationError("configuration", "exclude_error", "apply exclude selectors", err)
 	}
-	inclusion, err := atlasschema.NewInclusion(opts.Runtime, opts.Include)
+	inclusion, err := schemacompare.NewInclusion(opts.Runtime, opts.Include)
 	if err != nil {
 		return newVerificationError("configuration", "include_error", "apply include selectors", err)
 	}
@@ -543,7 +543,7 @@ func assertSchemaMatches(
 	conn *dbschema.DatabaseConnection,
 	opts MigrationVerifyOptions,
 	exclusion atlasfilter.Exclusion,
-	inclusion atlasschema.Inclusion,
+	inclusion schemacompare.Inclusion,
 ) error {
 	// The count is the one the plan was made with.
 	planNaming := atlasfilter.NativeNaming(opts.TargetConnection.Info())

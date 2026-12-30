@@ -16,7 +16,7 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 const (
@@ -157,7 +157,7 @@ func TestLiveSelection_ApplyKeepsARequiredObjectOnBothSides(t *testing.T) {
 			c := qt.New(t)
 			current := &catalog.Database{Schemas: []catalog.Schema{{Name: "app"}}, FeatureObjects: must.Must(schemaext.NewObjects(test.current...))}
 			desired := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(test.desired...))}
-			selection := atlasschema.LiveSelection{Include: []string{"app.jobs[type=worker]"}}
+			selection := schemacompare.LiveSelection{Include: []string{"app.jobs[type=worker]"}}
 
 			gotCurrent, gotDesired, err := selection.Apply(c.Context(), workloadRuntime(), realmInfo, current, desired)
 

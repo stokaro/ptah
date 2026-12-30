@@ -14,6 +14,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/sqlitevirtual"
 )
 
@@ -21,7 +22,7 @@ import (
 // between a caller's diff policy and the SQLite virtual-table guard.
 //
 // The guard runs before the policy: [atlasschema.PlanApply] reaches it inside
-// schemadiff.CompareWithDatabase and only calls [atlasschema.ApplyDiffPolicy]
+// schemadiff.CompareWithDatabase and only calls [schemacompare.ApplyDiffPolicy]
 // on what comes back, and [atlasschema.Diff] calls it directly a few lines
 // above its own. So a project configured with `skip drop_table` was refused
 // for a `DROP TABLE` the policy had already deleted, and told to set
@@ -47,7 +48,7 @@ import (
 func TestSchemaSeamsCarryTheDropPolicyIntoTheVirtualTableGuard(t *testing.T) {
 	tests := []struct {
 		name         string
-		policy       atlasschema.DiffPolicy
+		policy       schemacompare.DiffPolicy
 		wantErr      bool
 		wantContains []string
 		wantChanges  bool
@@ -55,7 +56,7 @@ func TestSchemaSeamsCarryTheDropPolicyIntoTheVirtualTableGuard(t *testing.T) {
 		{
 			// The control: the drop IS planned, so the refusal stands.
 			name:    "a plan that would drop the virtual table is refused",
-			policy:  atlasschema.DiffPolicy{},
+			policy:  schemacompare.DiffPolicy{},
 			wantErr: true,
 			wantContains: []string{
 				`virtual table "docs" (module fts5)`,

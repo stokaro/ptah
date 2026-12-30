@@ -1,7 +1,6 @@
 package atlasmigrate
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -37,20 +36,21 @@ import (
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/devqualifier"
 	"ptah.run/internal/fsnapshot"
-	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
-	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
@@ -58,8 +58,6 @@ import (
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
-
-const lockFileName = ".ptah-migrate-diff.lock"
 
 type DiffOptions struct {
 	// AtlasEnv selects the SQL template branch when replaying the directory.
@@ -132,7 +130,7 @@ type DiffOptions struct {
 	// wait, and a lock another run holds is refused at once.
 	LockTimeout time.Duration
 	Policy      atlasschema.DiffPolicy
-	Qualifier   Qualifier
+	Qualifier   migrationwrite.Qualifier
 	DryRun      bool
 	// PreviewFiles composes the names and contents of artifacts in a dry run.
 	PreviewFiles bool
@@ -195,7 +193,7 @@ type DiffOptions struct {
 	// VerifyDir re-checks the replay directory's integrity file against its
 	// stable snapshot, after the publication-directory lock is held and before
 	// anything is planned. When ReplaySource is nil, that is the same directory
-	// as Dir. Leave VerifyDir nil for [verifyDirSum], which accepts a directory
+	// as Dir. Leave VerifyDir nil for [migrationwrite.VerifyDirSum], which accepts a directory
 	// carrying no atlas.sum at all.
 	//
 	// The caller supplies it so that ONE definition of "is this directory
@@ -278,24 +276,6 @@ type BidirectionalPart struct {
 	Plan       BidirectionalPlan
 }
 
-type DiffResult struct {
-	Synced bool
-	// NotPlanned counts the differences the run left as they are, each named in
-	// a warning, where it had nothing else to write. Synced is false then.
-	NotPlanned int
-	SQL        string
-	// PreviewFiles holds would-be artifacts for a structured dry run.
-	PreviewFiles []PublicationArtifact
-	// MigrationPaths lists every file written by this diff run, in apply order.
-	// A plan that mixes transactional statements with concurrent index builds is
-	// split into two files (see BuildMigrationFileContents), and a foreign layout
-	// that carries its transaction mode beside the migration rather than inside
-	// it contributes that file too -- Flyway's `<migration>.sql.conf` is the one
-	// such sidecar today.
-	MigrationPaths []string
-	SumPath        string
-}
-
 // devSchemaReader reads the replayed dev database at an ALREADY RESOLVED read
 // scope. The names come from [schemascope.ComparisonReadNames] at the call site, not
 // from here, so this verb reads the same schemas `schema diff` and `schema apply` read
@@ -335,7 +315,7 @@ func GenerateDiff(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	opts DiffOptions,
-) (DiffResult, error) {
+) (migrationwrite.DiffResult, error) {
 	return generateDiff(ctx, conn, opts, diffRuntime{
 		readDevSchema:        readReplayedSchema,
 		withReplayedSnapshot: migrationreplay.WithReplayedSnapshotLocked,
@@ -347,14 +327,14 @@ func generateDiff(
 	conn *dbschema.DatabaseConnection,
 	opts DiffOptions,
 	runtime diffRuntime,
-) (result DiffResult, err error) {
+) (result migrationwrite.DiffResult, err error) {
 	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	// The replayed directory is read with the schema of every object when the
 	// dev URL is realm-scoped, so the file names it; see [readscope.Qualified].
 	ctx = readscope.Qualified(ctx)
 	prepared, err := prepareDiff(ctx, conn, opts)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	opts = prepared.opts
 	schemas := prepared.schemas
@@ -362,19 +342,19 @@ func generateDiff(
 	exclusion := prepared.exclusion
 	ctx = prepared.inclusion.ReadContext(exclusion.ReadContext(ctx))
 
-	if err := ensureMigrationDirParent(opts.Root, opts.Dir); err != nil {
-		return DiffResult{}, err
+	if err := migrationwrite.EnsureMigrationDirParent(opts.Root, opts.Dir); err != nil {
+		return migrationwrite.DiffResult{}, err
 	}
-	dirLock, err := acquireDirLock(ctx, opts.Dir, opts.LockTimeout)
+	lock, err := migrationwrite.AcquireDirLock(ctx, opts.Dir, opts.LockTimeout)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	defer func() {
-		err = errors.Join(err, dirLock.release())
+		err = errors.Join(err, lock.Release())
 	}()
 	devLock, err := acquireDevDatabaseLock(ctx, conn, opts.LockTimeout)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	defer func() {
 		err = errors.Join(err, devLock.release())
@@ -388,7 +368,7 @@ func generateDiff(
 	}()
 	desiredState, shared, err := resolveDesiredState(ctx, conn, opts)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	// From here on the migration directory is a rooted capability, not a
 	// pathname. Everything that reads or writes it -- the capture, the checksum
@@ -397,7 +377,7 @@ func generateDiff(
 	// point cannot redirect the transaction (stokaro/ptah#1118).
 	openedDir, err := openVerifiedMigrationDir(opts)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	defer func() {
 		err = errors.Join(err, openedDir.writer.Close())
@@ -415,7 +395,7 @@ func generateDiff(
 	schemas = shared.requested(schemas)
 	desiredState.Schema, err = schemaprep.PrepareTableReferences(desiredState.Schema, tablelookup.ConnectionScopeOf(info).In(desiredNaming.DefaultSchema))
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	// The directory is replayed as native Atlas in every case, but a foreign
 	// layout is CONVERTED into that shape first rather than parsed as if it
@@ -424,7 +404,7 @@ func generateDiff(
 	// diffs against is the state those verbs report.
 	replaySource, err := validatedDiffReplaySource(openedDir.snapshots.replay, opts)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	selection := comparisonSelection{
 		exclusion: exclusion, inclusion: prepared.inclusion, info: info,
@@ -432,7 +412,7 @@ func generateDiff(
 	}
 	desired, err := selection.filterDesired(ctx, desiredState.Schema, opts.Runtime.Selections(), schemas)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	planned, err := replayedDiffPlanner{
 		conn:      conn,
@@ -450,58 +430,58 @@ func generateDiff(
 		sourceNames: desiredState.NamesThere,
 	}.planWithDevCheckSpellings(ctx)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	if planned.synced {
-		return DiffResult{Synced: true}, nil
+		return migrationwrite.DiffResult{Synced: true}, nil
 	}
 	if planned.notPlanned > 0 {
-		return DiffResult{NotPlanned: planned.notPlanned}, nil
+		return migrationwrite.DiffResult{NotPlanned: planned.notPlanned}, nil
 	}
 	contents := planned.contents
-	if err := verifyMigrationDirUnchanged(openedDir.writer, openedDir.snapshots.publication); err != nil {
-		return DiffResult{}, err
+	if err := migrationwrite.VerifyMigrationDirUnchanged(openedDir.writer, openedDir.snapshots.publication); err != nil {
+		return migrationwrite.DiffResult{}, err
 	}
 	if opts.DryRun {
 		return previewDiffArtifacts(opts, openedDir.snapshots.publication, contents)
 	}
 	if opts.VerifyName != nil {
 		if err := opts.VerifyName(opts.Name); err != nil {
-			return DiffResult{}, err
+			return migrationwrite.DiffResult{}, err
 		}
 	}
-	return writeDiffArtifacts(
+	return migrationwrite.WriteDiffArtifacts(
 		ctx,
 		openedDir.writer,
 		opts.Name,
 		contents,
 		openedDir.snapshots.publication,
 		opts.PreparePublication,
-		diffWriteLayout{format: opts.dirFormat()},
+		migrationwrite.Layout{Format: opts.dirFormat()},
 	)
 }
 
-func previewDiffArtifacts(opts DiffOptions, publication fsnapshot.Snapshot, contents []MigrationFileContent) (DiffResult, error) {
-	result := DiffResult{SQL: joinFileContentSQL(contents)}
+func previewDiffArtifacts(opts DiffOptions, publication fsnapshot.Snapshot, contents []migrationwrite.MigrationFileContent) (migrationwrite.DiffResult, error) {
+	result := migrationwrite.DiffResult{SQL: joinFileContentSQL(contents)}
 	if !opts.PreviewFiles {
 		return result, nil
 	}
 	if opts.VerifyName != nil {
 		if err := opts.VerifyName(opts.Name); err != nil {
-			return DiffResult{}, err
+			return migrationwrite.DiffResult{}, err
 		}
 	}
-	layout := diffWriteLayout{format: opts.dirFormat()}
-	versions, err := layout.nextVersions(publication, len(contents))
+	layout := migrationwrite.Layout{Format: opts.dirFormat()}
+	versions, err := layout.NextVersions(publication, len(contents))
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
-	result.PreviewFiles, err = composeMigrationArtifacts(layout.dirFormat(), opts.Name, versions, contents)
+	result.PreviewFiles, err = migrationwrite.ComposeMigrationArtifacts(opts.dirFormat(), opts.Name, versions, contents)
 	if err != nil {
-		return DiffResult{}, err
+		return migrationwrite.DiffResult{}, err
 	}
 	return result, nil
 }
@@ -544,7 +524,7 @@ func (o DiffOptions) dirFormat() atlasmigrateimport.Format {
 // stokaro/ptah#973 forbids.
 func diffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, error) {
 	format := opts.dirFormat()
-	if ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return snapshot, RefuseForeignRollbacks(snapshot, nil, format)
 	}
 	loaded, err := atlasmigrateimport.LoadFS(snapshot, opts.Dir, format)
@@ -560,7 +540,7 @@ func diffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, err
 // from the same handle deliberately: verifying one filesystem object and
 // planning against another is the defect this ordering closes.
 type openedMigrationDir struct {
-	writer    *migrationWriterDir
+	writer    *migrationwrite.WriterDir
 	snapshots migrationDirSnapshots
 }
 
@@ -570,7 +550,7 @@ type migrationDirSnapshots struct {
 }
 
 func openVerifiedMigrationDir(opts DiffOptions) (openedMigrationDir, error) {
-	writer, err := createMigrationWriterDir(opts.Root, opts.Dir)
+	writer, err := migrationwrite.CreateMigrationWriterDir(opts.Root, opts.Dir)
 	if err != nil {
 		return openedMigrationDir{}, err
 	}
@@ -582,10 +562,10 @@ func openVerifiedMigrationDir(opts DiffOptions) (openedMigrationDir, error) {
 }
 
 func captureVerifiedMigrationDir(
-	w *migrationWriterDir,
+	w *migrationwrite.WriterDir,
 	opts DiffOptions,
 ) (migrationDirSnapshots, error) {
-	if err := recoverPendingPublication(w); err != nil {
+	if err := migrationwrite.RecoverBoundPublication(w); err != nil {
 		return migrationDirSnapshots{}, fmt.Errorf(
 			"recover migration artifact publication: %w",
 			err,
@@ -648,7 +628,7 @@ func prepareDiff(
 	if err != nil {
 		return preparedDiff{}, err
 	}
-	inclusion, err := atlasschema.NewInclusion(opts.Runtime, opts.Include)
+	inclusion, err := schemacompare.NewInclusion(opts.Runtime, opts.Include)
 	if err != nil {
 		if opts.IncludeSource != "" {
 			return preparedDiff{}, fmt.Errorf("invalid %s: %w", opts.IncludeSource, err)
@@ -697,7 +677,7 @@ func resolveDesiredState(
 		CurrentSchema:        atlasschema.OneCurrentSchema(conn.Info()),
 		CurrentServer:        new(conn.Info()),
 		CurrentPath: func(ctx context.Context) ([]string, error) {
-			return atlassource.SearchedPath(ctx, conn)
+			return schemastate.SearchedPath(ctx, conn)
 		},
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
@@ -722,7 +702,7 @@ func resolveDesiredState(
 	// The directory replays on the dev database as it is: a whole server on a
 	// dev server and one database on a dev database. A --to database of the
 	// other scope would be compared with the replay as if the scopes were one.
-	if err := atlasschema.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
+	if err := schemacompare.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
 		return atlassource.State{}, sharedSchema{}, err
 	}
 	// The replay records its history in a table the replayed state leaves out,
@@ -757,7 +737,7 @@ func planDiffFileContents(
 	info catalog.ServerInfo,
 	format string,
 	opts DiffOptions,
-) ([]MigrationFileContent, error) {
+) ([]migrationwrite.MigrationFileContent, error) {
 	// info describes the dev database's session, and the file runs later, on
 	// a session nobody knows yet, so it is planned and written for the default
 	// sql_mode; see [backslashmode.ForLater].
@@ -826,8 +806,8 @@ func planDiffFileContents(
 	if len(parts) == 0 {
 		parts = []BidirectionalPart{{Plan: planned}}
 	}
-	fileFormat := FileFormat{Template: format, Foreign: !ReadsNativeAtlasDir(opts.dirFormat())}
-	var contents []MigrationFileContent
+	fileFormat := migrationwrite.FileFormat{Template: format, Foreign: !migrationwrite.ReadsNativeAtlasDir(opts.dirFormat())}
+	var contents []migrationwrite.MigrationFileContent
 	for _, part := range parts {
 		rendered, err := renderBidirectionalPart(ctx, part, desired, current, info, fileFormat, opts)
 		if err != nil {
@@ -835,7 +815,7 @@ func planDiffFileContents(
 		}
 		contents = append(contents, rendered...)
 	}
-	if err := validateMigrationFileContentsTransactionModes(opts.dirFormat(), contents); err != nil {
+	if err := migrationwrite.ValidateMigrationFileContentsTransactionModes(opts.dirFormat(), contents); err != nil {
 		return nil, err
 	}
 	return contents, nil
@@ -847,14 +827,14 @@ func renderBidirectionalPart(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 	info catalog.ServerInfo,
-	format FileFormat,
+	format migrationwrite.FileFormat,
 	opts DiffOptions,
-) ([]MigrationFileContent, error) {
+) ([]migrationwrite.MigrationFileContent, error) {
 	planned := part.Plan
 	if err := opts.Qualifier.ApplyToPlan(info.Dialect, desired, planned.ForwardNodes); err != nil {
 		return nil, err
 	}
-	contents, err := BuildMigrationFileContents(ctx, opts.Runtime, info.Dialect, info.Capabilities, format, planned.ForwardNodes)
+	contents, err := migrationwrite.BuildMigrationFileContents(ctx, opts.Runtime, info.Dialect, info.Capabilities, format, planned.ForwardNodes)
 	if err != nil {
 		return nil, err
 	}
@@ -862,7 +842,7 @@ func renderBidirectionalPart(
 		contents[i].NameSuffix = part.NameSuffix + contents[i].NameSuffix
 	}
 	if opts.dirFormat() == atlasmigrateimport.FormatGolangMigrate {
-		contents, err = splitNoTransactionStatements(contents, info.Dialect, format)
+		contents, err = migrationwrite.SplitNoTransactionStatements(contents, info.Dialect, format)
 		if err != nil {
 			return nil, err
 		}
@@ -880,11 +860,11 @@ func renderBidirectionalPart(
 	if err := opts.Qualifier.ApplyToPlan(info.Dialect, priorSchema, planned.ReverseNodes); err != nil {
 		return nil, err
 	}
-	reverse, err := renderMigrationStatements(ctx, opts.Runtime, info.Dialect, info.Capabilities, planned.ReverseNodes, reverseChange(info.Dialect, planned.ForwardNodes, planned.ReverseNodes))
+	reverse, err := migrationwrite.RenderMigrationStatements(ctx, opts.Runtime, info.Dialect, info.Capabilities, planned.ReverseNodes, migrationwrite.ReverseChange(info.Dialect, planned.ForwardNodes, planned.ReverseNodes))
 	if err != nil {
 		return nil, fmt.Errorf("generate rollback SQL: %w", err)
 	}
-	down, err := renderMigrationDiffSQL(info.Dialect, reverse, format)
+	down, err := migrationwrite.RenderMigrationDiffSQL(info.Dialect, reverse, format)
 	if err != nil {
 		return nil, err
 	}
@@ -894,7 +874,7 @@ func renderBidirectionalPart(
 	return contents, nil
 }
 
-func joinFileContentSQL(contents []MigrationFileContent) string {
+func joinFileContentSQL(contents []migrationwrite.MigrationFileContent) string {
 	sqls := make([]string, 0, len(contents))
 	for _, content := range contents {
 		sqls = append(sqls, content.SQL)
@@ -941,7 +921,7 @@ func readNamesTheDevDatabase(dialect string) bool {
 // new migration file on every run: two runs, two files, and applying the
 // directory failed at SQLSTATE 42P07. Measured on PostgreSQL 17.10
 // (stokaro/ptah#1276).
-// policy is what [atlasschema.ApplyDiffPolicy] will do to the answer once this
+// policy is what [schemacompare.ApplyDiffPolicy] will do to the answer once this
 // returns. The comparison needs it because the SQLite virtual-table guard runs
 // inside it and refuses on the statements it predicts: a migration directory
 // that creates an fts5 index has no way to be declared by --to, so the drop
@@ -997,7 +977,7 @@ func compareReplayedState(
 	// replay are its environment, not something the directory built; see
 	// [devclean.Baseline.WithoutEnvironment].
 	replayed = baseline.WithoutEnvironment(replayed, devclean.DeclaredEnvironment(desired))
-	desired, err = atlasschema.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
+	desired, err = schemacompare.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
 	if err != nil {
 		return replayedComparison{}, err
 	}
@@ -1035,7 +1015,7 @@ func compareReplayedState(
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
 	// A database the diff policy keeps has no drop for the selection to block.
-	kept, _ := atlasschema.ApplyDiffPolicy(diff, policy, replayConn.Info().Dialect)
+	kept, _ := schemacompare.ApplyDiffPolicy(diff, policy, replayConn.Info().Dialect)
 	if err := schemaremoval.RefuseBlocked(kept); err != nil {
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
@@ -1119,7 +1099,7 @@ func (s comparisonSelection) desiredAgainst(
 	if err != nil {
 		return nil, err
 	}
-	return atlasschema.PlaceUnqualifiedNames(replayConn.Info(), selected)
+	return schemacompare.PlaceUnqualifiedNames(replayConn.Info(), selected)
 }
 
 // filterDesired scopes the desired state to schemas and leaves out what the
@@ -1156,85 +1136,14 @@ func readReplayedSchema(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("read dev database schema: %w", err)
 	}
-	return atlassource.WithoutRevisionTable(current, conn.Info()), nil
-}
-
-func renderMigrationDiffSQL(dialect string, statements []Statement, format FileFormat) (string, error) {
-	changes := make([]atlasreport.SchemaChange, 0, len(statements))
-	explaining := make([]int, 0, len(statements))
-	for _, statement := range statements {
-		changes = append(changes, atlasreport.SchemaChange{Cmd: endCommentLine(statement.SQL), Comment: statement.Change})
-		explaining = append(explaining, statement.ExplainingLines)
-	}
-	report := atlasreport.NewSchemaDiff(atlasreport.SchemaDiffOptions{
-		Dialect:           dialect,
-		Changes:           changes,
-		ExplainingLines:   explaining,
-		CommentsAsWritten: format.Foreign,
-		ForeignLayout:     format.Foreign,
-	})
-	var out bytes.Buffer
-	if err := atlasreport.WriteMigrateDiff(&out, format.Template, report); err != nil {
-		return "", err
-	}
-	return out.String(), nil
-}
-
-// endCommentLine is statement with a line break after it when it is only
-// comments, such as a planner's note, or ends in a line comment, such as a view
-// body written with a comment before its semicolon. A template that writes the
-// statements on one line, such as `{{ range .Changes }}{{ .Cmd }}; {{ end }}`,
-// would otherwise put the semicolon and the next statement inside the comment,
-// where the server never runs them.
-func endCommentLine(statement string) string {
-	if strings.HasSuffix(statement, "\n") {
-		return statement
-	}
-	if sqlscript.CommentOnly(statement) || sqlscript.EndsInLineComment(statement) {
-		return statement + "\n"
-	}
-	return statement
+	return schemastate.WithoutRevisionTable(current, conn.Info()), nil
 }
 
 // verifyDir returns the integrity predicate this run re-checks the locked
-// snapshot with: the caller's when it supplied one, otherwise [verifyDirSum].
+// snapshot with: the caller's when it supplied one, otherwise [migrationwrite.VerifyDirSum].
 func (o DiffOptions) verifyDir(fsys fs.FS) error {
 	if o.VerifyDir != nil {
 		return o.VerifyDir(fsys)
 	}
-	return verifyDirSum(fsys)
-}
-
-// verifyDirSum is the default recheck. It deliberately accepts a directory
-// carrying no atlas.sum, because diffing into a directory that does not have
-// one yet is how the first migration is created; a caller that needs the
-// stricter rule -- an unhashed directory that already holds migrations is a
-// checksum error -- supplies it through [DiffOptions.VerifyDir].
-func verifyDirSum(fsys fs.FS) error {
-	result, err := migratesum.VerifyWithFormat(fsys, migrationfile.DirFormatAtlas)
-	if errors.Is(err, migratesum.ErrSumFileMissing) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("migration directory checksum verification failed: %w", err)
-	}
-	if !result.OK() {
-		return fmt.Errorf("migration directory checksum verification failed:\n%s", result.Describe())
-	}
-	return nil
-}
-
-func verifyMigrationDirUnchanged(w *migrationWriterDir, expected fsnapshot.Snapshot) error {
-	fsys, err := w.FS()
-	if err != nil {
-		return err
-	}
-	current, err := migrationsnapshot.CaptureStable(fsys)
-	if err != nil {
-		return fmt.Errorf("recapture migration directory: %w", err)
-	}
-	if !expected.Equal(current) {
-		return errors.New("migration directory changed during migrate diff planning")
-	}
-	return nil
+	return migrationwrite.VerifyDirSum(fsys)
 }

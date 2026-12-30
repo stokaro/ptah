@@ -134,7 +134,7 @@ func (s *serverAdapter) FinishTransaction(ctx context.Context, request *protocol
 	if err := validateFinishRequest(request); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	result, err := s.server.Transactions.FinishTransaction(s.owner(ctx), request)
+	result, err := s.server.Transactions.FinishTransaction(s.owner(ctx), proto.CloneOf(request))
 	if err != nil {
 		return nil, err
 	}

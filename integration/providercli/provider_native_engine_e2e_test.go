@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/url"
@@ -18,7 +16,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/providerconfig"
-	"ptah.run/internal/providerhost"
 	"ptah.run/internal/testutils"
 )
 
@@ -72,13 +69,10 @@ var docfixShapes = []struct {
 func newDocfixCLI(c *qt.C, environment ...string) docfixCLI {
 	c.Helper()
 	binary := testutils.BuildFixtureProvider(c, "docfix")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
 	dir := c.TempDir()
 	f := docfixCLI{dir: dir, manifestPath: filepath.Join(dir, "providers.json"), pidPath: filepath.Join(dir, "provider.pid"), storePath: filepath.Join(dir, "store.json")}
-	spec := providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.com/docfix",
-		Environment: append([]string{"PTAH_FIXTURE_PID_FILE=" + f.pidPath}, environment...)}
+	spec := trustedExecutable(c, binary, "example.com/docfix")
+	spec.Environment = append([]string{"PTAH_FIXTURE_PID_FILE=" + f.pidPath}, environment...)
 	manifest, err := json.Marshal(providerconfig.Configuration{FormatVersion: providerconfig.FormatVersion,
 		Providers: []providerconfig.Installation{{Spec: spec, Engines: []providerconfig.Engine{{ID: "docfix"}}}}})
 	c.Assert(err, qt.IsNil)
@@ -125,11 +119,7 @@ func (f docfixCLI) success(c *qt.C, args ...string) string {
 
 func (f docfixCLI) assertStopped(c *qt.C) {
 	c.Helper()
-	data, err := os.ReadFile(f.pidPath)
-	c.Assert(err, qt.IsNil)
-	pid, err := strconv.Atoi(string(data))
-	c.Assert(err, qt.IsNil)
-	c.Assert(awaitProviderCLI(c.Context(), func() bool { return !testutils.ProcessRunning(pid) }), qt.IsNil)
+	assertProcessStopped(c, f.pidPath)
 }
 
 // apply applies the schema to the store. A change of a collection runs

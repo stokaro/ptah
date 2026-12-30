@@ -140,14 +140,28 @@ func TestMetadataClientNeverReplaysUncertainMutation(t *testing.T) {
 	c.Assert(owner.writes, qt.Equals, 3)
 }
 func TestMetadataClientClosesInvalidPageWithoutRetry(t *testing.T) {
-	c := qt.New(t)
-	owner := &metadataService{badPage: true}
-	client := metadataClient(owner)
-	result, err := client.ReadMetadataPage(c.Context(), &protocol.ReadMetadataPageRequest{Reader: readRequest(), MaxRecords: 1})
-	c.Assert(result, qt.IsNil)
-	c.Assert(err, qt.ErrorIs, provider.ErrOutcomeUnknown)
-	c.Assert(owner.pages, qt.Equals, 1)
-	c.Assert(owner.closes, qt.Equals, 1)
+	for _, test := range []struct {
+		name    string
+		bad     bool
+		failure error
+	}{
+		{"malformed page", true, nil},
+		{"lost reply", false, status.Error(codes.Unavailable, "lost")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			owner := &metadataService{badPage: test.bad, failure: test.failure}
+			client := metadataClient(owner)
+			result, err := client.ReadMetadataPage(c.Context(), &protocol.ReadMetadataPageRequest{Reader: readRequest(), MaxRecords: 1})
+			c.Assert(result, qt.IsNil)
+			c.Assert(err, qt.ErrorIs, provider.ErrOutcomeUnknown)
+			c.Assert(owner.pages, qt.Equals, 1)
+			c.Assert(owner.closes, qt.Equals, 1)
+			c.Assert(owner.cleanupBounded, qt.IsTrue)
+			c.Assert(owner.cleanupCanceled, qt.IsFalse)
+		})
+	}
+
 }
 func TestMetadataServerCleansMalformedOpenReceipt(t *testing.T) {
 	c := qt.New(t)

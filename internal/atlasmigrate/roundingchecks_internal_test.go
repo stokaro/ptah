@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 )
@@ -38,16 +39,16 @@ const (
 )
 
 // roundingFiles is a file for each statement.
-func roundingFiles(statements ...string) []MigrationFileContent {
-	contents := make([]MigrationFileContent, len(statements))
+func roundingFiles(statements ...string) []migrationwrite.MigrationFileContent {
+	contents := make([]migrationwrite.MigrationFileContent, len(statements))
 	for i, statement := range statements {
-		contents[i] = MigrationFileContent{SQL: statement, Statements: []Statement{{SQL: strings.TrimPrefix(statement, AtlasTxModeNoneDirective+"\n\n")}}}
+		contents[i] = migrationwrite.MigrationFileContent{SQL: statement, Statements: []migrationwrite.Statement{{SQL: strings.TrimPrefix(statement, migrationwrite.AtlasTxModeNoneDirective+"\n\n")}}}
 	}
 	return contents
 }
 
 // sqlOf is the SQL of each file.
-func sqlOf(contents []MigrationFileContent) []string {
+func sqlOf(contents []migrationwrite.MigrationFileContent) []string {
 	sql := make([]string, len(contents))
 	for i, content := range contents {
 		sql[i] = content.SQL
@@ -63,7 +64,7 @@ func sqlOf(contents []MigrationFileContent) []string {
 func TestWriteRoundingChecks_HeadsTheFileThatConvertsTheColumn(t *testing.T) {
 	tests := []struct {
 		name     string
-		contents []MigrationFileContent
+		contents []migrationwrite.MigrationFileContent
 		want     []string
 	}{
 		{name: "one file", contents: roundingFiles(roundingAlter), want: []string{"{check}" + roundingAlter}},
@@ -74,8 +75,8 @@ func TestWriteRoundingChecks_HeadsTheFileThatConvertsTheColumn(t *testing.T) {
 		},
 		{
 			name:     "a file that opens with txmode none",
-			contents: roundingFiles(AtlasTxModeNoneDirective + "\n\n" + roundingAlter),
-			want:     []string{AtlasTxModeNoneDirective + "\n\n{check}" + roundingAlter},
+			contents: roundingFiles(migrationwrite.AtlasTxModeNoneDirective + "\n\n" + roundingAlter),
+			want:     []string{migrationwrite.AtlasTxModeNoneDirective + "\n\n{check}" + roundingAlter},
 		},
 		{
 			name:     "no statement converts the column",

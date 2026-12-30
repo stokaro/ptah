@@ -10,9 +10,9 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/migrate"
+	"ptah.run/internal/schemacompare"
 )
 
 // generateDialectDiff runs `migrations generate` for env "e" of an atlas.hcl
@@ -88,6 +88,6 @@ func TestMigrateGenerateDialectDiffBlock_FailurePath(t *testing.T) {
 
 	_, files, err := generateDialectDiff(c, "diff \"postgres\" {\n  skip {\n    drop_table = true\n  }\n}\n")
 
-	c.Assert(err, qt.ErrorIs, atlasschema.ErrDiffPolicyForAnotherDialect)
+	c.Assert(err, qt.ErrorIs, schemacompare.ErrDiffPolicyForAnotherDialect)
 	c.Assert(files, qt.HasLen, 0)
 }

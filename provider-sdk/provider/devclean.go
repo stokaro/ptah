@@ -86,14 +86,19 @@ func ValidateDevObjectsReply(request *protocol.ListDevObjectsRequest, result *pr
 // validateDevObjectList checks each object's identity and refusal text, and
 // that no object is listed twice.
 func validateDevObjectList(objects []*protocol.DevObject) error {
-	for i, object := range objects {
+	// Dev objects also compare display names and unknown wire fields.
+	// Keep proto.Equal for references in the same bucket.
+	seen := make(map[[2]string][]*protocol.Reference, len(objects))
+	for _, object := range objects {
 		ref := object.GetObject()
 		if ref == nil || ref.GetName() == "" || ref.GetKind() == "" {
 			return fmt.Errorf("%w: dev object needs a kind and a name", ErrProtocol)
 		}
-		if slices.ContainsFunc(objects[:i], func(seen *protocol.DevObject) bool { return proto.Equal(seen.GetObject(), ref) }) {
+		key := [2]string{subjectKey("", ref), ref.GetDisplayName()}
+		if slices.ContainsFunc(seen[key], func(previous *protocol.Reference) bool { return proto.Equal(previous, ref) }) {
 			return fmt.Errorf("%w: dev object is listed twice", ErrProtocol)
 		}
+		seen[key] = append(seen[key], ref)
 		if object.GetRefusal() != "" && !diagnosticLine(object.GetRefusal()) {
 			return fmt.Errorf("%w: dev object refusal is not one line of text", ErrProtocol)
 		}

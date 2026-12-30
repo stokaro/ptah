@@ -28,7 +28,7 @@ type EmbeddingStore struct {
 // embeddingStore returns the store of the target's engine, or refuses an
 // engine whose provider does not serve one to this host.
 func (t *target) embeddingStore() (EmbeddingStore, error) {
-	if !t.offers(provider.EmbeddingStoreFeature) {
+	if !t.negotiated(provider.EmbeddingStoreFeature) {
 		return EmbeddingStore{}, fmt.Errorf("%w: the %s provider keeps no embedding store for engine %q (%s)",
 			ptaherr.ErrUnsupportedFeature, t.host.description.GetProviderId(), t.engine.GetId(), provider.EmbeddingStoreFeature)
 	}

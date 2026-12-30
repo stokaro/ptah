@@ -19,13 +19,13 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasreport"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
 )
 
@@ -365,7 +365,7 @@ func narrowAtlasSchemaCleanPlan(
 		Exclude:               opts.exclude,
 		ExcludeSources:        opts.excludeSources,
 		DefaultSchema:         conn.Info().Schema,
-		RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
+		RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.runtime.Selections(),
 		NameFolding:           conn.Info().NameFolding,
 	}, conn.Info().Dialect)

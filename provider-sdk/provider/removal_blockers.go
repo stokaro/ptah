@@ -2,7 +2,6 @@ package provider
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -24,9 +23,6 @@ import (
 // list it, and the engine needs ObservedColumnsFeature, against whose columns
 // the SDK checks each blocker. Contract 25.39.
 const RemovalBlockersFeature = "schema.removal-blockers"
-
-// removalBlockerKind is the shape of a blocker's kind: a lowercase token.
-var removalBlockerKind = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func removalBlockersError(reason string) error {
 	return fmt.Errorf("%w: removal blockers: %s", ErrProtocol, reason)
@@ -95,7 +91,7 @@ func validatePlanningRemovalBlockers(description *protocol.Description, engine *
 func validateRemovalBlockerList(table string, blockers []*protocol.RemovalBlocker, columns []string) error {
 	seen := make(map[[2]string]bool, len(blockers))
 	for _, blocker := range blockers {
-		if !removalBlockerKind.MatchString(blocker.GetKind()) {
+		if !lowerToken(blocker.GetKind(), 0) {
 			return removalBlockersError(fmt.Sprintf("a blocker of table %q has no kind token", table))
 		}
 		if !blockerName(blocker.GetName()) {

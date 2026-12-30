@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 type selectedRendering func(context.Context, renderer.Request) (renderer.Result, error)
@@ -31,7 +31,7 @@ func TestBuildMigrationFileContentsUsesOneSelectedBatch(t *testing.T) {
 		c.Assert(request.Capabilities, qt.DeepEquals, caps)
 		return renderer.Result{Complete: true, Fragments: renderer.SQLFragments([]string{"SELECT 3;\n", "SELECT 4;\n"})}, nil
 	})
-	contents, err := atlasmigrate.BuildMigrationFileContents(t.Context(), service, "pgx", caps, defaultMigrateDiffFormat(), nodes)
+	contents, err := migrationwrite.BuildMigrationFileContents(t.Context(), service, "pgx", caps, defaultMigrateDiffFormat(), nodes)
 	c.Assert(err, qt.IsNil)
 	c.Assert(calls, qt.Equals, 1)
 	c.Assert(contents, qt.HasLen, 1)
@@ -45,7 +45,7 @@ func TestBuildMigrationFileContentsRefusesIncompleteRendering(t *testing.T) {
 		return renderer.Result{Complete: true, Fragments: renderer.SQLFragments([]string{"SELECT 1;"})}, nil
 	})
 	nodes := []ast.Node{ast.NewRawSQL("SELECT 1;"), ast.NewRawSQL("SELECT 2;")}
-	contents, err := atlasmigrate.BuildMigrationFileContents(t.Context(), service, "postgres", capability.Capabilities{}, defaultMigrateDiffFormat(), nodes)
+	contents, err := migrationwrite.BuildMigrationFileContents(t.Context(), service, "postgres", capability.Capabilities{}, defaultMigrateDiffFormat(), nodes)
 	c.Assert(err, qt.ErrorIs, renderer.ErrInvalidResult)
 	c.Assert(contents, qt.IsNil)
 }

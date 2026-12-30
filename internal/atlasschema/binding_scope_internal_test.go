@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 )
 
@@ -72,10 +73,10 @@ func TestDiffResolvedStates_ScopesAPolicyWhole(t *testing.T) {
 	declared := atlassource.State{Schema: boundDeclaration(), DefaultSchema: "dbo"}
 	tests := []struct {
 		name    string
-		options DiffOptions
+		options schemacompare.Options
 	}{
-		{name: "an include of one bound table", options: DiffOptions{Include: []string{"orders"}}},
-		{name: "an exclusion of one bound table", options: DiffOptions{Exclude: []string{"invoices"}}},
+		{name: "an include of one bound table", options: schemacompare.Options{Include: []string{"orders"}}},
+		{name: "an exclusion of one bound table", options: schemacompare.Options{Exclude: []string{"invoices"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -83,18 +84,18 @@ func TestDiffResolvedStates_ScopesAPolicyWhole(t *testing.T) {
 			options := test.options
 			options.Runtime = must.Must(builtin.New())
 
-			compared, err := diffResolvedStates(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, devServerSides{}, options)
+			compared, err := schemacompare.Compare(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, schemacompare.DevServerSides{}, options)
 
 			c.Assert(err, qt.ErrorIs, featureselect.ErrPartialScope)
 			c.Assert(err, qt.ErrorMatches, splitPolicyErr)
-			c.Assert(compared.diff, qt.IsNil)
-			c.Assert(compared.compared, qt.IsNil)
+			c.Assert(compared.Planned, qt.IsNil)
+			c.Assert(compared.Compared, qt.IsNil)
 		})
 	}
 	t.Run("an exclusion of an unbound table", func(t *testing.T) {
 		c := qt.New(t)
-		_, err := diffResolvedStates(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, devServerSides{},
-			DiffOptions{Exclude: []string{"audit"}, Runtime: must.Must(builtin.New())})
+		_, err := schemacompare.Compare(t.Context(), nil, read, declared, platform.SQLServer, noCapabilities, schemacompare.DevServerSides{},
+			schemacompare.Options{Exclude: []string{"audit"}, Runtime: must.Must(builtin.New())})
 		c.Assert(err, qt.IsNil)
 	})
 }
@@ -162,6 +163,6 @@ func ownerSelections() selectext.Set {
 // noCapabilities answers what a diff of two documents with no dev database
 // plans for: nothing beyond the dialect, the descriptor's character set
 // defaults, and the dialect's offline identifier rules.
-func noCapabilities(context.Context, *schemamodel.Database, *catalog.Database) (diffServer, error) {
-	return diffServer{}, nil
+func noCapabilities(context.Context, *schemamodel.Database, *catalog.Database) (schemacompare.Server, error) {
+	return schemacompare.Server{}, nil
 }

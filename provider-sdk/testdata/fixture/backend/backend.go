@@ -108,6 +108,9 @@ func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*pr
 		return nil, fmt.Errorf("connect fixture database")
 	}
 	id := rand.Text()
+	if u.Query().Get("fault") == "serve-stale" {
+		id = fmt.Sprintf("stale-%d-%s", os.Getpid(), id)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.sessions == nil {
@@ -151,6 +154,11 @@ func (p *Provider) Close(_ context.Context, request *protocol.CloseRequest) erro
 
 // Inspect reads table and column metadata from the actual database file.
 func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest) (*protocol.Schema, error) {
+	// This fault accepts a handle from another process but still refuses
+	// a closed session in the process that opened it.
+	if id := request.GetSessionId(); strings.HasPrefix(id, "stale-") && !strings.HasPrefix(id, fmt.Sprintf("stale-%d-", os.Getpid())) {
+		return &protocol.Schema{Complete: true, Engine: p.engine(), Coverage: &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED}}, nil
+	}
 	s, err := p.lookup(request.GetSessionId())
 	if err != nil {
 		return nil, err
@@ -177,7 +185,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 		refused = "'trigger', 'index'"
 	}
 	var unsupported int
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type IN ("+refused+") AND name NOT LIKE 'sqlite_%'").Scan(&unsupported); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type IN ("+refused+") AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").Scan(&unsupported); err != nil {
 		return nil, err
 	}
 	if unsupported != 0 {
@@ -235,7 +243,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 }
 
 func tableNames(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+	rows, err := db.QueryContext(ctx, "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")
 	if err != nil {
 		return nil, err
 	}

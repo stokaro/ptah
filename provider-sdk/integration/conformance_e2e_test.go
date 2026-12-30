@@ -237,3 +237,13 @@ func TestConformanceCommandInvalidInput_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestConformanceRejectsStaleSession_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config := fixtureConformance(c, buildFixture(c, "provider"))
+	config.Live.Address += "?fault=serve-stale"
+	report, err := conformance.Check(c.Context(), config)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failures(), qt.HasLen, 1, qt.Commentf("%v", report.Err()))
+	c.Assert(report.Failures()[0].ID, qt.Equals, "live.restart")
+}

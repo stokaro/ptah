@@ -55,12 +55,14 @@ import (
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/routineloss"
 	"ptah.run/internal/rundiag"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqliteforeignkeys"
 	"ptah.run/internal/sqlitevirtual"
@@ -227,17 +229,17 @@ type ApplyOptions struct {
 	// the plan cannot name. See [backslashmode.ForLater].
 	forLater bool
 	// A verified drop can leave both sides of the recorded scope empty.
-	empty    emptyRule
+	empty    schemacompare.EmptyRule
 	snapshot *planSnapshot
 	// roundingsOnly skips the managed-row stage after reading and rendering
 	// schema changes. A saved plan whose format records no rounding metadata
 	// needs the rendered target types for its scans; see [ReviewPlanRoundings].
 	roundingsOnly bool
 	// naming is where a desired name written without a schema is placed; see
-	// [namingFor]. Unresolved, it is decided from the connection and DevURL.
+	// [schemacompare.NamingFor]. Unresolved, it is decided from the connection and DevURL.
 	// A comparison on the dev database carries the target's, so both place a
 	// name in the same schema.
-	naming desiredNaming
+	naming schemacompare.DesiredNaming
 }
 
 type ApplyPlan struct {
@@ -567,7 +569,7 @@ type applyComputation struct {
 	roundingAllowed bool
 	// naming is where the comparison placed a desired name written without a
 	// schema. A saved plan records its schema.
-	naming desiredNaming
+	naming schemacompare.DesiredNaming
 	// omissions are the declarations the plan's statements leave out. A saved
 	// plan records them, so the approver and the apply read what the planner
 	// warned about.
@@ -627,14 +629,14 @@ func preflightApplyReadScope(
 	}
 	// A search-path engine's realm is every schema of the database, which
 	// its catalog lists; another engine reads the schemas its URL scope names.
-	if described(conn.Info().Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath {
+	if schemacompare.Descriptor(conn.Info().Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath {
 		return schemaselection.RealmSchemas(ctx, conn.Info().Dialect, conn.Info().Capabilities, conn)
 	}
 	return schemascope.ReadNames(ctx, conn.Info(), nil, conn)
 }
 
 // placedDesired is the desired schema of an apply with each name it writes
-// without a schema placed where the run reads it; see [namingFor].
+// without a schema placed where the run reads it; see [schemacompare.NamingFor].
 type placedDesired struct {
 	database *schemamodel.Database
 	// read is what the desired schema was converted from where the source is a
@@ -643,10 +645,10 @@ type placedDesired struct {
 	// placedIn is [atlassource.State.PlacedIn].
 	placedIn string
 	// naming is what the names were placed by.
-	naming desiredNaming
+	naming schemacompare.DesiredNaming
 	// unqualified holds the tables and sequences the source named without a
-	// schema, which [refuseUnqualifiedMoves] reads.
-	unqualified unqualifiedNames
+	// schema, which [schemacompare.RefuseUnqualifiedMoves] reads.
+	unqualified schemacompare.UnqualifiedNames
 }
 
 // loadPlacedDesiredApplySchema loads the desired schema of an apply and places
@@ -657,9 +659,9 @@ func loadPlacedDesiredApplySchema(
 	opts ApplyOptions,
 ) (placedDesired, error) {
 	naming := opts.naming
-	if !naming.resolved {
+	if !naming.Resolved {
 		var err error
-		naming, err = resolveDesiredNaming(ctx, conn.Info(), opts.Names.DevSource().String(), opts.DevURL)
+		naming, err = schemacompare.ResolveDesiredNaming(ctx, conn.Info(), opts.Names.DevSource().String(), opts.DevURL)
 		if err != nil {
 			return placedDesired{}, err
 		}
@@ -668,8 +670,8 @@ func loadPlacedDesiredApplySchema(
 	if err != nil {
 		return placedDesired{}, err
 	}
-	unqualified := unqualifiedNamesOf(loaded.schema)
-	desired, err := naming.place(loaded.schema, conn.Info().Dialect)
+	unqualified := schemacompare.UnqualifiedNamesOf(loaded.schema)
+	desired, err := naming.Place(loaded.schema, conn.Info().Dialect)
 	if err != nil {
 		return placedDesired{}, err
 	}
@@ -716,7 +718,7 @@ func baselineCurrentState(
 	if err != nil {
 		return nil, err
 	}
-	return opts.baseline.WithoutStartingPoint(ctx, current, declared, defaultSchemaOf(conn.Info()), opts.Runtime.Selections())
+	return opts.baseline.WithoutStartingPoint(ctx, current, declared, schemacompare.DefaultSchemaOf(conn.Info()), opts.Runtime.Selections())
 }
 
 func computeApplyPlan(
@@ -733,7 +735,7 @@ func computeApplyPlan(
 	}
 	// Every statement of a realm-scoped plan names its schema, a drop or an
 	// alter of an object read from the target as well as a creation the
-	// desired schema places; see [namingFor].
+	// desired schema places; see [schemacompare.NamingFor].
 	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include))
 	allowUnmatched, err := resolveApplyAllowUnmatched(opts)
 	if err != nil {
@@ -747,7 +749,7 @@ func computeApplyPlan(
 		Exclude:               opts.Exclude,
 		ExcludeSources:        opts.ExcludeSources,
 		DefaultSchema:         conn.Info().Schema,
-		RealmRelativePatterns: ConnectionIsRealmScoped(conn.Info()),
+		RealmRelativePatterns: schemacompare.ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.Runtime.Selections(),
 		Dialect:               conn.Info().Dialect,
 		NameFolding:           conn.Info().NameFolding,
@@ -763,7 +765,7 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	placed.database, err = WithCurrentPlacement(placed.database, read.current, placed.placedIn, conn.Info().Dialect)
+	placed.database, err = schemacompare.WithCurrentPlacement(placed.database, read.current, placed.placedIn, conn.Info().Dialect)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -812,7 +814,7 @@ func computeApplyPlan(
 	// with it would remove what the selection keeps; native `schema apply`,
 	// `schema plan` and the compatibility `schema apply` all plan here.
 	// A database the diff policy keeps has no drop for the selection to block.
-	planned, _ := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	planned, _ := schemacompare.ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
 	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return applyComputation{}, fmt.Errorf("compare database schema: %w", err)
 	}
@@ -859,7 +861,7 @@ func (c *applyComputation) planExecution(
 		// before applying any statement. Perform that check before saving a plan
 		// that would need to read a name the plan itself establishes.
 		if _, err := roundingscan.FromStatements(info.Dialect, c.executedSQL(),
-			heldColumns(c.current, info, c.naming.schema), heldDomains(c.current, info)); err != nil {
+			heldColumns(c.current, info, c.naming.Schema), heldDomains(c.current, info)); err != nil {
 			return fmt.Errorf("renamed_from: this plan cannot verify the rendered conversions before applying the rename; save the rename and conversion in separate plans: %w", err)
 		}
 	}
@@ -899,7 +901,7 @@ func applyCompareOptions(
 	// server nobody knows yet, as its statements are; see
 	// [config.CompareOptions.PlansForConnectedServer].
 	compareOpts.PlansForConnectedServer = !opts.forLater
-	withSecretRotation(compareOpts, opts.Policy)
+	schemacompare.WithSecretRotation(compareOpts, opts.Policy)
 	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
 		return nil, err
 	}
@@ -954,7 +956,7 @@ func (c *applyComputation) planStatements(
 		Clauses:              opts.Policy.Clauses,
 
 		ConcurrentIndexDropRefs: drops,
-		ConcurrentIndexRefs: declaredConcurrentIndexRefs(
+		ConcurrentIndexRefs: schemacompare.DeclaredConcurrentIndexRefs(
 			opts.Policy, diff, desired, current, info.Dialect, info.Capabilities,
 		),
 		OmitNullBackfill:    opts.OmitNullBackfill,
@@ -982,12 +984,12 @@ func (c *applyComputation) planStatements(
 	omissionnote.Report(ctx, diagnostics, c.omissions)
 	effects := planeffect.Target{
 		Current:       current,
-		DefaultSchema: defaultSchemaOf(info),
+		DefaultSchema: schemacompare.DefaultSchemaOf(info),
 		Semantics:     compared.EffectiveIdentifierSemantics(info.Dialect),
 		ViewOptions:   info.Capabilities.Has(capability.ViewOptions),
 		// The descriptor says whether a view runs with its definer's or
 		// its invoker's privileges, which the comparison reads too.
-		ViewSQLSecurity: described(info.Dialect).Comparison.ViewSQLSecurity,
+		ViewSQLSecurity: schemacompare.Descriptor(info.Dialect).Comparison.ViewSQLSecurity,
 	}
 	return c.captureRenderedUnits(ctx, opts.Runtime, info, plan, effects)
 }
@@ -1004,7 +1006,7 @@ func reviewedApplyDiff(
 	opts ApplyOptions,
 	placed placedDesired,
 ) (*difftypes.SchemaDiff, []roundingscan.Change, error) {
-	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	diff, omitted := schemacompare.ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
 	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, desired); err != nil {
 		return nil, nil, err
 	}
@@ -1030,7 +1032,7 @@ func reviewApplyDiff(
 ) error {
 	// After the policy, as the warning below: a drop the plan will not run
 	// loses no rows.
-	if err := refuseUnqualifiedMoves(info, placed.naming, placed.unqualified, diff); err != nil {
+	if err := schemacompare.RefuseUnqualifiedMoves(info, placed.naming, placed.unqualified, diff); err != nil {
 		return err
 	}
 	// After the policy, which deletes the table drops a configuration skips:
@@ -1047,13 +1049,13 @@ func reviewApplyDiff(
 	// result instead, so "synced" never stands alone over it. A change the
 	// diff policy left out is reported the same way.
 	if !diff.HasChanges() {
-		ReportOmitted(opts.Diagnostics, omitted)
-		reportSkipped(opts.Diagnostics, diff.SkippedFeatures)
+		schemacompare.ReportOmitted(opts.Diagnostics, omitted)
+		schemacompare.ReportSkipped(opts.Diagnostics, diff.SkippedFeatures)
 	}
 	ReportUnmanaged(opts.Diagnostics, diff)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
-	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
-	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	schemacompare.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
+	schemacompare.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	viewrename.Report(opts.Diagnostics, diff, info.Dialect)
 	routineloss.Report(opts.Diagnostics, diff, info.Dialect)
@@ -1122,12 +1124,12 @@ func selectApplyStates(
 	scope atlasfilter.Scope,
 	opts ApplyOptions,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	scoped, err := projectLiveStates(ctx, opts.Runtime, target.Info.Dialect, target, current, desired, scope)
+	scoped, err := schemacompare.ProjectLiveStates(ctx, opts.Runtime, target.Info.Dialect, target, current, desired, scope)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, currentReports, currentErr := scoped.current, scoped.currentReports, scoped.currentErr
-	desired, desiredReports, desiredErr := scoped.desired, scoped.desiredReports, scoped.desiredErr
+	current, currentReports, currentErr := scoped.Current, scoped.CurrentReports, scoped.CurrentErr
+	desired, desiredReports, desiredErr := scoped.Desired, scoped.DesiredReports, scoped.DesiredErr
 	// An --exclude selector that named nothing in the database and nothing in
 	// the desired state protected nothing, and apply is the verb that carries
 	// the plan out. Refusing is the safe answer there; the opt-in named in the
@@ -1143,20 +1145,20 @@ func selectApplyStates(
 			return nil, nil, err
 		}
 	} else {
-		reportUnmatchedExclude(opts.Diagnostics, unmatched, opts.ExcludeSources, stored)
+		schemacompare.ReportUnmatchedExclude(opts.Diagnostics, unmatched, opts.ExcludeSources, stored)
 	}
 	// An --include selection that matched neither the database nor the desired
 	// state leaves nothing to apply. Reported as a synced schema it is a verb
 	// claiming success for work it did not do, with the target untouched, so
 	// schema apply refuses instead. One empty side is left alone: that is what
 	// a pure create or a pure drop looks like.
-	if opts.empty == refuseEmpty && emptySelection(currentErr) && emptySelection(desiredErr) {
+	if opts.empty == schemacompare.RefuseEmpty && schemacompare.EmptySelection(currentErr) && schemacompare.EmptySelection(desiredErr) {
 		return nil, nil, fmt.Errorf(
 			"%w; schema apply would change nothing",
 			currentErr,
 		)
 	}
-	applyExtensionSupportCoverage(desired, currentReports.Selection, desiredReports.Selection)
+	schemacompare.ApplyExtensionSupportCoverage(desired, currentReports.Selection, desiredReports.Selection)
 
 	return current, desired, nil
 }
@@ -1173,145 +1175,12 @@ func validateApplyPlanningInputs(conn *dbschema.DatabaseConnection, opts ApplyOp
 	return sqlitevirtual.ValidateToggle(conn.Info().Dialect)
 }
 
-type scopedApplyStates struct {
-	current        *catalog.Database
-	desired        *schemamodel.Database
-	currentReports atlasfilter.ScopeReports
-	desiredReports atlasfilter.ScopeReports
-	currentErr     error
-	desiredErr     error
-}
-
-// projectLiveStates captures the bindings of both sides of a comparison with a
-// live read and projects both through scope, once the names scope and desired
-// spell are paired with current on target; see [pairedSelection]. An empty
-// selection is not an error here: it stays in the result, for the caller that
-// can see both sides.
-func projectLiveStates(
-	ctx context.Context,
-	runtime any,
-	dialect string,
-	target schemascope.Target,
-	current *catalog.Database,
-	desired *schemamodel.Database,
-	scope atlasfilter.Scope,
-) (scopedApplyStates, error) {
-	selection, err := pairedSelection(ctx, target, scope, current, desired)
-	if err != nil {
-		return scopedApplyStates{}, err
-	}
-	scope, desired = selection.scope, selection.desired
-	if target.Info.WholeServer {
-		if err := requireServerDatabases(desired, scope); err != nil {
-			return scopedApplyStates{}, err
-		}
-	}
-	scope.LiveKeys = atlasfilter.KeysOf(current)
-	scope.Bindings, err = scopeBindings(ctx, runtime, dialect, selection.identifiers, scope, databaseSide(current), generatedSide(desired))
-	if err != nil {
-		return scopedApplyStates{}, err
-	}
-	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(runtime, dialect); err != nil {
-		return scopedApplyStates{}, err
-	}
-	scoped := scopeApplyStates(current, desired, scope)
-	if scoped.currentErr != nil && !emptySelection(scoped.currentErr) {
-		return scopedApplyStates{}, scoped.currentErr
-	}
-	if scoped.desiredErr != nil && !emptySelection(scoped.desiredErr) {
-		return scopedApplyStates{}, scoped.desiredErr
-	}
-	return scoped, nil
-}
-
-// requireServerDatabases is [schemaprep.RequireServerDatabases] for the desired
-// state of a whole server that a positive selection is about to narrow. A
-// selection keeps the objects of the databases it names and drops one that
-// names no database without a word, so the refusal the comparison gives comes
-// too late: with --schemas app, a file that forgets the database of table t is
-// planned as the drop of app.t. An object the exclusion leaves out is not asked
-// about.
-func requireServerDatabases(desired *schemamodel.Database, scope atlasfilter.Scope) error {
-	kept, _, err := atlasfilter.ExcludeGeneratedScopeReport(desired, scope)
-	if err != nil {
-		return err
-	}
-	return schemaprep.RequireServerDatabases(kept, scope.Dialect)
-}
-
-func scopeApplyStates(
-	current *catalog.Database,
-	desired *schemamodel.Database,
-	scope atlasfilter.Scope,
-) scopedApplyStates {
-	project := func(scope atlasfilter.Scope) scopedApplyStates {
-		projectedCurrent, currentReports, currentErr := scopeDatabaseSide(current, scope, "current schema")
-		projectedDesired, desiredReports, desiredErr := scopeGeneratedSide(desired, scope, "desired schema")
-		pairApplySchemas(current, desired, projectedCurrent, projectedDesired)
-		return scopedApplyStates{
-			current:        projectedCurrent,
-			desired:        projectedDesired,
-			currentReports: currentReports,
-			desiredReports: desiredReports,
-			currentErr:     currentErr,
-			desiredErr:     desiredErr,
-		}
-	}
-
-	result := project(scope)
-	if result.currentErr != nil && !emptySelection(result.currentErr) ||
-		result.desiredErr != nil && !emptySelection(result.desiredErr) {
-		return result
-	}
-	supportScope, supportChanged := extensionSupportScope(
-		scope,
-		result.currentReports.Selection,
-		result.desiredReports.Selection,
-	)
-	pairScope, requirementsChanged := requirementScope(supportScope, result.desiredReports.Selection, result.currentReports.Selection)
-	if !supportChanged && !requirementsChanged {
-		return result
-	}
-	return project(pairScope)
-}
-
 // keepSelectedSchemas records the desired side of pairApplySchemas for
 // later reads that have only the target and the plan.
 func (s *planSnapshot) keepSelectedSchemas(desired *schemamodel.Database) {
 	if len(s.include) > 0 {
-		s.scope.supportSchemas = modelSchemaNames(schemaprep.ServerDatabases(desired))
+		s.scope.supportSchemas = schemacompare.ModelSchemaNames(schemaprep.ServerDatabases(desired))
 	}
-}
-
-// pairApplySchemas keeps a schema on both projected sides of a comparison
-// wherever one side's projection kept it and the other side has it; see
-// [atlasfilter.PairSchemas].
-func pairApplySchemas(
-	current *catalog.Database,
-	desired *schemamodel.Database,
-	projectedCurrent *catalog.Database,
-	projectedDesired *schemamodel.Database,
-) {
-	if current == nil || desired == nil || projectedCurrent == nil || projectedDesired == nil {
-		return
-	}
-	// A desired schema declares a database through an object in it as well as
-	// through a schema block, as the comparison reads it.
-	currentKept, desiredKept := catalogSchemaNames(projectedCurrent), modelSchemaNames(schemaprep.ServerDatabases(projectedDesired))
-	projectedCurrent.Schemas = atlasfilter.PairSchemas(current.Schemas, projectedCurrent.Schemas, desiredKept, catalogSchemaName)
-	projectedDesired.Schemas = atlasfilter.PairSchemas(schemaprep.ServerDatabases(desired), projectedDesired.Schemas, currentKept, modelSchemaName)
-}
-
-func catalogSchemaName(schema catalog.Schema) string { return schema.Name }
-
-func modelSchemaName(schema schemamodel.Schema) string { return schema.Name }
-
-func modelSchemaNames(schemas []schemamodel.Schema) []string {
-	names := make([]string, 0, len(schemas))
-	for _, schema := range schemas {
-		names = append(names, schema.Name)
-	}
-	return names
 }
 
 func validateCurrentApplyState(
@@ -1527,7 +1396,7 @@ func loadDesiredApplySchema(
 		CurrentSchema:       OneCurrentSchema(conn.Info()),
 		CurrentServer:       new(conn.Info()),
 		CurrentPath: func(ctx context.Context) ([]string, error) {
-			return atlassource.SearchedPath(ctx, conn)
+			return schemastate.SearchedPath(ctx, conn)
 		},
 		// A --to database, or a directory replayed on the dev database,
 		// refuses the views its read holds no definition of as it becomes the
@@ -1547,15 +1416,15 @@ func loadDesiredApplySchema(
 	if err != nil {
 		return loadedDesired{}, err
 	}
-	if err := refuseServerScopeMismatch(connectionSide(conn.Info()), stateSide(state)); err != nil {
+	if err := schemacompare.RefuseMismatchedSides(schemacompare.ConnectionSide(conn.Info()), schemacompare.StateSide(state)); err != nil {
 		return loadedDesired{}, err
 	}
 	if state.NamesThere != nil {
-		held, err := atlassource.NamesSearchedBy(ctx, conn)
+		held, err := schemastate.NamesSearchedBy(ctx, conn)
 		if err != nil {
 			return loadedDesired{}, err
 		}
-		if err := atlassource.RefuseHiddenNames(state.NamesThere, held); err != nil {
+		if err := schemastate.RefuseHiddenNames(state.NamesThere, held); err != nil {
 			return loadedDesired{}, err
 		}
 	}
@@ -1576,7 +1445,7 @@ func loadDesiredApplySchema(
 	if state.EnvironmentState != nil {
 		// So is a docker block's starting point: what the target holds of it
 		// matches, and the rest is not the directory's to create there.
-		target, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, catalogSchemaNames(state.EnvironmentState))
+		target, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, schemacompare.CatalogSchemaNames(state.EnvironmentState))
 		if err != nil {
 			return loadedDesired{}, fmt.Errorf("read target schema: %w", err)
 		}
@@ -1590,15 +1459,6 @@ func loadDesiredApplySchema(
 		loaded.read = state.DB
 	}
 	return loaded, nil
-}
-
-// catalogSchemaNames returns the names of the schemas database holds.
-func catalogSchemaNames(database *catalog.Database) []string {
-	names := make([]string, 0, len(database.Schemas))
-	for _, schema := range database.Schemas {
-		names = append(names, schema.Name)
-	}
-	return names
 }
 
 // extensionInstaller is the writer that names the extensions its database
@@ -1749,7 +1609,7 @@ func PrepareApply(
 		UnrequestedSchemas:     opts.UnrequestedSchemas,
 		Vars:                   opts.Vars,
 	}
-	naming, err := resolveDesiredNaming(ctx, conn.Info(), opts.Names.DevSource().String(), opts.DevURL)
+	naming, err := schemacompare.ResolveDesiredNaming(ctx, conn.Info(), opts.Names.DevSource().String(), opts.DevURL)
 	if err != nil {
 		return ApplyRuntimePlan{}, err
 	}
@@ -1780,7 +1640,7 @@ func PrepareApply(
 		conn:      conn,
 		txMode:    opts.TxMode,
 		current:   computation.rehearsed,
-		placed:    computation.naming.schema,
+		placed:    computation.naming.Schema,
 		seed:      newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), planning.Schemas, planning.Include, slices.Concat(planning.Exclude, computation.historyLeftOut)),
 		undecided: computation.undecided, notPlanned: computation.notPlanned,
 		rehearsal: nativeRehearsal{
@@ -1811,7 +1671,7 @@ func refuseOnlineAlterInOneTransaction(
 	dialect string,
 ) error {
 	online := policy.OnlineAlter || policy.ForDialect(dialect).NotNullLockSafe
-	if !online || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
+	if !online || schemacompare.Descriptor(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
 		return nil
 	}
 	if txMode == migrator.MigrationTxModeNone {
@@ -2145,7 +2005,7 @@ func checkStatement(ctx context.Context, executor catalog.SchemaExecutor, stmt s
 	return nil
 }
 
-// reportSkipped writes one line for each object the comparison left out
+// schemacompare.ReportSkipped writes one line for each object the comparison left out
 // because the target does not serve its model and its owner skips it there,
 // as a plan writes it.
 // spellGeneratedColumnsOnDev asks the dev database devURL names how it stores
@@ -2204,46 +2064,6 @@ func spellGeneratedColumnsOnDev(
 	return nil
 }
 
-// ReportUnmanagedOwnerPrivileges writes one line for each declared object whose
-// owner lacks privileges PostgreSQL gives an owner by default, which the desired
-// state does not manage. Ptah plans nothing for them, and the line keeps a
-// synced result from reading as if the owner held them (stokaro/ptah#5765).
-func ReportUnmanagedOwnerPrivileges(diagnostics io.Writer, deviations []difftypes.OwnerPrivilegeDeviation) {
-	if diagnostics == nil {
-		return
-	}
-	for _, deviation := range deviations {
-		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+deviation.Note())
-	}
-}
-
-// ReportUnmanagedFeatures writes one line for each feature object the database
-// holds that the desired state does not manage. Ptah plans nothing for them,
-// and the line keeps a synced result from reading as if the schema described
-// them.
-func ReportUnmanagedFeatures(diagnostics io.Writer, objects []schemaext.UnmanagedObject) {
-	if diagnostics == nil {
-		return
-	}
-	for _, object := range objects {
-		_, _ = fmt.Fprintln(diagnostics, "UNMANAGED: "+object.Note())
-	}
-}
-
-// ReportUnvalidated writes one line when a comparison took the desired state
-// without its engine's check of the declaration as a whole, because the
-// engine of target offers no schema validation service; see
-// [difftypes.SchemaDiff.UnvalidatedTarget]. An empty target writes nothing.
-// The line keeps a plan from reading as checked by the engine when only each
-// declared value was.
-func ReportUnvalidated(diagnostics io.Writer, target string) {
-	if diagnostics == nil || target == "" {
-		return
-	}
-	_, _ = fmt.Fprintf(diagnostics, "warning: the %s engine offers no schema validation, so nothing checked the declaration "+
-		"as a whole before planning; the engine refuses an object it cannot hold only when the plan runs\n", target)
-}
-
 // UndecidedExpressionReasons says of each of objects, in order, why nothing is
 // planned for it, as a report lists it under not_planned.
 func UndecidedExpressionReasons(objects []difftypes.UndecidedExpression) []string {
@@ -2253,104 +2073,6 @@ func UndecidedExpressionReasons(objects []difftypes.UndecidedExpression) []strin
 			"and the declared text does not say whether it is another expression")
 	}
 	return reasons
-}
-
-// ReportUndecidedExpressions writes one line that names the generated columns
-// and the indexes whose expression a comparison could not decide
-// ([difftypes.SchemaDiff.UndecidedExpressions]), so that a synced result does
-// not read as if the expressions agreed. Without one it writes nothing.
-func ReportUndecidedExpressions(diagnostics io.Writer, objects []difftypes.UndecidedExpression) {
-	if diagnostics == nil || len(objects) == 0 {
-		return
-	}
-	names := make([]string, 0, len(objects))
-	for _, object := range objects {
-		names = append(names, object.String())
-	}
-	_, _ = fmt.Fprintf(diagnostics, "warning: expression not compared: %s; the server stores its own spelling of an expression, so the declared one "+
-		"may differ from the one it holds; declare the expression as `ptah schema inspect` prints it, or, for a generated column, "+
-		"give `ptah schema compare` a dev database to ask\n", strings.Join(names, ", "))
-}
-
-// ReportUnmanagedRoleMemberships writes one line for each membership between
-// two declared roles whose member states no membership. Ptah plans nothing for
-// them, so a role whose member_of was deleted keeps every membership it held,
-// and the line says so beside a result that would otherwise read as synced.
-//
-// The line names both ways to state a membership, member_of and a SQL schema
-// file's `GRANT role TO member`, because the comparison does not know which
-// source declared the role. Only member_of can state that a role belongs to
-// no role, and the line says that a SQL schema file has no statement for it.
-func ReportUnmanagedRoleMemberships(diagnostics io.Writer, memberships []difftypes.RoleMembershipRef) {
-	if diagnostics == nil {
-		return
-	}
-	for _, membership := range memberships {
-		_, _ = fmt.Fprintf(diagnostics,
-			"UNMANAGED: role %q is a member of the declared role %q, and its declaration states no membership, "+
-				"so the plan keeps the membership; to manage its memberships, state member_of on %q, "+
-				"or in a SQL schema file GRANT %s TO %s; an empty member_of list revokes them all, "+
-				"which a SQL schema file cannot state\n",
-			membership.Member, membership.Role, membership.Member, membership.Role, membership.Member)
-	}
-}
-
-// ReportUnmanagedDenies writes one line for each SQL Server DENY the database
-// holds and the desired state does not declare. A comparison with a schema
-// revokes no DENY, and the line says so beside a result that would otherwise
-// read as synced to someone who took the DENY out of a schema file. It says
-// the plan does not revoke the DENY rather than that the row stays: a DENY
-// the plan adds on the whole object takes the row of a column DENY of the same
-// permission, and the column stays denied through it.
-func ReportUnmanagedDenies(diagnostics io.Writer, denies []difftypes.GrantRef) {
-	if diagnostics == nil {
-		return
-	}
-	for _, denied := range denies {
-		_, _ = fmt.Fprintf(diagnostics,
-			"UNMANAGED: the database denies %s on %s to %q, and the schema does not declare the DENY, "+
-				"so the plan does not revoke it; declare it to manage it, or revoke it by hand\n",
-			denied.Privilege, deniedTarget(denied), denied.Role)
-	}
-}
-
-// ReportRollbackUnmanagedDenies writes one line for each SQL Server DENY the
-// database holds that a rollback derived from the schema difference leaves in
-// place: one the target version does not declare. The replay that builds the
-// target version cannot tell which of them a rolled-back migration added, so
-// the lines name every such DENY, whoever added it, and say so. The rollback
-// cannot give back a grant such a DENY took the place of either, since neither
-// side of the comparison holds it.
-func ReportRollbackUnmanagedDenies(diagnostics io.Writer, denies []difftypes.GrantRef) {
-	if diagnostics == nil {
-		return
-	}
-	for _, denied := range denies {
-		_, _ = fmt.Fprintf(diagnostics,
-			"UNMANAGED: the database denies %s on %s to %q, and the target version does not declare the DENY, "+
-				"so the derived rollback leaves it and cannot give back a grant it replaced; this lists every such DENY, "+
-				"not only the ones the rolled-back migrations added, so revoke it by hand if one of them added it\n",
-			denied.Privilege, deniedTarget(denied), denied.Role)
-	}
-}
-
-// deniedTarget names the securable of a DENY in a diagnostic line: its object
-// type and name, and the column in parentheses for a DENY on one.
-func deniedTarget(denied difftypes.GrantRef) string {
-	target := denied.ObjectType + " " + denied.ObjectName
-	if denied.Column != "" {
-		target += " (" + denied.Column + ")"
-	}
-	return target
-}
-
-func reportSkipped(diagnostics io.Writer, skipped []schemaext.SkippedObject) {
-	if diagnostics == nil {
-		return
-	}
-	for _, object := range skipped {
-		_, _ = fmt.Fprintln(diagnostics, strings.ToUpper(object.Target)+": "+object.Note())
-	}
 }
 
 func (c applyComputation) executionPlan() ApplyPlan {
@@ -2397,15 +2119,5 @@ func (c applyComputation) executionTexts() []string {
 // ReportUnmanaged names every retained object or privilege for which the
 // comparison intentionally produces no change.
 func ReportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff) {
-	reportUnmanaged(out, diff, ReportUnmanagedDenies)
-}
-
-func reportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff, reportDenies func(io.Writer, []difftypes.GrantRef)) {
-	if reportDenies == nil {
-		reportDenies = ReportUnmanagedDenies
-	}
-	ReportUnmanagedOwnerPrivileges(out, diff.UnmanagedOwnerPrivileges)
-	ReportUnmanagedRoleMemberships(out, diff.UnmanagedRoleMemberships)
-	reportDenies(out, diff.UnmanagedDenies)
-	ReportUnmanagedFeatures(out, diff.UnmanagedFeatures)
+	schemacompare.ReportUnmanagedWithDenies(out, diff, schemacompare.ReportUnmanagedDenies)
 }

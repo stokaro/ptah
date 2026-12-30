@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/devseed"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 )
@@ -44,8 +45,8 @@ func newRehearsalSeed(info catalog.ServerInfo, selections selectext.Set, schemas
 	selected := len(schemascope.UniqueNames(schemas)) > 0 ||
 		slices.ContainsFunc(include, atlasfilter.NamesSelector) ||
 		slices.ContainsFunc(exclude, atlasfilter.NamesSelector)
-	bound := described(info.Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath &&
-		!ConnectionIsRealmScoped(info)
+	bound := schemacompare.Descriptor(info.Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath &&
+		!schemacompare.ConnectionIsRealmScoped(info)
 	if !selected && !bound {
 		return rehearsalSeed{}
 	}
@@ -96,7 +97,7 @@ func (s rehearsalSeed) target(ctx context.Context, conn *dbschema.DatabaseConnec
 	}
 	var read *catalog.Database
 	var readSchemas []string
-	urlOnly := described(info.Dialect).Schemas.Selection != descriptor.SchemaSelectionSearchPath
+	urlOnly := schemacompare.Descriptor(info.Dialect).Schemas.Selection != descriptor.SchemaSelectionSearchPath
 	return func(named []string) (*catalog.Database, error) {
 		var realm []string
 		if !urlOnly {
