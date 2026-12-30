@@ -2971,6 +2971,9 @@ func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.
 // refuseUnplannable refuses, before a statement is planned, a change the target
 // has no statement for.
 func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
+	if len(diff.DefinedTypes) > 0 && !mssqltypes.Enabled(p.targetDialect()) {
+		return fmt.Errorf("alias and table types are unsupported for %s", p.targetDialect())
+	}
 	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
 		return err
 	}
@@ -3127,9 +3130,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 0a3. An owner's types are created here, before tables: a column may be
 	// declared with a domain as its type. The span sits after the roles and
 	// before the routines that may name a type.
-	if len(diff.DefinedTypes) > 0 && !mssqltypes.Enabled(p.targetDialect()) {
-		return nil, fmt.Errorf("alias and table types are unsupported for %s", p.targetDialect())
-	}
+
 	result = append(result, mssqltypes.Creates(diff.DefinedTypes)...)
 	typeCreation := featurehost.Span{Start: len(result), End: len(result)}
 

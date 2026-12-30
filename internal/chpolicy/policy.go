@@ -25,7 +25,7 @@ func WithOptions(ctx context.Context, opts Options) context.Context {
 	if opts.Diagnostics == nil {
 		opts.Diagnostics = rundiag.Stream(ctx)
 	}
-	return context.WithValue(ctx, contextKey{}, &state{opts: opts, replicated: map[string]bool{}})
+	return context.WithValue(ctx, contextKey{}, &state{opts: opts, replicated: make(map[string]bool)})
 }
 
 type state struct {
@@ -43,17 +43,16 @@ func From(ctx context.Context) Options {
 }
 
 // RecordDatabase keeps the engine fact for the statements this plan renders.
-// An unqualified name belongs to the single database in the target URL.
-func RecordDatabase(ctx context.Context, database, engine string, unqualified bool) {
+// Include the empty name for a single-database URL that permits unqualified names.
+func RecordDatabase(ctx context.Context, engine string, names ...string) {
 	s, _ := ctx.Value(contextKey{}).(*state)
 	if s == nil || engine != "Replicated" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.replicated[database] = true
-	if unqualified {
-		s.replicated[""] = true
+	for _, name := range names {
+		s.replicated[name] = true
 	}
 }
 

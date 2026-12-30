@@ -53,29 +53,12 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 		return nil, fmt.Errorf("CREATE FULLTEXT is unsupported for %s", dialect)
 	}
 	c := &difftypes.FullTextChanges{}
-	catalogs := map[string]schemaext.FullTextCatalog{}
-	seen := map[string]bool{}
-	for _, catalog := range current.FullTextCatalogs {
-		catalogs[catalog.Name] = catalog
+	catalogs, err := compareCatalogs(c, desired.FullTextCatalogs, current.FullTextCatalogs)
+	if err != nil {
+		return nil, err
 	}
-	for _, catalog := range desired.FullTextCatalogs {
-		if seen[catalog.Name] || catalog.Name == "" {
-			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", catalog.Name)
-		}
-		seen[catalog.Name] = true
-		if old, ok := catalogs[catalog.Name]; !ok {
-			c.CatalogsAdded = append(c.CatalogsAdded, catalog)
-		} else if old.Default != catalog.Default {
-			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", catalog.Name)
-		}
-	}
-	for _, catalog := range current.FullTextCatalogs {
-		if len(desired.FullTextCatalogs) > 0 && !seen[catalog.Name] {
-			c.CatalogsRemoved = append(c.CatalogsRemoved, catalog)
-		}
-	}
-	held := map[string]schemaext.FullTextIndex{}
-	seen = map[string]bool{}
+	held := make(map[string]schemaext.FullTextIndex)
+	seen := make(map[string]bool)
 	for _, i := range current.FullTextIndexes {
 		held[tableKey(i.Schema, i.Table)] = i
 	}
@@ -90,7 +73,7 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 		}
 		seen[name] = true
 		if before, ok := held[name]; ok {
-			if (before.Key == i.Key || before.Primary && i.Primary) && (i.Catalog == before.Catalog || i.Catalog == "" && catalogs[before.Catalog].Default) && slices.Equal(before.Columns, i.Columns) {
+			if sameIndex(before, i, catalogs[before.Catalog].Default) {
 				continue
 			}
 			c.IndexesRemoved = append(c.IndexesRemoved, before)
@@ -108,6 +91,35 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 	return c, nil
 }
 
+func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
+	catalogs := make(map[string]schemaext.FullTextCatalog)
+	seen := make(map[string]bool)
+	for _, entry := range current {
+		catalogs[entry.Name] = entry
+	}
+	for _, entry := range desired {
+		if seen[entry.Name] || entry.Name == "" {
+			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", entry.Name)
+		}
+		seen[entry.Name] = true
+		if old, ok := catalogs[entry.Name]; !ok {
+			c.CatalogsAdded = append(c.CatalogsAdded, entry)
+		} else if old.Default != entry.Default {
+			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", entry.Name)
+		}
+	}
+	for _, entry := range current {
+		if len(desired) > 0 && !seen[entry.Name] {
+			c.CatalogsRemoved = append(c.CatalogsRemoved, entry)
+		}
+	}
+	return catalogs, nil
+}
+
+func sameIndex(before, i schemaext.FullTextIndex, defaultCatalog bool) bool {
+	return (before.Key == i.Key || before.Primary && i.Primary) && (i.Catalog == before.Catalog || i.Catalog == "" && defaultCatalog) && slices.Equal(before.Columns, i.Columns)
+}
+
 // Before drops dependent indexes before key changes and creates catalogs.
 func Before(changes *difftypes.FullTextChanges) []ast.Node {
 	if changes == nil {
@@ -117,9 +129,9 @@ func Before(changes *difftypes.FullTextChanges) []ast.Node {
 	for _, i := range changes.IndexesRemoved {
 		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT INDEX ON "+qualified(i)+";"))
 	}
-	for _, catalog := range changes.CatalogsAdded {
-		sql := "CREATE FULLTEXT CATALOG " + quote(catalog.Name)
-		if catalog.Default {
+	for _, entry := range changes.CatalogsAdded {
+		sql := "CREATE FULLTEXT CATALOG " + quote(entry.Name)
+		if entry.Default {
 			sql += " AS DEFAULT"
 		}
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
@@ -144,8 +156,8 @@ func After(changes *difftypes.FullTextChanges) []ast.Node {
 		}
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
 	}
-	for _, catalog := range changes.CatalogsRemoved {
-		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT CATALOG "+quote(catalog.Name)+";"))
+	for _, entry := range changes.CatalogsRemoved {
+		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT CATALOG "+quote(entry.Name)+";"))
 	}
 	return nodes
 }

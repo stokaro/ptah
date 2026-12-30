@@ -96,36 +96,10 @@ func parse(name, body string) (string, error) {
 	if len(ts) < 3 {
 		return "", malformed
 	}
-	i := 0
-	parens := ts[i].Value == "("
-	if parens {
-		i++
-	}
-	params := map[string]bool{}
 	var key strings.Builder
-	if !parens || ts[i].Value != ")" {
-		for {
-			if i >= len(ts) || ts[i].Type != lexer.TokenIdentifier {
-				return "", malformed
-			}
-			arg, ok := chcolumn.UnquoteIdentifier(ts[i].Value)
-			if !ok || arg == "" || params[arg] {
-				return "", malformed
-			}
-			params[arg] = true
-			fmt.Fprintf(&key, "%q,", arg)
-			i++
-			if !parens || i == len(ts) || ts[i].Value != "," {
-				break
-			}
-			i++
-		}
-	}
-	if parens {
-		if i == len(ts) || ts[i].Value != ")" {
-			return "", malformed
-		}
-		i++
+	i, ok := parameters(ts, &key)
+	if !ok {
+		return "", malformed
 	}
 	if i >= len(ts)-1 {
 		return "", malformed
@@ -156,4 +130,39 @@ func parse(name, body string) (string, error) {
 		key.WriteString(canonical)
 	}
 	return key.String(), nil
+}
+
+func parameters(ts []lexer.Token, key *strings.Builder) (int, bool) {
+	i := 0
+	parens := ts[i].Value == "("
+	if parens {
+		i++
+	}
+	params := make(map[string]bool)
+
+	if !parens || ts[i].Value != ")" {
+		for {
+			if i >= len(ts) || ts[i].Type != lexer.TokenIdentifier {
+				return 0, false
+			}
+			arg, ok := chcolumn.UnquoteIdentifier(ts[i].Value)
+			if !ok || arg == "" || params[arg] {
+				return 0, false
+			}
+			params[arg] = true
+			fmt.Fprintf(key, "%q,", arg)
+			i++
+			if !parens || i == len(ts) || ts[i].Value != "," {
+				break
+			}
+			i++
+		}
+	}
+	if parens {
+		if i == len(ts) || ts[i].Value != ")" {
+			return 0, false
+		}
+		i++
+	}
+	return i, true
 }

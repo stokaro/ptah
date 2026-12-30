@@ -92,45 +92,10 @@ func distributeOne(ctx context.Context, statement, cluster string, tokens []lexe
 	default:
 		return "", fmt.Errorf("%w: cannot distribute %s on a cluster", ptaherr.ErrUnsupportedFeature, verb)
 	}
-	i := 1
-	if word(i) == "OR" && word(i+1) == "REPLACE" {
-		i += 2
-	}
-	kind := word(i)
-	if kind == "MATERIALIZED" || kind == "ROW" {
-		i++
-		kind = word(i)
-	}
-	switch kind {
-	case "TABLE", "DATABASE", "VIEW", "ROLE", "POLICY", "DICTIONARY", "FUNCTION":
-	default:
-		return "", fmt.Errorf("%w: cannot distribute %s %s on a cluster", ptaherr.ErrUnsupportedFeature, verb, kind)
-	}
-	i++
-	if word(i) == "IF" {
-		i++
-		if word(i) == "NOT" {
-			i++
-		}
-		if word(i) != "EXISTS" {
-			return "", fmt.Errorf("expected EXISTS in %s %s", verb, kind)
-		}
-		i++
-	}
-	if i >= len(tokens) {
-		return "", fmt.Errorf("missing %s name in %s", kind, verb)
-	}
-	name := tokens[i].Value
-	database := ""
-	if word(i+1) == "." && i+2 < len(tokens) {
-		database = name
-		i += 2
-	}
-	if kind == "DATABASE" {
-		database = name
-	}
-	if value, ok := chcolumn.UnquoteIdentifier(database); ok {
-		database = value
+	target, err := clusterTarget(tokens, word)
+	kind, database, i := target.kind, target.database, target.end
+	if err != nil {
+		return "", err
 	}
 	switch kind {
 	case "TABLE", "DATABASE", "VIEW", "DICTIONARY":
@@ -148,29 +113,88 @@ func distributeOne(ctx context.Context, statement, cluster string, tokens []lexe
 		return "", fmt.Errorf("a planned %s already names a cluster", kind)
 	}
 	if kind == "VIEW" && verb == "CREATE" && word(i+1) == "(" {
-		depth := 0
-		for i++; i < len(tokens); i++ {
-			if word(i) == "(" {
-				depth++
-			}
-			if word(i) == ")" {
-				depth--
-			}
-			if depth == 0 {
-				break
-			}
-		}
-		if i >= len(tokens) {
-			return "", fmt.Errorf("unclosed column list in CREATE VIEW")
+		i, err = viewColumnEnd(tokens, i+1)
+		if err != nil {
+			return "", err
 		}
 	}
 	at := tokens[i].End
 	distributed := statement[start:at] + clause + statement[at:end]
-	if verb == "DROP" && (kind == "TABLE" || kind == "VIEW" || kind == "DATABASE") && word(len(tokens)-1) != "SYNC" {
+	return syncDistributed(distributed, verb, kind, word(len(tokens)-1)), nil
+}
+
+func syncDistributed(distributed, verb, kind, last string) string {
+	if verb == "DROP" && (kind == "TABLE" || kind == "VIEW" || kind == "DATABASE") && last != "SYNC" {
 		distributed += " SYNC"
 	}
 	if verb == "ALTER" && kind == "TABLE" {
 		distributed += " SETTINGS alter_sync = 2"
 	}
-	return distributed, nil
+	return distributed
+}
+
+type ddlTarget struct {
+	kind, database string
+	end            int
+}
+
+func clusterTarget(tokens []lexer.Token, word func(int) string) (ddlTarget, error) {
+	verb := word(0)
+	i := 1
+	if word(i) == "OR" && word(i+1) == "REPLACE" {
+		i += 2
+	}
+	kind := word(i)
+	if kind == "MATERIALIZED" || kind == "ROW" {
+		i++
+		kind = word(i)
+	}
+	switch kind {
+	case "TABLE", "DATABASE", "VIEW", "ROLE", "POLICY", "DICTIONARY", "FUNCTION":
+	default:
+		return ddlTarget{}, fmt.Errorf("%w: cannot distribute %s %s on a cluster", ptaherr.ErrUnsupportedFeature, verb, kind)
+	}
+	i++
+	if word(i) == "IF" {
+		i++
+		if word(i) == "NOT" {
+			i++
+		}
+		if word(i) != "EXISTS" {
+			return ddlTarget{}, fmt.Errorf("expected EXISTS in %s %s", verb, kind)
+		}
+		i++
+	}
+	if i >= len(tokens) {
+		return ddlTarget{}, fmt.Errorf("missing %s name in %s", kind, verb)
+	}
+	name := tokens[i].Value
+	database := ""
+	if word(i+1) == "." && i+2 < len(tokens) {
+		database = name
+		i += 2
+	}
+	if kind == "DATABASE" {
+		database = name
+	}
+	if value, ok := chcolumn.UnquoteIdentifier(database); ok {
+		database = value
+	}
+	return ddlTarget{kind: kind, database: database, end: i}, nil
+}
+
+func viewColumnEnd(tokens []lexer.Token, start int) (int, error) {
+	depth := 0
+	for i := start; i < len(tokens); i++ {
+		switch tokens[i].Value {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return i, nil
+			}
+		}
+	}
+	return 0, fmt.Errorf("unclosed column list in CREATE VIEW")
 }

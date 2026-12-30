@@ -71,6 +71,26 @@ func TestSQLServerTemporalTable_Read(t *testing.T) {
 	c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 }
 
+func TestSQLServerGraphColumnstoreAndSpatialRead(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c,
+		"CREATE TABLE dbo.cities (id int NOT NULL PRIMARY KEY, location geography) AS NODE",
+		"CREATE TABLE dbo.routes (distance int) AS EDGE",
+		"CREATE TABLE dbo.facts (x int NOT NULL)",
+		"CREATE CLUSTERED COLUMNSTORE INDEX cci ON dbo.facts",
+		"CREATE SPATIAL INDEX si ON dbo.cities (location) USING GEOGRAPHY_AUTO_GRID")
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	for _, part := range []string{" AS NODE", " AS EDGE", "CREATE CLUSTERED COLUMNSTORE INDEX [cci]", "CREATE SPATIAL INDEX [si]"} {
+		c.Check(inspected.Stdout, qt.Contains, part)
+	}
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "graph_id_")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "$node_id")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", sqlServerSchemaFile(c, inspected.Stdout), "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+}
+
 func TestSQLServerTableAndAliasTypeRead(t *testing.T) {
 	c := qt.New(t)
 	database := sqlServerTableOf(c, "CREATE TYPE dbo.email FROM nvarchar(320) NULL", "CREATE TYPE dbo.id_list AS TABLE (id int NOT NULL PRIMARY KEY)")

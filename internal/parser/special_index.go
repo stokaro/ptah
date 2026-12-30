@@ -48,6 +48,10 @@ func (p *Parser) readSpecialIndex(target string, start int) (ast.Node, bool, err
 	default:
 		return nil, false, nil
 	}
+	return p.finishSpecialIndex(target)
+}
+
+func (p *Parser) finishSpecialIndex(target string) (ast.Node, bool, error) {
 	index, err := p.parseCreateIndexAfterKeyword(target)
 	if err != nil {
 		return nil, true, err
@@ -56,7 +60,7 @@ func (p *Parser) readSpecialIndex(target string, start int) (ast.Node, bool, err
 	if target == "SPATIAL" && p.current.MatchIdentifierValue("USING") {
 		p.advance()
 		p.skipWhitespace()
-		index.Type, err = mssqlindex.Kind(target, true, nil, strings.ToUpper(p.current.Value))
+		index.Type, err = mssqlindex.Kind(target, len(index.Columns), nil, strings.ToUpper(p.current.Value))
 		if err != nil {
 			return nil, true, err
 		}

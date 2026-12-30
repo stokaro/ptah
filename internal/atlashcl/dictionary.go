@@ -30,7 +30,7 @@ func (p *parser) parseDictionary(block *hclsyntax.Block) error {
 		}
 		*field = p.optionalString(block.Body.Attributes[key])
 	}
-	if _, err := chdictionary.Statement(d, false); err != nil {
+	if _, err := chdictionary.Statement(d); err != nil {
 		return p.blockError(block, "%v", err)
 	}
 	p.db.Dictionaries = append(p.db.Dictionaries, d)

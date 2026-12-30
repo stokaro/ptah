@@ -584,7 +584,7 @@ func (p *Parser) parseDictionary(start int) (ast.Node, error) {
 	if d.Schema == "" {
 		d.Schema = p.usedDatabase
 	}
-	sql, err := chdictionary.Statement(d, false)
+	sql, err := chdictionary.Statement(d)
 	if err != nil {
 		return nil, err
 	}
@@ -9604,6 +9604,10 @@ func (p *Parser) indexExpressionsOnPath(columns []string, condition string) (str
 	return condition, nil
 }
 
+func (p *Parser) clusteredColumnstore(indexType string) bool {
+	return indexType == mssqlindex.Columnstore && p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL
+}
+
 func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode, error) {
 	p.skipWhitespace()
 	concurrently := false
@@ -9642,7 +9646,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 	}
 	p.declareIndex(tableName, indexName)
 	p.skipWhitespace()
-	if indexType == mssqlindex.Columnstore && p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+	if p.clusteredColumnstore(indexType) {
 		index := ast.NewIndex(indexName, tableName)
 		index.Type = indexType
 		index.IfNotExists = ifNotExists

@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/mssqlindex"
-
 	"ptah.run/internal/tableref"
 )
 

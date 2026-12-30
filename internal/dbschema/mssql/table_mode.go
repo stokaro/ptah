@@ -35,12 +35,12 @@ func (r *Reader) readTableModes(ctx context.Context, schema *catalog.Database) e
 		return err
 	}
 	defer rows.Close()
-	lookup := map[catalogTableKey]*catalog.Table{}
+	lookup := make(map[catalogTableKey]*catalog.Table)
 	for i := range schema.Tables {
 		table := &schema.Tables[i]
 		lookup[catalogTableKey{schema: table.Schema, table: table.Name}] = table
 	}
-	history := map[catalogTableKey]bool{}
+	history := make(map[catalogTableKey]bool)
 	for rows.Next() {
 		var owner, name string
 		var node, edge bool
@@ -79,7 +79,8 @@ func (r *Reader) readTableModes(ctx context.Context, schema *catalog.Database) e
 	schema.Tables = slices.DeleteFunc(schema.Tables, func(t catalog.Table) bool { return history[catalogTableKey{schema: t.Schema, table: t.Name}] })
 	return nil
 }
-func (r *Reader) hasPeriod(schema *catalog.Database, owner, name string, history bool) bool {
+func (r *Reader) hasPeriod(schema *catalog.Database, owner, name string, temporal int) bool {
+	history := temporal == temporalHistory
 	for _, table := range schema.Tables {
 		if table.Mode == nil || table.Mode.Period == nil {
 			continue

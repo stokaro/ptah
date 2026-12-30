@@ -10,8 +10,8 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-func modeKey(t *ast.CreateTableNode, line string, primary bool) string {
-	if t.Mode == nil || !t.Mode.MemoryOptimized || !primary || strings.Contains(line, "PRIMARY KEY NONCLUSTERED") {
+func modeKey(t *ast.CreateTableNode, line string) string {
+	if t.Mode == nil || !t.Mode.MemoryOptimized || strings.Contains(line, "PRIMARY KEY NONCLUSTERED") {
 		return line
 	}
 	return strings.Replace(line, "PRIMARY KEY", "PRIMARY KEY NONCLUSTERED", 1)

@@ -10,7 +10,7 @@ import (
 // keepUndeclaredDatabases withholds removals in a database the document
 // does not manage. Withholding only DROP DATABASE would still drop its tables.
 func keepUndeclaredDatabases(desired *schemamodel.Database, current *catalog.Database) *schemamodel.Database {
-	declared := map[string]bool{}
+	declared := make(map[string]bool)
 	for _, database := range schemaprep.ServerDatabases(desired) {
 		declared[database.Name] = true
 	}

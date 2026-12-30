@@ -61,7 +61,7 @@ func TestSQLServerTableModes(t *testing.T) {
 	c.Assert(desired.Tables, qt.HasLen, 4)
 	hcl, err := atlashcl.ParseWithOptions(t.Context(), []byte(temporalHCL), "schema.hcl", atlashcl.Options{Dialect: platform.SQLServer, HCL: runtime.HCL()})
 	c.Assert(err, qt.IsNil)
-	modes := map[string]*schemaext.TableMode{}
+	modes := make(map[string]*schemaext.TableMode)
 	for _, table := range desired.Tables {
 		modes[table.Name] = table.Mode
 	}
@@ -75,6 +75,25 @@ func TestSQLServerTableModes(t *testing.T) {
 		c.Check(sql, qt.Contains, want)
 	}
 }
+func TestSQLServerBracketedPeriodAndTableType(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	const sql = `CREATE TYPE [dbo].[ids] AS TABLE ([id] INT NOT NULL, PRIMARY KEY ([id]));
+ CREATE TABLE [dbo].[prices] (
+ [id] INT NOT NULL PRIMARY KEY,
+ [start]]col] datetime2 GENERATED ALWAYS AS ROW START NOT NULL,
+ [end] datetime2 GENERATED ALWAYS AS ROW END NOT NULL,
+ PERIOD FOR SYSTEM_TIME ([start]]col], [end])
+ ) WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = [dbo].[prices_history]));`
+	desired, _, err := sqlschema.ReadWith(t.Context(), []byte(sql), platform.SQLServer, nil, sqlschema.Options{Owners: runtime.SQL(), Relations: runtime})
+	c.Assert(err, qt.IsNil)
+	c.Assert(desired.DefinedTypes[0].Columns[0].Name, qt.Equals, "id")
+	c.Assert(desired.DefinedTypes[0].PrimaryKey, qt.DeepEquals, []string{"id"})
+	c.Assert(desired.Tables[0].Mode.Period, qt.DeepEquals, &schemaext.SystemPeriod{
+		Start: "start]col", End: "end", Versioned: true, HistorySchema: "dbo", HistoryTable: "prices_history",
+	})
+}
+
 func TestSQLServerModeChange(t *testing.T) {
 	c := qt.New(t)
 	runtime := must.Must(builtin.New())

@@ -293,7 +293,7 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		// output has to describe the same table it came from
 		// (stokaro/ptah#2236).
 		Facets:      table.Facets,
-		Mode:        table.Mode,
+		Mode:        normalizedTableMode(sourcePlatform, table.Mode),
 		Projections: table.Projections,
 		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
 		// and a schema file holding that output has to describe the table it
@@ -707,6 +707,28 @@ func settleCreatedTypeNames(database, base *schemamodel.Database, sourcePlatform
 	}
 }
 
+func appendRawDeclaration(database *schemamodel.Database, node *ast.RawSQLNode, sourcePlatform string) error {
+	if mssqlmode.Enabled(sourcePlatform) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(node.SQL)), "CREATE") && strings.Contains(strings.ToUpper(node.SQL), "FULLTEXT") {
+		catalog, index, err := mssqlindex.Parse(node.SQL)
+		if err != nil {
+			return err
+		}
+		if catalog != nil {
+			database.FullTextCatalogs = append(database.FullTextCatalogs, *catalog)
+		} else {
+			database.FullTextIndexes = append(database.FullTextIndexes, *index)
+		}
+	}
+	if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
+		dictionary, err := chdictionary.Parse(node.SQL)
+		if err != nil {
+			return err
+		}
+		database.Dictionaries = append(database.Dictionaries, dictionary)
+	}
+	return nil
+}
+
 // appendStatement folds one parsed statement into the database being built.
 //
 // Every AST node kind the SQL frontend can produce for a schema object needs a
@@ -735,7 +757,7 @@ func appendStatement(
 		return appendIndex(database, document, node, sourcePlatform)
 	case *ast.CreateTypeNode:
 		if node.Defined != nil {
-			database.DefinedTypes = append(database.DefinedTypes, *node.Defined)
+			database.DefinedTypes = append(database.DefinedTypes, normalizedTableType(sourcePlatform, *node.Defined))
 			return nil
 		}
 		return appendCreateType(database, document.base, node, sourcePlatform)
@@ -755,30 +777,7 @@ func appendStatement(
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
-		if mssqlmode.Enabled(sourcePlatform) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(node.SQL)), "CREATE") && strings.Contains(strings.ToUpper(node.SQL), "FULLTEXT") {
-			catalog, index, err := mssqlindex.Parse(node.SQL)
-			if err != nil {
-				return err
-			}
-			if catalog != nil {
-				database.FullTextCatalogs = append(database.FullTextCatalogs, *catalog)
-			} else {
-				database.FullTextIndexes = append(database.FullTextIndexes, *index)
-			}
-		}
-		if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
-			dictionary, err := chdictionary.Parse(node.SQL)
-			if err != nil {
-				return err
-			}
-			database.Dictionaries = append(database.Dictionaries, dictionary)
-		}
-		// Raw statements do not declare modeled schema objects. Procedural
-		// blocks are handled separately so unknown effects cannot disappear.
-		//
-		// Written out rather than left to fall through, so that the default
-		// below means "nobody decided" and not "somebody decided not to".
-		return nil
+		return appendRawDeclaration(database, node, sourcePlatform)
 	default:
 		return fmt.Errorf(
 			"%w: %s", ErrUnmodeledStatement, describeUnmodeledStatement(stmt))

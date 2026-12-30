@@ -43,10 +43,10 @@ func TestTableProjectionChanges(t *testing.T) {
 		unmanaged   int
 	}{
 		{"new", ", PROJECTION p (SELECT payload ORDER BY payload)", nil, false, []string{"ALTER TABLE `events` ADD PROJECTION `p` (SELECT payload ORDER BY payload)", "ALTER TABLE `events` MATERIALIZE PROJECTION `p`"}, 0},
-		{"same", ", PROJECTION p (select payload order by payload)", []catalog.Projection{{Name: "p", Definition: "(\n SELECT `payload`\n ORDER BY `payload`\n)"}}, false, []string{}, 0},
+		{"same", ", PROJECTION p (select payload order by payload)", []catalog.Projection{{Name: "p", Definition: "(\n SELECT `payload`\n ORDER BY `payload`\n)"}}, false, make([]string, 0), 0},
 		{"changed", ", PROJECTION p (SELECT payload ORDER BY payload)", []catalog.Projection{{Name: "p", Definition: "(SELECT id ORDER BY id)"}}, false, []string{"ALTER TABLE `events` DROP PROJECTION `p`", "ALTER TABLE `events` ADD PROJECTION `p` (SELECT payload ORDER BY payload)", "ALTER TABLE `events` MATERIALIZE PROJECTION `p`"}, 0},
 		{"removed", "", []catalog.Projection{{Name: "p", Definition: "(SELECT id ORDER BY id)"}}, true, []string{"ALTER TABLE `events` DROP PROJECTION `p`"}, 0},
-		{"unstated", "", []catalog.Projection{{Name: "p", Definition: "(SELECT id ORDER BY id)"}}, false, []string{}, 1},
+		{"unstated", "", []catalog.Projection{{Name: "p", Definition: "(SELECT id ORDER BY id)"}}, false, make([]string, 0), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)

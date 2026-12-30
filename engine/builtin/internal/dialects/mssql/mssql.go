@@ -246,7 +246,10 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		if err != nil {
 			return fmt.Errorf("render column %s: %w", column.Name, err)
 		}
-		lines = append(lines, modeKey(node, line, column.Primary))
+		if column.Primary {
+			line = modeKey(node, line)
+		}
+		lines = append(lines, line)
 	}
 	for _, constraint := range node.Constraints {
 		line, err := renderConstraint(namedTableKey(node, constraint))
@@ -254,7 +257,10 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			return fmt.Errorf("render constraint: %w", err)
 		}
 		if line != "" {
-			lines = append(lines, modeKey(node, line, constraint.Type == ast.PrimaryKeyConstraint))
+			if constraint.Type == ast.PrimaryKeyConstraint {
+				line = modeKey(node, line)
+			}
+			lines = append(lines, line)
 		}
 	}
 	if node.Mode != nil && node.Mode.Period != nil {

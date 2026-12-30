@@ -90,7 +90,8 @@ func (r *Reader) readFullText(ctx context.Context, schema *catalog.Database) err
 			return
 		}
 		if incomplete {
-			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{Kind: "full-text index", Schema: index.Schema, Table: index.Table, Name: index.Table, Reason: "the full-text index uses a type column, statistical semantics or incomplete metadata"})
+			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{Kind: "full-text index", Schema: index.Schema, Table: index.Table, Name: index.Table,
+				Reason: "the full-text index uses a type column, statistical semantics or incomplete metadata"})
 		} else {
 			schema.FullTextIndexes = append(schema.FullTextIndexes, *index)
 		}

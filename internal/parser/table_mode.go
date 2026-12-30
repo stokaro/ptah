@@ -96,18 +96,20 @@ func (p *Parser) readSystemPeriod(table *ast.CreateTableNode) error {
 	table.Mode = &schemaext.TableMode{Period: &schemaext.SystemPeriod{Start: start, End: end}}
 	return nil
 }
+func (p *Parser) storageSuffix() bool {
+	if !p.current.MatchIdentifierValue("WITH") {
+		return false
+	}
+	scan := *p.lexer
+	opening := nextSignificantToken(&scan)
+	first := nextSignificantToken(&scan)
+	return opening.MatchOperatorValue("(") && (first.MatchIdentifierValue("MEMORY_OPTIMIZED") || first.MatchIdentifierValue("SYSTEM_VERSIONING"))
+}
+
 func (p *Parser) readTableMode(table *ast.CreateTableNode) (bool, error) {
 	graph := p.current.MatchIdentifierValue("AS") && (p.nextTableWord("NODE") || p.nextTableWord("EDGE"))
-	if !graph {
-		if !p.current.MatchIdentifierValue("WITH") {
-			return false, nil
-		}
-		scan := *p.lexer
-		opening := nextSignificantToken(&scan)
-		first := nextSignificantToken(&scan)
-		if !opening.MatchOperatorValue("(") || (!first.MatchIdentifierValue("MEMORY_OPTIMIZED") && !first.MatchIdentifierValue("SYSTEM_VERSIONING")) {
-			return false, nil
-		}
+	if !graph && !p.storageSuffix() {
+		return false, nil
 	}
 	if table.Mode == nil {
 		table.Mode = &schemaext.TableMode{}
@@ -129,20 +131,8 @@ func (p *Parser) readTableMode(table *ast.CreateTableNode) (bool, error) {
 	for {
 		switch {
 		case p.current.MatchIdentifierValue("MEMORY_OPTIMIZED"):
-			if table.Mode.MemoryOptimized {
-				return true, fmt.Errorf("duplicate MEMORY_OPTIMIZED option")
-			}
-			if err := p.modeWords("MEMORY_OPTIMIZED", "="); err != nil {
+			if err := p.memoryMode(table.Mode); err != nil {
 				return true, err
-			}
-			if p.current.MatchIdentifierValue("OFF") {
-				p.advance()
-				p.skipWhitespace()
-			} else {
-				if err := p.modeWords("ON"); err != nil {
-					return true, err
-				}
-				table.Mode.MemoryOptimized = true
 			}
 		case p.current.MatchIdentifierValue("SYSTEM_VERSIONING"):
 			if err := p.versioningOptions(table.Mode.Period); err != nil {
@@ -159,6 +149,25 @@ func (p *Parser) readTableMode(table *ast.CreateTableNode) (bool, error) {
 	}
 	return true, p.modeWords(")")
 }
+func (p *Parser) memoryMode(mode *schemaext.TableMode) error {
+	if mode.MemoryOptimized {
+		return fmt.Errorf("duplicate MEMORY_OPTIMIZED option")
+	}
+	if err := p.modeWords("MEMORY_OPTIMIZED", "="); err != nil {
+		return err
+	}
+	if p.current.MatchIdentifierValue("OFF") {
+		p.advance()
+		p.skipWhitespace()
+	} else {
+		if err := p.modeWords("ON"); err != nil {
+			return err
+		}
+		mode.MemoryOptimized = true
+	}
+	return nil
+}
+
 func (p *Parser) versioningOptions(period *schemaext.SystemPeriod) error {
 	if period == nil || period.Versioned {
 		return fmt.Errorf("SYSTEM_VERSIONING requires a unique PERIOD FOR SYSTEM_TIME")
@@ -189,24 +198,9 @@ func (p *Parser) versioningOptions(period *schemaext.SystemPeriod) error {
 			period.HistorySchema, period.HistoryTable = ref.Schema, ref.Name
 			p.skipWhitespace()
 		case p.current.MatchIdentifierValue("HISTORY_RETENTION_PERIOD") && period.Unit == "":
-			if err := p.modeWords("HISTORY_RETENTION_PERIOD", "="); err != nil {
+			if err := p.historyRetention(period); err != nil {
 				return err
 			}
-			if p.current.MatchIdentifierValue("INFINITE") {
-				p.advance()
-				p.skipWhitespace()
-				break
-			}
-			n, err := strconv.Atoi(p.current.Value)
-			if err != nil || n <= 0 {
-				return fmt.Errorf("HISTORY_RETENTION_PERIOD requires a positive integer or INFINITE")
-			}
-			period.Retention = n
-			p.advance()
-			p.skipWhitespace()
-			period.Unit = strings.TrimSuffix(strings.ToUpper(p.current.Value), "S")
-			p.advance()
-			p.skipWhitespace()
 		default:
 			return fmt.Errorf("unsupported or duplicate SYSTEM_VERSIONING option %s", p.current.Value)
 		}
@@ -217,4 +211,26 @@ func (p *Parser) versioningOptions(period *schemaext.SystemPeriod) error {
 		p.skipWhitespace()
 	}
 	return p.modeWords(")")
+}
+
+func (p *Parser) historyRetention(period *schemaext.SystemPeriod) error {
+	if err := p.modeWords("HISTORY_RETENTION_PERIOD", "="); err != nil {
+		return err
+	}
+	if p.current.MatchIdentifierValue("INFINITE") {
+		p.advance()
+		p.skipWhitespace()
+		return nil
+	}
+	n, err := strconv.Atoi(p.current.Value)
+	if err != nil || n <= 0 {
+		return fmt.Errorf("HISTORY_RETENTION_PERIOD requires a positive integer or INFINITE")
+	}
+	period.Retention = n
+	p.advance()
+	p.skipWhitespace()
+	period.Unit = strings.TrimSuffix(strings.ToUpper(p.current.Value), "S")
+	p.advance()
+	p.skipWhitespace()
+	return nil
 }

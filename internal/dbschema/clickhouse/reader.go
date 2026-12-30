@@ -143,6 +143,23 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	return schema, nil
 }
 
+func describedNames(schema *catalog.Database) map[string]bool {
+	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
+	for _, d := range schema.Dictionaries {
+		described[d.Name] = true
+	}
+	for _, table := range schema.Tables {
+		described[table.Name] = true
+	}
+	for _, view := range schema.Views {
+		described[view.Name] = true
+	}
+	for _, view := range schema.MatViews {
+		described[view.Name] = true
+	}
+	return described
+}
+
 // recordUnmodeledObjects returns a part for each object the database holds that
 // schema, the read of it, does not describe: a dictionary, a table whose
 // engine the table read leaves out, such as Alias or TimeSeries, and a
@@ -157,19 +174,7 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return nil, err
 	}
-	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
-	for _, d := range schema.Dictionaries {
-		described[d.Name] = true
-	}
-	for _, table := range schema.Tables {
-		described[table.Name] = true
-	}
-	for _, view := range schema.Views {
-		described[view.Name] = true
-	}
-	for _, view := range schema.MatViews {
-		described[view.Name] = true
-	}
+	described := describedNames(schema)
 	rows, err := r.db.QueryContext(ctx, `SELECT name, engine FROM system.tables WHERE database = ? AND is_temporary = 0 ORDER BY name`, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
@@ -245,7 +250,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
 			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
 		}
-		chpolicy.RecordDatabase(ctx, dbName, engine, !r.qualified)
+		names := []string{dbName}
+		if !r.qualified {
+			names = append(names, "")
+		}
+		chpolicy.RecordDatabase(ctx, engine, names...)
 	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
@@ -290,44 +299,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 	if !r.qualified {
-		if err := r.readLambdas(ctx, schema); err != nil {
-			return nil, err
-		}
-	}
-	if !r.qualified && r.caps.Has(capability.RoleManagement) {
-		if err := r.readRBACInto(ctx, dbName, schema); err != nil {
-			// An account that may not read the access catalog must not lose the
-			// whole description over it. Reading system.roles and system.grants
-			// needs a privilege reading a table does not, and the capability
-			// preset is a statement about the SERVER -- it cannot know what the
-			// connected account was granted. Measured on 26.7.3.19: an account
-			// holding SELECT, SHOW TABLES and SHOW COLUMNS on one database gets
-			// code 497 from both catalog queries, so without this branch every
-			// ClickHouse read by such an account failed at exit 2 -- including
-			// the read of a schema that declares no role at all, which has
-			// always worked and has nothing to do with RBAC.
-			//
-			// Recording Role as not described is what makes the degradation
-			// safe rather than silent. The comparator refuses to conclude "this
-			// role is missing" from a read that admits it did not look, so a
-			// declared role is reported as an undecided addition instead of
-			// planned as a CREATE ROLE nothing verified. Nothing destructive
-			// can follow: both role and grant removal are decided from live
-			// rows, and there are none.
-			if !isAccessDenied(err) {
-				return nil, err
-			}
-			schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
-		}
-	}
-	// Workload entities belong to the server, not to the database, and a
-	// read reports them so a comparison can tell a declared entity from one
-	// the server holds; the comparison, not the read, decides which of them
-	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
-	// selectors leave them out, `*[type=workload_entity]`, sends no query to
-	// either catalog.
-	if !r.qualified && readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
-		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
+		if err := r.readServerObjects(ctx, dbName, schema); err != nil {
 			return nil, err
 		}
 	}
@@ -355,6 +327,50 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		}
 	}
 	return schema, nil
+}
+
+func (r *Reader) readServerObjects(ctx context.Context, dbName string, schema *catalog.Database) error {
+	if err := r.readLambdas(ctx, schema); err != nil {
+		return err
+	}
+	if r.caps.Has(capability.RoleManagement) {
+		if err := r.readRBACInto(ctx, dbName, schema); err != nil {
+			// An account that may not read the access catalog must not lose the
+			// whole description over it. Reading system.roles and system.grants
+			// needs a privilege reading a table does not, and the capability
+			// preset is a statement about the SERVER -- it cannot know what the
+			// connected account was granted. Measured on 26.7.3.19: an account
+			// holding SELECT, SHOW TABLES and SHOW COLUMNS on one database gets
+			// code 497 from both catalog queries, so without this branch every
+			// ClickHouse read by such an account failed at exit 2 -- including
+			// the read of a schema that declares no role at all, which has
+			// always worked and has nothing to do with RBAC.
+			//
+			// Recording Role as not described is what makes the degradation
+			// safe rather than silent. The comparator refuses to conclude "this
+			// role is missing" from a read that admits it did not look, so a
+			// declared role is reported as an undecided addition instead of
+			// planned as a CREATE ROLE nothing verified. Nothing destructive
+			// can follow: both role and grant removal are decided from live
+			// rows, and there are none.
+			if !isAccessDenied(err) {
+				return err
+			}
+			schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
+		}
+	}
+	// Workload entities belong to the server, not to the database, and a
+	// read reports them so a comparison can tell a declared entity from one
+	// the server holds; the comparison, not the read, decides which of them
+	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
+	// selectors leave them out, `*[type=workload_entity]`, sends no query to
+	// either catalog.
+	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // leaveRowPoliciesOut records in schema that the run left the row policies

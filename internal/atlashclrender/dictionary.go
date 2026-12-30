@@ -4,7 +4,7 @@ import "ptah.run/internal/chdictionary"
 
 func (r *renderer) renderDictionaries() {
 	for _, d := range r.db.Dictionaries {
-		if _, err := chdictionary.Statement(d, false); err != nil {
+		if _, err := chdictionary.Statement(d); err != nil {
 			r.warn("dictionaries."+d.Name, err.Error())
 			continue
 		}

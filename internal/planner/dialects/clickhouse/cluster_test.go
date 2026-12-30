@@ -35,7 +35,7 @@ env "dev" { url="clickhouse://localhost/app" }
 	c.Assert(statements, qt.HasLen, 2)
 	c.Assert(statements[0], qt.Contains, "ON CLUSTER 'prod' ADD INDEX")
 	c.Assert(statements[1], qt.Contains, "ON CLUSTER 'prod' MATERIALIZE INDEX")
-	chpolicy.RecordDatabase(ctx, "app", "Replicated", true)
+	chpolicy.RecordDatabase(ctx, "Replicated", "app", "")
 	local, err := planner.GenerateSchemaDiffSQLStatements(ctx, runtime, diff, "clickhouse")
 	c.Assert(err, qt.IsNil)
 	c.Assert(local[0], qt.Not(qt.Contains), "ON CLUSTER")

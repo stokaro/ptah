@@ -19,14 +19,14 @@ func Changes(desired []schemaext.Dictionary, current *catalog.Database, defaultS
 	key := func(d schemaext.Dictionary) string {
 		return tableref.Canonical(cmp.Or(d.Schema, defaultSchema), d.Name)
 	}
-	held := map[string]schemaext.Dictionary{}
+	held := make(map[string]schemaext.Dictionary)
 	for _, d := range current.Dictionaries {
 		held[key(d)] = d
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool)
 	var changes []difftypes.DictionaryChange
 	for _, d := range desired {
-		if _, err := Statement(d, false); err != nil {
+		if _, err := Statement(d); err != nil {
 			return nil, err
 		}
 		name := key(d)
@@ -66,7 +66,21 @@ func Arrange(nodes []ast.Node, changes []difftypes.DictionaryChange) ([]ast.Node
 	}
 	// Preserve the planner's order among unrelated declarations. A caller
 	// can occur earlier than its source, so defer it until that source exists.
-	dependencies := map[int][]int{}
+	// A table that supplies one dropped dictionary is not a consumer of all
+	// other dropped dictionaries. Treating every such table as a consumer
+	// creates spurious cycles when independent sources are dropped together.
+	sources := make(map[string]bool)
+	for _, change := range changes {
+		if change.After.Name != "" {
+			continue
+		}
+		db, table, err := sourceTable(change.Before)
+		if err != nil {
+			return nil, err
+		}
+		sources[tableref.Canonical(db, table)] = true
+	}
+	dependencies := make(map[int][]int)
 	for _, change := range changes {
 		d := change.After
 		drop := d.Name == ""
@@ -76,7 +90,11 @@ func Arrange(nodes []ast.Node, changes []difftypes.DictionaryChange) ([]ast.Node
 			d = change.Before
 			sql = "DROP DICTIONARY " + quoted(d)
 		} else {
-			sql, err = Statement(d, change.Before.Name != "")
+			render := Statement
+			if change.Before.Name != "" {
+				render = Replacement
+			}
+			sql, err = render(d)
 			if err != nil {
 				return nil, err
 			}
@@ -87,28 +105,37 @@ func Arrange(nodes []ast.Node, changes []difftypes.DictionaryChange) ([]ast.Node
 		}
 		source := tableref.Canonical(database, table)
 		index := len(nodes)
-		for i, node := range nodes {
-			name, body, removed := relation(node)
-			if name == "" || drop != removed {
-				continue
-			}
-			if drop {
-				if name == source {
-					dependencies[i] = append(dependencies[i], index)
-				} else {
-					dependencies[index] = append(dependencies[index], i)
-				}
-				continue
-			}
-			if name == source {
-				dependencies[index] = append(dependencies[index], i)
-			}
-			if readsDictionary(body, d) {
-				dependencies[i] = append(dependencies[i], index)
-			}
-		}
+		dictionaryEdges(nodes, dependencies, index, change.After, source, sources)
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
 	}
+	return orderNodes(nodes, dependencies)
+}
+
+func dictionaryEdges(nodes []ast.Node, dependencies map[int][]int, index int, d schemaext.Dictionary, source string, sources map[string]bool) {
+	drop := d.Name == ""
+	for i, node := range nodes {
+		name, body, removed := relation(node)
+		if name == "" || drop != removed {
+			continue
+		}
+		if drop {
+			if name == source {
+				dependencies[i] = append(dependencies[i], index)
+			} else if !sources[name] {
+				dependencies[index] = append(dependencies[index], i)
+			}
+			continue
+		}
+		if name == source {
+			dependencies[index] = append(dependencies[index], i)
+		}
+		if readsDictionary(body, d) {
+			dependencies[i] = append(dependencies[i], index)
+		}
+	}
+}
+
+func orderNodes(nodes []ast.Node, dependencies map[int][]int) ([]ast.Node, error) {
 	ordered := make([]ast.Node, 0, len(nodes))
 	visited := make([]bool, len(nodes))
 	visiting := make([]bool, len(nodes))
