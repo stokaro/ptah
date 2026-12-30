@@ -1059,6 +1059,7 @@ type SchemaFormatConfig struct {
 type DiffConfig struct {
 	Skip            DiffSkipConfig
 	ConcurrentIndex DiffConcurrentIndexConfig
+	Postgres        PostgresDiff
 	// OnlineAlter asks a generated migration to tell the server to apply it
 	// without blocking writes: the MySQL-family ALGORITHM and LOCK clauses, or
 	// a PostgreSQL constraint added NOT VALID and validated separately.
@@ -1101,6 +1102,7 @@ type DialectDiffConfig struct {
 type DialectDiffValues struct {
 	Skip            DiffSkipConfig
 	ConcurrentIndex DiffConcurrentIndexConfig
+	Postgres        PostgresDiff
 }
 
 // DiffSkipConfig holds the diff.skip policy: the destructive change kinds a
@@ -1210,11 +1212,12 @@ func (c DiffConfig) ForDialect(dialect string) DiffConfig {
 	if !found {
 		return result
 	}
-	values := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex}.
+	values := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex, Postgres: c.Postgres}.
 		mergedWith(labeled.TopLevel).
 		mergedWith(labeled.Env)
 	result.Skip = values.Skip
 	result.ConcurrentIndex = values.ConcurrentIndex
+	result.Postgres = values.Postgres
 	return result
 }
 
@@ -2170,6 +2173,7 @@ func mergeDiff(base, override DiffConfig, written configPresence) DiffConfig {
 	result := base
 	result.Skip = mergeSkip(base.Skip, override.Skip)
 	result.ConcurrentIndex = mergeConcurrentIndex(base.ConcurrentIndex, override.ConcurrentIndex)
+	result.Postgres = base.Postgres.mergedWith(override.Postgres)
 	result.OnlineAlter = mergeBool(result.OnlineAlter, override.OnlineAlter)
 	result.Dialects = mergeDialectDiffs(base.Dialects, override)
 	if len(override.AllowRecreate) > 0 {
@@ -2240,6 +2244,7 @@ func (v DialectDiffValues) mergedWith(override DialectDiffValues) DialectDiffVal
 	return DialectDiffValues{
 		Skip:            mergeSkip(v.Skip, override.Skip),
 		ConcurrentIndex: mergeConcurrentIndex(v.ConcurrentIndex, override.ConcurrentIndex),
+		Postgres:        v.Postgres.mergedWith(override.Postgres),
 	}
 }
 
@@ -2258,8 +2263,9 @@ func (c DiffConfig) replacedBy(written configPresence) DiffConfig {
 		return c
 	}
 	result := c
-	unlabeled := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex}.replacedBy(written)
+	unlabeled := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex, Postgres: c.Postgres}.replacedBy(written)
 	result.Skip, result.ConcurrentIndex = unlabeled.Skip, unlabeled.ConcurrentIndex
+	result.Postgres = unlabeled.Postgres
 	if len(c.Dialects) > 0 {
 		result.Dialects = make(map[string]DialectDiffConfig, len(c.Dialects))
 		for dialect, labeled := range c.Dialects {
@@ -2279,6 +2285,7 @@ func (v DialectDiffValues) replacedBy(written configPresence) DialectDiffValues 
 	}
 	if written.has(fieldDiffBlock) {
 		v.ConcurrentIndex = DiffConcurrentIndexConfig{}
+		v.Postgres = PostgresDiff{}
 	}
 	return v
 }
