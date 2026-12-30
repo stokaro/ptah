@@ -2,7 +2,6 @@ package liquibaserun
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"ptah.run/internal/lexer"
@@ -21,7 +20,7 @@ import (
 // exactly that text, and failed on it.
 type Rollback struct {
 	// text is the rollback as Liquibase holds it.
-	text string
+	text []byte
 	// joins are the places where Liquibase put two pieces of text side by side
 	// with nothing between them, where the author wrote a line break.
 	joins []rollbackJoin
@@ -52,7 +51,7 @@ type rollbackJoin struct {
 // after it.
 func (r *Rollback) addLine(sql string) {
 	r.addPiece(sql)
-	r.text += "\n"
+	r.text = append(r.text, '\n')
 }
 
 // addPiece adds one piece of rollback text with nothing after it: a line of a
@@ -60,20 +59,20 @@ func (r *Rollback) addLine(sql string) {
 // block's piece with no line break between them, makes a join.
 func (r *Rollback) addPiece(piece string) {
 	if strings.Trim(piece, sqlBlanks) != "" {
-		if r.text != "" && !strings.HasSuffix(r.text, "\n") {
+		if len(r.text) > 0 && r.text[len(r.text)-1] != '\n' {
 			r.joins = append(r.joins, rollbackJoin{
-				at: len(r.text), before: r.last, after: piece, joined: r.text[r.lastAt:] + piece,
+				at: len(r.text), before: r.last, after: piece, joined: string(r.text[r.lastAt:]) + piece,
 			})
 		}
 		r.last, r.lastAt = piece, len(r.text)
 	}
-	r.text += piece
+	r.text = append(r.text, piece...)
 }
 
 // Text is the rollback exactly as Liquibase holds it, before it decides what
 // the text is ([Rollback.Kind]).
 func (r Rollback) Text() string {
-	return r.text
+	return string(r.text)
 }
 
 // RollbackKind is what Liquibase makes of a changeset's rollback text.
@@ -98,7 +97,7 @@ const (
 // Kind is what Liquibase makes of the rollback, by the rules of its
 // formatted-SQL parser (handleRollbackSequence), checked in that order.
 func (r Rollback) Kind() RollbackKind {
-	trimmed := javaTrim(r.text)
+	trimmed := javaTrim(r.Text())
 	lowered := asciiLower(trimmed)
 	switch {
 	case trimmed == "":
@@ -139,15 +138,14 @@ func (r Rollback) SQL() (string, error) {
 		return "", fmt.Errorf("has a rollback that names changesetId, which Liquibase reads as a reference to another " +
 			"changeset whose changes are the rollback; Ptah does not follow the reference, so write the rollback out")
 	}
-	for _, join := range r.joins {
-		if joinChangesSQL(r.text, join.at) {
-			return "", fmt.Errorf("has a rollback Liquibase does not run as written: Liquibase joins the lines of a "+
-				"/* liquibase rollback block, and the block and a --rollback line after it, with nothing between "+
-				"them, so %q and %q run as %q -- write the rollback as --rollback lines",
-				join.before, join.after, join.joined)
-		}
+	text := r.Text()
+	if join, ok := firstChangedJoin(text, r.joins); ok {
+		return "", fmt.Errorf("has a rollback Liquibase does not run as written: Liquibase joins the lines of a "+
+			"/* liquibase rollback block, and the block and a --rollback line after it, with nothing between "+
+			"them, so %q and %q run as %q -- write the rollback as --rollback lines",
+			join.before, join.after, join.joined)
 	}
-	return javaTrim(r.text), nil
+	return javaTrim(text), nil
 }
 
 // javaTrim is Java's String.trim, which removes every character up to U+0020
@@ -179,21 +177,31 @@ var sqlReadings = []sqlReading{
 	{backslashEscapes: true, dollarQuotes: false},
 }
 
-// joinChangesSQL reports whether the line break the author wrote at offset at,
-// which Liquibase left out, would change the SQL. It reads the text by each of
-// [sqlReadings], since the dialects differ, and answers yes when any reading
-// does.
-func joinChangesSQL(text string, at int) bool {
-	return slices.ContainsFunc(sqlReadings, func(reading sqlReading) bool {
-		return joinChangesSQLWith(text, at, reading)
-	})
+// Scan the joins in order under each dialect's quoting rules. A later
+// reading can move the diagnostic earlier, never later.
+func firstChangedJoin(text string, joins []rollbackJoin) (rollbackJoin, bool) {
+	first := len(joins)
+	for _, reading := range sqlReadings {
+		if first == 0 {
+			break
+		}
+		scan := sqlCursor{reading: reading, quotes: lexer.NewDollarQuotes(reading.dollarTags, text)}
+		for i, join := range joins[:first] {
+			if joinChangesSQL(text, join.at, scan.advance(text, join.at)) {
+				first = i
+				break
+			}
+		}
+	}
+	if first == len(joins) {
+		return rollbackJoin{}, false
+	}
+	return joins[first], true
 }
 
-// joinChangesSQLWith answers [joinChangesSQL] for one reading of quoted
-// strings.
-func joinChangesSQLWith(text string, at int, reading sqlReading) bool {
+func joinChangesSQL(text string, at int, context sqlContext) bool {
 	before, after := text[at-1], text[at]
-	switch sqlContextAt(text, at, reading) {
+	switch context {
 	case inLineComment, inQuoted:
 		// A line comment runs on over the next line, which is not blank since
 		// a blank piece makes no join, and a quoted string or name loses the
@@ -217,8 +225,7 @@ func lineStartDelimiter(text string) bool {
 	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "/*") {
 		return true
 	}
-	rest, ok := strings.CutPrefix(asciiLower(text), "go")
-	return ok && (rest == "" || !identifierByte(rest[0]))
+	return len(text) >= 2 && asciiLower(text[:2]) == "go" && (len(text) == 2 || !identifierByte(text[2]))
 }
 
 // sqlBlanks are the bytes every SQL dialect reads as a blank between tokens.
@@ -246,17 +253,19 @@ const (
 	inQuoted
 )
 
-// sqlContextAt reads text up to offset at and reports where the offset stands.
-// It knows the quoting of every dialect Ptah reads -- '...', "...", `...`,
-// [...] and the $tag$...$tag$ of PostgreSQL and ClickHouse, with the tags of
-// reading's rule -- with a doubled quote as an escape, and a backslash as one
-// too when reading says so. Block comments do not nest.
-func sqlContextAt(text string, at int, reading sqlReading) sqlContext {
-	backslashEscapes := reading.backslashEscapes
-	quotes := lexer.NewDollarQuotes(reading.dollarTags, text)
-	context := atTopLevel
-	var closer string
-	for index := 0; index < at; index++ {
+// A token can span a join. Keep the index past the whole token, as well
+// as its resulting context, when advancing to the next join.
+type sqlCursor struct {
+	reading sqlReading
+	quotes  *lexer.DollarQuotes
+	index   int
+	context sqlContext
+	closer  string
+}
+
+func (c *sqlCursor) advance(text string, at int) sqlContext {
+	index, context, closer := c.index, c.context, c.closer
+	for ; index < at; index++ {
 		switch context {
 		case inLineComment:
 			if text[index] == '\n' {
@@ -268,17 +277,18 @@ func sqlContextAt(text string, at int, reading sqlReading) sqlContext {
 			}
 		case inQuoted:
 			switch {
-			case backslashEscapes && text[index] == '\\' && len(closer) == 1:
+			case c.reading.backslashEscapes && text[index] == '\\' && len(closer) == 1:
 				index++
-			case strings.HasPrefix(text[index:], closer+closer) && len(closer) == 1:
+			case len(closer) == 1 && strings.HasPrefix(text[index:], closer+closer):
 				index++
 			case strings.HasPrefix(text[index:], closer):
 				context, index = atTopLevel, index+len(closer)-1
 			}
 		default:
-			context, closer, index = sqlOpening(text, index, reading, quotes)
+			context, closer, index = sqlOpening(text, index, c.reading, c.quotes)
 		}
 	}
+	c.index, c.context, c.closer = index, context, closer
 	return context
 }
 
