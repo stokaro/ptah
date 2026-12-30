@@ -123,3 +123,30 @@ func TestLoad_RefusesARowLayerTheSchemaDoesNotDeclare(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `.*carries no rows for it.*`)
 }
+
+// Loading one inline row must not hide a second table's file-backed rows
+// when both travel in the same artifact.
+func TestLoad_MaterializedMixedRowSources(t *testing.T) {
+	c := qt.New(t)
+	db := regionsDatabase()
+	db.ManagedData[0].Mode, db.ManagedData[0].MaxRows = "INSERT", 5
+	db.Tables = append(db.Tables, schemamodel.Table{StructName: "Country", Name: "countries"})
+	db.Fields = append(db.Fields, schemamodel.Field{StructName: "Country", Name: "code", FieldName: "Code", Type: "varchar(8)", Primary: true})
+	db.ManagedData = append(db.ManagedData, schemamodel.ManagedData{
+		Table: "countries", Mode: "UPSERT", Keys: []string{"code"},
+		Rows: []schemamodel.ManagedRow{{"code": {Tag: "str", Text: "US"}}},
+	})
+	path := materializedArtifact(c, db)
+	loaded, err := schemaload.Load(schemaload.Options{Owners: builtintest.Runtime(), SchemaFiles: []string{path}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(loaded.ManagedData, qt.HasLen, 2)
+	countries, regions := loaded.ManagedData[0], loaded.ManagedData[1]
+	c.Assert(countries.Table, qt.Equals, "countries")
+	c.Assert(countries.Mode, qt.Equals, "UPSERT")
+	c.Assert(countries.File, qt.Equals, "")
+	c.Assert(countries.Rows, qt.DeepEquals, db.ManagedData[1].Rows)
+	c.Assert(regions.Table, qt.Equals, "regions")
+	c.Assert(regions.Mode, qt.Equals, "INSERT")
+	c.Assert(regions.MaxRows, qt.Equals, 5)
+	c.Assert(regions.Rows, qt.DeepEquals, db.ManagedData[0].Rows)
+}

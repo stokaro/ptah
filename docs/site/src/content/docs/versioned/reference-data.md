@@ -191,6 +191,10 @@ A limit applies to the whole table, both live and declared. If either set
 exceeds the limit, the command refuses the plan before applying changes.
 A limit never truncates the rows under comparison.
 
+An [OCI schema artifact](../../operate/oci-registry/) keeps the mode and
+row limit declared in the schema. Pulling an `INSERT` declaration preserves
+its insert-only behavior even when the target contains extra rows.
+
 ## Safety gates
 
 A data migration is applied through the ordinary migration path, where neither

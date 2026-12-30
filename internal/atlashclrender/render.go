@@ -303,7 +303,9 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 	if r.overrides, err = r.joinTableOverrides(); err != nil {
 		return Result{}, err
 	}
-	r.render()
+	if err := r.render(); err != nil {
+		return Result{}, err
+	}
 	data, err := r.unicodeText(r.builder.String())
 	if err != nil {
 		return Result{}, err
@@ -597,8 +599,10 @@ func (r *renderer) referencedSchemas() []string {
 // somewhere in the file, and Ptah writes the declarations at the top -- so the
 // only way to declare exactly the set the body references is to have rendered
 // the body before writing them.
-func (r *renderer) render() {
-	r.renderBody()
+func (r *renderer) render() error {
+	if err := r.renderBody(); err != nil {
+		return err
+	}
 	body := r.builder.String()
 	r.builder.Reset()
 
@@ -610,6 +614,7 @@ func (r *renderer) render() {
 	r.builder.WriteString("\n")
 	r.renderSchemas()
 	r.builder.WriteString(body)
+	return nil
 }
 
 // reportDialectScopes reports every declared object whose `dialects=` scope
@@ -696,7 +701,7 @@ func hclRepresentsExportMetadata(metadata schemamodel.ExportMetadata) bool {
 	return false
 }
 
-func (r *renderer) renderBody() {
+func (r *renderer) renderBody() error {
 	r.reportDialectScopes()
 	r.reportExportMetadata()
 	r.reportFeatureObjects()
@@ -718,7 +723,7 @@ func (r *renderer) renderBody() {
 	r.reportDeniedGrants()
 	// After the grants: a grant is about an object the document already declares,
 	// a default privilege about objects that do not exist yet.
-	r.renderManagedData()
+	return r.renderManagedData()
 }
 
 func (r *renderer) renderSchemas() {

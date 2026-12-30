@@ -101,6 +101,12 @@ func joinDeclarations(declarations []schemamodel.ManagedData) ([]schemamodel.Man
 		at, seen := index[key]
 		if !seen {
 			index[key] = len(joined)
+			// Every declaration must read the same row layer, including
+			// an inline source with no original file. Keeping rows out of
+			// the HCL also lets a materialized schema load mixed sources.
+			if declaration.File == "" {
+				declaration.File = ManagedDataFileName
+			}
 			declaration.Rows = slices.Clone(declaration.Rows)
 			joined = append(joined, declaration)
 			continue
@@ -330,10 +336,33 @@ func AttachManagedRows(db *schemamodel.Database, layer []byte) error {
 			)
 		}
 		db.ManagedData[index].Rows = set.Rows
+		if declaration.File == ManagedDataFileName {
+			db.ManagedData[index].File = ""
+		}
 		delete(indexed, qualified)
 	}
 	for qualified := range indexed {
 		return fmt.Errorf("managed data layer carries rows for table %s, which no data block declares", qualified)
+	}
+	return nil
+}
+
+// A missing mode can turn an insert-only declaration into an unbounded
+// sync. Compare the parsed policy with the source, since a second rendering
+// of the same omission would pass a byte-for-byte stability check.
+func checkManagedPolicies(want, got []schemamodel.ManagedData) error {
+	if len(want) != len(got) {
+		return fmt.Errorf("canonical schema HCL changed the number of managed tables")
+	}
+	indexed := make(map[[2]string]schemamodel.ManagedData, len(got))
+	for _, decl := range got {
+		indexed[[2]string{decl.Schema, decl.Table}] = decl
+	}
+	for _, decl := range want {
+		parsed, ok := indexed[[2]string{decl.Schema, decl.Table}]
+		if !ok || parsed.Mode != decl.Mode || parsed.MaxRows != decl.MaxRows || !slices.Equal(parsed.Keys, decl.Keys) {
+			return fmt.Errorf("canonical schema HCL changed the managed data policy for %s", qualifiedTable(decl.Schema, decl.Table))
+		}
 	}
 	return nil
 }

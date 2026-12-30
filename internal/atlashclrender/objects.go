@@ -72,7 +72,7 @@ func (r *renderer) renderUserTypes() {
 	r.renderSlot(hclext.UserTypes, nil)
 }
 
-func (r *renderer) renderManagedData() {
+func (r *renderer) renderManagedData() error {
 	managedData := append([]schemamodel.ManagedData(nil), r.db.ManagedData...)
 	slices.SortFunc(managedData, func(a, b schemamodel.ManagedData) int {
 		return cmp.Or(
@@ -84,11 +84,22 @@ func (r *renderer) renderManagedData() {
 	for _, data := range managedData {
 		r.line("data {")
 		r.rawAttr(1, "table", r.tableRef(managedDataTable(data)))
-		r.rawAttr(1, "keys", stringList(data.Keys))
-		r.stringAttr(1, "file", data.File)
+		if len(data.Keys) > 0 {
+			r.rawAttr(1, "keys", stringList(data.Keys))
+		}
+		r.stringAttr(1, "mode", data.Mode)
+		if data.MaxRows != 0 {
+			r.rawAttr(1, "max_rows", strconv.Itoa(data.MaxRows))
+		}
+		if data.File != "" {
+			r.stringAttr(1, "file", data.File)
+		} else if err := r.renderInlineRows(data.Rows); err != nil {
+			return fmt.Errorf("render managed rows for %s: %w", managedDataTable(data), err)
+		}
 		r.line("}")
 		r.line("")
 	}
+	return nil
 }
 
 func managedDataTable(data schemamodel.ManagedData) string {
