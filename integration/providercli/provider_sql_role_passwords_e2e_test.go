@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +10,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 // rolePasswordSecret is the password the SQL documents below give a user. No
@@ -24,11 +21,7 @@ const rolePasswordSecret = "s3cret-fixture-pw"
 // password as an execution input, from the SDK version the host pins.
 func sqlRolesSpec(c *qt.C) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "sql-roles")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	return fixtureSpec(c, "sql-roles")
 }
 
 // writeRoleSchema writes a SQL schema of the fixture engine that creates a

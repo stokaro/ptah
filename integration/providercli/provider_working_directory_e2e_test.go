@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +20,6 @@ import (
 	"ptah.run/engine"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 // twoDirectories is a project directory, where Ptah runs, and a provider
@@ -61,11 +59,7 @@ func (l twoDirectories) selectProvider(c *qt.C, spec providerhost.Spec) {
 
 func (l twoDirectories) assertStopped(c *qt.C) {
 	c.Helper()
-	data, err := os.ReadFile(l.pid)
-	c.Assert(err, qt.IsNil)
-	pid, err := strconv.Atoi(string(data))
-	c.Assert(err, qt.IsNil)
-	c.Assert(awaitProviderCLI(c.Context(), func() bool { return !testutils.ProcessRunning(pid) }), qt.IsNil)
+	assertProcessStopped(c, l.pid)
 }
 
 // workingDirectorySpec is the working-directory fixture as a manifest entry

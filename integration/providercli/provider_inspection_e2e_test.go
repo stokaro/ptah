@@ -4,11 +4,8 @@ package providercli_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,7 +21,6 @@ import (
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/tableidentity"
-	"ptah.run/internal/testutils"
 )
 
 func observedConnection(c *qt.C, host *providerhost.Host, table string) *dbschema.DatabaseConnection {
@@ -137,11 +133,7 @@ func TestProviderInspectionCancellationDiscardsWholeCatalog(t *testing.T) {
 
 func TestNativeCLIInspectPreservesProviderModelsAndCoverage(t *testing.T) {
 	c := qt.New(t)
-	executable := testutils.BuildFixtureProvider(c, "observed-models")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	spec := providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	spec := fixtureSpec(c, "observed-models")
 	f := newProviderCLI(c, spec)
 	host, err := providerhost.Start(c.Context(), spec)
 	c.Assert(err, qt.IsNil)

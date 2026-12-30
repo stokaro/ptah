@@ -3,10 +3,7 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -15,7 +12,6 @@ import (
 	"ptah.run/core/yamlschema"
 	"ptah.run/engine"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 func TestProviderInterpretsNativeYAML(t *testing.T) {
@@ -54,11 +50,7 @@ func yamlProviderCommand(c *qt.C, name string) (*providerhost.Host, *engine.Runt
 
 func yamlProviderEnvironment(c *qt.C, name string, environment []string) (*providerhost.Host, *engine.Runtime) {
 	c.Helper()
-	executable := testutils.BuildFixtureProvider(c, name)
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture", Environment: environment})
+	host, err := providerhost.Start(c.Context(), fixtureSpec(c, name, environment...))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(host.Close)
 	runtime, err := engine.New(host.Provider())

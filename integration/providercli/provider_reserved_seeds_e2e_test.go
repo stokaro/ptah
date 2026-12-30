@@ -3,15 +3,10 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
-
-	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 )
 
 // The fixture's data program keeps its seed ledger in the SQLite table
@@ -23,12 +18,7 @@ import (
 // ledger, reserved or not, after a seed run created the ledger.
 func reservedSeedsCLI(c *qt.C, ledger string) dataCLI {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "data")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	spec := providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture",
-		Environment: []string{"FIXTURE_SEED_LEDGER=" + ledger}}
+	spec := fixtureSpec(c, "data", "FIXTURE_SEED_LEDGER="+ledger)
 	f := newDataCLI(c, spec)
 	f.createRegions(c)
 	f.seed(c, "001_regions.dev.sql", "INSERT INTO \"regions\" (\"code\", \"name\") VALUES ('NO', 'Norway');\n")

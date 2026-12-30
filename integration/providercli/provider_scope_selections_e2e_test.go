@@ -3,9 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"os"
 	"slices"
 	"testing"
 
@@ -20,7 +17,6 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/providerhost"
-	"ptah.run/internal/testutils"
 	"ptah.run/provider-sdk/provider"
 )
 
@@ -210,12 +206,7 @@ func TestProviderScopeSelectionsNameItsObjects_FailurePath(t *testing.T) {
 // startSelections starts the scope-selections fixture with a second engine.
 func startSelections(c *qt.C, second string) (*providerhost.Host, error) {
 	c.Helper()
-	executable := testutils.BuildFixtureProvider(c, "scope-selections")
-	data, err := os.ReadFile(executable)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	host, err := providerhost.Start(c.Context(), providerhost.Spec{Executable: executable, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture",
-		Environment: []string{"FIXTURE_SECOND_ENGINE=" + second}})
+	host, err := providerhost.Start(c.Context(), fixtureSpec(c, "scope-selections", "FIXTURE_SECOND_ENGINE="+second))
 	if host != nil {
 		c.Cleanup(host.Close)
 	}

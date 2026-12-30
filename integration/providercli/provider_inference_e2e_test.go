@@ -250,20 +250,7 @@ func (f inferenceFixture) exec(c *qt.C, statement string) {
 // columns lists a table's columns, read from the file directly.
 func (f inferenceFixture) columns(c *qt.C, table string) []string {
 	c.Helper()
-	db, err := sql.Open("sqlite", f.cli.databasePath)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Check(db.Close(), qt.IsNil) }()
-	rows, err := db.QueryContext(c.Context(), "SELECT name FROM pragma_table_info(?) ORDER BY cid", table)
-	c.Assert(err, qt.IsNil)
-	defer func() { c.Check(rows.Close(), qt.IsNil) }()
-	var names []string
-	for rows.Next() {
-		var name string
-		c.Assert(rows.Scan(&name), qt.IsNil)
-		names = append(names, name)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return names
+	return sqliteColumns(c, f.cli.databasePath, table)
 }
 
 // TestInferenceOnAProviderEngineE2E drives an embedding migration on an

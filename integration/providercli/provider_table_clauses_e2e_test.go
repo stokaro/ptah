@@ -3,8 +3,6 @@
 package providercli_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,7 +14,6 @@ import (
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerhost"
 	"ptah.run/internal/sqlschema"
-	"ptah.run/internal/testutils"
 )
 
 // tableClausesSpec builds the fixture command that reads the TTL clause of a
@@ -24,11 +21,7 @@ import (
 // pins.
 func tableClausesSpec(c *qt.C) providerhost.Spec {
 	c.Helper()
-	binary := testutils.BuildFixtureProvider(c, "table-clauses")
-	data, err := os.ReadFile(binary)
-	c.Assert(err, qt.IsNil)
-	digest := sha256.Sum256(data)
-	return providerhost.Spec{Executable: binary, SHA256: hex.EncodeToString(digest[:]), ProviderID: "example.org/fixture"}
+	return fixtureSpec(c, "table-clauses")
 }
 
 // TestProviderReadsATableClauseOfASQLDocument reads a SQL document of the
