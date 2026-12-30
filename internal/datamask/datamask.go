@@ -38,6 +38,8 @@ const DefaultRedactToken = "***"
 
 // Mask is one rule.
 type Mask struct {
+	// KeepLeft preserves a prefix in a PARTIAL mask.
+	KeepLeft int
 	// Name is the mask's own name when it was declared as a reusable
 	// `mask "<name>"` block, and empty for one written inline.
 	Name string
@@ -74,6 +76,9 @@ func (m *Mask) Compile() error {
 	case Redact:
 		return nil
 	case Partial:
+		if m.KeepLeft < 0 {
+			return fmt.Errorf("mask %s: keep_left is negative", m.describe())
+		}
 		if m.KeepRight < 0 {
 			return fmt.Errorf("mask %s: keep_right is negative", m.describe())
 		}
@@ -147,6 +152,9 @@ func (m *Mask) redactToken() string {
 // invalid UTF-8 into a report.
 func (m *Mask) partial(value string) string {
 	runes := []rune(value)
+	if m.KeepLeft > 0 && m.KeepRight >= 0 && m.KeepLeft < len(runes)-m.KeepRight {
+		return string(runes[:m.KeepLeft]) + strings.Repeat("*", len(runes)-m.KeepLeft-m.KeepRight) + string(runes[len(runes)-m.KeepRight:])
+	}
 	if m.KeepRight <= 0 {
 		return m.redactToken()
 	}

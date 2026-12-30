@@ -58,6 +58,9 @@ func Join(sets []Set, live *catalog.Database, names identifier.Semantics) ([]Set
 			continue
 		}
 		into := &joined[at]
+		if into.Declaration.Mode != set.Declaration.Mode || into.Declaration.MaxRows != set.Declaration.MaxRows {
+			return nil, fmt.Errorf("managed data for %s has conflicting modes or max_rows limits", set.Declaration.Table)
+		}
 		if !sameKeys(into.Declaration.Keys, set.Declaration.Keys) {
 			return nil, fmt.Errorf(
 				"managed data for table %s is declared with key %s in %s and with key %s in %s; "+

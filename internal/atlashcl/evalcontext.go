@@ -182,7 +182,7 @@ func bindVariables(ctx *hcl.EvalContext, body *hclsyntax.Body, overrides map[str
 	if len(values) > 0 {
 		ctx.Variables[varNamespace] = cty.ObjectVal(values)
 	}
-	return nil
+	return ValidateVariables(ctx, body.Blocks, nil)
 }
 
 // variableAttrs are the attributes a schema-file `variable` block accepts.
@@ -200,8 +200,10 @@ func parseVariableBlock(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVar
 			block.TypeRange.String(),
 		)
 	}
-	if len(block.Body.Blocks) > 0 {
-		nested := block.Body.Blocks[0]
+	for _, nested := range block.Body.Blocks {
+		if nested.Type == "validation" {
+			continue
+		}
 		return schemaVariable{}, fmt.Errorf(
 			"parse HCL schema at %s: unsupported variable block %q",
 			nested.TypeRange.String(), nested.Type,
@@ -286,7 +288,7 @@ var variableTypeKeywords = map[string]cty.Type{
 }
 
 // variableTypeConstructors are the collection constraints: list(T), set(T) and
-// map(T), each over one of the scalar keywords.
+// map(T), each over another type constraint.
 var variableTypeConstructors = map[string]func(cty.Type) cty.Type{
 	"list": cty.List,
 	"map":  cty.Map,
@@ -294,41 +296,10 @@ var variableTypeConstructors = map[string]func(cty.Type) cty.Type{
 }
 
 func variableType(name string, attr *hclsyntax.Attribute) (cty.Type, error) {
-	if typ, ok := scalarVariableType(attr.Expr); ok {
+	if typ, ok := VariableType(attr.Expr); ok {
 		return typ, nil
 	}
-	if typ, ok := collectionVariableType(attr.Expr); ok {
-		return typ, nil
-	}
-	return cty.NilType, fmt.Errorf(
-		"parse HCL schema at %s: variable %q type is not supported: supported types are bool, int, number, string, and list, map or set of those",
-		attr.NameRange.String(), name,
-	)
-}
-
-func scalarVariableType(expr hclsyntax.Expression) (cty.Type, bool) {
-	name, ok := rootTraversalName(expr)
-	if !ok {
-		return cty.NilType, false
-	}
-	typ, ok := variableTypeKeywords[name]
-	return typ, ok
-}
-
-func collectionVariableType(expr hclsyntax.Expression) (cty.Type, bool) {
-	call, ok := expr.(*hclsyntax.FunctionCallExpr)
-	if !ok || len(call.Args) != 1 {
-		return cty.NilType, false
-	}
-	constructor, ok := variableTypeConstructors[call.Name]
-	if !ok {
-		return cty.NilType, false
-	}
-	element, ok := scalarVariableType(call.Args[0])
-	if !ok {
-		return cty.NilType, false
-	}
-	return constructor(element), true
+	return cty.NilType, fmt.Errorf("parse HCL schema at %s: variable %q type is not supported: supported types are %s", attr.NameRange.String(), name, VariableTypes)
 }
 
 // rootTraversalName returns the single-step traversal name an expression is,
@@ -371,6 +342,7 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 		}
 	}
 	values := make(map[string]cty.Value)
+	var budget hcldiag.LocalsBudget
 	var stack []string
 	var bind func(string) error
 	bind = func(name string) error {
@@ -392,6 +364,9 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 		if diags.HasErrors() {
 			return fmt.Errorf("parse HCL schema: local %q: %s", name, hcldiag.Stable(diags).Error())
 		}
+		if err := budget.Add(value, attr.NameRange); err != nil {
+			return err
+		}
 		values[name] = value
 		ctx.Variables[localNamespace] = cty.ObjectVal(values)
 		delete(pending, name)
@@ -412,8 +387,10 @@ func collectLocals(block *hclsyntax.Block, pending hclsyntax.Attributes) error {
 			block.TypeRange.String(),
 		)
 	}
-	if len(block.Body.Blocks) > 0 {
-		nested := block.Body.Blocks[0]
+	for _, nested := range block.Body.Blocks {
+		if nested.Type == "validation" {
+			continue
+		}
 		return fmt.Errorf(
 			"parse HCL schema at %s: unsupported locals block %q",
 			nested.TypeRange.String(), nested.Type,
@@ -496,6 +473,7 @@ func schemaFunctions(printLine func(string)) map[string]function.Function {
 		"values":      stdlib.ValuesFunc,
 		"zipmap":      stdlib.ZipmapFunc,
 	}
+	maps.Copy(fns, valueFunctions())
 	maps.Copy(fns, schemaCollectionFunctions())
 	maps.Copy(fns, schemaMeasuredExtraFunctions(printLine))
 	return fns
@@ -636,8 +614,21 @@ func TypedVariable(ctx *hcl.EvalContext, block *hclsyntax.Block, supplied map[st
 }
 
 func convertVariable(value cty.Value, target cty.Type) (cty.Value, error) {
-	if target.IsListType() && value.Type().IsPrimitiveType() && !value.IsNull() {
+	if (target.IsListType() || target.IsSetType()) && value.Type().IsPrimitiveType() && !value.IsNull() {
 		value = cty.TupleVal([]cty.Value{value})
 	}
 	return convert.Convert(value, target)
+}
+
+// DocumentBindings reads typed variables and locals in a script document.
+// It returns a fresh namespace. The caller supplies functions for runtime expressions.
+func DocumentBindings(body *hclsyntax.Body, supplied map[string]cty.Value) (map[string]cty.Value, error) {
+	ctx := &hcl.EvalContext{Variables: make(map[string]cty.Value), Functions: ProjectFunctions()}
+	if err := bindVariables(ctx, body, supplied); err != nil {
+		return nil, err
+	}
+	if _, err := bindLocals(ctx, body); err != nil {
+		return nil, err
+	}
+	return ctx.Variables, nil
 }

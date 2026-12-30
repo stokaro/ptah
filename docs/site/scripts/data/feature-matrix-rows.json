@@ -293,8 +293,8 @@
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "//ptah:schema:data rows diffed by key into a reversible data migration. Atlas lists declarative data management as a Pro feature.",
-    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise"
+    "note": "Schema apply accepts inline HCL rows, YAML row files and literal SQL INSERT values. INSERT, UPSERT and SYNC select writes. A row limit bounds SYNC. Native data migrations compare YAML rows by key.",
+    "evidence": "ptah migrations data --help; docs/site/src/content/docs/versioned/reference-data.md (Reversibility section); https://atlasgo.io/features (declarative data management is Pro); conformance PARITY.md managed-data-workflow. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: 'Seed Data as Code' is unchecked for Starter and checked for Pro/Enterprise. internal/cli/atlas/declared_data_modes_test.go covers repeated schema apply, table selection, refusal over max_rows and inferred HCL keys."
   },
   {
     "area": "Data management",
@@ -482,8 +482,17 @@
     "ptah": "partial",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "PostgreSQL, MySQL and MariaDB blocks with image, build, baseline, env, schema, database and timeout; other attributes are refused by name. Strict CE refuses the reference, as CE does.",
-    "evidence": "Measured 2026-10-03 against the pinned community binary v1.3.0: an atlas.hcl env with `dev = docker.postgres.dev.url` exits 1 with `Unsupported attribute; This object does not have an attribute named \"url\".`, and the block itself is accepted and dropped. The attribute names come from Atlas's public configuration reference (https://atlasgo.io/hcl/config) and from ariga/atlas#3807, not from a measured run. config/projectconfig/atlas_docker.go reads the block lazily and evaluates the reference to a `docker+<driver>://` URL whose fragment names a devdocker.Declaration carrying the build, baseline, environment and timeout; internal/devdocker/provision.go builds before the container starts, runs the baseline after the database exists, and removes the image with the container. integration/atlas_hcl_docker_block_e2e_test.go runs `ptah-compat migrate diff --env` on a block that builds its image and whose baseline creates a role, a schema and a grant; the replayed migration reads the grant back through a CHECK, and the image is gone afterwards (stokaro/ptah#4041)."
+    "note": "PostgreSQL, MySQL and MariaDB blocks with image, build, baseline, command, init, local read-only file volumes, env, schema, database and timeout. Other attributes are refused by name. Strict CE refuses the reference, as CE does.",
+    "evidence": "Measured 2026-10-03 against the pinned community binary v1.3.0: an atlas.hcl env with `dev = docker.postgres.dev.url` exits 1 with `Unsupported attribute; This object does not have an attribute named \"url\".`, and the block itself is accepted and dropped. The attribute names come from Atlas's public configuration reference (https://atlasgo.io/hcl/config) and from ariga/atlas#3807, not from a measured run. config/projectconfig/atlas_docker.go reads the block lazily and evaluates the reference to a `docker+<driver>://` URL whose fragment names a devdocker.Declaration carrying the build, baseline, environment and timeout; internal/devdocker/provision.go builds before the container starts, runs the baseline after the database exists, and removes the image with the container. integration/atlas_hcl_docker_block_e2e_test.go runs `ptah-compat migrate diff --env` on a block that builds its image and whose baseline creates a role, a schema and a grant; the replayed migration reads the grant back through a CHECK, and the image is gone afterwards (stokaro/ptah#4041). config/projectconfig/atlas_development_test.go checks server arguments, mounts, script ordering and cleanup after an initialization failure."
+  },
+  {
+    "area": "Dev databases",
+    "feature": "Existing dev database with a baseline in `atlas.hcl`",
+    "ptah": "partial",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "An empty PostgreSQL scratch database can start with a declared baseline. Strict CE mode refuses the reference.",
+    "evidence": "integration/atlas_prepared_dev_e2e_test.go exercises replay twice and verifies cleanup after each run and refusal on a nonempty database."
   },
   {
     "area": "Migration linting",
@@ -910,11 +919,11 @@
   },
   {
     "area": "Migration linting",
-    "feature": "`migrate lint` requires `--latest` or `--git-base`",
+    "feature": "`migrate lint` requires a changeset selector",
     "ptah": "yes",
     "atlas_oss": "yes",
     "atlas_pro": "yes",
-    "note": "Refused before the directory is read and before `--dev-url` is contacted. `PTAH_ATLAS_LINT_ALL_VERSIONS=1` restores linting the whole directory here; native `ptah migrations lint` needs no scope.",
+    "note": "Choose --latest or --git-base. Outside strict mode, --base checks published migration bytes and selects additions. PTAH_ATLAS_LINT_ALL_VERSIONS=1 selects all files. Native migrations lint needs no scope.",
     "evidence": "Measured 2026-08-08 against the pinned Atlas CE v1.3.0, each cell in its own directory with the exit status read on its own line after a redirect (stokaro/ptah#1241, the shape adjacent to item 7). `migrate lint --dir file://migrations --dev-url ...` with no `--latest` and no `--git-base` is CE 1 with `--latest or --git-base is required` and ptah-compat 0 before the check, on an empty directory and on one holding a hashed migration alike, and on `sqlite://file?mode=memory`, `postgres://...` and `mysql://...`. It is not only an exit code: against a MySQL 9.7 dev schema holding table `canary_l1241`, CE refuses before connecting and the table survives, ptah-compat exited 0 and DROPPED it; after the check the table survives there too. After: exit 1 with CE's wording byte-identically. Discriminating controls, all still passing: `--latest 1` on an empty directory stays 0 with zero bytes on both streams (the fix this must not undo), `--latest 1` on a populated directory still lints, `--git-base <ref>` reaches the Git resolution rather than the refusal, an `atlas.hcl` supplying `lint { latest = 1 }` still lints at exit 0 on both binaries, and `PTAH_ATLAS_LINT_ALL_VERSIONS=1` lints every version at exit 0. Ordering measured against CE on the same fixture: a scheme-less `--dir`, a missing `--dev-url` and an unknown `--dir-format` all answer before this refusal, while a broken `--format` template and a corrupt `atlas.sum` answer after it. Ptah now matches every one except one ordering-only divergence: a scheme-less `--dir` with no scope answers with this refusal rather than `missing scheme for dir url`; both exit 1."
   },
   {
@@ -1036,6 +1045,33 @@
   },
   {
     "area": "Safety gates",
+    "feature": "Script execution and tests",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Outside strict mode, ptah-compat runs one matching script and tests it on a dev database. Native database tests also accept script steps. HTTP, mask groups and transaction mode overrides are refused.",
+    "evidence": "docs/site/src/content/docs/reference/atlas-commands.md"
+  },
+  {
+    "area": "Safety gates",
+    "feature": "Transaction SQL hooks",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Native migration.transaction and Atlas SQL hooks run after BEGIN and before COMMIT. Files without a transaction skip them.",
+    "evidence": "docs/site/src/content/docs/atlas/project-config.md"
+  },
+  {
+    "area": "Safety gates",
+    "feature": "Pre-apply allow and deny rules",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Schema and migration apply evaluate their selected rules on planned SQL, including previews. A blocked or unevaluable rule stops execution.",
+    "evidence": "docs/site/src/content/docs/atlas/project-config.md"
+  },
+  {
+    "area": "Safety gates",
     "feature": "Pre-apply drift check (`check \"migrate_apply\"` drift block)",
     "ptah": "yes",
     "atlas_oss": "no",
@@ -1153,11 +1189,20 @@
   },
   {
     "area": "Lint analyzers",
+    "feature": "Desired schema and migration object rules",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Schema lint checks naming and declared rules. Migration lint uses a dev database to check tables, columns, indexes and foreign keys after each version. Use native rules, not .rule.hcl files.",
+    "evidence": "docs/site/src/content/docs/versioned/lint.md"
+  },
+  {
+    "area": "Lint analyzers",
     "feature": "Custom lint rules and check-level policy",
     "ptah": "yes",
     "atlas_oss": "no",
     "atlas_pro": "yes",
-    "note": "Declare a rule in `.ptah-lint.yaml` or an `atlas.hcl` `rule` block. The expression must return a boolean. A `naming` block in either file configures the NM rules.",
+    "note": "Declare boolean rules in .ptah-lint.yaml or atlas.hcl. Outside strict mode, check overrides analyzer severity or skips a code. Statement patterns use the first matching allow or deny.",
     "evidence": "migration/lint/lint.go Options.ExtraRules and the rules an engine owner publishes through engine.Provider.Lint are the Go paths; the process-wide Register was removed in stokaro/ptah#4434. As of stokaro/ptah#1706 a rule is also DECLARED in a configuration file: a `rules` entry carrying `match` defines one, and internal/lintexpr compiles that expression against a statement scope of statement.sql, .canonical, .words, .line, file.path, file.is_up, file.is_down and dialect. Both surfaces run it -- measured: `ptah migrations lint` reported NOVARCHAR from .ptah-lint.yaml, and `ptah-compat migrate lint` reported the same rule declared in atlas.hcl as `-- L1 [NOVARCHAR]`. The function set is atlashcl.ProjectFunctions plus strcontains; file, fileset, getenv and print are absent, so evaluation is a pure function of the statement and a finding is reproducible. A non-boolean result, an unknown name, a missing message, a built-in code and an unsupported dialect scope are each refused before findings are reported. Declared rules honor `ptah:nolint` per statement and `--disable` by code. One block name carries two meanings under `lint`: the Atlas spelling `rule \"hcl\" \"custom\" { src = [...] }` has two labels and is still accepted and reported as having no effect, while Ptah's one-label `rule \"CODE\"` is honored -- the label count is the discriminator. The default adapter reads non_linear for version history checks. Atlas features page classifies \"Custom linting rules\" as Pro. As of stokaro/ptah#2942 the atlas.hcl `naming` block is read into the same NamingConfig the `.ptah-lint.yaml` `naming` section carries, and the six NM rules report against it; it left the list of constructs tolerated as ignored."
   },
   {
@@ -1742,8 +1787,8 @@
     "ptah": "yes",
     "atlas_oss": "na",
     "atlas_pro": "na",
-    "note": "platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops, seed data block.",
-    "evidence": "docs/site/src/content/docs/reference/hcl-schema.md:87-136; mysql render of a platform override emits TYPE=BIGINT UNSIGNED; the data block populates db.ManagedData. Atlas pricing page (atlasgo.io/pricing), retrieved 2026-08-01: Seed Data as Code (/guides/seed-data-as-code) is absent from Starter and Pro-gated, so Atlas Pro covers the seed-data job at job level; whether it uses an HCL data-block mechanism is not stated. Not applicable: the capability is defined as Ptah's own HCL extensions, so there is no Atlas counterpart to classify."
+    "note": "platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops.",
+    "evidence": "docs/site/src/content/docs/reference/hcl-schema.md:87-136; mysql render of a platform override emits TYPE=BIGINT UNSIGNED."
   },
   {
     "area": "Schema sources",

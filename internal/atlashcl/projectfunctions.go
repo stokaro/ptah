@@ -15,8 +15,8 @@ import (
 // refused in `atlas.hcl` is one language with two vocabularies, and a project
 // file is the place a list of schemas is most likely to be assembled.
 //
-// Three names are the caller's to supply, and this set deliberately contains
-// none of them: `file` and `fileset` read a filesystem, and `getenv` reads the
+// Some names are the caller's to supply, and this set deliberately contains
+// none of them: `file`, `glob` and `fileset` read a filesystem, and `getenv` reads the
 // environment. Which filesystem is the caller's question -- a project file
 // resolves paths against the project directory, a schema file against its own
 // -- so binding them here would answer it wrongly for somebody. See
@@ -49,7 +49,7 @@ func ProjectFunctions() map[string]function.Function {
 // check that each of these names in an assembled set is the caller's binding
 // and not a shared one, which is the failure that would send `file("x.sql")`
 // looking in the wrong directory.
-var ProjectBoundFunctionNames = []string{"file", "fileset", "getenv"}
+var ProjectBoundFunctionNames = []string{"file", "fileset", "getenv", "glob"}
 
 // WithProjectBoundFunctions returns shared overlaid with bound, so a name in
 // both resolves to the caller's binding.

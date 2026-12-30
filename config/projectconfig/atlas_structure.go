@@ -785,6 +785,22 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	seen := make(map[string]struct{})
 	for _, block := range body.Blocks {
 		blockStructure, ok := structure.blocks[block.Type]
+		// Only the selected environment interprets test and script sources.
+		if scope == "env" && block.Type == "hook" && len(block.Labels) > 0 && block.Labels[0] == "sql" {
+			continue
+		}
+		if scope == "env.check" && applyRuleKind(block.Type) {
+			continue
+		}
+		if scope == "env" && block.Type == "data" {
+			continue
+		}
+		if !p.ignoreTests && scope == "env" && (block.Type == "test" || block.Type == "script") {
+			continue
+		}
+		if scope == "env.lint" && !p.strictLint && selectedLintPolicy(block.Type) {
+			continue
+		}
 		if scope == "env.lint" && p.strictLint && block.Type == "non_linear" {
 			ok = false
 		}

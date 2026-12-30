@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/dataorder"
 	"ptah.run/internal/managedrows"
 	"ptah.run/internal/protectedtable"
+	"ptah.run/internal/rowpolicy"
 	"ptah.run/internal/schemaroot"
 	"ptah.run/migration/datadiff"
 	"ptah.run/migration/safety"
@@ -88,7 +89,11 @@ func managedDataStatements(
 		return nil, nil, fmt.Errorf("select the data services: %w", err)
 	}
 	declared := make([]managedrows.Set, 0, len(desired.ManagedData))
-	for _, declaration := range desired.ManagedData {
+	for _, source := range desired.ManagedData {
+		declaration, selected := rowpolicy.Select(ctx, source, OneCurrentSchema(conn.Info()))
+		if !selected {
+			continue
+		}
 		rows, err := declaredRows(declaration, projectRoots)
 		if err != nil {
 			return nil, nil, err

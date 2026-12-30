@@ -45,12 +45,17 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 		now = time.Now
 	}
 
+	if script.schedule.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, script.schedule.timeout)
+		defer cancel()
+	}
 	started := now()
 	reportf(opts.Report, "Executing script %q (%s:%d):\n",
 		script.Name, script.Range.Filename, script.Range.Start.Line)
 
 	if len(script.Guards) != 0 {
-		if err := checkGuards(ctx, db, script.Guards, opts); err != nil {
+		if err := checkGuards(ctx, db, script, opts); err != nil {
 			return LoopOutcome{}, err
 		}
 	}
@@ -62,8 +67,13 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 
 	outcome := LoopOutcome{Steps: make([]ExecOutcome, 0)}
 	cursor := cty.NilVal
-	for {
-		read, err := readBatch(ctx, db, script, opts, driver, cursor, outcome.Batches)
+	stop := false
+	opts.stop = &stop
+	for !stop && (script.schedule.limit == 0 || outcome.Batches < script.schedule.limit) {
+		if err := script.schedule.wait(ctx, outcome.Batches); err != nil {
+			return outcome, err
+		}
+		read, err := script.batch(ctx, db, opts, driver, cursor, outcome.Batches)
 		if err != nil {
 			return outcome, err
 		}
@@ -74,13 +84,20 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 		outcome.Rows += read.rows
 		cursor = read.cursor
 
+		batchStarted := time.Now()
 		steps, err := runBatch(ctx, db, script, opts, now, read.evaluation)
 		if err != nil {
 			return outcome, fmt.Errorf("loop %q batch %d: %w", script.Name, outcome.Batches, err)
 		}
+		if opts.Trace != nil {
+			opts.Trace.Iterations = append(opts.Trace.Iterations, Iteration{Index: outcome.Batches - 1, Size: read.rows, Took: time.Since(batchStarted)})
+		}
 		outcome.Steps = append(outcome.Steps, steps...)
 	}
 
+	if err := script.checkPost(ctx, db, opts, now); err != nil {
+		return outcome, err
+	}
 	outcome.Elapsed = now().Sub(started)
 	reportf(opts.Report, "-----\n-- %s\n-- %d batches, %d rows\n",
 		outcome.Elapsed, outcome.Batches, outcome.Rows)
@@ -135,6 +152,7 @@ func readBatch(
 			return none, fmt.Errorf("loop %q iterator batch: %w", script.Name, err)
 		}
 		read.evaluation = bodyContext(read.cursor, values, cty.NumberIntVal(int64(index)))
+		attachBindings(read.evaluation, script.bindings)
 		if err := checkExact(script, read.cursor, read.evaluation); err != nil {
 			return none, fmt.Errorf("loop %q batch %d: %w", script.Name, index+1, err)
 		}
@@ -164,7 +182,8 @@ func nextPage(
 	if index > 0 {
 		query, exprs, evaluation = script.Iterator.NextSQL, script.Iterator.NextArgs, nextContext(cursor)
 	}
-	args, err := bindArgs(exprs, evaluation)
+	query = script.schedule.expand(query, index)
+	args, err := bindArgs(exprs, attachBindings(evaluation, script.bindings))
 	if err != nil {
 		return none, at(err)
 	}
@@ -322,14 +341,14 @@ func runBatch(
 var _ Transactor = (*sql.DB)(nil)
 
 // checkGuards closes its transaction before the iterator requests a connection.
-func checkGuards(ctx context.Context, db Transactor, guards []Step, opts RunOptions) error {
+func checkGuards(ctx context.Context, db Transactor, script Script, opts RunOptions) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("open guard transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, guard := range guards {
-		if err := runCondition(ctx, tx, guard, opts, constantContext()); err != nil {
+	for _, guard := range script.Guards {
+		if err := runCondition(ctx, tx, guard, opts, attachBindings(constantContext(), script.bindings)); err != nil {
 			return err
 		}
 	}

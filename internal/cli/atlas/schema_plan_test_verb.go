@@ -119,11 +119,11 @@ command for.`,
 	return cmd
 }
 
-func loadPlanTestCases(paths []string, run, dev string, vars []string) ([]dbtest.Case, error) {
-	cases, err := dbtest.LoadCasePaths(paths, dbtest.AtlasTestKindPlan,
+func loadProjectTestCases(kind dbtest.AtlasTestKind, paths []string, run, dev string, vars []string) ([]dbtest.Case, error) {
+	cases, err := dbtest.LoadCasePaths(paths, kind,
 		dbtest.WithAtlasTestDevURL(dev), dbtest.WithAtlasTestVars(vars))
 	if err != nil {
-		return nil, fmt.Errorf("load plan test cases: %w", err)
+		return nil, fmt.Errorf("load %s test cases: %w", kind, err)
 	}
 	cases, err = dbtest.FilterCases(cases, run)
 	if err != nil || len(cases) != 0 {
@@ -132,21 +132,53 @@ func loadPlanTestCases(paths []string, run, dev string, vars []string) ([]dbtest
 	if run != "" {
 		return nil, fmt.Errorf("no test cases match --run %q", run)
 	}
-	return nil, fmt.Errorf(`no test "plan" cases found in %s`, strings.Join(paths, ", "))
+	return nil, fmt.Errorf(`no test %q cases found in %s`, kind, strings.Join(paths, ", "))
 }
 
 func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions) error {
-	if len(opts.paths) == 0 {
-		opts.paths = []string{"."}
+	return runProjectTests(cmd, opts, dbtest.AtlasTestKindPlan, "PLAN", "schema plan")
+}
+
+func newAtlasScriptTestCommand() *cobra.Command {
+	opts := atlasSchemaPlanTestOptions{}
+	cmd := &cobra.Command{
+		Use: "test [paths]", Short: "Run script tests against a dev database",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.paths = args
+			return runProjectTests(cmd, opts, dbtest.AtlasTestKindScript, "SCRIPT", "script")
+		},
 	}
-	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
+	flags := cmd.Flags()
+	registerAtlasProjectFlags(flags, &atlasProjectFlagValues{})
+	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL the tests run against")
+	flags.StringVar(&opts.run, "run", "", "Run only the cases whose name matches")
+	return cmd
+}
+
+func runProjectTests(cmd *cobra.Command, opts atlasSchemaPlanTestOptions, kind dbtest.AtlasTestKind, reportKind, label string) (runErr error) {
+	cfg, loaded, err := openAtlasProjectForCommand(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	defer closeAtlasProject(&cfg, &runErr)
 	if loaded {
 		opts.devURL = dbcli.EffectiveString(cmd, "dev-url", opts.devURL, cfg.StringValue(projectconfig.StringDevURL))
 	}
-	vars, err := atlasVarFlagValues(cmd)
+	flags, _, err := atlasProjectFlagsFromCommand(cmd)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	settings := cfg.TestCases[string(kind)]
+	if len(opts.paths) == 0 {
+		opts.paths, err = projectPaths(flags, settings.Sources)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+	}
+	if len(opts.paths) == 0 {
+		opts.paths = []string{"."}
+	}
+	vars, err := caseVariables(flags, settings)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -154,7 +186,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	cases, err := loadPlanTestCases(opts.paths, opts.run, opts.devURL, vars)
+	cases, err := loadProjectTestCases(kind, opts.paths, opts.run, opts.devURL, vars)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -173,7 +205,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	// A Docker URL becomes a connection URL. Rebind self.dev_url and
 	// keep the same case filter when reading the resolved address.
 	if devURL != opts.devURL {
-		cases, err = loadPlanTestCases(opts.paths, opts.run, devURL, vars)
+		cases, err = loadProjectTestCases(kind, opts.paths, opts.run, devURL, vars)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
@@ -201,7 +233,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 		Runtime:               runtime,
 		Cases:                 cases,
 		DBURL:                 devURL,
-		ReportKind:            "PLAN",
+		ReportKind:            reportKind,
 		ResolveSchema:         atlasPlanTestSchemaResolver(runtime, vars, cmd.ErrOrStderr()),
 		ApplyPlan:             atlasPlanTestPlanApplier(runtime),
 		AllowExternalCommands: allowExternal,
@@ -216,7 +248,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 	}
 	fmt.Fprint(cmd.OutOrStdout(), rendered)
 	if report.Failed() {
-		return exitcode.New(1, fmt.Errorf("schema plan tests failed"))
+		return exitcode.New(1, fmt.Errorf("%s tests failed", label))
 	}
 	return nil
 }

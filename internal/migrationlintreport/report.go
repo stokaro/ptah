@@ -193,11 +193,13 @@ type Options struct {
 	AtlasEnv      string
 	DevURL        string
 	GitBase       string
-	GitDir        string
-	Disabled      []string
-	FailOn        string
-	Latest        uint
-	Positional    []string
+	// Published contains paths verified against --base. Nil disables this selector.
+	Published  map[string]bool
+	GitDir     string
+	Disabled   []string
+	FailOn     string
+	Latest     uint
+	Positional []string
 	// RevisionVersions maps converted execution-order keys to exact Atlas
 	// identities for replay diagnostics. Native callers leave it nil.
 	RevisionVersions map[int64]string
@@ -254,6 +256,7 @@ type Options struct {
 // command packages preserve their flag precedence without making report
 // construction depend on Cobra.
 type ChangedOptions struct {
+	Base          bool
 	Dir           bool
 	DirFormat     bool
 	Dialect       bool
@@ -362,7 +365,7 @@ func (v *AtlasVocabulary) unmappedRules(compatibility lint.CompatibilityProfile,
 // Build returns the migration lint report without rendering it.
 func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (Report, error) {
 	if option := projectCfg.Lint.UnsupportedAnalyzerOption; option != "" {
-		return Report{}, fmt.Errorf("unsupported atlas.hcl lint option %q. Remove this option before linting", option)
+		return Report{}, unsupportedOption(option)
 	}
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return Report{}, err
@@ -486,6 +489,9 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 // run, so the parser's opinion of one it accepted adds nothing. It never runs a down
 // file. The compatibility report leaves down files out, so with a dev database that
 // surface shows none of this, which is the pinned community binary's answer too.
+func unsupportedOption(option string) error {
+	return fmt.Errorf("unsupported atlas.hcl lint option %q. Remove this option before linting", option)
+}
 func unparsedScope(opts Options) lint.UnparsedScope {
 	if opts.DevURL == "" {
 		return lint.UnparsedAll
@@ -681,6 +687,9 @@ func lintDirectory(
 	dialect := lintOptions.Dialect
 	observed := newChangeObserver(opts, dialect)
 	lintOptions.Observed = observed.observed()
+	if opts.DevURL != "" && lint.UsesDatabaseChanges(lintOptions.RuleConfigs) {
+		lintOptions.DatabaseChanges = make(map[string]lint.DatabaseChange)
+	}
 	analysis, err := lint.AnalyzeFS(ctx, opts.Runtime, fsys, lintOptions)
 	if err != nil {
 		return lintOutcome{dialect: dialect}, err
@@ -694,6 +703,7 @@ func lintDirectory(
 	}
 	baseline := newBaselineCollector(analysis, opts.DevURL, opts.Runtime)
 	capture := newReplaySchemaCapture(opts, analysis)
+	objects := newObjectCapture(analysis, opts.DevURL, lintOptions.DatabaseChanges)
 	extensions := newExtensionCollector(analysis.ExtensionRequests(), analysis.ExtensionVersions())
 	server := newServerTargetCollector(lintOptions.Target, deferred, lintOptions.RequireOnline)
 	observed.reads(analysis, func() string { return cmp.Or(deferred.dialectFrom(server), dialect) })
@@ -705,9 +715,9 @@ func lintDirectory(
 		FS:                  analysis.SnapshotFS(),
 		AtlasTemplateData:   migrationfile.AtlasTemplateData{Env: opts.AtlasEnv},
 		RevisionVersions:    opts.RevisionVersions,
-		ObserveVersion:      versionObservers(observed.versionObserver(), replayVersionObserver(baseline, capture), extensions.versionObserver()),
+		ObserveVersion:      versionObservers(objects.versionObserver(), observed.versionObserver(), replayVersionObserver(baseline, capture), extensions.versionObserver()),
 		BeforeStatement:     observed.statementObserver(),
-		ObserveReplayed:     replayedObservers(observed.replayedObserver(ctx), capture.replayedObserver(ctx), extensions.observer(ctx)),
+		ObserveReplayed:     replayedObservers(objects.replayedObserver(ctx), observed.replayedObserver(ctx), capture.replayedObserver(ctx), extensions.observer(ctx)),
 		ObserveServer:       server.observe,
 		// The replay runs each file the way the rules judge it.
 		OwnTransactions: lintOptions.TransactionOwner == lintext.TransactionOwnerFile,
@@ -732,6 +742,9 @@ func lintDirectory(
 	if server.err != nil {
 		return lintOutcome{analysis: analysis, schemas: capture.result(), dialect: dialect}, server.err
 	}
+	if err := objects.complete(); err != nil {
+		return lintOutcome{}, err
+	}
 	schemas := capture.result()
 	learned, learnedServer := server.learned()
 	learnedDialect := deferred.dialectFrom(server)
@@ -740,7 +753,7 @@ func lintDirectory(
 		return lintOutcome{analysis, schemas, dialect, origin}, fmt.Errorf("match the extensions the migrations install against advisory data: %w", err)
 	}
 	lintOptions.Observed = observed.observed()
-	if len(baseline.read) == 0 && !learnedServer && learnedDialect == "" && assessed == nil && len(lintOptions.Observed) == 0 {
+	if objects == nil && len(baseline.read) == 0 && !learnedServer && learnedDialect == "" && assessed == nil && len(lintOptions.Observed) == 0 {
 		return lintOutcome{analysis, schemas, dialect, origin}, nil
 	}
 	lintOptions.Extensions = assessed
@@ -1191,6 +1204,9 @@ func lintVersions(
 	cfg projectconfig.Config,
 	fsys fs.FS,
 ) (lintVersionSelection, error) {
+	if opts.Published != nil {
+		return opts.unpublishedSelection(fsys)
+	}
 	atlasLatestZero := atlasExplicitLatestZero(opts)
 	projectSelectors := projectLintSelectorUse{
 		latest: !opts.Changed.GitBase,

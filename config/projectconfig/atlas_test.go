@@ -1542,16 +1542,6 @@ func TestParseAtlasProjectConfigToleratesConstructsCEIgnores(t *testing.T) {
 			ignored: "force",
 		},
 		{
-			name: "lint check block",
-			raw: `lint {
-  check "DS102" {
-    error = true
-  }
-}
-`,
-			ignored: "check",
-		},
-		{
 			name: "lint custom rule",
 			raw: `lint {
   rule "hcl" "custom" {
@@ -1570,16 +1560,6 @@ func TestParseAtlasProjectConfigToleratesConstructsCEIgnores(t *testing.T) {
 }
 `,
 			ignored: "ownership",
-		},
-		{
-			name: "lint statement block",
-			raw: `lint {
-  statement {
-    error = true
-  }
-}
-`,
-			ignored: "statement",
 		},
 		{
 			name: "unknown migration attribute",
@@ -1707,34 +1687,34 @@ env "local" {
 		{
 			name: "variable object type is unsupported",
 			raw: `variable "conn" {
-  type = object({ url = string })
+  type = object({ url = unknown })
 }
 `,
-			err: `atlas\.hcl variable "conn" type at atlas\.hcl:2 is not supported: supported types are string, number, bool, list\(string\), and map\(string\)`,
+			err: `atlas\.hcl variable "conn" type at atlas\.hcl:2 is not supported: supported types are bool, int, number, string, list, map, set, object and tuple`,
 		},
 		{
 			name: "variable map element type is unsupported",
 			raw: `variable "labels" {
-  type = map(number)
+  type = map(bogus)
 }
 `,
-			err: `atlas\.hcl variable "labels" type at atlas\.hcl:2 is not supported: supported types are string, number, bool, list\(string\), and map\(string\)`,
+			err: `atlas\.hcl variable "labels" type at atlas\.hcl:2 is not supported: supported types are bool, int, number, string, list, map, set, object and tuple`,
 		},
 		{
 			name: "variable tuple type is unsupported",
 			raw: `variable "pair" {
-  type = tuple([string, number])
+  type = tuple([string, unknown])
 }
 `,
-			err: `atlas\.hcl variable "pair" type at atlas\.hcl:2 is not supported: supported types are string, number, bool, list\(string\), and map\(string\)`,
+			err: `atlas\.hcl variable "pair" type at atlas\.hcl:2 is not supported: supported types are bool, int, number, string, list, map, set, object and tuple`,
 		},
 		{
-			name: "variable list of number type is unsupported",
+			name: "variable list of unknown type is unsupported",
 			raw: `variable "ports" {
-  type = list(number)
+  type = list(wrong)
 }
 `,
-			err: `atlas\.hcl variable "ports" type at atlas\.hcl:2 is not supported: supported types are string, number, bool, list\(string\), and map\(string\)`,
+			err: `atlas\.hcl variable "ports" type at atlas\.hcl:2 is not supported: supported types are bool, int, number, string, list, map, set, object and tuple`,
 		},
 		{
 			name: "variable default does not match type",
@@ -1755,17 +1735,17 @@ env "local" {
 			err: `atlas\.hcl "sensitive" at atlas\.hcl:2 must be a bool`,
 		},
 		{
-			name: "variable validation block is unsupported",
+			name: "variable validation blocks invalid defaults",
 			raw: `variable "url" {
   type    = string
   default = "sqlite://typed.db"
   validation {
-    condition     = true
-    error_message = "unreachable"
+    condition     = false
+    error_message = "incorrect default"
   }
 }
 `,
-			err: `unsupported atlas\.hcl construct "validation" at atlas\.hcl:4`,
+			err: `variable "url" validation at atlas\.hcl:4,.*: incorrect default`,
 		},
 		{
 			name: "duplicate local",

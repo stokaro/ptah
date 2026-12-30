@@ -65,6 +65,7 @@ func NewLintCommand() *cobra.Command {
 	var atlasEnv string
 	var envName string
 	var devURL string
+	var base string
 	var gitBase string
 	var gitDir string
 	var disabled []string
@@ -107,6 +108,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 				lintConfigPath: lintConfigPath,
 				atlasEnv:       atlasEnv,
 				devURL:         devURL,
+				base:           base,
 				gitBase:        gitBase,
 				gitDir:         gitDir,
 				disabled:       disabled,
@@ -135,6 +137,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 	dbcli.RegisterEnvFlag(cmd.Flags(), &envName)
 	dbcli.RegisterAtlasProjectInternalFlags(cmd.Flags())
 	cmd.Flags().StringVar(&devURL, devURLFlag, "", "Dev database URL used to clean and replay migrations and infer the lint dialect")
+	cmd.Flags().StringVar(&base, "base", "", "Lint migrations absent from a published local, OCI or object storage directory")
 	cmd.Flags().StringVar(&gitBase, gitBaseFlag, "", "Run analysis against the base Git branch")
 	cmd.Flags().StringVar(&gitDir, gitDirFlag, ".", "Repository working directory for --git-base")
 	cmd.Flags().StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example destructive/drop-table or locking (repeatable)")
@@ -164,6 +167,7 @@ type runOptions struct {
 	lintConfigPath string
 	atlasEnv       string
 	devURL         string
+	base           string
 	gitBase        string
 	gitDir         string
 	disabled       []string
@@ -210,6 +214,9 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
 	}
+	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"), GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir")}); err != nil {
+		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
+	}
 	requested := reportOptions(cmd, opts)
 	requested.Runtime = runtime
 	// The transaction rules judge a file by the tool that applies the
@@ -233,6 +240,16 @@ func runLint(cmd *cobra.Command, opts runOptions) error {
 	// A policy may name an engine no flag names. It selects that engine's
 	// provider as --dialect would, so the policy is read with a runtime that
 	// knows its dialect and the run lints with the provider's rules.
+	if opts.base != "" {
+		source, err := migrationsource.Resolve(cmd.Context(), opts.base, migrationsource.Options{DirFormat: migrationfile.DirFormat(reportOpts.DirFormat), PlainHTTP: opts.plainHTTP})
+		if err != nil {
+			return writeCause(cmd.ErrOrStderr(), opts.format, opts.failOn, fmt.Errorf("read --base: %w", err))
+		}
+		reportOpts.Published, err = migrationlintreport.PublishedFiles(source.FileSystem, reportOpts.FS)
+		if err != nil {
+			return writeCause(cmd.ErrOrStderr(), opts.format, opts.failOn, err)
+		}
+	}
 	reportOpts.Runtime, err = engineruntime.Serving(cmd.Context(), runtime, migrationlintreport.PolicyDialect(reportOpts, projectCfg))
 	if err != nil {
 		return writeError(cmd.ErrOrStderr(), opts.format, opts.failOn, err.Error())
@@ -379,7 +396,7 @@ func prepareReportOptions(
 		opts.GitBase,
 		projectCfg.StringValue(projectconfig.StringLintGitBase),
 	)
-	if strings.TrimSpace(effectiveGitBase) != "" {
+	if !cmd.Flags().Changed("base") && strings.TrimSpace(effectiveGitBase) != "" {
 		return migrationlintreport.Options{}, nil, errors.New("--git-base is not supported with OCI migration sources")
 	}
 

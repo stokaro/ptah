@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/rowpolicy"
 )
 
 const (
@@ -60,6 +61,11 @@ const (
 // file formats into this shape; command code should consume this type instead
 // of branching on the original file format.
 type Config struct {
+	dataPolicy rowpolicy.Policy
+	// TestCases holds the selected test block by kind. An env replaces all global entries.
+	TestCases map[string]AtlasTests
+	// ScriptSources holds local script sources from the selected env.
+	ScriptSources []string
 	// sourceFile is the path of a single parsed file, including an empty one.
 	sourceFile string
 	// schemaVariables holds extra attributes of the selected Atlas env.
@@ -130,6 +136,9 @@ type Config struct {
 	// `migrate apply` and `ptah migrations up` run it before any pending
 	// migration.
 	PreApplyDrift *PreApplyDrift
+	// Transaction holds SQL to execute in each migration file transaction.
+	Transaction *TransactionSQL
+	applyRules  []applyRule
 	// IgnoredExtensions names database extensions the comparison must leave
 	// alone. It appends to Ptah's own default list rather than replacing it,
 	// so plpgsql stays ignored whatever a project writes here.
@@ -197,6 +206,8 @@ func (c Config) DeclaredSettings() []string {
 	mode := c.Schema.Mode
 	for name, declared := range map[string]bool{
 		"check.migrate_apply.drift": c.PreApplyDrift != nil,
+		"check.rules":               len(c.applyRules) > 0,
+		"migration.transaction":     c.Transaction != nil,
 		"diff":                      c.Diff.Skip != (DiffSkipConfig{}) || c.Diff.ConcurrentIndex != (DiffConcurrentIndexConfig{}) || c.Diff.OnlineAlter.Set || len(c.Diff.AllowRecreate)+len(c.Diff.Dialects) != 0,
 		"exporter":                  c.ExporterName != "" || len(c.exporters) != 0,
 		"migration.log":             c.Migration.Log.Set,
@@ -1422,6 +1433,18 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // (stokaro/ptah#1620).
 func Merge(base, override Config) Config {
 	result := base
+	result.mergeTests(base, override)
+	if override.dataPolicy.Mode != "" {
+		result.dataPolicy = override.dataPolicy
+	}
+	result.dataPolicy.Include = slices.Clone(result.dataPolicy.Include)
+	result.applyRules = slices.Concat(base.applyRules, override.applyRules)
+	if override.Transaction != nil {
+		result.Transaction = override.Transaction
+	}
+	if result.Transaction != nil {
+		result.Transaction = &TransactionSQL{AfterBegin: slices.Clone(result.Transaction.AfterBegin), BeforeCommit: slices.Clone(result.Transaction.BeforeCommit)}
+	}
 	result.schemaVariables = maps.Clone(base.schemaVariables)
 	if len(override.schemaVariables) > 0 {
 		if result.schemaVariables == nil {

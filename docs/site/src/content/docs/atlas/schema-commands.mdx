@@ -89,6 +89,15 @@ schema file (`.hcl`, `.yaml`, `.yml`, or `.sql`), a migration directory (a
 directory containing `atlas.sum`), or an `env://` reference into the evaluated
 `atlas.hcl` environment.
 
+A migration directory used as a schema source can select a baseline.
+Use `file://migrations?version=20250101000000` to replay through that exact
+version, including its migration. The same URL works in `env.src`,
+`schema diff`, `schema apply --to` and native `ptah schema apply --to`.
+Append `&format=atlas` or name the migration layout the directory uses.
+Quote the URL in the shell. Ptah verifies the entire directory against
+`atlas.sum` before selecting the prefix. A missing version fails by name.
+Queries on plain schema files and unknown parameters are refused.
+
 ```bash
 ptah-compat schema inspect --url "$DATABASE_URL" > schema.hcl
 ptah-compat schema inspect --url "$DATABASE_URL" --format '{{ sql . }}' > schema.sql

@@ -106,6 +106,10 @@ Most rules, including `data-dependent/alter-column-type`, read only
 
 Useful controls:
 
+- `--base <directory>` selects additions to a published snapshot. Use a
+  local path, OCI artifact or object storage reference. If a published
+  migration is missing or differs, the command stops before replay. Do
+  not combine this option with Git selectors or `--latest`.
 - `--latest N` lints only the newest N migration revision keys — the changeset
   of a pull request rather than all of history. Atlas-format repeatables keep
   their string keys (`R` or `<number>R`), and bare `R` sorts after numeric
@@ -307,8 +311,8 @@ env "local" {
 }
 ```
 
-`match` is an expression evaluated once per statement; the rule fires where it
-is true. `message` is required — a finding whose text is its own rule name says
+A rule fires where `match` is true. Statement expressions run once per statement.
+Object expressions run once per matching object in the schema. `message` is required — a finding whose text is its own rule name says
 what fired and not why it matters. `severity` defaults to `warning`, `title`
 defaults to the name, `dialects` restricts the rule to named dialects, and
 `applies-to-down` (`applies_to_down` in HCL) extends it to the down half of a
@@ -321,7 +325,58 @@ and digits — because it is what findings print and what `--disable`,
 overridden: replacing a data-safety check with an expression that never fires
 would leave the report naming a rule that is not running.
 
-### What an expression can read
+### Check the whole schema
+
+Run `ptah schema lint --schema-file schema.sql --dialect sqlite` to check a
+desired schema without connecting to a server. Select additional files or
+Go roots as on `schema render`. The command combines the project policy
+with `.ptah-lint.yaml` in the working directory. Use `--lint-config` for
+a different file. It checks names, applies statement rules to rendered SQL,
+and runs object rules against the desired catalog. Error findings exit 1.
+
+Outside strict mode, `ptah-compat schema lint --env ci` reads the environment's
+schema sources, dev dialect and lint policy. Use `--url` for the source,
+`--dev-url` for the dialect and `--schema` to restrict the schema names.
+
+### Object rules
+
+For `migrations lint`, supply a disposable dev database with `--dev-url`.
+Ptah reads the state before and after each selected up migration. A rule
+checks each object present afterward, even if an earlier migration created
+it. Without a dev database, object rules fail the run. For example:
+
+```yaml
+rules:
+  design/primary-key:
+    match: "table.primary_key == null"
+    message: Every table needs a primary key.
+    severity: error
+  design/foreign-key:
+    match: "!foreign_key.indexed"
+    message: Index the referencing columns.
+  design/row-security:
+    match: "table.added && !table.rls_enabled"
+    message: Enable row-level security for new tables.
+    dialects: [postgres]
+```
+
+Choose one object kind per expression. Each provides `name`, `schema`,
+`added` and `changed`. Both flags are false when checking a desired
+schema without a previous version. A column, index or foreign key also
+provides its `table` name.
+
+| Kind | Other fields |
+| --- | --- |
+| `table` | `columns`, `primary_key` (column names or null), `rls_enabled` |
+| `column` | `type`, `nullable` |
+| `index` | `columns`, `unique` |
+| `foreign_key` | `columns`, `referenced_table`, `indexed` |
+
+`indexed` checks that the foreign key columns lead a primary key or a
+complete, unfiltered index in the same order. Rules use the native expression
+format. Ptah does not load Atlas `.rule.hcl` files.
+
+### What a statement expression can read
 
 | Name | Meaning |
 | --- | --- |

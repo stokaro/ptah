@@ -126,8 +126,8 @@ obligation is outstanding.
 
 **[#1017 — `atlas script` command group](https://github.com/stokaro/ptah/issues/1017)** and
 **[#1018 — `atlas cloud` command group](https://github.com/stokaro/ptah/issues/1018).**
-Neither verb is registered in the community binary, and `ptah-compat` answers
-exactly as that binary does. There is no parity gap to close. `atlas cloud` in
+Strict mode omits both groups, matching the community binary. Outside strict
+mode, `ptah-compat script` runs and tests local HCL scripts. `atlas cloud` in
 particular is a client for a hosted registry rather than a database capability,
 so it would become required only if Ptah grew its own registry concept and chose
 to match the spelling.

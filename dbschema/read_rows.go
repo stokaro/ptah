@@ -54,7 +54,7 @@ func ReadTableRows(ctx context.Context, conn *DatabaseConnection, schema, table 
 	if _, owned := conn.native.(nativeRowReader); owned {
 		return nil, errors.New("dbschema: the owner of this connection reads rows in key order; read them with ReadKeyedTableRows")
 	}
-	return readTableRows(ctx, conn, schema, table, columns)
+	return readTableRows(ctx, conn, schema, table, columns, 0)
 }
 
 // nativeRowReader is a native session whose owner reads table rows itself,
@@ -73,6 +73,16 @@ type nativeRowReader interface {
 // the form the owner returns it. On any other connection it is ReadTableRows,
 // and the keys are only checked.
 func ReadKeyedTableRows(ctx context.Context, conn *DatabaseConnection, schema, table string, columns, keys []string) ([]map[string]any, error) {
+	return ReadKeyedTableRowsLimit(ctx, conn, schema, table, columns, keys, 0)
+}
+
+// ReadKeyedTableRowsLimit works like [ReadKeyedTableRows] and refuses a
+// table above maxRows. Zero leaves the size unbounded. A truncated read
+// would let an incomplete set drive deletions.
+func ReadKeyedTableRowsLimit(ctx context.Context, conn *DatabaseConnection, schema, table string, columns, keys []string, maxRows int) ([]map[string]any, error) {
+	if maxRows < 0 {
+		return nil, errors.New("max_rows must be nonnegative")
+	}
 	if err := checkRowRead(conn, table, columns); err != nil {
 		return nil, err
 	}
@@ -89,9 +99,12 @@ func ReadKeyedTableRows(ctx context.Context, conn *DatabaseConnection, schema, t
 		if err != nil {
 			return nil, fmt.Errorf("dbschema: read rows of table %q: %w", table, err)
 		}
+		if maxRows > 0 && len(rows) > maxRows {
+			return nil, fmt.Errorf("table %q exceeds max_rows = %d", table, maxRows)
+		}
 		return rows, nil
 	}
-	return readTableRows(ctx, conn, schema, table, columns)
+	return readTableRows(ctx, conn, schema, table, columns, maxRows)
 }
 
 func checkRowRead(conn *DatabaseConnection, table string, columns []string) error {
@@ -117,7 +130,7 @@ func checkRowRead(conn *DatabaseConnection, table string, columns []string) erro
 	return nil
 }
 
-func readTableRows(ctx context.Context, conn *DatabaseConnection, schema, table string, columns []string) ([]map[string]any, error) {
+func readTableRows(ctx context.Context, conn *DatabaseConnection, schema, table string, columns []string, maxRows int) ([]map[string]any, error) {
 	dialect := conn.Info().Dialect
 
 	quoted := make([]string, len(columns))
@@ -149,6 +162,9 @@ func readTableRows(ctx context.Context, conn *DatabaseConnection, schema, table 
 
 	var result []map[string]any
 	for rows.Next() {
+		if maxRows > 0 && len(result) >= maxRows {
+			return nil, fmt.Errorf("table %q exceeds max_rows = %d", table, maxRows)
+		}
 		if err := rows.Scan(scanTargets...); err != nil {
 			return nil, fmt.Errorf("dbschema: scan row of table %q: %w", table, err)
 		}

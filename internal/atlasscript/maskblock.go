@@ -52,7 +52,7 @@ func parseMaskBlocks(body *hclsyntax.Body) (map[string]datamask.Mask, error) {
 
 // parseMaskBody reads the attributes a mask carries, whatever block it is in.
 func parseMaskBody(block *hclsyntax.Block) (datamask.Mask, error) {
-	method, err := stringAttr(block, "method")
+	method, err := enumAttr(block, "method")
 	if err != nil {
 		return datamask.Mask{}, err
 	}
@@ -75,6 +75,12 @@ func parseMaskBody(block *hclsyntax.Block) (datamask.Mask, error) {
 	}
 	if mask.With, err = stringAttr(block, "with"); err != nil {
 		return datamask.Mask{}, err
+	}
+	if attr := block.Body.Attributes["keep_left"]; attr != nil {
+		mask.KeepLeft, err = intAttr(attr)
+		if err != nil {
+			return datamask.Mask{}, err
+		}
 	}
 	if attr := block.Body.Attributes["keep_right"]; attr != nil {
 		mask.KeepRight, err = intAttr(attr)

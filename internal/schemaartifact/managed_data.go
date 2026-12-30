@@ -106,6 +106,9 @@ func joinDeclarations(declarations []schemamodel.ManagedData) ([]schemamodel.Man
 			continue
 		}
 		into := &joined[at]
+		if into.Mode != declaration.Mode || into.MaxRows != declaration.MaxRows {
+			return nil, fmt.Errorf("managed data for %s has conflicting modes or max_rows limits", declaration.Table)
+		}
 		if !slices.Equal(slices.Sorted(slices.Values(into.Keys)), slices.Sorted(slices.Values(declaration.Keys))) {
 			return nil, fmt.Errorf(
 				"managed data for table %s is declared with key %s and with key %s; declarations of one table must have one key",

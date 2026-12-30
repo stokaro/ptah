@@ -255,6 +255,9 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// down the file, and before Finalize, which reads schemas off the same
 	// blocks for the positions it covers.
 	p.resolveDocumentTableRefs()
+	if err := p.inferDataKeys(); err != nil {
+		return nil, err
+	}
 	// Same reason, for the function a trigger's execute block names: the
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.

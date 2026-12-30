@@ -222,7 +222,7 @@ func BlockAttributes(typ string) ([]string, bool) {
 	if !ok || found.BlockAttributes == nil {
 		return nil, false
 	}
-	return slices.Clone(found.BlockAttributes), true
+	return append(slices.Clone(found.BlockAttributes), "command", "init", "volumes"), true
 }
 
 // routingParams are the connection parameters that decide WHICH server, and as

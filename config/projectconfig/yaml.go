@@ -72,24 +72,25 @@ type yamlDiff struct {
 }
 
 type yamlMigration struct {
-	Dir                  *string `yaml:"dir"`
-	Format               *string `yaml:"format"`
-	RevisionsSchema      *string `yaml:"revisions_schema"`
-	RevisionsTable       *string `yaml:"revisions_table"`
-	RevisionFormat       *string `yaml:"revision_format"`
-	LockTimeout          *string `yaml:"lock_timeout"`
-	StatementTimeout     *string `yaml:"statement_timeout"`
-	ConnectTimeout       *string `yaml:"connect_timeout"`
-	MigrationLockTimeout *string `yaml:"migration_lock_timeout"`
-	MigrationLockName    *string `yaml:"migration_lock_name"`
-	ExecOrder            *string `yaml:"exec_order"`
-	TxMode               *string `yaml:"tx_mode"`
-	Runner               *string `yaml:"runner"`
-	PreUpHook            *string `yaml:"pre_up_hook"`
-	PreDownHook          *string `yaml:"pre_down_hook"`
-	PostgresDumpTo       *string `yaml:"pg_dump_to"`
-	MySQLDumpTo          *string `yaml:"mysqldump_to"`
-	Webhook              *string `yaml:"webhook"`
+	Dir                  *string         `yaml:"dir"`
+	Format               *string         `yaml:"format"`
+	RevisionsSchema      *string         `yaml:"revisions_schema"`
+	RevisionsTable       *string         `yaml:"revisions_table"`
+	RevisionFormat       *string         `yaml:"revision_format"`
+	LockTimeout          *string         `yaml:"lock_timeout"`
+	StatementTimeout     *string         `yaml:"statement_timeout"`
+	ConnectTimeout       *string         `yaml:"connect_timeout"`
+	MigrationLockTimeout *string         `yaml:"migration_lock_timeout"`
+	MigrationLockName    *string         `yaml:"migration_lock_name"`
+	ExecOrder            *string         `yaml:"exec_order"`
+	TxMode               *string         `yaml:"tx_mode"`
+	Runner               *string         `yaml:"runner"`
+	Transaction          *TransactionSQL `yaml:"transaction"`
+	PreUpHook            *string         `yaml:"pre_up_hook"`
+	PreDownHook          *string         `yaml:"pre_down_hook"`
+	PostgresDumpTo       *string         `yaml:"pg_dump_to"`
+	MySQLDumpTo          *string         `yaml:"mysqldump_to"`
+	Webhook              *string         `yaml:"webhook"`
 	// Log turns the append-only record of migration operations off. It is on
 	// by default: a database that cannot say what happened to it is the gap
 	// the log exists to close, and one nobody turned on closes nothing.
@@ -312,7 +313,7 @@ func declaredPtahEnvs(envs map[string]yamlSettings, filename string) []DeclaredE
 }
 
 func (c yamlSettings) projectConfig() (Config, error) {
-	cfg := Config{}
+	cfg := Config{Transaction: c.Migration.Transaction}
 	applyYAMLString(c.URL, &cfg.DatabaseURL, fieldDatabaseURL, &cfg.presence)
 	switch {
 	case c.Dev != nil:

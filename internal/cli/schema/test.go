@@ -314,7 +314,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	// the address is actually known, is what makes `self.dev_url` resolve to
 	// the database the cases run against -- a container provisioned here has an
 	// address the flag never held.
-	cases, err := opts.dir.Load(dbtest.AtlasTestKindSchema,
+	cases, err := opts.dir.Load(ctx, dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
@@ -357,7 +357,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 		defer reset(diag)
 	}
 
-	cases, err = opts.dir.Load(dbtest.AtlasTestKindSchema,
+	cases, err = opts.dir.Load(ctx, dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)

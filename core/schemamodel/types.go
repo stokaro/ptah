@@ -2104,6 +2104,11 @@ func (g Grant) ByColumn() []Grant {
 // The key column(s) form each row's logical identity and are consumed by the
 // (later) data-diff phase to match a desired row against an existing one.
 type ManagedData struct {
+	// Mode selects INSERT, UPSERT, or SYNC. An empty value selects the
+	// full comparison used for external files.
+	Mode string `json:",omitempty"`
+	// MaxRows bounds both the live and desired sets. Zero means unbounded.
+	MaxRows    int      `json:",omitempty"`
 	StructName string   // Name of the Go struct this data annotation is associated with
 	Table      string   // Target table the rows belong to
 	Schema     string   // Database schema the table belongs to; empty targets the connection's default schema
