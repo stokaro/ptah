@@ -185,7 +185,7 @@ func TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_FailurePath(
 		{
 			name:    "a table",
 			desired: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}, Tables: []schemamodel.Table{{Name: "t"}}},
-			wantErr: `the desired table "t" names no database, and a MySQL or MariaDB URL naming no database is compared as a whole server, .*`,
+			wantErr: `the desired table "t" names no database, and a URL naming no database is compared as a whole server, .*`,
 		},
 		{
 			name:    "a sequence",

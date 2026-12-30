@@ -188,17 +188,34 @@ corresponding variants such as `ReplacingMergeTree(ver)`. Ptah compares
 the variant and its arguments, including the version column. Service-managed
 replica coordinates matter only when the declaration specifies them.
 
-## One database per run
+## Choosing databases
 
-A run reads and writes the one database the URL names, or `default` when it names
-none. A document may leave a table unqualified, or name that database. A YAML
+Use `clickhouse://host:9000/default` for the default database. A URL without
+a database, such as `clickhouse://host:9000`, selects every visible user
+database. Use `--schemas` to narrow the selection (`--schema` in
+`ptah-compat`). Qualify tables and views in a server-wide document.
+
+```sql
+CREATE DATABASE raw;
+CREATE DATABASE marts;
+CREATE TABLE raw.events (id UInt32) ENGINE = MergeTree ORDER BY id;
+CREATE VIEW marts.ids AS SELECT id FROM raw.events;
+```
+
+Ptah creates missing databases before the objects in them. A table or view
+also declares its database. The plan leaves undeclared databases and their
+tables alone. It orders views and materialized views after the objects
+they read across databases.
+
+For a URL naming one database, a document may leave a table unqualified,
+or name that database. A YAML
 table names its database in its `schema` key; a bare table key such as `app.t` is
 refused rather than read as a table named `app.t`. A document
 that declares another database, with `schema "other" {}` or `CREATE DATABASE
 other;`, or puts an object in one, is refused before anything is planned:
 
 ```text
-error: the document declares database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
+error: the document declares database "other", but the target URL is limited to database "app"; name no database in the URL to reach the whole server, or leave the database out of the name
 ```
 
 This check includes materialized views, grants and revokes. To manage
@@ -210,12 +227,11 @@ nothing, and an object after a `USE` of another database is refused like an
 object written `other.t`:
 
 ```text
-error: view "other.t" is in database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
+error: view "other.t" is in database "other", but the target URL is limited to database "app"; name no database in the URL to reach the whole server, or leave the database out of the name
 ```
 
-A read cannot find a table in another database, so without the refusal every run
-plans its `CREATE TABLE` again. Ptah creates no ClickHouse database, so a run
-against a database the server does not hold fails on the server instead.
+A URL naming a database requires that database to exist. To create it
+in the plan, use a URL naming no database.
 
 ## Cluster plans
 
@@ -3753,7 +3769,7 @@ project. `policies = true` asks for what Ptah does by default: it reads the
 policies on the tables of the database the URL names. The Atlas documentation
 ties its ClickHouse policy mode to a server-scoped URL; Ptah reads them through
 a database URL, and the one database it reads (see
-[One database per run](#one-database-per-run)). An attribute the unlabeled
+[Choosing databases](#choosing-databases)). An attribute the unlabeled
 `mode` block carries out, such as `tables`, is refused when it is false in the
 `mode "clickhouse"` block, because Ptah cannot leave tables out of one engine
 alone. Other attributes of the block are reported as ignored.

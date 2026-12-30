@@ -78,9 +78,9 @@ func clickHouse() descriptor.Dialect {
 		// clickhouse-go reads a proxy and its credentials from this parameter.
 		URLValuedParameters: []string{"http_proxy"},
 
-		// A read reaches the database the URL names, and no URL names more.
+		// A URL without a database selects every visible user database.
 		Schemas: descriptor.Schemas{
-			ConnectedDatabaseOnly: true,
+			Selection: descriptor.SchemaSelectionDatabase,
 			// Measured on ClickHouse 26.11: a MergeTree table keeps its row
 			// in the database it moves to.
 			MoveTable: "RENAME TABLE {table} TO {schema}.{name}",
@@ -285,6 +285,7 @@ func clickHouse() descriptor.Dialect {
 		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		Comparison: descriptor.Comparison{
+			ServerDatabases: true, KeepUndeclaredDatabases: true,
 			OmitsIndexPredicates: true,
 			NullableTypes:        true,
 			// Measured on 26.11, MODIFY COLUMN stores a DateTime of
@@ -428,7 +429,7 @@ func clickHouse() descriptor.Dialect {
 		// Clean checks: what internal/migrateclean reads. The pinned
 		// community binary does not open a ClickHouse URL, so a dev database
 		// is refused in the shape of its other refusals.
-		CleanCheck: descriptor.CleanCheck{Dev: true, Tables: clickHouseCleanTables},
+		CleanCheck: descriptor.CleanCheck{Dev: true},
 		// What a schema qualifier on a planned migration, as `migrate diff
 		// --qualifier` writes one, would need on ClickHouse.
 		QualifierRefusal: "ClickHouse namespaces objects by database rather than by schema within a database, so " +

@@ -111,7 +111,7 @@ func RequireServerDatabases(desired *schemamodel.Database) error {
 	}
 	for _, object := range serverObjects(desired) {
 		if strings.TrimSpace(object.database) == "" {
-			return fmt.Errorf("the desired %s %q names no database, and a MySQL or MariaDB URL naming no database "+
+			return fmt.Errorf("the desired %s %q names no database, and a URL naming no database "+
 				"is compared as a whole server, database by database; declare the database the %s is in, "+
 				"or name a database in the URL", object.kind, object.name, object.kind)
 		}

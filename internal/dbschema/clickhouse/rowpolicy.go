@@ -85,14 +85,18 @@ func (r *Reader) readRowPolicies(ctx context.Context, dbName string, held, kept 
 		return engine, found, nil
 	}
 	var read rowPolicyRead
+	owner := ""
+	if r.qualified {
+		owner = dbName
+	}
 	for _, row := range rows {
 		if row.table == "" {
-			read.unread = append(read.unread, schemaext.SubjectCoverage{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef("", "*", row.name),
+			read.unread = append(read.unread, schemaext.SubjectCoverage{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef(owner, "*", row.name),
 				Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: fmt.Sprintf(
 					"the policy is written ON %s.*, for every table of the database, which Ptah does not model", dbName)}})
 			continue
 		}
-		ref := chschema.RowPolicyRef("", row.table, row.name)
+		ref := chschema.RowPolicyRef(owner, row.table, row.name)
 		object, err := chschema.ObservedRowPolicyObject(ref, row.observed)
 		if err != nil {
 			return rowPolicyRead{}, err

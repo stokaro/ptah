@@ -427,6 +427,9 @@ type Comparison struct {
 	// changed. Such a comparison requires the declaration to state its
 	// databases.
 	ServerDatabases bool `json:"server_databases,omitempty"`
+	// KeepUndeclaredDatabases confines server reconciliation to declared
+	// databases. The server can hold permanent databases beside them.
+	KeepUndeclaredDatabases bool `json:"keep_undeclared_databases,omitempty"`
 	// QualifiedSequenceReads reports that the catalog stores a column default
 	// that reads a sequence qualified by the sequence's schema,
 	// nextval(`app`.`s`), whichever way the declaration spelled it. A

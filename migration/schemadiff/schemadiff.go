@@ -158,6 +158,9 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
+		desired = keepUndeclaredDatabases(desired, database)
+	}
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}

@@ -47,6 +47,7 @@ import (
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlident"
 )
 
 // Planner implements the migration planner interface for ClickHouse.
@@ -138,8 +139,8 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff); err != nil {
-		return nil, err
+	if len(diff.SchemasModified) > 0 {
+		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
 	}
 	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
 		return nil, err
@@ -160,6 +161,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	var result []ast.Node
+	for _, database := range diff.SchemasAdded {
+		if database.Charset != "" || database.Collate != "" {
+			return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+		}
+		result = append(result, schemaprecondition.Node(database.Name, diff.SchemasAdded, diff.EffectiveIdentifierSemantics(platform.ClickHouse)))
+	}
 
 	// The identity check alone. Nothing is resolved: an addition carries its
 	// own declaration (stokaro/ptah#2315).
@@ -219,6 +226,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		// a row policy, and none of them removes a table or a view a later drop
 		// names.
 		guards.Settle(nodes, guards.Options{HarmlessOwner: func(ast.Node) bool { return true }})
+	}
+	for _, name := range diff.SchemasRemoved {
+		nodes = append(nodes, ast.NewRawSQL("DROP DATABASE "+sqlident.Quote(platform.ClickHouse, name)))
 	}
 	return materializeIndexes(ctx, diff, nodes), nil
 }
