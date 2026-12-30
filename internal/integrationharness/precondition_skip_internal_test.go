@@ -131,3 +131,13 @@ func TestIsMySQLPrivilegeRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrationWorkerPanicFailsEvenWhenPeerSucceeds(t *testing.T) {
+	c := qt.New(t)
+	done := make(chan error, 2)
+	go migrationWorker(done, func() error { panic("during migration") })
+	go migrationWorker(done, func() error { return nil })
+	err := workerFailure(<-done, <-done)
+	c.Assert(err, qt.ErrorIs, errScenarioPanic)
+	c.Assert(err, qt.ErrorMatches, "(?s).*during migration.*TestMigrationWorkerPanicFailsEvenWhenPeerSucceeds.*")
+}

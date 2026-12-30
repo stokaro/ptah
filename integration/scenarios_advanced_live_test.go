@@ -16,7 +16,7 @@ func TestAdvancedScenariosWithRealDatabase(t *testing.T) {
 	}{
 		{name: "dynamic_migration_sql_generation"},
 		{name: "dynamic_schema_diff"},
-		{name: "dynamic_rollback_to_zero"},
+		{name: "dynamic_rollback"},
 		{name: "migration_generator_validation"},
 	}
 

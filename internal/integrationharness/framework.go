@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -104,6 +107,8 @@ func (sr *StepRecorder) GetSteps() []TestStep {
 
 // TestScenario represents a single test scenario
 type TestScenario struct {
+	// Timeout covers connection setup, cleanup and scenario execution. Zero selects five minutes.
+	Timeout     time.Duration
 	Name        string
 	Description string
 	TestFunc    func(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS) error
@@ -142,9 +147,12 @@ type TestScenario struct {
 
 // IsRunnable reports whether the scenario has an executable test function.
 func (s TestScenario) IsRunnable() bool {
-	return s.TestFunc != nil ||
-		s.EnhancedTestFunc != nil ||
-		s.cleanupTestFunc != nil
+	return s.TestFunc != nil || s.RecordsSteps()
+}
+
+// RecordsSteps reports whether the runner supplies a step recorder to this scenario.
+func (s TestScenario) RecordsSteps() bool {
+	return s.EnhancedTestFunc != nil || s.cleanupTestFunc != nil
 }
 
 // TestRunner manages and executes integration tests
@@ -210,9 +218,10 @@ func (tr *TestRunner) AddScenario(scenario TestScenario) {
 func (tr *TestRunner) RunAll(ctx context.Context) error {
 	tr.report.StartTime = time.Now()
 
-	for dbName, target := range tr.databases {
+	for _, dbName := range slices.Sorted(maps.Keys(tr.databases)) {
+		target := tr.databases[dbName]
 		for _, scenario := range tr.scenarios {
-			result := tr.runSingleTest(ctx, scenario, dbName, target)
+			result := tr.runWithDeadline(ctx, scenario, dbName, target)
 			tr.mu.Lock()
 			tr.report.Results = append(tr.report.Results, result)
 			tr.report.TotalTests++
@@ -240,6 +249,52 @@ func (tr *TestRunner) RunAll(ctx context.Context) error {
 	return nil
 }
 
+func (tr *TestRunner) runWithDeadline(parent context.Context, scenario TestScenario, dbName string, target databaseTarget) TestResult {
+	fmt.Printf("Starting scenario %s on %s\n", scenario.Name, dbName)
+	limit := scenario.Timeout
+	if limit <= 0 {
+		limit = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	start := time.Now()
+	// A blocked driver may ignore cancellation. Its worker owns the connection
+	// until it returns, and the buffered send cannot block after a timeout.
+	done := make(chan TestResult, 1)
+	go func() { done <- tr.runSingleTest(ctx, scenario, dbName, target) }()
+	select {
+	case result := <-done:
+		if ctx.Err() == nil {
+			return result
+		}
+	case <-ctx.Done():
+	}
+	return TestResult{Name: scenario.Name + "_" + dbName, Database: dbName, Description: scenario.Description, Duration: time.Since(start), Error: fmt.Sprintf("scenario %s on %s: %v", scenario.Name, dbName, ctx.Err())}
+}
+
+var errScenarioPanic = errors.New("scenario panic")
+
+func panicError(value any) error {
+	return fmt.Errorf("%w: %v\n%s", errScenarioPanic, value, debug.Stack())
+}
+
+// A panic in either worker must fail the scenario even when its peer succeeds.
+func migrationWorker(done chan<- error, run func() error) {
+	defer func() {
+		if value := recover(); value != nil {
+			done <- panicError(value)
+		}
+	}()
+	done <- run()
+}
+
+func workerFailure(first, second error) error {
+	if errors.Is(first, errScenarioPanic) || errors.Is(second, errScenarioPanic) || (first != nil && second != nil) {
+		return errors.Join(first, second)
+	}
+	return nil
+}
+
 // runSingleTest executes a single test scenario against a specific database.
 //
 // The return value is named so the deferred Close handler can promote a
@@ -260,6 +315,15 @@ func (tr *TestRunner) runSingleTest(
 	}
 
 	// Connect to database
+	defer func() {
+		if value := recover(); value != nil {
+			result.Error = panicError(value).Error()
+			result.Success = false
+			result.Skipped = false
+			result.SkipReason = ""
+			result.Duration = time.Since(start)
+		}
+	}()
 	conn, err := dbschema.ConnectToDatabase(ctx, target.connectionURL)
 	if err != nil {
 		result.Success = false
@@ -348,7 +412,7 @@ func (tr *TestRunner) runSingleTest(
 	applyScenarioOutcome(&result, err)
 
 	// Capture recorded steps when the selected scenario function supports them.
-	if scenario.cleanupTestFunc != nil || scenario.EnhancedTestFunc != nil {
+	if scenario.RecordsSteps() {
 		result.Steps = recorder.GetSteps()
 	}
 
@@ -578,7 +642,7 @@ func (vem *VersionedEntityManager) GenerateMigrationSQL(ctx context.Context, con
 
 	// Generate migration SQL
 	info := conn.Info()
-	nodes, err := planner.GenerateSchemaDiffASTWithOptions(
+	plan, err := planner.GenerateSchemaDiffTextPlan(
 		ctx, vem.runtime,
 		diff, info.Dialect, planext.Options{
 			Capabilities: info.Capabilities,
@@ -589,19 +653,12 @@ func (vem *VersionedEntityManager) GenerateMigrationSQL(ctx context.Context, con
 	if err != nil {
 		return nil, false, fmt.Errorf("error generating migration plan: %w", err)
 	}
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		ctx, vem.runtime,
-		diff, info.Dialect, planext.Options{
-			Capabilities: info.Capabilities,
-			Statements:   planstyle.Statements,
-		},
-	)
-
+	statements, err := plan.Statements()
 	if err != nil {
 		return nil, false, fmt.Errorf("error generating migration SQL: %w", err)
 	}
 
-	return statements, planner.RequiresNoTransaction(info.Dialect, nodes), nil
+	return statements, planner.RequiresNoTransaction(info.Dialect, plan.Request.Nodes), nil
 }
 
 // ApplyMigrationFromEntities generates and applies a migration from current entities

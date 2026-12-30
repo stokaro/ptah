@@ -254,7 +254,7 @@ docker compose --profile test run --rm ptah-tester --scenarios=idempotency_reapp
 docker compose --profile test run --rm ptah-tester --scenarios=failure_diagnostics,partial_failure_recovery
 
 # Run dynamic scenarios for schema evolution testing
-docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution,dynamic_rollback_single
+docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution,dynamic_rollback
 
 # Run generator round-trip edge-case fixtures
 docker compose --profile test run --rm ptah-tester --scenarios=migration_generator_roundtrip_fixtures
@@ -325,6 +325,11 @@ The `list` subcommand helps you discover available test scenarios:
 - `--static` - Show only static scenarios (traditional migration tests)
 - `--dynamic` - Show only dynamic scenarios (versioned entity evolution tests)
 - `--all` - Show all scenarios (default)
+
+The runner prints the scenario and database before each run. Each scenario
+has a five-minute deadline by default, including database setup and cleanup.
+The report records timeouts and panic stack traces as failures. The runner
+continues with the next scenario.
 
 Reports are automatically saved to `/app/reports` inside the container and mapped to `./integration/reports` on the host.
 

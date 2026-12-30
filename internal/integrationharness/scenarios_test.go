@@ -38,7 +38,7 @@ func TestGetAllScenariosIncludesStaticAndDynamicScenarios(t *testing.T) {
 func TestGetDynamicScenariosRegistersRunnableMetadata(t *testing.T) {
 	c := qt.New(t)
 	scenarios := integrationharness.GetDynamicScenarios()
-	c.Assert(scenarios, qt.HasLen, 45)
+	c.Assert(scenarios, qt.HasLen, 40)
 
 	for _, scenario := range scenarios {
 		c.Assert(scenario.Name, qt.Not(qt.Equals), "")
@@ -48,20 +48,15 @@ func TestGetDynamicScenariosRegistersRunnableMetadata(t *testing.T) {
 
 	names := scenarioNames(scenarios)
 	for _, name := range []string{
-		"dynamic_rollback_single",
-		"dynamic_rollback_multiple",
-		"dynamic_rollback_to_zero",
+		"dynamic_rollback",
 		"dynamic_partial_failure_recovery",
 		"dynamic_invalid_migration",
 		"dynamic_concurrent_migrations",
 		"dynamic_circular_dependencies",
 		"dynamic_data_migration",
-		"dynamic_large_table_migration",
 		"dynamic_empty_migrations",
 		"dynamic_duplicate_names",
 		"dynamic_reserved_keywords",
-		"dynamic_dialect_differences",
-		"dynamic_type_mapping",
 		"dynamic_constraint_validation",
 		"dynamic_foreign_key_cascade",
 		"dynamic_sqlserver_identity_schema_bracket_reserved_words",

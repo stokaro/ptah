@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
-	"time"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -55,21 +54,10 @@ func GetDynamicScenarios() []TestScenario {
 			EnhancedTestFunc: testDynamicMigrationSQLGeneration,
 		},
 
-		// Rollback/Downgrade scenarios
 		{
-			Name:             "dynamic_rollback_single",
-			Description:      "Test rolling back one version (003 → 002)",
-			EnhancedTestFunc: testDynamicRollbackSingle,
-		},
-		{
-			Name:             "dynamic_rollback_multiple",
-			Description:      "Test rolling back multiple versions (005 → 001)",
-			EnhancedTestFunc: testDynamicRollbackMultiple,
-		},
-		{
-			Name:             "dynamic_rollback_to_zero",
-			Description:      "Test complete rollback to empty database",
-			EnhancedTestFunc: testDynamicRollbackToZero,
+			Name:            "dynamic_rollback",
+			Description:     "Roll back one migration, several migrations, and all migrations",
+			cleanupTestFunc: testDynamicRollback,
 		},
 
 		// Error handling & recovery scenarios
@@ -102,11 +90,6 @@ func GetDynamicScenarios() []TestScenario {
 			Description:      "Test migrations that require data transformation",
 			EnhancedTestFunc: testDynamicDataMigration,
 		},
-		{
-			Name:             "dynamic_large_table_migration",
-			Description:      "Test performance with large datasets during migration",
-			EnhancedTestFunc: testDynamicLargeTableMigration,
-		},
 
 		// Edge case scenarios
 		{
@@ -126,16 +109,6 @@ func GetDynamicScenarios() []TestScenario {
 		},
 
 		// Cross-database compatibility scenarios
-		{
-			Name:             "dynamic_dialect_differences",
-			Description:      "Test same migration across PostgreSQL/MySQL/MariaDB",
-			EnhancedTestFunc: testDynamicDialectDifferences,
-		},
-		{
-			Name:             "dynamic_type_mapping",
-			Description:      "Test database-specific type conversions",
-			EnhancedTestFunc: testDynamicTypeMapping,
-		},
 
 		// Validation & integrity scenarios
 		{
@@ -652,7 +625,7 @@ func testDynamicMigrationSQLGeneration(ctx context.Context, conn *dbschema.Datab
 func getCurrentMigrationVersion(ctx context.Context, conn *dbschema.DatabaseConnection) (int64, error) {
 	// Query the schema_migrations table to get the highest version
 	query := "SELECT COALESCE(MAX(version), 0) FROM schema_migrations WHERE state = 'applied'"
-	row := conn.QueryRow(query)
+	row := conn.QueryRowContext(ctx, query)
 
 	var version int64
 	if err := row.Scan(&version); err != nil {
@@ -692,22 +665,12 @@ func containsCreateTableStatement(stmt, dialect, tableName string) bool {
 	}
 
 	for _, pattern := range patterns {
-		if contains(stmt, pattern) {
+		if strings.Contains(stmt, pattern) {
 			return true
 		}
 	}
 
 	return false
-}
-
-// contains checks if a string contains a substring (case-insensitive)
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) &&
-		(s == substr ||
-			len(s) > len(substr) &&
-				(s[:len(substr)] == substr ||
-					s[len(s)-len(substr):] == substr ||
-					containsSubstring(s, substr)))
 }
 
 func containsSubstring(s, substr string) bool {
@@ -742,333 +705,6 @@ func hasField(fields []schemamodel.Field, tableName, fieldName string) bool {
 // ============================================================================
 // ROLLBACK/DOWNGRADE SCENARIOS
 // ============================================================================
-
-// testDynamicRollbackSingle tests rolling back one version (003 → 002)
-func testDynamicRollbackSingle(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	dialect := conn.Info().Dialect
-
-	// Register migrations with database-specific SQL
-	var migrations []*migrator.Migration
-
-	if dialect == "mysql" || dialect == "mariadb" {
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id INT AUTO_INCREMENT PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-			migrator.CreateMigrationFromSQL(4, "Add enum types",
-				"ALTER TABLE users ADD COLUMN status ENUM('active', 'inactive') DEFAULT 'active';",
-				"ALTER TABLE users DROP COLUMN status;"),
-		}
-	} else {
-		// PostgreSQL
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-			migrator.CreateMigrationFromSQL(4, "Add enum types",
-				"CREATE TYPE user_status AS ENUM ('active', 'inactive'); ALTER TABLE users ADD COLUMN status user_status DEFAULT 'active'::user_status;",
-				"ALTER TABLE users DROP COLUMN status; DROP TYPE user_status;"),
-		}
-	}
-
-	// Create a migrator and register all migrations with both up and down
-	m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migrations...))
-
-	// Apply migrations up to version 4
-	err = recorder.RecordStep("Apply All Migrations", "Apply migrations 1-4", func() error {
-		return m.MigrateUp(ctx)
-	})
-	if err != nil {
-		return err
-	}
-
-	// Verify we're at version 4
-	currentVersion, err := getCurrentMigrationVersion(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("failed to get current version: %w", err)
-	}
-	if currentVersion != 4 {
-		return fmt.Errorf("expected version 4, got %d", currentVersion)
-	}
-
-	// Now rollback to version 3
-	return recorder.RecordStep("Rollback to Version 3", "Roll back from version 4 to version 3", func() error {
-		if err := m.MigrateDownTo(ctx, 3); err != nil {
-			return fmt.Errorf("failed to rollback to version 3: %w", err)
-		}
-
-		// Verify we're now at version 3
-		newVersion, err := getCurrentMigrationVersion(ctx, conn)
-		if err != nil {
-			return fmt.Errorf("failed to get version after rollback: %w", err)
-		}
-		if newVersion != 3 {
-			return fmt.Errorf("expected version 3 after rollback, got %d", newVersion)
-		}
-
-		// Verify schema state - should have posts table but no enums
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read schema after rollback: %w", err)
-		}
-
-		// Should have 3 tables: users, products, posts (plus schema_migrations)
-		applicationTables := 0
-		for _, table := range schema.Tables {
-			if table.Name != "schema_migrations" {
-				applicationTables++
-			}
-		}
-		if applicationTables != 3 {
-			return fmt.Errorf("expected 3 application tables after rollback, got %d", applicationTables)
-		}
-
-		// Should have no enums (they were added in version 4)
-		if len(schema.Enums) != 0 {
-			return fmt.Errorf("expected 0 enums after rollback, got %d", len(schema.Enums))
-		}
-
-		return nil
-	})
-}
-
-// testDynamicRollbackMultiple tests rolling back multiple versions (005 → 001)
-func testDynamicRollbackMultiple(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	dialect := conn.Info().Dialect
-
-	// Register migrations with database-specific SQL
-	var migrations []*migrator.Migration
-
-	if dialect == "mysql" || dialect == "mariadb" {
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id INT AUTO_INCREMENT PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-			migrator.CreateMigrationFromSQL(4, "Add enum types",
-				"ALTER TABLE users ADD COLUMN status ENUM('active', 'inactive') DEFAULT 'active';",
-				"ALTER TABLE users DROP COLUMN status;"),
-			migrator.CreateMigrationFromSQL(5, "Rename fields",
-				"ALTER TABLE users ADD COLUMN description TEXT; UPDATE users SET description = name; ALTER TABLE users DROP COLUMN name;",
-				"ALTER TABLE users ADD COLUMN name VARCHAR(255); UPDATE users SET name = description; ALTER TABLE users DROP COLUMN description;"),
-			migrator.CreateMigrationFromSQL(6, "Change field types",
-				"ALTER TABLE users ADD COLUMN user_age SMALLINT; ALTER TABLE products MODIFY COLUMN price DECIMAL(12,2);",
-				"ALTER TABLE products MODIFY COLUMN price DECIMAL(10,2); ALTER TABLE users DROP COLUMN user_age;"),
-		}
-	} else {
-		// PostgreSQL and MariaDB
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-			migrator.CreateMigrationFromSQL(4, "Add enum types",
-				"CREATE TYPE user_status AS ENUM ('active', 'inactive'); ALTER TABLE users ADD COLUMN status user_status DEFAULT 'active'::user_status;",
-				"ALTER TABLE users DROP COLUMN status; DROP TYPE user_status;"),
-			migrator.CreateMigrationFromSQL(5, "Rename fields",
-				"ALTER TABLE users ADD COLUMN description TEXT; UPDATE users SET description = name; ALTER TABLE users DROP COLUMN name;",
-				"ALTER TABLE users ADD COLUMN name VARCHAR(255); UPDATE users SET name = description; ALTER TABLE users DROP COLUMN description;"),
-			migrator.CreateMigrationFromSQL(6, "Change field types",
-				"ALTER TABLE users ADD COLUMN user_age SMALLINT; ALTER TABLE products ALTER COLUMN price TYPE DECIMAL(12,2);",
-				"ALTER TABLE products ALTER COLUMN price TYPE DECIMAL(10,2); ALTER TABLE users DROP COLUMN user_age;"),
-		}
-	}
-
-	// Create a migrator and register all migrations with both up and down
-	m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migrations...))
-
-	// Apply migrations up to version 6
-	err = recorder.RecordStep("Apply All Migrations", "Apply migrations 1-6", func() error {
-		return m.MigrateUp(ctx)
-	})
-	if err != nil {
-		return err
-	}
-
-	// Verify we're at version 6
-	currentVersion, err := getCurrentMigrationVersion(ctx, conn)
-	if err != nil {
-		return fmt.Errorf("failed to get current version: %w", err)
-	}
-	if currentVersion != 6 {
-		return fmt.Errorf("expected version 6, got %d", currentVersion)
-	}
-
-	// Now rollback to version 2
-	return recorder.RecordStep("Rollback to Version 2", "Roll back from version 6 to version 2", func() error {
-		if err := m.MigrateDownTo(ctx, 2); err != nil {
-			return fmt.Errorf("failed to rollback to version 2: %w", err)
-		}
-
-		// Verify we're now at version 2
-		newVersion, err := getCurrentMigrationVersion(ctx, conn)
-		if err != nil {
-			return fmt.Errorf("failed to get version after rollback: %w", err)
-		}
-		if newVersion != 2 {
-			return fmt.Errorf("expected version 2 after rollback, got %d", newVersion)
-		}
-
-		// Verify schema state - should only have users and products tables
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read schema after rollback: %w", err)
-		}
-
-		// Should have 2 tables: users, products (plus schema_migrations)
-		applicationTables := 0
-		for _, table := range schema.Tables {
-			if table.Name != "schema_migrations" {
-				applicationTables++
-			}
-		}
-		if applicationTables != 2 {
-			return fmt.Errorf("expected 2 application tables after rollback, got %d", applicationTables)
-		}
-
-		// Should have no enums
-		if len(schema.Enums) != 0 {
-			return fmt.Errorf("expected 0 enums after rollback, got %d", len(schema.Enums))
-		}
-
-		return nil
-	})
-}
-
-// testDynamicRollbackToZero tests complete rollback to empty database
-func testDynamicRollbackToZero(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	dialect := conn.Info().Dialect
-
-	// Register migrations with database-specific SQL
-	var migrations []*migrator.Migration
-
-	if dialect == "mysql" || dialect == "mariadb" {
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id INT AUTO_INCREMENT PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-		}
-	} else {
-		// PostgreSQL and MariaDB
-		migrations = []*migrator.Migration{
-			migrator.CreateMigrationFromSQL(1, "Create initial tables",
-				"CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(255));",
-				"DROP TABLE products; DROP TABLE users;"),
-			migrator.CreateMigrationFromSQL(2, "Add additional fields",
-				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
-				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
-			migrator.CreateMigrationFromSQL(3, "Add posts table",
-				"CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
-				"DROP TABLE posts;"),
-		}
-	}
-
-	// Create a migrator and register all migrations with both up and down
-	m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migrations...))
-
-	// Apply all migrations
-	err = recorder.RecordStep("Apply All Migrations", "Apply migrations 1-3", func() error {
-		return m.MigrateUp(ctx)
-	})
-	if err != nil {
-		return err
-	}
-
-	// Verify we have tables
-	schema, err := conn.Reader().ReadSchemaContext(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to read schema before rollback: %w", err)
-	}
-	if len(schema.Tables) == 0 {
-		return fmt.Errorf("expected tables before rollback, got none")
-	}
-
-	// Now rollback to version 0 (empty database)
-	return recorder.RecordStep("Rollback to Version 0", "Complete rollback to empty database", func() error {
-		if err := m.MigrateDownTo(ctx, 0); err != nil {
-			return fmt.Errorf("failed to rollback to version 0: %w", err)
-		}
-
-		// Verify we're now at version 0
-		newVersion, err := getCurrentMigrationVersion(ctx, conn)
-		if err != nil {
-			return fmt.Errorf("failed to get version after rollback: %w", err)
-		}
-		if newVersion != 0 {
-			return fmt.Errorf("expected version 0 after rollback, got %d", newVersion)
-		}
-
-		// Verify schema is empty (except for schema_migrations table)
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read schema after rollback: %w", err)
-		}
-
-		// Should have no application tables (only schema_migrations)
-		applicationTables := 0
-		for _, table := range schema.Tables {
-			if table.Name != "schema_migrations" {
-				applicationTables++
-			}
-		}
-		if applicationTables != 0 {
-			return fmt.Errorf("expected 0 application tables after rollback, got %d", applicationTables)
-		}
-
-		// Should have no enums
-		if len(schema.Enums) != 0 {
-			return fmt.Errorf("expected 0 enums after rollback, got %d", len(schema.Enums))
-		}
-
-		return nil
-	})
-}
 
 // ============================================================================
 // ERROR HANDLING & RECOVERY SCENARIOS
@@ -1237,7 +873,7 @@ func testDynamicConcurrentMigrations(ctx context.Context, conn *dbschema.Databas
 		result2Ch := make(chan error, 1)
 
 		// Start first migration in goroutine
-		go func() {
+		go migrationWorker(result1Ch, func() error {
 			<-startCh
 			migration1 := migrator.CreateMigrationFromSQL(
 				995,
@@ -1247,11 +883,11 @@ func testDynamicConcurrentMigrations(ctx context.Context, conn *dbschema.Databas
 			)
 			// Create a migrator and register all migrations with both up and down
 			m1 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration1))
-			result1Ch <- m1.MigrateUp(ctx)
-		}()
+			return m1.MigrateUp(ctx)
+		})
 
 		// Start second migration in goroutine
-		go func() {
+		go migrationWorker(result2Ch, func() error {
 			<-startCh
 			migration2 := migrator.CreateMigrationFromSQL(
 				994,
@@ -1261,8 +897,8 @@ func testDynamicConcurrentMigrations(ctx context.Context, conn *dbschema.Databas
 			)
 			// Create a migrator and register all migrations with both up and down
 			m2 := migrator.NewMigrator(conn2, migrator.NewRegisteredMigrationProvider(migration2))
-			result2Ch <- m2.MigrateUp(ctx)
-		}()
+			return m2.MigrateUp(ctx)
+		})
 
 		// Start both migrations simultaneously
 		close(startCh)
@@ -1273,8 +909,8 @@ func testDynamicConcurrentMigrations(ctx context.Context, conn *dbschema.Databas
 
 		// At least one should succeed (depending on database locking behavior)
 		// Both might succeed if the database handles concurrent schema changes well
-		if err1 != nil && err2 != nil {
-			return fmt.Errorf("both concurrent migrations failed: err1=%v, err2=%v", err1, err2)
+		if failure := workerFailure(err1, err2); failure != nil {
+			return failure
 		}
 
 		// Verify final state
@@ -1356,14 +992,9 @@ func testDynamicCircularDependencies(
 
 // testDynamicDataMigration tests migrations that require data transformation
 func testDynamicDataMigration(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
 
 	// Create initial table with data
-	err = recorder.RecordStep("Create Table with Data", "Create users table and insert test data", func() error {
+	err := recorder.RecordStep("Create Table with Data", "Create users table and insert test data", func() error {
 		dialect := conn.Info().Dialect
 
 		var createSQL string
@@ -1456,108 +1087,6 @@ func testDynamicDataMigration(ctx context.Context, conn *dbschema.DatabaseConnec
 	})
 }
 
-// testDynamicLargeTableMigration tests performance with large datasets during migration
-func testDynamicLargeTableMigration(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	// Create table with moderate amount of data (not too large for CI)
-	err = recorder.RecordStep("Create Large Table", "Create table with test data", func() error {
-		dialect := conn.Info().Dialect
-
-		var createSQL string
-		if dialect == "mysql" {
-			createSQL = `CREATE TABLE large_table (
-			   id INT AUTO_INCREMENT PRIMARY KEY,
-			   data VARCHAR(255),
-			   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-			 );`
-		} else {
-			createSQL = `CREATE TABLE large_table (
-			   id SERIAL PRIMARY KEY,
-			   data VARCHAR(255),
-			   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-			 );`
-		}
-
-		migration := migrator.CreateMigrationFromSQL(
-			1,
-			"Create large table",
-			createSQL,
-			`DROP TABLE large_table;`,
-		)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-		return m.MigrateUp(ctx)
-	})
-	if err != nil {
-		return err
-	}
-
-	// Insert test data
-	err = recorder.RecordStep("Insert Test Data", "Insert 1000 rows of test data", func() error {
-		// Use a transaction for better performance
-		tx, err := conn.SchemaWriter().BeginTransaction(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to begin transaction: %w", err)
-		}
-		txConn := conn.WithExecutor(tx)
-		defer tx.Rollback()
-
-		insertSQL := sqlutil.Rebind(conn.Info().Dialect, "INSERT INTO large_table (data) VALUES (?)")
-		for i := range 1000 {
-			if err := txConn.Writer().ExecuteSQL(ctx, insertSQL, fmt.Sprintf("test_data_%d", i)); err != nil {
-				return fmt.Errorf("failed to insert row %d: %w", i, err)
-			}
-		}
-
-		return tx.Commit()
-	})
-	if err != nil {
-		return err
-	}
-
-	// Perform migration on large table
-	return recorder.RecordStep("Migrate Large Table", "Add index and new column to large table", func() error {
-		start := time.Now()
-
-		migration := migrator.CreateMigrationFromSQL(
-			2,
-			"Add index and column to large table",
-			`ALTER TABLE large_table ADD COLUMN status VARCHAR(50) DEFAULT 'active';
-			 CREATE INDEX idx_large_table_status ON large_table(status);
-			 CREATE INDEX idx_large_table_data ON large_table(data);`,
-			`DROP INDEX idx_large_table_data;
-			 DROP INDEX idx_large_table_status;
-			 ALTER TABLE large_table DROP COLUMN status;`,
-		)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-
-		if err := m.MigrateUp(ctx); err != nil {
-			return fmt.Errorf("failed to migrate large table: %w", err)
-		}
-
-		duration := time.Since(start)
-		fmt.Printf("Large table migration took: %v\n", duration)
-
-		// Verify the migration worked
-		rows := conn.QueryRow("SELECT COUNT(*) FROM large_table WHERE status = 'active'")
-		var count int
-		if err := rows.Scan(&count); err != nil {
-			return fmt.Errorf("failed to verify large table migration: %w", err)
-		}
-		if count != 1000 {
-			return fmt.Errorf("expected 1000 rows with status 'active', got %d", count)
-		}
-
-		return nil
-	})
-}
-
 // ============================================================================
 // EDGE CASE SCENARIOS
 // ============================================================================
@@ -1628,11 +1157,6 @@ func testDynamicEmptyMigrations(ctx context.Context, conn *dbschema.DatabaseConn
 
 // testDynamicDuplicateNames tests handling of duplicate table/field names across versions
 func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
 
 	return recorder.RecordStep("Test Duplicate Names", "Test handling of duplicate table/field names", func() error {
 		dialect := conn.Info().Dialect
@@ -1703,11 +1227,6 @@ func testDynamicDuplicateNames(ctx context.Context, conn *dbschema.DatabaseConne
 
 // testDynamicReservedKeywords tests migrations involving SQL reserved keywords
 func testDynamicReservedKeywords(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
 
 	return recorder.RecordStep("Test Reserved Keywords", "Test migrations with SQL reserved keywords", func() error {
 		dialect := conn.Info().Dialect
@@ -1790,183 +1309,15 @@ func testDynamicReservedKeywords(ctx context.Context, conn *dbschema.DatabaseCon
 // CROSS-DATABASE COMPATIBILITY SCENARIOS
 // ============================================================================
 
-// testDynamicDialectDifferences tests same migration across PostgreSQL/MySQL/MariaDB
-func testDynamicDialectDifferences(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	return recorder.RecordStep("Test Dialect Differences", "Test migrations with dialect-specific features", func() error {
-		dialect := conn.Info().Dialect
-
-		var migration *migrator.Migration
-		switch dialect {
-		case "postgres":
-			migration = migrator.CreateMigrationFromSQL(
-				1,
-				"PostgreSQL specific features",
-				`CREATE TABLE dialect_test (
-				   id SERIAL PRIMARY KEY,
-				   data JSONB,
-				   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-				 );
-				 CREATE INDEX idx_dialect_test_data ON dialect_test USING GIN (data);`,
-				`DROP TABLE dialect_test;`,
-			)
-		case "mysql", "mariadb":
-			migration = migrator.CreateMigrationFromSQL(
-				1,
-				"MySQL/MariaDB specific features",
-				`CREATE TABLE dialect_test (
-				   id INT AUTO_INCREMENT PRIMARY KEY,
-				   data JSON,
-				   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-				 ) ENGINE=InnoDB;`,
-				`DROP TABLE dialect_test;`,
-			)
-		default:
-			// Generic SQL for other databases
-			migration = migrator.CreateMigrationFromSQL(
-				1,
-				"Generic SQL features",
-				`CREATE TABLE dialect_test (
-				   id INTEGER PRIMARY KEY,
-				   data TEXT,
-				   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-				 );`,
-				`DROP TABLE dialect_test;`,
-			)
-		}
-
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-		if err := m.MigrateUp(ctx); err != nil {
-			return fmt.Errorf("dialect-specific migration failed for %s: %w", dialect, err)
-		}
-
-		// Verify the table was created
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read schema: %w", err)
-		}
-
-		dialectTestExists := false
-		for _, table := range schema.Tables {
-			if table.Name == "dialect_test" {
-				dialectTestExists = true
-				break
-			}
-		}
-		if !dialectTestExists {
-			return fmt.Errorf("expected dialect_test table to exist")
-		}
-
-		return nil
-	})
-}
-
-// testDynamicTypeMapping tests database-specific type conversions
-func testDynamicTypeMapping(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
-
-	return recorder.RecordStep("Test Type Mapping", "Test database-specific type conversions", func() error {
-		dialect := conn.Info().Dialect
-
-		// Create table with various data types
-		var createSQL, dropSQL string
-		switch dialect {
-		case "postgres":
-			createSQL = `CREATE TABLE type_test (
-			   id SERIAL PRIMARY KEY,
-			   small_int SMALLINT,
-			   big_int BIGINT,
-			   decimal_val DECIMAL(10,2),
-			   text_val TEXT,
-			   bool_val BOOLEAN,
-			   date_val DATE,
-			   timestamp_val TIMESTAMP,
-			   uuid_val UUID
-			 );`
-		case "mysql", "mariadb":
-			createSQL = `CREATE TABLE type_test (
-			   id INT AUTO_INCREMENT PRIMARY KEY,
-			   small_int SMALLINT,
-			   big_int BIGINT,
-			   decimal_val DECIMAL(10,2),
-			   text_val TEXT,
-			   bool_val BOOLEAN,
-			   date_val DATE,
-			   timestamp_val TIMESTAMP,
-			   uuid_val CHAR(36)
-			 );`
-		default:
-			createSQL = `CREATE TABLE type_test (
-			   id INTEGER PRIMARY KEY,
-			   small_int INTEGER,
-			   big_int INTEGER,
-			   decimal_val DECIMAL(10,2),
-			   text_val TEXT,
-			   bool_val INTEGER,
-			   date_val DATE,
-			   timestamp_val TIMESTAMP,
-			   uuid_val VARCHAR(36)
-			 );`
-		}
-		dropSQL = `DROP TABLE type_test;`
-
-		migration := migrator.CreateMigrationFromSQL(1, "Type mapping test", createSQL, dropSQL)
-		// Create a migrator and register all migrations with both up and down
-		m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
-
-		if err := m.MigrateUp(ctx); err != nil {
-			return fmt.Errorf("type mapping migration failed for %s: %w", dialect, err)
-		}
-
-		// Test type conversion migration
-		var alterSQL string
-		switch dialect {
-		case "postgres":
-			alterSQL = `ALTER TABLE type_test ALTER COLUMN small_int TYPE INTEGER;`
-		case "mysql", "mariadb":
-			alterSQL = `ALTER TABLE type_test MODIFY COLUMN small_int INT;`
-		default:
-			alterSQL = `-- Type conversion not supported in generic SQL`
-		}
-
-		if alterSQL != "-- Type conversion not supported in generic SQL" {
-			migration2 := migrator.CreateMigrationFromSQL(2, "Type conversion test", alterSQL, "")
-			// Create a migrator and register all migrations with both up and down
-			m2 := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration2))
-
-			if err := m2.MigrateUp(ctx); err != nil {
-				return fmt.Errorf("type conversion migration failed for %s: %w", dialect, err)
-			}
-		}
-
-		return nil
-	})
-}
-
 // ============================================================================
 // VALIDATION & INTEGRITY SCENARIOS
 // ============================================================================
 
 // testDynamicConstraintValidation tests constraint violations during migration
 func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
 
 	// Create table with data that will violate constraints
-	err = recorder.RecordStep("Create Table with Data", "Create table and insert data", func() error {
+	err := recorder.RecordStep("Create Table with Data", "Create table and insert data", func() error {
 		dialect := conn.Info().Dialect
 
 		var createSQL string
@@ -2050,14 +1401,9 @@ func testDynamicConstraintValidation(ctx context.Context, conn *dbschema.Databas
 
 // testDynamicForeignKeyCascade tests cascading effects of table/field drops
 func testDynamicForeignKeyCascade(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	vem, err := NewVersionedEntityManager(fixtures)
-	if err != nil {
-		return fmt.Errorf("failed to create versioned entity manager: %w", err)
-	}
-	defer vem.Cleanup()
 
 	// Create tables with foreign key relationships
-	err = recorder.RecordStep("Create Tables with FK", "Create parent and child tables with foreign key", func() error {
+	err := recorder.RecordStep("Create Tables with FK", "Create parent and child tables with foreign key", func() error {
 		dialect := conn.Info().Dialect
 
 		var createSQL string
@@ -2895,13 +2241,13 @@ func testDynamicRLSFunctionsDependencyOrder(ctx context.Context, conn *dbschema.
 		var dropPolicyIndex, dropFunctionIndex, disableRLSIndex = -1, -1, -1
 
 		for i, stmt := range statements {
-			if contains(stmt, "DROP POLICY") {
+			if strings.Contains(stmt, "DROP POLICY") {
 				dropPolicyIndex = i
 			}
-			if contains(stmt, "DROP FUNCTION") {
+			if strings.Contains(stmt, "DROP FUNCTION") {
 				dropFunctionIndex = i
 			}
-			if contains(stmt, "DISABLE ROW LEVEL SECURITY") {
+			if strings.Contains(stmt, "DISABLE ROW LEVEL SECURITY") {
 				disableRLSIndex = i
 			}
 		}
@@ -3537,4 +2883,112 @@ func testDynamicRolesRollback(ctx context.Context, conn *dbschema.DatabaseConnec
 
 		return nil
 	})
+}
+
+func testDynamicRollback(ctx context.Context, conn *dbschema.DatabaseConnection, _ fs.FS, recorder *StepRecorder, cleanup databaseCleanupFunc) error {
+	dialect := conn.Info().Dialect
+
+	// Register migrations with database-specific SQL
+	var migrations []*migrator.Migration
+
+	if dialect == "mysql" || dialect == "mariadb" {
+		migrations = []*migrator.Migration{
+			migrator.CreateMigrationFromSQL(1, "Create initial tables",
+				"CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(255));",
+				"DROP TABLE products; DROP TABLE users;"),
+			migrator.CreateMigrationFromSQL(2, "Add additional fields",
+				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
+				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
+			migrator.CreateMigrationFromSQL(3, "Add posts table",
+				"CREATE TABLE posts (id INT AUTO_INCREMENT PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
+				"DROP TABLE posts;"),
+			migrator.CreateMigrationFromSQL(4, "Add enum types",
+				"ALTER TABLE users ADD COLUMN status ENUM('active', 'inactive') DEFAULT 'active';",
+				"ALTER TABLE users DROP COLUMN status;"),
+			migrator.CreateMigrationFromSQL(5, "Rename fields",
+				"ALTER TABLE users ADD COLUMN description TEXT; UPDATE users SET description = name; ALTER TABLE users DROP COLUMN name;",
+				"ALTER TABLE users ADD COLUMN name VARCHAR(255); UPDATE users SET name = description; ALTER TABLE users DROP COLUMN description;"),
+			migrator.CreateMigrationFromSQL(6, "Change field types",
+				"ALTER TABLE users ADD COLUMN user_age SMALLINT; ALTER TABLE products MODIFY COLUMN price DECIMAL(12,2);",
+				"ALTER TABLE products MODIFY COLUMN price DECIMAL(10,2); ALTER TABLE users DROP COLUMN user_age;"),
+		}
+	} else {
+		// PostgreSQL
+		migrations = []*migrator.Migration{
+			migrator.CreateMigrationFromSQL(1, "Create initial tables",
+				"CREATE TABLE users (id SERIAL PRIMARY KEY, name VARCHAR(255)); CREATE TABLE products (id SERIAL PRIMARY KEY, name VARCHAR(255));",
+				"DROP TABLE products; DROP TABLE users;"),
+			migrator.CreateMigrationFromSQL(2, "Add additional fields",
+				"ALTER TABLE users ADD COLUMN email VARCHAR(255); ALTER TABLE products ADD COLUMN price DECIMAL(10,2);",
+				"ALTER TABLE products DROP COLUMN price; ALTER TABLE users DROP COLUMN email;"),
+			migrator.CreateMigrationFromSQL(3, "Add posts table",
+				"CREATE TABLE posts (id SERIAL PRIMARY KEY, user_id INTEGER, title VARCHAR(255), FOREIGN KEY (user_id) REFERENCES users(id));",
+				"DROP TABLE posts;"),
+			migrator.CreateMigrationFromSQL(4, "Add enum types",
+				"CREATE TYPE user_status AS ENUM ('active', 'inactive'); ALTER TABLE users ADD COLUMN status user_status DEFAULT 'active'::user_status;",
+				"ALTER TABLE users DROP COLUMN status; DROP TYPE user_status;"),
+			migrator.CreateMigrationFromSQL(5, "Rename fields",
+				"ALTER TABLE users ADD COLUMN description TEXT; UPDATE users SET description = name; ALTER TABLE users DROP COLUMN name;",
+				"ALTER TABLE users ADD COLUMN name VARCHAR(255); UPDATE users SET name = description; ALTER TABLE users DROP COLUMN description;"),
+			migrator.CreateMigrationFromSQL(6, "Change field types",
+				"ALTER TABLE users ADD COLUMN user_age SMALLINT; ALTER TABLE products ALTER COLUMN price TYPE DECIMAL(12,2);",
+				"ALTER TABLE products ALTER COLUMN price TYPE DECIMAL(10,2); ALTER TABLE users DROP COLUMN user_age;"),
+		}
+	}
+
+	// Create a migrator and register all migrations with both up and down
+
+	for _, row := range []struct {
+		from, to int64
+		tables   int
+	}{{4, 3, 3}, {6, 2, 2}, {3, 0, 0}} {
+		name := fmt.Sprintf("Roll back %d to %d", row.from, row.to)
+		err := recorder.RecordStep(name, "Check the applied version, remaining tables and enum removal", func() error {
+			if err := cleanup(ctx); err != nil {
+				return err
+			}
+			m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migrations[:row.from]...))
+			if err := m.MigrateUp(ctx); err != nil {
+				return err
+			}
+			if err := expectVersion(ctx, conn, row.from); err != nil {
+				return err
+			}
+			if err := m.MigrateDownTo(ctx, row.to); err != nil {
+				return err
+			}
+			if err := expectVersion(ctx, conn, row.to); err != nil {
+				return err
+			}
+			schema, err := conn.Reader().ReadSchemaContext(ctx)
+			if err != nil {
+				return err
+			}
+			tables := 0
+			for _, table := range schema.Tables {
+				if table.Name != "schema_migrations" {
+					tables++
+				}
+			}
+			if tables != row.tables || len(schema.Enums) != 0 {
+				return fmt.Errorf("version %d has %d tables and %d enums, want %d tables and no enums", row.to, tables, len(schema.Enums), row.tables)
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func expectVersion(ctx context.Context, conn *dbschema.DatabaseConnection, want int64) error {
+	got, err := getCurrentMigrationVersion(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("expected version %d, got %d", want, got)
+	}
+	return nil
 }

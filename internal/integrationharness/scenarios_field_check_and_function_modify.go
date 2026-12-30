@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"ptah.run/dbschema"
-	"ptah.run/migration/schemadiff"
 )
 
 // testDynamicFunctionAttributeModification migrates from 014-rls-functions to
@@ -23,10 +22,6 @@ import (
 // the rewrites silently never reached the database. This scenario is what the
 // natural-migration fixture suite was missing to catch that class of bug.
 func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	// Reads pg_proc directly, so explicitly hard-skip on non-PostgreSQL
-	// rather than going through skipNonPostgreSQL — that helper only
-	// records the skip step but lets the caller keep running, which would
-	// crash here with "Table 'pg_proc' doesn't exist" on MySQL/MariaDB.
 	if conn.Info().Dialect != "postgres" {
 		return recorder.RecordStep("Skip Non-PostgreSQL", "Function attribute modification reads pg_proc; PostgreSQL-only", func() error {
 			return nil
@@ -101,41 +96,8 @@ func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschem
 		return err
 	}
 
-	return recorder.RecordStep("Verify Function Idempotency", "Re-diff and confirm no further FunctionsModified entries are emitted", func() error {
-		// We deliberately don't assert a fully-clean re-diff here: the
-		// fixture inherits NOW()/CURRENT_TIMESTAMP-style column defaults
-		// from 014-rls-functions, and Ptah's column-diff path is currently
-		// case-sensitive against pg_attrdef (which lowercases function
-		// names). That's a pre-existing comparator bug unrelated to issue
-		// #89, and surfacing it under this scenario would obscure the
-		// thing this test is actually about: that the function modify
-		// reached the database and stays put.
-		//
-		// What we DO assert: a re-diff produces no FunctionsModified
-		// entries — i.e. PR #129's planner emit path landed and is
-		// idempotent over body / SECURITY / volatility / language /
-		// parameters / returns.
-		desired, err := vem.GenerateSchemaFromEntities()
-		if err != nil {
-			return fmt.Errorf("failed to parse entities: %w", err)
-		}
-		dbSchema, err := conn.Reader().ReadSchemaContext(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read database schema: %w", err)
-		}
-		diff, err := schemadiff.CompareWithDatabase(ctx, conn, desired, dbSchema, nil, vem.runtime)
-		if err != nil {
-			return fmt.Errorf("failed to compare schemas: %w", err)
-		}
-		if len(diff.FunctionsModified) > 0 {
-			summary := make([]string, 0, len(diff.FunctionsModified))
-			for _, f := range diff.FunctionsModified {
-				summary = append(summary, fmt.Sprintf("%s: %v", f.FunctionName, f.Changes))
-			}
-			return fmt.Errorf("functions idempotency violation: post-migration diff still flags %d function(s) as modified:\n%s",
-				len(diff.FunctionsModified), strings.Join(summary, "\n"))
-		}
-		return nil
+	return recorder.RecordStep("Verify Function Idempotency", "Compare the entire live schema with the modified fixture", func() error {
+		return validateSchemaConsistency(ctx, conn, vem, "018-rls-functions-modified")
 	})
 }
 
