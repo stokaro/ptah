@@ -557,7 +557,7 @@ func restoreContent(parent *pathguard.OpenedDirectory, base string, content []by
 }
 
 type repairVerifier interface {
-	UnchangedGo(context.Context, *agentworkspace.Scope, []string) (agentgate.Report, error)
+	RepairedGo(context.Context, *agentworkspace.Scope, map[string][]byte, agentgate.Report) (agentgate.Report, error)
 }
 
 // classifyRepair separates a failure exposed by fixing an earlier load
@@ -585,7 +585,11 @@ func (result *Result) classifyRepair(ctx context.Context, verifier Verifier, sco
 		return d.Gate == agentgate.GateSchemaValidate || d.Gate == agentgate.GateSchemaRender
 	}) {
 		var err error
-		remaining, err = probe.UnchangedGo(ctx, scope, changed)
+		original := make(map[string][]byte, len(result.Files))
+		for _, file := range result.Files {
+			original[file.Path] = file.before
+		}
+		remaining, err = probe.RepairedGo(ctx, scope, original, result.Baseline)
 		if err != nil {
 			return err
 		}

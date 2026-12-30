@@ -119,7 +119,9 @@ reads back as an index.
 Ptah skips indexes with predicates so that a partial unique index cannot
 become a unique index over every row. It also skips unique indexes when
 dropping a prefix length, operator class or key collation could change
-which values count as equal. The export warns about these losses, index
+which values count as equal. A unique key on a column with a collation
+is omitted too. A unique expression index is omitted if any column of
+its table has a collation, since the expression can inherit it. The export warns about these losses, index
 sort order, generated column expressions and column collations. An expression
 default or index expression with a backtick or line break cannot fit between
 DBML backticks. Ptah warns and skips the default or the entire index.

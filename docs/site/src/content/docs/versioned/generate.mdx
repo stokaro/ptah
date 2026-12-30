@@ -647,10 +647,9 @@ does not fit is gone: a shorter string, a smaller integer, or a temporal type wi
 a lower precision. [How a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated)
 lists the rest.
 
-A SQLite table rebuild copies the rows into a replacement table. When
-the copy keeps every row and column, the report and the `schema apply`
-prompt rate the replacement as a warning. A copy that omits an existing
-column is destructive, and the reason names the column.
+A SQLite rebuild that copies every row and column earns a warning in the
+report and the `schema apply` prompt. Omitting a column is destructive.
+The reason names the missing column.
 
 With `--check-destructive` set, `plan` and `generate` refuse to proceed and
 exit `2`. Both name the first destructive statement, why it is destructive,

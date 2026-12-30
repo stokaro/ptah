@@ -15,10 +15,20 @@ func (b *builder) omittedStorage() []string {
 	counts := make(map[string]int)
 	for _, table := range b.selected() {
 		schemaexportloss.CountTableStorage(counts, table)
-		for _, field := range b.fieldsOf(table) {
+		fields := b.fieldsOf(table)
+		collated := collatedColumns(fields)
+		for _, constraint := range b.constraintsOf(table, constraintUnique) {
+			if hasCollation(constraint.Columns, collated) {
+				counts[uniqueCollationLoss]++
+			}
+		}
+		for _, field := range fields {
 			schemaexportloss.CountColumnIdentity(counts, field)
 			if field.Collate != "" {
 				counts["column collations"]++
+				if field.Unique {
+					counts[uniqueCollationLoss]++
+				}
 			}
 			if field.GeneratedExpression != "" || field.GeneratedKind != "" {
 				counts["generated column expressions and kinds"]++
@@ -32,7 +42,7 @@ func (b *builder) omittedStorage() []string {
 		}
 		for _, index := range b.indexes[table.QualifiedName()] {
 			schemaexportloss.CountIndexStorage(counts, index)
-			_, losses, _ := indexColumns(index)
+			_, losses, _ := indexColumns(index, collated)
 			for _, loss := range losses {
 				counts[loss]++
 			}

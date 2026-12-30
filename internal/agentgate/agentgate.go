@@ -634,6 +634,9 @@ func schemaLoadDiagnostic(err error) Diagnostic {
 	if failure, ok := errors.AsType[*ptaherr.ParseError](err); ok && filepath.IsLocal(failure.File) {
 		diagnostic.Path = filepath.ToSlash(failure.File)
 		diagnostic.Line = failure.Line
+		if errors.Is(failure, ptaherr.ErrUnknownAttribute) {
+			diagnostic.Rule = failure.Attribute
+		}
 	}
 	return diagnostic
 }

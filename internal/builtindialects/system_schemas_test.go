@@ -19,6 +19,7 @@ import (
 // space, and for no other spelling, an unknown one included.
 func TestDescriptors_SystemSchemasAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 	switches := map[string]descriptor.SystemSchemas{
+		platform.SQLServer:   {Implicit: []string{"sys", "INFORMATION_SCHEMA"}},
 		platform.CockroachDB: {Catalog: []string{"crdb_internal"}, Reserved: []string{"crdb_internal"}},
 	}
 	var spellings []string

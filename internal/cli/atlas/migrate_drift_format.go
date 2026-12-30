@@ -11,6 +11,9 @@ import (
 
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/cli/migrationsdrift"
+	"ptah.run/internal/lintkit"
+	"ptah.run/internal/lintscan"
+	"ptah.run/internal/tableref"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/safety"
 )
@@ -72,7 +75,7 @@ func driftData(url, dir string, doc migrationsdrift.Document, failure string) (d
 		return data, nil
 	}
 	cmds := driftCommands(doc)
-	for _, finding := range doc.Check.Findings {
+	for i, finding := range doc.Check.Findings {
 		change := driftObject(finding)
 		data.Summary.Types[change.Type]++
 		data.Summary.Total++
@@ -84,7 +87,7 @@ func driftData(url, dir string, doc migrationsdrift.Document, failure string) (d
 		default:
 			data.Summary.Modified++
 		}
-		change.Cmds = cmds[change.Object]
+		change.Cmds = cmds[i]
 		if len(doc.Check.Findings) == 1 {
 			change.Cmds = doc.Statements
 		}
@@ -110,36 +113,89 @@ func driftObject(finding migrator.DriftFinding) driftChange {
 
 // Associate SQL by its parsed target. A table rebuild can serve more than one
 // column. Never assign a statement to an object just by its position in the plan.
-func driftCommands(doc migrationsdrift.Document) map[string][]string {
-	commands := map[string][]string{}
+func driftCommands(doc migrationsdrift.Document) [][]string {
+	commands := make([][]string, len(doc.Check.Findings))
 	for _, sql := range doc.Statements {
-		for _, target := range safety.StatementTargets(sql, doc.Dialect) {
-			for _, parts := range target.Objects {
-				name := strings.Join(parts, ".")
-				for _, finding := range doc.Check.Findings {
-					obj := driftObject(finding).Object
-					child := strings.TrimPrefix(obj, finding.Table+".")
-					direct := name == obj || finding.Table != "" && name == child && finding.Column == "" && finding.Constraint == ""
-					if !direct && name != finding.Table {
-						continue
-					}
-					if !direct && target.Clause != "" && !clauseNames(target.Clause, child) {
-						continue
-					}
-					commands[obj] = append(commands[obj], sql)
-				}
+		targets := safety.StatementTargets(sql, doc.Dialect)
+		for i, finding := range doc.Check.Findings {
+			if slices.ContainsFunc(targets, func(target safety.StatementTarget) bool {
+				return appliesToFinding(target, finding)
+			}) {
+				commands[i] = append(commands[i], sql)
 			}
 		}
+	}
+	// A SQLite rebuild drops indexes and columns together. Associate the
+	// whole replacement with each affected object, including its copy step.
+	if len(doc.Statements) > 0 && len(doc.Check.Findings) > 1 {
+		addDriftRebuilds(doc, commands)
 	}
 	return commands
 }
 
-func clauseNames(clause, child string) bool {
-	for _, part := range strings.Split(clause, ", ") {
-		for _, word := range strings.Fields(part) {
-			if strings.EqualFold(strings.Trim(word, "`\"[]"), child) {
+func addDriftRebuilds(doc migrationsdrift.Document, commands [][]string) {
+	statements := lintscan.Split(strings.Join(doc.Statements, ";\n"), lintscan.ForDialect(doc.Dialect))
+	for _, swap := range lintkit.AtlasReplacements(doc.Dialect, lintkit.Session{}, statements, lintkit.State{}) {
+		table, ok := tableref.Parse(swap.Table)
+		if !ok {
+			continue
+		}
+		for i, finding := range doc.Check.Findings {
+			if finding.Table != table.Name || len(commands[i]) > 0 {
+				continue
+			}
+			for _, step := range statements[swap.Create : swap.Rename+1] {
+				commands[i] = append(commands[i], step.SQL)
+			}
+		}
+	}
+}
+
+// An index and a column can both be called users.email. Match the kind
+// of statement as well as the name and read the column at its grammar
+// position so a following type name cannot select another column.
+func appliesToFinding(target safety.StatementTarget, finding migrator.DriftFinding) bool {
+	change := driftObject(finding)
+	for _, parts := range target.Objects {
+		name := strings.Join(parts, ".")
+		if change.Type == "column" || change.Type == "constraint" {
+			if name != finding.Table || !strings.HasPrefix(target.Action, "ALTER TABLE") {
+				continue
+			}
+			child := strings.TrimPrefix(change.Object, finding.Table+".")
+			if altersChild(target.Clause, change.Type, child) {
 				return true
 			}
+			continue
+		}
+		if change.Type == "index" {
+			if !slices.Contains(strings.Fields(target.Action), "INDEX") {
+				continue
+			}
+			if name == strings.TrimPrefix(change.Object, finding.Table+".") {
+				return true
+			}
+		}
+		if name == change.Object {
+			return true
+		}
+	}
+	return false
+}
+
+func altersChild(clauses, kind, name string) bool {
+	for clause := range strings.SplitSeq(clauses, ", ") {
+		_, tail, ok := strings.Cut(clause, " ")
+		if !ok {
+			continue
+		}
+		if rest, explicit := strings.CutPrefix(tail, strings.ToUpper(kind)+" "); explicit {
+			tail = rest
+		} else if kind == "constraint" || strings.HasPrefix(tail, "CONSTRAINT ") {
+			continue
+		}
+		if strings.EqualFold(tail, name) || len(tail) > len(name) && tail[len(name)] == ' ' && strings.EqualFold(tail[:len(name)], name) {
+			return true
 		}
 	}
 	return false

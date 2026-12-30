@@ -39,7 +39,7 @@ func TestRender_IndexAndColumnLosses(t *testing.T) {
 		Fields: []schemamodel.Field{{StructName: "T", Name: "email", Type: "text", Collate: "C", DefaultExpr: "lower(`address`)"}, {StructName: "T", Name: "full", Type: "text", GeneratedExpression: "upper(email)"}},
 		Indexes: []schemamodel.Index{
 			{StructName: "T", Name: "u_active", Fields: []string{"email"}, Unique: true, Condition: "deleted_at IS NULL"},
-			{StructName: "T", Name: "u_lower", Parts: []schemamodel.IndexPart{{Expr: "lower(email)"}}, Unique: true},
+			{StructName: "T", Name: "i_lower", Parts: []schemamodel.IndexPart{{Expr: "lower(email)"}}},
 			{StructName: "T", Name: "i_order", Parts: []schemamodel.IndexPart{{Name: "email", Desc: true, Operator: "text_pattern_ops"}}},
 			{StructName: "T", Name: "i_prefix", Parts: []schemamodel.IndexPart{{Name: "email", Prefix: "10"}}},
 			{StructName: "T", Name: "u_nulls", Fields: []string{"email"}, Unique: true, NullsDistinct: new(false)},
@@ -62,4 +62,24 @@ func TestRender_IndexAndColumnLosses(t *testing.T) {
 		}
 	}
 	c.Assert(expressions, qt.DeepEquals, []string{"lower(email)"})
+}
+
+func TestRender_UniqueKeysOnCollatedColumns(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "users"}},
+		Fields: []schemamodel.Field{{StructName: "T", Name: "email", Type: "text", Unique: true, Collate: "utf8mb4_bin"}, {StructName: "T", Name: "code", Type: "text"}},
+		Indexes: []schemamodel.Index{
+			{StructName: "T", Name: "u_email", Fields: []string{"email"}, Unique: true},
+			{StructName: "T", Name: "u_pair", Parts: []schemamodel.IndexPart{{Name: "email"}, {Name: "code"}}, Unique: true},
+			{StructName: "T", Name: "u_code", Fields: []string{"code"}, Unique: true},
+		},
+	}
+	result, err := renderDBML(c, db, dbmlrender.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.DBML, qt.Not(qt.Contains), "u_email")
+	c.Assert(result.DBML, qt.Not(qt.Contains), "u_pair")
+	c.Assert(result.DBML, qt.Contains, "u_code")
+	c.Assert(strings.Count(result.DBML, "unique"), qt.Equals, 1)
+	c.Assert(strings.Join(result.Warnings(), "\n"), qt.Contains, "unique keys that depend on column collations")
 }

@@ -94,7 +94,8 @@ func sqlServer() descriptor.Dialect {
 		RevisionTable:   sqlServerRevisionTable(),
 		// Measured on SQL Server 2025: the table keeps its row in the schema
 		// it moves to, and OBJECT_ID of the old name is NULL.
-		Schemas: sqlServerSchemas(),
+		Schemas:       sqlServerSchemas(),
+		SystemSchemas: descriptor.SystemSchemas{Implicit: []string{"sys", "INFORMATION_SCHEMA"}},
 
 		// SQL Server refuses to convert a varchar literal to varbinary, so a
 		// binary value is a 0x constant. The reader marks only IDENTITY

@@ -102,8 +102,8 @@ A directory without an integrity file can still receive its first patch.
 The apply response reports baseline and verification results plus diagnostics
 introduced or resolved by this patch. When a Go repair clears a load
 error, `revealed` lists errors in unchanged files that the first error hid.
-Ptah checks a newly visible validation or rendering error against the
-unchanged Go files. The repair can stand while `verification.ok` is false.
+To confirm a validation or rendering error, Ptah checks the original Go
+declarations in memory with the unknown attribute removed. The repair can stand while `verification.ok` is false.
 Use the remaining diagnostics to plan the next repair.
 
 ## 4. Verify the outcome

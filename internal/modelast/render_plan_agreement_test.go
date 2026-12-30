@@ -195,3 +195,30 @@ func TestRenderAndPlanCreateAnImplicitSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLServerImplicitSchemas(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		creates int
+	}{
+		{"pg_archive", 1}, {"dbo", 0}, {"sys", 0}, {"INFORMATION_SCHEMA", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			const dialect = "sqlserver"
+			desired := schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "A", Schema: test.name, Name: "items"}},
+				Fields: []schemamodel.Field{{StructName: "A", Name: "id", Type: "INTEGER", Primary: true}},
+			}
+			rt := must.Must(builtin.New())
+			rendered := must.Must(modelast.CollectDatabase(desired, dialect, modelast.Lowering{Context: t.Context()})).Statements
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, dialect, rt))
+			planned := must.Must(planner.GenerateSchemaDiffAST(t.Context(), rt, diff, dialect))
+			for _, nodes := range [][]ast.Node{rendered, planned} {
+				sql, err := builtin.RenderSQL(dialect, nodes...)
+				c.Assert(err, qt.IsNil)
+				c.Assert(strings.Count(sql, "CREATE SCHEMA"), qt.Equals, test.creates, qt.Commentf("%s", sql))
+			}
+		})
+	}
+}

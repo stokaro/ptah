@@ -35,51 +35,62 @@ func declaredRelationColumns(desired *schemamodel.Database, dialect string) rela
 	}
 	byName := make(map[string][]string, len(desired.Tables))
 	bareCount := make(map[string]int, len(desired.Tables))
-	byBare := make(map[string][]string, len(desired.Tables))
+	byBare := make(map[string]string, len(desired.Tables))
 	for _, table := range desired.Tables {
 		columns := byStruct[table.StructName]
 		name := strings.ToLower(table.Name)
 		if table.Schema == "" {
 			byName[name] = columns
 		} else {
-			byName[strings.ToLower(table.Schema)+"."+name] = columns
+			name = strings.ToLower(table.Schema) + "." + name
+			byName[name] = columns
 		}
 		bare := name
 		if _, after, qualified := strings.Cut(name, "."); qualified {
 			bare = after
 		}
 		bareCount[bare]++
-		byBare[bare] = columns
+		byBare[bare] = name
 	}
-	lookup := func(relation string) ([]string, bool) {
-		relation = strings.ToLower(strings.ReplaceAll(relation, `"`, ""))
-		if columns, ok := byName[relation]; ok && len(columns) > 0 {
-			return columns, true
-		}
-		bare := relation
-		if _, after, qualified := strings.Cut(relation, "."); qualified {
-			bare = after
-		}
-		if bareCount[bare] != 1 || len(byBare[bare]) == 0 {
-			return nil, false
-		}
-		return byBare[bare], true
-	}
+	// Register all relations before expanding a view. A star can name a
+	// view declared later, including a view that itself reads another star.
+	pending := map[string]string{}
 	if comparisonOf(dialect).ViewExpressionsRewritten {
 		for _, v := range desired.Views {
 			name := strings.ToLower(v.Name)
-			if _, ok := byName[name]; ok {
+			if _, exists := byName[name]; exists {
 				continue
 			}
-			columns := declaredViewColumnNames(v.Body, dialect, lookup)
-			byName[name] = columns
+			byName[name] = nil
+			pending[name] = v.Body
 			bare := name
 			if _, local, qualified := strings.Cut(name, "."); qualified {
 				bare = local
 			}
 			bareCount[bare]++
-			byBare[bare] = columns
+			byBare[bare] = name
 		}
+	}
+	var lookup relationColumns
+	lookup = func(relation string) ([]string, bool) {
+		relation = strings.ToLower(strings.ReplaceAll(relation, `"`, ""))
+		if _, ok := byName[relation]; !ok {
+			bare := relation
+			if _, local, qualified := strings.Cut(relation, "."); qualified {
+				bare = local
+			}
+			if bareCount[bare] != 1 {
+				return nil, false
+			}
+			relation = byBare[bare]
+		}
+		if body, ok := pending[relation]; ok {
+			// A cycle sees the unresolved entry and leaves its star intact.
+			delete(pending, relation)
+			byName[relation] = declaredViewColumnNames(body, dialect, lookup)
+		}
+		columns := byName[relation]
+		return columns, len(columns) > 0
 	}
 	return lookup
 }

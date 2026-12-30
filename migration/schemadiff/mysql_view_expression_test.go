@@ -368,3 +368,23 @@ func TestMySQLStoredStarOverView(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLStoredStarOverAChainOfViews(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		first, second schemamodel.View
+	}{
+		{"source last", schemamodel.View{Name: "mid_v", Body: "SELECT * FROM source_v"}, schemamodel.View{Name: "source_v", Body: "SELECT id FROM t"}},
+		{"source first", schemamodel.View{Name: "source_v", Body: "SELECT id FROM t"}, schemamodel.View{Name: "mid_v", Body: "SELECT * FROM source_v"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, held := mysqlLocalViewBodies("SELECT * FROM mid_v", "select mid_v.id AS id from mid_v")
+			desired.Views = append(desired.Views, test.first, test.second)
+			held.Views = append(held.Views, catalog.View{Name: "mid_v", Body: "select source_v.id AS id from source_v"}, catalog.View{Name: "source_v", Body: "SELECT id FROM t"})
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.IsFalse)
+		})
+	}
+}

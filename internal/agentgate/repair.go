@@ -1,45 +1,83 @@
 package agentgate
 
 import (
+	"bytes"
 	"context"
 	"io/fs"
 	"os"
-	"path"
-	"slices"
+	"strconv"
+	"strings"
 
 	"ptah.run/core/goschema"
 	"ptah.run/internal/agentworkspace"
 )
 
-// repairFiles keeps the parser's ordinary directory selection and hides
-// only files touched by the patch. No additional copy reaches disk.
+// repairFiles keeps the parser's normal directory selection and restores
+// every updated Go file from the baseline in memory.
 type repairFiles struct {
 	fs.FS
-	changed []string
+	original map[string][]byte
 }
 
-func (files repairFiles) ReadDir(dir string) ([]fs.DirEntry, error) {
-	entries, err := fs.ReadDir(files.FS, dir)
+type repairSource struct {
+	fs.File
+	reader *bytes.Reader
+}
+
+func (f repairSource) Read(p []byte) (int, error) { return f.reader.Read(p) }
+
+func (files repairFiles) Open(name string) (fs.File, error) {
+	file, err := files.FS.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(entries, func(entry fs.DirEntry) bool {
-		return slices.Contains(files.changed, path.Join(dir, entry.Name()))
-	}), nil
+	if source, ok := files.original[name]; ok {
+		return repairSource{file, bytes.NewReader(source)}, nil
+	}
+	return file, nil
 }
 
-// UnchangedGo checks whether a previously skipped gate reports the same
-// error without any of the patched Go files. Failure to load this subset
-// supplies no evidence about validation or rendering.
-func (r *Runner) UnchangedGo(ctx context.Context, scope *agentworkspace.Scope, changed []string) (Report, error) {
+// RepairedGo runs skipped gates on the original declarations with just
+// the rejected attribute removed. Omitting a file could create the very
+// missing-table error a patch introduced by renaming a table.
+func (r *Runner) RepairedGo(ctx context.Context, scope *agentworkspace.Scope, original map[string][]byte, baseline Report) (Report, error) {
+	for _, d := range baseline.Errors() {
+		if d.Gate != GateSchemaLoad || d.Rule == "" {
+			continue
+		}
+		if source, ok := original[d.Path]; ok {
+			original[d.Path] = withoutUnknownAttribute(source, d)
+		}
+	}
 	root, err := os.OpenRoot(scope.Path())
 	if err != nil {
 		return Report{}, err
 	}
 	defer root.Close()
-	db, err := goschema.ParseFS(r.opts.Owners.Annotations(), repairFiles{FS: root.FS(), changed: changed}, ".")
+	db, err := goschema.ParseFS(r.opts.Owners.Annotations(), repairFiles{FS: root.FS(), original: original}, ".")
 	if err != nil {
 		return Report{}, ctx.Err()
 	}
 	return r.checkSchema(ctx, db)
+}
+
+// Keep the evidence conservative. If the rejected key cannot be located
+// unambiguously, the baseline still fails to load and proves nothing.
+func withoutUnknownAttribute(source []byte, d Diagnostic) []byte {
+	lines := strings.Split(string(source), "\n")
+	if d.Line < 1 || d.Line > len(lines) {
+		return source
+	}
+	line := lines[d.Line-1]
+	key := d.Rule + "="
+	before, value, found := strings.Cut(line, key)
+	if !found || strings.Contains(value, key) || !strings.HasSuffix(before, " ") && !strings.HasSuffix(before, "\t") {
+		return source
+	}
+	quoted, err := strconv.QuotedPrefix(value)
+	if err != nil {
+		return source
+	}
+	lines[d.Line-1] = before + value[len(quoted):]
+	return []byte(strings.Join(lines, "\n"))
 }

@@ -46,7 +46,7 @@ func TestDescriptors_PreparationAgreesWithTheRetiredSwitches(t *testing.T) {
 			JSONHeldAsText:          true,
 		},
 		platform.ClickHouse: {Enums: descriptor.EnumNumbered, OwnTypeNames: []string{"JSON", "Time"}},
-		platform.SQLite:     {Enums: descriptor.EnumCheck, EnumCheckType: "TEXT", EnumCheckQuotesColumn: true},
+		platform.SQLite:     {TypelessColumns: true, Enums: descriptor.EnumCheck, EnumCheckType: "TEXT", EnumCheckQuotesColumn: true},
 		platform.SQLServer: {
 			Enums:                   descriptor.EnumCheck,
 			EnumCheckType:           "NVARCHAR(255)",
@@ -56,7 +56,7 @@ func TestDescriptors_PreparationAgreesWithTheRetiredSwitches(t *testing.T) {
 			ForeignKeyNamespace:     descriptor.NamespaceSchema,
 			ForeignKeyNamesFoldCase: true,
 		},
-		platform.Oracle: {Enums: descriptor.EnumCheck, EnumCheckType: "VARCHAR2(255)", EnumCheckQuotesColumn: true},
+		platform.Oracle: {ForeignKeyNamespace: descriptor.NamespaceSchema, Enums: descriptor.EnumCheck, EnumCheckType: "VARCHAR2(255)", EnumCheckQuotesColumn: true},
 	}
 
 	described := builtindialects.Descriptors()

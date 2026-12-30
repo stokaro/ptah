@@ -3722,7 +3722,9 @@ to another schema plans `ALTER EXTENSION ... SET SCHEMA`, after creating that
 schema when it is new. An extension the server marks as not relocatable, such
 as `plpgsql`, is refused before SQL is emitted, because the server refuses the
 move too. A comparison between files has no catalog record of this property.
-It plans the move and leaves that check to the server. A declared version the extension does not have plans `ALTER
+It plans the move and leaves that check to the server.
+
+A declared version the extension does not have plans `ALTER
 EXTENSION ... UPDATE TO`; a lower one is refused, because an extension updates
 in one direction only. For the same reason a generated migration's down file
 does not take the version back: it says, in a `Recovery limit` comment, which

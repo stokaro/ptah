@@ -115,6 +115,10 @@ the source only declares the table. Check the warnings for column
 properties the target cannot keep. The same warnings apply when a plan
 adds the column to an existing table.
 
+In the Go renderer, a standalone enum node produces an omission on MySQL,
+MariaDB, SQLite, SQL Server and Oracle. Use a schema model to let Ptah
+lower named enums to the target's column representation.
+
 ## Compare with a live database
 
 ```bash

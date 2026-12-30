@@ -52,10 +52,10 @@ func (b *builder) tables() []string {
 		}
 		fmt.Fprintf(&out, "Table %s {\n", qualified(table.Schema, table.Name))
 		for _, field := range fields {
-			field.Unique = field.Unique || unique[field.Name]
+			field.Unique = field.Collate == "" && (field.Unique || unique[field.Name])
 			fmt.Fprintf(&out, "  %s\n", column(field, key, b.opts.Target))
 		}
-		if indexes := b.indexesOf(table, key); len(indexes) > 0 {
+		if indexes := b.indexesOf(table, key, collatedColumns(fields)); len(indexes) > 0 {
 			out.WriteString("\n  Indexes {\n")
 			for _, line := range indexes {
 				fmt.Fprintf(&out, "    %s\n", line)
@@ -197,16 +197,16 @@ func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
 //
 // A UNIQUE constraint is written as a unique index, which is the only way
 // DBML says a rule over more than one column is unique.
-func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
+func (b *builder) indexesOf(table schemamodel.Table, key primaryKey, collated map[string]bool) []string {
 	lines := make([]string, 0, 4)
 	for _, index := range b.indexes[table.QualifiedName()] {
-		columns, _, safe := indexColumns(index)
+		columns, _, safe := indexColumns(index, collated)
 		if safe {
 			lines = append(lines, indexLine(index, columns))
 		}
 	}
 	for _, constraint := range b.constraintsOf(table, constraintUnique) {
-		if inlineUniqueColumn(table, constraint) == "" {
+		if inlineUniqueColumn(table, constraint) == "" && !hasCollation(constraint.Columns, collated) {
 			lines = append(lines, uniqueLine(constraint))
 		}
 	}
@@ -239,9 +239,14 @@ func indexLine(index schemamodel.Index, columns []string) string {
 // indexColumns makes one decision for the document and its warnings.
 // Dropping a predicate could extend a unique constraint to every row.
 // Changing a key's equality rules could also reject legitimate rows.
-func indexColumns(index schemamodel.Index) (columns, losses []string, safe bool) {
-	safe = index.Condition == ""
-	if !safe {
+func indexColumns(index schemamodel.Index, collated map[string]bool) (columns, losses []string, safe bool) {
+	safe = true
+	if index.Unique && needsCollation(index, collated) {
+		losses = append(losses, uniqueCollationLoss)
+		safe = false
+	}
+	if index.Condition != "" {
+		safe = false
 		losses = append(losses, "indexes with predicates")
 	}
 	if index.NullsDistinct != nil {
@@ -289,4 +294,32 @@ func indexColumns(index schemamodel.Index) (columns, losses []string, safe bool)
 		}
 	}
 	return columns, losses, safe && len(columns) > 0
+}
+
+const uniqueCollationLoss = "unique keys that depend on column collations"
+
+func collatedColumns(fields []schemamodel.Field) map[string]bool {
+	collated := map[string]bool{}
+	for _, field := range fields {
+		if field.Collate != "" {
+			collated[field.Name] = true
+		}
+	}
+	return collated
+}
+
+func hasCollation(columns []string, collated map[string]bool) bool {
+	return slices.ContainsFunc(columns, func(name string) bool { return collated[name] })
+}
+
+// DBML cannot preserve which strings compare equal. An expression can
+// inherit the collation of any column it reads, even without a COLLATE clause.
+func needsCollation(index schemamodel.Index, collated map[string]bool) bool {
+	if len(collated) == 0 {
+		return false
+	}
+	if len(index.Parts) == 0 {
+		return hasCollation(index.Fields, collated)
+	}
+	return slices.ContainsFunc(index.Parts, func(part schemamodel.IndexPart) bool { return part.Expr != "" || collated[part.Name] })
 }

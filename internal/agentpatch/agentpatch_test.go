@@ -868,3 +868,35 @@ type A struct {
 		})
 	}
 }
+
+func TestApply_RepairCannotBreakAnotherFilesReference(t *testing.T) {
+	c := qt.New(t)
+	const source = `package m
+//ptah:schema:table name="zz"
+type A struct {
+ //ptah:schema:field name="id" type="INTEGER" primary="true" nope="1"
+ ID int
+}
+`
+	scope := scopeWith(c, map[string]string{
+		"a.go": source,
+		"b.go": `package m
+//ptah:schema:table name="b"
+type B struct {
+ //ptah:schema:field name="zid" type="INTEGER" foreign="zz(id)"
+ Z int
+}
+`,
+	})
+	patch := strings.NewReplacer(` nope="1"`, "", `name="zz"`, `name="yy"`).Replace(source)
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassSchema, ExpectedDigest: digestOf(c, scope),
+		Changes: []agentpatch.Change{{Path: "a.go", Operation: agentpatch.Update, Content: patch}},
+	})
+	c.Assert(err, qt.IsNil)
+	result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(result.RolledBack, qt.IsTrue)
+	c.Assert(result.Revealed, qt.HasLen, 0)
+	c.Assert(readBack(c, scope, "a.go"), qt.Equals, source)
+}

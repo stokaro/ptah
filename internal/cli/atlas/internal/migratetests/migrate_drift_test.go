@@ -1070,3 +1070,54 @@ func TestCompatMigrateDriftKeepsReportsBesideAFailedTarget(t *testing.T) {
 	c.Assert(b.URL, qt.Equals, "sqlite://b.db")
 	c.Assert(b.Error, qt.Not(qt.Equals), "")
 }
+
+func TestCompatMigrateDriftSeparatesNamesakeObjects(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	config := enterDriftProject(c)
+	atlastest.SqliteExec(c, "a.db", "ALTER TABLE t1 ADD COLUMN email TEXT")
+	atlastest.SqliteExec(c, "a.db", "CREATE INDEX email ON t1(email)")
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", config, "--env", "local", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	var report struct {
+		Changes []struct {
+			Type, Object string
+			Cmds         []string
+		}
+	}
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Assert(report.Changes, qt.HasLen, 2, qt.Commentf("%s", out))
+	for _, change := range report.Changes {
+		c.Assert(change.Object, qt.Equals, "t1.email")
+		c.Assert(change.Cmds, qt.HasLen, 4, qt.Commentf("%s", out))
+		c.Assert(change.Cmds[2], qt.Contains, "DROP TABLE")
+	}
+}
+
+func TestCompatMigrateDriftMapsStatementsByObjectKind(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv(driftVariable, "1")
+	enterDriftProject(c)
+	c.Assert(os.WriteFile("migrations/20240103000000_three.sql", []byte("ALTER TABLE t1 ADD COLUMN email TEXT;\nCREATE INDEX email ON t1(email);\n"), 0o600), qt.IsNil)
+	_, _, err := atlastest.RunCompatStreams(c, "migrate", "hash", "--dir", "file://migrations")
+	c.Assert(err, qt.IsNil)
+	_, _, err = atlastest.RunCompatStreams(c, "migrate", "apply", "-u", "sqlite://a.db", "--dir", "file://migrations")
+	c.Assert(err, qt.IsNil)
+	atlastest.SqliteExec(c, "a.db", "DROP INDEX email")
+	atlastest.SqliteExec(c, "a.db", "ALTER TABLE t1 DROP COLUMN email")
+	out, stderr, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-u", "sqlite://a.db", "--dir", "file://migrations", "--dev-url", "sqlite://dev?mode=memory", "--format", "{{ json . }}")
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", stderr))
+	var report struct {
+		Changes []struct {
+			Type, Object string
+			Cmds         []string
+		}
+	}
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil)
+	c.Assert(report.Changes, qt.HasLen, 2, qt.Commentf("%s", out))
+	for _, change := range report.Changes {
+		c.Assert(change.Object, qt.Equals, "t1.email")
+		c.Assert(change.Cmds, qt.HasLen, 1, qt.Commentf("%s", out))
+		c.Assert(change.Cmds[0], qt.Contains, strings.ToUpper(change.Type))
+	}
+}

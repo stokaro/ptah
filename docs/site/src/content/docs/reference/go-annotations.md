@@ -321,11 +321,11 @@ Maps a Go struct to a database table.
 | `depends_on` | No | Comma-separated tables this table must be created after. |
 | `custom` | No | Raw custom CREATE TABLE SQL. |
 | `engine` | No | MySQL/MariaDB table engine shortcut; see the note below the table. |
-| `name` | No | Table name. A name written as one quoted identifier keeps its bytes, so `name="\" t\""` names ` t` and `name="\"x.v2\""` names `x.v2`. A bare dot separates a schema from the name. A bare part that begins or ends with white space, such as `name=" t"` or `name="public. t"`, is refused. |
+| `name` | Yes | Table name. A name written as one quoted identifier keeps its bytes, so `name="\" t\""` names ` t` and `name="\"x.v2\""` names `x.v2`. A bare dot separates a schema from the name. A bare part that begins or ends with white space, such as `name=" t"` or `name="public. t"`, is refused. |
 | `on` | No | SQL Server data space the rows are stored on: a filegroup, `on="fg_hot"`, or a partition scheme with its column, `on="ps_orders(id)"`. Other targets leave it out. See [SQL Server](../../databases/sqlserver/#table-and-index-placement). |
 | `primary_key` | No | Comma-separated primary key columns. |
 | `primary_key_block_size` | No | MySQL-family primary index block-size hint. Zero uses the engine default. Needs `primary_key`; a field's `primary` key has no place for it. |
-| `primary_key_comment` | No | MySQL-family primary index comment. |
+| `primary_key_comment` | No | MySQL-family primary index comment. Requires `primary_key` on the table. |
 | `primary_key_without_overlaps` | No | `true` applies `WITHOUT OVERLAPS` to the last `primary_key` column, a range or multirange. Exactly `true` or `false`; bare form allowed. Needs two or more key columns and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 | `schema` | No | Database schema name. |
 
@@ -410,8 +410,8 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `check_name` | No | Explicit CHECK constraint name. |
 | `comment` | No | Column comment. |
 | `default` | No | Literal column default. On a text column it is a string: `default="now()"` stores the five characters, and plans a change against a column whose default is the call. |
-| `default_expr` | No | SQL default expression. |
-| `enum` | No | Comma-separated enum values. |
+| `default_expr` | No | SQL default expression. Cannot be combined with `default`. |
+| `enum` | No | Values for `ENUM`. For a named enum, supply the complete list in declaration order or omit it. |
 | `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_key_name` | No | Explicit foreign key constraint name. If omitted, Ptah derives a name from the database definition. A Go struct rename leaves shortened names unchanged. |
 | `collate` | No | Column collation. |

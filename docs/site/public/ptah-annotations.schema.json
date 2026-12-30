@@ -379,7 +379,7 @@
           "additionalProperties": false,
           "properties": {
             "check": {
-              "description": "CHECK expression.",
+              "description": "Expression for a CHECK constraint.",
               "type": "string"
             },
             "columns": {
@@ -1080,7 +1080,7 @@
               "type": "string"
             },
             "check_name": {
-              "description": "Explicit CHECK constraint name.",
+              "description": "Explicit name for check.",
               "type": "string"
             },
             "collate": {
@@ -1092,7 +1092,7 @@
               "type": "string"
             },
             "default": {
-              "description": "Literal column default.",
+              "description": "Literal column default. Choose either default or default_expr.",
               "type": "string"
             },
             "default_expr": {
@@ -1100,7 +1100,7 @@
               "type": "string"
             },
             "enum": {
-              "description": "Comma-separated enum values.",
+              "description": "Comma-separated values for ENUM or the full list of a declared enum in declaration order.",
               "type": "string"
             },
             "foreign": {
@@ -1108,7 +1108,7 @@
               "type": "string"
             },
             "foreign_key_name": {
-              "description": "Explicit foreign key constraint name.",
+              "description": "Explicit constraint name for foreign.",
               "type": "string"
             },
             "generated": {
@@ -1153,11 +1153,11 @@
               "x-ptah-bare-boolean": true
             },
             "on_delete": {
-              "description": "Foreign key ON DELETE action.",
+              "description": "ON DELETE action for foreign.",
               "type": "string"
             },
             "on_update": {
-              "description": "Foreign key ON UPDATE action.",
+              "description": "ON UPDATE action for foreign.",
               "type": "string"
             },
             "openapi_name": {
@@ -2882,7 +2882,7 @@
               "type": "string"
             },
             "primary_key_comment": {
-              "description": "MySQL-family primary index comment.",
+              "description": "MySQL-family index comment for a table-level primary_key.",
               "type": "string"
             },
             "primary_key_without_overlaps": {
@@ -2915,6 +2915,9 @@
               "type": "string"
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {
