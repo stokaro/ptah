@@ -95,6 +95,10 @@ type AtlasLoadOptions struct {
 	IgnoreRepoStorage bool
 	// StrictSensitiveMode requires Atlas CE expression evaluation for ALLOW.
 	StrictSensitiveMode bool
+	// StrictLint retains the community policy for nested lint options.
+	StrictLint bool
+	// RejectCloudDatabases refuses data.cloud_databases at declaration under strict compatibility.
+	RejectCloudDatabases bool
 	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
 	// `oci://`, `s3://`, `gs://` or `azureblob://` location, in the pinned
 	// community binary's own words, when a command opens the directory. That
@@ -307,6 +311,8 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
+	p.strictLint = opts.StrictLint
+	p.rejectCloudDatabases = opts.RejectCloudDatabases
 	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
 	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
@@ -404,6 +410,8 @@ type atlasParser struct {
 	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
 	ignoreRepoStorage         bool
 	strictSensitiveMode       bool
+	strictLint                bool
+	rejectCloudDatabases      bool
 	ignoreVersionedExtensions bool
 	// rejectArtifactMigrationDir is
 	// [AtlasLoadOptions.RejectArtifactMigrationDir].
@@ -745,6 +753,7 @@ func mergeAtlasEnv(base, instance Config) Config {
 		base.Lint.RuleConfigs = cloneLintRuleConfigs(base.Lint.RuleConfigs)
 		maps.DeleteFunc(base.Lint.RuleConfigs, func(_ string, value LintRuleConfig) bool { return value.Match == "" })
 		base.Lint.Naming = nil
+		base.Lint.UnsupportedAnalyzerOption = ""
 	}
 	return Merge(base, instance)
 }
@@ -819,7 +828,9 @@ func (p atlasParser) ignoredConstructs(selected []atlasEnvBlock) []IgnoredAtlasC
 //
 // The same probe run against lint.naming, lint.statement, lint.non_linear,
 // lint.ownership, lint.check, lint.rule, destructive.allow_table and
-// schema.mode.sensitive stays silent, so those are tolerated. At env scope it
+// schema.mode.sensitive stays silent. The default policy lets commands that
+// do not lint load analyzer options. Lint refuses unsupported policy rather
+// than reporting success without applying it. At env scope the probe
 // also stays silent for baseline, dir, driver, log, plan, project, registry, to
 // and vars, measured with an object value against a nonsense sibling as the
 // control -- a name CE decodes at all refuses an object, so silence on the
@@ -2010,6 +2021,12 @@ func (p atlasParser) parseLintAttr(attrName string, attr *hclsyntax.Attribute, c
 func (p atlasParser) parseLintPolicyBlocks(block *hclsyntax.Block, cfg *Config) error {
 	seen := make(map[string]struct{})
 	for _, nested := range block.Body.Blocks {
+		if nested.Type == "non_linear" && p.strictLint {
+			if err := p.tolerateUnknownBlock("lint", nested); err != nil {
+				return err
+			}
+			continue
+		}
 		if rules, ok := lintnames.AtlasAnalyzerRules(nested.Type); ok {
 			cfg.presence.mark(fieldLintAnalyzers)
 			if err := p.parseSingleLintBlock(nested, seen, func() error {
@@ -2185,6 +2202,19 @@ func (p atlasParser) parseLintAnalyzer(block *hclsyntax.Block, cfg *Config, rule
 				setLintRuleSeverity(cfg, rule, severity)
 			}
 		case "force":
+			if !p.strictLint {
+				cfg.Lint.UnsupportedAnalyzerOption = block.Type + ".force"
+			}
+			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
+				return err
+			}
+		case "on_edit":
+			if block.Type == "non_linear" {
+				if err := p.parseOnEdit(attr, cfg); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
 				return err
 			}
@@ -2194,8 +2224,46 @@ func (p atlasParser) parseLintAnalyzer(block *hclsyntax.Block, cfg *Config, rule
 			}
 		}
 	}
-	if len(block.Body.Blocks) > 0 {
-		return unsupportedBlock(block.Body.Blocks[0])
+	for _, child := range block.Body.Blocks {
+		if !p.deferredLintOption(block.Type, child) {
+			return unsupportedBlock(child)
+		}
+		if err := p.tolerateUnknownBlock("lint."+block.Type, child); err != nil {
+			return err
+		}
+		cfg.Lint.UnsupportedAnalyzerOption = block.Type + "." + child.Type
+	}
+	return nil
+}
+
+// deferredLintOption keeps the structural pass and the selected policy in agreement.
+func (p atlasParser) deferredLintOption(analyzer string, child *hclsyntax.Block) bool {
+	if p.strictLint {
+		return false
+	}
+	if _, ok := lintnames.AtlasAnalyzerRules(analyzer); !ok {
+		return false
+	}
+	return child.Type == "allow_table" || child.Type == "allow_column" || child.Body.Attributes["message"] != nil
+}
+
+// Sorted attributes put on_edit after the block-wide error setting.
+func (p atlasParser) parseOnEdit(attr *hclsyntax.Attribute, cfg *Config) error {
+	value, err := p.scopedEnumOrStringAttr("on_edit", attr, "WARN", "ERROR", "IGNORE")
+	if err != nil {
+		return err
+	}
+	const rule = "file-form/edited-migration"
+	switch value {
+	case "WARN":
+		setLintRuleSeverity(cfg, rule, "warning")
+	case "ERROR":
+		setLintRuleSeverity(cfg, rule, "error")
+	case "IGNORE":
+		cfg.Lint.DisabledRules = append(cfg.Lint.DisabledRules, rule)
+		cfg.presence.mark(fieldLintDisabledRules)
+	default:
+		return wrongValueType("on_edit", attr, "one of WARN, ERROR, IGNORE")
 	}
 	return nil
 }

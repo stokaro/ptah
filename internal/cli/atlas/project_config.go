@@ -473,6 +473,8 @@ func atlasProjectLoadOptions(
 		// name for an atlas:// migration directory.
 		IgnoreRepoStorage:         policy.IsStrictCE(),
 		StrictSensitiveMode:       policy.IsStrictCE(),
+		RejectCloudDatabases:      policy.IsStrictCE(),
+		StrictLint:                policy.IsStrictCE(),
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
 		// path or atlas:// only; the default surface pulls an oci://,

@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/txrequire"
@@ -295,4 +296,22 @@ func TestAnalyze_NewEnumValueNeedsACommitOnPostgres16(t *testing.T) {
 	c.Assert(result.Findings, qt.HasLen, 1)
 	c.Assert(result.Findings[0].Reason, qt.Equals, txrequire.ReasonEnumValueUsed)
 	c.Assert(result.Findings[0].Remedy, qt.Contains, "no_transaction")
+}
+
+func TestEnumUseNeedsTheRightType(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(analyze("ALTER TYPE mood RENAME VALUE 'ok' TO 'fine'", "INSERT INTO log VALUES ('ok')").RequiresAutocommit(), qt.IsFalse)
+	const add = "ALTER TYPE mood ADD VALUE 'unknown'"
+	c.Assert(analyze(add, "INSERT INTO log VALUES ('unknown')").Findings[0].Message, qt.Contains, "may use")
+	const set = `ALTER TABLE "public"."log" ALTER COLUMN "state" SET DEFAULT 'unknown';`
+	for _, tc := range []struct {
+		typ, sql string
+		refuse   bool
+	}{{"text", set, false}, {"mood", set, true}, {"text", `ALTER TABLE log ALTER COLUMN state SET DEFAULT 'unknown'::mood::text`, true}} {
+		c.Run(tc.typ, func(c *qt.C) {
+			node := &ast.AlterTableNode{Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{Column: &ast.ColumnNode{Name: "state", Type: tc.typ}}}}
+			result := txrequire.Analyze(platform.Postgres, capability.Postgres17(), []txrequire.Statement{{SQL: add}, {SQL: tc.sql, NonEnumDefault: txrequire.NonEnumDefault(platform.Postgres, node, tc.sql)}})
+			c.Assert(result.RequiresAutocommit(), qt.Equals, tc.refuse)
+		})
+	}
 }

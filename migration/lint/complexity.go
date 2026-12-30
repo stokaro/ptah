@@ -9,12 +9,15 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/routineext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/routinecomplexity"
+	"ptah.run/internal/routineidentity"
 )
 
 // A routine's complexity is a project's limit to set, so the four rules in
@@ -153,7 +156,7 @@ type routineMeasure struct {
 	// kind and name say which routine it is, as a message names it.
 	kind, name string
 	// key identifies the routine across the directory.
-	key string
+	key objectidentity.Key
 	// file is the path of the file that holds the statement.
 	file string
 	// measure and parameters are what it measures, when unmeasured is
@@ -183,7 +186,7 @@ func measureRoutines(ctx context.Context, runtime Runtime, files []File, opts Op
 		return nil
 	}
 	reader, _ := runtime.(routineBodyReader)
-	latest := make(map[string]*routineMeasure)
+	latest := make(map[objectidentity.Key]*routineMeasure)
 	for _, index := range executionOrder(files) {
 		file := &files[index]
 		measures, err := measureFile(ctx, reader, file, opts.Dialect)
@@ -192,7 +195,7 @@ func measureRoutines(ctx context.Context, runtime Runtime, files []File, opts Op
 		}
 		for i := range measures {
 			measure := &measures[i]
-			if measure.key == "" {
+			if measure.key == (objectidentity.Key{}) {
 				continue
 			}
 			measure.previous = latest[measure.key]
@@ -247,7 +250,13 @@ func measureFile(ctx context.Context, reader routineBodyReader, file *File, dial
 		if !defines {
 			continue
 		}
-		header, read := parseRoutineHeader(statement.SQL, dialect)
+		sql := statement.SQL
+		// The ALTER definition carries the same body as CREATE. The parser
+		// reads CREATE as a definition and ALTER as a change to an object.
+		if lintkit.HasWordPrefix(statement.Words, "ALTER") && strings.HasPrefix(strings.ToUpper(sql), "ALTER") {
+			sql = "CREATE" + sql[len("ALTER"):]
+		}
+		header, read := parseRoutineHeader(sql, dialect)
 		if !read {
 			measures = append(measures, routineMeasure{statement: index, kind: kind, name: nameAfter(statement, kind),
 				file: file.Path, unmeasured: routinecomplexity.ErrUnmeasured.Error() + ": the SQL parser could not read the statement"})
@@ -332,17 +341,15 @@ func parseRoutineHeader(sql, dialect string) (routineHeader, bool) {
 	return routineHeader{}, false
 }
 
-// routineKey identifies a routine across the directory: its kind and its name
-// with identifier quoting removed and case folded, and on a target that tells
-// overloads apart by their arguments, its parameter list as written with case
-// and spacing folded.
-func routineKey(header routineHeader, dialect string) string {
-	name := strings.ToLower(strings.NewReplacer(`"`, "", "`", "", "[", "", "]", "").Replace(header.name))
-	key := header.kind + " " + name
+// Match overloads by input types. Changing a parameter name, default or
+// mode spelling does not create another routine.
+func routineKey(header routineHeader, dialect string) objectidentity.Key {
+	b := objectidentity.NewBuilder(identifier.ForDialect(dialect))
+	parameters := ""
 	if described, ok := platform.Lookup(dialect); ok && described.Comparison.RoutineOverloads {
-		key += "(" + strings.Join(strings.Fields(strings.ToLower(header.parameters)), " ") + ")"
+		parameters = header.parameters
 	}
-	return key
+	return routineidentity.Subject(b, header.kind, header.name, parameters).Key()
 }
 
 // inlineTriggerName reports a CREATE TRIGGER statement whose body is written
@@ -352,11 +359,11 @@ func routineKey(header routineHeader, dialect string) string {
 // measured where it is defined.
 func inlineTriggerName(statement *Statement) (string, bool) {
 	words := statement.Words
-	at := slices.Index(words, "TRIGGER")
-	if at < 1 || words[0] != "CREATE" || at+1 >= len(words) {
+	nameAt, kind := lintkit.CreatedObjectKind(words)
+	if kind != "TRIGGER" || nameAt >= len(words) {
 		return "", false
 	}
-	for i := at; i+1 < len(words); i++ {
+	for i := nameAt; i+1 < len(words); i++ {
 		if words[i] == "EXECUTE" && (words[i+1] == "FUNCTION" || words[i+1] == "PROCEDURE") {
 			return "", false
 		}

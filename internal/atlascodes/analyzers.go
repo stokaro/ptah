@@ -98,6 +98,7 @@ var identities = []Identity{
 	},
 	{Name: "integrity/drop-check", Engine: "", Analyzer: AnalyzerPtah, Code: "CD102"},
 	{Name: "integrity/drop-primary-key", Engine: "", Analyzer: AnalyzerPtah, Code: "CD103"},
+	{Name: "data-dependent/implicit-fill", Engine: "MY", Analyzer: AnalyzerDataDependent, Code: "MY101"},
 	{Name: "data-dependent/add-not-null-column", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF103"},
 	{Name: "data-dependent/set-not-null", Engine: "", Analyzer: AnalyzerDataDependent, Code: "MF104"},
 	{Name: "rollout/rename", Engine: "", Analyzer: AnalyzerPtah, Code: "BC101"},

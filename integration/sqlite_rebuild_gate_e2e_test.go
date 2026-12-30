@@ -128,3 +128,45 @@ ALTER TABLE copy_items RENAME TO items;
 	c.Assert(target.db.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM sqlite_schema WHERE name = 'items'").Scan(&tables), qt.IsNil)
 	c.Assert(tables, qt.Equals, 0)
 }
+
+func TestSQLiteRebuildGateGeneratedColumnE2E(t *testing.T) {
+	for _, tc := range []struct {
+		name, decl  string
+		exit, value int
+	}{
+		{"generated", "GENERATED ALWAYS AS (id*2) VIRTUAL", 0, 3},
+		{"client", "DEFAULT 10", 2, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := newSQLiteCarryFixture(c, "CREATE TABLE items(id INTEGER PRIMARY KEY, n INTEGER "+tc.decl+"); INSERT INTO items(id) VALUES(1);", "")
+			dir := t.TempDir()
+			writeSQLiteGateMigration(c, dir, "0000000001_change", "ALTER TABLE items DROP COLUMN n; ALTER TABLE items ADD COLUMN n INTEGER GENERATED ALWAYS AS (id*3) VIRTUAL;")
+			out := runPtahIn(c, "migrations", "up", "--migrations-dir", dir, "--db-url", target.url)
+			c.Assert(out.ExitCode, qt.Equals, tc.exit, qt.Commentf("%s", out.Stderr))
+			var n int
+			c.Assert(target.db.QueryRowContext(c.Context(), "SELECT n FROM items WHERE id=1").Scan(&n), qt.IsNil)
+			c.Assert(n, qt.Equals, tc.value)
+		})
+	}
+}
+
+func TestSQLiteRebuildRatingE2E(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra string
+		exit        int
+		want        string
+	}{{"complete", ", label TEXT", 0, "copies every row and column"}, {"lost", "", 2, "omits existing columns: label"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := newSQLiteCarryFixture(c, "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT);", "")
+			schema := filepath.Join(t.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte("CREATE TABLE items(id INTEGER PRIMARY KEY"+tc.extra+", CONSTRAINT k CHECK (id>0));"), 0o600), qt.IsNil)
+			plan := runPtahIn(c, "migrations", "plan", "--db-url", target.url, "--schema-file", schema, "--report", "json")
+			c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("%s", plan.Stderr))
+			c.Assert(plan.Stdout, qt.Contains, tc.want)
+			generated := runPtahIn(c, "migrations", "generate", "--db-url", target.url, "--schema-file", schema, "--name", "check", "--migrations-dir", t.TempDir(), "--check-destructive")
+			c.Assert(generated.ExitCode, qt.Equals, tc.exit, qt.Commentf("%s", generated.Stderr))
+		})
+	}
+}

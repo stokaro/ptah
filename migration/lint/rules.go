@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/lintkit"
+	"ptah.run/internal/lintkit/mytype"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/sqlserverexec"
@@ -99,6 +100,7 @@ func builtinRules() []Rule {
 	rules = append(rules, dataSafetyRules()...)
 	rules = append(rules, constraintDeletionRules()...)
 	rules = append(rules, dataDependentRules()...)
+	rules = append(rules, historyRules()...)
 	rules = append(rules, migrationFormRules()...)
 	rules = append(rules, compatibilityRules()...)
 	rules = append(rules, uniqueRules()...)
@@ -1621,6 +1623,10 @@ const notNullWithoutDefaultAdvice = "fails or blocks on populated tables; add it
 func dataDependentRules() []Rule {
 	return []Rule{
 		{
+			Name: "data-dependent/implicit-fill", Title: "implicit values assigned to existing rows", Severity: SeverityWarning,
+			Dialects: []string{"mysql", "mariadb"}, CheckFile: func(file *File) []Finding { return addedRequiredColumns(file, "data-dependent/implicit-fill") },
+		},
+		{
 			Name:     "data-dependent/add-not-null-column",
 			Title:    "non-nullable column added without a default",
 			Severity: SeverityWarning,
@@ -1647,6 +1653,14 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 	if !file.IsUp {
 		return nil
 	}
+	return append(addedRequiredColumns(file, "data-dependent/add-not-null-column"), renamedColumnAddFindings(file)...)
+}
+
+func addedRequiredColumns(file *File, rule string) []Finding {
+	implicit := rule == "data-dependent/implicit-fill"
+	if !file.IsUp {
+		return nil
+	}
 	var findings []Finding
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
@@ -1661,12 +1675,49 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 		if len(subjects) == 0 {
 			continue
 		}
-		if file.ownsTable(i, lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)) {
+		if file.emptyTable(i, lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)) {
 			continue
 		}
-		findings = append(findings, notNullWithoutDefaultFindingsFor(file.Path, stmt.Line, i, subjects)...)
+		for _, subject := range subjects {
+			var value string
+			var skip bool
+			if lintOf(file.dialect).TypeRestatements == "mytype" {
+				value, skip = mytype.ImplicitFill(file.dialect, stmt.Words, stmt.sourceWords, subject.Name)
+			}
+			if skip || implicit != (value != "") {
+				continue
+			}
+			if !implicit {
+				findings = append(findings, notNullWithoutDefaultFindingsFor(file.Path, stmt.Line, i, []Subject{subject})...)
+				continue
+			}
+			if !filledLater(file, i, subject) {
+				findings = append(findings, Finding{
+					Rule: rule, Title: "implicit values assigned to existing rows", Severity: SeverityWarning,
+					File: file.Path, Line: stmt.Line, Context: statementFindingContext(i, subject),
+					Message: fmt.Sprintf("adding non-nullable column %s on %s implicitly sets existing rows with %s", subject.Name, subject.Parent, value),
+				})
+			}
+		}
 	}
-	return append(findings, renamedColumnAddFindings(file)...)
+	return findings
+}
+
+// Only a full-table assignment fills every row. A WHERE or LIMIT may leave
+// rows with the implicit value.
+func filledLater(file *File, at int, column Subject) bool {
+	for i := at + 1; i < len(file.Statements); i++ {
+		stmt := &file.Statements[i]
+		w := stmt.Words
+		if !lintkit.HasWordPrefix(w, "UPDATE") || slices.Contains(w, "WHERE") || slices.Contains(w, "LIMIT") {
+			continue
+		}
+		table, next := lintkit.TableRefAt(w, stmt.sourceWords, 1)
+		if table.Normalized == lintkit.NormalizeIdent(column.Parent) && next+3 < len(w) && w[next] == "SET" && lintkit.NormalizeIdent(w[next+1]) == lintkit.NormalizeIdent(column.Name) && w[next+2] == "=" && w[next+3] != "DEFAULT" {
+			return true
+		}
+	}
+	return false
 }
 
 // renamedColumnAddFindings reports the add side of a column rename, on the

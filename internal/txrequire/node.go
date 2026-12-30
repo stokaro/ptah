@@ -242,3 +242,38 @@ func UnsplittableMixError(nodes []ast.Node) error {
 			"then generate the rest",
 		strings.Join(names, ", "))
 }
+
+// NonEnumDefault reports a plain SET DEFAULT literal rendered for a column
+// with a known built-in type. A cast or expression might use an enum even
+// when the receiving column is text, so both keep the transaction check.
+func NonEnumDefault(dialect string, node ast.Node, sql string) bool {
+	table, ok := node.(*ast.AlterTableNode)
+	if !ok {
+		return false
+	}
+	w := tokenize(dialect, sql)
+	if len(w) > 0 && w[len(w)-1] == ";" {
+		w = w[:len(w)-1]
+	}
+	if !hasPrefixWords(w, "ALTER", "TABLE") {
+		return false
+	}
+	source := tokenizeSource(dialect, sql)
+	_, n := typeNameOf(source)
+	pos := 2 + n
+	if n == 0 || !hasPrefixWords(w[pos:], "ALTER", "COLUMN") || len(w) != pos+6 || !hasPrefixWords(w[pos+3:], "SET", "DEFAULT") || !isStringLiteral(w[pos+5]) {
+		return false
+	}
+	for _, operation := range table.Operations {
+		column, ok := operation.(*ast.ModifyColumnOperation)
+		if !ok || column.Column == nil || storedName(source[pos+2]) != column.Column.Name {
+			continue
+		}
+		base, _, _ := strings.Cut(strings.ToLower(column.Column.Type), "(")
+		switch strings.TrimSpace(base) {
+		case "text", "varchar", "character varying", "char", "character", "bpchar", "int", "int4", "int8", "integer", "bigint", "numeric", "date", "timestamp", "timestamp with time zone", "boolean", "bool", "uuid", "json", "jsonb":
+			return true
+		}
+	}
+	return false
+}

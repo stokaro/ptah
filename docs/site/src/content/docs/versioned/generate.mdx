@@ -638,7 +638,7 @@ data risk:
 Safety classification:
   #  severity      subject                  reason
   2  safe         new_users                nothing Ptah reads in the statement removes data or tightens a constraint
-  4  destructive  users                    DROP TABLE removes the table and all rows
+  4  destructive  users                    table rebuild omits existing columns: legacy
   5  warning      new_users                rename can break deployed readers and writers
 ```
 
@@ -646,6 +646,11 @@ A change that narrows a column is classified the same way, because a value that
 does not fit is gone: a shorter string, a smaller integer, or a temporal type with
 a lower precision. [How a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated)
 lists the rest.
+
+A SQLite table rebuild copies the rows into a replacement table. When
+the copy keeps every row and column, the report and the `schema apply`
+prompt rate the replacement as a warning. A copy that omits an existing
+column is destructive, and the reason names the column.
 
 With `--check-destructive` set, `plan` and `generate` refuse to proceed and
 exit `2`. Both name the first destructive statement, why it is destructive,

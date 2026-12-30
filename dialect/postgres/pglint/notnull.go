@@ -3,9 +3,12 @@ package pglint
 import (
 	"cmp"
 	"slices"
+	"strconv"
+	"strings"
 
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
+	"ptah.run/internal/lintscan"
 )
 
 // pgWireFamily is the set of engines the SET NOT NULL spelling was measured
@@ -33,14 +36,8 @@ func setNotNullConsequence(dialect string) string {
 	}
 }
 
-// setNotNullRule (locking/set-not-null) reads the statement text: SET NOT NULL says what
-// it does, and the row that decides the outcome is not in the schema. The
-// columns a statement sets NOT NULL are its subjects, in the order the
-// statement writes them. On the compatibility surface, which reports each
-// column on its own, a statement that sets several asks for the state its
-// version starts from, and its columns follow the table's order there; see
-// [catalogOrder]. The native surface reports the statement once and asks for
-// nothing.
+// setNotNullRule reports the columns the server still needs to check.
+// Catalog order keeps one warning per column in Atlas output.
 func setNotNullRule() lintkit.Rule {
 	return lintkit.Rule{
 		Rule: lintext.Rule{
@@ -51,13 +48,13 @@ func setNotNullRule() lintkit.Rule {
 			Input:    lintext.InputBaselineRefinement,
 		},
 		BaselineSubjects: func(file *lintkit.File) []int {
-			if file.Compatibility != atlasCompatibility {
+			if file.Target.Name != "postgres" && file.Compatibility != atlasCompatibility {
 				return nil
 			}
 			var statements []int
 			for index := range file.Statements {
 				stmt := &file.Statements[index]
-				if lintkit.IsAlterTable(stmt.Words) && len(lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords)) > 1 {
+				if lintkit.IsAlterTable(stmt.Words) && lintkit.ScanSetNotNull(stmt.Words) {
 					statements = append(statements, index)
 				}
 			}
@@ -72,8 +69,15 @@ func setNotNullRule() lintkit.Rule {
 				}
 				table := lintkit.AlterTableReference(stmt.Words, stmt.SourceWords)
 				var subjects []lintext.Subject
-				for _, column := range catalogOrder(file, table.Normalized, lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords)) {
+				columns := lintkit.SetNotNullColumns(stmt.Words, stmt.SourceWords)
+				for _, column := range catalogOrder(file, table.Normalized, columns) {
+					if !file.StrictAtlas && provenNotNull(file, index, table.Normalized, column) {
+						continue
+					}
 					subjects = append(subjects, lintext.Subject{Kind: lintext.SubjectColumn, Name: column, Parent: table.Name})
+				}
+				if len(columns) > 0 && len(subjects) == 0 {
+					continue
 				}
 				findings = append(findings, lintext.Violation{
 					Statement: index, Message: setNotNullConsequence(file.Target.Name), Subjects: subjects,
@@ -119,4 +123,93 @@ func catalogOrder(file *lintkit.File, table string, columns []string) []string {
 		}
 	})
 	return ordered
+}
+
+// provenNotNull follows constraints up to the start of this statement. Only
+// a simple IS NOT NULL proves the column safe. A disjunction may admit NULL.
+func provenNotNull(file *lintkit.File, index int, table, column string) bool {
+	if file.Target.Name != "postgres" {
+		return false
+	}
+	major, _, _ := strings.Cut(file.Target.Version, ".")
+	version, err := strconv.Atoi(major)
+	canSkip := file.Target.Version == "" || err == nil && version >= 12
+	checks := make(map[string]bool)
+	for _, check := range file.Baseline.TableConstraints(table) {
+		if check.Kind == lintext.BaselineCheck && provesColumn(lintscan.Words(check.Check, lintscan.ForDialect("postgres")), column) {
+			checks[check.Name] = !check.NotValid
+		}
+	}
+	set := false
+	for i := range file.Statements[:index] {
+		stmt := &file.Statements[i]
+		w := stmt.Words
+		if !lintkit.IsAlterTable(w) || lintkit.AlterTableReference(w, stmt.SourceWords).Normalized != table {
+			continue
+		}
+		for _, at := range lintkit.ClauseStarts(w) {
+			clause := w[at:lintkit.ClauseEnd(w, at)]
+			set = updateNotNullProof(checks, set, clause, column)
+		}
+	}
+	for _, valid := range checks {
+		if valid && canSkip {
+			return true
+		}
+	}
+	return set
+}
+
+func updateNotNullProof(checks map[string]bool, set bool, clause []string, column string) bool {
+	switch {
+	case lintkit.HasWordPrefix(clause, "ADD", "CONSTRAINT") && len(clause) > 4 && clause[3] == "CHECK":
+		body := clause[4:]
+		valid := len(body) < 2 || !lintkit.HasWordPrefix(body[len(body)-2:], "NOT", "VALID")
+		if !valid {
+			body = body[:len(body)-2]
+		}
+		if provesColumn(body, column) {
+			checks[pgIdentifier(clause[2])] = valid
+		}
+	case lintkit.HasWordPrefix(clause, "VALIDATE", "CONSTRAINT") && len(clause) > 2:
+		name := pgIdentifier(clause[2])
+		if _, exists := checks[name]; exists {
+			checks[name] = true
+		}
+	case lintkit.HasWordPrefix(clause, "DROP", "CONSTRAINT"):
+		if at := lintkit.SkipIfExists(clause, 2); at < len(clause) {
+			delete(checks, pgIdentifier(clause[at]))
+		}
+	case lintkit.HasWordPrefix(clause, "ALTER"):
+		at := 1
+		if lintkit.HasWordPrefix(clause[1:], "COLUMN") {
+			at++
+		}
+		if at < len(clause) && pgIdentifier(clause[at]) == pgIdentifier(column) {
+			if lintkit.HasWordPrefix(clause[at+1:], "SET", "NOT", "NULL") {
+				return true
+			}
+			if lintkit.HasWordPrefix(clause[at+1:], "DROP", "NOT", "NULL") {
+				return false
+			}
+		}
+	}
+	return set
+}
+
+func pgIdentifier(name string) string {
+	if strings.HasPrefix(name, "\"") {
+		return strings.ReplaceAll(strings.Trim(name, "\""), "\"\"", "\"")
+	}
+	return strings.ToLower(name)
+}
+
+func provesColumn(w []string, column string) bool {
+	if lintkit.HasWordPrefix(w, "CHECK") {
+		w = w[1:]
+	}
+	for len(w) >= 2 && w[0] == "(" && w[len(w)-1] == ")" {
+		w = w[1 : len(w)-1]
+	}
+	return len(w) == 4 && pgIdentifier(w[0]) == pgIdentifier(column) && lintkit.HasWordPrefix(w[1:], "IS", "NOT", "NULL")
 }

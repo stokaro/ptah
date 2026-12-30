@@ -157,10 +157,9 @@ var checks = []Check{
 
 	{
 		Code: "MY101", Meaning: "adding a non-nullable column without a DEFAULT to an existing table",
-		RelatedRules: []string{"data-dependent/add-not-null-column"}, Status: StatusCovered,
-		Note: "the Ptah rule applies to every dialect, under MF103",
+		PtahRules: []string{"data-dependent/implicit-fill"}, Status: StatusCovered,
 	},
-	{Code: "MY102", Meaning: "an inline REFERENCES clause in ADD COLUMN has no effect", PtahRules: []string{"side-effect/inline-reference"}, Status: StatusCovered},
+	{Code: "MY102", Meaning: "an inline REFERENCES clause in ADD COLUMN depends on the server version", PtahRules: []string{"side-effect/inline-reference"}, Status: StatusCovered},
 
 	// MySQL removes an enum value by restating the whole member list in a
 	// MODIFY COLUMN, which is why destructive/remove-enum-value does not answer

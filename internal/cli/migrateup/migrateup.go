@@ -1495,7 +1495,7 @@ func pendingWork(plan migrator.MigrationPlan) migrationlintgate.Pending {
 }
 
 // startState is what the target reports about the state the first pending
-// version starts from: the SQLite columns, the PostgreSQL generated columns,
+// version starts from: the SQLite columns, the generated columns,
 // and the named constraints.
 type startState struct {
 	generated   []lintext.BaselineColumn
@@ -1509,13 +1509,10 @@ type startState struct {
 }
 
 // startStateOf reads the state the first pending version starts from off the
-// database conn reaches, which is that version's starting state. The
-// generated columns are read on PostgreSQL alone, since only a PostgreSQL plan
-// rebuilds a generated column around a type change. The constraints are read
-// on every engine: a plan drops a constraint around a column change and adds
-// it back, as SQL Server refuses ALTER COLUMN under a CHECK.
+// database conn reaches. A generated column stores no client input, so a
+// drop and re-add may preserve the data on any target that reports it.
+// A plan can also drop a constraint around a type change and add it back.
 func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) (startState, error) {
-	generatedToo := conn.Info().Dialect == platform.Postgres
 	described, _ := platform.Lookup(conn.Info().Dialect)
 	readColumns := described.Lint.TrackPendingRebuildColumns
 	return func(ctx context.Context, version int64) (startState, error) {
@@ -1535,7 +1532,7 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 				baseline := lintext.BaselineColumn{
 					Version: version, Schema: table.Schema, Table: table.Name, Name: column.Name, Generated: generated,
 				}
-				if generatedToo && generated {
+				if generated {
 					state.generated = append(state.generated, baseline)
 				}
 				if readColumns {

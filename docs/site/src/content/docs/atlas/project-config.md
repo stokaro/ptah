@@ -1065,6 +1065,27 @@ source](#composite-schema-data-source)), and a token source mints a password
 (see [Cloud database tokens](#cloud-database-tokens)). An unknown type fails
 during structural validation even when unreferenced.
 
+### Read the staging version without Atlas Cloud
+
+An unused `data "cloud_databases"` block can stay in a project in the
+default mode. A reference to it needs Atlas Cloud and fails. Strict
+compatibility rejects the block at declaration.
+
+When a release job can read the staging database, use a query against
+its revision table. This SQLite example assumes fixed-width versions.
+
+```hcl
+data "sql" "staging" {
+  url   = "sqlite://staging.db"
+  query = "SELECT version FROM atlas_schema_revisions WHERE applied = total ORDER BY version DESC LIMIT 1"
+}
+```
+
+Read `data.sql.staging.value` in the selected environment. The value
+identifies a revision for review. The `migration.to_version` setting
+does not limit an apply. To promote the artifact that staging tested,
+use [`ptah oci tag`](../../operate/oci-registry/).
+
 ## Cloud database tokens
 
 Three data sources mint a short-lived password from the cloud identity the

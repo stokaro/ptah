@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planstyle"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
@@ -323,6 +324,7 @@ func buildGeneratedMigrationSpec(ctx context.Context, runtime Runtime, opts gene
 	if err != nil {
 		return generatedMigrationSpec{}, nil, fmt.Errorf("error assessing migration safety: %w", err)
 	}
+	rebuildrating.Refine(opts.Plan.Dialect, opts.Plan.CurrentSchema, assessments)
 	rounding, err := opts.roundingBlock(opts.Plan.Forward.Diff, "up")
 	if err != nil {
 		return generatedMigrationSpec{}, nil, err

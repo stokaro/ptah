@@ -829,8 +829,7 @@ func runSchemaApplyOnLockedSession(
 	if err := plan.PreflightExecution(sqlText); err != nil {
 		return "", err
 	}
-	info := conn.Info()
-	if err := atlasschema.PreflightApplyTransaction(info.Dialect, info.Capabilities, txMode, statements); err != nil {
+	if err := plan.PreflightSQLTransaction(statements); err != nil {
 		return "", err
 	}
 	if err := mysqldefiner.Check(ctx, conn, "", statements); err != nil {

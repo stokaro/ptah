@@ -47,6 +47,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
@@ -236,13 +237,16 @@ type ApplyOptions struct {
 }
 
 type ApplyPlan struct {
-	target       string
-	capabilities capability.Capabilities
-	provider     *PlanProviderBinding
-	units        []renderer.Fragment
-	annotations  []renderer.Annotation
-	transactions [][]plangraph.Transaction
-	owned        []safety.StatementAssessment
+	// Keyed by exact rendered SQL so inserting data operations cannot move a
+	// known default to another statement.
+	nonEnumDefaults map[string]bool
+	target          string
+	capabilities    capability.Capabilities
+	provider        *PlanProviderBinding
+	units           []renderer.Fragment
+	annotations     []renderer.Annotation
+	transactions    [][]plangraph.Transaction
+	owned           []safety.StatementAssessment
 	// columns holds, position for position with the planned statements, what a column
 	// modification establishes that a statement's words cannot say; see
 	// [safety.ColumnVerdicts]. It stays apart from owned because a plan marks a
@@ -1882,7 +1886,11 @@ func (p ApplyRuntimePlan) Assessments(ctx context.Context, runtime safety.Runtim
 	if p.conn == nil {
 		return nil, errors.New("schema apply assessment requires database connection")
 	}
-	return safety.AssessUnits(ctx, runtime, p.conn.Info().Dialect, p.plan.units, p.plan.owned)
+	assessments, err := safety.AssessUnits(ctx, runtime, p.conn.Info().Dialect, p.plan.units, p.plan.owned)
+	if err == nil {
+		rebuildrating.Refine(p.conn.Info().Dialect, p.current, assessments)
+	}
+	return assessments, err
 }
 
 // HasNativeUnits reports whether SQL projection would discard an operation.

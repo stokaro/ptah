@@ -967,12 +967,14 @@ func (c SchemaApplyConfig) LogEnabled() bool {
 
 // LintConfig is the lint section of the project config IR.
 type LintConfig struct {
-	Dialect       string
-	DisabledRules []string
-	RuleConfigs   map[string]LintRuleConfig
-	Latest        *int
-	GitBase       string
-	GitDir        string
+	// UnsupportedAnalyzerOption identifies policy a lint run would silently omit.
+	UnsupportedAnalyzerOption string
+	Dialect                   string
+	DisabledRules             []string
+	RuleConfigs               map[string]LintRuleConfig
+	Latest                    *int
+	GitBase                   string
+	GitDir                    string
 	// Review requires interactive approval for compatibility schema apply.
 	Review string
 	// Naming is the `lint { naming { } }` block: the naming convention the
@@ -1932,6 +1934,9 @@ func mergeLint(
 ) LintConfig {
 	result := base
 	result.Latest = clonePointer(base.Latest)
+	if override.UnsupportedAnalyzerOption != "" {
+		result.UnsupportedAnalyzerOption = override.UnsupportedAnalyzerOption
+	}
 	result.Dialect = mergeStringValue(
 		base.Dialect,
 		override.Dialect,

@@ -12,7 +12,7 @@ var atlasAnalyzerRules = map[string][]string{
 		"integrity/drop-untyped-constraint",
 	},
 	"data_depend": {
-		"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column",
+		"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/implicit-fill",
 		"data-dependent/add-unique-index", "data-dependent/rebuild-index-as-unique",
 		"data-dependent/set-not-null", "locking/set-not-null", "rewrite/set-not-null",
 	},
@@ -24,6 +24,7 @@ var atlasAnalyzerRules = map[string][]string{
 		"integrity/drop-not-null", "security/disable-row-level-security", "security/no-force-row-level-security",
 	},
 	"incompatible": {"rollout/drop-column", "rollout/drop-table", "rollout/rename"},
+	"non_linear":   {"file-form/out-of-order", "file-form/edited-migration"},
 	"nestedtx":     {"transaction/explicit-transaction"},
 }
 

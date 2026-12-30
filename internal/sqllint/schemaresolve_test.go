@@ -159,3 +159,26 @@ func TestLintSource_AnIndexOverAPartOfANestedColumn(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexDeclarationIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		dialect, sql string
+		missing      bool
+	}{
+		{"postgres", "CREATE TABLE a1 PARTITION OF a FOR VALUES FROM(1) TO(10); CREATE INDEX i ON a1(x);", false},
+		{"postgres", "CREATE TABLE b AS SELECT * FROM a; CREATE INDEX i ON b(x);", false},
+		{"mysql", "CREATE TABLE b(y int PRIMARY KEY) AS SELECT * FROM a; CREATE INDEX i ON b(x);", false},
+		{"sqlite", "CREATE TABLE b AS SELECT * FROM a; CREATE INDEX i ON b(x);", false},
+		{"postgres", `CREATE TABLE "public"."t"(id int); CREATE INDEX i ON public.t(zz);`, true},
+		{"postgres", "CREATE TABLE public.t(id int); CREATE INDEX i ON t(zz);", true},
+		{"sqlserver", "CREATE TABLE dbo.[t](id int); CREATE INDEX i ON dbo.t(zz);", true},
+		{"postgres", `CREATE TABLE "T"(id int,a int); CREATE TABLE t(id int,b int); CREATE INDEX i ON "T"(a);`, false},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			findings, err := sqllint.LintSource(c.Context(), sqllint.Source{Name: "index.sql", SQL: tc.sql}, sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: tc.dialect})
+			c.Assert(err, qt.IsNil)
+			c.Assert(slices.Contains(codesOf(findings), sqllint.RuleIndexNamesUnknownColumn), qt.Equals, tc.missing, qt.Commentf("%v", findings))
+		})
+	}
+}

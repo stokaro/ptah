@@ -40,6 +40,7 @@ import (
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
+	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemamode"
@@ -366,6 +367,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("error assessing migration safety: %w", err)
 	}
+	rebuildrating.Refine(info.Dialect, dbSchema, assessments)
 	if opts.attach {
 		report, err := planartifact.NewReport(
 			cmd.Context(), runtime,

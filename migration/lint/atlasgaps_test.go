@@ -763,3 +763,12 @@ func TestCheckConstraintRules_SeparateAddingFromEnforcing(t *testing.T) {
 		})
 	}
 }
+
+func TestMySQLClauseCosts(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(gapMessage(c, "mysql", "ALTER TABLE orders MODIFY total INT, ADD b INT GENERATED ALWAYS AS(total+1) STORED;", "rewrite/modify-generated-column"), qt.Equals, "")
+	c.Assert(gapMessage(c, "mysql", "ALTER TABLE orders MODIFY total INT GENERATED ALWAYS AS(id+1) STORED COMMENT 'x';", "rewrite/modify-generated-column"), qt.Contains, "if the expression or type")
+	c.Assert(gapMessage(c, "mysql", "ALTER TABLE orders ENGINE=InnoDB, ALGORITHM=INPLACE, LOCK=NONE;", "rewrite/change-engine"), qt.Contains, "can use ALGORITHM=INPLACE")
+	c.Assert(gapMessage(c, "mysql", "ALTER TABLE orders ALTER CHECK ck2 NOT ENFORCED, ALTER CHECK ck ENFORCED;", "locking/enforce-check"), qt.Contains, "table is copied")
+	c.Assert(gapMessage(c, "mysql", "ALTER TABLE orders ADD pid INT REFERENCES p(id);", "side-effect/inline-reference"), qt.Contains, "MySQL 9.7")
+}

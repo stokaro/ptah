@@ -120,12 +120,12 @@ func TestCompileRefusesMalformedExpressions(t *testing.T) {
 	}
 }
 
-// TestEvaluateRefusesNonBooleanResults keeps a coerced truth value out of the
+// TestCompileRefusesNonBooleanResults keeps a coerced truth value out of the
 // language.
 //
 // An expression returning a string would otherwise fire on every statement or
 // on none depending on the coercion, and both look like a working rule.
-func TestEvaluateRefusesNonBooleanResults(t *testing.T) {
+func TestCompileRefusesNonBooleanResults(t *testing.T) {
 	tests := []struct {
 		name       string
 		expression string
@@ -139,9 +139,7 @@ func TestEvaluateRefusesNonBooleanResults(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			expression, err := lintexpr.Compile("design/xx101", test.expression)
-			c.Assert(err, qt.IsNil)
-
-			_, err = expression.Evaluate("design/xx101", alterAddVarchar())
+			c.Assert(expression, qt.IsNil)
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "must evaluate to a boolean")
@@ -149,18 +147,16 @@ func TestEvaluateRefusesNonBooleanResults(t *testing.T) {
 	}
 }
 
-// TestEvaluateNamesTheFixForContainsOnAString covers the one mistake this
+// TestCompileNamesTheFixForContainsOnAString covers the one mistake this
 // language invites.
 //
 // `contains` tests list membership, so `contains(statement.sql, "x")` -- the
 // spelling everyone reaches for first -- fails with a type error about lists
 // that says nothing about what to write instead.
-func TestEvaluateNamesTheFixForContainsOnAString(t *testing.T) {
+func TestCompileNamesTheFixForContainsOnAString(t *testing.T) {
 	c := qt.New(t)
 	expression, err := lintexpr.Compile("design/xx101", `contains(statement.sql, "VARCHAR")`)
-	c.Assert(err, qt.IsNil)
-
-	_, err = expression.Evaluate("design/xx101", alterAddVarchar())
+	c.Assert(expression, qt.IsNil)
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "strcontains(haystack, needle)")
@@ -197,9 +193,7 @@ func TestRuleExpressionsCannotReachTheMachine(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			expression, err := lintexpr.Compile("design/xx101", name+`("x")`)
-			c.Assert(err, qt.IsNil)
-
-			_, err = expression.Evaluate("design/xx101", alterAddVarchar())
+			c.Assert(expression, qt.IsNil)
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, "no function named")

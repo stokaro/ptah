@@ -52,6 +52,8 @@ naming:
   findings report at, `warning` by default; a `rules` entry for one of the
   codes still wins, so `rules: { naming/column-name: { severity: info } }` softens columns
   alone.
+- A rename checks the new name. The rules also check inline constraint
+  names, each column in an `ADD` list, and full-text and clustered indexes.
 - A pattern that does not compile, a kind block without a `match`, and a
   section with no pattern at all fail config parsing, so a naming block never
   reads as a convention enforced while checking nothing.
@@ -115,6 +117,12 @@ defines is reported only when a measure above its limit grew, compared with
 the last earlier definition in the order the migrator runs the files; the
 finding names that file and its value. The findings are warnings by default,
 and a `rules` entry sets their severity, as for any rule.
+
+PostgreSQL overloads are matched by schema and input types. Changing a
+parameter name or writing an equivalent type alias keeps the comparison
+with the earlier definition. The rules read trigger functions, SQL Server
+`ALTER` and `CREATE OR ALTER` definitions and MySQL and MariaDB routines
+that specify a `DEFINER`.
 
 PL/pgSQL is measured in full. A MySQL, MariaDB or SQL Server body is measured
 when it holds no IF, CASE, loop or handler, because Ptah does not split those

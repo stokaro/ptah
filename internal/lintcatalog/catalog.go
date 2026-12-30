@@ -178,7 +178,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "replacing a primary key rebuilds the table and every secondary index that stores it as a row pointer",
 	},
 	"rewrite/change-engine": {
-		Summary: "changing the storage engine copies the table and blocks writes for the duration",
+		Summary: "switching storage engines needs a copy. Rebuilding InnoDB with the current engine can run in place with writes enabled",
 	},
 	"rewrite/change-partitioning": {
 		Summary: "a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it",
@@ -214,13 +214,13 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "adding a column FIRST or AFTER another cannot be instant on MySQL before 8.0.29 and MariaDB before 10.4, so the server rebuilds the table",
 	},
 	"rewrite/modify-generated-column": {
-		Summary: "changing a STORED generated column recomputes it for every row, copying the table and blocking writes",
+		Summary: "changing a STORED column expression or type can copy the table and block writes",
 	},
 	"locking/add-check": {
 		Summary: "adding a CHECK constraint validates every existing row and can hold locks, and a row that fails the predicate fails the migration",
 	},
 	"locking/enforce-check": {
-		Summary: "enforcing a CHECK constraint revalidates every row; unenforcing one stops the server refusing the values it was there to refuse",
+		Summary: "enforcing an existing CHECK copies the table to validate every row and blocks writes",
 	},
 	"destructive/drop-system-versioning": {
 		Summary: "DROP SYSTEM VERSIONING deletes every historical row version permanently, and no rollback restores it",
@@ -351,12 +351,15 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDB:     YDBNoSuchStatement,
 		YDBNote: "YDB cannot drop a primary key",
 	},
+	"data-dependent/implicit-fill": {Summary: "adding a required column without a default fills existing rows with the type's implicit value"},
 	"data-dependent/add-not-null-column": {
 		Summary: "adding a required column without a value for existing rows can fail or block. An inline `PRIMARY KEY` requires a value, and `DEFAULT NULL` cannot supply one. " +
 			"Native lint skips identity, generated, serial, and auto-increment columns because the server fills them",
 		YDB:     YDBReplaced,
 		YDBNote: "`ydb/add-column-form`, since YDB refuses a NOT NULL column without a default even on an empty table",
 	},
+	"file-form/out-of-order":     {Summary: "a new migration sorts before the latest version in the Git base", YDB: YDBApplies, YDBNote: "versioned files follow the same order"},
+	"file-form/edited-migration": {Summary: "a versioned migration in the Git base was edited or deleted", YDB: YDBApplies, YDBNote: "the comparison reads versioned files"},
 	"file-form/missing-down": {
 		Summary: "no matching .down.sql exists, so a failed deploy cannot be rolled back mechanically",
 		YDB:     YDBApplies,
@@ -368,7 +371,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote: "the migration directory's files",
 	},
 	"data-dependent/add-unique-index": {
-		Summary: "a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind",
+		Summary: "a unique index over existing rows fails on duplicate keys, including expressions. NULLS NOT DISTINCT treats repeated nulls as duplicates",
 		YDB:     YDBApplies,
 		YDBNote: "`ADD INDEX ... UNIQUE` where the target adds one to an existing table; `capability/unique-index-on-existing-table` replaces it where it does not",
 	},
@@ -424,13 +427,13 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "the declared column order can waste tuple padding",
 	},
 	"rewrite/volatile-default": {
-		Summary: "a volatile DEFAULT on an added column rewrites or evaluates every existing row",
+		Summary: "volatile defaults such as nextval(), serial and identity columns fill existing rows. Stable defaults such as now() do not require a rewrite",
 	},
 	"locking/set-not-null": {
-		Summary: "SET NOT NULL scans the table to validate existing rows",
+		Summary: "SET NOT NULL scans existing rows unless PostgreSQL 12 or later can use a validated CHECK that proves the column has no nulls",
 	},
 	"locking/add-primary-key-on-nullable": {
-		Summary: "a primary key over nullable columns sets them NOT NULL and scans every row on top of the index build",
+		Summary: "a primary key sets nullable columns NOT NULL. A validated CHECK can spare the scan on PostgreSQL 12 or later",
 	},
 	"rewrite/set-persistence": {
 		Summary: "changing LOGGED or UNLOGGED rewrites the table under heavyweight locks",
@@ -520,7 +523,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "this ALTER TABLE form usually rebuilds the table and blocks writes for the duration",
 	},
 	"side-effect/inline-reference": {
-		Summary: "an inline REFERENCES clause on a column is ignored by MySQL and enforced by MariaDB",
+		Summary: "MySQL through 9.6 ignores inline REFERENCES. MySQL 9.7 and later and MariaDB enforce it",
 	},
 	"rewrite/remove-enum-value": {
 		Summary: "removing an ENUM member copies the table, and a row still holding it fails the copy in strict mode",

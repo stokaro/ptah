@@ -109,20 +109,14 @@ func postgresLockingIndexBuilds(file *lintkit.File) []int {
 		return nil
 	}
 	var indexes []int
-	created := make(map[string]bool)
+
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if ref := lintkit.CreatedTableRef(stmt.Words); ref != "" {
-			created[ref] = true
-			continue
-		}
 		if !lintkit.IsCreateIndex(stmt.Words) || slices.Contains(stmt.Words, "CONCURRENTLY") || txrequire.PerChunkIndexBuild(stmt.Words) {
 			continue
 		}
 		target, only := createIndexTarget(stmt.Words, stmt.SourceWords)
-		if lintkit.RefersToCreated(created, target.Normalized) {
-			continue
-		}
+
 		// ON ONLY on a partitioned table creates the parent's index alone,
 		// invalid until each partition's index is attached, and reads no row:
 		// measured on PostgreSQL 18.6, 11 ms beside a 5.3 s full build, with an
@@ -407,9 +401,25 @@ func scanAddColumnWithVolatileDefault(w []string) bool {
 		}
 		clause := w[start:end]
 		for j := range clause {
-			if clause[j] == "DEFAULT" && j+1 < len(clause) && isVolatilePostgresDefault(clause[j+1]) {
-				return true
+			if clause[j] != "DEFAULT" {
+				continue
 			}
+			depth := 0
+			for n := j + 1; n+1 < len(clause); n++ {
+				if depth == 0 && lintkit.ColumnConstraintWord(clause[n]) {
+					break
+				}
+				switch clause[n] {
+				case "(":
+					depth++
+				case ")":
+					depth--
+				}
+				if clause[n+1] == "(" && isVolatilePostgresDefault(clause[n]) {
+					return true
+				}
+			}
+			break
 		}
 	}
 	return false
@@ -418,7 +428,14 @@ func scanAddColumnWithVolatileDefault(w []string) bool {
 func scanAddIdentityColumn(w []string) bool {
 	for _, i := range lintkit.ClauseStarts(w) {
 		start, end, ok := lintkit.AddColumnClause(w, i)
-		if ok && lintkit.HasWordSeq(w[start:end], "GENERATED", "ALWAYS", "AS", "IDENTITY") {
+		if !ok || start >= end {
+			continue
+		}
+		switch w[start] {
+		case "SERIAL", "SERIAL2", "SERIAL4", "SERIAL8", "BIGSERIAL", "SMALLSERIAL":
+			return true
+		}
+		if lintkit.HasWordSeq(w[start:end], "GENERATED", "ALWAYS", "AS", "IDENTITY") || lintkit.HasWordSeq(w[start:end], "GENERATED", "BY", "DEFAULT", "AS", "IDENTITY") {
 			return true
 		}
 	}
@@ -427,7 +444,7 @@ func scanAddIdentityColumn(w []string) bool {
 
 func isVolatilePostgresDefault(word string) bool {
 	switch strings.Trim(word, "\"`") {
-	case "GEN_RANDOM_UUID", "UUID_GENERATE_V4", "NOW", "CLOCK_TIMESTAMP", "RANDOM":
+	case "GEN_RANDOM_UUID", "UUID_GENERATE_V4", "NEXTVAL", "TIMEOFDAY", "CLOCK_TIMESTAMP", "RANDOM":
 		return true
 	default:
 		return false

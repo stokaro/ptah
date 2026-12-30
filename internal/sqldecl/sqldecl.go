@@ -280,6 +280,18 @@ func tables(statements *ast.StatementList) []sqlext.TableStatement {
 		switch node := statement.(type) {
 		case *ast.CreateTableNode:
 			listed = append(listed, sqlext.TableStatement{Name: node.Name, Guarded: node.IfNotExists})
+		case *ast.CreateViewNode:
+			listed = append(listed, sqlext.TableStatement{Kind: View, Name: node.Name, Guarded: node.IfNotExists || node.Replace})
+		case *ast.DropViewNode:
+			listed = append(listed, sqlext.TableStatement{Kind: View, Name: node.Name, Drop: true})
+		case *ast.CreateMaterializedViewNode:
+			listed = append(listed, sqlext.TableStatement{Kind: MaterializedView, Name: node.Name, Guarded: node.IfNotExists})
+		case *ast.DropMaterializedViewNode:
+			listed = append(listed, sqlext.TableStatement{Kind: MaterializedView, Name: node.Name, Drop: true})
+		case *ast.IndexNode:
+			listed = append(listed, sqlext.TableStatement{Kind: Index, Name: node.Name, Owner: node.Table, Guarded: node.IfNotExists})
+		case *ast.DropIndexNode:
+			listed = append(listed, sqlext.TableStatement{Kind: Index, Name: node.Name, Owner: node.Table, Drop: true})
 		case *ast.DropTableNode:
 			for _, name := range droppedTableNames(node) {
 				listed = append(listed, sqlext.TableStatement{Name: name, Drop: true})

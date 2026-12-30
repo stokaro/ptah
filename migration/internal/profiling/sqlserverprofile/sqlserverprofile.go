@@ -162,11 +162,17 @@ func scanLock(rows *sql.Rows) (profiling.Lock, error) {
 	}
 	// The write-blocking duration limit covers table-wide locks. Row and page
 	// locks still appear in the report with their own resource identifiers.
-	lock.BlocksWrites = lock.LockType == "OBJECT" && slices.Contains([]string{"S", "SIX", "U", "X", "Sch-M"}, lock.Mode)
+	lock.BlocksWrites = blocksTableWrites(lock.LockType, lock.Mode)
 	return lock, nil
 }
 
 // objectIdentity keeps the bits of the server's signed object identifier.
 func objectIdentity(id int32) uint32 {
 	return uint32(int64(id) & 0xffffffff)
+}
+
+// Ordinary writes need IX on the table. Include bulk updates and combined
+// modes that conflict with IX, even when the session holds no exclusive lock.
+func blocksTableWrites(resource, mode string) bool {
+	return resource == "OBJECT" && slices.Contains([]string{"S", "SIX", "U", "X", "Sch-M", "BU", "SIU", "UIX"}, mode)
 }

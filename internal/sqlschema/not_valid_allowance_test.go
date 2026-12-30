@@ -220,3 +220,17 @@ func TestApplyNotValidAllowances_RefusesAnotherKindOfConstraint(t *testing.T) {
 		})
 	}
 }
+
+func TestAllowanceFindsColumnConstraint(t *testing.T) {
+	for _, tc := range []struct{ name, clause string }{
+		{"fk", "CONSTRAINT fk REFERENCES owners(id)"}, {"items_n_fkey", "REFERENCES owners(id)"},
+		{"ck", "CONSTRAINT ck CHECK (n > 0)"}, {"items_n_check", "CHECK (n > 0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := mergedDesired(c, "-- ptah:allow-not-valid CONSTRAINT "+tc.name+" ON items\nCREATE TABLE owners(id int PRIMARY KEY); CREATE TABLE items(n int "+tc.clause+");")
+			c.Assert(err, qt.IsNil)
+			c.Assert(constraintNamed(c, db, tc.name).NotValid, qt.IsTrue)
+		})
+	}
+}

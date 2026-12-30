@@ -6,6 +6,9 @@ import (
 	"strings"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/routineargs"
 )
 
 // objectKind is a kind of object whose DROP and CREATE the reader matches by
@@ -28,9 +31,7 @@ type objectKind struct {
 	overloads bool
 }
 
-// objectKinds are the kinds [Objects] matches. A schema, a database and any
-// other container is none of them, since a DROP takes what others put in it,
-// and neither is a kind that is not listed.
+// Match a schema only where dropping a nonempty one requires CASCADE.
 var objectKinds = []objectKind{
 	{words: []string{"MATERIALIZED", "VIEW"}, stores: true},
 	{words: []string{"VIEW"}},
@@ -51,7 +52,7 @@ var objectKinds = []objectKind{
 	{words: []string{"TEXT", "SEARCH", "CONFIGURATION"}},
 	{words: []string{"DICTIONARY"}},
 	{words: []string{"SEQUENCE"}, stores: true},
-	{words: []string{"TYPE"}},
+	{words: []string{"TYPE"}}, {words: []string{"SCHEMA"}, stores: true},
 	{words: []string{"DOMAIN"}},
 	{words: []string{"ROLE"}, stores: true},
 	{words: []string{"USER"}, stores: true},
@@ -117,12 +118,13 @@ func (r nameReading) ofKind(kind objectKind, parts []string) []string {
 // objectReader reads the names in one statement.
 type objectReader struct {
 	w, source []string
+	dialect   string
 	names     nameReading
 	session   Session
 }
 
 func newObjectReader(dialect string, statement *lintext.Statement, session Session) objectReader {
-	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect), session: session}
+	reader := objectReader{dialect: dialect, w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect), session: session}
 	if len(reader.source) != len(reader.w) {
 		reader.source = reader.w
 	}
@@ -150,7 +152,10 @@ func (r objectReader) arguments(object *namedObject, at int) (next int) {
 		return at
 	}
 	closing := closingParenthesis(r.w, at)
-	object.arguments, object.hasArguments = strings.Join(r.w[at+1:closing], " "), true
+	object.arguments, object.hasArguments = strings.Join(r.source[at+1:closing], " "), true
+	if described, ok := platform.Lookup(r.dialect); ok && described.Comparison.RoutineOverloads {
+		object.arguments = routineargs.InputTypes(object.arguments)
+	}
 	return min(closing+1, len(r.w))
 }
 
@@ -213,6 +218,12 @@ func (r objectReader) create() (objectCreate, bool) {
 	at, kind, temporary := createdObject(r.w)
 	if at == 0 {
 		return objectCreate{}, false
+	}
+	if kind.name() == "SCHEMA" {
+		described, ok := platform.Lookup(r.dialect)
+		if !ok || described.Schemas.Selection != descriptor.SchemaSelectionSearchPath || HasWordPrefix(r.w[at+1:], "AUTHORIZATION") {
+			return objectCreate{}, false
+		}
 	}
 	replaces := HasWordPrefix(r.w, "CREATE", "OR")
 	at += len(kind.words)

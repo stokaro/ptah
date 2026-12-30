@@ -57,6 +57,7 @@ var pinnedPairs = []pinnedPair{
 	{rule: "transaction/explicit-transaction", dialects: []string{"postgres", "mysql", "mariadb", "clickhouse", "sqlite", "sqlserver", "cockroachdb", "yugabytedb"}, analyzer: atlascodes.AnalyzerPtah, code: "TX201", engine: ""},
 	{rule: "rollout/drop-table", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "BC103", engine: ""},
 	{rule: "rollout/drop-column", dialects: nil, analyzer: atlascodes.AnalyzerPtah, code: "BC104", engine: ""},
+	{rule: "data-dependent/implicit-fill", dialects: []string{"mysql", "mariadb"}, analyzer: atlascodes.AnalyzerDataDependent, code: "MY101", engine: "MY"},
 	{rule: "side-effect/inline-reference", dialects: []string{"mysql", "mariadb"}, analyzer: atlascodes.AnalyzerPtah, code: "MY102", engine: "MY"},
 	{rule: "rewrite/remove-enum-value", dialects: []string{"mysql", "mariadb"}, analyzer: atlascodes.AnalyzerPtah, code: "MY110", engine: "MY"},
 	{rule: "rewrite/reorder-enum-values", dialects: []string{"mysql", "mariadb"}, analyzer: atlascodes.AnalyzerPtah, code: "MY111", engine: "MY"},
