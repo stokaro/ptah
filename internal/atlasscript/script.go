@@ -345,14 +345,7 @@ func parseStep(block *hclsyntax.Block, masks map[string]datamask.Mask, scope arg
 		}
 	}
 	if step.Kind == StepOutput || step.Kind == StepLog {
-		err := step.readMessage(block, "message")
-		if err != nil {
-			return Step{}, err
-		}
-		if step.Message == "" && step.messageExpr == nil {
-			return Step{}, &ParseError{Range: block.DefRange(), Message: "output has no message"}
-		}
-		return step, nil
+		return parseOutputStep(step, block)
 	}
 
 	sql, err := stringAttr(block, "sql")
@@ -474,4 +467,15 @@ func stringList(attr *hclsyntax.Attribute, name string) ([]string, error) {
 		values = append(values, value.AsString())
 	}
 	return values, nil
+}
+
+func parseOutputStep(step Step, block *hclsyntax.Block) (Step, error) {
+	err := step.readMessage(block, "message")
+	if err != nil {
+		return Step{}, err
+	}
+	if step.Message == "" && step.messageExpr == nil {
+		return Step{}, &ParseError{Range: block.DefRange(), Message: "output has no message"}
+	}
+	return step, nil
 }

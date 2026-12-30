@@ -2372,25 +2372,23 @@ func validateTargetVersion(version int64) error {
 }
 
 // prepareUp refuses a directory the target cannot run before it changes
-// anything, then creates the revision table.
-func (m *Migrator) prepareUp(ctx context.Context) error {
+// anything, then initializes the revision table and checks for dirty state.
+func (m *Migrator) prepareUp(ctx context.Context, opts MigrateUpOptions) error {
 	if err := m.refuseRepeatableDirectory(); err != nil {
 		return err
 	}
 	if err := m.Initialize(ctx); err != nil {
 		return fmt.Errorf("failed to initialize migrations table: %w", err)
 	}
+	if !opts.AllowDirty {
+		return m.failIfDirty(ctx)
+	}
 	return nil
 }
 
 func (m *Migrator) migrateUpLocked(ctx context.Context, opts MigrateUpOptions) error {
-	if err := m.prepareUp(ctx); err != nil {
+	if err := m.prepareUp(ctx, opts); err != nil {
 		return err
-	}
-	if !opts.AllowDirty {
-		if err := m.failIfDirty(ctx); err != nil {
-			return err
-		}
 	}
 
 	migrations := m.migrationProvider.Migrations()
