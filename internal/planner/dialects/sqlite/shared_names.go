@@ -91,6 +91,9 @@ func rebuildNames(diff *difftypes.SchemaDiff, s identifier.Semantics) map[string
 	for _, i := range diff.IndexRemovals() {
 		taken[objectNameKey(i.Name, i.TableName, s)] = true
 	}
+	for _, table := range diff.CurrentTablesOutOfScope {
+		reserve(table)
+	}
 	for _, t := range diff.CurrentOutOfScope.Tables {
 		reserve(t.QualifiedName())
 	}

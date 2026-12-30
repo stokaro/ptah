@@ -318,6 +318,7 @@ func compareReportingUndecidedAdditions(
 	// What a selector took out of the tables the read kept, for the same
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
+	diff.CurrentTablesOutOfScope = slices.Clone(database.TablesOutOfScope)
 	diff.CurrentOutOfScope = database.OutOfScope
 	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions)
 

@@ -352,6 +352,7 @@ func reverseSchemaDiffWithPrior(
 	// A rollback runs against the same database, whose read declined the same
 	// settings.
 	reversed.CurrentNotDescribed = diff.CurrentNotDescribed
+	reversed.CurrentTablesOutOfScope = diff.CurrentTablesOutOfScope
 	reversed.CurrentOutOfScope = diff.CurrentOutOfScope
 	reversed.CurrentViewParts = diff.CurrentViewParts
 	reversed.CurrentCreationPrivileges = diff.CurrentCreationPrivileges
