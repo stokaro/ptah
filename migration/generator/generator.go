@@ -272,6 +272,15 @@ type DiffPolicy struct {
 	// grammar the target has. A target without one generates as if this were
 	// off.
 	OnlineAlter bool
+
+	// NotNullLockSafe stages PostgreSQL SET NOT NULL through a validated
+	// check. It can be requested independently of OnlineAlter.
+	NotNullLockSafe bool
+
+	// MaterializedLockSafe builds a replacement PostgreSQL materialized
+	// view alongside the live one and swaps them in one transaction.
+	MaterializedLockSafe bool
+
 	// ConcurrentIndex requests CREATE INDEX CONCURRENTLY for every newly added
 	// index. A missing capability fails planning only for an actual addition.
 	ConcurrentIndex bool

@@ -1759,6 +1759,13 @@ type RLSEnabledTable struct {
 //	-- Read-only user role
 //	CREATE ROLE readonly_user WITH LOGIN;
 type Role struct {
+	// BypassRLS allows this role to bypass row security policies.
+	BypassRLS bool `json:"bypass_rls,omitempty"`
+	// ConnectionLimit bounds concurrent sessions. Minus one removes the limit.
+	ConnectionLimit *int64 `json:"conn_limit,omitempty"`
+	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
+	ValidUntil string `json:"valid_until,omitempty"`
+
 	// Facets carries typed settings owned by feature providers.
 	Facets      schemaext.Facets `json:"facets,omitzero"`
 	StructName  string           // Name of the Go struct this role is associated with

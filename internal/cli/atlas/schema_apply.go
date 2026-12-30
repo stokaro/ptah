@@ -655,6 +655,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		return cmdutil.Fail(cmd, err)
 	}
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
+	if policy.ForDialect(conn.Info().Dialect).NotNullLockSafe && !cmd.Flags().Changed("tx-mode") {
+		txMode = migrator.MigrationTxModeNone
+	}
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
 	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {
@@ -969,6 +972,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		return cmdutil.Fail(cmd, err)
 	}
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
+	if policy.ForDialect(conn.Info().Dialect).NotNullLockSafe && !cmd.Flags().Changed("tx-mode") {
+		txMode = migrator.MigrationTxModeNone
+	}
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
 	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {

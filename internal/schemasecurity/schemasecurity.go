@@ -290,6 +290,7 @@ func Analyze(db *schemamodel.Database, opts Options) Report {
 
 	if opts.Capabilities.Has(capability.RowLevelSecurity) {
 		report.Findings = append(report.Findings, findGrantedTablesWithoutRLS(db, opts.DefaultSchema)...)
+		report.Findings = append(report.Findings, findRLSBypasses(db, opts)...)
 	} else {
 		report.SkippedRules = append(report.SkippedRules, SkippedRule{
 			Code:   "PRV01",

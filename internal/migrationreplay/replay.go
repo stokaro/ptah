@@ -383,7 +383,7 @@ func replayOnLockedConnection(
 		if err != nil {
 			return err
 		}
-		guard = guard.WithSessionScope().WithOwnTransactions().
+		guard = guard.WithPreview(&claim.baseline).WithSessionScope().WithOwnTransactions().
 			WithSchemaCommentReturned(claim.returnsSchemaState).WithPublications(claim.publications).
 			WithSurvivors(claim.survivors).WithDatabaseRoles(claim.databaseRoles)
 		if hooks.ownTransactions {

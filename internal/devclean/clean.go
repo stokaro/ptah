@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/migrateclean"
+	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgsnapshot"
 	"ptah.run/internal/readscope"
 )
@@ -127,6 +128,7 @@ func DatabaseRealm(ctx context.Context, conn *dbschema.DatabaseConnection) error
 //
 // The zero Baseline keeps nothing, which is [DatabaseRealm].
 type Baseline struct {
+	preview            *pgobjects.Preview
 	extensions         []string
 	extensionsRecorded bool
 	// schemas are the schemas outside the one the URL pinned; see above.
@@ -310,7 +312,7 @@ func Claim(ctx context.Context, conn *dbschema.DatabaseConnection) (Baseline, er
 		return Baseline{}, fmt.Errorf("capture dev database baseline: %w", err)
 	}
 	realm := migrateclean.RealmScoped(conn) || migrateclean.ResetsEverySchema(conn)
-	baseline := Baseline{realm: realm, server: server, roles: roles}
+	baseline := Baseline{preview: pgobjects.NewPreview(conn.Info()), realm: realm, server: server, roles: roles}
 	if fromBlock {
 		start, err := recorder.CaptureStartingPoint(ctx)
 		if err != nil {
@@ -670,3 +672,6 @@ func (b Baseline) kept() dbreset.Kept {
 		DatabaseRolesRecorded: b.databaseRolesRecorded,
 	}
 }
+
+// RestorePreview replaces temporary dev tables with the objects they represent.
+func (b Baseline) RestorePreview(db *catalog.Database) error { return b.preview.Restore(db) }

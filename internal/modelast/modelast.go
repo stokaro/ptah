@@ -1543,6 +1543,9 @@ func FromRole(role schemamodel.Role) *ast.CreateRoleNode {
 		SetComment(role.Comment).
 		SetGroup(role.Group)
 	roleNode.Facets = role.Facets
+	roleNode.BypassRLS = role.BypassRLS
+	roleNode.ConnectionLimit = role.ConnectionLimit
+	roleNode.ValidUntil = role.ValidUntil
 
 	return roleNode
 }

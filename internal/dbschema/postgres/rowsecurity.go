@@ -74,7 +74,7 @@ func (r *Reader) readRowSecurity(ctx context.Context, schema *catalog.Database) 
 		}
 		table.RLSEnabled, table.RLSForced = false, false
 	}
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		if err := r.readPolicies(ctx, schema, schemaName); err != nil {
 			return fmt.Errorf("failed to read row-level security policies for schema %s: %w", schemaName, err)
 		}
@@ -88,7 +88,7 @@ func (r *Reader) readRowSecurity(ctx context.Context, schema *catalog.Database) 
 }
 
 func (r *Reader) readPolicies(ctx context.Context, schema *catalog.Database, schemaName string) error {
-	rows, err := r.db.QueryContext(ctx, rowSecurityQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, rowSecurityQuery, schemaName)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (r *Reader) readPolicies(ctx context.Context, schema *catalog.Database, sch
 		if err != nil {
 			return fmt.Errorf("policy %q on table %q: %w", name, table, err)
 		}
-		object, err := pgpolicy.ObservedPolicyObject(pgpolicy.PolicyRef(r.outputSchema(schemaName), table, name), policy)
+		object, err := pgpolicy.ObservedPolicyObject(pgpolicy.PolicyRef(r.outputSchema(rows.schema), table, name), policy)
 		if err != nil {
 			return fmt.Errorf("policy %q on table %q: %w", name, table, err)
 		}

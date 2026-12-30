@@ -23,6 +23,7 @@ func plannerFactory(dialect descriptor.Dialect) (planext.Factory, bool) {
 			plan := postgres.NewForDialect(name, opts.CapabilitiesFor(name)).
 				WithConcurrentIndexRefs(opts.ConcurrentIndexRefs...).
 				WithConcurrentIndexDropRefs(opts.ConcurrentIndexDropRefs...).
+				WithLockPolicies(opts.OnlineAlter || opts.NotNullLockSafe, opts.MaterializedLockSafe).
 				WithStatementStyle(opts.Statements)
 			if opts.ConcurrentIndexes {
 				plan = plan.WithConcurrentIndexes()

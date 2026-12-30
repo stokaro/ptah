@@ -22,8 +22,11 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
 		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
-		TableRebuildDialects:          cfg.Diff.TableRebuildDialects(),
-		UndecidedSchemaObjects:        cfg.Schema.Mode.UndecidedSchemaObjects(),
+		NotNullLockSafe:               cfg.Diff.Postgres.NotNullLockSafe.Value,
+		MaterializedLockSafe:          cfg.Diff.Postgres.MaterializedLockSafe.Value,
+
+		TableRebuildDialects:   cfg.Diff.TableRebuildDialects(),
+		UndecidedSchemaObjects: cfg.Schema.Mode.UndecidedSchemaObjects(),
 	}
 	for _, dialect := range cfg.Diff.PolicyDialects() {
 		labeled := cfg.Diff.Dialects[dialect]
@@ -50,6 +53,8 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		SkipSetting(planext.DropSchema): values.Skip.DropSchema,
 		ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
 		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
+		notNullLockSafeSetting:          values.Postgres.NotNullLockSafe,
+		materializedLockSafeSetting:     values.Postgres.MaterializedLockSafe,
 	} {
 		if value.Set {
 			settings[setting] = value.Value

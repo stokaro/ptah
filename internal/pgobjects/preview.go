@@ -1,0 +1,145 @@
+package pgobjects
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"ptah.run/catalog"
+	"ptah.run/core/platform"
+)
+
+// Preview records declarations that would change the behavior of later
+// statements or reach outside the dev database. A foreign table has an
+// empty ordinary table in its place so that PostgreSQL still checks views.
+type Preview struct {
+	schema      string
+	definitions map[string]*Definition
+}
+
+func NewPreview(info catalog.ServerInfo) *Preview {
+	if platform.NormalizeDialect(info.Dialect) != platform.Postgres {
+		return nil
+	}
+	return &Preview{schema: cmp.Or(info.Schema, info.IdentifierSemantics.DefaultSchema, "public"), definitions: make(map[string]*Definition)}
+}
+
+// Rewrite produces the same SQL for validation and execution. Only execution
+// records the result. Unrecognized statements always face the original guard.
+func (p *Preview) Rewrite(stmt string, record bool) string {
+	if p == nil {
+		return stmt
+	}
+	upper := strings.ToUpper(stmt)
+	if !strings.Contains(upper, "FOREIGN") && !strings.Contains(upper, "SERVER") && !strings.Contains(upper, "EVENT") && !strings.Contains(upper, "CAST") {
+		return stmt
+	}
+	d, err := ParseCreate(stmt)
+	if err != nil {
+		return p.rewriteChange(stmt, record)
+	}
+	if d.Class == Collation {
+		return stmt
+	}
+	sql := "SELECT 1"
+	if d.Class == Foreign {
+		sql = "CREATE TABLE " + qualified(d.Schema, d.Name) + d.columnList()
+		d.Schema = cmp.Or(d.Schema, p.schema)
+	}
+	if record {
+		p.definitions[d.Ref().Name.Normalized] = d
+	}
+	return sql
+}
+
+func (p *Preview) rewriteChange(stmt string, record bool) string {
+	parser := scanStatement(stmt)
+	alter := parser.take("ALTER")
+	if !alter && !parser.take("DROP") {
+		return stmt
+	}
+	d := &Definition{}
+	switch {
+	case parser.take("EVENT"):
+		d.Class = Trigger
+		parser.expect("TRIGGER")
+		d.Name = parser.name()
+	case parser.take("SERVER"):
+		d.Class = Server
+		d.Name = parser.name()
+	case parser.take("FOREIGN"):
+		d.Class = Foreign
+		parser.expect("TABLE")
+		d.Schema, d.Name = parser.pair()
+	case parser.take("USER"):
+		parser.mapping(d)
+	case parser.take("CAST"):
+		d.Class = Cast
+		parser.expect("(")
+		d.Name = parser.typeName()
+		parser.expect("AS")
+		d.Target = parser.typeName()
+		parser.expect(")")
+	default:
+		return stmt
+	}
+	if alter {
+		if d.Class != Trigger {
+			return stmt
+		}
+		switch {
+		case parser.take("DISABLE"):
+			d.Mode = "DISABLE"
+		case parser.take("ENABLE"):
+			if parser.take("ALWAYS") {
+				d.Mode = "ENABLE ALWAYS"
+			} else if parser.take("REPLICA") {
+				d.Mode = "ENABLE REPLICA"
+			}
+		default:
+			return stmt
+		}
+	}
+	parser.take(";")
+	if parser.err != nil || len(parser.tokens) != 0 {
+		return stmt
+	}
+	sql := "SELECT 1"
+	if d.Class == Foreign {
+		sql = "DROP TABLE " + qualified(d.Schema, d.Name)
+		d.Schema = cmp.Or(d.Schema, p.schema)
+	}
+	key := d.Ref().Name.Normalized
+	if record {
+		if alter {
+			if known := p.definitions[key]; known != nil {
+				known.Mode = d.Mode
+			}
+		} else {
+			delete(p.definitions, key)
+		}
+	}
+	return sql
+}
+
+// Restore replaces only this run's stand-ins with the original declarations
+// before schema comparison. Cleanup sees the actual, ordinary tables.
+func (p *Preview) Restore(db *catalog.Database) error {
+	if p == nil || db == nil || len(p.definitions) == 0 {
+		return nil
+	}
+	for _, d := range p.definitions {
+		if d.Class == Foreign {
+			db.Tables = slices.DeleteFunc(db.Tables, func(t catalog.Table) bool { return d.Name == t.Name && d.Schema == cmp.Or(t.Schema, p.schema) })
+		}
+		o, err := d.Object()
+		if err != nil {
+			return err
+		}
+		db.FeatureObjects, err = db.FeatureObjects.With(o)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

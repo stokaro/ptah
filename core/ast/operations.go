@@ -204,6 +204,9 @@ type ModifyColumnOperation struct {
 	// [capability.NamedNotNullConstraints] as they gate
 	// [RenameConstraintOperation]. Every other renderer ignores it.
 	NotNullConstraintName string
+
+	// NotNullProof names a temporary check the server validates before it sets NOT NULL.
+	NotNullProof string
 }
 
 // ColumnProperties names the properties of a column that a

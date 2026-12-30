@@ -40,6 +40,9 @@ func TestBundledOwnersAccountForACreatedTable(t *testing.T) {
 			"ptah.run/postgres/table-partition-member: CREATE TABLE carries the declared parent and bound",
 			"ptah.run/postgres/table-partition: CREATE TABLE carries or reports the declared partition key",
 			"ptah.run/postgres/table-persistence: CREATE TABLE carries declared persistence",
+			"ptah.run/postgres/table/access-method: carry the setting with the table declaration",
+			"ptah.run/postgres/table/replica-identity: carry the setting with the table declaration",
+			"ptah.run/postgres/table/storage-params: carry the setting with the table declaration",
 			"ptah.run/timescaledb/hypertable: partition the table with the create_hypertable call that follows its CREATE TABLE",
 		}},
 		{name: "a row-level TTL", target: "cockroachdb", facet: &crdbschema.DesiredRowTTL{Policy: crdbschema.Policy{ExpirationExpression: "at"}}, want: []string{

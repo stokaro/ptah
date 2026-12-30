@@ -448,7 +448,7 @@ func answerRoles(query string, args []driver.NamedValue, cluster []clusterRole) 
 	result := dbtest.QueryResult{
 		Columns: []string{
 			"role_name", "login", "superuser", "create_db",
-			"create_role", "inherit", "replication", "has_password", "comment",
+			"create_role", "inherit", "replication", "bypass_rls", "conn_limit", "valid_until", "has_password", "comment",
 		},
 	}
 	passwordsReadable := strings.Contains(stripped, "JOIN pg_catalog.pg_authid")
@@ -462,7 +462,7 @@ func answerRoles(query string, args []driver.NamedValue, cluster []clusterRole) 
 			hasPassword = role.hasPassword
 		}
 		result.Rows = append(result.Rows, []driver.Value{
-			role.name, false, false, false, false, true, false, hasPassword, "",
+			role.name, false, false, false, false, true, false, false, int64(-1), "", hasPassword, "",
 		})
 	}
 	return result, nil

@@ -923,11 +923,9 @@ known by the name an identity column declares with `SEQUENCE NAME` or the
 name PostgreSQL derives, `<table>_<column>_seq` cut to 63 bytes. A sequence
 declared on its own adds no dependency between tables.
 
-`ALTER TABLE ... REPLICA IDENTITY`, which `pg_dump` writes for a table whose
-replica identity is not the default, is refused by name. Ptah does not model a
-table's replica identity, and `pg_dump` has no option that leaves the
-statement out. Delete the statement from the dump, and set the replica
-identity in a migration where a database needs it.
+A PostgreSQL schema accepts `ALTER TABLE [ONLY] ... REPLICA IDENTITY`,
+including the statement `pg_dump` writes when a table uses an identity
+other than the default. See [PostgreSQL table settings](../../databases/postgresql/#table-storage-and-replication).
 
 ## Select a schema or a database in the file
 

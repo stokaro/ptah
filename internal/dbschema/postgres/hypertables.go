@@ -93,7 +93,7 @@ func (r *Reader) readHypertables(ctx context.Context, installed []string) ([]rea
 		return nil, nil
 	}
 	var hypertables []readHypertable
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaHypertables, err := r.readHypertablesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -104,7 +104,7 @@ func (r *Reader) readHypertables(ctx context.Context, installed []string) ([]rea
 }
 
 func (r *Reader) readHypertablesForSchema(ctx context.Context, schemaName string) ([]readHypertable, error) {
-	rows, err := r.db.QueryContext(ctx, hypertableQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, hypertableQuery, schemaName)
 	if err != nil {
 		return nil, err
 	}

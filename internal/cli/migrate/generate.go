@@ -1118,12 +1118,15 @@ func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (ge
 		ConcurrentIndexCreateDisabled: projectCfg.Diff.ConcurrentIndexCreateDisabled(),
 		ConcurrentIndexDrop:           projectCfg.Diff.ConcurrentIndexDrop(),
 		OnlineAlter:                   projectCfg.Diff.OnlineAlterRequested(),
-		AllowTableRebuild:             rebuild,
-		RecreateMovedTables:           recreateMoved,
-		SkipCheckScan:                 skipCheckScan,
-		AllowValueRounding:            allowValueRounding,
-		ValueRoundingRequest:          valuerounding.Request,
-		RotateSecrets:                 rotateSecrets,
+		NotNullLockSafe:               projectCfg.Diff.Postgres.NotNullLockSafe.Value,
+		MaterializedLockSafe:          projectCfg.Diff.Postgres.MaterializedLockSafe.Value,
+
+		AllowTableRebuild:    rebuild,
+		RecreateMovedTables:  recreateMoved,
+		SkipCheckScan:        skipCheckScan,
+		AllowValueRounding:   allowValueRounding,
+		ValueRoundingRequest: valuerounding.Request,
+		RotateSecrets:        rotateSecrets,
 	}, nil
 }
 

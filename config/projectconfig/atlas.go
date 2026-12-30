@@ -2558,6 +2558,8 @@ func (p atlasParser) diffPolicyBlocks() map[string]atlasNestedParser {
 	return map[string]atlasNestedParser{
 		"skip":             p.parseDiffSkip,
 		"concurrent_index": p.parseDiffConcurrentIndex,
+		"not_null":         p.parsePostgresDiff,
+		"materialized":     p.parsePostgresDiff,
 	}
 }
 
@@ -2675,7 +2677,7 @@ func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level
 	if cfg.Diff.Dialects == nil {
 		cfg.Diff.Dialects = make(map[string]DialectDiffConfig)
 	}
-	values := DialectDiffValues{Skip: read.Diff.Skip, ConcurrentIndex: read.Diff.ConcurrentIndex}
+	values := DialectDiffValues{Skip: read.Diff.Skip, ConcurrentIndex: read.Diff.ConcurrentIndex, Postgres: read.Diff.Postgres}
 	labeled := DialectDiffConfig{TopLevel: values, Blocks: blocks}
 	if level == envDiffBlock {
 		labeled = DialectDiffConfig{Env: values, Blocks: blocks}

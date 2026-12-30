@@ -26,8 +26,9 @@ import (
 // lifts refusals within the realm and never changes the realm, so a trusted
 // replay on a server the run does not own still cleans only its dev database.
 type ReplayGuard struct {
-	info  catalog.ServerInfo
-	realm ReplayRealm
+	projection *Baseline
+	info       catalog.ServerInfo
+	realm      ReplayRealm
 	// trustSQL answers [replay.Scope.TrustedSQL]; see [NewDevReplayGuard].
 	trustSQL bool
 	// resultUnread answers [replay.Scope.ResultUnread]; see [ResultUnread].
@@ -416,6 +417,9 @@ func (g *ReplayGuard) WithServerRealmRemedy(remedy string) *ReplayGuard {
 // ValidateStatement rejects statements whose effects cannot be confined to
 // the replay database realm.
 func (g *ReplayGuard) ValidateStatement(stmt string) error {
+	if g.projection != nil {
+		stmt = g.projection.preview.Rewrite(stmt, false)
+	}
 	err := g.validate(stmt, g.realm, g.trustSQL)
 	if err == nil {
 		return nil
@@ -554,6 +558,9 @@ func (g *ReplayGuard) serverRemedy(stmt string) string {
 // itself otherwise. On ClickHouse a table of a Replicated MergeTree engine on
 // an Atomic database gets a fresh UUID, which its acceptance depends on.
 func (g *ReplayGuard) RewriteStatement(stmt string) string {
+	if g.projection != nil {
+		stmt = g.projection.preview.Rewrite(stmt, true)
+	}
 	rewriter, ok := g.guard.(replay.Rewriter)
 	if !ok {
 		return stmt
@@ -631,4 +638,17 @@ func (r ReplayRealm) scope(database string) replay.Scope {
 		Provisioned: r == ReplayRealmProvisionedServer,
 		Databases:   r == ReplayRealmServerDatabases,
 	}
+}
+
+// WithPreview is for executors that always run RewriteStatement after
+// validation. The claim is filled before the first migration executes.
+func (g *ReplayGuard) WithPreview(b *Baseline) *ReplayGuard {
+	guard := *g
+	guard.projection = b
+	return &guard
+}
+
+// WithPreview enables the same substitutes while rebuilding a target schema.
+func (g *BaselineGuard) WithPreview(b *Baseline) *BaselineGuard {
+	return &BaselineGuard{replay: g.replay.WithPreview(b)}
 }

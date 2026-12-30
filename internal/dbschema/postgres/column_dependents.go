@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 
 	"ptah.run/catalog"
@@ -39,13 +38,14 @@ func (r *Reader) readColumnDependents(ctx context.Context, schema *catalog.Datab
 		WHERE n.nspname = $1
 		GROUP BY 1, 2, 3, 4, 5, 6
 		ORDER BY 1, 2, 4, 5, 3, 6`
-	for _, schemaName := range r.schemasToRead() {
-		err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
-			dependent := catalog.ColumnDependent{Schema: r.outputSchema(schemaName)}
+	for _, schemaName := range r.catalogScopes() {
+		err := r.eachRow(ctx, query, schemaName, func(rows *catalogRows) error {
+			var dependent catalog.ColumnDependent
 			var hostSchema, host, column string
 			if err := rows.Scan(&dependent.Table, &dependent.Kind, &dependent.Name, &hostSchema, &host, &column); err != nil {
 				return err
 			}
+			dependent.Schema = r.outputSchema(rows.schema)
 			dependent.Host, dependent.Columns = catalog.QualifyTableName(r.referencedSchema(hostSchema), host), []string{column}
 			if last := len(schema.ColumnDependents) - 1; last >= 0 && sameDependent(schema.ColumnDependents[last], dependent) {
 				schema.ColumnDependents[last].Columns = append(schema.ColumnDependents[last].Columns, column)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"ptah.run/internal/pgroleaccess"
 	"regexp"
 	"slices"
 	"strconv"
@@ -446,6 +447,33 @@ func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catal
 // names in explicitly (stokaro/ptah#1264).
 func (r *Reader) readSchemas(ctx context.Context) ([]catalog.Schema, error) {
 	names := r.schemasToRead()
+	if r.dialect == platform.Postgres && len(names) > 1 {
+		query := `SELECT n.nspname, COALESCE(obj_description(n.oid, 'pg_namespace'), '') AS schema_comment
+ FROM pg_namespace n WHERE n.nspname IN (` + postgresPlaceholdersFrom(1, len(names)) + `)`
+		rows, err := r.db.QueryContext(ctx, query, stringsToAny(names)...)
+		if err != nil {
+			return nil, fmt.Errorf("read schemas: %w", err)
+		}
+		defer rows.Close()
+		found := make(map[string]catalog.Schema, len(names))
+		for rows.Next() {
+			var item catalog.Schema
+			if err := rows.Scan(&item.Name, &item.Comment); err != nil {
+				return nil, err
+			}
+			found[item.Name] = item
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		result := make([]catalog.Schema, 0, len(found))
+		for _, name := range names {
+			if item, ok := found[name]; ok {
+				result = append(result, item)
+			}
+		}
+		return result, nil
+	}
 	schemas := make([]catalog.Schema, 0, len(names))
 	for _, schemaName := range names {
 		schema, err := r.readSchemaInfo(ctx, schemaName)
@@ -506,7 +534,7 @@ func (r *Reader) unloggedExpr() string {
 
 func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 	var tables []catalog.Table
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaTables, err := r.readTablesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -656,7 +684,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 			AND t.table_type = 'BASE TABLE'
 			ORDER BY table_schema, table_name`
 
-	rows, err := r.db.QueryContext(ctx, tablesQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, tablesQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query tables: %w", err)
 	}
@@ -684,7 +712,7 @@ func (r *Reader) readTablesForSchema(ctx context.Context, schemaName string) ([]
 			return nil, fmt.Errorf("failed to scan table: %w", err)
 		}
 		table.Schema = r.outputSchema(table.Schema)
-		table.Columns = columnsByTable[table.Name]
+		table.Columns = columnsByTable[catalogTableKey(schemaName, rows.schema, table.Name)]
 		if table.Facets, err = r.rowTTLFacets(rowTTLOptions); err != nil {
 			return nil, fmt.Errorf("failed to read row-level TTL for table %s: %w", table.Name, err)
 		}
@@ -1226,7 +1254,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 	if r.caps.Has(capability.PostgresCatalogFunctions) {
 		args = append(args, stringsToAny(r.schemasToRead())...)
 	}
-	rows, err := r.db.QueryContext(ctx, columnsQuery, args...)
+	rows, err := r.catalogQuery(ctx, columnsQuery, schemaName, args[1:]...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query columns: %w", err)
 	}
@@ -1287,7 +1315,8 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 			col.ColumnDefault = nil
 		}
 
-		col.OwnedSequence = sequenceInSchema(ownedSequenceName, schemaName)
+		tableName = catalogTableKey(schemaName, rows.schema, tableName)
+		col.OwnedSequence = sequenceInSchema(ownedSequenceName, rows.schema)
 		if ownedSequenceName != "" {
 			reported[columnKey{table: tableName, column: col.Name}] = ownedSequenceName
 		}
@@ -1517,7 +1546,7 @@ func postgresIdentityGeneration(code string) string {
 // readEnums reads all enum types
 func (r *Reader) readEnums(ctx context.Context) ([]catalog.Enum, error) {
 	var enums []catalog.Enum
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaEnums, err := r.readEnumsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -1552,38 +1581,40 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		WHERE n.nspname = $1` + r.extensionOwnedTypeFilter() + `
 		ORDER BY t.typname, e.enumsortorder`
 
-	rows, err := r.db.QueryContext(ctx, enumsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, enumsQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query enums: %w", err)
 	}
 	defer rows.Close()
 
-	enumMap := make(map[string][]string)
+	type enumID struct{ schema, name string }
+	enumMap := make(map[enumID][]string)
 	// The comment and the access are the type's, so every row of one enum
 	// carries the same ones.
-	enumComments, enumAccesses := make(map[string]string), make(map[string]*catalog.TypeAccess)
+	enumComments, enumAccesses := make(map[enumID]string), make(map[enumID]*catalog.TypeAccess)
 	// The order the rows arrive in, which the query's ORDER BY already fixed.
 	// Ranging enumMap to build the result discarded it, so two reads of one
 	// unchanged schema returned the enum TYPES in different orders while the
 	// values inside each stayed put (stokaro/ptah#2712). catalog.Database.Enums
 	// serializes as a JSON slice that schema fingerprints and a plan artifact's
 	// current_schema_digest hash, so the swap reads as a stale plan.
-	var enumOrder []string
+	var enumOrder []enumID
 	for rows.Next() {
 		var enumName, enumValue, comment, access string
 		err := rows.Scan(&enumName, &enumValue, &comment, &access)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan enum: %w", err)
 		}
-		enumComments[enumName] = comment
-		if enumAccesses[enumName], err = enumAccess(access); err != nil {
+		key := enumID{rows.schema, enumName}
+		enumComments[key] = comment
+		if enumAccesses[key], err = enumAccess(access); err != nil {
 			return nil, fmt.Errorf("enum %s: %w", enumName, err)
 		}
 
-		if _, seen := enumMap[enumName]; !seen {
-			enumOrder = append(enumOrder, enumName)
+		if _, seen := enumMap[key]; !seen {
+			enumOrder = append(enumOrder, key)
 		}
-		enumMap[enumName] = append(enumMap[enumName], enumValue)
+		enumMap[key] = append(enumMap[key], enumValue)
 	}
 	// The terminal error, which a mid-stream driver or server failure surfaces
 	// HERE and nowhere else: rows.Next() answers false for a closed result set
@@ -1604,12 +1635,12 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	for _, name := range enumOrder {
 		values := enumMap[name]
 		enums = append(enums, catalog.Enum{
-			Name: name,
+			Name: name.name,
 			// Same convention as tables, views and domains: blank for the
 			// connection's own schema, named otherwise. Filters rebuild the
 			// qualified spelling from the connection's default, which is what
 			// makes `--exclude app.color` reach this enum (stokaro/ptah#933).
-			Schema:  r.outputSchema(schemaName),
+			Schema:  r.outputSchema(name.schema),
 			Values:  values,
 			Comment: enumComments[name],
 			Access:  enumAccesses[name],
@@ -1742,7 +1773,7 @@ func (r *Reader) typeCommentExpr() string {
 // readDomains reads PostgreSQL domain types (typtype='d').
 func (r *Reader) readDomains(ctx context.Context) ([]schemaext.Object, error) {
 	var domains []schemaext.Object
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaDomains, err := r.readDomainsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -1780,7 +1811,7 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 		extensionOwnedTypeExclusion + `
 		ORDER BY t.typname`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query domains for schema %s: %w", schemaName, err)
 	}
@@ -1839,26 +1870,27 @@ func (r *Reader) attachDomainCheckConstraints(ctx context.Context, schemaName st
 		WHERE n.nspname = $1 AND c.contype = 'c' AND t.typtype = 'd'
 		ORDER BY t.typname, c.conname`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return fmt.Errorf("failed to query domain check constraints for schema %s: %w", schemaName, err)
 	}
 	defer rows.Close()
 
-	byDomain := make(map[string][]pgtype.DomainCheck, len(domains))
+	byDomain := make(map[objectidentity.Key][]pgtype.DomainCheck, len(domains))
 	for rows.Next() {
 		var domainName string
 		var check pgtype.DomainCheck
 		if err := rows.Scan(&domainName, &check.Name, &check.Expression); err != nil {
 			return fmt.Errorf("failed to scan domain check constraint for schema %s: %w", schemaName, err)
 		}
-		byDomain[domainName] = append(byDomain[domainName], check)
+		id := pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.DomainKind, r.outputSchema(rows.schema), domainName).Key()
+		byDomain[id] = append(byDomain[id], check)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("failed to read domain check constraints for schema %s: %w", schemaName, err)
 	}
 	for i := range domains {
-		domains[i].value.Checks = byDomain[domains[i].ref.Name.Source]
+		domains[i].value.Checks = byDomain[domains[i].ref.Key()]
 	}
 	return nil
 }
@@ -1867,7 +1899,7 @@ func (r *Reader) attachDomainCheckConstraints(ctx context.Context, schemaName st
 // implicit row types of tables (relkind other than 'c').
 func (r *Reader) readComposites(ctx context.Context) ([]schemaext.Object, error) {
 	var composites []schemaext.Object
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaComposites, err := r.readCompositesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -1896,7 +1928,7 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 		extensionOwnedTypeExclusion + `
 		ORDER BY t.typname, a.attnum`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query composite types for schema %s: %w", schemaName, err)
 	}
@@ -1940,7 +1972,7 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 // readRanges reads PostgreSQL range types (typtype='r').
 func (r *Reader) readRanges(ctx context.Context) ([]schemaext.Object, error) {
 	var ranges []schemaext.Object
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaRanges, err := r.readRangesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -1981,7 +2013,7 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 		extensionOwnedTypeExclusion + `
 		ORDER BY t.typname`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query range types for schema %s: %w", schemaName, err)
 	}
@@ -2025,7 +2057,7 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 // readIndexes reads all indexes
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	var indexes []catalog.Index
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaIndexes, err := r.readIndexesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -2266,7 +2298,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 		AND t.relname NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY t.relname, i.relname`
 
-	rows, err := r.db.QueryContext(ctx, indexesQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, indexesQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query indexes: %w", err)
 	}
@@ -2830,7 +2862,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, err
 // readBasicConstraints reads the constraints of every schema the read covers.
 func (r *Reader) readBasicConstraints(ctx context.Context) ([]catalog.Constraint, error) {
 	var constraints []catalog.Constraint
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaConstraints, err := r.readBasicConstraintsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -2960,7 +2992,7 @@ func (r *Reader) referencedIndexJoin() string {
 func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName string) ([]catalog.Constraint, error) {
 	constraintsQuery := r.basicConstraintsQuery()
 
-	rows, err := r.db.QueryContext(ctx, constraintsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, constraintsQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query constraints: %w", err)
 	}
@@ -3480,7 +3512,7 @@ func (r *Reader) readExtensionMembers(ctx context.Context) (map[string][]string,
 //   - only genuine SERIAL/identity backing sequences are excluded.
 func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) {
 	var sequences []catalog.Sequence
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaSequences, err := r.readSequencesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -3534,7 +3566,7 @@ func (r *Reader) readSequencesFromInformationSchema(ctx context.Context, schemaN
 		WHERE "sequence_schema" = $1
 		ORDER BY "sequence_name"`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query sequences for schema %s: %w", schemaName, err)
 	}
@@ -3696,7 +3728,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 		WHERE n.nspname = $1
 		ORDER BY n.nspname, c.relname`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query sequences for schema %s: %w", schemaName, err)
 	}
@@ -3807,7 +3839,7 @@ func (r *Reader) readSequenceGrantsForSchema(ctx context.Context, schemaName str
 		AND acl.grantee <> c.relowner
 		ORDER BY n.nspname, c.relname, COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query sequence grants for schema %s: %w", schemaName, err)
 	}
@@ -3925,7 +3957,7 @@ func (r *Reader) enhanceTablesWithIndexes(tables []catalog.Table, indexes []cata
 // extensions because it automatically handles any extension that creates functions.
 func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) {
 	var functions []catalog.Function
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaFunctions, err := r.readFunctionsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -3937,7 +3969,7 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 
 func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 	var views []catalog.View
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaViews, err := r.readViewsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -3964,7 +3996,7 @@ func (r *Reader) readViewsForSchema(ctx context.Context, schemaName string) ([]c
 		AND c.relname NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY c.relname`
 
-	rows, err := r.db.QueryContext(ctx, viewsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, viewsQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query views: %w", err)
 	}
@@ -4002,7 +4034,7 @@ func (r *Reader) readViewsForSchema(ctx context.Context, schemaName string) ([]c
 
 func (r *Reader) readMaterializedViews(ctx context.Context) ([]catalog.MaterializedView, error) {
 	var views []catalog.MaterializedView
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaViews, err := r.readMaterializedViewsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -4027,7 +4059,7 @@ func (r *Reader) readMaterializedViewsForSchema(ctx context.Context, schemaName 
 		AND c.relkind = 'm'
 		ORDER BY c.relname`
 
-	rows, err := r.db.QueryContext(ctx, viewsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, viewsQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query materialized views: %w", err)
 	}
@@ -4079,7 +4111,7 @@ func relationOptions(encoded string) ([]string, error) {
 
 func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	var triggers []catalog.Trigger
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaTriggers, err := r.readTriggersForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -4153,7 +4185,7 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 		` + notCopy + `
 		ORDER BY tbl.relname, trg.tgname`
 
-	rows, err := r.db.QueryContext(ctx, triggersQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, triggersQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query triggers: %w", err)
 	}
@@ -4296,7 +4328,7 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		WHERE n.nspname = $1` + describedRoutinePredicate + `
 		ORDER BY p.proname, pg_get_function_identity_arguments(p.oid)`
 
-	rows, err := r.db.QueryContext(ctx, functionsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, functionsQuery, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query functions: %w", err)
 	}
@@ -4343,7 +4375,7 @@ func (r *Reader) readFunctionsForSchema(ctx context.Context, schemaName string) 
 		// Same convention as tables, views and domains: blank for the
 		// connection's own schema, named otherwise, so `--exclude app.fn_app`
 		// has a qualified candidate to match (stokaro/ptah#933).
-		fn.Schema = r.outputSchema(schemaName)
+		fn.Schema = r.outputSchema(rows.schema)
 		fn.IdentityArguments = &identityArguments
 		functions = append(functions, fn)
 	}
@@ -4403,7 +4435,7 @@ func (r *Reader) readSQLStandardBodies(ctx context.Context, schemaName string, f
 			JOIN pg_namespace n ON n.oid = p.pronamespace
 			WHERE n.nspname = $1 AND p.proname = $2
 			AND pg_get_function_identity_arguments(p.oid) = $3`,
-			schemaName, fn.Name, *fn.IdentityArguments).Scan(&body)
+			cmp.Or(fn.Schema, schemaName, r.schema), fn.Name, *fn.IdentityArguments).Scan(&body)
 		if err != nil {
 			return fmt.Errorf("failed to read the body of %s: %w", fn.Name, err)
 		}
@@ -4844,6 +4876,13 @@ func (r *Reader) queryRoles(
 		protectedJoin = `LEFT JOIN pg_catalog.pg_authid a ON r.oid = a.oid`
 	}
 
+	accessProjection := "false, -1, ''"
+	if r.dialect == platform.Postgres {
+		accessProjection = `r.rolbypassrls, r.rolconnlimit,
+ CASE WHEN r.rolvaliduntil IS NULL THEN ''
+      WHEN NOT pg_catalog.isfinite(r.rolvaliduntil) THEN r.rolvaliduntil::text
+      ELSE pg_catalog.to_char(r.rolvaliduntil AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END`
+	}
 	rolesQuery := `
 		WITH scope AS (
 			SELECT n.oid, n.nspacl, n.nspowner
@@ -4863,6 +4902,7 @@ func (r *Reader) queryRoles(
 			r.rolcreaterole AS create_role,
 			r.rolinherit AS inherit,
 			r.rolreplication AS replication,
+` + accessProjection + `,
 			` + authProjection + `,
 			COALESCE(shobj_description(r.oid, 'pg_authid'), '') AS comment
 		FROM pg_roles r
@@ -4888,6 +4928,7 @@ func (r *Reader) queryRoles(
 	for rows.Next() {
 		var role catalog.Role
 		var hasPassword sql.NullBool
+		var limit int64
 		err := rows.Scan(
 			&role.Name,
 			&role.Login,
@@ -4896,6 +4937,7 @@ func (r *Reader) queryRoles(
 			&role.CreateRole,
 			&role.Inherit,
 			&role.Replication,
+			&role.BypassRLS, &limit, &role.ValidUntil,
 			&hasPassword,
 			&role.Comment,
 		)
@@ -4903,6 +4945,15 @@ func (r *Reader) queryRoles(
 			return nil, fmt.Errorf("failed to scan role: %w", err)
 		}
 
+		if limit != -1 {
+			role.ConnectionLimit = &limit
+		}
+		if role.ValidUntil != "" {
+			role.ValidUntil, err = pgroleaccess.Expiration(role.ValidUntil)
+			if err != nil {
+				return nil, fmt.Errorf("read role %q: %w", role.Name, err)
+			}
+		}
 		switch {
 		case !hasPassword.Valid:
 			role.PasswordState = catalog.RolePasswordUnknown
@@ -5174,7 +5225,7 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 		return r.readCockroachGrants(ctx)
 	}
 	var grants []catalog.Grant
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		tableGrants, err := r.readTableGrantsForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -5215,6 +5266,7 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 			grants = append(grants, routineGrants...)
 		}
 	}
+	r.orderGrants(grants)
 	return grants, nil
 }
 
@@ -5279,7 +5331,7 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 		WHERE n.nspname = $1` + describedRoutinePredicate + `
 		ORDER BY 1, 2, 5, 6`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query routine grants for schema %s: %w", schemaName, err)
 	}
@@ -5287,7 +5339,7 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 
 	var grants []catalog.Grant
 	for rows.Next() {
-		grant := catalog.Grant{Schema: r.outputSchema(schemaName)}
+		var grant catalog.Grant
 		var defaultACL, owner bool
 		if err := rows.Scan(
 			&grant.ObjectName, &grant.Arguments, &grant.ObjectType, &defaultACL,
@@ -5306,6 +5358,7 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 				grant.IsPartialRevoke = true
 			}
 		}
+		grant.Schema = r.outputSchema(rows.schema)
 		grants = append(grants, grant)
 	}
 	if err := rows.Err(); err != nil {
@@ -5356,7 +5409,7 @@ func (r *Reader) readColumnGrantsForSchema(ctx context.Context, schemaName strin
 		AND c.relname <> ` + applyLogSQLName + `
 		ORDER BY c.relname, a.attname, 1, 2`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query column grants for schema %s: %w", schemaName, err)
 	}
@@ -5364,12 +5417,13 @@ func (r *Reader) readColumnGrantsForSchema(ctx context.Context, schemaName strin
 
 	var grants []catalog.Grant
 	for rows.Next() {
-		grant := catalog.Grant{ObjectType: "TABLE", Schema: r.outputSchema(schemaName)}
+		grant := catalog.Grant{ObjectType: "TABLE"}
 		if err := rows.Scan(
 			&grant.Role, &grant.Privilege, &grant.ObjectName, &grant.Column, &grant.WithOption, &grant.GrantedBy,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan column grant for schema %s: %w", schemaName, err)
 		}
+		grant.Schema = r.outputSchema(rows.schema)
 		grants = append(grants, grant)
 	}
 	if err := rows.Err(); err != nil {
@@ -5449,7 +5503,7 @@ func (r *Reader) readTableGrantsForSchema(ctx context.Context, schemaName string
 		AND acl.grantee <> c.relowner
 		ORDER BY 3, 4, 1, 2`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query table grants for schema %s: %w", schemaName, err)
 	}
@@ -5491,7 +5545,7 @@ func (r *Reader) readSchemaGrantsForSchema(ctx context.Context, schemaName strin
 		AND acl.grantee <> n.nspowner
 		ORDER BY n.nspname, COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query schema grants for schema %s: %w", schemaName, err)
 	}
@@ -5518,7 +5572,7 @@ func (r *Reader) readSchemaGrantsForSchema(ctx context.Context, schemaName strin
 // does not, and asking a server without it costs the whole read.
 func (r *Reader) readDefaultPrivileges(ctx context.Context) ([]defaultPrivilegeRow, error) {
 	var privileges []defaultPrivilegeRow
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaPrivileges, err := r.readDefaultPrivilegesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -5586,7 +5640,7 @@ func (r *Reader) readDefaultPrivilegesForSchema(
 		AND NOT ` + pgdefaultacl.UndescribedSQL("d") + `
 		AND ` + pgdefaultacl.ScopedClassesSQL("d")
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query default privileges for schema %s: %w", schemaName, err)
 	}
@@ -5615,6 +5669,13 @@ func (r *Reader) readDefaultPrivilegesForSchema(
 		return nil, fmt.Errorf("failed to read default privileges for schema %s: %w", schemaName, err)
 	}
 	slices.SortFunc(privileges, compareDefaultPrivileges)
+	if schemaName == "" {
+		positions := make(map[string]int, len(r.schemas))
+		for i, name := range r.schemas {
+			positions[name] = i
+		}
+		slices.SortStableFunc(privileges, func(a, b defaultPrivilegeRow) int { return cmp.Compare(positions[a.Schema], positions[b.Schema]) })
+	}
 	return privileges, nil
 }
 

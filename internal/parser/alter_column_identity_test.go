@@ -107,9 +107,8 @@ func TestParse_AlterColumnAddIdentity_FailurePath(t *testing.T) {
 	}
 }
 
-// ALTER TABLE ... REPLICA IDENTITY, which pg_dump writes for a table whose
-// replica identity is not the default, is refused by name with what to do:
-// the model has no replica identity to read it into. REPLICA followed by
+// The parser without the PostgreSQL table settings owner refuses the replica
+// identity by name, including pg_dump's spelling. REPLICA followed by
 // anything else keeps the refusal of an operation the parser does not know.
 func TestParse_AlterTableReplicaIdentity_FailurePath(t *testing.T) {
 	for _, test := range []struct {
@@ -119,18 +118,17 @@ func TestParse_AlterTableReplicaIdentity_FailurePath(t *testing.T) {
 			name: "pg_dump spelling", dialect: "postgres",
 			sql: "ALTER TABLE ONLY public.r_full REPLICA IDENTITY FULL;",
 			wantErr: `line 1, column 32: unsupported ALTER TABLE public.r_full REPLICA IDENTITY FULL: ` +
-				`Ptah does not model a table's replica identity; delete the statement from the schema file, ` +
-				`and set the replica identity in a migration where a database needs it`,
+				`replica identity requires the PostgreSQL table settings owner`,
 		},
 		{
 			name: "an index, in a list of actions", dialect: "postgres",
 			sql:     "ALTER TABLE r REPLICA IDENTITY USING INDEX r_pkey, ADD COLUMN b int;",
-			wantErr: `line 1, column 15: unsupported ALTER TABLE r REPLICA IDENTITY USING INDEX r_pkey: Ptah does not model .*`,
+			wantErr: `line 1, column 15: unsupported ALTER TABLE r REPLICA IDENTITY USING INDEX r_pkey: replica identity requires .*`,
 		},
 		{
 			name:    "no dialect",
 			sql:     "ALTER TABLE r REPLICA IDENTITY NOTHING;",
-			wantErr: `line 1, column 15: unsupported ALTER TABLE r REPLICA IDENTITY NOTHING: Ptah does not model .*`,
+			wantErr: `line 1, column 15: unsupported ALTER TABLE r REPLICA IDENTITY NOTHING: replica identity requires .*`,
 		},
 		{
 			name: "REPLICA without IDENTITY", dialect: "postgres",

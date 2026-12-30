@@ -1644,7 +1644,7 @@ partition, and `ALTER INDEX parent_index ATTACH PARTITION copy` for each copy:
   SEQUENCE`, `ALTER SEQUENCE ... OWNED BY` and `SET DEFAULT nextval(...)` for the
   first, `ADD GENERATED ... AS IDENTITY` for the second. Each reads as the column.
   [Serial and identity columns](../../schema/sql/#serial-and-identity-columns) has
-  the rule, and the `REPLICA IDENTITY` line the reader refuses.
+  the rule. A separate `REPLICA IDENTITY` line sets the table's replication identity.
 
 YugabyteDB reads a dump the same way, except the `ALTER ... OWNER TO` lines of
 objects other than a view, a materialized view or a routine, and `ADD GENERATED ... AS
@@ -2122,6 +2122,27 @@ longer holds is dropped at the same point. A view the plan adds that reads the
 materialized view is created after it, and so is a function the plan adds
 whose result type is such a view. The rollback migration does the same in the
 other direction.
+
+Readers wait for the full rebuild by default. To keep the old view
+available during the build, set `diff.materialized_lock_safe: true` in
+`ptah.yaml`. The Atlas project spelling for `ptah-compat` is
+
+```hcl
+diff "postgres" {
+  materialized { lock_safe = true }
+}
+```
+
+Ptah creates the replacement and its indexes under temporary names. A
+single PostgreSQL `DO` statement drops the old view and renames the
+replacement and its indexes. Readers wait for the swap and the commit.
+The normal rebuild rules still apply to comments, grants and ownership.
+With autocommit, a failed build can leave temporary objects in the
+schema. Check their names and definitions before removing them.
+
+Ptah refuses a swap if a dependent view must be rebuilt, an input column
+must be dropped or retyped, or a concurrent index build is requested
+for the replacement. Separate those changes or schedule a blocking rebuild.
 
 Both rebuilds find a reader by the names its body uses, each part quoted or
 not: `"reporting"."order_totals"`, `"reporting".order_totals` and
@@ -2695,7 +2716,7 @@ Otherwise it belongs to the one declared table of that name: beside a table
 A plan refuses a grant on a table, a view or a materialized view it removes,
 with `--schemas` as without it: declare the object, or leave the grant out.
 `--schemas` compares the grants on every relation in a selected schema, including
-one Ptah does not read, such as a foreign table or the revision table. So a run
+foreign tables and the revision table. A run
 with the flag grants and revokes there as a run without it does.
 
 A live PostgreSQL plan also refuses a `REVOKE` when the catalog names a grantor
@@ -2976,6 +2997,31 @@ For function or procedure lists, name the argument types of each routine so
 its overload is unambiguous. Role creation inside a `DO` block is not a
 schema declaration; declare roles with `CREATE ROLE`, or create them in your
 versioned migrations before a grant uses them.
+
+### Role access
+
+SQL and Atlas HCL can declare a role's row security bypass, connection
+limit and password expiration. For example, the following limits a
+login to three connections.
+
+```sql
+CREATE ROLE reader LOGIN NOBYPASSRLS CONNECTION LIMIT 3 VALID UNTIL '2030-01-01';
+```
+
+```hcl
+role "reader" {
+  login       = true
+  bypass_rls  = false
+  conn_limit  = 3
+  valid_until = "2030-01-01"
+}
+```
+
+A date means midnight UTC. An ISO timestamp can include a zone. To
+remove a limit, use `conn_limit = -1` or `valid_until = "infinity"`.
+Omit either limit to preserve it on an existing role. `bypass_rls`
+defaults to false. `ptah schema security` warns with `RLS01` when a role
+with `BYPASSRLS` can reach a table with row security enabled.
 
 ### Role settings
 
@@ -3729,7 +3775,7 @@ of each installed extension in the catalog. Declare the extension explicitly
 to install it on a database that lacks it.
 
 A foreign table can use a server backed by an extension's foreign data wrapper.
-Ptah does not manage foreign tables, so a plan to drop that extension refuses
+A plan that drops the extension while a foreign table needs it fails
 early and names the dependent table.
 
 Set the annotation's `schema` attribute, or the equivalent HCL/YAML field, to
@@ -4683,3 +4729,79 @@ should create it.
 - Targeting CockroachDB or YugabyteDB instead: [CockroachDB and YugabyteDB](../distributed/).
 - Targeting Spanner's PostgreSQL interface: [Configure the Spanner provider](../../extend/providers/spanner/).
 - Gating destructive changes before they run: [Lint and gate unsafe SQL](../../versioned/lint/).
+
+## Event triggers, foreign data, collations and casts
+
+Declare these objects in a SQL schema or in Atlas HCL. Each kind is
+managed from its first declaration. Omitting every declaration of a kind
+keeps the existing objects of that kind. Inspect the database before
+adding a declaration so that the file includes the objects you want to keep.
+
+```sql
+CREATE COLLATION ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+CREATE TABLE labels (value text COLLATE ci);
+CREATE TYPE color AS ENUM ('red', 'blue');
+CREATE CAST (color AS text) WITH INOUT;
+
+CREATE EXTENSION file_fdw;
+CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;
+CREATE USER MAPPING FOR PUBLIC SERVER files;
+CREATE FOREIGN TABLE events (message text) SERVER files OPTIONS (filename '/dev/null');
+CREATE VIEW report AS SELECT message FROM events;
+
+CREATE FUNCTION audit_ddl() RETURNS event_trigger LANGUAGE plpgsql
+  AS $$ BEGIN RAISE NOTICE 'DDL started'; END $$;
+CREATE EVENT TRIGGER audit ON ddl_command_start
+  WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION audit_ddl();
+```
+
+Ptah creates a custom collation before the table that uses it, a foreign
+server before its tables and mappings, and a trigger function before the
+event trigger. Creating an event trigger requires a superuser. A plan
+replaces a changed definition with `DROP` and `CREATE`. Check the dependencies
+first. PostgreSQL refuses the drop if another object still needs it.
+
+Keep passwords outside schema files. Ptah refuses password options in a
+declaration. Inspection excludes those values and names the private options
+in the list of settings it cannot compare. Ptah refuses a change that would
+lose a known private option.
+
+During [dev database rehearsal](../../concepts/database-urls-and-dev-databases/),
+Ptah checks a view against an empty local table with the foreign table's
+columns. The run does not connect to a foreign server, install a cast or
+fire an event trigger.
+
+## Table storage and replication
+
+A SQL schema can set a table access method, storage parameters and replica
+identity. A dump can include `ONLY` in the `ALTER TABLE` statement.
+
+```sql
+CREATE TABLE events (id bigint)
+  USING heap WITH (fillfactor = 70, autovacuum_enabled = false);
+ALTER TABLE ONLY events REPLICA IDENTITY FULL;
+```
+
+The same declaration in Atlas HCL uses table attributes and a block.
+
+```hcl
+table "events" {
+  access_method    = heap
+  replica_identity = FULL
+  storage_params {
+    fillfactor         = 70
+    autovacuum_enabled = false
+  }
+  column "id" {
+    type = bigint
+    null = true
+  }
+}
+```
+
+Ptah leaves each omitted setting alone. A declared set of storage
+parameters replaces the table's set. The plan uses `SET` for changed values
+and `RESET` for parameters absent from that set. An empty `storage_params {}`
+resets all of them. A change of access method on an existing table needs
+PostgreSQL 15 or later. A replica identity can be `DEFAULT`, `FULL`,
+`NOTHING` or `USING INDEX` with an existing unique index.

@@ -39,34 +39,36 @@ func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schem
 	}
 	result := schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(request.Desired.Records)
-	for i, record := range request.Desired.Records {
-		value, found, err := schemaext.FacetAs[*pgtable.DesiredPartitionMember](record.Values, pgtable.PartitionMemberKind)
-		if err != nil {
-			return schemaext.FacetNormalizationResult{}, err
-		}
-		if !found {
-			continue
-		}
-		if record.Subject.Kind != objectidentity.KindTable {
-			return schemaext.FacetNormalizationResult{}, fmt.Errorf("%w: partition bound normalization requires a table", schemaext.ErrInvalidValue)
-		}
-		if err := pgtable.ValidateDesiredPartitionMember(value); err != nil {
-			return schemaext.FacetNormalizationResult{}, err
-		}
-		cloned := &pgtable.DesiredPartitionMember{PartitionMember: value.PartitionMember}
-		held := slices.ContainsFunc(request.Owners, func(parent schemaext.ParentState) bool {
-			return parent.Subject.Key() == record.Subject.Key() && parent.Current && parent.Desired
-		})
-		if held && request.Session != nil {
-			normalized, err := normalizePartitionBound(ctx, request.Session, request.Target, record.Subject, value.PartitionMember)
-			if err != nil {
-				return schemaext.FacetNormalizationResult{}, err
+	jobs, err := partitionJobs(ctx, request, result.Desired.Records)
+	if err != nil {
+		return schemaext.FacetNormalizationResult{}, err
+	}
+	if request.Session != nil && len(jobs) > 0 {
+		var ran bool
+		ran, err = request.Session.WithRolledBackTransaction(ctx, "normalize table partition bound", func(ctx context.Context, tx *sql.Tx) error {
+			for _, group := range jobs {
+				if err := probeGroup(ctx, tx, group, len(jobs) > 1); err != nil {
+					return err
+				}
 			}
-			cloned.Normalized = normalized
-		}
-		result.Desired.Records[i].Values, err = record.Values.Replace(cloned)
+			return nil
+		})
 		if err != nil {
 			return schemaext.FacetNormalizationResult{}, err
+		}
+		if !ran {
+			return result, ctx.Err()
+		}
+	}
+	for _, group := range jobs {
+		for _, job := range group {
+			if job.value.Normalized != nil {
+				record := &result.Desired.Records[job.index]
+				record.Values, err = record.Values.Replace(job.value)
+				if err != nil {
+					return schemaext.FacetNormalizationResult{}, err
+				}
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -75,54 +77,147 @@ func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schem
 	return result, nil
 }
 
-func normalizePartitionBound(ctx context.Context, session schemaext.ProbeSession, dialect string, subject objectidentity.ID, member pgtable.PartitionMember) (*pgtable.NormalizedPartitionBound, error) {
-	// The owner parser rejects statement separators and incomplete values before
-	// any text enters a transaction. Rollback must not depend on accepting
-	// arbitrary statement text as a bound.
-	bound, err := pgtable.ParsePartitionBound(member.Bound)
-	if err != nil {
-		return nil, err
+type boundJob struct {
+	index   int
+	subject objectidentity.ID
+	bound   string
+	value   *pgtable.DesiredPartitionMember
+}
+
+func partitionJobs(ctx context.Context, request schemaext.FacetNormalizationRequest, records []schemaext.FacetRecord) ([][]boundJob, error) {
+	held := make(map[objectidentity.Key]bool, len(request.Owners))
+	for _, owner := range request.Owners {
+		held[owner.Subject.Key()] = owner.Current && owner.Desired
 	}
-	// The bound ends the statement, and the server can read it in a way the
-	// parser does not, as it reads a name in backticks; a bound that could end
-	// it under any reading the server has is compared as written.
-	if refusal := probetext.Fragment(dialect, bound); refusal != nil {
-		probetext.Warn(ctx, subject.String(), "partition bound of "+subject.Path(), refusal)
-		return nil, nil
-	}
-	if !constantBound(bound) {
-		probetext.Warn(ctx, subject.String(), "partition bound of "+subject.Path(), errEvaluatedBound)
-		return nil, nil
-	}
-	parent := sqlident.Qualified(platform.Postgres, member.ParentSchema, member.Parent)
-	var definition sql.NullString
-	ran, err := session.WithRolledBackTransaction(ctx, "normalize table partition bound", func(ctx context.Context, tx *sql.Tx) error {
-		var key sql.NullString
-		if err := tx.QueryRowContext(ctx, "SELECT pg_get_partkeydef($1::regclass)", parent).Scan(&key); err != nil || !key.Valid {
-			// An unreadable parent leaves no fact, and the comparison answers for
-			// the bound as written.
-			return nil
+	current := make(map[objectidentity.Key]string)
+	for _, record := range request.Current.Records {
+		member, found, err := pgtable.PartitionMemberOf(record.Values)
+		if err != nil {
+			return nil, err
 		}
-		for _, statement := range []string{
-			// #nosec G202 -- Identifiers are quoted; the key is the server's own text, and the owner parsed the bound.
-			"CREATE TABLE pg_temp.ptah_partition_bound_parent (LIKE " + parent + ") PARTITION BY " + key.String,
-			// #nosec G202 -- The owner parsed the bound as one clause before the rolled-back probe.
-			"CREATE TABLE pg_temp.ptah_partition_bound_probe PARTITION OF pg_temp.ptah_partition_bound_parent " + bound + "\n",
-		} {
-			if err := probetext.Exec(ctx, tx, statement); err != nil {
-				// A bound the server refuses leaves no fact, and the apply reports
-				// the server's answer.
-				probetext.WarnRefused(ctx, subject.String(), "partition bound of "+subject.Path(), err)
-				return nil
+		if found {
+			current[record.Subject.Key()] = pgtable.PartitionBoundKey(member.Bound)
+		}
+	}
+	var groups [][]boundJob
+	parents := make(map[[2]string]int)
+	for i, record := range request.Desired.Records {
+		value, found, err := schemaext.FacetAs[*pgtable.DesiredPartitionMember](record.Values, pgtable.PartitionMemberKind)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		if record.Subject.Kind != objectidentity.KindTable {
+			return nil, fmt.Errorf("%w: partition bound normalization requires a table", schemaext.ErrInvalidValue)
+		}
+		if err := pgtable.ValidateDesiredPartitionMember(value); err != nil {
+			return nil, err
+		}
+		cloned := &pgtable.DesiredPartitionMember{PartitionMember: value.PartitionMember}
+		records[i].Values, err = record.Values.Replace(cloned)
+		if err != nil {
+			return nil, err
+		}
+		if !held[record.Subject.Key()] || request.Session == nil || current[record.Subject.Key()] == pgtable.PartitionBoundKey(value.Bound) {
+			continue
+		}
+		bound, err := pgtable.ParsePartitionBound(value.Bound)
+		if err != nil {
+			return nil, err
+		}
+		if refusal := probetext.Fragment(request.Target, bound); refusal != nil {
+			probetext.Warn(ctx, record.Subject.String(), "partition bound of "+record.Subject.Path(), refusal)
+			continue
+		}
+		if !constantBound(bound) {
+			probetext.Warn(ctx, record.Subject.String(), "partition bound of "+record.Subject.Path(), errEvaluatedBound)
+			continue
+		}
+		key := [2]string{value.ParentSchema, value.Parent}
+		pos, ok := parents[key]
+		if !ok {
+			pos = len(groups)
+			parents[key] = pos
+			groups = append(groups, nil)
+		}
+		groups[pos] = append(groups[pos], boundJob{index: i, subject: record.Subject, bound: bound, value: cloned})
+	}
+	return groups, nil
+}
+
+// Roll back the temporary child after each attempt. A later bound can overlap
+// it, and an invalid bound leaves PostgreSQL in a failed transaction.
+func probeGroup(ctx context.Context, tx *sql.Tx, group []boundJob, multiple bool) error {
+	if multiple {
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT ptah_bound_parent"); err != nil {
+			return err
+		}
+	}
+	if err := probeParent(ctx, tx, group); err != nil {
+		return err
+	}
+	if multiple {
+		return resetBound(ctx, tx, "ptah_bound_parent")
+	}
+	return nil
+}
+
+func resetBound(ctx context.Context, tx *sql.Tx, point string) error {
+	if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+point); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT "+point)
+	return err
+}
+
+func probeParent(ctx context.Context, tx *sql.Tx, group []boundJob) error {
+	member := group[0].value
+	parent := sqlident.Qualified(platform.Postgres, member.ParentSchema, member.Parent)
+	var key sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT pg_get_partkeydef($1::regclass)", parent).Scan(&key); err != nil || !key.Valid {
+		return ctx.Err()
+	}
+	// #nosec G202 -- Parent is quoted and the server supplies its partition key.
+	statement := "CREATE TABLE pg_temp.ptah_partition_bound_parent (LIKE " + parent + ") PARTITION BY " + key.String
+	if err := probetext.Exec(ctx, tx, statement); err != nil {
+		for _, job := range group {
+			probetext.WarnRefused(ctx, job.subject.String(), "partition bound of "+job.subject.Path(), err)
+		}
+		return ctx.Err()
+	}
+	for _, job := range group {
+		if len(group) > 1 {
+			if _, err := tx.ExecContext(ctx, "SAVEPOINT ptah_bound_child"); err != nil {
+				return err
 			}
 		}
-		return tx.QueryRowContext(ctx, "SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = 'pg_temp.ptah_partition_bound_probe'::regclass").Scan(&definition)
-	})
-	if err != nil {
-		return nil, err
+		if err := probeChild(ctx, tx, job); err != nil {
+			return err
+		}
+		if len(group) > 1 {
+			if err := resetBound(ctx, tx, "ptah_bound_child"); err != nil {
+				return err
+			}
+		}
 	}
-	if !ran || !definition.Valid || definition.String == "" {
-		return nil, ctx.Err()
+	return nil
+}
+
+func probeChild(ctx context.Context, tx *sql.Tx, job boundJob) error {
+	// #nosec G202 -- The owner parsed one constant bound and checked the fragment.
+	statement := "CREATE TABLE pg_temp.ptah_partition_bound_probe PARTITION OF pg_temp.ptah_partition_bound_parent " + job.bound + "\n"
+	if err := probetext.Exec(ctx, tx, statement); err != nil {
+		probetext.WarnRefused(ctx, job.subject.String(), "partition bound of "+job.subject.Path(), err)
+		return ctx.Err()
 	}
-	return &pgtable.NormalizedPartitionBound{SourceKey: pgtable.PartitionBoundKey(member.Bound), Key: pgtable.PartitionBoundKey(definition.String)}, ctx.Err()
+	var definition sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = 'pg_temp.ptah_partition_bound_probe'::regclass").Scan(&definition); err != nil {
+		return err
+	}
+	if definition.Valid && definition.String != "" {
+		job.value.Normalized = &pgtable.NormalizedPartitionBound{SourceKey: pgtable.PartitionBoundKey(job.value.Bound), Key: pgtable.PartitionBoundKey(definition.String)}
+	}
+	return ctx.Err()
 }

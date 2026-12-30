@@ -336,10 +336,11 @@ that lets writes through.
 
 **`SET NOT NULL` goes through a validated `CHECK`,** in the order locking/set-not-null prints:
 backfill, add `CHECK (col IS NOT NULL) NOT VALID`, validate it, then
-`SET NOT NULL`, which now scans nothing because the check already proved it. The
-rewrite above drops the `SET NOT NULL` rather than showing all four statements,
-which is the other honest answer: a column that has to become `NOT NULL` is its
-own migration, after the backfill.
+`SET NOT NULL`, which now scans nothing because the check already proved it. Set
+`diff.online_alter: true` in `ptah.yaml` to have Ptah plan this sequence
+and drop the temporary check at the end. Apply it with
+`ptah schema apply --tx-mode none` so the validation runs after the
+addition commits. Put this change in its own migration after the backfill.
 
 **A type change is a new column, a backfill and a swap.** `ALTER COLUMN TYPE`
 rewrites the table and every index on it. Adding a column, backfilling it in

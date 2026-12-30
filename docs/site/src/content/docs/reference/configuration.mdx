@@ -619,7 +619,7 @@ Write these keys at the root of `ptah.yaml` or under `env.<name>`.
 | Run records | `migration.log`, `schema_apply.log`; see [the migration log](../../versioned/migration-log/) and [the schema apply log](../../direct/apply-log/) |
 | Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest` |
 | Online DDL | `online_ddl.tool`, `online_ddl.threshold_rows`, `online_ddl.args`, `online_ddl.fallback` |
-| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
+| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter`, `diff.materialized_lock_safe` |
 
 The following paths belong to `atlas.hcl`. Do not copy them into `ptah.yaml`.
 
@@ -691,6 +691,17 @@ off.
   own `VALIDATE CONSTRAINT`, whose scan takes `SHARE UPDATE EXCLUSIVE` rather
   than `ACCESS EXCLUSIVE`. A constraint the declaration allows `NOT VALID` is
   added that way with or without this setting, and is not validated.
+
+  For a column that becomes `NOT NULL`, Ptah adds a temporary
+  `CHECK (column IS NOT NULL) NOT VALID`, validates it, sets `NOT NULL`
+  and drops the check. A retained, validated check that already proves
+  the condition lets Ptah go straight to `SET NOT NULL`.
+  In `atlas.hcl`, `not_null { lock_safe = true }` inside a `diff` block
+  selects only this column policy. The `check` attribute does not add
+  pre-migration checks. Backfill existing nulls before applying the plan.
+
+For a separate PostgreSQL option, see
+[Changing a materialized view](../../databases/postgresql/#changing-a-materialized-view).
 
 The PostgreSQL pair buys that weaker lock only when the two statements commit
 separately, so a generated migration carrying one runs outside a transaction. A

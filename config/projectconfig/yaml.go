@@ -64,10 +64,11 @@ type yamlExternalSchema struct {
 // writes. Each is a pointer so an explicit false is distinguishable from an
 // unset value.
 type yamlDiff struct {
-	Skip                *[]string `yaml:"skip"`
-	ConcurrentIndex     *bool     `yaml:"concurrent_index"`
-	ConcurrentIndexDrop *bool     `yaml:"concurrent_index_drop"`
-	OnlineAlter         *bool     `yaml:"online_alter"`
+	MaterializedLockSafe *bool     `yaml:"materialized_lock_safe"`
+	Skip                 *[]string `yaml:"skip"`
+	ConcurrentIndex      *bool     `yaml:"concurrent_index"`
+	ConcurrentIndexDrop  *bool     `yaml:"concurrent_index_drop"`
+	OnlineAlter          *bool     `yaml:"online_alter"`
 }
 
 type yamlMigration struct {
@@ -538,6 +539,9 @@ func (d yamlDiff) diffConfig() (DiffConfig, error) {
 	}
 	if d.ConcurrentIndex != nil {
 		cfg.ConcurrentIndex.Create = ConfigBool{Value: *d.ConcurrentIndex, Set: true}
+	}
+	if d.MaterializedLockSafe != nil {
+		cfg.Postgres.MaterializedLockSafe = ConfigBool{Value: *d.MaterializedLockSafe, Set: true}
 	}
 	if d.OnlineAlter != nil {
 		cfg.OnlineAlter = ConfigBool{Value: *d.OnlineAlter, Set: true}

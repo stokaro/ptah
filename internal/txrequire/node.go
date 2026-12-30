@@ -116,6 +116,9 @@ func providedWithoutTransactionalDDL(dialect string) bool {
 // NOT VALID.
 func validatesConstraint(node *ast.AlterTableNode) bool {
 	for _, operation := range node.Operations {
+		if column, ok := operation.(*ast.ModifyColumnOperation); ok && column.NotNullProof != "" {
+			return true
+		}
 		if _, ok := operation.(*ast.ValidateConstraintOperation); ok {
 			return true
 		}

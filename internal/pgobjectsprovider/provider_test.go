@@ -1,0 +1,137 @@
+package pgobjectsprovider_test
+
+import (
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/catalog"
+	"ptah.run/config"
+	"ptah.run/core/planext"
+	"ptah.run/core/schemaext"
+	"ptah.run/feature/pgextension"
+	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/atlashclrender"
+	"ptah.run/internal/builtintest"
+	"ptah.run/internal/pgobjects"
+	"ptah.run/internal/sqlschema"
+	"ptah.run/migration/planner"
+	"ptah.run/migration/schemadiff"
+)
+
+const pgObjectDDL = `CREATE COLLATION ci (provider=icu, locale='und-u-ks-level2', deterministic=false);
+ CREATE SERVER files FOREIGN DATA WRAPPER file_fdw;
+ CREATE FOREIGN TABLE ft (a text) SERVER files OPTIONS (filename '/dev/null');
+ CREATE USER MAPPING FOR PUBLIC SERVER files;
+ CREATE EVENT TRIGGER audit ON ddl_command_start WHEN TAG IN ('CREATE TABLE') EXECUTE FUNCTION audit_ddl();
+ CREATE CAST (text AS integer) WITH INOUT AS ASSIGNMENT;`
+
+const pgObjectHCL = `collation "ci" {
+ provider = icu
+ locale = "und-u-ks-level2"
+ deterministic = false
+}
+server "files" { fdw = extension.file_fdw }
+foreign_table "ft" {
+ server = server.files
+ column "a" { type = text }
+ options = { filename = "/dev/null" }
+}
+user_mapping "public" { server = server.files }
+event_trigger "audit" {
+ on = ddl_command_start
+ tags = ["CREATE TABLE"]
+ execute = function.audit_ddl
+}
+cast "text" {
+ target = integer
+ method = INOUT
+ context = ASSIGNMENT
+}
+`
+
+func TestDatabaseObjectDeclarations(t *testing.T) {
+	c := qt.New(t)
+	rt := builtintest.Runtime()
+	sql, _, err := sqlschema.ReadWith(t.Context(), []byte(pgObjectDDL), "postgres", nil, sqlschema.Options{Owners: rt.SQL()})
+	c.Assert(err, qt.IsNil)
+	hcl, err := atlashcl.ParseWithOptions(t.Context(), []byte(pgObjectHCL), "schema.hcl", atlashcl.Options{Dialect: "postgres", HCL: rt.HCL()})
+	c.Assert(err, qt.IsNil)
+	objects, err := sql.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	c.Assert(objects, qt.HasLen, 6)
+	declared, err := hcl.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	c.Assert(declared, qt.DeepEquals, objects)
+	output, err := atlashclrender.RenderInspected(&sql, "public", atlashclrender.Options{Dialect: "postgres", HCL: rt.HCL()})
+	c.Assert(err, qt.IsNil)
+	again, err := atlashcl.ParseWithOptions(t.Context(), output.Data, "read.hcl", atlashcl.Options{Dialect: "postgres", HCL: rt.HCL()})
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", output.Data))
+	roundTrip, err := again.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	c.Assert(roundTrip, qt.HasLen, 6, qt.Commentf("%s", output.Data))
+}
+
+func TestDatabaseObjectPlan(t *testing.T) {
+	c := qt.New(t)
+	rt := builtintest.Runtime()
+	desired, _, err := sqlschema.ReadWith(t.Context(), []byte(pgObjectDDL+`
+ CREATE EXTENSION file_fdw;
+ CREATE FUNCTION audit_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
+ CREATE TABLE t(a text COLLATE ci);
+ CREATE VIEW v AS SELECT a FROM ft;`), "postgres", nil, sqlschema.Options{Owners: rt.SQL()})
+	c.Assert(err, qt.IsNil)
+	opts := config.DefaultCompareOptions()
+	opts.Dialect = "postgres"
+	covered, err := pgobjects.Coverage(schemaext.Observed)
+	c.Assert(err, qt.IsNil)
+	ext, err := pgextension.CompleteCoverage(schemaext.Observed)
+	c.Assert(err, qt.IsNil)
+	covered, err = covered.Combine(ext)
+	c.Assert(err, qt.IsNil)
+	diff, err := schemadiff.CompareWithOptions(t.Context(), &desired, &catalog.Database{FeatureCoverage: covered}, opts, rt)
+	c.Assert(err, qt.IsNil)
+	sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), rt, diff, "postgres", planext.Options{Statements: planext.StatementStyleExact})
+	c.Assert(err, qt.IsNil)
+	for _, pair := range [][2]string{{"CREATE EXTENSION", "CREATE SERVER"}, {"CREATE FUNCTION", "CREATE EVENT TRIGGER"}, {"CREATE COLLATION", "CREATE TABLE"}, {"CREATE SERVER", "CREATE FOREIGN TABLE"}, {"CREATE SERVER", "CREATE USER MAPPING"}, {"CREATE FOREIGN TABLE", "CREATE VIEW"}} {
+		first, last := strings.Index(sql, pair[0]), strings.Index(sql, pair[1])
+		c.Assert(first >= 0 && first < last, qt.IsTrue, qt.Commentf("%s must precede %s in %s", pair[0], pair[1], sql))
+	}
+	c.Assert(sql, qt.Contains, "CREATE CAST")
+}
+
+func TestDatabaseObjectInvalid(t *testing.T) {
+	c := qt.New(t)
+	for _, stmt := range []string{"CREATE USER MAPPING FOR PUBLIC SERVER s OPTIONS(password 'redacted-value')", "CREATE CAST (x AS y) WITH INOUT; DELETE FROM t", "CREATE COLLATION ci (provider = wrong, locale = 'DE')", "CREATE EVENT TRIGGER t ON invalid EXECUTE FUNCTION f()", "CREATE FOREIGN TABLE t (a text DEFAULT 'bad') SERVER s"} {
+		_, err := pgobjects.ParseCreate(stmt)
+		c.Assert(err, qt.IsNotNil)
+		c.Assert(err.Error(), qt.Not(qt.Contains), "redacted-value")
+	}
+}
+
+func TestPostgresPreviewConfinesDeclarations(t *testing.T) {
+	c := qt.New(t)
+	p := pgobjects.NewPreview(catalog.ServerInfo{Dialect: "postgres"})
+	create := "CREATE FOREIGN TABLE logs(a text NOT NULL) SERVER files OPTIONS(filename '/dev/null')"
+	c.Assert(p.Rewrite(create, false), qt.Equals, `CREATE TABLE "logs" ("a" text NOT NULL)`)
+	db := &catalog.Database{Tables: []catalog.Table{{Name: "logs"}, {Name: "logs", Schema: "other"}}}
+	c.Assert(p.Restore(db), qt.IsNil)
+	c.Assert(db.Tables, qt.HasLen, 2)
+	for _, other := range []string{"CREATE SERVER bad FOREIGN DATA WRAPPER w; DROP TABLE logs", create + "; DROP TABLE logs", "CREATE EVENT TRIGGER broken", "IMPORT FOREIGN SCHEMA public FROM SERVER files INTO public"} {
+		c.Assert(p.Rewrite(other, true), qt.Equals, other)
+	}
+	c.Assert(p.Rewrite(create, true), qt.Equals, p.Rewrite(create, false))
+	c.Assert(p.Rewrite("CREATE EVENT TRIGGER e ON ddl_command_start EXECUTE FUNCTION f()", true), qt.Equals, "SELECT 1")
+	c.Assert(p.Rewrite("ALTER EVENT TRIGGER e DISABLE", true), qt.Equals, "SELECT 1")
+	c.Assert(p.Rewrite("DROP EVENT TRIGGER e", true), qt.Equals, "SELECT 1")
+	c.Assert(p.Restore(db), qt.IsNil)
+	c.Assert(db.Tables, qt.DeepEquals, []catalog.Table{{Name: "logs", Schema: "other"}})
+	objects, err := db.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	c.Assert(objects, qt.HasLen, 1)
+	c.Assert(p.Rewrite("DROP FOREIGN TABLE logs", true), qt.Equals, `DROP TABLE "logs"`)
+	empty := new(catalog.Database)
+	c.Assert(p.Restore(empty), qt.IsNil)
+	c.Assert(empty.FeatureObjects.IsZero(), qt.IsTrue)
+}

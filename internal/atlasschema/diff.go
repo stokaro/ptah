@@ -1037,9 +1037,12 @@ func diffResolvedStates(
 		diff:     diff,
 		desired:  to,
 		planOptions: planext.Options{
-			Capabilities:            capabilities,
-			ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
-			OnlineAlter:             opts.Policy.OnlineAlter,
+			Capabilities:         capabilities,
+			ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
+			OnlineAlter:          opts.Policy.OnlineAlter,
+			NotNullLockSafe:      opts.Policy.NotNullLockSafe,
+			MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+
 			ConcurrentIndexDropRefs: drops,
 			ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 				opts.Policy, diff, to, fromSide.database, dialect, capabilities,

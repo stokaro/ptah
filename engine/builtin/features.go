@@ -35,8 +35,10 @@ import (
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
+	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgpolicyprovider"
 	"ptah.run/internal/pgpublicationprovider"
+	"ptah.run/internal/pgsettings"
 )
 
 // This is built-in composition. Feature-specific shape and support decisions
@@ -190,6 +192,16 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 	case *pgdefaultprivilege.Desired:
 		if _, err := pgdefaultprivilege.DesiredObject(object.Ref, *value); err != nil {
 			return err
+		}
+	case *pgobjects.Definition:
+		if platform.NormalizeDialect(dialect) != platform.Postgres {
+			return fmt.Errorf("%w: PostgreSQL database object %q on target %q", ptaherr.ErrUnsupportedFeature, object.Ref, dialect)
+		}
+		if err := value.Validate(); err != nil {
+			return err
+		}
+		if object.Ref != value.Ref() {
+			return fmt.Errorf("%w: inconsistent PostgreSQL database object identity", schemaext.ErrInvalidValue)
 		}
 	case *pgpublication.DesiredPublication:
 		if !slices.Contains(pgpublicationprovider.Targets(), platform.NormalizeDialect(dialect)) {
@@ -377,7 +389,10 @@ func preparePostgresTableFacets(dialect string, projected schemaext.Facets) (sch
 		if err != nil {
 			return schemaext.Facets{}, err
 		}
-		rest = remaining
+		_, _, rest, err = pgsettings.Clause(remaining)
+		if err != nil {
+			return schemaext.Facets{}, err
+		}
 	}
 	if slices.Contains(pgpolicyprovider.Targets(), platform.NormalizeDialect(dialect)) {
 		if err := policyrender.ValidateTableFacets(projected); err != nil {

@@ -98,7 +98,7 @@ func (r *Reader) readOwnerPrivilegesForSchema(ctx context.Context, schemaName st
 		WHERE d.grantee = o.owner_oid
 		ORDER BY o.object_type, o.object_name, d.privilege_type`
 
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query owner privileges for schema %s: %w", schemaName, err)
 	}
@@ -113,7 +113,7 @@ func (r *Reader) readOwnerPrivilegesForSchema(ctx context.Context, schemaName st
 		}
 		// A grant on a schema lives in no schema of its own.
 		if grant.ObjectType != "SCHEMA" {
-			grant.Schema = r.outputSchema(schemaName)
+			grant.Schema = r.outputSchema(rows.schema)
 		}
 		grant.WithOption = grantable.Bool
 		grant.IsPartialRevoke = !grantable.Valid

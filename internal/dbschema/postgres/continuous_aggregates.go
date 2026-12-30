@@ -113,7 +113,7 @@ func (r *Reader) readContinuousAggregates(ctx context.Context, installed []strin
 		return nil, nil
 	}
 	var aggregates []readAggregate
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		schemaAggregates, err := r.readContinuousAggregatesForSchema(ctx, schemaName)
 		if err != nil {
 			return nil, err
@@ -126,7 +126,7 @@ func (r *Reader) readContinuousAggregates(ctx context.Context, installed []strin
 func (r *Reader) readContinuousAggregatesForSchema(ctx context.Context,
 	schemaName string,
 ) ([]readAggregate, error) {
-	rows, err := r.db.QueryContext(ctx, continuousAggregateQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, continuousAggregateQuery, schemaName)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func (r *Reader) readContinuousAggregatesForSchema(ctx context.Context,
 // readAggregateReads records on each of aggregates, all of the schema
 // schemaName, the other aggregates it reads.
 func (r *Reader) readAggregateReads(ctx context.Context, schemaName string, aggregates []readAggregate) error {
-	rows, err := r.db.QueryContext(ctx, aggregateReadsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, aggregateReadsQuery, schemaName)
 	if err != nil {
 		return err
 	}
@@ -169,7 +169,9 @@ func (r *Reader) readAggregateReads(ctx context.Context, schemaName string, aggr
 			return err
 		}
 		read.Schema = r.referencedSchema(read.Schema)
-		if at := slices.IndexFunc(aggregates, func(aggregate readAggregate) bool { return aggregate.name == reader }); at >= 0 {
+		if at := slices.IndexFunc(aggregates, func(aggregate readAggregate) bool {
+			return aggregate.schema == r.outputSchema(rows.schema) && aggregate.name == reader
+		}); at >= 0 {
 			aggregates[at].observed.Reads = append(aggregates[at].observed.Reads, read)
 		}
 	}

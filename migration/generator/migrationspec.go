@@ -227,9 +227,12 @@ func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
 		dropMode = ConcurrentIndexAll
 	}
 	return BidirectionalPlanPolicy{
-		Create: createMode, Drop: dropMode, OnlineAlter: policy.OnlineAlter, AllowTableRebuild: policy.AllowTableRebuild,
-		RecreateMovedTables: policy.RecreateMovedTables,
-		SkipCheckScan:       policy.SkipCheckScan, Statements: planstyle.Statements,
+		Create: createMode, Drop: dropMode, OnlineAlter: policy.OnlineAlter,
+		NotNullLockSafe:      policy.NotNullLockSafe,
+		MaterializedLockSafe: policy.MaterializedLockSafe,
+		AllowTableRebuild:    policy.AllowTableRebuild,
+		RecreateMovedTables:  policy.RecreateMovedTables,
+		SkipCheckScan:        policy.SkipCheckScan, Statements: planstyle.Statements,
 	}
 }
 

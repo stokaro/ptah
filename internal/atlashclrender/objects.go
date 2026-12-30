@@ -125,6 +125,13 @@ func (r *renderer) renderRoles() {
 		} else {
 			r.rawAttr(1, "inherit", "false")
 		}
+		if role.BypassRLS {
+			r.trueAttr(1, "bypass_rls")
+		}
+		if role.ConnectionLimit != nil {
+			r.rawAttr(1, "conn_limit", strconv.FormatInt(*role.ConnectionLimit, 10))
+		}
+		r.stringAttr(1, "valid_until", role.ValidUntil)
 		if role.Replication {
 			r.trueAttr(1, "replication")
 		}
