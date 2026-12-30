@@ -104,3 +104,32 @@ func TestSQLServerDeclarationIdentity_AliasOnCaseSensitiveCatalog(t *testing.T) 
 	c.Assert(diff.DefinedTypes[0].After.Name, qt.Equals, "amount")
 	c.Assert(diff.DefinedTypes[1].Before.Name, qt.Equals, "Amount")
 }
+
+func TestSQLServerDeclarationIdentity_TableTypeAlias(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	types := func(reference string) []schemaext.SQLServerType {
+		return []schemaext.SQLServerType{
+			{Schema: "dbo", Name: "Amount", Base: "INT"},
+			{Schema: "dbo", Name: "ids", Columns: []schemaext.TypeColumn{{Name: "v", Type: reference}}},
+		}
+	}
+	desired := &schemamodel.Database{DefinedTypes: types("dbo.amount")}
+	current := &catalog.Database{DefinedTypes: types("dbo.Amount")}
+	folded, err := schemadiff.CompareWithDatabase(c.Context(), caseInsensitiveDatabase, desired, current, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(folded.DefinedTypes, qt.HasLen, 0)
+
+	other := schemaext.SQLServerType{Schema: "dbo", Name: "amount", Base: "INT"}
+	desired.DefinedTypes = append(desired.DefinedTypes, other)
+	current.DefinedTypes = append(current.DefinedTypes, other)
+	diff, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.DefinedTypes, qt.HasLen, 1)
+	c.Assert(diff.DefinedTypes[0].Before.Columns[0].Type, qt.Equals, "dbo.Amount")
+	c.Assert(diff.DefinedTypes[0].After.Columns[0].Type, qt.Equals, "dbo.amount")
+	desired.DefinedTypes[1].Columns[0].Type = "[dbo].[Amount]"
+	match, err := schemadiff.CompareWithDatabase(c.Context(), caseSensitiveDatabase, desired, current, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(match.DefinedTypes, qt.HasLen, 0)
+}

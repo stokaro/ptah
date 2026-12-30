@@ -4,6 +4,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tableref"
 )
 
 // appendSQLServerIdentifiers asks the catalog about names that may occur
@@ -29,6 +30,9 @@ func appendSQLServerIdentifiers(names []string, desired *schemamodel.Database, d
 			names = append(names, typ.PrimaryKey...)
 			for _, column := range typ.Columns {
 				names = append(names, column.Name)
+				if ref, ok := tableref.Parse(column.Type); ok && ref.Qualified {
+					names = append(names, ref.Schema, ref.Name)
+				}
 			}
 		}
 	}

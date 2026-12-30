@@ -102,7 +102,23 @@ func Declarations(definitions []schemaext.SQLServerType) []ast.Node {
 	}
 	return result
 }
-func same(a, b schemaext.SQLServerType, semantics identifier.Semantics) bool {
+
+// Scalar SQL keywords can vary in case. A reference to an alias follows
+// the database collation, even inside a table type.
+func sameColumnType(left, right string, semantics identifier.Semantics, held map[string]schemaext.SQLServerType) bool {
+	a, aOK := tableref.Parse(left)
+	b, bOK := tableref.Parse(right)
+	if aOK && bOK {
+		x := sqlservername.Identity(semantics, a.Schema, a.Name)
+		y := sqlservername.Identity(semantics, b.Schema, b.Name)
+		if a.Qualified || b.Qualified || held[x].Name != "" || held[y].Name != "" {
+			return x == y
+		}
+	}
+	return strings.EqualFold(strings.Join(strings.Fields(left), ""), strings.Join(strings.Fields(right), ""))
+}
+
+func same(a, b schemaext.SQLServerType, semantics identifier.Semantics, held map[string]schemaext.SQLServerType) bool {
 	// The scalar type spelling is case-insensitive. Table type column names
 	// and their primary key positions compare under the catalog collation.
 	sameName := func(x, y string) bool { return semantics.ColumnIdentityKey(x) == semantics.ColumnIdentityKey(y) }
@@ -114,6 +130,10 @@ func same(a, b schemaext.SQLServerType, semantics identifier.Semantics) bool {
 	a.PrimaryKey = b.PrimaryKey
 	a.Columns = slices.Clone(a.Columns)
 	for j := range a.Columns {
+		if !sameColumnType(a.Columns[j].Type, b.Columns[j].Type, semantics, held) {
+			return false
+		}
+		a.Columns[j].Type = b.Columns[j].Type
 		a.Columns[j].Name = b.Columns[j].Name
 	}
 	left, err := Statement(a)
@@ -158,7 +178,7 @@ func Changes(desired []schemaext.SQLServerType, current *catalog.Database, seman
 		}
 		before, ok := held[name]
 		if ok {
-			if same(before, d, semantics) {
+			if same(before, d, semantics, held) {
 				continue
 			}
 			if err := blocked(before, current, semantics); err != nil {
