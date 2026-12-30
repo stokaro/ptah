@@ -4770,6 +4770,11 @@ event trigger. Creating an event trigger requires a superuser. PostgreSQL
 records the collation version from its provider. Ptah refuses an explicit
 version in a collation declaration.
 
+When selecting schemas, include the types on both sides of each cast and
+its conversion function. Built-in types and functions are always in scope.
+PostgreSQL creates the cast from a range to its multirange when it creates
+the range. Ptah leaves that cast to PostgreSQL.
+
 A change to server options uses `ALTER SERVER` with an `OPTIONS` list, keeping
 the foreign tables and user mappings in place. Changing the wrapper of an
 existing server requires a separate migration. Ptah replaces other changed

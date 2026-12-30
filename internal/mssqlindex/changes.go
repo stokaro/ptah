@@ -64,8 +64,8 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 }
 
 func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
-	catalogs := make(map[string]schemaext.FullTextCatalog)
-	seen := make(map[string]bool)
+	catalogs := make(map[string]schemaext.FullTextCatalog, len(current))
+	seen := make(map[string]bool, len(desired))
 	for _, entry := range current {
 		catalogs[entry.Name] = entry
 	}
@@ -92,8 +92,8 @@ func compareFullTextIndexes(
 	c *difftypes.FullTextChanges, desired *schemamodel.Database,
 	current []schemaext.FullTextIndex, catalogs map[string]schemaext.FullTextCatalog,
 ) error {
-	held := make(map[string]schemaext.FullTextIndex)
-	seen := make(map[string]bool)
+	held := make(map[string]schemaext.FullTextIndex, len(current))
+	seen := make(map[string]bool, len(desired.FullTextIndexes))
 	for _, i := range current {
 		held[tableKey(i.Schema, i.Table)] = i
 	}

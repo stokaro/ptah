@@ -61,10 +61,19 @@ WITH scope AS (
    'function',CASE WHEN p.oid IS NOT NULL THEN format('%I.%I',n.nspname,p.proname) END)
  FROM pg_catalog.pg_cast c LEFT JOIN pg_catalog.pg_proc p ON p.oid=c.castfunc
  LEFT JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
- WHERE c.oid>=16384 AND (p.oid IS NULL OR p.pronamespace IN (SELECT oid FROM scope))
+ WHERE c.oid>=16384
+ AND (p.oid IS NULL OR p.pronamespace='pg_catalog'::regnamespace OR p.pronamespace IN (SELECT oid FROM scope))
+ AND NOT EXISTS (
+   SELECT FROM pg_catalog.pg_type t
+   WHERE t.oid IN (c.castsource,c.casttarget)
+    AND t.typnamespace<>'pg_catalog'::regnamespace AND t.typnamespace NOT IN (SELECT oid FROM scope))
+ -- A range owns the cast to its multirange. Older catalogs lack rngmultitypid.
+ AND NOT EXISTS (
+   SELECT FROM pg_catalog.pg_range r
+   WHERE r.rngtypid=c.castsource AND (to_jsonb(r)->>'rngmultitypid')::oid=c.casttarget)
 )
 SELECT value::text FROM objects o WHERE NOT EXISTS(
- SELECT FROM pg_catalog.pg_depend x WHERE x.classid=o.classid AND x.objid=o.oid AND x.deptype='e')
+ SELECT FROM pg_catalog.pg_depend x WHERE x.classid=o.classid AND x.objid=o.oid AND x.deptype IN ('e','i'))
 ORDER BY value->>'class',value->>'schema',value->>'name',value->>'server'`
 
 func (r *Reader) readDatabaseObjects(ctx context.Context, db *catalog.Database) error {
