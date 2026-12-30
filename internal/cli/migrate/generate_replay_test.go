@@ -12,10 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/cli/migrate"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/migratesum"
@@ -181,7 +182,7 @@ func TestMigrateGenerateReplayConnectTimeoutStartsAfterDirectoryLock(t *testing.
 		releaseLock := make(chan struct{})
 		lockResult := make(chan error, 1)
 		go func() {
-			lockResult <- atlasmigrate.WithMigrationDirectoryLock(
+			lockResult <- migrationwrite.WithMigrationDirectoryLock(
 				t.Context(),
 				migrationsDir,
 				0,

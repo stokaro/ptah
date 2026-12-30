@@ -6,19 +6,20 @@ import (
 	"strings"
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
 
-func defaultMigrateDiffFormat() atlasmigrate.FileFormat {
-	return atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")}
+func defaultMigrateDiffFormat() migrationwrite.FileFormat {
+	return migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")}
 }
 
 func concurrentIndexNode(name, table, column string) *ast.IndexNode {
@@ -37,7 +38,7 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 			ast.NewCreateTable("users").AddColumn(ast.NewColumn("id", "SERIAL").SetPrimary()),
 		}
 
-		contents, err := atlasmigrate.BuildMigrationFileContents(
+		contents, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -53,7 +54,7 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		nodes := []ast.Node{concurrentIndexNode("idx_users_email", "users", "email")}
 
-		contents, err := atlasmigrate.BuildMigrationFileContents(
+		contents, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -72,7 +73,7 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 			concurrentIndexNode("idx_users_email", "users", "email"),
 		}
 
-		contents, err := atlasmigrate.BuildMigrationFileContents(
+		contents, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -97,7 +98,7 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 			concurrentIndexNode("idx_users_email", "users", "email"),
 		}
 
-		contents, err := atlasmigrate.BuildMigrationFileContents(
+		contents, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -116,7 +117,7 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 			&ast.IndexNode{Name: "idx_users_email", Table: "users", Columns: []string{"email"}},
 		}
 
-		contents, err := atlasmigrate.BuildMigrationFileContents(
+		contents, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.MySQL, capability.ForDialect(platform.MySQL), defaultMigrateDiffFormat(), nodes)
 
@@ -134,11 +135,11 @@ func TestBuildMigrationFileContents_HappyPath(t *testing.T) {
 			}
 		}
 
-		first, err := atlasmigrate.BuildMigrationFileContents(
+		first, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), buildNodes())
 		c.Assert(err, qt.IsNil)
-		second, err := atlasmigrate.BuildMigrationFileContents(
+		second, err := migrationwrite.BuildMigrationFileContents(
 			t.Context(), selectedRuntime(c),
 			platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), buildNodes())
 		c.Assert(err, qt.IsNil)
@@ -165,7 +166,7 @@ func TestBuildMigrationFileContents_LeadsWithTheEnumValueAddition(t *testing.T) 
 		ast.NewAlterType("enum_status").AddOperation(ast.NewAddEnumValueOperation("archived")),
 	}
 
-	contents, err := atlasmigrate.BuildMigrationFileContents(
+	contents, err := migrationwrite.BuildMigrationFileContents(
 		t.Context(), selectedRuntime(c),
 		platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -191,7 +192,7 @@ func TestBuildMigrationFileContents_TxModeRoundTrip(t *testing.T) {
 		ast.NewCreateTable("orders").AddColumn(ast.NewColumn("id", "SERIAL").SetPrimary()),
 		concurrentIndexNode("idx_users_email", "users", "email"),
 	}
-	contents, err := atlasmigrate.BuildMigrationFileContents(
+	contents, err := migrationwrite.BuildMigrationFileContents(
 		t.Context(), selectedRuntime(c),
 		platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 	c.Assert(err, qt.IsNil)
@@ -238,7 +239,7 @@ func TestBuildMigrationFileContents_ValidationFollowsInItsOwnFile(t *testing.T) 
 		concurrentIndexNode("idx_users_email", "users", "email"),
 	}
 
-	contents, err := atlasmigrate.BuildMigrationFileContents(
+	contents, err := migrationwrite.BuildMigrationFileContents(
 		t.Context(), selectedRuntime(c),
 		platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 
@@ -270,7 +271,7 @@ func TestBuildMigrationFileContents_RefusesAValidationBesideItsAddition(t *testi
 		pair,
 	}
 
-	_, err := atlasmigrate.BuildMigrationFileContents(
+	_, err := migrationwrite.BuildMigrationFileContents(
 		t.Context(), selectedRuntime(c),
 		platform.Postgres, capability.ForDialect(platform.Postgres), defaultMigrateDiffFormat(), nodes)
 

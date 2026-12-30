@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
@@ -166,7 +167,7 @@ func prepareCheckpoint(
 
 func authorizeCheckpointEdit(
 	c *qt.C,
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	fixture editedCheckpointFixture,
 	authorized fs.FS,
 	paths []string,
@@ -201,9 +202,9 @@ func writeRootedFile(c *qt.C, dir, name string, contents []byte) {
 	c.Assert(root.Close(), qt.IsNil)
 }
 
-func openEditedCheckpointWriter(c *qt.C, dir string) *atlasmigrate.MigrationWriter {
+func openEditedCheckpointWriter(c *qt.C, dir string) *migrationwrite.MigrationWriter {
 	c.Helper()
-	writer, err := atlasmigrate.OpenMigrationWriter(nil, dir)
+	writer, err := migrationwrite.OpenMigrationWriter(nil, dir)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(writer.Close(), qt.IsNil) })
 	return writer

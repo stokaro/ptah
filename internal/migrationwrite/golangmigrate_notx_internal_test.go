@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: the rule is enforced before publication by an
 // unexported validator, and the property under test — that nothing is written
@@ -110,7 +110,7 @@ func TestGolangMigrateWritesEachNoTransactionStatementAsAMigration(t *testing.T)
 		},
 	}
 
-	split, err := splitNoTransactionStatements(contents, "postgres", FileFormat{Template: "{{ sql . }}"})
+	split, err := SplitNoTransactionStatements(contents, "postgres", FileFormat{Template: "{{ sql . }}"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(split, qt.HasLen, 3)

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: recovery of an interrupted publication is reached
 // through no exported callback, so the interrupted state has to be built with
@@ -81,7 +81,7 @@ func TestRecoverPendingPublication_RollsBackInTheRetainedDirectory(t *testing.T)
 	stagedName := batch.stagedNames[0]
 	replaceBoundDirectory(c, dir, retained, decoy)
 
-	c.Assert(recoverPendingPublication(writer), qt.IsNil)
+	c.Assert(RecoverBoundPublication(writer), qt.IsNil)
 
 	// The retained directory is the one that was rolled back.
 	c.Assert(entryExists(filepath.Join(retained, publishedName)), qt.IsFalse)
@@ -111,7 +111,7 @@ func TestRecoverPendingPublication_CleansUpInTheRetainedDirectory(t *testing.T) 
 	c.Assert(err, qt.IsNil)
 	replaceBoundDirectory(c, dir, retained, decoy)
 
-	c.Assert(recoverPendingPublication(writer), qt.IsNil)
+	c.Assert(RecoverBoundPublication(writer), qt.IsNil)
 
 	c.Assert(entryExists(filepath.Join(retained, stagedName)), qt.IsFalse)
 	c.Assert(entryExists(filepath.Join(decoy, stagedName)), qt.IsTrue)

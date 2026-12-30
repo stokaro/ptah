@@ -1,6 +1,6 @@
-package atlasmigrate
+package migrationwrite
 
-// White-box testing required: composeMigrationArtifacts is the unexported step
+// White-box testing required: ComposeMigrationArtifacts is the unexported step
 // between planning and staging, and the property under test — that every name
 // it composes is one atlas.sum covers and the loader accepts — cannot be stated
 // through GenerateDiff without a dev database per layout.
@@ -19,7 +19,7 @@ import (
 
 // TestComposeMigrationArtifactsAreCoveredAndLoadable states, over every layout
 // at once, the agreement the write path depends on: a file
-// [composeMigrationArtifacts] names must be a file
+// [ComposeMigrationArtifacts] names must be a file
 // [atlasmigrateimport.SumFileNames] covers for that layout, and the directory
 // it produces must be one [atlasmigrateimport.LoadFS] reads back.
 //
@@ -55,7 +55,7 @@ func TestComposeMigrationArtifactsAreCoveredAndLoadable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
+			artifacts, err := ComposeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               "CREATE TABLE widgets (id INTEGER);",
 				DownSQL:           "DROP TABLE widgets;",
 				Statements:        sqlStatements("CREATE TABLE widgets (id INTEGER)"),
@@ -110,7 +110,7 @@ func TestComposeMigrationArtifactsCarriesTheRollbackHalf(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
+			artifacts, err := ComposeMigrationArtifacts(tt.format, "addcol", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               "CREATE TABLE widgets (id INTEGER);",
 				DownSQL:           "DROP TABLE widgets;",
 				Statements:        sqlStatements("CREATE TABLE widgets (id INTEGER)"),
@@ -157,7 +157,7 @@ func TestComposeMigrationArtifacts_GooseRepresentsWholeFileNoTransaction(t *test
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(
+			artifacts, err := ComposeMigrationArtifacts(
 				atlasmigrateimport.FormatGoose,
 				"widgets",
 				[]string{"20240102030405"},
@@ -214,7 +214,7 @@ func TestComposeMigrationArtifacts_DBMateMarksEachDirectionIndependently(t *test
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(
+			artifacts, err := ComposeMigrationArtifacts(
 				atlasmigrateimport.FormatDBMate,
 				"widgets",
 				[]string{"20240102030405"},
@@ -262,7 +262,7 @@ func TestComposeMigrationArtifacts_LiquibaseMarksTheChangeset(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(
+			artifacts, err := ComposeMigrationArtifacts(
 				atlasmigrateimport.FormatLiquibase,
 				"widgets",
 				[]string{"20240102030405"},
@@ -325,7 +325,7 @@ func TestComposeMigrationArtifacts_FlywayWritesAScriptConfigSidecar(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			artifacts, err := composeMigrationArtifacts(
+			artifacts, err := ComposeMigrationArtifacts(
 				atlasmigrateimport.FormatFlyway,
 				"widgets",
 				[]string{"20240102030405"},
@@ -351,7 +351,7 @@ func TestComposeMigrationArtifacts_FlywayWritesAScriptConfigSidecar(t *testing.T
 func TestComposeMigrationArtifacts_FlywaySidecarCarriesTheDocumentedSetting(t *testing.T) {
 	c := qt.New(t)
 
-	artifacts, err := composeMigrationArtifacts(
+	artifacts, err := ComposeMigrationArtifacts(
 		atlasmigrateimport.FormatFlyway,
 		"widgets",
 		[]string{"20240102030405"},
@@ -399,7 +399,7 @@ func TestFlywaySidecarStaysOutOfTheIntegritySet(t *testing.T) {
 func TestComposeMigrationArtifactsKeepsTheAtlasLayoutUnchanged(t *testing.T) {
 	c := qt.New(t)
 
-	artifacts, err := composeMigrationArtifacts(
+	artifacts, err := ComposeMigrationArtifacts(
 		atlasmigrateimport.FormatAtlas,
 		"add col",
 		[]string{"20240102030405", "20240102030406"},
@@ -432,7 +432,7 @@ func TestComposeMigrationArtifactsKeepsTheAtlasLayoutUnchanged(t *testing.T) {
 func TestComposeMigrationArtifacts_LiquibaseRollbackIsOneLiquibaseReads(t *testing.T) {
 	c := qt.New(t)
 
-	artifacts, err := composeMigrationArtifacts(
+	artifacts, err := ComposeMigrationArtifacts(
 		atlasmigrateimport.FormatLiquibase,
 		"widgets",
 		[]string{"20240102030405"},
@@ -475,7 +475,7 @@ func TestComposeMigrationArtifacts_LiquibaseEndsANoteWithoutASemicolon(t *testin
 	c := qt.New(t)
 	note := "-- NOTE: RLS policies were removed from table site_media_settings - verify if RLS should be disabled"
 
-	artifacts, err := composeMigrationArtifacts(
+	artifacts, err := ComposeMigrationArtifacts(
 		atlasmigrateimport.FormatLiquibase,
 		"removed",
 		[]string{"20240102030405"},
@@ -522,7 +522,7 @@ func TestComposeMigrationArtifacts_EveryLayoutCarriesTheRoundingCheck(t *testing
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			artifacts, err := composeMigrationArtifacts(tt.format, "round", []string{"20240102030405"}, []MigrationFileContent{{
+			artifacts, err := ComposeMigrationArtifacts(tt.format, "round", []string{"20240102030405"}, []MigrationFileContent{{
 				SQL:               check + "\nALTER TABLE t ALTER COLUMN n TYPE numeric(8,1);",
 				Checks:            check,
 				DownSQL:           "ALTER TABLE t ALTER COLUMN n TYPE numeric(8,3);",

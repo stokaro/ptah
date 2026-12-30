@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 
 	"ptah.run/catalog"
@@ -21,7 +23,6 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/checkscan"
 	"ptah.run/internal/cli/internal/cmdflags"
@@ -400,8 +401,8 @@ func recoverAndCaptureGeneratePriorMigrations(
 	policy migrationintegrity.Policy,
 ) (fs.FS, error) {
 	var priorSnapshot fs.FS
-	err := atlasmigrate.WithMigrationDirectoryLock(ctx, migrationsDir, 0, func(context.Context) error {
-		if err := atlasmigrate.RecoverPendingPublicationLocked(migrationsDir); err != nil {
+	err := migrationwrite.WithMigrationDirectoryLock(ctx, migrationsDir, 0, func(context.Context) error {
+		if err := migrationwrite.RecoverPendingPublicationLocked(migrationsDir); err != nil {
 			return fmt.Errorf("recover migration publication before shadow verification: %w", err)
 		}
 		captured, captureErr := captureAndAuthorizeGeneratePriorMigrations(
@@ -529,12 +530,12 @@ func planGeneratedMigrationByReplay(
 func withReplayedPlan(cmd *cobra.Command, opts generateReplayOptions,
 	visit func(context.Context, *dbschema.DatabaseConnection, devclean.Baseline, fs.FS) error,
 ) error {
-	return atlasmigrate.WithMigrationDirectoryLock(
+	return migrationwrite.WithMigrationDirectoryLock(
 		cmd.Context(),
 		opts.migrationsDir,
 		0,
 		func(lockedCtx context.Context) error {
-			if err := atlasmigrate.RecoverPendingPublicationLocked(opts.migrationsDir); err != nil {
+			if err := migrationwrite.RecoverPendingPublicationLocked(opts.migrationsDir); err != nil {
 				return fmt.Errorf("recover migration publication before replay: %w", err)
 			}
 			priorMigrations, err := captureAndAuthorizeGeneratePriorMigrations(
@@ -803,7 +804,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 
 	// Early qualifier syntax validation; the generator re-validates the
 	// single-schema scope and dialect support once the dialect is known.
-	if _, err := atlasmigrate.ParseQualifier(qualifierValue); err != nil {
+	if _, err := migrationwrite.ParseQualifier(qualifierValue); err != nil {
 		return err
 	}
 	if err := validateGenerateMode(cmd, projectCfg, devURL, dbURL); err != nil {

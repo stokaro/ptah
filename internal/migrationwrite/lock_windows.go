@@ -1,6 +1,6 @@
 //go:build windows
 
-package atlasmigrate
+package migrationwrite
 
 import (
 	"errors"
@@ -45,7 +45,7 @@ func unlockFile(file *os.File) error {
 
 // lockFileInUse reports an open of the lock file that another handle refused.
 // Removing a file opens it without sharing it, so an open in the instant a
-// release removes the lock file fails with ERROR_SHARING_VIOLATION; the lock
+// Release removes the lock file fails with ERROR_SHARING_VIOLATION; the lock
 // is held then as surely as when LockFileEx refuses it, and the caller waits
 // for it the same way.
 func lockFileInUse(err error) bool {
@@ -59,12 +59,12 @@ func lockFileInUse(err error) bool {
 // another process is opening it leaves that process this answer. Without it
 // the waiting run failed with `Access is denied` instead of taking the lock a
 // moment later. The same answer also means a directory the process may not
-// write, so [acquireDirLock] waits it out only briefly.
+// write, so [AcquireDirLock] waits it out only briefly.
 func lockFileClosing(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED)
 }
 
-// The lock file is removed on release; see (*dirLock).release for the order.
+// The lock file is removed on release; see (*DirectoryLock).release for the order.
 func removeLockFileBeforeUnlock(string) {}
 
 func removeLockFileAfterClose(path string) { _ = os.Remove(path) }

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
@@ -19,7 +21,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/migration/planner"
 )
 
@@ -34,7 +35,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexForPopulatedPostgresTable(t 
 		100,
 		"add_user_email_index",
 		DiffPolicy{},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -76,7 +77,7 @@ func TestPlanGeneratedMigrationSpecs_ReverseOnlyNoTransactionMarksPair(t *testin
 		100,
 		"remove_retired_status",
 		DiffPolicy{},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -101,7 +102,7 @@ func TestPlanGeneratedMigrationSpecs_YugabyteConcurrentCreateUsesBlockingRollbac
 		100,
 		"add_user_email_index",
 		DiffPolicy{},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -144,7 +145,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexRequiresPopulatedCapablePost
 			c := qt.New(t)
 
 			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
-				indexOnlyDiff(), indexOnlyGeneratedSchema(), tt.dbSchema, tt.info, 100, "add_index", DiffPolicy{}, atlasmigrate.Qualifier{})
+				indexOnlyDiff(), indexOnlyGeneratedSchema(), tt.dbSchema, tt.info, 100, "add_index", DiffPolicy{}, migrationwrite.Qualifier{})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(specs, qt.HasLen, 1)
@@ -181,7 +182,7 @@ func TestPlanGeneratedMigrationSpecs_SplitsTransactionalAndConcurrentIndex(t *te
 		100,
 		"add_posts_and_user_index",
 		DiffPolicy{},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -225,7 +226,7 @@ func TestPlanGeneratedMigrationSpecs_SplitsPopulatedAndEmptyTableIndexes(t *test
 	}}
 
 	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
-		diff, desired, dbSchema, postgresInfo(capability.Postgres16()), 100, "add_indexes", DiffPolicy{}, atlasmigrate.Qualifier{})
+		diff, desired, dbSchema, postgresInfo(capability.Postgres16()), 100, "add_indexes", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(specs, qt.HasLen, 2)
@@ -274,7 +275,7 @@ func TestPlanGeneratedMigrationSpecs_LeadsWithTheEnumValueAddition(t *testing.T)
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "users")
 
 	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
-		diff, desired, &catalog.Database{}, postgresInfo(capability.Postgres16()), 100, "mixed", DiffPolicy{}, atlasmigrate.Qualifier{})
+		diff, desired, &catalog.Database{}, postgresInfo(capability.Postgres16()), 100, "mixed", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(specs, qt.HasLen, 2)
@@ -296,7 +297,7 @@ func TestPublishPlannedMigration_WritesAllPairs(t *testing.T) {
 
 	var files *MigrationFiles
 	var publishErr error
-	err := atlasmigrate.WithMigrationDirectoryLock(t.Context(), dir, 0, func(context.Context) error {
+	err := migrationwrite.WithMigrationDirectoryLock(t.Context(), dir, 0, func(context.Context) error {
 		writer, bindErr := bindMigrationOutputDir(nil, dir)
 		c.Assert(bindErr, qt.IsNil)
 		defer func() { _ = writer.Close() }()
@@ -364,7 +365,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropPolicy(t *testing.T) {
 				100,
 				"drop_user_email_index",
 				tt.policy,
-				atlasmigrate.Qualifier{},
+				migrationwrite.Qualifier{},
 			)
 
 			c.Assert(err, qt.IsNil)
@@ -387,7 +388,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropRequiresCapability(t *te
 		100,
 		"drop_user_email_index",
 		DiffPolicy{ConcurrentIndexDrop: true},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.ErrorMatches, `DROP INDEX CONCURRENTLY requested by diff\.concurrent_index\.drop cannot be generated for dialect "postgres": target capability drop_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index_drop`)
@@ -424,7 +425,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropSplitsFromTransactional(
 		100,
 		"add_posts_drop_index",
 		DiffPolicy{ConcurrentIndexDrop: true},
-		atlasmigrate.Qualifier{},
+		migrationwrite.Qualifier{},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -505,7 +506,7 @@ func TestConcurrentIndexDisabledOverridesHeuristicAndDeclaration(t *testing.T) {
 			preview, err := policy.PreviewOptions(indexOnlyDiff(), desired, current, info)
 			c.Assert(err, qt.IsNil)
 			c.Assert(preview.ConcurrentIndexRefs, qt.HasLen, 0)
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()), indexOnlyDiff(), desired, current, info, 100, "add_user_email_index", policy, atlasmigrate.Qualifier{})
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()), indexOnlyDiff(), desired, current, info, 100, "add_user_email_index", policy, migrationwrite.Qualifier{})
 			c.Assert(err, qt.IsNil)
 			c.Assert(specs, qt.HasLen, 1)
 			c.Assert(specs[0].NoTransaction, qt.IsFalse)
@@ -545,7 +546,7 @@ func TestPreviewMatchesGeneratedIndexAndOnlineAlterPolicies(t *testing.T) {
 			sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), runtime, test.diff, test.info.Dialect, options)
 			c.Assert(err, qt.IsNil)
 			c.Assert(sql, qt.Contains, test.want)
-			specs, _, err := planGeneratedMigrationSpecs(t.Context(), runtime, test.diff, desired, test.current, test.info, 100, "modify_users", test.policy, atlasmigrate.Qualifier{})
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), runtime, test.diff, desired, test.current, test.info, 100, "modify_users", test.policy, migrationwrite.Qualifier{})
 			c.Assert(err, qt.IsNil)
 			c.Assert(specs, qt.HasLen, 1)
 			c.Assert(specs[0].UpSQL, qt.Contains, strings.TrimSpace(sql))

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 	"golang.org/x/sys/windows"
-
-	"ptah.run/internal/atlasmigrate"
 )
 
 // holdUnshared opens the migration directory's lock file the way removing it
@@ -35,7 +35,7 @@ func TestWithMigrationDirectoryLock_TreatsAnUnsharedLockFileAsHeld(t *testing.T)
 	handle := holdUnshared(c, dir)
 	t.Cleanup(func() { _ = windows.CloseHandle(handle) })
 
-	err := atlasmigrate.WithMigrationDirectoryLock(t.Context(), dir, -1, func(context.Context) error { return nil })
+	err := migrationwrite.WithMigrationDirectoryLock(t.Context(), dir, -1, func(context.Context) error { return nil })
 
 	c.Assert(err, qt.ErrorMatches, "migration directory lock is held by another process: .*")
 }
@@ -52,7 +52,7 @@ func TestWithMigrationDirectoryLock_WaitsOutAnUnsharedLockFile(t *testing.T) {
 	}()
 	ran := false
 
-	err := atlasmigrate.WithMigrationDirectoryLock(t.Context(), dir, 10*time.Second, func(context.Context) error {
+	err := migrationwrite.WithMigrationDirectoryLock(t.Context(), dir, 10*time.Second, func(context.Context) error {
 		ran = true
 		return nil
 	})
@@ -101,7 +101,7 @@ func TestWithMigrationDirectoryLock_WaitsOutALockFilePendingRemoval(t *testing.T
 	}()
 	ran := false
 
-	err := atlasmigrate.WithMigrationDirectoryLock(t.Context(), dir, 10*time.Second, func(context.Context) error {
+	err := migrationwrite.WithMigrationDirectoryLock(t.Context(), dir, 10*time.Second, func(context.Context) error {
 		ran = true
 		return nil
 	})
@@ -130,7 +130,7 @@ func TestWithMigrationDirectoryLock_ReportsARefusalThatOutlastsTheGrace(t *testi
 			handle := holdRemoved(c, dir)
 			t.Cleanup(func() { _ = windows.CloseHandle(handle) })
 
-			err := atlasmigrate.WithMigrationDirectoryLock(t.Context(), dir, test.timeout, func(context.Context) error { return nil })
+			err := migrationwrite.WithMigrationDirectoryLock(t.Context(), dir, test.timeout, func(context.Context) error { return nil })
 
 			c.Assert(err, qt.ErrorIs, windows.ERROR_ACCESS_DENIED)
 			c.Assert(err, qt.ErrorMatches, "open migration directory lock: .*")

@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 // those steps takes the write somewhere the verification never looked.
 //
 // The methods are deliberately thin: this type is the boundary, not a second
-// filesystem abstraction. Everything behind it is the same migrationWriterDir
+// filesystem abstraction. Everything behind it is the same WriterDir
 // the `migrate diff` publication already runs through, so both writers share one
 // answer to "which filesystem object is this transaction committing to".
 //
@@ -32,7 +32,7 @@ import (
 // the operator's own choice of destination. The binding still happens; it is
 // simply not confined to a project root.
 type MigrationWriter struct {
-	dir *migrationWriterDir
+	dir *WriterDir
 }
 
 // OpenMigrationWriter binds dir and its parent without creating dir. A missing
@@ -56,7 +56,7 @@ func OpenMigrationWriter(
 // EnsureMigrationParent creates dir's parent, and every level missing above it,
 // through root when one is supplied.
 func EnsureMigrationParent(root *pathguard.OpenedDirectory, dir string) error {
-	return ensureMigrationDirParent(root, dir)
+	return EnsureMigrationDirParent(root, dir)
 }
 
 // Close releases the directory and parent handles.

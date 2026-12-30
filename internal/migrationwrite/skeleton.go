@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"errors"
@@ -39,7 +39,7 @@ func WriteSkeletonMigration(
 	format atlasmigrateimport.Format,
 	name string,
 ) ([]string, error) {
-	w, err := createMigrationWriterDir(root, dir)
+	w, err := CreateMigrationWriterDir(root, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ var afterSkeletonDirBound func()
 //
 // fs.ErrExist is returned unwrapped so the caller can tell "this second is
 // taken" from a real failure and retry the whole set at the next second.
-func createSkeletonFiles(w *migrationWriterDir, files []atlasmigrateimport.SkeletonFile) ([]string, error) {
+func createSkeletonFiles(w *WriterDir, files []atlasmigrateimport.SkeletonFile) ([]string, error) {
 	written := make([]string, 0, len(files))
 	for _, file := range files {
 		if err := writeExclusiveRootedFile(w.dir, file.Name, file.Content); err != nil {
@@ -127,7 +127,7 @@ func writeExclusiveRootedFile(d *pathguard.OpenedDirectory, name, content string
 // rehashSkeletonDir rewrites atlas.sum over the covered set of the layout just
 // written into, reading that set through the same handle the files were written
 // through.
-func rehashSkeletonDir(w *migrationWriterDir, format atlasmigrateimport.Format) error {
+func rehashSkeletonDir(w *WriterDir, format atlasmigrateimport.Format) error {
 	fsys, err := w.FS()
 	if err != nil {
 		return err

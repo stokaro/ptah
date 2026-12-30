@@ -6,10 +6,11 @@ import (
 	"io"
 	"io/fs"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/atlasargs"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -46,7 +47,7 @@ func newAtlasMigrateNewCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if !atlasmigrate.ReadsNativeAtlasDir(source.format) {
+		if !migrationwrite.ReadsNativeAtlasDir(source.format) {
 			if err := dbcli.ReportIgnoredAtlasConstructs(cmd.Context(), cmd.ErrOrStderr(), source.project.Config); err != nil {
 				return err
 			}
@@ -219,7 +220,7 @@ func runAtlasMigrateNewConverted(cmd *cobra.Command, verb atlasVerb, source atla
 	if err := verifyAtlasWriteDirCoveredChecksum(cmd, source); err != nil {
 		return err
 	}
-	_, err = atlasmigrate.WriteSkeletonMigration(
+	_, err = migrationwrite.WriteSkeletonMigration(
 		migrateDiffWriterRoot(source.project, source.writeDir),
 		source.writeDir.Path,
 		source.format,

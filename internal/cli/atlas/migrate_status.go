@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -272,7 +274,7 @@ func runAtlasMigrateStatus(
 		AppliedRevisions: result.AppliedRevisions,
 		RevisionVersions: tokens.revisionVersions(),
 		Repeatables:      readsRepeatables,
-		StringOrder:      atlasmigrate.ReadsNativeAtlasDir(format),
+		StringOrder:      migrationwrite.ReadsNativeAtlasDir(format),
 	}
 	if formatOutput {
 		if err := atlasreport.WriteMigrateStatusFormat(cmd.OutOrStdout(), opts.format, reportOpts); err != nil {

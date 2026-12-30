@@ -11,10 +11,11 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/safety"
@@ -178,8 +179,8 @@ const noTransactionDirectiveLine = "-- +ptah " + migrationfile.DirectiveNoTransa
 func renderMigrationArtifacts(
 	outputDir, reportFormat string,
 	specs []generatedMigrationSpec,
-) ([]atlasmigrate.PublicationArtifact, []MigrationFilePair, error) {
-	artifacts := make([]atlasmigrate.PublicationArtifact, 0, len(specs)*3)
+) ([]migrationwrite.PublicationArtifact, []MigrationFilePair, error) {
+	artifacts := make([]migrationwrite.PublicationArtifact, 0, len(specs)*3)
 	pairs := make([]MigrationFilePair, 0, len(specs))
 	for _, spec := range specs {
 		up, down := spec.files()
@@ -200,7 +201,7 @@ func renderMigrationArtifacts(
 				return nil, nil, fmt.Errorf("error creating safety report: %w", err)
 			}
 			pair.ReportFile = filepath.Join(outputDir, reportName)
-			artifacts = append(artifacts, atlasmigrate.PublicationArtifact{
+			artifacts = append(artifacts, migrationwrite.PublicationArtifact{
 				Name:     reportName,
 				Contents: reportContents,
 			})

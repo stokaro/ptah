@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"path"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/cli/atlas/internal/atlaslint"
@@ -130,7 +132,7 @@ func captureAtlasDirSource(
 	source fs.FS,
 	format atlasmigrateimport.Format,
 ) (atlasDirCapture, error) {
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return atlasDirCapture{format: format, source: source}, nil
 	}
 	captured, err := atlasmigrate.CaptureApplySource(source, format)
@@ -194,7 +196,7 @@ func (c atlasDirCapture) migrationFS(display string) (fs.FS, error) {
 //
 // Call it only after the gate has passed.
 func (c atlasDirCapture) identifiedMigrationFS(display string) (fs.FS, atlasmigrate.SourceIdentity, error) {
-	if atlasmigrate.ReadsNativeAtlasDir(c.format) {
+	if migrationwrite.ReadsNativeAtlasDir(c.format) {
 		return c.source, atlasmigrate.SourceIdentity{}, nil
 	}
 	converted, err := atlasmigrate.ConvertApplySource(c.captured, display, c.format)
@@ -211,7 +213,7 @@ func (c atlasDirCapture) identifiedMigrationFS(display string) (fs.FS, atlasmigr
 //
 // Call it only after the gate has passed.
 func (c atlasDirCapture) lintMigrationFS(display string) (fs.FS, map[int64]atlaslint.MigrateLintSource, error) {
-	if atlasmigrate.ReadsNativeAtlasDir(c.format) {
+	if migrationwrite.ReadsNativeAtlasDir(c.format) {
 		return c.source, nil, nil
 	}
 	converted, err := atlasmigrate.ConvertApplySource(c.captured, display, c.format)

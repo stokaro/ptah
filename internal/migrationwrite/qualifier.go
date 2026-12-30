@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"fmt"

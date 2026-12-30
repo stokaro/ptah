@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: the rows below have to name the second the scan
 // starts from, and the wall clock MigrationVersion reads has no exported seam.

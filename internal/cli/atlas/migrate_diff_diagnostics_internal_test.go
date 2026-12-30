@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
@@ -34,10 +36,10 @@ func TestMigrateDiffCommand_RoutesDiagnosticsToCobraStderr(t *testing.T) {
 		_ context.Context,
 		_ *dbschema.DatabaseConnection,
 		opts atlasmigrate.DiffOptions,
-	) (atlasmigrate.DiffResult, error) {
+	) (migrationwrite.DiffResult, error) {
 		called++
 		_, err := fmt.Fprint(opts.Diagnostics, "migrate diff diagnostic\n")
-		return atlasmigrate.DiffResult{Synced: true}, err
+		return migrationwrite.DiffResult{Synced: true}, err
 	})
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
@@ -76,9 +78,9 @@ func TestMigrateDiffCommand_ProjectLockTimeout(t *testing.T) {
 			c.Assert(os.WriteFile("target.sql", []byte("CREATE TABLE a(id integer);\n"), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile("atlas.hcl", []byte("env \"local\" {\n dev=\"sqlite://dev?mode=memory\"\n migration {\n  dir=\"file://migrations\"\n  lock_timeout=\"250ms\"\n }\n}\n"), 0o600), qt.IsNil)
 			var timeout time.Duration
-			cmd := newAtlasMigrateDiffCommandWithRunner(func(_ context.Context, _ *dbschema.DatabaseConnection, opts atlasmigrate.DiffOptions) (atlasmigrate.DiffResult, error) {
+			cmd := newAtlasMigrateDiffCommandWithRunner(func(_ context.Context, _ *dbschema.DatabaseConnection, opts atlasmigrate.DiffOptions) (migrationwrite.DiffResult, error) {
 				timeout = opts.LockTimeout
-				return atlasmigrate.DiffResult{Synced: true}, nil
+				return migrationwrite.DiffResult{Synced: true}, nil
 			})
 			registerAtlasProjectFlags(cmd.Flags(), &atlasProjectFlagValues{})
 			cmd.SetArgs(append([]string{"--env", "local", "--to", "file://target.sql", "probe"}, tc.args...))

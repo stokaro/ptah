@@ -9,7 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationintegrity"
@@ -132,11 +133,11 @@ func closeOutputRoot(root *pathguard.OpenedDirectory) error {
 func bindMigrationOutputDir(
 	root *pathguard.OpenedDirectory,
 	outputDir string,
-) (*atlasmigrate.MigrationWriter, error) {
-	if err := atlasmigrate.EnsureMigrationParent(root, outputDir); err != nil {
+) (*migrationwrite.MigrationWriter, error) {
+	if err := migrationwrite.EnsureMigrationParent(root, outputDir); err != nil {
 		return nil, err
 	}
-	writer, err := atlasmigrate.OpenMigrationWriter(root, outputDir)
+	writer, err := migrationwrite.OpenMigrationWriter(root, outputDir)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +156,7 @@ func bindMigrationOutputDir(
 // this point the binding is the boundary.
 func bindPlannedMigrationDir(
 	allowedOutputRoot, outputDir string,
-) (*atlasmigrate.MigrationWriter, error) {
+) (*migrationwrite.MigrationWriter, error) {
 	root, err := openOutputRoot(allowedOutputRoot)
 	if err != nil {
 		return nil, err
@@ -197,7 +198,7 @@ func writeEmptyMigration(
 }
 
 func writeEmptyMigrationFiles(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	name string,
 	dirFormat migrationfile.DirFormat,
 	snapshot fs.FS,
@@ -221,7 +222,7 @@ func writeEmptyMigrationFiles(
 // through, so it describes the directory this transaction wrote into rather
 // than whatever the pathname resolves to by the time the sum is written.
 func writeEmptyAtlasMigration(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	names []string,
 	name string,
 	authorized authorizedMigrationState,
@@ -263,7 +264,7 @@ func writeEmptyAtlasMigration(
 // cannot be created withdraws the up file it already wrote, because a migration
 // with no rollback half is worse than none.
 func writeEmptyPtahMigration(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	names []string,
 	name string,
 ) (*MigrationFiles, error) {
@@ -324,7 +325,7 @@ func writeEmptyPtahMigration(
 // name resolves to at that instant, which is not necessarily the directory this
 // transaction created its files in.
 func publishMigrationDirSum(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	format migrationfile.DirFormat,
 ) error {
 	fsys, err := writer.FS()
@@ -487,7 +488,7 @@ type authorizedMigrationState struct {
 
 // bindAppendHistory verifies prior bytes before the first write. A hashed
 // directory must still match those bytes when the writer publishes the sum.
-func bindAppendHistory(writer *atlasmigrate.MigrationWriter, authorized fs.FS, format migrationfile.DirFormat) (authorizedMigrationState, error) {
+func bindAppendHistory(writer *migrationwrite.MigrationWriter, authorized fs.FS, format migrationfile.DirFormat) (authorizedMigrationState, error) {
 	if authorized != nil || !writer.Exists() {
 		return bindAuthorizedMigrations(writer, authorized)
 	}
@@ -507,7 +508,7 @@ func bindAppendHistory(writer *atlasmigrate.MigrationWriter, authorized fs.FS, f
 }
 
 func bindAuthorizedMigrations(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	authorized fs.FS,
 ) (authorizedMigrationState, error) {
 	if authorized == nil {
@@ -524,7 +525,7 @@ func bindAuthorizedMigrations(
 }
 
 func verifyAuthorizedMigrationSnapshot(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	expected fsnapshot.Snapshot,
 ) error {
 	current := fsnapshot.Snapshot{}
@@ -545,7 +546,7 @@ func verifyAuthorizedMigrationSnapshot(
 }
 
 func publishAuthorizedMigrationDirSum(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	format migrationfile.DirFormat,
 	authorized authorizedMigrationState,
 	newFiles map[string][]byte,
@@ -575,7 +576,7 @@ func publishAuthorizedMigrationDirSum(
 // transaction already verified the directory with.
 func publishPlannedMigration(
 	ctx context.Context,
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	reportFormat string,
 	specs []generatedMigrationSpec,
 ) (*MigrationFiles, error) {
@@ -598,7 +599,7 @@ func publishPlannedMigration(
 // migrationDirNames lists the migration directory's file names through the
 // bound handle. An absent directory lists as empty, which is the same answer
 // the version scan wants.
-func migrationDirNames(writer *atlasmigrate.MigrationWriter) ([]string, error) {
+func migrationDirNames(writer *migrationwrite.MigrationWriter) ([]string, error) {
 	entries, err := writer.Entries()
 	if err != nil {
 		return nil, err

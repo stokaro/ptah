@@ -3,11 +3,12 @@ package generator
 import (
 	"context"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/safety"
@@ -26,7 +27,7 @@ func planMigrationFiles(
 	current *catalog.Database,
 	version int64,
 	opts GenerateMigrationOptions,
-	qualifier atlasmigrate.Qualifier,
+	qualifier migrationwrite.Qualifier,
 ) ([]generatedMigrationSpec, []safety.StatementAssessment, error) {
 	rounding := roundingscan.Policy{Allowed: opts.DiffPolicy.AllowValueRounding, Request: opts.DiffPolicy.ValueRoundingRequest}
 	if _, err := rounding.Review(ctx, conn, roundingscan.Changes(diff, conn.Info().Dialect)); err != nil {

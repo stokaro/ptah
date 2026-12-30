@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: publication is driven by unexported functions, and
 // the property under test is that the whole batch reaches the directory — which
@@ -33,7 +33,7 @@ func TestWriteDiffArtifacts_FlywayNoTransactionPublishesItsSidecar(t *testing.T)
 	c.Assert(err, qt.IsNil)
 	writer := openTestWriter(c, dir)
 
-	result, err := writeDiffArtifacts(
+	result, err := WriteDiffArtifacts(
 		t.Context(),
 		writer,
 		"concurrent_index",
@@ -47,7 +47,7 @@ func TestWriteDiffArtifacts_FlywayNoTransactionPublishesItsSidecar(t *testing.T)
 		}},
 		baseSnapshot,
 		nil,
-		diffWriteLayout{format: atlasmigrateimport.FormatFlyway},
+		Layout{Format: atlasmigrateimport.FormatFlyway},
 	)
 
 	c.Assert(err, qt.IsNil)
@@ -68,7 +68,7 @@ func TestWriteDiffArtifacts_FlywayInTransactionWritesNoSidecar(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	writer := openTestWriter(c, dir)
 
-	result, err := writeDiffArtifacts(
+	result, err := WriteDiffArtifacts(
 		t.Context(),
 		writer,
 		"create_widgets",
@@ -79,7 +79,7 @@ func TestWriteDiffArtifacts_FlywayInTransactionWritesNoSidecar(t *testing.T) {
 		}},
 		baseSnapshot,
 		nil,
-		diffWriteLayout{format: atlasmigrateimport.FormatFlyway},
+		Layout{Format: atlasmigrateimport.FormatFlyway},
 	)
 
 	c.Assert(err, qt.IsNil)

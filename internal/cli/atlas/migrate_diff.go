@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -66,7 +68,7 @@ type atlasMigrateDiffRunner func(
 	context.Context,
 	*dbschema.DatabaseConnection,
 	atlasmigrate.DiffOptions,
-) (atlasmigrate.DiffResult, error)
+) (migrationwrite.DiffResult, error)
 
 func newAtlasMigrateDiffCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 	return newAtlasMigrateDiffCommandWithPolicyAndRunner(
@@ -312,7 +314,7 @@ func runAtlasMigrateDiff(
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("load --to schema: %w", err))
 	}
-	qualifier, err := atlasmigrate.ParseQualifier(opts.qualifier)
+	qualifier, err := migrationwrite.ParseQualifier(opts.qualifier)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -480,7 +482,7 @@ func migrateDiffJSONFormat(value string) bool {
 	return open && closed && slices.Equal(strings.Fields(value), []string{"json", "."})
 }
 
-func writeMigrateDiffPreview(cmd *cobra.Command, dir string, artifacts []atlasmigrate.PublicationArtifact) error {
+func writeMigrateDiffPreview(cmd *cobra.Command, dir string, artifacts []migrationwrite.PublicationArtifact) error {
 	type file struct {
 		Name    string
 		Content string
@@ -585,7 +587,7 @@ func validateAtlasMigrateDiffCurrentSource(
 		return err
 	}
 	fSys := source.FileSystem
-	if !atlasmigrate.ReadsNativeAtlasDir(format) {
+	if !migrationwrite.ReadsNativeAtlasDir(format) {
 		loaded, err := atlasmigrateimport.LoadFS(fSys, dir.Path, format)
 		if err != nil {
 			return fmt.Errorf("read migration directory as %s: %w", format, err)
@@ -599,7 +601,7 @@ func compatBidirectionalPlannerForFormat(
 	format atlasmigrateimport.Format,
 	runtime generator.Runtime,
 ) func(context.Context, atlasmigrate.BidirectionalPlanInput) (atlasmigrate.BidirectionalPlan, error) {
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return nil
 	}
 	return func(ctx context.Context, input atlasmigrate.BidirectionalPlanInput) (atlasmigrate.BidirectionalPlan, error) {
@@ -754,7 +756,7 @@ func prepareAtlasMigrateDiffSource(
 	if err := devURL.refuse(ctx); err != nil {
 		return atlassource.Set{}, err
 	}
-	if opts.edit && !atlasmigrate.ReadsNativeAtlasDir(dirFormat) {
+	if opts.edit && !migrationwrite.ReadsNativeAtlasDir(dirFormat) {
 		// `migrate new` draws the same line, for the same reason: the editor
 		// opens the staged files and the operator's edits are then hashed, and
 		// on a layout whose rollback half is a second file or a directive
@@ -791,7 +793,7 @@ func prepareAtlasMigrateDiffSource(
 // nothingToWrite is what migrate diff says when it writes no file, and empty
 // when it writes one. A difference the run left as it is, which a warning above
 // has named, keeps the directory from being synced.
-func nothingToWrite(result atlasmigrate.DiffResult) string {
+func nothingToWrite(result migrationwrite.DiffResult) string {
 	switch {
 	case result.Synced:
 		return "The migration directory is synced with the desired state, no changes to be made"
@@ -808,7 +810,7 @@ func recoverMigrateDiffDirectory(cmd *cobra.Command, project atlasProject, local
 		return "", fmt.Errorf("resolve migration directory: %w", err)
 	}
 	if !project.isVirtualMigrationDir(localDir) {
-		if err := atlasmigrate.RecoverBeforeChecksum(cmd.Context(), migrateDiffWriterRoot(project, writeDir), migrationsDir, atlasLockWait(opts.lockTimeout)); err != nil {
+		if err := migrationwrite.RecoverBeforeChecksum(cmd.Context(), migrateDiffWriterRoot(project, writeDir), migrationsDir, atlasLockWait(opts.lockTimeout)); err != nil {
 			return "", fmt.Errorf("recover migration directory: %w", err)
 		}
 	}

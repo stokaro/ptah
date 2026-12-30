@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"context"
@@ -34,7 +34,8 @@ func (closingLockError) Is(target error) bool { return target == errDirLockClosi
 // for as long as the lock timeout allows, which may be forever.
 const lockFileClosingGrace = 2 * time.Second
 
-type dirLock struct {
+// DirectoryLock holds a migration directory until Release.
+type DirectoryLock struct {
 	file *os.File
 	path string
 }
@@ -67,7 +68,7 @@ func WithMigrationDirectoryLock(
 		return fmt.Errorf("resolve migration directory lock path: %w", err)
 	}
 	held, _ := ctx.Value(heldMigrationDirectoryLockContextKey{}).(*heldMigrationDirectoryLock)
-	lock, err := acquireDirLock(ctx, canonicalDir, timeout)
+	lock, err := AcquireDirLock(ctx, canonicalDir, timeout)
 	if err != nil {
 		return err
 	}
@@ -79,7 +80,7 @@ func WithMigrationDirectoryLock(
 	lockedCtx := context.WithValue(ctx, heldMigrationDirectoryLockContextKey{}, current)
 	defer func() {
 		current.active.Store(false)
-		resultErr = errors.Join(resultErr, lock.release())
+		resultErr = errors.Join(resultErr, lock.Release())
 	}()
 	return consume(lockedCtx)
 }
@@ -98,7 +99,8 @@ func migrationDirectoryLockHeld(ctx context.Context, migrationsDir string) (bool
 	return false, nil
 }
 
-func acquireDirLock(ctx context.Context, migrationsDir string, timeout time.Duration) (*dirLock, error) {
+// AcquireDirLock waits up to timeout for a migration directory.
+func AcquireDirLock(ctx context.Context, migrationsDir string, timeout time.Duration) (*DirectoryLock, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("acquire migration directory lock: %w", err)
 	}
@@ -129,7 +131,7 @@ func acquireDirLock(ctx context.Context, migrationsDir string, timeout time.Dura
 			if contextErr := ctx.Err(); contextErr != nil {
 				return nil, errors.Join(
 					fmt.Errorf("acquire migration directory lock: %w", contextErr),
-					lock.release(),
+					lock.Release(),
 				)
 			}
 			return lock, nil
@@ -176,7 +178,7 @@ func migrationDirLockPath(migrationsDir string) string {
 	)
 }
 
-func tryAcquireDirLock(lockPath string) (*dirLock, error) {
+func tryAcquireDirLock(lockPath string) (*DirectoryLock, error) {
 	file, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0600)
 	if lockFileInUse(err) {
 		return nil, errDirLocked
@@ -202,7 +204,7 @@ func tryAcquireDirLock(lockPath string) (*dirLock, error) {
 	if err != nil || !os.SameFile(current, pathInfo) {
 		return nil, errors.Join(errDirLocked, unlockFile(file), file.Close())
 	}
-	return &dirLock{file: file, path: lockPath}, nil
+	return &DirectoryLock{file: file, path: lockPath}, nil
 }
 
 func waitForDirLockRetry(ctx context.Context, startedAt time.Time, timeout time.Duration) error {
@@ -224,7 +226,7 @@ func waitForDirLockRetry(ctx context.Context, startedAt time.Time, timeout time.
 	}
 }
 
-// release gives up the lock and removes the lock file, so a run leaves no file
+// Release gives up the lock and removes the lock file, so a run leaves no file
 // beside the migration directory. The file sat in the repository after every
 // `migrate diff`, next to the directory it guarded, where Atlas leaves nothing.
 //
@@ -236,7 +238,7 @@ func waitForDirLockRetry(ctx context.Context, startedAt time.Time, timeout time.
 // process has open cannot be removed at all, so it is removed after it is
 // closed, and stays when someone has already opened it. A removal that fails
 // leaves the file for the next run to reuse, as before.
-func (l *dirLock) release() error {
+func (l *DirectoryLock) Release() error {
 	if l == nil {
 		return nil
 	}

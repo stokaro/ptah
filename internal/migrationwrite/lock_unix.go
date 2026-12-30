@@ -1,6 +1,6 @@
 //go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
 
-package atlasmigrate
+package migrationwrite
 
 import (
 	"errors"
@@ -28,7 +28,7 @@ func unlockFile(file *os.File) error {
 	return nil
 }
 
-// The lock file is removed on release; see (*dirLock).release for the order.
+// The lock file is removed on release; see (*DirectoryLock).release for the order.
 func removeLockFileBeforeUnlock(path string) { _ = os.Remove(path) }
 
 func removeLockFileAfterClose(string) {}

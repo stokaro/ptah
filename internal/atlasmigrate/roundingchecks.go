@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/core/difftypes"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
@@ -43,8 +45,8 @@ func writeRoundingChecks(
 	dialect string,
 	diff *difftypes.SchemaDiff,
 	opts DiffOptions,
-	contents []MigrationFileContent,
-) ([]MigrationFileContent, error) {
+	contents []migrationwrite.MigrationFileContent,
+) ([]migrationwrite.MigrationFileContent, error) {
 	if !opts.WriteRoundingChecks || len(contents) == 0 {
 		return contents, nil
 	}
@@ -61,8 +63,8 @@ func writeRoundingChecks(
 	}
 	placed := make([][]roundingscan.Change, len(contents))
 	for _, change := range changes {
-		at := max(slices.IndexFunc(contents, func(content MigrationFileContent) bool {
-			return slices.ContainsFunc(content.Statements, func(statement Statement) bool {
+		at := max(slices.IndexFunc(contents, func(content migrationwrite.MigrationFileContent) bool {
+			return slices.ContainsFunc(content.Statements, func(statement migrationwrite.Statement) bool {
 				return roundingscan.Converts(dialect, statement.SQL, change)
 			})
 		}), 0)
@@ -90,7 +92,7 @@ func writeRoundingChecks(
 // A file that opens with `-- atlas:txmode none` keeps the directive first,
 // where the community binary reads it.
 func withPreamble(sql, block string) string {
-	header := AtlasTxModeNoneDirective + "\n\n"
+	header := migrationwrite.AtlasTxModeNoneDirective + "\n\n"
 	if body, found := strings.CutPrefix(sql, header); found {
 		return header + block + "\n" + body
 	}

@@ -7,6 +7,8 @@ package generator
 import (
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
@@ -18,7 +20,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/mssqlstorage"
 )
 
@@ -49,7 +50,7 @@ func TestPlanGeneratedMigrationSpecs_LeadsWithTheFilegroup(t *testing.T) {
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect(platform.SQLServer), "users")
 
 	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
-		diff, desired, &catalog.Database{}, sqlServerInfo(), 100, "storage", DiffPolicy{}, atlasmigrate.Qualifier{})
+		diff, desired, &catalog.Database{}, sqlServerInfo(), 100, "storage", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(specs, qt.HasLen, 2)
@@ -80,7 +81,7 @@ func TestPlanGeneratedMigrationSpecs_TrailsWithTheFilegroupRemoval(t *testing.T)
 	diff.TablesAdded = difftypes.TableCreationsFor(desired, identifier.ForDialect(platform.SQLServer), "users")
 
 	specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()),
-		diff, desired, &catalog.Database{}, sqlServerInfo(), 100, "storage", DiffPolicy{}, atlasmigrate.Qualifier{})
+		diff, desired, &catalog.Database{}, sqlServerInfo(), 100, "storage", DiffPolicy{}, migrationwrite.Qualifier{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(specs, qt.HasLen, 2)

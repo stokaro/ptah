@@ -7,13 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/generator"
@@ -180,7 +181,7 @@ func TestMigrationPlanWriteFilesContext_RejectsConcurrentUse(t *testing.T) {
 	releaseLock := make(chan struct{})
 	lockDone := make(chan error, 1)
 	go func() {
-		lockDone <- atlasmigrate.WithMigrationDirectoryLock(
+		lockDone <- migrationwrite.WithMigrationDirectoryLock(
 			t.Context(),
 			outputDir,
 			0,
@@ -237,7 +238,7 @@ func TestMigrationPlanWriteFilesContext_CancelsWhileWaitingForLock(t *testing.T)
 	releaseLock := make(chan struct{})
 	lockDone := make(chan error, 1)
 	go func() {
-		lockDone <- atlasmigrate.WithMigrationDirectoryLock(
+		lockDone <- migrationwrite.WithMigrationDirectoryLock(
 			t.Context(),
 			outputDir,
 			0,
@@ -281,7 +282,7 @@ func TestGenerateMigration_CancelsWhileWaitingForRecoveryLock(t *testing.T) {
 	releaseLock := make(chan struct{})
 	lockDone := make(chan error, 1)
 	go func() {
-		lockDone <- atlasmigrate.WithMigrationDirectoryLock(
+		lockDone <- migrationwrite.WithMigrationDirectoryLock(
 			t.Context(),
 			outputDir,
 			0,

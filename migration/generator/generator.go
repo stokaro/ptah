@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
@@ -18,7 +20,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
@@ -381,7 +382,7 @@ type MigrationPlan struct {
 	// Close, which is the same release point named explicitly; relying on
 	// os.Root's finalizer instead leaves the directory held for as long as the
 	// collector takes to get there.
-	dir *atlasmigrate.MigrationWriter
+	dir *migrationwrite.MigrationWriter
 	// plannedContents is what dir held when the plan was built, and nothing
 	// else. Identity lives in dir, which is a handle, rather than beside the
 	// contents as a detached fs.FileInfo the operating system is free to
@@ -591,7 +592,7 @@ func planSQLMigrationFiles(
 	dbSchema *catalog.Database,
 	version int64,
 	opts GenerateMigrationOptions,
-	qualifier atlasmigrate.Qualifier,
+	qualifier migrationwrite.Qualifier,
 ) ([]generatedMigrationSpec, error) {
 	specs, assessments, err := planMigrationFiles(ctx, conn, diff, desired, dbSchema, version, opts, qualifier)
 	if err != nil || len(specs) == 0 {
@@ -683,14 +684,14 @@ func warnUndescribedSchemas(
 	return nil
 }
 
-func migrationQualifier(opts GenerateMigrationOptions, info catalog.ServerInfo) (atlasmigrate.Qualifier, error) {
-	qualifier, err := atlasmigrate.ParseQualifier(opts.SchemaQualifier)
+func migrationQualifier(opts GenerateMigrationOptions, info catalog.ServerInfo) (migrationwrite.Qualifier, error) {
+	qualifier, err := migrationwrite.ParseQualifier(opts.SchemaQualifier)
 	if err != nil {
-		return atlasmigrate.Qualifier{}, err
+		return migrationwrite.Qualifier{}, err
 	}
 	qualifier = qualifier.WithErrorLabel("--qualifier")
 	if err := qualifier.ValidateScope(info.Dialect, opts.Schemas); err != nil {
-		return atlasmigrate.Qualifier{}, err
+		return migrationwrite.Qualifier{}, err
 	}
 	return qualifier, nil
 }

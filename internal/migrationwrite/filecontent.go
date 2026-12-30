@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"context"
@@ -35,7 +35,7 @@ const AtlasTxModeNoneDirective = atlastxmode.None
 // planned migration is not a file on every layout this verb can be pointed at:
 // golang-migrate and flyway split it into a forward file and a rollback file,
 // goose and dbmate keep both halves under directives in one file, and liquibase
-// wraps them in a changeset. [composeMigrationArtifacts] is what turns this
+// wraps them in a changeset. [ComposeMigrationArtifacts] is what turns this
 // into the files of a given layout; everything below is what those five
 // compositions need, rendered once here rather than five times there.
 type MigrationFileContent struct {
@@ -142,7 +142,7 @@ func BuildMigrationFileContents(
 		}
 		return []MigrationFileContent{content}, nil
 	}
-	transactionalSQL, err := renderMigrationStatements(ctx, service, dialect, caps, transactional, atlaschange.For(dialect).Forward(transactional))
+	transactionalSQL, err := RenderMigrationStatements(ctx, service, dialect, caps, transactional, atlaschange.For(dialect).Forward(transactional))
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func BuildMigrationFileContents(
 		if err != nil {
 			return nil, err
 		}
-		return []MigrationFileContent{withTxModeNoneDirective(content)}, nil
+		return []MigrationFileContent{WithTxModeNoneDirective(content)}, nil
 	}
 	if unsplittable := unsplittableNoTransactionNodes(noTransaction); len(unsplittable) > 0 {
 		return nil, txrequire.UnsplittableMixError(unsplittable)
@@ -187,7 +187,7 @@ func BuildMigrationFileContents(
 			return nil, err
 		}
 		if group.noTransaction {
-			content = withTxModeNoneDirective(content)
+			content = WithTxModeNoneDirective(content)
 		}
 		content.NameSuffix = group.suffix
 		contents = append(contents, content)
@@ -245,11 +245,11 @@ func renderMigrationFileContent(
 	format FileFormat,
 	nodes []ast.Node,
 ) (MigrationFileContent, error) {
-	statements, err := renderMigrationStatements(ctx, service, dialect, caps, nodes, atlaschange.For(dialect).Forward(nodes))
+	statements, err := RenderMigrationStatements(ctx, service, dialect, caps, nodes, atlaschange.For(dialect).Forward(nodes))
 	if err != nil {
 		return MigrationFileContent{}, err
 	}
-	sql, err := renderMigrationDiffSQL(dialect, statements, format)
+	sql, err := RenderMigrationDiffSQL(dialect, statements, format)
 	if err != nil {
 		return MigrationFileContent{}, err
 	}
@@ -332,7 +332,7 @@ func runsAlone(statements []Statement) bool {
 	return filetx.RunsAlone(texts)
 }
 
-// splitNoTransactionStatements writes each statement of a file that must run
+// SplitNoTransactionStatements writes each statement of a file that must run
 // outside a transaction as a migration of its own.
 //
 // golang-migrate has no directive for it. A migration runs unwrapped only when
@@ -340,7 +340,7 @@ func runsAlone(statements []Statement) bool {
 // group of concurrent index builds or constraint validations becomes one
 // migration per statement, at consecutive versions, in the order the group
 // listed them. The caller must supply a separate rollback for each file.
-func splitNoTransactionStatements(contents []MigrationFileContent, dialect string, format FileFormat) ([]MigrationFileContent, error) {
+func SplitNoTransactionStatements(contents []MigrationFileContent, dialect string, format FileFormat) ([]MigrationFileContent, error) {
 	split := make([]MigrationFileContent, 0, len(contents))
 	for _, content := range contents {
 		if !content.NoTransaction || len(content.Statements) < 2 || runsAlone(content.Statements) {
@@ -348,11 +348,11 @@ func splitNoTransactionStatements(contents []MigrationFileContent, dialect strin
 			continue
 		}
 		for i, statement := range content.Statements {
-			sql, err := renderMigrationDiffSQL(dialect, []Statement{statement}, format)
+			sql, err := RenderMigrationDiffSQL(dialect, []Statement{statement}, format)
 			if err != nil {
 				return nil, err
 			}
-			one := withTxModeNoneDirective(MigrationFileContent{SQL: sql, Statements: []Statement{statement}})
+			one := WithTxModeNoneDirective(MigrationFileContent{SQL: sql, Statements: []Statement{statement}})
 			one.NameSuffix = fmt.Sprintf("%s_%d", content.NameSuffix, i+1)
 			split = append(split, one)
 		}
@@ -385,7 +385,8 @@ func validateForeignTransactionMode(
 	)
 }
 
-func validateMigrationFileContentsTransactionModes(
+// ValidateMigrationFileContentsTransactionModes refuses a layout that cannot carry the requested transaction modes.
+func ValidateMigrationFileContentsTransactionModes(
 	format atlasmigrateimport.Format,
 	contents []MigrationFileContent,
 ) error {
@@ -397,16 +398,16 @@ func validateMigrationFileContentsTransactionModes(
 	return nil
 }
 
-// withTxModeNoneDirective tags one planned file with the Atlas
+// WithTxModeNoneDirective tags one planned file with the Atlas
 // `-- atlas:txmode none` header (directives lead the file, separated from the
 // statements by a blank line).
-func withTxModeNoneDirective(content MigrationFileContent) MigrationFileContent {
+func WithTxModeNoneDirective(content MigrationFileContent) MigrationFileContent {
 	content.SQL = AtlasTxModeNoneDirective + "\n\n" + content.SQL
 	content.NoTransaction = true
 	return content
 }
 
-// renderMigrationStatements renders nodes and returns their statements, each
+// RenderMigrationStatements renders nodes and returns their statements, each
 // under the change comment names holds for the node that rendered it, at that
 // node's index.
 //
@@ -420,7 +421,7 @@ func withTxModeNoneDirective(content MigrationFileContent) MigrationFileContent 
 // The dialect decides the boundaries: only its own grammar knows a backslash escape
 // on MySQL or an escape string on PostgreSQL, and a splitter that does not reads the
 // rest of the statement inside out and cuts a literal holding a semicolon in two.
-func renderMigrationStatements(
+func RenderMigrationStatements(
 	ctx context.Context,
 	service renderer.Service,
 	dialect string,
@@ -497,10 +498,10 @@ func cutCarriedNote(sql string, between []string) (note, rest string, ok bool) {
 	return note, rest, true
 }
 
-// reverseChange names the statements of plan, a rollback planned against
+// ReverseChange names the statements of plan, a rollback planned against
 // forward: the forward change each statement undoes, written the way the
 // community binary writes a rollback file.
-func reverseChange(dialect string, forward, plan []ast.Node) []string {
+func ReverseChange(dialect string, forward, plan []ast.Node) []string {
 	names := atlaschange.For(dialect).Rollback(forward, plan)
 	for i, name := range names {
 		if name != "" {

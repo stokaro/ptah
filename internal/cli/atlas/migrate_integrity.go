@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -144,7 +146,7 @@ func newAtlasMigrateIntegrityCommand(
 		directRefusedDevURL := verb.use == atlasMigrateValidateVerb().use &&
 			atlasDevURLDriverDiagnostic(contextOrBackground(cmd), source.devURL) != nil
 		virtualSource := source.project.isVirtualMigrationDir(source.localDir)
-		if atlasmigrate.ReadsNativeAtlasDir(source.format) &&
+		if migrationwrite.ReadsNativeAtlasDir(source.format) &&
 			!directStrictReplay &&
 			!directRefusedDevURL &&
 			!virtualSource {

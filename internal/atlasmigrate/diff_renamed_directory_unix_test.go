@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
@@ -87,7 +89,7 @@ type preparedSwapRun struct {
 	// which is the baseline the publication must not add to.
 	decoyAfterSwap []string
 	prepared       int
-	result         atlasmigrate.DiffResult
+	result         migrationwrite.DiffResult
 	err            error
 }
 

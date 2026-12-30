@@ -1,6 +1,6 @@
 //go:build unix
 
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: the moment this measures -- after the migration
 // directory is bound and before anything is written -- has no exported name,

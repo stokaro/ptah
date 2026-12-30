@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
@@ -638,7 +640,7 @@ func TestGenerateDiff_QualifierRejectedBeforeAnyWrite(t *testing.T) {
 	migrationsDir := filepath.Join(dir, "migrations")
 	schemaPath := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(`CREATE TABLE users (id INTEGER PRIMARY KEY);`), 0o600), qt.IsNil)
-	qualifier, err := atlasmigrate.ParseQualifier("tenant")
+	qualifier, err := migrationwrite.ParseQualifier("tenant")
 	c.Assert(err, qt.IsNil)
 
 	conn := connectSQLite(c, filepath.Join(dir, "dev.db"))
@@ -667,7 +669,7 @@ func TestGenerateDiff_QualifierRejectsMultiSchemaScopeBeforeAnyWrite(t *testing.
 	migrationsDir := filepath.Join(dir, "migrations")
 	schemaPath := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(schemaPath, []byte(`CREATE TABLE users (id INTEGER PRIMARY KEY);`), 0o600), qt.IsNil)
-	qualifier, err := atlasmigrate.ParseQualifier("tenant")
+	qualifier, err := migrationwrite.ParseQualifier("tenant")
 	c.Assert(err, qt.IsNil)
 
 	conn := connectSQLite(c, filepath.Join(dir, "dev.db"))

@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"fmt"
@@ -104,7 +104,7 @@ const (
 	liquibaseRollbackPrefix = "--rollback "
 )
 
-// composeMigrationArtifacts turns the planned migrations of one `migrate diff`
+// ComposeMigrationArtifacts turns the planned migrations of one `migrate diff`
 // run into the files a directory read as format consists of, in creation order.
 //
 // versions holds the version of each planned migration, as its file name spells
@@ -114,7 +114,7 @@ const (
 // The order is the caller's, not the layout's: staging writes them in this
 // order, so an interrupted run leaves behind the file atlas.sum would have
 // covered rather than an orphaned rollback half the integrity file cannot see.
-func composeMigrationArtifacts(
+func ComposeMigrationArtifacts(
 	format atlasmigrateimport.Format,
 	name string,
 	versions []string,

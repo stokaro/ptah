@@ -7,7 +7,8 @@ package generator
 import (
 	"os"
 
-	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/internal/migrationversion"
 	"ptah.run/migration/migrationfile"
 )
@@ -17,7 +18,7 @@ import (
 // avoids colliding with comes from the directory the plan will publish into
 // rather than from whatever the pathname resolves to while it is being chosen.
 func nextAvailableMigrationVersion(
-	writer *atlasmigrate.MigrationWriter,
+	writer *migrationwrite.MigrationWriter,
 	version int64,
 	migrationName string,
 ) (int64, error) {

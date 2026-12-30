@@ -3,6 +3,8 @@ package atlasmigrate_test
 import (
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
@@ -10,7 +12,6 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasmigrate"
 )
 
 func TestParseQualifier_HappyPath(t *testing.T) {
@@ -29,7 +30,7 @@ func TestParseQualifier_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			qualifier, err := atlasmigrate.ParseQualifier(test.raw)
+			qualifier, err := migrationwrite.ParseQualifier(test.raw)
 			c.Assert(err, qt.IsNil)
 			c.Assert(qualifier.Name(), qt.Equals, test.want)
 			c.Assert(qualifier.IsZero(), qt.Equals, test.want == "")
@@ -68,7 +69,7 @@ func TestParseQualifier_FailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			qualifier, err := atlasmigrate.ParseQualifier(test.raw)
+			qualifier, err := migrationwrite.ParseQualifier(test.raw)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(qualifier.IsZero(), qt.IsTrue)
 		})
@@ -90,7 +91,7 @@ func TestQualifierValidateScope_HappyPath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			qualifier, err := atlasmigrate.ParseQualifier("tenant")
+			qualifier, err := migrationwrite.ParseQualifier("tenant")
 			c.Assert(err, qt.IsNil)
 			c.Assert(qualifier.ValidateScope(test.dialect, test.schemas), qt.IsNil)
 		})
@@ -100,7 +101,7 @@ func TestQualifierValidateScope_HappyPath(t *testing.T) {
 func TestQualifierValidateScope_FailurePath(t *testing.T) {
 	t.Run("unsupported dialect", func(t *testing.T) {
 		c := qt.New(t)
-		qualifier, err := atlasmigrate.ParseQualifier("tenant")
+		qualifier, err := migrationwrite.ParseQualifier("tenant")
 		c.Assert(err, qt.IsNil)
 		c.Assert(qualifier.ValidateScope(platform.SQLite, nil), qt.ErrorMatches,
 			`(?s)atlas migrate diff --qualifier is not supported for dialect "sqlite": SQLite.s qualified form names an ATTACHed database.*`)
@@ -110,7 +111,7 @@ func TestQualifierValidateScope_FailurePath(t *testing.T) {
 	// provider's rules, which the qualifier was never measured against.
 	t.Run("an engine a provider serves", func(t *testing.T) {
 		c := qt.New(t)
-		qualifier, err := atlasmigrate.ParseQualifier("tenant")
+		qualifier, err := migrationwrite.ParseQualifier("tenant")
 		c.Assert(err, qt.IsNil)
 		c.Assert(qualifier.ValidateScope("ydb", nil), qt.ErrorMatches,
 			`(?s)atlas migrate diff --qualifier is not supported for dialect "ydb": the engine is not built in, .*`)
@@ -120,7 +121,7 @@ func TestQualifierValidateScope_FailurePath(t *testing.T) {
 
 	t.Run("multiple schema scope", func(t *testing.T) {
 		c := qt.New(t)
-		qualifier, err := atlasmigrate.ParseQualifier("tenant")
+		qualifier, err := migrationwrite.ParseQualifier("tenant")
 		c.Assert(err, qt.IsNil)
 		c.Assert(qualifier.ValidateScope(platform.Postgres, []string{"app", "audit"}), qt.ErrorMatches,
 			`atlas migrate diff --qualifier "tenant" requires a single schema scope, got --schema "app,audit"`)
@@ -128,13 +129,13 @@ func TestQualifierValidateScope_FailurePath(t *testing.T) {
 
 	t.Run("zero qualifier skips validation", func(t *testing.T) {
 		c := qt.New(t)
-		c.Assert(atlasmigrate.Qualifier{}.ValidateScope(platform.SQLite, []string{"a", "b"}), qt.IsNil)
+		c.Assert(migrationwrite.Qualifier{}.ValidateScope(platform.SQLite, []string{"a", "b"}), qt.IsNil)
 	})
 }
 
-func mustParseQualifier(c *qt.C, raw string) atlasmigrate.Qualifier {
+func mustParseQualifier(c *qt.C, raw string) migrationwrite.Qualifier {
 	c.Helper()
-	qualifier, err := atlasmigrate.ParseQualifier(raw)
+	qualifier, err := migrationwrite.ParseQualifier(raw)
 	c.Assert(err, qt.IsNil)
 	return qualifier
 }
@@ -244,7 +245,7 @@ func TestQualifierApplyToPlan_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		table := ast.NewCreateTable("users")
 
-		err := atlasmigrate.Qualifier{}.ApplyToPlan(platform.Postgres, &schemamodel.Database{}, []ast.Node{table})
+		err := migrationwrite.Qualifier{}.ApplyToPlan(platform.Postgres, &schemamodel.Database{}, []ast.Node{table})
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(table.Name, qt.Equals, "users")

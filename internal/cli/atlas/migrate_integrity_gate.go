@@ -6,10 +6,11 @@ import (
 	"io/fs"
 	"strings"
 
+	"ptah.run/internal/migrationwrite"
+
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/atlasargs"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/cli/migratevalidate"
 	"ptah.run/internal/migratesum"
@@ -197,7 +198,7 @@ func verifyAtlasWriteDirChecksum(
 	if err != nil {
 		return err
 	}
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return verifyNativeAtlasDirChecksum(cmd, source.FileSystem)
 	}
 	return verifyCoveredAtlasDirChecksum(cmd, source.FileSystem, format, requireAtlasSum)
@@ -214,7 +215,7 @@ func checkAtlasWriteDirChecksum(
 	fsys fs.FS,
 	format atlasmigrateimport.Format,
 ) error {
-	if atlasmigrate.ReadsNativeAtlasDir(format) {
+	if migrationwrite.ReadsNativeAtlasDir(format) {
 		return checkNativeAtlasDirChecksum(cmd, fsys)
 	}
 	return verifyCoveredAtlasDirChecksum(cmd, fsys, format, requireAtlasSum)

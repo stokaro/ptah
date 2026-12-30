@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
@@ -19,7 +21,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/convert/dbschematogo"
@@ -159,7 +160,7 @@ func generateCheckpointFromDiff(
 	if capabilities.Len() == 0 {
 		capabilities = capability.ForDialect(info.Dialect)
 	}
-	qualifier, err := atlasmigrate.ParseQualifier(qualifierValue)
+	qualifier, err := migrationwrite.ParseQualifier(qualifierValue)
 	if err != nil {
 		return checkpointBodies{}, err
 	}
@@ -365,7 +366,7 @@ func AtlasCheckpointArtifact(version int64, description, upSQL string) (name, co
 	header := atlasCheckpointDirective
 	body := strings.Trim(upSQL, "\n")
 	if unmarked, marked := strings.CutPrefix(body, noTransactionDirectiveLine+"\n"); marked {
-		header += "\n" + atlasmigrate.AtlasTxModeNoneDirective
+		header += "\n" + migrationwrite.AtlasTxModeNoneDirective
 		body = strings.Trim(unmarked, "\n")
 	}
 	if body == "" {

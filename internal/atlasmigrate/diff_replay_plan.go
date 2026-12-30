@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 
+	"ptah.run/internal/migrationwrite"
+
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -47,7 +49,7 @@ type replayedDiffPlanner struct {
 // directory is synced, or a diff that writes a CHECK the dev database has to
 // spell before the files can be planned.
 type replayedDiffPlan struct {
-	contents []MigrationFileContent
+	contents []migrationwrite.MigrationFileContent
 	synced   bool
 	checks   *difftypes.SchemaDiff
 	// notPlanned counts the differences left as they are where nothing else

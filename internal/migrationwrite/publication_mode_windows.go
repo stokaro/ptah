@@ -1,6 +1,6 @@
 //go:build windows
 
-package atlasmigrate
+package migrationwrite
 
 import "ptah.run/internal/pathguard"
 

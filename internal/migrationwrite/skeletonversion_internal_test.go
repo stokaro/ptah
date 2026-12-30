@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: the row below has to name the second the skeleton
 // writer starts from, and the wall clock MigrationVersion reads has no exported

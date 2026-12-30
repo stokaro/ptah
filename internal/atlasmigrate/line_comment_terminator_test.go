@@ -3,12 +3,13 @@ package atlasmigrate_test
 import (
 	"testing"
 
+	"ptah.run/internal/migrationwrite"
+
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasreport"
 )
 
@@ -29,12 +30,12 @@ func lineCommentBodyNodes() []ast.Node {
 func TestBuildMigrationFileContents_EndsALineCommentBeforeTheSemicolon_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
-		format atlasmigrate.FileFormat
+		format migrationwrite.FileFormat
 		want   string
 	}{
 		{
 			name:   "a native file",
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat("")},
 			want: "-- Create \"order_lc\" materialized view\n" +
 				"CREATE MATERIALIZED VIEW \"order_lc\" AS\n" +
 				"SELECT count(*) AS n FROM orders WITH NO DATA -- empty too\n;\n" +
@@ -44,7 +45,7 @@ func TestBuildMigrationFileContents_EndsALineCommentBeforeTheSemicolon_HappyPath
 		},
 		{
 			name:   "a template that writes every statement on one line",
-			format: atlasmigrate.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
+			format: migrationwrite.FileFormat{Template: atlasreport.NormalizeMigrateDiffFormat(`{{ range .Changes }}{{ .Cmd }}; {{ end }}`)},
 			want: "CREATE MATERIALIZED VIEW \"order_lc\" AS\n" +
 				"SELECT count(*) AS n FROM orders WITH NO DATA -- empty too\n; " +
 				"CREATE MATERIALIZED VIEW \"order_snapshot\" AS\n" +
@@ -55,7 +56,7 @@ func TestBuildMigrationFileContents_EndsALineCommentBeforeTheSemicolon_HappyPath
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			contents, err := atlasmigrate.BuildMigrationFileContents(
+			contents, err := migrationwrite.BuildMigrationFileContents(
 				t.Context(), selectedRuntime(c),
 				platform.Postgres, capability.ForDialect(platform.Postgres), tt.format, lineCommentBodyNodes())
 

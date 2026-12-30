@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"bytes"
@@ -83,18 +83,18 @@ type migrationBatch struct {
 	mode        publicationMode
 }
 
-// writeDiffArtifacts durably publishes one batch of migration files and then
+// WriteDiffArtifacts durably publishes one batch of migration files and then
 // atlas.sum, entirely through the rooted migration-directory handle. A journal
 // beside the migration directory makes an interrupted publication recoverable
 // by the next lock holder.
-func writeDiffArtifacts(
+func WriteDiffArtifacts(
 	ctx context.Context,
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	contents []MigrationFileContent,
 	baseSnapshot fsnapshot.Snapshot,
 	prepare func([]string) error,
-	layout diffWriteLayout,
+	layout Layout,
 ) (DiffResult, error) {
 	return writeDiffArtifactsWithSumWriter(
 		ctx,
@@ -108,27 +108,27 @@ func writeDiffArtifacts(
 	)
 }
 
-// diffWriteLayout carries what one `migrate diff` write needs to know
+// Layout carries what one `migrate diff` write needs to know
 // about the directory's layout that the file contents themselves do not say.
 //
 // A zero value is the native Atlas layout, which is what every caller outside
 // `migrate diff` wants.
-type diffWriteLayout struct {
-	format atlasmigrateimport.Format
+type Layout struct {
+	Format atlasmigrateimport.Format
 }
 
-func (l diffWriteLayout) dirFormat() atlasmigrateimport.Format {
-	if l.format == "" {
+func (l Layout) dirFormat() atlasmigrateimport.Format {
+	if l.Format == "" {
 		return atlasmigrateimport.FormatAtlas
 	}
-	return l.format
+	return l.Format
 }
 
-// nextVersions returns the versions of count new files, as their names spell them.
+// NextVersions returns the versions of count new files, as their names spell them.
 // A native Atlas directory takes the timestamp the community binary takes. In
 // another tool's layout the version also has to run last for that tool; see
 // [atlasmigrateimport.NextVersions].
-func (l diffWriteLayout) nextVersions(base fsnapshot.Snapshot, count int) ([]string, error) {
+func (l Layout) NextVersions(base fsnapshot.Snapshot, count int) ([]string, error) {
 	if !ReadsNativeAtlasDir(l.dirFormat()) {
 		return atlasmigrateimport.NextVersions(base, l.dirFormat(), MigrationVersion(), count)
 	}
@@ -149,21 +149,21 @@ func consecutiveVersions(first int64, count int) []string {
 
 func writeDiffArtifactsWithSumWriter(
 	ctx context.Context,
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	contents []MigrationFileContent,
 	baseSnapshot fsnapshot.Snapshot,
 	prepare func([]string) error,
-	layout diffWriteLayout,
-	writeSum func(*migrationWriterDir, *migratesum.SumFile) (string, error),
+	layout Layout,
+	writeSum func(*WriterDir, *migratesum.SumFile) (string, error),
 ) (DiffResult, error) {
 	if err := ctx.Err(); err != nil {
 		return DiffResult{}, err
 	}
-	if err := recoverPendingPublication(w); err != nil {
+	if err := RecoverBoundPublication(w); err != nil {
 		return DiffResult{}, fmt.Errorf("recover previous migration artifact publication: %w", err)
 	}
-	versions, err := layout.nextVersions(baseSnapshot, len(contents))
+	versions, err := layout.NextVersions(baseSnapshot, len(contents))
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -195,7 +195,7 @@ func writeDiffArtifactsWithSumWriter(
 	if err != nil {
 		return DiffResult{}, errors.Join(err, abortPendingPublication(w, batch, published))
 	}
-	if err := verifyMigrationDirUnchanged(w, publishedSnapshot); err != nil {
+	if err := VerifyMigrationDirUnchanged(w, publishedSnapshot); err != nil {
 		return DiffResult{}, errors.Join(err, abortPendingPublication(w, batch, published))
 	}
 	if err := ctx.Err(); err != nil {
@@ -234,10 +234,10 @@ func writeDiffArtifactsWithSumWriter(
 // (stokaro/ptah#1118); MigrationWriter.PublishArtifacts is the only way in.
 func publishArtifactsLocked(
 	ctx context.Context,
-	w *migrationWriterDir,
+	w *WriterDir,
 	artifacts []PublicationArtifact,
 ) ([]string, error) {
-	if err := recoverPendingPublication(w); err != nil {
+	if err := RecoverBoundPublication(w); err != nil {
 		return nil, fmt.Errorf("recover previous artifact publication: %w", err)
 	}
 	batch, err := stageArtifactBatch(w, artifacts)
@@ -287,7 +287,7 @@ func publishArtifactsLocked(
 // itself cannot hand a foreign file to the publication step.
 func prepareStagedMigrationBatch(
 	ctx context.Context,
-	w *migrationWriterDir,
+	w *WriterDir,
 	batch migrationBatch,
 	prepare func([]string) error,
 ) error {
@@ -311,7 +311,7 @@ func prepareStagedMigrationBatch(
 	return nil
 }
 
-func syncPreparedStagedFile(w *migrationWriterDir, name string) error {
+func syncPreparedStagedFile(w *WriterDir, name string) error {
 	info, err := w.dir.Lstat(name)
 	if err != nil {
 		return fmt.Errorf("inspect staged migration file after preparation: %w", err)
@@ -349,7 +349,7 @@ func syncPreparedStagedFile(w *migrationWriterDir, name string) error {
 }
 
 func readStagedMigrationContents(
-	w *migrationWriterDir,
+	w *WriterDir,
 	batch *migrationBatch,
 ) ([]MigrationFileContent, error) {
 	contents := make([]MigrationFileContent, len(batch.stagedNames))
@@ -443,7 +443,7 @@ func computePublicationSum(
 }
 
 func beginPublication(
-	w *migrationWriterDir,
+	w *WriterDir,
 	batch migrationBatch,
 	sum []byte,
 ) (publicationJournal, error) {
@@ -466,7 +466,7 @@ func beginPublication(
 }
 
 func beginMarkerPublication(
-	w *migrationWriterDir,
+	w *WriterDir,
 	batch migrationBatch,
 ) (publicationJournal, error) {
 	if err := w.dir.Sync(); err != nil {
@@ -498,7 +498,7 @@ func publicationEntries(batch migrationBatch) []publicationEntry {
 
 func publishMigrationBatchContext(
 	ctx context.Context,
-	w *migrationWriterDir,
+	w *WriterDir,
 	batch migrationBatch,
 ) (int, error) {
 	for i, stagedName := range batch.stagedNames {
@@ -596,7 +596,7 @@ func copyFileExclusive(
 	return nil
 }
 
-func abortPendingPublication(w *migrationWriterDir, batch migrationBatch, published int) error {
+func abortPendingPublication(w *WriterDir, batch migrationBatch, published int) error {
 	for i := range published {
 		if err := rollBackPublicationEntry(
 			w,
@@ -616,7 +616,8 @@ func abortPendingPublication(w *migrationWriterDir, batch migrationBatch, publis
 	return removePublicationJournal(w)
 }
 
-func recoverPendingPublication(w *migrationWriterDir) error {
+// RecoverBoundPublication resolves an interrupted batch under the caller’s directory lock.
+func RecoverBoundPublication(w *WriterDir) error {
 	journal, err := readPublicationJournal(w)
 	if errors.Is(err, fs.ErrNotExist) {
 		return removeOrphanPublicationTemps(w)
@@ -647,7 +648,7 @@ func RecoverPendingPublicationLocked(dir string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(recoverPendingPublication(w), w.Close())
+	return errors.Join(RecoverBoundPublication(w), w.Close())
 }
 
 // RecoverPendingPublication resolves an interrupted artifact publication,
@@ -666,7 +667,7 @@ func RecoverPendingPublication(ctx context.Context, dir string) error {
 	})
 }
 
-func publicationCommitted(w *migrationWriterDir, journal publicationJournal) (bool, error) {
+func publicationCommitted(w *WriterDir, journal publicationJournal) (bool, error) {
 	switch journal.CommitMode {
 	case publicationCommitModeAtlasSum:
 		if !w.Exists() {
@@ -705,7 +706,7 @@ func publicationCommitted(w *migrationWriterDir, journal publicationJournal) (bo
 }
 
 func finalizeCommittedPublication(
-	w *migrationWriterDir,
+	w *WriterDir,
 	journal publicationJournal,
 ) error {
 	if err := removeStagedFiles(w, publicationStagedNames(journal)); err != nil {
@@ -718,7 +719,7 @@ func finalizeCommittedPublication(
 }
 
 func rollBackPendingPublication(
-	w *migrationWriterDir,
+	w *WriterDir,
 	journal publicationJournal,
 ) error {
 	for _, entry := range journal.Entries {
@@ -742,7 +743,7 @@ func rollBackPendingPublication(
 // transaction knows, conditionally on that name being free, so the content
 // check that follows reads bytes nobody else can still reach by the final name.
 func rollBackPublicationEntry(
-	w *migrationWriterDir,
+	w *WriterDir,
 	stagedName, finalName, expectedDigest string,
 ) error {
 	quarantineName := stagedName + publicationRollbackSuffix
@@ -765,7 +766,7 @@ func rollBackPublicationEntry(
 }
 
 func quarantinePublishedMigration(
-	w *migrationWriterDir,
+	w *WriterDir,
 	finalName, quarantineName string,
 ) error {
 	if _, err := w.dir.Lstat(quarantineName); err == nil {
@@ -793,7 +794,7 @@ func quarantinePublishedMigration(
 }
 
 type rollbackFileState struct {
-	writer            *migrationWriterDir
+	writer            *WriterDir
 	stagedName        string
 	finalName         string
 	quarantineName    string
@@ -862,12 +863,12 @@ func rootedFileDigest(d *pathguard.OpenedDirectory, name string) (string, error)
 	return contentDigest(contents), nil
 }
 
-func removePublicationJournal(w *migrationWriterDir) error {
+func removePublicationJournal(w *WriterDir) error {
 	return removePublicationJournalWithRetirer(w, retirePublicationJournal)
 }
 
 func removePublicationJournalWithRetirer(
-	w *migrationWriterDir,
+	w *WriterDir,
 	retire func(*pathguard.OpenedDirectory, string, string) error,
 ) error {
 	journalName := publicationJournalName(w)
@@ -915,7 +916,7 @@ func retirePublicationJournal(
 	)
 }
 
-func removeOrphanPublicationTemps(w *migrationWriterDir) error {
+func removeOrphanPublicationTemps(w *WriterDir) error {
 	journalName := publicationJournalName(w)
 	journalTemps, err := rootedGlob(w.parent, journalName+".*.tmp")
 	if err != nil {
@@ -955,7 +956,7 @@ func removeOrphanPublicationTemps(w *migrationWriterDir) error {
 }
 
 func writePublicationCommitMarker(
-	w *migrationWriterDir,
+	w *WriterDir,
 	journal publicationJournal,
 ) error {
 	contents, err := publicationJournalDigest(journal)
@@ -991,15 +992,15 @@ func publicationJournalDigest(journal publicationJournal) ([]byte, error) {
 	return sum[:], nil
 }
 
-func publicationJournalName(w *migrationWriterDir) string {
+func publicationJournalName(w *WriterDir) string {
 	return "." + w.name + publicationJournalSuffix
 }
 
-func publicationCommitMarkerName(w *migrationWriterDir) string {
+func publicationCommitMarkerName(w *WriterDir) string {
 	return publicationJournalName(w) + publicationCommitMarkerSuffix
 }
 
-func writePublicationJournal(w *migrationWriterDir, journal publicationJournal) error {
+func writePublicationJournal(w *WriterDir, journal publicationJournal) error {
 	return writePublicationJournalWithPublisher(
 		w,
 		journal,
@@ -1014,7 +1015,7 @@ func writePublicationJournal(w *migrationWriterDir, journal publicationJournal) 
 }
 
 func writePublicationJournalWithLink(
-	w *migrationWriterDir,
+	w *WriterDir,
 	journal publicationJournal,
 	link func(string, string) error,
 ) error {
@@ -1033,7 +1034,7 @@ func writePublicationJournalWithLink(
 }
 
 func writePublicationJournalWithPublisher(
-	w *migrationWriterDir,
+	w *WriterDir,
 	journal publicationJournal,
 	publish func(string, string) error,
 ) error {
@@ -1052,7 +1053,7 @@ func writePublicationJournalWithPublisher(
 	return w.parent.Sync()
 }
 
-func readPublicationJournal(w *migrationWriterDir) (publicationJournal, error) {
+func readPublicationJournal(w *WriterDir) (publicationJournal, error) {
 	journalName := publicationJournalName(w)
 	contents, err := w.parent.ReadFile(journalName)
 	if err != nil {
@@ -1204,14 +1205,14 @@ func notifyBeforeDirSumCommit() {
 // the migration files, conditionally on the checksum state the transaction
 // observed. A concurrent writer that replaced atlas.sum after the migration
 // snapshot was verified is reported instead of overwritten.
-func publishDirSum(w *migrationWriterDir, sum *migratesum.SumFile) (string, error) {
+func publishDirSum(w *WriterDir, sum *migratesum.SumFile) (string, error) {
 	return publishDirSumAs(w, migratesum.AtlasFileName, sum)
 }
 
 // publishDirSumAs is publishDirSum for a caller that selects the integrity file
 // itself, so the paired `ptah.sum` layout commits through the same rooted,
 // conditional path as the Atlas one rather than by pathname.
-func publishDirSumAs(w *migrationWriterDir, sumName string, sum *migratesum.SumFile) (string, error) {
+func publishDirSumAs(w *WriterDir, sumName string, sum *migratesum.SumFile) (string, error) {
 	if sum == nil {
 		return "", errors.New("migration checksum must not be nil")
 	}
@@ -1265,7 +1266,7 @@ func publishDirSumAs(w *migrationWriterDir, sumName string, sum *migratesum.SumF
 // is read through the rooted handle immediately before the staged sum is
 // published, so the window between the two is closed by the conditional commit
 // rather than by trusting the read.
-func expectedSumDestination(w *migrationWriterDir, sumName string) (fsdurable.Destination, error) {
+func expectedSumDestination(w *WriterDir, sumName string) (fsdurable.Destination, error) {
 	info, err := w.dir.Lstat(sumName)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fsdurable.ExpectAbsent(), nil
@@ -1282,7 +1283,7 @@ func expectedSumDestination(w *migrationWriterDir, sumName string) (fsdurable.De
 	return fsdurable.ExpectFile(info), nil
 }
 
-func removeStagedFiles(w *migrationWriterDir, names []string) error {
+func removeStagedFiles(w *WriterDir, names []string) error {
 	if !w.Exists() {
 		return nil
 	}
@@ -1324,7 +1325,7 @@ func rootedGlob(d *pathguard.OpenedDirectory, pattern string) ([]string, error) 
 }
 
 func stageArtifactBatch(
-	w *migrationWriterDir,
+	w *WriterDir,
 	artifacts []PublicationArtifact,
 ) (migrationBatch, error) {
 	if len(artifacts) == 0 {
@@ -1379,7 +1380,7 @@ func stageArtifactBatch(
 }
 
 func stageMigrationBatch(
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	contents []MigrationFileContent,
 ) (migrationBatch, error) {
@@ -1403,7 +1404,7 @@ func stageMigrationBatch(
 }
 
 func stageMigrationBatchAt(
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	version int64,
 	contents []MigrationFileContent,
@@ -1418,7 +1419,7 @@ func stageMigrationBatchAt(
 }
 
 func stageMigrationBatchAtInFormat(
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	versions []string,
 	contents []MigrationFileContent,
@@ -1435,7 +1436,7 @@ func stageMigrationBatchAtInFormat(
 }
 
 func stageMigrationBatchAtWithModeDetector(
-	w *migrationWriterDir,
+	w *WriterDir,
 	name string,
 	versions []string,
 	contents []MigrationFileContent,
@@ -1445,7 +1446,7 @@ func stageMigrationBatchAtWithModeDetector(
 	if !w.Exists() {
 		return migrationBatch{}, w.missingDirError()
 	}
-	artifacts, err := composeMigrationArtifacts(format, name, versions, contents)
+	artifacts, err := ComposeMigrationArtifacts(format, name, versions, contents)
 	if err != nil {
 		return migrationBatch{}, err
 	}
@@ -1634,7 +1635,7 @@ func migrationSlug(name string) string {
 // A later hash or append can replace the journal's exact commit marker.
 // Never unlink a published name in the current sum. If only part of the batch
 // is covered, retain the whole batch and journal for inspection.
-func publicationCovered(w *migrationWriterDir, journal publicationJournal, contents []byte) (bool, error) {
+func publicationCovered(w *WriterDir, journal publicationJournal, contents []byte) (bool, error) {
 	sum, err := migratesum.Parse(contents)
 	if err != nil {
 		return false, fmt.Errorf("read current atlas.sum before publication recovery: %w", err)
@@ -1685,5 +1686,5 @@ func RecoverBeforeChecksum(ctx context.Context, root *pathguard.OpenedDirectory,
 	if err != nil {
 		return err
 	}
-	return WithMigrationDirectoryLock(ctx, dir, timeout, func(context.Context) error { return recoverPendingPublication(w) })
+	return WithMigrationDirectoryLock(ctx, dir, timeout, func(context.Context) error { return RecoverBoundPublication(w) })
 }

@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 	"ptah.run/internal/pathguard"
 )
 
-// migrationWriterDir is the rooted migration-directory capability one
+// WriterDir is the rooted migration-directory capability one
 // publication transaction runs through, from the snapshot it verifies to the
 // atlas.sum it commits.
 //
@@ -31,7 +31,7 @@ import (
 // directory or one of its ancestors is replaced by a symlink pointing out of it
 // after the path was resolved. A nil root keeps the direct-CLI behavior, where
 // an explicit absolute --dir is the operator's own choice of destination.
-type migrationWriterDir struct {
+type WriterDir struct {
 	parent *pathguard.OpenedDirectory
 	// dir is nil when the migration directory does not exist. Recovery runs on
 	// that shape, because the journal lives beside the directory and outlives it.
@@ -46,12 +46,12 @@ type migrationWriterDir struct {
 
 // Path returns the stable lexical path selected for the migration directory.
 // It is display and result data only; no write step resolves it again.
-func (w *migrationWriterDir) Path() string {
+func (w *WriterDir) Path() string {
 	return w.path
 }
 
 // FS returns the escape-resistant filesystem rooted at the migration directory.
-func (w *migrationWriterDir) FS() (fs.FS, error) {
+func (w *WriterDir) FS() (fs.FS, error) {
 	if w.dir == nil {
 		return nil, w.missingDirError()
 	}
@@ -60,16 +60,16 @@ func (w *migrationWriterDir) FS() (fs.FS, error) {
 
 // Exists reports whether the migration directory was present when the handles
 // were bound.
-func (w *migrationWriterDir) Exists() bool {
+func (w *WriterDir) Exists() bool {
 	return w.dir != nil
 }
 
-func (w *migrationWriterDir) missingDirError() error {
+func (w *WriterDir) missingDirError() error {
 	return fmt.Errorf("migration directory %s: %w", w.path, fs.ErrNotExist)
 }
 
 // Close releases both handles.
-func (w *migrationWriterDir) Close() error {
+func (w *WriterDir) Close() error {
 	if w == nil {
 		return nil
 	}
@@ -87,7 +87,7 @@ type writerDirBinding int
 
 const (
 	// bindExistingWriterDir opens what is already there and reports a missing
-	// migration directory through migrationWriterDir.Exists.
+	// migration directory through WriterDir.Exists.
 	bindExistingWriterDir writerDirBinding = iota
 	// createWriterDir materializes a missing migration directory and its parents
 	// through the selected root.
@@ -105,19 +105,19 @@ func (b writerDirBinding) creates() bool {
 func openMigrationWriterDir(
 	root *pathguard.OpenedDirectory,
 	dir string,
-) (*migrationWriterDir, error) {
+) (*WriterDir, error) {
 	return bindMigrationWriterDir(root, dir, bindExistingWriterDir)
 }
 
-// createMigrationWriterDir binds the migration directory and its parent,
+// CreateMigrationWriterDir binds the migration directory and its parent,
 // creating the directory through the parent handle when it is missing. The
 // creation goes through the same rooted boundary as every later write, so a
 // missing directory is materialized inside the opened root rather than wherever
 // the pathname happens to point.
-func createMigrationWriterDir(
+func CreateMigrationWriterDir(
 	root *pathguard.OpenedDirectory,
 	dir string,
-) (*migrationWriterDir, error) {
+) (*WriterDir, error) {
 	return bindMigrationWriterDir(root, dir, createWriterDir)
 }
 
@@ -125,7 +125,7 @@ func bindMigrationWriterDir(
 	root *pathguard.OpenedDirectory,
 	dir string,
 	binding writerDirBinding,
-) (*migrationWriterDir, error) {
+) (*WriterDir, error) {
 	display, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve migration directory: %w", err)
@@ -139,7 +139,7 @@ func bindMigrationWriterDir(
 		return nil, err
 	}
 	name := filepath.Base(canonical)
-	writer := &migrationWriterDir{parent: parent, name: name, path: filepath.Clean(display)}
+	writer := &WriterDir{parent: parent, name: name, path: filepath.Clean(display)}
 	if binding.creates() {
 		if err := writer.create(); err != nil {
 			return nil, errors.Join(err, parent.Close())
@@ -165,7 +165,7 @@ func bindMigrationWriterDir(
 // The parent handle is the point. Creating the directory by pathname would
 // place it wherever the name resolves at that moment, which is not necessarily
 // the parent the transaction validated (stokaro/ptah#1118).
-func (w *migrationWriterDir) create() error {
+func (w *WriterDir) create() error {
 	if w.dir != nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func (w *migrationWriterDir) create() error {
 // it is caught as well. A directory that does not exist is compared against the
 // entry name in the retained parent, because that is where create() is about to
 // materialize it and the pathname is not what it will resolve through.
-func (w *migrationWriterDir) revalidate() error {
+func (w *WriterDir) revalidate() error {
 	if w.dir == nil {
 		return w.revalidateAbsent()
 	}
@@ -216,7 +216,7 @@ func (w *migrationWriterDir) revalidate() error {
 	return nil
 }
 
-func (w *migrationWriterDir) revalidateAbsent() error {
+func (w *WriterDir) revalidateAbsent() error {
 	_, err := w.parent.Lstat(w.name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -256,9 +256,9 @@ func openMigrationWriterParent(
 	return opened, nil
 }
 
-// ensureMigrationDirParent creates the migration directory's parent through the
+// EnsureMigrationDirParent creates the migration directory's parent through the
 // selected root before the cross-process lock file is created beside it.
-func ensureMigrationDirParent(root *pathguard.OpenedDirectory, dir string) error {
+func EnsureMigrationDirParent(root *pathguard.OpenedDirectory, dir string) error {
 	parentPath := filepath.Dir(filepath.Clean(dir))
 	if root == nil {
 		if err := os.MkdirAll(parentPath, 0o755); err != nil {

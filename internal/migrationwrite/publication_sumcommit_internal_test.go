@@ -1,4 +1,4 @@
-package atlasmigrate
+package migrationwrite
 
 // White-box testing required: the window these rows measure is between the
 // checksum commit's capture of the state it intends to replace and the rename
@@ -188,7 +188,7 @@ func TestRecoverBeforeChecksumAdoptsOnlyAnAlreadyHashedBatch(t *testing.T) {
 			c.Assert(RecoverBeforeChecksum(c.Context(), nil, dir, 0), qt.IsNil)
 			_, err = os.Stat(testJournalPath(w))
 			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
-			c.Assert(verifyDirSum(os.DirFS(dir)), qt.IsNil)
+			c.Assert(VerifyDirSum(os.DirFS(dir)), qt.IsNil)
 			sum, err := migratesum.ComputeWithFormat(os.DirFS(dir), migrationfile.DirFormatAtlas)
 			c.Assert(err, qt.IsNil)
 			c.Assert(sum.Entries, qt.HasLen, test.wantEntries)
