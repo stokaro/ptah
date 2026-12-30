@@ -671,17 +671,22 @@ func resolveGenerateOutputDir(migrationsDir string, projectCfg projectconfig.Con
 	return migrationsDir, nil
 }
 
+func generateSourcePaths(cmd *cobra.Command) (rootDirs, schemaFiles []string, err error) {
+	rootDirs, err = cmd.Flags().GetStringArray(generateRootDirFlag)
+	if err != nil {
+		return nil, nil, err
+	}
+	schemaFiles, err = cmd.Flags().GetStringArray(generateSchemaFileFlag)
+	return rootDirs, schemaFiles, err
+}
+
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {
 		return err
 	}
 	integrityPolicy := variables.integrity
-	rootDirs, err := cmd.Flags().GetStringArray(generateRootDirFlag)
-	if err != nil {
-		return err
-	}
-	schemaFiles, err := cmd.Flags().GetStringArray(generateSchemaFileFlag)
+	rootDirs, schemaFiles, err := generateSourcePaths(cmd)
 	if err != nil {
 		return err
 	}

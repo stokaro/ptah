@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
-
 	"strings"
 
 	"github.com/microsoft/go-mssqldb/azuread"

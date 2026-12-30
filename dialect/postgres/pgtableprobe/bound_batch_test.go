@@ -75,7 +75,6 @@ func TestPartitionBoundProbeTransactions(t *testing.T) {
 			c.Assert(execution.copies, qt.Equals, tc.transactions)
 		})
 	}
-
 }
 
 type boundExecution struct{ copies int }
