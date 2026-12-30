@@ -31,6 +31,9 @@ import (
 
 // SchemaOptions configures a single [RunSchemaTest] invocation.
 type SchemaOptions struct {
+	// IsolateEachCase gives serial cases independent databases even with
+	// an explicit DBURL. Parallel cases already run in separate databases.
+	IsolateEachCase bool
 	// Shape selects the statement spelling for the initial schema and snapshot steps.
 	// Use the same shape that created the source of a saved plan.
 	Shape planext.StatementShape
@@ -193,7 +196,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 	}
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: kind, cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil,
+		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
 	}, provision, run)
 }
 

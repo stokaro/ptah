@@ -254,3 +254,26 @@ func TestRunSchemaTest_InvalidCasesError(t *testing.T) {
 	c.Assert(report, qt.IsNil)
 	c.Assert(err.Error(), qt.Contains, "invalid test cases")
 }
+
+func TestIsolateEachCaseWithExplicitURL(t *testing.T) {
+	c := qt.New(t)
+	url := atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "cases.db"))
+	insert := dbtest.Step{Name: "insert", Exec: "INSERT INTO users (id, name) VALUES (1, 'ada')"}
+	cases := []dbtest.Case{
+		{Name: "first", Steps: []dbtest.Step{insert}},
+		{Name: "second", Steps: []dbtest.Step{insert}},
+	}
+	report, err := dbtest.RunSchemaTest(t.Context(), dbtest.SchemaOptions{
+		Runtime: selectedRuntime(c), Cases: cases, RootDir: writeUsersEntity(c), DBURL: url, IsolateEachCase: true,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+	for i := range cases {
+		cases[i].Steps = []dbtest.Step{{Name: "create", Exec: "CREATE TABLE only_here (id int)"}}
+	}
+	report, err = dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+		Runtime: selectedRuntime(c), Cases: cases, DBURL: url, IsolateEachCase: true,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}

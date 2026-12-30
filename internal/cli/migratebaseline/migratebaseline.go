@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config"
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
@@ -55,6 +56,7 @@ const (
 )
 
 type options struct {
+	runner              string
 	dbURL               string
 	migrationsDir       string
 	version             string
@@ -117,6 +119,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Preview covered migrations without writing or verifying the target schema. For --shadow-db, only check the connection")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Disposable shadow database URL used to verify baselined migrations reproduce the target schema")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
+	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./", "Directory of the Ptah-annotated Go entities the target is compared with when --shadow-db is not set; "+
 		"a run whose entities declare no object is refused")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
@@ -212,10 +215,14 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 	if err != nil {
 		return err
 	}
-	providerOpts := []migrator.FSProviderOption{
+	runner, err := dbcli.ResolveRunner(cmd, opts.runner, projectconfig.Config{})
+	if err != nil {
+		return err
+	}
+	providerOpts := dbcli.ReplayOptions(runner,
 		migrator.WithMigrationDirFormat(dirFormat),
 		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
-	}
+	)
 	// The resolver reads the directory alone, a file of any native migration
 	// format included; it names a version as the revision table records it
 	// and never connects. The rows are read again below, with the formats of
@@ -362,6 +369,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			return err
 		}
 		err := shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
+			MetadataTables:    opts.historyTables.Names,
 			Runtime:           opts.runtime,
 			ShadowDatabaseURL: opts.shadowDB,
 			TargetConn:        opts.conn,

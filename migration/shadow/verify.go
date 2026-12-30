@@ -394,11 +394,12 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 	if err := conn.SchemaWriter().DropAllTables(ctx); err != nil {
 		return newVerificationError("drop-all", "drop_all_error", "drop all objects", err)
 	}
-	prior, err := shadowdb.LoadMigrations(opts.MigrationsFS, opts.MigrationsDir)
+	source, err := shadowdb.LoadProvider(opts.MigrationsFS, opts.MigrationsDir)
 	if err != nil {
 		return newVerificationError("load-prior", "load_prior_error", "load prior migrations", err)
 	}
 
+	prior := source.Migrations()
 	migrations := make([]*migrator.Migration, 0, len(prior)+len(opts.Candidates))
 	migrations = append(migrations, prior...)
 	for _, candidate := range opts.Candidates {
@@ -408,8 +409,8 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 	}
 
 	provider := migrator.NewRegisteredMigrationProvider(migrations...)
-	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider).WithMigrationsEngine(opts.MigrationsEngine))
-	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
+	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, source.ReplayVersions(migrations)).WithMigrationsEngine(opts.MigrationsEngine))
+	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier())
 	previousVersion := latestMigrationVersion(prior)
 	if err := replayVerified(ctx, conn, lease, provider, mig, previousVersion, opts.MigrationsEngine); err != nil {
 		return newVerificationError("replay", "replay_error", "replay migrations", err)
@@ -418,10 +419,13 @@ func VerifyMigration(ctx context.Context, opts MigrationVerifyOptions) (resultEr
 		return err
 	}
 
-	if err := mig.MigrateDownTo(ctx, previousVersion); err != nil {
+	// Exercise only the candidate versions on the return trip. A repeatable
+	// has no down file and already ran once after these exact versions.
+	versions := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(conn, provider).WithMigrationsEngine(opts.MigrationsEngine).WithoutRepeatableRecord())
+	if err := versions.MigrateDownTo(ctx, previousVersion); err != nil {
 		return newVerificationError("round-trip-down", "round_trip_down_error", "round-trip down", err)
 	}
-	if err := mig.MigrateTo(ctx, latestMigrationVersion(migrations)); err != nil {
+	if err := versions.MigrateTo(ctx, latestMigrationVersion(migrations)); err != nil {
 		return newVerificationError("round-trip-up", "round_trip_up_error", "round-trip up", err)
 	}
 	return assertSchemaMatches(ctx, conn, opts, exclusion, inclusion)

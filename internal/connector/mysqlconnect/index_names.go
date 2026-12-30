@@ -59,7 +59,7 @@ const mysqlProbeKeyLimit = 64
 // refuses. What is reachable is the collision itself: a table carrying both
 // names as keys either exists or answers `Duplicate key name`.
 //
-// A name whose runes are all ASCII is not asked about. Both engines fold ASCII
+// Two ASCII names need no probe to compare them. Both engines fold ASCII
 // identically and Ptah folds it the same way, so those names are already
 // answered and a schema carrying no other kind reaches no server at all --
 // which is every ordinary schema, and the reason this costs nothing in the
@@ -83,13 +83,6 @@ func resolveIndexNames(
 	if len(beyondASCII) == 0 {
 		return offline, nil
 	}
-	if len(beyondASCII) > mysqlProbeKeyLimit {
-		return identifier.Semantics{}, fmt.Errorf(
-			"resolve MySQL-family index names: %d names carry a non-ASCII rune and one probe "+
-				"can ask about %d, so the server cannot be asked about all of them at once",
-			len(beyondASCII), mysqlProbeKeyLimit)
-	}
-
 	table, held, err := probeTable(ctx, executor, info, candidates)
 	if err != nil {
 		return identifier.Semantics{}, err
@@ -98,10 +91,7 @@ func resolveIndexNames(
 		return offline, nil
 	}
 	classes := newNameClasses(candidates)
-	asked := slices.DeleteFunc(slices.Clone(candidates), func(name string) bool {
-		return isASCIIName(name) && strings.EqualFold(name, primaryKeyName)
-	})
-	if err := (indexNameProbe{executor: executor, table: table}).chunks(ctx, asked, beyondASCII, classes); err != nil {
+	if err := (indexNameProbe{executor: executor, table: table}).chunks(ctx, classes.asciiNames(), beyondASCII, classes); err != nil {
 		return identifier.Semantics{}, err
 	}
 	resolved := identifier.ForMySQLFamilyResolvedNames(info.Dialect, classes.resolved())
@@ -160,76 +150,98 @@ func probeTable(
 	return quoteMySQLIdentifier(slices.Min(databases)) + "." + quoteMySQLIdentifier(probeTableName), true, nil
 }
 
-// chunks asks the server about every pairing the offline
-// rules cannot answer.
-//
-// Each chunk carries every non-ASCII name together with a slice of the rest, so
-// all three kinds of pairing are covered: two non-ASCII names always share a
-// chunk, a non-ASCII name shares one with every other name in turn, and two
-// ASCII names need no server because both engines fold ASCII the way Ptah does.
-// Sixty-four keys is the per-table ceiling, which is what makes the chunking
-// necessary rather than a preference.
-func (p indexNameProbe) chunks(
-	ctx context.Context,
-	candidates, beyondASCII []string,
-	classes *nameClasses,
-) error {
-	rest := slices.DeleteFunc(slices.Clone(candidates), func(name string) bool {
-		return slices.Contains(beyondASCII, name)
-	})
-	room := mysqlProbeKeyLimit - len(beyondASCII)
-	if room < 1 {
-		// Every slot is spent on the names that have to be in every chunk, so
-		// the non-ASCII names are asked about among themselves and nothing else
-		// fits. The refusal above keeps this from meaning silently less.
-		return p.set(ctx, beyondASCII, classes)
-	}
-	for start := 0; start < len(rest) || start == 0; start += room {
-		end := min(start+room, len(rest))
-		chunk := append(slices.Clone(beyondASCII), rest[start:end]...)
-		if err := p.set(ctx, chunk, classes); err != nil {
-			return err
+// asciiNames keeps one representative per ASCII class. The candidates are
+// sorted, so the first spelling is the class key just as in merge.
+func (n *nameClasses) asciiNames() []string {
+	var result []string
+	first := make(map[string]string)
+	for _, name := range n.names {
+		if !isASCIIName(name) {
+			continue
 		}
-		if end >= len(rest) {
-			break
+		key := strings.ToLower(name)
+		if earlier, exists := first[key]; exists {
+			n.keys[name] = earlier
+			continue
+		}
+		first[key] = name
+		if !strings.EqualFold(name, primaryKeyName) {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// chunks covers every pair involving a non-ASCII name. Two half-sized
+// blocks fit in one table. Fill any space next to a block with ASCII names.
+func (p indexNameProbe) chunks(ctx context.Context, ascii, other []string, classes *nameClasses) error {
+	if len(ascii)+len(other) <= mysqlProbeKeyLimit {
+		return p.set(ctx, slices.Concat(other, ascii), classes)
+	}
+	blocks := slices.Collect(slices.Chunk(other, mysqlProbeKeyLimit/2))
+	for n, block := range blocks {
+		for _, otherBlock := range blocks[n+1:] {
+			if err := p.set(ctx, slices.Concat(block, otherBlock), classes); err != nil {
+				return err
+			}
+		}
+		for names := range slices.Chunk(ascii, mysqlProbeKeyLimit-len(block)) {
+			if err := p.set(ctx, slices.Concat(block, names), classes); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// set asks whether one set of names can coexist as keys, and
-// narrows to the colliding pair when it cannot.
-//
-// The whole set goes in one statement first, because that is the answer for
-// every schema that has no collision at all: it either creates and every name
-// is its own class, or it names a duplicate and the pairing has to be found.
-// Pairwise narrowing is only reached by a schema that already carries a
-// collision, which is a schema the comparison is about to report on anyway.
-func (p indexNameProbe) set(
-	ctx context.Context,
-	chunk []string,
-	classes *nameClasses,
-) error {
-	created, err := p.keysCoexist(ctx, chunk)
-	if err != nil {
-		return err
-	}
-	if created {
-		return nil
-	}
-	for left := range chunk {
-		for right := left + 1; right < len(chunk); right++ {
-			pair := []string{chunk[left], chunk[right]}
-			coexist, err := p.keysCoexist(ctx, pair)
-			if err != nil {
-				return err
-			}
-			if !coexist {
-				classes.merge(chunk[left], chunk[right])
-			}
+// set removes known duplicates before asking about this batch. If any pair
+// collides, locate the first colliding prefix, then the earlier member of
+// the pair within that otherwise unique prefix. Each search halves the
+// remaining range, so a single collision takes logarithmic round trips.
+func (p indexNameProbe) set(ctx context.Context, chunk []string, classes *nameClasses) error {
+	seen := make(map[string]bool)
+	remaining := slices.DeleteFunc(chunk, func(name string) bool {
+		key := classes.keys[name]
+		duplicate := seen[key]
+		seen[key] = true
+		return duplicate
+	})
+	for len(remaining) > 1 {
+		distinct, err := p.keysCoexist(ctx, remaining)
+		if err != nil || distinct {
+			return err
 		}
+		right, err := p.firstCollision(ctx, remaining, nil)
+		if err != nil {
+			return err
+		}
+		left, err := p.firstCollision(ctx, remaining[:right], remaining[right:right+1])
+		if err != nil {
+			return err
+		}
+		classes.merge(remaining[left], remaining[right])
+		remaining = slices.Delete(remaining, right, right+1)
 	}
 	return nil
+}
+
+// firstCollision requires a known collision in names with extra appended.
+// It returns the index whose inclusion first makes a prefix collide.
+func (p indexNameProbe) firstCollision(ctx context.Context, names, extra []string) (int, error) {
+	low, high := 1-len(extra), len(names)-1
+	for low < high {
+		mid := low + (high-low)/2
+		distinct, err := p.keysCoexist(ctx, slices.Concat(names[:mid+1], extra))
+		if err != nil {
+			return 0, err
+		}
+		if distinct {
+			low = mid + 1
+		} else {
+			high = mid
+		}
+	}
+	return low, nil
 }
 
 // keysCoexist reports whether the server accepts every name as a key

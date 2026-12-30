@@ -3,6 +3,7 @@ package schematests_test
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -341,18 +342,9 @@ func TestSchemaPlanLintRequiredInputs_FailurePath(t *testing.T) {
 			want: "Ptah has no plan registry",
 		},
 		{
-			name: "--format has no plan output contract to render",
-			args: []string{
-				"--from", "sqlite://x.db", "--to", "file://x.sql",
-				"--file", "file://x.plan.hcl", "--format", "{{ json . }}",
-			},
-			// The refusal is not "Ptah does not implement --format for schema
-			// plan yet": `schema plan --format` renders a plan document. This
-			// verb reports a verdict on one, which is a payload nothing has
-			// settled, and the message says so and points at the verb that does
-			// render (stokaro/ptah#1700).
-			want: "atlas schema plan lint accepts --format, but --format renders a plan document, " +
-				"and this verb reports on a plan instead of producing one",
+			name: "malformed format",
+			args: []string{"--from", "sqlite://x.db", "--to", "file://x.sql", "--file", "file://x.plan.hcl", "--format", "{{"},
+			want: "parse --format template",
 		},
 		{
 			name: "--repo is registry work",
@@ -450,4 +442,28 @@ func TestSchemaPlanLintLeavesTheTargetDatabaseUnchanged(t *testing.T) {
 		c.Assert(tableNames(after), qt.DeepEquals, []string{"drop_me", "keep_me"})
 		c.Assert(atlastest.SQLiteRowCount(c, fixture.dbPath, "keep_me"), qt.Equals, 3)
 	})
+}
+
+func TestSchemaPlanLintClientReceivesVerifiedFileAndFindings(t *testing.T) {
+	c := qt.New(t)
+	fixture := newLintFixture(c, "client", lintSeedSQL, lintDestructiveTo)
+	out, stderr, err := runSchemaPlanSubverbStreams(atlas.NewCompatCommand("atlas"), "lint", fixture.lintArgs("--format", "{{ json . }}")...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s%s", out, stderr))
+	var client struct {
+		File *struct {
+			Name, FromHash, ToHash, Migration string
+			Stmts                             []struct{ Text string }
+		}
+		Lint *struct{ Files []struct{ Name string } }
+	}
+	c.Assert(json.Unmarshal([]byte(out), &client), qt.IsNil)
+	c.Assert(client.File, qt.IsNotNil)
+	c.Assert(client.File.Name, qt.Not(qt.Equals), "")
+	c.Assert(client.File.FromHash, qt.Not(qt.Equals), "")
+	c.Assert(client.File.ToHash, qt.Not(qt.Equals), "")
+	c.Assert(client.File.Migration, qt.Contains, "DROP TABLE")
+	c.Assert(client.File.Stmts, qt.HasLen, 1)
+	c.Assert(client.File.Stmts[0].Text, qt.Contains, "DROP TABLE")
+	c.Assert(client.Lint, qt.IsNotNil)
+	c.Assert(client.Lint.Files, qt.HasLen, 1)
 }

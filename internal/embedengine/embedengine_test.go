@@ -687,3 +687,47 @@ func TestBackfill_PausedRun_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, ".*paused.*budget.*resume.*")
 	c.Assert(h.provider.calls, qt.HasLen, 0)
 }
+
+func TestBackfillKeepsOneReportedModelPerGeneration(t *testing.T) {
+	c := qt.New(t)
+	h := newHarness(c, defaultBounds())
+	h.provider.models = []string{"revision-a", "revision-b"}
+	h.provider.reportsUsageOn = []int{1, 2}
+	_, _, err := h.engine.Backfill(t.Context(), "run-1")
+	c.Assert(err, qt.ErrorMatches, ".*changed models.*")
+	stored, err := h.store.Run(t.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.ResolvedModel, qt.Equals, "revision-a")
+	c.Assert(stored.Progress.ProviderTotalTokens, qt.Equals, int64(6))
+	c.Assert(h.target.commits, qt.HasLen, 1)
+	generation, err := h.store.Generation(t.Context(), stored.GenerationIdentity)
+	c.Assert(err, qt.IsNil)
+	c.Assert(generation.ResolvedModel, qt.Equals, "revision-a")
+}
+
+func TestBackfill_DifferentModelsInSiblingRuns(t *testing.T) {
+	c := qt.New(t)
+	h := newHarness(c, defaultBounds())
+	sibling, err := h.store.Run(c.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	sibling.ID = "run-2"
+	c.Assert(h.store.CreateRun(c.Context(), sibling), qt.IsNil)
+	h.provider.models = []string{"revision-a", "revision-a", "revision-b"}
+	h.provider.reportsUsageOn = []int{3}
+	_, _, err = h.engine.Backfill(c.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	_, _, err = h.engine.Backfill(c.Context(), "run-2")
+	c.Assert(err, qt.ErrorMatches, "target: .*model differs.*")
+	stored, err := h.store.Run(c.Context(), "run-2")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.Status, qt.Equals, embedrun.StatusFailed)
+	c.Assert(stored.FailureClass, qt.Equals, "target")
+	c.Assert(failedRunEvents(c, h, stored.ID), qt.Equals, 1)
+	c.Assert(stored.Progress.ProviderTotalTokens, qt.Equals, int64(4))
+	c.Assert(stored.Progress.BatchesCommitted, qt.Equals, int64(0))
+	c.Assert(stored.Cursor, qt.HasLen, 0)
+	c.Assert(stored.ResolvedModel, qt.Equals, "")
+	generation, err := h.store.Generation(c.Context(), stored.GenerationIdentity)
+	c.Assert(err, qt.IsNil)
+	c.Assert(generation.ResolvedModel, qt.Equals, "revision-a")
+}

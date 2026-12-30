@@ -151,11 +151,8 @@ func compareReportingUndecidedAdditions(
 	runtime schemapreparation.Runtime,
 	session schemaext.ProbeSession,
 ) (*difftypes.SchemaDiff, Diagnostics, error) {
-	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+	if err := validateComparisonInputs(ctx, runtime, desired, database); err != nil {
 		return nil, Diagnostics{}, err
-	}
-	if desired == nil || database == nil {
-		return nil, Diagnostics{}, fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
 	opts, selected, err := selectedComparisonOptions(opts, runtime)
 	if err != nil {
@@ -273,6 +270,10 @@ func compareReportingUndecidedAdditions(
 		plannedChanges(runtime, opts.Dialect)); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	database, err = catalogForPartitionMoves(database, desired, diff, opts.Dialect, identifierSemantics)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	diff.SkippedFeatures = featureResult.Skipped
 	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
 	diff.FeatureCounts = featureResult.Counts
@@ -314,6 +315,7 @@ func compareReportingUndecidedAdditions(
 	// What a selector took out of the tables the read kept, for the same
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
+	diff.CurrentTablesOutOfScope = slices.Clone(database.TablesOutOfScope)
 	diff.CurrentOutOfScope = database.OutOfScope
 	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions)
 
@@ -336,7 +338,7 @@ func compareReportingUndecidedAdditions(
 	// such as a YDB topic, rides the object: the source's silence about the
 	// object is silence about its grants, and so is its silence about an
 	// object the owner keeps.
-	compare.GrantsWithOptions(desired, database, diff, identifierSemantics, compare.GrantOptions{
+	compare.GrantsWithOptions(clickhouserbac.ForComparison(opts.Dialect, desired), database, diff, identifierSemantics, compare.GrantOptions{
 		Objects:           compare.OwnedObjects{Names: grantObjectNames(runtime), Desired: authoredFeatures, Effective: desired.FeatureObjects},
 		DesiredComplete:   opts.DesiredGrantsComplete,
 		DesiredRead:       opts.DesiredReadGrants,
@@ -1185,4 +1187,14 @@ func askForEnumOrder(diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
 	for i := range diff.EnumsModified {
 		diff.EnumsModified[i].RebuildForOrder, diff.EnumsModified[i].ReorderRequest = opts.RebuildReorderedEnums, opts.ReorderRequest
 	}
+}
+
+func validateComparisonInputs(ctx context.Context, runtime schemapreparation.Runtime, desired *schemamodel.Database, database *catalog.Database) error {
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return err
+	}
+	if desired == nil || database == nil {
+		return fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
+	}
+	return nil
 }

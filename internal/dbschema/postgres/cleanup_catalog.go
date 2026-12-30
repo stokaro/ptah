@@ -47,7 +47,8 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 		schema = "public"
 	}
 	rows, err := q.QueryContext(ctx, `
-		WITH sequence_objects AS (
+		WITH managed_namespaces AS (SELECT oid,nspname FROM pg_catalog.pg_namespace WHERE nspname=$1),
+        sequence_objects AS (
 			SELECT
 				c.oid,
 				n.nspname,
@@ -207,6 +208,8 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 			FROM pg_collation c
 			JOIN pg_namespace n ON n.oid = c.collnamespace
 			WHERE n.nspname = $1`+notExtensionMember("pg_collation", "c.oid")+`
+            UNION ALL
+            SELECT kind,nspname,name,name,false,'',statement FROM (`+extraCleanupObjects+`) extra
 		)
 		SELECT object_kind, object_schema, object_name, selector_name, is_implicit, owner_table, drop_statement
 		FROM runtime_objects
@@ -270,6 +273,7 @@ func notExtensionMember(catalogTable, oid string) string {
 var cleanupObjectKinds = []string{
 	"aggregate", "collation", "default_privilege", "foreign_table", "function", "operator", "operator_class",
 	"operator_family", "procedure", "sequence",
+	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
 }
 
 // cleanupObjectKind folds a kind the runtime query reports onto the plan's
@@ -391,3 +395,54 @@ func (postgresCleanupCatalog) LockRelations(ctx context.Context, executor dbrese
 	}
 	return nil
 }
+
+// extraCleanupObjects is shared by the preview and the writer. PostgreSQL
+// casts have no namespace. A cast belongs here only if cleanup owns one
+// of its types or the function that implements it. An extension owns its
+// members, so cleanup must not issue individual drops for them. An
+// internal cast, such as a range to its multirange, goes with its type.
+const extraCleanupObjects = `
+    SELECT 34 AS priority, 'cast' AS kind, owner.nspname, cast_name AS name,
+           'DROP CAST IF EXISTS ' || cast_name || ' RESTRICT' AS statement
+    FROM pg_catalog.pg_cast k
+    JOIN pg_catalog.pg_type src ON src.oid=k.castsource
+    JOIN pg_catalog.pg_type dst ON dst.oid=k.casttarget
+    JOIN pg_catalog.pg_namespace sn ON sn.oid=src.typnamespace
+    JOIN pg_catalog.pg_namespace dn ON dn.oid=dst.typnamespace
+    LEFT JOIN pg_catalog.pg_proc f ON f.oid=k.castfunc
+    CROSS JOIN LATERAL (
+        SELECT nspname FROM managed_namespaces
+        WHERE oid IN (src.typnamespace,dst.typnamespace,f.pronamespace)
+        ORDER BY nspname LIMIT 1
+    ) owner
+    CROSS JOIN LATERAL (
+        SELECT format('(%I.%I AS %I.%I)',sn.nspname,src.typname,dn.nspname,dst.typname) AS cast_name
+    ) target
+    WHERE NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend d
+        WHERE d.classid='pg_catalog.pg_cast'::regclass AND d.objid=k.oid AND d.deptype IN ('e','i')
+    )
+    UNION ALL
+    SELECT x.priority,x.kind,n.nspname,x.name,
+           format('DROP %s IF EXISTS %I.%I RESTRICT',x.verb,n.nspname,x.name)
+    FROM (
+        SELECT 31 AS priority, 'text_search_configuration' AS kind,'TEXT SEARCH CONFIGURATION' AS verb,
+               cfgname AS name,cfgnamespace AS namespace,'pg_catalog.pg_ts_config'::regclass AS classid,oid
+        FROM pg_catalog.pg_ts_config
+        UNION ALL
+        SELECT 32,'text_search_dictionary','TEXT SEARCH DICTIONARY',dictname,dictnamespace,'pg_catalog.pg_ts_dict'::regclass,oid
+        FROM pg_catalog.pg_ts_dict
+        UNION ALL
+        SELECT 33,'text_search_parser','TEXT SEARCH PARSER',prsname,prsnamespace,'pg_catalog.pg_ts_parser'::regclass,oid
+        FROM pg_catalog.pg_ts_parser
+        UNION ALL
+        SELECT 33,'text_search_template','TEXT SEARCH TEMPLATE',tmplname,tmplnamespace,'pg_catalog.pg_ts_template'::regclass,oid
+        FROM pg_catalog.pg_ts_template
+        UNION ALL
+        SELECT 34,'conversion','CONVERSION',conname,connamespace,'pg_catalog.pg_conversion'::regclass,oid
+        FROM pg_catalog.pg_conversion
+    ) x
+    JOIN managed_namespaces n ON n.oid=x.namespace
+    WHERE NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid=x.classid AND d.objid=x.oid AND d.deptype='e'
+    )`

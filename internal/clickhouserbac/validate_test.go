@@ -75,7 +75,8 @@ func TestValidateDeclared_HappyPath(t *testing.T) {
 			name:  "group privileges the server stores as written",
 			roles: []schemamodel.Role{clickHouseRole("writer")},
 			grants: []schemamodel.Grant{
-				{Role: "writer", Privileges: []string{"ALTER TABLE", "ALTER COLUMN"}, OnTable: "shop.orders"},
+				{Role: "writer", Privileges: []string{"ALTER TABLE"}, OnTable: "shop.orders"},
+				{Role: "writer", Privileges: []string{"ALTER COLUMN"}, OnTable: "shop.customers"},
 				{Role: "writer", Privileges: []string{"ALTER VIEW"}, OnTable: "shop.summary"},
 				{Role: "writer", Privileges: []string{"SYSTEM SENDS"}, OnSchema: "warehouse"},
 			},
@@ -384,4 +385,35 @@ func TestValidateDeclared_IsDeterministic(t *testing.T) {
 		c.Assert(again, qt.IsNotNil)
 		c.Assert(again.Error(), qt.Equals, first.Error())
 	}
+}
+
+func TestGrantGroupAbsorption(t *testing.T) {
+	for _, test := range []struct{ group, member, schema, table string }{
+		{"ALTER TABLE", "ALTER COLUMN", "", "shop.events"},
+		{"ALTER TABLE", "UPDATE", "", "shop.events"},
+		{"INDEX", "ALTER ORDER BY", "", "shop.events"},
+		{"ALTER TABLE", "UNFREEZE", "", "shop.events"},
+		{"ALTER TABLE", "STATISTIC", "", "shop.events"},
+		{"ALTER TABLE", "CONSTRAINT", "", "shop.events"},
+		{"ALTER TABLE", "PROJECTION", "", "shop.events"},
+		{"ACCESS MANAGEMENT", "SHOW ACCESS", "shop", ""},
+		{"ALTER", "ALTER DELETE", "shop", ""},
+		{"ALTER", "ALTER TABLE", "shop", ""},
+	} {
+		t.Run(test.group+"/"+test.member, func(t *testing.T) {
+			c := qt.New(t)
+			grants := []schemamodel.Grant{
+				{Role: "app", Privileges: []string{test.group}, OnSchema: test.schema, OnTable: test.table},
+				{Role: "app", Privileges: []string{test.member}, OnTable: "shop.events"},
+			}
+			c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, "(?s).*absorbs.*")
+		})
+	}
+}
+
+// ClickHouse 26.12.6.9 accepts USAGE but records no row in system.grants.
+func TestUsageNamesNoPrivilege(t *testing.T) {
+	c := qt.New(t)
+	grants := []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnTable: "shop.events"}}
+	c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, "(?s).*names no privilege.*")
 }

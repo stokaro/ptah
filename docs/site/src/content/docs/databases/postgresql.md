@@ -1594,6 +1594,19 @@ when the parent has one. A row outside the declared bound makes the server refus
 the attachment, and the transaction rolls the move back. A rollback moves the table
 back to the parent and bound it held.
 
+When a partition becomes an ordinary table, PostgreSQL keeps copies of the
+parent's keys, checks and indexes. The plan drops the copies that the schema
+omits after it detaches the table. When a table changes parents, the plan
+detaches it before the old parent's column changes can reach it.
+
+Before attaching an existing table, Ptah checks its columns against the parent,
+including columns the plan adds or changes. Apply parent column drops
+separately. When changing a partition bound, complete any incompatible
+column changes before the move. Fix any extra or missing column, type mismatch or missing `NOT NULL`
+constraint named in the error. A foreign key to the parent can block detachment
+if a row refers to the partition. The impact report names the keys to check.
+PostgreSQL checks the rows during the move.
+
 A document that keeps a partition and leaves out a parent the database holds is
 refused, because dropping a partitioned table drops its partitions.
 
@@ -1657,6 +1670,10 @@ with their parent without `CASCADE`. A table that inherits one the plan removes
 and that the run leaves out stops the drop at the server's error.
 
 ## Function changes
+
+PostgreSQL stores routine `settings`. It has no `data_access` clause,
+and a procedure cannot declare volatility. Ptah reports unsupported
+attributes as skipped. They do not cause repeated replacements.
 
 Ptah creates a function before routines that call it in their bodies or
 parameter defaults. It recognizes calls with quoted names and unqualified
@@ -2715,8 +2732,8 @@ which statement fails. On MySQL and ClickHouse, which commit each statement as i
 runs, it decides what a failed plan leaves behind.
 
 Deleting `member_of` from a role therefore revokes nothing. To take away the
-last membership of a role, keep the key and leave the list empty. `schema apply`
-and `schema compare` write one line for each membership they keep this way, a
+last membership of a role, keep the key and leave the list empty. `schema apply`,
+`schema diff` and `schema compare` write one line for each membership they keep this way, a
 membership in another declared role of a role that states no `member_of`:
 
 ```text
@@ -2820,7 +2837,7 @@ a revoke somebody made on purpose.
 What the owner lacks is still reported. Against a table whose owner ran
 `REVOKE INSERT, UPDATE ON orders FROM app_owner`, a file that declares `orders` and
 names no privilege of `app_owner` gets a synced plan and one line on standard error,
-from `schema plan`, `schema apply` and `schema compare`. On a URL that pins no
+from `schema plan`, `schema apply`, `schema diff` and `schema compare`. On a URL that pins no
 `search_path` it names the table's schema, as the plan does:
 
 ```text

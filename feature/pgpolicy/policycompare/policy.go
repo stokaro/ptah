@@ -8,16 +8,17 @@ package policycompare
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/objectpairs"
 )
 
 // PolicyService compares the policies of surviving tables. Its zero value is
@@ -44,6 +45,7 @@ import (
 type PolicyService struct{}
 
 type policyPair struct {
+	objectpairs.Evidence
 	key                    objectidentity.ID
 	desiredRef, currentRef objectidentity.ID
 	desired                *pgpolicy.DesiredPolicy
@@ -113,23 +115,19 @@ func (PolicyService) CompareObjects(ctx context.Context, request schemaext.Objec
 }
 
 func comparePolicy(request schemaext.ObjectComparisonRequest, pair policyPair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
-	if pair.desired != nil && limited(request.Desired.Coverage, pair.desiredRef) {
-		undecided(result, pair.key, "the desired source cannot describe the complete policy")
+	if pair.desired != nil && objectpairs.Unknown(pair.DesiredKnowledge) {
+		undecided(result, pair.key, "the desired source cannot describe the complete policy: "+pair.DesiredKnowledge.Reason)
 		return nil, nil
 	}
-	currentRef := pair.currentRef
-	if pair.current == nil {
-		currentRef = pair.key
-	}
-	currentKnowledge := request.Current.Coverage.Lookup(pgpolicy.PolicyKind, currentRef)
-	if pair.current != nil && limited(request.Current.Coverage, pair.currentRef) || pair.current == nil && unknown(currentKnowledge) {
+	currentKnowledge := pair.CurrentKnowledge
+	if objectpairs.Unknown(currentKnowledge) {
 		if pair.desired != nil {
 			undecided(result, pair.key, "the current policy or its absence was not established: "+currentKnowledge.Reason)
 		}
 		return nil, nil
 	}
 	if pair.desired == nil {
-		return dropOrAdopt(request, pair, result)
+		return dropOrAdopt(pair, result)
 	}
 	change := &pgpolicy.PolicyChange{After: pair.desired, Access: pgpolicy.PolicyAccess(nil, pair.desired, pgpolicy.ExpressionsDiffer)}
 	if pair.current == nil {
@@ -151,8 +149,8 @@ func comparePolicy(request schemaext.ObjectComparisonRequest, pair policyPair, r
 // not describe it has not asked for it to be dropped, so it is kept as a
 // declaration of what the server holds; otherwise its absence is a request to
 // drop it.
-func dropOrAdopt(request schemaext.ObjectComparisonRequest, pair policyPair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
-	desiredKnowledge := request.Desired.Coverage.Lookup(pgpolicy.PolicyKind, pair.currentRef)
+func dropOrAdopt(pair policyPair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
+	desiredKnowledge := pair.DesiredKnowledge
 	if desiredKnowledge.State == schemaext.Defaulted {
 		return nil, fmt.Errorf("%w: policy %s requires a definition; a table has no default policy", schemaext.ErrInvalidValue, pair.currentRef)
 	}
@@ -237,44 +235,19 @@ func policyParents(states []schemaext.ParentState) (map[objectidentity.Key]schem
 // identity. A policy whose table its own side does
 // not hold is refused: a policy cannot exist without its table.
 func policyPairs(ctx context.Context, request schemaext.ObjectComparisonRequest, parents map[objectidentity.Key]schemaext.ParentState) ([]policyPair, error) {
-	pairs := make(map[objectidentity.Key]*policyPair)
-	for _, source := range []struct {
-		state     schemaext.ObjectState
-		direction schemaext.Representation
-	}{{request.Desired, schemaext.Desired}, {request.Current, schemaext.Observed}} {
-		objects, err := source.state.Objects.All()
-		if err != nil {
-			return nil, err
-		}
-		for _, object := range objects {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+	return objectpairs.Match(ctx, request, pgpolicy.PolicyKind, func(_ identifier.Semantics, ref objectidentity.ID) objectidentity.ID { return ref },
+		func(pair *policyPair, object schemaext.Object, direction schemaext.Representation) error {
 			if err := pgpolicy.ValidatePolicyRef(object.Ref); err != nil {
-				return nil, err
+				return err
 			}
-			key := object.Ref
-			parent := parents[pgpolicy.Table(key).Key()]
-			if source.direction == schemaext.Desired && !parent.Desired || source.direction == schemaext.Observed && !parent.Current {
-				return nil, fmt.Errorf("%w: policy %s is on a table its %s schema does not hold", ptaherr.ErrInvalidSchemaDiff, object.Ref, source.direction)
+			pair.key = object.Ref
+			parent := parents[pgpolicy.Table(object.Ref).Key()]
+			if direction == schemaext.Desired && !parent.Desired || direction == schemaext.Observed && !parent.Current {
+				return fmt.Errorf("%w: policy %s is on a table its %s schema does not hold", ptaherr.ErrInvalidSchemaDiff, object.Ref, direction)
 			}
-			pair := pairs[key.Key()]
-			if pair == nil {
-				pair = &policyPair{key: key}
-				pairs[key.Key()] = pair
-			}
-			if err := capturePair(pair, object, source.direction); err != nil {
-				return nil, err
-			}
-		}
-	}
-	result := make([]policyPair, 0, len(pairs))
-	for _, key := range slices.SortedFunc(maps.Keys(pairs), func(a, b objectidentity.Key) int {
-		return schemaext.CompareRefs(pairs[a].key, pairs[b].key)
-	}) {
-		result = append(result, *pairs[key])
-	}
-	return result, nil
+			return capturePair(pair, object, direction)
+		}, func(p *policyPair) *objectpairs.Evidence { return &p.Evidence },
+	)
 }
 
 func capturePair(pair *policyPair, object schemaext.Object, direction schemaext.Representation) error {
@@ -334,28 +307,10 @@ func undecidedNamespaces(request schemaext.ObjectComparisonRequest, result *sche
 // the comparison adopted, so a later stage knows they are known rather than
 // declared.
 func policyCoverage(request schemaext.ObjectComparisonRequest, adopted []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	kinds := request.Desired.Coverage.KindRecords()
-	if len(kinds) == 0 {
-		enrolled, err := pgpolicy.Coverage(pgpolicy.PolicyKind, schemaext.Desired,
+	return objectpairs.Adopt(request.Desired.Coverage, pgpolicy.PolicyKind, adopted, func() (schemaext.Coverage, error) {
+		return pgpolicy.Coverage(pgpolicy.PolicyKind, schemaext.Desired,
 			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the desired source did not describe row-security policies"}, nil)
-		if err != nil {
-			return schemaext.Coverage{}, err
-		}
-		kinds = enrolled.KindRecords()
-	}
-	records := make(map[objectidentity.Key]schemaext.SubjectCoverage)
-	for _, record := range request.Desired.Coverage.SubjectRecords() {
-		records[record.Subject.Key()] = record
-	}
-	for _, record := range adopted {
-		records[record.Subject.Key()] = record
-	}
-	return schemaext.NewCoverage(schemaext.Desired, kinds, slices.Collect(maps.Values(records)))
-}
-
-func limited(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	knowledge, found := coverage.SubjectKnowledge(pgpolicy.PolicyKind, ref)
-	return found && unknown(knowledge)
+	})
 }
 
 func unknown(knowledge schemaext.Knowledge) bool {

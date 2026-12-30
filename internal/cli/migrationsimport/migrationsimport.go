@@ -14,9 +14,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/servertarget"
 	"ptah.run/migration/importer"
 )
@@ -107,6 +109,7 @@ for each file they leave behind.`,
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.from, "from", "", fmt.Sprintf("Source migration tool (auto-detected when omitted). Supported: %s", strings.Join(importer.SupportedTools(), ", ")))
+	envbinding.BindAs(flags.Lookup("from"), "import-source")
 	flags.StringVar(&opts.sourceDir, "source-dir", "", "Directory containing the source tool's migrations (required)")
 	flags.StringVar(&opts.migrationsDir, "migrations-dir", "./migrations", "Output directory for the generated Ptah migrations")
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "Print the migrations that would be written without writing them")
@@ -136,7 +139,7 @@ func runImport(cmd *cobra.Command, opts *options) error {
 	if opts.from != "" {
 		selected, err := importer.ParserByName(opts.from)
 		if err != nil {
-			return cmdutil.Fail(cmd, err)
+			return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, "from"))
 		}
 		parser = selected
 	}

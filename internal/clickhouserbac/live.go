@@ -156,8 +156,8 @@ func keepsTable(revoke schemamodel.Grant, live catalog.Grant) bool {
 // revokeNames reports whether a revoke of privileges takes privilege.
 func revokeNames(privileges []string, privilege string) bool {
 	return slices.ContainsFunc(privileges, func(name string) bool {
-		name = strings.ToUpper(strings.TrimSpace(name))
-		return name == "ALL" || name == "ALL PRIVILEGES" || name == privilege
+		name = privilegeName(name)
+		return name == "ALL" || name == "ALL PRIVILEGES" || name == privilegeName(privilege)
 	})
 }
 

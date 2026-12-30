@@ -1029,7 +1029,7 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
 	// the targets that read them, where their owner does.
-	field.Overrides = atlasProperties(field.Overrides, columnProperties, map[string]string{
+	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
 		"charset":   p.optionalString(block.Body.Attributes["charset"]),
 		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
 	})
@@ -1113,6 +1113,13 @@ func (p *parser) parseIdentityColumn(block *hclsyntax.Block) (identityColumnSpec
 	if err := p.rejectUnsupportedIdentityColumnAttrs(identityBlock); err != nil {
 		return identityColumnSpec{}, err
 	}
+	start := identityBlock.Body.Attributes["start"]
+	if seed := identityBlock.Body.Attributes["seed"]; seed != nil {
+		if start != nil {
+			return identityColumnSpec{}, p.attributeError(seed, "identity cannot set both seed and start")
+		}
+		start = seed
+	}
 	desired := p.optionalString(identityBlock.Body.Attributes["generated"])
 	generation := normalizeIdentityGeneration(desired)
 	if generation == "" {
@@ -1126,7 +1133,7 @@ func (p *parser) parseIdentityColumn(block *hclsyntax.Block) (identityColumnSpec
 	}
 	return identityColumnSpec{
 		generation: generation,
-		start:      p.optionalString(identityBlock.Body.Attributes["start"]),
+		start:      p.optionalString(start),
 		increment:  p.optionalString(identityBlock.Body.Attributes["increment"]),
 		options:    p.optionalString(identityBlock.Body.Attributes["options"]),
 	}, nil
@@ -1208,7 +1215,7 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 		IncludeColumns: include,
 		StorageParams:  storageParams,
 		Unstated:       unstated,
-		Overrides:      atlasProperties(overrides, indexProperties, map[string]string{"parser": parserName}),
+		Overrides:      IndexOverrides(overrides, map[string]string{"parser": parserName}),
 		TableName:      tableName,
 	}, nil
 }
@@ -1489,14 +1496,18 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 	if pagesPerRange != nil {
 		params["pages_per_range"] = p.exprString(pagesPerRange)
 	}
-	// `storage_params` is Ptah's own attribute, for the parameters an
-	// Atlas-compatible document has no slot for. Reading it needs the same
-	// switch that writes it, and the document is REFUSED rather than read
-	// without one: with the switch off a document's silence about a parameter
-	// leaves a live one alone ([schemamodel.IndexUnstated]), so a parameter
-	// taken out of storage_params would stay on the server without a word
-	// (stokaro/ptah#2183).
-	if attr := block.Body.Attributes["storage_params"]; attr != nil {
+	attr := block.Body.Attributes["storage_params"]
+	var settings *hclsyntax.Block
+	for _, child := range block.Body.Blocks {
+		if child.Type != "storage_params" {
+			continue
+		}
+		if attr != nil || settings != nil || len(child.Labels) != 0 || len(child.Body.Blocks) != 0 {
+			return nil, p.blockError(child, "index allows one unlabeled storage_params block or object")
+		}
+		settings = child
+	}
+	if attr != nil || settings != nil {
 		carryEverything, err := pgindexstorage.CarryAll()
 		if err != nil {
 			return nil, err
@@ -1507,7 +1518,7 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 					"parameter but page_per_range, and one taken out of storage_params would stay on the index",
 				pgindexstorage.EnvVar)
 		}
-		extra, err := p.indexStorageParamsMap(block, attr)
+		extra, err := p.indexStorageParamsMap(block, attr, settings)
 		if err != nil {
 			return nil, err
 		}
@@ -1532,16 +1543,27 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 // both describe the same index, and accepting only one spelling would make a
 // hand-written document fail for a reason about quoting rather than about
 // PostgreSQL.
-func (p *parser) indexStorageParamsMap(block *hclsyntax.Block, attr *hclsyntax.Attribute) (map[string]string, error) {
-	value, diags := attr.Expr.Value(nil)
-	if diags.HasErrors() {
-		return nil, p.blockError(block, "storage_params must be an object of name = value pairs")
-	}
-	if value.IsNull() || !value.Type().IsObjectType() {
-		return nil, p.blockError(block, "storage_params must be an object of name = value pairs")
+func (p *parser) indexStorageParamsMap(block *hclsyntax.Block, attr *hclsyntax.Attribute, settings *hclsyntax.Block) (map[string]string, error) {
+	values := make(map[string]cty.Value)
+	if settings != nil {
+		for _, name := range sortedAttrNames(settings.Body.Attributes) {
+			child := settings.Body.Attributes[name]
+			value, diags := child.Expr.Value(p.ctx)
+			if diags.HasErrors() {
+				return nil, p.evaluationFailed(diags)
+			}
+			values[name] = value
+		}
+	} else {
+		value, diags := attr.Expr.Value(p.ctx)
+		if diags.HasErrors() || !value.IsKnown() || value.IsNull() || !value.Type().IsObjectType() {
+			return nil, p.blockError(block, "storage_params must be an object of name = value pairs")
+		}
+		values = value.AsValueMap()
 	}
 	params := make(map[string]string)
-	for key, item := range value.AsValueMap() {
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		item := values[key]
 		name := unescapeText(key)
 		if item.IsNull() {
 			return nil, p.blockError(block, "storage_params %q has no value", name)
@@ -1560,7 +1582,7 @@ func (p *parser) indexStorageParamsMap(block *hclsyntax.Block, attr *hclsyntax.A
 func (p *parser) indexOnBlocks(block *hclsyntax.Block) ([]*hclsyntax.Block, error) {
 	onBlocks := make([]*hclsyntax.Block, 0, len(block.Body.Blocks))
 	for _, nested := range block.Body.Blocks {
-		if nested.Type == "platform" {
+		if nested.Type == "platform" || nested.Type == "storage_params" {
 			continue
 		}
 		if nested.Type != "on" {
@@ -1941,6 +1963,16 @@ func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable 
 	default:
 		return false, "", p.blockError(block,
 			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
+	}
+	if attr := block.Body.Attributes["deferrable"]; kind == "foreign_key" && attr != nil {
+		name, _ := rootTraversalName(attr.Expr)
+		if name == "INITIALLY_DEFERRED" || name == "INITIALLY_IMMEDIATE" {
+			timing := strings.ToLower(strings.TrimPrefix(name, "INITIALLY_"))
+			if initially != "" && initially != timing {
+				return false, "", p.attributeError(attr, "deferrable timing conflicts with initially")
+			}
+			return true, timing, nil
+		}
 	}
 	deferrable, err = p.optionalBool(block, "deferrable", kind, initially != "")
 	if err != nil {
@@ -2341,6 +2373,7 @@ func (p *parser) rejectUnsupportedIdentityColumnAttrs(block *hclsyntax.Block) er
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
 		"generated": true,
 		"start":     true,
+		"seed":      true,
 		"increment": true,
 		"options":   true,
 	}, "column identity")
@@ -2470,7 +2503,7 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 		if supported[name] {
 			continue
 		}
-		if !p.tolerant {
+		if !p.tolerant || requiresEngineSetting(label, name) {
 			return p.blockError(block, "unsupported %s attribute %q", label, name)
 		}
 		if err := p.tolerateUnknownAttr(label, block.Body.Attributes[name]); err != nil {
@@ -3160,4 +3193,19 @@ func (p *parser) columnDefault(field *schemamodel.Field, block *hclsyntax.Block)
 		p.setDefault(field, child.Body.Attributes["as"])
 	}
 	return nil
+}
+
+// Atlas drivers act on these settings. Dropping them changes the object
+// even when the database accepts the remaining declaration.
+func requiresEngineSetting(label, name string) bool {
+	switch name {
+	case "memory_optimized":
+		return label == "table"
+	case "bitmap", "reversed", "fill_factor":
+		return label == "index" || label == "primary_key"
+	case "validated":
+		return label == "primary_key" || label == "foreign_key" || label == "constraint" || label == "check"
+	default:
+		return false
+	}
 }

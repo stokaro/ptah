@@ -688,3 +688,13 @@ func TestEmbeddingRejectsNullComponent(t *testing.T) {
 	_, err := provider.Embed(t.Context(), []string{"text"})
 	c.Assert(err, qt.ErrorIs, embedprovider.ErrInvalidResponse)
 }
+
+func TestReportedEmbeddingModel(t *testing.T) {
+	c := qt.New(t)
+	provider := endpoint(c, 2, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"model":"resolved-v2","data":[{"index":0,"embedding":[1,2]}]}`))
+	})
+	result, err := provider.Embed(t.Context(), []string{"text"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.ResolvedModel, qt.Equals, "resolved-v2")
+}

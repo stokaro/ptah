@@ -44,6 +44,11 @@ extensions:
     if_not_exists: true
 ```
 
+Columns, fields, indexes, constraints and enums can refer to anchors in
+the same document. For a merge (`<<`), explicit keys take precedence.
+An alias keeps the scalar text of the original value, including line
+breaks in folded and literal blocks. Unknown keys still cause an error.
+
 Use `default` for a literal or `default_expr` for an expression. A column
 that declares both fails at its source location. A platform override must
 name a known dialect and a property that the target understands. The

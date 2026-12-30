@@ -540,7 +540,10 @@ func TestStrictCEIgnoresOnlyInspectedPostgresPublicUsageBaseline(t *testing.T) {
 
 	for _, grant := range []schemamodel.Grant{
 		{Role: "app", Privileges: []string{"USAGE"}, OnSchema: "public"},
-		{Role: "PUBLIC", Privileges: []string{"CREATE"}, OnSchema: "public"},
+		{Role: "PUBLIC", Privileges: []string{"CREATE"}, OnSchema: "public", WithOption: true},
+		{Role: "app", Privileges: []string{"CREATE"}, OnSchema: "public"},
+		{Role: "PUBLIC", Privileges: []string{"CREATE"}, OnSchema: "app"},
+		{Role: "PUBLIC", Privileges: []string{"USAGE", "OTHER"}, OnSchema: "public"},
 		{Role: "PUBLIC", Privileges: []string{"USAGE"}, OnSchema: "app"},
 		{Role: "PUBLIC", Privileges: []string{"USAGE"}, OnSchema: " public"},
 		{Role: "PUBLIC", Privileges: []string{"USAGE"}, OnSchema: "public "},
@@ -1377,4 +1380,22 @@ func TestFullCompatibilityRetainsSQLServerStorage_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.FeatureObjects.Len(), qt.Equals, 3)
+}
+
+func TestStrictCEAcceptsPostgresPublicDefaultsAfterUpgrade(t *testing.T) {
+	c := qt.New(t)
+	policy := atlascompatpolicy.StrictCE()
+	runtime := must.Must(builtin.New())
+	snapshot := &catalog.Database{Grants: []catalog.Grant{
+		{Role: "PUBLIC", Privilege: "USAGE", ObjectName: "public", ObjectType: "SCHEMA"},
+		{Role: "PUBLIC", Privilege: "CREATE", ObjectName: "public", ObjectType: "SCHEMA"},
+	}}
+	prepared, err := policy.PrepareInspectedSchema(t.Context(), snapshot, "postgres", runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(prepared.Grants, qt.HasLen, 0)
+	c.Assert(snapshot.Grants, qt.HasLen, 2)
+	db := &schemamodel.Database{Grants: []schemamodel.Grant{{Role: "PUBLIC", Privileges: []string{"USAGE", "CREATE"}, OnSchema: "public"}}}
+	c.Assert(policy.ValidateInspectedSchema(db), qt.IsNil)
+	c.Assert(policy.ValidateSchemaCleanSnapshot(db), qt.IsNil)
+	c.Assert(policy.ValidateDesiredSchema(db), qt.ErrorMatches, `.*desired schema grants`)
 }

@@ -61,7 +61,7 @@ func (m *Migrator) validateManagedTransactionSQL(
 		}
 		return fmt.Errorf(
 			"migration %d cannot run tx-mode %s %s statement %d because it controls transaction state; "+
-				"remove the transaction control and let Ptah manage the transaction",
+				"remove the transaction control and let Ptah manage the transaction, or use --runner golang-migrate for a directory that manages its own transactions",
 			m.versionText(migration.Version), mode, direction, i+1,
 		)
 	}

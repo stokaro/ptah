@@ -126,7 +126,7 @@ PTAH_SKIP_BROWSER_OPEN to write the file without opening it.`,
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used to evaluate non-database inspection sources")
 	registerAtlasSchemaFlag(flags, &opts.schemas, "Schema to inspect", policy)
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from inspection")
-	flags.StringVar(&opts.format, "format", "", "Output Go template: exact hcl/sql/json and whitespace-wrapped variants are literal text")
+	registerAtlasFormat(cmd, &opts.format, "Output Go template: exact hcl/sql/json and whitespace-wrapped variants are literal text")
 	if !policy.IsStrictCE() {
 		flags.StringArrayVar(&opts.include, "include", nil, "Schema objects to include in inspection")
 		flags.StringVarP(&opts.output, "output", "o", "", "Write the inspected schema to this file instead of stdout")

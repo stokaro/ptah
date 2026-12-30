@@ -875,3 +875,16 @@ func TestWriteMigrateLintText_KeepsNativeProseForUnmappedRules(t *testing.T) {
 	c.Assert(rendered, qt.Not(qt.Contains), "https://atlasgo.io/lint/analyzers#DS108")
 	c.Assert(rendered, qt.Not(qt.Contains), "-- suggested fix")
 }
+
+func TestDropAdviceMatchesPrecondition(t *testing.T) {
+	c := qt.New(t)
+	finding := migrationlint.Finding{Context: &migrationlint.FindingContext{Subjects: []migrationlint.Subject{{Kind: migrationlint.SubjectTable, Name: "orders"}}}}
+	advice, ok := atlasDiagnosticText("DS102", finding, "sqlite")
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(advice.fix, qt.Contains, "pre-migration check")
+	finding.Prechecked = true
+	guarded, ok := atlasDiagnosticText("DS102", finding, "sqlite")
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(guarded.fix, qt.Equals, "")
+	c.Assert(guarded.message, qt.Equals, advice.message)
+}

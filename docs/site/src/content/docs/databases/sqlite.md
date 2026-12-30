@@ -53,6 +53,9 @@ the last `cache` value. Ptah refuses a repeated `mode`.
 
 ## What renders natively
 
+With `--server-version`, generated columns require SQLite 3.31 or later.
+Ptah reports `RETURNING` support from SQLite 3.35.
+
 The SQLite renderer and planner support:
 
 - `CREATE TABLE`, including the `STRICT` and `WITHOUT ROWID` table options,
@@ -66,7 +69,13 @@ The SQLite renderer and planner support:
   value, an empty one included, is refused. A table declared without them has
   neither. SQLite has no
   statement that turns either on or off for a table that exists, so a changed
-  option rebuilds the table, as below.
+  option rebuilds the table, as below. SQLite assigns an automatic index to
+  each `UNIQUE` constraint. Ptah matches the constraint name by its column
+  list, including an inline `UNIQUE` on one column.
+- The SQLite and Oracle renderers refuse a `CREATE TABLE` node that
+  combines column definitions with a `SELECT` body. On SQLite a drop
+  of several tables produces one `DROP TABLE` per table. In a trigger body,
+  the statement terminator stays outside any trailing line comment.
 - Enum annotations as `TEXT` columns plus a generated
   `CHECK ("column" IN (...))` constraint. Quotes distinguish `"Null"` from `NULL`.
 - `CREATE INDEX`, including unique, descending, expression and partial
@@ -155,7 +164,8 @@ what they say. SQLite ignores the pragma inside a transaction, so Ptah suspends
 enforcement on its connection instead, runs the transaction, and runs
 `PRAGMA foreign_key_check` before it commits. A row that the transaction left
 without its parent refuses the transaction and rolls it back. A row that had no
-parent before the transaction does not. Declared rows in the same plan go inside
+parent before the transaction appears in a warning and does not block the
+commit. Declared rows in the same plan go inside
 the pair, ahead of the enabling pragma.
 
 `ptah schema apply`, `ptah migrations up`, `ptah seed` and their `ptah-compat`
@@ -342,32 +352,24 @@ ptah db read --db-url "sqlite://app.db"
 CREATE VIRTUAL TABLE "docs" USING fts5(title, body);
 ```
 
-On the compatibility surface the SQL format has to be asked for —
-`ptah-compat schema inspect --url "sqlite://app.db" --format '{{ sql . }}'`. It
-writes the plan that creates the schema, so the statement comes under a
-`-- Create "docs" table` comment line. Without it, `schema inspect` returns HCL, as the community CLI does, and
-neither HCL nor JSON has a virtual-table construct: the table renders as
-`table "docs" { schema = schema.main }` with no columns, which is what the
-pinned community binary emits for the same object and which does not replay.
 
-The document is not changed — matching the community binary is what the surface
-is for — but the loss is reported rather than left silent:
+For replayable SQL, run
+`ptah-compat schema inspect --url "sqlite://app.db" --format '{{ sql . }}'`.
+The plan puts each statement below a comment such as `-- Create "docs" table`.
+It preserves the module name, tokenizer options and quoted arguments, so
+replaying the statement creates a working full-text index.
 
-- ordinarily, a note on standard error names each virtual table the rendering
-  dropped and points at `--format '{{ sql . }}'`, leaving standard output and
-  the exit code untouched;
-- under `PTAH_ATLAS_STRICT_COMPAT=1` the same condition is refused, because
-  strict mode owns the process output contract. The SQL format is unaffected.
+The default HCL and JSON formats cannot represent a virtual table.
+Like Atlas, Ptah writes an empty table such as
+`table "docs" { schema = schema.main }`. This output cannot replay.
 
-`ptah introspect` writes no Go struct for a virtual table, since Go annotations
-cannot declare one and a struct would declare an ordinary table with no
-columns. It names each one it leaves out on standard error, and a schema built
-from the models leaves the table in place.
+- Ptah names each omission on standard error and suggests SQL output.
+  Standard output and the exit code stay unchanged.
+- `PTAH_ATLAS_STRICT_COMPAT=1` refuses the lossy output. SQL still works.
 
-The module name and the text between its parentheses are carried verbatim, so
-tokenizer options, quoted values and commas inside quoted arguments survive.
-Applying that output to an empty database recreates the same object — a
-full-text index that answers `MATCH`, not a plain table of the same name.
+`ptah introspect` reports each virtual table it omits on standard error.
+Go annotations cannot declare one. A schema built from those models leaves
+existing virtual tables intact.
 
 Nothing in the reader names a module. `PRAGMA table_list` classifies every
 table as `table`, `virtual` or `shadow`, so `fts5`, `rtree`, `rtree_i32`,
@@ -401,9 +403,10 @@ readable back by the tool that wrote it; and `schema diff` accepts a **database
 URL** as its desired side, read by the same reader that produced it. Go
 annotations, HCL and YAML have no syntax for one.
 
-The module arguments are preserved verbatim — the text between the module's
-parentheses, quotes and embedded commas included — because SQLite stores and
-compares them as written. The SQLite owner reads the statement in a document
+Ptah keeps the text between the module's parentheses, including quotes
+and embedded commas. Comparison ignores quotes around the module name
+and whitespace at the outer edges of the argument list. A space inside
+the list or a quoted value still matters. The SQLite owner reads the statement in a document
 of the `sqlite` target and in one that names no target; a document of another
 target refuses it as a CREATE target it does not know.
 
@@ -470,24 +473,18 @@ Non-SQLite operations do not consult the variable. The opt-in covers only the
 first row of the table above — a kind collision and a changed declaration stay
 refused however it is set.
 
-A project that already configures the drop away is not asked for either
-variable. With `diff.skip: [drop_table]` in `ptah.yaml`, or
-`diff { skip { drop_table = true } }` in an Atlas project file, every table drop
-and the dependent removals a dropped table carries are deleted from the diff
-before any SQL is rendered, so the first row of the table above is not refused:
-the `DROP TABLE` it warns about is never planned. Measured on an `fts5` database
-whose desired state names only the ordinary table, `ptah schema apply` reported
-`Schema is synced, no changes to be made.` at exit 0 with `MATCH` still
-answering, where the same run without the policy exited 2. The other rows are
-unaffected — `skip drop_table` filters removals, not modifications, and no
-policy makes one kind of object convertible into another.
+To suppress table drops, set `diff.skip: [drop_table]` in `ptah.yaml` or
+`diff { skip { drop_table = true } }` in Atlas HCL. Ptah removes drops and
+dependent changes before rendering. No opt-in is needed. In a test that
+omitted an `fts5` table, the policy kept `MATCH` working and
+`ptah schema apply` reported a synced schema at exit 0. Without it the
+command exited 2. A kind collision or a changed declaration still fails.
 
-`drop_column` and `drop_index` are read the same way by the unregistered-module
-guard below: a removed column is what makes SQLite rebuild a table, and a
-removed index is a `DROP INDEX` against a table Ptah cannot classify, so a
-project that skips either one is not refused for it. `drop_enum` and
-`drop_schema` are not read at all, because SQLite has no enum type and no schema
-a plan drops.
+The unregistered-module guard also respects `drop_column` and `drop_index`.
+Skipping a column drop avoids the rebuild it would require. Skipping an
+index drop avoids issuing `DROP INDEX` on an unclassified table.
+SQLite has no enum or schema drops, so `drop_enum` and `drop_schema`
+have no effect.
 
 ## Virtual table limitations
 
@@ -520,19 +517,14 @@ a plan drops.
   creates is discounted, so adding an ordinary table still generates both files
   and rolls back by dropping only that table. `ptah schema diff` and
   `ptah schema apply` plan no rollback and are unaffected.
-  The refusal survives excluding the virtual table,
-  because the tables at risk are not the one an operator would exclude; but a
-  narrowing that leaves nothing the plan can touch, such as `--include users`,
-  runs normally, and so do two databases that both hold the same index. A read
-  still succeeds and prints a note, naming the virtual tables the rendered
-  document still contains, or warning without a name where a projection dropped
-  them and left their storage behind. `PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE=1`
-  restores the old comparison for an operator who wants it — two databases that
-  both already hold the same `fts4` index then compare normally and report a
-  synced schema. A project that skips `drop_table` needs no opt-in for the
-  removal half either: the drops are deleted from the diff before anything is
-  rendered, so only a rebuild of a table the desired state names is still
-  refused. Separately, **adding** such a table has no opt-in: a plan
+  Excluding the virtual table still leaves its storage at risk.
+  A selection that leaves no relevant change, such as `--include users`,
+  succeeds. A read warns about virtual tables by name or, if a projection
+  hides them, about their storage. With
+  `PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE=1`, two databases with
+  matching `fts4` indexes compare as synced. Skipping `drop_table`
+  permits comparison without opting in unless a retained table needs
+  rebuilding. There is no opt-in for creating such a table. A plan
   carrying `CREATE VIRTUAL TABLE ... USING fts4` is answered with
   `no such module: fts4`, so that one is refused before the plan, and only where
   the statement would actually be planned.
@@ -546,16 +538,22 @@ a plan drops.
   deliberately. Go annotations, HCL and YAML have no virtual-table syntax, so a
   schema in them leaves a live virtual table in place.
 - A changed declaration is refused rather than converged. Recreating a virtual
-  table destroys its contents, and Ptah compares module arguments as written
-  rather than normalizing them, so it cannot tell an equivalent declaration from
-  a changed one — `fts5(title, body)` and `fts5( title , body )` are two
+  table destroys its contents. Ptah preserves whitespace inside the
+  argument list, so `fts5(title, body)` and `fts5( title , body )` are two
   declarations here. Planning a recreate is tracked in
   [#1028](https://github.com/stokaro/ptah/issues/1028).
 
 ## Rebuild-required changes
 
-Where Ptah cannot prove that a rebuild is safe, it reports a rebuild-required
-error instead of writing unsafe or partial SQL. These changes report it:
+Ptah frees an index or trigger name before moving it to another table.
+Replacing a view with a table or vice versa drops the old object first.
+Rollback restores `STRICT` and `WITHOUT ROWID`.
+
+Ptah tries `new_<table>` and then numbered names. Tables, views and indexes
+reserve names even when excluded or scheduled for removal. A view's output
+alias does not count as a column read.
+
+Ptah reports a rebuild-required error for these changes:
 
 - Adding a column, without any other change to the same table, in a shape
   SQLite cannot apply in place — a primary key, unique, or `AUTOINCREMENT`
@@ -564,7 +562,7 @@ error instead of writing unsafe or partial SQL. These changes report it:
 - Adding a `NOT NULL` column without a default as part of a rebuild: the copy
   step leaves the column out of the `INSERT`, so the first row would violate it.
 - Rebuilding a table whose retained triggers use syntax Ptah cannot round-trip,
-  or whose rebuild scaffolding name `new_<table>` is already taken.
+  or one for which all candidate copy names are taken.
 - A constraint change the diff cannot attribute to a table, so there is no
   table to rebuild.
 

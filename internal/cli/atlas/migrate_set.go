@@ -45,7 +45,9 @@ func newAtlasMigrateSetCommand() *cobra.Command {
 		Use:   "set [flags] [version]",
 		Short: "Set migration revision state",
 		Long: `Edit Atlas revision metadata to consider every migration through the
-given version applied, without executing migration SQL.`,
+given version applied, without executing migration SQL. When revisions exist,
+omitting the version syncs to the last file or clears the revisions if the
+directory is empty.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAtlasMigrateSet(cmd, opts, args)
 		},
@@ -182,6 +184,23 @@ func runAtlasMigrateSet(
 	// Atlas validates the environment, migration directory, and database
 	// connection before the positional version. Binary compatibility tests pin
 	// this otherwise surprising diagnostic and side-effect order.
+	if len(args) == 0 {
+		version := lastAtlasSetVersion(opaque, sourceVersions)
+		if r, ok := opaque.keys["R"]; ok && version >= r && len(repeatableFiles) > 0 {
+			return failAtlasCommand(cmd, fmt.Errorf("cannot sync revisions: it would record repeatable migrations %s as version R while %s is enabled", strings.Join(repeatableFiles, ", "), atlasRepeatableMigrationsEnvVar))
+		}
+		result, recorded, err := atlasmigrate.SetIfRecorded(cmd.Context(), conn, version, setOptions)
+		if err != nil {
+			return failAtlasCommand(cmd, remapAtlasExactIdentityError(err, sourceVersions))
+		}
+		if !recorded {
+			return atlasMigrateSetExactArgs(cmd, args)
+		}
+		if err := writeAtlasMigrateSetResult(cmd, tokens.withHistory(sourceVersions).withHistory(opaqueByVersion(opaque)), result); err != nil {
+			return failAtlasCommand(cmd, err)
+		}
+		return nil
+	}
 	if err := atlasMigrateSetExactArgs(cmd, args); err != nil {
 		return err
 	}
@@ -386,12 +405,11 @@ func writeAtlasMigrateSetResult(
 	}
 
 	out := cmd.OutOrStdout()
-	if _, err := fmt.Fprintf(
-		out,
-		"Current version is %s (%s):\n\n",
-		atlasreport.RevisionIdentityLabel(tokens.render(result.CurrentVersion)),
-		strings.Join(changes, ", "),
-	); err != nil {
+	summary := fmt.Sprintf("Current version is %s (%s)", atlasreport.RevisionIdentityLabel(tokens.render(result.CurrentVersion)), strings.Join(changes, ", "))
+	if result.CurrentVersion == 0 {
+		summary = fmt.Sprintf("All revisions deleted (%d in total)", len(result.Removed))
+	}
+	if _, err := fmt.Fprintf(out, "%s:\n\n", summary); err != nil {
 		return fmt.Errorf("write migrate set summary: %w", err)
 	}
 	for _, revision := range result.Set {
@@ -431,4 +449,21 @@ func writeAtlasMigrateSetRevision(
 		return fmt.Errorf("write migrate set revision: %w", err)
 	}
 	return nil
+}
+
+// Atlas sorts exact file versions as text. Converted Flyway migrations
+// carry their own order keys, with source spellings kept only for display.
+func lastAtlasSetVersion(opaque atlasIdentities, versions map[int64]string) int64 {
+	var last string
+	for version := range opaque.keys {
+		last = max(last, version)
+	}
+	if last != "" {
+		return opaque.keys[last]
+	}
+	var key int64
+	for version := range versions {
+		key = max(key, version)
+	}
+	return key
 }

@@ -195,7 +195,8 @@ These flags shape the check:
 - `--exclude` and `--include` select what both sides hold, on `schema compare` too.
   See [Selecting what a comparison holds](../../reference/native-commands/#selecting-what-a-comparison-holds).
 - `--ignore tables=audit_log` excludes a table from the check, with its declared
-  reference rows. A PostgreSQL table also matches by the name a finding gives
+  reference rows and triggers. An enum stays in the comparison if either
+  side needs it outside the ignored tables. A PostgreSQL table also matches by the name a finding gives
   it, as `public.notes` ([PostgreSQL](../../databases/postgresql/#connecting)).
 - `--ignore-extension` names a database extension the comparison leaves alone; see
   [below](#an-extension-the-schema-does-not-describe).

@@ -64,7 +64,7 @@ func TestMap_HappyPathShorthandGroup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			for _, name := range []string{"PTAH_URL", "PTAH_LATEST", "PTAH_SHORT", "PTAH_FORMAT", "PTAH_DRY_RUN"} {
+			for _, name := range []string{"PTAH_URL", "PTAH_LATEST", "PTAH_LS_LATEST", "PTAH_SHORT", "PTAH_FORMAT", "PTAH_DRY_RUN"} {
 				envbooltest.Unset(name)(t)
 			}
 

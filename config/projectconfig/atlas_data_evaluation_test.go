@@ -227,3 +227,36 @@ env "local" {
 
 	c.Assert(err, qt.ErrorMatches, `atlas\.hcl evaluation cycle involving data\.external\.first`)
 }
+
+func TestComputedEnvKeysSelectOnlyTheirDependencies(t *testing.T) {
+	c := qt.New(t)
+	cfg, err := projectconfig.ParseAtlas([]byte(`
+locals {
+  dev_url = "sqlite://dev.db"
+  unused_url = local.unused_url
+}
+env {
+  name = atlas.env
+  url = try(local["${atlas.env}_url"], "sqlite://fallback.db")
+}
+`), "atlas.hcl", "dev")
+	c.Assert(err, qt.IsNil)
+	c.Assert(cfg.DatabaseURL, qt.Equals, "sqlite://dev.db")
+}
+
+func TestComputedDataSourcePerEnvInstance(t *testing.T) {
+	c := qt.New(t)
+	configs, err := projectconfig.ParseAtlasCollectionWithOptions([]byte(`
+data "hcl_schema" "a" { path = "a.hcl" }
+data "hcl_schema" "b" { path = "b.hcl" }
+env "local" {
+  for_each = toset(["a", "b"])
+  url = "sqlite://${each.value}.db"
+  src = data.hcl_schema[each.value].url
+}
+`), "atlas.hcl", projectconfig.AtlasLoadOptions{EnvName: "local"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(configs, qt.HasLen, 2)
+	c.Assert(configs[0].SchemaSources, qt.DeepEquals, []string{"file://a.hcl"})
+	c.Assert(configs[1].SchemaSources, qt.DeepEquals, []string{"file://b.hcl"})
+}

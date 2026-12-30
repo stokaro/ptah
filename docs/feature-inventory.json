@@ -940,6 +940,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-clickhouse-chlint",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/clickhouse/chlint",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-clickhouse-chplan",
       "kind": "public-package",
       "surface": "ptah.run/dialect/clickhouse/chplan",

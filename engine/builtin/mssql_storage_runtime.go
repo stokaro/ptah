@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/selectext"
+	"ptah.run/core/sqlext"
 	"ptah.run/engine"
 	"ptah.run/internal/mssqlstorage"
 )
@@ -19,18 +20,20 @@ func mssqlStorageProvider() engine.Provider {
 	changes := []schemaext.Kind{mssqlstorage.ChangeKind}
 	operations := []schemaext.Kind{mssqlstorage.OperationKind}
 	target := platform.SQLServer
+	planner := mssqlstorage.PlanService{}
 	provider := engine.Provider{
 		ID:          mssqlstorage.Owner,
 		Annotations: []annotation.Extension{mssqlstorage.Annotations()},
 		HCL:         []hclext.Extension{mssqlstorage.HCL()},
+		SQL:         []sqlext.Extension{mssqlstorage.SQL()},
 		Selections:  []selectext.Extension{mssqlstorage.Selections()},
 		Codecs:      mssqlstorage.Codecs(),
 		Conversions: []engine.Conversion{{Target: target, Kinds: models, Service: mssqlstorage.ConvertService{}}},
 		Comparisons: []engine.ObjectComparison{{Target: target, Kinds: models, ChangeKinds: changes, Service: mssqlstorage.CompareService{}}},
 		Reversals:   []engine.Reversal{{Target: target, Kinds: changes, Service: mssqlstorage.ReverseService{}}},
-		Planning:    []engine.Planning{{Target: target, Kinds: changes, OperationKinds: operations, Service: mssqlstorage.PlanService{}}},
+		Planning:    []engine.Planning{{Target: target, Kinds: changes, OperationKinds: operations, Service: planner}},
 		Declarations: []engine.DeclarationPlanning{{Target: target, Kinds: models, OperationKinds: operations,
-			Service: mssqlstorage.PlanService{}}},
+			Service: planner}},
 	}
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		provider.Relations = append(provider.Relations, engine.RelationDiscovery{Target: target,

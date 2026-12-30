@@ -221,6 +221,7 @@ func TestCollectDatabase_TheRoutingFixtureCoversEveryDeclaredCollection(t *testi
 		"ManagedData", // row data, not DDL
 		"Dependencies",
 		"FunctionDependencies",
+		"ReferenceKeys", // selectors retain these declarations for validation only
 		"SelfReferencingForeignKeys",
 		"NotDescribed",
 	}

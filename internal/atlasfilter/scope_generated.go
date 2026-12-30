@@ -207,16 +207,18 @@ func (s *scopeSelection) generatedGrantSelected(
 		return relationKept("", grant.OnTable) || s.grantedRelationSchemaSelected(schema)
 	case grant.OnSequence != "":
 		schema, name := splitQualified(grant.OnSequence)
-		return generatedSequenceNameKept(out.Sequences, grant.OnSequence) ||
+		return s.grantedRelationSchemaSelected(schema) || generatedSequenceNameKept(out.Sequences, grant.OnSequence) ||
 			s.columnSequenceKept(columnSequences, schema, name)
 	case grant.OnRoutine != "":
 		// A routine grant rides its routine, which the projection keeps by
 		// name, every overload together.
-		return slices.ContainsFunc(out.Functions, func(function schemamodel.Function) bool {
+		schema, _ := splitQualified(grant.OnRoutine)
+		return s.grantedRelationSchemaSelected(schema) || slices.ContainsFunc(out.Functions, func(function schemamodel.Function) bool {
 			return function.Name == grant.OnRoutine
 		})
 	case grant.OnObject != "":
-		return s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectKind, grant.OnObject)
+		schema, _ := splitQualified(grant.OnObject)
+		return s.grantedRelationSchemaSelected(schema) || s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectKind, grant.OnObject)
 	case grant.OnSchema != "":
 		if !s.schemaAllowed(grant.OnSchema) {
 			return false

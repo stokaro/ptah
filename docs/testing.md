@@ -38,7 +38,10 @@ introspection, diff, and apply operation. It reports `desired schema already
 applied` when nothing changed and repairs supported drift otherwise.
 
 `apply_schema` owns only objects declared by the desired schema. It does not
-drop unrelated objects created by migration steps. Planning uses the live
+drop unrelated objects created by migration steps. For example, it keeps
+ClickHouse row policies, SQL Server storage objects, security policies and extended properties,
+and TimescaleDB continuous aggregates that the schema leaves out.
+Planning uses the live
 server's dialect capabilities and identifier semantics. Roles and grants are
 rejected because they can mutate cluster-scoped security state outside the
 throwaway database lifecycle.
@@ -226,8 +229,12 @@ database of its own, including the cases that never asked. A suite whose second
 case reads what its first case wrote will stop working the moment a third case
 is marked parallel.
 
-A run in which nothing says `parallel` is unaffected: an explicit URL keeps its
-documented behavior of one shared database for every case.
+For native test commands, serial cases share an explicit `--db-url`.
+With `ptah-compat migrate test`, `schema test` and `schema plan test`,
+a single case runs on the empty dev database you selected. With multiple
+cases, each gets its own database on that server. A schema test
+applies the desired schema there before its steps run. A failed case
+cannot leave objects or rows for the next one.
 
 Where a dialect has no way to give a case its own database, a parallel case is
 **refused** before anything runs rather than quietly sharing one. On an engine

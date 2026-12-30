@@ -15,6 +15,8 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/gitsource"
 	"ptah.run/internal/httpsource"
@@ -70,6 +72,7 @@ func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
 	flags.StringVar(&f.CAFile, CAFileFlag, "", "Git over HTTPS and HTTPS: the only roots the server's certificate may chain to")
 	flags.StringVar(&f.Branch, BranchFlag, "", "Git: the branch to read")
 	flags.StringVar(&f.Tag, TagFlag, "", "Git: the tag to read")
+	envbinding.BindAs(flags.Lookup(TagFlag), "git-tag")
 	flags.StringVar(&f.Commit, CommitFlag, "", "Git: the full commit id to read; with --branch or --tag, the commit it named")
 	flags.StringVar(&f.KnownHostsFile, KnownHostsFlag, "", "Git over SSH: the server's host keys (required for SSH)")
 	format := "HTTPS: how the download carries the schema: file, tar.gz or zip (required for HTTPS)"
@@ -77,6 +80,7 @@ func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
 		format = "HTTPS: the archive the migration directory comes in: tar.gz or zip (required for HTTPS)"
 	}
 	flags.StringVar(&f.Format, FormatFlag, "", format)
+	envbinding.BindAs(flags.Lookup(FormatFlag), "archive-format")
 	flags.StringVar(&f.ExpectDownloadDigest, ExpectDownloadDigestFlag, "", "HTTPS: the sha256:... of the exact bytes the URL serves (required for HTTPS)")
 }
 
@@ -122,7 +126,7 @@ func RefuseFlags(flags *pflag.FlagSet, source Source) error {
 	}[source]
 	for _, name := range refused {
 		if flags.Changed(name) {
-			return fmt.Errorf("--%s is for %s", name, takenBy(name))
+			return cmdflags.WithEnvSource(flags, fmt.Errorf("--%s is for %s", name, takenBy(name)), name)
 		}
 	}
 	return nil

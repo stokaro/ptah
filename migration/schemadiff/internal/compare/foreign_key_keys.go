@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 )
 
 // removedKey is a key a comparison removes or replaces, on its table's identity:
@@ -173,16 +174,6 @@ func dependsOnAny(foreignKey catalog.Constraint, keys []removedKey, semantics id
 		if foreignKey.ReferencedIndex != "" {
 			return key.name == foreignKey.ReferencedIndex
 		}
-		return sameColumnSet(key.columns, foreignKey.ForeignColumnsOrDefault())
+		return constraintscope.ReferencesColumns(key.columns, foreignKey.ForeignColumnsOrDefault(), semantics)
 	})
-}
-
-// sameColumnSet reports whether two column lists name the same columns in any
-// order: a foreign key may list a key's columns in another order than the key does.
-func sameColumnSet(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	sortedLeft, sortedRight := slices.Sorted(slices.Values(left)), slices.Sorted(slices.Values(right))
-	return slices.Equal(sortedLeft, sortedRight)
 }

@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
+	"ptah.run/internal/sqlschema"
 )
 
 func TestPushToPullFrom_RoundTrip(t *testing.T) {
@@ -233,4 +234,25 @@ func TestCapture_KeepsAnOwnersLimitInTheHeader(t *testing.T) {
 	data, err := fs.ReadFile(snapshot, schemaartifact.FileName)
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(data), qt.Contains, `// ptah:not-described changefeed reason=unsupported provenance=observed "app.users"`+"\n")
+}
+
+func TestCaptureSQLSettings(t *testing.T) {
+	for _, tc := range []struct{ dialect, ddl string }{
+		{"mysql", "id int primary key, ts timestamp default current_timestamp on update current_timestamp"},
+		{"mariadb", "id int primary key, ts timestamp default current_timestamp() on update current_timestamp()"},
+		{"mysql", "id int primary key,s varchar(10) character set latin1"},
+		{"mysql", "id int primary key,s text,fulltext key f(s) with parser ngram"},
+		{"sqlserver", "id bigint identity(5,2) primary key"},
+		{"sqlserver", "id bigint identity(1,1) primary key"},
+	} {
+		t.Run(tc.ddl, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := builtintest.Runtime()
+			db, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE t("+tc.ddl+");"), tc.dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+			c.Assert(err, qt.IsNil)
+			snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
+			c.Assert(err, qt.IsNil)
+			c.Assert(snapshot, qt.IsNotNil)
+		})
+	}
 }

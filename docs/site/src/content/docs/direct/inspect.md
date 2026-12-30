@@ -408,7 +408,9 @@ as a schema source. For example, a `views.hcl` from another run can cause
 directory after reviewing them.
 
 For SQL output split by object, `main.sql` imports the files in statement order.
-This puts each schema before its comments and each table before its indexes.
+This puts each table before its comments, foreign keys and row security
+settings. Indexes on different tables and overloaded routines can share
+a name. The exporter assigns distinct paths in statement order.
 For `--split type` or `--split schema`, pass the directory as the schema source.
 
 When the SQL export has no statements, every split mode writes a single

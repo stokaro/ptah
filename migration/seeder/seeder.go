@@ -18,6 +18,7 @@
 package seeder
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -360,13 +361,25 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 				continue
 			}
 		}
-		if err := applySeed(ctx, conn, visible, seed, opts); err != nil {
+		if err := runSeedFile(ctx, conn, visible, seed, opts); err != nil {
 			return result, err
 		}
 		result.Applied = append(result.Applied, seed)
 	}
 
 	return result, nil
+}
+
+// A file can change session settings such as search_path or foreign key
+// checks. Return a clean session for the next file even if this file fails.
+// Providers with a seed service manage their own execution and ledger.
+func runSeedFile(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, seed SeedFile, opts Options) error {
+	if conn.Seeds() != nil {
+		return applySeed(ctx, conn, fsys, seed, opts)
+	}
+	return conn.WithSessionOrCurrent(ctx, func(session *dbschema.DatabaseConnection) error {
+		return applySeed(ctx, session, fsys, seed, opts)
+	})
 }
 
 func applySeed(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, seed SeedFile, opts Options) error {
@@ -514,7 +527,9 @@ func ensureTracker(ctx context.Context, conn *dbschema.DatabaseConnection) error
 // second one and applies every seed again.
 func trackerTable(conn *dbschema.DatabaseConnection) string {
 	info := conn.Info()
-	return trackerTableIn(info.Dialect, info.MetadataSchema)
+	// Connection metadata describes the original target even after the seed
+	// issues USE or SET search_path on its transaction.
+	return trackerTableIn(info.Dialect, cmp.Or(info.MetadataSchema, info.Schema))
 }
 
 // trackerTableIn is [trackerTable] for a connection to a dialect server that

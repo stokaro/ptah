@@ -138,12 +138,14 @@ func TestBaselineShadowReplaysABareReplicatedHistoryE2E(t *testing.T) {
 			c.Assert(catalogReadBack(c, target, []string{
 				heldTables,
 				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied'",
+				"SELECT toString(version) FROM schema_migrations_log WHERE operation = 'baseline' AND state = 'marked_no_sql'",
 			}), qt.DeepEquals, [][]string{
 				{
 					"events ReplicatedMergeTree", "events_daily ReplicatedSummingMergeTree",
 					"events_daily_mv MaterializedView", "schema_migrations ReplicatedMergeTree",
+					"schema_migrations_log ReplicatedMergeTree",
 				},
-				{"1", "2"},
+				{"1", "2"}, {"1", "2"},
 			})
 			c.Assert(catalogReadBack(c, shadow, []string{heldTables, leakedReplicaPaths}),
 				qt.DeepEquals, [][]string{{}, {"0"}})
@@ -243,11 +245,12 @@ var targetRevisionReplicas = []string{
 // from its own UUID, and keeps every other argument; the target keeps the
 // value as written.
 func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
+	// A fixed Keeper path cannot host a second table for the log.
 	tests := []struct {
 		name         string
 		engine       string
 		shadow       func(name string) string
-		targetTable  string
+		targetTables []string
 		targetPath   string
 		shadowEngine string
 	}{
@@ -255,7 +258,7 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 			name:         "fixed path on an Atomic shadow database",
 			engine:       fixedPathEngine,
 			shadow:       atomicDatabaseEngine,
-			targetTable:  "schema_migrations ReplicatedMergeTree",
+			targetTables: []string{"events ReplicatedMergeTree", "schema_migrations ReplicatedMergeTree"},
 			targetPath:   "/clickhouse/tables/01/schema_migrations",
 			shadowEngine: "ENGINE = ReplicatedMergeTree()",
 		},
@@ -263,7 +266,7 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 			name:         "fixed path on a Replicated shadow database",
 			engine:       fixedPathEngine,
 			shadow:       replicatedDatabaseEngine,
-			targetTable:  "schema_migrations ReplicatedMergeTree",
+			targetTables: []string{"events ReplicatedMergeTree", "schema_migrations ReplicatedMergeTree"},
 			targetPath:   "/clickhouse/tables/01/schema_migrations",
 			shadowEngine: "ENGINE = ReplicatedMergeTree()",
 		},
@@ -271,7 +274,7 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 			name:         "documented path on a Replicated shadow database",
 			engine:       documentedEngine,
 			shadow:       replicatedDatabaseEngine,
-			targetTable:  "schema_migrations ReplicatedMergeTree",
+			targetTables: []string{"events ReplicatedMergeTree", "schema_migrations ReplicatedMergeTree", "schema_migrations_log ReplicatedMergeTree"},
 			targetPath:   "/clickhouse/tables/01/<db>/schema_migrations",
 			shadowEngine: "ENGINE = ReplicatedMergeTree()",
 		},
@@ -279,7 +282,7 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 			name:         "version column kept on an Atomic shadow database",
 			engine:       "ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/{database}/{table}', '{replica}', version)",
 			shadow:       atomicDatabaseEngine,
-			targetTable:  "schema_migrations ReplicatedReplacingMergeTree",
+			targetTables: []string{"events ReplicatedMergeTree", "schema_migrations ReplicatedReplacingMergeTree", "schema_migrations_log ReplicatedReplacingMergeTree"},
 			targetPath:   "/clickhouse/tables/01/<db>/schema_migrations",
 			shadowEngine: "ENGINE = ReplicatedReplacingMergeTree(version)",
 		},
@@ -305,7 +308,7 @@ func TestBaselineShadowConfinesANamedRevisionTableEngineE2E(t *testing.T) {
 				heldTables,
 				"SELECT toString(version) FROM schema_migrations WHERE state = 'applied'",
 			}, targetRevisionReplicas...)), qt.DeepEquals, [][]string{
-				{"events ReplicatedMergeTree", test.targetTable},
+				test.targetTables,
 				{"1"},
 				{test.targetPath},
 				{"r1"},

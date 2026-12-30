@@ -88,6 +88,9 @@ func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.
 		return nil, "", nil
 	}
 	if current == nil && !describesPartition(request.Current.Coverage, owner.Subject) {
+		if desired != nil {
+			return nil, "the current source does not describe the table's MySQL partitioning", nil
+		}
 		return nil, "", nil
 	}
 	switch {

@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/cli/compare"
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/cli/generate"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -26,6 +27,7 @@ import (
 	"ptah.run/internal/cli/schemapush"
 	"ptah.run/internal/dbmlrender"
 	"ptah.run/internal/docsrender"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/fileopen"
 	"ptah.run/internal/goannotationexport"
 	"ptah.run/internal/graphqlrender"
@@ -214,6 +216,7 @@ The JSON Schema output describes the parsed representation of every supported
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&format, "format", "json-schema", "Annotation metadata format: json-schema")
+	envbinding.BindAs(flags.Lookup("format"), "annotation-format")
 	flags.StringVar(&outPath, exportOutFlag, "", "Output JSON Schema file")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
@@ -221,7 +224,7 @@ The JSON Schema output describes the parsed representation of every supported
 
 func runAnnotations(cmd *cobra.Command, format, outPath string) error {
 	if strings.TrimSpace(format) != "json-schema" {
-		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --format %q: expected json-schema", format))
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("unsupported --format %q: expected json-schema", format), "format"))
 	}
 	runtime, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
@@ -385,7 +388,9 @@ part of the compatibility state, so all of them must be committed together.`,
 
 	flags := cmd.Flags()
 	flags.StringVar(&from, exportFromFlag, exportFormatGo, "Source schema format: go, yaml, hcl, sql, or dbml")
+	envbinding.BindAs(flags.Lookup(exportFromFlag), "export-source")
 	flags.StringVar(&to, exportToFlag, exportFormatHCL, "Target schema format: "+exportTargetList())
+	envbinding.BindAs(flags.Lookup(exportToFlag), "export-target")
 	flags.StringVar(&rootDir, exportRootDirFlag, ".", "Root directory to scan for Go annotations")
 	flags.StringArrayVar(&schemaFiles, exportSchemaFileFlag, nil,
 		"SQL, YAML, HCL, or DBML schema file to export instead of Go annotations (repeatable; "+
@@ -488,7 +493,7 @@ func runExport(cmd *cobra.Command, opts exportOptions) error {
 	}
 	opts.skipOpen = skipOpen
 	if err := validateExportOptions(opts); err != nil {
-		return cmdutil.Fail(cmd, err)
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, exportFromFlag, exportToFlag))
 	}
 	if opts.to == exportFormatHCL &&
 		(len(opts.includeTables) > 0 || len(opts.excludeTables) > 0 || strings.TrimSpace(opts.title) != "") {

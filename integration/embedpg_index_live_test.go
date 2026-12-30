@@ -165,9 +165,14 @@ func TestEnsureIndex_RebuildsAnInvalidIndexLive(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	db, table := targetColumnsDatabase(c, ctx, withVector)
+	_, err := db.ExecContext(ctx, "CREATE SCHEMA outside_path")
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(ctx, "ALTER TABLE "+table+" SET SCHEMA outside_path")
+	c.Assert(err, qt.IsNil)
 	spec := indexedSpec(c, table)
+	spec.Source.Schema, spec.Target.Schema = "outside_path", "outside_path"
 	c.Assert(embedpg.EnsureTarget(ctx, db, spec), qt.IsNil)
-	_, err := embedpg.EnsureIndex(ctx, db, spec)
+	_, err = embedpg.EnsureIndex(ctx, db, spec)
 	c.Assert(err, qt.IsNil)
 	invalidateIndex(c, ctx, db, spec)
 
@@ -291,9 +296,12 @@ func invalidateIndex(c *qt.C, ctx context.Context, db *sql.DB, spec embedgen.Spe
 	c.Helper()
 	objects, err := spec.TargetObjects()
 	c.Assert(err, qt.IsNil)
+	name := objects.Index.Name
+	if spec.Target.Schema != "" {
+		name = spec.Target.Schema + "." + name
+	}
 	_, err = db.ExecContext(ctx,
-		"UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass",
-		objects.Index.Name)
+		"UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass", name)
 	c.Assert(err, qt.IsNil)
 }
 
@@ -464,4 +472,38 @@ func TestEnsureIndex_WrongColumnLive(t *testing.T) {
 	_, valid, definition := indexInCatalog(c, ctx, db, spec)
 	c.Assert(valid, qt.IsTrue)
 	c.Assert(definition, qt.Contains, "other")
+}
+
+func TestGenerationIndexFollowsTheTableNamespacePostgres(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	g := registryRowFor(indexedSpec(c, "docs"))
+	g.TargetSchema = ""
+	name := embedpg.GenerationIndexName(g)
+	dsn := historyDatabase(c,
+		"CREATE SCHEMA first_path",
+		"CREATE SCHEMA next_path",
+		"CREATE TABLE first_path.other (id integer)",
+		"CREATE INDEX "+name+" ON first_path.other (id)",
+		"CREATE TABLE next_path.docs ("+g.TargetColumn+" integer)")
+	db, err := sql.Open("pgx", dsn)
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
+	db.SetMaxOpenConns(1)
+	_, err = db.ExecContext(ctx, "SET search_path = first_path, next_path")
+	c.Assert(err, qt.IsNil)
+	present, err := embedpg.GenerationIndexExists(ctx, db, g)
+	c.Assert(err, qt.IsNil)
+	c.Assert(present, qt.IsFalse)
+	_, err = db.ExecContext(ctx, "CREATE INDEX "+name+" ON docs ("+g.TargetColumn+")")
+	c.Assert(err, qt.IsNil)
+	present, err = embedpg.GenerationIndexExists(ctx, db, g)
+	c.Assert(err, qt.IsNil)
+	c.Assert(present, qt.IsTrue)
+	c.Assert(embedpg.RetireIndex(ctx, db, g), qt.IsNil)
+	var shadow, target bool
+	c.Assert(db.QueryRowContext(ctx, "SELECT to_regclass($1) IS NOT NULL, to_regclass($2) IS NOT NULL",
+		"first_path."+name, "next_path."+name).Scan(&shadow, &target), qt.IsNil)
+	c.Assert(shadow, qt.IsTrue)
+	c.Assert(target, qt.IsFalse)
 }

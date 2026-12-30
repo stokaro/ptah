@@ -1697,7 +1697,8 @@ URL:
   comments, routine and view definitions and privileges the run changed.
   A reset refuses, and the command fails, when the run dropped part of the
   starting point or changed what no statement restores, such as a column's
-  type. Rows are not part of the starting point. A comparison leaves the
+  type or storage mode. It also refuses renamed or moved objects, renamed
+  columns and changes to a rule's enabled state. Rows are not part of the starting point. A comparison leaves the
   starting point out unless the other side declares it. A dev URL that names
   no block, and a MySQL or MariaDB block, keep Atlas CE's rule that a dev
   database is clean.
@@ -1881,6 +1882,10 @@ error: database URL is required: no --env given; atlas.hcl declares env "prod"
 ```
 
 ### Expand one environment into several targets
+
+Computed keys such as `local["${atlas.env}_url"]` select the named local.
+When `data.hcl_schema[each.value]` selects a source, each instance resolves
+its own key. The same execution permissions apply to a computed reference.
 
 Use `for_each` when one Atlas environment applies the same migration directory
 to several databases:

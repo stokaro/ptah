@@ -41,6 +41,12 @@ func TestReader_SplitsAPLpgSQLBody(t *testing.T) {
 		want  []string
 		first string
 	}{
+		{name: "DDL guards do not start a branch", body: "BEGIN DROP TABLE IF EXISTS t; CREATE TEMP TABLE IF NOT EXISTS t (i int); EXECUTE 'x'; INSERT INTO a VALUES(1); END;", want: []string{"raw", "raw", "execute", "raw"}, first: "DROP TABLE IF EXISTS t;"},
+		{name: "label before declaration", body: "<<fn>> DECLARE v text; BEGIN EXECUTE 'x'; INSERT INTO a VALUES(1); END fn;", want: []string{"declaration", "execute", "raw"}, first: "DECLARE v text;"},
+		{name: "dynamic return", body: "BEGIN RETURN QUERY EXECUTE 'DELETE FROM users RETURNING id'; END;", want: []string{"execute"}, first: "EXECUTE 'DELETE FROM users RETURNING id';"},
+		{name: "cursor", body: "BEGIN OPEN c NO SCROLL FOR EXECUTE 'SELECT 1'; END;", want: []string{"execute"}, first: "EXECUTE 'SELECT 1';"},
+		{name: "static return", body: "BEGIN RETURN QUERY DELETE FROM users RETURNING id; END;", want: []string{"raw"}, first: "DELETE FROM users RETURNING id;"},
+		{name: "plain return", body: "BEGIN RETURN NEXT 1; END;", want: []string{"return"}, first: "RETURN NEXT 1;"},
 		{name: "a declaration, a dynamic statement and a return",
 			body: "\nDECLARE\n    changed integer;\nBEGIN\n    EXECUTE 'SELECT 1';\n    RETURN user_id;\nEND;\n",
 			want: []string{"declaration", "execute", "return"}, first: "DECLARE\n    changed integer;"},
@@ -118,6 +124,10 @@ func TestReader_ControlFlowCarriesItsStatements(t *testing.T) {
 		wantNested []string
 		wantOpaque bool
 	}{
+		{name: "declarations in a nested block", body: "<<x>> DECLARE n int; m int; BEGIN EXECUTE 'x'; END x;", wantLabel: "block", wantNested: []string{"execute"}},
+		{name: "dynamic loop", body: "FOR r IN EXECUTE 'DELETE FROM users RETURNING id' LOOP PERFORM 1; END LOOP;", wantLabel: "loop", wantNested: []string{"execute", "perform"}},
+		{name: "write in loop", body: "FOR r IN UPDATE users SET name='x' RETURNING id LOOP PERFORM 1; END LOOP;", wantLabel: "loop", wantNested: []string{"raw", "perform"}},
+		{name: "integer loop", body: "FOR i IN 1..3 LOOP PERFORM 1; END LOOP;", wantLabel: "loop", wantNested: []string{"perform"}},
 		{name: "IF carries its branch", body: "IF a THEN\n  EXECUTE 'x';\nEND IF;", wantLabel: "if", wantNested: []string{"execute"}},
 		{name: "IF carries both branches", body: "IF a THEN\n  PERFORM 1;\nELSE\n  EXECUTE 'x';\nEND IF;",
 			wantLabel: "if", wantNested: []string{"perform", "execute"}},

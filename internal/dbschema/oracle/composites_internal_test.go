@@ -279,3 +279,25 @@ func TestFormatAttributeType_SpellsWhatTheCatalogMeans(t *testing.T) {
 		})
 	}
 }
+
+func TestReadCompositesPreservesDistinctQuotedNames(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		return compositeCatalog(query, [][]driver.Value{
+			{"ADDR_T", "OBJECT", int64(0), nil, "NO", "YES", "YES"},
+			{"addr_t", "OBJECT", int64(0), nil, "NO", "YES", "YES"},
+		}, [][]driver.Value{
+			{"ADDR_T", "X", "NUMBER", nil, int64(10), int64(2), "B", nil, nil},
+			{"addr_t", "x", "NUMBER", nil, int64(10), int64(2), "B", nil, nil},
+		})
+	})
+	read := &catalog.Database{}
+	c.Assert(NewOracleReader(db.SQL, "APP").readComposites(t.Context(), read), qt.IsNil)
+	objects, err := read.FeatureObjects.All()
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, obj := range objects {
+		names = append(names, obj.Ref.Name.Source+"."+obj.Value.(*oratype.ObservedObjectType).Attributes[0].Name)
+	}
+	c.Assert(names, qt.ContentEquals, []string{"ADDR_T.X", `"addr_t"."x"`})
+}

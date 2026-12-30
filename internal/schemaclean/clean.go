@@ -29,29 +29,35 @@ import (
 // per-dialect mapping and for the writer files that define each dialect's
 // coverage.
 const (
-	ObjectTypeAggregate        = "aggregate"
-	ObjectTypeCollation        = "collation"
-	ObjectTypeComposite        = "composite"
-	ObjectTypeDefaultPrivilege = "default_privilege"
-	ObjectTypeDictionary       = "dictionary"
-	ObjectTypeDomain           = "domain"
-	ObjectTypeEnum             = "enum"
-	ObjectTypeEvent            = "event"
-	ObjectTypeForeignKey       = "foreign_key"
-	ObjectTypeForeignTable     = "foreign_table"
-	ObjectTypeFunction         = "function"
-	ObjectTypeMaterializedView = "materialized_view"
-	ObjectTypeOperator         = "operator"
-	ObjectTypeOperatorClass    = "operator_class"
-	ObjectTypeOperatorFamily   = "operator_family"
-	ObjectTypeProcedure        = "procedure"
-	ObjectTypeRange            = "range"
-	ObjectTypeSequence         = "sequence"
-	ObjectTypeSynonym          = "synonym"
-	ObjectTypeTable            = "table"
-	ObjectTypeTrigger          = "trigger"
-	ObjectTypeType             = "type"
-	ObjectTypeView             = "view"
+	ObjectTypeAggregate           = "aggregate"
+	ObjectTypeCollation           = "collation"
+	ObjectTypeCast                = "cast"
+	ObjectTypeConversion          = "conversion"
+	ObjectTypeSearchConfiguration = "text_search_configuration"
+	ObjectTypeSearchDictionary    = "text_search_dictionary"
+	ObjectTypeSearchParser        = "text_search_parser"
+	ObjectTypeSearchTemplate      = "text_search_template"
+	ObjectTypeComposite           = "composite"
+	ObjectTypeDefaultPrivilege    = "default_privilege"
+	ObjectTypeDictionary          = "dictionary"
+	ObjectTypeDomain              = "domain"
+	ObjectTypeEnum                = "enum"
+	ObjectTypeEvent               = "event"
+	ObjectTypeForeignKey          = "foreign_key"
+	ObjectTypeForeignTable        = "foreign_table"
+	ObjectTypeFunction            = "function"
+	ObjectTypeMaterializedView    = "materialized_view"
+	ObjectTypeOperator            = "operator"
+	ObjectTypeOperatorClass       = "operator_class"
+	ObjectTypeOperatorFamily      = "operator_family"
+	ObjectTypeProcedure           = "procedure"
+	ObjectTypeRange               = "range"
+	ObjectTypeSequence            = "sequence"
+	ObjectTypeSynonym             = "synonym"
+	ObjectTypeTable               = "table"
+	ObjectTypeTrigger             = "trigger"
+	ObjectTypeType                = "type"
+	ObjectTypeView                = "view"
 )
 
 type Options struct {
@@ -1256,6 +1262,7 @@ func planObjects(listed []dbreset.CleanupObject, dialect string) ([]Object, erro
 // objectTypes returns every object kind a cleanup plan can name.
 func objectTypes() []string {
 	return []string{
+		ObjectTypeCast, ObjectTypeConversion, ObjectTypeSearchConfiguration, ObjectTypeSearchDictionary, ObjectTypeSearchParser, ObjectTypeSearchTemplate,
 		ObjectTypeAggregate, ObjectTypeCollation, ObjectTypeComposite, ObjectTypeDefaultPrivilege, ObjectTypeDictionary,
 		ObjectTypeDomain,
 		ObjectTypeEnum, ObjectTypeEvent, ObjectTypeForeignKey, ObjectTypeForeignTable, ObjectTypeFunction,
@@ -1612,20 +1619,7 @@ func executionPriority(dialect, objectType string) int {
 		return 0
 	}
 	if cleanupOf(dialect).ViewsFirst {
-		switch objectType {
-		case ObjectTypeView, ObjectTypeMaterializedView:
-			return 0
-		case ObjectTypeForeignKey:
-			return 10
-		case ObjectTypeTable, ObjectTypeForeignTable:
-			return 20
-		case ObjectTypeEvent, ObjectTypeFunction, ObjectTypeProcedure, ObjectTypeAggregate:
-			return 30
-		case ObjectTypeSequence:
-			return 40
-		default:
-			return 100
-		}
+		return viewsFirstPriority(objectType)
 	}
 
 	switch objectType {
@@ -1642,6 +1636,14 @@ func executionPriority(dialect, objectType string) int {
 		return 20
 	case ObjectTypeSequence:
 		return 30
+	case ObjectTypeSearchConfiguration:
+		return 31
+	case ObjectTypeSearchDictionary:
+		return 32
+	case ObjectTypeSearchParser, ObjectTypeSearchTemplate:
+		return 33
+	case ObjectTypeCast, ObjectTypeConversion:
+		return 34
 	case ObjectTypeOperatorClass, ObjectTypeOperatorFamily, ObjectTypeOperator:
 		// An operator class names operators, and an operator names the
 		// functions it calls, so each goes before what it names.
@@ -1973,4 +1975,41 @@ func refuseDependents(ctx context.Context, writer catalog.SchemaWriter, q dbrese
 		"scoped cleanup would leave dependents behind: %s. "+
 			"Add them to the selection so they are dropped together, or widen it to the whole schema",
 		strings.Join(blocked, "; "))
+}
+
+// ScopeDescription names the schemas a schema-local writer will clean and
+// leave alone. Writers with no narrower scope have no additional notice.
+func ScopeDescription(ctx context.Context, conn *dbschema.DatabaseConnection) (string, error) {
+	local, ok := conn.SchemaWriter().(interface {
+		CleanupScope(context.Context) (string, []string, error)
+	})
+	if !ok {
+		return "", nil
+	}
+	current, kept, err := local.CleanupScope(ctx)
+	if err != nil || current == "" {
+		return "", err
+	}
+	scope := fmt.Sprintf("Cleanup scope is schema %q.", current)
+	if len(kept) > 0 {
+		scope += fmt.Sprintf(" Other user schemas kept: %q.", kept)
+	}
+	return scope, nil
+}
+
+func viewsFirstPriority(objectType string) int {
+	switch objectType {
+	case ObjectTypeView, ObjectTypeMaterializedView:
+		return 0
+	case ObjectTypeForeignKey:
+		return 10
+	case ObjectTypeTable, ObjectTypeForeignTable:
+		return 20
+	case ObjectTypeEvent, ObjectTypeFunction, ObjectTypeProcedure, ObjectTypeAggregate:
+		return 30
+	case ObjectTypeSequence:
+		return 40
+	default:
+		return 100
+	}
 }

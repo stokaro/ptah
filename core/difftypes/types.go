@@ -27,7 +27,6 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/schemaprep"
-	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
 
@@ -373,61 +372,114 @@ type ConstraintIdentity struct {
 	Name string `json:"name,omitempty"`
 }
 
-// ConstraintAdditionsFor builds the additions for the named constraints,
-// reading each one's definition out of desired.
-//
-// It is the constraint counterpart of [TableCreationsFor] and
-// [IndexAdditionsFor]: what a caller assembling a diff by hand needs, so that
-// stating which constraints are added does not also mean restating what they
-// are. A name the declaration does not describe is skipped, because a planner
-// refuses an addition it cannot render anyway (stokaro/ptah#2315).
-//
-// It resolves the two spellings a comparison folds together: a table-level
-// declaration, and the CHECK synthesized from a field's `check=`.
+// ConstraintIdentityFor normalizes a qualified table and a constraint name
+// with the target's identifier rules. An empty name returns the zero identity.
+func ConstraintIdentityFor(
+	semantics identifier.Semantics,
+	table, constraint string,
+) ConstraintIdentity {
+	if constraint == "" {
+		return ConstraintIdentity{}
+	}
+	ref, ok := tableref.Parse(table)
+	if !ok {
+		ref.Name = table
+	}
+	id := objectidentity.NewBuilder(semantics).ConstraintParts(ref.Schema, ref.Name, constraint)
+	return ConstraintIdentity{
+		Schema: id.Schema.Normalized,
+		Table:  id.Parent.Normalized,
+		Name:   id.Name.Normalized,
+	}
+}
+
+// ConstraintAdditionsFor returns all hosts of each requested constraint in
+// request order. Repeated names count once. Missing names contribute nothing.
+// Use [ResolveConstraintAdditions] for a missing list and target identities.
+// A nil database yields no additions. Neither function changes the declaration.
 func ConstraintAdditionsFor(desired *schemamodel.Database, names ...string) ConstraintAdditions {
-	if desired == nil || len(names) == 0 {
-		return nil
-	}
-	additions := make(ConstraintAdditions, 0, len(names))
-	for _, name := range names {
-		declared, ok := declaredConstraintNamed(desired, name)
-		if !ok {
-			declared, ok = synthesizedFieldCheck(desired, name)
-		}
-		if !ok {
-			continue
-		}
-		host := constraintHostTable(desired, declared)
-		additions = append(additions, ConstraintAdditionInfo{
-			Name:            declared.Name,
-			TableName:       host,
-			Type:            declared.Type,
-			Columns:         append([]string(nil), declared.Columns...),
-			IncludeColumns:  append([]string(nil), declared.IncludeColumns...),
-			NullsDistinct:   clonedBool(declared.NullsDistinct),
-			CheckExpression: declared.CheckExpression,
-			UsingMethod:     declared.UsingMethod,
-			Facets:          declared.Facets,
-			ForeignTable:    declared.ForeignTable,
-			ForeignColumn:   declared.ForeignColumn,
-			ForeignColumns:  append([]string(nil), declared.ForeignColumnsOrDefault()...),
-			OnDelete:        declared.OnDelete,
-			OnUpdate:        declared.OnUpdate,
-			Deferrable:      declared.Deferrable,
-			Initially:       declared.Initially,
-			Match:           declared.Match,
-			NotEnforced:     declared.NotEnforced,
-			WithoutOverlaps: declared.WithoutOverlaps,
-			Period:          declared.Period,
-			NotValid:        declared.NotValid,
-			Comment:         declared.Comment,
-		})
-	}
+	additions, _ := ResolveConstraintAdditions(desired, "", names...)
 	return additions
 }
 
-// clonedBool copies an optional flag so a built addition never shares the
-// declaration's pointer.
+// ResolveConstraintAdditions returns each requested name once per host and
+// lists missing names once, in first-request order. It reads table constraints,
+// column checks and foreign keys. A nil database leaves every name missing.
+// Pass a dialect to apply its default naming and identity rules. With an empty
+// dialect the planner supplies the identity.
+func ResolveConstraintAdditions(desired *schemamodel.Database, dialect string, names ...string) (ConstraintAdditions, []string) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	byName := make(map[string][]ConstraintAdditionInfo)
+	if desired != nil {
+		model := *desired
+		model.Fields = schemaprep.FieldsWithEmbeddedMaterializations(desired)
+		desired = &model
+		if dialect != "" {
+			desired = schemaprep.AssignDefaultConstraintNames(desired, dialect)
+		}
+		for _, declared := range declarationsWithChecks(desired, dialect) {
+			host := constraintHostTable(desired, declared)
+			byName[declared.Name] = append(byName[declared.Name], ConstraintAdditionInfo{
+				Name:            declared.Name,
+				TableName:       host,
+				Type:            declared.Type,
+				Columns:         append([]string(nil), declared.Columns...),
+				IncludeColumns:  append([]string(nil), declared.IncludeColumns...),
+				NullsDistinct:   clonedBool(declared.NullsDistinct),
+				CheckExpression: declared.CheckExpression,
+				UsingMethod:     declared.UsingMethod,
+				Facets:          declared.Facets,
+				ForeignTable:    declared.ForeignTable,
+				ForeignColumn:   declared.ForeignColumn,
+				ForeignColumns:  append([]string(nil), declared.ForeignColumnsOrDefault()...),
+				OnDelete:        declared.OnDelete,
+				OnUpdate:        declared.OnUpdate,
+				Deferrable:      declared.Deferrable,
+				Initially:       declared.Initially,
+				Match:           declared.Match,
+				NotEnforced:     declared.NotEnforced,
+				WithoutOverlaps: declared.WithoutOverlaps,
+				Period:          declared.Period,
+				NotValid:        declared.NotValid,
+				Comment:         declared.Comment,
+			})
+		}
+		for _, key := range ForeignKeyDeclarationsOf(desired) {
+			byName[key.Name] = append(byName[key.Name], ConstraintAdditionInfo{
+				Name: key.Name, TableName: key.TableName, Type: "FOREIGN KEY", Columns: key.Columns, ForeignTable: key.ForeignTable,
+				ForeignColumn: key.ForeignColumn, ForeignColumns: key.ForeignColumns, OnDelete: key.OnDelete, OnUpdate: key.OnUpdate,
+				Deferrable: key.Deferrable, Initially: key.Initially, Match: key.Match, NotEnforced: key.NotEnforced,
+			})
+		}
+	}
+	var additions ConstraintAdditions
+	var missing []string
+	seen := make(map[string]bool)
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		hosts := make(map[string]bool)
+		for _, add := range byName[name] {
+			if hosts[add.TableName] || add.TableName == "" || name == "" {
+				continue
+			}
+			hosts[add.TableName] = true
+			if dialect != "" {
+				add.Identity = ConstraintIdentityFor(identifier.ForDialect(dialect), add.TableName, name)
+			}
+			additions = append(additions, add)
+		}
+		if len(hosts) == 0 {
+			missing = append(missing, name)
+		}
+	}
+	return additions, missing
+}
+
 func clonedBool(value *bool) *bool {
 	if value == nil {
 		return nil
@@ -435,50 +487,25 @@ func clonedBool(value *bool) *bool {
 	return new(*value)
 }
 
-func declaredConstraintNamed(desired *schemamodel.Database, name string) (schemamodel.Constraint, bool) {
-	for _, constraint := range desired.Constraints {
-		if constraint.Name == name {
-			return constraint, true
-		}
-	}
-	return schemamodel.Constraint{}, false
-}
-
-// synthesizedFieldCheck answers for the CHECK a field's `check=` produces,
-// which the comparison folds in beside the table-level declarations.
-func synthesizedFieldCheck(desired *schemamodel.Database, name string) (schemamodel.Constraint, bool) {
-	for _, field := range desired.Fields {
-		if field.Check == "" {
-			continue
-		}
-		table := ""
-		for _, candidate := range desired.Tables {
-			if candidate.StructName == field.StructName {
-				table = candidate.QualifiedName()
+func declarationsWithChecks(desired *schemamodel.Database, dialect string) []schemamodel.Constraint {
+	declared := slices.Clone(desired.Constraints)
+	for _, table := range desired.Tables {
+		checks := schemaprep.ColumnCheckNames(table, desired.Fields, desired.Constraints, dialect)
+		for _, field := range desired.Fields {
+			if field.StructName != table.StructName {
+				continue
 			}
+			field = schemaprep.WithJSONCheck(field, dialect)
+			if field.Check == "" {
+				continue
+			}
+			declared = append(declared, schemamodel.Constraint{StructName: field.StructName, Table: table.QualifiedName(), Name: checks[field.Name], Type: "CHECK", CheckExpression: field.Check, NotEnforced: field.CheckNotEnforced})
 		}
-		synthesized := field.CheckName
-		if synthesized == "" {
-			synthesized = table + "_" + sqlident.UnquoteDoubleQuoted(field.Name) + "_check"
-		}
-		if synthesized != name {
-			continue
-		}
-		return schemamodel.Constraint{
-			StructName:      field.StructName,
-			Name:            synthesized,
-			Type:            "CHECK",
-			Table:           table,
-			CheckExpression: field.Check,
-			NotEnforced:     field.CheckNotEnforced,
-		}, true
+		declared = append(declared, schemaprep.TableCheckConstraints(table, desired.Fields, desired.Constraints, dialect)...)
 	}
-	return schemamodel.Constraint{}, false
+	return declared
 }
 
-// constraintHostTable resolves the relation a constraint belongs to. A
-// declaration leaves `Table` empty whenever it matches the struct's own table,
-// which is the ordinary case.
 func constraintHostTable(desired *schemamodel.Database, constraint schemamodel.Constraint) string {
 	if constraint.Table != "" {
 		return constraint.Table
@@ -1345,6 +1372,10 @@ type SchemaDiff struct {
 	// It is the read the plan runs against, so a reversal carries the same
 	// read: a rollback recreates a table of that database too.
 	CurrentNotDescribed coverage.Set `json:"-"`
+
+	// CurrentTablesOutOfScope names the whole tables excluded by a selector.
+	// They keep their names while a planner creates scratch tables.
+	CurrentTablesOutOfScope []string `json:"-"`
 
 	// CurrentOutOfScope holds the database parts the desired state leaves
 	// unmanaged, including columns, indexes, constraints and triggers taken

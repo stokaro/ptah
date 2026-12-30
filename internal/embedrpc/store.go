@@ -298,9 +298,24 @@ func (s *Store) RunsForGeneration(ctx context.Context, identity string) ([]embed
 
 // SaveRun writes a non-terminal run's state, refusing a stale fencing token.
 func (s *Store) SaveRun(ctx context.Context, run embedrun.Run) error {
-	_, err := s.decide(ctx, oneRun(run.ID), "save run "+run.ID, func(memory *embedstore.Memory) error {
-		return memory.SaveRun(ctx, run)
+	what := "save run " + run.ID
+	save := func(memory *embedstore.Memory) error { return memory.SaveRun(ctx, run) }
+	needsGeneration := errors.New("first model report requires the generation")
+	_, err := s.decide(ctx, oneRun(run.ID), what, func(memory *embedstore.Memory) error {
+		if run.ResolvedModel != "" {
+			stored, err := memory.Run(ctx, run.ID)
+			if err != nil {
+				return err
+			}
+			if stored.ResolvedModel == "" {
+				return needsGeneration
+			}
+		}
+		return save(memory)
 	})
+	if errors.Is(err, needsGeneration) {
+		_, err = s.decide(ctx, everything(), what, save)
+	}
 	return err
 }
 

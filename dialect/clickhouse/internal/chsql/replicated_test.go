@@ -197,3 +197,26 @@ func TestSameTable_SettingsTheServerDoesNotPrint(t *testing.T) {
 		})
 	}
 }
+
+func TestSameEngine_Shared(t *testing.T) {
+	const paths = "('/clickhouse/tables/{uuid}/{shard}', '{replica}')"
+	for _, tc := range []struct {
+		observed, declared string
+		same               bool
+	}{
+		{"SharedMergeTree", "MergeTree", true},
+		{"SharedMergeTree" + paths, "MergeTree", true},
+		{"SharedMergeTree" + paths, "ReplicatedMergeTree", true},
+		{"SharedReplacingMergeTree(ver)", "ReplacingMergeTree(ver)", true},
+		{"SharedReplacingMergeTree('/path','replica',ver)", "ReplicatedReplacingMergeTree(ver)", true},
+		{"SharedReplacingMergeTree(ver)", "ReplacingMergeTree(v)", false},
+		{"SharedMergeTree", "ReplacingMergeTree(ver)", false},
+		{"SharedMergeTree" + paths, "ReplicatedMergeTree('/custom','name')", false},
+		{"MergeTree", "SharedMergeTree", false},
+	} {
+		t.Run(tc.declared+"/"+tc.observed, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chsql.SameEngine(&chschema.ObservedTable{Engine: tc.observed}, tc.declared), qt.Equals, tc.same)
+		})
+	}
+}

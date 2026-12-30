@@ -75,9 +75,7 @@ func TestDBDropAllDryRunE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	defer adminDB.Close()
 
-	// A throwaway database, because the command's scope is the whole database
-	// and pointing it at the shared one would take every other test's fixtures
-	// with it.
+	// Cleanup must never touch other tests' fixtures.
 	testDBName := fmt.Sprintf("ptah_drop_all_dry_run_e2e_%d", time.Now().UnixNano())
 	createE2EDatabase(c, ctx, adminDB, testDBName)
 	defer dropE2EDatabase(c, context.Background(), adminDB, testDBName)
@@ -87,6 +85,8 @@ func TestDBDropAllDryRunE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	defer targetDB.Close()
 	applyDropAllDryRunFixture(c, ctx, targetDB)
+	_, err = targetDB.ExecContext(ctx, "CREATE SCHEMA other; CREATE TABLE other.kept (id int); INSERT INTO other.kept VALUES (17)")
+	c.Assert(err, qt.IsNil)
 
 	workDir := c.TempDir()
 	binary := filepath.Join(workDir, "ptah")
@@ -107,6 +107,8 @@ func TestDBDropAllDryRunE2E(t *testing.T) {
 		c.Assert(exitStatusOf(c, runErr), qt.Equals, 0)
 		c.Assert(stderr, qt.Equals, "")
 		c.Assert(stdout, qt.Contains, "[DRY RUN] Would drop ALL tables and enums from database")
+		c.Assert(stdout, qt.Contains, `Cleanup scope is schema "public".`)
+		c.Assert(stdout, qt.Contains, `Other user schemas kept: ["other"]`)
 		c.Assert(stdout, qt.Contains, "[DRY RUN] Would drop 3 supported schema objects from database")
 		c.Assert(stdout, qt.Contains, "[DRY RUN] Drop all operations completed successfully!")
 		c.Assert(stdout, qt.Not(qt.Contains), "All tables and enums dropped successfully!")
@@ -125,6 +127,11 @@ func TestDBDropAllDryRunE2E(t *testing.T) {
 		c.Assert(stdout, qt.Contains, "Dropping 3 supported schema objects from database")
 		c.Assert(stdout, qt.Contains, "All tables and enums dropped successfully!")
 		c.Assert(dropAllDryRunInventory(c, ctx, targetDB), qt.HasLen, 0)
+		c.Assert(stdout, qt.Contains, `Cleanup scope is schema "public".`)
+		c.Assert(stdout, qt.Contains, `Other user schemas kept: ["other"]`)
+		var id int
+		c.Assert(targetDB.QueryRowContext(ctx, "SELECT id FROM other.kept").Scan(&id), qt.IsNil)
+		c.Assert(id, qt.Equals, 17)
 	})
 }
 
@@ -151,4 +158,32 @@ func dropAllDryRunInventory(c *qt.C, ctx context.Context, db *sql.DB) []string {
 	}
 	c.Assert(rows.Err(), qt.IsNil)
 	return objects
+}
+
+func TestPostgreSQLCleanupListsAndDropsCastsAndSearchObjectsE2E(t *testing.T) {
+	c := qt.New(t)
+	statements := []string{
+		"CREATE TYPE rg AS RANGE (subtype = float8)",
+		"CREATE TYPE mood AS ENUM ('ok','bad')",
+		"CREATE TABLE a(m mood)",
+		"CREATE CAST (varchar AS mood) WITH INOUT AS IMPLICIT",
+		"CREATE TEXT SEARCH CONFIGURATION cfg (COPY=pg_catalog.english)",
+		"CREATE CONVERSION conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8",
+	}
+	database := historyDatabase(c, statements...)
+	preview := runPtahIn(c, "db", "drop-all", "--db-url", database, "--dry-run")
+	c.Assert(preview.ExitCode, qt.Equals, 0, qt.Commentf("%s", preview.Stderr))
+	c.Assert(preview.Stdout, qt.Not(qt.Contains), "rg_multirange")
+	for _, stmt := range []string{"DROP CAST", "DROP TEXT SEARCH CONFIGURATION", "DROP CONVERSION"} {
+		c.Assert(preview.Stdout, qt.Contains, stmt)
+	}
+	run := runPtahIn(c, "db", "drop-all", "--db-url", database, "--auto-approve")
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("%s", run.Stderr))
+	db, err := sql.Open("pgx", database)
+	c.Assert(err, qt.IsNil)
+	defer db.Close()
+	for _, stmt := range statements {
+		_, err = db.ExecContext(t.Context(), stmt)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", stmt))
+	}
 }

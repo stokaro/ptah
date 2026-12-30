@@ -376,7 +376,16 @@ the file name it was installed as.
 
 ## Migrate commands
 
+The hidden `--log` alias selects the same template as `--format` on
+`migrate apply`, `migrate lint`, `migrate status`, `schema apply` and
+`schema inspect`. Passing both flags is an error. The alias also works in
+strict mode.
+
 ### `ptah-compat migrate apply`
+
+The hidden `--context` flag takes Atlas deployment metadata as a JSON
+object. With `--env`, Ptah validates the JSON. Local runs send no metadata
+to a cloud report.
 
 Applies Atlas-format migration directories with Atlas-compatible apply flags
 and Atlas revision bookkeeping by default. With `--env`, reads `env.url`,
@@ -602,6 +611,8 @@ own block — only the compatibility surface is a contract with an existing
 pipeline.
 
 ### `ptah-compat migrate hash`
+
+The deprecated `--force` flag prints a warning and has no effect on hashing.
 
 Writes `atlas.sum` for the migration directory. `--dir-format` defaults to
 `atlas`, so the compatibility path writes `atlas.sum` by default, and the
@@ -875,6 +886,10 @@ is written. See
 the default ranks against `PTAH_DIR` and `atlas.hcl`.
 
 ### `ptah-compat migrate set [version]`
+
+If the database has revisions, omit the version to sync to the last file.
+Omitting the version with an empty directory clears the history. Without
+recorded revisions, a positional version is required.
 
 Moves Atlas revision history to the positional version without executing
 migration SQL, with Atlas revision-table metadata and Atlas-format migration
@@ -1433,6 +1448,24 @@ to configure the primary and backups. Strict CE mode refuses this command.
 
 ## Schema commands
 
+### `ptah-compat schema validate`
+
+Use `--env ci` to validate the local files in `schema.src` together against
+the dialect of `dev`. Without a project, pass `-u`/`--url` for each local
+source and `--dev-url` for the dialect. Ptah reads the URL without opening
+a dev database. Use `PTAH_SCHEMA_FILE` to select files through the
+environment. Validation ignores the connection variable `PTAH_URL`.
+Explicit `--schema-file`, `--root-dir` and `--dialect` work
+as on `ptah schema validate`. Validation exits 1 on structural errors.
+
+### `ptah-compat schema stats inspect`
+
+Pass `-u`/`--url` or set the database URL with `--env`. Choose schemas with
+`-s`/`--schema`. The native `--db-url` and `--schemas` spellings also work.
+`--include` and `--exclude` select objects as on `schema inspect`. This verb
+emits OpenMetrics and refuses `--format`, including `{{ json .Realm }}`.
+It ignores `PTAH_FORMAT`. Use `schema inspect` to render an object report.
+
 ### `ptah-compat schema inspect`
 
 Inspects the `--url` source and writes Atlas-compatible schema output without
@@ -1606,11 +1639,16 @@ the target database is contacted.
 | `--dry-run` | Prints the plan without applying. Mutually exclusive with `--auto-approve` on the command line. |
 | `--auto-approve` | Applies without the interactive confirmation. Mutually exclusive with `--dry-run` on the command line. |
 | `--tx-mode` | `file` (the default) executes the generated plan in one transaction; `none` executes statements without transaction wrapping. Any other value is refused as Atlas refuses it, `unknown tx-mode "<value>"`; `--plan` also takes `all`. |
-| `--format` | Atlas-style templates over Atlas's report, `.Changes.Pending` or `.Changes.Applied`, with the shared helper set including `json`. `{{ json . }}` renders `{Driver, URL, Changes{Applied\|Pending}}`. Needs `--dry-run` or `--auto-approve`, as in Atlas; `sql`, `.MarshalSQL` and a prompting run need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
+| `--format` | Atlas-style templates over Atlas's report, `.Changes.Pending` and `.Changes.Applied`. Use `{{ json . }}` for `{Driver, URL, Changes}`. Requires `--dry-run` or `--auto-approve`. Set `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1` to use `sql`, `.MarshalSQL` or a prompting run. |
 | `--exclude` | Filters matching resources out of both sides of the comparison before planning, as do disabled `schema.mode` values. |
 | `--edit` | Opens the planned SQL in `$VISUAL`/`$EDITOR` before approval; the edited SQL is what gets applied. |
 | `--file`/`-f` | Atlas's hidden alias, accepted for local HCL or SQL paths. |
 | `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
+
+The apply report counts only statements confirmed as applied. The remaining
+statements stay pending. On failure, `.Changes.Error.Text` gives the error
+and `.Changes.Error.Stmt` identifies the statement when known. A policy
+refusal or full rollback leaves all statements pending.
 
 `--dry-run` and `--auto-approve` contradict each other — one asks for the plan
 and no execution, the other for execution with no prompt — and the pair is
@@ -1731,6 +1769,10 @@ stderr note names the lock that was not acquired.
 rather than waited on, so concurrent applies can interleave. It cannot be
 combined with `--lock-name`.
 
+If there are no planned statements and Ptah could not check a declared
+object, the closing line says how many objects remain undecided. The
+diagnostic on stderr names each object.
+
 **`--dev-url` rehearsal.** `--dev-url` is required when `--to` is a SQL file,
 a directory of SQL files or a migration directory, and the apply is refused
 without one, with Atlas's `--dev-url cannot be empty` sentence and its link to
@@ -1775,6 +1817,10 @@ plan document prints to stdout.
 | `--format <template>` | Renders the plan through a Go template instead of printing the plan document. See [Plan report payload](#plan-report-payload). |
 | `--directive <line>`/`-d` | Writes a migration directive into the plan file. See [Plan directives](#plan-directives). |
 | `--env` | Reads `url` (the plan target), `schema.src`, `dev`, `include`, `exclude`, `schema.mode`, and supported `diff` policy from `atlas.hcl`. |
+
+Rehearsal and end-state verification use the schemas recorded by a native
+plan and apply the active environment's `diff.skip` policy in both file
+formats. Use the same environment to plan, validate, lint and apply.
 
 The JSON plan preserves provider-native operations alongside SQL, including
 their owner binding, safety assessments, and transaction requirements.
@@ -1834,13 +1880,10 @@ printing the plan document. It selects the output rather than adding to it: a
 plan asked to be saved is still saved, and the `Plan saved to file://…` line is
 suppressed so it cannot land inside a rendered document.
 
-The payload's field names are Ptah's. On the other eight verbs the shape
-follows what Atlas prints, because Atlas executes those verbs and the names are
-therefore observable; Atlas keeps `schema plan` in its Pro registry flow and
-publishes help text for this flag and nothing a template could be written
-against, so there was no shape to match — only one to choose and write down.
-What it is chosen to match is the sibling verb: `.Changes[].Cmd` is
-`schema diff`'s spelling, so a template written there reads a plan unchanged.
+The JSON report follows Atlas's published `atlasexec.SchemaPlan` type.
+`.File` carries `Name`, `FromHash`, `ToHash`, `Migration`, and `Stmts`.
+Each statement exposes its SQL as `Text`. Ptah also exposes the following
+fields for templates that read the risk assessment of each statement.
 
 | Field | Meaning |
 | --- | --- |
@@ -1875,6 +1918,10 @@ leading comment block its readers honor — the unbroken run of line comments
 that starts the migration body, closed by a blank line. A directive below that
 block governs nothing, which is why the position is not the operator's to
 choose.
+
+A directive attaches to the first SQL statement. The plan retains its change
+comments and any native operations. A plan with no SQL cannot carry a
+directive.
 
 Both spellings of a line are accepted: `atlas:txmode none` as the flag's help
 spells it, and `-- atlas:txmode none` as a migration file spells it.
@@ -2015,9 +2062,9 @@ following are deliberate:
   as an all-clear; it goes to stderr so a pipeline capturing stdout keeps a
   document of findings and nothing else.
 
-`--format` is refused, as it is on the sibling plan verbs: rendering the
-analysis through a caller's template is a second output contract, and the one
-this verb has is the report on stdout. `--exclude`, `--repo`,
+`--format` renders the verified plan with the migration lint report under
+`.Lint`. Use `{{ json . }}` to read both `File` and `Lint` with `atlasexec`.
+`--exclude`, `--repo`,
 `--lock-timeout`, `--schema` and `--include` are refused for the same reasons
 they are on `schema plan validate`.
 
@@ -2204,7 +2251,7 @@ runtime.
 | `--auto-approve` | Skips the interactive confirmation, which is otherwise preserved. |
 | `--include` | Full mode only. Keeps objects matched by Atlas resource selectors; dependent cleanup rows such as foreign keys and implicit sequences ride with their table. An owned sequence cannot be selected without its table. |
 | `--exclude` | Full mode only. Subtracts objects matched by Atlas resource selectors. Every independently writer-owned object kind remains selectable; an owned sequence cannot be preserved while its table is selected for removal. |
-| `--format` | Renders Atlas-style templates over the cleanup plan. |
+| `--format` | Renders Atlas-style templates over the cleanup plan. The template's `.Applied` is a boolean. JSON carries an `Applied` file with the executed statements under `Applied.Applied` and omits the file on a dry run. |
 | `--env` | Reads `url`, `format.schema.clean`, `exclude`, `schema.mode` and `schemas` from the env in `atlas.hcl`. The cleanup drops nothing outside `schemas`: a URL selecting a schema the list leaves out is refused, and on a whole MySQL or MariaDB server only the listed databases are dropped. |
 
 The plan reports the object kinds the target dialect's cleanup really destroys,
@@ -2212,11 +2259,18 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 
 | Dialect | Reported and destroyed |
 | --- | --- |
-| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. PostgreSQL itself also reports standalone sequences, foreign tables, procedures, aggregates, operators, operator classes and families, collations, and default privileges. |
+| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. |
 | MySQL, MariaDB | Foreign keys, tables, views, stored functions and procedures, events, and MariaDB sequences. |
 | SQLite | Tables and views. |
 | SQL Server | Foreign keys and tables. Views are not dropped, so they are not reported. |
 | ClickHouse | Tables of every engine, views, materialized views, live and window views, and dictionaries. A materialized view is removed with `DROP VIEW`, after the storage table it owns and the table a failed refresh left, which the plan drops first and a selector keeps or drops with its view. Each `Cmd` names its object with the database. |
+
+PostgreSQL also reports standalone sequences, foreign tables, procedures,
+aggregates, operators, operator classes and families, collations, conversions,
+text search objects, user casts that depend on a type or function in scope,
+and default privileges. PostgreSQL drops internal casts with their type.
+Setting `objects = false` keeps user casts, conversions and text search
+objects out of the cleanup plan.
 
 On a database an executable provider serves, the plan is the provider's own
 list of what its cleanup removes, each object under the provider's name for its
@@ -2278,8 +2332,9 @@ objects its plan reports.
 Function `Cmd` values use PostgreSQL identity arguments, so overloaded,
 defaulted, and OUT-only functions remain distinct and executable.
 
-Native twin: [`ptah db drop-all`](../native-commands/), which drops every schema
-object in the database. It registers no `--include` or `--exclude`, so the
+Native twin: [`ptah db drop-all`](../native-commands/), which drops supported objects
+in the same scope. PostgreSQL cleans only the connected schema (`public` by
+default) and lists the other user schemas it keeps. It registers no `--include` or `--exclude`, so the
 narrowed cleanup this command performs is reachable only here.
 
 ### `ptah-compat schema test [paths]`

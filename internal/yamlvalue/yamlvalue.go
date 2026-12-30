@@ -7,8 +7,8 @@
 package yamlvalue
 
 import (
-	"bytes"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -82,22 +82,17 @@ func (m *OrderedMap[V]) UnmarshalYAML(value *yaml.Node) error {
 		return fmt.Errorf("expected mapping, got %s", value.ShortTag())
 	}
 
-	entries := make([]Entry[V], 0, len(value.Content)/2)
-	seen := make(map[string]bool, len(value.Content)/2)
-	for i := 0; i < len(value.Content); i += 2 {
-		keyNode := value.Content[i]
-		valueNode := value.Content[i+1]
-
-		if seen[keyNode.Value] {
-			return fmt.Errorf("duplicate key %q", keyNode.Value)
-		}
-		seen[keyNode.Value] = true
-
-		var entryValue V
-		if err := DecodeKnownFields(valueNode, &entryValue); err != nil {
+	pairs, err := entriesOf(value)
+	if err != nil {
+		return err
+	}
+	entries := make([]Entry[V], 0, len(pairs))
+	for _, item := range pairs {
+		var v V
+		if err := DecodeKnownFields(item.value, &v); err != nil {
 			return err
 		}
-		entries = append(entries, Entry[V]{Name: keyNode.Value, Value: entryValue})
+		entries = append(entries, Entry[V]{Name: item.key.Value, Value: v})
 	}
 
 	*m = entries
@@ -107,16 +102,113 @@ func (m *OrderedMap[V]) UnmarshalYAML(value *yaml.Node) error {
 // DecodeKnownFields decodes node into target, refusing a key target's type
 // does not declare, which yaml.Node.Decode alone does not.
 func DecodeKnownFields[V any](node *yaml.Node, target *V) error {
-	var buffer bytes.Buffer
-	encoder := yaml.NewEncoder(&buffer)
-	if err := encoder.Encode(node); err != nil {
-		return err
+	t := reflect.TypeFor[V]()
+	if t.Kind() == reflect.Struct {
+		if err := checkFields(node, t); err != nil {
+			return err
+		}
 	}
-	if err := encoder.Close(); err != nil {
-		return err
-	}
+	// Decode the original node so aliases still reach their anchors,
+	// folded text retains its value and errors name the author's lines.
+	return node.Decode(target)
+}
 
-	decoder := yaml.NewDecoder(&buffer)
-	decoder.KnownFields(true)
-	return decoder.Decode(target)
+// Mapping keys captured by an inline map belong to the selected owner.
+// The schema reader checks those names after decoding.
+func checkFields(node *yaml.Node, t reflect.Type) error {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if node.Kind != yaml.MappingNode {
+		return nil
+	}
+	known := make(map[string]bool)
+	for field := range t.Fields() {
+		name, opts, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+		if opts == "inline" {
+			return nil
+		}
+		known[name] = true
+	}
+	pairs, err := entriesOf(node)
+	if err != nil {
+		return err
+	}
+	for _, item := range pairs {
+		if !known[item.key.Value] {
+			return fmt.Errorf("line %d: field %s not found in type %s", item.key.Line, item.key.Value, t)
+		}
+	}
+	return nil
+}
+
+type pair struct{ key, value *yaml.Node }
+
+// entriesOf follows YAML merge precedence. Explicit keys take priority,
+// then the first mapping in a merge sequence. Traverse each source once
+// even when several merges share the same anchors.
+func entriesOf(node *yaml.Node) ([]pair, error) {
+	m := mappingReader{visited: make(map[*yaml.Node]bool), seen: make(map[string]bool)}
+	if err := m.read(node); err != nil {
+		return nil, err
+	}
+	return m.pairs, nil
+}
+
+type mappingReader struct {
+	visited map[*yaml.Node]bool
+	seen    map[string]bool
+	pairs   []pair
+}
+
+func (m *mappingReader) read(node *yaml.Node) error {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if done, seen := m.visited[node]; seen {
+		if !done {
+			return fmt.Errorf("line %d: recursive YAML merge", node.Line)
+		}
+		return nil
+	}
+	m.visited[node] = false
+	switch node.Kind {
+	case yaml.SequenceNode:
+		for _, source := range node.Content {
+			if err := m.read(source); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		if err := m.mapping(node); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("line %d: expected mapping for YAML merge", node.Line)
+	}
+	m.visited[node] = true
+	return nil
+}
+func (m *mappingReader) mapping(node *yaml.Node) error {
+	var merge *yaml.Node
+	keys := make(map[string]bool)
+	for i := 0; i < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if keys[key.Value] {
+			return fmt.Errorf("duplicate key %q", key.Value)
+		}
+		keys[key.Value] = true
+		if key.ShortTag() == "!!merge" {
+			merge = value
+			continue
+		}
+		if !m.seen[key.Value] {
+			m.seen[key.Value] = true
+			m.pairs = append(m.pairs, pair{key, value})
+		}
+	}
+	if merge != nil {
+		return m.read(merge)
+	}
+	return nil
 }

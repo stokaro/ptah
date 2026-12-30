@@ -76,7 +76,6 @@ func TestIndexBlockSizeService_CompareFacets(t *testing.T) {
 			want: []schemaext.FacetChange{{Kind: mysqlschema.IndexBlockSizeKind, Change: schemaext.ChangeRecord{Subject: blockSizeIndex,
 				Value: &mysqldiff.IndexBlockSize{Before: &mysqlschema.ObservedIndexBlockSize{Retained: true}, After: &mysqlschema.DesiredIndexBlockSize{KeyBlockSize: 8}}}}}},
 		{name: "a converted MySQL index without a hint", target: "mysql", declared: declared8, observedCoverage: describedRead()},
-		{name: "a current side that does not describe it", target: "mariadb", declared: declared8},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -170,4 +169,24 @@ func TestIndexBlockSizeService_ComparesAPrimaryKey(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.Changes, qt.DeepEquals, []schemaext.FacetChange{{Kind: mysqlschema.IndexBlockSizeKind, Change: schemaext.ChangeRecord{Subject: key,
 		Value: &mysqldiff.IndexBlockSize{Before: &mysqlschema.ObservedIndexBlockSize{KeyBlockSize: 4, Retained: true}, After: &mysqlschema.DesiredIndexBlockSize{KeyBlockSize: 8}}}}})
+}
+
+func TestUndescribedCurrentFacets(t *testing.T) {
+	c := qt.New(t)
+	request := blockSizeRequest("mariadb", must.Must(mysqlschema.WithIndexBlockSize(schemaext.Facets{}, 8)), schemaext.Coverage{}, nil, schemaext.Coverage{})
+	hint, err := mysqlcompare.IndexBlockSizeService{}.CompareFacets(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(hint.Changes, qt.HasLen, 0)
+	c.Assert(hint.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{Kind: mysqlschema.IndexBlockSizeKind, Subject: blockSizeIndex, Reason: "the current source does not describe the index's MySQL block size"}})
+
+	table := objectidentity.NewBuilder(identifier.ForDialect("mysql")).TableParts("", "orders")
+	partition := must.Must(mysqlschema.WithDesiredPartition(schemaext.Facets{}, &mysqlschema.DesiredPartition{Method: mysqlschema.PartitionHash, Expr: "id", Count: 4}))
+	result, err := mysqlcompare.PartitionService{}.CompareFacets(t.Context(), schemaext.FacetComparisonRequest{
+		Target: "mysql", Kinds: []schemaext.Kind{mysqlschema.PartitionKind},
+		Owners:  []schemaext.ParentState{{Subject: table, Desired: true, Current: true}},
+		Desired: schemaext.FacetState{Records: []schemaext.FacetRecord{{Subject: table, Values: partition}}},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.DeepEquals, []schemaext.UndecidedChange{{Kind: mysqlschema.PartitionKind, Subject: table, Reason: "the current source does not describe the table's MySQL partitioning"}})
 }

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -577,8 +579,14 @@ func (r *renderer) documentNamesAny(names []string) bool {
 	if r.references == nil {
 		r.references = collectReferencedNames(r.db)
 		for _, block := range r.ownerBlocks {
-			if block.Placement != hclext.WithinTable || block.Unwritten || !r.ownerTablePresent(block) {
+			if block.Unwritten || (block.Placement == hclext.WithinTable && !r.ownerTablePresent(block)) {
 				continue
+			}
+			if block.Placement == hclext.UserTypes {
+				recordTypeReferences(r.references, block.Attributes)
+				for _, child := range block.Children {
+					recordTypeReferences(r.references, child.Attributes)
+				}
 			}
 			for _, name := range block.References {
 				r.references[strings.ToLower(name)] = true
@@ -681,6 +689,24 @@ func collectReferencedNames(db *schemamodel.Database) map[string]bool {
 	return names
 }
 
+// User types carry SQL in the block and its children. Range support
+// routines, operator classes and collations can also be named as strings.
+func recordTypeReferences(names map[string]bool, attrs []hclext.EncodedAttribute) {
+	for _, attr := range attrs {
+		switch attr.Name {
+		case "comment", "check_name":
+			continue
+		case "default":
+			if attr.Value.Kind != hclext.SQL {
+				continue
+			}
+		}
+		for _, name := range sqlIdentifierTokens(attr.Value.Text) {
+			names[name] = true
+		}
+	}
+}
+
 // sqlIdentifierTokens splits text into lowercased identifier-shaped words.
 //
 // The split is deliberately naive: `nextval('order_seq'::regclass)` has to
@@ -703,12 +729,29 @@ func sqlIdentifierTokens(text string) []string {
 			current.Reset()
 		}
 	}
-	for _, r := range text {
-		switch {
-		case r == '_' || r == '$' ||
-			r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+	for len(text) > 0 {
+		if text[0] == '"' {
+			flush()
+			var quoted strings.Builder
+			text = text[1:]
+			for {
+				part, tail, closed := strings.Cut(text, `"`)
+				quoted.WriteString(part)
+				text = tail
+				if !closed || !strings.HasPrefix(text, `"`) {
+					break
+				}
+				quoted.WriteByte('"')
+				text = text[1:]
+			}
+			tokens = append(tokens, strings.ToLower(quoted.String()))
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text)
+		text = text[size:]
+		if r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) {
 			current.WriteRune(r)
-		default:
+		} else {
 			flush()
 		}
 	}

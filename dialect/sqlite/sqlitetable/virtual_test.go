@@ -87,6 +87,7 @@ func TestVirtual_SameDeclaration(t *testing.T) {
 	}{
 		{name: "the same text", other: sqlitetable.Virtual{Module: "fts5", Arguments: "title, body"}, want: true},
 		{name: "the module in another ASCII case", other: sqlitetable.Virtual{Module: "FTS5", Arguments: "title, body"}, want: true},
+		{name: "outer space", other: sqlitetable.Virtual{Module: "fts5", Arguments: " title, body\n"}, want: true},
 		{name: "other arguments", other: sqlitetable.Virtual{Module: "fts5", Arguments: "title,  body"}},
 		{name: "another module", other: sqlitetable.Virtual{Module: "fts4", Arguments: "title, body"}},
 	}

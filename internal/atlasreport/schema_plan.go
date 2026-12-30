@@ -12,20 +12,12 @@ import (
 
 // SchemaPlan is the `schema plan --format` template payload.
 //
-// Its field names are Ptah's, and that is a decision rather than an omission.
-// The other eight compat verbs that answer `--format` shape their payload
-// after what the pinned community binary prints, because that binary executes
-// those verbs and the field names are therefore measurable. It aborts
-// `schema plan`, publishing help text for the flag and nothing a template could
-// be written against, so there is no shape here to match -- only one to choose
-// and write down (stokaro/ptah#1700).
-//
-// What it is chosen to match instead is the sibling verb: [SchemaDiff] exposes
-// its statements as `.Changes` with a `.Cmd` each, and a template written for
-// `schema diff` reads a plan unchanged. The fields the plan has and a diff does
-// not -- its name, its fingerprints, its per-statement severity -- are the
-// plan file's own fields, under the plan file's own names.
+// File and Lint follow the published atlasexec contract. The top-level
+// fields also let a schema diff template read the SQL and Ptah assessments.
 type SchemaPlan struct {
+	Env  Env
+	File SchemaPlanFile
+	Lint any `json:",omitempty"`
 	// Name is the plan name, which is also the default plan file's base name.
 	Name string
 	// Dialect is the target dialect the statements were rendered for. It is
@@ -74,6 +66,7 @@ type SchemaPlanChange struct {
 // and stays out of the schema-planning dependency graph, the same way
 // [NewSchemaDiff] takes statements.
 type SchemaPlanOptions struct {
+	Lint          any
 	Name          string
 	Dialect       string
 	From          string
@@ -91,7 +84,14 @@ func NewSchemaPlan(opts SchemaPlanOptions) SchemaPlan {
 	if changes == nil {
 		changes = make([]SchemaPlanChange, 0)
 	}
+	stmts := make([]SchemaPlanStatement, len(changes))
+	for i, change := range changes {
+		stmts[i].Text = change.Cmd
+	}
 	return SchemaPlan{
+		Env:           Env{Driver: opts.Dialect},
+		File:          SchemaPlanFile{Name: opts.Name, FromHash: opts.From, ToHash: opts.To, Migration: opts.MigrationBody, Stmts: stmts},
+		Lint:          opts.Lint,
 		Name:          opts.Name,
 		Dialect:       opts.Dialect,
 		From:          opts.From,
@@ -163,4 +163,15 @@ func (r SchemaPlan) MarshalSQL(indent ...string) (string, error) {
 
 func schemaPlanSQL(result SchemaPlan, indent ...string) (string, error) {
 	return result.MarshalSQL(indent...)
+}
+
+// SchemaPlanFile holds the transition read by atlasexec.SchemaPlan.
+type SchemaPlanFile struct {
+	Name, FromHash, ToHash, Migration string
+	Stmts                             []SchemaPlanStatement
+}
+
+// SchemaPlanStatement exposes the SQL text in an atlasexec plan.
+type SchemaPlanStatement struct {
+	Text string
 }

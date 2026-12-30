@@ -107,6 +107,9 @@ func compareBlockSize(request schemaext.FacetComparisonRequest, owner schemaext.
 	}
 	if current == nil {
 		if !describes(request.Current.Coverage, owner.Subject) {
+			if desired.KeyBlockSize != 0 {
+				return nil, "the current source does not describe the index's MySQL block size", nil
+			}
 			return nil, "", nil
 		}
 		if current, err = (&mysqlschema.DesiredIndexBlockSize{}).Observed(request.Target); err != nil {

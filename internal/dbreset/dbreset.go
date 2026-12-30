@@ -106,14 +106,17 @@ type DefaultPrivileges struct {
 // realm cleanup refuses every publication it finds, and a cleanup of a pinned
 // schema drops none.
 type Kept struct {
-	Extensions        []string
-	Schemas           []string
-	DefaultPrivileges DefaultPrivileges
-	Artifacts         []Object
-	ArtifactsRecorded bool
-	Server            Server
-	StartingPoint     *pgsnapshot.Snapshot
-	SchemaStates      []SchemaState
+	Extensions []string
+	// ExtensionsRecorded distinguishes an empty inventory taken before a
+	// dev rehearsal from a caller with no inventory.
+	ExtensionsRecorded bool
+	Schemas            []string
+	DefaultPrivileges  DefaultPrivileges
+	Artifacts          []Object
+	ArtifactsRecorded  bool
+	Server             Server
+	StartingPoint      *pgsnapshot.Snapshot
+	SchemaStates       []SchemaState
 	// DatabaseRoles are the SQL Server database roles the database held at
 	// the claim, beyond the fixed roles and public, and DatabaseRolesRecorded
 	// reports that the claim listed them. Only then does a realm reset drop

@@ -146,6 +146,18 @@ includes the two documentation targets, so
 Path confinement is shared by every `--schema-file` source; see
 [Schema file paths](../../reference/native-commands/#schema-file-paths).
 
+SQL files from an ORM can guard declarations. PostgreSQL accepts a
+`DO` block with a single `CREATE SCHEMA` guarded by a matching
+`pg_namespace.nspname` lookup, or a `CREATE TYPE ... AS ENUM` that
+catches only `duplicate_object` and does nothing in the handler.
+On SQL Server, the reader matches `SCHEMA_ID` to a literal `EXEC` of
+`CREATE SCHEMA`, and `OBJECT_ID(name, 'U') IS NULL` to a `CREATE TABLE`
+for the same name. A `BEGIN TRY` transaction can wrap DDL when the
+`CATCH` handler only rolls back and rethrows. Other effects are refused.
+
+On MySQL and MariaDB, `ALTER DATABASE CHARACTER SET utf8mb4` sets the
+default character set of the current database.
+
 For PostgreSQL application roles, see [Conditional role bootstrap](../postgres-role-bootstrap/).
 
 ## Declare a ClickHouse row policy
@@ -313,6 +325,11 @@ CREATE TABLE lines (
   FOREIGN KEY (replaces) REFERENCES lines (id) INITIALLY DEFERRED
 );
 ```
+
+PostgreSQL functions and procedures accept `LANGUAGE plpgsql`,
+`LANGUAGE 'plpgsql'` and `LANGUAGE "plpgsql"`. A procedure can set
+`SET "TimeZone" TO 'UTC'`. A `BEGIN ATOMIC` body keeps its SQL,
+including `CASE` expressions and quoted aliases.
 
 A PostgreSQL function header can set a custom parameter with
 `SET app.tenant = 'x'` or `SET "app.tenant" = 'x'`. A bare parameter in a
@@ -500,7 +517,7 @@ These operations are read:
   declaration gave the constraint or, for a column's own `UNIQUE`, the name
   the server gives it. `RENAME CONSTRAINT` also reads a column's named
   `NOT NULL`; use `ALTER COLUMN ... DROP NOT NULL` to remove it;
-- the MySQL family's `MODIFY [COLUMN]`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
+- the MySQL family's `MODIFY [COLUMN]`, `CHANGE [COLUMN]`, `DROP PRIMARY KEY`, `DROP FOREIGN KEY`,
   `DROP CHECK`, `DROP INDEX` and `RENAME INDEX`, and SQL Server's
   `ALTER COLUMN` with a new definition.
 
@@ -508,6 +525,12 @@ On PostgreSQL, a plan that adds a column with its own primary key writes the
 column's `NOT NULL` and the `ADD PRIMARY KEY` as separate clauses of one
 `ALTER TABLE` statement. An explicit name on the column's `NOT NULL` stays
 with that column.
+
+On MySQL and MariaDB, `ADD`, `MODIFY` and `CHANGE` can place a column
+`FIRST` or `AFTER` another column. `CHANGE a b bigint` renames `a` to
+`b` and replaces its definition. `ALGORITHM` and `LOCK` on `ALTER TABLE`,
+`CREATE INDEX` and `DROP INDEX` describe how to run the operation and
+do not change the declared schema.
 
 `MODIFY` keeps the column's keys, as the server does. `UNIQUE` in it adds a
 key, so on a column with its own key it adds a second one, such as `x_2`
@@ -864,6 +887,10 @@ another schema. CockroachDB accepts a table in another schema, and the reader
 refuses it there too. A column a database name qualifies,
 `db.public.orders.id`, is refused: PostgreSQL takes it only for the database it
 is connected to, and a schema file does not name one.
+
+PostgreSQL renames a key and its backing index together. Dropping
+a check or foreign key leaves an unrelated index of the same name.
+Dropping a materialized view frees its index names.
 
 The owner follows its column as the server's does. A `DROP TABLE` or a `DROP
 COLUMN` drops the sequences the column owns, and a `RENAME COLUMN` keeps them

@@ -1,8 +1,16 @@
 package atlas
 
 import (
-	"github.com/spf13/cobra"
+	"fmt"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"ptah.run/config/projectconfig"
+	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/schema"
 )
 
@@ -51,9 +59,90 @@ func newAtlasSchemaStatsCommand() *cobra.Command {
 in the OpenMetrics text format.`,
 		SilenceErrors: true,
 	}
-	inspect := schema.NewSchemaStatsCommand()
+	var selection atlasschema.InspectOptions
+	inspect := schema.NewSchemaStatsCommandWithSelection(&selection)
 	inspect.Use = "inspect"
 	inspect.Short = "Count the objects in a live schema and emit them as OpenMetrics"
+	var address string
+	var schemas []string
+	flags := inspect.Flags()
+	flags.StringVarP(&address, "url", "u", "", "Database URL to inspect")
+	registerAtlasSchemaFlag(flags, &schemas, "Schemas to count", atlascompatpolicy.Full())
+	flags.StringArrayVar(&selection.Include, "include", nil, "Resources to count")
+	flags.StringArrayVar(&selection.Exclude, "exclude", nil, "Resources to leave out")
+	flags.String("format", "", "Unsupported for OpenMetrics output")
+	// The flag exists only to explain an unsupported request. A template
+	// for another command must not prevent a metrics scrape.
+	if err := cmdflags.DisableEnvBinding(flags, "format"); err != nil {
+		panic(err)
+	}
+	run := inspect.RunE
+	inspect.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := resolveStatsSelection(cmd, address, schemas, &selection); err != nil {
+			return failAtlasCommand(cmd, err)
+		}
+		return run(cmd, args)
+	}
 	group.AddCommand(inspect)
 	return group
+}
+
+func resolveStatsSelection(cmd *cobra.Command, address string, schemas []string, selection *atlasschema.InspectOptions) error {
+	flags := cmd.Flags()
+	if flags.Changed("format") {
+		return fmt.Errorf("schema stats inspect emits OpenMetrics and does not support --format. Use schema inspect for a JSON report")
+	}
+	resolveURL, err := useStatsAlias(flags, "url", "db-url")
+	if err != nil {
+		return err
+	}
+	resolveSchemas, err := useStatsAlias(flags, "schema", "schemas")
+	if err != nil {
+		return err
+	}
+	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
+	if err != nil {
+		return err
+	}
+	if loaded {
+		address = dbcli.EffectiveString(cmd, "url", address, cfg.StringValue(projectconfig.StringDatabaseURL))
+		if resolveSchemas {
+			schemas, err = effectiveAtlasSchemas(cmd, schemas, cfg)
+			if err != nil {
+				return err
+			}
+		}
+		selection.Exclude, selection.ExcludeSources = effectiveAtlasExclude(cmd, selection.Exclude, cfg)
+		selection.Include, selection.IncludeSource, err = effectiveAtlasInclude(cmd, selection.Include, cfg)
+		if err != nil {
+			return err
+		}
+	}
+	if resolveURL && (address != "" || flags.Changed("url")) {
+		if err := flags.Set("db-url", address); err != nil {
+			return err
+		}
+	}
+	if resolveSchemas && len(schemas) > 0 {
+		return flags.Set("schemas", dbcli.JoinSchemas(schemas))
+	}
+	return nil
+}
+
+// Each pair feeds one native option. Select its source before forwarding
+// the value so the schema slice never needs to be reset from its help text.
+func useStatsAlias(flags *pflag.FlagSet, alias, native string) (bool, error) {
+	if err := cmdflags.MutuallyExclusiveOnCommandLine(flags, alias, native); err != nil {
+		return false, err
+	}
+	if cmdflags.SetOnCommandLine(flags, alias) {
+		return true, nil
+	}
+	if cmdflags.SetOnCommandLine(flags, native) {
+		return false, nil
+	}
+	if flags.Changed(alias) && flags.Changed(native) {
+		return false, cmdflags.ExclusiveValues(flags, alias, native)
+	}
+	return !flags.Changed(native), nil
 }

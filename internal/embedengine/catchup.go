@@ -115,7 +115,7 @@ func (e *Engine) applyChanges(
 	events []embedcatchup.Event, next embedcatchup.Cursor,
 ) (embedrun.Run, error) {
 	collapsed := embedcatchup.Collapse(events)
-	writes, outcome, err := e.resolveChanges(ctx, source, collapsed)
+	writes, outcome, err := e.resolveChanges(ctx, source, collapsed, &run.ResolvedModel)
 	if err != nil {
 		// Recorded on the run, the way the backfill's commitBatch records its
 		// own. Returning the error alone left `status` at running with no
@@ -123,7 +123,7 @@ func (e *Engine) applyChanges(
 		// died against an unreachable provider reported a run that was still
 		// working, forever, and `status` was the verb an operator would ask
 		// (stokaro/ptah#2649 finding 9).
-		return e.fail(ctx, run, token, classOf(err), err)
+		return e.failAfter(ctx, run, token, classOf(err), err, outcome)
 	}
 	outcome.CatchUpWatermark = next.String()
 	return e.commitProgress(ctx, run, token, writes, outcome)
@@ -142,7 +142,7 @@ func (e *Engine) applyChanges(
 // the message. Guessing one class for both is how a provider outage gets
 // reported as a database problem.
 func (e *Engine) resolveChanges(
-	ctx context.Context, source Rereader, collapsed []embedcatchup.Event,
+	ctx context.Context, source Rereader, collapsed []embedcatchup.Event, resolved *string,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
 	keys := make([][]string, 0, len(collapsed))
 	for _, event := range collapsed {
@@ -161,9 +161,9 @@ func (e *Engine) resolveChanges(
 	// at a service that is working. The backfill already separates the two, and
 	// a catch-up that folded them together made the same run report a different
 	// cause depending on which loop was running (stokaro/ptah#2699 review).
-	writes, outcome, err := e.embedRereadRows(ctx, rows, versions)
+	writes, outcome, err := e.embedRereadRows(ctx, rows, versions, resolved)
 	if err != nil {
-		return nil, embedrun.BatchOutcome{}, err
+		return nil, outcome, err
 	}
 	for i := range writes {
 		writes[i].Reread = true
@@ -180,7 +180,7 @@ func (e *Engine) resolveChanges(
 
 // embedRereadRows embeds the rows that still exist.
 func (e *Engine) embedRereadRows(
-	ctx context.Context, rows []embedgen.Row, versions []string,
+	ctx context.Context, rows []embedgen.Row, versions []string, resolved *string,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
 	if len(rows) == 0 {
 		return nil, embedrun.BatchOutcome{}, nil
@@ -207,16 +207,14 @@ func (e *Engine) embedRereadRows(
 	var writes []embedrun.TargetWrite
 	var outcome embedrun.BatchOutcome
 	for _, batch := range batches {
-		batchWrites, batchOutcome, err := e.embed(ctx, batch)
+		batchWrites, batchOutcome, err := e.embed(ctx, batch, resolved)
+		addProviderUsage(&outcome, batchOutcome)
 		if err != nil {
-			return nil, embedrun.BatchOutcome{}, classified{"provider", err}
+			return nil, outcome, classified{"provider", err}
 		}
 		writes = append(writes, batchWrites...)
 		outcome.RowsEmbedded += batchOutcome.RowsEmbedded
 		outcome.RowsSkipped += batchOutcome.RowsSkipped
-		outcome.PromptTokens += batchOutcome.PromptTokens
-		outcome.TotalTokens += batchOutcome.TotalTokens
-		outcome.UsageReported = outcome.UsageReported || batchOutcome.UsageReported
 	}
 	// UsageReported is accumulated above rather than decided here, and ANY
 	// request reporting is enough. Requiring all of them reads as the stricter

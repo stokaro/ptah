@@ -138,6 +138,11 @@ func (r *checkReader) readAt(position int) int {
 		return next
 	}
 	switch {
+	case r.tokens.operatorAt(position+1, "=") && r.tokens.operatorAt(position+2, ">"),
+		r.tokens.operatorAt(position+1, ":") && r.tokens.operatorAt(position+2, "="):
+		// Named argument.
+	case r.tokens.operatorAt(position-1, ".") && (r.tokens.operatorAt(position-2, ")") || r.tokens.operatorAt(position-2, "]")):
+		// Field of a composite value.
 	case r.tokens.operatorAt(position+1, "("):
 		// A function call.
 	case r.tokens.operatorAt(position+1, "."):
@@ -165,6 +170,27 @@ func (r *checkReader) readAt(position int) int {
 // `ts AT TIME ZONE 'UTC' > '2000-01-01'` each reference `ts` alone.
 func (r *checkReader) skipKeywordConstruct(position int) (int, bool) {
 	switch {
+	case r.tokens.keywordAt(position, "is"):
+		i := position + 1
+		if r.tokens.keywordAt(i, "not") {
+			i++
+		}
+		switch {
+		case r.tokens.keywordAt(i, "json"):
+			return r.skipWords(i+1, []string{"value", "object", "array", "scalar", "with", "without", "unique", "keys"}), true
+		case r.tokens.keywordIn(i, []string{"nfc", "nfd", "nfkc", "nfkd", "normalized", "document"}):
+			return r.skipWords(i+1, []string{"normalized"}), true
+		default:
+			return i, true
+		}
+	case r.tokens.keywordAt(position, "xmlparse") && r.tokens.operatorAt(position+1, "("):
+		return position + 3, true
+	case r.tokens.keywordIn(position, []string{"timestamp", "time", "interval", "character", "double", "numeric", "bit"}):
+		next := r.skipTypeName(position)
+		if r.tokens.stringLiteralAt(next) {
+			return r.skipWords(next+1, intervalFields), true
+		}
+		return position, false
 	case r.tokens.keywordAt(position, "as"):
 		return r.skipTypeName(position + 1), true
 	case r.tokens.keywordAt(position, "collate"):

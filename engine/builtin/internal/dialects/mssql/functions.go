@@ -5,11 +5,13 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/renderdiag"
+	"ptah.run/internal/routineproperties"
 )
 
 // SQL Server hosts scalar and table-valued functions, and the header it needs
@@ -68,6 +70,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		r.sink.Record(renderdiag.Omission{Kind: "CREATE FUNCTION", Name: node.Name, Reason: renderdiag.ReasonUnsupported, Commented: true, Remedy: remedy})
 		return nil
 	}
+	routineproperties.Report(r.sink, platform.SQLServer, node)
 	clause, err := withClause(node)
 	if err != nil {
 		return err

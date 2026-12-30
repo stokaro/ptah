@@ -177,7 +177,7 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `partition_function` | SQL Server partition boundaries at the top level. |
 | `partition_scheme` | SQL Server mapping from a partition function to filegroups at the top level. |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
-| `foreign_key` | `columns` and `ref_columns` (for example `[table.users.column.id]`, or `[column.id]` on the same table). The block may precede the columns. It accepts optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
+| `foreign_key` | `columns` and `ref_columns` can precede the columns they name. Optional keys are `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. The `deferrable` values `INITIALLY_DEFERRED` and `INITIALLY_IMMEDIATE` set `initially` too. A `period` key accepts only `NO_ACTION`. |
 | `check` | `expr`, plus optional `disabled`. On MySQL use `enforced = false` for a `NOT ENFORCED` check. |
 | `enum` | `values`, plus the `schema` that owns the type. Use `enum["order-status"]` or `enum["my schema"]["order-status"]` for names with punctuation or spaces. A PostgreSQL enum is created in that schema and a column declared against it is qualified with it. |
 | `extension` | PostgreSQL installation `schema`, `if_not_exists`, `version`, and comments. |

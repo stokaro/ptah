@@ -263,7 +263,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeoutRaw)
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeoutRaw, projectCfg)
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}

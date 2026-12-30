@@ -174,6 +174,9 @@ func (d *Document) settleAttachedPartitions(database *schemamodel.Database) erro
 		}
 		holder.Fields = slices.DeleteFunc(holder.Fields, func(field schemamodel.Field) bool { return settled[field.StructName] })
 	}
+	if d.deferReferences {
+		return nil
+	}
 	return d.attached.check(tables)
 }
 
@@ -223,4 +226,29 @@ func (a attachedIndexes) check(tables []schemamodel.Table) error {
 		}
 	}
 	return nil
+}
+
+// move follows the parent index, including copies attached before a rename.
+// Dropping a parent also releases the name for a new index without copies.
+func (a *attachedIndexes) move(table *schemamodel.Table, from, to string) {
+	if table == nil {
+		return
+	}
+	key := indexKey(table, from)
+	copies := a.copies[key]
+	delete(a.copies, key)
+	if to == "" {
+		a.only = slices.DeleteFunc(a.only, func(i onlyIndex) bool { return i.key == key })
+		return
+	}
+	next := indexKey(table, to)
+	if copies != nil {
+		a.copies[next] = copies
+	}
+	for i, index := range a.only {
+		if index.key == key {
+			a.only[i].key = next
+			a.only[i].written = to
+		}
+	}
 }

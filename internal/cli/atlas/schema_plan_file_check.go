@@ -69,6 +69,7 @@ func verifyAtlasSchemaPlanFile(
 	file string,
 	transition atlasSchemaPlanTransitionFlags,
 	devServerDisposable bool,
+	policy atlasschema.DiffPolicy,
 ) (verifiedAtlasSchemaPlan, error) {
 	runtime, err := atlasRuntime(cmd.Context(), append(slices.Clone(transition.fromURLs), transition.toURLs...), transition.devURL)
 	if err != nil {
@@ -142,6 +143,7 @@ func verifyAtlasSchemaPlanFile(
 	// Use the saved units and their owner requirements throughout rehearsal.
 	statements := plan.StatementSQL()
 	if err := rehearseAtlasSchemaApplyPlan(cmd, conn, rehearsePlanParams{
+		schemas: plan.Schemas, diffPolicy: policy,
 		runtime:      runtime,
 		transactions: plan.OwnerTransactions(),
 		// Never skip the replay: a matching from-fingerprint says the plan was

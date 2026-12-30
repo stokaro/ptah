@@ -13,7 +13,7 @@ import (
 
 // Services returns the grammars, header reader, and conversion this owner supplies.
 func Services() routineext.Services {
-	return routineext.Services{Grammars: []string{descriptor.RoutineQuotedBody}, Converter: converter{}, Syntax: syntax{}, ReadDo: ReadDo, FunctionBody: attachFunctionBody, Delimiter: dollarQuoteDelimiter}
+	return routineext.Services{Grammars: []string{descriptor.RoutineQuotedBody}, Converter: converter{}, Syntax: syntax{}, ReadDo: ReadDo, QuotedLanguage: quotedLanguage, FunctionBody: attachFunctionBody, Delimiter: dollarQuoteDelimiter}
 }
 
 type converter struct{}

@@ -226,14 +226,14 @@ func TestReplayUpRun_FailurePath(t *testing.T) {
 			mode: migrator.MigrationTxModeFile,
 			body: transactionControl,
 			wantErr: `migration 1 cannot run tx-mode file up statement 1 because it controls transaction state; ` +
-				`remove the transaction control and let Ptah manage the transaction`,
+				`remove the transaction control and let Ptah manage the transaction, or use --runner golang-migrate for a directory that manages its own transactions`,
 		},
 		{
 			name: "transaction control, tx-mode all",
 			mode: migrator.MigrationTxModeAll,
 			body: transactionControl,
 			wantErr: `migration 1 cannot run tx-mode all up statement 1 because it controls transaction state; ` +
-				`remove the transaction control and let Ptah manage the transaction`,
+				`remove the transaction control and let Ptah manage the transaction, or use --runner golang-migrate for a directory that manages its own transactions`,
 		},
 		{
 			name: "transaction control, tx-mode none",

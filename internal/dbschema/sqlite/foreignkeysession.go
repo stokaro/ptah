@@ -242,6 +242,9 @@ func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWrite
 		session.restore()
 		return nil, err
 	}
+	if problems := describeRows(session.before.rows, "already violate the foreign key to"); len(problems) > 0 {
+		slog.WarnContext(ctx, "sqlite: foreign key violations before transaction", "rows", strings.Join(problems, ", "))
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		session.restore()

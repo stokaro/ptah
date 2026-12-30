@@ -70,6 +70,10 @@ func resolveSelectItem(
 	}
 
 	if column, ok := plainColumn(expression, source); ok {
+		column, err := source.declared(column, columns)
+		if err != nil {
+			return nil, err
+		}
 		output := alias
 		if output == "" {
 			output = column
@@ -86,13 +90,20 @@ func resolveSelectItem(
 	if alias == "" {
 		return nil, fmt.Errorf("a computed select entry has no alias, so its output column has no name here")
 	}
-	referenced := referencedColumns(expression, source)
+	referenced, err := expressionColumns(expression, source)
+	if err != nil {
+		return nil, err
+	}
 	if len(referenced) == 0 {
 		// A constant feeds no column. That is a resolved answer, not a gap.
 		return nil, nil
 	}
 	edges := make([]Edge, 0, len(referenced))
 	for _, column := range referenced {
+		column, err := source.declared(column, columns)
+		if err != nil {
+			return nil, err
+		}
 		edges = append(edges, Edge{
 			FromTable: source.table, FromColumn: column,
 			ToView: view, ToColumn: alias, Materialized: materialized,
@@ -143,7 +154,7 @@ func plainColumn(expression []lexer.Token, source sourceRef) (string, bool) {
 		// `SELECT 1 AS one` reaches this branch as a single identifier token,
 		// so filtering literals downstream left it reporting a source column
 		// named "1" -- the first fix for this missed exactly this shape.
-		if expression[0].Type == lexer.TokenIdentifier && !isClauseKeyword(expression[0]) &&
+		if expression[0].Type == lexer.TokenIdentifier && !isClauseKeyword(expression[0]) && !isLiteralKeyword(expression[0]) &&
 			(isQuotedIdentifier(expression[0]) || !isNumericLiteral(expression[0].Value)) {
 			return unquote(expression[0].Value), true
 		}
@@ -159,43 +170,58 @@ func plainColumn(expression []lexer.Token, source sourceRef) (string, bool) {
 	return "", false
 }
 
-// referencedColumns lists the columns an expression names.
-//
-// A token is a column when it is an identifier that is not a function name
-// (not followed by an open parenthesis), not a qualifier, and not a keyword.
-func referencedColumns(expression []lexer.Token, source sourceRef) []string {
+func (src sourceRef) declared(name string, columns map[string][]string) (string, error) {
+	names := columns[src.columnsKey]
+	if len(names) == 0 || slices.Contains(names, name) {
+		return name, nil
+	}
+	for _, candidate := range names {
+		if sameName(name, candidate) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("table %q does not declare column %q", src.table, name)
+}
+
+// expressionColumns excludes SQL syntax before resolving identifiers against
+// the source. A qualifier outside that source leaves the expression undecided.
+func expressionColumns(expression []lexer.Token, source sourceRef) ([]string, error) {
 	var columns []string
 	seen := make(map[string]bool)
 	for i, token := range expression {
-		if token.Type != lexer.TokenIdentifier || isClauseKeyword(token) {
+		if token.Type != lexer.TokenIdentifier || syntaxWord(expression, i) {
 			continue
 		}
 		name := unquote(token.Value)
-		if isLiteralKeyword(token) || (!isQuotedIdentifier(token) && isNumericLiteral(name)) {
-			continue
-		}
-		if i+1 < len(expression) && expression[i+1].MatchOperatorValue("(") {
-			continue // a function name
-		}
-		if i+1 < len(expression) && expression[i+1].MatchOperatorValue(".") {
-			continue // a qualifier; the part after the dot is the column
-		}
 		if i > 0 && expression[i-1].MatchOperatorValue(".") {
 			if i < 2 || expression[i-2].Type != lexer.TokenIdentifier {
 				continue
 			}
 			qualifier := unquote(expression[i-2].Value)
 			if !sameName(qualifier, source.alias) && !sameName(qualifier, source.table) {
-				continue
+				return nil, fmt.Errorf("the expression names an unknown source %q", qualifier)
 			}
 		}
-		if seen[lowerName(name)] {
-			continue
+		if !seen[name] {
+			seen[name] = true
+			columns = append(columns, name)
 		}
-		seen[lowerName(name)] = true
-		columns = append(columns, name)
 	}
-	return columns
+	return columns, nil
+}
+
+func syntaxWord(expr []lexer.Token, i int) bool {
+	token := expr[i]
+	if i+1 < len(expr) && (expr[i+1].MatchOperatorValue("(") || expr[i+1].MatchOperatorValue(".")) {
+		return true
+	}
+	if i > 0 && (expr[i-1].MatchIdentifierValue("as") || expr[i-1].MatchOperatorValue(":")) {
+		return true
+	}
+	if i >= 2 && expr[i-2].MatchIdentifierValue("extract") && expr[i-1].MatchOperatorValue("(") {
+		return true
+	}
+	return isClauseKeyword(token) || isLiteralKeyword(token) || (!isQuotedIdentifier(token) && isNumericLiteral(token.Value))
 }
 
 func isQuotedIdentifier(token lexer.Token) bool {
@@ -204,7 +230,7 @@ func isQuotedIdentifier(token lexer.Token) bool {
 
 func isLiteralKeyword(token lexer.Token) bool {
 	return slices.ContainsFunc([]string{"null", "true", "false", "case", "when", "then", "else", "end",
-		"and", "or", "not", "distinct", "cast", "as", "interval"}, token.MatchIdentifierValue)
+		"and", "or", "not", "distinct", "cast", "as", "interval", "from", "between", "is", "like", "in", "partition", "by", "asc", "desc", "over", "nulls", "first", "last"}, token.MatchIdentifierValue)
 }
 
 // isNumericLiteral reports whether a token the lexer called an identifier is

@@ -301,3 +301,8 @@ func decodeOperand(codec schemaext.Codec, data json.RawMessage) (schemaext.Value
 	}
 	return value, nil
 }
+
+// RemovesState reports a drop so additive schema tests keep unrelated objects.
+func (v *ContinuousAggregate) RemovesState() bool {
+	return v != nil && v.Before != nil && v.After == nil
+}

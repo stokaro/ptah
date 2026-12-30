@@ -157,6 +157,9 @@ type DiffOptions struct {
 	// selectors and undecidable additions. It never receives plan output, so
 	// the bytes on standard output stay unchanged.
 	Diagnostics io.Writer
+	// ReportDenies lets a rollback name the target version that leaves a
+	// DENY in place. A schema comparison names the desired schema by default.
+	ReportDenies func(io.Writer, []difftypes.GrantRef)
 	// NoteOneSchemaReads writes a note to Diagnostics for each database side
 	// read at one schema of a database that may hold others; see
 	// [oneSchemaReads]. The native surface sets it. The compatibility surface
@@ -1012,7 +1015,8 @@ func diffResolvedStates(
 	unmodelednote.Report(ctx, opts.Diagnostics, "--to", toSide.database)
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
-	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
+	reportSkipped(opts.Diagnostics, compared.SkippedFeatures)
+	reportUnmanaged(opts.Diagnostics, compared, opts.ReportDenies)
 	invalidindex.ReportReplaced(opts.Diagnostics, compared.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
@@ -1024,7 +1028,7 @@ func diffResolvedStates(
 		return comparedDiff{}, err
 	}
 	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
-	drops, policyErr := concurrency.Resolve(diff, to, fromSide.database, dialect)
+	drops, policyErr := concurrency.ResolveForTarget(diff, to, fromSide.database, dialect, capabilities)
 	if policyErr != nil {
 		return comparedDiff{}, policyErr
 	}

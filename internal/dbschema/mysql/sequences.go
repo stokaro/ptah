@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
@@ -96,7 +95,7 @@ func (r *Reader) readSequenceOptions(ctx context.Context, dbName, name string) (
 
 	query := fmt.Sprintf(
 		"SELECT start_value, increment, minimum_value, maximum_value, cache_size, cycle_option FROM %s.%s",
-		quoteMySQLIdentifier(dbName), quoteMySQLIdentifier(name),
+		quoteIdent(dbName), quoteIdent(name),
 	)
 	err := r.db.QueryRowContext(ctx, query).Scan(&start, &increment, &minValue, &maxValue, &cache, &cycle)
 	if err != nil {
@@ -110,15 +109,4 @@ func (r *Reader) readSequenceOptions(ctx context.Context, dbName, name string) (
 	sequence.Cache = &cache
 	sequence.Cycle = cycle
 	return sequence, nil
-}
-
-// quoteMySQLIdentifier wraps a name in backticks, doubling any it contains.
-//
-// The name comes from the catalog rather than from a user, so this is not the
-// boundary an injection would cross -- but a sequence named with a backtick
-// would still produce a statement that does not parse, and a reader that fails
-// on a legal name is a reader that cannot describe the database it was pointed
-// at.
-func quoteMySQLIdentifier(name string) string {
-	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }

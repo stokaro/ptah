@@ -23,9 +23,11 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/annotationmeta"
+	"ptah.run/internal/annotationparse"
 	"ptah.run/internal/constraintkind"
 	"ptah.run/internal/dialectscope"
 	"ptah.run/internal/grantsource"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
@@ -136,7 +138,7 @@ func checkBooleanValue(kv map[string]string, key string, ctx annotationErrorCont
 	if !ok || !declared.Boolean {
 		return nil
 	}
-	if _, _, err := parseutils.BoolAttribute(kv, key); err == nil {
+	if _, _, err := annotationparse.BoolAttribute(kv, key); err == nil {
 		return nil
 	}
 	slog.Error("invalid boolean annotation attribute",
@@ -150,7 +152,7 @@ func checkBooleanValue(kv map[string]string, key string, ctx annotationErrorCont
 		Directive: directive,
 		Attribute: key,
 		Err:       ptaherr.ErrInvalidAttributeValue,
-		Message:   fmt.Sprintf("invalid %q value %q on %s at %s: %v", key, kv[key], ctx.directive, ctx.location, parseutils.ErrNotBoolean),
+		Message:   fmt.Sprintf("invalid %q value %q on %s at %s: %v", key, kv[key], ctx.directive, ctx.location, annotationparse.ErrNotBoolean),
 	}
 }
 
@@ -461,10 +463,7 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	if fieldsRaw == "" {
 		fieldsRaw = kv["columns"]
 	}
-	fields := strings.Split(fieldsRaw, ",")
-	for i := range fields {
-		fields[i] = strings.TrimSpace(fields[i])
-	}
+
 	var includeColumns []string
 	if includeRaw, present := kv["include"]; present {
 		parts := strings.Split(includeRaw, ",")
@@ -508,6 +507,10 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 	} else if owned {
 		return s.declareOwnedIndex(comment, kv, structName, ctx)
 	}
+	fields, parts, err := indexkey.Annotation(fieldsRaw)
+	if err != nil {
+		return &ptaherr.ParseError{File: ctx.file, Line: ctx.line, Directive: "ptah:schema:index", Attribute: "fields", Err: ptaherr.ErrInvalidAttributeValue, Message: err.Error()}
+	}
 	facets, err := s.annotations.DecodeAttributes("ptah:schema:index", kv)
 	if err != nil {
 		return ownerAttributeError(ctx, err)
@@ -525,6 +528,7 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 		StructName:     structName,
 		Name:           kv["name"],
 		Fields:         fields,
+		Parts:          parts,
 		Unique:         kv["unique"] == "true",
 		Comment:        kv["comment"],
 		Overrides:      parseutils.ParsePlatformProperties(s.hostAttributes("ptah:schema:index", kv)),
@@ -949,7 +953,7 @@ type schemaParseState struct {
 	owners            *annotation.Reader
 	limits            []coverage.Object
 	catalog           annotationmeta.Catalog
-	kv                parseutils.KeyValueParser
+	kv                annotationparse.KeyValueParser
 	featureObjects    schemaext.Objects
 	featureCoverage   schemaext.Coverage
 	filename          string
@@ -995,7 +999,7 @@ func newSchemaParseState(filename string, fset *token.FileSet, selection parseSe
 		annotations: selection.annotations,
 		owners:      selection.annotations.Reader(),
 		catalog:     selection.catalog,
-		kv:          parseutils.NewKeyValueParser(selection.catalog),
+		kv:          annotationparse.NewKeyValueParser(selection.catalog),
 		filename:    filename,
 		fset:        fset,
 	}
@@ -1027,7 +1031,7 @@ func (s *schemaParseState) annotationContext(
 // same function; see [schemaattr.Read].
 func (s *schemaParseState) attributes(comment *ast.Comment) (map[string]string, error) {
 	kv, err := s.kv.ParseKeyValueComment(comment.Text)
-	var invalid *parseutils.AttributeError
+	var invalid *annotationparse.AttributeError
 	if !errors.As(err, &invalid) {
 		directive, _ := s.catalog.MatchCommentDirective(comment.Text)
 		if spacedErr := schemaattr.Read(directive.Name, kv); spacedErr != nil {

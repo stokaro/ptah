@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"slices"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/plangraph"
@@ -13,26 +15,18 @@ import (
 // new partition. Detaching a removed partition frees its bound while its
 // destructive drop can stay after the drops of its readers.
 func releasePartitionBounds(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
-	firstGain := make(map[string]int)
 	key := func(member *pgtable.PartitionMember) string {
 		return semantics.QualifiedTableIdentityKey(tableref.Canonical(member.ParentSchema, member.Parent))
 	}
-	for at, node := range nodes {
-		if member := gainedPartitionMember(node); member != nil {
-			parent := key(member)
-			if _, present := firstGain[parent]; !present {
-				firstGain[parent] = at
-			}
-		}
-	}
-	if len(firstGain) == 0 {
-		return nodes
-	}
+	deadlines := partitionDeadlines(nodes, semantics, key)
 	moved := make(map[int]bool)
 	before := make(map[int][]ast.Node)
 	for at, node := range nodes {
 		if move := partitionMove(node); move != nil && move.Step == pgtable.PartitionDetach {
-			if first, present := firstGain[key((*pgtable.PartitionMember)(move.Change.Before))]; present && first < at {
+			parent := key((*pgtable.PartitionMember)(move.Change.Before))
+			child := semantics.QualifiedTableIdentityKey(node.(*ast.AlterTableNode).Name)
+			first := deadlines.detachAt(at, parent, child)
+			if first < at {
 				before[first] = append(before[first], node)
 				moved[at] = true
 			}
@@ -43,11 +37,14 @@ func releasePartitionBounds(nodes []ast.Node, diff *difftypes.SchemaDiff, semant
 		if !present {
 			continue
 		}
-		if first, gains := firstGain[key(member)]; gains {
+		if first, gains := deadlines.gain[key(member)]; gains {
 			detach := &pgtable.MovePartition{Step: pgtable.PartitionDetach, Change: pgtable.PartitionMemberChange{Before: (*pgtable.ObservedPartitionMember)(member)}}
 			operation := &ast.ExtensionAlterOperation{Payload: detach, Transaction: plangraph.TransactionAllowed}
 			before[first] = append(before[first], &ast.AlterTableNode{Name: removal.Name, Operations: []ast.AlterOperation{operation}})
 		}
+	}
+	if len(before) == 0 {
+		return nodes
 	}
 	var result []ast.Node
 	for at, node := range nodes {
@@ -81,4 +78,50 @@ func partitionMove(node ast.Node) *pgtable.MovePartition {
 	}
 	move, _ := operation.Payload.(*pgtable.MovePartition)
 	return move
+}
+
+type detachDeadlines struct {
+	gain, parentColumn, childDrop map[string]int
+}
+
+func (d detachDeadlines) detachAt(at int, parent, child string) int {
+	if gain, ok := d.gain[parent]; ok {
+		at = min(at, gain)
+	}
+	if change, ok := d.parentColumn[parent]; ok {
+		at = min(at, change)
+	}
+	if drop, ok := d.childDrop[child]; ok {
+		at = min(at, drop)
+	}
+	return at
+}
+
+func partitionDeadlines(nodes []ast.Node, semantics identifier.Semantics,
+	key func(*pgtable.PartitionMember) string) detachDeadlines {
+	d := detachDeadlines{gain: make(map[string]int), parentColumn: make(map[string]int), childDrop: make(map[string]int)}
+	// Scan backward so each entry holds the earliest operation on that table.
+	for at, node := range slices.Backward(nodes) {
+		if member := gainedPartitionMember(node); member != nil {
+			d.gain[key(member)] = at
+		}
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		name := semantics.QualifiedTableIdentityKey(alter.Name)
+		for _, op := range alter.Operations {
+			switch op.(type) {
+			case *ast.DropConstraintOperation:
+				// An inherited foreign key cannot drop until its table detaches.
+				d.childDrop[name] = at
+			case *ast.AddColumnOperation, *ast.ModifyColumnOperation, *ast.AlterColumnOperation,
+				*ast.DropColumnOperation, *ast.RenameColumnOperation, *ast.AlterGeneratedColumnExpressionOperation:
+				// PostgreSQL propagates a parent's change to every attached
+				// child. The next parent expects the child's observed columns.
+				d.parentColumn[name] = at
+			}
+		}
+	}
+	return d
 }

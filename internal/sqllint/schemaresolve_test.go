@@ -182,3 +182,37 @@ func TestIndexDeclarationIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestAlterColumnsInStatementOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql string
+		missing   bool
+	}{
+		{"add", "ALTER TABLE t ADD d int; CREATE INDEX i ON t(d);", false},
+		{"rename", "ALTER TABLE t RENAME COLUMN c TO d; CREATE INDEX i ON t(d);", false},
+		{"rename table", "ALTER TABLE t RENAME TO r; CREATE INDEX i ON r(d);", true},
+		{"drop", "ALTER TABLE t DROP COLUMN c; CREATE INDEX i ON t(c);", true},
+		{"index precedes add", "CREATE INDEX i ON t(d); ALTER TABLE t ADD d int;", true},
+		{"index precedes drop", "CREATE INDEX i ON t(c); ALTER TABLE t DROP COLUMN c;", false},
+		{"unread", "ALTER TABLE t UNSUPPORTED d; CREATE INDEX i ON t(d);", false},
+		{"unrelated", "ALTER TABLE r UNSUPPORTED d; CREATE INDEX i ON t(d);", true},
+	} {
+		for _, dialect := range []string{platform.Postgres, platform.MySQL} {
+			t.Run(dialect+"/"+tc.name, func(t *testing.T) {
+				c := qt.New(t)
+				findings, err := sqllint.LintSource(t.Context(), sqllint.Source{SQL: "CREATE TABLE t(id int PRIMARY KEY,c int);" + tc.sql}, sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: dialect})
+				c.Assert(err, qt.IsNil)
+				c.Assert(slices.Contains(codesOf(findings), sqllint.RuleIndexNamesUnknownColumn), qt.Equals, tc.missing, qt.Commentf("%v", findings))
+			})
+		}
+	}
+}
+
+func TestPrimaryKeysAddedAfterCreate(t *testing.T) {
+	c := qt.New(t)
+	findings, err := sqllint.LintSource(t.Context(), sqllint.Source{SQL: `CREATE TABLE t(a int); CREATE TABLE public.u (b int);
+ ALTER TABLE t ADD PRIMARY KEY(a);
+ ALTER TABLE ONLY public.u ADD CONSTRAINT u_pkey PRIMARY KEY (b);`}, sqllint.Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.Postgres})
+	c.Assert(err, qt.IsNil)
+	c.Assert(codesOf(findings), qt.Not(qt.Contains), sqllint.RuleTableWithoutPrimaryKey)
+}

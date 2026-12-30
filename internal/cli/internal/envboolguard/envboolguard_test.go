@@ -94,7 +94,7 @@ var nonBooleanPtahVars = []string{
 	"PTAH_OCI_SOURCE",           // repository recorded on a published artifact
 	"PTAH_OCI_TOKEN",            // registry identity token, used on its own
 	"PTAH_OCI_USERNAME",         // registry username
-	"PTAH_PLAN",                 // plan name, an Atlas capability Ptah refuses
+	"PTAH_PLAN",                 // path to a saved schema plan
 	"PTAH_PROVIDER_CONFIG",      // provider manifest path read by the compatibility surface only
 	"PTAH_PROVIDER_",            // reserved bootstrap namespace checked against explicit environment entries
 	"PTAH_PROVIDER_BOOTSTRAP",   // experimental protocol bootstrap cookie

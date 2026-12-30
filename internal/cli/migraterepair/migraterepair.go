@@ -297,6 +297,7 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	}
 
 	mig := migrator.NewMigrator(conn, provider).
+		WithMigrationLog(projectCfg.Migration.MigrationLogEnabled()).
 		WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).
 		WithMigrationsEngine(opts.migrationsEngine).
 		WithRevisionTableFormat(revisionFormat).

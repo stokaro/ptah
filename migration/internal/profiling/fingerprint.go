@@ -24,7 +24,7 @@ func FingerprintTable(ctx context.Context, session *ObserverSession, table strin
 	if err != nil {
 		return TableData{}, err
 	}
-	values := make([]sql.RawBytes, len(columns))
+	values := make([]sql.Null[[]byte], len(columns))
 	targets := make([]any, len(columns))
 	for i := range values {
 		targets[i] = &values[i]
@@ -38,12 +38,12 @@ func FingerprintTable(ctx context.Context, session *ObserverSession, table strin
 		}
 		encoded.Reset()
 		for _, value := range values {
-			length := uint64(len(value))
-			if value == nil {
+			length := uint64(len(value.V))
+			if !value.Valid {
 				length = math.MaxUint64
 			}
 			_ = binary.Write(&encoded, binary.LittleEndian, length)
-			encoded.Write(value)
+			encoded.Write(value.V)
 		}
 		digest := sha256.Sum256(encoded.Bytes())
 		var carry uint16

@@ -331,6 +331,14 @@ func compatDockerRows() []compatDockerRow {
 			checkWhitespace: notADockerURL,
 		},
 		{
+			name: "schema validate checks the dev dialect offline",
+			verb: "schema validate",
+			args: func(fx compatDockerFixture) []string {
+				return []string{"schema", "validate", "--url", "file://" + fx.schema}
+			},
+			check: notADockerURL, checkWhitespace: notADockerURL,
+		},
+		{
 			name: "schema test reaches the provisioner",
 			verb: "schema test",
 			args: func(fx compatDockerFixture) []string {

@@ -591,7 +591,7 @@ func applySchema(
 		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema apply --"+applyPlanFlag); err != nil {
 			return "", err
 		}
-		return applySchemaPlanFile(cmd, opts, lockSession, run)
+		return applySchemaPlanFile(cmd, opts, lockSession, run, projectCfg)
 	}
 	// Resolved as `schema compare` resolves it, so a project that names its
 	// schemas in ptah.yaml has the comparison it previews applied. A saved plan
@@ -638,13 +638,7 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(
-		dbcli.EffectiveString(
-			cmd,
-			dbcli.ConnectTimeoutFlagName,
-			opts.connectTimeout,
-			projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
-		))
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeout, projectCfg)
 	if err != nil {
 		return "", err
 	}
@@ -891,6 +885,7 @@ func applySchemaPlanFile(
 	opts schemaApplyOptions,
 	lockSession schemaApplyLockSession,
 	run *applyRun,
+	projectCfg projectconfig.Config,
 ) (atlasschema.ApplyOutcome, error) {
 	if err := validateSchemaApplyPlanOptions(cmd); err != nil {
 		return "", err
@@ -938,7 +933,7 @@ func applySchemaPlanFile(
 	if err != nil {
 		return "", err
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeout, projectCfg)
 	if err != nil {
 		return "", err
 	}

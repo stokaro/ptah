@@ -297,7 +297,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.noteSchemasOutOfScope(filtered.SchemasOutOfScope)
 	s.noteUnreadRoles(filtered.UnreadRoles)
 	s.noteUnregisteredVirtualTables(filtered.UnregisteredVirtualTables)
-	filtered.OutOfScope = outOfScopeParts(schema, filtered)
+	filtered.OutOfScope = outOfScopeParts(schema, filtered, target.dialect)
 	filtered.TablesOutOfScope = tablesOutOfScope(schema, filtered)
 	if err := keepHoldersInContext(schema, filtered, target.dialect); err != nil {
 		return nil, err
@@ -325,11 +325,15 @@ func tablesOutOfScope(read, filtered *catalog.Database) []string {
 	return slices.Compact(names)
 }
 
+var indexHoldsTableName = descriptortable.New(func(d descriptor.Dialect) bool {
+	return d.Identifiers.TableNamespace.Indexes
+})
+
 // outOfScopeParts returns the parts of the tables filtered keeps that read
 // reported and filtered left out, after the parts read already held out of
-// scope. The columns, indexes and constraints of a table filtered does not
-// keep are not among them: a table out of scope is not changed, so nothing has
-// to carry its parts. Every trigger and view filtered left out is, whatever
+// scope. An excluded table needs no rebuild. Its indexes still occupy
+// names on engines where they can block a scratch table. Keep every
+// trigger and view filtered left out too, whatever
 // table it belongs to or reads: a plan that writes a kept table anew must not
 // break one that names it.
 //
@@ -337,7 +341,7 @@ func tablesOutOfScope(read, filtered *catalog.Database) []string {
 // removed, so a part every rule below takes out is carried alike: a column a
 // selector names, an index that left with the constraint it enforces, a
 // trigger of a kept table.
-func outOfScopeParts(read, filtered *catalog.Database) catalog.TableParts {
+func outOfScopeParts(read, filtered *catalog.Database, dialect string) catalog.TableParts {
 	kept := make(map[partKey]catalog.Table, len(filtered.Tables))
 	for _, table := range filtered.Tables {
 		kept[partKey{schema: table.Schema, table: table.Name}] = table
@@ -367,9 +371,13 @@ func outOfScopeParts(read, filtered *catalog.Database) catalog.TableParts {
 			parts.Tables = append(parts.Tables, left)
 		}
 	}
-	parts.Indexes = leftOutParts(read.OutOfScope.Indexes, read.Indexes, filtered.Indexes, keptTable, indexPartKey, catalog.Index.Clone)
-	parts.Constraints = leftOutParts(read.OutOfScope.Constraints, read.Constraints, filtered.Constraints, keptTable, constraintPartKey, catalog.Constraint.Clone)
 	anyTable := func(string, string) bool { return true }
+	indexTable := keptTable
+	if indexHoldsTableName.Get(dialect) {
+		indexTable = anyTable
+	}
+	parts.Indexes = leftOutParts(read.OutOfScope.Indexes, read.Indexes, filtered.Indexes, indexTable, indexPartKey, catalog.Index.Clone)
+	parts.Constraints = leftOutParts(read.OutOfScope.Constraints, read.Constraints, filtered.Constraints, keptTable, constraintPartKey, catalog.Constraint.Clone)
 	parts.Triggers = leftOutParts(read.OutOfScope.Triggers, read.Triggers, filtered.Triggers, anyTable, triggerPartKey, catalog.Trigger.Clone)
 	parts.Views = leftOutParts(read.OutOfScope.Views, read.Views, filtered.Views, anyTable, viewPartKey, cloneViewPart)
 	parts.Grants = leftOutGrants(read, filtered)
@@ -652,6 +660,7 @@ func excludeGenerated(
 	filtered.FunctionDependencies = nil
 	filtered.SelfReferencingForeignKeys = nil
 	schemamodel.Finalize(filtered)
+	retainReferenceKeys(schema, filtered)
 	return filtered, state.report(), nil
 }
 
@@ -1095,16 +1104,33 @@ func (p resourcePattern) matchesNames(resourceType string, names ...string) bool
 		if p.folded {
 			name = mysqlname.Lowered(name)
 		}
-		if globMatch(p.glob, name) {
+		if p.globMatch(resourceType, name) {
 			return true
 		}
 	}
 	return false
 }
 
-func globMatch(pattern, name string) bool {
-	ok, err := path.Match(pattern, name)
-	return err == nil && ok
+// A typed selector such as public.*[type=policy] reaches every table.
+// An untyped wildcard cannot cross from a table to a child. A table
+// itself can have dots in its stored name, as ClickHouse storage tables do.
+func (p resourcePattern) globMatch(resourceType, name string) bool {
+	pattern := p.glob
+	if resourceType == "table" || len(p.types) > 0 || pattern == "*" || !strings.ContainsAny(pattern, "*?[") {
+		ok, _ := path.Match(pattern, name)
+		return ok
+	}
+	for {
+		part, rest, more := strings.Cut(pattern, ".")
+		component, tail, next := cutCandidate(name)
+		if ok, _ := path.Match(part, component); !ok || more != next {
+			return false
+		}
+		if !more {
+			return true
+		}
+		pattern, name = rest, tail
+	}
 }
 
 func selectorLikeSuffix(raw string) (selector string, ok bool) {
@@ -3320,4 +3346,41 @@ func cloneEveryAccountUnread(unread *catalog.EveryAccountUnread) *catalog.EveryA
 		return nil
 	}
 	return &catalog.EveryAccountUnread{Roles: slices.Clone(unread.Roles), Cause: unread.Cause}
+}
+
+// Do not put excluded constraints back on the table. They still establish
+// which columns a retained foreign key may reference.
+func retainReferenceKeys(source, filtered *schemamodel.Database) {
+	if filtered.ReferenceKeys != nil {
+		return
+	}
+	if !slices.ContainsFunc(filtered.Fields, func(f schemamodel.Field) bool { return f.Foreign != "" }) &&
+		!slices.ContainsFunc(filtered.Constraints, schemaprep.IsForeignKeyConstraint) {
+		return
+	}
+	filtered.ReferenceKeys = &schemamodel.ReferenceKeys{
+		Tables: source.Tables, Fields: schemaprep.FieldsWithEmbeddedMaterializations(source),
+		Constraints: source.Constraints, Indexes: source.Indexes,
+	}
+}
+
+// A qualified name from catalog.QualifyTableName quotes a schema
+// or table that contains a dot. Keep that dot in the same component.
+// A doubled quote changes the quote state twice and keeps it intact.
+func cutCandidate(name string) (part, rest string, more bool) {
+	if !strings.HasPrefix(name, `"`) {
+		return strings.Cut(name, ".")
+	}
+	quoted := false
+	for i, ch := range name {
+		switch ch {
+		case '"':
+			quoted = !quoted
+		case '.':
+			if !quoted {
+				return name[:i], name[i+1:], true
+			}
+		}
+	}
+	return name, "", false
 }

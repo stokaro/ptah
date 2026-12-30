@@ -282,3 +282,23 @@ func readViewChildren(db *catalog.Database) []string {
 	}
 	return names
 }
+
+func TestScopeGenerated_TypedViewExclusionsKeepOnlyInScopeGrants(t *testing.T) {
+	for _, test := range []struct{ pattern, want string }{
+		{"*[type=view]", "public.mvq"},
+		{"public.vq[type=view]", "public.mvq"},
+		{"*[type=materialized_view]", "public.vq"},
+	} {
+		t.Run(test.pattern, func(t *testing.T) {
+			c := qt.New(t)
+			declared := viewChildrenDeclared()
+			declared.Grants = append(declared.Grants, schemamodel.Grant{Role: "app", Privileges: []string{"SELECT"}, OnTable: "public.mvq"})
+			got, err := atlasfilter.ScopeGenerated(declared, atlasfilter.Scope{
+				DefaultSchema: "public", RealmRelativePatterns: true, Selections: ownerSelections(), Exclude: []string{test.pattern},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Grants, qt.HasLen, 1)
+			c.Assert(got.Grants[0].OnTable, qt.Equals, test.want)
+		})
+	}
+}

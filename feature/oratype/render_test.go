@@ -58,6 +58,10 @@ func TestHandlers_RenderEachStatement(t *testing.T) {
 		{name: "an object type", caps: guarded, payload: &oratype.ReplaceObjectType{Target: objectType("addr_t"),
 			Attributes: []oratype.Attribute{{Name: "street", Type: " VARCHAR2(80) "}, {Name: "level", Type: "NUMBER(10,2)"}}, Comment: "address"},
 			want: []string{"-- address", `CREATE OR REPLACE TYPE addr_t AS OBJECT (street VARCHAR2(80), "level" NUMBER(10,2));`}},
+		{name: "quoted type and attributes", caps: guarded, payload: &oratype.ReplaceObjectType{Target: objectType(`"addr_t"`), Attributes: []oratype.Attribute{{Name: `"x"`, Type: "NUMBER"}, {Name: "X", Type: "NUMBER"}}},
+			want: []string{`CREATE OR REPLACE TYPE "addr_t" AS OBJECT ("x" NUMBER, X NUMBER);`}},
+		{name: "quoted domain drop", caps: guarded, payload: &oratype.Drop{Target: domain(`"lower_d"`)}, want: []string{`DROP DOMAIN "lower_d";`}},
+		{name: "quoted type drop", caps: guarded, payload: &oratype.Drop{Target: objectType(`"addr_t"`)}, want: []string{`DROP TYPE "addr_t";`}},
 		{name: "a domain drop", caps: guarded, payload: &oratype.Drop{Target: domain("d")}, want: []string{"DROP DOMAIN d;"}},
 		{name: "an object type drop", caps: guarded, payload: &oratype.Drop{Target: objectType("t")}, want: []string{"DROP TYPE t;"}},
 	}

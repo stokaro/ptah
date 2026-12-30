@@ -33,3 +33,17 @@ func TestBindText(t *testing.T) {
 		})
 	}
 }
+
+func TestRowValuePreservesPackedData(t *testing.T) {
+	c := qt.New(t)
+	service := mysqlconnect.Service{}
+	zero, err := service.RowValue("BIT", []byte{0})
+	c.Assert(err, qt.IsNil)
+	c.Assert(zero, qt.Equals, uint64(0))
+	value, err := service.RowValue("BIT(12)", []byte{1, 2})
+	c.Assert(err, qt.IsNil)
+	c.Assert(value, qt.Equals, uint64(258))
+	c.Assert(service.HoldsBytes("GEOMETRY"), qt.IsTrue)
+	c.Assert(service.HoldsBytes("POINT"), qt.IsTrue)
+	c.Assert(service.HoldsBytes("VARCHAR"), qt.IsFalse)
+}

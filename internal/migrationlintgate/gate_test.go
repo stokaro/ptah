@@ -105,3 +105,16 @@ func TestLoadPolicy_FailurePath_NonNormalizedExclusionGlob(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `.*rule destructive/drop-table has invalid exclude pattern "\*\*/\.\./\*\*": pattern must be a normalized slash-separated path`)
 }
+
+func TestApplyGateStillReportsGuardedDrops(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"0000000001_drop_table.up.sql": {Data: []byte(`-- +ptah check assert="SELECT NOT EXISTS (SELECT 1 FROM users)"
+DROP TABLE users;`)},
+		"0000000001_drop_table.down.sql": {Data: []byte("CREATE TABLE users(id int);")},
+	}
+	findings, err := migrationlintgate.Analyze(c.Context(), builtintest.Runtime(), fsys, migrationlintgate.Pending{Versions: []int64{1}}, "sqlite", "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(findings, qt.HasLen, 1)
+	c.Assert(findings[0].Rule, qt.Equals, "destructive/drop-table")
+}

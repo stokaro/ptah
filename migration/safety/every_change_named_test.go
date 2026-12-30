@@ -45,6 +45,7 @@ var notChanges = map[string]string{
 	"ObservedConstraintHosts":      "a planner input off the wire: the observed side of those tables",
 	"DeclaredTableDependencies":    "a planner input off the wire: the table dependency graph",
 	"CurrentGrants":                "a planner input off the wire: every grant the read reported, changed or not",
+	"CurrentTablesOutOfScope":      "names reserved by excluded tables for scratch allocation. The plan leaves these tables untouched",
 	"CurrentRemovalBlockers":       "a planner input off the wire: the objects outside the model that block a drop, which a planner refuses on",
 	"CurrentPartialRevokes":        "a planner input off the wire: every DENY or partial revoke the read reported, which a routine replacement writes again",
 	"CurrentRoutinePrivileges":     "a planner input off the wire: every privilege the read found on a routine, which a routine replacement grants again",

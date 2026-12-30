@@ -3,12 +3,14 @@
 package dbtest_test
 
 import (
+	"net/url"
 	"slices"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/dbtest"
@@ -91,10 +93,10 @@ END $$`}))
 
 func TestProfile_PostgresAttributedWAL_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	url := dbtarget.URL(c, dbtarget.PostgreSQLProfileWAL)
+	postgresURL := dbtarget.URL(c, dbtarget.PostgreSQLProfileWAL)
 
 	profile := &dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{dbtest.MetricWAL}}
-	report := runProfile(c, url, profile, profiledCase("generate WAL", dbtest.Step{
+	report := runProfile(c, postgresURL, profile, profiledCase("generate WAL", dbtest.Step{
 		Exec: "INSERT INTO t SELECT g, md5(g::text) FROM generate_series(20001, 21000) g",
 	}), profiledCase("read only", dbtest.Step{Exec: "SELECT count(*) FROM t"}))
 
@@ -107,4 +109,47 @@ func TestProfile_PostgresAttributedWAL_HappyPath(t *testing.T) {
 	c.Assert(read.State, qt.Equals, dbtest.MetricMeasured)
 	c.Assert(read.Bytes, qt.IsNotNil)
 	c.Assert(*read.Bytes, qt.Equals, int64(0))
+}
+
+func TestProfile_MySQLFingerprintsRepeat(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		target dbtarget.Engine
+	}{
+		{"MySQL", dbtarget.MySQL84FoldedServer}, {"MariaDB", dbtarget.MariaDB118FoldedServer},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			base, err := atlasurl.WithDatabaseName(dbtarget.URL(c, test.target), "mysql")
+			c.Assert(err, qt.IsNil)
+			runtime, err := builtin.New()
+			c.Assert(err, qt.IsNil)
+			migrations := c.TempDir()
+			writeMigration(c, migrations, "0000000001_t.up.sql", "CREATE TABLE t(id INT PRIMARY KEY, created TIMESTAMP);")
+			writeMigration(c, migrations, "0000000001_t.down.sql", "DROP TABLE t;")
+			prepare := func(zone string) dbtest.ProfilePreparation {
+				u, err := url.Parse(base)
+				c.Assert(err, qt.IsNil)
+				q := u.Query()
+				q.Set("time_zone", "'"+zone+"'")
+				u.RawQuery = q.Encode()
+				report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{
+					Runtime: runtime, DBURL: u.String(), MigrationsDir: migrations, Profile: &dbtest.ProfileOptions{},
+					Cases: []dbtest.Case{{Name: "fingerprint", Steps: []dbtest.Step{
+						{Name: "baseline", MigrateTo: "1"},
+						{Exec: "INSERT INTO t VALUES (1,FROM_UNIXTIME(1704067200))"},
+						{Exec: "ALTER TABLE t ADD COLUMN x INT", Profile: true},
+					}}},
+				})
+				c.Assert(err, qt.IsNil)
+				c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+				result := report.Cases[0].Profile.Preparation
+				c.Assert(result.TablesState, qt.Equals, dbtest.MetricMeasured)
+				c.Assert(result.ExcludedTables, qt.DeepEquals, []string{"`schema_migrations`", "`schema_migrations_log`"})
+				c.Assert(fingerprintedTables(result), qt.DeepEquals, []string{"`t`"})
+				return result
+			}
+			c.Assert(prepare("+00:00").Tables, qt.DeepEquals, prepare("+05:00").Tables)
+		})
+	}
 }

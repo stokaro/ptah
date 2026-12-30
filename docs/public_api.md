@@ -92,6 +92,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`
 - `ptah.run/dialect/clickhouse/chdiff`
+- `ptah.run/dialect/clickhouse/chlint`
 - `ptah.run/dialect/clickhouse/chplan`
 - `ptah.run/dialect/clickhouse/chprepare`
 - `ptah.run/dialect/clickhouse/chprobe`
@@ -698,12 +699,18 @@ has no column list, and both implement `schemaext.TableParent`, which orders a
 partition after its parent. The observation does not define its table, so a source
 with no syntax for a partition still plans the removal of one it leaves out.
 
-`PartitionMemberService` converts and compares them and refuses a change of parent or
-bound by name. `pgtableprobe.PartitionMemberService` normalizes a held partition's
+`PartitionMemberService` converts and compares them. A `PartitionMemberChange`
+describes the detachment, attachment or change of bound. Its `ReferencingKeys`
+string names foreign keys whose rows can block the detachment. When the partition
+becomes an ordinary table, comparison treats inherited constraints and indexes
+as independent after detachment.
+
+`pgtableprobe.PartitionMemberService` normalizes a held partition's
 bound in a rolled-back transaction, and `pgtablerender.CreateTablePartitionOf` renders
 the clause that takes the place of a column list. `catalog.Constraint.Inherited` marks
 a partition's copy of its parent's constraint, which no statement on the partition can
 change.
+
 `hclext.EncodedBlock.References` carries the SQL names a table child uses, so
 HCL export retains extensions required by key expressions and modifiers.
 
@@ -775,6 +782,10 @@ runtime registers it on the sqlserver target.
 publishes the PG and TX families and the online rules online/unproven and online/lock-held-across-scan as data,
 and `Service` checks them, rules that read the starting schema state included.
 The bundled runtime registers both on the postgres target.
+
+`dialect/clickhouse/chlint` publishes the ClickHouse migration rules.
+Its service checks table swaps, column mutations and materialization over
+existing parts.
 
 `dialect/mysql/mysqllint` is the MySQL owner's lint rules for MySQL and
 MariaDB: `Rules` publishes the MY family and the online rule online/unproven as data, and
@@ -4379,6 +4390,11 @@ schema means the target's default schema. Embedders should preserve the field
 when converting or copying an extension object; dropping it can move an
 extension into the wrong namespace.
 
+`schemamodel.Database.ReferenceKeys` holds the original key declarations
+when a selector hides a column or an index. Foreign key validation can
+consult this read-only data. Rendering and comparison use only the selected
+objects. Leave the field nil on an unfiltered database.
+
 `core/coverage` carries what a schema description does **not** claim to
 describe. `schemamodel.Database.NotDescribed` and
 `catalog.Database.NotDescribed` hold one, and schema comparison consults both:
@@ -5550,6 +5566,10 @@ compares the desired schema and plans convergence for every case.
 `SchemaOptions.Shape` selects statement grouping for the initial schema and
 each `apply_schema` step. `Case.Atlas` retains the expressions that need the
 isolated database URL when a step uses `self.dev_url`. Treat it as opaque.
+`dbtest.Options.IsolateEachCase` and `dbtest.SchemaOptions.IsolateEachCase`
+give each serial case a separate database on the specified server. With
+the zero value, serial cases share the explicit URL.
+
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
 have not captured a snapshot.
@@ -5776,11 +5796,13 @@ its multiplicity: a name repeats once per host, which is what an embedded
 inline-relation mixin produces and what `migration/safety` counts.
 
 The JSON keys `constraints_added` and `constraints_removed` carry the records
-now, and the `_with_tables` keys are gone. An embedder building a diff by hand
-fills the additions with `difftypes.ConstraintAdditionsFor(desired, names...)`,
-the constraint counterpart of `TableCreationsFor` and `IndexAdditionsFor`, and
-runs `constraintscope.Normalize` if the diff reaches anything but a planner —
-a planner normalizes at its own door.
+now, and the `_with_tables` keys are gone. Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
+to build a diff by hand. Check `missing` before assigning `additions` to
+`ConstraintsAdded`. Each name appears once per host, even for repeated
+requests. The resolver includes field foreign keys and column checks.
+It fills `Identity` using the dialect's identifier rules.
+`difftypes.ConstraintAdditionsFor(desired, names...)` omits the missing list
+and leaves identity normalization to the planner.
 
 `SchemaDiff.RLSEnabledTablesAdded` and `RLSEnabledTablesRemoved` are
 `RLSEnabledTableChanges` rather than `[]string`. An ADDED entry is the

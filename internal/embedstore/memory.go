@@ -305,6 +305,9 @@ func (m *Memory) SaveRun(_ context.Context, run embedrun.Run) error {
 		return fmt.Errorf("save run %s: %w: run %s is %s",
 			run.ID, embedrun.ErrTerminal, run.ID, stored.Status)
 	}
+	if err := m.bindRunModel(stored, run); err != nil {
+		return err
+	}
 	m.runs[run.ID] = copyRun(run)
 	return nil
 }
@@ -705,6 +708,8 @@ func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointe
 	pointer := prepared.pointer
 	m.pointers[pointerKey(pointer.TargetSchema, pointer.TargetTable)] = pointer
 	if plan.requiredRunID != "" {
+		prepared.authorizingRun.ActivePointer = pointer.Active
+		prepared.authorizingRun.RollbackEligible = !prepared.move.PreviousMaintainedUntil.IsZero()
 		m.runs[plan.requiredRunID] = copyRun(prepared.authorizingRun)
 	}
 	if plan.managePrevious && pointer.Previous != "" {
@@ -717,6 +722,7 @@ func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointe
 		m.generations[pointer.Previous] = previous
 	}
 	for id, run := range prepared.rolledBackRuns {
+		run.ActivePointer, run.RollbackEligible = pointer.Active, false
 		m.runs[id] = copyRun(run)
 	}
 }
@@ -959,5 +965,25 @@ func (p Pointer) ValidateMove(expectedActive string) error {
 	if p.Active != "" && p.Active == expectedActive {
 		return fmt.Errorf("%w: queries already read generation %s", ErrConflict, p.Active)
 	}
+	return nil
+}
+
+// bindRunModel runs under the same lock as the checkpoint. A checkpoint
+// that keeps the model needs only the run in its snapshot. A different
+// model is a generation error. The engine treats ErrConflict as lease
+// loss and would skip recording the failure and the provider usage.
+func (m *Memory) bindRunModel(stored, run embedrun.Run) error {
+	if stored.ResolvedModel == run.ResolvedModel {
+		return nil
+	}
+	if stored.ResolvedModel != "" {
+		return fmt.Errorf("save run %s: %w: reported model is immutable", run.ID, embedrun.ErrGeneration)
+	}
+	generation, ok := m.generations[run.GenerationIdentity]
+	if !ok || generation.Retired() || generation.ResolvedModel != "" && generation.ResolvedModel != run.ResolvedModel {
+		return fmt.Errorf("cannot bind the reported model to generation %s: %w: the model differs or the generation is unavailable", run.GenerationIdentity, embedrun.ErrGeneration)
+	}
+	generation.ResolvedModel = run.ResolvedModel
+	m.generations[run.GenerationIdentity] = generation
 	return nil
 }

@@ -10,11 +10,22 @@ type AlterOperation interface {
 	alterOperation() // marker method to ensure type safety
 }
 
+// ColumnPosition records the order requested by an ALTER TABLE column
+// definition. The zero value leaves the column in its normal position.
+type ColumnPosition struct {
+	// First places the column at the start of the table.
+	First bool
+	// After names the column that immediately precedes this one.
+	After string
+}
+
 // AddColumnOperation represents an ADD COLUMN operation in ALTER TABLE statements.
 //
 // This operation adds a new column to an existing table with all the specified
 // column attributes (type, constraints, defaults, etc.).
 type AddColumnOperation struct {
+	// Position records FIRST or AFTER on a MySQL-family statement.
+	Position ColumnPosition
 	// Column contains the complete column definition to add
 	Column *ColumnNode
 	// IfNotExists records ADD COLUMN IF NOT EXISTS: adding a column the table
@@ -66,6 +77,8 @@ func (op *DropColumnOperation) alterOperation() {}
 // This operation changes the definition of an existing column. The exact syntax
 // varies between database systems (ALTER COLUMN vs MODIFY COLUMN).
 type ModifyColumnOperation struct {
+	// Position records FIRST or AFTER on a MySQL-family statement.
+	Position ColumnPosition
 	// Column contains the new column definition
 	Column *ColumnNode
 	// PreviousType is the best-known existing database type before the

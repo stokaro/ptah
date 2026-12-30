@@ -126,12 +126,12 @@ env:
 | `migration.revision_format` | Revision table layout: `ptah` or `atlas` |
 | `migration.lock_timeout` | Default per-migration lock timeout; on MySQL and MariaDB it bounds row-lock and metadata-lock waits; refused on YDB, where no statement waits for a lock |
 | `migration.statement_timeout` | Default per-migration statement timeout; on YDB the provider puts it as a deadline on each query of the migration |
-| `migration.connect_timeout` | Initial database connection timeout |
+| `migration.connect_timeout` | Initial database connection timeout, including migration previews, schema comparisons, drift checks and saved plans |
 | `migration.migration_lock_timeout` | Session-level migration advisory lock timeout |
 | `migration.migration_lock_name` | Name of the session-level migration advisory lock; the default is `ptah_migrate`. Runners that share a name wait for each other. `migrations baseline` reads no project config and takes the name from its flag or variable only |
 | `migration.exec_order` | Pending migration execution policy |
 | `migration.tx_mode` | Migration transaction mode: `file`, `all`, or `none` |
-| `migration.runner` | Tool the directory is written for, read by `migrations lint`, `migrations up`, `migrations down`, `migrations repair` and `migrations validate`: `ptah` (default), whose migrator wraps each file in a transaction, or `golang-migrate`, which opens none and runs a file's own transactions |
+| `migration.runner` | Runner for `migrations lint`, `up`, `down`, `repair`, `drift`, `checkpoint` and `validate`. The default `ptah` wraps each file in a transaction. `golang-migrate` leaves transaction control to the file. For `migrations baseline --shadow-db` use `--runner` or `PTAH_RUNNER`. |
 | `migration.pre_up_hook` | Shell command that must succeed before `migrations up` changes the schema |
 | `migration.pre_down_hook` | Shell command that must succeed before `migrations down` changes the schema |
 | `migration.pg_dump_to` | Directory for a PostgreSQL-compatible pre-migration custom-format dump |
@@ -349,8 +349,8 @@ A skipped column stays in its table's declaration, so a
 SQLite table rebuilt for another change keeps it and its rows. A skipped index
 goes back on the rebuilt table in the catalog's own words, and the plan refuses
 an index over a column the rebuild removes. Every planner
-honors the list, a provider's included: `migrations generate`, `schema apply`,
-`schema plan` and `schema diff` apply the same filter. A plan opens with the
+honors the list, a provider's included: `migrations generate`, `migrations plan`,
+`schema apply`, `schema plan` and `schema diff` apply the same filter. A plan opens with the
 `-- SKIP:` comment for each omitted change, and a run left with nothing to
 apply writes the same line to standard error beside `Schema is synced`.
 
@@ -376,14 +376,16 @@ or reconcile the retained objects out of band.
 **`diff.concurrent_index: true`** requests `CREATE INDEX CONCURRENTLY` for every
 newly added index, superseding the built-in heuristic (which otherwise only
 builds indexes on already-populated tables concurrently). The request fails
-when the target lacks concurrent create support. Concurrent index builds cannot
+only when an index needs the concurrent form and the target lacks it.
+An explicit `false` forces a plain build even on a populated table or when
+the source declares `CONCURRENTLY`. An absent key lets the generator use the
+declaration and the populated-table heuristic. Concurrent index builds cannot
 run inside a transaction, so the affected statements are split into a
 `-- +ptah no_transaction` migration file automatically.
 
 **`diff.concurrent_index_drop: true`** requests `DROP INDEX CONCURRENTLY` for
 standalone index removals, under the same bidirectional capability gate and the
-same `-- +ptah no_transaction` split. The explicit request fails when the target
-lacks concurrent drop support. An index that is dropped and recreated under the
+same `-- +ptah no_transaction` split. Only a standalone removal needs concurrent drop support. An index that is dropped and recreated under the
 same identity is a redefinition rather than a standalone removal, and keeps the
 blocking drop the planner pairs with the rebuild. A removal that depends on a
 table or column being dropped stays in the same transaction as that change.

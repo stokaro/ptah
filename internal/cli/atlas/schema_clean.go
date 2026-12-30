@@ -76,8 +76,8 @@ same selectors as ` + "`schema apply`" + `, ` + "`schema diff`" + ` and
 ` + "`schema inspect`" + `: --include positively selects top-level objects and
 --exclude subtracts from the result. Child objects (a table's foreign keys)
 ride along with their parent. A narrowed run executes exactly the changes it
-printed instead of the whole-database drop an unflagged run performs, so what
-the plan lists is what is destroyed.
+printed. PostgreSQL cleans only the connected schema (public by default).
+The plan names the schema and the other user schemas it leaves alone.
 PostgreSQL-family scoped drops use RESTRICT: selected known dependents run
 first, and the server refuses a parent when an unselected object still depends
 on it. The drops run in one transaction where the server rolls schema changes
@@ -262,6 +262,17 @@ func runAtlasSchemaClean(
 			return cmdutil.Fail(cmd, err)
 		}
 	}
+	scope, err := schemaclean.ScopeDescription(cmd.Context(), conn)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if scope != "" {
+		output := cmd.OutOrStdout()
+		if formatOutput {
+			output = cmd.ErrOrStderr()
+		}
+		fmt.Fprintln(output, scope)
+	}
 	if formatOutput && opts.dryRun {
 		rendered, err := renderAtlasSchemaCleanFormat(opts, conn, plan, false)
 		if err != nil {
@@ -328,6 +339,9 @@ func runAtlasSchemaClean(
 		return nil
 	}
 	fmt.Fprintln(cmd.OutOrStdout(), "Schema clean completed successfully.")
+	if scope != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), scope)
+	}
 	return nil
 }
 

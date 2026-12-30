@@ -83,7 +83,10 @@ table's row count and a fingerprint of its rows. A generator that produces the
 same rows produces the same fingerprint on every run, so two profiles can be
 compared knowing they measured the same data. The fingerprint leaves out the
 revision history the baseline wrote, whose rows record when it ran, and the
-report lists those tables.
+report lists those tables. On MySQL and MariaDB the report identifies
+tables by their name inside the scratch database, which changes on each run.
+The observer reads `TIMESTAMP` values in UTC. Empty strings and `NULL`
+produce distinct fingerprints even when they start a row.
 
 The fingerprint covers every other stored value. The generator above writes
 every column, so it repeats. A column the server fills from the clock or from

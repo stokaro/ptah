@@ -13,10 +13,12 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/schemaviz"
@@ -85,6 +87,7 @@ sending the reader to a separate report:
 	flags.StringArrayVar(&opts.schemaFiles, schemaFileFlag, nil,
 		"SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable; combines with --root-dir)")
 	flags.StringVar(&opts.format, formatFlag, schemaviz.FormatMermaid, "Output format: dot, mermaid, or svg")
+	envbinding.BindAs(flags.Lookup(formatFlag), "visualization-format")
 	flags.BoolVar(&opts.includeColumns, includeColumnsFlag, false, "Include table columns in the diagram")
 	flags.StringVar(&opts.excludeTables, excludeTablesFlag, "", "Comma-separated table names to omit from the diagram")
 	flags.StringVar(&opts.theme, themeFlag, schemaviz.ThemeLight, "Diagram theme: light or dark")
@@ -153,7 +156,7 @@ func run(cmd *cobra.Command, opts options) error {
 		Unattached:     unattached,
 	})
 	if err != nil {
-		return cmdutil.Fail(cmd, err)
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, formatFlag))
 	}
 	if format == formatSVG {
 		rendered, err = renderDOTToSVG(cmd.Context(), rendered, defaultGraphvizBudget)

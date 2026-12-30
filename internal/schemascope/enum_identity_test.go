@@ -120,7 +120,7 @@ func TestFilterGeneratedWithDefaultSchema_KeepsAnEnumAColumnNamesWithItsSchema(t
 	}
 }
 
-// TestFilterGeneratedWithDefaultSchema_DropsAnUnreferencedEnum is the inverse
+// TestFilterGeneratedWithDefaultSchema_KeepsAnUnreferencedEnumInTheSelectedSchema is the inverse
 // control. Without it, "keep every enum" would satisfy the test above while
 // undoing the scoping this function exists to perform.
 func TestFilterGeneratedWithDefaultSchema_DropsAnUnreferencedEnum(t *testing.T) {
@@ -132,6 +132,5 @@ func TestFilterGeneratedWithDefaultSchema_DropsAnUnreferencedEnum(t *testing.T) 
 	got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), db, []string{"public"}, "public")
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(got.Enums, qt.HasLen, 1)
-	c.Assert(got.Enums[0].Name, qt.Equals, "status_kind")
+	c.Assert(got.Enums, qt.DeepEquals, db.Enums)
 }

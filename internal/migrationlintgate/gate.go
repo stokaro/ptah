@@ -363,6 +363,7 @@ func (p Policy) gatesOn(rule string) bool {
 
 func (p Policy) options(pathPrefix string) lint.Options {
 	opts := p.base
+	opts.ApplyGate = true
 	opts.PathPrefix = pathPrefix
 	opts.TransactionOwner = p.transactionOwner
 	opts.DirFormat = p.dirFormat

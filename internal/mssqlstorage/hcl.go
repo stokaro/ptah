@@ -65,13 +65,19 @@ func HCL() hclext.Extension {
 // knowledge of the partition functions and schemes, the two kinds its blocks
 // declare. A document has no filegroup block, so it claims nothing of them.
 func HCLCoverage() (schemaext.Coverage, error) {
+	return storageCoverage(func(kind schemaext.Kind) bool { return kind == FunctionKind || kind == SchemeKind })
+}
+func storageCoverage(includes func(schemaext.Kind) bool) (schemaext.Coverage, error) {
 	codecs := modelCodecs()
 	owned := make([]schemaext.OwnedCodec, 0, 2)
 	for _, codec := range codecs {
 		kind := codec.Prototype.Kind()
-		if codec.Representation == schemaext.Desired && (kind == FunctionKind || kind == SchemeKind) {
+		if codec.Representation == schemaext.Desired && includes(kind) {
 			owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
 		}
+	}
+	if len(owned) == 0 {
+		return schemaext.Coverage{}, nil
 	}
 	registry, err := schemaext.NewRegistry(owned...)
 	if err != nil {

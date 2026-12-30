@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
@@ -470,23 +471,11 @@ func renderConstraint(constraint *ast.ConstraintNode) (string, error) {
 }
 
 func renderInlineForeignKey(ref *ast.ForeignKeyRef) string {
-	prefix := ""
-	if ref.Name != "" {
-		prefix = "CONSTRAINT " + escapeIdentifier(ref.Name) + " "
-	}
-	return prefix + "REFERENCES " + escapeQualifiedIdentifier(ref.Table) + " (" +
-		strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref) + renderDeferral(ref)
+	return ddlparts.ForeignKey(ref.Name, nil, ref, escapeIdentifier, escapeQualifiedIdentifier, renderReferentialActions(ref)+renderDeferral(ref))
 }
 
 func renderNamedForeignKey(name string, columns []string, ref *ast.ForeignKeyRef) string {
-	prefix := ""
-	if name != "" {
-		prefix = "CONSTRAINT " + escapeIdentifier(name) + " "
-	}
-	return prefix + "FOREIGN KEY (" + strings.Join(escapeIdentifierList(columns), ", ") + ") REFERENCES " +
-		escapeQualifiedIdentifier(ref.Table) + " (" + strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref) + renderDeferral(ref)
+	return ddlparts.ForeignKey(name, columns, ref, escapeIdentifier, escapeQualifiedIdentifier, renderReferentialActions(ref)+renderDeferral(ref))
 }
 
 // renderReferentialActions writes the referential actions Oracle has.
@@ -534,18 +523,7 @@ func renderKeyDeferral(constraint *ast.ConstraintNode) string {
 }
 
 func renderIndexParts(parts []ast.IndexPart) []string {
-	rendered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		spec := escapeIdentifier(part.Name)
-		if part.Expr != "" {
-			spec = part.Expr
-		}
-		if part.Desc {
-			spec += " DESC"
-		}
-		rendered = append(rendered, spec)
-	}
-	return rendered
+	return ddlparts.IndexParts(parts, escapeIdentifier, nil)
 }
 
 // sequenceOptions renders the option clauses Oracle takes beside a sequence
@@ -686,24 +664,7 @@ func unquoteIdentifier(identifier string) string {
 // reason the SQLite renderer's copy of this scan records: rebuilding it byte by
 // byte re-encoded every non-ASCII byte as its own code point.
 func splitQualifiedIdentifier(identifier string) []string {
-	var parts []string
-	start := 0
-	inQuotes := false
-	inBackticks := false
-	for i := range len(identifier) {
-		switch identifier[i] {
-		case '"':
-			inQuotes = !inQuotes
-		case '`':
-			inBackticks = !inBackticks
-		case '.':
-			if !inQuotes && !inBackticks {
-				parts = append(parts, identifier[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, identifier[start:])
+	return ddlparts.SplitQualified(identifier)
 }
 
 // collateClause renders the COLLATE clause of column, naming collation.

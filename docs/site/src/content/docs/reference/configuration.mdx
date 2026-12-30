@@ -46,6 +46,23 @@ The variable of a repeatable flag holds
 `PTAH_EXCLUDE` add to the project list rather than replace it, as
 [Objects another tool owns](#objects-another-tool-owns) describes.
 
+## Flags that share a spelling
+
+Read the variable next to the flag in `--help` or the
+[command flags](../command-flags/). A flag with the same spelling can take
+a different value on another command.
+
+| Flag | Command and variable |
+| --- | --- |
+| `--latest` | `migrations lint` reads a count from `PTAH_LATEST`. `migrations ls` reads a boolean from `PTAH_LS_LATEST`. Both push commands require the flag to move the registry tag. |
+| `--limit` | `migrations up` and `migrations down` read `PTAH_LIMIT`. `migrations log` reads `PTAH_LOG_LIMIT` for the number of attempts. |
+| `--version` | `PTAH_VERSION` selects migration versions. `schema push` and `migrations push` read `PTAH_PUSH_VERSION` for the write-once tag. |
+| `--tag` | A registry tag uses `PTAH_TAG`. Both pull commands read `PTAH_GIT_TAG` for a Git tag. |
+| `--format` | Reports use `PTAH_FORMAT`. Both pull commands read `PTAH_ARCHIVE_FORMAT` for HTTPS. `viz` reads `PTAH_VISUALIZATION_FORMAT` and `schema annotations` reads `PTAH_ANNOTATION_FORMAT`. |
+| `--plan` | A saved plan uses `PTAH_PLAN`. `migrations down` reads `PTAH_ROLLBACK_PLAN` to derive a rollback. |
+| `--from` and `--to` | Schema comparisons read `PTAH_FROM` and `PTAH_TO`. `schema export` reads `PTAH_EXPORT_SOURCE` and `PTAH_EXPORT_TARGET` for the formats. `inference rollback` reads `PTAH_ROLLBACK_GENERATION`. |
+| `--from` on import | `ptah migrations import` reads the tool from `PTAH_IMPORT_SOURCE`. `ptah-compat migrate import` reads the source and destination directories from `PTAH_IMPORT_DIRECTORY` and `PTAH_IMPORT_DESTINATION`. |
+
 ## The flags with no environment variable
 
 A few flags do **not** bind to a `PTAH_*` variable. They have to be typed, or
@@ -55,6 +72,7 @@ written into a command line somebody wrote:
 | --- | --- |
 | `--auto-approve` | `ptah schema apply`, `ptah db drop-all`, `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
 | `--confirm` | `ptah migrations down` |
+| `--latest` | `ptah migrations push`, `ptah schema push` |
 | `--allow-database-inspect` | `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
 | `--db-url` | `ptah schema test`, `ptah migrations test` |
 | `--json` | `ptah schema plan`, `ptah schema apply` |
@@ -645,7 +663,9 @@ standard error.
 `diff.concurrent_index: true` requests `CREATE INDEX CONCURRENTLY` for new
 indexes (PostgreSQL, capability-gated), while
 `diff.concurrent_index_drop: true` requests `DROP INDEX CONCURRENTLY` for
-standalone index removals under the same gate. A skipped change is never
+standalone index removals under the same gate. A missing capability blocks
+only a plan with the corresponding operation. An explicit `false` disables
+concurrent builds even for populated tables and declared `CONCURRENTLY` indexes. A skipped change is never
 emitted, so it never trips the `--check-destructive` gate.
 
 `diff.online_alter: true` asks the server to apply the plan without blocking

@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/pushreceipt"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemaroot"
@@ -82,10 +83,12 @@ with the same digest.`,
 	flags.StringVar(&opts.dialect, "dialect", "", "Dialect hint used when parsing SQL schema files")
 	flags.StringArrayVar(&opts.tags, "tag", nil, "Additional movable tag to apply (repeatable)")
 	flags.StringVar(&opts.version, "version", "", "Write-once version tag (defaults to v<UTC timestamp>)")
+	envbinding.BindAs(flags.Lookup("version"), "push-version")
 	flags.StringVar(&opts.checks, checksFlag, "",
 		"`path` to a .sql file of \"-- +ptah check\" release assertions published with the schema")
 	flags.BoolVar(&opts.latest, "latest", false,
 		"Also move the latest alias onto this push")
+	envbinding.Disable(flags.Lookup("latest"))
 	flags.BoolVar(&opts.generatedVersion, "generated-version", false,
 		"Also write a timestamped write-once version tag when --version names none")
 	pushreceipt.RegisterFormatFlag(flags, &opts.format)

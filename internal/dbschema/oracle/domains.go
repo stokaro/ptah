@@ -8,8 +8,10 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/oratype"
+	"ptah.run/internal/sqlident"
 )
 
 // domainQuery reads the SQL domains this schema owns, one row per domain,
@@ -134,7 +136,7 @@ func (r *Reader) readDomains(ctx context.Context, db *catalog.Database) error {
 		if err := rows.Scan(&name, &declared, &shape, &display, &order); err != nil {
 			return err
 		}
-		ref := oratype.Ref(oratype.DomainKind, "", name)
+		ref := oratype.Ref(oratype.DomainKind, "", sqlident.CatalogName(platform.Oracle, name))
 		reason := undescribedDomain(shape.String, declared, len(columns[name]))
 		if reason == "" {
 			reason = undescribedDomainClause(display.String, order.String, annotated[name])

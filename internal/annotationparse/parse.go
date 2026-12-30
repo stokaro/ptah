@@ -2,6 +2,8 @@
 package annotationparse
 
 import (
+	"go/parser"
+	"go/token"
 	"regexp"
 	"strconv"
 	"strings"
@@ -34,6 +36,9 @@ type Attribute struct {
 
 // Annotation is a parsed //ptah annotation comment.
 type Annotation struct {
+	// Placement is nil for a snippet that does not parse as a Go file.
+	Placement      *annotationmeta.Placement
+	Comment        string
 	Line           int
 	Directive      string
 	DirectiveRange Range
@@ -47,6 +52,27 @@ type Annotation struct {
 func Scan(catalog annotationmeta.Catalog, text string) []Annotation {
 	lines := strings.Split(text, "\n")
 	out := make([]Annotation, 0)
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "", text, parser.ParseComments|parser.SkipObjectResolution)
+	if err == nil {
+		placements := annotationmeta.CommentPlacements(file)
+		for _, group := range file.Comments {
+			for _, comment := range group.List {
+				if !strings.HasPrefix(comment.Text, "//") {
+					continue
+				}
+				pos := files.PositionFor(comment.Slash, false)
+				// Mask the source before a trailing comment without shifting
+				// byte offsets used by completion and diagnostics.
+				line := strings.Repeat(" ", pos.Column-1) + lines[pos.Line-1][pos.Column-1:]
+				if a, ok := scanLine(catalog, pos.Line-1, line); ok {
+					a.Placement = new(placements[comment])
+					out = append(out, a)
+				}
+			}
+		}
+		return out
+	}
 	for lineNo, line := range lines {
 		annotation, ok := scanLine(catalog, lineNo, line)
 		if ok {
@@ -73,7 +99,7 @@ func scanLine(catalog annotationmeta.Catalog, lineNo int, line string) (Annotati
 	}
 
 	directive, end := readDirective(catalog, line[bodyStart:])
-	annotation := Annotation{
+	annotation := Annotation{Comment: line[commentStart:],
 		Line:      lineNo,
 		Directive: directive,
 		DirectiveRange: Range{

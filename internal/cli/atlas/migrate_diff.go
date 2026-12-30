@@ -271,6 +271,11 @@ func runAtlasMigrateDiff(
 	// `.up.sql` halves alone — so verifying the Atlas one here would refuse a
 	// directory the community binary, and this binary's own `migrate hash`,
 	// both call clean.
+	writeDir := project.writeLocalDir(localDir)
+	migrationsDir, err := recoverMigrateDiffDirectory(cmd, project, localDir, writeDir, opts)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if err := verifyAtlasWriteDirChecksum(cmd, project, localDir, dirFormat); err != nil {
 		return err
 	}
@@ -282,11 +287,6 @@ func runAtlasMigrateDiff(
 	}
 	if err := project.refuseWriteToReadOnlyMigrationDir(localDir, "atlas migrate diff"); err != nil {
 		return err
-	}
-	writeDir := project.writeLocalDir(localDir)
-	migrationsDir, err := resolveMigrateDiffDirectory(writeDir)
-	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("resolve migration directory: %w", err))
 	}
 
 	projectEnv := atlassource.ProjectEnv{}
@@ -796,4 +796,17 @@ func nothingToWrite(result atlasmigrate.DiffResult) string {
 	default:
 		return ""
 	}
+}
+
+func recoverMigrateDiffDirectory(cmd *cobra.Command, project atlasProject, localDir, writeDir atlasargs.LocalDir, opts atlasMigrateDiffOptions) (string, error) {
+	migrationsDir, err := resolveMigrateDiffDirectory(writeDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve migration directory: %w", err)
+	}
+	if !project.isVirtualMigrationDir(localDir) {
+		if err := atlasmigrate.RecoverBeforeChecksum(cmd.Context(), migrateDiffWriterRoot(project, writeDir), migrationsDir, atlasLockWait(opts.lockTimeout)); err != nil {
+			return "", fmt.Errorf("recover migration directory: %w", err)
+		}
+	}
+	return migrationsDir, nil
 }

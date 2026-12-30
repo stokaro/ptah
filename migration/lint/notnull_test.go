@@ -205,3 +205,37 @@ func TestNullableMadeNotNullRule_IsDisabledByItsName(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(rulesOf(analysis.Findings()), qt.Not(qt.Contains), "data-dependent/set-not-null")
 }
+
+func TestMigrationChecksRefineFindings(t *testing.T) {
+	const drop = "DROP TABLE orders;"
+	const empty = "SELECT NOT EXISTS (SELECT 1 FROM orders) AS is_empty;"
+	const txtar = "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert DS102\n"
+	const up = "\n-- migration.sql --\n"
+	for _, tc := range []struct {
+		name, dialect, sql, rule string
+		guarded                  bool
+	}{
+		{"txtar", "postgres", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"txtar sqlite", "sqlite", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"code alone", "postgres", txtar + "SELECT true;" + up + drop, "destructive/drop-table", false},
+		{"another table", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM users);" + up + drop, "destructive/drop-table", false},
+		{"weaker predicate", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders) OR true;" + up + drop, "destructive/drop-table", false},
+		{"oneof", "postgres", "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert oneof\n" + empty + "\nSELECT true;" + up + drop, "destructive/drop-table", false},
+		{"native", "postgres", `-- +ptah check name="clear" assert="SELECT count(*) = 0 FROM orders" on_fail=abort` + "\n" + drop, "destructive/drop-table", true},
+		{"postcondition", "postgres", `-- +ptah check phase=after assert="SELECT count(*) = 0 FROM orders"` + "\n" + drop, "destructive/drop-table", false},
+		{"intervening write", "postgres", txtar + empty + up + "INSERT INTO orders VALUES(1,2); " + drop, "destructive/drop-table", false},
+		{"null data", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", true},
+		{"different column", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE id IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", false},
+		{"set not null", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NULL);" + up + "ALTER TABLE orders ALTER COLUMN total SET NOT NULL;", "locking/set-not-null", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeNotNull(c, tc.dialect, tc.sql)
+			byRule := make(map[string][]bool)
+			for _, f := range analysis.Findings() {
+				byRule[f.Rule] = append(byRule[f.Rule], f.Severity == lint.SeverityInfo)
+			}
+			c.Assert(byRule[tc.rule], qt.DeepEquals, []bool{tc.guarded}, qt.Commentf("%#v", analysis.Findings()))
+		})
+	}
+}

@@ -81,10 +81,12 @@ current schema IR:
   has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
   or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE
   \"C\""` is the column `name` under that collation. A key that states neither
-  says nothing about them, and the comparison keeps what the database holds. The
-  block has no place for a storage parameter other than `page_per_range` either:
-  the comparison keeps the ones the database holds, and `schema inspect` names
-  the ones it leaves out
+  says nothing about them, and the comparison keeps what the database holds. With
+  `PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true` an index accepts both
+  `storage_params { fillfactor = 50 }` and `storage_params = { fillfactor = 50 }`.
+  Inspection writes the object form. Both forms require the variable.
+  With the variable off, the comparison keeps storage parameters the source
+  cannot describe, and inspection names the ones it leaves out.
 - Ptah `constraint` blocks when complete annotation metadata cannot fit the
   Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape, such
   as a multi-column foreign key with a comment; one reads and writes
@@ -101,10 +103,10 @@ current schema IR:
   or `[table.users.column.id]` to name the table. All referenced columns
   must belong to one table. The block also accepts
   optional `on_delete`, `on_update`, `deferrable`, `initially` and `period`
-  (a temporal foreign key, PostgreSQL 18). `deferrable` and `initially` are
-  Ptah's own: the community binary plans no `DEFERRABLE` for a file that
-  writes them, so nothing about drop-in fidelity changes for a document that
-  does not. `without_overlaps` and `period` are the spellings the public Atlas
+  (a temporal foreign key, PostgreSQL 18). The Atlas PostgreSQL spelling
+  `deferrable = INITIALLY_DEFERRED` or `INITIALLY_IMMEDIATE` sets both
+  properties. Inspection writes a boolean `deferrable` and a separate
+  `initially` string. `without_overlaps` and `period` are`without_overlaps` and `period` are the spellings the public Atlas
   HCL reference gives. A target whose capability set lacks
   `deferrable_constraints` refuses a deferrable constraint by name rather than
   rendering it without the clause, and one that lacks `temporal_keys` refuses
@@ -741,6 +743,14 @@ PostgreSQL and Atlas defaults and renders `BY DEFAULT`. The identity block
 supports `start`, `increment`, and an `options` string for raw sequence options
 (rendered inside `GENERATED ... AS IDENTITY (...)`). Other identity block
 attributes are rejected instead of being silently dropped.
+
+## SQL Server and Oracle settings
+
+For SQL Server, `seed` names the identity start. Do not set both `seed`
+and `start`. A view with `schema_bound = true` uses `SCHEMABINDING`.
+Both command trees refuse settings they cannot preserve, including
+`memory_optimized` and `fill_factor` on SQL Server, and `bitmap`,
+`reversed` and `validated` on Oracle indexes or keys.
 
 ## Oracle Identity Columns
 

@@ -29,9 +29,19 @@ a report whose `drift` is true has at least one finding.
 An object of a kind Ptah does not model is not a difference and has no category.
 The report names it under `not_compared`. PostgreSQL lists aggregates,
 collations, event triggers, and foreign tables by name there, and each
-constraint with `NO INHERIT`, which is described without that clause. It lists
-publications there too while the desired schema declares none, because Ptah
-compares publications only from the first one the desired schema declares.
+constraint with `NO INHERIT`, which is described without that clause.
+
+PostgreSQL also names rewrite rules, extended statistics, text search objects,
+conversions, window and internal functions, table inheritance, typed
+tables, storage options, replica identity and unlogged sequences.
+Column storage, compression and statistics settings, view column defaults
+and comments, primary key comments, custom multirange names and composite
+attribute collations appear here too. Replacing a function resets custom
+`COST` and `ROWS` settings to PostgreSQL defaults. The report names each
+affected function and setting.
+
+Ptah lists publications under `not_compared` unless the desired schema
+declares at least one publication.
 MySQL and MariaDB list events; see [Events](../../databases/mysql/#events).
 A provider that cannot list a kind reports the whole kind without a name,
 such as Spanner change streams.
@@ -100,7 +110,8 @@ engines that have it and fail when the two ratings differ:
   a routine or a policy, replaces the object where the same plan creates it
   again under the same name, and for a trigger or a policy on the same table. It
   is a warning, as `views_modified` and `triggers_modified` are, and so is a
-  `CREATE OR REPLACE`.
+  `CREATE OR REPLACE`. This includes functions and views with a definer or
+  security mode. Changing a sequence or role in place also carries a warning.
   [A drop that loses nothing](../lint-rules/#a-drop-that-loses-nothing) lists the
   kinds.
 - A drop with `CASCADE` stays destructive even when the object is created
@@ -120,6 +131,7 @@ The report also counts changes to names, settings, and parts of objects.
 | --- | --- | --- |
 | `column_charsets_converted` | destructive | MySQL and MariaDB character set conversions that can lose data. A change from `ascii` to `utf8mb3` or `utf8mb4`, or from `utf8mb3` to `utf8mb4`, preserves the bytes of every existing character. Those changes count only under `columns_modified`. |
 | `column_identities_removed` | destructive | Columns that lose an identity and take none. The server drops the identity's sequence, and an insert that leaves the column out fails. Each is one of the `columns_modified` as well. |
+| `column_protections_removed` | destructive | Columns that lose `NOT NULL` or lose or replace a MariaDB column `CHECK`. Each also counts under `columns_modified`. |
 | `column_types_narrowed` | destructive | Column modifications whose new type cannot hold every value of the old one: a shorter string, a smaller text or blob type, fewer bytes or bits, a smaller integer, decimal or float, fewer enum members, or a temporal type with a lower precision, a smaller range or fewer fields. Each is one of the `columns_modified` as well. |
 | `columns_renamed` | warning | Columns the plan renames in place. The values stay in the column, and queries using its former name may fail. |
 | `comments_changed` | safe | Comments the plan writes in place on tables, indexes, constraints and the other objects that take a comment through a statement of their own. A column's comment is counted under `columns_modified`. |

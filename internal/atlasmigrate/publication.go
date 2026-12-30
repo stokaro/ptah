@@ -679,7 +679,10 @@ func publicationCommitted(w *migrationWriterDir, journal publicationJournal) (bo
 		if err != nil {
 			return false, err
 		}
-		return bytes.Equal(contents, journal.Sum), nil
+		if bytes.Equal(contents, journal.Sum) {
+			return true, nil
+		}
+		return publicationCovered(w, journal, contents)
 	case publicationCommitModeMarker:
 		contents, err := w.parent.ReadFile(publicationCommitMarkerName(w))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1626,4 +1629,61 @@ func migrationSlug(name string) string {
 		return "migration"
 	}
 	return slug
+}
+
+// A later hash or append can replace the journal's exact commit marker.
+// Never unlink a published name in the current sum. If only part of the batch
+// is covered, retain the whole batch and journal for inspection.
+func publicationCovered(w *migrationWriterDir, journal publicationJournal, contents []byte) (bool, error) {
+	sum, err := migratesum.Parse(contents)
+	if err != nil {
+		return false, fmt.Errorf("read current atlas.sum before publication recovery: %w", err)
+	}
+	names := make(map[string]bool, len(sum.Entries))
+	for _, entry := range sum.Entries {
+		names[entry.Name] = true
+	}
+	covered := 0
+	for _, entry := range journal.Entries {
+		if !names[entry.Final] {
+			continue
+		}
+		data, err := w.dir.ReadFile(entry.Final)
+		if err != nil {
+			return false, fmt.Errorf("read published migration %q: %w", entry.Final, err)
+		}
+		if contentDigest(data) != entry.Digest {
+			return false, fmt.Errorf("published migration %q in atlas.sum differs from the publication journal", entry.Final)
+		}
+		covered++
+	}
+	if covered == 0 {
+		return false, nil
+	}
+	if covered != len(journal.Entries) {
+		return false, fmt.Errorf("atlas.sum lists only part of the interrupted migration batch. Inspect the migration directory before retrying")
+	}
+	// The checksum gate independently verifies the current chain, which may
+	// contain new names and different prefix hashes.
+	return true, nil
+}
+
+// RecoverBeforeChecksum resolves a pending batch before the CLI reads a
+// directory it will publish to. An ordinary preflight needs no lock or writes.
+func RecoverBeforeChecksum(ctx context.Context, root *pathguard.OpenedDirectory, dir string, timeout time.Duration) (resultErr error) {
+	w, err := openMigrationWriterDir(root, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, w.Close()) }()
+	if _, err = w.parent.Lstat(publicationJournalName(w)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return WithMigrationDirectoryLock(ctx, dir, timeout, func(context.Context) error { return recoverPendingPublication(w) })
 }

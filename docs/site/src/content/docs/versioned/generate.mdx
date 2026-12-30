@@ -576,22 +576,20 @@ An explicit `--db-url` conflicts with `--replay`. Without `--replay`,
 `--dev-url` and `--dir-format` are invalid. Environment variables for
 flags outside the selected mode have no effect.
 
-`generate` can compare a schema against an Atlas directory with `--replay`.
-If the schemas match, it reports that no files were generated. If the plan
-needs files, `generate` refuses to append Ptah pairs to an Atlas directory.
+With an Atlas directory, `--replay` reports a match or refuses to append Ptah pairs.
 
-`--qualifier` prefixes every object
-in the generated statements with a custom schema qualifier for single-schema
-plans on dialects with schema-qualified names.
+For single-schema plans on dialects with schema-qualified names, `--qualifier`
+prefixes every object. This includes table, column and constraint comments,
+table collations, index visibility changes and replacement indexes.
 
-Replay mode uses the same integrity boundary as shadow verification: one
-captured snapshot is checked, replayed, and retained as the publication
-precondition. This prevents a file changed after replay from being folded into
-the newly generated `ptah.sum` as if the changed bytes had
-produced the plan. Under the migration-directory lock, Ptah first recovers an
-interrupted prior publication and only then captures and authorizes the state
-that will be replayed. A recoverable journal therefore cannot leave temporary
-files that make the pre-replay integrity check fail forever.
+Transactional files use the target's lock timeout, if defined, for table
+and index drops and index builds on existing tables. The generator omits
+the statement timeout for potentially long blocking index builds.
+
+Under the directory lock, Ptah recovers interrupted publications before
+checking integrity. As in shadow verification, Ptah replays one snapshot
+and requires it to match at publication. This keeps later edits out of
+`ptah.sum` and prevents temporary files from blocking replay.
 
 ## Write a migration by hand
 

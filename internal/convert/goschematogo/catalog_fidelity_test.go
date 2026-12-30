@@ -69,9 +69,8 @@ func TestRenderRefusesDeferrableForeignKeysBeforeProducingFiles(t *testing.T) {
 
 func TestRenderRefusesIndexKeyPartsItCannotReproduce(t *testing.T) {
 	tests := []schemamodel.IndexPart{
-		{Expr: "lower(n)"},
-		{Name: "n", Prefix: "10"},
-		{Name: "n", Desc: true},
+		{Expr: "lower(n)", Prefix: "10"},
+		{},
 		{Name: "n", NullsOrder: "FIRST"},
 		{Name: "first,second"},
 		{Name: " padded"},

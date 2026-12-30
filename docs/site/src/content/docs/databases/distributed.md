@@ -95,26 +95,23 @@ anything is read, and is never inspected or planned as PostgreSQL.
   `CONCURRENTLY`. `migrations up` and `migrations repair` refuse to record a
   migration over one, and `schema apply` builds the index again. The server has
   no `REINDEX`.
-  An index is compared by its uniqueness, its keys (column or expression,
-  direction, NULLS ordering and operator class), its `INCLUDE` columns and its
-  access method, and a change rebuilds it. YugabyteDB builds `btree` and
-  `hash` as `lsm`, and `gin` as `ybgin`, so the comparison reads them as one.
-  A unique `hash` index is built as a unique `lsm` index. A unique `gin` or
-  `ybgin` index is refused before anything is rendered, as YugabyteDB refuses
-  it.
-  Its storage parameters are not compared, because YugabyteDB refuses every
-  one Ptah writes for an index.
-  YugabyteDB hashes the first key of an index that names no direction. In a SQL
-  file a key may say `ASC`, `DESC` or `HASH`, and several leading columns may
-  share one hash: `((a, b) HASH, c)`. Ptah writes the word and rebuilds an index
-  that the server split another way. A key that says
-  nothing matches what the server builds by itself: a hash, or a range in a
-  colocated table or where `yb_use_hash_splitting_by_default` is off. HCL
-  holds the word in `expr`; Go annotations and YAML cannot, and leave a live
-  index as it is.
-  `ASC` or `DESC` on the first column of a primary key is refused.
-  An ascending key with a NULLS ordering is written with `ASC`: YugabyteDB
-  ignores the ordering on a hash key.
+  Ptah rebuilds an index when its uniqueness, keys, `INCLUDE` columns or
+  access method change. Keys include the column or expression, direction,
+  NULLS ordering and operator class. YugabyteDB maps `btree` and `hash`
+  to `lsm` and `gin` to `ybgin`. Ptah recognizes these forms, allows a
+  unique `hash` index and refuses a unique `gin` or `ybgin` index.
+  Ptah skips storage parameters because YugabyteDB rejects them.
+  In SQL, specify `ASC`, `DESC`, `HASH` or a shared hash such as
+  `((a, b) HASH, c)`. A changed split rebuilds the index. Omitting the
+  direction accepts the default first key, a hash unless the table is
+  colocated or `yb_use_hash_splitting_by_default` is off. HCL uses `expr`.
+  Go and YAML preserve the live split. Ptah refuses `ASC` and `DESC` on
+  the first primary key column. It writes `ASC` with a NULLS order because
+  hash keys ignore that order.
+  With default splitting, `PRIMARY KEY ((id) HASH, b ASC)` from `ysql_dump`
+  and `PRIMARY KEY (id HASH, b)` both mean `PRIMARY KEY (id, b)`. Ptah
+  refuses other splits and multicolumn hashes on table keys. Separate indexes
+  can keep these choices.
   A column of a serial type or one declared `GENERATED ... AS IDENTITY` is
   `NOT NULL` whether or not the file says so, as the server builds it.
   YugabyteDB 2026.1 answers `syntax error at or near "VIRTUAL"`, so a

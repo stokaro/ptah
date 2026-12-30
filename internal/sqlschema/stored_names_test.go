@@ -470,3 +470,33 @@ func TestReadStoredNames_AcceptsWhatTheServerAccepts(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredNameOwnership(t *testing.T) {
+	for _, test := range []struct{ name, sql string }{
+		{"constraint rename", "CREATE TABLE t(a int,b int,CONSTRAINT k UNIQUE(a)); ALTER TABLE t RENAME CONSTRAINT k TO k2; CREATE INDEX k ON t(b);"},
+		{"index rename", "CREATE TABLE t(a int,b int,CONSTRAINT k UNIQUE(a)); ALTER INDEX k RENAME TO k2; ALTER TABLE t ADD CONSTRAINT k CHECK(a>0);"},
+		{"rename index then drop", "CREATE TABLE t(a int); CREATE INDEX i ON t(a); ALTER INDEX i RENAME TO j; DROP TABLE t; CREATE TABLE t(a int); CREATE INDEX j ON t(a);"},
+		{"drop materialized view", "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE UNIQUE INDEX mvi ON mv(a); DROP MATERIALIZED VIEW mv; CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE UNIQUE INDEX mvi ON mv(a);"},
+		{"owned sequence", "CREATE TABLE t(id int); CREATE SEQUENCE s OWNED BY t.id; DROP TABLE t; CREATE TABLE t(id int); CREATE SEQUENCE s OWNED BY t.id;"},
+		{"later owner", "CREATE TABLE t(id int); CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.id; DROP TABLE t; CREATE SEQUENCE s;"},
+		{"unrelated table", "CREATE TABLE status(id int); CREATE TABLE orders(a int, CONSTRAINT status CHECK(a>0)); ALTER TABLE orders DROP CONSTRAINT status; CREATE TABLE IF NOT EXISTS status(id int);"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := readNotices(c, platform.Postgres, test.sql)
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+func TestDropForeignKeyKeepsUnrelatedIndex(t *testing.T) {
+	c := qt.New(t)
+	db, _, err := sqlschema.Read([]byte(`CREATE TABLE p(id int PRIMARY KEY);
+ CREATE TABLE c(id int PRIMARY KEY,pid int,CONSTRAINT c_pid FOREIGN KEY(pid) REFERENCES p(id));
+ CREATE INDEX c_pid ON c(pid);
+ ALTER TABLE c DROP CONSTRAINT c_pid;
+ CREATE INDEX IF NOT EXISTS c_pid ON c(pid,id);`), platform.Postgres)
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Indexes, qt.HasLen, 1)
+	c.Assert(db.Indexes[0].Fields, qt.DeepEquals, []string{"pid"})
+}

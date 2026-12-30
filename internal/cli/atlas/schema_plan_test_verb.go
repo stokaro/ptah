@@ -197,6 +197,7 @@ func runAtlasSchemaPlanTest(cmd *cobra.Command, opts atlasSchemaPlanTestOptions)
 		defer reset(cmd.ErrOrStderr())
 	}
 	report, err := dbtest.RunSchemaTest(cmd.Context(), dbtest.SchemaOptions{Shape: planext.StatementShapeCatalog,
+		IsolateEachCase:       testdb.NeedsIsolation(len(cases)),
 		Runtime:               runtime,
 		Cases:                 cases,
 		DBURL:                 devURL,

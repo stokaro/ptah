@@ -62,6 +62,12 @@ a source checkout, run
 go build -o bin/ptah-ls ./cmd/ptah-ls
 ```
 
+The server checks the text of the open document. It reads Go comments
+and checks their placement, attribute names, required values and booleans.
+Text in raw strings and block comments is outside the annotation grammar.
+In an incomplete Go file, the server can still check individual lines.
+Use `ptah schema validate` for checks that need other files.
+
 It speaks the Language Server Protocol over stdio and takes no arguments in
 serve mode, so any LSP-capable editor can run it directly. A message body
 may contain up to 16 MiB. The server discards a larger body, reports an

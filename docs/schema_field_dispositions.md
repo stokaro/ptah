@@ -79,7 +79,7 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-614 fields are reachable from the desired schema, and each one carries
+619 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
@@ -87,7 +87,7 @@ exactly one disposition.
 | `ddl` | 487 | reaches rendered SQL on at least one target |
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
 | `planning` | 13 | read while a change set is assembled or ordered |
-| `derived` | 20 | computed from other fields rather than authored |
+| `derived` | 25 | computed from other fields rather than authored |
 | `source` | 26 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
@@ -592,6 +592,7 @@ migration nobody asked for.
 | `schemamodel.Database.NotDescribed` | `comparison` | what the description does not claim to describe; it decides what a diff may conclude about an object nobody looked at, and reaches no statement |
 | `schemamodel.Database.RLSEnabledTables` | `ddl` | — |
 | `schemamodel.Database.RLSPolicies` | `ddl` | — |
+| `schemamodel.Database.ReferenceKeys` | `derived` | snapshot of key declarations before filtering for foreign key validation |
 | `schemamodel.Database.RevokedGrants` | `ddl` | — |
 | `schemamodel.Database.Roles` | `ddl` | — |
 | `schemamodel.Database.Schemas` | `ddl` | — |
@@ -769,6 +770,10 @@ migration nobody asked for.
 | `schemamodel.RLSPolicy.ToRoles` | `comparison` | no target renders a shared row-level security policy: PostgreSQL, SQL Server and ClickHouse read theirs into their owners' models, and every other target names one and skips it; the dialect-neutral comparison of two shared declarations still compares it |
 | `schemamodel.RLSPolicy.UsingExpression` | `comparison` | no target renders a shared row-level security policy: PostgreSQL, SQL Server and ClickHouse read theirs into their owners' models, and every other target names one and skips it; the dialect-neutral comparison of two shared declarations still compares it |
 | `schemamodel.RLSPolicy.WithCheckExpression` | `comparison` | no target renders a shared row-level security policy: PostgreSQL, SQL Server and ClickHouse read theirs into their owners' models, and every other target names one and skips it; the dialect-neutral comparison of two shared declarations still compares it |
+| `schemamodel.ReferenceKeys.Constraints` | `derived` | original constraints used to recognize a referenced key hidden by a selector |
+| `schemamodel.ReferenceKeys.Fields` | `derived` | original field declarations for referenced primary and unique keys |
+| `schemamodel.ReferenceKeys.Indexes` | `derived` | original indexes used to recognize unique keys outside the selection |
+| `schemamodel.ReferenceKeys.Tables` | `derived` | original tables used to resolve the owners of referenced keys |
 | `schemamodel.Role.Comment` | `ddl` | — |
 | `schemamodel.Role.CreateDB` | `ddl` | — |
 | `schemamodel.Role.CreateRole` | `ddl` | — |

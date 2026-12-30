@@ -281,7 +281,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if err := devConn.SchemaWriter().DropAllTables(ctx); err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: drop all objects: %w", err)
 	}
-	mig, err := migrator.NewFSMigrator(devConn, opts.FS, opts.ProviderOptions...)
+	mig, err := migrator.NewFSMigrator(devConn, opts.FS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}
@@ -331,6 +331,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,
+		ReportDenies:           atlasschema.ReportRollbackUnmanagedDenies,
 		ConnectTimeout:         opts.ConnectTimeout,
 		// The dev database holds what the directory makes at TargetVersion,
 		// not the target's environment: a grant the target holds and the
@@ -354,17 +355,6 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	}
 	if err := refuseUnwritableRollback(ctx, structural, noted.Partials()); err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: %w", err)
-	}
-	// A SQL Server DENY on a role the replay does not manage stays, and the
-	// plan says so. Neither side holds what the DENY took the place of: the
-	// replay does not create the role, and the live database holds the DENY.
-	// So a DENY a migration added on such a role outlives the rollback, and
-	// without the line a plan with no statement reads as a complete one. The
-	// replay does not run the migrations above the target either, and could
-	// not run such a DENY without the role, so the line cannot single out the
-	// ones they added.
-	if structural != nil {
-		atlasschema.ReportRollbackUnmanagedDenies(opts.Diagnostics, structural.UnmanagedDenies)
 	}
 	// A narrowing back over a widening runs over the rows written since the
 	// widening, and the comparison marks each one that keeps less of a value.

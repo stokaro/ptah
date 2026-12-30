@@ -39,6 +39,9 @@ import (
 
 // Options configures a single [RunMigrationTest] invocation.
 type Options struct {
+	// IsolateEachCase gives serial cases independent databases even with
+	// an explicit DBURL. Parallel cases already run in separate databases.
+	IsolateEachCase bool
 	// Runtime selects required feature conversion and comparison services.
 	Runtime engine.SchemaRuntime
 	// Cases are the test cases to run, in order.
@@ -564,7 +567,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	// own migrations via migrate_to.
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: "MIGRATION", cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil,
+		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
 	}, nil, run)
 }
 

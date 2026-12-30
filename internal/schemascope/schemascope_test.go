@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/schemascope"
 )
 
@@ -113,6 +114,10 @@ func TestFilterGeneratedScopesTablesAndDependentObjects(t *testing.T) {
 		},
 	}, map[string]string{"pgcrypto": "auth", "citext": "billing"})
 
+	_, err := schemascope.FilterGenerated(t.Context(), selectext.None(), db, []string{"auth"})
+	c.Assert(err, qt.ErrorMatches, `(?s).*billing.invoices.*via a foreign key.*not selected.*`)
+	db.Fields[2].Foreign, db.Fields[2].ForeignKeyName = "", ""
+	db.Constraints = []schemamodel.Constraint{db.Constraints[0], db.Constraints[2]}
 	got, err := schemascope.FilterGenerated(t.Context(), selectext.None(), db, []string{"auth"})
 	c.Assert(err, qt.IsNil)
 
@@ -207,7 +212,7 @@ func TestFilterGenerated_PreservesStructuralTableIdentity(t *testing.T) {
 
 func TestFilterDatabaseScopesIntrospectedObjects(t *testing.T) {
 	c := qt.New(t)
-	foreignTable := "billing.invoices"
+	foreignTable := "invoices"
 	db := readExtensions(&catalog.Database{
 		Tables: []catalog.Table{
 			{
@@ -261,6 +266,9 @@ func TestFilterDatabaseScopesIntrospectedObjects(t *testing.T) {
 		},
 	}, map[string]string{"pg_trgm": "auth", "btree_gin": "billing"})
 
+	_, err := schemascope.FilterDatabase(t.Context(), selectext.None(), db, []string{"auth"})
+	c.Assert(err, qt.ErrorMatches, `(?s).*billing.invoices.*via a foreign key.*not selected.*`)
+	db.Constraints = []catalog.Constraint{db.Constraints[0], db.Constraints[2]}
 	got, err := schemascope.FilterDatabase(t.Context(), selectext.None(), db, []string{"auth"})
 	c.Assert(err, qt.IsNil)
 
@@ -585,8 +593,8 @@ func TestFilterGeneratedWithDefaultSchema_ChildReferences(t *testing.T) {
 	db := &schemamodel.Database{
 		Tables:           []schemamodel.Table{{Name: "t", StructName: "Base"}, {Name: "t", Schema: "other", StructName: "Other"}},
 		Indexes:          []schemamodel.Index{{Name: "ix", TableName: "t"}, {Name: "qualified", TableName: "public.t"}, {Name: "keep", TableName: "other.t"}},
-		Grants:           []schemamodel.Grant{{Role: "app", OnTable: "t"}, {Role: "app", OnTable: "other.t"}},
-		Triggers:         []schemamodel.Trigger{{Name: "x", Table: "t"}, {Name: "y", Table: "other.t"}},
+		Grants:           []schemamodel.Grant{{Role: "app", OnTable: "t", Privileges: []string{"SELECT"}}, {Role: "app", OnTable: "other.t", Privileges: []string{"SELECT"}}},
+		Triggers:         []schemamodel.Trigger{{Name: "x", Table: "t"}, {Name: "y", Table: "other.t", ForEach: "ROW"}},
 		RLSEnabledTables: []schemamodel.RLSEnabledTable{{Table: "t"}, {Table: "other.t"}},
 		Dependencies:     map[string][]string{"t": {"other.t"}, "other.t": {"t", "other.t"}},
 	}
@@ -596,5 +604,33 @@ func TestFilterGeneratedWithDefaultSchema_ChildReferences(t *testing.T) {
 	c.Assert(got.Grants, qt.DeepEquals, db.Grants[1:])
 	c.Assert(got.Triggers, qt.DeepEquals, db.Triggers[1:])
 	c.Assert(got.RLSEnabledTables, qt.DeepEquals, db.RLSEnabledTables[1:])
-	c.Assert(got.Dependencies, qt.DeepEquals, map[string][]string{"other.t": {"other.t"}})
+	c.Assert(got.Dependencies, qt.DeepEquals, map[string][]string{"other.t": {}})
+}
+
+func TestSchemaProjection_AgreesWithDirectComparison(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables:    []schemamodel.Table{{StructName: "T", Name: "t"}, {StructName: "Other", Schema: "other", Name: "t"}},
+		Sequences: []schemamodel.Sequence{{Schema: "other", Name: "seq_other"}},
+		Enums:     []schemamodel.Enum{{Name: "mood", Values: []string{"ok"}}},
+		Fields:    []schemamodel.Field{{StructName: "T", Name: "m", Type: "mood[]"}},
+		Indexes:   []schemamodel.Index{{Name: "ix", TableName: "t", Fields: []string{"m"}}},
+	}
+	for _, test := range []struct {
+		schema                    string
+		enums, indexes, sequences int
+	}{
+		{"public", 1, 1, 0},
+		{"other", 0, 0, 1},
+	} {
+		scope := atlasfilter.Scope{Selections: selectext.None(), DefaultSchema: "public", Schemas: []string{test.schema}}
+		direct, err := atlasfilter.ScopeGenerated(db, scope)
+		c.Assert(err, qt.IsNil)
+		migration, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), scope.Selections, db, scope.Schemas, scope.DefaultSchema)
+		c.Assert(err, qt.IsNil)
+		c.Assert(migration, qt.DeepEquals, direct)
+		c.Assert(migration.Enums, qt.HasLen, test.enums)
+		c.Assert(migration.Indexes, qt.HasLen, test.indexes)
+		c.Assert(migration.Sequences, qt.HasLen, test.sequences)
+	}
 }

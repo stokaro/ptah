@@ -19,6 +19,7 @@ import (
 func TestStoredQuotedNot_PresetValues(t *testing.T) {
 	want := map[string]bool{
 		"MySQLLegacy":    true,
+		"MySQL80":        true,
 		"MySQL8013":      true,
 		"MySQL8016":      true,
 		"MySQL8019":      true,
@@ -28,6 +29,9 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"MySQL84":        true,
 		"MariaDBLegacy":  true,
 		"MariaDB102":     true,
+		"MariaDB103":     true,
+		"MariaDB104":     true,
+		"MariaDB1052":    true,
 		"MariaDB1011":    true,
 		"MariaDB121":     true,
 		"Postgres12":     true,
@@ -52,6 +56,8 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"YugabyteDB25":   true,
 		"SQLite324":      true,
 		"SQLite325":      true,
+		"SQLite326":      true,
+		"SQLite331":      true,
 		"SQLite352":      true,
 		"SQLite3":        true,
 		"SQLServer2022":  true,

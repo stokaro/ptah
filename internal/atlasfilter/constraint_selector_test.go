@@ -7,8 +7,10 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/referencedkey"
 )
 
 // An exclusion names a primary key, a UNIQUE constraint and a CHECK
@@ -533,6 +535,39 @@ func TestExcludeInlineConstraint(t *testing.T) {
 			c.Assert(kept.Fields[1].OnDelete != "", qt.Equals, test.keepFK)
 			c.Assert(desired.Fields[0].Check, qt.Equals, "n > 0")
 			c.Assert(desired.Fields[1].Foreign, qt.Equals, "users(id)")
+		})
+	}
+}
+
+func TestExclude_KeyStillSupportsDeclaredReference(t *testing.T) {
+	for _, test := range []struct {
+		dialect, selector string
+		rule              capability.Capability
+		constraints       []schemamodel.Constraint
+	}{
+		{"postgres", "*[type=index]", capability.ForeignKeysRequireUniqueReference, nil},
+		{"postgres", "public.kinds.kinds_pkey", capability.ForeignKeysRequireUniqueReference, nil},
+		{"postgres", "public.kinds.code_key", capability.ForeignKeysRequireUniqueReference, []schemamodel.Constraint{{Name: "code_key", Type: "UNIQUE", StructName: "Kind", Columns: []string{"id"}}}},
+		{"mysql", "kinds.PRIMARY", capability.ForeignKeysRequireIndexedReference, nil},
+	} {
+		t.Run(test.selector, func(t *testing.T) {
+			c := qt.New(t)
+			scope := realmScope(test.selector)
+			scope.Dialect = test.dialect
+			db := &schemamodel.Database{
+				Tables: []schemamodel.Table{{Name: "kinds", StructName: "Kind"}, {Name: "child", StructName: "Child"}},
+				Fields: []schemamodel.Field{{StructName: "Kind", Name: "id", Type: "integer", Primary: len(test.constraints) == 0}, {StructName: "Kind", Name: "other", Type: "integer"}, {StructName: "Child", Name: "kind_id", Type: "integer", Foreign: "kinds(id)"}},
+			}
+			db.Constraints = test.constraints
+			selected, _, err := atlasfilter.ExcludeGeneratedScopeReport(db, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(selected.Constraints, qt.HasLen, 0)
+			c.Assert(selected.Fields[0].Primary, qt.IsFalse)
+			c.Assert(selected.Fields[2].Foreign, qt.Equals, "kinds(id)")
+			caps := capability.Of(map[capability.Capability]bool{capability.ForeignKeys: true, test.rule: true})
+			keys := referencedkey.New(*selected, selected.Fields)
+			c.Assert(keys.Check(test.dialect, caps, selected.Tables[0], []string{"id"}), qt.IsNil)
+			c.Assert(keys.Check(test.dialect, caps, selected.Tables[0], []string{"other"}), qt.IsNotNil)
 		})
 	}
 }

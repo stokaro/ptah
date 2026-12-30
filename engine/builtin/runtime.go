@@ -60,6 +60,14 @@ var bundled = sync.OnceValues(func() (*engine.Runtime, error) { return New() })
 func New(additional ...engine.Provider) (*engine.Runtime, error) {
 	// The built-in descriptors, not the process registry: a dialect another
 	// program registered has no bundled provider.
+	providers, err := bundledProviders()
+	if err != nil {
+		return nil, err
+	}
+	return assembleSchemaServices(providers, additional)
+}
+
+func bundledProviders() ([]engine.Provider, error) {
 	described := builtindialects.Descriptors()
 	providers := make([]engine.Provider, 0, len(described))
 	for _, dialect := range described {
@@ -141,7 +149,7 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(),
 	)
-	return assembleSchemaServices(providers, additional)
+	return providers, nil
 }
 
 // routineBodyReader is the owner that reads a target's routine bodies, or nil

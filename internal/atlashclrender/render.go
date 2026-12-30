@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexkey"
@@ -132,6 +133,9 @@ type Result struct {
 
 // Options configures a render.
 type Options struct {
+	// Canonical writes the explicit identity defaults and platform
+	// settings represented by a dialect-neutral schema artifact.
+	Canonical bool
 	// AtlasConstraints selects the constraint blocks Atlas reads, independently
 	// of whether the operator keeps top-level blocks Atlas refuses.
 	AtlasConstraints bool
@@ -274,6 +278,7 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 		defaultSchema:          defaultSchema,
 		inspected:              inspected,
 		omitAtlasRefusedBlocks: omitAtlasRefusedBlocks,
+		canonical:              opts.Canonical,
 		atlasConstraints:       opts.AtlasConstraints || omitAtlasRefusedBlocks,
 		carryStorageParams:     carryStorageParams,
 		owners:                 opts.HCL,
@@ -311,8 +316,9 @@ func render(db *schemamodel.Database, opts Options, defaultSchema string, inspec
 }
 
 type renderer struct {
-	db      *schemamodel.Database
-	dialect string
+	canonical bool
+	db        *schemamodel.Database
+	dialect   string
 	// defaultSchema owns every object that arrived without one. Empty means the
 	// IR is taken as written, which is what every parse-and-re-render caller
 	// wants.
@@ -1001,7 +1007,13 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 		r.rawAttr(2, "default", quote(field.Default))
 	}
 	r.reportSlotLosses("column."+field.StructName+"."+field.Name, slot)
-	r.slotAttr(2, slot, "on_update")
+	if r.canonical {
+		field.Overrides = atlashcl.ColumnOverrides(field.Overrides, map[string]string{
+			"on_update": slot.attributes["on_update"].Text, "charset": slot.attributes["charset"].Text,
+		})
+	} else {
+		r.slotAttr(2, slot, "on_update")
+	}
 	if field.GeneratedExpression != "" {
 		r.line("    as {")
 		r.stringAttr(3, "expr", field.GeneratedExpression)
@@ -1010,6 +1022,9 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 	}
 	if field.IdentityGeneration != "" || field.IdentityStart != "" || field.IdentityIncrement != "" || field.IdentityOptions != "" {
 		r.line("    identity {")
+		if r.canonical && field.IdentityGeneration == "" {
+			field.IdentityGeneration = "BY_DEFAULT"
+		}
 		r.stringAttr(3, "generated", field.IdentityGeneration)
 		r.integerAttr(3, "start", field.IdentityStart)
 		r.integerAttr(3, "increment", field.IdentityIncrement)
@@ -1024,7 +1039,9 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field) {
 	}
 	r.stringAttr(2, "check", field.Check)
 	r.stringAttr(2, "check_name", field.CheckName)
-	r.slotAttr(2, slot, "charset")
+	if !r.canonical {
+		r.slotAttr(2, slot, "charset")
+	}
 	r.stringAttr(2, "collate", field.Collate)
 	r.stringAttr(2, "comment", field.Comment)
 	r.slotOthers(2, slot, hclext.SlotColumn)
@@ -1389,7 +1406,11 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 		r.rawAttr(2, "unique", "true")
 	}
 	r.stringAttr(2, "type", index.Type)
-	r.slotAttr(2, slot, "parser")
+	if r.canonical {
+		index.Overrides = atlashcl.IndexOverrides(index.Overrides, map[string]string{"parser": slot.attributes["parser"].Text})
+	} else {
+		r.slotAttr(2, slot, "parser")
+	}
 	r.stringAttr(2, "where", index.Condition)
 	r.stringAttr(2, "comment", index.Comment)
 	r.stringAttr(2, "ops", index.Operator)

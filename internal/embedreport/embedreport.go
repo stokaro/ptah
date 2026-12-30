@@ -121,11 +121,14 @@ type Progress struct {
 
 // Status is what a run has done and what it is waiting for.
 type Status struct {
-	RunID      string   `json:"run_id"`
-	Generation string   `json:"generation"`
-	Phase      string   `json:"phase"`
-	State      string   `json:"state"`
-	Progress   Progress `json:"progress"`
+	ResolvedModel string   `json:"resolved_model,omitempty"`
+	PtahVersion   string   `json:"ptah_version,omitempty"`
+	PolicyDigest  string   `json:"policy_digest,omitempty"`
+	RunID         string   `json:"run_id"`
+	Generation    string   `json:"generation"`
+	Phase         string   `json:"phase"`
+	State         string   `json:"state"`
+	Progress      Progress `json:"progress"`
 	// SnapshotWatermark and CatchUpWatermark are where the backfill's snapshot
 	// began and how far the catch-up has read, rendered rather than raw: they
 	// are positions in a log, and a position is not content.
@@ -422,10 +425,13 @@ func ReadStatus(
 // StatusOf renders a stored run under the mode its specification declares.
 func StatusOf(run embedrun.Run, mode embedcatchup.Mode) Status {
 	status := Status{
-		RunID:      run.ID,
-		Generation: run.GenerationIdentity,
-		Phase:      string(run.Phase),
-		State:      string(run.Status),
+		ResolvedModel: run.ResolvedModel,
+		PtahVersion:   run.PtahVersion,
+		PolicyDigest:  run.PolicyDigest,
+		RunID:         run.ID,
+		Generation:    run.GenerationIdentity,
+		Phase:         string(run.Phase),
+		State:         string(run.Status),
 		Progress: Progress{
 			RowsScanned: run.Progress.RowsScanned, RowsEmbedded: run.Progress.RowsEmbedded,
 			RowsSkipped: run.Progress.RowsSkipped, RowsDeleted: run.Progress.RowsDeleted,

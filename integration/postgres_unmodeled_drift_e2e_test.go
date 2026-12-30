@@ -63,3 +63,37 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 		c.Assert(message, qt.Contains, `collation "c1"`)
 	}
 }
+
+func TestPostgreSQLDriftNamesUnmodeledAttributesE2E(t *testing.T) {
+	c := qt.New(t)
+	const table = "CREATE TABLE kept (id integer PRIMARY KEY, label text);"
+	database := historyDatabase(c, table,
+		"CREATE RULE protect AS ON DELETE TO kept DO INSTEAD NOTHING",
+		"CREATE STATISTICS distribution ON id,label FROM kept",
+		"ALTER TABLE kept SET (fillfactor=75)",
+		"ALTER TABLE kept REPLICA IDENTITY FULL",
+		"ALTER TABLE kept ALTER COLUMN label SET STORAGE EXTERNAL",
+		"ALTER TABLE kept ALTER COLUMN label SET STATISTICS 17",
+		"COMMENT ON CONSTRAINT kept_pkey ON kept IS 'key'",
+		"CREATE TEXT SEARCH CONFIGURATION cfg (COPY=pg_catalog.english)",
+		"CREATE FUNCTION expensive() RETURNS SETOF int LANGUAGE sql COST 5000 ROWS 7 AS 'SELECT 1'",
+	)
+	got := historyDrift(c, database, historySchemaFile(c, table), "--format", "json")
+	var report struct {
+		NotCompared []catalog.UnmodeledObject `json:"not_compared"`
+	}
+	c.Assert(json.Unmarshal([]byte(got.Stdout), &report), qt.IsNil, qt.Commentf("%s", got.Stderr))
+	gotNames := make(map[string]string)
+	for _, obj := range report.NotCompared {
+		gotNames[obj.Kind] = obj.Name
+	}
+	for kind, name := range map[string]string{
+		"rewrite rule": "kept.protect", "extended statistics": "distribution",
+		"storage parameter fillfactor": "kept", "replica identity": "kept",
+		"column STORAGE": "kept.label", "column STATISTICS": "kept.label",
+		"primary key comment": "kept.kept_pkey", "text search configuration": "cfg",
+		"function COST": "expensive()", "function ROWS": "expensive()",
+	} {
+		c.Assert(gotNames[kind], qt.Equals, name, qt.Commentf("%s in %v", kind, gotNames))
+	}
+}

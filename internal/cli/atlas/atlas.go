@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/banner"
 	"ptah.run/internal/cli/internal/cmdadapter"
@@ -2480,22 +2481,24 @@ func atlasSchemaFileFlag() atlasargs.Flag {
 	return flag
 }
 
-// atlasSchemaValidateVerb mirrors the native `schema validate` onto the
-// Atlas-compatible surface.
-//
-// The pinned community binary has no such verb, so it is registered
-// beside the other verbs that binary does not carry and is community-gated in
-// strict mode. There is no flag oracle for it on the community surface, so the
-// flag set is the native one, named here rather than guessed at
-// (stokaro/ptah#1711).
+// atlasSchemaValidateVerb resolves the desired files and target dialect
+// without opening the dev database. CE exposes no validation command.
 func atlasSchemaValidateVerb() atlasVerb {
+	url := atlasargs.NativeStringArray("url", "u", "Desired schema URL (repeatable)", "schema-file")
+	// PTAH_URL supplies a database connection. Validation reads local
+	// files, which already have an environment binding on --schema-file.
+	url.EnvDisabled = true
+	url.MapValue = atlasSchemaFileValue
+	dev := atlasargs.NativeString("dev-url", "", "Dev URL whose dialect validates the schema", "dialect")
+	dev.MapValue = atlasurl.DialectFromURL
 	return atlasVerb{
-		use:        "validate",
-		displayUse: "validate [flags]",
-		short:      "Report structural problems in a desired schema without a database",
-		native:     "schema validate",
-		factory:    atlasSchemaValidateNativeCommand,
-		flags: []atlasargs.Flag{
+		use:           "validate",
+		displayUse:    "validate [flags]",
+		short:         "Report structural problems in a desired schema without a database",
+		native:        "schema validate",
+		factory:       atlasSchemaValidateNativeCommand,
+		projectConfig: applyAtlasSchemaValidateProjectConfig,
+		flags: []atlasargs.Flag{url, dev,
 			atlasargs.NativeStringArray("dialect", "", "Target dialect to validate against (repeatable)", "dialect"),
 			atlasargs.NativeStringArray("root-dir", "", "Root directory to scan for Go entities (repeatable)", "root-dir"),
 			atlasSchemaFileFlag(),

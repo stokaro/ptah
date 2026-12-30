@@ -51,3 +51,21 @@ func optionAt(w, option []string) bool {
 	}
 	return true
 }
+
+// ColumnTypeModification returns the offset of the name in a ClickHouse
+// MODIFY COLUMN that supplies a type. The mutation and data-loss checks
+// must agree on property-only changes such as REMOVE DEFAULT.
+func ColumnTypeModification(clause []string) (int, bool) {
+	if !HasWordPrefix(clause, "MODIFY", "COLUMN") {
+		return 0, false
+	}
+	name := SkipIfExists(clause, 2)
+	if name+1 >= len(clause) || !IdentLike(clause[name]) {
+		return 0, false
+	}
+	switch clause[name+1] {
+	case "REMOVE", "COMMENT", "CODEC", "TTL", "DEFAULT", "ALIAS", "MATERIALIZED", "RESET", "MODIFY", "SET", "SETTINGS", "FIRST", "AFTER":
+		return 0, false
+	}
+	return name, IdentLike(clause[name+1])
+}

@@ -349,7 +349,7 @@ func bodyCode(body, language string, runs bool) (code, bool) {
 func declarations(body string, options lexer.Options) string {
 	var out strings.Builder
 	l := lexer.NewLexerWithOptions(body, options)
-	in, cut := false, false
+	in, cut, cursor := false, false, false
 	depth, start := 0, 0
 	var previous lexer.Token
 	end := func(at int) {
@@ -373,13 +373,18 @@ func declarations(body string, options lexer.Options) string {
 		case depth > 0:
 		case token.Type == lexer.TokenSemicolon:
 			end(token.Start)
-			cut, start = false, token.End
+			cut, cursor, start = false, false, token.End
 		case token.MatchIdentifierValue("BEGIN"):
 			end(token.Start)
 			in = false
+		case token.MatchIdentifierValue("CURSOR"):
+			cursor = true
+		case cursor && (token.MatchIdentifierValue("FOR") || token.MatchIdentifierValue("IS")):
+			// PostgreSQL resolves the argument types at creation and the query when the cursor opens.
+			end(token.Start)
 		case token.MatchIdentifierValue("DEFAULT"):
 			end(token.Start)
-		case token.MatchOperatorValue("=") && previous.MatchOperatorValue(":") && previous.End == token.Start:
+		case declarationAssignment(previous, token):
 			end(previous.Start)
 		case token.MatchOperatorValue("="):
 			end(token.Start)
@@ -1035,4 +1040,8 @@ func withSchemas(held, read []catalog.Schema, more []candidate, opts Options) ([
 		}
 	}
 	return out, added
+}
+
+func declarationAssignment(previous, token lexer.Token) bool {
+	return token.MatchOperatorValue("=") && previous.MatchOperatorValue(":") && previous.End == token.Start
 }

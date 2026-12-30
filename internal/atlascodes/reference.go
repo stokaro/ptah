@@ -16,7 +16,7 @@ import (
 // It is rendered into the generated lint-rules page beside the counts, so a
 // reader can see how old the comparison is rather than reading "every check"
 // and assuming it is current.
-const ReferenceReviewedOn = "2026-09-06"
+const ReferenceReviewedOn = "2026-12-30"
 
 // referenceText is the reviewed snapshot of the Atlas analyzer check
 // table: one line per check, with the marking and meaning that page carried.

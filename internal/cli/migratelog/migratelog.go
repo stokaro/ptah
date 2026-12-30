@@ -21,10 +21,12 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/envbinding"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -56,6 +58,10 @@ func NewMigrateLogCommand() *cobra.Command {
 		Short: "Show the recorded history of migration operations",
 		Long: `Show what happened to this database, newest first.
 
+The log covers up, down, repair, set and baseline. Resume operations identify
+the direction. The outcomes marked_no_sql and removed_no_sql record changes to
+the history without executing migration SQL.
+
 Each line is one attempt: when it started, which migration it was about (a
 version, or R__<identity> for a repeatable migration), which direction it ran,
 how it ended, and who the run said it was. An attempt whose process stopped
@@ -79,6 +85,7 @@ command never decides that.`,
 	flags := cmd.Flags()
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
 	flags.IntVar(&opts.limit, limitFlag, 50, "Maximum attempts to show; 0 shows every recorded attempt")
+	envbinding.BindAs(flags.Lookup(limitFlag), "log-limit")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Output the log as JSON")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -111,7 +118,7 @@ func runMigrateLog(cmd *cobra.Command, opts options) error {
 		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required")))
 	}
 	if opts.limit < 0 {
-		return cmdutil.Fail(cmd, fmt.Errorf("--%s must not be negative", limitFlag))
+		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("--%s must not be negative", limitFlag), limitFlag))
 	}
 	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
 	if err != nil {

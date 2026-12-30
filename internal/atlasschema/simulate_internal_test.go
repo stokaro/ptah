@@ -7,10 +7,12 @@ package atlasschema
 // end-to-end behavior is covered by the live schema apply verification.
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 )
 
@@ -47,7 +49,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "small_id", Type: "smallint", DefaultExpr: `nextval('users_small_id_seq'::regclass)`},
 		}}
 
-		normalizeBaselineSerialColumns(baseline, "postgres")
+		normalizeTestSerial(baseline, "postgres", "id", "big_id", "small_id")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "SERIAL")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, "")
@@ -64,7 +66,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			},
 		}
 
-		normalizeBaselineSerialColumns(baseline, "postgres")
+		normalizeTestSerial(baseline, "postgres")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('order_number_seq'::regclass)`)
@@ -76,9 +78,11 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "label", Type: "text", DefaultExpr: `nextval('labels_seq'::regclass)`},
 		}}
 
-		normalizeBaselineSerialColumns(baseline, "postgres")
+		normalizeTestSerial(baseline, "postgres", "label")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "text")
+		c.Assert(baseline.Sequences, qt.HasLen, 1)
+		c.Assert(baseline.Sequences[0].Name, qt.Equals, "labels_seq")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('labels_seq'::regclass)`)
 	})
 
@@ -88,9 +92,43 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "id", Type: "integer", DefaultExpr: `nextval('users_id_seq'::regclass)`},
 		}}
 
-		normalizeBaselineSerialColumns(baseline, "mysql")
+		normalizeTestSerial(baseline, "mysql", "id")
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('users_id_seq'::regclass)`)
 	})
+}
+
+func TestGeneratedColumnDevContainerSelection(t *testing.T) {
+	c := qt.New(t)
+	opts := ApplyOptions{DevURL: "docker://postgres/16/dev/too/many/segments", forLater: true}
+	desired := &schemamodel.Database{Fields: []schemamodel.Field{{Name: "g", GeneratedExpression: "x * 2"}}}
+	_, err := applyCompareOptions(t.Context(), opts, "postgres", desired, &catalog.Database{})
+	c.Assert(err, qt.IsNil)
+	// Invalid provisioning input exercises URL resolution without a daemon.
+	opts.forLater = false
+	_, err = applyCompareOptions(t.Context(), opts, "postgres", desired, &catalog.Database{})
+	c.Assert(err, qt.ErrorMatches, "resolve .*")
+}
+
+func TestRehearsalSequenceReadersFollowCatalogLinks(t *testing.T) {
+	c := qt.New(t)
+	db := &catalog.Database{Tables: []catalog.Table{
+		{Schema: "a", Columns: []catalog.Column{{OwnedSequence: "s"}}},
+		{Schema: "b", Columns: []catalog.Column{{OwnedSequence: "s"}, {DefaultSequenceSchema: "a", DefaultSequence: "s", ColumnDefault: new(`nextval('s'::regclass)`)}}},
+	}}
+	c.Assert(sequenceReaders(db), qt.DeepEquals, map[sequenceID]int{{"a", "s"}: 2, {"b", "s"}: 1})
+}
+
+func normalizeTestSerial(baseline *schemamodel.Database, dialect string, owned ...string) {
+	baseline.Tables = []schemamodel.Table{{Name: "users"}}
+	table := catalog.Table{Name: "users"}
+	for _, field := range baseline.Fields {
+		column := catalog.Column{Name: field.Name, DataType: field.Type, ColumnDefault: new(field.DefaultExpr)}
+		if slices.Contains(owned, field.Name) {
+			column.OwnedSequence = nextvalSequenceName(field.DefaultExpr)
+		}
+		table.Columns = append(table.Columns, column)
+	}
+	recreateOwnedSequences(baseline, &catalog.Database{Tables: []catalog.Table{table}}, dialect)
 }

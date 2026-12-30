@@ -23,6 +23,9 @@ dialects with different capability sets. Pass an explicit `--dialect mysql` or
 variant as unreviewed for the other. Differences that show up in generated
 SQL:
 
+- MySQL and MariaDB store routine `data_access`. A PostgreSQL
+  `settings` declaration on a routine is reported as skipped and
+  does not cause a replacement on the next plan.
 - Enums are inline `ENUM` column types, not standalone type objects.
   `ENUM` and `SET` lists can span lines. Whitespace between values does
   not affect comparison. A trailing space inside a value still prevents
@@ -30,6 +33,10 @@ SQL:
   string default even when the list also contains `'at_time'`.
 - MariaDB guards constraint and index drops with `IF EXISTS`; MySQL rejects
   that guard, so the `mysql` renderer strips it.
+- MySQL requires 8.0 for roles and 8.0.13 for expression defaults.
+  MariaDB requires 10.2 for expression defaults, 10.3 for sequences and
+  10.6 for `IGNORED` indexes. Older targets still accept literal defaults
+  and `CURRENT_TIMESTAMP` on temporal columns.
 - The `DROP CHECK` spelling exists only on MySQL 8.0.16+; MariaDB uses the
   generic `DROP CONSTRAINT` clause.
 - Portable foreign keys require InnoDB tables and compatible column types,
@@ -371,6 +378,9 @@ SQL:
   change the type in two migrations.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
+  A read shares each selected table's `SHOW CREATE TABLE` result with
+  the partition reader. With an unrestricted connection pool, Ptah can
+  read definitions on up to eight sessions at once.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the
   server keeps it. `ptah db read` preserves compression so replay retains the
   hint. Zero selects the engine default. Values above 65,535 on MariaDB or
@@ -719,10 +729,10 @@ SQL:
   nothing and keeps the conservative rule. `PRIMARY` is not asked about in any
   letter case: both engines answer `ERROR 1280` to a key of that name, and it
   is the name of a primary key's index, which no other key may take.
-  Only names Ptah cannot fold are asked about, so a schema whose index names are
-  all ASCII reaches no server and pays nothing. Sixty-four keys is the per-table
-  ceiling on both engines, so a larger set is asked in several statements, each
-  carrying every non-ASCII name so no pairing is missed. A refusal that is not
+  When every name is ASCII, Ptah needs no probe. Otherwise it sends one
+  spelling of each ASCII name and groups names into blocks that fit the
+  64-key limit. Every pair involving a non-ASCII name shares a probe.
+  If a probe finds a collision, smaller probes locate the pair. A refusal other than
   the duplicate-name answer -- a lost connection, or an account without
   `CREATE TEMPORARY TABLES`, which answers `ERROR 1044` -- is reported rather
   than read as an equivalence.
@@ -1029,6 +1039,11 @@ number without leading zeros in every form, so `VALUES LESS THAN (010)` and
 quoted literal keeps its bytes. The values of a `LIST` partition compare as a
 set, `COLUMNS` forms included: `VALUES IN (3, 1, 2)` compares equal to
 `VALUES IN (1, 2, 3)`. A plan writes a bound as the source declares it.
+
+When the current source omits coverage for partitioning or `KEY_BLOCK_SIZE`,
+Ptah reports an explicit request for that property as undecided. For example,
+an HCL file cannot tell Ptah whether an existing table is partitioned.
+A desired source with no claim about the property keeps the current value.
 
 A plan changes the partitions of a table that exists in place:
 

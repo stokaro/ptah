@@ -215,7 +215,10 @@ A binary column is written as a hexadecimal literal in the engine's own
 spelling: `'\x5cff41'::bytea` on PostgreSQL and CockroachDB,
 `X'5cff41'` on MySQL, MariaDB and SQLite, and `0x5cff41` on SQL Server. A fresh
 database receives the bytes the history wrote, including bytes that are not
-valid text.
+valid text. On MySQL and MariaDB this includes a spatial value's SRID
+and geometry. Ptah writes `BIT` as an unsigned integer. On SQL Server
+it writes a `uniqueidentifier` as a lowercase GUID. Declared rows use
+the same forms for comparison.
 
 On YDB the provider writes every value in its column's type as the replayed
 table has it, `Decimal('1.5', 22, 9)` or `Timestamp('2026-01-02T03:04:05Z')`, because YQL

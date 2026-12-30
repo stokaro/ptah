@@ -106,3 +106,36 @@ func TestParse_AProcedureCarriesTheClausesAFunctionDoes_FailurePath(t *testing.T
 		})
 	}
 }
+
+func TestProcedureAtomicHeader(t *testing.T) {
+	for _, query := range []string{
+		"UPDATE t SET a=CASE WHEN b>0 THEN 1 ELSE 2 END;",
+		"UPDATE t SET language=l;",
+		`INSERT INTO t(id) SELECT s."Id" FROM (SELECT 1 AS "Id") s;`,
+	} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			body := "BEGIN ATOMIC " + query + " END"
+			statements, err := parser.NewParser("CREATE PROCEDURE p() LANGUAGE sql "+body+";", parser.WithDialect("postgres")).Parse()
+			c.Assert(err, qt.IsNil)
+			routine := procedureOf(c, statements)
+			c.Assert(routine.Language, qt.Equals, "sql")
+			c.Assert(routine.Body.SQL, qt.Equals, body)
+		})
+	}
+}
+func TestPostgresRoutineQuotedLanguage(t *testing.T) {
+	for _, lang := range []string{"'plpgsql'", `"plpgsql"`} {
+		t.Run(lang, func(t *testing.T) {
+			c := qt.New(t)
+			p, err := parser.NewParser("CREATE PROCEDURE p() LANGUAGE "+lang+` SET "TimeZone" TO 'UTC' AS $$ BEGIN NULL; END $$;`, parser.WithDialect("postgres")).Parse()
+			c.Assert(err, qt.IsNil)
+			routine := procedureOf(c, p)
+			c.Assert(routine.Language, qt.Equals, "plpgsql")
+			c.Assert(routine.Settings, qt.HasLen, 1)
+			f, err := parser.NewParser("CREATE FUNCTION f() RETURNS void LANGUAGE "+lang+" AS $$ BEGIN NULL; END $$;", parser.WithDialect("postgres")).Parse()
+			c.Assert(err, qt.IsNil)
+			c.Assert(f.Statements[0].(*ast.CreateFunctionNode).Language, qt.Equals, "plpgsql")
+		})
+	}
+}

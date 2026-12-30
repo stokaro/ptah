@@ -13,8 +13,10 @@ import (
 // with the drift category the change is counted under. On PostgreSQL a view's
 // grants go with the drop, which narrows access, a warning as well.
 var replaceableKinds = map[string]string{
-	"VIEW":    "views_modified",
-	"TRIGGER": "triggers_modified",
+	"VIEW":      "views_modified",
+	"FUNCTION":  "functions_modified",
+	"PROCEDURE": "functions_modified",
+	"TRIGGER":   "triggers_modified",
 }
 
 // planDrops are the verdicts on the drops of one statement of a plan that the
@@ -158,13 +160,11 @@ func replacesInPlace(words []string) string {
 	if !lintkit.HasWordPrefix(words, "CREATE", "OR", "REPLACE") && !lintkit.HasWordPrefix(words, "CREATE", "OR", "ALTER") {
 		return ""
 	}
-	if len(words) < 4 {
+	_, kind := lintkit.CreatedObjectKind(words)
+	if _, replaceable := replaceableKinds[kind]; !replaceable {
 		return ""
 	}
-	if _, replaceable := replaceableKinds[words[3]]; !replaceable {
-		return ""
-	}
-	return words[3]
+	return kind
 }
 
 // inPlaceReplacementReason is why a CREATE OR REPLACE of kind is a change.
@@ -174,6 +174,8 @@ func inPlaceReplacementReason(kind string) string {
 
 // inPlaceReplacementReasons say what a replacement in place changes, per kind.
 var inPlaceReplacementReasons = map[string]string{
-	"VIEW":    "CREATE OR REPLACE VIEW changes the view in place, and what every query that reads it gets",
-	"TRIGGER": "CREATE OR REPLACE TRIGGER changes the trigger in place, and what every write to its table does",
+	"FUNCTION":  "replacing a function changes what its callers execute",
+	"PROCEDURE": "replacing a procedure changes what its callers execute",
+	"VIEW":      "CREATE OR REPLACE VIEW changes the view in place, and what every query that reads it gets",
+	"TRIGGER":   "CREATE OR REPLACE TRIGGER changes the trigger in place, and what every write to its table does",
 }

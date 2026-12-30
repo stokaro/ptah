@@ -48,6 +48,9 @@ func registerSQLiteServices(provider *engine.Provider) {
 		Target: target, OwnerKinds: []objectidentity.Kind{objectidentity.KindTable},
 		Kinds: tables, ChangeKinds: []schemaext.Kind{sqlitetable.ChangeKind}, Service: sqlitetable.CompareService{},
 	})
+	provider.Reversals = append(provider.Reversals, engine.Reversal{
+		Target: target, Kinds: []schemaext.Kind{sqlitetable.ChangeKind}, Service: sqlitetable.ReversalService{},
+	})
 	provider.Planning = append(provider.Planning, engine.Planning{Target: target, ParentKinds: tables, Service: sqlitetable.PlanService{}})
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		provider.Reporting = append(provider.Reporting, engine.Reporting{

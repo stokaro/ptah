@@ -128,7 +128,8 @@ func TestCheckpointOfAnUnnamedUnique_HappyPathE2E(t *testing.T) {
 // TestMigrationOfAnUnnamedConstraint_HappyPathE2E generates the migration
 // between a table with an unnamed constraint and one without it, applies it
 // and rolls it back. SQLite changes a constraint by a rebuild of the table,
-// so the rollback needs no name, and it keeps the rows.
+// so the rollback needs no name, and it keeps the rows. A change to
+// STRICT or WITHOUT ROWID needs the same rebuild in both directions.
 func TestMigrationOfAnUnnamedConstraint_HappyPathE2E(t *testing.T) {
 	const table = "CREATE TABLE t (id INTEGER PRIMARY KEY, a INT, b INT"
 	tests := []struct {
@@ -139,6 +140,10 @@ func TestMigrationOfAnUnnamedConstraint_HappyPathE2E(t *testing.T) {
 		{name: "two keys are added", from: table + ");", to: table + ", UNIQUE (a, b), UNIQUE (b, a));"},
 		{name: "a key is removed", from: table + ", UNIQUE (a, b));", to: table + ");"},
 		{name: "a key is replaced", from: table + ", UNIQUE (a, b));", to: table + ", UNIQUE (b, a));"},
+		{name: "strict added", from: table + ");", to: table + ") STRICT;"},
+		{name: "strict removed", from: table + ") STRICT;", to: table + ");"},
+		{name: "without rowid added", from: table + ");", to: table + ") WITHOUT ROWID;"},
+		{name: "without rowid removed", from: table + ") WITHOUT ROWID;", to: table + ");"},
 		{name: "a key comes with a column", from: table + ");", to: table + ", c TEXT, UNIQUE (a, b));"},
 	}
 	for _, test := range tests {

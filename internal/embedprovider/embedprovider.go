@@ -55,6 +55,9 @@ type Usage struct {
 // Result is one provider answer: the vectors, in the order of the inputs, and
 // what the provider said about the request.
 type Result struct {
+	// ResolvedModel names the model the provider reports for this batch.
+	// An empty string means the endpoint supplied no model.
+	ResolvedModel string
 	// A probe needs the vector width and batch size even when a component
 	// was null. Keep the decoding failure until shape validation.
 	shapeErr error

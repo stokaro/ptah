@@ -1,6 +1,8 @@
 package builtindialects
 
-import "ptah.run/core/platform/descriptor"
+import (
+	"ptah.run/core/platform/descriptor"
+)
 
 // The statements each engine's server takes, as the shared parser reads them, beside
 // the DDL it reads on every engine. Each form and each DROP clause is what the release
@@ -174,7 +176,8 @@ func mariaDBStatementForms() descriptor.StatementForms {
 // VIEW removes one.
 func clickHouseStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
-		RenameTable: true,
+		MultiWordPrivileges: clickHouseMultiWordPrivileges(),
+		RenameTable:         true,
 		Drops: []descriptor.Drop{
 			{Kind: descriptor.DropKindTable, Sync: true},
 			{Kind: descriptor.DropKindView, IfExists: true, List: true, Sync: true},

@@ -87,6 +87,12 @@ sources query those catalog-only kinds in the same schema scope. A dependent
 Pro-only object such as a trigger cannot disappear with a table merely because
 the cleanup plan does not print it as a separate line.
 
+On PostgreSQL, `schema clean` cleans only the connected schema, even when
+the URL omits `search_path`. Ptah uses `public` in that case and lists the
+other user schemas it keeps. The Atlas community source selects the whole
+database for an unbound URL. Inspect the dry run for each schema you intend
+to clean.
+
 Cleanup validation uses the writer's schema scope: a global
 extension installed in another PostgreSQL schema does not block cleaning the
 selected schema. A sequence backing a `SERIAL` or identity column is likewise

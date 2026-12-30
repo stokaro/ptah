@@ -6,6 +6,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -21,6 +23,7 @@ const (
 )
 
 type schemaStatsOptions struct {
+	selection      *atlasschema.InspectOptions
 	connectTimeout string
 	dbURL          string
 	schemas        string
@@ -47,7 +50,13 @@ func NewSchemaStatsCommand() *cobra.Command {
 // and that zero means "Ptah sees none here" -- the same thing an empty
 // collection means everywhere else in this tool.
 func newSchemaStatsCommand() *cobra.Command {
-	opts := schemaStatsOptions{}
+	return NewSchemaStatsCommandWithSelection(nil)
+}
+
+// NewSchemaStatsCommandWithSelection applies inspection selectors before
+// counting the live objects. The adapter resolves flag and project precedence.
+func NewSchemaStatsCommandWithSelection(selection *atlasschema.InspectOptions) *cobra.Command {
+	opts := schemaStatsOptions{selection: selection}
 	cmd := &cobra.Command{
 		Use:   "stats",
 		Short: "Count the objects in a live schema and emit them as OpenMetrics",
@@ -107,7 +116,11 @@ func runSchemaStats(cmd *cobra.Command, opts schemaStatsOptions) error {
 	}
 	defer func() { _ = conn.Close() }()
 
-	live, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(cmd.Context()), conn, schemas)
+	ctx := readscope.Report(cmd.Context())
+	if sel := opts.selection; sel != nil {
+		ctx = atlasfilter.ReadScope(ctx, runtime.Selections(), sel.Exclude, sel.Include)
+	}
+	live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, schemas)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read schema: %w", err))
 	}
@@ -115,6 +128,15 @@ func runSchemaStats(cmd *cobra.Command, opts schemaStatsOptions) error {
 	// view the read holds no definition of is noted rather than refused: the
 	// server answers its definition to no grant when it is encrypted, and the
 	// verb takes no selection to leave it out with.
+	if sel := opts.selection; sel != nil {
+		options := *sel
+		options.Runtime = runtime
+		options.Diagnostics = cmd.ErrOrStderr()
+		live, err = atlasschema.SelectInspectSchema(ctx, live, conn.Info(), options)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+	}
 	live = unreadviews.ReportedWith(cmd.ErrOrStderr(), live, "which the counts below leave out")
 	schema, err := dbschematogo.ConvertDBSchemaToGoSchema(cmd.Context(), live, conn.Info().Dialect, runtime)
 	if err != nil {

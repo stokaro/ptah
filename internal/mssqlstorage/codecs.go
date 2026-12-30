@@ -247,3 +247,11 @@ func changeCodec() schemaext.Codec {
 		Clone:    (*Change).Copy,
 	}.Codec()
 }
+
+// RemovesState reports a drop of a storage object. Changes to a declared
+// filegroup still reconcile its files.
+func (v *Change) RemovesState() bool {
+	return v != nil && (v.FilegroupBefore != nil && v.FilegroupAfter == nil ||
+		v.FunctionBefore != nil && v.FunctionAfter == nil ||
+		v.SchemeBefore != nil && v.SchemeAfter == nil)
+}

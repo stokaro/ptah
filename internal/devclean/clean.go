@@ -127,7 +127,8 @@ func DatabaseRealm(ctx context.Context, conn *dbschema.DatabaseConnection) error
 //
 // The zero Baseline keeps nothing, which is [DatabaseRealm].
 type Baseline struct {
-	extensions []string
+	extensions         []string
+	extensionsRecorded bool
 	// schemas are the schemas outside the one the URL pinned; see above.
 	schemas []string
 	// schemasRecorded reports that the claim listed the schemas outside the
@@ -327,6 +328,7 @@ func Claim(ctx context.Context, conn *dbschema.DatabaseConnection) (Baseline, er
 			return Baseline{}, fmt.Errorf("capture dev database baseline: %w", err)
 		}
 		baseline.extensions = extensions
+		baseline.extensionsRecorded = true
 	}
 	if reader, ok := writer.(defaultPrivilegeReader); ok {
 		defaults, err := reader.DefaultPrivilegeBaseline(ctx, migrateclean.KeptDefaultPrivileges(conn))
@@ -654,14 +656,15 @@ func (b Baseline) dropAddedRoles(ctx context.Context, writer catalog.SchemaWrite
 // kept is the baseline as a writer's reset reads it.
 func (b Baseline) kept() dbreset.Kept {
 	return dbreset.Kept{
-		Extensions:        b.extensions,
-		Schemas:           b.schemas,
-		DefaultPrivileges: b.defaultPrivileges,
-		Artifacts:         b.artifacts,
-		ArtifactsRecorded: b.artifactsRecorded,
-		Server:            b.server,
-		StartingPoint:     b.startingPoint,
-		SchemaStates:      b.schemaStates,
+		Extensions:         b.extensions,
+		ExtensionsRecorded: b.extensionsRecorded,
+		Schemas:            b.schemas,
+		DefaultPrivileges:  b.defaultPrivileges,
+		Artifacts:          b.artifacts,
+		ArtifactsRecorded:  b.artifactsRecorded,
+		Server:             b.server,
+		StartingPoint:      b.startingPoint,
+		SchemaStates:       b.schemaStates,
 
 		DatabaseRoles:         b.databaseRoles,
 		DatabaseRolesRecorded: b.databaseRolesRecorded,

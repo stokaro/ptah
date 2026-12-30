@@ -24,6 +24,9 @@ type Services struct {
 	Languages []string
 	// Label names the language in a message, such as "PL/pgSQL".
 	Label string
+	// GuardedCreate returns a single schema or type declaration for a
+	// recognized guard, or nil when the block has a different shape.
+	GuardedCreate func(Request) ast.Node
 	// Roles reads the roles a DO block declares.
 	Roles Reader
 }

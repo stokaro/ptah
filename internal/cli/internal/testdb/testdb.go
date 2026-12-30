@@ -33,3 +33,10 @@ func Claim(ctx context.Context, dbURL string) (func(diag io.Writer), error) {
 		}
 	}, nil
 }
+
+// NeedsIsolation reports whether cases could see another case's changes.
+// A single case can use the empty database reserved by Claim. This keeps
+// self.dev_url equal to the selected URL and avoids creating another database.
+func NeedsIsolation(caseCount int) bool {
+	return caseCount > 1
+}

@@ -256,7 +256,11 @@ compatibility retains the `MF104` warning.
 For `correctness/index-on-undeclared-column`, SQL lint resolves the table
 name with the dialect's quoting and default schema rules. A partition or
 `CREATE TABLE AS SELECT` without a complete declared column list cannot
-establish that a column is missing.
+establish that a column is missing. The file contributes the columns
+declared up to each index, including additions, drops and renames.
+An unreadable `ALTER TABLE` makes that table's columns unknown.
+`design/no-primary-key` counts keys added later in the file, as in a
+PostgreSQL dump.
 
 The immutable routine check distinguishes calls such as `now()` from
 a field named `now` or a cast to `uuid`. SQL keywords such as `CURRENT_DATE`
@@ -635,7 +639,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `locking` | 17 | the statement holds a lock that blocks reads or writes while it runs |
 | `naming` | 10 | a name breaks the configured convention, or is longer than the server keeps |
 | `online` | 2 | online mode, which the user selects, could not prove the statement runs without a lock that blocks reads or writes; its rules fire only in that mode, so `--disable locking` leaves them on |
-| `rewrite` | 25 | the statement rewrites or copies every row of the table; an info rule here reports that the rewrite was checked for and is absent |
+| `rewrite` | 28 | the statement rewrites or copies every row of the table; an info rule here reports that the rewrite was checked for and is absent |
 | `rollout` | 4 | the change breaks a client or a consumer deployed against the current schema |
 | `security` | 8 | the statement weakens access control, writes a secret or an unquoted value into SQL, or installs an extension a published advisory affects |
 | `side-effect` | 16 | the statement resets, ignores or leaves behind something its text does not show; silenced, a migration can succeed and leave the database different from what it says |
@@ -644,7 +648,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-136 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+139 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/drop-column`, `rollout/drop-table`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -701,6 +705,18 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `security/disable-row-level-security` | DISABLE ROW LEVEL SECURITY removes an access-control protection | both | — |
 | `security/dynamic-sql-from-value` | a routine builds and runs a statement from a value it does not quote | both | `SA101` |
 | `security/no-force-row-level-security` | NO FORCE ROW LEVEL SECURITY exempts the table owner from every policy on the table | both | — |
+
+</div>
+
+### clickhouse
+
+<div class="ptah-wide-table">
+
+| Rule | Meaning | Surface | Atlas check |
+| --- | --- | --- | --- |
+| `rewrite/exchange-tables` | a ClickHouse rebuild copies every row and drops writes made after the copy starts when the old table is dropped | both | `CH302` |
+| `rewrite/materialize-parts` | materializing a ClickHouse index or projection builds it over existing parts | both | `CH303` |
+| `rewrite/mutate-column` | changing a ClickHouse column type or nullability rewrites the column in every existing part | both | `CH301` |
 
 </div>
 
@@ -1024,7 +1040,7 @@ A YDB run reads migrations as YQL. Every rule with no dialect restriction runs t
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 103 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 106 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 
@@ -1091,6 +1107,9 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 | `locking/partitioned-index` | `PG108` | postgres |
 | `locking/add-exclusion-constraint` | `PG109` | postgres |
 | `design/column-alignment` | `PG110` | postgres |
+| `rewrite/mutate-column` | `CH301` | clickhouse |
+| `rewrite/exchange-tables` | `CH302` | clickhouse |
+| `rewrite/materialize-parts` | `CH303` | clickhouse |
 | `rewrite/alter-column-type` | `PG301` | postgres |
 | `rewrite/volatile-default` | `PG302` | postgres |
 | `locking/set-not-null` | `PG303` | postgres, cockroachdb, yugabytedb |
@@ -1109,7 +1128,7 @@ Ptah rules have no numeric code. The compatibility layer maps each rule that rep
 
 ## Atlas analyzer checks
 
-Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-09-06), and what Ptah does about it: 73 covered, 2 partial, 0 not implemented, 2 waived, of 77. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101`, `BC102`, `BC103` and `BC104`, whose Ptah rule the compatibility surface does not report.
+Every check code in the reviewed snapshot of the [Atlas analyzer documentation](https://atlasgo.io/lint/analyzers) (`internal/atlascodes/reference.txt`, reviewed 2026-12-30), and what Ptah does about it: 76 covered, 2 partial, 2 not implemented, 2 waived, of 82. That page presents its table as highlights rather than an inventory -- it says Atlas "runs and reports dozens of additional checks" beyond them -- so a complete row here is completeness against the snapshot, not full behavioral parity with the analyzer. A code Atlas marks as an Atlas Pro feature is marked here too, and the ones Ptah implements are reported through both surfaces except `BC101`, `BC102`, `BC103` and `BC104`, whose Ptah rule the compatibility surface does not report.
 
 <div class="ptah-wide-table">
 
@@ -1181,6 +1200,11 @@ Every check code in the reviewed snapshot of the [Atlas analyzer documentation](
 | `CD101` (Pro) | a foreign-key constraint was dropped | `integrity/drop-foreign-key`, `integrity/drop-untyped-constraint`<br>covered — a DROP CONSTRAINT is typed from the dev database; one it cannot type keeps the untyped rule's name |
 | `CD102` (Pro) | a check constraint was dropped | `integrity/drop-check`<br>covered |
 | `CD103` (Pro) | a primary-key constraint was dropped | `integrity/drop-primary-key`<br>covered |
+| `CH301` (Pro) | a column type or nullability change rewrites existing parts | `rewrite/mutate-column`, `data-dependent/alter-column-type` (under its own name)<br>covered |
+| `CH302` (Pro) | rebuilding through EXCHANGE TABLES can lose concurrent writes | `rewrite/exchange-tables`<br>covered |
+| `CH303` (Pro) | materializing an index or projection builds it over existing parts | `rewrite/materialize-parts`<br>covered |
+| `PG115` (Pro) | a lock-safe materialized view swap runs outside a transaction | —<br>not implemented — Ptah does not recognize this swap as a unit |
+| `TX102` (Pro) | a statement carries a file-level transaction directive | —<br>not implemented — Ptah does not lint placement of the atlas:txmode directive |
 | `TX101` (Pro) | statements cannot run in a single transaction | `transaction/mixed-statements`<br>covered |
 | `TX201` (Pro) | a nested transaction was detected | `transaction/explicit-transaction`<br>covered — reported on every engine the migrator applies, because the migrator refuses the file; a golang-migrate file on PostgreSQL, up or down, is read as the migrator runs its own transactions |
 | `NM101` | a schema name violates the naming convention | `naming/schema-name`<br>covered — needs a configured naming convention |

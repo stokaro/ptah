@@ -406,3 +406,43 @@ func TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema(t *testing.T)
 		})
 	}
 }
+
+func TestRenderIndexAnnotations(t *testing.T) {
+	for _, tc := range []struct{ dialect, keys, expect string }{
+		{"postgres", "lower(email),email DESC", "lower(email)"},
+		{"sqlite", "coalesce(email, 'x,y') DESC", "coalesce(email, 'x,y')"},
+		{"mysql", "email(10) DESC", "`email` (10) DESC"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			cmd := generate.NewGenerateCommand()
+			cmd.SetArgs([]string{"--root-dir", annotationIndexDir(c, t.TempDir(), tc.keys), "--dialect", tc.dialect})
+			stdout, _, err := executeGenerate(c, cmd)
+			c.Assert(err, qt.IsNil)
+			c.Assert(stdout, qt.Contains, tc.expect)
+		})
+	}
+}
+func TestRenderRejectsUndeclaredIndexColumn(t *testing.T) {
+	c := qt.New(t)
+	cmd := generate.NewGenerateCommand()
+	cmd.SetArgs([]string{"--root-dir", annotationIndexDir(c, t.TempDir(), "missing"), "--dialect", "postgres"})
+	stdout, _, err := executeGenerate(c, cmd)
+	c.Assert(err, qt.ErrorMatches, "(?s).*missing.*does not declare.*")
+	c.Assert(stdout, qt.Equals, "")
+}
+func annotationIndexDir(c *qt.C, dir, keys string) string {
+	src := `package models
+//ptah:schema:table name="users"
+type User struct {
+ //ptah:schema:field name="id" type="INTEGER" primary
+ ID int
+ //ptah:schema:field name="email" type="TEXT"
+ Email string
+ //ptah:schema:index name="by_email" fields="` + keys + `"
+ _ int
+}
+`
+	c.Assert(os.WriteFile(filepath.Join(dir, "models.go"), []byte(src), 0o600), qt.IsNil)
+	return dir
+}

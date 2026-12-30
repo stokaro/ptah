@@ -35,7 +35,7 @@ func (s Service) BindScanned(databaseType string, value any) (any, error) {
 		return binary.BigEndian.Uint64(whole[:]), nil
 	case name == "UNSIGNED BIGINT":
 		return strconv.ParseUint(string(raw), 10, 64)
-	case name == "GEOMETRY", name == "VECTOR", s.HoldsBytes(name):
+	case s.HoldsBytes(name):
 		return raw, nil
 	default:
 		return string(raw), nil
@@ -51,4 +51,25 @@ func (Service) BindText(databaseType string, value any) any {
 		return value
 	}
 	return connector.ScalarText(value)
+}
+
+// HoldsBytes keeps a geometry's SRID and shape together. The driver
+// reports GEOMETRY for every spatial subtype.
+func (s Service) HoldsBytes(databaseType string) bool {
+	name, _, _ := strings.Cut(strings.ToUpper(databaseType), "(")
+	switch name {
+	case "GEOMETRY", "POINT", "LINESTRING", "POLYGON", "MULTIPOINT", "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION", "VECTOR":
+		return true
+	default:
+		return s.Base.HoldsBytes(databaseType)
+	}
+}
+
+// RowValue reads bits as the same unsigned integer a bound key uses.
+func (s Service) RowValue(databaseType string, scanned any) (any, error) {
+	name, _, _ := strings.Cut(databaseType, "(")
+	if strings.EqualFold(name, "BIT") {
+		return s.BindScanned(name, scanned)
+	}
+	return scanned, nil
 }

@@ -241,3 +241,24 @@ func TestReadWith_DropPartitionTree_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyIndexLifetime(t *testing.T) {
+	const tables = `CREATE TABLE m(id int) PARTITION BY RANGE(id);
+ CREATE TABLE m1 PARTITION OF m FOR VALUES FROM(0) TO(10);
+ CREATE INDEX i ON ONLY m(id);`
+	for _, tc := range []struct {
+		name, sql string
+		indexes   int
+	}{
+		{"dropped", "DROP INDEX i;", 0},
+		{"renamed", "CREATE INDEX i1 ON m1(id); ALTER INDEX i RENAME TO j; ALTER INDEX j ATTACH PARTITION i1;", 1},
+		{"already attached", "CREATE INDEX i1 ON m1(id); ALTER INDEX i ATTACH PARTITION i1; ALTER INDEX i RENAME TO j;", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := readWithBuiltinOwners(c, tables+tc.sql, "postgres")
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Indexes, qt.HasLen, tc.indexes)
+		})
+	}
+}

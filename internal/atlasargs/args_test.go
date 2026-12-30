@@ -367,7 +367,7 @@ func TestMap_HappyPathExplicitUintFlagWinsOverEnvFlag(t *testing.T) {
 
 func TestMap_HappyPathFalseBoolEnvDoesNotEnableFlag(t *testing.T) {
 	c := qt.New(t)
-	t.Setenv("PTAH_PLAN", "false")
+	t.Setenv("PTAH_ROLLBACK_PLAN", "false")
 
 	got, err := atlasargs.Map("migrate", "down", migrateDownFlags(), nil)
 
@@ -594,5 +594,30 @@ func migrateHashFlags() []atlasargs.Flag {
 	return []atlasargs.Flag{
 		atlasargs.NativeLocalDir("dir", "", "Migration directory", "dir"),
 		atlasargs.NativeStringDefault("dir-format", "", "Migration directory format", "dir-format", "atlas"),
+	}
+}
+
+func TestBooleanEnvironmentKeys(t *testing.T) {
+	for _, test := range []struct {
+		verb, flag, other, value, bound string
+	}{
+		{"ls", "latest", "PTAH_LATEST", "1", "PTAH_LS_LATEST"},
+		{"down", "plan", "PTAH_PLAN", "./plan.json", "PTAH_ROLLBACK_PLAN"},
+	} {
+		t.Run(test.verb, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(test.other, test.value)
+			flags := []atlasargs.Flag{atlasargs.Bool(test.flag, "", "")}
+			args, err := atlasargs.Map("migrate", test.verb, flags, nil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(args, qt.HasLen, 0)
+			t.Setenv(test.bound, "true")
+			args, err = atlasargs.Map("migrate", test.verb, flags, nil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(args, qt.DeepEquals, []string{"--" + test.flag + "=true"})
+			t.Setenv(test.bound, "invalid")
+			_, err = atlasargs.Map("migrate", test.verb, flags, []string{"--" + test.flag})
+			c.Assert(err, qt.ErrorMatches, ".*"+test.bound+".*")
+		})
 	}
 }

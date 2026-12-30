@@ -55,6 +55,10 @@ const (
 	MigrationLogFailed MigrationLogState = "failed"
 	// MigrationLogRolledBack is a rollback that completed.
 	MigrationLogRolledBack MigrationLogState = "rolled_back"
+	// MigrationLogMarked records an operator marking a version applied without running migration SQL.
+	MigrationLogMarked MigrationLogState = "marked_no_sql"
+	// MigrationLogRemoved records a history deletion without running migration SQL.
+	MigrationLogRemoved MigrationLogState = "removed_no_sql"
 )
 
 // ActorSource says where an actor's name came from.
@@ -86,7 +90,7 @@ type MigrationLogEntry struct {
 	// than by the database, so the ordering needs no per-dialect identity
 	// column and survives a table copied between engines.
 	Seq int64
-	// Operation is the verb that wrote the entry: `up` or `down`.
+	// Operation identifies up, down, resume_up, resume_down, repair, set or baseline.
 	Operation string
 	// Version is the migration the entry is about. It is zero for an entry
 	// about a repeatable migration.
@@ -181,7 +185,7 @@ type MigrationLogReport struct {
 // It says nothing about the migration: a migration whose entries are lost ran
 // as far as the revision table says it ran.
 type MigrationLogLoss struct {
-	// Operation is the verb the entry belongs to: `up` or `down`.
+	// Operation identifies the command or resume direction that wrote the entry.
 	Operation string `json:"operation"`
 	// Version is the version of the migration the entry is about.
 	Version int64 `json:"version"`
@@ -1049,4 +1053,55 @@ func (m *Migrator) LogDerivedRollback(ctx context.Context, targetVersion int64) 
 			m.logMigrationEvent(ctx, "down", migration, state, failure)
 		}
 	}
+}
+
+// Only committed history changes belong in the log. Record a pair at the
+// point the change is confirmed so readers can distinguish a metadata edit
+// from a migration whose start event was lost.
+func (m *Migrator) logMetadataChange(ctx context.Context, operation string, subject migrationLogSubject, outcome MigrationLogState) {
+	m.logEvent(ctx, operation, subject, MigrationLogStarted, nil)
+	m.logEvent(ctx, operation, subject, outcome, nil)
+}
+
+func (m *Migrator) logRevisionSet(ctx context.Context, result AtlasRevisionSetResult) {
+	for _, change := range result.Set {
+		subject := migrationLogSubject{version: change.Version, versionKey: change.RevisionVersion}
+		m.logMetadataChange(ctx, "set", subject, MigrationLogMarked)
+	}
+	for _, change := range result.Removed {
+		subject := migrationLogSubject{version: change.Version, versionKey: change.RevisionVersion}
+		m.logMetadataChange(ctx, "set", subject, MigrationLogRemoved)
+	}
+}
+
+func (m *Migrator) logBaseline(ctx context.Context, migrations []*Migration) {
+	for _, migration := range migrations {
+		m.logMetadataChange(ctx, "baseline", versionedLogSubject(migration), MigrationLogMarked)
+	}
+}
+
+func (m *Migrator) logRepair(ctx context.Context, migration *Migration, revision *MigrationRevision, opts RepairMigrationOptions, run func() error) error {
+	down := repairMigrationDirection(revision) == MigrationDirectionDown
+	if opts.ResumeFrom <= 0 {
+		if err := run(); err != nil {
+			return err
+		}
+		outcome := MigrationLogMarked
+		if down && revision.Applied == revision.Total {
+			outcome = MigrationLogRemoved
+		}
+		m.logMetadataChange(ctx, "repair", versionedLogSubject(migration), outcome)
+		return nil
+	}
+	operation, success := "resume_up", MigrationLogApplied
+	if down {
+		operation, success = "resume_down", MigrationLogRolledBack
+	}
+	m.logMigrationEvent(ctx, operation, migration, MigrationLogStarted, nil)
+	err := run()
+	if err != nil {
+		success = MigrationLogFailed
+	}
+	m.logMigrationEvent(ctx, operation, migration, success, err)
+	return err
 }

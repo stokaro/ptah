@@ -603,6 +603,7 @@ func compatDevURLVerbsWithoutOracleRow() []string {
 		"schema plan test",
 		"schema plan validate",
 		"schema test",
+		"schema validate", // CE has no validator.
 	}
 }
 

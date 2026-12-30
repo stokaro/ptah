@@ -5,7 +5,9 @@ import (
 	"github.com/spf13/pflag"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/lintext"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/migration/migrator"
 )
 
 // RegisterRunnerFlag registers --runner, the tool the migration directory is
@@ -30,4 +32,12 @@ func RegisterRunnerFlag(flags *pflag.FlagSet, target *string) {
 func ResolveRunner(cmd *cobra.Command, flagValue string, projectCfg projectconfig.Config) (migrateflags.Runner, error) {
 	value := EffectiveString(cmd, migrateflags.RunnerFlag, flagValue, projectCfg.StringValue(projectconfig.StringMigrationRunner))
 	return migrateflags.ParseRunner(value)
+}
+
+// ReplayOptions gives shadow replays the same transaction owner as an up run.
+func ReplayOptions(runner migrateflags.Runner, opts ...migrator.FSProviderOption) []migrator.FSProviderOption {
+	if runner.TransactionOwner() == lintext.TransactionOwnerFile {
+		return append(opts, migrator.WithOwnTransactions())
+	}
+	return opts
 }

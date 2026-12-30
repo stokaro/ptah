@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/atlasmigrate"
@@ -75,6 +76,8 @@ type generatedDirectiveOptions struct {
 	// build that waits on a write transaction, leaving an invalid index. A run
 	// that wants the bound sets it with --lock-timeout.
 	skipTimeouts bool
+	// indexesOnNewTables exempts a build on a table created in the same file.
+	indexesOnNewTables bool
 	// preamble is written after the header, before the first statement, and
 	// ends with a line break: the checks a statement of the file needs read
 	// before it runs.
@@ -94,7 +97,10 @@ func withGeneratedTimeoutDirectivesForOptions(sql, dialect string, opts generate
 	if opts.skipTimeouts {
 		return sql
 	}
-	return withGeneratedTimeoutDirectives(sql, dialect)
+	if !opts.indexesOnNewTables {
+		return withGeneratedTimeoutDirectives(sql, dialect)
+	}
+	return timeoutDirectives(sql, dialect, true)
 }
 
 // withGeneratedTimeoutDirectives states the GeneratedTimeouts of the
@@ -103,7 +109,13 @@ func withGeneratedTimeoutDirectivesForOptions(sql, dialect string, opts generate
 // dialect that states none, and a file whose statements wait for no table
 // lock, are left as they are.
 func withGeneratedTimeoutDirectives(sql, dialect string) string {
-	if !waitsForTableLock(sql) {
+	return timeoutDirectives(sql, dialect, false)
+}
+
+func timeoutDirectives(sql, dialect string, indexesOnNewTables bool) string {
+	body := sqlutil.StripComments(sql)
+	indexWait := !indexesOnNewTables && indexBuild.MatchString(body)
+	if !tableLockWaiter.MatchString(body) && !indexWait {
 		return sql
 	}
 	described, _ := platform.Lookup(dialect)
@@ -111,7 +123,7 @@ func withGeneratedTimeoutDirectives(sql, dialect string) string {
 	if timeout := described.GeneratedTimeouts.Lock; timeout != "" {
 		directives += "-- +ptah lock_timeout=" + timeout + "\n"
 	}
-	if timeout := described.GeneratedTimeouts.Statement; timeout != "" {
+	if timeout := described.GeneratedTimeouts.Statement; timeout != "" && !indexWait {
 		directives += "-- +ptah statement_timeout=" + timeout + "\n"
 	}
 	if directives == "" {
@@ -124,17 +136,29 @@ func withGeneratedTimeoutDirectives(sql, dialect string) string {
 	return directives + sql
 }
 
-// tableLockWaiter matches a statement that waits for a lock on a table that
-// already exists: ALTER TABLE, and the LOCK TABLES, CREATE TRIGGER and DROP
-// TRIGGER of a trigger change. On MySQL and MariaDB each waits for the table's
-// metadata lock, and every later write to the table queues behind it, so the
-// generated lock timeout is what bounds the wait (stokaro/ptah#4012).
+// These statements can wait for an existing table's metadata lock.
+// A blocking index build needs the lock limit, but the build itself can
+// take longer than the ordinary statement timeout on a large table.
+var indexBuild = regexp.MustCompile(`(?im)^\s*CREATE\s+(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?INDEX\b`)
 var tableLockWaiter = regexp.MustCompile(
-	`(?im)^\s*(ALTER\s+TABLE|LOCK\s+TABLES?|DROP\s+TRIGGER|CREATE\s+(OR\s+REPLACE\s+)?(DEFINER\s*=\s*\S+\s+)?TRIGGER)\b`,
+	`(?im)^\s*(ALTER\s+TABLE|LOCK\s+TABLES?|DROP\s+(TRIGGER|TABLE|INDEX)|CREATE\s+(OR\s+REPLACE\s+)?(DEFINER\s*=\s*\S+\s+)?TRIGGER)\b`,
 )
 
-func waitsForTableLock(sql string) bool {
-	return tableLockWaiter.MatchString(sqlutil.StripComments(sql))
+func onlyNewTableIndexes(nodes []ast.Node) bool {
+	created := make(map[string]bool)
+	found := false
+	for _, node := range nodes {
+		switch n := node.(type) {
+		case *ast.CreateTableNode:
+			created[n.Name] = !n.IfNotExists
+		case *ast.IndexNode:
+			if !created[n.Table] {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }
 
 func withNoTransactionDirective(sql string) string {

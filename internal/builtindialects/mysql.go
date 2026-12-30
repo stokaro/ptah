@@ -54,6 +54,7 @@ func mysql() descriptor.Dialect {
 				Scheme: "dotted",
 				Floor:  "MySQLLegacy",
 				Steps: []descriptor.VersionStep{
+					{Min: "8.0", Preset: "MySQL80"},
 					{Min: "8.0.13", Preset: "MySQL8013"},
 					{Min: "8.0.16", Preset: "MySQL8016"},
 					{Min: "8.0.19", Preset: "MySQL8019"},

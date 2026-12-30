@@ -227,14 +227,9 @@ func UnsupportedTrueBoolReason(name, shorthand, usage, reason string) Flag {
 // reachable only from the command line, never from a PTAH_<FLAG> environment
 // value.
 //
-// This is NOT the default for waivers, and the distinction is the whole point.
-// Setting PTAH_TO_TAG or PTAH_PLAN is a request for a capability Ptah lacks, so
-// the loud refusal is the right answer and those flags keep their environment
-// twin. The exception is a waiver whose name another verb has repurposed for a
-// different capability: `migrate apply` reads PTAH_SKIP_CHECKS as its
-// pre-migration check bypass (internal/cli/atlas/migrate_apply.go), so on `migrate down`
-// that same variable is not a request for hosted down checks and must not
-// refuse a rollback. Reach for this only when a name genuinely collides.
+// Use this only when another flag needs the default variable. Otherwise
+// the adapter must refuse a request for an unsupported feature even when
+// the request comes from the environment.
 func ExplicitUnsupportedBoolReason(name, shorthand, usage, reason string) Flag {
 	flag := UnsupportedBoolReason(name, shorthand, usage, reason)
 	flag.EnvDisabled = true
@@ -553,7 +548,7 @@ func nativeEnvironmentPresent(flag Flag) bool {
 	if flag.EnvDisabled || flag.TargetEnvDisabled || flag.NativeName == "" || flag.NativeName == flag.Name {
 		return false
 	}
-	value, ok := os.LookupEnv(envName("PTAH", flag.NativeName))
+	value, ok := os.LookupEnv(flag.variable(flag.NativeName))
 	return ok && value != ""
 }
 
@@ -606,11 +601,11 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 			}
 			continue
 		}
-		if err := checkFlagEnvValue(flag, envName("PTAH", flag.Name), value); err != nil {
+		if err := checkFlagEnvValue(flag, found.name, value); err != nil {
 			return nil, err
 		}
 		if flag.Kind == BoolFlag {
-			if parsed, _ := envbool.Parse(envName("PTAH", flag.Name), value); !parsed {
+			if parsed, _ := envbool.Parse(found.name, value); !parsed {
 				continue
 			}
 		} else if value == "" {
@@ -629,10 +624,10 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 // value of another kind is not refused here: it selects nothing the given flag
 // does not already decide.
 func checkGivenFlagEnv(flag Flag) error {
-	name := envName("PTAH", flag.Name)
+	name := flag.variable(flag.Name)
 	value, ok := os.LookupEnv(name)
 	if (!ok || value == "") && flag.NativeEnv && flag.NativeName != "" {
-		nativeName := envName("PTAH", flag.NativeName)
+		nativeName := flag.variable(flag.NativeName)
 		if native, present := os.LookupEnv(nativeName); present {
 			name, value, ok = nativeName, native, true
 		}
@@ -688,7 +683,7 @@ type flagVariable struct{ name, value string }
 // flag's own is absent; on one that declares none, it is read when the flag's
 // own is absent or empty.
 func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
-	found.name = envName("PTAH", flag.Name)
+	found.name = flag.variable(flag.Name)
 	found.value, ok = os.LookupEnv(found.name)
 	if ok {
 		if err := flag.EmptyEnv.Check(found.name, flag.Name, found.value); err != nil {
@@ -698,7 +693,7 @@ func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
 	if !flag.NativeEnv || flag.NativeName == "" || found.value != "" {
 		return found, ok, nil
 	}
-	nativeName := envName("PTAH", flag.NativeName)
+	nativeName := flag.variable(flag.NativeName)
 	native, present := os.LookupEnv(nativeName)
 	if !present {
 		return found, ok, nil
@@ -709,14 +704,16 @@ func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
 	return flagVariable{name: nativeName, value: native}, true, nil
 }
 
-func envName(prefix, flagName string) string {
-	name := strings.NewReplacer("-", "_", ".", "_").Replace(flagName)
-	return strings.ToUpper(prefix + "_" + name)
-}
-
 func mapFlagValue(flag Flag, value string) (string, error) {
 	if flag.MapValue == nil {
 		return value, nil
 	}
 	return flag.MapValue(value)
+}
+
+func (flag Flag) variable(name string) string {
+	if flag.Kind == BoolFlag {
+		return envbinding.BoolName("PTAH", name)
+	}
+	return envbinding.Name("PTAH", name)
 }

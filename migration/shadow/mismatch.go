@@ -72,8 +72,15 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 		mismatches = append(mismatches, Mismatch{Kind: "missing_constraint", Table: table.TableName, Constraint: constraintName, Object: table.TableName + "." + constraintName, Message: message})
 	}
 	for _, column := range sortedColumnDiffs(table.ColumnsModified) {
-		message := fmt.Sprintf("column mismatch %s.%s: %s", table.TableName, column.ColumnName, describeChanges(column.Changes))
-		mismatches = append(mismatches, Mismatch{Kind: "column_mismatch", Table: table.TableName, Column: column.ColumnName, Object: table.TableName + "." + column.ColumnName, Changes: maps.Clone(column.Changes), Message: message})
+		changes := maps.Clone(column.Changes)
+		if value := column.CommentChange; value != nil {
+			if changes == nil {
+				changes = make(map[string]string)
+			}
+			changes["comment"] = fmt.Sprintf("%q -> %q", value.Current, value.Desired)
+		}
+		message := fmt.Sprintf("column mismatch %s.%s: %s", table.TableName, column.ColumnName, describeChanges(changes))
+		mismatches = append(mismatches, Mismatch{Kind: "column_mismatch", Table: table.TableName, Column: column.ColumnName, Object: table.TableName + "." + column.ColumnName, Changes: changes, Message: message})
 	}
 	for _, columnName := range sortedStrings(table.ColumnsRemoved.Names()) {
 		message := fmt.Sprintf("extra column %s.%s", table.TableName, columnName)
@@ -83,7 +90,16 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 		message := fmt.Sprintf("extra constraint %s.%s", table.TableName, constraintName)
 		mismatches = append(mismatches, Mismatch{Kind: "extra_constraint", Table: table.TableName, Constraint: constraintName, Object: table.TableName + "." + constraintName, Message: message})
 	}
+	if change := table.CommentChange; change != nil {
+		mismatches = append(mismatches, metadataMismatch("table", table.TableName, "comment", change.Current, change.Desired))
+	}
+	if change := table.CollationChange; change != nil {
+		mismatches = append(mismatches, metadataMismatch("table", table.TableName, "collation", change.Current, change.Desired))
+	}
 	mismatches = append(mismatches, featureMismatches(table.TableName, table.FeatureChanges)...)
+	if len(mismatches) == 0 {
+		return []Mismatch{{Kind: "table_mismatch", Table: table.TableName, Object: table.TableName, Message: "table differs " + table.TableName}}
+	}
 	return mismatches
 }
 
@@ -125,6 +141,7 @@ func collectMismatches(diff *difftypes.SchemaDiff) []Mismatch {
 	mismatches = append(mismatches, featureMismatches("", diff.FeatureChanges)...)
 	mismatches = append(mismatches, collectAccessControlMismatches(diff)...)
 	mismatches = append(mismatches, collectTopLevelConstraintMismatches(diff)...)
+	mismatches = append(mismatches, metadataMismatches(diff)...)
 	if len(mismatches) == 0 {
 		return []Mismatch{{Kind: "schema", Message: "schema differs"}}
 	}
@@ -589,4 +606,68 @@ func describeFeatureChange(feature schemaext.ChangeRecord) string {
 		}
 	}
 	return "changed"
+}
+
+func metadataMismatch(kind, name, field, current, desired string) Mismatch {
+	change := fmt.Sprintf("%q -> %q", current, desired)
+	return Mismatch{Kind: kind + "_" + field, Object: name, Changes: map[string]string{field: change}, Message: fmt.Sprintf("%s %s mismatch %s: %s", kind, field, name, change)}
+}
+
+func metadataMismatches(diff *difftypes.SchemaDiff) []Mismatch {
+	rows := namedMismatches(diff.SchemasRemoved, "extra_schema", "extra schema")
+	rows = append(rows, namedMismatches(diff.ProceduresRemoved.Names(), "extra_procedure", "extra procedure")...)
+	for _, schema := range diff.SchemasAdded {
+		rows = append(rows, Mismatch{Kind: "missing_schema", Object: schema.Name, Message: "missing schema " + schema.Name})
+	}
+	for _, schema := range diff.SchemasModified {
+		rows = append(rows, metadataMismatch("schema", schema.Name, "settings", strings.TrimSpace(schema.CurrentCharset+" "+schema.CurrentCollate), strings.TrimSpace(schema.Charset+" "+schema.Collate)))
+	}
+	for _, blocked := range diff.RemovalsBlocked {
+		rows = append(rows, Mismatch{Kind: "blocked_removal", Object: blocked.Name, Message: "blocked removal of " + blocked.Kind + " " + blocked.Name})
+	}
+	for _, rename := range diff.Renames {
+		rows = append(rows, Mismatch{Kind: "rename", Object: qualifiedObject(rename.Table, rename.From), Message: "rename " + rename.String()})
+	}
+	for _, change := range diff.IndexesRenamed {
+		rows = append(rows, metadataMismatch("index", qualifiedObject(change.TableName, change.From), "name", change.From, change.To))
+	}
+	for _, change := range diff.IndexVisibilityChanged {
+		rows = append(rows, metadataMismatch("index", qualifiedObject(change.TableName, change.Name), "invisible", fmt.Sprint(!change.Invisible), fmt.Sprint(change.Invisible)))
+	}
+	for _, change := range diff.RoleMembershipsModified {
+		name := change.Member + " in " + change.Role
+		rows = append(rows, Mismatch{Kind: "role_membership_mismatch", Object: name, Message: "role membership options differ " + name})
+	}
+	rows = append(rows, commentMismatches(diff)...)
+	rows = append(rows, validationMismatches(diff.ConstraintsValidated, "validate")...)
+	rows = append(rows, validationMismatches(diff.ConstraintsDisabled, "disable")...)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Message < rows[j].Message })
+	return rows
+}
+
+func commentMismatches(diff *difftypes.SchemaDiff) []Mismatch {
+	var rows []Mismatch
+	for _, change := range diff.ObjectCommentsChanged {
+		name := qualifiedObject(change.Table, change.Name)
+		if change.Arguments != nil {
+			name += "(" + *change.Arguments + ")"
+		}
+		rows = append(rows, metadataMismatch(string(change.Kind), name, "comment", change.Current, change.Desired))
+	}
+	for _, change := range diff.IndexCommentsChanged {
+		rows = append(rows, metadataMismatch("index", qualifiedObject(change.TableName, change.Name), "comment", change.Current, change.Desired))
+	}
+	for _, change := range diff.ConstraintCommentsChanged {
+		rows = append(rows, metadataMismatch("constraint", qualifiedObject(change.TableName, change.Name), "comment", change.Current, change.Desired))
+	}
+	return rows
+}
+
+func validationMismatches(changes []difftypes.ConstraintValidation, action string) []Mismatch {
+	var rows []Mismatch
+	for _, change := range changes {
+		object := qualifiedObject(change.TableName, change.Name)
+		rows = append(rows, Mismatch{Kind: action + "_constraint", Table: change.TableName, Constraint: change.Name, Object: object, Message: action + " constraint " + object})
+	}
+	return rows
 }

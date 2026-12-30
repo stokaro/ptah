@@ -23,6 +23,7 @@ func withDialectDiffPolicy(ctx context.Context, policy DiffPolicy, dialect strin
 	resolved := project.ForDialect(dialect)
 	policy.SkipChangeKinds = resolved.SkipChangeKinds
 	policy.ConcurrentIndex = resolved.ConcurrentIndexCreate
+	policy.ConcurrentIndexCreateDisabled = resolved.ConcurrentIndexCreateDisabled
 	policy.ConcurrentIndexDrop = resolved.ConcurrentIndexDrop
 	policy.AllowTableRebuild = policy.AllowTableRebuild || resolved.AllowsTableRebuild(dialect)
 	return policy

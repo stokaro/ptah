@@ -237,6 +237,9 @@ func (d *Document) ResolveReferences(dialect string) error {
 	if !d.deferReferences {
 		return nil
 	}
+	if err := d.attached.check(d.base.Tables); err != nil {
+		return err
+	}
 	return resolveReferencedColumns([]*schemamodel.Database{d.base}, dialect)
 }
 

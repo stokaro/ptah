@@ -148,6 +148,17 @@ byte-identical to Atlas. The modeled-block differences and retained
 divergences described below still apply. Native `ptah schema inspect` keeps
 Ptah's generated-code marker and its existing terminal blank line.
 
+For generated columns, `schema apply` resolves a `docker://` dev URL
+before asking the dev server how it stores expressions. `schema plan`
+starts no container and leaves that check to the target.
+
+On PostgreSQL a rehearsal preserves sequence ownership. A shared sequence
+exists before its tables, and only its owner gets the `OWNED BY` dependency.
+The rehearsal also records the installed extensions. When
+`search_path` pins the dev schema, reset removes extensions the rehearsal
+added there and keeps the ones present at the start. Without this inventory,
+schema cleanup refuses to drop an extension.
+
 :::caution[A dev database executes SQL for real]
 Whatever you pass as `--dev-url` runs the SQL Ptah is evaluating, so point it
 at a disposable database. This matters most when the SQL came from a plan file
@@ -629,6 +640,18 @@ $ ptah-compat schema inspect --url "$PG_URL" --exclude public.users.name
 # table "users" is rendered without its "name" column
 ```
 
+The `--schema` selection in `migrate diff` and `schema test` follows the
+same rules as `schema diff` and `schema apply`. If a selected table has a
+foreign key to an unselected table in the source, include the referenced
+schema too. The command refuses to omit the key.
+
+An untyped wildcard matches one part of a name. For example,
+`public.*_log` excludes `public.app_log` and keeps the `audit_log` column
+of `public.users`. Use `public.*.*_log` to exclude those columns.
+Excluding a view or materialized view by type also excludes its grants.
+A declared key can still satisfy a foreign key when you exclude the index
+or constraint. The plan leaves the excluded key alone.
+
 A row-level security policy is a child of its table, as an index is, because
 PostgreSQL makes a policy name unique only on its table.
 `notes.notes_owner[type=policy]` names the policy `notes_owner` on `notes` in
@@ -752,7 +775,8 @@ domain name is what survives the round trip (stokaro/ptah#1138).
 
 `ptah-compat schema inspect` omits three top-level HCL block types on
 PostgreSQL — `extension`, `sequence`, and `policy` — **when nothing else in the
-document names the object**. The pinned Atlas community binary refuses an entire
+document names the object**. References include quoted sequence names and
+the types and expressions in domains, composite fields and ranges. The pinned Atlas community binary refuses an entire
 schema file that declares any one of them, answering
 `postgres: extensions are not supported by this version` and the equivalent for
 the other two. Output a drop-in replacement writes has to be output the tool it

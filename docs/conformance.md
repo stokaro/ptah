@@ -178,9 +178,9 @@ language surface the first two claims had been standing in for.
 
 **Atlas-compatible Ptah surface.** `ptah-compat schema plan` atomically saves the computed plan in the Atlas `.plan.hcl` shape by default; an `--output` path ending in `.json` writes the native JSON plan instead, with ordered statements, per-statement safety severity, and SHA-256 source/desired schema fingerprints. `ptah-compat schema apply --plan file://<path>` reads both shapes: native JSON plans require a matching source fingerprint, while Atlas-format plans require dev-database replay against `--to` and an end-state check.
 
-`--edit` rebuilds the plan from valid UTF-8 operator-edited SQL, preserves statement text and comments, and reclassifies safety metadata with the plan dialect, including MySQL/MariaDB executable comments. `--name-format` templates the plan name over `.FromHash` and `.ToHash` in Atlas's measured untagged standard-Base64 representation. `--skip-lint` is accepted as a no-op because this command runs no lint step; linting a saved plan file is the separate `schema plan lint` sub-verb. `--auto-approve` is accepted for CLI compatibility — a locally saved plan file is approved by operator review, so there is no prompt to skip. Registry planning flags (`--push`, `--pending`, `--repo`) are recorded waivers, `--format` and `--directive` fail loudly because Atlas's shapes for them are unmeasured, and the registry sub-verbs (`approve`, `list`, `pull`, `push`, `rm`) stay unsupported-boundary stubs.
+`--edit` rebuilds the plan from valid UTF-8 operator-edited SQL, preserves statement text and comments, and reclassifies safety metadata with the plan dialect, including MySQL/MariaDB executable comments. `--name-format` templates the plan name over `.FromHash` and `.ToHash` in Atlas's measured untagged standard-Base64 representation. `--skip-lint` is accepted as a no-op because this command runs no lint step; linting a saved plan file is the separate `schema plan lint` sub-verb. `--auto-approve` is accepted for CLI compatibility — a locally saved plan file is approved by operator review, so there is no prompt to skip. The JSON report follows `atlasexec.SchemaPlan`. `--directive` attaches `atlas:txmode` and `atlas:nolint` to the first SQL statement. Registry planning flags (`--push`, `--pending`, `--repo`) are recorded waivers. Registry sub-verbs (`approve`, `list`, `pull`, `push`, `rm`) are unsupported.
 
-`ptah-compat schema plan new` creates a plan file for the transition. `ptah-compat schema plan validate` runs the same two verifications without touching the target, and its dev-database replay is unconditional because verification is the verb's only effect. A sanitized standard Atlas v1.3.0 help bundle with exact binary and artifact hashes confirms both command and flag surfaces, while their runtime behavior remains documentation-derived. Successful Ptah runs keep stderr free of development provenance. `test` runs `test "plan"` cases from `.test.hcl` files: a case establishes a starting state with `schema { url = … }`, applies a saved plan with `apply { url = … }`, and asserts with `exec`. This sentence called the verb a stub that read nothing until #1816 implemented it on 2026-08-20.
+`ptah-compat schema plan new` creates a plan file for the transition. `ptah-compat schema plan validate` runs the same two verifications without touching the target, and its dev-database replay is unconditional because verification is the verb's only effect. A sanitized standard Atlas v1.3.0 help bundle with exact binary and artifact hashes confirms both command and flag surfaces, while their runtime behavior remains documentation-derived. Successful Ptah runs keep stderr free of development provenance. `test` runs `test "plan"` cases from `.test.hcl` files: a case establishes a starting state with `schema { url = … }`, applies a saved plan with `apply { url = … }`, and asserts with `exec`. Rehearsal and verification use the plan's schema selection and the selected project's skip policy.
 
 `ptah-compat schema plan lint` runs those same verifications and then reports what Ptah's migration lint rules find in the plan's SQL. Findings do not change the exit code; `PTAH_ATLAS_PLAN_LINT_FAIL_ON_ERROR=1` makes an error-severity finding exit 1. Every run states on stderr that a report without findings describes the rules rather than the plan.
 
@@ -221,8 +221,8 @@ them:
 | --- | --- | --- |
 | `migrate ls` | List migration files in the directory (`--latest`, `--short`). | Implemented: `ptah migrations ls` lists a migration directory with no database, and `ptah-compat migrate ls` forwards to it. Not `ptah migrations status`, which an earlier triage claimed covered it: status needs `--db-url` and answers a different question. |
 | `migrate show` | Print the contents of one or more migration files. | Implemented: `ptah migrations show` prints a stored migration's SQL with no database, and `ptah-compat migrate show {name \| version}...` forwards to it. |
-| `schema stats` | Inspect database schema statistics in OpenMetrics format. | Implemented: `ptah schema stats` counts the objects in a live schema and writes them as OpenMetrics, and `ptah-compat schema stats inspect` forwards to it. An earlier triage called this out of scope as an observability surface rather than a schema one. |
-| `schema validate` | Check that a schema definition parses and loads, optionally against `--dev-url`. | Implemented: `ptah schema validate` reports a desired schema's structural problems with no database, exiting 0 silently and 1 with one line each, and `ptah-compat schema validate` forwards to it. Not `ptah schema render`, which an earlier triage claimed covered it: render answers whether the schema produces SQL, not what is wrong with it. |
+| `schema stats` | Inspect database schema statistics in OpenMetrics format. | `ptah-compat schema stats inspect` resolves `--env`, `--url`, `--schema`, `--include` and `--exclude`. It counts objects as `ptah schema stats` does. Only OpenMetrics is supported. It refuses `--format`. |
+| `schema validate` | Check a schema definition for structural problems. | `ptah-compat schema validate` accepts `--env` or `--url` with `--dev-url` and native source and dialect flags. It uses the dev dialect without opening a database and exits 1 on structural errors. |
 | `script loop\|query\|exec` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Implemented outside the strict profile: `ptah-compat script` runs a data operation declared in HCL through its `loop`, `query` and `exec` subcommands, reproduced from published information ([`stokaro/ptah#1017`](https://github.com/stokaro/ptah/issues/1017)). |
 | `cloud` | Manage registry repositories, databases and deployment history from the terminal. | A pointer, not a command group: `ptah-compat cloud` answers `unknown command` at exit 1 and names what Ptah has locally ([`stokaro/ptah#1018`](https://github.com/stokaro/ptah/issues/1018)). |
 
@@ -905,6 +905,11 @@ refusal lists the databases as a dry run prints them. A URL that names a
 database, and a server with no user database, are not affected; native
 `ptah db drop-all` refuses the same way.
 
+For PostgreSQL, the Atlas community source selects the whole database for
+`schema clean` on a URL without a schema. Ptah keeps cleanup within the
+connected schema (`public` by default) and names the other user schemas it
+keeps. This also applies to `ptah db drop-all`.
+
 Measured 2026-09-27 on MySQL 8.4.11 and MariaDB 11.8.9, a server holding two
 user databases:
 
@@ -1279,7 +1284,7 @@ shared gap.
 every parameter in it, a `.sql` file spells every one, and a difference is a
 reason to rebuild the index.
 
-The Atlas-compatible HCL surface has an attribute for `pages_per_range` alone.
+Atlas CE has an attribute for `pages_per_range` alone.
 Measured on PostgreSQL 17.10, `fillfactor`, `deduplicate_items`, `buffering`,
 `fastupdate`, `gin_pending_list_limit` and `autosummarize` have no slot there,
 and Atlas CE v1.3.0 drops all of them too:
@@ -1318,12 +1323,14 @@ index "documents_hnsw" {
 }
 ```
 
-`storage_params` is a Ptah attribute. A document carrying it is a Ptah document
-rather than one Atlas CE also reads, which is why it is written only under the
-variable — and why the variable is `gated`
-rather than a correctness control.
+Atlas documents a PostgreSQL `storage_params` block. Ptah reads
+`storage_params { fillfactor = 50 }` under the same variable and writes
+the object form above. Atlas CE does not preserve the block.
+The Atlas foreign key values `INITIALLY_DEFERRED` and `INITIALLY_IMMEDIATE`
+are also accepted for `deferrable`. Ptah writes the equivalent boolean
+and `initially` pair.
 
-Reading it needs the same variable, and a document that carries it is **refused**
+Reading either storage parameter form needs the same variable, and a document that carries it is **refused**
 without one:
 
 ```text

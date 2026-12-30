@@ -210,3 +210,46 @@ func TestRenderCreateTrigger_Clauses_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderTriggerComment(t *testing.T) {
+	for _, test := range []struct{ dialect, body string }{
+		{"sqlite", "BEGIN SELECT 1; END -- note"},
+		{"oracle", "BEGIN NULL; END -- note"},
+		{"sqlserver", "BEGIN SELECT 1; END -- note"},
+		{"mysql", "BEGIN SET @a = 1; END -- note"},
+		{"mariadb", "BEGIN SET @a = 1; END -- note"},
+	} {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			node := ast.NewCreateTrigger("trg", "t").SetTiming("AFTER").SetEvent("INSERT").SetBody(test.body)
+			sql, err := builtin.RenderSQL(test.dialect, node)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Matches, `(?s).*(END; -- note|END -- note\n;).*`)
+		})
+	}
+}
+func TestRenderSQLiteDropsEachTable(t *testing.T) {
+	c := qt.New(t)
+	sql, err := builtin.RenderSQL(platform.SQLite, ast.NewDropTable("a").SetNames([]string{"a", "b"}).SetIfExists())
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "DROP TABLE IF EXISTS \"a\";\nDROP TABLE IF EXISTS \"b\";")
+}
+func TestRenderNamedInlineReference(t *testing.T) {
+	c := qt.New(t)
+	table := ast.NewCreateTable("c")
+	table.AddColumn(ast.NewColumn("p", "INT").SetForeignKey("parent", "id", "fk_parent"))
+	sql, err := builtin.RenderSQL(platform.SQLServer, table)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "CONSTRAINT [fk_parent] REFERENCES [parent] ([id])")
+}
+func TestRenderRefusesMixedTableForms(t *testing.T) {
+	for _, dialect := range []string{platform.SQLite, platform.Oracle} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			table := ast.NewCreateTable("t").SetSelectBody("SELECT 1")
+			table.AddColumn(ast.NewColumn("a", "INT"))
+			_, err := builtin.RenderSQL(dialect, table)
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		})
+	}
+}

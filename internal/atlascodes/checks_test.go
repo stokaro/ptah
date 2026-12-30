@@ -202,6 +202,27 @@ func TestAtlasRowsNameTheRulesThatFire(t *testing.T) {
 			down:      "ALTER TABLE orders DROP INDEX orders_email, ADD INDEX orders_email (email);\n",
 		},
 		{
+			name:      "CH301, rewriting existing parts",
+			atlasCode: "CH301",
+			dialect:   "clickhouse",
+			up:        "ALTER TABLE events MODIFY COLUMN id Nullable(UInt64);\n",
+			down:      "ALTER TABLE events MODIFY COLUMN id UInt64;\n",
+		},
+		{
+			name:      "CH302, losing writes during a rebuild",
+			atlasCode: "CH302",
+			dialect:   "clickhouse",
+			up:        "EXCHANGE TABLES events AND events_tmp;\n",
+			down:      "EXCHANGE TABLES events AND events_tmp;\n",
+		},
+		{
+			name:      "CH303, rebuilding an index",
+			atlasCode: "CH303",
+			dialect:   "clickhouse",
+			up:        "ALTER TABLE events MATERIALIZE INDEX ix;\n",
+			down:      "ALTER TABLE events CLEAR INDEX ix;\n",
+		},
+		{
 			name:      "PG301, a column type change PostgreSQL rewrites for",
 			atlasCode: "PG301",
 			dialect:   "postgres",
@@ -261,9 +282,9 @@ func TestAtlasCatalogNamesEveryRowThatIsNotCovered(t *testing.T) {
 			qt.Commentf("%s is %s and gives no reason", check.Code, check.Status))
 	}
 
-	// No check is measured absent: MY142, the one that was, reads the server
-	// version the run plans against.
-	c.Assert(byStatus[atlascodes.StatusAbsent], qt.HasLen, 0)
+	// The materialized view swap and misplaced transaction directive
+	// have no corresponding checks.
+	c.Assert(byStatus[atlascodes.StatusAbsent], qt.DeepEquals, []string{"PG115", "TX102"})
 	// PG108 needs the migration or the dev database to show the parent
 	// partitioned; MY148 needs the dev database to prove the copy. Each note says
 	// which input is missing.
@@ -366,7 +387,7 @@ func TestIdentities_EveryRuleOfEveryDialectIsFoundByItsCode(t *testing.T) {
 		// Each engine is resolved on the dialects whose descriptor names its
 		// analyzer; a rule of every engine is resolved on the dialect of the
 		// identity that answers for it.
-		probes := map[string][]string{"MY": {"mysql", "mariadb"}, "PG": {"postgres"}, "": {"sqlite", "postgres"}}[identity.Engine]
+		probes := map[string][]string{"MY": {"mysql", "mariadb"}, "PG": {"postgres"}, "CH": {"clickhouse"}, "": {"sqlite", "postgres"}}[identity.Engine]
 		for _, dialect := range probes {
 			t.Run(identity.Name+" on "+dialect, func(t *testing.T) {
 				c := qt.New(t)

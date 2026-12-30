@@ -71,8 +71,14 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 		return relationKept(trigger.Schema, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {
-		schema, table := splitQualified(policy.Table)
-		return s.tableKept(keptTables, schema, table)
+		ref, ok := tableref.Parse(policy.Table)
+		if !ok {
+			return false
+		}
+		if ref.Qualified || s.def != "" {
+			return s.tableKept(keptTables, ref.Schema, ref.Name)
+		}
+		return slices.ContainsFunc(out.Tables, func(t catalog.Table) bool { return t.Name == ref.Name })
 	})
 
 	out.UnmodeledObjects = keep(db.UnmodeledObjects, func(object catalog.UnmodeledObject) bool {
@@ -223,16 +229,16 @@ func (s *scopeSelection) databaseGrantSelected(
 		_, named := s.allowed[grant.ObjectName]
 		return named
 	case strings.EqualFold(grant.ObjectType, "SEQUENCE"):
-		return databaseSequenceNameKept(out.Sequences, grant.Schema, grant.ObjectName) ||
+		return s.grantedRelationSchemaSelected(grant.Schema) || databaseSequenceNameKept(out.Sequences, grant.Schema, grant.ObjectName) ||
 			s.columnSequenceKept(columnSequences, grant.Schema, grant.ObjectName)
 	case routineGrantObjectTypes[strings.ToUpper(grant.ObjectType)]:
 		// A routine grant rides its routine, which the projection keeps by
 		// name, every overload together.
-		return slices.ContainsFunc(out.Functions, func(function catalog.Function) bool {
+		return s.grantedRelationSchemaSelected(grant.Schema) || slices.ContainsFunc(out.Functions, func(function catalog.Function) bool {
 			return function.Schema == grant.Schema && function.Name == grant.ObjectName
 		})
 	case s.vocabulary.selections.OwnsGrantType(grant.ObjectType):
-		return s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectType, grant.QualifiedTarget())
+		return s.grantedRelationSchemaSelected(grant.Schema) || s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectType, grant.QualifiedTarget())
 	default:
 		return s.tableKept(keptTables, grant.Schema, grant.ObjectName) || s.viewKept(out, grant.Schema, grant.ObjectName) ||
 			s.grantedRelationSchemaSelected(grant.Schema)

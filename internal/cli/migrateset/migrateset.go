@@ -202,15 +202,16 @@ func runMigrateSet(cmd *cobra.Command, opts options) error {
 	conn.SchemaWriter().SetDryRun(opts.dryRun)
 
 	result, err := atlasmigrate.Set(cmd.Context(), conn, 0, atlasmigrate.SetOptions{
-		Version:           version,
-		Dir:               source.Display,
-		FS:                source.FileSystem,
-		AtlasEnv:          opts.atlasEnv,
-		RevisionsSchema:   opts.migrationsSchema,
-		MigrationLockName: lockName.Value,
-		RevisionsTable:    opts.migrationsTable,
-		DirFormat:         dirFormat,
-		RevisionFormat:    revisionFormat,
+		DisableMigrationLog: !projectCfg.Migration.MigrationLogEnabled(),
+		Version:             version,
+		Dir:                 source.Display,
+		FS:                  source.FileSystem,
+		AtlasEnv:            opts.atlasEnv,
+		RevisionsSchema:     opts.migrationsSchema,
+		MigrationLockName:   lockName.Value,
+		RevisionsTable:      opts.migrationsTable,
+		DirFormat:           dirFormat,
+		RevisionFormat:      revisionFormat,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

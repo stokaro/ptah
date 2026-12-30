@@ -396,10 +396,10 @@ script. Each refusal below comes before anything changes:
 - **A bounded run that stops below the latest version.** `--to-version` or
   `--limit` that would leave a versioned migration unapplied is refused while
   repeatable work is pending, with the work named.
-- **A rollback.** `ptah migrations down` refuses a database whose record holds
-  any row, including the row of a file that was deleted or renamed. Drop what
-  the repeatable migrations created first, then delete their rows and roll
-  back, or roll forward with a new migration instead.
+- **A rollback.** Any repeatable record blocks `ptah migrations down`,
+  even for deleted or renamed files. Drop the objects and delete the records
+  first, or roll forward. Rollback checks replay only versioned files.
+  Generation and baseline checks replay repeatable files last.
 - **A drift check that cannot know what a repeatable migration left.**
   `--check-drift` replays the applied versioned history on the shadow
   database, and then each repeatable migration with the content in effect:

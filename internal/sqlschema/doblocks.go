@@ -35,6 +35,27 @@ func appendRoleBootstrap(
 		Body:    block.Body.SQL,
 		Role:    func(node *ast.CreateRoleNode) schemamodel.Role { return toRole(node, reader.name) },
 	}
+	if services.GuardedCreate != nil {
+		switch declaration := services.GuardedCreate(request).(type) {
+		case *ast.CreateSchemaNode:
+			name := normalizeSQLIdentifier(reader.name, declaration.Name)
+			for _, db := range declaringDatabases(database, document.base) {
+				for _, schema := range db.Schemas {
+					if schema.Name == name {
+						return nil
+					}
+				}
+			}
+			appendNamespace(database, declaration, reader.name)
+			return nil
+		case *ast.EnumNode:
+			enum := ToEnum(declaration, reader.name)
+			if refuseExistingEnum(declaringDatabases(database, document.base), enum.QualifiedName(), reader.name) != nil {
+				return nil
+			}
+			return appendEnum(database, document.base, enum, reader.name)
+		}
+	}
 	for _, role := range database.Roles {
 		request.Declared = append(request.Declared, role.Name)
 	}

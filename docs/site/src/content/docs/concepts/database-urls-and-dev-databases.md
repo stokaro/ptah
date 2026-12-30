@@ -198,6 +198,11 @@ rather than a namespace — MySQL, MariaDB, and ClickHouse — a plan carrying t
 target's schema name is re-scoped onto the dev database before it is rehearsed,
 and a statement naming some third database is refused instead of run.
 
+On MySQL and MariaDB, Ptah recognizes column qualifiers bound in views,
+triggers and routines. They include aliases for `JSON_TABLE`, lateral
+subqueries and parenthesized joins. Table names, routine calls and sequence
+arguments still have to stay within the dev database.
+
 On MySQL and MariaDB the rehearsal does not run an `ALTER DATABASE` that only
 changes the target's default character set or collation. Those defaults are
 what a table created later takes when it names none, and the dev database keeps

@@ -360,3 +360,29 @@ func scopedRehearsalRebaseRelations(c *qt.C, database string) string {
 	c.Assert(err, qt.IsNil)
 	return relations
 }
+
+func TestRehearsalUsesCatalogSequenceOwnersPostgres(t *testing.T) {
+	const shared = "CREATE TABLE a (id serial PRIMARY KEY); CREATE TABLE b (id integer NOT NULL DEFAULT nextval('a_id_seq') PRIMARY KEY);"
+	for _, test := range []scopedRehearsalCase{
+		{name: "numeric owner", target: "CREATE SEQUENCE b_id_seq; CREATE TABLE b (id numeric(12,0) NOT NULL DEFAULT nextval('b_id_seq') PRIMARY KEY); ALTER SEQUENCE b_id_seq OWNED BY b.id;",
+			desired: "CREATE SEQUENCE b_id_seq; CREATE TABLE b (id numeric(12,0) NOT NULL DEFAULT nextval('b_id_seq') PRIMARY KEY, q integer); ALTER SEQUENCE b_id_seq OWNED BY b.id;", want: "ADD COLUMN"},
+		{name: "new owner", target: shared, desired: "CREATE TABLE b (id serial PRIMARY KEY);", want: "b_id_seq"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			env := newScopedRehearsalEnv(c, test, scopedRehearsalForms[0])
+			got := env.apply(c, scopedRehearsalAppliers[0], nil)
+			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%s", got.Stderr))
+			c.Assert(got.Stdout, qt.Contains, test.want)
+		})
+	}
+	t.Run("dependent default", func(t *testing.T) {
+		c := qt.New(t)
+		test := scopedRehearsalCase{name: "dependent default", target: shared, desired: "CREATE SEQUENCE a_id_seq; CREATE TABLE b (id integer NOT NULL DEFAULT nextval('a_id_seq') PRIMARY KEY);"}
+		env := newScopedRehearsalEnv(c, test, scopedRehearsalForms[0])
+		got := env.apply(c, scopedRehearsalAppliers[0], nil)
+		c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
+		c.Assert(got.Stderr, qt.Contains, "simulation failed")
+		c.Assert(got.Stderr, qt.Contains, "depend")
+	})
+}

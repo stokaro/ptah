@@ -103,6 +103,8 @@ The rest of the file resolves by the same rule, so one file never changes
   schema when its own name has none. Give every predicate table an explicit
   schema when one policy binds several tables. Go export keeps an explicit
   policy schema even when the policy's table has no schema.
+  If a read cannot describe a policy, Ptah resolves the policy name under
+  the target collation and login's default schema before planning a creation.
 - A key the server named is found by its table and the table it references,
   each named as the read names it. A key added back around a column change or
   by a rollback references the table as the read names it.
@@ -454,6 +456,11 @@ CREATE PARTITION FUNCTION [pf_orders] (int) AS RANGE RIGHT FOR VALUES (100, 200)
 CREATE PARTITION SCHEME [ps_orders] AS PARTITION [pf_orders] TO ([fg_hot], [fg_hot], [PRIMARY]);
 ```
 
+A SQL schema file accepts the statements above. Each `ADD FILE` needs
+a literal path and a filegroup declared earlier in the script. Name the
+path explicitly when the SQL must read back. The reader refuses the
+dynamic batch that looks up a path on the server.
+
 The listing leaves out the statement that adds `fg_hot_1`. That file has no
 path, so an `EXEC sp_executesql` statement builds its path on the server (see
 below).
@@ -544,10 +551,16 @@ not compare them.
 the shape Atlas documents them. It writes the input type as `sql("int")` and
 the range as a quoted string, and reads both spellings back.
 `PTAH_ATLAS_STRICT_COMPAT=1` refuses them, as it refuses every SQL Server
-object. The HCL format has no filegroup block, so a filegroup is declared with
-the Go directive.
+object. The HCL format has no filegroup block, so declare filegroups in Go or SQL.
 
 ### Table and index placement
+
+In a SQL schema file, write `ON [fg_hot]` or `ON ps_orders(id)`
+after a table or standalone index. `ON [PRIMARY]` means the default,
+including on a key. A key on a different filegroup requires a migration.
+The reader accepts default index settings such as `WITH (PAD_INDEX = OFF,
+ALLOW_ROW_LOCKS = ON)`. It refuses a setting it cannot preserve and names
+the option.
 
 The `on` attribute of a table or an index directive stores its rows on a
 filegroup, or spreads them over a partition scheme by one column:
@@ -733,7 +746,8 @@ from the database. `--schemas dbo,app` reads both.
 
 A selection runs after the names are paired. `--schemas`, `--include` and
 `--exclude`, in both binaries (`--schema` in `ptah-compat`), select a schema
-by the spelling the database holds. Under a case-insensitive collation,
+by the spelling the database holds. An inline `REFERENCES` clause keeps its constraint name. Under a
+case-insensitive collation,
 `--schemas sales` selects the database's `Sales` and the file's `sales`, so
 the plan keeps both sides of the schema. Under a case-sensitive collation
 the two are two schemas.
@@ -1111,6 +1125,9 @@ the schema drops, or points at the new key, goes before the old key, because SQL
 Server refuses to drop a key that a foreign key references with error 3725. One the
 schema points at the new key comes back after the new key. The rollback runs the
 same steps the other way.
+
+Under a case-insensitive collation, `REFERENCES p (A)` and `REFERENCES
+p (a)` depend on the same key. This also applies when comparing schema files.
 
 A foreign key that the schema keeps unchanged over the old columns goes before the
 old key too, and comes back unchanged after the new keys, so the schema gives those

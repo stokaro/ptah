@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -225,6 +226,7 @@ func newAtlasSchemaPushCommand() *cobra.Command {
 	cmd.Flags().StringSliceVarP(&urls, "url", "u", nil, "Desired schema URLs to publish")
 	registerAtlasSchemaFlag(cmd.Flags(), &schemas, "Set schema names", atlascompatpolicy.Full())
 	cmd.Flags().StringVar(&version, "version", "", "Write-once version of the schema")
+	envbinding.BindAs(cmd.Flags().Lookup("version"), "push-version")
 	cmd.Flags().StringVar(&description, "desc", "", "Description of the pushed schema version")
 	return cmd
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -15,6 +14,7 @@ import (
 	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/objectpairs"
 	"ptah.run/internal/tableref"
 )
 
@@ -36,6 +36,7 @@ import (
 type AggregateService struct{}
 
 type aggregatePair struct {
+	objectpairs.Evidence
 	desiredRef, currentRef objectidentity.ID
 	desired                *tsschema.DesiredContinuousAggregate
 	current                *tsschema.ObservedContinuousAggregate
@@ -117,20 +118,19 @@ func compareAggregate(request schemaext.ObjectComparisonRequest, pair aggregateP
 	if pair.desired == nil {
 		subject = pair.currentRef
 	}
-	if pair.desired != nil && aggregateLimited(request.Desired.Coverage, pair.desiredRef) {
-		undecidedObject(result, subject, "the desired source cannot describe the complete continuous aggregate")
+	if pair.desired != nil && objectpairs.Unknown(pair.DesiredKnowledge) {
+		undecidedObject(result, subject, "the desired source cannot describe the complete continuous aggregate: "+pair.DesiredKnowledge.Reason)
 		return nil, nil
 	}
-	currentKnowledge := request.Current.Coverage.Lookup(tsschema.ContinuousAggregateKind, subject)
-	if pair.current != nil && aggregateLimited(request.Current.Coverage, pair.currentRef) ||
-		pair.current == nil && unknown(currentKnowledge) {
+	currentKnowledge := pair.CurrentKnowledge
+	if objectpairs.Unknown(currentKnowledge) {
 		if pair.desired != nil {
 			undecidedObject(result, subject, "the current continuous aggregate or its absence was not established: "+currentKnowledge.Reason)
 		}
 		return nil, nil
 	}
 	if pair.desired == nil {
-		desiredKnowledge := request.Desired.Coverage.Lookup(tsschema.ContinuousAggregateKind, pair.currentRef)
+		desiredKnowledge := pair.DesiredKnowledge
 		if unknown(desiredKnowledge) {
 			// A description that could not express a continuous aggregate has
 			// not asked for one to be dropped; the drop it would plan discards a
@@ -230,40 +230,15 @@ func refuseRelationNames(request schemaext.ObjectComparisonRequest, pairs []aggr
 }
 
 func aggregatePairs(ctx context.Context, request schemaext.ObjectComparisonRequest) ([]aggregatePair, error) {
-	pairs := make(map[objectidentity.Key]*aggregatePair)
-	for _, source := range []struct {
-		state     schemaext.ObjectState
-		direction schemaext.Representation
-	}{{request.Desired, schemaext.Desired}, {request.Current, schemaext.Observed}} {
-		objects, err := source.state.Objects.All()
-		if err != nil {
-			return nil, err
-		}
-		for _, object := range objects {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+	return objectpairs.Match(ctx, request, tsschema.ContinuousAggregateKind, rekey,
+		func(pair *aggregatePair, object schemaext.Object, direction schemaext.Representation) error {
 			if err := tsschema.ValidateContinuousAggregateRef(object.Ref); err != nil {
-				return nil, err
+				return err
 			}
-			key := rekey(request.Identifiers, object.Ref).Key()
-			pair := pairs[key]
-			if pair == nil {
-				pair = &aggregatePair{}
-				pairs[key] = pair
-			}
-			if err := capturePair(pair, object, source.direction); err != nil {
-				return nil, err
-			}
-		}
-	}
-	result := make([]aggregatePair, 0, len(pairs))
-	for _, key := range slices.SortedFunc(maps.Keys(pairs), func(a, b objectidentity.Key) int {
-		return schemaext.CompareRefs(pairRef(*pairs[a]), pairRef(*pairs[b]))
-	}) {
-		result = append(result, *pairs[key])
-	}
-	return result, nil
+
+			return capturePair(pair, object, direction)
+		}, func(p *aggregatePair) *objectpairs.Evidence { return &p.Evidence },
+	)
 }
 
 func capturePair(pair *aggregatePair, object schemaext.Object, direction schemaext.Representation) error {
@@ -290,13 +265,6 @@ func capturePair(pair *aggregatePair, object schemaext.Object, direction schemae
 	return nil
 }
 
-func pairRef(pair aggregatePair) objectidentity.ID {
-	if pair.desired != nil {
-		return pair.desiredRef
-	}
-	return pair.currentRef
-}
-
 // rekey resolves a captured identity under the comparison's identifier rules.
 // A defaulted schema takes the target's own default rather than the one the
 // source assumed, which is what joins an unqualified declaration to the same
@@ -309,28 +277,10 @@ func rekey(semantics identifier.Semantics, ref objectidentity.ID) objectidentity
 // aggregates it adopted, so a later stage knows they are known rather than
 // declared.
 func aggregateCoverage(request schemaext.ObjectComparisonRequest, adopted []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	kinds := request.Desired.Coverage.KindRecords()
-	if len(kinds) == 0 {
-		enrolled, err := tsschema.Coverage(tsschema.ContinuousAggregateKind, schemaext.Desired,
+	return objectpairs.Adopt(request.Desired.Coverage, tsschema.ContinuousAggregateKind, adopted, func() (schemaext.Coverage, error) {
+		return tsschema.Coverage(tsschema.ContinuousAggregateKind, schemaext.Desired,
 			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the desired source did not describe continuous aggregates"}, nil)
-		if err != nil {
-			return schemaext.Coverage{}, err
-		}
-		kinds = enrolled.KindRecords()
-	}
-	records := make(map[objectidentity.Key]schemaext.SubjectCoverage)
-	for _, record := range request.Desired.Coverage.SubjectRecords() {
-		records[record.Subject.Key()] = record
-	}
-	for _, record := range adopted {
-		records[record.Subject.Key()] = record
-	}
-	return schemaext.NewCoverage(schemaext.Desired, kinds, slices.Collect(maps.Values(records)))
-}
-
-func aggregateLimited(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	knowledge, found := coverage.SubjectKnowledge(tsschema.ContinuousAggregateKind, ref)
-	return found && unknown(knowledge)
+	})
 }
 
 func undecidedObject(result *schemaext.ObjectComparisonResult, subject objectidentity.ID, reason string) {

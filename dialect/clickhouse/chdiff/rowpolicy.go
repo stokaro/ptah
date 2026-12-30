@@ -252,3 +252,8 @@ func operandsShape(data json.RawMessage, name string, codecs []schemaext.Codec) 
 	}
 	return nil
 }
+
+// RemovesState reports a drop so additive schema tests keep unrelated objects.
+func (v *RowPolicy) RemovesState() bool {
+	return v != nil && v.Before != nil && v.After == nil
+}

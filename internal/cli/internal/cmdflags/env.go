@@ -94,7 +94,7 @@ func ReadEnvWhole(flags *pflag.FlagSet, name string) error {
 }
 
 // InstallEnvBinding installs Ptah's environment variable binding on the command
-// tree. Environment variables follow PTAH_<FLAG_NAME>, with '-' and '.'
+// tree. By default, variables follow PTAH_<FLAG_NAME>, with '-' and '.'
 // normalized to '_'. The variable of a repeatable flag is a comma-separated
 // list unless the flag's values hold commas; see [envbinding.List]. Explicit
 // CLI flags still win over environment values.
@@ -155,14 +155,10 @@ func annotateEnv(prefix string, visited map[*pflag.Flag]bool, flags *pflag.FlagS
 			return
 		}
 		visited[flag] = true
-		if flag.Name == "help" {
+		envName, bound := envbinding.Of(prefix, flag)
+		if !bound {
 			return
 		}
-		if envbinding.Disabled(flag) {
-			return
-		}
-
-		envName := EnvName(prefix, flag.Name)
 		if !usageContainsEnv(flag.Usage) {
 			flag.Usage = fmt.Sprintf("%s [env: %s]", flag.Usage, envName)
 		}
@@ -180,10 +176,10 @@ func applyEnv(prefix string, visited map[*pflag.Flag]bool, flags *pflag.FlagSet)
 		// not describe this one. Clearing it here, before anything can return,
 		// makes SetOnCommandLine answer for the run in progress.
 		clearEnvApplied(flag)
-		if flag.Name == "help" || envbinding.Disabled(flag) {
+		envName, bound := envbinding.Of(prefix, flag)
+		if !bound {
 			return
 		}
-		envName := EnvName(prefix, flag.Name)
 		value, ok := os.LookupEnv(envName)
 		if flag.Changed {
 			// The flag wins and the value is never used, but a present boolean
@@ -622,4 +618,18 @@ func ExclusiveOnCommandLine(flags *pflag.FlagSet, names ...string) error {
 		}
 	}
 	return nil
+}
+
+// WithEnvSource includes the variables that supplied inputs to a failed
+// validation. An explicit flag wins and keeps its usual diagnostic.
+func WithEnvSource(flags *pflag.FlagSet, err error, names ...string) error {
+	if err == nil {
+		return nil
+	}
+	for _, name := range names {
+		if variable, ok := AppliedEnvName(flags, name); ok {
+			err = fmt.Errorf("%s: %w", variable, err)
+		}
+	}
+	return err
 }

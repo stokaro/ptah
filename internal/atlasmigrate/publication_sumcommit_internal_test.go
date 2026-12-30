@@ -161,3 +161,47 @@ func TestPublishDirSum_CommitsWhenNothingReplacedTheDestination(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoverBeforeChecksumAdoptsOnlyAnAlreadyHashedBatch(t *testing.T) {
+	for _, test := range []struct {
+		name, nextFile string
+		wantEntries    int
+	}{
+		{"interrupted", "", 1},
+		{"hashed and extended", "3_next.sql", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := filepath.Join(c.TempDir(), "migrations")
+			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "1_initial.sql"), []byte("SELECT 1;"), 0o600), qt.IsNil)
+			_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+			c.Assert(err, qt.IsNil)
+			w := openTestWriter(c, dir)
+			files := []MigrationFileContent{{SQL: "SELECT 2;"}}
+			batch, err := stageMigrationBatchAt(w, "second", 2, files)
+			c.Assert(err, qt.IsNil)
+			_, _ = beginTestPublication(c, w, batch, files)
+			_, err = publishMigrationBatch(w, batch)
+			c.Assert(err, qt.IsNil)
+			extendHashedBatch(c, dir, test.nextFile)
+			c.Assert(RecoverBeforeChecksum(c.Context(), nil, dir, 0), qt.IsNil)
+			_, err = os.Stat(testJournalPath(w))
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+			c.Assert(verifyDirSum(os.DirFS(dir)), qt.IsNil)
+			sum, err := migratesum.ComputeWithFormat(os.DirFS(dir), migrationfile.DirFormatAtlas)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sum.Entries, qt.HasLen, test.wantEntries)
+		})
+	}
+}
+
+func extendHashedBatch(c *qt.C, dir, nextFile string) {
+	c.Helper()
+	if nextFile == "" {
+		return
+	}
+	c.Assert(os.WriteFile(filepath.Join(dir, nextFile), []byte("SELECT 3;"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+}

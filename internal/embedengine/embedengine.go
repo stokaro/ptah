@@ -344,14 +344,12 @@ func (e *Engine) processPage(
 	var held []embedrun.TargetWrite
 	var spent embedrun.BatchOutcome
 	for index, batch := range batches {
-		writes, outcome, err := e.embed(ctx, batch)
+		writes, outcome, err := e.embed(ctx, batch, &run.ResolvedModel)
+		addProviderUsage(&spent, outcome)
 		if err != nil {
 			return e.failAfter(ctx, run, token, "provider", err, spent)
 		}
 		held = append(held, writes...)
-		spent.PromptTokens += outcome.PromptTokens
-		spent.TotalTokens += outcome.TotalTokens
-		spent.UsageReported = spent.UsageReported || outcome.UsageReported
 
 		complete := len(held)
 		if index+1 < len(batches) {
@@ -500,9 +498,10 @@ func (e *Engine) commitProgress(
 // outcome holds what the request embedded and spent; the caller decides what
 // one commit covers, and states its cursor.
 func (e *Engine) embed(
-	ctx context.Context, batch embedrun.Batch,
+	ctx context.Context, batch embedrun.Batch, resolved *string,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
 	inputs, embedded := embeddableInputs(batch)
+	var outcome embedrun.BatchOutcome
 	var result embedprovider.Result
 	if len(inputs) > 0 {
 		answered, err := e.Provider.Embed(ctx, inputs)
@@ -513,6 +512,16 @@ func (e *Engine) embed(
 		want := embedprovider.VectorRequirements{Dimension: e.Spec.Model.ReportedDimension, Cosine: cosine}
 		if err := embedprovider.ValidateResult(answered, len(inputs), want); err != nil {
 			return nil, embedrun.BatchOutcome{}, err
+		}
+		// Even a reply from the wrong model can incur a charge.
+		outcome.PromptTokens = int64(answered.Usage.PromptTokens)
+		outcome.TotalTokens = int64(answered.Usage.TotalTokens)
+		outcome.UsageReported = answered.Usage.Reported
+		if answered.ResolvedModel != "" {
+			if *resolved != "" && *resolved != answered.ResolvedModel {
+				return nil, outcome, fmt.Errorf("%w: the provider changed models within the generation", embedprovider.ErrInvalidResponse)
+			}
+			*resolved = answered.ResolvedModel
 		}
 		result = answered
 	}
@@ -537,13 +546,8 @@ func (e *Engine) embed(
 		writes = append(writes, write)
 	}
 
-	outcome := embedrun.BatchOutcome{
-		RowsEmbedded:  int64(embedded),
-		RowsSkipped:   int64(len(batch.Rows) - embedded),
-		PromptTokens:  int64(result.Usage.PromptTokens),
-		TotalTokens:   int64(result.Usage.TotalTokens),
-		UsageReported: result.Usage.Reported,
-	}
+	outcome.RowsEmbedded = int64(embedded)
+	outcome.RowsSkipped = int64(len(batch.Rows) - embedded)
 	return writes, outcome, nil
 }
 
@@ -684,4 +688,10 @@ func progressSince(started, now embedrun.Progress) embedrun.Progress {
 		ProviderPromptTokens: now.ProviderPromptTokens - started.ProviderPromptTokens,
 		ProviderTotalTokens:  now.ProviderTotalTokens - started.ProviderTotalTokens,
 	}
+}
+
+func addProviderUsage(spent *embedrun.BatchOutcome, batch embedrun.BatchOutcome) {
+	spent.PromptTokens += batch.PromptTokens
+	spent.TotalTokens += batch.TotalTokens
+	spent.UsageReported = spent.UsageReported || batch.UsageReported
 }

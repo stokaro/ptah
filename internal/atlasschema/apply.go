@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/enumrebuild"
@@ -898,7 +899,12 @@ func applyCompareOptions(
 	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
 		return nil, err
 	}
-	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), dialect, compareOpts, desired, current)
+	if opts.forLater && devdocker.IsURL(opts.DevURL) {
+		// A saved plan starts no containers. Leave expression spelling
+		// to the target, as for a plan without a dev URL.
+		return compareOpts, nil
+	}
+	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts, dialect, compareOpts, desired, current)
 }
 
 // planStatements renders the statements of diff, the comparison after the diff
@@ -931,7 +937,7 @@ func (c *applyComputation) planStatements(
 	// them, as a generated migration does. Every review before this one
 	// decided on diff.
 	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
-	drops, policyErr := concurrency.Resolve(diff, desired, current, info.Dialect)
+	drops, policyErr := concurrency.ResolveForTarget(diff, desired, current, info.Dialect, info.Capabilities)
 	if policyErr != nil {
 		return policyErr
 	}
@@ -1036,12 +1042,7 @@ func reviewApplyDiff(
 		ReportOmitted(opts.Diagnostics, omitted)
 		reportSkipped(opts.Diagnostics, diff.SkippedFeatures)
 	}
-	// An owner privilege or a membership the desired state does not manage is
-	// never a change, with or without one, so its line is written either way.
-	ReportUnmanagedOwnerPrivileges(opts.Diagnostics, diff.UnmanagedOwnerPrivileges)
-	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
-	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
-	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	ReportUnmanaged(opts.Diagnostics, diff)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
@@ -2152,20 +2153,26 @@ func checkStatement(ctx context.Context, executor catalog.SchemaExecutor, stmt s
 // generated column.
 func spellGeneratedColumnsOnDev(
 	ctx context.Context,
-	devURL string,
-	devSource urlname.Source,
+	apply ApplyOptions,
 	dialect string,
 	opts *config.CompareOptions,
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
-	if strings.TrimSpace(devURL) == "" || !dbexprprobe.SpellsGeneratedColumns(dialect) || desired == nil ||
+	if strings.TrimSpace(apply.DevURL) == "" || !dbexprprobe.SpellsGeneratedColumns(dialect) || desired == nil ||
 		!slices.ContainsFunc(desired.Fields, func(field schemamodel.Field) bool { return strings.TrimSpace(field.GeneratedExpression) != "" }) {
 		return nil
 	}
+	devURL, release, err := devdocker.Resolve(ctx, apply.DevURL, devdocker.Options{
+		DeclaredDisposable: apply.DevServerDisposable,
+	})
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", apply.Names.DevSource(), err)
+	}
+	defer release()
 	dev, err := dbschema.ConnectToDatabase(ctx, devURL)
 	if err != nil {
-		return fmt.Errorf("connect to %s: %w", devSource, err)
+		return fmt.Errorf("connect to %s: %w", apply.Names.DevSource(), err)
 	}
 	defer dbschema.CloseAndWarn(dev)
 	// A column the dev database refused is left out of the options, so the
@@ -2376,4 +2383,20 @@ func (c applyComputation) executionTexts() []string {
 		return nil
 	}
 	return slices.Insert(slices.Clone(c.texts), c.dataIndex(), make([]string, len(c.dataStatements))...)
+}
+
+// ReportUnmanaged names every retained object or privilege for which the
+// comparison intentionally produces no change.
+func ReportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff) {
+	reportUnmanaged(out, diff, ReportUnmanagedDenies)
+}
+
+func reportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff, reportDenies func(io.Writer, []difftypes.GrantRef)) {
+	if reportDenies == nil {
+		reportDenies = ReportUnmanagedDenies
+	}
+	ReportUnmanagedOwnerPrivileges(out, diff.UnmanagedOwnerPrivileges)
+	ReportUnmanagedRoleMemberships(out, diff.UnmanagedRoleMemberships)
+	reportDenies(out, diff.UnmanagedDenies)
+	ReportUnmanagedFeatures(out, diff.UnmanagedFeatures)
 }

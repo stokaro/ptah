@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/pushreceipt"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/migration/migrationfile"
 )
@@ -78,9 +79,11 @@ with the same digest.`,
 	flags.StringVar(&opts.migrationsDir, "migrations-dir", "./migrations", "Migration directory to publish")
 	flags.StringArrayVar(&opts.tags, "tag", nil, "Additional movable tag to apply (repeatable)")
 	flags.StringVar(&opts.version, "version", "", "Write-once version tag (defaults to v<UTC timestamp>)")
+	envbinding.BindAs(flags.Lookup("version"), "push-version")
 	flags.StringVar(&opts.dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	flags.BoolVar(&opts.latest, "latest", false,
 		"Also move the latest alias onto this push")
+	envbinding.Disable(flags.Lookup("latest"))
 	flags.BoolVar(&opts.generatedVersion, "generated-version", false,
 		"Also write a timestamped write-once version tag when --version names none")
 	flags.BoolVar(&opts.verifySum, "verify-sum", false, migrationsource.VerifySumUsage(
