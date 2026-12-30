@@ -304,9 +304,8 @@ func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
 
 // allocatedByARun returns the bytes that applying a file of count statements
 // allocates. The file starts with directive, and head stands before the
-// statements. A short payload
-// makes the cost of scanning the file once per statement visible without
-// spending most of the test copying long strings through SQLite.
+// statements. A short payload exposes repeated scans without spending most
+// of the test copying long strings through SQLite.
 func allocatedByARun(c *qt.C, directive, head string, count int) uint64 {
 	c.Helper()
 	body := directive + "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
