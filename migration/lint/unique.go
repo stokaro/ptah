@@ -116,7 +116,7 @@ func addedValue(dialect string, column lintkit.AddedColumn, words []string) uniq
 	if at < 0 {
 		// A required MySQL column can receive an implicit value such as
 		// zero on every existing row. A missing DEFAULT cannot prove NULL.
-		if lintOf(dialect).TypeRestatements == "mytype" && column.Constraints(words).NotNull {
+		if fillsRequiredColumns(lintOf(dialect)) && column.Constraints(words).NotNull {
 			return uniqueUnknown
 		}
 		return uniqueAllNull
