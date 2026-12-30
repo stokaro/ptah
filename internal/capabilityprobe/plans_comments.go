@@ -56,8 +56,7 @@ func withObjectComments(p plan, dialect string) plan {
 // first schema on the search path, which is the probe's, and DROP SCHEMA ...
 // CASCADE drops an extension installed there. fuzzystrmatch is used because
 // PostgreSQL's contrib and YugabyteDB both ship it, CockroachDB accepts the
-// CREATE, and nothing else in this repository installs it -- a server that
-// already carries it refuses the CREATE and reads as lacking the key.
+// CREATE. Check for an existing installation before trying to comment on it.
 func objectCommentExperiments(t tableSpelling) []experiment {
 	return []experiment{
 		objectComment(capability.ViewComments,
@@ -87,17 +86,7 @@ func objectCommentExperiments(t tableSpelling) []experiment {
 			[]string{"COMMENT ON DOMAIN dcm IS '" + probeComment + "'"},
 			"SELECT COUNT(*) WHERE obj_description('dcm'::regtype, 'pg_type') = '"+probeComment+"'",
 		),
-		// The CREATE is part of the question rather than its setup. The
-		// Spanner interface refuses it with `Statement is not supported`, and
-		// a target that cannot create an extension has none to hold a comment.
-		objectComment(capability.ExtensionComments, nil, nil,
-			[]string{
-				"CREATE EXTENSION fuzzystrmatch",
-				"COMMENT ON EXTENSION fuzzystrmatch IS '" + probeComment + "'",
-			},
-			"SELECT COUNT(*) FROM pg_extension WHERE extname = 'fuzzystrmatch' "+
-				"AND obj_description(oid, 'pg_extension') = '"+probeComment+"'",
-		),
+		extensionComment(),
 	}
 }
 
@@ -170,11 +159,11 @@ func indexComment(t tableSpelling) experiment {
 // remove it. The comment is read back through shobj_description, which is
 // where Ptah's reader looks.
 func roleComment() experiment {
-	const role = "ptah_capprobe_rcm"
 	return experiment{
 		decides:  []capability.Capability{capability.RoleComments},
 		requires: []capability.Capability{capability.RoleManagement},
 		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			role := s.namespace + "_rcm"
 			created := s.exec(ctx, "CREATE ROLE "+role)
 			attempts := []Attempt{created}
 			if !created.Accepted {
@@ -191,7 +180,7 @@ func roleComment() experiment {
 			}
 			stored, read := s.query(ctx, "SELECT COUNT(*) FROM pg_roles WHERE rolname = '"+role+
 				"' AND shobj_description(oid, 'pg_authid') = '"+probeComment+"'")
-			return verdicts{capability.RoleComments: objectCommentObservation(read, stored)}, append(attempts, read)
+			return verdicts{capability.RoleComments: commentRead().observe(read, stored)}, append(attempts, read)
 		},
 	}
 }
@@ -210,35 +199,11 @@ func objectComment(
 	setup, statements []string,
 	readBack string,
 ) experiment {
-	return experiment{
-		decides:  []capability.Capability{key},
-		requires: requires,
-		setup:    setup,
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			attempts, accepted := s.runAll(ctx, statements)
-			if !accepted {
-				return verdicts{key: decided(false)}, attempts
-			}
-			stored, read := s.query(ctx, readBack)
-			return verdicts{key: objectCommentObservation(read, stored)}, append(attempts, read)
-		},
-	}
+	return readBackExperiment(key, requires, setup, statements, readBack, commentRead())
 }
 
-// objectCommentObservation reads the read-back that follows an accepted
-// comment: one row is a comment where the reader looks, and none is a comment
-// the server took and does not report.
-func objectCommentObservation(read Attempt, stored int64) observation {
-	if !read.Accepted {
-		return cannotDecide(
-			"the comment was accepted and the read-back %q was refused (%s)",
-			collapse(read.Statement), collapse(read.ServerErr),
-		)
-	}
-	if stored != 1 {
-		return annotated(false, "the server accepted the comment and obj_description does not report it")
-	}
-	return decided(true)
+func commentRead() catalogRead {
+	return catalogRead{refused: readUndecidable, subject: "comment", missing: "the server accepted the comment and obj_description does not report it"}
 }
 
 // objectCommentStatements is the COMMENT ON form each object-comment key
@@ -303,4 +268,37 @@ func withObjectCommentsUndecided(
 		merged[form.key] = reason
 	}
 	return merged
+}
+
+// An existing extension belongs to the caller. CREATE must succeed here
+// before we can write a comment, even if another run installs it concurrently.
+func extensionComment() experiment {
+	const key = capability.ExtensionComments
+	const existing = "SELECT COUNT(*) FROM pg_extension WHERE extname = 'fuzzystrmatch'"
+	ex := objectComment(key, nil, nil, []string{
+		"CREATE EXTENSION fuzzystrmatch",
+		"COMMENT ON EXTENSION fuzzystrmatch IS '" + probeComment + "'",
+	}, existing+" AND obj_description(oid, 'pg_extension') = '"+probeComment+"'")
+	decide := ex.decide
+	ex.decide = func(ctx context.Context, s *session) (verdicts, []Attempt) {
+		occupied := func() verdicts {
+			return verdicts{key: cannotDecide("extension fuzzystrmatch already exists in this database")}
+		}
+		count, checked := s.query(ctx, existing)
+		attempts := []Attempt{checked}
+		if checked.Accepted && count != 0 {
+			return occupied(), attempts
+		}
+		answers, ran := decide(ctx, s)
+		attempts = append(attempts, ran...)
+		if !ran[0].Accepted {
+			count, checked = s.query(ctx, existing)
+			attempts = append(attempts, checked)
+			if checked.Accepted && count != 0 {
+				return occupied(), attempts
+			}
+		}
+		return answers, attempts
+	}
+	return ex
 }

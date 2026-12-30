@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
 )
 
@@ -58,4 +59,39 @@ func TestWriteReport_ShowsCleanupRefusals(t *testing.T) {
 	WriteReport(&out, &Report{Cleanup: []Attempt{{Statement: "DROP ROLE spare", Accepted: true}, {Statement: "DROP USER probe_owner", ServerErr: "permission denied"}}})
 	c.Assert(out.String(), qt.Contains, "Cleanup failed: REFUSED   DROP USER probe_owner  -> permission denied")
 	c.Assert(out.String(), qt.Not(qt.Contains), "DROP ROLE spare")
+}
+
+func TestPlans_RequireEvidenceForNamedConstraintsAndTransactionalDDL(t *testing.T) {
+	for _, tc := range []struct {
+		dialect string
+		key     capability.Capability
+		reason  string
+	}{
+		{platform.SQLite, capability.NamedNotNullConstraints, "pragma_table_info"},
+		{platform.Oracle, capability.DDLInsideTransaction, "driver transaction"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			p, ok := planFor(tc.dialect)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(p.undecided[tc.key], qt.Contains, tc.reason)
+		})
+	}
+}
+
+func TestCatalogRead_RefusedCatalog(t *testing.T) {
+	c := qt.New(t)
+	s := sqliteProbeSession(t)
+	for _, ex := range []experiment{
+		storedNotNullName(nil, "SELECT 1", "SELECT missing"),
+		storedRowTTL(nil, "SELECT 1", "SELECT missing"),
+		storedRowDeletionPolicy(nil, "SELECT 1", "SELECT missing"),
+	} {
+		got, attempts := ex.decide(t.Context(), s)
+		c.Assert(attempts, qt.HasLen, 2)
+		answer := got[ex.decides[0]]
+		c.Assert(answer.does, qt.IsFalse)
+		c.Assert(answer.undecidable, qt.Equals, "")
+		c.Assert(answer.note, qt.Contains, "cannot converge")
+	}
 }

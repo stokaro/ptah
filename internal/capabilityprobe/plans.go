@@ -3,6 +3,8 @@ package capabilityprobe
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -151,7 +153,7 @@ func deleteColumnListExperiment(t tableSpelling) experiment {
 func notNullNameProbe() experiment {
 	return storedNotNullName(nil,
 		"CREATE TABLE nnn (id int CONSTRAINT nnn_named NOT NULL)",
-		"SELECT COUNT(*) FROM pg_constraint WHERE conname = 'nnn_named'",
+		"SELECT COUNT(*) FROM pg_constraint WHERE conrelid = 'nnn'::regclass AND conname = 'nnn_named'",
 	)
 }
 
@@ -325,7 +327,7 @@ func postgresFamilyPlan(dialect string) plan {
 			"ALTER TABLE rls ENABLE ROW LEVEL SECURITY",
 			"CREATE POLICY rls_p ON rls USING (true)",
 		),
-		roleManagement(t),
+		roleManagement(t.table("rm_t", "n int", "n")),
 		foreignKeys(
 			[]string{
 				"CREATE TABLE fk_parent (id int PRIMARY KEY)",
@@ -381,10 +383,7 @@ func postgresFamilyPlan(dialect string) plan {
 		acceptance(capability.XMLType, nil,
 			t.table("xmlt", "c XML", "c"),
 		),
-		all(capability.AdvisoryLocks, nil,
-			"SELECT pg_advisory_lock(1)",
-			"SELECT pg_advisory_unlock(1)",
-		),
+		advisoryLocks(),
 		// The one key in this plan whose expected answer is FALSE on
 		// ClickHouse's statement, asked here because the registry answers for
 		// every dialect and a key nobody asks about is a key nobody measured.
@@ -499,12 +498,9 @@ func postgresFamilyPlan(dialect string) plan {
 			// shim over information_schema and refuses both `current_schema()`
 			// and a text[] cast, so it lands in exactly that branch.
 			//
-			// The table name is unqualified because the probe runs in a
-			// throwaway schema of its own and `ttlp` belongs to this
-			// experiment alone.
 			`SELECT COUNT(*)
 			 FROM pg_catalog.pg_class
-			 WHERE relname = 'ttlp'
+			 WHERE relname = 'ttlp' AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
 			   AND COALESCE(array_to_json(reloptions)::text, '[]') LIKE '%ttl_expiration_expression%'`,
 		),
 	}
@@ -906,15 +902,14 @@ func schemaComments() experiment {
 	}
 }
 
-// roleManagement decides RoleManagement on the PostgreSQL family and registers
-// the role it created for cleanup: a role is cluster-scoped, so dropping the
-// probe schema does not remove it.
-func roleManagement(t tableSpelling) experiment {
-	const role = "ptah_capprobe_role"
+// roleManagement registers the role for cleanup because dropping the probe
+// namespace leaves a cluster or database role in place.
+func roleManagement(create string) experiment {
 	return experiment{
 		decides: []capability.Capability{capability.RoleManagement},
-		setup:   []string{t.table("rm_t", "n int", "n")},
+		setup:   []string{create},
 		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			role := s.namespace + "_role"
 			created := s.exec(ctx, "CREATE ROLE "+role)
 			attempts := []Attempt{created}
 			if !created.Accepted {
@@ -1122,4 +1117,31 @@ func withMaintainPrivilege(p plan, dialect string) plan {
 	}
 	p.experiments = append(p.experiments, acceptance(key, []string{"CREATE TABLE p_maintain (id int)"}, "GRANT MAINTAIN ON TABLE p_maintain TO CURRENT_USER"))
 	return p
+}
+
+// advisoryLocks must not wait on another session. The first 15 hex digits
+// fit in a positive bigint on every member of the PostgreSQL family.
+func advisoryLocks() experiment {
+	const key = capability.AdvisoryLocks
+	return experiment{
+		decides: []capability.Capability{key},
+		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			suffix := strings.TrimPrefix(s.namespace, "ptah_capprobe_")
+			value, err := strconv.ParseInt(suffix[:min(len(suffix), 15)], 16, 64)
+			if err != nil {
+				return verdicts{key: cannotDecide("invalid probe namespace %q", s.namespace)}, nil
+			}
+			lock := strconv.FormatInt(value, 10)
+			held, tried := s.query(ctx, "SELECT CASE WHEN pg_try_advisory_lock("+lock+") THEN 1 ELSE 0 END")
+			attempts := []Attempt{tried}
+			if !tried.Accepted {
+				return verdicts{key: decided(false)}, attempts
+			}
+			if held != 1 {
+				return verdicts{key: cannotDecide("advisory lock %s is already held", lock)}, attempts
+			}
+			released := s.exec(ctx, "SELECT pg_advisory_unlock("+lock+")")
+			return verdicts{key: decided(released.Accepted)}, append(attempts, released)
+		},
+	}
 }

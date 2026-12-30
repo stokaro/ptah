@@ -345,31 +345,9 @@ func storedResult(key capability.Capability, setup []string, create, read, mutat
 // sys.check_constraints, sys.key_constraints nor
 // information_schema.table_constraints.
 func storedNotNullName(setup []string, create, inspect string) experiment {
-	return experiment{
-		decides: []capability.Capability{capability.NamedNotNullConstraints},
-		setup:   setup,
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			created := s.exec(ctx, create)
-			attempts := []Attempt{created}
-			if !created.Accepted {
-				return verdicts{capability.NamedNotNullConstraints: decided(false)}, attempts
-			}
-
-			stored, inspected := s.query(ctx, inspect)
-			attempts = append(attempts, inspected)
-			if !inspected.Accepted {
-				return verdicts{capability.NamedNotNullConstraints: annotated(false,
-					"the CREATE was accepted but the catalog cannot be asked for the name here ("+
-						collapse(inspected.ServerErr)+"), and a name Ptah cannot read is one it cannot "+
-						"converge on, so the key is false whatever the server stores internally",
-				)}, attempts
-			}
-			return verdicts{capability.NamedNotNullConstraints: annotated(stored == 1,
-				"decided by whether the catalog reports the name the CREATE TABLE wrote, because a "+
-					"server that accepts the clause and discards the name also accepts the statement",
-			)}, attempts
-		},
-	}
+	return readBackExperiment(capability.NamedNotNullConstraints, nil, setup, []string{create}, inspect, catalogRead{
+		refused: requireReadableValue, subject: "a constraint name", note: "The catalog must report the constraint name even when the server accepts unnamed constraints.",
+	})
 }
 
 // storedRowDeletionPolicy decides capability.RowDeletionPolicy by whether the
@@ -388,31 +366,9 @@ func storedNotNullName(setup []string, create, inspect string) experiment {
 // server that cannot answer it is one whose policy Ptah could never read back,
 // and a policy Ptah cannot read is one no comparison converges.
 func storedRowDeletionPolicy(setup []string, create, inspect string) experiment {
-	return experiment{
-		decides: []capability.Capability{capability.RowDeletionPolicy},
-		setup:   setup,
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			created := s.exec(ctx, create)
-			attempts := []Attempt{created}
-			if !created.Accepted {
-				return verdicts{capability.RowDeletionPolicy: decided(false)}, attempts
-			}
-
-			stored, inspected := s.query(ctx, inspect)
-			attempts = append(attempts, inspected)
-			if !inspected.Accepted {
-				return verdicts{capability.RowDeletionPolicy: annotated(false,
-					"the CREATE was accepted but the policy cannot be read back here ("+
-						collapse(inspected.ServerErr)+"), and a policy Ptah cannot read is one it "+
-						"cannot converge, so the key is false whatever the server stores internally",
-				)}, attempts
-			}
-			return verdicts{capability.RowDeletionPolicy: annotated(stored == 1,
-				"decided by whether the catalog reports the clause back, because a server that parses "+
-					"it and discards it also accepts the CREATE TABLE",
-			)}, attempts
-		},
-	}
+	return readBackExperiment(capability.RowDeletionPolicy, nil, setup, []string{create}, inspect, catalogRead{
+		refused: requireReadableValue, subject: "a deletion policy", note: "The catalog must report the deletion policy. A server may accept and discard the clause.",
+	})
 }
 
 // storedRowTTL decides capability.RowLevelTTL by whether the policy the CREATE
@@ -440,38 +396,68 @@ func storedRowDeletionPolicy(setup []string, create, inspect string) experiment 
 // is one no comparison can converge. The Spanner PostgreSQL interface is the
 // case in hand — it accepts the CREATE and then refuses the read.
 func storedRowTTL(setup []string, create, inspect string) experiment {
-	return experiment{
-		decides: []capability.Capability{capability.RowLevelTTL},
-		setup:   setup,
-		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
-			created := s.exec(ctx, create)
-			attempts := []Attempt{created}
-			if !created.Accepted {
-				return verdicts{capability.RowLevelTTL: decided(false)}, attempts
-			}
+	return readBackExperiment(capability.RowLevelTTL, nil, setup, []string{create}, inspect, catalogRead{
+		refused: requireReadableValue, subject: "a TTL policy", note: "The table must retain the TTL parameter in pg_class.reloptions.",
+	})
+}
 
-			stored, inspected := s.query(ctx, inspect)
-			attempts = append(attempts, inspected)
-			if !inspected.Accepted {
-				// A refused inspection is a decided FALSE, not an undecidable
-				// row, and the difference is what the key means. It names
-				// whether PTAH can manage a row-expiry policy on this target,
-				// and Ptah reads exactly this projection -- so a server that
-				// cannot answer it is a server whose policy Ptah could never
-				// read back, whatever the CREATE TABLE did. Measured on the
-				// Spanner PostgreSQL interface, which accepts the CREATE and
-				// then answers `Cast from text[] to text is unsupported`
-				// against its pg_class shim.
-				return verdicts{capability.RowLevelTTL: annotated(false,
-					"the CREATE was accepted but the storage parameters cannot be read back here ("+
-						collapse(inspected.ServerErr)+"), and a policy Ptah cannot read is one it "+
-						"cannot converge, so the key is false whatever the server stores internally",
+// ddlInsideTransaction runs the DDL only after the session starts a transaction.
+func ddlInsideTransaction(create, alter string) experiment {
+	return experiment{
+		decides: []capability.Capability{capability.DDLInsideTransaction},
+		setup:   []string{create},
+		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			attempts, started := s.tryInTransaction(ctx, alter)
+			if !started {
+				return verdicts{capability.DDLInsideTransaction: cannotDecide(
+					"the server refused %q (%s), so the schema statement never had a transaction block to be inside of",
+					collapse(attempts[0].Statement), collapse(attempts[0].ServerErr),
 				)}, attempts
 			}
-			return verdicts{capability.RowLevelTTL: annotated(stored == 1,
-				"decided by whether pg_class.reloptions reports the parameter back, because a server that "+
-					"parses the WITH clause and discards it also accepts the CREATE TABLE",
-			)}, attempts
+			return verdicts{capability.DDLInsideTransaction: decided(attempts[1].Accepted)}, attempts
+		},
+	}
+}
+
+// catalogRead describes what a catalog can prove. A refused read normally
+// leaves the question open. A convergence key requires a readable value.
+type catalogRead struct {
+	refused readRefusal
+	subject string
+	missing string
+	note    string
+}
+
+type readRefusal int
+
+const (
+	readUndecidable readRefusal = iota
+	requireReadableValue
+)
+
+func (r catalogRead) observe(read Attempt, stored int64) observation {
+	if !read.Accepted {
+		if r.refused == requireReadableValue {
+			return annotated(false, fmt.Sprintf("Ptah cannot converge on %s it cannot read back (%s)", r.subject, collapse(read.ServerErr)))
+		}
+		return cannotDecide("the %s was accepted and the read-back %q was refused (%s)", r.subject, collapse(read.Statement), collapse(read.ServerErr))
+	}
+	if stored != 1 && r.missing != "" {
+		return annotated(false, r.missing)
+	}
+	return annotated(stored == 1, r.note)
+}
+
+func readBackExperiment(key capability.Capability, requires []capability.Capability, setup, statements []string, query string, policy catalogRead) experiment {
+	return experiment{
+		decides: []capability.Capability{key}, requires: requires, setup: setup,
+		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			attempts, ok := s.runAll(ctx, statements)
+			if !ok {
+				return verdicts{key: decided(false)}, attempts
+			}
+			count, read := s.query(ctx, query)
+			return verdicts{key: policy.observe(read, count)}, append(attempts, read)
 		},
 	}
 }
