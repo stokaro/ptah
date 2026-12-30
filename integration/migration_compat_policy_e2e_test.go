@@ -20,8 +20,14 @@ import (
 )
 
 func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
-	for _, mode := range []string{"direct", "rehearsed"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		extra func(string) []string
+	}{
+		{"direct", func(string) []string { return nil }},
+		{"rehearsed", func(dev string) []string { return []string{"--dev-url", dev} }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := newUndescribedSchemaDatabase(c)
 			dev := newEmptyReadScopeDatabase(c, "review")
@@ -33,9 +39,7 @@ func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 			valid := clirun.Run(c, clirun.Compat, opts, "schema", "plan", "validate", "--from", db, "--to", "file://schema.sql", "--dev-url", dev, "--file", plan)
 			c.Assert(valid.ExitCode, qt.Equals, 0, historyComment(valid))
 			args := []string{"schema", "apply", "--url", db, "--to", "file://schema.sql", "--plan", plan, "--auto-approve"}
-			if mode == "rehearsed" {
-				args = append(args, "--dev-url", dev)
-			}
+			args = append(args, test.extra(dev)...)
 			applied := clirun.Run(c, clirun.Compat, opts, args...)
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(readScopeTables(c, db), qt.Contains, "public.accounts")

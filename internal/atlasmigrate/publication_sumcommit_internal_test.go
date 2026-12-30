@@ -165,9 +165,12 @@ func TestPublishDirSum_CommitsWhenNothingReplacedTheDestination(t *testing.T) {
 func TestRecoverBeforeChecksumAdoptsOnlyAnAlreadyHashedBatch(t *testing.T) {
 	for _, test := range []struct {
 		name        string
-		rehash      bool
+		extend      func(*qt.C, string)
 		wantEntries int
-	}{{"interrupted", false, 1}, {"hashed and extended", true, 3}} {
+	}{
+		{"interrupted", func(*qt.C, string) {}, 1},
+		{"hashed and extended", extendHashedBatch, 3},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := filepath.Join(c.TempDir(), "migrations")
@@ -182,11 +185,7 @@ func TestRecoverBeforeChecksumAdoptsOnlyAnAlreadyHashedBatch(t *testing.T) {
 			_, _ = beginTestPublication(c, w, batch, files)
 			_, err = publishMigrationBatch(w, batch)
 			c.Assert(err, qt.IsNil)
-			if test.rehash {
-				c.Assert(os.WriteFile(filepath.Join(dir, "3_next.sql"), []byte("SELECT 3;"), 0o600), qt.IsNil)
-				_, err = migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
-				c.Assert(err, qt.IsNil)
-			}
+			test.extend(c, dir)
 			c.Assert(RecoverBeforeChecksum(c.Context(), nil, dir, 0), qt.IsNil)
 			_, err = os.Stat(testJournalPath(w))
 			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
@@ -196,4 +195,11 @@ func TestRecoverBeforeChecksumAdoptsOnlyAnAlreadyHashedBatch(t *testing.T) {
 			c.Assert(sum.Entries, qt.HasLen, test.wantEntries)
 		})
 	}
+}
+
+func extendHashedBatch(c *qt.C, dir string) {
+	c.Helper()
+	c.Assert(os.WriteFile(filepath.Join(dir, "3_next.sql"), []byte("SELECT 3;"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
 }
