@@ -846,3 +846,16 @@ func TestExclude_TableGlobKeepsMatchingColumns(t *testing.T) {
 		})
 	}
 }
+
+func TestExclude_ChildGlobKeepsDotsInsideNames(t *testing.T) {
+	for _, schema := range []string{"s.x", `s".x`} {
+		t.Run(schema, func(t *testing.T) {
+			c := qt.New(t)
+			live := &catalog.Database{Tables: []catalog.Table{{Schema: schema, Name: "t"}},
+				Indexes: []catalog.Index{{Schema: schema, TableName: "t", Name: "handmade"}, {Schema: schema, TableName: "t", Name: "other"}}}
+			filtered, err := atlasfilter.ExcludeDatabase(ownerSelections(), live, []string{"*.t.handmade"})
+			c.Assert(err, qt.IsNil)
+			c.Assert(filtered.Indexes, qt.DeepEquals, live.Indexes[1:])
+		})
+	}
+}

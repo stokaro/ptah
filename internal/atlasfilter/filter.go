@@ -1122,7 +1122,7 @@ func (p resourcePattern) globMatch(resourceType, name string) bool {
 	}
 	for {
 		part, rest, more := strings.Cut(pattern, ".")
-		component, tail, next := strings.Cut(name, ".")
+		component, tail, next := cutCandidate(name)
 		if ok, _ := path.Match(part, component); !ok || more != next {
 			return false
 		}
@@ -3362,4 +3362,25 @@ func retainReferenceKeys(source, filtered *schemamodel.Database) {
 		Tables: source.Tables, Fields: schemaprep.FieldsWithEmbeddedMaterializations(source),
 		Constraints: source.Constraints, Indexes: source.Indexes,
 	}
+}
+
+// A qualified name from catalog.QualifyTableName quotes a schema
+// or table that contains a dot. Keep that dot in the same component.
+// A doubled quote changes the quote state twice and keeps it intact.
+func cutCandidate(name string) (part, rest string, more bool) {
+	if !strings.HasPrefix(name, `"`) {
+		return strings.Cut(name, ".")
+	}
+	quoted := false
+	for i, ch := range name {
+		switch ch {
+		case '"':
+			quoted = !quoted
+		case '.':
+			if !quoted {
+				return name[:i], name[i+1:], true
+			}
+		}
+	}
+	return name, "", false
 }
