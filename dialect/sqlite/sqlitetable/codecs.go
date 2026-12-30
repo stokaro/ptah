@@ -40,24 +40,13 @@ func TableCodecs() []schemaext.Codec {
 	}
 }
 
+var tableCoverageSource = schemaext.OwnedCoverageSource(Owner, TableCodecs)
+
 // TableCoverage records what one source knows about SQLite table options.
 // knowledge is the claim for every table the source describes; subjects
 // override it for individual tables.
 func TableCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range TableCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == TableKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: SQLite table options coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return tableCoverageSource(TableKind, representation, knowledge, subjects)
 }
 
 func shape(object schemaext.ObjectShape) func(json.RawMessage) error {

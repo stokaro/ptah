@@ -35,23 +35,12 @@ func RefreshCodecs() []schemaext.Codec {
 // registers the codecs under another identity must build its own coverage.
 const Owner = "ptah.run/clickhouse"
 
+var refreshCoverageSource = schemaext.OwnedCoverageSource(Owner, RefreshCodecs)
+
 // RefreshCoverage records knowledge of refresh schedules for one
 // representation: the whole kind, and any subject that departs from it.
 func RefreshCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range RefreshCodecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == RefreshKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: refresh coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return refreshCoverageSource(RefreshKind, representation, knowledge, subjects)
 }
 
 func validateDesiredRefreshPayload(payload schemaext.Payload) error {

@@ -56,21 +56,7 @@ func Codecs() []schemaext.Codec {
 // them records complete knowledge, which makes a property it leaves out one
 // the plan drops.
 func Coverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	codecs := Codecs()[:2]
-	owned := make([]schemaext.OwnedCodec, 0, len(codecs))
-	for _, codec := range codecs {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	registry, err := schemaext.NewRegistry(owned...)
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == Kind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: extended property coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return schemaext.OwnedCoverage(Owner, Codecs()[:2], Kind, representation, knowledge, subjects)
 }
 
 // Change retains the property the database holds and the one the

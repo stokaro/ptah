@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"sync"
 
 	"ptah.run/core/schemaext"
 )
@@ -202,16 +201,7 @@ func decodeField[T any](raw json.RawMessage, name string) (T, error) {
 // codecs under another identity must build its own coverage.
 const Owner = "ptah.run/cockroachdb"
 
-// rowTTLRegistry builds the model registry coverage names once. Building one
-// validates and hashes every codec definition, and coverage is asked for on
-// every read and every comparison.
-var rowTTLRegistry = sync.OnceValues(func() (schemaext.Registry, error) {
-	owned := make([]schemaext.OwnedCodec, 0, 2)
-	for _, codec := range Codecs() {
-		owned = append(owned, schemaext.OwnedCodec{Owner: Owner, Codec: codec})
-	}
-	return schemaext.NewRegistry(owned...)
-})
+var rowTTLCoverageSource = schemaext.OwnedCoverageSource(Owner, Codecs)
 
 // RowTTLCoverage records what one source knows about row-level TTL. knowledge
 // is the claim for every table the source describes; subjects override it for
@@ -219,14 +209,5 @@ var rowTTLRegistry = sync.OnceValues(func() (schemaext.Registry, error) {
 // complete knowledge, which makes a table without a value a request for no TTL.
 // A read records complete knowledge only for the tables it returned.
 func RowTTLCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	registry, err := rowTTLRegistry()
-	if err != nil {
-		return schemaext.Coverage{}, err
-	}
-	for _, model := range registry.Definitions() {
-		if model.Kind == RowTTLKind && model.Representation == representation {
-			return schemaext.NewCoverage(representation, []schemaext.KindCoverage{{Model: model, Knowledge: schemaext.GlobalKnowledge(knowledge)}}, subjects)
-		}
-	}
-	return schemaext.Coverage{}, fmt.Errorf("%w: row-level TTL coverage requires a schema representation", schemaext.ErrInvalidValue)
+	return rowTTLCoverageSource(RowTTLKind, representation, knowledge, subjects)
 }
