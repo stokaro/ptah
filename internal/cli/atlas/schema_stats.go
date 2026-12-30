@@ -2,12 +2,14 @@ package atlas
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/schema"
 )
@@ -65,12 +67,10 @@ in the OpenMetrics text format.`,
 	var schemas []string
 	flags := inspect.Flags()
 	flags.StringVarP(&address, "url", "u", "", "Database URL to inspect")
-	flags.StringSliceVarP(&schemas, "schema", "s", nil, "Schemas to count")
+	registerAtlasSchemaFlag(flags, &schemas, "Schemas to count", atlascompatpolicy.Full())
 	flags.StringArrayVar(&selection.Include, "include", nil, "Resources to count")
 	flags.StringArrayVar(&selection.Exclude, "exclude", nil, "Resources to leave out")
 	flags.String("format", "", "Unsupported for OpenMetrics output")
-	inspect.MarkFlagsMutuallyExclusive("url", "db-url")
-	inspect.MarkFlagsMutuallyExclusive("schema", "schemas")
 	run := inspect.RunE
 	inspect.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := resolveStatsSelection(cmd, address, schemas, &selection); err != nil {
@@ -87,13 +87,21 @@ func resolveStatsSelection(cmd *cobra.Command, address string, schemas []string,
 	if flags.Changed("format") {
 		return fmt.Errorf("schema stats inspect emits OpenMetrics and does not support --format. Use schema inspect for a JSON report")
 	}
+	resolveURL, err := useStatsAlias(flags, "url", "db-url")
+	if err != nil {
+		return err
+	}
+	resolveSchemas, err := useStatsAlias(flags, "schema", "schemas")
+	if err != nil {
+		return err
+	}
 	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
 	if err != nil {
 		return err
 	}
 	if loaded {
 		address = dbcli.EffectiveString(cmd, "url", address, cfg.StringValue(projectconfig.StringDatabaseURL))
-		if !flags.Changed("schemas") {
+		if resolveSchemas {
 			schemas, err = effectiveAtlasSchemas(cmd, schemas, cfg)
 			if err != nil {
 				return err
@@ -105,18 +113,31 @@ func resolveStatsSelection(cmd *cobra.Command, address string, schemas []string,
 			return err
 		}
 	}
-	if !flags.Changed("db-url") && (address != "" || flags.Changed("url")) {
+	if resolveURL && (address != "" || flags.Changed("url")) {
 		if err := flags.Set("db-url", address); err != nil {
 			return err
 		}
 	}
-	if len(schemas) > 0 {
-		for _, name := range schemas {
-			if strings.Contains(name, ",") {
-				return commaSchemaNameError(name)
-			}
-		}
-		return flags.Set("schemas", strings.Join(schemas, ","))
+	if resolveSchemas && len(schemas) > 0 {
+		return flags.Set("schemas", dbcli.JoinSchemas(schemas))
 	}
 	return nil
+}
+
+// Each pair feeds one native option. Select its source before forwarding
+// the value so the schema slice never needs to be reset from its help text.
+func useStatsAlias(flags *pflag.FlagSet, alias, native string) (bool, error) {
+	if err := cmdflags.MutuallyExclusiveOnCommandLine(flags, alias, native); err != nil {
+		return false, err
+	}
+	if cmdflags.SetOnCommandLine(flags, alias) {
+		return true, nil
+	}
+	if cmdflags.SetOnCommandLine(flags, native) {
+		return false, nil
+	}
+	if flags.Changed(alias) && flags.Changed(native) {
+		return false, cmdflags.ExclusiveValues(flags, alias, native)
+	}
+	return !flags.Changed(native), nil
 }
