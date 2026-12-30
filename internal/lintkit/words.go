@@ -466,6 +466,30 @@ func SetNotNullColumns(w, sourceWords []string) []string {
 	return columns
 }
 
+// CreatesTableFromQuery reports when a table's creation can supply rows.
+// SELECT can appear without AS. Other query forms need the top-level AS
+// that introduces the query, outside generated column definitions.
+func CreatesTableFromQuery(w []string) bool {
+	if slices.Contains(w, "SELECT") {
+		return true
+	}
+	at := topLevelWord(w, "AS")
+	if at < 0 {
+		return false
+	}
+	for i := at + 1; i < len(w); i++ {
+		switch w[i] {
+		case "(":
+			continue
+		case "TABLE", "VALUES", "WITH", "EXECUTE":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // CreatedTableRef returns the normalized reference of the table a CREATE
 // TABLE statement creates, or "" for any other statement. Temporary-table
 // modifiers and IF NOT EXISTS are skipped.

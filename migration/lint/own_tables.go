@@ -562,7 +562,7 @@ func (f *File) emptyTable(index int, ref lintkit.TableReference) bool {
 	if len(span.makers) > 0 {
 		start = span.makers[0]
 	}
-	if slices.Contains(f.Statements[start].Words, "SELECT") {
+	if lintkit.CreatesTableFromQuery(f.Statements[start].Words) {
 		return false
 	}
 	for n := start + 1; n < index; n++ {

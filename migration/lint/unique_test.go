@@ -399,3 +399,44 @@ func TestNewTableHazards(t *testing.T) {
 		})
 	}
 }
+
+func TestNewTableQueryHazards(t *testing.T) {
+	for _, tc := range []struct {
+		name, create string
+		warn         bool
+	}{
+		{"table", "CREATE TABLE t AS TABLE users;", true},
+		{"values", "CREATE TABLE t(slug) AS VALUES ('a'), ('a');", true},
+		{"parenthesized", "CREATE TABLE t AS (TABLE users);", true},
+		{"generated column", "CREATE TABLE t(id int, slug int GENERATED ALWAYS AS (id * 2) STORED);", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeUnique(c, "postgres", tc.create+" CREATE UNIQUE INDEX uq ON t(slug); ALTER TABLE t ADD COLUMN x int NOT NULL;")
+			rules := rulesOf(analysis.Findings())
+			c.Assert(slices.Contains(rules, "data-dependent/add-unique-index"), qt.Equals, tc.warn)
+			c.Assert(slices.Contains(rules, "data-dependent/add-not-null-column"), qt.Equals, tc.warn)
+		})
+	}
+}
+
+func TestMySQLImplicitFillUniqueRisk(t *testing.T) {
+	for _, tc := range []struct {
+		name, sql  string
+		fill, warn bool
+	}{
+		{"implicit zero", "ALTER TABLE t ADD COLUMN n INT NOT NULL; CREATE UNIQUE INDEX uq ON t(n);", true, true},
+		{"implicit empty string", "ALTER TABLE t ADD COLUMN n VARCHAR(20) NOT NULL; ALTER TABLE t ADD UNIQUE KEY uq(n);", true, true},
+		{"inline", "ALTER TABLE t ADD COLUMN n INT NOT NULL UNIQUE;", true, true},
+		{"nullable", "ALTER TABLE t ADD COLUMN n INT; CREATE UNIQUE INDEX uq ON t(n);", false, false},
+		{"nullable inline", "ALTER TABLE t ADD COLUMN n INT UNIQUE;", false, false},
+		{"auto increment", "ALTER TABLE t ADD COLUMN n INT NOT NULL AUTO_INCREMENT UNIQUE;", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			rules := rulesOf(analyzeUnique(c, "mysql", tc.sql).Findings())
+			c.Assert(slices.Contains(rules, "data-dependent/implicit-fill"), qt.Equals, tc.fill)
+			c.Assert(slices.Contains(rules, "data-dependent/add-unique-index"), qt.Equals, tc.warn)
+		})
+	}
+}
