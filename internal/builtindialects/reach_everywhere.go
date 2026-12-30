@@ -1,6 +1,9 @@
 package builtindialects
 
-import "ptah.run/core/platform/descriptor"
+import (
+	"ptah.run/core/platform/descriptor"
+	"strings"
+)
 
 // The constructs of each engine whose spelling means nothing ordinary on any
 // engine, which internal/sqlreach refuses in a statement of every engine
@@ -215,7 +218,7 @@ func postgresEverywhere() []descriptor.ReachConstruct {
 // procedures that run a shell or list the host's directories, linked
 // servers, and the functions that query another server or data source.
 func sqlServerEverywhere() []descriptor.ReachConstruct {
-	return []descriptor.ReachConstruct{
+	rules := []descriptor.ReachConstruct{
 		{
 			Construct:  "BULK INSERT",
 			Reach:      "reads a file on the database server host",
@@ -251,5 +254,23 @@ func sqlServerEverywhere() []descriptor.ReachConstruct {
 			Reach:     "reads from another data source reached over the network",
 			Calls:     []string{"OPENDATASOURCE"},
 		},
+	}
+	for _, file := range SQLServerFileReaders() {
+		rules = append(rules, descriptor.ReachConstruct{Construct: file.Name, Reach: strings.TrimPrefix(file.Reason, "it "), Calls: []string{strings.ToUpper(file.Name)}})
+	}
+	return rules
+}
+
+// SQLServerFileReaders supplies both assertion scanning and replay. A
+// file reader refused on one path must have the same scope on the other.
+func SQLServerFileReaders() []struct{ Name, Reason string } {
+	return []struct{ Name, Reason string }{
+		{Name: "dm_os_enumerate_filesystem", Reason: "it lists the server's file system"},
+		{Name: "dm_os_file_exists", Reason: "it tells whether a path exists on the server"},
+		{Name: "fn_get_audit_file", Reason: "it reads audit files on the server"},
+		{Name: "fn_get_audit_file_v2", Reason: "it reads audit files on the server"},
+		{Name: "fn_xe_file_target_read_file", Reason: "it reads extended event files on the server"},
+		{Name: "fn_trace_gettable", Reason: "it reads trace files on the server"},
+		{Name: "fn_dump_dblog", Reason: "it reads a backup file on the server"},
 	}
 }

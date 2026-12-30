@@ -25,6 +25,9 @@ subset under the canonical dialect name `sqlserver` (the aliases `mssql`,
 `sql-server`, `sql_server`, and `tsql` normalize to it).
 Commands that introspect this behavior require a live SQL Server database URL.
 
+Microsoft Fabric Data Warehouse is outside this support contract. A
+`sqlserver://` URL does not select Fabric key or transaction semantics.
+
 ## Connecting
 
 Pass a canonical `sqlserver://` URL; `mssql://` input is accepted and

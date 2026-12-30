@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlserverexec"
@@ -273,17 +274,19 @@ type sqlServerOutsideRead struct {
 // sys.fn_dump_dblog opened /etc/hostname as a backup device. The procedures
 // that read the file system, such as xp_dirtree, xp_fileexist and xp_subdirs,
 // are refused as every EXEC is.
-var sqlServerOutsideReads = []sqlServerOutsideRead{
+var sqlServerOutsideKeywords = []sqlServerOutsideRead{
 	{name: "OPENROWSET", reason: "it reads a file on the server or a remote source", keyword: true},
 	{name: "OPENDATASOURCE", reason: "it reads a remote source", keyword: true},
 	{name: "OPENQUERY", reason: "it runs a query on a linked server", keyword: true},
-	{name: "dm_os_enumerate_filesystem", reason: "it lists the server's file system"},
-	{name: "dm_os_file_exists", reason: "it tells whether a path exists on the server"},
-	{name: "fn_get_audit_file", reason: "it reads audit files on the server"},
-	{name: "fn_get_audit_file_v2", reason: "it reads audit files on the server"},
-	{name: "fn_xe_file_target_read_file", reason: "it reads extended event files on the server"},
-	{name: "fn_trace_gettable", reason: "it reads trace files on the server"},
-	{name: "fn_dump_dblog", reason: "it reads a backup file on the server"},
+}
+var sqlServerOutsideReads = sqlServerReaders()
+
+func sqlServerReaders() []sqlServerOutsideRead {
+	reads := append([]sqlServerOutsideRead(nil), sqlServerOutsideKeywords...)
+	for _, file := range builtindialects.SQLServerFileReaders() {
+		reads = append(reads, sqlServerOutsideRead{name: file.Name, reason: file.Reason})
+	}
+	return reads
 }
 
 // sqlServerOutsideReader returns the first call in tokens of a function

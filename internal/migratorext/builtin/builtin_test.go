@@ -205,3 +205,24 @@ func TestServices_CreateChecksPrivilegeFirst(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckObjectScope(t *testing.T) {
+	for _, tc := range []struct{ name, dialect, sql, want string }{
+		{"server", platform.SQLServer, "SELECT COUNT(*) FROM [srv].[db].[dbo].[t]", "linked server"},
+		{"omitted schema", platform.SQLServer, "SELECT COUNT(*) FROM srv.db..t", "linked server"},
+		{"three parts", platform.SQLServer, "SELECT COUNT(*) FROM db.dbo.t", ""},
+		{"bracketed dot", platform.SQLServer, "SELECT COUNT(*) FROM [db.name].[dbo].[t]", ""},
+		{"link", platform.Oracle, "SELECT COUNT(*) FROM t@remote_link", "database link"},
+		{"literal", platform.Oracle, "SELECT 'name@domain' FROM dual /* @link */", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := builtin.Lookup(tc.dialect).Checks.Validate(tc.sql)
+			if tc.want == "" {
+				c.Assert(err, qt.IsNil)
+			} else {
+				c.Assert(err, qt.ErrorMatches, ".*"+tc.want+".*")
+			}
+		})
+	}
+}

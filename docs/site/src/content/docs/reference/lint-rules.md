@@ -531,6 +531,11 @@ place does not match a name in another:
 - `USE` on SQL Server or CockroachDB also moves a name with a schema:
   `dbo.users` before it and behind it are two tables. That holds for a `USE` of the
   database the session is already in, because a file does not say which one that is.
+- `security/dynamic-sql-from-value` checks the format string itself in
+  PL/pgSQL. A computed pattern or a raw conversion such as `%1$s` can
+  insert SQL. Use a constant pattern with `%I` for names and `%L` for
+  literals, or pass values with `USING`. The rule also reads MariaDB
+  `EXECUTE IMMEDIATE` and qualified SQL Server `sp_executesql` calls.
 - `EXEC other.sys.sp_executesql N'...'` runs its text in the database `other`, as if
   behind `USE other`. `EXEC other.sys.sp_rename` renames no table of the session's
   database, and behind it the file counts no table as its own. With the name of a

@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 )
 
@@ -64,8 +65,44 @@ type checks struct{}
 // Validate refuses an assertion that advances a sequence, which no
 // transaction rolls back.
 func (checks) Validate(assertion string) error {
+	if linkedServer(assertion) {
+		return errors.New("check assertion must not name a linked server in a four-part SQL Server name")
+	}
 	if migratorext.ContainsIdentifierSequence(assertion, dialectlexer.Options(platform.SQLServer), "NEXT", "VALUE", "FOR") {
 		return errors.New("check assertion must not advance a SQL Server sequence with NEXT VALUE FOR")
 	}
 	return nil
+}
+
+// linkedServer counts separators between identifiers, including an omitted
+// schema. A period inside a bracketed name is part of that identifier.
+func linkedServer(sql string) bool {
+	lex := lexer.NewLexerWithOptions(sql, dialectlexer.Options(platform.SQLServer))
+	parts := 0
+	needName := true
+	for {
+		token := lex.NextToken()
+		switch token.Type {
+		case lexer.TokenEOF:
+			return false
+		case lexer.TokenComment, lexer.TokenWhitespace:
+			continue
+		case lexer.TokenIdentifier:
+			if !needName || parts == 0 {
+				parts = 1
+			}
+			if parts >= 4 {
+				return true
+			}
+			needName = false
+		default:
+			if parts > 0 && token.MatchOperatorValue(".") {
+				parts++
+				needName = true
+			} else {
+				parts = 0
+				needName = true
+			}
+		}
+	}
 }
