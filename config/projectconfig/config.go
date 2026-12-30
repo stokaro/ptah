@@ -24,6 +24,8 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/projectpolicy"
+
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/planext"
@@ -814,10 +816,7 @@ type ExternalSchemaConfig struct {
 
 // ConfigBool preserves whether a boolean project config value was set
 // explicitly, which is needed for Atlas global/env inheritance.
-type ConfigBool struct {
-	Value bool
-	Set   bool
-}
+type ConfigBool = projectpolicy.ConfigBool
 
 // SchemaConfig holds Atlas env.schema settings.
 type SchemaConfig struct {
@@ -1290,10 +1289,7 @@ func (m SchemaModeConfig) ExcludePatterns() []string {
 
 // SchemaModeSetting is one setting of the unlabeled schema.mode block and the
 // selector types a false value leaves out.
-type SchemaModeSetting struct {
-	Name  string
-	Types []string
-}
+type SchemaModeSetting = projectpolicy.SchemaModeSetting
 
 // UndecidedSchemaObjects returns the settings for schemas and for what a
 // schema holds that the block leaves absent although it reads as the block of
@@ -1322,13 +1318,7 @@ func (m SchemaModeConfig) UndecidedSchemaObjects() []SchemaModeSetting {
 // schema.mode settings `tables`, `views`, `triggers`, `funcs` and `types` name
 // them. The kinds of `objects` are not among them.
 func SchemaObjectTypes() []string {
-	var types []string
-	for _, setting := range schemaModeSettings {
-		if setting.inSchema {
-			types = append(types, setting.Types...)
-		}
-	}
-	return types
+	return projectpolicy.SchemaObjectTypes()
 }
 
 // schemaModeSetting is a setting with the value a block gives it. holdsSchemas
@@ -1349,27 +1339,27 @@ var schemaModeSettings = []schemaModeSetting{
 		holdsSchemas:      true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "tables", Types: []string{"table"}},
+		SchemaModeSetting: projectpolicy.TablesSetting(),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Tables },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "views", Types: []string{"view", "materialized_view", "continuous_aggregate"}},
+		SchemaModeSetting: projectpolicy.ViewsSetting(),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Views },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "triggers", Types: []string{"trigger"}},
+		SchemaModeSetting: projectpolicy.TriggersSetting(),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Triggers },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "funcs", Types: []string{"function"}},
+		SchemaModeSetting: projectpolicy.FuncsSetting(),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Funcs },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: SchemaModeSetting{Name: "types", Types: []string{"enum", "domain", "composite_type", "range", "type"}},
+		SchemaModeSetting: projectpolicy.TypesSetting(),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Types },
 		inSchema:          true,
 	},

@@ -10,7 +10,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
@@ -19,6 +18,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/diffpolicy"
@@ -29,7 +29,7 @@ import (
 // local planning capabilities.
 type DiffPolicy struct {
 	// MergeTree carries the distributed DDL and index mutation settings of a labeled diff.
-	MergeTree projectconfig.MergeTreeDiffConfig
+	MergeTree projectpolicy.MergeTreeDiffConfig
 	// SkipChangeKinds lists the destructive change kinds a plan leaves out:
 	// `diff.skip` in ptah.yaml, and `diff { skip { ... } }` in an Atlas
 	// project file. They are removed by [diffpolicy.ApplyForDialect], the
@@ -37,7 +37,7 @@ type DiffPolicy struct {
 	// changes, and the plan carries one comment for each change it left out.
 	SkipChangeKinds []planext.ChangeKind
 	// GuardedSkips refuses a plan when a skip setting cannot be applied safely.
-	GuardedSkips map[string]projectconfig.ConfigBool
+	GuardedSkips map[string]projectpolicy.ConfigBool
 
 	// IgnoredExtensions names the extensions a comparison leaves alone, neither
 	// created nor dropped, on top of Ptah's defaults: `ignore_extensions` in
@@ -107,7 +107,7 @@ type DiffPolicy struct {
 	// roles leaves absent. A plan that drops an object one of them names is
 	// refused where the desired state declares no object of a schema; see
 	// [ptah.run/internal/schemamode.RefuseDrops].
-	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
+	UndecidedSchemaObjects []projectpolicy.SchemaModeSetting
 	// SkipCheckScan plans an added CHECK without the scans of the rows the
 	// table holds; see [ptah.run/core/planext.Options.SkipCheckScan]. The
 	// native commands set it from --skip-check-scan, and the compatibility

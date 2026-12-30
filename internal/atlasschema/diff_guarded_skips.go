@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/projectpolicy"
 )
 
 var guardedSkipNames = []string{
@@ -18,14 +18,14 @@ var guardedSkipNames = []string{
 	"add_index", "modify_index", "add_foreign_key", "modify_foreign_key", "drop_foreign_key",
 }
 
-func overlayGuardedSkips(base map[string]projectconfig.ConfigBool, labeled DialectDiffPolicy) map[string]projectconfig.ConfigBool {
+func overlayGuardedSkips(base map[string]projectpolicy.ConfigBool, labeled DialectDiffPolicy) map[string]projectpolicy.ConfigBool {
 	result := maps.Clone(base)
 	for _, name := range guardedSkipNames {
 		if value, set := labeled.value(SkipSetting(planext.ChangeKind(name))); set {
 			if result == nil {
-				result = make(map[string]projectconfig.ConfigBool)
+				result = make(map[string]projectpolicy.ConfigBool)
 			}
-			result[name] = projectconfig.ConfigBool{Set: true, Value: value}
+			result[name] = projectpolicy.ConfigBool{Set: true, Value: value}
 		}
 	}
 	return result
