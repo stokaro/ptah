@@ -135,6 +135,36 @@ func optionSemantics(opts *config.CompareOptions) identifier.Semantics {
 	return identifier.ForDialect(opts.Dialect)
 }
 
+func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel.Database, database *catalog.Database, dialect, defaultSchema string) error {
+	var err error
+	diff.FullText, err = mssqlindex.Changes(desired, database, dialect)
+	if err != nil {
+		return err
+	}
+	if err := mssqlmode.Check(desired, database, dialect, defaultSchema); err != nil {
+		return err
+	}
+	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
+		if !mssqltypes.Enabled(dialect) {
+			return fmt.Errorf("alias and table types are unsupported for %s", dialect)
+		}
+		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, defaultSchema, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
+		if !chdictionary.Enabled(dialect) {
+			return fmt.Errorf("dictionary comparison is unsupported for %s", dialect)
+		}
+		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, defaultSchema, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
 // with the target's capabilities, which decide what the comparison can expect
 // a read to report. Nil takes the dialect's default preset, which is all an
@@ -247,30 +277,8 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
-	diff.FullText, err = mssqlindex.Changes(desired, database, opts.Dialect)
-	if err != nil {
+	if err := compareDialectDeclarations(diff, desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
 		return nil, Diagnostics{}, err
-	}
-	if err := mssqlmode.Check(desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
-		return nil, Diagnostics{}, err
-	}
-	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
-		if !mssqltypes.Enabled(opts.Dialect) {
-			return nil, Diagnostics{}, fmt.Errorf("alias and table types are unsupported for %s", opts.Dialect)
-		}
-		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, identifierSemantics.DefaultSchema, desired.NotDescribed)
-		if err != nil {
-			return nil, Diagnostics{}, err
-		}
-	}
-	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
-		if !chdictionary.Enabled(opts.Dialect) {
-			return nil, Diagnostics{}, fmt.Errorf("dictionary comparison is unsupported for %s", opts.Dialect)
-		}
-		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, identifierSemantics.DefaultSchema, desired.NotDescribed)
-		if err != nil {
-			return nil, Diagnostics{}, err
-		}
 	}
 
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)

@@ -59,8 +59,13 @@ func Parse(sql string) (*schemaext.FullTextCatalog, *schemaext.FullTextIndex, er
 		}
 		return &c, nil, nil
 	}
+	i, err := r.fullTextIndex(bad)
+	return nil, i, err
+}
+
+func (r *reader) fullTextIndex(bad error) (*schemaext.FullTextIndex, error) {
 	if !r.take("INDEX") || !r.take("ON") {
-		return nil, nil, bad
+		return nil, bad
 	}
 	i := schemaext.FullTextIndex{Table: r.name()}
 	if r.take(".") {
@@ -68,12 +73,12 @@ func Parse(sql string) (*schemaext.FullTextCatalog, *schemaext.FullTextIndex, er
 		i.Table = r.name()
 	}
 	if i.Table == "" || !r.take("(") {
-		return nil, nil, bad
+		return nil, bad
 	}
 	for {
 		column := r.name()
 		if column == "" {
-			return nil, nil, bad
+			return nil, bad
 		}
 		i.Columns = append(i.Columns, column)
 		if !r.take(",") {
@@ -81,20 +86,20 @@ func Parse(sql string) (*schemaext.FullTextCatalog, *schemaext.FullTextIndex, er
 		}
 	}
 	if !r.take(")") || !r.take("KEY") || !r.take("INDEX") {
-		return nil, nil, bad
+		return nil, bad
 	}
 	i.Key = r.name()
 	if r.take("ON") {
 		pair := r.take("(")
 		i.Catalog = r.name()
 		if i.Catalog == "" || pair && !r.take(")") {
-			return nil, nil, bad
+			return nil, bad
 		}
 	}
 	if i.Key == "" || len(r.tokens) > 0 {
-		return nil, nil, bad
+		return nil, bad
 	}
-	return nil, &i, nil
+	return &i, nil
 }
 func quote(name string) string { return sqlident.Quote(platform.SQLServer, name) }
 func qualified(index schemaext.FullTextIndex) string {

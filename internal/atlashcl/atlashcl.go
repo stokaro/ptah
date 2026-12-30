@@ -1251,12 +1251,10 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	if p.mergeTreeStorage() {
-		if attr := block.Body.Attributes["granularity"]; attr != nil {
-			overrides, err = p.mergeTreeGranularity(block, overrides, attr)
-			if err != nil {
-				return schemamodel.Index{}, err
-			}
+	if attr := block.Body.Attributes["granularity"]; p.mergeTreeStorage() && attr != nil {
+		overrides, err = p.mergeTreeGranularity(block, overrides, attr)
+		if err != nil {
+			return schemamodel.Index{}, err
 		}
 	}
 	return schemamodel.Index{
