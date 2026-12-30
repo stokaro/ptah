@@ -32,6 +32,10 @@ CREATE FOREIGN TABLE ft(a int, b varchar(20)) SERVER files OPTIONS (filename '/d
 CREATE TABLE local_data(id integer);
 `
 
+const otherForeignDDL = `CREATE SCHEMA other;
+CREATE FOREIGN TABLE other.outside(a int) SERVER files OPTIONS (filename '/dev/null');
+`
+
 func runReplayCommand(c *qt.C, cmd *cobra.Command, args ...string) string {
 	c.Helper()
 	var stdout, stderr bytes.Buffer
@@ -50,7 +54,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	const directory = "migrations"
 	c.Assert(os.Mkdir(directory, 0o700), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(directory, "20260101000000_init.sql"), []byte(replayForeignDDL), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(directory, "20260102000000_later.sql"), []byte("CREATE TABLE later(id int);"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(directory, "20260102000000_later.sql"), []byte("CREATE TABLE later(id int);"+otherForeignDDL), 0o600), qt.IsNil)
 	_, err := migratesum.WriteWithFormat(directory, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 	dev := newPostgresReplayRealmDatabase(c)
@@ -61,6 +65,14 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 	}
 	c.Assert(output, qt.Not(qt.Contains), `table "later"`)
 	c.Assert(output, qt.Not(qt.Contains), "\ntable \"ft\"")
+	const later = "file://migrations?version=20260102000000"
+	output = runReplayCommand(c, atlas.NewCompatCommand("atlas"), "schema", "inspect", "--url", later, "--dev-url", dev)
+	c.Assert(output, qt.Contains, "outside")
+	output = runReplayCommand(c, atlas.NewCompatCommand("atlas"), "schema", "inspect", "--url", later, "--dev-url", dev, "--schema", "public")
+	c.Assert(output, qt.Not(qt.Contains), "outside")
+	for _, decl := range []string{"server \"files\"", "foreign_table \"ft\"", "user_mapping \"", "table \"later\""} {
+		c.Assert(output, qt.Contains, decl)
+	}
 	target := newPostgresReplayRealmDatabase(c)
 	conn, err := dbschema.ConnectToDatabase(c.Context(), target)
 	c.Assert(err, qt.IsNil)
@@ -74,7 +86,7 @@ func TestPostgresObjectSourceLive(t *testing.T) {
 func TestPostgresObjectNativeReplayLive(t *testing.T) {
 	const totals = "CREATE MATERIALIZED VIEW totals AS SELECT id FROM local_data;"
 	for _, test := range []struct{ name, existing, desired, want string }{
-		{"addition", replayForeignDDL, strings.Replace(replayForeignDDL, "id integer", "id integer, extra integer", 1), "ADD COLUMN IF NOT EXISTS"},
+		{"addition", replayForeignDDL + otherForeignDDL, strings.Replace(replayForeignDDL, "id integer", "id integer, extra integer", 1), "ADD COLUMN IF NOT EXISTS"},
 		{"required", replayForeignDDL, strings.Replace(replayForeignDDL, "id integer", "id integer NOT NULL", 1), "VALIDATE CONSTRAINT"},
 		{"materialized", replayForeignDDL + totals, replayForeignDDL + strings.Replace(totals, "SELECT id", "SELECT id + 1 AS id", 1), "DO $ptah$"},
 	} {
@@ -85,7 +97,15 @@ func TestPostgresObjectNativeReplayLive(t *testing.T) {
 			const dir = "migrations"
 			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.up.sql"), []byte(test.existing), 0o600), qt.IsNil)
-			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.down.sql"), []byte("DROP MATERIALIZED VIEW IF EXISTS totals; DROP TABLE local_data; DROP FOREIGN TABLE ft; DROP USER MAPPING FOR PUBLIC SERVER files; DROP SERVER files; DROP EXTENSION file_fdw;"), 0o600), qt.IsNil)
+			const rollback = `DROP FOREIGN TABLE IF EXISTS other.outside;
+DROP SCHEMA IF EXISTS other;
+DROP MATERIALIZED VIEW IF EXISTS totals;
+DROP TABLE local_data;
+DROP FOREIGN TABLE ft;
+DROP USER MAPPING FOR PUBLIC SERVER files;
+DROP SERVER files;
+DROP EXTENSION file_fdw;`
+			c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_init.down.sql"), []byte(rollback), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile("schema.sql", []byte(test.desired), 0o600), qt.IsNil)
 			const project = `env "local" {
   diff "postgres" {
@@ -97,7 +117,7 @@ func TestPostgresObjectNativeReplayLive(t *testing.T) {
 `
 			c.Assert(os.WriteFile("atlas.hcl", []byte(project), 0o600), qt.IsNil)
 			dev := newPostgresReplayRealmDatabase(c)
-			args := []string{"--config", "atlas.hcl", "--env", "local", "--replay", "--dev-url", dev, "--schema-file", "schema.sql", "--migrations-dir", dir}
+			args := []string{"--config", "atlas.hcl", "--env", "local", "--replay", "--dev-url", dev, "--schema-file", "schema.sql", "--migrations-dir", dir, "--schemas", "public"}
 			plan := runReplayCommand(c, root.NewRootCommand(), append([]string{"migrations", "plan"}, args...)...)
 			runReplayCommand(c, root.NewRootCommand(), append([]string{"migrations", "generate", "--name", "next"}, args...)...)
 			names, err := filepath.Glob(filepath.Join(dir, "*_next.up.sql"))
@@ -107,7 +127,7 @@ func TestPostgresObjectNativeReplayLive(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			for _, output := range []string{plan, string(migration)} {
 				c.Assert(output, qt.Contains, test.want)
-				for _, clause := range []string{"DROP TABLE", "CREATE SERVER", "CREATE FOREIGN TABLE", "CREATE USER MAPPING"} {
+				for _, clause := range []string{"DROP TABLE", "CREATE SERVER", "CREATE FOREIGN TABLE", "CREATE USER MAPPING", "DROP FOREIGN TABLE", "outside"} {
 					c.Assert(output, qt.Not(qt.Contains), clause)
 				}
 			}
