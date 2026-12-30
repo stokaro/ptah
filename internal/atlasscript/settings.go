@@ -25,14 +25,8 @@ func validateSettings(body *hclsyntax.Body, kind string) error {
 			nested = append(nested, "iterator", "policy", "mask")
 			attrs = []string{"description"}
 		}
-	case "policy":
-		nested = []string{"schedule", "ramp"}
-	case "schedule":
-		attrs = []string{"every", "timeout", "limit"}
-	case "ramp":
-		nested = []string{"stage"}
-	case "stage":
-		attrs = []string{"size", "iterations"}
+	case "policy", "schedule", "ramp", "stage":
+		attrs, nested = policyFields(kind)
 	case "assert":
 		attrs = []string{"sql", "args", "error_message"}
 	case "check":
@@ -63,6 +57,25 @@ func validateSettings(body *hclsyntax.Body, kind string) error {
 	if err := validateAttributes(body, kind, attrs); err != nil {
 		return err
 	}
+	return validateNestedSettings(body, kind, nested)
+}
+
+func policyFields(kind string) (attrs, blocks []string) {
+	switch kind {
+	case "policy":
+		return nil, []string{"schedule", "ramp"}
+	case "schedule":
+		return []string{"every", "timeout", "limit"}, nil
+	case "ramp":
+		return nil, []string{"stage"}
+	case "stage":
+		return []string{"size", "iterations"}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func validateNestedSettings(body *hclsyntax.Body, kind string, nested []string) error {
 	seen := make(map[string]bool)
 	for _, block := range body.Blocks {
 		if !slices.Contains(nested, block.Type) {
