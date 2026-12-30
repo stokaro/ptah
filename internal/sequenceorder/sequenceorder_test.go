@@ -91,3 +91,12 @@ func TestDependencies_OwnSequenceAddsNothing(t *testing.T) {
 
 	c.Assert(got, qt.DeepEquals, make(map[string][]string))
 }
+
+func TestDependencies_ExplicitIdentitySequence(t *testing.T) {
+	c := qt.New(t)
+	columns := borrowColumns(`'app."Code.Generator"'::regclass`)
+	columns[2].IdentityOptions = `SEQUENCE NAME "app"."Code.Generator" START WITH 7`
+	c.Assert(sequenceorder.Dependencies(columns), qt.DeepEquals, map[string][]string{"t_borrow": {"app.t_owner"}})
+	columns[0].Default = "nextval('t_owner_id_seq')"
+	c.Assert(sequenceorder.Dependencies(columns), qt.DeepEquals, map[string][]string{"t_borrow": {"t_owner"}})
+}

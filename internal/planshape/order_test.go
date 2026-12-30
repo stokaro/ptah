@@ -866,3 +866,16 @@ func TestAlignRollback_AColumnBecomesLongAfterItsKeysGo_HappyPath(t *testing.T) 
 		})
 	}
 }
+
+func TestApply_KeepsSequenceCreatorBeforeNextval(t *testing.T) {
+	for _, tc := range []struct{ owner, options, sequence string }{
+		{"z", "", "z_id_seq"},
+		{"app.z", `SEQUENCE NAME "app"."Custom.Seq"`, `app."Custom.Seq"`},
+	} {
+		c := qt.New(t)
+		owner := &ast.CreateTableNode{Name: tc.owner, Columns: []*ast.ColumnNode{{Name: "id", Type: "bigint", IdentityGeneration: "BY_DEFAULT", IdentityOptions: tc.options}}}
+		borrower := &ast.CreateTableNode{Name: "a", Columns: []*ast.ColumnNode{{Name: "id", Type: "bigint", Default: &ast.DefaultValue{Expression: "nextval('" + tc.sequence + "'::regclass)"}}}}
+		got := planshape.Apply(platform.Postgres, []ast.Node{owner, borrower}, &difftypes.SchemaDiff{})
+		c.Assert(got, qt.DeepEquals, []ast.Node{owner, borrower})
+	}
+}

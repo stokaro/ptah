@@ -130,10 +130,9 @@ A reference written without a schema, such as the table of an index or the
 function a trigger runs, is placed when it names an object the desired schema
 declares without a schema. A grant on the sequence a serial or identity
 column creates is placed with the table, so a grant on `notes_id_seq` goes
-where `notes` goes. The sequence is known by the name PostgreSQL gives it,
-`<table>_<column>_seq` cut to 63 bytes. A grant on a sequence that an identity
-column names with `SEQUENCE NAME`, or that PostgreSQL numbered because the name
-was taken, keeps its name. A reference to anything else keeps its name and
+where `notes` goes. An identity column can name its sequence with
+`SEQUENCE NAME`. Otherwise PostgreSQL uses `<table>_<column>_seq` cut to
+63 bytes and adds a suffix if that name is taken. A reference to anything else keeps its name and
 resolves where the session finds it: a trigger that runs the built-in
 `suppress_redundant_updates_trigger()` runs the one in `pg_catalog`.
 
@@ -2924,8 +2923,10 @@ table or a column leaves its sequence's name as it was, so a table created as
 `items` and renamed to `products` keeps `items_id_seq`, while its `BIGSERIAL`
 column creates `products_id_seq` on an empty database. Ptah matches a grant
 written with either name to the column. A description from `schema inspect`
-names the sequence the column creates, so it replays on an empty database, and
-a plan names the sequence the database holds.
+names the sequence the column creates, and a plan names the sequence
+the database holds. When an identity column has a custom sequence name,
+inspection preserves that name in both `SEQUENCE NAME` and the grants
+on the sequence.
 
 A routine grant matches argument types by their PostgreSQL spelling.
 For example, `float` and `double precision` identify the same argument,

@@ -892,9 +892,9 @@ CREATE TABLE refunds (id integer DEFAULT nextval('orders_id_seq') PRIMARY KEY);
 
 PostgreSQL resolves the name when it creates the default, so `refunds` created
 first fails with `relation "orders_id_seq" does not exist`. The sequence is
-known by the name PostgreSQL gives it, `<table>_<column>_seq` cut to 63 bytes.
-A sequence an identity column names with `SEQUENCE NAME`, or one declared on
-its own, orders no table.
+known by the name an identity column declares with `SEQUENCE NAME` or the
+name PostgreSQL derives, `<table>_<column>_seq` cut to 63 bytes. A sequence
+declared on its own adds no dependency between tables.
 
 `ALTER TABLE ... REPLICA IDENTITY`, which `pg_dump` writes for a table whose
 replica identity is not the default, is refused by name. Ptah does not model a

@@ -62,3 +62,20 @@ func sequenceGrantTargets(grants []schemamodel.Grant) []string {
 	}
 	return targets
 }
+
+func TestConvertDBSchemaToGoSchema_ExplicitIdentitySequenceKeepsGrantAndRevoke(t *testing.T) {
+	c := qt.New(t)
+	db := &catalog.Database{
+		Tables: []catalog.Table{{Schema: "app", Name: "products", Columns: []catalog.Column{{
+			Name: "code", DataType: "bigint", IsNullable: "NO", IdentityGeneration: "ALWAYS",
+			OwnedSequence: "items_code_seq", IdentityOptions: `START WITH 42 SEQUENCE NAME "app"."items_code_seq" CACHE 3`,
+		}}}},
+		Grants: []catalog.Grant{
+			{Role: "reader", Privilege: "USAGE", ObjectType: "SEQUENCE", Schema: "app", ObjectName: "items_code_seq"},
+			{Role: "owner", Privilege: "UPDATE", ObjectType: "SEQUENCE", Schema: "app", ObjectName: "items_code_seq", Implicit: true, IsPartialRevoke: true},
+		},
+	}
+	converted := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), db, "postgres", must.Must(builtin.New())))
+	c.Assert(sequenceGrantTargets(converted.Grants), qt.DeepEquals, []string{"app.items_code_seq"})
+	c.Assert(sequenceGrantTargets(converted.RevokedGrants), qt.DeepEquals, []string{"app.items_code_seq"})
+}
