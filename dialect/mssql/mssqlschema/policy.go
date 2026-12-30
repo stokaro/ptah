@@ -235,6 +235,7 @@ func (v *DesiredSecurityPolicy) Equal(other schemaext.Value) bool {
 	}
 	return samePredicates(v.Predicates, right.Predicates) && equalFlag(v.Enabled, right.Enabled) &&
 		equalFlag(v.SchemaBinding, right.SchemaBinding) && v.NotForReplication == right.NotForReplication &&
+		v.ResolveTableSchema == right.ResolveTableSchema && v.ResolveSchema == right.ResolveSchema &&
 		v.StructName == right.StructName && samePredicates(v.Normalized, right.Normalized)
 }
 

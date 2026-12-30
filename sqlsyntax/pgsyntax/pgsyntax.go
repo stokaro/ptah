@@ -407,7 +407,8 @@ func (s *scanner) dollar() (Kind, error) {
 }
 
 func (s *scanner) number() {
-	if s.peek(0) == '0' && strings.IndexByte("xXoObB", s.peek(1)) >= 0 && isHexDigit(s.peek(2)) {
+	if s.peek(0) == '0' && strings.IndexByte("xXoObB", s.peek(1)) >= 0 &&
+		(isHexDigit(s.peek(2)) || s.peek(2) == '_' && isHexDigit(s.peek(3))) {
 		s.pos += 2
 		s.skip(func(c byte) bool { return isHexDigit(c) || c == '_' })
 		return
@@ -419,7 +420,7 @@ func (s *scanner) number() {
 		s.skip(digits)
 	}
 	if s.exponent() {
-		s.skip(isDigit)
+		s.skip(digits)
 	}
 }
 

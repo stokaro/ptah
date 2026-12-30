@@ -67,12 +67,20 @@ func TestRecreationReason_InPlaceChange(t *testing.T) {
 }
 
 func TestRecreationReason_InvalidChange(t *testing.T) {
-	c := qt.New(t)
-
-	got, required := chplan.RecreationReason(&chdiff.Table{}, nil, nil)
-
-	c.Assert(required, qt.IsFalse)
-	c.Assert(got, qt.Equals, "")
+	observed := &chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id"}
+	for _, test := range []struct {
+		name   string
+		change *chdiff.Table
+	}{
+		{"nil", nil}, {"empty", &chdiff.Table{}}, {"missing before", &chdiff.Table{After: observed.Desired()}}, {"missing after", &chdiff.Table{Before: observed}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, required := chplan.RecreationReason(test.change, nil, nil)
+			c.Assert(required, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
 }
 
 // The storage owner accounts for a table created again, from the declaration it

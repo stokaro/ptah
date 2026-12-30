@@ -63,3 +63,12 @@ func TestPartitionChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestAlterPartitioning_InvalidSQL(t *testing.T) {
+	for _, op := range []*mysqlast.AlterPartitioning{{Action: "drop-partition", Names: []string{"p0"}}, {Action: mysqlast.AddPartition}} {
+		t.Run(op.Action, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(op.SQL(), qt.Equals, "")
+		})
+	}
+}

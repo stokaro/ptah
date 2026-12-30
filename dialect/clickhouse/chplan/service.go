@@ -105,8 +105,11 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // planner that creates the table again takes it out of the request first. A
 // change that is invalid, or refused for another reason, reports false.
 func RecreationReason(change *chdiff.Table, existing, declared []string) (string, bool) {
-	if required, ok := errors.AsType[*chsql.RecreateRequired](chsql.ValidateStorageChange(change)); ok {
-		return required.Limit, true
+	if err := chsql.ValidateStorageChange(change); err != nil {
+		if required, ok := errors.AsType[*chsql.RecreateRequired](err); ok {
+			return required.Limit, true
+		}
+		return "", false
 	}
 	after, err := change.After.Observed()
 	if err != nil || chsql.SameKey(change.Before.OrderBy, after.OrderBy) {
