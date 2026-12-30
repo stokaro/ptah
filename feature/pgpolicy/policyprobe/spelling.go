@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/lexer"
@@ -177,7 +178,7 @@ func isTextType(tokens []lexer.Token, i int) bool {
 func namesPart(token lexer.Token, part objectidentity.Part) bool {
 	switch token.Type {
 	case lexer.TokenIdentifier:
-		return ownqualifier.FoldUnquoted(token.Value) == part.Normalized
+		return identifier.FoldLower.Apply(token.Value) == part.Normalized
 	case lexer.TokenString:
 		return ownqualifier.StoredName(part.Source)(token)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/pgname"
 )
@@ -459,5 +460,5 @@ func storedIdentifier(written string) string {
 	if strings.HasPrefix(written, `"`) {
 		return pgname.UnquoteIdentifier(written)
 	}
-	return pgname.FoldUnquoted(written)
+	return identifier.FoldLower.Apply(written)
 }

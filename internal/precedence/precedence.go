@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/lexer"
 )
 
@@ -2038,7 +2039,7 @@ func (t *table) typeText(typ []token) (string, bool) {
 func (t *table) typeTokenText(tok token, upper bool) (string, bool) {
 	switch {
 	case t.foldsNames && tok.kind == kindWord:
-		return foldASCII(tok.text), true
+		return identifier.FoldLower.Apply(tok.text), true
 	case upper:
 		return strings.ToUpper(tok.text), true
 	case tok.kind == kindName:
@@ -2371,7 +2372,7 @@ func (r *reader) word(word string) (operation, bool) {
 	case r.table.keywords[upper] || r.table.literals[upper]:
 		return operation{}, false
 	case !opens && r.table.foldsNames:
-		return atomOperation(quoteName(foldASCII(word))), true
+		return atomOperation(quoteName(identifier.FoldLower.Apply(word))), true
 	case !opens:
 		return atomOperation(quoteName(word)), true
 	}
@@ -2601,16 +2602,4 @@ func enclose(text string, precedence, least int) string {
 
 func quoteName(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
-}
-
-// foldASCII returns name with A to Z in lower case and every other character
-// as it is, as PostgreSQL folds an unquoted identifier: it stores an unquoted
-// Ä as Ä.
-func foldASCII(name string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, name)
 }

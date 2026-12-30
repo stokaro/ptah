@@ -6,7 +6,11 @@
 // unquoted part folds the same way in each.
 package pgidentlist
 
-import "strings"
+import (
+	"strings"
+
+	"ptah.run/core/platform/identifier"
+)
 
 // Split reads text as a list of identifiers that separator divides, the way
 // the server reads it: white space around each part is skipped, a part in
@@ -75,20 +79,8 @@ func unquotedPart(rest string, separator byte) (part, after string, ok bool) {
 	if end < 0 {
 		end = len(rest)
 	}
-	return FoldUnquoted(rest[:end]), rest[end:], end > 0
+	return identifier.FoldLower.Apply(rest[:end]), rest[end:], end > 0
 }
 
 // space are the bytes PostgreSQL's scanner_isspace reads as white space.
 const space = " \t\n\r\f\v"
-
-// FoldUnquoted folds the ASCII letters of name to lower case and leaves every
-// other byte as it is, as the server folds a name written without quotes in a
-// UTF-8 database.
-func FoldUnquoted(name string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, name)
-}

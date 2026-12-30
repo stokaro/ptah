@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/schemaselection"
 )
 
@@ -89,7 +90,7 @@ func poolerSearchPath(value string) string {
 			spelled = append(spelled, entry.text)
 			continue
 		}
-		spelled = append(spelled, `"`+strings.ReplaceAll(foldUnquoted(entry.text), `"`, `""`)+`"`)
+		spelled = append(spelled, `"`+strings.ReplaceAll(identifier.FoldLower.Apply(entry.text), `"`, `""`)+`"`)
 		rewritten = true
 	}
 	if !rewritten {
@@ -179,17 +180,6 @@ func isListSpace(c byte) bool {
 	return strings.IndexByte(" \t\n\r\f\v", c) >= 0
 }
 
-// foldUnquoted folds name as the server folds an unquoted identifier on a
-// UTF-8 database: ASCII letters to lower case, every other byte kept.
-func foldUnquoted(name string) string {
-	return strings.Map(func(r rune) rune {
-		if 'A' <= r && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, name)
-}
-
 // readsAsIdentifier reports whether an unquoted SET reads name as the same
 // identifier the startup packet does: one word of letters, digits, underscores
 // and dollar signs that begins with neither a digit nor a dollar sign, and is
@@ -204,7 +194,7 @@ func readsAsIdentifier(name string) bool {
 			return false
 		}
 	}
-	return !reservedWords[foldUnquoted(name)]
+	return !reservedWords[identifier.FoldLower.Apply(name)]
 }
 
 // reservedWords are PostgreSQL's reserved key words, which an unquoted SET

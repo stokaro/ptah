@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -55,12 +56,7 @@ func deleteColumnName(token lexer.Token) (string, error) {
 	if token.Type != lexer.TokenIdentifier {
 		return "", deleteColumnsSyntax("expected an unqualified column name")
 	}
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, token.Value), nil
+	return identifier.FoldLower.Apply(token.Value), nil
 }
 func deleteColumnsTokens(text string) ([]lexer.Token, error) {
 	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.Postgres))
