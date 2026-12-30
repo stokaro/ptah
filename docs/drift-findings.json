@@ -18,6 +18,14 @@
       "qualified": false
     },
     {
+      "category": "column_protections_removed",
+      "severities": [
+        "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
       "category": "column_types_narrowed",
       "severities": [
         "destructive"

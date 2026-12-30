@@ -1,5 +1,8 @@
 package builtin
 
+// White-box testing required: the public runtime hides codec prototypes
+// and which kinds belong to named objects rather than table facets.
+
 import (
 	"testing"
 
@@ -29,15 +32,7 @@ func TestNamedObjectChangesDeclareRemoval(t *testing.T) {
 				checked[kind] = false
 			}
 		}
-		for _, codec := range provider.Codecs {
-			if codec.Representation != schemaext.Change {
-				continue
-			}
-			kind := codec.Prototype.Kind()
-			if _, named := checked[kind]; named {
-				_, checked[kind] = codec.Prototype.(schemaext.StateRemoval)
-			}
-		}
+		recordRemovalContracts(checked, provider.Codecs)
 	}
 	c.Assert(len(checked) >= 10, qt.IsTrue)
 	for kind, covered := range checked {
@@ -89,5 +84,17 @@ func TestAdditiveSchemaRecognizesOnlyObjectDrops(t *testing.T) {
 		c.Check(schemaext.RemovesState(change.drop), qt.IsTrue, qt.Commentf("%T", change.drop))
 		c.Check(schemaext.RemovesState(change.create), qt.IsFalse, qt.Commentf("%T", change.create))
 		c.Check(schemaext.RemovesState(change.update), qt.IsFalse, qt.Commentf("%T", change.update))
+	}
+}
+
+func recordRemovalContracts(checked map[schemaext.Kind]bool, codecs []schemaext.Codec) {
+	for _, codec := range codecs {
+		if codec.Representation != schemaext.Change {
+			continue
+		}
+		kind := codec.Prototype.Kind()
+		if _, named := checked[kind]; named {
+			_, checked[kind] = codec.Prototype.(schemaext.StateRemoval)
+		}
 	}
 }

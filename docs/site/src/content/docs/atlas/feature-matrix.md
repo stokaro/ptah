@@ -116,8 +116,8 @@ Across the 221 capabilities below:
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 64 |
-| Ptah has it and neither Atlas edition does | 28 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 65 |
+| Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
 | An Atlas column is ❔ — not established by this page's evidence | 16 |
 
@@ -153,7 +153,7 @@ seven of them as open capabilities regardless.
 | Directory of .hcl files as one schema source | ✅ | ✅ | ✅ | `--schema-file dir` and `--to file://dir` read a directory of .sql or .hcl files in filename order as an ordered script: mixed formats, an empty directory, a subdirectory and a redeclaration refuse. |
 | External program / ORM loaders | ✅ | ✅ | ✅ | `--schema-cmd` or `external_schema` runs a program that emits SQL, HCL or YAML. Configuration requires `--allow-config-exec`. Set `--schema-cmd-timeout` or `timeout` to change the 60-second limit. |
 | Go struct annotations | ✅ | ❌ | ❌ | Ptah parses //ptah:schema:* comments into the desired schema. Atlas's route to Go models is an external ORM provider program. |
-| HCL foreign_key deferrable | ✅ | ❌ | ❌ | `deferrable` and `initially` are carried through HCL, the IR, the renderer and the PostgreSQL catalog read. The community binary plans no DEFERRABLE for the same file. |
+| HCL foreign_key deferrable | ✅ | ❌ | ✅ | The Atlas PostgreSQL values `INITIALLY_DEFERRED` and `INITIALLY_IMMEDIATE` set the foreign key timing. Ptah writes a boolean and `initially`. Atlas CE does not preserve the timing. |
 | HCL function calls in schema files | ✅ | 🟡 | 🟡 | sql() reduces to its SQL everywhere, and all 71 names the schema evaluator registers evaluate. uuid is a type, not a function. sql() inside check.expr and index.where is a retained divergence. |
 | HCL locals, lock, atlas, dynamic/for_each | ✅ | 🟡 | 🟡 | `locals` is evaluated and `local.x` resolves. `dynamic` blocks expand: for_each, labels, iterator and content. `lock` and `atlas` are accepted and reported as ignored. |
 | HCL names outside the parsed subset | ✅ | ✅ | ❌ | `ptah-compat` accepts an unmodeled top-level name whose body names a declared schema and reports it as ignored; `schema.nope` exits 1 on both. Native `ptah` refuses by name. |
@@ -167,7 +167,7 @@ seven of them as open capabilities regardless.
 | PostgreSQL `CREATE TABLE ... PARTITION OF` in a SQL schema | ✅ | ❌ | ❔ | Read, compared and planned on PostgreSQL and YugabyteDB; other targets refuse it by name. The community binary accepts the file and creates no partition. |
 | PostgreSQL 18 temporal keys (`without_overlaps`, `period`) | ✅ | ❌ | ✅ | WITHOUT OVERLAPS keys and PERIOD foreign keys from HCL, SQL, Go annotations and YAML, read back and planned on PostgreSQL 18+. Other targets refuse them by name. |
 | Ptah-only HCL schema extensions | ✅ | ➖ | ➖ | platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops, seed data block. |
-| SQL DDL schema files | ✅ | ✅ | ✅ | Native `--schema-file` and compat `--to`/`--from` accept DDL. COMMENT ON is modeled or refused. Supported PostgreSQL role-bootstrap DO blocks contribute roles; other procedural effects are refused. |
+| SQL DDL schema files | ✅ | ✅ | ✅ | `--schema-file` and compat `--to`/`--from` accept DDL. Ptah models or refuses COMMENT ON. PostgreSQL DO blocks support roles, guarded schemas and guarded enums. Other procedural effects fail. |
 | YAML schema files | ✅ | ❌ | ❌ | Strict parser; unknown keys fail. Repo docs list Atlas OSS data sources as SQL, HCL, external schema, and remote/template dirs. |
 
 </div>

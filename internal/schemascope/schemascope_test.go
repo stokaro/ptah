@@ -616,19 +616,21 @@ func TestSchemaProjection_AgreesWithDirectComparison(t *testing.T) {
 		Fields:    []schemamodel.Field{{StructName: "T", Name: "m", Type: "mood[]"}},
 		Indexes:   []schemamodel.Index{{Name: "ix", TableName: "t", Fields: []string{"m"}}},
 	}
-	for _, schema := range []string{"public", "other"} {
-		scope := atlasfilter.Scope{Selections: selectext.None(), DefaultSchema: "public", Schemas: []string{schema}}
+	for _, test := range []struct {
+		schema                    string
+		enums, indexes, sequences int
+	}{
+		{"public", 1, 1, 0},
+		{"other", 0, 0, 1},
+	} {
+		scope := atlasfilter.Scope{Selections: selectext.None(), DefaultSchema: "public", Schemas: []string{test.schema}}
 		direct, err := atlasfilter.ScopeGenerated(db, scope)
 		c.Assert(err, qt.IsNil)
 		migration, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), scope.Selections, db, scope.Schemas, scope.DefaultSchema)
 		c.Assert(err, qt.IsNil)
 		c.Assert(migration, qt.DeepEquals, direct)
-		if schema == "public" {
-			c.Assert(migration.Enums, qt.HasLen, 1)
-			c.Assert(migration.Sequences, qt.HasLen, 0)
-		} else {
-			c.Assert(migration.Indexes, qt.HasLen, 0)
-			c.Assert(migration.Sequences, qt.HasLen, 1)
-		}
+		c.Assert(migration.Enums, qt.HasLen, test.enums)
+		c.Assert(migration.Indexes, qt.HasLen, test.indexes)
+		c.Assert(migration.Sequences, qt.HasLen, test.sequences)
 	}
 }

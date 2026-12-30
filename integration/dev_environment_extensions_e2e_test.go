@@ -209,17 +209,17 @@ func TestRehearsalDropsOnlyNewExtensionsPostgres(t *testing.T) {
 	target := newDevIdentityTarget(c, dbtarget.PostgreSQL, " WITH (FORCE)")
 	path := filepath.Join(c.TempDir(), "schema.sql")
 	c.Assert(os.WriteFile(path, []byte("CREATE EXTENSION IF NOT EXISTS citext; CREATE TABLE a (id int PRIMARY KEY, c citext);"), 0o600), qt.IsNil)
-	for attempt := range 2 {
+	var last string
+	for range 2 {
 		output, err := runCompatVerb("schema", "apply", "-u", pinnedDevURL(c, target.url, "public"),
 			"--to", "file://"+filepath.ToSlash(path), "--dev-url", dev, "--auto-approve")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
 		c.Assert(output, qt.Not(qt.Contains), "failed to clean")
-		if attempt == 1 {
-			c.Assert(output, qt.Contains, "Schema is synced")
-		}
+		last = output
 		c.Assert(installedExtensionNames(c, db), qt.Equals, "hstore")
 		var empty bool
 		c.Assert(db.QueryRowContext(t.Context(), "SELECT to_regclass('public.a') IS NULL").Scan(&empty), qt.IsNil)
 		c.Assert(empty, qt.IsTrue)
 	}
+	c.Assert(last, qt.Contains, "Schema is synced")
 }

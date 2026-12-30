@@ -73,7 +73,7 @@ rather than a person.
 | `ptah completion zsh` | Writes a zsh completion script to stdout, generated from the command tree; it opens no database and writes no file | — |
 | `ptah db` | Inspect and manage live databases | group |
 | `ptah db capabilities` | Reads the server's version and catalogs to report the capability profile Ptah resolves | — |
-| `ptah db drop-all` | Drops supported objects in the cleanup scope. PostgreSQL cleans only the connected schema | — |
+| `ptah db drop-all` | Drops every schema object in the database it is given | — |
 | `ptah db read` | Introspects the database and prints what it found | — |
 | `ptah db verify` | Evaluates release assertions against the database it is given; every assertion is proved to be a read-only SELECT before it is sent, and the session is opened read-only wherever the engine has such a mode | — |
 | `ptah db vulnerabilities` | Reads the database product, server version and installed extensions, then matches them against a reviewed advisory snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file | — |

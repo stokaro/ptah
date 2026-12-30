@@ -40,18 +40,6 @@ func TestNextvalSequenceName(t *testing.T) {
 }
 
 func TestNormalizeBaselineSerialColumns(t *testing.T) {
-	normalize := func(baseline *schemamodel.Database, dialect string, owned bool) {
-		baseline.Tables = []schemamodel.Table{{Name: "users"}}
-		table := catalog.Table{Name: "users"}
-		for _, field := range baseline.Fields {
-			column := catalog.Column{Name: field.Name, DataType: field.Type, ColumnDefault: new(field.DefaultExpr)}
-			if owned {
-				column.OwnedSequence = nextvalSequenceName(field.DefaultExpr)
-			}
-			table.Columns = append(table.Columns, column)
-		}
-		recreateOwnedSequences(baseline, &catalog.Database{Tables: []catalog.Table{table}}, dialect)
-	}
 	t.Run("implicit serial sequence becomes SERIAL", func(t *testing.T) {
 		c := qt.New(t)
 		baseline := &schemamodel.Database{Fields: []schemamodel.Field{
@@ -60,7 +48,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "small_id", Type: "smallint", DefaultExpr: `nextval('users_small_id_seq'::regclass)`},
 		}}
 
-		normalize(baseline, "postgres", true)
+		normalizeTestSerial(baseline, "postgres", true)
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "SERIAL")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, "")
@@ -77,7 +65,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			},
 		}
 
-		normalize(baseline, "postgres", false)
+		normalizeTestSerial(baseline, "postgres", false)
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('order_number_seq'::regclass)`)
@@ -89,7 +77,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "label", Type: "text", DefaultExpr: `nextval('labels_seq'::regclass)`},
 		}}
 
-		normalize(baseline, "postgres", true)
+		normalizeTestSerial(baseline, "postgres", true)
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "text")
 		c.Assert(baseline.Sequences, qt.HasLen, 1)
@@ -103,7 +91,7 @@ func TestNormalizeBaselineSerialColumns(t *testing.T) {
 			{Name: "id", Type: "integer", DefaultExpr: `nextval('users_id_seq'::regclass)`},
 		}}
 
-		normalize(baseline, "mysql", true)
+		normalizeTestSerial(baseline, "mysql", true)
 
 		c.Assert(baseline.Fields[0].Type, qt.Equals, "integer")
 		c.Assert(baseline.Fields[0].DefaultExpr, qt.Equals, `nextval('users_id_seq'::regclass)`)
@@ -129,4 +117,17 @@ func TestRehearsalSequenceReadersFollowCatalogLinks(t *testing.T) {
 		{Schema: "b", Columns: []catalog.Column{{OwnedSequence: "s"}, {DefaultSequenceSchema: "a", DefaultSequence: "s", ColumnDefault: new(`nextval('s'::regclass)`)}}},
 	}}
 	c.Assert(sequenceReaders(db), qt.DeepEquals, map[sequenceID]int{{"a", "s"}: 2, {"b", "s"}: 1})
+}
+
+func normalizeTestSerial(baseline *schemamodel.Database, dialect string, owned bool) {
+	baseline.Tables = []schemamodel.Table{{Name: "users"}}
+	table := catalog.Table{Name: "users"}
+	for _, field := range baseline.Fields {
+		column := catalog.Column{Name: field.Name, DataType: field.Type, ColumnDefault: new(field.DefaultExpr)}
+		if owned {
+			column.OwnedSequence = nextvalSequenceName(field.DefaultExpr)
+		}
+		table.Columns = append(table.Columns, column)
+	}
+	recreateOwnedSequences(baseline, &catalog.Database{Tables: []catalog.Table{table}}, dialect)
 }

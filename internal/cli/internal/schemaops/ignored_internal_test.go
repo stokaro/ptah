@@ -1,10 +1,15 @@
 package schemaops
 
+// White-box testing required: only the internal projection exposes both
+// filtered graphs before comparison combines the changes.
+
 import (
+	"testing"
+
 	qt "github.com/frankban/quicktest"
+
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"testing"
 )
 
 func TestIgnoreTables_PairedEnumsAndTriggers(t *testing.T) {
@@ -20,21 +25,7 @@ func TestIgnoreTables_PairedEnumsAndTriggers(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			declared := &schemamodel.Database{Enums: []schemamodel.Enum{{Name: "status"}}, Tables: []schemamodel.Table{{Name: "orders", StructName: "Order"}}, Triggers: []schemamodel.Trigger{{Name: "keep", Table: "orders"}}}
-			live := &catalog.Database{Enums: []catalog.Enum{{Name: "status"}}, Tables: []catalog.Table{{Name: "orders"}}, Triggers: []catalog.Trigger{{Name: "keep", Table: "orders"}}}
-			if test.used {
-				declared.Fields = []schemamodel.Field{{StructName: "Order", Name: "st", Type: "status[]"}}
-				live.Tables[0].Columns = []catalog.Column{{Name: "st", DataType: "ARRAY", UDTName: "_status"}}
-			}
-			if test.declared {
-				declared.Tables = append(declared.Tables, schemamodel.Table{Name: "log", StructName: "Log"})
-				declared.Fields = append(declared.Fields, schemamodel.Field{StructName: "Log", Name: "st", Type: "status"})
-				declared.Triggers = append(declared.Triggers, schemamodel.Trigger{Name: "ignored", StructName: "Log"})
-			}
-			if test.live {
-				live.Tables = append(live.Tables, catalog.Table{Name: "log", Columns: []catalog.Column{{Name: "st", DataType: "USER-DEFINED", UDTName: "status"}}})
-				live.Triggers = append(live.Triggers, catalog.Trigger{Name: "ignored", Table: "log"})
-			}
+			declared, live := ignoredEnumFixture(test.declared, test.live, test.used)
 			got, read := filterIgnoredTables(declared, live, []string{"log"})
 			c.Assert(got.Enums, qt.HasLen, test.want)
 			c.Assert(read.Enums, qt.HasLen, test.want)
@@ -42,4 +33,23 @@ func TestIgnoreTables_PairedEnumsAndTriggers(t *testing.T) {
 			c.Assert(read.Triggers, qt.DeepEquals, live.Triggers[:1])
 		})
 	}
+}
+
+func ignoredEnumFixture(inSource, onServer, used bool) (*schemamodel.Database, *catalog.Database) {
+	declared := &schemamodel.Database{Enums: []schemamodel.Enum{{Name: "status"}}, Tables: []schemamodel.Table{{Name: "orders", StructName: "Order"}}, Triggers: []schemamodel.Trigger{{Name: "keep", Table: "orders"}}}
+	live := &catalog.Database{Enums: []catalog.Enum{{Name: "status"}}, Tables: []catalog.Table{{Name: "orders"}}, Triggers: []catalog.Trigger{{Name: "keep", Table: "orders"}}}
+	if used {
+		declared.Fields = []schemamodel.Field{{StructName: "Order", Name: "st", Type: "status[]"}}
+		live.Tables[0].Columns = []catalog.Column{{Name: "st", DataType: "ARRAY", UDTName: "_status"}}
+	}
+	if inSource {
+		declared.Tables = append(declared.Tables, schemamodel.Table{Name: "log", StructName: "Log"})
+		declared.Fields = append(declared.Fields, schemamodel.Field{StructName: "Log", Name: "st", Type: "status"})
+		declared.Triggers = append(declared.Triggers, schemamodel.Trigger{Name: "ignored", StructName: "Log"})
+	}
+	if onServer {
+		live.Tables = append(live.Tables, catalog.Table{Name: "log", Columns: []catalog.Column{{Name: "st", DataType: "USER-DEFINED", UDTName: "status"}}})
+		live.Triggers = append(live.Triggers, catalog.Trigger{Name: "ignored", Table: "log"})
+	}
+	return declared, live
 }
