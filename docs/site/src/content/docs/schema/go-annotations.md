@@ -115,7 +115,8 @@ You can use the same helper type on several named fields of a struct.
 With `//ptah:embedded`, give each flattened field a distinct prefix or
 choose distinct column names for JSON fields. If the generated columns
 overlap, the error names the Go fields. Separate sources must agree about
-the mapping of a field on the same table.
+the mapping of a field on the same table. Inline expansion stops when a
+pointer leads back to a struct already on that path.
 
 ### Limit a foreign-key delete action
 

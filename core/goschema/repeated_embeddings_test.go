@@ -60,3 +60,27 @@ func TestParseSource_RepeatedEmbeddings_FailurePath(t *testing.T) {
 	_, err = schemamodel.Merge(&db)
 	c.Assert(err, qt.ErrorMatches, `(?s).*Home.*Work.*same_zip.*`)
 }
+
+func TestParseSource_RecursiveEmbedding_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db, err := goschema.ParseSource(builtintest.Runtime().Annotations(), "nodes.go", `package model
+
+//ptah:schema:table name="nodes"
+type Node struct {
+ //ptah:embedded
+ Base
+ //ptah:embedded
+ *Node
+}
+type Base struct {
+ //ptah:schema:field name="id" type="INTEGER" primary
+ ID int
+}
+`)
+	c.Assert(err, qt.IsNil)
+	merged, err := schemamodel.Merge(&db)
+	c.Assert(err, qt.IsNil)
+	columns := schemamodel.StructFields(merged.EmbeddedFields, merged.Fields, merged.Tables[0].StructName)
+	c.Assert(columns, qt.HasLen, 1)
+	c.Assert(columns[0].Name, qt.Equals, "id")
+}

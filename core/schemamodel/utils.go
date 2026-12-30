@@ -1085,14 +1085,15 @@ func processEmbeddedFieldsForStruct(embeddedFields []EmbeddedField, allFields []
 // processEmbeddedInlineMode handles inline mode embedded fields by expanding them as individual table columns.
 // This function now supports recursive embedded field processing to handle nested embedded structs.
 func processEmbeddedInlineMode(generatedFields []Field, embedded EmbeddedField, allFields []Field, allEmbeddedFields []EmbeddedField, structName string) []Field {
-	// INLINE MODE: Expand embedded struct fields as individual table columns
+	// The containing struct is already on the path. Following a pointer
+	// back to it would expand its sibling fields a second time.
 	generatedFields = processEmbeddedInlineModeRecursive(
 		generatedFields,
 		embedded,
 		allFields,
 		allEmbeddedFields,
 		structName,
-		make(map[string]bool),
+		map[string]bool{structName: true},
 	)
 
 	return generatedFields
