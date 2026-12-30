@@ -49,3 +49,25 @@ func TestSchemaLintEnvScope(t *testing.T) {
 	c.Assert(code, qt.Equals, 1, qt.Commentf("%s %s", out, stderr))
 	c.Assert(out+stderr, qt.Contains, `table name "users"`)
 }
+
+func TestSchemaLintUsesBothURLs(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("input.sql", []byte("CREATE TABLE users(id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	run := func(src, dev string) (string, int) {
+		c.Helper()
+		out, stderr, code := runScript(c, "schema", "lint", "--url", src, "--dev-url", dev)
+		return out + stderr, code
+	}
+	out, code := run("file://input.sql", "sqlite://offline.db")
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "0 findings")
+	_, err := os.Stat("offline.db")
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	out, code = run("file://absent.sql", "sqlite://offline.db")
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(out, qt.Contains, "absent.sql")
+	out, code = run("file://input.sql", "unknown://dev")
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(out, qt.Contains, "unsupported --dev-url dialect")
+}
