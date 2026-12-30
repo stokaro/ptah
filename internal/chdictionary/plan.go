@@ -11,8 +11,35 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tableref"
 )
+
+// CheckTableNames rejects a table and a dictionary that share a ClickHouse
+// name. A plan must not replace one kind of object with the other.
+func CheckTableNames(desired *schemamodel.Database, current *catalog.Database, defaultSchema string) error {
+	key := func(schema, name string) string {
+		return tableref.Canonical(cmp.Or(schema, defaultSchema), name)
+	}
+	dictionaries := make(map[string]bool)
+	for _, d := range desired.Dictionaries {
+		dictionaries[key(d.Schema, d.Name)] = true
+	}
+	for _, t := range current.Tables {
+		if name := key(t.Schema, t.Name); dictionaries[name] {
+			return fmt.Errorf("cannot declare dictionary %q: a table has that name", name)
+		}
+	}
+	for _, d := range current.Dictionaries {
+		dictionaries[key(d.Schema, d.Name)] = true
+	}
+	for _, t := range desired.Tables {
+		if name := key(t.Schema, t.Name); dictionaries[name] {
+			return fmt.Errorf("cannot declare table %q: a dictionary has that name", name)
+		}
+	}
+	return nil
+}
 
 // Changes compares definitions without treating an unread object as absent.
 func Changes(desired []schemaext.Dictionary, current *catalog.Database, defaultSchema string, limits coverage.Set) ([]difftypes.DictionaryChange, error) {

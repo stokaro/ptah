@@ -157,6 +157,9 @@ func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel
 		if !chdictionary.Enabled(dialect) {
 			return fmt.Errorf("dictionary comparison is unsupported for %s", dialect)
 		}
+		if err := chdictionary.CheckTableNames(desired, database, defaultSchema); err != nil {
+			return err
+		}
 		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, defaultSchema, desired.NotDescribed)
 		if err != nil {
 			return err
