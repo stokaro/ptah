@@ -81,6 +81,9 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if !opts.Annotations.Selected() {
 		return nil, annotationext.ErrUnselected
 	}
+	if err := refuseUnwrittenDeclarations(db); err != nil {
+		return nil, err
+	}
 	db, err := prepareSourceProperties(requestContext, db, opts)
 	if err != nil {
 		return nil, err

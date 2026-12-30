@@ -2845,6 +2845,10 @@ computes its expression for them.
 
 ## Dictionaries
 
+Go annotations cannot declare dictionaries or table projections.
+`ptah introspect` refuses to write a model that would leave them out.
+Use `ptah db read` to export SQL.
+
 A dictionary looks up attributes by a key. The source must be a local
 ClickHouse table or view. Provide `TABLE` and optionally `DB`.
 

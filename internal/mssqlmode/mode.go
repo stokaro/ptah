@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
@@ -99,12 +100,34 @@ func Check(desired *schemamodel.Database, current *catalog.Database, dialect, de
 	for _, table := range current.Tables {
 		name := key(table.Schema, table.Name)
 		mode := held[name]
-		if mode.Period != nil && mode.Period.Versioned && desired.NotDescribed.DescribesSchema(cmp.Or(table.Schema, defaultSchema)) {
-			return fmt.Errorf("cannot drop system-versioned table %s and its history implicitly", name)
+		if err := checkDrop(name, &mode); err != nil && desired.NotDescribed.DescribesSchema(cmp.Or(table.Schema, defaultSchema)) {
+			return err
 		}
 	}
 	return nil
 }
+
+// ValidateRollback checks the actual additions after policy filtering.
+// Reverse plans invert the diff without comparing the target again. SQL
+// Server rejects a bare DROP TABLE while versioning is on. Turning it off
+// and dropping the pair could destroy a history table that already existed
+// when the migration attached it.
+func ValidateRollback(added difftypes.TableChanges) error {
+	for _, creation := range added {
+		if err := checkDrop(creation.Name, creation.Table.Mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkDrop(name string, mode *schemaext.TableMode) error {
+	if mode != nil && mode.Period != nil && mode.Period.Versioned {
+		return fmt.Errorf("cannot drop system-versioned table %s and its history implicitly", name)
+	}
+	return nil
+}
+
 func periodsMatch(before, after *schemaext.SystemPeriod, schema string) bool {
 	if after == nil || before == nil {
 		return before == after

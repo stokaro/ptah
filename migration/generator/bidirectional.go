@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemaprep"
@@ -281,6 +282,9 @@ func planBidirectionalSchemaDiffWithRefs(
 		return nil, fmt.Errorf("reverse enum changes: %w", err)
 	}
 	reversible := enums.reversible
+	if err := mssqlmode.ValidateRollback(reversible.TablesAdded); err != nil {
+		return nil, fmt.Errorf("error planning reverse migration: %w", err)
+	}
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
 	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)
 	if err != nil {
