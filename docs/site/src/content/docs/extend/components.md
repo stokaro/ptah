@@ -44,6 +44,7 @@ uses them internally.
 | Render SQL from schema IR | `engine/builtin`, `atlascompat` | Ordered DDL statements for supported dialects. |
 | Introspect live databases | `dbschema`, `catalog` | Database schema snapshots from live connections. |
 | Compare desired vs. live schemas | `migration/schemadiff`, `core/difftypes` | Structured schema diffs for planning and reporting. |
+| Scope and apply a schema change | `migration/declarative` | Select managed objects and execute a rendered plan on the target. |
 | Plan SQL migrations | `migration/planner` | Ordered AST or SQL statements for schema changes. |
 | Generate migration files | `migration/generator` | Versioned migration files from desired/live differences. |
 | Apply migrations | `migration/migrator` | Embedded migration runner with filesystem providers, revision metadata, dry-run planning, and transaction modes. |
@@ -315,7 +316,11 @@ reader among them.
 ### Inspect a live database and diff
 
 Use this when a tool needs to compare a desired schema against a live database.
-Use a database you control. Import `ptah.run/core/planext` for the planner options.
+Use a database you control. Import `ptah.run/core/planext`,
+`ptah.run/migration/declarative` and `ptah.run/migration/migrator`.
+The example manages tables outside the `legacy_*` namespace. Without a
+selection, an undeclared table can become a planned drop. Use `Include`
+to name the objects you own in a shared database.
 
 ```go
 ctx := context.Background()
@@ -325,7 +330,7 @@ if err != nil {
 }
 defer dbschema.CloseAndWarn(conn)
 
-live, err := conn.Reader().ReadSchemaContext(ctx)
+live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, nil)
 if err != nil {
 	return err
 }
@@ -339,23 +344,36 @@ desired, err := goschema.ParseDir(runtime.Annotations(), "./models")
 if err != nil {
 	return err
 }
+selection := declarative.Selection{Exclude: []string{"legacy_*"}, Diagnostics: os.Stderr}
+live, desired, err = selection.Filter(ctx, conn, runtime, live, desired)
+if err != nil {
+    return err
+}
 diff, err := schemadiff.CompareWithDatabase(ctx, conn, desired, live, nil, runtime)
 if err != nil {
 	return err
 }
 info := conn.Info()
-sql, err := planner.GenerateSchemaDiffSQLWithOptions(
-	ctx,
-	runtime,
-	diff,
-	info.Dialect,
-	planext.Options{Capabilities: info.Capabilities},
+plan, err := planner.GenerateSchemaDiffRenderedPlan(
+    ctx, runtime, diff, info.Dialect,
+    planext.Options{Capabilities: info.Capabilities},
 )
 if err != nil {
-	return err
+    return err
 }
-fmt.Println(sql)
+return declarative.Apply(ctx, conn, plan, migrator.MigrationTxModeAll)
 ```
+
+Filter the observed and desired schemas together. The same selection rules
+as `schema apply` cover indexes, constraints and dependent objects.
+Your application controls review, approval and locking. Execute only
+a trusted plan for the same database while its starting state still holds.
+
+`Apply` uses the schema executor, including SQLite rebuilds, native provider
+operations and checks for conversions that change stored values. It writes
+no migration revision. The transaction mode must fit the server and each
+operation. If execution fails, `declarative.RolledBack(err)` reports a
+confirmed rollback. Otherwise inspect the target before retrying.
 
 For unit tests or offline planning, you can build a `catalog.Database`
 value directly and pass it to `schemadiff`.

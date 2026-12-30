@@ -203,6 +203,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/feature/pgtype/typereverse`
 - `ptah.run/feature/synonym`
 - `ptah.run/migration/datadiff`
+- `ptah.run/migration/declarative`
 - `ptah.run/migration/dbtest`
 - `ptah.run/migration/diffpolicy`
 - `ptah.run/migration/generator`
