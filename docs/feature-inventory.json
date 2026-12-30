@@ -13,7 +13,7 @@
   ],
   "generator": "scripts/check-feature-inventory.sh --write",
   "claimed_floor": 79,
-  "claimed": 104,
+  "claimed": 105,
   "rows": [
     {
       "id": "cli-ptah-assist-context",
@@ -920,6 +920,12 @@
       "kind": "public-package",
       "surface": "ptah.run/dbschema",
       "claimed_by": null
+    },
+    {
+      "id": "gopkg-dbschema-azuresql",
+      "kind": "public-package",
+      "surface": "ptah.run/dbschema/azuresql",
+      "claimed_by": "docs/site/src/content/docs/databases/sqlserver.md"
     },
     {
       "id": "gopkg-dialect-clickhouse-chast",

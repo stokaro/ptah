@@ -274,13 +274,13 @@ func oracleDiffSummary(diff *difftypes.SchemaDiff) []string {
 	for _, name := range diff.TablesRemoved.Names() {
 		changes = append(changes, "table removed: "+name)
 	}
+	for _, constraint := range diff.ConstraintsAdded {
+		changes = append(changes, "constraint added: "+constraint.TableName+"."+constraint.Name)
+	}
+	for _, constraint := range diff.ConstraintsRemoved {
+		changes = append(changes, "constraint removed: "+constraint.TableName+"."+constraint.Name)
+	}
 	for _, table := range diff.TablesModified {
-		for _, name := range table.ConstraintsAdded {
-			changes = append(changes, "constraint added: "+table.TableName+"."+name)
-		}
-		for _, name := range table.ConstraintsRemoved {
-			changes = append(changes, "constraint removed: "+table.TableName+"."+name)
-		}
 		for _, column := range table.ColumnsAdded {
 			changes = append(changes, "column added: "+table.TableName+"."+column.Name)
 		}

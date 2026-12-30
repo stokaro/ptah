@@ -18,6 +18,7 @@ disposition: keep
 sourceMode: live-database-only
 owns:
   - dialect-sqlserver
+  - gopkg-dbschema-azuresql
 ---
 
 Ptah supports SQL Server and Azure SQL as a deliberately conservative portable
