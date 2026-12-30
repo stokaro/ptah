@@ -106,7 +106,9 @@ func tableHasUniqueKey(database *Keys, dialect string, table schemamodel.Table, 
 	primary := !rules.ForeignKeyRequiresImmediateKey || !table.PrimaryKeyDeferrable
 	return (primary && tablePrimaryKeyEquals(table, columns, same)) ||
 		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same, primary) ||
-		tableConstraintsHaveUniqueKey(database, table, columns, same, rules.ForeignKeyRequiresImmediateKey) ||
+		slices.ContainsFunc(database.constraints[table.QualifiedName()], func(constraint *schemamodel.Constraint) bool {
+			return (!rules.ForeignKeyRequiresImmediateKey || !constraint.Deferrable) && same(constraint.Columns, columns)
+		}) ||
 		(!rules.ForeignKeyRequiresConstraint && tableIndexesHaveUniqueKey(database, table, columns, same))
 }
 
@@ -150,21 +152,6 @@ func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, sam
 		}
 	}
 	return primary && same(primaryFields, columns)
-}
-
-func tableConstraintsHaveUniqueKey(
-	database *Keys,
-	table schemamodel.Table,
-	columns []string,
-	same func(key, referenced []string) bool,
-	immediate bool,
-) bool {
-	for _, constraint := range database.constraints[table.QualifiedName()] {
-		if (!immediate || !constraint.Deferrable) && same(constraint.Columns, columns) {
-			return true
-		}
-	}
-	return false
 }
 
 func tableIndexesHaveUniqueKey(

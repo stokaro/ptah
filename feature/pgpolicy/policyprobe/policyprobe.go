@@ -92,20 +92,10 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 	answers := make([]*pgpolicy.NormalizedPolicy, len(probes))
 	ran, err := request.Session.WithRolledBackTransaction(ctx, "resolve row-security policies",
 		func(ctx context.Context, tx *sql.Tx) error {
-			for i, probe := range probes {
-				answer, err := normalizeOne(ctx, tx, request.Target, probe)
+			for i := range probes {
+				answer, err := probes[i].resolve(ctx, tx, request)
 				if err != nil {
 					return err
-				}
-				if err := probetx.Check(ctx); err != nil {
-					return fmt.Errorf("resolve row-security policies: %s: %w", probe.object.Ref.Path(), err)
-				}
-				if answer == nil && request.Target == platform.Postgres {
-					row, err := tableNamesWholeRow(ctx, tx, request, probe)
-					if err != nil {
-						return err
-					}
-					probes[i].wholeRow = row
 				}
 				answers[i] = answer
 			}
@@ -135,6 +125,22 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 		}
 	}
 	return result, ctx.Err()
+}
+
+// resolve captures the spelling of a policy or the evidence needed to
+// compare its whole-row references when the server refuses the probe.
+func (p *probe) resolve(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationRequest) (*pgpolicy.NormalizedPolicy, error) {
+	answer, err := normalizeOne(ctx, tx, request.Target, *p)
+	if err != nil {
+		return nil, err
+	}
+	if err := probetx.Check(ctx); err != nil {
+		return nil, fmt.Errorf("resolve row-security policies: %s: %w", p.object.Ref.Path(), err)
+	}
+	if answer == nil && request.Target == platform.Postgres {
+		p.wholeRow, err = tableNamesWholeRow(ctx, tx, request, *p)
+	}
+	return answer, err
 }
 
 // heldProbes selects the declarations whose policy the database holds, by

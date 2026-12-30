@@ -178,13 +178,7 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 			case kind == sqldecl.Table:
 				d.forgetTable(object.key)
 			case kind == sqldecl.Index && stmt.Owner == "":
-				target := d.semantics.QualifiedTableIdentityKey(stmt.Name)
-				for key, index := range d.indexOwners {
-					if target == index {
-						delete(d.declared, key)
-						delete(d.indexOwners, key)
-					}
-				}
+				d.forgetIndexByName(stmt.Name)
 			default:
 				delete(d.declared, object.key)
 				delete(d.indexOwners, object.key)
@@ -214,6 +208,17 @@ func (d *dirDeclarations) admit(file string, declared sqlext.FileDeclarations) e
 		return fmt.Errorf("read state from %q: %s %q already exists", file, object.key.kind, object.display)
 	}
 	return nil
+}
+
+// forgetIndexByName removes an index dropped without naming its table.
+func (d *dirDeclarations) forgetIndexByName(name string) {
+	target := d.semantics.QualifiedTableIdentityKey(name)
+	for key, index := range d.indexOwners {
+		if target == index {
+			delete(d.declared, key)
+			delete(d.indexOwners, key)
+		}
+	}
 }
 
 // forgetTable takes a dropped table out of the ledger, with the indexes,
