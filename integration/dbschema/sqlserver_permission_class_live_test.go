@@ -105,9 +105,12 @@ func TestSQLServerLiveReaderNamesEachPermissionClass(t *testing.T) {
 	unmodeled := func(name string) catalog.UnmodeledObject {
 		return catalog.UnmodeledObject{Kind: "permission", Name: name, Reason: reason}
 	}
+	// The alias itself is modeled. Its EXECUTE permission remains separate.
+	c.Assert(live.DefinedTypes, qt.HasLen, 1)
+	c.Assert(live.DefinedTypes[0].Schema, qt.Equals, "dbo")
+	c.Assert(live.DefinedTypes[0].Name, qt.Equals, "money_t")
+	c.Assert(live.DefinedTypes[0].Base, qt.Equals, "INT")
 	c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{
-		{Kind: "type", Schema: "dbo", Name: "money_t",
-			Reason: "Ptah keeps the type name on columns. Create the user-defined type separately before applying the exported schema."},
 		unmodeled("GRANT ALTER ON ROLE::rb_other TO r"),
 		unmodeled("GRANT ALTER ON APPLICATION ROLE::ar TO r"),
 		unmodeled("GRANT ALTER ON XML SCHEMA COLLECTION::app.xc TO r"),
