@@ -142,6 +142,10 @@ func TestRowPolicyComparisonLeavesUnestablishedStateUndecided(t *testing.T) {
 		desired, current schemaext.ObjectState
 	}{
 		{"an unread namespace", declaredState, rowPolicyState(schemaext.Observed, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "access denied"})},
+		{"the read defaulted its database", declaredState, schemaext.ObjectState{
+			Coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Observed, complete(), []schemaext.SubjectCoverage{
+				{Kind: chschema.RowPolicyKind, Subject: chschema.RowPolicyRef("", "orders", "tenant"), Knowledge: limited},
+			}))}},
 		{"a policy the read could not describe", declaredState, schemaext.ObjectState{Objects: must.Must(schemaext.NewObjects(observed(tenantPolicy))),
 			Coverage: must.Must(chschema.RowPolicyCoverage(schemaext.Observed, complete(),
 				[]schemaext.SubjectCoverage{{Kind: chschema.RowPolicyKind, Subject: ref, Knowledge: limited}}))}},

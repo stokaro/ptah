@@ -3,7 +3,7 @@ package chcompare
 import (
 	"context"
 	"fmt"
-	"maps"
+	"ptah.run/internal/objectpairs"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -38,6 +38,7 @@ import (
 type RowPolicyService struct{}
 
 type rowPolicyPair struct {
+	objectpairs.Evidence
 	desiredRef, currentRef objectidentity.ID
 	desired                *chschema.DesiredRowPolicy
 	current                *chschema.ObservedRowPolicy
@@ -81,7 +82,7 @@ func (RowPolicyService) CompareObjects(ctx context.Context, request schemaext.Ob
 		}
 		parent, found := parents[rekeyTable(request.Identifiers, chschema.RowPolicyTable(pairRowPolicyRef(pair))).Key()]
 		if pair.current != nil && (!found || !parent.Current) {
-			if err := compareDetachedRowPolicy(request, pair, &result); err != nil {
+			if err := compareDetachedRowPolicy(pair, &result); err != nil {
 				return schemaext.ObjectComparisonResult{}, err
 			}
 			continue
@@ -89,7 +90,7 @@ func (RowPolicyService) CompareObjects(ctx context.Context, request schemaext.Ob
 		if found && (!parent.Desired || !parent.Current) {
 			continue
 		}
-		record, err := compareRowPolicy(request, pair, &result)
+		record, err := compareRowPolicy(pair, &result)
 		if err != nil {
 			return schemaext.ObjectComparisonResult{}, err
 		}
@@ -108,22 +109,21 @@ func (RowPolicyService) CompareObjects(ctx context.Context, request schemaext.Ob
 	return result, nil
 }
 
-func compareRowPolicy(request schemaext.ObjectComparisonRequest, pair rowPolicyPair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
+func compareRowPolicy(pair rowPolicyPair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
 	subject := pairRowPolicyRef(pair)
-	if pair.desired != nil && rowPolicyLimited(request.Desired.Coverage, pair.desiredRef) {
-		undecidedRowPolicy(result, subject, "the desired source cannot describe the complete row policy")
+	if pair.desired != nil && objectpairs.Unknown(pair.DesiredKnowledge) {
+		undecidedRowPolicy(result, subject, "the desired source cannot describe the complete row policy: "+pair.DesiredKnowledge.Reason)
 		return nil, nil
 	}
-	currentKnowledge := request.Current.Coverage.Lookup(chschema.RowPolicyKind, subject)
-	if pair.current != nil && rowPolicyLimited(request.Current.Coverage, pair.currentRef) ||
-		pair.current == nil && unknownKnowledge(currentKnowledge) {
+	currentKnowledge := pair.CurrentKnowledge
+	if objectpairs.Unknown(currentKnowledge) {
 		if pair.desired != nil {
 			undecidedRowPolicy(result, subject, "the current row policy or its absence was not established: "+currentKnowledge.Reason)
 		}
 		return nil, nil
 	}
 	if pair.desired == nil {
-		if unknownKnowledge(request.Desired.Coverage.Lookup(chschema.RowPolicyKind, pair.currentRef)) {
+		if unknownKnowledge(pair.DesiredKnowledge) {
 			// A description that could not express a row policy has not asked
 			// for one to be dropped, and dropping it changes what its users
 			// read.
@@ -160,10 +160,10 @@ func compareRowPolicy(request schemaext.ObjectComparisonRequest, pair rowPolicyP
 // state row policies has not asked for the drop, and the policy cannot be
 // kept as declared beside a table the declaration does not hold, so it is
 // reported as undecided.
-func compareDetachedRowPolicy(request schemaext.ObjectComparisonRequest, pair rowPolicyPair, result *schemaext.ObjectComparisonResult) error {
+func compareDetachedRowPolicy(pair rowPolicyPair, result *schemaext.ObjectComparisonResult) error {
 	table := pair.currentRef.Parent.Source
 	if pair.desired == nil {
-		if knowledge := request.Desired.Coverage.Lookup(chschema.RowPolicyKind, pair.currentRef); unknownKnowledge(knowledge) {
+		if knowledge := pair.DesiredKnowledge; unknownKnowledge(knowledge) {
 			undecidedRowPolicy(result, pair.currentRef, fmt.Sprintf("the database holds this policy for table %q, which it does not hold, and applies it to a table "+
 				"created under that name; the desired source does not describe row policies, so the plan neither drops nor keeps it", table))
 			return nil
@@ -172,8 +172,8 @@ func compareDetachedRowPolicy(request schemaext.ObjectComparisonRequest, pair ro
 		result.Counts[0].Removed++
 		return nil
 	}
-	if rowPolicyLimited(request.Desired.Coverage, pair.desiredRef) {
-		undecidedRowPolicy(result, pair.desiredRef, "the desired source cannot describe the complete row policy")
+	if objectpairs.Unknown(pair.DesiredKnowledge) {
+		undecidedRowPolicy(result, pair.desiredRef, "the desired source cannot describe the complete row policy: "+pair.DesiredKnowledge.Reason)
 		return nil
 	}
 	if pair.desiredRef.Key() != pair.currentRef.Key() {
@@ -206,40 +206,15 @@ func reportUndescribedDetached(request schemaext.ObjectComparisonRequest, parent
 }
 
 func rowPolicyPairs(ctx context.Context, request schemaext.ObjectComparisonRequest) ([]rowPolicyPair, error) {
-	pairs := make(map[objectidentity.Key]*rowPolicyPair)
-	for _, source := range []struct {
-		state     schemaext.ObjectState
-		direction schemaext.Representation
-	}{{request.Desired, schemaext.Desired}, {request.Current, schemaext.Observed}} {
-		objects, err := source.state.Objects.All()
-		if err != nil {
-			return nil, err
-		}
-		for _, object := range objects {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+	return objectpairs.Match(ctx, request, chschema.RowPolicyKind, chschema.ResolveRowPolicyRef,
+		func(pair *rowPolicyPair, object schemaext.Object, direction schemaext.Representation) error {
 			if err := chschema.ValidateRowPolicyRef(object.Ref); err != nil {
-				return nil, err
+				return err
 			}
-			key := chschema.ResolveRowPolicyRef(request.Identifiers, object.Ref).Key()
-			pair := pairs[key]
-			if pair == nil {
-				pair = &rowPolicyPair{}
-				pairs[key] = pair
-			}
-			if err := captureRowPolicy(pair, object, source.direction); err != nil {
-				return nil, err
-			}
-		}
-	}
-	result := make([]rowPolicyPair, 0, len(pairs))
-	for _, key := range slices.SortedFunc(maps.Keys(pairs), func(a, b objectidentity.Key) int {
-		return schemaext.CompareRefs(pairRowPolicyRef(*pairs[a]), pairRowPolicyRef(*pairs[b]))
-	}) {
-		result = append(result, *pairs[key])
-	}
-	return result, nil
+
+			return captureRowPolicy(pair, object, direction)
+		}, func(p *rowPolicyPair) *objectpairs.Evidence { return &p.Evidence },
+	)
 }
 
 func captureRowPolicy(pair *rowPolicyPair, object schemaext.Object, direction schemaext.Representation) error {
@@ -288,28 +263,10 @@ func rekeyTable(semantics identifier.Semantics, ref objectidentity.ID) objectide
 // policies it adopted, so a later stage knows they are known rather than
 // declared.
 func rowPolicyCoverage(request schemaext.ObjectComparisonRequest, adopted []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	kinds := request.Desired.Coverage.KindRecords()
-	if !slices.ContainsFunc(kinds, func(record schemaext.KindCoverage) bool { return record.Model.Kind == chschema.RowPolicyKind }) {
-		enrolled, err := chschema.RowPolicyCoverage(schemaext.Desired,
+	return objectpairs.Adopt(request.Desired.Coverage, chschema.RowPolicyKind, adopted, func() (schemaext.Coverage, error) {
+		return chschema.RowPolicyCoverage(schemaext.Desired,
 			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the desired source did not describe ClickHouse row policies"}, nil)
-		if err != nil {
-			return schemaext.Coverage{}, err
-		}
-		kinds = append(kinds, enrolled.KindRecords()...)
-	}
-	records := make(map[objectidentity.Key]schemaext.SubjectCoverage)
-	for _, record := range request.Desired.Coverage.SubjectRecords() {
-		records[record.Subject.Key()] = record
-	}
-	for _, record := range adopted {
-		records[record.Subject.Key()] = record
-	}
-	return schemaext.NewCoverage(schemaext.Desired, kinds, slices.Collect(maps.Values(records)))
-}
-
-func rowPolicyLimited(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	knowledge, found := coverage.SubjectKnowledge(chschema.RowPolicyKind, ref)
-	return found && unknownKnowledge(knowledge)
+	})
 }
 
 func unknownKnowledge(knowledge schemaext.Knowledge) bool {

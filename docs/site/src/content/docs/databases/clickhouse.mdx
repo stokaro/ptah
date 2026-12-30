@@ -3629,6 +3629,9 @@ attribute accepts a string or `sql(...)`; `to` is a string with the same grammar
 as YAML. Quote a literal role named `ALL` with backticks inside that string.
 HCL export preserves the policy.
 
+A policy that inspection cannot describe stays undecided even when only
+one side writes the name of the connected database.
+
 An account that may not read `system.row_policies` still gets a read, as it
 does for roles. The server answers such an account with `Code: 497`. The read
 describes everything else and records the row policies as not inspected. A SQL
