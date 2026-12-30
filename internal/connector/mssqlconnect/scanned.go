@@ -1,6 +1,8 @@
 package mssqlconnect
 
 import (
+	"encoding/binary"
+	"fmt"
 	"strings"
 	"time"
 
@@ -26,4 +28,17 @@ func (s Service) BindScanned(databaseType string, value any) (any, error) {
 		}
 	}
 	return s.Base.BindScanned(databaseType, value)
+}
+
+// RowValue returns a uniqueidentifier in canonical GUID text. SQL Server
+// stores the first three fields in little-endian order and the tail as bytes.
+func (Service) RowValue(databaseType string, scanned any) (any, error) {
+	raw, ok := scanned.([]byte)
+	if !ok || !strings.EqualFold(databaseType, "UNIQUEIDENTIFIER") {
+		return scanned, nil
+	}
+	if len(raw) != 16 {
+		return nil, fmt.Errorf("uniqueidentifier contains %d bytes, expected 16", len(raw))
+	}
+	return fmt.Sprintf("%08x-%04x-%04x-%x-%x", binary.LittleEndian.Uint32(raw), binary.LittleEndian.Uint16(raw[4:]), binary.LittleEndian.Uint16(raw[6:]), raw[8:10], raw[10:]), nil
 }

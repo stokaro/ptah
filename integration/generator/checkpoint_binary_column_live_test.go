@@ -22,6 +22,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
+	"ptah.run/migration/datadiff"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -96,16 +97,24 @@ func TestCheckpointBinaryColumnReplaysBytewise_MySQLLive(t *testing.T) {
 	historyURL := mySQLScratchDatabaseURL(c, "ptah_3297_history")
 
 	fromHistory, fromCheckpoint := replayBinaryCheckpoint(c, shadowURL, freshURL, historyURL,
-		"CREATE TABLE ptah_3297_payloads (code VARCHAR(16) NOT NULL PRIMARY KEY, payload VARBINARY(16) NOT NULL, amount DECIMAL(12,4) NOT NULL);\n"+
+		"CREATE TABLE ptah_3297_payloads (code VARCHAR(16) NOT NULL PRIMARY KEY, payload VARBINARY(16) NOT NULL, amount DECIMAL(12,4) NOT NULL, active BIT(1), loc POINT);\n"+
 			"INSERT INTO ptah_3297_payloads (code, payload, amount) VALUES "+
 			"('alpha', UNHEX('5CFF41'), 12.3456), "+
 			"('beta', UNHEX('5C5C42'), -0.0001), "+
 			"('gamma', UNHEX('275C5C'), 100), "+
-			"('delta', UNHEX(''), 0);\n",
+			"('delta', UNHEX(''), 0);\n"+
+			"UPDATE ptah_3297_payloads SET active=(code='alpha'), loc=POINT(1,2);\n",
 	)
 
 	c.Assert(fromHistory, qt.DeepEquals, wantBinaryCheckpointRows)
 	c.Assert(fromCheckpoint, qt.DeepEquals, wantBinaryCheckpointRows)
+	checkPackedColumn(c, freshURL, "active", uint64(0), uint64(1))
+	fresh, err := dbschema.ConnectToDatabase(c.Context(), freshURL)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(fresh)
+	var points int
+	c.Assert(fresh.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM ptah_3297_payloads WHERE HEX(loc)=HEX(POINT(1,2))").Scan(&points), qt.IsNil)
+	c.Assert(points, qt.Equals, 4)
 }
 
 func TestCheckpointBinaryColumnReplaysBytewise_SQLServerLive(t *testing.T) {
@@ -115,16 +124,19 @@ func TestCheckpointBinaryColumnReplaysBytewise_SQLServerLive(t *testing.T) {
 	historyURL := sqlServerScratchDatabaseURL(c, "ptah_3297_history")
 
 	fromHistory, fromCheckpoint := replayBinaryCheckpoint(c, shadowURL, freshURL, historyURL,
-		"CREATE TABLE ptah_3297_payloads (code NVARCHAR(16) NOT NULL PRIMARY KEY, payload VARBINARY(16) NOT NULL, amount DECIMAL(12,4) NOT NULL);\n"+
+		"CREATE TABLE ptah_3297_payloads (code NVARCHAR(16) NOT NULL PRIMARY KEY, payload VARBINARY(16) NOT NULL, amount DECIMAL(12,4) NOT NULL, uid UNIQUEIDENTIFIER);\n"+
 			"INSERT INTO ptah_3297_payloads (code, payload, amount) VALUES "+
 			"(N'alpha', CONVERT(VARBINARY(16), '5CFF41', 2), 12.3456), "+
 			"(N'beta', CONVERT(VARBINARY(16), '5C5C42', 2), -0.0001), "+
 			"(N'gamma', CONVERT(VARBINARY(16), '275C5C', 2), 100), "+
-			"(N'delta', CONVERT(VARBINARY(16), '', 2), 0);\n",
+			"(N'delta', CONVERT(VARBINARY(16), '', 2), 0);\n"+
+			"UPDATE ptah_3297_payloads SET uid='00112233-4455-6677-8899-aabbccddeeff';\n",
 	)
 
 	c.Assert(fromHistory, qt.DeepEquals, wantBinaryCheckpointRows)
 	c.Assert(fromCheckpoint, qt.DeepEquals, wantBinaryCheckpointRows)
+	const guid = "00112233-4455-6677-8899-aabbccddeeff"
+	checkPackedColumn(c, freshURL, "uid", guid, guid)
 }
 
 // A SQL Server key declared with a name reaches the shadow read as a key of
@@ -286,4 +298,19 @@ func sqlServerScratchDatabaseURL(c *qt.C, prefix string) string {
 func writeBinaryCheckpointFile(c *qt.C, path, contents string) {
 	c.Helper()
 	c.Assert(os.WriteFile(path, []byte(contents), 0o600), qt.IsNil)
+}
+
+func checkPackedColumn(c *qt.C, databaseURL, column string, ordinary, alpha any) {
+	c.Helper()
+	fresh, err := dbschema.ConnectToDatabase(c.Context(), databaseURL)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(fresh)
+	rows, err := dbschema.ReadTableRows(c.Context(), fresh, "", binaryCheckpointTable, []string{"code", column})
+	c.Assert(err, qt.IsNil)
+	desired := []datadiff.Row{{"code": "alpha", column: alpha}, {"code": "beta", column: ordinary}, {"code": "delta", column: ordinary}, {"code": "gamma", column: ordinary}}
+	diff, err := datadiff.Compute("", binaryCheckpointTable, []string{"code"}, desired, rows)
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.Updates, qt.HasLen, 0)
+	c.Assert(diff.Inserts, qt.HasLen, 0)
+	c.Assert(diff.Deletes, qt.HasLen, 0)
 }
