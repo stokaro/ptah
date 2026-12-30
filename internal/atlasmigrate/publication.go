@@ -365,6 +365,20 @@ func readStagedMigrationContents(
 	return contents, nil
 }
 
+// The recovery journal identifies the file on disk. A fixed artifact has
+// no editor step, so any difference from the requested bytes must stop
+// the batch before the journal or a final name becomes visible.
+func stagedArtifactDigest(dir *pathguard.OpenedDirectory, name string, expected []byte) (string, error) {
+	data, err := dir.ReadFile(name)
+	if err != nil {
+		return "", err
+	}
+	if !bytes.Equal(data, expected) {
+		return "", errors.New("staged contents differ from the generated artifact")
+	}
+	return contentDigest(data), nil
+}
+
 func contentDigest(contents []byte) string {
 	sum := sha256.Sum256(contents)
 	return hex.EncodeToString(sum[:])
@@ -1346,7 +1360,12 @@ func stageArtifactBatch(
 		batch.paths = append(batch.paths, filepath.Join(w.path, artifact.Name))
 		batch.names = append(batch.names, artifact.Name)
 		batch.stagedNames = append(batch.stagedNames, stagedName)
-		batch.digests = append(batch.digests, contentDigest(artifact.Contents))
+		digest, err := stagedArtifactDigest(w.dir, stagedName, artifact.Contents)
+		if err != nil {
+			return migrationBatch{}, errors.Join(fmt.Errorf("verify staged artifact %q: %w", artifact.Name, err),
+				removeStagedFiles(w, batch.stagedNames))
+		}
+		batch.digests = append(batch.digests, digest)
 	}
 	mode, err := detectPublicationMode(w.dir, batch.stagedNames[0])
 	if err != nil {

@@ -207,6 +207,12 @@ does not exist yet is created through the bound parent, so it is materialized
 where the run looked rather than where the pathname points by then. Recovery of
 an interrupted batch runs through the same handles.
 
+Before recording a generated batch in the recovery journal, `ptah migrations
+generate` reads each staged migration and safety report through the directory
+handle. If the bytes differ from the generated output, publication stops before
+any file gets its final name. The journal stores the checksum of each verified
+file.
+
 Both commits inside that boundary are conditional on what the run observed. A
 migration file is created exclusively, so a name taken since the version was
 chosen is reported rather than overwritten. The integrity file is a replacement
