@@ -21,8 +21,8 @@ func TestMigrateUp_InvalidLintPolicyPreventsExecution(t *testing.T) {
 	}{
 		{
 			name:    "unsupported configured dialect",
-			policy:  "dialect: oracle\n",
-			wantErr: `.*unsupported lint dialect "oracle": expected postgres.*`,
+			policy:  "dialect: otherdb\n",
+			wantErr: `.*unsupported lint dialect "otherdb": expected postgres.*`,
 		},
 		{
 			name:    "configured dialect differs from database",
@@ -31,9 +31,9 @@ func TestMigrateUp_InvalidLintPolicyPreventsExecution(t *testing.T) {
 		},
 		{
 			name:    "bypass still validates policy",
-			policy:  "dialect: oracle\n",
+			policy:  "dialect: otherdb\n",
 			args:    []string{"--allow-destructive"},
-			wantErr: `.*unsupported lint dialect "oracle": expected postgres.*`,
+			wantErr: `.*unsupported lint dialect "otherdb": expected postgres.*`,
 		},
 		{
 			name:    "bypass still validates registered selectors",

@@ -183,10 +183,10 @@ END;`,
 		// order, and the listing carries the revision tables the reader hides.
 		Cleanup: descriptor.Cleanup{WriterListing: true},
 
-		// Lint: what migration lint reads. Lint has no Oracle rule and no
-		// Oracle parser, so a run that names Oracle is refused rather than run
-		// clean against a grammar nothing parsed (stokaro/ptah#1875).
-		Lint: descriptor.Lint{},
+		Lint: descriptor.Lint{
+			Analyzed: true, ModifyAttributes: true,
+			NotNullConsequence: "a row holding NULL prevents the change",
+		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.
 		Names: descriptor.Names{Lookup: "ascii_case_insensitive"},

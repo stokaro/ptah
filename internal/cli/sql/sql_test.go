@@ -140,10 +140,6 @@ func TestSQLLint_UsageErrorsExitTwo(t *testing.T) {
 		{name: "version without dialect", args: []string{"lint", "--server-version", "16", "--stdin"}},
 		{name: "bad format", args: []string{"lint", "--format", "sarif", "--stdin"}},
 		{name: "bad dialect", args: []string{"lint", "--dialect", "db2", "--stdin"}},
-		// Lint has no Oracle rule and no Oracle scanner, as migrations lint
-		// says when it refuses the same value.
-		{name: "a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracle", "--stdin"}},
-		{name: "an alias of a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracledb", "--stdin"}},
 	}
 
 	for _, tt := range tests {
@@ -445,4 +441,14 @@ func TestSQLLint_DisableByName_FailurePath(t *testing.T) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stdout, qt.Equals, "")
 	c.Assert(stderr, qt.Contains, `--disable "design/no-primary" is not the name of a SQL lint rule`)
+}
+
+func TestSQLLintOracleUnitAndFollowingStatement(t *testing.T) {
+	c := qt.New(t)
+	out, _, _ := executeWithStdin(`CREATE OR REPLACE PROCEDURE p AS
+ BEGIN NULL; NULL; END;
+ /
+ CREATE TABLE orders (id NUMBER);
+ `, "lint", "--dialect", "oracledb", "--stdin")
+	c.Assert(out, qt.Contains, "design/no-primary-key")
 }

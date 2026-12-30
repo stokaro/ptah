@@ -27,6 +27,10 @@ type Lint struct {
 	// default also fills text, binary large object, JSON, date, datetime and
 	// spatial columns on engines using the mytype grammar.
 	ExtendedImplicitFill bool `json:"extended_implicit_fill,omitempty"`
+	// ModifyAttributes accepts MODIFY [ ( ] column [type] NOT NULL [ ) ],
+	// including a list of changes that leave unstated attributes intact.
+	ModifyAttributes bool `json:"modify_attributes,omitempty"`
+
 	// NotNullByType reports that a column is made NOT NULL by a type that
 	// drops its Nullable wrapper rather than by a NOT NULL clause.
 	NotNullByType bool `json:"not_null_by_type,omitempty"`

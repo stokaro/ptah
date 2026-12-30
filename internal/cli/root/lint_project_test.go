@@ -24,11 +24,11 @@ func TestLintProjectAndPolicyPaths(t *testing.T) {
 	c.Assert(json.Unmarshal([]byte(stdout), &report), qt.IsNil)
 	c.Assert(report.Dialect, qt.Equals, "postgres")
 
-	c.Assert(os.WriteFile("invalid.yaml", []byte("dialect: oracle\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("invalid.yaml", []byte("dialect: otherdb\n"), 0o600), qt.IsNil)
 	t.Setenv("PTAH_LINT_CONFIG", "invalid.yaml")
 	_, stderr, code = runRoot(c, "migrations", "lint", "--config", "staging.yaml")
 	c.Assert(code, qt.Equals, 2)
-	c.Assert(stderr, qt.Contains, `unsupported lint dialect "oracle"`)
+	c.Assert(stderr, qt.Contains, `unsupported lint dialect "otherdb"`)
 
 	c.Assert(os.WriteFile("policy.yaml", []byte("dialect: postgres\n"), 0o600), qt.IsNil)
 	t.Setenv("PTAH_CONFIG", "missing.yaml")

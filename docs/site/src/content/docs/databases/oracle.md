@@ -1072,9 +1072,13 @@ before its first statement runs, and the error names the unit's first line. Sent
 after it would be one statement, which Oracle creates `INVALID` without an
 error. Measured on 21.3 and 23.26.3.
 
-Lint has no Oracle rule and does not read these units, so `ptah sql lint` and
-`ptah migrations lint` refuse `--dialect oracle`, with the exit code of any
-other dialect they do not take.
+Use `--dialect oracle` with `ptah sql lint` and `ptah migrations lint`.
+Both commands keep a PL/SQL unit together and read the SQL after a line
+with `/`. Migration lint checks drops, including `DROP (col)`, and renames.
+For `MODIFY (col NOT NULL)` it needs the starting schema to tell whether
+the column accepts nulls. Review coverage findings for statements the
+parser cannot read. Oracle commits DDL separately, so a failure can leave
+earlier changes in place.
 
 The down file `ptah migrations generate` writes for a changed routine creates
 it again with the body the database it was planned against held. When the up

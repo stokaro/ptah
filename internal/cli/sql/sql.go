@@ -38,10 +38,7 @@ const (
 // sqlLintDialects is the one spelling of the list --dialect advertises. The
 // flag's help and its refusal both read it, so the two cannot come to disagree
 // about what this command takes. It is the list `ptah migrations lint` takes,
-// and builtInDialect accepts the same dialects, so the two linters refuse the
-// same ones: Oracle among them, since lint has no Oracle rule and no Oracle
-// scanner (internal/lintdialect says why). An engine of a selected provider,
-// such as YDB, is accepted beside them; see providedDialect.
+// and selected providers can register additional targets.
 const sqlLintDialects = lintdialect.Expected
 
 var errSQLLintFindings = errors.New("sql lint findings found")
@@ -253,11 +250,7 @@ func validateSQLLintOptions(opts sqlLintOptions) error {
 }
 
 // builtInDialect is the canonical name of a dialect Ptah lints itself, empty
-// when the run names none. A dialect Ptah knows but lint does not analyze is
-// refused as an unknown one is: accepted, a run that named Oracle cut a
-// package body at a column named FUNCTION, ran no rule written for it, and
-// reported the script clean or flagged it for statements the migrator runs
-// (stokaro/ptah#6901).
+// when the run names none. Unregistered names fail before any file is read.
 func builtInDialect(dialect string) (string, error) {
 	normalized, ok := lintdialect.Canonical(dialect)
 	if !ok {

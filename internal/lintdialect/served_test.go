@@ -31,7 +31,7 @@ func (servedEngines) ResolveTarget(name string) (schemaext.TargetSelection, erro
 func TestCanonicalIn_HappyPath(t *testing.T) {
 	for _, row := range []struct{ dialect, want string }{
 		{"duckdb", "duckdb"}, {" DuckDB ", "duckdb"}, {"duck", "duckdb"}, {"otherdb", "otherdb"},
-		{"pgx", "postgres"}, {"", ""},
+		{"pgx", "postgres"}, {"oracledb", "oracle"}, {"", ""},
 	} {
 		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
@@ -44,9 +44,6 @@ func TestCanonicalIn_HappyPath(t *testing.T) {
 	}
 }
 
-// A name the runtime does not serve, a URL, and a built-in dialect lint does
-// not analyze are refused, the last even though the runtime registers it; with
-// no runtime, a provider engine is refused as Canonical refuses it.
 func TestCanonicalIn_FailurePath(t *testing.T) {
 	for _, row := range []struct {
 		name, dialect string
@@ -54,7 +51,6 @@ func TestCanonicalIn_FailurePath(t *testing.T) {
 	}{
 		{"an engine the runtime does not serve", "nosuch", servedEngines{}},
 		{"a URL", "duckdb:///tmp/app.db", servedEngines{}},
-		{"a built-in dialect lint does not analyze", "oracle", servedEngines{}},
 		{"no runtime", "duckdb", nil},
 	} {
 		t.Run(row.name, func(t *testing.T) {
