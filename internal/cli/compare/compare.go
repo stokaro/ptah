@@ -119,6 +119,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterProjectEnvFlag(flags)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
 	flags.StringArrayVar(&opts.include, includeFlag, nil, "Schema objects to include in the comparison (Atlas-style selectors)")

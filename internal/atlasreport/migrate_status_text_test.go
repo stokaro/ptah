@@ -217,3 +217,22 @@ func TestWriteMigrateStatusFormat_KeepsRevisionErrorNewlines(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(out.String(), qt.Equals, `"ALTER TABLE users\n  ADD COLUMN email text;"`)
 }
+
+func TestMigrateStatusDefaultAndColors(t *testing.T) {
+	c := qt.New(t)
+	opts := atlasreport.MigrateStatusOptions{Driver: "sqlite", FS: statusTextFS(), Status: &migrator.MigrationStatus{PendingMigrations: []int64{1, 2}}}
+	var standard, formatted bytes.Buffer
+	c.Assert(atlasreport.WriteMigrateStatusText(&standard, opts), qt.IsNil)
+	c.Assert(atlasreport.WriteMigrateStatusFormat(&formatted, `{{ yellow "%d" 3 }} {{ cyan "100%" }} {{ green "%s" "ok" }} {{ red "%02d" 4 }} {{ redBgWhiteFg "a" "b" }}
+{{ default . }}`, opts), qt.IsNil)
+	c.Assert(formatted.String(), qt.Equals, "3 100% ok 04 ab\n"+standard.String())
+	c.Assert(atlasreport.ValidateMigrateStatusTemplate(`{{ lower "X" }}`), qt.ErrorMatches, `.*function "lower" not defined.*`)
+}
+
+func TestMigrateLintTextHelpers(t *testing.T) {
+	c := qt.New(t)
+	var out bytes.Buffer
+	c.Assert(atlasreport.RenderMigrateLintTemplate(&out, `{{ lower "AB" }} {{ join (maxWidth "ab cd ef" 4) "|" }} {{ underline (repeat "x" (sub 5 2)) "!" }}`, nil), qt.IsNil)
+	c.Assert(out.String(), qt.Equals, "ab ab cd|ef xxx!")
+	c.Assert(atlasreport.ValidateMigrateLintTemplate(`{{ default . }}`), qt.ErrorMatches, `.*function "default" not defined.*`)
+}

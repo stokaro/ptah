@@ -13,6 +13,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/modelast"
 	"ptah.run/migration/planner"
@@ -171,4 +172,26 @@ func surfaceCensus(c *qt.C, dialect string, nodes []ast.Node) []string {
 	}
 	slices.Sort(lines)
 	return lines
+}
+
+func TestRenderAndPlanCreateAnImplicitSchema(t *testing.T) {
+	for _, dialect := range []string{"postgres", "cockroachdb", "yugabytedb", "sqlserver"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			desired := schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "A", Schema: "app", Name: "items"}, {StructName: "B", Schema: "app", Name: "groups"}},
+				Fields: []schemamodel.Field{{StructName: "A", Name: "id", Type: "INTEGER", Primary: true}, {StructName: "B", Name: "id", Type: "INTEGER", Primary: true}},
+			}
+			rt := must.Must(builtin.New())
+			rendered := must.Must(modelast.CollectDatabase(desired, dialect, modelast.Lowering{Context: t.Context()})).Statements
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), &desired, &catalog.Database{}, dialect, rt))
+			planned := must.Must(planner.GenerateSchemaDiffAST(t.Context(), rt, diff, dialect))
+			for _, nodes := range [][]ast.Node{rendered, planned} {
+				sql, err := builtin.RenderSQL(dialect, nodes...)
+				c.Assert(err, qt.IsNil)
+				c.Assert(strings.Count(sql, "CREATE SCHEMA"), qt.Equals, 1, qt.Commentf("%s", sql))
+				c.Assert(strings.Index(sql, "CREATE SCHEMA") < strings.Index(sql, "CREATE TABLE"), qt.IsTrue)
+			}
+		})
+	}
 }

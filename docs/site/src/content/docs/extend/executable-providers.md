@@ -1130,6 +1130,11 @@ refuses an argument that no case holds exactly, such as an `int32`, a pointer
 or a slice, before it sends the statement, so a provider never receives a value
 widened from the type its caller chose.
 
+The caller controls how long a script step or check can run. `RunStatement`
+and each `ReadStatementRows` call use its deadline and stop on cancellation.
+A database can still enforce its own statement timeout. Closing the statement
+uses the SDK's fixed call limit.
+
 A provider that lists `sessions.typed-arguments` receives each argument in
 `RunStatementRequest.typed_arguments` instead, with the type its caller bound
 it at: the scalar at its width, such as `INT32` for an `int32`, whether the type

@@ -76,10 +76,9 @@ func ReplayFlagsOf(cmd *cobra.Command) (ReplayFlags, error) {
 // work.
 func (f ReplayFlags) Attach(cmd *cobra.Command) error {
 	trustReplaySQL(cmd, f.trustSQL)
-	// The compatibility surface forwards to the command and takes no flag for
-	// the settings, so no refusal there may name it.
+	// Forwarded commands can own the only replay on the compatibility path.
 	if cmdadapter.Forwarded(cmd) {
-		return nil
+		return attachCompatProfile(cmd, f.trustSQL)
 	}
 	if cmd.Flags().Changed(RetainClickHouseProfileFlagName) && len(f.retainedSettings) == 0 {
 		return fmt.Errorf("--%s takes the name of a ClickHouse setting", RetainClickHouseProfileFlagName)

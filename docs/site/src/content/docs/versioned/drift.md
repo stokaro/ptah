@@ -444,8 +444,19 @@ a history in another schema. For a history in Ptah format, run
 `data.template_dir` directory is read as rendered. `-u`/`--url` is the
 database and `--dev-url` the dev database the history replays on. `--exclude`
 leaves objects out as [above](#leave-objects-out). `--no-cache` is accepted and
-changes nothing, because Ptah keeps no cache of the expected state. `--format`
-is refused: the output is the text report on this page.
+changes nothing, because Ptah keeps no cache of the expected state. The default
+output is the text report on this page.
+
+Use `--format '{{ json . }}'` to read one `atlasexec.MigrateDrift` report per
+target. You can set the template with `format { migrate { drift = ... } }`
+in an environment. The command line takes precedence. The template can
+read `.URL`, `.Dir`, `.Mode`, `.Version`, `.Pending`, `.Drifted`,
+`.Fingerprint`, `.Cached`, `.Summary`, `.Changes` and `.Error`. Ptah replays
+the directory locally, so the mode is `local` and `Cached` is false.
+Each change identifies an extra, missing or modified object and lists
+the reconciliation statements Ptah can associate with it. The fingerprint
+identifies the findings and SQL independently of the connection URL or
+the order of the findings.
 
 `--lock-timeout` and `--lock-name` bound and name the migration lock: the
 report waits for a `migrate apply` that holds the lock of that name. A blank
@@ -457,8 +468,7 @@ refused, because the history is read under the migration lock.
 `--skip-lock=false` and `PTAH_SKIP_LOCK=false` ask for that lock, and are
 accepted.
 
-In `atlas.hcl`, `format { migrate { drift = ... } }` and
-`migration { skip_lock = true }` are refused for the same reasons.
+In `atlas.hcl`, Ptah also refuses `migration { skip_lock = true }`.
 `skip_lock = false` asks for the lock the report takes, and is accepted. A
 `skip_lock` the targets of an env disagree on is refused.
 
@@ -475,11 +485,13 @@ env is refused, because it would point every target at one database; leave both
 unset to report each target. The variables of the native flags, such as
 `PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here.
 
-The run exits with the statuses `ptah migrations drift` gives: 0 when every
+With text output the exit codes match `ptah migrations drift`. The status is 0 when every
 database matches its history, 1 when one differs and every one could be
 compared, and 2 for a run that could not decide. A lock the report could not
 take, a target it could not compare, and a refused flag or setting all exit 2.
-An interrupted run exits 130 for SIGINT and 143 for SIGTERM, as the native
+With a template, a completed set of reports with a target error exits 1.
+This lets `atlasexec` read every report. Check `Error` before `Drifted`.
+An invalid template fails with status 2. An interrupted run exits 130 for SIGINT and 143 for SIGTERM, as the native
 report does. Every other `ptah-compat` command gives every failure status 1,
 an interrupt included, as the community CLI does. The community CLI has no `migrate drift`, so this status
 costs it nothing, and it keeps a pipeline that reads 1 as drift from reading a

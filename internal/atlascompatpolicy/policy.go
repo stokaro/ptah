@@ -984,6 +984,8 @@ func Resolve() (Policy, error) {
 // the tree mentions has to be either a declared boolean or a written-down
 // non-boolean, and a name in both classifications fails there.
 var gatedPresenceEnvVars = []string{
+	// The community binary has no selection of managed ClickHouse settings.
+	"PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING",
 	"PTAH_LOG_FORMAT",
 	// Sets the level of the default logger, which lists the objects a run's
 	// aggregated warnings count. The community binary has no such setting.

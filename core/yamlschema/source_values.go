@@ -2,6 +2,9 @@ package yamlschema
 
 import (
 	"fmt"
+	"slices"
+
+	"ptah.run/internal/dialectscope"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -10,12 +13,14 @@ type sourceEntries map[string]map[string]yaml.Node
 
 // checkSourceValues checks declarations whose typed representation loses
 // key presence or source positions, including explicit nulls.
-func checkSourceValues(data []byte) error {
+func checkSourceValues(data []byte, ownerGroups []string) error {
 	var source struct {
 		Tables map[string]struct {
-			Columns sourceEntries `yaml:"columns"`
-			Fields  sourceEntries `yaml:"fields"`
-			Indexes sourceEntries `yaml:"indexes"`
+			Platform  yaml.Node     `yaml:"platform"`
+			Overrides yaml.Node     `yaml:"overrides"`
+			Columns   sourceEntries `yaml:"columns"`
+			Fields    sourceEntries `yaml:"fields"`
+			Indexes   sourceEntries `yaml:"indexes"`
 		} `yaml:"tables"`
 		Indexes   sourceEntries        `yaml:"indexes"`
 		Functions sourceEntries        `yaml:"functions"`
@@ -50,6 +55,12 @@ func checkSourceValues(data []byte) error {
 	}
 	for _, name := range sortedKeys(source.Tables) {
 		table := source.Tables[name]
+		if err := checkPlatforms(table.Platform, ownerGroups, false); err != nil {
+			return err
+		}
+		if err := checkPlatforms(table.Overrides, ownerGroups, false); err != nil {
+			return err
+		}
 		if err := table.Indexes.checkAlternatives("index", indexKeys...); err != nil {
 			return err
 		}
@@ -63,7 +74,7 @@ func checkSourceValues(data []byte) error {
 }
 
 func (rows sourceEntries) checkColumns(table string) error {
-	if err := rows.checkAlternatives("column", [2]string{"nullable", "not_null"}); err != nil {
+	if err := rows.checkAlternatives("column", [2]string{"nullable", "not_null"}, [2]string{"default", "default_expr"}); err != nil {
 		return err
 	}
 	for _, column := range sortedKeys(rows) {
@@ -82,6 +93,13 @@ func (rows sourceEntries) checkColumns(table string) error {
 func (rows sourceEntries) checkAlternatives(kind string, pairs ...[2]string) error {
 	for _, name := range sortedKeys(rows) {
 		entry := rows[name]
+		if kind == "index" || kind == "column" {
+			for _, key := range []string{"platform", "overrides"} {
+				if err := checkPlatforms(entry[key], nil, kind == "column"); err != nil {
+					return err
+				}
+			}
+		}
 		for _, pair := range pairs {
 			_, first := entry[pair[0]]
 			second, present := entry[pair[1]]
@@ -116,6 +134,37 @@ func checkEnumItems(values yaml.Node) error {
 		}
 		if value.ShortTag() == "!!null" {
 			return fmt.Errorf("parse YAML schema: line %d: an enum value cannot be null. Quote it to declare a string", item.Line)
+		}
+	}
+	return nil
+}
+
+func checkPlatforms(node yaml.Node, ownerGroups []string, column bool) error {
+	if node.Kind == 0 {
+		return nil
+	}
+	var groups map[string]yaml.Node
+	if err := node.Decode(&groups); err != nil {
+		return fmt.Errorf("parse YAML platform overrides: %w", err)
+	}
+	for _, name := range sortedKeys(groups) {
+		group := groups[name]
+		if slices.Contains(ownerGroups, name) {
+			continue
+		}
+		if !dialectscope.KnownPlatform(name) {
+			return fmt.Errorf("parse YAML schema: line %d: unknown platform %q", group.Line, name)
+		}
+		if column {
+			var properties map[string]yaml.Node
+			if err := group.Decode(&properties); err != nil {
+				return fmt.Errorf("parse YAML column overrides: %w", err)
+			}
+			if _, literal := properties["default"]; literal {
+				if expr, set := properties["default_expr"]; set {
+					return fmt.Errorf("parse YAML schema: line %d: platform %q sets both default and default_expr", expr.Line, name)
+				}
+			}
 		}
 	}
 	return nil

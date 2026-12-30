@@ -16,6 +16,7 @@ import (
 
 	"ptah.run/core/planext"
 	"ptah.run/internal/configpath"
+	"ptah.run/internal/loaderlimit"
 	"ptah.run/migration/diffpolicy"
 )
 
@@ -48,6 +49,7 @@ type yamlSettings struct {
 // working directory, and env holds extra "KEY=VALUE" entries. program and env
 // are pointers so an explicit empty list is distinguishable from an unset value.
 type yamlExternalSchema struct {
+	Timeout    *string   `yaml:"timeout"`
 	Program    *[]string `yaml:"program"`
 	Format     *string   `yaml:"format"`
 	WorkingDir *string   `yaml:"working_dir"`
@@ -433,6 +435,14 @@ func (c yamlSettings) projectConfig() (Config, error) {
 		fieldExternalSchemaWorkingDir,
 		&cfg.presence,
 	)
+	if value := c.ExternalSchema.Timeout; value != nil {
+		timeout, err := loaderlimit.Parse("external_schema.timeout", *value)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.ExternalSchema.Timeout = timeout
+		cfg.presence.mark(fieldExternalSchemaTimeout)
+	}
 	c.OnlineDDL.applyTo(&cfg)
 	if c.ExternalSchema.Program != nil {
 		cfg.ExternalSchema.Program = slices.Clone(*c.ExternalSchema.Program)

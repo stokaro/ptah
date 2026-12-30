@@ -3424,9 +3424,12 @@ it, with that binary's error, such as `function "upper" not defined`.
 or `upper`, `migrate status` has no `add`, `indent_ln` or `upper`, and `migrate
 diff` has `sql` alone.
 [`PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`](../../reference/extension-variables/#ptah_atlas_template_extensions)
-gives every verb the whole set. Some helpers that binary defines are not
-implemented here: `join`, `lower`, `maxWidth`, `repeat`, `sub` and `underline`
-on `migrate lint`, and `default` on `migrate status`.
+gives every verb the shared set. The color helpers `cyan`, `green`, `red`
+and `yellow` accept a format string and arguments, such as `{{ yellow "%d" 3 }}`.
+With no arguments they keep literal percent signs. `redBgWhiteFg` joins its
+arguments as plain text. On `migrate lint`, use `lower`, `join`, `maxWidth`,
+`repeat`, `sub` and `underline` to lay out diagnostics. On `migrate status`,
+`{{ default . }}` prints the standard text report.
 
 **`ptah-compat migrate apply --format`**
 

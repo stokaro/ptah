@@ -25,6 +25,9 @@ import (
 // The comparison's lowering, the validation and the schema render each call
 // it, so a plan, a validation and a render see one column.
 func (t *target) enumColumns(desired *schemamodel.Database) (*schemamodel.Database, error) {
+	if err := schemaprep.ValidateColumnTypes(desired, t.engine.GetId()); err != nil {
+		return nil, err
+	}
 	columns := t.engine.GetEnumColumns()
 	if desired == nil || columns == nil || !t.offers(provider.EnumColumnsFeature) {
 		return desired, nil

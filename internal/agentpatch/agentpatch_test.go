@@ -804,3 +804,67 @@ func TestPlanPatch_EmptyUpdateAsksForDelete(t *testing.T) {
 	c.Assert(plan.Preview().Capabilities, qt.DeepEquals, []string{"artifact.write:schema", "artifact.delete:schema"})
 	c.Assert(plan.Subject().Details[4].Label, qt.Equals, "empty")
 }
+
+func TestApply_RepairExposesAnotherGoFile(t *testing.T) {
+	const good = `package m
+//ptah:schema:table name="a"
+type A struct {
+ //ptah:schema:field name="id" type="INTEGER"
+ ID int
+}
+`
+	const broken = `package m
+//ptah:schema:table name="b"
+type B struct {
+ //ptah:schema:field name="zid" type="INTEGER" `
+	for _, test := range []struct{ name, attribute, gate string }{
+		{"second parse error", `nope="1"`, agentgate.GateSchemaLoad},
+		{"validation after loading", `foreign="zz(id)"`, agentgate.GateSchemaValidate},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := scopeWith(c, map[string]string{
+				"a.go": strings.Replace(good, `name="id"`, `name="id" nope="1"`, 1),
+				"b.go": broken + test.attribute + "\n Z int\n}\n",
+			})
+			plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+				Class: agentpolicy.ClassSchema, ExpectedDigest: digestOf(c, scope),
+				Changes: []agentpatch.Change{{Path: "a.go", Operation: agentpatch.Update, Content: good}},
+			})
+			c.Assert(err, qt.IsNil)
+			result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.RolledBack, qt.IsFalse)
+			c.Assert(result.Introduced, qt.HasLen, 0)
+			c.Assert(result.Revealed[0].Gate, qt.Equals, test.gate)
+			c.Assert(result.Verification.OK, qt.IsFalse)
+			c.Assert(readBack(c, scope, "a.go"), qt.Equals, good)
+		})
+	}
+}
+
+func TestApply_RepairWithANewGoError_FailurePath(t *testing.T) {
+	const source = `package m
+//ptah:schema:table name="a"
+type A struct {
+ //ptah:schema:field name="id" type="INTEGER" nope="1"
+ ID int
+}
+`
+	for _, attribute := range []string{`bogus="2"`, `foreign="missing(id)"`} {
+		t.Run(attribute, func(t *testing.T) {
+			c := qt.New(t)
+			scope := scopeWith(c, map[string]string{"a.go": source})
+			plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+				Class: agentpolicy.ClassSchema, ExpectedDigest: digestOf(c, scope),
+				Changes: []agentpatch.Change{{Path: "a.go", Operation: agentpatch.Update, Content: strings.Replace(source, `nope="1"`, attribute, 1)}},
+			})
+			c.Assert(err, qt.IsNil)
+			result, err := agentpatch.Apply(t.Context(), plan, realGates(c))
+			c.Assert(err, qt.ErrorIs, agentpatch.ErrGateFailed)
+			c.Assert(result.RolledBack, qt.IsTrue)
+			c.Assert(result.Revealed, qt.HasLen, 0)
+			c.Assert(readBack(c, scope, "a.go"), qt.Equals, source)
+		})
+	}
+}

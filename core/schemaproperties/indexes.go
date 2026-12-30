@@ -29,8 +29,8 @@ func EncodeIndexes(ctx context.Context, db *schemamodel.Database, target string,
 
 // DecodeColumns replaces claimed column source properties with desired column
 // facets, under the ownership, alias, conflict and error rules of
-// DecodeTables. A key no owner claims stays, since the same group carries the
-// common per-target overrides. Field data is copied; other schema data stays
+// DecodeTables. Only common column overrides may remain in the selected
+// group. Field data is copied. Other schema data stays
 // shared and read-only. Errors and cancellation return no partial schema.
 func DecodeColumns(ctx context.Context, db *schemamodel.Database, target string, runtime Runtime) (*schemamodel.Database, error) {
 	return decode(ctx, db, target, schemaext.ColumnPlatformProperties, runtime)

@@ -111,6 +111,12 @@ attempts every built-in dialect, including Oracle, and emits separate labeled se
 if every target can render the schema. Any unsupported feature fails atomically
 with empty standard output.
 
+You can use the same helper type on several named fields of a struct.
+With `//ptah:embedded`, give each flattened field a distinct prefix or
+choose distinct column names for JSON fields. If the generated columns
+overlap, the error names the Go fields. Separate sources must agree about
+the mapping of a field on the same table.
+
 ### Limit a foreign-key delete action
 
 Use `on_delete_columns` on a `FOREIGN KEY` constraint to select the local

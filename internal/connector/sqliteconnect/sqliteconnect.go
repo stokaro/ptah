@@ -161,6 +161,9 @@ func convertSQLiteURL(dbURL string) string {
 	if !hasSQLiteForeignKeysPragma(query) {
 		query.Add("_pragma", "foreign_keys(1)")
 	}
+	if !hasBusyTimeout(query) {
+		query.Add("_pragma", "busy_timeout(5000)")
+	}
 	dsn = sqliteURI(dsn, parsed, query)
 	if encoded := query.Encode(); encoded != "" {
 		dsn += "?" + encoded
@@ -294,4 +297,23 @@ func (Service) PrepareReadOnly(ctx context.Context, session *sql.Conn) (func(con
 		_, err := session.ExecContext(cleanup, "PRAGMA query_only=OFF")
 		return err
 	}, nil
+}
+
+// hasBusyTimeout preserves an explicit zero, which asks SQLite to return
+// immediately. The local driver also accepts both shorthand parameters.
+func hasBusyTimeout(query url.Values) bool {
+	if query.Has("_busy_timeout") || query.Has("_timeout") {
+		return true
+	}
+	for _, pragma := range query["_pragma"] {
+		key, _, _ := strings.Cut(pragma, "(")
+		key, _, _ = strings.Cut(key, "=")
+		if _, suffix, ok := strings.Cut(key, "."); ok {
+			key = suffix
+		}
+		if strings.EqualFold(strings.Trim(strings.TrimSpace(key), "\"'\x60[]"), "busy_timeout") {
+			return true
+		}
+	}
+	return false
 }

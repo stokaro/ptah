@@ -1231,7 +1231,7 @@ env {
   }
   format {
     migrate {
-      drift = "{{ json . }}"
+      custom = "{{ json . }}"
     }
   }
 }
@@ -1248,7 +1248,7 @@ env "other" {
 	c.Assert(cfg.IgnoredConstructs, qt.DeepEquals, []projectconfig.IgnoredAtlasConstruct{
 		{Name: "probe_name", Kind: "attribute", Path: "migration.probe_name", InSelectedEnv: true, Filename: "atlas.hcl", Line: 7},
 		{Name: "skip_probe", Kind: "attribute", Path: "migration.skip_probe", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 6},
-		{Name: "drift", Kind: "attribute", Path: "format.migrate.drift", InSelectedEnv: true, Filename: "atlas.hcl", Line: 11},
+		{Name: "custom", Kind: "attribute", Path: "format.migrate.custom", InSelectedEnv: true, Filename: "atlas.hcl", Line: 11},
 		{Name: "frobnicate", Kind: "attribute", Path: "frobnicate", Filename: "atlas.hcl", Line: 1},
 	})
 }

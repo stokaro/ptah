@@ -22,7 +22,7 @@ tables:
           clickhouse:
             type.state: default
             granularity: 18446744073709551615
-          other:
+          spanner:
             future: ""
 indexes:
   by_id_external:
@@ -36,7 +36,7 @@ indexes:
 	c.Assert(db.Indexes, qt.HasLen, 2)
 	c.Assert(db.Indexes[0].Overrides, qt.DeepEquals, map[string]map[string]string{
 		"clickhouse": {"type.state": "default", "granularity": "18446744073709551615"},
-		"other":      {"future": ""},
+		"spanner":    {"future": ""},
 	})
 	c.Assert(db.Indexes[1].Overrides, qt.DeepEquals, map[string]map[string]string{"clickhouse": {"granularity.state": "default"}})
 	c.Assert(db.Indexes[0].Facets.IsZero(), qt.IsTrue)

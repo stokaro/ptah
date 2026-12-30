@@ -171,6 +171,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	dbcli.RefuseEmptyListEnv(flags, generateExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	dbcli.RegisterMigrationsSchemaFlag(flags, new(string))
 	dbcli.RegisterMigrationsTableFlag(flags, new(string))

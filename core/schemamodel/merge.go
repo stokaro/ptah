@@ -180,6 +180,9 @@ func finalizeAccumulatedDatabase(result *Database) error {
 		return err
 	}
 	deduplicateComposite(result)
+	if err := validateEmbeddedColumns(result); err != nil {
+		return err
+	}
 	return finalizeDatabase(result)
 }
 

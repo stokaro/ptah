@@ -44,6 +44,12 @@ extensions:
     if_not_exists: true
 ```
 
+Use `default` for a literal or `default_expr` for an expression. A column
+that declares both fails at its source location. A platform override must
+name a known dialect and a property that the target understands. The
+effective column type can come from the override. SQLite also accepts a
+column without a type.
+
 ## Render it
 
 Preview the SQL Ptah derives before any database is involved:

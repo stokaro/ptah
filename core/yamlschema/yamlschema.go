@@ -575,7 +575,7 @@ type revokeSpec struct {
 type platformSpec map[string]map[string]stringScalar
 
 func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byte, filename string) (*schemamodel.Database, error) {
-	if err := checkSourceValues(data); err != nil {
+	if err := checkSourceValues(data, owners.PlatformGroups()); err != nil {
 		return nil, err
 	}
 	db := &schemamodel.Database{

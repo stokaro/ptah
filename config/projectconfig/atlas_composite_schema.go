@@ -187,6 +187,7 @@ func (p atlasParser) compositeSchemaPart(name string, block *hclsyntax.Block) (C
 			Program:    slices.Clone(source.program),
 			Format:     source.format,
 			WorkingDir: p.resolveExternalSchemaWorkingDir(source.workingDir),
+			Timeout:    source.timeout,
 			Env:        slices.Clone(source.env),
 			Origin:     AtlasFileName,
 		}

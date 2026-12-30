@@ -1083,23 +1083,7 @@ func processEmbeddedFieldsForStruct(embeddedFields []EmbeddedField, allFields []
 			continue
 		}
 
-		switch embedded.Mode {
-		case "inline":
-			// INLINE MODE: Expand embedded struct fields as individual table columns
-			generatedFields = processEmbeddedInlineMode(generatedFields, embedded, allFields, embeddedFields, structName)
-		case "json":
-			// JSON MODE: Create a single JSON/JSONB column for the embedded struct
-			generatedFields = processEmbeddedJSONMode(generatedFields, embedded, structName)
-		case "relation":
-			// RELATION MODE: Create a foreign key field linking to another table
-			generatedFields = processEmbeddedRelationMode(generatedFields, embedded, structName)
-		case "skip":
-			// SKIP MODE: Completely ignore this embedded field
-			continue
-		default:
-			// DEFAULT MODE: Fall back to inline behavior for unrecognized modes
-			generatedFields = processEmbeddedInlineMode(generatedFields, embedded, allFields, embeddedFields, structName)
-		}
+		generatedFields = appendEmbeddedColumns(generatedFields, embedded, allFields, embeddedFields)
 	}
 
 	return generatedFields
@@ -1559,7 +1543,7 @@ func deduplicateEmbeddedFields(
 ) []EmbeddedField {
 	return deduplicateNamedDefinitions(fields, func(field EmbeddedField) string {
 		scope := resolveScope(resolver, field.StructName, "")
-		return scope + "." + field.EmbeddedTypeName
+		return embeddingIdentity(scope, field)
 	})
 }
 
@@ -2078,4 +2062,17 @@ func deduplicateRoles(roles []Role) []Role {
 		}
 	}
 	return deduplicated
+}
+
+func appendEmbeddedColumns(fields []Field, embedded EmbeddedField, allFields []Field, definitions []EmbeddedField) []Field {
+	switch embedded.Mode {
+	case "json":
+		return processEmbeddedJSONMode(fields, embedded, embedded.StructName)
+	case "relation":
+		return processEmbeddedRelationMode(fields, embedded, embedded.StructName)
+	case "skip":
+		return fields
+	default:
+		return processEmbeddedInlineMode(fields, embedded, allFields, definitions, embedded.StructName)
+	}
 }

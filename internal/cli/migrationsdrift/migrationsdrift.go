@@ -123,6 +123,10 @@ func NewMigrationsDriftCommand() *cobra.Command {
 // HistoryAdvice tells an operator how to select a different revision table
 // with the command that requested the drift report.
 type HistoryAdvice struct {
+	// DevFlag names the disposable database on the calling surface.
+	DevFlag string
+	// Prepare validates a caller's output format before any database is opened.
+	Prepare func(*cobra.Command, projectconfig.Config) (RenderTarget, error)
 	// OtherFormat precedes the name of the detected revision format.
 	OtherFormat string
 	// Missing applies when neither revision table holds a history.
@@ -252,8 +256,12 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 		return settings{}, dbcli.MissingProjectValue(projectCfg, errors.New("migrations directory is required"))
 	}
 	if strings.TrimSpace(opts.shadowDB) == "" {
+		name := opts.advice.DevFlag
+		if name == "" {
+			name = shadowDBFlag
+		}
 		return settings{}, dbcli.MissingProjectValue(projectCfg, fmt.Errorf(
-			"--%s is required: the applied history is replayed on a disposable shadow database", shadowDBFlag))
+			"--%s is required: the applied history is replayed on a disposable shadow database", name))
 	}
 	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)
 	if err != nil {
@@ -339,6 +347,10 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	// Over an env's targets, standard error names the target each line is
 	// about, the migrator's log records included, so it is in place before
 	// the log starts.
+	formats, err := prepareReports(cmd, raw, configs)
+	if err != nil {
+		return err
+	}
 	var diagnostics *targetDiagnostics
 	if collection(configs) {
 		stderr := cmd.ErrOrStderr()
@@ -363,13 +375,22 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability}
 	if diagnostics != nil {
 		run.unmatched = &unmatchedExcludes{}
-		return run.targets(configs, out, diagnostics)
+		return run.targets(configs, out, diagnostics, formats)
 	}
 	// The project binds a migration directory it rendered, such as a
 	// data.template_dir, to the context the target runs under, so the context
 	// is read after the load.
 	ctx := dbcli.WithProjectMigrationDirectory(cmd.Context(), configs[0])
 	result, err := run.target(ctx, configs[0])
+	if formats != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if writeErr := formats[0].write(ctx, out.out, result, err); writeErr != nil {
+			return writeErr
+		}
+		return reportStatus(errors.Join(err, result.status))
+	}
 	if err != nil {
 		return err
 	}
@@ -658,12 +679,12 @@ type Target struct {
 // run stopped that way still prints the targets it finished, with the reason
 // it stopped as the document's error. Each line a target writes to
 // diagnostics begins with the target's heading.
-func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnostics *targetDiagnostics) error {
+func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnostics *targetDiagnostics, formats []targetFormat) error {
 	document := TargetsDocument{
 		ContractVersion: ContractVersion, Command: Command, Env: configs[0].EnvName,
 		Targets: make([]Target, 0, len(configs)),
 	}
-	for _, projectCfg := range configs {
+	for i, projectCfg := range configs {
 		ctx := dbcli.WithProjectMigrationDirectory(r.cmd.Context(), projectCfg)
 		databaseURL := dbcli.EffectiveString(
 			r.cmd, dbURLFlag, r.raw.dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
@@ -694,11 +715,20 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnosti
 			entry.Error = errorkind.NewReport(err)
 		}
 		document.Targets = append(document.Targets, entry)
+		if formats != nil {
+			if writeErr := formats[i].write(ctx, out.out, result, err); writeErr != nil {
+				return writeErr
+			}
+			continue
+		}
 		if writeErr := out.writeTarget(document.Env, entry, result.document); writeErr != nil {
 			return writeErr
 		}
 	}
 	r.unmatched.warn(diagnostics)
+	if formats != nil {
+		return reportStatus(targetsStatus(document.Targets))
+	}
 	if err := out.writeTargets(document); err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/columnoverride"
 )
 
 // Runtime supplies source ownership, codecs, and explicit target selection.
@@ -26,9 +27,6 @@ type propertyBatch struct {
 	definitions []schemaext.PropertyDefinition
 	format      schemaext.PropertyFormat
 	owners      []propertyOwner
-	// exclusive reports that only feature owners read this format, so a key
-	// of the selected target that no owner claims is refused.
-	exclusive bool
 }
 
 type propertyOwner struct {
@@ -88,8 +86,8 @@ func selectTarget(ctx context.Context, db *schemamodel.Database, target string, 
 func capture(db *schemamodel.Database, chosen selection, format schemaext.PropertyFormat) propertyBatch {
 	result := *db
 	isolateOwners(&result, format)
-	owners, exclusive := ownerSlots(&result, format)
-	return propertyBatch{database: &result, target: chosen.target, definitions: chosen.definitions, format: format, owners: owners, exclusive: exclusive}
+	owners := ownerSlots(&result, format)
+	return propertyBatch{database: &result, target: chosen.target, definitions: chosen.definitions, format: format, owners: owners}
 }
 
 // isolateOwners replaces the slice that holds one format's owners with
@@ -119,7 +117,7 @@ func isolateOwners(db *schemamodel.Database, format schemaext.PropertyFormat) {
 // whether nothing but feature owners reads them. This is the core's knowledge
 // of the model; which common fields an owner absorbs is the owner's
 // declaration, never inferred here.
-func ownerSlots(db *schemamodel.Database, format schemaext.PropertyFormat) ([]propertyOwner, bool) {
+func ownerSlots(db *schemamodel.Database, format schemaext.PropertyFormat) []propertyOwner {
 	if format == schemaext.IndexPlatformProperties {
 		owners := make([]propertyOwner, 0, len(db.Indexes))
 		for i := range db.Indexes {
@@ -127,7 +125,7 @@ func ownerSlots(db *schemamodel.Database, format schemaext.PropertyFormat) ([]pr
 			owners = append(owners, propertyOwner{"index", index.Name, &index.Facets, &index.Overrides, &index.Type})
 		}
 		// Index properties have no reader besides their feature owners.
-		return owners, true
+		return owners
 	}
 	if format == schemaext.ColumnPlatformProperties {
 		owners := make([]propertyOwner, 0, len(db.Fields))
@@ -135,9 +133,7 @@ func ownerSlots(db *schemamodel.Database, format schemaext.PropertyFormat) ([]pr
 			field := &db.Fields[i]
 			owners = append(owners, propertyOwner{"column", field.StructName + "." + field.Name, &field.Facets, &field.Overrides, nil})
 		}
-		// Column properties also carry the common per-target overrides, such
-		// as a type or a default, so unclaimed keys stay for their readers.
-		return owners, false
+		return owners
 	}
 	owners := make([]propertyOwner, 0, len(db.Tables))
 	for i := range db.Tables {
@@ -146,7 +142,7 @@ func ownerSlots(db *schemamodel.Database, format schemaext.PropertyFormat) ([]pr
 	}
 	// Table properties also carry common target options with readers of
 	// their own, such as a MySQL engine, so unclaimed keys stay for them.
-	return owners, false
+	return owners
 }
 
 // needsDecoding reports whether any owner holds properties, or a common field
@@ -216,19 +212,22 @@ func decode(ctx context.Context, db *schemamodel.Database, target string, format
 	return batch.database, nil
 }
 
-// refuseUnclaimed reports a key of the selected target that no owner claimed,
-// for a format nothing else reads: it would be accepted and then ignored.
+// Index and column properties must have a reader. Table overrides also
+// reach the table renderer, which checks its own keys.
 func (b propertyBatch) refuseUnclaimed(owner propertyOwner) error {
-	if !b.exclusive {
+	if b.format != schemaext.ColumnPlatformProperties && b.format != schemaext.IndexPlatformProperties {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(*owner.properties)) {
 		if !b.target.Includes([]string{name}) {
 			continue
 		}
-		if keys := slices.Sorted(maps.Keys((*owner.properties)[name])); len(keys) > 0 {
+		for _, key := range slices.Sorted(maps.Keys((*owner.properties)[name])) {
+			if b.format == schemaext.ColumnPlatformProperties && columnoverride.Known(key) {
+				continue
+			}
 			return fmt.Errorf("%w: %s %q declares property %q for %q, which no feature owner of target %q claims",
-				ptaherr.ErrUnsupportedFeature, owner.label, owner.name, keys[0], name, b.target.Name())
+				ptaherr.ErrUnsupportedFeature, owner.label, owner.name, key, name, b.target.Name())
 		}
 	}
 	return nil

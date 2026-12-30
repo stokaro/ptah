@@ -184,7 +184,7 @@ func WriteMigrateApplyFormat(w io.Writer, format string, opts MigrateApplyResult
 	if err != nil {
 		return err
 	}
-	return renderAtlasGoTemplate(w, atlasMigrateApplyTemplateWording, format, result)
+	return renderAtlasGoTemplate(w, atlasMigrateApplyTemplateWording, format, result, templateHelpers{})
 }
 
 func validateMigrateApplyResultOptions(opts MigrateApplyResultOptions) error {
@@ -508,10 +508,9 @@ func atlasMigrateApplyVersionKeyAt(versions []int64, keys []string, index int) s
 	return atlasMigrateApplyVersionString(versions[index])
 }
 
-// renderAtlasGoTemplate renders format over data with the shared helper set,
-// less the helpers withheld names; see [verbTemplateFuncs].
-func renderAtlasGoTemplate(w io.Writer, wording templateWording, format string, data any, withheld ...string) error {
-	tmpl, err := newAtlasGoTemplate(wording, format, withheld)
+// renderAtlasGoTemplate uses the same helpers at parse time and execution.
+func renderAtlasGoTemplate(w io.Writer, wording templateWording, format string, data any, helpers templateHelpers) error {
+	tmpl, err := newAtlasGoTemplate(wording, format, helpers)
 	if err != nil {
 		return err
 	}
@@ -524,11 +523,11 @@ func renderAtlasGoTemplate(w io.Writer, wording templateWording, format string, 
 }
 
 func ValidateMigrateApplyTemplate(format string) error {
-	return validateAtlasGoTemplate(atlasMigrateApplyTemplateWording, format)
+	return validateAtlasGoTemplate(atlasMigrateApplyTemplateWording, format, templateHelpers{})
 }
 
-func validateAtlasGoTemplate(wording templateWording, format string, withheld ...string) error {
-	_, err := newAtlasGoTemplate(wording, format, withheld)
+func validateAtlasGoTemplate(wording templateWording, format string, helpers templateHelpers) error {
+	_, err := newAtlasGoTemplate(wording, format, helpers)
 	return err
 }
 
@@ -542,16 +541,16 @@ func atlasTemplateFuncs() template.FuncMap {
 		"add":          func(a, b int) int { return a + b },
 		"indent_ln":    atlasTemplateIndentLines,
 		"upper":        strings.ToUpper,
-		"cyan":         atlasTemplateIdentity,
-		"green":        atlasTemplateIdentity,
-		"red":          atlasTemplateIdentity,
-		"yellow":       atlasTemplateIdentity,
-		"redBgWhiteFg": atlasTemplateIdentity,
+		"cyan":         atlasTemplateColor,
+		"green":        atlasTemplateColor,
+		"red":          atlasTemplateColor,
+		"yellow":       atlasTemplateColor,
+		"redBgWhiteFg": fmt.Sprint,
 	}
 }
 
-func newAtlasGoTemplate(wording templateWording, format string, withheld []string) (*template.Template, error) {
-	funcs, err := verbTemplateFuncs(withheld)
+func newAtlasGoTemplate(wording templateWording, format string, helpers templateHelpers) (*template.Template, error) {
+	funcs, err := verbTemplateFuncs(helpers)
 	if err != nil {
 		return nil, err
 	}
@@ -613,8 +612,11 @@ func atlasTemplateIndentLines(input string, indent int) string {
 	return strings.ReplaceAll(input, "\n", "\n"+pad)
 }
 
-func atlasTemplateIdentity(value string) string {
-	return value
+func atlasTemplateColor(format string, args ...any) string {
+	if len(args) == 0 {
+		return format
+	}
+	return fmt.Sprintf(format, args...)
 }
 
 func atlasTemplateJSON(value any, args ...string) (string, error) {

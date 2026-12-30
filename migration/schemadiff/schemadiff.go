@@ -562,6 +562,9 @@ func validateDeclaredBeforeComparison(
 	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
 		return err
 	}
+	if err := schemaprep.ValidateColumnTypes(desired, info.Dialect); err != nil {
+		return err
+	}
 	if err := validateUnqualifiedNames(desired, info); err != nil {
 		return err
 	}

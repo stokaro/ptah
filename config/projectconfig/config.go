@@ -22,6 +22,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zclconf/go-cty/cty"
 
@@ -364,6 +365,8 @@ const (
 	StringMigrationMigrationLockName
 	// StringMigrationToVersion identifies the configured migration apply bound.
 	StringMigrationToVersion
+	// StringFormatMigrateDrift selects the template for drift reports.
+	StringFormatMigrateDrift
 	stringFieldCount
 )
 
@@ -416,6 +419,7 @@ const (
 	fieldFormatMigrateDiff         configField = "format.migrate.diff"
 	fieldFormatMigrateLint         configField = "format.migrate.lint"
 	fieldFormatMigrateStatus       configField = "format.migrate.status"
+	fieldFormatMigrateDrift        configField = "format.migrate.drift"
 	fieldFormatSchemaApply         configField = "format.schema.apply"
 	fieldFormatSchemaClean         configField = "format.schema.clean"
 	fieldFormatSchemaDiff          configField = "format.schema.diff"
@@ -423,6 +427,7 @@ const (
 	fieldExternalSchemaProgram     configField = "external_schema.program"
 	fieldExternalSchemaFormat      configField = "external_schema.format"
 	fieldExternalSchemaWorkingDir  configField = "external_schema.working_dir"
+	fieldExternalSchemaTimeout     configField = "external_schema.timeout"
 	fieldExternalSchemaEnv         configField = "external_schema.env"
 	fieldSchemaRepoName            configField = "schema.repo.name"
 	// fieldDiffBlock and fieldDiffSkip record that an env of a project file
@@ -618,6 +623,10 @@ var stringFieldDescriptors = [stringFieldCount]stringFieldDescriptor{
 		presence: fieldFormatMigrateStatus,
 		value:    func(c Config) string { return c.Format.Migrate.Status },
 	},
+	StringFormatMigrateDrift: {
+		presence: fieldFormatMigrateDrift,
+		value:    func(c Config) string { return c.Format.Migrate.Drift },
+	},
 	StringFormatSchemaApply: {
 		presence: fieldFormatSchemaApply,
 		value:    func(c Config) string { return c.Format.Schema.Apply },
@@ -776,6 +785,8 @@ type ExternalSchemaConfig struct {
 	// WorkingDir is the directory the program runs in; empty uses the current
 	// working directory.
 	WorkingDir string
+	// Timeout covers the program and the schema it emits. Zero uses the loader default.
+	Timeout time.Duration
 	// Env holds extra "KEY=VALUE" entries passed to the program.
 	Env []string
 	// Origin names the config file that supplied Program: PtahFileName for a
@@ -1027,6 +1038,7 @@ type FormatConfig struct {
 
 // MigrateFormatConfig holds Atlas env.format.migrate templates.
 type MigrateFormatConfig struct {
+	Drift  string
 	Apply  string
 	Diff   string
 	Lint   string
@@ -1687,6 +1699,10 @@ func mergeExternalSchema(
 		overridePresence,
 		resultPresence,
 	)
+	if overridePresence.has(fieldExternalSchemaTimeout) || override.Timeout != 0 {
+		result.Timeout = override.Timeout
+		resultPresence.mark(fieldExternalSchemaTimeout)
+	}
 	result.WorkingDir = mergeStringValue(
 		base.WorkingDir,
 		override.WorkingDir,
@@ -2093,6 +2109,13 @@ func mergeFormat(
 		base.Migrate.Status,
 		override.Migrate.Status,
 		fieldFormatMigrateStatus,
+		overridePresence,
+		resultPresence,
+	)
+	result.Migrate.Drift = mergeStringValue(
+		base.Migrate.Drift,
+		override.Migrate.Drift,
+		fieldFormatMigrateDrift,
 		overridePresence,
 		resultPresence,
 	)

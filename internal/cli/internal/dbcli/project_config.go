@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -21,6 +22,7 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/execpolicy"
+	"ptah.run/internal/loaderlimit"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
@@ -558,7 +560,16 @@ func ResolveExternalSchemaCommands(
 	schemaFormat string,
 	cfg projectconfig.Config,
 ) ([]schemasource.Command, error) {
+	var timeout time.Duration
+	if flag := cmd.Flags().Lookup(schemaTimeoutFlag); flag != nil && flag.Changed {
+		value, err := loaderlimit.Parse("--"+schemaTimeoutFlag, flag.Value.String())
+		if err != nil {
+			return nil, err
+		}
+		timeout = value
+	}
 	if commands := externalSchemaCommandsFromCLI(schemaCmd, schemaFormat); commands != nil {
+		commands[0].Timeout = timeout
 		return commands, nil
 	}
 	if flagChanged(cmd, schemaCommandFlagName) {
@@ -573,7 +584,11 @@ func ResolveExternalSchemaCommands(
 	if err := execpolicy.Authorize(cmd.Context(), origin, cfg.ExternalSchema.Program); err != nil {
 		return nil, err
 	}
+	if timeout == 0 {
+		timeout = cfg.ExternalSchema.Timeout
+	}
 	return externalSchemaCommandsFromConfig(
+		timeout,
 		origin,
 		cfg.ExternalSchema.Program,
 		cfg.ExternalSchema.Format,
@@ -604,6 +619,7 @@ func externalSchemaCommandsFromCLI(commandLine, format string) []schemasource.Co
 }
 
 func externalSchemaCommandsFromConfig(
+	timeout time.Duration,
 	origin string,
 	program []string,
 	format,
@@ -636,6 +652,7 @@ func externalSchemaCommandsFromConfig(
 	return []schemasource.Command{{
 		Origin:  origin,
 		Args:    slices.Clone(program),
+		Timeout: timeout,
 		Format:  format,
 		Dir:     dir,
 		Env:     slices.Clone(env),
@@ -716,4 +733,12 @@ func SchemaSourceEnvSelectorFlag(cmd *cobra.Command) string {
 		return ""
 	}
 	return EnvFlagName
+}
+
+const schemaTimeoutFlag = "schema-cmd-timeout"
+
+// RegisterSchemaCommandTimeout adds the deadline shared by native
+// commands that read a desired schema from a program.
+func RegisterSchemaCommandTimeout(flags *pflag.FlagSet) {
+	flags.String(schemaTimeoutFlag, schemasource.DefaultTimeout.String(), "Time limit for the external schema program and parsing its output, such as 2m")
 }

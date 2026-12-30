@@ -11,12 +11,12 @@ import "io"
 // package, so that the native binary, which links this package, does not link
 // the table.
 func RenderMigrateLintTemplate(w io.Writer, format string, data any) error {
-	return renderAtlasGoTemplate(w, atlasMigrateVerbTemplateWording, format, data, migrateLintWithheldHelpers...)
+	return renderAtlasGoTemplate(w, atlasMigrateVerbTemplateWording, format, data, migrateLintHelpers)
 }
 
 // ValidateMigrateLintTemplate parses a `migrate lint --format` template the way
 // [RenderMigrateLintTemplate] does, without running it, so a malformed template
 // is refused before the run does any work.
 func ValidateMigrateLintTemplate(format string) error {
-	return validateAtlasGoTemplate(atlasMigrateVerbTemplateWording, format, migrateLintWithheldHelpers...)
+	return validateAtlasGoTemplate(atlasMigrateVerbTemplateWording, format, migrateLintHelpers)
 }

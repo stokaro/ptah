@@ -116,6 +116,7 @@ env:
 | `ignore_extensions` | PostgreSQL extensions the comparison verbs neither create nor drop, on top of `plpgsql`; `--ignore-extension` replaces the list for one run (see [extension ignore](postgresql_extension_ignore.md)) |
 | `external_schema.program` | External schema command as an explicit argument list; the first item is the executable |
 | `external_schema.format` | Command stdout format: `sql` (default), `hcl`, or `yaml` |
+| `external_schema.timeout` | Positive duration for execution and parsing, such as `2m`. Defaults to 60 seconds. |
 | `external_schema.working_dir` | Working directory for the external schema command |
 | `external_schema.env` | Extra `KEY=VALUE` environment entries appended for the command |
 | `migration.dir` | Default migrations directory |
@@ -268,7 +269,7 @@ external_schema:
 ```
 
 `program` is an explicit argument list. Ptah executes it directly without a
-shell, bounds it with the external-schema timeout, reads stdout as `sql`, `hcl`,
+shell, applies `--schema-cmd-timeout` or `PTAH_SCHEMA_CMD_TIMEOUT` over the configured timeout, reads stdout as `sql`, `hcl`,
 or `yaml`, and surfaces bounded, secret-redacted, terminal-safe stderr and
 parser diagnostics when the program fails. Empty or whitespace-only stdout is
 rejected.

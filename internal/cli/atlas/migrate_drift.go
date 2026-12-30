@@ -42,14 +42,8 @@ var atlasMigrateDrift = envbool.New(atlasMigrateDriftEnvVar, false, envbool.Gate
 // it rather than forwarding it.
 const atlasNoCacheFlag = "no-cache"
 
-// atlasDriftFormatReason and atlasDriftSkipLockReason say why the drift report
-// refuses --format and --skip-lock, and the atlas.hcl settings that ask for
-// the same.
-const (
-	atlasDriftFormatReason   = "Ptah prints its own drift report, and has no template data in the shape Atlas documents for it"
-	atlasDriftSkipLockReason = "the report reads the revision table under the migration lock, so that a migration " +
-		"being applied is not reported as drift"
-)
+const atlasDriftSkipLockReason = "the report reads the revision table under the migration lock, so that a migration " +
+	"being applied is not reported as drift"
 
 // atlasDriftNativeOnlyFlags are the native flags of `ptah migrations drift`
 // this surface does not accept. Their environment bindings are disabled on
@@ -80,12 +74,7 @@ func refuseUnreadDriftSettings(configs []*projectconfig.Config, given func(strin
 		if cfg.Migration.SkipLock.Value && !given(atlasSkipLockFlag) {
 			return fmt.Errorf("atlas migrate drift refuses migration.skip_lock = true: %s", atlasDriftSkipLockReason)
 		}
-		for _, construct := range cfg.IgnoredConstructs {
-			if construct.InSelectedEnv && construct.Path == "format.migrate.drift" {
-				return fmt.Errorf("atlas migrate drift reads the env's %s, set at %s:%d, but Ptah does not implement its behavior: %s",
-					construct.Path, construct.Filename, construct.Line, atlasDriftFormatReason)
-			}
-		}
+
 	}
 	return nil
 }
@@ -141,7 +130,7 @@ func atlasDriftStatus(cmd *cobra.Command, err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, migrationsdrift.ErrDrifted):
+	case errors.Is(err, migrationsdrift.ErrDrifted), errors.Is(err, migrationsdrift.ErrReportedFailure):
 		return exitcode.Owned(atlasDriftDriftedExitCode, err)
 	case exitcode.Code(err, atlasDriftUnreportedCode) == atlasDriftUnreportedCode:
 		err = cmdutil.Fail(cmd, err)
@@ -221,8 +210,7 @@ func atlasMigrateDriftVerb() atlasVerb {
 			atlasMigrateDirFormatFlag("dir-format"),
 			atlasRevisionsSchemaFlag("Schema of the revision table"),
 			atlasDriftExcludeFlag(),
-			atlasargs.UnsupportedStringReason("format", "", "Go template to use to format the output",
-				atlasDriftFormatReason),
+			atlasargs.NativeString("format", "", "Go template for each drift report", "format"),
 			atlasargs.NativeString("lock-timeout", "", "How long to wait for the migration lock",
 				"migration-lock-timeout"),
 			atlasForwardedLockNameFlag("Name of the migration lock"),
@@ -262,10 +250,20 @@ func atlasDriftExcludeFlag() atlasargs.Flag {
 // decision the adapter refuses; PTAH_JSON would print the native document in
 // place of the report this surface prints.
 func atlasMigrateDriftTarget() *cobra.Command {
+	var format string
 	target := migrationsdrift.NewWithHistoryAdvice(migrationsdrift.HistoryAdvice{
+		DevFlag: "dev-url",
+		Prepare: func(cmd *cobra.Command, cfg projectconfig.Config) (migrationsdrift.RenderTarget, error) {
+			value := dbcli.EffectiveString(cmd, "format", format, cfg.StringValue(projectconfig.StringFormatMigrateDrift))
+			return prepareDriftTemplate(value)
+		},
 		OtherFormat: "run the native command ptah migrations drift --revision-format ",
 		Missing:     "if the Atlas history is in another schema, select it with --revisions-schema",
 	})
+	target.Flags().StringVar(&format, "format", "", "Go template for each drift report")
+	if err := cmdflags.DisableEnvBinding(target.Flags(), "format"); err != nil {
+		panic(err)
+	}
 	for _, name := range atlasDriftNativeOnlyFlags {
 		if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
 			panic(err)

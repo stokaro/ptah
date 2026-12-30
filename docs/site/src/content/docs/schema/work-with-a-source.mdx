@@ -109,6 +109,12 @@ byte-identical output. An HCL column is `NOT NULL` unless it says
 table renders `"id" integer NOT NULL PRIMARY KEY` — the same schema, spelled
 the way that source spells it.
 
+For PostgreSQL, CockroachDB, YugabyteDB and SQL Server, rendering a table
+in a nondefault schema includes the schema creation statement even when
+the source only declares the table. Check the warnings for column
+properties the target cannot keep. The same warnings apply when a plan
+adds the column to an existing table.
+
 ## Compare with a live database
 
 ```bash

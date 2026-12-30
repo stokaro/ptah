@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/grpc"
@@ -97,13 +98,16 @@ func statementServer(owner *statementOwner) Server {
 // answers with a canned reply when one is set.
 type statementLoopback struct {
 	protocol.ProviderClient
-	server *serverAdapter
-	calls  int
-	canned proto.Message
+	server    *serverAdapter
+	calls     int
+	canned    proto.Message
+	deadlines []time.Time
 }
 
 func statementCall[Q, R proto.Message](ctx context.Context, l *statementLoopback, serve func(context.Context, Q) (R, error), request Q) (R, error) {
 	l.calls++
+	deadline, _ := ctx.Deadline()
+	l.deadlines = append(l.deadlines, deadline)
 	if canned, ok := l.canned.(R); ok {
 		return canned, nil
 	}
@@ -264,4 +268,26 @@ func (brokenStatementOwner) ReadStatementRows(context.Context, *protocol.ReadSta
 
 func (brokenStatementOwner) CloseStatement(context.Context, *protocol.CloseStatementRequest) (*protocol.Empty, error) {
 	return &protocol.Empty{}, nil
+}
+
+func TestStatementPagesInheritTheCallerDeadline(t *testing.T) {
+	c := qt.New(t)
+	client, peer := newStatementLoopback(&statementOwner{})
+	deadline := time.Now().Add(10 * CallTimeout)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	want, _ := ctx.Deadline()
+	result, err := client.RunStatement(ctx, selectStatement(protocol.RunStatementRequest_READ_ONLY))
+	c.Assert(err, qt.IsNil)
+	_, err = client.ReadStatementRows(ctx, &protocol.ReadStatementRowsRequest{
+		SessionId: "session", PageToken: result.NextPageToken, MaxRows: 2, ColumnCount: 1,
+	})
+	c.Assert(err, qt.IsNil)
+	_, err = client.CloseStatement(ctx, &protocol.CloseStatementRequest{SessionId: "session", PageToken: result.NextPageToken})
+	c.Assert(err, qt.IsNil)
+	c.Assert(peer.deadlines, qt.HasLen, 3)
+	c.Assert(peer.deadlines[0].Equal(want), qt.IsTrue)
+	c.Assert(peer.deadlines[1].Equal(want), qt.IsTrue)
+	c.Assert(peer.deadlines[2].IsZero(), qt.IsFalse)
+	c.Assert(peer.deadlines[2].Before(want), qt.IsTrue)
 }

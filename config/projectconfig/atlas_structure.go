@@ -151,7 +151,7 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 						// project file the community binary reads.
 						"migrate": {
 							body: atlasBodyStructure{
-								attributes:             []string{"apply", "diff", "lint", "status"},
+								attributes:             []string{"apply", "diff", "drift", "lint", "status"},
 								allowUnknownAttributes: true,
 								allowUnknownBlocks:     true,
 							},

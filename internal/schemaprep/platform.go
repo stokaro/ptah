@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/columnoverride"
 	"ptah.run/internal/pgtypename"
 )
 
@@ -76,29 +77,29 @@ func withOverrides(field schemamodel.Field, targetPlatform string) schemamodel.F
 	if !ok {
 		return field
 	}
-	if value, found := overrides["type"]; found {
+	if value, found := overrides[columnoverride.Type]; found {
 		if value != field.Type {
 			field.TypeRawSQL, field.TypeIsDeclaredText = false, false
 		}
 		field.Type = withWrittenAttributes(value, targetPlatform)
 		field.TypeIsDeclaredText = field.TypeIsDeclaredText || NamesOwnType(targetPlatform, value)
 	}
-	if value, found := overrides["check"]; found {
+	if value, found := overrides[columnoverride.Check]; found {
 		field.Check = value
 	}
-	if value, found := overrides["check_name"]; found {
+	if value, found := overrides[columnoverride.CheckName]; found {
 		field.CheckName = value
 	}
-	if value, found := overrides["comment"]; found {
+	if value, found := overrides[columnoverride.Comment]; found {
 		field.Comment = value
 	}
-	if value, found := overrides["collate"]; found {
+	if value, found := overrides[columnoverride.Collate]; found {
 		field.Collate = value
 	}
-	if value, found := overrides["default"]; found {
+	if value, found := overrides[columnoverride.Default]; found {
 		field.Default, field.DefaultSet, field.DefaultExpr = value, true, ""
 	}
-	if value, found := overrides["default_expr"]; found {
+	if value, found := overrides[columnoverride.DefaultExpr]; found {
 		field.DefaultExpr, field.Default, field.DefaultSet = value, "", false
 	}
 	return field

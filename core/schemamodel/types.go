@@ -143,7 +143,9 @@ type Schema struct {
 //	    Company Company  // Results in: company_id INTEGER + FK constraint
 //	}
 type EmbeddedField struct {
-	StructName       string                       // The struct that contains this embedded field
+	FieldName string // Go field name that distinguishes repeated embeddings of the same type.
+
+	StructName       string                       // Join key shared with the host table and its fields. Each table needs a unique key.
 	Mode             string                       // inline, json, relation, skip
 	Prefix           string                       // For inline mode - prefix for field names
 	Name             string                       // For json mode - column name
@@ -214,7 +216,7 @@ type TargetNames struct {
 type Field struct {
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
-	StructName string           // Name of the Go struct this field belongs to
+	StructName string           // Join key shared with its table and embeddings. Each table needs a unique key.
 	FieldName  string           // Name of the Go struct field
 	Name       string           // Database column name
 	// RenamedFrom is the prior stored name in this table, when the declaration requests a rename.
@@ -739,7 +741,7 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 type Table struct {
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
-	StructName string           // Name of the Go struct this table represents
+	StructName string           // Unique key that joins this table to Field.StructName and EmbeddedField.StructName.
 	Name       string           // Database table name
 	// RenamedFrom is the prior stored name in this schema, when the declaration requests a rename.
 	RenamedFrom string `json:",omitempty"`

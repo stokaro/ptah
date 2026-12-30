@@ -9,7 +9,7 @@ import (
 
 var (
 	statementRows = sessionCall[*protocol.ReadStatementRowsRequest, *protocol.StatementRows]{
-		feature: provider.StatementsFeature, operation: "read statement rows", timeout: CallTimeout,
+		feature: provider.StatementsFeature, operation: "read statement rows",
 		validateInput: provider.ValidateReadStatementRowsRequest, validateOutput: provider.ValidateStatementRowsReply,
 	}
 	statementClose = sessionCall[*protocol.CloseStatementRequest, *protocol.Empty]{
@@ -24,7 +24,7 @@ var (
 // nothing uncertain; any other leaves the statement's effect unknown.
 func statementRun(description *protocol.Description, request *protocol.RunStatementRequest) sessionCall[*protocol.RunStatementRequest, *protocol.StatementResult] {
 	call := sessionCall[*protocol.RunStatementRequest, *protocol.StatementResult]{
-		feature: provider.StatementsFeature, operation: "run statement", timeout: CallTimeout, transaction: request.GetTransactionId(),
+		feature: provider.StatementsFeature, operation: "run statement", transaction: request.GetTransactionId(),
 		validateInput: func(request *protocol.RunStatementRequest) error {
 			if err := provider.ValidateRunStatementRequest(request); err != nil {
 				return err

@@ -2,9 +2,13 @@ package dbcli
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/chreplayprofile"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/replaytrust"
 	"ptah.run/migration/shadow"
@@ -30,6 +34,27 @@ func TrustReplaySQLDeclared(cmd *cobra.Command) error {
 		return err
 	}
 	trustReplaySQL(cmd, trusted)
+	return attachCompatProfile(cmd, trusted)
+}
+
+// A command can forward to a native command after resolving its own replay
+// settings. Keep the selection and its reporter across that boundary.
+func attachCompatProfile(cmd *cobra.Command, trusted bool) error {
+	if !chreplayprofile.FromContext(cmd.Context()).Empty() {
+		return nil
+	}
+	raw, present := os.LookupEnv(chreplayprofile.CompatEnv)
+	if !present {
+		return nil
+	}
+	if trusted {
+		return fmt.Errorf("%s and %s exclude each other", chreplayprofile.CompatEnv, replaytrust.EnvVar)
+	}
+	ctx, err := chreplayprofile.WithCompat(cmd.Context(), strings.Split(raw, ","), cmd.ErrOrStderr())
+	if err != nil {
+		return err
+	}
+	cmd.SetContext(ctx)
 	return nil
 }
 

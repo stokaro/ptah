@@ -84,7 +84,10 @@ func validateAttributes(kv map[string]string, ctx annotationErrorContext) error 
 			return err
 		}
 	}
-	return checkOneSpelling(kv, ctx)
+	if err := checkOneSpelling(kv, ctx); err != nil {
+		return err
+	}
+	return checkDependencies(kv, ctx)
 }
 
 // checkOneSpelling refuses an attribute written under two of its spellings,
@@ -416,7 +419,12 @@ func (s *schemaParseState) parseEmbeddedComment(comment *ast.Comment, field *ast
 		}
 	}
 
+	goName := fieldTypeName
+	if len(field.Names) > 0 {
+		goName = field.Names[0].Name
+	}
 	s.embeddedFields = append(s.embeddedFields, schemamodel.EmbeddedField{
+		FieldName:        goName,
 		StructName:       structName,
 		Mode:             kv["mode"],
 		Prefix:           kv["prefix"],
@@ -859,6 +867,9 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 	// those of its primary key, such as the MySQL block-size hint, into
 	// settings of the key.
 	ctx := s.annotationContext(comment, "//ptah:schema:table", structName)
+	if err := requireAttributes(kv, ctx); err != nil {
+		return err
+	}
 	facets, err := s.annotations.DecodeAttributes("ptah:schema:table", kv)
 	if err != nil {
 		return ownerAttributeError(ctx, err)
@@ -2634,4 +2645,70 @@ func splitRoutineSettings(value string) []string {
 		return nil
 	}
 	return strings.Split(value, ";")
+}
+
+// checkDependencies checks key presence before the model loses the
+// distinction between a missing attribute and an explicit empty value.
+func checkDependencies(kv map[string]string, ctx annotationErrorContext) error {
+	directive := strings.TrimPrefix(ctx.directive, "//")
+	for _, key := range slices.Sorted(maps.Keys(kv)) {
+		reason := attributeDependency(directive, key, kv)
+		if reason != "" {
+			return &ptaherr.ParseError{File: ctx.file, Line: ctx.line, Directive: directive, Attribute: key, Err: ptaherr.ErrInvalidAttributeValue,
+				Message: fmt.Sprintf("%s on %s at %s %s", key, ctx.directive, ctx.location, reason)}
+		}
+	}
+	return nil
+}
+
+func attributeDependency(directive, key string, kv map[string]string) string {
+	if annotationmeta.IsPlatformAttribute(key) {
+		parts := strings.SplitN(key, ".", 3)
+		if !dialectscope.KnownPlatform(parts[1]) {
+			return fmt.Sprintf("names unknown platform %q", parts[1])
+		}
+		if directive == "ptah:schema:field" && parts[2] == "default_expr" {
+			return defaultConflict(strings.TrimSuffix(key, "_expr"), kv)
+		}
+		return ""
+	}
+	switch directive {
+	case "ptah:schema:table":
+		if key == "primary_key_comment" && strings.TrimSpace(kv["primary_key"]) == "" {
+			return "needs primary_key on the table"
+		}
+	case "ptah:schema:field":
+		switch key {
+		case "on_update", "on_delete", "foreign_key_name":
+			if strings.TrimSpace(kv["foreign"]) == "" {
+				return "needs foreign"
+			}
+		case "check_name":
+			if !sourceHasColumnCheck(kv) {
+				return "needs check"
+			}
+		case "default_expr":
+			return defaultConflict("default", kv)
+		}
+	case "ptah:schema:constraint":
+		kind := strings.ToUpper(strings.TrimSpace(kv["type"]))
+		switch key {
+		case "check":
+			if kind != "CHECK" {
+				return "needs a CHECK constraint"
+			}
+		case "foreign_table", "foreign_column", "foreign_columns", "on_update", "on_delete":
+			if kind != "FOREIGN KEY" {
+				return "needs a FOREIGN KEY constraint"
+			}
+		}
+	}
+	return ""
+}
+
+func defaultConflict(literal string, kv map[string]string) string {
+	if _, set := kv[literal]; set {
+		return "cannot be combined with " + literal
+	}
+	return ""
 }

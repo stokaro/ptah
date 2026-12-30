@@ -20,6 +20,11 @@ Use forward slashes in the Windows file URI. The `file:` portion keeps the
 drive-letter colon out of the URL host and lets reserved filename characters
 be percent-encoded without changing the selected file.
 
+On a local connection, SQLite waits up to five seconds for a busy database.
+Set `_pragma=busy_timeout(1500)` in the URL for a 1,500 millisecond wait.
+The driver also accepts `_busy_timeout` and `_timeout`. A value of `0`
+requests an immediate error. The wait does not serialize concurrent migrations.
+
 Ptah adds `_pragma=foreign_keys(1)` unless the URL already supplies a
 `foreign_keys` pragma. An in-memory database, `sqlite://:memory:` or a URL with
 `mode=memory`, is held on one open connection, because a second connection to

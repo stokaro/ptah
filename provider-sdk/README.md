@@ -682,7 +682,9 @@ until the caller's context ends
 - every offline service: validation, preparation, comparison, planning,
   rendering, source decoding and encoding;
 - SQL analysis;
-- an execution that sets no statement timeout.
+- an execution that sets no statement timeout
+- running an operator statement (`RunStatement`) and fetching each page
+  (`ReadStatementRows`). Closing the statement keeps the fixed call limit.
 
 The database answers a read or a plan of 500 tables in full, and a fixed bound
 failed it on a loaded runner. Every other service call is limited to thirty

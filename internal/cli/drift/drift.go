@@ -136,6 +136,7 @@ func NewDriftCommand() *cobra.Command {
 	dbcli.RegisterProjectEnvFlag(cmd.Flags())
 	dbcli.RegisterPlainHTTPFlag(cmd.Flags(), &plainHTTP)
 	dbcli.RegisterExternalSchemaOptInFlag(cmd.Flags())
+	dbcli.RegisterSchemaCommandTimeout(cmd.Flags())
 
 	cmdutil.ConfigureCommand(cmd)
 	return cmd

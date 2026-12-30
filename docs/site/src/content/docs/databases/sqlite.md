@@ -37,6 +37,11 @@ be percent-encoded without changing the selected file.
 Use `sqlite://app.db?mode=ro` to prevent writes or `mode=rw` to open an
 existing file without creating it. SQLite URI options also work on plain paths.
 
+On a local connection, SQLite waits up to five seconds for a busy database.
+Set `_pragma=busy_timeout(1500)` in the URL for a 1,500 millisecond wait.
+The driver also accepts `_busy_timeout` and `_timeout`. A value of `0`
+requests an immediate error. The wait does not serialize concurrent migrations.
+
 Ptah adds `_pragma=foreign_keys(1)` unless you supply a `foreign_keys` pragma.
 File databases use a connection pool. Each connection gets the URL's pragmas.
 

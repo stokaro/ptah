@@ -218,22 +218,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// new is that the loss is now reported rather than silent.
 	r.sink.RecordDroppedTableOptions(node.Name, node.Options)
 	for _, column := range node.Columns {
-		// IDENTITY(start, increment) carries the two values. T-SQL has no
-		// ALWAYS or BY DEFAULT and no raw option list, so those two are lost.
-		r.sink.RecordLostIdentity(renderdiag.ColumnName(node.Name, column.Name), renderdiag.Identity{
-			Generation: column.IdentityGeneration,
-			Options:    column.IdentityOptions,
-		})
-		// UNIQUE, IDENTITY and COLLATE are written; the rest is not. A
-		// computed column takes the collation of its expression and has no
-		// COLLATE of its own.
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{
-				Collate:               computedCollation(column),
-				NotNullConstraintName: column.NotNullConstraintName,
-			},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 	if node.SelectBody != "" {
 		return unsupportedFeaturef("CREATE TABLE AS SELECT is not supported")
@@ -324,6 +309,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	for _, operation := range node.Operations {
 		switch op := operation.(type) {
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			line, err := renderColumnOf(node.Name, op.Column, nil)
 			if err != nil {
 				return fmt.Errorf("render added column %s: %w", op.Column.Name, err)
@@ -634,7 +620,11 @@ func (r *Renderer) renderDropIndex(node *ast.DropIndexNode) error {
 	return nil
 }
 
-func (r *Renderer) renderEnum(_ *ast.EnumNode) error { return nil }
+// A standalone enum node cannot supply inline values to a column.
+func (r *Renderer) renderEnum(node *ast.EnumNode) error {
+	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Kind: "CREATE TYPE", Name: node.Name})
+	return nil
+}
 
 func (r *Renderer) renderCreateType(node *ast.CreateTypeNode) error {
 	r.notSupported("CREATE TYPE", node.Name)
@@ -2208,4 +2198,24 @@ func (r *Renderer) renderObjectComment(node *ast.ObjectCommentNode) error {
 	}
 	r.w.WriteLinef("EXEC %s %s;", procedure, schemaCommentArguments(node.Name, node.Comment))
 	return nil
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	// IDENTITY(start, increment) carries the two values. T-SQL has no
+	// ALWAYS or BY DEFAULT and no raw option list, so those two are lost.
+	r.sink.RecordLostIdentity(renderdiag.ColumnName(table, column.Name), renderdiag.Identity{
+		Generation: column.IdentityGeneration,
+		Options:    column.IdentityOptions,
+	})
+	// UNIQUE, IDENTITY and COLLATE are written; the rest is not. A
+	// computed column takes the collation of its expression and has no
+	// COLLATE of its own.
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{
+			Collate:               computedCollation(column),
+			NotNullConstraintName: column.NotNullConstraintName,
+		},
+	)
 }

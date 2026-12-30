@@ -14,6 +14,7 @@ func TestParsePtahExternalSchema(t *testing.T) {
 	cfg, err := projectconfig.ParsePtah([]byte(`external_schema:
   program: ["go", "run", "./loader"]
   format: sql
+  timeout: 2m
   working_dir: ./project
   env: ["FOO=bar", "BAZ=qux"]
 `), "ptah.yaml", "")
@@ -21,6 +22,7 @@ func TestParsePtahExternalSchema(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.ExternalSchema.Program, qt.DeepEquals, []string{"go", "run", "./loader"})
 	c.Assert(cfg.ExternalSchema.Format, qt.Equals, "sql")
+	c.Assert(cfg.ExternalSchema.Timeout.String(), qt.Equals, "2m0s")
 	c.Assert(cfg.ExternalSchema.WorkingDir, qt.Equals, "./project")
 	c.Assert(cfg.ExternalSchema.Env, qt.DeepEquals, []string{"FOO=bar", "BAZ=qux"})
 }
@@ -97,4 +99,19 @@ func TestMergeExternalSchema(t *testing.T) {
 	c.Assert(merged.ExternalSchema.Format, qt.Equals, "sql")
 	c.Assert(merged.ExternalSchema.Env, qt.DeepEquals, []string{"BASE=1"})
 	c.Assert(merged.ExternalSchema.WorkingDir, qt.Equals, "./override")
+}
+
+func TestExternalSchemaTimeoutRequiresPositiveDuration(t *testing.T) {
+	c := qt.New(t)
+	_, err := projectconfig.ParsePtah([]byte("external_schema:\n  timeout: -1s\n"), "ptah.yaml", "")
+	c.Assert(err, qt.ErrorMatches, "(?s).*external_schema.timeout must be a positive duration.*")
+	_, err = projectconfig.ParseAtlas([]byte(`data "external_schema" "app" {
+ program = ["loader"]
+ timeout = "0"
+}
+env "dev" {
+ src = data.external_schema.app.url
+}
+`), "atlas.hcl", "dev")
+	c.Assert(err, qt.ErrorMatches, "(?s).*timeout must be a positive duration.*")
 }

@@ -82,7 +82,11 @@ ptah schema render --schema-cmd "./scripts/export-schema" --dialect postgres
   arguments cannot contain spaces. Wrap a more complex invocation in a small
   script and point `--schema-cmd` at that.
 - **Lifecycle**: the timeout covers execution and interpretation of the
-  emitted schema. Cancellation reaches selected SQL and HCL readers and
+  emitted schema. The default is 60 seconds. Set `--schema-cmd-timeout 2m`
+  or `PTAH_SCHEMA_CMD_TIMEOUT=2m` on native commands. You can also set
+  `timeout: 2m` in `ptah.yaml` or `timeout = "2m"` in the `external_schema`
+  block in `atlas.hcl`. Use a positive duration. An explicit command line
+  limit overrides the project value. Cancellation reaches selected SQL and HCL readers and
   discards the schema result. Ptah owns the loader's process tree — a process group on Unix, a kill-on-close Job Object on
   Windows — so descendants are cleaned up on cancellation, timeout, and after
   a successful parent exit.
@@ -106,6 +110,7 @@ takes an explicit argument list, so arguments may contain spaces:
 ```yaml
 external_schema:
   program: ["go", "run", "ariga.io/atlas-provider-gorm", "load", "--path", "./models"]
+  timeout: 2m
   format: sql          # optional, defaults to sql
   working_dir: ./app   # optional; defaults to the current directory
   env: ["APP_ENV=dev"] # optional extra KEY=VALUE entries

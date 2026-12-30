@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -515,7 +516,7 @@ type IgnoredAtlasConstruct struct {
 	Kind string
 	// Path is the dotted path of the construct below its env block, or below
 	// the top of the file for one outside every env: `migration.skip_lock`
-	// for `env { migration { skip_lock = true } }`, `format.migrate.drift`
+	// for `env { migration { skip_lock = true } }`, `format.migrate.custom`
 	// for a template under `format { migrate { ... } }`. A construct written
 	// directly in an env or at the top of the file has its name as its path.
 	// A command that reads a name Atlas CE ignores matches the path, because
@@ -2420,6 +2421,7 @@ func (p atlasParser) parseMigrateFormat(block *hclsyntax.Block, cfg *Config) err
 		"apply":  {destination: &cfg.Format.Migrate.Apply, presence: fieldFormatMigrateApply},
 		"diff":   {destination: &cfg.Format.Migrate.Diff, presence: fieldFormatMigrateDiff},
 		"lint":   {destination: &cfg.Format.Migrate.Lint, presence: fieldFormatMigrateLint},
+		"drift":  {destination: &cfg.Format.Migrate.Drift, presence: fieldFormatMigrateDrift},
 		"status": {destination: &cfg.Format.Migrate.Status, presence: fieldFormatMigrateStatus},
 	})
 }
@@ -2438,13 +2440,8 @@ type atlasFormatField struct {
 	presence    configField
 }
 
-// parseFormatAttributes decodes the four template names of one format.* block.
-//
-// Every other name goes to the tolerance path rather than being refused. The
-// pinned community binary v1.3.0 decodes only the four each block lists and
-// ignores the rest, including nested blocks -- measured in the `format` entry
-// of [atlasEnvBodyStructure] -- so refusing them turned a project file that
-// binary reads into an exit 1.
+// parseFormatAttributes decodes the templates the command supports.
+// Other names follow the tolerance policy for unknown Atlas settings.
 func (p atlasParser) parseFormatAttributes(
 	block *hclsyntax.Block,
 	scope string,
@@ -2968,6 +2965,7 @@ func externalSchemaMarkerName(value string) (string, bool) {
 // shell, format is the stdout format, working_dir is the program's working
 // directory, and env holds extra KEY=VALUE entries.
 type externalSchemaDataSource struct {
+	timeout    time.Duration
 	program    []string
 	format     string
 	workingDir string
@@ -3026,6 +3024,13 @@ func (p atlasParser) parseExternalSchemaAttr(
 			return err
 		}
 		source.workingDir = value
+		return nil
+	case "timeout":
+		timeout, err := p.programTimeout(attr)
+		if err != nil {
+			return err
+		}
+		source.timeout = timeout
 		return nil
 	case "env":
 		values, err := p.stringListAttr(attrName, attr)
@@ -3149,12 +3154,14 @@ func (p atlasParser) applyExternalSchemaSource(cfg *Config, source externalSchem
 		Program:    slices.Clone(source.program),
 		Format:     source.format,
 		WorkingDir: p.resolveExternalSchemaWorkingDir(source.workingDir),
+		Timeout:    source.timeout,
 		Env:        slices.Clone(source.env),
 		Origin:     AtlasFileName,
 	}
 	cfg.presence.mark(fieldExternalSchemaProgram)
 	cfg.presence.mark(fieldExternalSchemaFormat)
 	cfg.presence.mark(fieldExternalSchemaWorkingDir)
+	cfg.presence.mark(fieldExternalSchemaTimeout)
 	cfg.presence.mark(fieldExternalSchemaEnv)
 	cfg.SchemaSources = nil
 	// The scope map describes entries of that list, so it goes with it. An

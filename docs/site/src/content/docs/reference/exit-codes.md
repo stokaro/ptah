@@ -31,7 +31,9 @@ Native Ptah commands use exit codes as a public scripting contract:
 `ptah-compat` follows Atlas CE. Success and help return `0`. Command, usage,
 validation and runtime failures return `1`, including interruptions. A recovered
 panic returns `2`. The Ptah extension `ptah-compat migrate drift` also returns
-`2` when it cannot decide whether the schema has drifted.
+`2` when the text report cannot decide whether the schema has drifted.
+With a template, a completed report with a target error returns `1` so
+`atlasexec` can read it. Check `Error` before `Drifted`.
 
 Common gates:
 

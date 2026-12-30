@@ -8,6 +8,9 @@ package descriptor
 // The zero value keeps an enum a standalone type, writes every type as
 // declared, and scopes a foreign key name to its table with exact comparison.
 type Preparation struct {
+	// TypelessColumns permits a column with no declared type.
+	TypelessColumns bool `json:"typeless_columns,omitempty"`
+
 	// Enums is how the engine holds an enum column. Empty keeps the enum a
 	// standalone type that columns name, as CREATE TYPE ... AS ENUM does.
 	Enums EnumStyle `json:"enums,omitempty"`

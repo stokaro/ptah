@@ -177,6 +177,7 @@ func sqlite() descriptor.Dialect {
 			CurrentTimeWords: []string{"CURRENT_TIMESTAMP"},
 		},
 		Preparation: descriptor.Preparation{
+			TypelessColumns:       true,
 			Enums:                 descriptor.EnumCheck,
 			EnumCheckType:         "TEXT",
 			EnumCheckQuotesColumn: true,

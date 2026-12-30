@@ -547,20 +547,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// so a declared value reaches the output nowhere. The table-level
 	// AUTO_INCREMENT option is a different declaration and is rendered.
 	for _, column := range node.Columns {
-		r.sink.RecordLostIdentity(renderdiag.ColumnName(node.Name, column.Name), renderdiag.Identity{
-			Generation: column.IdentityGeneration,
-			Start:      column.IdentityStart,
-			Increment:  column.IdentityIncrement,
-			Options:    column.IdentityOptions,
-		})
-		// This family writes the character set, the collation, the ON UPDATE
-		// expression, UNIQUE and AUTO_INCREMENT, so the only column property it
-		// loses is the name on a NOT NULL: the server has no syntax for one and
-		// the renderer drops the name rather than the constraint.
-		r.sink.RecordLostColumnProperties(
-			renderdiag.ColumnName(node.Name, column.Name),
-			renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
-		)
+		r.recordColumnOmissions(node.Name, column)
 	}
 	guard := ""
 	if node.IfNotExists {
@@ -809,11 +796,9 @@ func mysqlIndexPrefixType(indexType string) string {
 	return mysqlindex.KindOf(indexType).Prefix()
 }
 
-// renderEnum renders enum handling for MariaDB (inline ENUM types like MySQL)
+// A standalone enum node cannot supply inline values to a column.
 func (r *Renderer) renderEnum(node *ast.EnumNode) error {
-	// MariaDB doesn't have separate enum types like PostgreSQL
-	// Enums are defined inline in column definitions like MySQL
-	// So this method doesn't render anything for MariaDB
+	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Kind: "CREATE TYPE", Name: node.Name})
 	return nil
 }
 
@@ -1595,6 +1580,7 @@ func (r *Renderer) writeAlterTableOperations(node *ast.AlterTableNode, operation
 			}
 
 		case *ast.AddColumnOperation:
+			r.recordColumnOmissions(node.Name, op.Column)
 			if err := r.writeColumnStatement(node, "ADD COLUMN", op.Column, enums); err != nil {
 				return fmt.Errorf("error rendering add column: %w", err)
 			}
@@ -2303,4 +2289,22 @@ func (r *Renderer) writePrimaryKeyReplacement(node *ast.AlterTableNode) (bool, e
 	r.writeAlterStatementf(node, "%s, ADD %s", r.dropConstraintSQL(node.Name, drop), strings.TrimSpace(definition))
 	r.w.WriteLine("")
 	return true, nil
+}
+
+// recordColumnOmissions applies the same checks to CREATE TABLE and ADD COLUMN.
+func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
+	r.sink.RecordLostIdentity(renderdiag.ColumnName(table, column.Name), renderdiag.Identity{
+		Generation: column.IdentityGeneration,
+		Start:      column.IdentityStart,
+		Increment:  column.IdentityIncrement,
+		Options:    column.IdentityOptions,
+	})
+	// This family writes the character set, the collation, the ON UPDATE
+	// expression, UNIQUE and AUTO_INCREMENT, so the only column property it
+	// loses is the name on a NOT NULL: the server has no syntax for one and
+	// the renderer drops the name rather than the constraint.
+	r.sink.RecordLostColumnProperties(
+		renderdiag.ColumnName(table, column.Name),
+		renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
+	)
 }

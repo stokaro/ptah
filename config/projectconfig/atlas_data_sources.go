@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cloudtoken"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/loaderlimit"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/processcapture"
@@ -247,7 +248,7 @@ func atlasSQLResult(values []cty.Value) (cty.Value, error) {
 }
 
 func (p atlasParser) externalDataSource(block *hclsyntax.Block) (cty.Value, error) {
-	if err := validateAtlasDataSourceBody(block, "program", "working_dir"); err != nil {
+	if err := validateAtlasDataSourceBody(block, "program", "working_dir", "timeout"); err != nil {
 		return cty.NilVal, err
 	}
 	attr, ok := block.Body.Attributes["program"]
@@ -269,13 +270,23 @@ func (p atlasParser) externalDataSource(block *hclsyntax.Block) (cty.Value, erro
 		}
 		workingDir = p.resolveExternalSchemaWorkingDir(workingDir)
 	}
+	timeout := atlasExternalDataSourceTimeout
+	if attr := block.Body.Attributes["timeout"]; attr != nil {
+		timeout, err = p.programTimeout(attr)
+		if err != nil {
+			return cty.NilVal, err
+		}
+	}
 	result, err := processcapture.Run(p.runContext, processcapture.Command{
 		Origin:  fmt.Sprintf("atlas.hcl data \"external\" %q", block.Labels[1]),
 		Args:    program,
 		Dir:     workingDir,
-		Timeout: atlasExternalDataSourceTimeout,
+		Timeout: timeout,
 	})
 	if err != nil {
+		if failure, ok := errors.AsType[*processcapture.Failure](err); ok && failure.Kind == processcapture.FailureTimedOut && p.runContext.Err() == nil {
+			return cty.NilVal, p.dataSourceError(block, "running program "+program[0], fmt.Errorf("timed out after %s. Set timeout on the external block: %w", timeout, failure.Err), program...)
+		}
 		return cty.NilVal, p.externalDataSourceError(block, program, err)
 	}
 	return cty.StringVal(string(result.Stdout)), nil
@@ -668,7 +679,7 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 		}
 		return nil
 	case "external_schema":
-		if err := validateAtlasDataSourceBody(block, "program", "format", "working_dir", "env"); err != nil {
+		if err := validateAtlasDataSourceBody(block, "program", "format", "working_dir", "env", "timeout"); err != nil {
 			return err
 		}
 		if _, ok := block.Body.Attributes["program"]; !ok {
@@ -683,7 +694,7 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 	case "sql":
 		return validateRequiredAtlasDataSourceAttrs(block, []string{"url", "query"}, "url", "query", "args")
 	case "external":
-		return validateRequiredAtlasDataSourceAttrs(block, []string{"program"}, "program", "working_dir")
+		return validateRequiredAtlasDataSourceAttrs(block, []string{"program"}, "program", "working_dir", "timeout")
 	case "runtimevar":
 		return validateRequiredAtlasDataSourceAttrs(block, []string{"url"}, "url")
 	case "template_dir":
@@ -1066,4 +1077,16 @@ func (p atlasParser) remoteArtifactReference(block *hclsyntax.Block) (string, er
 		return "", p.dataSourceError(block, "checking the reference", err)
 	}
 	return raw, nil
+}
+
+func (p atlasParser) programTimeout(attr *hclsyntax.Attribute) (time.Duration, error) {
+	raw, err := p.stringAttr("timeout", attr)
+	if err != nil {
+		return 0, err
+	}
+	duration, err := loaderlimit.Parse("timeout", raw)
+	if err != nil {
+		return 0, p.invalidValue("timeout", attr, err)
+	}
+	return duration, nil
 }

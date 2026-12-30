@@ -139,6 +139,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	dbcli.RegisterProjectEnvFlag(flags)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterURLScopedDatabaseSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterIgnoreExtensionFlag(flags, &opts.ignoreExtensions)

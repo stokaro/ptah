@@ -593,7 +593,7 @@ Write these keys at the root of `ptah.yaml` or under `env.<name>`.
 | --- | --- |
 | Database target | `url`, `dev`, `schemas`, `exclude` |
 | Ignored PostgreSQL extensions | `ignore_extensions`; see [an extension the schema does not describe](../../direct/compare-and-drift/#an-extension-the-schema-does-not-describe) |
-| External desired schema | `external_schema.program`, `external_schema.format`, `external_schema.working_dir`, `external_schema.env` |
+| External desired schema | `external_schema.program`, `external_schema.format`, `external_schema.timeout`, `external_schema.working_dir`, `external_schema.env` |
 | Migration directory and revisions | `migration.dir`, `migration.format`, `migration.runner`, `migration.revisions_schema`, `migration.revisions_table`, `migration.revision_format` |
 | Timeouts and locks | `migration.lock_timeout`, `migration.statement_timeout`, `migration.connect_timeout`, `migration.migration_lock_timeout`, `migration.migration_lock_name` |
 | Generation | `migrate.generate.shadow_db` |

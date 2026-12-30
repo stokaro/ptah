@@ -105,10 +105,20 @@ a value, unclosed quotes and unknown escapes are errors.
   database stores. A quote or bracket in it is part of the name, so
   `name="\"email\""` declares a column named `"email"`, quotes included, which
   is not the column `email`. Ptah quotes each name once when it writes SQL.
-- The Required column records what the parser rejects. An attribute the
-  renderer needs for valid SQL (such as `name` on a table) can still be
-  omitted at parse time; the rendered SQL is then invalid. `ptah schema
-  render` is the cheapest way to catch that early.
+- A table needs a `name`. A column needs a type for the selected dialect,
+  either in `type` or in a platform override. SQLite also accepts a column
+  without a declared type. Ptah rejects an unknown platform and an override
+  that the selected engine cannot read.
+- Choose `default` for a literal or `default_expr` for a SQL expression.
+  Setting both is an error, even when the literal is empty.
+- On a field, `foreign_key_name`, `on_delete` and `on_update` require
+  `foreign`. A `check_name` requires a check. On a table, use
+  `primary_key_comment` with a table-level `primary_key`. On a constraint,
+  use `check` only for `CHECK` and foreign key attributes only for `FOREIGN KEY`.
+- Use `enum` with `ENUM` or a named enum. A column that names a declared enum
+  can omit the list. If it supplies one, the values and their order must
+  match the declaration. A subset would allow different values on different
+  engines.
 
 ## Placement
 

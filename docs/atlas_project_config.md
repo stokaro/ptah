@@ -124,6 +124,7 @@ The supported attributes map to Ptah settings as follows:
 | `format.schema.diff` | `ptah-compat schema diff --format` default |
 | `format.migrate.apply` | `ptah-compat migrate apply --format` default |
 | `format.migrate.diff` | `ptah-compat migrate diff --format` default |
+| `format.migrate.drift` | Template for each target of `ptah-compat migrate drift` when `PTAH_ATLAS_MIGRATE_DRIFT=1` |
 | `format.migrate.lint` | `ptah-compat migrate lint --format` default |
 | `format.migrate.status` | `ptah-compat migrate status --format` default |
 | `diff.skip.drop_table` | Drop-table suppression for local schema diff/apply planning |
@@ -185,7 +186,9 @@ supported.
 
 An Atlas HCL `data "external_schema"` block names a `program` as an argument
 list. Ptah runs it directly and reads its output when an environment's `src`
-selects the block's `.url`. Ptah also accepts `format`, `working_dir` and `env`.
+selects the block's `.url`. Ptah also accepts `format`, `working_dir`, `env`
+and `timeout`. The timeout covers execution and parsing. Set a positive
+duration such as `timeout = "2m"` to override the 60-second default.
 
 **Review the project before running `ptah-compat`.** Like Atlas, it runs
 the selected program without asking for permission. Native `ptah` requires
@@ -305,7 +308,7 @@ community binary does, so strict mode refuses them as ignored names.
 
 `format` blocks configure the same Atlas Go-template output strings accepted by
 the matching commands. Ptah supports `schema.inspect`, `schema.apply`,
-`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.lint`, and
+`schema.diff`, `migrate.apply`, `migrate.diff`, `migrate.drift`, `migrate.lint`, and
 `migrate.status` for the command-specific output contracts documented in the
 Atlas-compatible command reference. Any other name inside `env.format.migrate`
 or `env.format.schema`, including a nested block, is accepted and reported as
@@ -664,7 +667,8 @@ data "sql" "tenants" {
 and returns standard output as a string without trimming it. An optional
 `working_dir` resolves relative to the process working directory when absent
 and relative to the `atlas.hcl` directory when supplied as a relative path.
-The caller's cancellation applies, execution is capped at 60 seconds, standard
+The caller can cancel execution. The default limit is 60 seconds. Set
+`timeout` to a positive duration such as `"2m"` to change it. Standard
 output is capped at 64 MiB, and failures include a sanitized bounded tail of
 standard error.
 
