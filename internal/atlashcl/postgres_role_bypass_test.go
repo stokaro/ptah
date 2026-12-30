@@ -11,6 +11,8 @@ import (
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -42,7 +44,15 @@ func TestRoleBypassOptionPresence(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(parsed.Roles, qt.DeepEquals, sql.Roles)
 			db := &catalog.Database{Roles: []catalog.Role{{Name: "reader", Login: true, Inherit: true, BypassRLS: tc.current}}}
-			diff, err := schemadiff.CompareWithDialect(t.Context(), &sql, db, "postgres", runtime)
+			stored, err := goschematodb.ToDBSchema(c.Context(), &sql, "postgres", runtime)
+			c.Assert(err, qt.IsNil)
+			c.Assert(stored.Roles, qt.HasLen, 1)
+			c.Assert(stored.Roles[0].BypassRLSStated, qt.Equals, sql.Roles[0].BypassRLSStated)
+			returned, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), stored, "postgres", runtime)
+			c.Assert(err, qt.IsNil)
+			c.Assert(returned.Roles, qt.HasLen, 1)
+			c.Assert(returned.Roles[0].BypassRLSStated, qt.Equals, sql.Roles[0].BypassRLSStated)
+			diff, err := schemadiff.CompareWithDialect(t.Context(), returned, db, "postgres", runtime)
 			c.Assert(err, qt.IsNil)
 			plan, err := planner.GenerateSchemaDiffSQL(t.Context(), runtime, diff, "postgres")
 			c.Assert(err, qt.IsNil)

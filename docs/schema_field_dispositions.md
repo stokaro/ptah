@@ -164,10 +164,11 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-94 exemptions, each with the reason it is right.
+95 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
+| `schemamodel.Role.BypassRLSStated` | `postgres` | both | an omitted option and NOBYPASSRLS give a new role the same access. TestRoleBypassOptionPresence compares both with an existing role that has BYPASSRLS |
 | `schemaext.FullTextCatalog.Default` | `sqlserver` | both | changing the default full-text catalog requires an explicit migration |
 | `schemaext.SystemPeriod.End` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
 | `schemaext.SystemPeriod.HiddenEnd` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |

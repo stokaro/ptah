@@ -411,6 +411,10 @@ var roundTripGaps = []Unreached{
 func RoundTripExemptions() []Unreached { return slices.Clone(roundTripExemptions) }
 
 var roundTripExemptions = []Unreached{
+	{
+		Field: "schemamodel.Role.BypassRLSStated", Dialects: []string{"postgres"},
+		Reason: "an omitted option and NOBYPASSRLS give a new role the same access. TestRoleBypassOptionPresence compares both with an existing role that has BYPASSRLS",
+	},
 	{Field: "schemaext.FullTextCatalog.Default", Dialects: []string{"sqlserver"}, Reason: "changing the default full-text catalog requires an explicit migration"},
 	{Field: "schemaext.SystemPeriod.End", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
 	{Field: "schemaext.SystemPeriod.HiddenEnd", Dialects: []string{"sqlserver"}, Reason: exemptSystemPeriod},
