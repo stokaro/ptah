@@ -65,6 +65,7 @@ var booleanAttributeCases = []booleanAttributeCase{
 	{"ptah:schema:constraint", "without_overlaps", "//ptah:schema:constraint name=\"u\" type=\"UNIQUE\" columns=\"id,valid_at\" ATTR\ntype C struct{}\n"},
 	{"ptah:schema:constraint", "period", "//ptah:schema:constraint name=\"f\" type=\"FOREIGN KEY\" columns=\"a,b\" " +
 		"foreign_table=\"p\" foreign_columns=\"a,b\" ATTR\ntype C struct{}\n"},
+	{"ptah:schema:collation", "deterministic", "//ptah:schema:collation name=\"ci\" provider=\"icu\" locale=\"und\" ATTR\ntype C struct{}\n"},
 	{"ptah:schema:extension", "if_not_exists", "//ptah:schema:extension name=\"pgcrypto\" ATTR\ntype E struct{}\n"},
 	{"ptah:schema:sequence", "cycle", "//ptah:schema:sequence name=\"s\" ATTR\ntype S struct{}\n"},
 	{"ptah:schema:sequence", "if_not_exists", "//ptah:schema:sequence name=\"s\" ATTR\ntype S struct{}\n"},
