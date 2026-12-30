@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -218,11 +219,8 @@ func TestCheckObjectScope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 			err := builtin.Lookup(tc.dialect).Checks.Validate(tc.sql)
-			if tc.want == "" {
-				c.Assert(err, qt.IsNil)
-			} else {
-				c.Assert(err, qt.ErrorMatches, ".*"+tc.want+".*")
-			}
+			c.Assert(err == nil, qt.Equals, tc.want == "", qt.Commentf("%v", err))
+			c.Assert(fmt.Sprint(err), qt.Contains, tc.want)
 		})
 	}
 }

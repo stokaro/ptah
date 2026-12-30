@@ -67,22 +67,18 @@ func TestActionPins(t *testing.T) {
 	cmd.Dir = root
 	paths, err := cmd.Output()
 	c.Assert(err, qt.IsNil)
-	var external, composite int
+	var external int
+	totals := map[bool]int{}
 	var findings []string
-	for path := range strings.SplitSeq(string(paths), "\x00") {
-		ext := filepath.Ext(path)
-		if ext != ".yml" && ext != ".yaml" {
-			continue
-		}
+	for _, path := range actionManifests(string(paths)) {
 		body, err := os.ReadFile(filepath.Join(root, path)) //#nosec G304 -- git supplies tracked manifest paths.
 		c.Assert(err, qt.IsNil)
 		count, issues := inspect(c, path, body)
 		external += count
-		if strings.HasPrefix(path, ".github/actions/") {
-			composite += count
-		}
+		totals[strings.HasPrefix(path, ".github/actions/")] += count
 		findings = append(findings, issues...)
 	}
+	composite := totals[true]
 	c.Assert(external >= 200 && composite > 0, qt.IsTrue, qt.Commentf("read %d external references, %d in actions", external, composite))
 	c.Assert(findings, qt.HasLen, 0, qt.Commentf("Use full commit IDs. Keep the release tag in a comment."))
 }
@@ -108,4 +104,15 @@ runs:
 		"example.yml uses actions/checkout@v7",
 		"example.yml uses upstream/other@abcdef0",
 	})
+}
+
+func actionManifests(paths string) []string {
+	var manifests []string
+	for path := range strings.SplitSeq(paths, "\x00") {
+		ext := filepath.Ext(path)
+		if ext == ".yml" || ext == ".yaml" {
+			manifests = append(manifests, path)
+		}
+	}
+	return manifests
 }

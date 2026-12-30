@@ -4,11 +4,12 @@ package mssqlconnect
 
 import (
 	"net/url"
-	"ptah.run/core/platform"
-	"ptah.run/internal/connector"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/core/platform"
+	"ptah.run/internal/connector"
 )
 
 func TestConvertSQLServerURL(t *testing.T) {
@@ -70,11 +71,11 @@ func TestLoginURL(t *testing.T) {
 			c.Assert(parsed.Query().Get("fedauth"), qt.Equals, tc.method)
 			c.Assert(parsed.Query().Get("database"), qt.Equals, "x")
 			c.Assert(parsed.Query().Has("schema"), qt.IsFalse)
-			if entra {
-				db, err := openSQLServer(connector.Request{URL: tc.raw})
-				c.Assert(err, qt.IsNil)
-				c.Assert(db.Close(), qt.IsNil)
-			}
+			dialect, ok := platform.Lookup(platform.SQLServer)
+			c.Assert(ok, qt.IsTrue)
+			db, err := openSQLServer(connector.Request{URL: tc.raw, Dialect: dialect})
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Close(), qt.IsNil)
 		})
 	}
 }
