@@ -6,6 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasfilter"
@@ -51,7 +53,7 @@ func TestEngineObjectsFollowBothSidesOfSelection(t *testing.T) {
 			c.Assert(got.FullTextCatalogs, qt.DeepEquals, want.FullTextCatalogs)
 			c.Assert(got.DefinedTypes, qt.DeepEquals, want.DefinedTypes)
 			c.Assert(got.Dictionaries, qt.DeepEquals, want.Dictionaries)
-			changes, err := mssqlindex.Changes(want, got, "sqlserver")
+			changes, err := mssqlindex.Changes(want, got, platform.SQLServer, identifier.ForDialect(platform.SQLServer))
 			c.Assert(err, qt.IsNil)
 			c.Assert(changes, qt.IsNil)
 			c.Assert(indexes[0].Table, qt.Equals, "items")
@@ -84,7 +86,7 @@ func TestFullTextIndexOnExternalTable(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.FullTextIndexes, qt.HasLen, tc.count)
 			c.Assert(want.FullTextIndexes, qt.DeepEquals, got.FullTextIndexes)
-			changes, err := mssqlindex.Changes(want, got, "sqlserver")
+			changes, err := mssqlindex.Changes(want, got, platform.SQLServer, identifier.ForDialect(platform.SQLServer))
 			c.Assert(err, qt.IsNil)
 			c.Assert(changes, qt.IsNil)
 		})

@@ -156,7 +156,7 @@ func TestPostgresPreviewRestoresOnlyReadForeignTables(t *testing.T) {
 		c.Assert(db.Tables, qt.HasLen, 0)
 		objects, err := db.FeatureObjects.All()
 		c.Assert(err, qt.IsNil)
-		seen := map[string]string{}
+		seen := make(map[string]string)
 		for _, object := range objects {
 			value, ok := object.Value.(*pgobjects.Definition)
 			c.Assert(ok, qt.IsTrue)
