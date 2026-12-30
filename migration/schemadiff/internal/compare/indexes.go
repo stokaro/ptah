@@ -21,6 +21,8 @@ import (
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/indexbacking"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/normalize"
 )
 
@@ -667,7 +669,11 @@ func appendIndexDifferences(
 	})
 
 	var removals []databaseIndexEntry
+	managed := specialIndexesByTable(comparison.dialect, desired)
 	for identity, entry := range database {
+		if managed != nil && mssqlindex.Special(entry.index.Method) && !managed[identity.TableName] {
+			continue
+		}
 		if _, ambiguous := ambiguousGenerated[identity]; ambiguous {
 			continue
 		}
@@ -938,6 +944,9 @@ func indexDefinitionsChanged(
 	// 17.11, `unit >= 0` over a numeric column is stored as
 	// `(unit >= (0)::numeric)`, so a partial index nobody had touched was
 	// dropped and rebuilt on every run (stokaro/ptah#2047).
+	if mssqlmode.Enabled(dialect) && mssqlindex.KindChanged(desired.Type, database.Method) {
+		return true
+	}
 	resolved = keptIndexTexts(desired, database, resolved)
 	declaredPredicate := desired.Condition
 	if resolved.Resolved {

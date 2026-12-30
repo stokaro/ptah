@@ -1629,7 +1629,7 @@
     "evidence": "internal/planner/dialects/mssql TestSQLServerDefinedTypePlan and TestSQLServerDefinedTypeHCL. Atlas https://atlasgo.io/hcl/mssql."
   },
   {
-    "area": "Database engines",
+    "area": "Schema object kinds",
     "feature": "SQL Server temporal, memory-optimized and graph tables",
     "ptah": "yes",
     "atlas_oss": "no",
@@ -1638,7 +1638,16 @@
     "evidence": "internal/planner/dialects/mssql TestSQLServerTableModes and TestSQLServerModeChange. Atlas https://atlasgo.io/hcl/mssql."
   },
   {
-    "area": "Database engines",
+    "area": "Schema object kinds",
+    "feature": "SQL Server columnstore, spatial, primary XML and full-text indexes",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "SQL and HCL preserve clustered and nonclustered columnstores. Full-text indexes reference a unique key and an optional catalog. Secondary XML and spatial grid options are outside this subset.",
+    "evidence": "internal/planner/dialects/mssql TestSQLServerSpecialIndexes and internal/dbschema/mssql TestSQLServerSpecialIndexRead. Atlas https://atlasgo.io/hcl/mssql."
+  },
+  {
+    "area": "Schema object kinds",
     "feature": "SQL Server filegroups, partition functions and partition schemes",
     "ptah": "partial",
     "atlas_oss": "no",

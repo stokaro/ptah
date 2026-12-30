@@ -58,7 +58,6 @@ schema_bound=true
 }
 func TestRefuseUnrepresentedSettings(t *testing.T) {
 	for _, tc := range []struct{ dialect, name, block string }{
-		{"sqlserver", "memory_optimized", "memory_optimized = true"},
 		{"sqlserver", "fill_factor", "index \"i\" {\ncolumns=[column.id]\nfill_factor=80\n}"},
 		{"oracle", "validated", "primary_key {\ncolumns=[column.id]\nvalidated=false\n}"},
 		{"oracle", "bitmap", "index \"i\" {\ncolumns=[column.id]\nbitmap=true\n}"},

@@ -11,6 +11,8 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/mssqlindex"
+
 	"ptah.run/internal/tableref"
 )
 
@@ -23,7 +25,7 @@ func validateDiff(dialect string, semantics identifier.Semantics, diff *difftype
 	if err := validateRefs(dialect, semantics, "added", diff.IndexAdditions()); err != nil {
 		return err
 	}
-	if err := validateAdditionsAreDescribed(diff.IndexesAdded); err != nil {
+	if err := validateAdditionsAreDescribed(dialect, diff.IndexesAdded); err != nil {
 		return err
 	}
 	if err := validateRefs(dialect, semantics, "removed", diff.IndexesRemoved); err != nil {
@@ -436,8 +438,12 @@ func tableResolved(key namespaceKey) bool {
 //
 // Fields and Parts are both consulted because an expression index carries its
 // elements in Parts alone.
-func validateAdditionsAreDescribed(changes difftypes.IndexChanges) error {
+func validateAdditionsAreDescribed(dialect string, changes difftypes.IndexChanges) error {
 	for _, change := range changes {
+		// A clustered columnstore covers the entire row and cannot name any columns.
+		if mssqlindex.WholeTable(dialect, change.Index.Type) {
+			continue
+		}
 		if len(change.Index.Fields) > 0 || len(change.Index.Parts) > 0 {
 			continue
 		}

@@ -54,20 +54,20 @@ func TestReader_NamesAnIndexOfAnotherKind(t *testing.T) {
 
 var temporalColumns = []string{"schema_name", "table_name", "temporal_type", "owner_schema", "owner_name"}
 
-// TestReader_RefusesASystemVersionedTable_FailurePath refuses the table and its
+// TestReader_RefusesIncompleteSystemPeriod_FailurePath refuses the table and its
 // history table, each by name, so an exclusion of the first alone does not leave
 // the second to a plan that drops it.
-func TestReader_RefusesASystemVersionedTable_FailurePath(t *testing.T) {
+func TestReader_RefusesIncompleteSystemPeriod_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
 		row     []driver.Value
 		wantErr string
 	}{
 		{name: "the table", row: []driver.Value{"dbo", "price", int64(2), "dbo", "price_history"},
-			wantErr: `.*table "dbo\.price" is system-versioned \(SYSTEM_VERSIONING = ON\), which Ptah does not model; ` +
+			wantErr: `.*table "dbo\.price" is system-versioned \(SYSTEM_VERSIONING = ON\), but its period or history metadata is incomplete; ` +
 				`leave it out of the run with --exclude 'dbo\.price' --exclude 'dbo\.price_history'`},
 		{name: "its history", row: []driver.Value{"hist", "price_log", int64(1), "dbo", "price"},
-			wantErr: `.*table "hist\.price_log" holds the history of the system-versioned table "dbo\.price", which Ptah does not model; ` +
+			wantErr: `.*table "hist\.price_log" holds the history of the system-versioned table "dbo\.price", whose period metadata is incomplete; ` +
 				`leave it out of the run with --exclude 'hist\.price_log' --exclude 'dbo\.price'`},
 	}
 	for _, test := range tests {

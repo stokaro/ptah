@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectlookup"
@@ -3116,6 +3117,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 0a. Plan the sequences this target does host, before tables: a column
 	// DEFAULT may draw from one, and SQL Server enforces that dependency in
 	// both directions.
+	result = append(result, mssqlindex.Before(diff.FullText)...)
 	result = p.planSequences(result, diff)
 
 	// 0a2. Plan the roles this target does manage, before tables, because a
@@ -3313,6 +3315,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	checks.retarget(result[disabled:])
 
 	// 5.7. Grant privileges once the objects they name exist.
+	result = append(result, mssqlindex.After(diff.FullText)...)
 	result, diff, err = p.planColumnRevokes(result, diff)
 	if err != nil {
 		return nil, err

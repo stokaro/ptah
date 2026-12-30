@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/nullsdistinct"
@@ -651,6 +652,11 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 // for the target -- so each of these owns the "and what follows it" step, which
 // is what the cases above never have to do.
 func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Node, error) {
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+		if node, handled, err := p.readSpecialIndex(target, statementStart); handled {
+			return node, err
+		}
+	}
 	switch target {
 	case "FULLTEXT", "SPATIAL":
 		p.advance()
@@ -1645,7 +1651,9 @@ func (p *Parser) parseCreateFunction(statementStart int) (ast.Node, error) {
 	}
 
 	p.skipWhitespace()
-	if p.target.grammar.Routines.Lambda {
+	// Keep the typed routine grammar available for diagnostics. A lambda
+	// starts with AS directly after the name.
+	if p.target.grammar.Routines.Lambda && p.current.Value != "(" {
 		if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
 			return nil, fmt.Errorf("ClickHouse SQL function %q requires AS (x) -> expression: %w", functionName, err)
 		}
@@ -9633,6 +9641,14 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		return nil, err
 	}
 	p.declareIndex(tableName, indexName)
+	p.skipWhitespace()
+	if indexType == mssqlindex.Columnstore && p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+		index := ast.NewIndex(indexName, tableName)
+		index.Type = indexType
+		index.IfNotExists = ifNotExists
+		p.definitions++
+		return index, nil
+	}
 
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("USING") {

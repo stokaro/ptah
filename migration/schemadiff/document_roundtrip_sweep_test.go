@@ -423,6 +423,70 @@ func TestRoundTrip_TypesSurvive(t *testing.T) {
 	c.Assert(yamlRecordsKind(yaml, coverage.Composite), qt.IsTrue)
 }
 
+// The PostgreSQL fixture cannot carry these dialect-specific declarations.
+type dialectRoundTripRow struct {
+	field   string
+	dialect string
+	hcl     string
+	count   func(*schemamodel.Database) int
+}
+
+func dialectRoundTripRows() []dialectRoundTripRow {
+	const ms = `schema "dbo" {}
+type_alias "email" {
+ schema=schema.dbo
+ type=nvarchar(100)
+}
+fulltext_catalog "search" {}
+table "docs" {
+ schema=schema.dbo
+ column "id" {type=int}
+ column "body" {type=nvarchar(300)}
+ primary_key {columns=[column.id]}
+ fulltext {
+  columns=[column.body]
+  primary_key=true
+  catalog=fulltext_catalog.search
+ }
+}`
+	const ch = `schema "main" {}
+dictionary "names" {
+ schema=schema.main
+ attributes="id UInt64, name String"
+ primary_key="id"
+ source="CLICKHOUSE(TABLE 't')"
+ layout="HASHED()"
+ lifetime="300"
+}`
+	return []dialectRoundTripRow{
+		{"DefinedTypes", platform.SQLServer, ms, func(d *schemamodel.Database) int { return len(d.DefinedTypes) }},
+		{"FullTextCatalogs", platform.SQLServer, ms, func(d *schemamodel.Database) int { return len(d.FullTextCatalogs) }},
+		{"FullTextIndexes", platform.SQLServer, ms, func(d *schemamodel.Database) int { return len(d.FullTextIndexes) }},
+		{"Dictionaries", platform.ClickHouse, ch, func(d *schemamodel.Database) int { return len(d.Dictionaries) }},
+	}
+}
+
+func TestRoundTrip_DialectObjects(t *testing.T) {
+	for _, row := range dialectRoundTripRows() {
+		t.Run(row.field, func(t *testing.T) {
+			c := qt.New(t)
+			path := filepath.Join(t.TempDir(), "schema.hcl")
+			runtime := builtintest.Runtime()
+			opts := schemafile.Options{YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: row.dialect}
+			c.Assert(os.WriteFile(path, []byte(row.hcl), 0o600), qt.IsNil)
+			parsed, err := schemafile.Load(t.Context(), path, opts)
+			c.Assert(err, qt.IsNil)
+			c.Assert(row.count(parsed), qt.Equals, 1)
+			result, err := atlashclrender.RenderInspected(parsed, "", atlashclrender.Options{HCL: runtime.HCL(), Dialect: row.dialect})
+			c.Assert(err, qt.IsNil)
+			c.Assert(os.WriteFile(path, result.Data, 0o600), qt.IsNil)
+			roundTrip, err := schemafile.Load(t.Context(), path, opts)
+			c.Assert(err, qt.IsNil)
+			c.Assert(row.count(roundTrip), qt.Equals, 1)
+		})
+	}
+}
+
 // TestRoundTrip_SweepCoversEveryObjectFamily is the guard that makes the test
 // above a sweep rather than a list someone remembered to extend.
 //
@@ -434,6 +498,9 @@ func TestRoundTrip_SweepCoversEveryObjectFamily(t *testing.T) {
 
 	covered := make([]string, 0, len(roundTripRows()))
 	for _, row := range roundTripRows() {
+		covered = append(covered, row.field)
+	}
+	for _, row := range dialectRoundTripRows() {
 		covered = append(covered, row.field)
 	}
 	covered = append(covered, nonObjectDatabaseFields...)
