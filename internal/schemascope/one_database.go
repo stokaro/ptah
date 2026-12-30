@@ -82,7 +82,7 @@ func (e *OutsideDatabaseError) Error() string {
 // Measured on MySQL 26.10.0 and MariaDB 12.3.3 with lower_case_table_names=1,
 // `CREATE TABLE FA.items` on a connection to fa creates fa.items.
 //
-// On the MySQL family a grant or a revoke on another database, or on an
+// On ClickHouse and the MySQL family a grant or a revoke on another database, or on an
 // object of one, is refused too. A read of one database reads the grants on
 // that database and its objects alone. Without the refusal, a declared
 // `GRANT SELECT ON other.* TO r` is planned again on every run, and a declared
@@ -98,10 +98,7 @@ func RefuseOutsideDatabase(dialect, limit string, names mysqlname.Names, side st
 	if limit == "" || desired == nil {
 		return nil
 	}
-	objects := placedObjects(desired)
-	if !noServerScope {
-		objects = append(objects, placedGrants(desired)...)
-	}
+	objects := append(placedObjects(desired), placedGrants(desired)...)
 	for _, object := range objects {
 		if object.database == "" || names.Same(object.database, limit) {
 			continue
@@ -139,6 +136,9 @@ func placedObjects(desired *schemamodel.Database) []placedObject {
 	}
 	for _, view := range desired.Views {
 		objects = append(objects, placedObject{kind: "view", name: view.Name, database: qualifier(view.Name)})
+	}
+	for _, view := range desired.MaterializedViews {
+		objects = append(objects, placedObject{kind: "materialized view", name: view.Name, database: qualifier(view.Name)})
 	}
 	for _, function := range desired.Functions {
 		objects = append(objects, placedObject{kind: "routine", name: function.Name, database: qualifier(function.Name)})

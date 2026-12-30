@@ -180,6 +180,14 @@ text at the semicolon, so the server refuses both parts. Use a tag of letters,
 digits and underscores on 24.10. ClickHouse 25.8, 26.3, 26.9 and 26.10 refuse a
 tag that holds a hyphen or a character outside ASCII with code 62.
 
+## ClickHouse Cloud storage
+
+When the catalog reports `SharedMergeTree`, a declaration of `MergeTree`
+or `ReplicatedMergeTree` matches that engine. The same rule applies to
+corresponding variants such as `ReplacingMergeTree(ver)`. Ptah compares
+the variant and its arguments, including the version column. Service-managed
+replica coordinates matter only when the declaration specifies them.
+
 ## One database per run
 
 A run reads and writes the one database the URL names, or `default` when it names
@@ -192,6 +200,9 @@ other;`, or puts an object in one, is refused before anything is planned:
 ```text
 error: the document declares database "other", but the target URL is limited to database "app"; name that database in the URL, or leave the database out of the name
 ```
+
+This check includes materialized views, grants and revokes. To manage
+`other.*` or `other.t`, name `other` in the URL.
 
 A `USE` in a schema file selects the database a name of one part after it is
 in, as the server reads it. A `USE` of the database the URL names changes

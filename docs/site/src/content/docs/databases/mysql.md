@@ -719,10 +719,10 @@ SQL:
   nothing and keeps the conservative rule. `PRIMARY` is not asked about in any
   letter case: both engines answer `ERROR 1280` to a key of that name, and it
   is the name of a primary key's index, which no other key may take.
-  Only names Ptah cannot fold are asked about, so a schema whose index names are
-  all ASCII reaches no server and pays nothing. Sixty-four keys is the per-table
-  ceiling on both engines, so a larger set is asked in several statements, each
-  carrying every non-ASCII name so no pairing is missed. A refusal that is not
+  When every name is ASCII, Ptah needs no probe. Otherwise it sends one
+  spelling of each ASCII name and groups names into blocks that fit the
+  64-key limit. Every pair involving a non-ASCII name shares a probe.
+  If a probe finds a collision, smaller probes locate the pair. A refusal other than
   the duplicate-name answer -- a lost connection, or an account without
   `CREATE TEMPORARY TABLES`, which answers `ERROR 1044` -- is reported rather
   than read as an equivalence.

@@ -20,6 +20,10 @@ import (
 // server writes those defaults into the table's metadata when it creates the
 // table from the bare engine, so the engine it reports always names them.
 //
+// A Shared engine in the catalog identifies Cloud storage. Compare the
+// requested MergeTree variant and its arguments, excluding service-managed
+// replica coordinates. The reverse direction still asks to change storage.
+//
 // A declaration that names a path or replica compares by its tokens, so a path
 // that differs from the table's is a change, and so is a bare declaration
 // against a table whose path or replica is not the server's default. Without
@@ -37,6 +41,9 @@ func SameEngine(current *chschema.ObservedTable, declared string) bool {
 		same, undecided := compareStored(storedArguments(current.Engine), storedArguments(declared))
 		return same && undecided == ""
 	}
+	if sameSharedEngine(current.Engine, declared) {
+		return true
+	}
 	defaults := current.ReplicaDefaults
 	if defaults.IsZero() {
 		return false
@@ -51,6 +58,27 @@ func SameEngine(current *chschema.ObservedTable, declared string) bool {
 	}
 	return held.name == want.name && held.path == defaults.Path && held.replica == defaults.Name &&
 		slices.EqualFunc(held.arguments, want.arguments, slices.Equal[[]string])
+}
+
+// Cloud can store a bare or replicated engine as Shared. A declaration with
+// explicit replica coordinates must still match both coordinates exactly.
+func sameSharedEngine(observed, declared string) bool {
+	tokens := expressionTokens(observed)
+	if len(tokens) == 0 || !strings.HasPrefix(tokens[0], "Shared") {
+		return false
+	}
+	held, ok := replicatedVariant(tokens, "Shared")
+	if !ok {
+		return false
+	}
+	want, ok := replicatedVariant(expressionTokens(declared), "Replicated")
+	if !ok || held.name != want.name {
+		return false
+	}
+	if want.located && (!held.located || held.path != want.path || held.replica != want.replica) {
+		return false
+	}
+	return slices.EqualFunc(held.arguments, want.arguments, slices.Equal[[]string])
 }
 
 // engineTokens returns the tokens of an engine without the quotes of its name
@@ -185,10 +213,17 @@ type replicatedEngine struct {
 // configuration. The server refuses every other list.
 func parseReplicated(engine string) (replicatedEngine, bool) {
 	tokens := expressionTokens(engine)
-	if len(tokens) == 0 || !strings.HasPrefix(tokens[0], "Replicated") || !strings.HasSuffix(tokens[0], "MergeTree") {
+	if len(tokens) == 0 || !strings.HasPrefix(tokens[0], "Replicated") {
 		return replicatedEngine{}, false
 	}
-	result := replicatedEngine{name: tokens[0]}
+	return replicatedVariant(tokens, "Replicated")
+}
+
+func replicatedVariant(tokens []string, prefix string) (replicatedEngine, bool) {
+	if len(tokens) == 0 || !strings.HasSuffix(tokens[0], "MergeTree") {
+		return replicatedEngine{}, false
+	}
+	result := replicatedEngine{name: "Replicated" + strings.TrimPrefix(tokens[0], prefix)}
 	var arguments [][]string
 	switch {
 	case len(tokens) == 1:

@@ -216,6 +216,9 @@ func TestRefuseOutsideDatabase_ClickHouse(t *testing.T) {
 			desired: schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "other"}}},
 			wantErr: `the document declares database "other", but the target URL is limited to database "app"; ` + remedy,
 		},
+		{name: "materialized view", desired: schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "other.mv"}}}, wantErr: `materialized view "other.mv" is in database "other", but the target URL is limited to database "app"; ` + remedy},
+		{name: "grant on", desired: schemamodel.Database{Grants: []schemamodel.Grant{{OnTable: "other.t"}}}, wantErr: `grant on "other.t" is in database "other", but the target URL is limited to database "app"; ` + remedy},
+		{name: "revoke on", desired: schemamodel.Database{RevokedGrants: []schemamodel.Grant{{OnSchema: "other"}}}, wantErr: `revoke on "other.\*" is in database "other", but the target URL is limited to database "app"; ` + remedy},
 		{
 			name:    "a table",
 			desired: schemamodel.Database{Tables: []schemamodel.Table{{Name: "u", Schema: "other"}}},
