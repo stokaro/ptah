@@ -259,7 +259,7 @@ func (p *Planner) keyRemovalsBeforeForeignKeys(diff *difftypes.SchemaDiff, seman
 		})
 		referenced := slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 			return strings.EqualFold(add.Type, "FOREIGN KEY") && objectlookup.Same(add.ForeignTable, info.TableName, semantics) &&
-				sameColumnKeys(add.ForeignColumns, info.Columns, semantics)
+				constraintscope.ReferencesColumns(info.Columns, add.ForeignColumns, semantics)
 		})
 		if referenced && !renamed {
 			removals = append(removals, info)
@@ -278,20 +278,6 @@ func appendNewRemovals(removals, more []difftypes.ConstraintRemovalInfo) []difft
 		}
 	}
 	return removals
-}
-
-// sameColumnKeys reports whether two column lists name the same columns, in
-// any order, under semantics.
-func sameColumnKeys(left, right []string, semantics identifier.Semantics) bool {
-	keys := func(columns []string) []string {
-		out := make([]string, 0, len(columns))
-		for _, column := range columns {
-			out = append(out, semantics.ColumnIdentityKey(column))
-		}
-		slices.Sort(out)
-		return out
-	}
-	return len(left) == len(right) && slices.Equal(keys(left), keys(right))
 }
 
 // primaryKeyRemovalsBeforeAdditions answers the removals of a table's primary

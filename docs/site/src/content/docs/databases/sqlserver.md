@@ -735,7 +735,8 @@ from the database. `--schemas dbo,app` reads both.
 
 A selection runs after the names are paired. `--schemas`, `--include` and
 `--exclude`, in both binaries (`--schema` in `ptah-compat`), select a schema
-by the spelling the database holds. Under a case-insensitive collation,
+by the spelling the database holds. An inline `REFERENCES` clause keeps its constraint name. Under a
+case-insensitive collation,
 `--schemas sales` selects the database's `Sales` and the file's `sales`, so
 the plan keeps both sides of the schema. Under a case-sensitive collation
 the two are two schemas.
@@ -1113,6 +1114,9 @@ the schema drops, or points at the new key, goes before the old key, because SQL
 Server refuses to drop a key that a foreign key references with error 3725. One the
 schema points at the new key comes back after the new key. The rollback runs the
 same steps the other way.
+
+Under a case-insensitive collation, `REFERENCES p (A)` and `REFERENCES
+p (a)` depend on the same key. This also applies when comparing schema files.
 
 A foreign key that the schema keeps unchanged over the old columns goes before the
 old key too, and comes back unchanged after the new keys, so the schema gives those
