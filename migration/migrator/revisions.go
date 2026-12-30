@@ -1173,7 +1173,9 @@ func atlasRetiredVersionNumberExpressionFor(dialect string) string {
 // migration SQL.
 func (m *Migrator) validateAtlasRevisionIdentityCollation(ctx context.Context) error {
 	mappings := m.atlasRevisionVersionMappings()
-	if len(mappings) == 0 {
+	// Clearing a history from an empty Atlas directory still needs the
+	// recorded text identities. None has a corresponding file in that case.
+	if len(mappings) == 0 && !m.setsInTextOrder() {
 		return nil
 	}
 	identities := make(map[string]struct{}, len(mappings))
@@ -3158,6 +3160,9 @@ func (m *Migrator) baselineLocked(ctx context.Context, opts BaselineOptions) err
 	if err != nil {
 		return err
 	}
+	if store != nil || !m.revisionsMutate() {
+		m.logBaseline(ctx, migrations)
+	}
 	m.reportBaselineSkippedChecks(migrations)
 	return nil
 }
@@ -3271,7 +3276,14 @@ func (m *Migrator) baselineMigrations(ctx context.Context, migrations []*Migrati
 }
 
 func (m *Migrator) baselineMigrationsNoTransaction(ctx context.Context, migrations []*Migration) error {
-	return m.writeBaselineMigrations(ctx, m.conn, migrations)
+	for _, migration := range migrations {
+		single := []*Migration{migration}
+		if err := m.writeBaselineMigrations(ctx, m.conn, single); err != nil {
+			return err
+		}
+		m.logBaseline(ctx, single)
+	}
+	return nil
 }
 
 func (m *Migrator) writeBaselineMigrations(ctx context.Context, conn *dbschema.DatabaseConnection, migrations []*Migration) error {
@@ -3374,6 +3386,9 @@ func (m *Migrator) SetRevision(ctx context.Context, version int64) (AtlasRevisio
 	err := m.withMigrationLock(ctx, operation, func(ctx context.Context) error {
 		var err error
 		result, err = m.setRevisionLocked(ctx, version)
+		if err == nil {
+			m.logRevisionSet(ctx, result)
+		}
 		return err
 	})
 	if err == nil && result.CurrentVersion != 0 {
@@ -4097,10 +4112,12 @@ func (m *Migrator) repairMigrationLocked(ctx context.Context, opts RepairMigrati
 	if err != nil {
 		return err
 	}
-	if direction == MigrationDirectionDown {
-		return m.repairRolledBackMigration(ctx, migration, revision, opts, own)
-	}
-	return m.repairUpMigration(ctx, migration, revision, opts, own)
+	return m.logRepair(ctx, migration, revision, opts, func() error {
+		if direction == MigrationDirectionDown {
+			return m.repairRolledBackMigration(ctx, migration, revision, opts, own)
+		}
+		return m.repairUpMigration(ctx, migration, revision, opts, own)
+	})
 }
 
 func repairMigrationDirection(revision *MigrationRevision) MigrationDirection {
@@ -4773,4 +4790,39 @@ func (m *Migrator) migrationRevisionVersionArg(migration *Migration) any {
 		return migration.RevisionVersion()
 	}
 	return migration.Version
+}
+
+// SetRevisionIfRecorded moves the history boundary only if at least one
+// revision exists. The history check and update share the migration lock.
+// The boolean reports whether the history contained any revision.
+func (m *Migrator) SetRevisionIfRecorded(ctx context.Context, version int64) (AtlasRevisionSetResult, bool, error) {
+	var result AtlasRevisionSetResult
+	var recorded bool
+	err := m.withMigrationLock(ctx, "set Atlas revision", func(ctx context.Context) error {
+		if err := m.Initialize(ctx); err != nil {
+			return err
+		}
+		revisions, err := m.GetRevisions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, revision := range revisions {
+			if !m.revisionTableFormat.isAtlas() || !m.isAtlasMetadataRevisionVersion(revision.RevisionVersion()) {
+				recorded = true
+				break
+			}
+		}
+		if !recorded {
+			return nil
+		}
+		result, err = m.setRevisionLocked(ctx, version)
+		if err == nil {
+			m.logRevisionSet(ctx, result)
+		}
+		return err
+	})
+	if err == nil && result.CurrentVersion != 0 {
+		result.CurrentRevisionVersion = m.VersionLabel(result.CurrentVersion)
+	}
+	return result, recorded, err
 }

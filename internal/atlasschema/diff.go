@@ -1012,7 +1012,8 @@ func diffResolvedStates(
 	unmodelednote.Report(ctx, opts.Diagnostics, "--to", toSide.database)
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
-	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
+	reportSkipped(opts.Diagnostics, compared.SkippedFeatures)
+	ReportUnmanaged(opts.Diagnostics, compared)
 	invalidindex.ReportReplaced(opts.Diagnostics, compared.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
@@ -1024,7 +1025,7 @@ func diffResolvedStates(
 		return comparedDiff{}, err
 	}
 	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
-	drops, policyErr := concurrency.Resolve(diff, to, fromSide.database, dialect)
+	drops, policyErr := concurrency.ResolveForTarget(diff, to, fromSide.database, dialect, capabilities)
 	if policyErr != nil {
 		return comparedDiff{}, policyErr
 	}

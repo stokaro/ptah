@@ -93,9 +93,9 @@ diff policy values. Registry-bound planning (--push, --pending, --repo) and
 --lock-timeout remain unimplemented.
 --format renders the plan through a Go template instead of printing the plan
 document, and selects the output rather than adding to it: a plan asked to be
-saved is still saved. The payload is Ptah's own -- Atlas publishes help text
-for this flag and no shape a template could be written against -- and it is
-documented under Reference / Atlas compatibility.
+saved is still saved. JSON exposes the plan under File for Atlas clients and
+keeps the severity and reason of each statement under Changes.
+
 --directive writes a migration directive into the plan file, in the leading
 comment block its readers honor. Two keys are accepted, and both do something:
 ` + "`atlas:txmode none`" + ` and ` + "`atlas:txmode file`" + ` select how
@@ -512,11 +512,14 @@ func validateAtlasSchemaPlanOptions(cmd *cobra.Command, opts atlasSchemaPlanOpti
 	// Same rule for the output template, and the same reason. An empty value
 	// is refused rather than treated as absent, matching `schema apply`: the
 	// operator asked for a rendering and named none.
+	return validatePlanTemplate(cmd, opts.format)
+}
+func validatePlanTemplate(cmd *cobra.Command, format string) error {
 	if cmd.Flags().Changed("format") {
-		if strings.TrimSpace(opts.format) == "" {
+		if strings.TrimSpace(format) == "" {
 			return fmt.Errorf("--format must not be empty")
 		}
-		if err := atlasreport.ValidateSchemaPlanTemplate(opts.format); err != nil {
+		if err := atlasreport.ValidateSchemaPlanTemplate(format); err != nil {
 			return err
 		}
 	}
@@ -564,11 +567,7 @@ func rejectUnimplementedAtlasSchemaPlanFlags(
 		{"repo", "schema repositories require a hosted registry; Ptah plans are local files"},
 		{"lock-timeout", "Ptah does not implement database lock waiting yet"},
 	}
-	if !atlasPlanWriters[verb] {
-		// `validate` and `lint` register --format because Atlas registers it
-		// there, and they report on a plan rather than producing one. Their
-		// payloads are a separate question from this one, and the refusal says
-		// which -- an answer rather than a "not yet" (stokaro/ptah#1700).
+	if !atlasPlanWriters[verb] && verb != atlasSchemaPlanLintVerb {
 		rejections = append(rejections, struct {
 			flag   string
 			reason string
@@ -589,13 +588,7 @@ func rejectUnimplementedAtlasSchemaPlanFlags(
 	return nil
 }
 
-// atlasPlanWriters is the set of plan verbs whose
-// --format renders something.
-//
-// It is the two that produce a plan document. `validate` and `lint` consume
-// one and report a verdict on it, which is a different payload with a
-// different shape, and shipping a plan-shaped document from a verb that
-// reports a verdict would be worse than refusing the flag.
+// atlasPlanWriters identifies commands that build a plan from a transition.
 var atlasPlanWriters = map[string]bool{
 	atlasSchemaPlanVerb:    true,
 	atlasSchemaPlanNewVerb: true,
@@ -617,6 +610,9 @@ func resolveAtlasSchemaPlanDirectives(cmd *cobra.Command) ([]atlasschema.PlanDir
 // renderAtlasSchemaPlanFormat renders the plan through the operator's
 // --format template.
 func renderAtlasSchemaPlanFormat(format string, plan atlasschema.PlanFile) (string, error) {
+	return renderAtlasPlanReport(format, plan, nil)
+}
+func renderAtlasPlanReport(format string, plan atlasschema.PlanFile, lint any) (string, error) {
 	if plan.HasInputReferences() {
 		return "", fmt.Errorf("the Atlas SQL report format cannot represent approved execution inputs")
 	}
@@ -635,6 +631,7 @@ func renderAtlasSchemaPlanFormat(format string, plan atlasschema.PlanFile) (stri
 	}
 	var out strings.Builder
 	err := atlasreport.WriteSchemaPlan(&out, format, atlasreport.NewSchemaPlan(atlasreport.SchemaPlanOptions{
+		Lint:          lint,
 		Name:          plan.Name,
 		Dialect:       plan.Dialect,
 		From:          plan.FromFingerprint,

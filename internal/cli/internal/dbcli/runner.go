@@ -3,11 +3,11 @@ package dbcli
 import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"ptah.run/core/lintext"
-	"ptah.run/migration/migrator"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/core/lintext"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/migration/migrator"
 )
 
 // RegisterRunnerFlag registers --runner, the tool the migration directory is

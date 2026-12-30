@@ -84,5 +84,5 @@ func TestCompatBidirectionalPlannerForFormat_ExplicitUnavailableForwardStillRefu
 
 	c.Assert(plan, qt.DeepEquals, atlasmigrate.BidirectionalPlan{})
 	c.Assert(err, qt.ErrorMatches,
-		`CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "cockroachdb": target capability create_index_concurrently is unavailable`)
+		`CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "cockroachdb": target capability create_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index`)
 }

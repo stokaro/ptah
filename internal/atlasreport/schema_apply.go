@@ -30,8 +30,7 @@ type SchemaApply struct {
 	// Changes holds the plan: Pending before it runs, on `--dry-run`, and
 	// Applied once it has.
 	Changes SchemaApplyChanges
-	// Error is the community binary's member for a failed run. A run that
-	// fails here reports on stderr, so it is empty whenever a template renders.
+	// Error describes a refusal, execution error, or failed verification.
 	Error string `json:"Error,omitempty"`
 
 	// dialect is the dialect the statements were planned for, which the `sql`
@@ -51,8 +50,7 @@ type Env = atlasEnv
 type SchemaApplyChanges struct {
 	Applied []SchemaApplyChange
 	Pending []SchemaApplyChange
-	// Error is the community binary's member for the statement a run failed
-	// on. It is nil whenever a template renders, and prints as `<nil>` there.
+	// Error includes the failing statement when its position is known.
 	Error error
 }
 
@@ -64,9 +62,11 @@ func (c SchemaApplyChanges) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Applied []string `json:"Applied,omitempty"`
 		Pending []string `json:"Pending,omitempty"`
+		Error   error    `json:"Error,omitempty"`
 	}{
 		Applied: changeStatements(c.Applied),
 		Pending: changeStatements(c.Pending),
+		Error:   c.Error,
 	})
 }
 
@@ -184,4 +184,26 @@ func schemaApplySQL(result SchemaApply, indent ...string) (string, error) {
 		return sql, nil
 	}
 	return schemaIndentSQL(result.dialect, sql, indent[0]), nil
+}
+
+// SchemaApplyError describes a failed statement in an Atlas apply report.
+type SchemaApplyError struct {
+	Stmt string `json:"Stmt,omitempty"`
+	Text string
+}
+
+// Error returns the explanation shown by a template printing .Changes.Error.
+func (e SchemaApplyError) Error() string { return e.Text }
+
+// Failed records a confirmed applied prefix and an optional one-based failure
+// position. A rollback leaves all statements pending, including earlier ones.
+func (s SchemaApply) Failed(applied, failed int, err error) SchemaApply {
+	changes := s.Changes.Applied
+	failure := SchemaApplyError{Text: err.Error()}
+	if failed > 0 && failed <= len(changes) {
+		failure.Stmt = changes[failed-1].Cmd
+	}
+	s.Error = failure.Text
+	s.Changes = SchemaApplyChanges{Applied: changes[:applied], Pending: changes[applied:], Error: failure}
+	return s
 }

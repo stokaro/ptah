@@ -937,7 +937,7 @@ func (c *applyComputation) planStatements(
 	// them, as a generated migration does. Every review before this one
 	// decided on diff.
 	concurrency := concurrentindex.Policy{Create: opts.Policy.ConcurrentIndexCreate, Drop: opts.Policy.ConcurrentIndexDrop}
-	drops, policyErr := concurrency.Resolve(diff, desired, current, info.Dialect)
+	drops, policyErr := concurrency.ResolveForTarget(diff, desired, current, info.Dialect, info.Capabilities)
 	if policyErr != nil {
 		return policyErr
 	}
@@ -1042,12 +1042,7 @@ func reviewApplyDiff(
 		ReportOmitted(opts.Diagnostics, omitted)
 		reportSkipped(opts.Diagnostics, diff.SkippedFeatures)
 	}
-	// An owner privilege or a membership the desired state does not manage is
-	// never a change, with or without one, so its line is written either way.
-	ReportUnmanagedOwnerPrivileges(opts.Diagnostics, diff.UnmanagedOwnerPrivileges)
-	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
-	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
-	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	ReportUnmanaged(opts.Diagnostics, diff)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
@@ -2388,4 +2383,13 @@ func (c applyComputation) executionTexts() []string {
 		return nil
 	}
 	return slices.Insert(slices.Clone(c.texts), c.dataIndex(), make([]string, len(c.dataStatements))...)
+}
+
+// ReportUnmanaged names every retained object or privilege for which the
+// comparison intentionally produces no change.
+func ReportUnmanaged(out io.Writer, diff *difftypes.SchemaDiff) {
+	ReportUnmanagedOwnerPrivileges(out, diff.UnmanagedOwnerPrivileges)
+	ReportUnmanagedRoleMemberships(out, diff.UnmanagedRoleMemberships)
+	ReportUnmanagedDenies(out, diff.UnmanagedDenies)
+	ReportUnmanagedFeatures(out, diff.UnmanagedFeatures)
 }

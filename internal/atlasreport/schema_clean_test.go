@@ -36,7 +36,7 @@ func TestSchemaCleanFormatRendersJSONWithRedactedURL(t *testing.T) {
 	c.Assert(gotURL["RawQuery"], qt.Equals, "password=xxxxx&token=xxxxx")
 	c.Assert(gotURL["Schema"], qt.Equals, "main")
 	c.Assert(got["DryRun"], qt.IsTrue)
-	c.Assert(got["Applied"], qt.IsFalse)
+	c.Assert(got["Applied"], qt.IsNil)
 	c.Assert(got["Changes"].([]any)[0].(map[string]any)["Cmd"], qt.Equals, `DROP TABLE IF EXISTS "users"`)
 }
 
@@ -139,4 +139,22 @@ func TestSchemaCleanFormatRejectsExecutionErrors(t *testing.T) {
 	err := atlasreport.ValidateSchemaCleanTemplate("{{ .DoesNotExist }}")
 
 	c.Assert(err, qt.ErrorMatches, `execute --format template: .*`)
+}
+
+func TestSchemaCleanClientReadsAppliedFile(t *testing.T) {
+	c := qt.New(t)
+	report := atlasreport.NewSchemaClean(atlasreport.SchemaCleanOptions{
+		Driver: "sqlite", Applied: true,
+		Plan: schemaclean.Plan{Changes: []schemaclean.Change{{Type: "table", Name: "users", Cmd: "DROP TABLE users"}}},
+	})
+	var out bytes.Buffer
+	c.Assert(atlasreport.WriteSchemaClean(&out, "{{ json . }}", report), qt.IsNil)
+	var client struct {
+		Driver  string
+		Applied *struct{ Applied []string }
+	}
+	c.Assert(json.Unmarshal(out.Bytes(), &client), qt.IsNil)
+	c.Assert(client.Driver, qt.Equals, "sqlite")
+	c.Assert(client.Applied, qt.IsNotNil)
+	c.Assert(client.Applied.Applied, qt.DeepEquals, []string{"DROP TABLE users"})
 }

@@ -1585,9 +1585,12 @@ the run was written. A failed write rolls the generation back immediately.
 
 If the process exits between publishing the SQL files and publishing
 `atlas.sum`, the durable publication journal remains next to the migration
-directory; the next lock holder compares the checksum commit marker and either
-finalizes the committed batch or removes only the hard-linked files owned by
-the interrupted batch.
+directory. The next `migrate diff` recovers the batch under the directory
+lock before checking the checksum. Recovery keeps a batch that the current
+`atlas.sum` covers, including a batch hashed and extended by a later command.
+If only part of the batch appears in the checksum, recovery stops without
+deleting the files. If none appears, it removes only files the interrupted
+batch owns.
 
 ```bash
 ptah-compat migrate diff add_users \
@@ -3198,6 +3201,11 @@ default. With `PTAH_ATLAS_REPEATABLE_MIGRATIONS=1`, a target that would
 record the file as version `R` is refused. A lower target removes any
 existing `R` row. A version no file holds, `0` included, is refused as the pinned binary refuses
 it, with `migration with version "0" not found`.
+
+If revisions exist, omit the version to sync to the last file. With an
+empty directory, omitting the version clears the recorded revisions. A
+database without revisions needs an explicit version. Ptah verifies
+`atlas.sum` before reading the history in either case.
 
 In an Atlas-format directory both binaries order the versions as text, byte for
 byte, so "through the target" and "above the target" follow that order. With

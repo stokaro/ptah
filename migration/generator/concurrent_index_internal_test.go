@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/migration/planner"
 )
 
 func TestPlanGeneratedMigrationSpecs_ConcurrentIndexForPopulatedPostgresTable(t *testing.T) {
@@ -484,5 +485,70 @@ func postgresInfo(caps capability.Capabilities) catalog.ServerInfo {
 	return catalog.ServerInfo{
 		Dialect:      platform.Postgres,
 		Capabilities: caps,
+	}
+}
+
+func TestConcurrentIndexDisabledOverridesHeuristicAndDeclaration(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		declared bool
+	}{
+		{"populated", false}, {"explicit declaration", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := indexOnlyGeneratedSchema()
+			desired.Indexes[0].Concurrently = test.declared
+			current := &catalog.Database{Tables: []catalog.Table{{Name: "users", Type: "BASE TABLE", EstimatedRows: 10}}}
+			info := postgresInfo(capability.Postgres16())
+			policy := DiffPolicy{ConcurrentIndexCreateDisabled: true}
+			preview, err := policy.PreviewOptions(indexOnlyDiff(), desired, current, info)
+			c.Assert(err, qt.IsNil)
+			c.Assert(preview.ConcurrentIndexRefs, qt.HasLen, 0)
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), must.Must(builtin.New()), indexOnlyDiff(), desired, current, info, 100, "add_user_email_index", policy, atlasmigrate.Qualifier{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(specs, qt.HasLen, 1)
+			c.Assert(specs[0].NoTransaction, qt.IsFalse)
+			c.Assert(specs[0].UpSQL, qt.Contains, `CREATE INDEX "idx_users_email"`)
+			c.Assert(specs[0].UpSQL, qt.Contains, "+ptah lock_timeout")
+		})
+	}
+}
+
+func TestPreviewMatchesGeneratedIndexAndOnlineAlterPolicies(t *testing.T) {
+	mysql := catalog.ServerInfo{Dialect: "mysql", Capabilities: capability.MySQL84()}
+	pg := postgresInfo(capability.Postgres16())
+	addColumn := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{
+			TableName: "users", ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "nickname", Type: "VARCHAR(64)", Nullable: true}},
+		}},
+		DeclaredTables: []schemamodel.Table{{StructName: "User", Name: "users"}},
+	}
+	for _, test := range []struct {
+		name    string
+		diff    *difftypes.SchemaDiff
+		current *catalog.Database
+		info    catalog.ServerInfo
+		policy  DiffPolicy
+		want    string
+	}{
+		{"create", indexOnlyDiff(), &catalog.Database{Tables: []catalog.Table{{Name: "users", Type: "BASE TABLE"}}}, pg, DiffPolicy{ConcurrentIndex: true}, "CREATE INDEX CONCURRENTLY"},
+		{"drop", indexRemovalOnlyDiff(), indexRemovalDBSchema(), pg, DiffPolicy{ConcurrentIndexDrop: true}, "DROP INDEX CONCURRENTLY"},
+		{"online", addColumn, indexRemovalDBSchema(), mysql, DiffPolicy{OnlineAlter: true}, "ALGORITHM=INPLACE, LOCK=NONE"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			desired := indexOnlyGeneratedSchema()
+			options, err := test.policy.PreviewOptions(test.diff, desired, test.current, test.info)
+			c.Assert(err, qt.IsNil)
+			sql, err := planner.GenerateSchemaDiffSQLWithOptions(t.Context(), runtime, test.diff, test.info.Dialect, options)
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, test.want)
+			specs, _, err := planGeneratedMigrationSpecs(t.Context(), runtime, test.diff, desired, test.current, test.info, 100, "modify_users", test.policy, atlasmigrate.Qualifier{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(specs, qt.HasLen, 1)
+			c.Assert(specs[0].UpSQL, qt.Contains, strings.TrimSpace(sql))
+		})
 	}
 }

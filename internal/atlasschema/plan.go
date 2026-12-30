@@ -1029,9 +1029,7 @@ func failEditedStatementClosed(statement *PlanStatement) {
 }
 
 // planStatementKey identifies a statement across an edit round trip, ignoring
-// comments and whitespace. That is what lets a directive header spliced in
-// front of the first statement resolve to the statement it decorates, so
-// [PlanFile.WithDirectiveHeader] needs no rule of its own.
+// comments and whitespace.
 func planStatementKey(statement, dialect string) string {
 	body := sqlutil.StripCommentsForDialect(statement, dialect)
 	return strings.Join(strings.Fields(strings.TrimSuffix(strings.TrimSpace(body), ";")), " ")
@@ -1059,31 +1057,30 @@ func (p PlanFile) SQL() string {
 func (p PlanFile) NamedSQL() string {
 	named := make([]string, 0, len(p.Statements))
 	for _, statement := range p.Statements {
-		named = append(named, atlasreport.NameStatement(statement.Change, statement.SQL, statement.ExplainingLines))
+		named = append(named, statement.namedSQL(statement.SQL))
 	}
 	return annotatedSQL(p.Dialect, named, p.Annotations)
 }
 
-// WithDirectiveHeader returns a copy of the plan whose first statement carries
-// the directive header, with the statement list and safety classification
-// re-derived from the combined text.
-//
-// Re-deriving rather than splicing is what keeps the plan self-consistent: the
-// statements a caller reads are the ones the writer emits, so the file cannot
-// say one thing and the report another. The runtime's owners judge the
-// re-derived statements; an error judging them returns no plan.
-func (p PlanFile) WithDirectiveHeader(ctx context.Context, runtime safety.Runtime, directives []PlanDirective) (PlanFile, error) {
+// WithDirectiveHeader attaches the validated header to the first SQL unit.
+// A directive adds no statement. Keep native units, assessments, transaction
+// requirements and display comments in their original positions.
+func (p PlanFile) WithDirectiveHeader(_ context.Context, _ safety.Runtime, directives []PlanDirective) (PlanFile, error) {
 	header := PlanDirectiveHeader(directives)
 	if header == "" {
 		return p, nil
 	}
-	annotations := slices.Clone(p.Annotations)
-	updated, err := p.WithStatementsFromSQL(ctx, runtime, header+FormatMigrationSQL(p.Dialect, p.StatementSQL()))
-	if err != nil {
-		return PlanFile{}, err
+	for i, unit := range p.Statements {
+		if unit.Native == nil && strings.TrimSpace(unit.SQL) != "" {
+			p.Statements = slices.Clone(p.Statements)
+			p.Statements[i].SQL = header + unit.SQL
+			if p.HCLMigration != "" {
+				p.HCLMigration = header + p.HCLMigration
+			}
+			return p, nil
+		}
 	}
-	updated.Annotations = annotations
-	return updated, nil
+	return PlanFile{}, errors.New("schema plan --directive requires an SQL statement to carry the header")
 }
 
 // StatementSQL returns the ordered plan statement SQL texts, one per
@@ -1747,4 +1744,16 @@ func reportPlanDevURLProvisionsNothing(diagnostics io.Writer, devURL string) {
 		"Warning: --dev-url names a container, and schema plan starts none: a saved plan reads "+
 			"local schema files, so it has nothing to replay on a dev database. The URL is still "+
 			"read for its schema and checked against the target's dialect.")
+}
+
+// namedSQL keeps the directive block separate from the change name on
+// both the printed plan and the SQL embedded in an Atlas plan file.
+func (s PlanStatement) namedSQL(sql string) string {
+	header := ""
+	if strings.HasPrefix(sql, PlanDirectiveComment+planDirectiveNamespace) {
+		if prefix, body, ok := strings.Cut(sql, "\n\n"); ok {
+			header, sql = prefix+"\n\n", body
+		}
+	}
+	return header + atlasreport.NameStatement(s.Change, sql, s.ExplainingLines)
 }

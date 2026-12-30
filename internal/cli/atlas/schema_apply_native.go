@@ -57,7 +57,15 @@ func applyAtlasNativeSchemaPlan(cmd *cobra.Command, opts atlasSchemaApplyOptions
 	return "Schema apply completed successfully.", nil
 }
 
-func applyAtlasNativePlanFile(cmd *cobra.Command, opts atlasSchemaApplyOptions, conn *dbschema.DatabaseConnection, plan atlasschema.PlanFile, mode migrator.MigrationTxMode, desired *schemamodel.Database) (string, error) {
+func applyAtlasNativePlanFile(
+	cmd *cobra.Command,
+	opts atlasSchemaApplyOptions,
+	conn *dbschema.DatabaseConnection,
+	plan atlasschema.PlanFile,
+	mode migrator.MigrationTxMode,
+	desired *schemamodel.Database,
+	policy atlasschema.DiffPolicy,
+) (string, error) {
 	if err := validateAtlasNativeApplyOptions(opts, plan.UnitReports()); err != nil {
 		return "", err
 	}
@@ -85,7 +93,7 @@ func applyAtlasNativePlanFile(cmd *cobra.Command, opts atlasSchemaApplyOptions, 
 		return "", fmt.Errorf("apply schema changes: %w", err)
 	}
 	if desired != nil {
-		if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime); err != nil {
+		if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy); err != nil {
 			return "", err
 		}
 	}

@@ -296,26 +296,10 @@ func renderInspectSchema(
 	if err != nil {
 		return InspectResult{}, err
 	}
-	schema, excludeReport, err := scopeInspectSchema(ctx, schema, info, opts)
-	// Inspection is read-only and its documented answer for an empty selection
-	// is an empty rendering, so it keeps exit 0 and reports the empty selection
-	// on the diagnostics stream instead of failing.
-	if emptySelection(err) {
-		reportEmptySelection(opts.Diagnostics, err)
-		err = nil
-	}
+	schema, err = SelectInspectSchema(ctx, schema, info, opts)
 	if err != nil {
 		return InspectResult{}, err
 	}
-	// Inspection looks at exactly one state, so its own report is already the
-	// across-states answer.
-	reportUnmatchedExclude(opts.Diagnostics, opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(excludeReport)), opts.ExcludeSources, atlasfilter.StoredSpellings(excludeReport))
-	// Reported from the SCOPED schema, which is the document the operator
-	// receives. Emitting it before the projection let the note describe a
-	// rendering that selection had already changed -- `--include users` can
-	// leave a document with no virtual table in it at all, and the note still
-	// said the description reports the module's tables as ordinary ones. See
-	// stokaro/ptah#1028.
 	sqlitevirtual.ReportUnclassified(opts.Diagnostics, schema)
 	// A view the read holds no definition of is in no rendered document; from
 	// the scoped schema, so a view a selector left out is not named. Inspection
@@ -636,4 +620,19 @@ func warnUnwrittenFiles(plan []fileplan.File, diagnostics io.Writer) {
 	for _, warning := range warnings {
 		fmt.Fprintf(diagnostics, "warning: %s\n", warning)
 	}
+}
+
+// SelectInspectSchema projects the catalog onto the resources selected for
+// inspection. Metrics need the same projection, including unmatched patterns.
+func SelectInspectSchema(ctx context.Context, schema *catalog.Database, info catalog.ServerInfo, opts InspectOptions) (*catalog.Database, error) {
+	schema, excludeReport, err := scopeInspectSchema(ctx, schema, info, opts)
+	if emptySelection(err) {
+		reportEmptySelection(opts.Diagnostics, err)
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	reportUnmatchedExclude(opts.Diagnostics, opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(excludeReport)), opts.ExcludeSources, atlasfilter.StoredSpellings(excludeReport))
+	return schema, nil
 }

@@ -456,7 +456,7 @@ is genuinely absent and the difference column names the issue that owns it.
 | `atlas://` vendor protocol | 🔷 | ❌ | ✅ | The reference resolves beneath an env's OCI or object-storage repo URL, or the namespace PTAH_ATLAS_REGISTRY names. |
 | `migrate push` and `schema push` | ✅ | ❌ | ✅ | The compatibility verbs publish and mirror migration directories and desired schemas through the selected env's OCI or object-storage repository. Strict CE mode refuses both verbs. |
 | `schema plan --edit` and `--name-format` | ✅ | ❌ | ✅ | `--edit` preserves comments and re-derives dialect-aware severity; `--name-format` uses Atlas-shaped Base64 .FromHash/.ToHash values. |
-| `schema plan --format` and `--directive` | 🔷 | ❌ | ✅ | Both are implemented under Ptah's own payload and directive vocabulary. Atlas gates the verb behind its hosted registry, so its field names and directive set are not obtainable. |
+| `schema plan --format` and `--directive` | 🔷 | ❌ | ✅ | JSON follows `atlasexec.SchemaPlan` and includes Ptah's per-statement assessments. Ptah accepts `atlas:txmode` and `atlas:nolint` directives. |
 | `schema plan --push`, `--pending`, `--repo` | 🔷 | ❌ | ✅ | All three name a repository in the hosted registry and fail loudly. Ptah's plan workflow saves and reads local plan files instead, so the function is here and the service is not. |
 | `schema plan --skip-lint` | ✅ | ❌ | ✅ | Accepted, and does nothing: `schema plan` runs no lint step, so there is nothing to skip. A Pro pipeline passing it keeps working; no check is loosened. |
 | `schema plan lint` | ✅ | ❌ | ✅ | Implemented: the plan is verified against the transition, then Ptah's lint rules report on its SQL. Findings do not change the exit code; an opt-in variable makes an error-severity finding exit 1. |

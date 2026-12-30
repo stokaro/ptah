@@ -247,17 +247,14 @@ func TestSchemaValidateResolvesAnEnvReferenceSource_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 }
 
-// TestSchemaValidateResolvesAnEnvReferenceSource_FailurePath reports the
-// problem of the file the env names, and refuses an env whose src names two
-// files, since each --schema-file value forwards one.
+// An invalid file still fails validation when the env also supplies a valid one.
 func TestSchemaValidateResolvesAnEnvReferenceSource_FailurePath(t *testing.T) {
 	tests := []struct {
 		env  string
 		want string
 	}{
 		{env: "bad", want: `(?s).*references unknown table "nosuch".*`},
-		{env: "two", want: `(?s).*"env://src" names 2 desired-state sources of kind local schema file, ` +
-			`and this flag forwards one schema file; name the schema file itself, or repeat --schema-file once for each.*`},
+		{env: "two", want: `(?s).*references unknown table "nosuch".*`},
 	}
 	for _, test := range tests {
 		t.Run(test.env, func(t *testing.T) {

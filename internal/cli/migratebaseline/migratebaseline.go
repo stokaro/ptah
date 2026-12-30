@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"ptah.run/config/projectconfig"
 	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"ptah.run/config"
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"

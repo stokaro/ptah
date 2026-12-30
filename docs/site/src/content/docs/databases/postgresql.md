@@ -2729,8 +2729,8 @@ which statement fails. On MySQL and ClickHouse, which commit each statement as i
 runs, it decides what a failed plan leaves behind.
 
 Deleting `member_of` from a role therefore revokes nothing. To take away the
-last membership of a role, keep the key and leave the list empty. `schema apply`
-and `schema compare` write one line for each membership they keep this way, a
+last membership of a role, keep the key and leave the list empty. `schema apply`,
+`schema diff` and `schema compare` write one line for each membership they keep this way, a
 membership in another declared role of a role that states no `member_of`:
 
 ```text
@@ -2834,7 +2834,7 @@ a revoke somebody made on purpose.
 What the owner lacks is still reported. Against a table whose owner ran
 `REVOKE INSERT, UPDATE ON orders FROM app_owner`, a file that declares `orders` and
 names no privilege of `app_owner` gets a synced plan and one line on standard error,
-from `schema plan`, `schema apply` and `schema compare`. On a URL that pins no
+from `schema plan`, `schema apply`, `schema diff` and `schema compare`. On a URL that pins no
 `search_path` it names the table's schema, as the plan does:
 
 ```text

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"ptah.run/internal/atlasargs"
@@ -220,4 +221,26 @@ func forwardAtlasSchemaValue(value string) (string, error) {
 		}
 	}
 	return dbcli.JoinSchemas(names), nil
+}
+
+// Atlas accepts the hidden spelling on five commands. Transfer the explicit
+// value once, before project defaults resolve.
+func registerAtlasFormat(cmd *cobra.Command, target *string, usage string) {
+	flags := cmd.Flags()
+	flags.StringVar(target, "log", "", "Atlas Go template output format")
+	flags.StringVar(target, "format", "", usage)
+	cmd.MarkFlagsMutuallyExclusive("log", "format")
+	if err := cmdflags.DisableEnvBinding(flags, "log"); err != nil {
+		panic(err)
+	}
+	if err := flags.MarkHidden("log"); err != nil {
+		panic(err)
+	}
+	run := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if flags.Changed("log") {
+			flags.Lookup("format").Changed = true
+		}
+		return run(cmd, args)
+	}
 }

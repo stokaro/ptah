@@ -2,7 +2,6 @@ package safety_test
 
 import (
 	"fmt"
-	"ptah.run/core/difftypes"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"

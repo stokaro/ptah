@@ -337,3 +337,56 @@ func TestMigrationLog_EscapesInvalidBytes(t *testing.T) {
 	}
 	c.Assert(messages, qt.Any(qt.Contains), `caf\xE9`)
 }
+
+func TestMigrationLog_RecordsManualHistoryChanges(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	_, m := newLogMigrator(t)
+	c.Assert(m.Baseline(ctx, 1), qt.IsNil)
+	_, err := m.SetRevision(ctx, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(m.RepairMigration(ctx, migrator.RepairMigrationOptions{Version: 1, Force: true}), qt.IsNil)
+	_, err = m.SetRevision(ctx, 1)
+	c.Assert(err, qt.IsNil)
+	attempts, err := m.MigrationLog(ctx, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(attempts, qt.HasLen, 3)
+	for i, want := range []struct {
+		operation string
+		state     migrator.MigrationLogState
+	}{
+		{"repair", migrator.MigrationLogMarked},
+		{"set", migrator.MigrationLogRemoved},
+		{"baseline", migrator.MigrationLogMarked},
+	} {
+		c.Assert(attempts[i].Start.Operation, qt.Equals, want.operation)
+		c.Assert(attempts[i].Start.Version, qt.Equals, int64(1))
+		c.Assert(attempts[i].Outcome.State, qt.Equals, want.state)
+	}
+}
+
+func TestMigrationLog_RecordsBothResumeDirections(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	conn, _ := newLogMigrator(t)
+	migration := migrator.CreateMigrationFromSQL(1, "resume",
+		"-- +ptah no_transaction\nCREATE TABLE notes(id INTEGER PRIMARY KEY);\nINSERT INTO missing VALUES (1);\n",
+		"-- +ptah no_transaction\nDROP TABLE notes;\nDROP TABLE absent;\n")
+	m := migrator.NewMigrator(conn, migrator.NewRegisteredMigrationProvider(migration))
+	c.Assert(m.MigrateUp(ctx), qt.IsNotNil)
+	_, err := conn.ExecContext(ctx, "CREATE TABLE missing(id INTEGER PRIMARY KEY)")
+	c.Assert(err, qt.IsNil)
+	resume := migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2}
+	c.Assert(m.RepairMigration(ctx, resume), qt.IsNil)
+	c.Assert(m.MigrateDown(ctx), qt.IsNotNil)
+	_, err = conn.ExecContext(ctx, "CREATE TABLE absent(id INTEGER PRIMARY KEY)")
+	c.Assert(err, qt.IsNil)
+	c.Assert(m.RepairMigration(ctx, resume), qt.IsNil)
+	attempts, err := m.MigrationLog(ctx, 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(attempts, qt.HasLen, 4)
+	c.Assert(attempts[0].Start.Operation, qt.Equals, "resume_down")
+	c.Assert(attempts[0].Outcome.State, qt.Equals, migrator.MigrationLogRolledBack)
+	c.Assert(attempts[2].Start.Operation, qt.Equals, "resume_up")
+	c.Assert(attempts[2].Outcome.State, qt.Equals, migrator.MigrationLogApplied)
+}

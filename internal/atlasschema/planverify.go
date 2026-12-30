@@ -83,6 +83,10 @@ func IsPlanDesiredStateFailure(err error) bool {
 
 // PlanRehearsalOptions configures RehearsePlanStatements.
 type PlanRehearsalOptions struct {
+	// Schemas restricts both the seed read and the end-state comparison.
+	Schemas []string
+	// Policy keeps changes the project excluded from the saved plan out of the comparison.
+	Policy DiffPolicy
 	// Runtime selects the feature services used by rehearsal and verification.
 	Runtime engine.SchemaRuntime
 	// DevURL is the dev database the plan is replayed on. Required; the dev
@@ -168,7 +172,7 @@ func RehearsePlanStatements(
 	// "app"."t" on a target whose current schema is public failed on the dev
 	// database with 3F000, schema "app" does not exist.
 	read, err := applyCurrentState(
-		atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include), conn, nil, desired, nil, opts.Runtime,
+		atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include), conn, opts.Schemas, desired, nil, opts.Runtime,
 	)
 	if err != nil {
 		return err
@@ -191,7 +195,7 @@ func RehearsePlanStatements(
 	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, devConn, dev.baseline)
 
-	seed := newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), nil, opts.Include, opts.Exclude)
+	seed := newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), opts.Schemas, opts.Include, opts.Exclude)
 	if err := rehearseStatementsOnDev(
 		ctx, conn, devConn, dev.baseline, current, seed.target(ctx, conn), opts.TxMode, statements, opts.Runtime,
 	); err != nil {
@@ -207,7 +211,8 @@ func RehearsePlanStatements(
 		naming = recorded
 	}
 	computation, err := compareRehearsedState(ctx, devConn, conn.Info(), ApplyOptions{
-		empty:    compareEmpty,
+		empty:   compareEmpty,
+		Schemas: opts.Schemas, Policy: opts.Policy,
 		Runtime:  opts.Runtime,
 		Desired:  desired,
 		Include:  opts.Include,
@@ -283,6 +288,7 @@ func VerifyAppliedPlanState(
 	plan PlanFile,
 	devURL string,
 	runtime engine.SchemaRuntime,
+	policy DiffPolicy,
 ) error {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return err
@@ -303,6 +309,7 @@ func VerifyAppliedPlanState(
 	}
 	computation, err := computeApplyPlan(ctx, conn, ApplyOptions{
 		empty:   compareEmpty,
+		Schemas: plan.Schemas, Policy: policy,
 		Runtime: runtime,
 		Desired: desired,
 		Include: plan.Include,

@@ -3,6 +3,7 @@ package atlas
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,7 @@ import (
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasmigratereport"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
@@ -111,11 +113,21 @@ limits the run to the first N pending migrations.
 
 Native Ptah equivalent: ptah migrations up.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateAtlasDeploymentContext(cmd); err != nil {
+				return failAtlasCommand(cmd, err)
+			}
 			return runAtlasMigrateApply(cmd, policy, opts, args)
 		},
 	}
 
 	flags := cmd.Flags()
+	flags.String("context", "", "Atlas deployment context")
+	if err := cmdflags.DisableEnvBinding(cmd.Flags(), "context"); err != nil {
+		panic(err)
+	}
+	if err := flags.MarkHidden("context"); err != nil {
+		panic(err)
+	}
 	flags.StringVarP(&opts.url, "url", "u", "", "Database URL to apply migrations to")
 	flags.StringVar(&opts.dir, "dir", opts.dir, "Migration directory URL")
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "Show migrations without applying them")
@@ -141,7 +153,7 @@ Native Ptah equivalent: ptah migrations up.`,
 		registerAtlasLockNameFlag(flags, &opts.lock)
 		registerAtlasSkipLockFlag(flags, &opts.lock)
 	}
-	flags.StringVar(&opts.format, "format", "", "Atlas Go template output format")
+	registerAtlasFormat(cmd, &opts.format, "Atlas Go template output format")
 
 	cmdutil.ConfigureCommandArgs(cmd, atlasMigrateApplyArgs)
 	return cmd
@@ -1144,4 +1156,28 @@ func flywayLinearityOperands(
 		return flywayLinearity{}, err
 	}
 	return operands, nil
+}
+
+// Atlas reads deployment metadata only with a project environment. Local
+// deployments have no cloud report, but still validate the client input.
+func validateAtlasDeploymentContext(cmd *cobra.Command) error {
+	if !cmd.Flags().Changed("context") {
+		return nil
+	}
+	project, _, err := atlasProjectFlagsFromCommand(cmd)
+	if err != nil || project.envName == "" {
+		return err
+	}
+	value, err := cmd.Flags().GetString("context")
+	if err != nil || value == "" {
+		return err
+	}
+	var metadata struct {
+		TriggerType    string `json:"triggerType"`
+		TriggerVersion string `json:"triggerVersion"`
+	}
+	if err := json.Unmarshal([]byte(value), &metadata); err != nil {
+		return fmt.Errorf("invalid --context: %w", err)
+	}
+	return nil
 }

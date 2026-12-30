@@ -1923,3 +1923,62 @@ func applyAtlasMigrateTestProjectConfig(
 	mapped, native, err = applyAtlasProjectConfigToArgs(flags, args, project, values)
 	return mapped, append(native, atlasTestNativeVarArgs(values.vars)...), err
 }
+
+// Validation reads schema.src, never the environment's database URL. A
+// repeated --schema-file reaches the same native load as a repeated --url.
+func applyAtlasSchemaValidateProjectConfig(flags []atlasargs.Flag, args []string, project atlasProject, projectFlags atlasProjectFlagValues) (mappedArgs, nativeArgs []string, err error) {
+	if !atlasFlagValueSet(flags, args, "dialect") {
+		args = appendAtlasProjectStringArg(flags, args, "dev-url", project.StringValue(projectconfig.StringDevURL))
+	}
+	if projectFlags.envName == "" {
+		return args, nil, nil
+	}
+	if !atlasFlagValueSet(flags, args, "schema-file") && !atlasFlagValueSet(flags, args, "url") && !atlasFlagValueSet(flags, args, "root-dir") && project.SchemaSourcesValue().Present {
+		args = append(args, "--schema-file=env://src")
+	}
+	expanded, err := expandValidationSources(args, project, projectFlags)
+	return expanded, nil, err
+}
+
+func expandValidationSources(args []string, project atlasProject, flags atlasProjectFlagValues) ([]string, error) {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return append(out, args[i:]...), nil
+		}
+		parsed, ok := atlasargs.ParseArg(arg, func(name string) bool { return name == "u" })
+		if !ok || (parsed.Name != "schema-file" && parsed.Name != "url" && parsed.Name != "u") {
+			out = append(out, arg)
+			continue
+		}
+		raw := parsed.Value
+		if !parsed.HasValue {
+			if i+1 == len(args) {
+				return append(out, arg), nil
+			}
+			i++
+			raw = args[i]
+		}
+		if !strings.EqualFold(strings.TrimSpace(raw), "env://src") {
+			out = append(out, "--schema-file="+raw)
+			continue
+		}
+		sources := project.SchemaSourcesValue()
+		if !sources.Present || len(sources.Value) == 0 {
+			out = append(out, "--schema-file="+raw)
+			continue
+		}
+		if atlasExternalSchemaConfigured(project.Config) {
+			return nil, fmt.Errorf("schema validate requires local schema files in atlas.hcl schema.src")
+		}
+		urls, err := atlasProjectConfigSchemaURLsFromFlags(flags, sources.Value)
+		if err != nil {
+			return nil, fmt.Errorf("atlas.hcl schema.src: %w", err)
+		}
+		for _, url := range urls {
+			out = append(out, "--schema-file="+url)
+		}
+	}
+	return out, nil
+}

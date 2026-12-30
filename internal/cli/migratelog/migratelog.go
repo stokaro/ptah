@@ -58,6 +58,10 @@ func NewMigrateLogCommand() *cobra.Command {
 		Short: "Show the recorded history of migration operations",
 		Long: `Show what happened to this database, newest first.
 
+The log covers up, down, repair, set and baseline. Resume operations identify
+the direction. The outcomes marked_no_sql and removed_no_sql record changes to
+the history without executing migration SQL.
+
 Each line is one attempt: when it started, which migration it was about (a
 version, or R__<identity> for a repeatable migration), which direction it ran,
 how it ended, and who the run said it was. An attempt whose process stopped

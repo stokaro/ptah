@@ -13,10 +13,12 @@ import (
 
 // SetOptions configures a migrate set operation.
 type SetOptions struct {
-	Dir             string
-	FS              fs.FS
-	AtlasEnv        string
-	RevisionsSchema string
+	// DisableMigrationLog suppresses native set events when the project disables logging.
+	DisableMigrationLog bool
+	Dir                 string
+	FS                  fs.FS
+	AtlasEnv            string
+	RevisionsSchema     string
 	// MigrationLockName names the session advisory lock the revision write
 	// takes. Empty keeps the migrator's default lock name.
 	MigrationLockName string
@@ -156,7 +158,7 @@ func newSetMigrator(conn *dbschema.DatabaseConnection, opts SetOptions) (*migrat
 	if err != nil {
 		return nil, fmt.Errorf("error registering migrations: %w", err)
 	}
-	mig = mig.WithMigrationsTable(opts.RevisionsSchema, opts.RevisionsTable).
+	mig = mig.WithMigrationLog(!opts.DisableMigrationLog).WithMigrationsTable(opts.RevisionsSchema, opts.RevisionsTable).
 		WithRevisionTableFormat(revisionFormat).
 		WithMigrationsEngine(opts.MigrationsEngine).
 		WithMigrationLockName(opts.MigrationLockName).
@@ -165,4 +167,14 @@ func newSetMigrator(conn *dbschema.DatabaseConnection, opts SetOptions) (*migrat
 		mig = mig.WithAtlasStringLinearity()
 	}
 	return mig, nil
+}
+
+// SetIfRecorded implements the implicit Atlas boundary. An empty revision
+// table still requires a positional argument, checked under the writer lock.
+func SetIfRecorded(ctx context.Context, conn *dbschema.DatabaseConnection, version int64, opts SetOptions) (migrator.AtlasRevisionSetResult, bool, error) {
+	mig, err := newSetMigrator(conn, opts)
+	if err != nil {
+		return migrator.AtlasRevisionSetResult{}, false, err
+	}
+	return mig.SetRevisionIfRecorded(ctx, version)
 }
