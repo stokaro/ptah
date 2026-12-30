@@ -85,7 +85,7 @@ func TestCodecs_RoundTripEveryOperation(t *testing.T) {
 		name      string
 		operation schemaext.Payload
 	}{
-		{name: "a hypertable", operation: &tsast.CreateHypertable{Table: "readings", Hypertable: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day", IfNotExists: true}}},
+		{name: "a hypertable", operation: &tsast.CreateHypertable{IntegerDimension: true, Table: "readings", Hypertable: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day", IfNotExists: true}}},
 		{name: "an aggregate replaced in a schema", operation: replaced()},
 		{name: "an aggregate in the default schema", operation: &tsast.ContinuousAggregate{Name: "hourly", Change: tsdiff.ContinuousAggregate{After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1"}}}},
 	}

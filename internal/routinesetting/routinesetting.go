@@ -230,6 +230,16 @@ func catalogListElement(element string) string {
 	return `"` + strings.ReplaceAll(element, `"`, `""`) + `"`
 }
 
+// catalogLiteral doubles backslashes in an escape string so the setting
+// round-trips independently of standard_conforming_strings. Quote each
+// member after splitting a list to preserve the names in search_path.
+func catalogLiteral(value string) string {
+	if strings.Contains(value, `\`) {
+		return "E" + sqlident.StringLiteral(strings.ReplaceAll(value, `\`, `\\`))
+	}
+	return sqlident.StringLiteral(value)
+}
+
 // FromCatalog spells one proconfig entry, `name=value` with the value as the
 // server keeps it, in SQL, as pg_get_functiondef does. A list setting's
 // elements are separated by commas, an element the server quoted as a name,
@@ -243,7 +253,7 @@ func FromCatalog(entry string) string {
 	spelled, err := ParseCatalog(entry)
 	if err != nil {
 		name, value, _ := strings.Cut(entry, "=")
-		return strings.TrimSpace(name) + "=" + sqlident.StringLiteral(value)
+		return strings.TrimSpace(name) + "=" + catalogLiteral(value)
 	}
 	return spelled
 }
@@ -266,7 +276,7 @@ func ParseCatalog(entry string) (string, error) {
 	}
 	name = strings.TrimSpace(name)
 	if !listSettings[settingName(name)] {
-		return name + "=" + sqlident.StringLiteral(value), nil
+		return name + "=" + catalogLiteral(value), nil
 	}
 	elements, ok := catalogListElements(value)
 	if !ok {
@@ -276,7 +286,7 @@ func ParseCatalog(entry string) (string, error) {
 	}
 	literals := make([]string, 0, len(elements))
 	for _, element := range elements {
-		literals = append(literals, sqlident.StringLiteral(element))
+		literals = append(literals, catalogLiteral(element))
 	}
 	return name + "=" + strings.Join(literals, ", "), nil
 }
@@ -333,6 +343,9 @@ func valueParts(value string) []string {
 	for rest := strings.TrimSpace(value); rest != ""; {
 		var part string
 		switch {
+		case strings.HasPrefix(rest, "E'") || strings.HasPrefix(rest, "e'"):
+			part, rest, _ = cutQuoted(rest[1:], '\'')
+			part = strings.ReplaceAll(part, `\\`, `\`)
 		case strings.HasPrefix(rest, "'"):
 			part, rest, _ = cutQuoted(rest, '\'')
 		case strings.HasPrefix(rest, `"`):

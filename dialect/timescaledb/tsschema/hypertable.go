@@ -139,8 +139,20 @@ func (v *DesiredHypertable) Observed() (*ObservedHypertable, error) {
 // whatever the server chose.
 func SamePartitioning(declared *DesiredHypertable, observed *ObservedHypertable) bool {
 	sameColumn := strings.EqualFold(strings.TrimSpace(declared.Column), strings.TrimSpace(observed.Column))
-	sameInterval := strings.TrimSpace(declared.ChunkInterval) == "" || sameChunkInterval(declared.ChunkInterval, observed.ChunkInterval)
+	sameInterval := strings.TrimSpace(declared.ChunkInterval) == "" || sameChunkInterval(declared.ChunkInterval, observed.ChunkInterval, observed.ColumnType)
 	return sameColumn && sameInterval
+}
+
+// IntegerDimension reports whether a range dimension counts integer units.
+// Temporal dimensions instead accept PostgreSQL interval literals, including
+// a bare count of seconds.
+func IntegerDimension(columnType string) bool {
+	switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(columnType)), "pg_catalog.") {
+	case "int", "int2", "int4", "int8", "integer", "bigint", "smallint", "serial", "smallserial", "bigserial":
+		return true
+	default:
+		return false
+	}
 }
 
 // sameChunkInterval reports whether two spellings name the same interval. Each
@@ -149,7 +161,12 @@ func SamePartitioning(declared *DesiredHypertable, observed *ObservedHypertable)
 // interval this reader recognizes falls back to comparing its text without
 // letter case, which refuses a real difference instead of accepting one it
 // cannot read.
-func sameChunkInterval(declared, observed string) bool {
+func sameChunkInterval(declared, observed, columnType string) bool {
+	if IntegerDimension(columnType) {
+		left, lerr := strconv.ParseUint(strings.TrimSpace(declared), 10, 63)
+		right, rerr := strconv.ParseUint(strings.TrimSpace(observed), 10, 63)
+		return lerr == nil && rerr == nil && left == right
+	}
 	left, leftErr := parseChunkInterval(declared)
 	right, rightErr := parseChunkInterval(observed)
 	if leftErr != nil || rightErr != nil {
@@ -194,6 +211,9 @@ var amountAndUnit = regexp.MustCompile(`^([+-]?[0-9]*\.?[0-9]+)([A-Za-z]+)$`)
 // length in microseconds. It refuses what it does not model: an empty text, an
 // unknown unit, an ISO 8601 duration, and `ago`.
 func parseChunkInterval(text string) (int64, error) {
+	if seconds, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64); err == nil && seconds <= math.MaxInt64/microsPerSecond && seconds >= math.MinInt64/microsPerSecond {
+		return seconds * microsPerSecond, nil
+	}
 	var fields []string
 	for field := range strings.FieldsSeq(strings.TrimPrefix(strings.TrimSpace(text), "@")) {
 		if parts := amountAndUnit.FindStringSubmatch(field); parts != nil {

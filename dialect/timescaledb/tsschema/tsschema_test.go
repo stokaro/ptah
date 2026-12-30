@@ -283,3 +283,19 @@ func TestObservedValues_RequireNothing(t *testing.T) {
 		})
 	}
 }
+
+func TestSamePartitioningUsesRangeColumnType(t *testing.T) {
+	c := qt.New(t)
+	for _, tc := range []struct {
+		columnType, declared, reported string
+		want                           bool
+	}{
+		{"timestamp with time zone", "3600", "01:00:00", true},
+		{"timestamp with time zone", "3600", "00:00:00.0036", false},
+		{"bigint", "0100000", "100000", true},
+		{"integer", "3600", "01:00:00", false},
+		{"bigint", "0100000", "100001", false},
+	} {
+		c.Assert(tsschema.SamePartitioning(&tsschema.DesiredHypertable{Column: "time", ChunkInterval: tc.declared}, &tsschema.ObservedHypertable{Column: "time", ColumnType: tc.columnType, ChunkInterval: tc.reported, Dimensions: 1}), qt.Equals, tc.want, qt.Commentf("%s", tc.columnType))
+	}
+}

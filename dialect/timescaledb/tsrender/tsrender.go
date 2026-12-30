@@ -58,6 +58,13 @@ func ValidateTableFacets(facets schemaext.Facets) error {
 // `relation "conditions" does not exist` before the table and
 // `table "loaded" is not empty` once it holds a row.
 func LowerTableFacets(table string, facets schemaext.Facets) ([]ast.ExtensionPayload, schemaext.Facets, error) {
+	return LowerTable(&ast.CreateTableNode{Name: table, Facets: facets})
+}
+
+// LowerTable resolves the range column type before rendering the interval.
+// A table without a captured type uses PostgreSQL interval syntax.
+func LowerTable(node *ast.CreateTableNode) ([]ast.ExtensionPayload, schemaext.Facets, error) {
+	facets := node.Facets
 	declared, found, err := schemaext.FacetAs[*tsschema.DesiredHypertable](facets, tsschema.HypertableKind)
 	if err != nil {
 		return nil, schemaext.Facets{}, err
@@ -68,7 +75,14 @@ func LowerTableFacets(table string, facets schemaext.Facets) ([]ast.ExtensionPay
 	if err := tsschema.ValidateDesiredHypertable(declared); err != nil {
 		return nil, schemaext.Facets{}, err
 	}
-	return []ast.ExtensionPayload{&tsast.CreateHypertable{Table: table, Hypertable: *declared}}, facets.Without(tsschema.HypertableKind), nil
+	payload := &tsast.CreateHypertable{Table: node.Name, Hypertable: *declared}
+	for _, column := range node.Columns {
+		if column != nil && column.Name == declared.Column {
+			payload.IntegerDimension = tsschema.IntegerDimension(column.Type)
+			break
+		}
+	}
+	return []ast.ExtensionPayload{payload}, facets.Without(tsschema.HypertableKind), nil
 }
 
 func validateTarget(ctx renderer.ExtensionContext) error {
@@ -125,7 +139,11 @@ func renderHypertable(_ renderer.ExtensionContext, value *tsast.CreateHypertable
 	declared := value.Hypertable
 	dimension := "by_range(" + sqlident.StringLiteral(declared.Column)
 	if strings.TrimSpace(declared.ChunkInterval) != "" {
-		if width, err := strconv.ParseUint(strings.TrimSpace(declared.ChunkInterval), 10, 63); err == nil {
+		if value.IntegerDimension {
+			width, err := strconv.ParseUint(strings.TrimSpace(declared.ChunkInterval), 10, 63)
+			if err != nil || width == 0 {
+				return nil, fmt.Errorf("%w: an integer range requires a positive integer chunk interval", ptaherr.ErrInvalidSchemaDiff)
+			}
 			dimension += ", " + strconv.FormatUint(width, 10)
 		} else {
 			dimension += ", INTERVAL " + sqlident.StringLiteral(declared.ChunkInterval)

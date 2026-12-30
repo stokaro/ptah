@@ -31,6 +31,10 @@ func TestGetOrderedCreateStatements_PostgresComparableForeignKeyTypes(t *testing
 		{name: "integer to numeric", parentType: "NUMERIC", childType: "INTEGER"},
 		{name: "numeric precision", parentType: "NUMERIC(12,2)", childType: "NUMERIC(10,2)"},
 		{name: "char length", parentType: "CHAR(3)", childType: "CHAR(2)"},
+		{name: "timestamp default zone", parentType: "TIMESTAMP(3)", childType: "TIMESTAMP(6) WITHOUT TIME ZONE"},
+		{name: "timestamptz alias", parentType: "TIMESTAMPTZ", childType: "TIMESTAMP WITH TIME ZONE"},
+		{name: "time default zone", parentType: "TIME(3)", childType: "TIME(6) WITHOUT TIME ZONE"},
+		{name: "timetz alias", parentType: "TIMETZ", childType: "TIME WITH TIME ZONE"},
 		{name: "timestamp precision", parentType: "TIMESTAMP(3)", childType: "TIMESTAMP(6)"},
 		{name: "unbounded varchar", parentType: "VARCHAR", childType: "VARCHAR(32)"},
 	}

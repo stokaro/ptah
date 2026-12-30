@@ -13,6 +13,7 @@ package routineargs
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/internal/dialectlexer"
@@ -214,6 +215,26 @@ func normalizeRoutineType(text string) string {
 	return strings.ToLower(joined) + array
 }
 
+// PostgreSQL chooses a floating-point type from the precision. Resolve it
+// before dropping ordinary modifiers so overloads keep their identities.
+var floatPrecision = regexp.MustCompile(`(?is)^(.*\s)?float\s*\(\s*(\d+)\s*\)\s*((?:\[\])*)$`)
+
+func floatType(text string) (string, bool) {
+	parts := floatPrecision.FindStringSubmatch(text)
+	if parts == nil {
+		return "", false
+	}
+	bits, err := strconv.Atoi(parts[2])
+	if err != nil || bits < 1 || bits > 53 {
+		return text, true
+	}
+	name := "double precision"
+	if bits <= 24 {
+		name = "real"
+	}
+	return parts[1] + name + parts[3], true
+}
+
 // WithoutTypeModifiers removes unquoted parenthesized modifiers from a routine
 // type declaration, preserving array suffixes, time zone words and quoted names.
 // PostgreSQL discards these modifiers in arguments and results alike. Identity
@@ -224,6 +245,9 @@ func normalizeRoutineType(text string) string {
 // never a TABLE result list or a default expression. Unbalanced input is kept
 // unchanged so it cannot compare equal to a valid catalog type.
 func WithoutTypeModifiers(text string) string {
+	if resolved, ok := floatType(strings.TrimSpace(text)); ok {
+		return resolved
+	}
 	var result strings.Builder
 	var quote byte
 	depth := 0
@@ -493,6 +517,9 @@ var multiWordTypeStarts = map[string]bool{
 // has one.
 func withoutParameterName(text string) string {
 	text = arraySuffix(text)
+	if parts := floatPrecision.FindStringSubmatch(text); parts != nil && parts[1] == "" {
+		return text
+	}
 	fields := strings.Fields(text)
 	if len(fields) < 2 || multiWordTypeStarts[strings.ToLower(fields[0])] {
 		return text

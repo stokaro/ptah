@@ -1,5 +1,8 @@
 package atlas
 
+// White-box testing required: the rendered diagram cannot show whether
+// remapping a removed table changed a struct reference in the input model.
+
 import (
 	"strings"
 	"testing"

@@ -194,3 +194,24 @@ func TestResultTypes_NamesEveryResultType(t *testing.T) {
 		})
 	}
 }
+
+func TestFloatPrecisionSelectsTheRoutineOverload(t *testing.T) {
+	c := qt.New(t)
+	for _, tc := range []struct{ declaration, signature, inputs string }{
+		{"float(1)", "real", "real"},
+		{"float(24)", "real", "real"},
+		{"float(25)", "double precision", "double precision"},
+		{"float(53)", "double precision", "double precision"},
+		{"float", "double precision", "double precision"},
+		{"v float(24)", "v real", "real"},
+		{"IN v FLOAT (25)", "v double precision", "double precision"},
+		{"v float", "v double precision", "double precision"},
+		{"v float(24) ARRAY", "v real[]", "real[]"},
+		{"float ( 24 )[]", "real[]", "real[]"},
+		{"v float(25)[]", "v double precision[]", "double precision[]"},
+		{"float[]", "double precision[]", "double precision[]"},
+	} {
+		c.Assert(routineargs.Signature(tc.declaration), qt.Equals, tc.signature, qt.Commentf("%s", tc.declaration))
+		c.Assert(routineargs.InputTypes(tc.declaration), qt.Equals, tc.inputs, qt.Commentf("%s", tc.declaration))
+	}
+}
