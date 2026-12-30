@@ -47,7 +47,7 @@ type Owners struct {
 	// LowerTableFacets takes the table settings a CREATE TABLE cannot carry
 	// and returns the owned statements that follow it, with the facets it left
 	// for the statement itself. Nil leaves every facet on the statement.
-	LowerTableFacets func(table string, facets schemaext.Facets) ([]ast.ExtensionPayload, schemaext.Facets, error)
+	LowerTableFacets func(node *ast.CreateTableNode) ([]ast.ExtensionPayload, schemaext.Facets, error)
 	// LowerRoleFacets takes the role settings a CREATE ROLE cannot carry and
 	// returns the owned statements that follow it, with the facets it left.
 	// Nil lowers none, so a CREATE ROLE carrying a facet is refused.
@@ -149,7 +149,7 @@ func (r *Renderer) lowerTableFacets(node *ast.CreateTableNode) ([]ast.ExtensionP
 	if r.owners.LowerTableFacets == nil || node.Facets.IsZero() {
 		return nil, node.Facets, nil
 	}
-	return r.owners.LowerTableFacets(node.Name, node.Facets)
+	return r.owners.LowerTableFacets(node)
 }
 
 // lowerRoleFacets returns the statements that give a new role the owner

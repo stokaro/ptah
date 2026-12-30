@@ -28,8 +28,10 @@ const (
 // HYPERTABLE grammar: the call takes the table as a REGCLASS argument. Table is
 // the name as the source spelled it, schema-qualified when the source was.
 type CreateHypertable struct {
-	Table      string                     `json:"table"`
-	Hypertable tsschema.DesiredHypertable `json:"hypertable"`
+	// IntegerDimension selects an integer width for an integer range column.
+	IntegerDimension bool                       `json:"integer_dimension,omitempty"`
+	Table            string                     `json:"table"`
+	Hypertable       tsschema.DesiredHypertable `json:"hypertable"`
 }
 
 // Kind returns the stable operation identity.
@@ -156,7 +158,7 @@ func Codecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		operationCodec(&CreateHypertable{},
 			fmt.Sprintf(`{"type":"object","required":["table","hypertable"],"additionalProperties":false,`+
-				`"properties":{"table":{"type":"string","minLength":1},"hypertable":%s}}`, hypertable.Definition),
+				`"properties":{"table":{"type":"string","minLength":1},"integer_dimension":{"type":"boolean"},"hypertable":%s}}`, hypertable.Definition),
 			func(payload schemaext.Payload) error {
 				value, ok := payload.(*CreateHypertable)
 				if !ok {
@@ -199,7 +201,7 @@ func operationCodec(prototype ast.ExtensionPayload, definition string, validate 
 }
 
 func decodeCreateHypertable(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := exactFields(data, "hypertable operation", "table", "hypertable")
+	fields, err := operationFields(data, "hypertable operation", "integer_dimension", "table", "hypertable")
 	if err != nil {
 		return nil, err
 	}
@@ -212,6 +214,12 @@ func decodeCreateHypertable(data json.RawMessage) (schemaext.Payload, error) {
 		return nil, err
 	}
 	value := &CreateHypertable{Table: table, Hypertable: *declared.(*tsschema.DesiredHypertable)}
+	if encoded, ok := fields["integer_dimension"]; ok {
+		value.IntegerDimension, err = schemaext.DecodeJSON[bool](encoded)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := value.Validate(); err != nil {
 		return nil, err
 	}
@@ -219,7 +227,7 @@ func decodeCreateHypertable(data json.RawMessage) (schemaext.Payload, error) {
 }
 
 func decodeContinuousAggregate(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := exactFields(data, "continuous aggregate operation", "schema", "name", "change")
+	fields, err := operationFields(data, "continuous aggregate operation", "", "schema", "name", "change")
 	if err != nil {
 		return nil, err
 	}
@@ -242,10 +250,13 @@ func decodeContinuousAggregate(data json.RawMessage) (schemaext.Payload, error) 
 	return value, nil
 }
 
-func exactFields(data json.RawMessage, model string, names ...string) (map[string]json.RawMessage, error) {
+func operationFields(data json.RawMessage, model, optional string, names ...string) (map[string]json.RawMessage, error) {
 	fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
 	if err != nil {
 		return nil, err
+	}
+	if optional != "" && len(fields[optional]) != 0 {
+		names = append(names, optional)
 	}
 	if len(fields) != len(names) {
 		return nil, fmt.Errorf("%w: a TimescaleDB %s requires exactly %s", schemaext.ErrInvalidValue, model, strings.Join(names, ", "))

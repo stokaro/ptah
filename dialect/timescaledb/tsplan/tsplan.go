@@ -258,6 +258,18 @@ func planHypertable(request featureplan.Request, index int, subject objectidenti
 		), nil
 	}
 	payload := &tsast.CreateHypertable{Table: table, Hypertable: *change.After}
+	for _, captured := range request.Tables {
+		if captured.Subject.Key() != subject.Key() {
+			continue
+		}
+		for _, field := range captured.Desired.Fields {
+			if field.Name == change.After.Column {
+				payload.IntegerDimension = tsschema.IntegerDimension(field.Type)
+				break
+			}
+		}
+		break
+	}
 	id := plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("hypertable/%06d", index)}
 	step := plangraph.Step[featureplan.Operation]{ID: id,
 		Payload:     featureplan.Operation{Role: ast.StatementExtension, Payload: payload},

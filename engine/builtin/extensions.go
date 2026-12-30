@@ -48,12 +48,12 @@ func postgresFamilyHandlers(own ...renderer.ExtensionHandler) []renderer.Extensi
 // lowerPostgresFamilyFacets lowers the table facets of the owners every
 // PostgreSQL-family target composes: the create_hypertable call first, then
 // the row-security switches.
-func lowerPostgresFamilyFacets(table string, facets schemaext.Facets) ([]ast.ExtensionPayload, schemaext.Facets, error) {
-	hypertable, rest, err := tsrender.LowerTableFacets(table, facets)
+func lowerPostgresFamilyFacets(node *ast.CreateTableNode) ([]ast.ExtensionPayload, schemaext.Facets, error) {
+	hypertable, rest, err := tsrender.LowerTable(node)
 	if err != nil {
 		return nil, schemaext.Facets{}, err
 	}
-	security, rest, err := policyrender.LowerTableFacets(table, rest)
+	security, rest, err := policyrender.LowerTableFacets(node.Name, rest)
 	if err != nil {
 		return nil, schemaext.Facets{}, err
 	}
@@ -80,7 +80,7 @@ type renderOwners struct {
 	tableStorage func(target string, caps capability.Capabilities, table string, facets schemaext.Facets) (string, error)
 	// lowerTableFacets turns the owned facets a CREATE TABLE cannot carry into
 	// the statements after it; nil means none.
-	lowerTableFacets func(table string, facets schemaext.Facets) ([]ast.ExtensionPayload, schemaext.Facets, error)
+	lowerTableFacets func(node *ast.CreateTableNode) ([]ast.ExtensionPayload, schemaext.Facets, error)
 	// lowerRoleFacets turns the owned facets a CREATE ROLE cannot carry into
 	// the statements after it; nil means none.
 	lowerRoleFacets func(role string, facets schemaext.Facets) ([]ast.ExtensionPayload, schemaext.Facets, error)

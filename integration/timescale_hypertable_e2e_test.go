@@ -107,7 +107,7 @@ func TestTimescaleHypertableIntervalSpellingsPlanNothingAfterApplyE2E(t *testing
 	defer dbschema.CloseAndWarn(conn)
 
 	for _, test := range []struct{ interval, columnType string }{
-		{"1 hour", "TIMESTAMPTZ"}, {"1 week", "TIMESTAMPTZ"}, {"1 month", "TIMESTAMPTZ"}, {"100000", "BIGINT"},
+		{"1 hour", "TIMESTAMPTZ"}, {"1 week", "TIMESTAMPTZ"}, {"1 month", "TIMESTAMPTZ"}, {"100000", "BIGINT"}, {"0100000", "BIGINT"}, {"3600", "TIMESTAMPTZ"},
 	} {
 		interval := test.interval
 		t.Run(strings.ReplaceAll(interval, " ", "_"), func(t *testing.T) {

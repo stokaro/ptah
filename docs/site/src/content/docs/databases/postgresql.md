@@ -4520,7 +4520,10 @@ as a positive integer. For example, `chunk_interval = "100000"` on the
 `bigint` column `id` renders `by_range('id', 100000)`. Inspection reads the
 width from `integer_interval`.
 
-For a time column, use an interval in PostgreSQL's input form,
+On a time column, a number denotes seconds. A width of `"3600"` renders
+`INTERVAL '3600'`, which PostgreSQL reports as `01:00:00`.
+
+You can also use an interval in PostgreSQL's input form,
 such as `1 hour`, `90 minutes`, `1 week` or `1 month`, or in the short form
 `1h` or `7d`. The server reports the same interval in its own form, such as
 `01:00:00`, `7 days` or `30 days`, and `timescaledb_information.dimensions`
