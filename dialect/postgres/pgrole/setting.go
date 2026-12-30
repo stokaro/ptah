@@ -304,12 +304,6 @@ func cutDoubled(text string, quote byte) (contents, rest string, closed bool) {
 // search_path's '$user', 'public' is "$user", public. It is the spelling an
 // observation holds, so a declaration and the server's row compare as text.
 func StoredValue(name, value string) string {
-	if len(value) >= 3 && (value[0] == 'E' || value[0] == 'e') && value[1] == '\'' {
-		contents, rest, closed := cutDoubled(value[1:], '\'')
-		if closed && rest == "" {
-			return strings.ReplaceAll(contents, `\\`, `\`)
-		}
-	}
 	stored := routinesetting.ToCatalog(name + "=" + value)
 	_, after, _ := strings.Cut(stored, "=")
 	return after
@@ -320,9 +314,6 @@ func StoredValue(name, value string) string {
 // '$user', 'public'. It refuses nothing: a stored value it cannot read as a
 // list stays one literal.
 func SQLValue(name, stored string) string {
-	if strings.Contains(stored, `\`) {
-		return "E'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(stored) + "'"
-	}
 	spelled := routinesetting.FromCatalog(name + "=" + stored)
 	_, after, _ := strings.Cut(spelled, "=")
 	return after

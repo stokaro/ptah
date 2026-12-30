@@ -182,6 +182,8 @@ func TestSQLValue_RoundTripsThroughParseValue(t *testing.T) {
 		{"statement_timeout", "30s"},
 		{"search_path", `"$user", public`},
 		{"app.tenant", "it's"},
+		{"search_path", `"a\b", public`},
+		{"search_path", `public, "a,b\O'Brien"`},
 		{"app.tenant", "a, b"},
 	} {
 		t.Run(test.name+"="+test.stored, func(t *testing.T) {
@@ -210,4 +212,12 @@ func TestBackslashSettingRoundTripAndReversal(t *testing.T) {
 	reversed, err := change.Reverse()
 	c.Assert(err, qt.IsNil)
 	c.Assert(*reversed.Settings[0].After, qt.Equals, sql)
+}
+
+func TestSearchPathBackslashKeepsListMembers(t *testing.T) {
+	c := qt.New(t)
+	const stored = `"a\b", public`
+	c.Assert(pgrole.SQLValue("search_path", stored), qt.Equals, `E'a\\b', 'public'`)
+	c.Assert(pgrole.Matches("search_path", `E'a\\b', public`, stored), qt.IsTrue)
+	c.Assert(pgrole.Matches("search_path", `E'a\\b, public'`, stored), qt.IsFalse)
 }
