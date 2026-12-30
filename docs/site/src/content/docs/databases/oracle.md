@@ -599,8 +599,12 @@ error at all. Ptah writes `CREATE OR REPLACE TYPE t AS OBJECT (...)`, which is
 the statement that creates one, and reads it back from `ALL_TYPES` and
 `ALL_TYPE_ATTRS`.
 
-An object type is compared by its attributes, in order, names without regard
-to case and types in the spelling the catalog reports, so `NUMERIC(5,2)` and
+Oracle folds bare names of domains, object types and attributes to uppercase.
+An object type can declare `"id"` beside `ID`. Declaring `id` beside `ID`
+repeats the same attribute and Ptah refuses it.
+
+Ptah compares attributes in order, by their stored names and the types
+the catalog reports. So `NUMERIC(5,2)` and
 `DECIMAL(5,2)`, `VARCHAR(10)` and `VARCHAR2(10)`, or `TIMESTAMP` and
 `TIMESTAMP(6)` agree. One whose attributes changed is replaced with the same statement,
 which Oracle refuses with `ORA-02303` while a column uses the type.
@@ -790,7 +794,9 @@ named for a column alone. Oracle refuses to drop a key a foreign key
 references (`ORA-02273`), so such a foreign key is dropped before the key and
 added back over the new one. A primary key added to an existing table is
 written with its declared name, or `<table>_pkey`, so a later file and a
-rollback drop it by that name.
+rollback drop it by that name. When comparing files, Ptah matches
+unquoted column references regardless of case, so `REFERENCES p (A)`
+depends on a key over `a`.
 
 ## Primary keys on columns
 

@@ -48,7 +48,7 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 		{name: "a nested CHECK", statements: `CREATE DOMAIN d AS NUMBER CHECK ((VALUE > 0) AND (VALUE < 10));`,
 			ref: "d", want: &oratype.DesiredDomain{BaseType: "NUMBER", Check: "(VALUE > 0) AND (VALUE < 10)"}},
 		{name: "an object type in the shared spelling", statements: `CREATE TYPE "Pt" AS ("X" NUMBER(10,2), y NUMBER);`,
-			ref: "Pt", want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{{Name: "X", Type: "NUMBER(10,2)"}, {Name: "y", Type: "NUMBER"}}}},
+			ref: `"Pt"`, want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{{Name: "X", Type: "NUMBER(10,2)"}, {Name: "y", Type: "NUMBER"}}}},
 		{name: "an object type in Oracle's spelling", statements: `CREATE OR REPLACE TYPE app.pt AS OBJECT (x NUMBER);`,
 			ref: "app.pt", want: &oratype.DesiredObjectType{Attributes: []oratype.Attribute{{Name: "x", Type: "NUMBER"}}}},
 	}
@@ -158,4 +158,20 @@ func TestHCL_RoundTripsAnOracleDocument(t *testing.T) {
 // containsDialect reports whether a document writes a dialect attribute.
 func containsDialect(document string) bool {
 	return strings.Contains(document, `dialect = "oracle"`)
+}
+
+func TestOracleTypeIdentityFoldsOnlyBareNames(t *testing.T) {
+	c := qt.New(t)
+	db, err := readSQL(c, `CREATE DOMAIN "lower_d" AS NUMBER;
+ CREATE DOMAIN lower_d AS NUMBER;
+ CREATE TYPE "addr_t" AS OBJECT ("x" NUMBER, X NUMBER);
+ CREATE TYPE addr_t AS OBJECT (x NUMBER);`)
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, obj := range must.Must(db.FeatureObjects.All()) {
+		names = append(names, oratype.QualifiedName(obj.Ref))
+	}
+	c.Assert(names, qt.ContentEquals, []string{`"lower_d"`, "lower_d", `"addr_t"`, "addr_t"})
+	_, err = readSQL(c, `CREATE TYPE pair_t AS OBJECT(id NUMBER, ID NUMBER);`)
+	c.Assert(err, qt.ErrorMatches, `(?s).*object type attribute "ID" is declared twice.*`)
 }
