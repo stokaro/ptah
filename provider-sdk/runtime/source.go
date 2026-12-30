@@ -13,7 +13,7 @@ import (
 // DecodeSource validates a complete offline batch. Cancellation, refusal,
 // transport errors, and malformed responses expose no partial result.
 func (c *Client) DecodeSource(ctx context.Context, request *protocol.DecodeSourceRequest) (*protocol.DecodedSource, error) {
-	return callOffline(ctx, c.description, request, "decode source", provider.ValidateSourceRequest, provider.ValidateDecodedSourceReply, c.rpc.DecodeSource)
+	return callOffline(ctx, c.description, provider.CloneSharingModels(request), "decode source", provider.ValidateSourceRequest, provider.ValidateDecodedSourceReply, c.rpc.DecodeSource)
 }
 
 // EncodeSource writes values as the fragments the provider's claims read,
