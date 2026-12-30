@@ -11,9 +11,15 @@ import (
 
 type sourceEntries map[string]map[string]yaml.Node
 
+// A provider can own an entire table group. Its target names and aliases
+// also apply to columns, indexes and properties the provider does not own.
+type sourcePlatforms struct {
+	targets, groups []string
+}
+
 // checkSourceValues checks declarations whose typed representation loses
 // key presence or source positions, including explicit nulls.
-func checkSourceValues(data []byte, ownerGroups []string) error {
+func checkSourceValues(data []byte, platforms sourcePlatforms) error {
 	var source struct {
 		Tables map[string]struct {
 			Platform  yaml.Node     `yaml:"platform"`
@@ -44,7 +50,7 @@ func checkSourceValues(data []byte, ownerGroups []string) error {
 		{"grant", source.Grants, [][2]string{privilegeKeys}},
 		{"revoke", source.Revokes, [][2]string{privilegeKeys}},
 	} {
-		if err := group.entries.checkAlternatives(group.kind, group.pairs...); err != nil {
+		if err := group.entries.checkAlternatives(platforms, group.kind, group.pairs...); err != nil {
 			return err
 		}
 	}
@@ -55,17 +61,17 @@ func checkSourceValues(data []byte, ownerGroups []string) error {
 	}
 	for _, name := range sortedKeys(source.Tables) {
 		table := source.Tables[name]
-		if err := checkPlatforms(table.Platform, ownerGroups, "table"); err != nil {
+		if err := platforms.check(table.Platform, "table"); err != nil {
 			return err
 		}
-		if err := checkPlatforms(table.Overrides, ownerGroups, "table"); err != nil {
+		if err := platforms.check(table.Overrides, "table"); err != nil {
 			return err
 		}
-		if err := table.Indexes.checkAlternatives("index", indexKeys...); err != nil {
+		if err := table.Indexes.checkAlternatives(platforms, "index", indexKeys...); err != nil {
 			return err
 		}
 		for _, columns := range []sourceEntries{table.Columns, table.Fields} {
-			if err := columns.checkColumns(name); err != nil {
+			if err := columns.checkColumns(platforms, name); err != nil {
 				return err
 			}
 		}
@@ -73,8 +79,8 @@ func checkSourceValues(data []byte, ownerGroups []string) error {
 	return nil
 }
 
-func (rows sourceEntries) checkColumns(table string) error {
-	if err := rows.checkAlternatives("column", [2]string{"nullable", "not_null"}, [2]string{"default", "default_expr"}); err != nil {
+func (rows sourceEntries) checkColumns(platforms sourcePlatforms, table string) error {
+	if err := rows.checkAlternatives(platforms, "column", [2]string{"nullable", "not_null"}, [2]string{"default", "default_expr"}); err != nil {
 		return err
 	}
 	for _, column := range sortedKeys(rows) {
@@ -90,12 +96,12 @@ func (rows sourceEntries) checkColumns(table string) error {
 	return nil
 }
 
-func (rows sourceEntries) checkAlternatives(kind string, pairs ...[2]string) error {
+func (rows sourceEntries) checkAlternatives(platforms sourcePlatforms, kind string, pairs ...[2]string) error {
 	for _, name := range sortedKeys(rows) {
 		entry := rows[name]
 		if kind == "index" || kind == "column" {
 			for _, key := range []string{"platform", "overrides"} {
-				if err := checkPlatforms(entry[key], nil, kind); err != nil {
+				if err := platforms.check(entry[key], kind); err != nil {
 					return err
 				}
 			}
@@ -139,7 +145,7 @@ func checkEnumItems(values yaml.Node) error {
 	return nil
 }
 
-func checkPlatforms(node yaml.Node, ownerGroups []string, kind string) error {
+func (p sourcePlatforms) check(node yaml.Node, kind string) error {
 	if node.Kind == 0 {
 		return nil
 	}
@@ -149,10 +155,10 @@ func checkPlatforms(node yaml.Node, ownerGroups []string, kind string) error {
 	}
 	for _, name := range sortedKeys(groups) {
 		group := groups[name]
-		if slices.Contains(ownerGroups, name) {
+		if kind == "table" && slices.Contains(p.groups, name) {
 			continue
 		}
-		if !dialectscope.KnownPlatform(name) {
+		if !dialectscope.KnownPlatform(name, p.targets) {
 			return fmt.Errorf("parse YAML schema: line %d: unknown platform %q", group.Line, name)
 		}
 		if kind == "column" {

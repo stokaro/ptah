@@ -2023,6 +2023,11 @@ An explicit export target must name an encoding engine or one of its aliases.
 Without a target, Ptah selects the provider's sole encoding engine and refuses
 an ambiguous choice.
 
+Go and YAML platform overrides can name a built-in engine, a published
+provider engine in the catalog or a target or alias registered for this run.
+Select the provider for a private engine so Ptah can recognize its name.
+An unknown platform fails at the declaration.
+
 A provider can also claim the group of its own engine in a table's `platform`
 key, where the common syntax holds platform properties. The claim is a
 `TABLE` key `platform.<engine>`, and the engine is one the provider declares, by

@@ -113,8 +113,8 @@ func Includes(scope []string, dialect string) bool {
 
 // KnownPlatform accepts overrides for other targets even when their
 // providers are absent. An unknown spelling can never select an override.
-func KnownPlatform(name string) bool {
-	if platform.NormalizeDialect(name) != "" {
+func KnownPlatform(name string, targets []string) bool {
+	if slices.Contains(targets, name) || platform.NormalizeDialect(name) != "" {
 		return true
 	}
 	_, ok := providercatalog.Lookup(name)

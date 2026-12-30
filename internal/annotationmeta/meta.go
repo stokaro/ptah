@@ -39,6 +39,7 @@ type Directive = annotation.Directive
 // own, and those of the owners its caller selected. The zero value knows
 // none. A Catalog is safe for concurrent use.
 type Catalog struct {
+	platforms  []string
 	directives []Directive
 }
 
@@ -101,7 +102,16 @@ func NewCatalog(set annotation.Set, more ...annotation.Set) (Catalog, error) {
 			}
 		}
 	}
-	return Catalog{directives: joined}, nil
+	var platforms []string
+	for _, each := range sets {
+		platforms = append(platforms, each.Platforms()...)
+	}
+	return Catalog{directives: joined, platforms: platforms}, nil
+}
+
+// KnownPlatform includes the targets and aliases of the selected runtime.
+func (c Catalog) KnownPlatform(name string) bool {
+	return dialectscope.KnownPlatform(name, c.platforms)
 }
 
 // checkBooleanDeclaration refuses an attribute whose value is a boolean and

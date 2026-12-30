@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"ptah.run/core/annotation"
@@ -41,7 +42,7 @@ func (r *Runtime) registerAnnotations(providers []Provider) error {
 	}
 	// The runtime's providers are every owner its parses read, so a
 	// directive none of them declares is a misspelling, not another owner's.
-	r.annotations = r.annotations.Exhaustive()
+	r.annotations = r.annotations.Exhaustive().WithPlatforms(slices.Sorted(maps.Keys(r.targets))...)
 	return nil
 }
 
@@ -118,7 +119,7 @@ func (r *Runtime) registerYAML(providers []Provider) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRegistration, err)
 	}
-	r.yaml = set
+	r.yaml = set.WithPlatforms(slices.Sorted(maps.Keys(r.targets))...)
 	return nil
 }
 

@@ -2652,7 +2652,7 @@ func splitRoutineSettings(value string) []string {
 func checkDependencies(kv map[string]string, ctx annotationErrorContext) error {
 	directive := strings.TrimPrefix(ctx.directive, "//")
 	for _, key := range slices.Sorted(maps.Keys(kv)) {
-		reason := attributeDependency(directive, key, kv)
+		reason := attributeDependency(ctx.catalog, directive, key, kv)
 		if reason != "" {
 			return &ptaherr.ParseError{File: ctx.file, Line: ctx.line, Directive: directive, Attribute: key, Err: ptaherr.ErrInvalidAttributeValue,
 				Message: fmt.Sprintf("%s on %s at %s %s", key, ctx.directive, ctx.location, reason)}
@@ -2661,10 +2661,10 @@ func checkDependencies(kv map[string]string, ctx annotationErrorContext) error {
 	return nil
 }
 
-func attributeDependency(directive, key string, kv map[string]string) string {
+func attributeDependency(catalog annotationmeta.Catalog, directive, key string, kv map[string]string) string {
 	if annotationmeta.IsPlatformAttribute(key) {
 		parts := strings.SplitN(key, ".", 3)
-		if !dialectscope.KnownPlatform(parts[1]) {
+		if _, claimed := catalog.Attribute(directive, key); !claimed && !catalog.KnownPlatform(parts[1]) {
 			return fmt.Sprintf("names unknown platform %q", parts[1])
 		}
 		if directive == "ptah:schema:field" && parts[2] == "default_expr" {
