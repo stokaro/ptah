@@ -338,8 +338,11 @@ through a chain of groups:
 The fingerprint follows what a relevant role holds and who holds it. A new
 member of a role the plan grants to, or a new group of the applying role, makes
 the plan stale. Another member of a group the applying role already belongs to
-does not. A credential rotation outside those paths leaves the plan valid. YDB
-compares every membership, so its plans cover the whole graph.
+does not. A credential rotation outside those paths leaves the plan valid.
+For example, on SQL Server, a plan that grants access to `readers` stays
+valid when a new user joins an unrelated role. Adding the user to `readers`
+or a role that belongs to it makes the plan stale. YDB compares every
+membership, so its plans cover the whole graph.
 
 MySQL and MariaDB list every role on the server, but a plan covers only roles
 it names or reaches through privileges, ownership, or memberships. Creating an
