@@ -119,3 +119,31 @@ func TestClickHouseGrantAliases(t *testing.T) {
 	c.Assert(revoke.GrantsRemoved, qt.HasLen, 2)
 	c.Assert(grant.Privileges, qt.DeepEquals, []string{"UPDATE", "DELETE"})
 }
+
+// The server returns the canonical name for these aliases, including
+// UNFREEZE, which grants the complete ALTER FREEZE PARTITION privilege.
+func TestClickHouseSingleWordPrivileges(t *testing.T) {
+	for _, test := range []struct{ alias, stored string }{
+		{"INDEX", "ALTER INDEX"},
+		{"CONSTRAINT", "ALTER CONSTRAINT"},
+		{"PROJECTION", "ALTER PROJECTION"},
+		{"STATISTIC", "ALTER STATISTICS"},
+		{"UNFREEZE", "ALTER FREEZE PARTITION"},
+	} {
+		t.Run(test.alias, func(t *testing.T) {
+			c := qt.New(t)
+			declared := schemamodel.Grant{Role: "app", OnTable: "shop.events", Privileges: []string{test.alias}}
+			live := &catalog.Database{Roles: []catalog.Role{{Name: "app"}}, Grants: []catalog.Grant{{Role: "app", Privilege: test.stored, ObjectType: "TABLE", Schema: "shop", ObjectName: "events"}}}
+			desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "app"}}, Grants: []schemamodel.Grant{declared}}
+			diff := &difftypes.SchemaDiff{}
+			compare.GrantsWithSemantics(clickhouserbac.ForComparison("clickhouse", desired), live, diff, identifier.ForDialect("clickhouse"))
+			c.Assert(diff.GrantsAdded, qt.HasLen, 0)
+			c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
+			revoke := &schemamodel.Database{RevokedGrants: []schemamodel.Grant{declared}}
+			removal := &difftypes.SchemaDiff{}
+			compare.GrantsWithSemantics(clickhouserbac.ForComparison("clickhouse", revoke), live, removal, identifier.ForDialect("clickhouse"))
+			c.Assert(removal.GrantsRemoved, qt.HasLen, 1)
+			c.Assert(removal.GrantsRemoved[0].Privilege, qt.Equals, test.stored)
+		})
+	}
+}

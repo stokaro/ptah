@@ -3402,7 +3402,10 @@ each is worth knowing in advance:
   there is nothing to alter.
 - `UPDATE` and `DELETE` match the privileges `ALTER UPDATE` and
   `ALTER DELETE` in `system.grants`. A revoke takes the same privilege
-  under either spelling. A group such as `ALTER TABLE` covers its
+  under either spelling. The same applies to `INDEX`, `CONSTRAINT`,
+  `PROJECTION`, `STATISTIC` and `UNFREEZE`. In particular, `UNFREEZE`
+  grants all of `ALTER FREEZE PARTITION`. Ptah refuses `USAGE` because
+  it grants no privilege. A group such as `ALTER TABLE` covers its
   members on that table. Declare the group or the individual members.
 - **The server absorbs a narrower grant into a broader one.** Granting `SELECT`
   on `db.*` and on `db.t` leaves one row for `db.*`, in either order, and the
