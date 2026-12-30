@@ -275,8 +275,10 @@ declares. `ptah-compat` refuses that run in Atlas CE's words, `schema "main"
 from paths ["schema.hcl"] is not requested (all schemas in HCL must be
 requested)`, rather than describe `main`.
 
-Every verb reads a `--schema` value as one line of comma-separated fields, as
-Atlas CE does. `-s one,two` names two schemas, `-s '"a,b"'` names the one schema
+Each `--schema` value is one line of comma-separated fields. Ptah rejects a
+line break in a flag or project value so a second line cannot disappear from
+the selection. Repeat the flag to supply another list.
+`-s one,two` names two schemas, `-s '"a,b"'` names the one schema
 `a,b`, and `-s '"one"'` names `one`. A value that is not a valid line, such as
 `-s 'a"b'`, is refused before the run starts:
 `invalid argument "a\"b" for "-s, --schema" flag: parse error on line 1, column 2: bare " in non-quoted-field`.

@@ -120,6 +120,9 @@ func (v atlasSchemaValue) Set(raw string) error {
 	if raw == "" {
 		return errEmptySchemaValue
 	}
+	if !dbcli.SingleSchemaLine(raw) {
+		return &schemaValueError{reason: "a schema list is one line"}
+	}
 	fields, err := dbcli.ReadSchemaFields(raw, false)
 	if err != nil {
 		return v.Value.Set(raw)

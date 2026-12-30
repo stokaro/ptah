@@ -314,6 +314,12 @@ type SchemaField struct {
 	Quoted bool
 }
 
+// SingleSchemaLine guards both native and compatibility flags. Reading a
+// single CSV record from a multiline value can silently drop later schemas.
+func SingleSchemaLine(raw string) bool {
+	return !strings.ContainsAny(raw, "\r\n")
+}
+
 // ReadSchemaFields reads raw as one line of comma-separated fields in the
 // grammar of encoding/csv and says which fields were quoted, so a reader can
 // keep a quoted field's bytes and trim a bare one. With trimLeadingSpace the
@@ -356,7 +362,7 @@ func ParseSchemas(raw string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	if strings.ContainsAny(raw, "\r\n") {
+	if !SingleSchemaLine(raw) {
 		return nil, fmt.Errorf("invalid schema list %q: a schema list is one line", raw)
 	}
 	fields, err := ReadSchemaFields(raw, true)
