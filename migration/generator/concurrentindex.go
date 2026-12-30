@@ -74,25 +74,6 @@ func concurrentIndexRefsForPolicy(
 	return refs, nil
 }
 
-// concurrentIndexPolicyKind names the half of the concurrent-index policy a
-// refusal came from, so the diagnostic can quote the configuration key the
-// operator would change.
-type concurrentIndexPolicyKind struct {
-	statement string
-	configKey string
-}
-
-var (
-	concurrentIndexCreatePolicy = concurrentIndexPolicyKind{
-		statement: "CREATE INDEX CONCURRENTLY",
-		configKey: "diff.concurrent_index.create",
-	}
-	concurrentIndexDropPolicy = concurrentIndexPolicyKind{
-		statement: "DROP INDEX CONCURRENTLY",
-		configKey: "diff.concurrent_index.drop",
-	}
-)
-
 // concurrentIndexDropRefsForPolicy resolves which index removals are dropped
 // concurrently in the UP direction. Unlike builds there is no populated-table
 // heuristic: a concurrent drop happens only when the project asks for one, so

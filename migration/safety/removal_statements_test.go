@@ -2,6 +2,7 @@ package safety_test
 
 import (
 	"fmt"
+	"ptah.run/core/difftypes"
 	"slices"
 	"strings"
 	"testing"
@@ -457,6 +458,7 @@ var unplannedRemovals = map[string]string{
 	"rls_enabled_tables_removed": "row-level security is planned by its feature owner on every engine that has it",
 	"rls_force_removed":          "row-level security is planned by its feature owner on every engine that has it",
 	"unique_protections_removed": "a qualifier of indexes_removed, which a row above plans",
+	"column_protections_removed": "column nullability and CHECK changes tested by TestDriftColumnProtections",
 	"column_identities_removed":  "a qualifier of columns_modified, which TestPlanCheck_RatesARemovedIdentityAsTheDriftReportDoes plans",
 	"table_constraints_removed":  "a table's own constraint lists, which only a diff assembled by hand fills",
 	"denies_removed":             "a comparison of two documents takes no DENY away; TestPlanCheck_ADocumentLeavesADenyInPlace holds that, and a down migration of an added DENY plans the REVOKE the plan check rates a warning",
@@ -656,4 +658,41 @@ func verdicts(assessments []safety.StatementAssessment) []verdict {
 		out = append(out, verdict{assessment.Severity, assessment.Reason})
 	}
 	return out
+}
+
+func TestDriftColumnProtections(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, value string
+		severity         safety.Severity
+	}{
+		{"lost not null", "nullable", "false -> true", safety.Destructive},
+		{"gained not null", "nullable", "true -> false", safety.Warning},
+		{"lost check", "check", "a > 0 -> ", safety.Destructive},
+		{"replaced check", "check", "a > 0 -> a > 9", safety.Destructive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := difftypes.ColumnDiff{ColumnName: "a", Changes: map[string]string{tc.key: tc.value}}
+			findings := safety.ClassifySchemaDiff(&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{TableName: "items", ColumnsModified: []difftypes.ColumnDiff{column}}}})
+			c.Assert(safety.Highest(findings), qt.Equals, tc.severity)
+		})
+	}
+}
+
+func TestPlanChangeWarnings(t *testing.T) {
+	runtime := must.Must(builtin.New())
+	for _, tc := range []struct{ dialect, statement string }{
+		{"postgres", "CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 2'"},
+		{"postgres", "ALTER SEQUENCE ids INCREMENT BY 2"},
+		{"postgres", "ALTER ROLE writer LOGIN"},
+		{"mysql", "CREATE OR REPLACE SQL SECURITY INVOKER VIEW users AS SELECT 1"},
+		{"mysql", "CREATE OR REPLACE DEFINER=`ptah`@`%` VIEW users AS SELECT 2"},
+	} {
+		t.Run(tc.statement, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := safety.AssessSQL(c.Context(), runtime, tc.dialect, []string{tc.statement})
+			c.Assert(err, qt.IsNil)
+			c.Assert(safety.HighestAssessment(got), qt.Equals, safety.Warning)
+		})
+	}
 }

@@ -50,6 +50,7 @@ const (
 )
 
 type options struct {
+	runner               string
 	configPath, atlasEnv string
 	migrationsDir        string
 	shadowDB             string
@@ -104,6 +105,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.migrationsDir, migrationsFlag, "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Ephemeral shadow database URL the directory is replayed into (required)")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
+	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringVar(&opts.dialect, dialectFlag, "", "Database dialect; inferred from the shadow database when omitted")
 	flags.StringVar(&opts.description, descriptionFlag, "checkpoint", "Checkpoint description used in the file name")
 	flags.StringVar(&opts.version, versionFlag, "", "Checkpoint version; defaults to one above the newest migration")
@@ -134,6 +136,10 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 		return cmdutil.Fail(cmd, err)
 	}
 	project, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	if err != nil {
+		return err
+	}
+	runner, err := dbcli.ResolveRunner(cmd, opts.runner, project)
 	if err != nil {
 		return err
 	}
@@ -250,7 +256,7 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 		Dialect:              opts.dialect,
 		DataTables:           opts.dataTables,
 		Schemas:              schemas,
-		ProviderOptions:      []migrator.FSProviderOption{migrator.WithMigrationDirFormat(dirFormat), migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv})},
+		ProviderOptions:      dbcli.ReplayOptions(runner, migrator.WithMigrationDirFormat(dirFormat), migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv})),
 		ConnectTimeout:       connectTimeout,
 		MigrationLockTimeout: migrationLockTimeout,
 		SchemaQualifier:      opts.qualifier,

@@ -22,31 +22,34 @@ import (
 // yields no migrations rather than an error: the first generated migration has
 // no history to replay in front of it.
 func LoadMigrations(fsys fs.FS, displayDir string, opts ...migrator.FSProviderOption) ([]*migrator.Migration, error) {
-	if fsys == nil {
-		return loadMigrationsFromDir(displayDir, opts...)
-	}
-	provider, err := migrator.NewFSMigrationProvider(fsys, opts...)
+	provider, err := LoadProvider(fsys, displayDir, opts...)
 	if err != nil {
 		return nil, err
 	}
-	migrations := provider.Migrations()
-	out := make([]*migrator.Migration, len(migrations))
-	copy(out, migrations)
-	return out, nil
+	return provider.Migrations(), nil
 }
 
-func loadMigrationsFromDir(dir string, opts ...migrator.FSProviderOption) ([]*migrator.Migration, error) {
+// LoadProvider keeps repeatable files alongside the versioned snapshot.
+// An absent directory is empty when verifying the first generated migration.
+func LoadProvider(fsys fs.FS, displayDir string, opts ...migrator.FSProviderOption) (*migrator.FSMigrationProvider, error) {
+	if fsys != nil {
+		return migrator.NewFSMigrationProvider(fsys, opts...)
+	}
+	return loadMigrationsFromDir(displayDir, opts...)
+}
+
+func loadMigrationsFromDir(dir string, opts ...migrator.FSProviderOption) (*migrator.FSMigrationProvider, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, nil
+		return &migrator.FSMigrationProvider{}, nil
 	}
 	if _, err := os.Stat(dir); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return &migrator.FSMigrationProvider{}, nil
 		}
 		return nil, err
 	}
 
-	return LoadMigrations(os.DirFS(dir), dir, opts...)
+	return migrator.NewFSMigrationProvider(os.DirFS(dir), opts...)
 }
 
 // SameDialect answers whether two dialect spellings name the same dialect.

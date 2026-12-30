@@ -202,6 +202,17 @@ var countedCategories = slices.Concat(kindCategories(), []countedCategory{
 		return sumTables(d, func(table difftypes.TableDiff) int { return convertedCharsets(table.ColumnsModified) })
 	}},
 	// A column's identity goes with its sequence, as a removed sequence does.
+	{name: "column_protections_removed", severity: Destructive, count: func(d *difftypes.SchemaDiff) int {
+		return sumTables(d, func(table difftypes.TableDiff) int {
+			count := 0
+			for _, column := range table.ColumnsModified {
+				if column.Changes["nullable"] == "false -> true" || column.Changes["check"] != "" {
+					count++
+				}
+			}
+			return count
+		})
+	}},
 	{name: "column_identities_removed", severity: Destructive, count: func(d *difftypes.SchemaDiff) int {
 		return sumTables(d, func(table difftypes.TableDiff) int { return removedIdentities(table.ColumnsModified) })
 	}},

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/revisiontable"
 	"time"
 
 	"ptah.run/catalog"
@@ -27,6 +29,10 @@ import (
 // BaselineVerifyOptions configures shadow verification before metadata
 // baselining.
 type BaselineVerifyOptions struct {
+	// MetadataTables lists the target revision table and its companions.
+	// An empty slice excludes only the reader's built-in bookkeeping names.
+	MetadataTables []string
+
 	// Runtime selects feature services and codecs for verification. It is required.
 	Runtime schemadiff.DatabaseRuntime
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
@@ -151,11 +157,11 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		return baselineErrorWithDisplayMessage("reset-schemas", "schema_reset_error", err.Error(), err)
 	}
 
-	migrations, err := shadowdb.LoadMigrations(opts.MigrationsFS, opts.MigrationsDir, opts.ProviderOptions...)
+	source, err := shadowdb.LoadProvider(opts.MigrationsFS, opts.MigrationsDir, opts.ProviderOptions...)
 	if err != nil {
 		return baselineError("load-prior", "load_prior_error", "load migrations", err)
 	}
-	migrations = migrationsAtOrBelow(migrations, opts.Version)
+	migrations := migrationsAtOrBelow(source.Migrations(), opts.Version)
 	if len(migrations) == 0 {
 		return baselineError(
 			"load-prior",
@@ -165,14 +171,14 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		)
 	}
 
-	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, migrator.NewRegisteredMigrationProvider(migrations...)).
+	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, source.ReplayVersions(migrations)).
 		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
-	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
+	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier())
 	if err := mig.MigrateUp(ctx); err != nil {
 		return baselineError("replay", "replay_error", "replay migrations", err)
 	}
 	if err := shadowdb.DropMigrationMetadata(
-		ctx, shadowConn, mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(),
+		ctx, shadowConn, mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier(),
 	); err != nil {
 		return baselineErrorWithDisplayMessage("drop-metadata", "drop_metadata_error", err.Error(), err)
 	}
@@ -181,6 +187,8 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
+	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
+	shadowSchema = atlasschema.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return baselineError("schema-match", "conversion_error", "convert shadow schema", err)
@@ -190,7 +198,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		opts.TargetConn,
 		desired,
 		targetSchema,
-		opts.CompareOptions,
+		compareReplayedPatterns(opts.CompareOptions, replayedGrantPatterns(targetSchema, shadowSchema)),
 		opts.Runtime,
 	)
 	if err != nil {

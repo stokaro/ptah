@@ -248,7 +248,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	forwardCreateRefs,
 	forwardDropRefs []difftypes.IndexRef,
 ) (*BidirectionalSchemaPlan, error) {
-	if err := validateSelectedForwardConcurrentCapabilities(dialect, caps, forwardCreateRefs, forwardDropRefs); err != nil {
+	if err := concurrentindex.RequireCapabilities(dialect, caps, forwardCreateRefs, forwardDropRefs); err != nil {
 		return nil, err
 	}
 	prior, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, opts.CurrentSchema, dialect, opts.Runtime)
@@ -282,20 +282,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		return nil, err
 	}
 
-	forwardOpts := planext.Options{
-		Capabilities:            caps,
-		ConcurrentIndexRefs:     forwardCreateRefs,
-		ConcurrentIndexDropRefs: forwardDropRefs,
-		OnlineAlter:             opts.Policy.OnlineAlter,
-		OmitNullBackfill:        opts.Policy.OmitNullBackfill,
-		AllowTableRebuild:       opts.Policy.AllowTableRebuild,
-		TableRebuildRequest:     opts.Policy.TableRebuildRequest,
-		RecreateMovedTables:     opts.Policy.RecreateMovedTables,
-		MovedTablesRequest:      opts.Policy.MovedTablesRequest,
-		SkipCheckScan:           opts.Policy.SkipCheckScan,
-		Statements:              opts.Policy.Statements,
-		Shape:                   opts.Policy.Shape,
-	}
+	forwardOpts := opts.Policy.forwardOptions(caps, forwardCreateRefs, forwardDropRefs)
 	forwardNodes, err := planner.GenerateSchemaDiffASTWithOptions(
 		ctx, opts.Runtime,
 		enums.forward, dialect, forwardOpts,
@@ -448,15 +435,10 @@ func concurrentIndexCreateRefs(
 	case ConcurrentIndexDisabled:
 		return nil, nil
 	case ConcurrentIndexAll:
-		if !info.Capabilities.Has(capability.CreateIndexConcurrently) {
-			return nil, requireConcurrentIndexCapability(
-				info.Dialect,
-				info.Capabilities,
-				capability.CreateIndexConcurrently,
-				concurrentIndexCreatePolicy,
-			)
-		}
 		refs := diff.IndexAdditions()
+		if err := concurrentindex.RequireCapabilities(info.Dialect, info.Capabilities, refs, nil); err != nil {
+			return nil, err
+		}
 		if err := concurrentindex.CheckCreates(diff, desired, current, info.Dialect); err != nil {
 			return nil, err
 		}
@@ -476,70 +458,14 @@ func concurrentIndexRemovalRefs(
 	case ConcurrentIndexAutomatic, ConcurrentIndexDisabled:
 		return nil, nil
 	case ConcurrentIndexAll:
-		if !info.Capabilities.Has(capability.DropIndexConcurrently) {
-			return nil, requireConcurrentIndexCapability(
-				info.Dialect,
-				info.Capabilities,
-				capability.DropIndexConcurrently,
-				concurrentIndexDropPolicy,
-			)
+		refs := concurrentindex.StandaloneDrops(diff, current, info.Dialect)
+		if err := concurrentindex.RequireCapabilities(info.Dialect, info.Capabilities, nil, refs); err != nil {
+			return nil, err
 		}
-		return concurrentIndexDropRefsForPolicy(
-			diff,
-			current,
-			info,
-			DiffPolicy{ConcurrentIndexDrop: true},
-		)
+		return refs, concurrentindex.CheckDrops(refs, diff, current, info.Dialect)
 	default:
 		return nil, fmt.Errorf("unknown concurrent index drop mode %d", mode)
 	}
-}
-
-func requireConcurrentIndexCapability(
-	dialect string,
-	caps capability.Capabilities,
-	required capability.Capability,
-	kind concurrentIndexPolicyKind,
-) error {
-	if described, _ := platform.Lookup(dialect); described.ConcurrentIndexes && caps.Has(required) {
-		return nil
-	}
-	return fmt.Errorf(
-		"%s requested by %s cannot be generated for dialect %q: target capability %s is unavailable",
-		kind.statement,
-		kind.configKey,
-		dialect,
-		required,
-	)
-}
-
-func validateSelectedForwardConcurrentCapabilities(
-	dialect string,
-	caps capability.Capabilities,
-	forwardCreateRefs,
-	forwardDropRefs []difftypes.IndexRef,
-) error {
-	if len(forwardCreateRefs) > 0 {
-		if err := requireConcurrentIndexCapability(
-			dialect,
-			caps,
-			capability.CreateIndexConcurrently,
-			concurrentIndexCreatePolicy,
-		); err != nil {
-			return err
-		}
-	}
-	if len(forwardDropRefs) > 0 {
-		if err := requireConcurrentIndexCapability(
-			dialect,
-			caps,
-			capability.DropIndexConcurrently,
-			concurrentIndexDropPolicy,
-		); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func selectIndexRefOccurrences(
@@ -614,4 +540,39 @@ func validateRollbackTarget(
 		return err
 	}
 	return result.Err(dialect)
+}
+
+func (policy BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilities, forwardCreateRefs, forwardDropRefs []difftypes.IndexRef) planext.Options {
+	return planext.Options{
+		Capabilities:            caps,
+		ConcurrentIndexRefs:     forwardCreateRefs,
+		ConcurrentIndexDropRefs: forwardDropRefs,
+		OnlineAlter:             policy.OnlineAlter,
+		OmitNullBackfill:        policy.OmitNullBackfill,
+		AllowTableRebuild:       policy.AllowTableRebuild,
+		TableRebuildRequest:     policy.TableRebuildRequest,
+		RecreateMovedTables:     policy.RecreateMovedTables,
+		MovedTablesRequest:      policy.MovedTablesRequest,
+		SkipCheckScan:           policy.SkipCheckScan,
+		Statements:              policy.Statements,
+		Shape:                   policy.Shape,
+	}
+}
+
+// PreviewOptions resolves the forward statement options for a migration
+// preview without requiring a rollback. Pass the filtered diff and the
+// desired and current states that produced it. It refuses an unsupported
+// concurrent operation before rendering any statements.
+func (policy DiffPolicy) PreviewOptions(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, info catalog.ServerInfo) (planext.Options, error) {
+	p := bidirectionalPlanPolicy(policy)
+	current = renameprojection.Project(current, diff.Renames, diff.EffectiveIdentifierSemantics(info.Dialect))
+	create, err := concurrentIndexCreateRefs(diff, desired, current, info, p.Create)
+	if err != nil {
+		return planext.Options{}, err
+	}
+	drop, err := concurrentIndexRemovalRefs(diff, current, info, p.Drop)
+	if err != nil {
+		return planext.Options{}, err
+	}
+	return p.forwardOptions(info.Capabilities, create, drop), nil
 }

@@ -582,7 +582,14 @@ needs files, `generate` refuses to append Ptah pairs to an Atlas directory.
 
 `--qualifier` prefixes every object
 in the generated statements with a custom schema qualifier for single-schema
-plans on dialects with schema-qualified names.
+plans on dialects with schema-qualified names. Table and column comments,
+constraint comments, table collations, and index visibility and replacements
+use the same qualified table.
+
+Generated transactional files that drop a table or index, or build an index
+on an existing table, carry the target's lock timeout when it defines one.
+A blocking index build can take longer than the ordinary statement timeout,
+so the generator leaves that timeout out of the file.
 
 Replay mode uses the same integrity boundary as shadow verification: one
 captured snapshot is checked, replayed, and retained as the publication

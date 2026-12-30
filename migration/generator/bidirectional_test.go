@@ -766,17 +766,17 @@ func TestPlanBidirectionalSchemaDiff_ExplicitConcurrentModeRequiresCapability(t 
 		{
 			name: "sqlite create", dialect: platform.SQLite, caps: capability.SQLite3(),
 			createMode: generator.ConcurrentIndexAll,
-			wantErr:    `CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "sqlite": target capability create_index_concurrently is unavailable`,
+			wantErr:    `CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "sqlite": target capability create_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index`,
 		},
 		{
 			name: "cockroach create", dialect: platform.CockroachDB, caps: capability.CockroachDB23(),
 			createMode: generator.ConcurrentIndexAll,
-			wantErr:    `CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "cockroachdb": target capability create_index_concurrently is unavailable`,
+			wantErr:    `CREATE INDEX CONCURRENTLY requested by diff\.concurrent_index\.create cannot be generated for dialect "cockroachdb": target capability create_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index`,
 		},
 		{
 			name: "yugabyte drop", dialect: platform.YugabyteDB, caps: capability.YugabyteDB25(),
 			dropMode: generator.ConcurrentIndexAll,
-			wantErr:  `DROP INDEX CONCURRENTLY requested by diff\.concurrent_index\.drop cannot be generated for dialect "yugabytedb": target capability drop_index_concurrently is unavailable`,
+			wantErr:  `DROP INDEX CONCURRENTLY requested by diff\.concurrent_index\.drop cannot be generated for dialect "yugabytedb": target capability drop_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index_drop`,
 		},
 	}
 

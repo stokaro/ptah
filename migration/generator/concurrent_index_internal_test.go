@@ -389,7 +389,7 @@ func TestPlanGeneratedMigrationSpecs_ConcurrentIndexDropRequiresCapability(t *te
 		atlasmigrate.Qualifier{},
 	)
 
-	c.Assert(err, qt.ErrorMatches, `DROP INDEX CONCURRENTLY requested by diff\.concurrent_index\.drop cannot be generated for dialect "postgres": target capability drop_index_concurrently is unavailable`)
+	c.Assert(err, qt.ErrorMatches, `DROP INDEX CONCURRENTLY requested by diff\.concurrent_index\.drop cannot be generated for dialect "postgres": target capability drop_index_concurrently is unavailable\. In ptah\.yaml, unset diff\.concurrent_index_drop`)
 	c.Assert(specs, qt.HasLen, 0)
 }
 

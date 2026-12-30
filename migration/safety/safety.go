@@ -1217,6 +1217,12 @@ func assessWords(statement *lintext.Statement, target string, known nodeKnowledg
 	case accessChangeReason(words) != "":
 		assessment.Severity = Warning
 		assessment.Reason = accessChangeReason(words)
+	case lintkit.HasWordPrefix(words, "ALTER", "SEQUENCE"):
+		assessment.Severity = modifiedSeverity("sequences_modified")
+		assessment.Reason = "ALTER SEQUENCE changes how the server assigns sequence values"
+	case lintkit.HasWordPrefix(words, "ALTER", "ROLE"):
+		assessment.Severity = modifiedSeverity("roles_modified")
+		assessment.Reason = "ALTER ROLE changes the role's settings or access"
 	case renames(words):
 		assessment.Severity = Warning
 		assessment.Reason = "rename can break deployed readers and writers"

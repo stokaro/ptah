@@ -93,6 +93,10 @@ named, ordered list of steps, and each step performs exactly one action:
 
 ## Running tests
 
+`ptah migrations test` uses Ptah's transaction model. A migration file
+that opens its own transactions needs the `golang-migrate` runner.
+Use `ptah migrations validate` with that runner to check such a directory.
+
 Use separate directories because each command reads all test files under
 `--dir`. For this SQLite example, save the following statement as both
 `migrations/0000000001_users.up.sql` and `schema.sql`.

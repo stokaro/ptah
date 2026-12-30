@@ -91,6 +91,7 @@ func (e driftedTargetsError) Error() string {
 func (e driftedTargetsError) Is(target error) bool { return target == ErrDrifted }
 
 type options struct {
+	runner               string
 	advice               HistoryAdvice
 	dbURL                string
 	migrationsDir        string
@@ -196,6 +197,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 			"it must be empty and distinct from the target, and it is emptied again afterwards. "+
 			"A docker:// URL starts a container for the run")
 	dbcli.RegisterShadowReplayFlags(flags, &opts.replay)
+	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil,
 		"Schema objects the comparison leaves out, written as schema diff --exclude takes them (repeatable)")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
@@ -240,6 +242,7 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 // settings are the resolved values the run is made with, parsed before the
 // command opens anything.
 type settings struct {
+	runner               migrateflags.Runner
 	dirFormat            migrationfile.DirFormat
 	revisionFormat       migrator.RevisionTableFormat
 	connectTimeout       time.Duration
@@ -300,7 +303,12 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 			return settings{}, errors.New("migration.lock_name must not be empty")
 		}
 	}
+	runner, err := dbcli.ResolveRunner(cmd, opts.runner, projectCfg)
+	if err != nil {
+		return settings{}, err
+	}
 	return settings{
+		runner:               runner,
 		dirFormat:            dirFormat,
 		revisionFormat:       revisionFormat,
 		connectTimeout:       connectTimeout,
@@ -531,9 +539,9 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	mig, err := migrator.NewFSMigrator(
 		conn,
 		source.FileSystem,
-		migrator.WithMigrationDirFormat(set.dirFormat),
-		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
-		migrator.WithRepeatableMigrations(),
+		dbcli.ReplayOptions(set.runner, migrator.WithMigrationDirFormat(set.dirFormat),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
+			migrator.WithRepeatableMigrations())...,
 	)
 	if err != nil {
 		return result, fmt.Errorf("error registering migrations: %w", err)

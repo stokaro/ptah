@@ -24,6 +24,11 @@ owns:
 Checksums prove that the migration files are the files the database ran. They
 cannot see a column added by hand or an index dropped during an incident.
 `ptah migrations drift` compares the schema itself, and applies nothing.
+Set `migration.runner` or pass `--runner golang-migrate` when the files open
+their own transactions. The findings identify changed comments with both
+values, table collations, index visibility, and extra procedures. A baseline
+shadow check uses the same bookkeeping exclusions and compares grants in
+the target database's namespace.
 
 A PostgreSQL URL without a `search_path` restriction compares all user schemas
 visible to the connected database role. A URL restricted to one schema or the

@@ -225,6 +225,14 @@ func (s *qualifyState) rewriteAlterOperation(tableName string, operation ast.Alt
 		return s.rewriteColumn(tableName, op.Column)
 	case *ast.AddConstraintOperation:
 		return s.rewriteConstraint(op.Constraint)
+	case *ast.ReplaceIndexOperation:
+		return s.rewriteStringName(&op.Index.Table)
+	case *ast.ValidateConstraintOperation:
+		return s.rewriteStringName(&op.ForeignTable)
+	case *ast.DisableConstraintOperation:
+		return s.rewriteStringName(&op.ForeignTable)
+	case *ast.DropConstraintOperation:
+		return s.rewriteStringName(&op.ForeignTable)
 	case *ast.AddIndexOperation:
 		return s.rewriteStringName(&op.Index.Table)
 	case *ast.RenameTableOperation:
@@ -232,11 +240,15 @@ func (s *qualifyState) rewriteAlterOperation(tableName string, operation ast.Alt
 			return s.rewriteStringName(&op.NewName)
 		}
 		return nil // the destination is a bare name in its source table's schema
-	case *ast.DropColumnOperation, *ast.DropConstraintOperation,
+	case *ast.DropColumnOperation, *ast.AlterConstraintOperation,
+		*ast.SetCommentOperation, *ast.SetConstraintCommentOperation, *ast.SetTableCollationOperation,
+		*ast.RenameIndexOperation, *ast.RenameConstraintOperation, *ast.AlterIndexVisibilityOperation,
 		*ast.RenameColumnOperation, *ast.AlterGeneratedColumnExpressionOperation:
-		return nil // column- and constraint-name only; no table references
+		return nil // These names belong to the qualified table.
+	case *ast.AlterColumnOperation:
+		return fmt.Errorf("%s %q cannot qualify an alteration of column %q on table %q", s.qualifier.errLabel(), s.qualifier.name, op.ColumnName, tableName)
 	default:
-		return fmt.Errorf("%s %q does not support %T alter operations yet", s.qualifier.errLabel(), s.qualifier.name, operation)
+		return fmt.Errorf("%s %q cannot qualify an unknown change on table %q", s.qualifier.errLabel(), s.qualifier.name, tableName)
 	}
 }
 

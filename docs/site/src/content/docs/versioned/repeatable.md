@@ -399,7 +399,9 @@ script. Each refusal below comes before anything changes:
 - **A rollback.** `ptah migrations down` refuses a database whose record holds
   any row, including the row of a file that was deleted or renamed. Drop what
   the repeatable migrations created first, then delete their rows and roll
-  back, or roll forward with a new migration instead.
+  back, or roll forward with a new migration instead. The rollback shadow
+  check replays the versioned files alone. Shadow checks for generation
+  and baselining replay the repeatable files after the selected versions.
 - **A drift check that cannot know what a repeatable migration left.**
   `--check-drift` replays the applied versioned history on the shadow
   database, and then each repeatable migration with the content in effect:

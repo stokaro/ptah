@@ -294,10 +294,10 @@ func TestQualifierApplyToPlan_FailurePath(t *testing.T) {
 		qualifier := mustParseQualifier(c, "tenant")
 		alter := &ast.AlterTableNode{
 			Name:       "users",
-			Operations: []ast.AlterOperation{&ast.SetTableCollationOperation{}},
+			Operations: []ast.AlterOperation{&ast.AlterColumnOperation{ColumnName: "email"}},
 		}
 		err := qualifier.ApplyToPlan(platform.Postgres, &schemamodel.Database{}, []ast.Node{alter})
-		c.Assert(err, qt.ErrorMatches, `atlas migrate diff --qualifier "tenant" does not support \*ast\.SetTableCollationOperation alter operations yet`)
+		c.Assert(err, qt.ErrorMatches, `atlas migrate diff --qualifier "tenant" cannot qualify an alteration of column "email" on table "users"`)
 	})
 
 	t.Run("plan spanning several schemas", func(t *testing.T) {
@@ -329,4 +329,34 @@ func TestQualifierApplyToPlan_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches,
 			`atlas migrate diff --qualifier "tenant" cannot qualify DROP INDEX "idx_orphan" without its owning table`)
 	})
+}
+
+func TestQualifierTableMetadata(t *testing.T) {
+	c := qt.New(t)
+	qualifier := mustParseQualifier(c, "tenant")
+	table := &ast.AlterTableNode{Name: "users", Operations: []ast.AlterOperation{
+		&ast.SetCommentOperation{Comment: "people"},
+		&ast.SetCommentOperation{Column: "email", Comment: "address"},
+		&ast.SetConstraintCommentOperation{Constraint: "ck", Comment: "check"},
+	}}
+	nodes := []ast.Node{table}
+	c.Assert(qualifier.ApplyToPlan(platform.Postgres, &schemamodel.Database{}, nodes), qt.IsNil)
+	sql := renderQualified(c, platform.Postgres, nodes...)
+	c.Assert(sql, qt.Contains, `COMMENT ON TABLE "tenant"."users"`)
+	c.Assert(sql, qt.Contains, `COMMENT ON COLUMN "tenant"."users"."email"`)
+	c.Assert(sql, qt.Contains, `COMMENT ON CONSTRAINT "ck" ON "tenant"."users"`)
+}
+
+func TestQualifierIndexAndCollation(t *testing.T) {
+	c := qt.New(t)
+	qualifier := mustParseQualifier(c, "tenant")
+	index := &ast.IndexNode{Table: "users", Name: "idx", Columns: []string{"id"}}
+	table := &ast.AlterTableNode{Name: "users", Operations: []ast.AlterOperation{
+		&ast.SetTableCollationOperation{Collation: "utf8mb4_bin"},
+		&ast.AlterIndexVisibilityOperation{IndexName: "old", Invisible: true},
+		&ast.ReplaceIndexOperation{Index: index, Drops: []string{"idx"}},
+	}}
+	c.Assert(qualifier.ApplyToPlan(platform.MySQL, &schemamodel.Database{}, []ast.Node{table}), qt.IsNil)
+	c.Assert(table.Name, qt.Equals, "tenant.users")
+	c.Assert(index.Table, qt.Equals, "tenant.users")
 }

@@ -177,3 +177,16 @@ func (m *Migrator) RepeatableTableIdentifier() string {
 	}
 	return m.repeatableTable()
 }
+
+// ReplayVersions combines versions in ascending order with the repeatable
+// migrations loaded from this directory. The caller can limit replay to a
+// baseline or include unpublished migration candidates. The provider keeps
+// the original migration bodies and checksums without reading the files again.
+func (p *FSMigrationProvider) ReplayVersions(versions []*Migration) MigrationProvider {
+	versioned := NewRegisteredMigrationProvider(versions...)
+	repeatables := p.repeatableMigrations()
+	if len(repeatables) == 0 {
+		return versioned
+	}
+	return &replayProvider{RegisteredMigrationProvider: versioned, repeatables: repeatables}
+}

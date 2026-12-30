@@ -273,11 +273,15 @@ type DiffPolicy struct {
 	// off.
 	OnlineAlter bool
 	// ConcurrentIndex requests CREATE INDEX CONCURRENTLY for every newly added
-	// index, superseding the populated-table heuristic. It remains gated on the
-	// target's CreateIndexConcurrently capability.
+	// index. A missing capability fails planning only for an actual addition.
 	ConcurrentIndex bool
+
+	// ConcurrentIndexCreateDisabled suppresses the populated-table heuristic
+	// and concurrent builds declared in the desired schema. An explicit
+	// ConcurrentIndex request takes priority.
+	ConcurrentIndexCreateDisabled bool
 	// ConcurrentIndexDrop requests DROP INDEX CONCURRENTLY for every standalone
-	// index removal, gated on the target's DropIndexConcurrently capability. An
+	// index removal. Only those removals require the capability. An
 	// index that is dropped and recreated under the same identity is a
 	// redefinition, not a standalone removal, and keeps the blocking drop the
 	// planner already pairs with the rebuild.
