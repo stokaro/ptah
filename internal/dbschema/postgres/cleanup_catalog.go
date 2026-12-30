@@ -399,7 +399,8 @@ func (postgresCleanupCatalog) LockRelations(ctx context.Context, executor dbrese
 // extraCleanupObjects is shared by the preview and the writer. PostgreSQL
 // casts have no namespace. A cast belongs here only if cleanup owns one
 // of its types or the function that implements it. An extension owns its
-// members, so cleanup must not issue individual drops for them.
+// members, so cleanup must not issue individual drops for them. An
+// internal cast, such as a range to its multirange, goes with its type.
 const extraCleanupObjects = `
     SELECT 34 AS priority, 'cast' AS kind, owner.nspname, cast_name AS name,
            'DROP CAST IF EXISTS ' || cast_name || ' RESTRICT' AS statement
@@ -419,7 +420,7 @@ const extraCleanupObjects = `
     ) target
     WHERE NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_depend d
-        WHERE d.classid='pg_catalog.pg_cast'::regclass AND d.objid=k.oid AND d.deptype='e'
+        WHERE d.classid='pg_catalog.pg_cast'::regclass AND d.objid=k.oid AND d.deptype IN ('e','i')
     )
     UNION ALL
     SELECT x.priority,x.kind,n.nspname,x.name,

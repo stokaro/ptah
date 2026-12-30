@@ -2268,7 +2268,9 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 PostgreSQL also reports standalone sequences, foreign tables, procedures,
 aggregates, operators, operator classes and families, collations, conversions,
 text search objects, user casts that depend on a type or function in scope,
-and default privileges.
+and default privileges. PostgreSQL drops internal casts with their type.
+Setting `objects = false` keeps user casts, conversions and text search
+objects out of the cleanup plan.
 
 On a database an executable provider serves, the plan is the provider's own
 list of what its cleanup removes, each object under the provider's name for its

@@ -1371,11 +1371,12 @@ var schemaModeSettings = []schemaModeSetting{
 
 // modeObjectTypes are the selector types `objects = false` leaves out: the
 // kinds that are not common to every engine and that no other setting names.
-// The last six are kinds only a cleanup drops, since no schema declares one.
+// This includes objects that appear only in cleanup plans.
 var modeObjectTypes = []string{
 	"extension", "sequence", "publication", "synonym", "extended_property",
 	"filegroup", "partition_function", "partition_scheme", "workload_entity",
 	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
+	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
 }
 
 // engineModeExclusion returns the exclude selector a false attribute of a

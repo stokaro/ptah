@@ -163,6 +163,7 @@ func dropAllDryRunInventory(c *qt.C, ctx context.Context, db *sql.DB) []string {
 func TestPostgreSQLCleanupListsAndDropsCastsAndSearchObjectsE2E(t *testing.T) {
 	c := qt.New(t)
 	statements := []string{
+		"CREATE TYPE rg AS RANGE (subtype = float8)",
 		"CREATE TYPE mood AS ENUM ('ok','bad')",
 		"CREATE TABLE a(m mood)",
 		"CREATE CAST (varchar AS mood) WITH INOUT AS IMPLICIT",
@@ -172,6 +173,7 @@ func TestPostgreSQLCleanupListsAndDropsCastsAndSearchObjectsE2E(t *testing.T) {
 	database := historyDatabase(c, statements...)
 	preview := runPtahIn(c, "db", "drop-all", "--db-url", database, "--dry-run")
 	c.Assert(preview.ExitCode, qt.Equals, 0, qt.Commentf("%s", preview.Stderr))
+	c.Assert(preview.Stdout, qt.Not(qt.Contains), "rg_multirange")
 	for _, stmt := range []string{"DROP CAST", "DROP TEXT SEARCH CONFIGURATION", "DROP CONVERSION"} {
 		c.Assert(preview.Stdout, qt.Contains, stmt)
 	}

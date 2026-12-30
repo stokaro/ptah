@@ -425,13 +425,18 @@ func TestSchemaCleanUnderAnEnvThatTurnsKindsOffE2E(t *testing.T) {
 		t.Run(env.name, func(t *testing.T) {
 			c := qt.New(t)
 			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
-			declaredSchemaExec(c, database, schemaModeKinds)
+			declaredSchemaExec(c, database, schemaModeKinds+`
+CREATE CAST (varchar AS en) WITH INOUT AS IMPLICIT;
+CREATE TEXT SEARCH CONFIGURATION cfg (COPY=pg_catalog.english);`)
 			dir := schemaModeProject(c, database, env.mode, "")
 
 			cleaned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "clean", "--env", "e", "--auto-approve")
 
 			c.Assert(cleaned.ExitCode, qt.Equals, 0, historyComment(cleaned))
 			c.Assert(readScopeValue(c, database, schemaModeReadBack), qt.Equals, schemaModeHeld)
+			c.Assert(readScopeValue(c, database, `SELECT count(*) FROM pg_catalog.pg_cast
+WHERE castsource = 'varchar'::regtype AND casttarget = 'en'::regtype`), qt.Equals, "1")
+			c.Assert(readScopeValue(c, database, `SELECT count(*) FROM pg_catalog.pg_ts_config WHERE cfgname = 'cfg'`), qt.Equals, "1")
 		})
 	}
 }
