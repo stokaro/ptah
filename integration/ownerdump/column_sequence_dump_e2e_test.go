@@ -310,16 +310,12 @@ func TestAPlainDumpOfColumnSequencesBuildsItsDatabaseE2E(t *testing.T) {
 	c.Assert(dev.plan(c, columnSequencesDump, "public,app"), qt.Contains, "Schema is synced")
 }
 
-// TestAPlainDumpWithAReplicaIdentity_FailurePathE2E validates a dump that sets
-// a table's replica identity. Ptah does not model one, so the statement is
-// refused by name with what to do about it.
-func TestAPlainDumpWithAReplicaIdentity_FailurePathE2E(t *testing.T) {
+func TestAPlainDumpWithAReplicaIdentityE2E(t *testing.T) {
 	c := qt.New(t)
-
-	out, err := ptah("schema", "validate", "--dialect", "postgres", "--schema-file", writeSchema(c, replicaIdentityDump))
-
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(out, qt.Contains, "unsupported ALTER TABLE public.r_full REPLICA IDENTITY FULL: "+
-		"Ptah does not model a table's replica identity; delete the statement from the schema file, "+
-		"and set the replica identity in a migration where a database needs it")
+	file := writeSchema(c, replicaIdentityDump)
+	out, err := ptah("schema", "validate", "--dialect", "postgres", "--schema-file", file)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	ddl, err := ptah("schema", "render", "--dialect", "postgres", "--schema-file", file)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", ddl))
+	c.Assert(ddl, qt.Contains, "REPLICA IDENTITY FULL")
 }

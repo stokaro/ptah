@@ -39,8 +39,8 @@ func TestPostgreSQLDriftNamesUnmodeledObjectsE2E(t *testing.T) {
 	for _, object := range report.NotCompared {
 		namesByKind[object.Kind] = object.Name
 	}
-	c.Assert(namesByKind, qt.HasLen, 5)
-	for _, kind := range []string{"aggregate", "collation", "event trigger", "foreign table", "publication"} {
+	c.Assert(namesByKind, qt.HasLen, 2)
+	for _, kind := range []string{"aggregate", "publication"} {
 		c.Assert(strings.HasPrefix(namesByKind[kind], "keep_"), qt.IsTrue,
 			qt.Commentf("missing %s from %+v", kind, report.NotCompared))
 	}
@@ -58,9 +58,12 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	generated := runPtahIn(c, "introspect", "--db-url", database, "--out", c.TempDir())
 	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("%s", generated.Stderr))
 	c.Assert(generated.Stdout, qt.Contains, "Imported 1 table")
+	c.Assert(generated.Stderr, qt.Contains, `collation "c1"`)
+	c.Assert(read.Stderr, qt.Not(qt.Contains), `collation "c1"`)
+	c.Assert(read.Stdout, qt.Contains, "CREATE COLLATION")
 	for _, message := range []string{read.Stderr, generated.Stderr} {
 		c.Assert(message, qt.Contains, `aggregate "ag1(integer)"`)
-		c.Assert(message, qt.Contains, `collation "c1"`)
+
 	}
 }
 
@@ -87,9 +90,11 @@ func TestPostgreSQLDriftNamesUnmodeledAttributesE2E(t *testing.T) {
 	for _, obj := range report.NotCompared {
 		gotNames[obj.Kind] = obj.Name
 	}
+	c.Assert(gotNames["storage parameter fillfactor"], qt.Equals, "")
+	c.Assert(gotNames["replica identity"], qt.Equals, "")
 	for kind, name := range map[string]string{
 		"rewrite rule": "kept.protect", "extended statistics": "distribution",
-		"storage parameter fillfactor": "kept", "replica identity": "kept",
+
 		"column STORAGE": "kept.label", "column STATISTICS": "kept.label",
 		"primary key comment": "kept.kept_pkey", "text search configuration": "cfg",
 		"function COST": "expensive()", "function ROWS": "expensive()",

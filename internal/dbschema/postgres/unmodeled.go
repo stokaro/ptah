@@ -23,6 +23,9 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 			return err
 		}
 	}
+	if err := r.readTableSettings(ctx, database); err != nil {
+		return err
+	}
 	return r.readDatabaseObjects(ctx, database)
 }
 
@@ -80,14 +83,9 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			CROSS JOIN LATERAL (VALUES
 			    ('table inheritance', NOT c.relispartition AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid)),
 			    ('typed table', c.reloftype <> 0),
-			    ('replica identity', c.relreplident <> 'd' AND c.relkind IN ('r','p')),
 			    ('unlogged sequence', c.relkind='S' AND c.relpersistence='u')
 			) a(kind, present)
 			WHERE c.relkind IN ('r','p','S') AND a.present
-			UNION ALL
-			SELECT 'storage parameter ' || split_part(opt, '=', 1), c.relname, c.relname, c.relnamespace
-			FROM pg_catalog.pg_class c CROSS JOIN LATERAL unnest(c.reloptions) opt
-			WHERE c.relkind IN ('r','p')
 			UNION ALL
 			SELECT x.kind, c.relname || '.' || a.attname,
 			       CASE WHEN c.relkind IN ('r','p') THEN c.relname ELSE '' END, c.relnamespace

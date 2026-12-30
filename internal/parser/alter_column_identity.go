@@ -40,13 +40,8 @@ func (p *Parser) parseAlterColumnAddIdentity(columnName string) (ast.AlterOperat
 // refuseReplicaIdentity refuses `ALTER TABLE ... REPLICA IDENTITY`, with
 // REPLICA current, naming the statement as written.
 //
-// pg_dump writes it for a table whose replica identity is not the default,
-// and has no option that leaves it out. The schema model has no place for it:
-// no table of the model or of a catalog read carries a replica identity, and
-// the PostgreSQL reader does not read pg_class.relreplident. Read and dropped,
-// the statement would declare something no plan creates and no drift check
-// compares. The words are PostgreSQL's alone, so the refusal says the same on
-// every dialect.
+// The PostgreSQL table settings owner claims the statement before ordinary
+// parsing. Without the owner, the parser must refuse the clause by name.
 func (p *Parser) refuseReplicaIdentity(table string) error {
 	start, end := p.current.Start, p.current.End
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon && !p.current.MatchOperatorValue(",") {
@@ -55,7 +50,6 @@ func (p *Parser) refuseReplicaIdentity(table string) error {
 	}
 	clause := strings.Join(strings.Fields(p.input[start:end]), " ")
 	return ptaherr.At(start, fmt.Errorf(
-		"unsupported ALTER TABLE %s %s: Ptah does not model a table's replica identity; delete the statement "+
-			"from the schema file, and set the replica identity in a migration where a database needs it",
+		"unsupported ALTER TABLE %s %s: replica identity requires the PostgreSQL table settings owner",
 		table, clause))
 }

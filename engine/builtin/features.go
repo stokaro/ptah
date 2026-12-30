@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgpolicyprovider"
 	"ptah.run/internal/pgpublicationprovider"
+	"ptah.run/internal/pgsettings"
 )
 
 // This is built-in composition. Feature-specific shape and support decisions
@@ -388,7 +389,10 @@ func preparePostgresTableFacets(dialect string, projected schemaext.Facets) (sch
 		if err != nil {
 			return schemaext.Facets{}, err
 		}
-		rest = remaining
+		_, _, rest, err = pgsettings.Clause(remaining)
+		if err != nil {
+			return schemaext.Facets{}, err
+		}
 	}
 	if slices.Contains(pgpolicyprovider.Targets(), platform.NormalizeDialect(dialect)) {
 		if err := policyrender.ValidateTableFacets(projected); err != nil {

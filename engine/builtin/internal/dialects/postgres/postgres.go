@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgprivilege"
+	"ptah.run/internal/pgsettings"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/rlspolicy"
@@ -724,11 +725,15 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if err != nil {
 		return err
 	}
-	storage, err := r.renderOwnedTableStorage(node, storageFacets)
+	settings, replica, rest, err := pgsettings.Clause(storageFacets)
 	if err != nil {
 		return err
 	}
-	r.w.Write(storage)
+	storage, err := r.renderOwnedTableStorage(node, rest)
+	if err != nil {
+		return err
+	}
+	r.w.Write(storage + settings)
 
 	// The author's own raw tail closes the statement. It goes last because it
 	// is unparsed text: nothing here knows which clause it is, so there is no
@@ -743,6 +748,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		for _, line := range lines {
 			r.w.WriteLinef("ALTER TABLE %s ADD %s;", r.escapeQualifiedIdentifier(node.Name), strings.TrimSpace(line))
 		}
+	}
+	if replica != "" {
+		r.w.WriteLinef("ALTER TABLE %s%s;", r.escapeQualifiedIdentifier(node.Name), replica)
 	}
 	r.renderTableComments(node)
 	for _, statement := range append(owned, sourceComments...) {
@@ -2194,19 +2202,10 @@ const (
 // writeTableOptionsSkipped names every table option the node carries on a
 // skip line above the statement, in key order.
 //
-// The PostgreSQL family renders none of them. The four the MySQL family owns
-// -- ENGINE, AUTO_INCREMENT, CHARSET and COLLATE -- have no counterpart here,
-// and anything else in the map is a platform override this renderer has no
-// clause for: PostgreSQL's own table-level storage parameters are not
-// modeled, and the `KEY=value` spelling written after the column list is a
-// syntax error on every server of the family
-// (stokaro/ptah#2969). SQLite, SQL Server and Oracle leave the same options
-// out without a word; this target says so, the way it names a foreign key it
-// cannot host, so a render never loses a declaration in silence. The one
-// option that carries a value the author would miss, AUTO_INCREMENT, gets the
-// line that says where the value goes on this family. The order is sorted
-// because the options are a map, and a walk in map order produces a different
-// render on every run (stokaro/ptah#2968).
+// The map holds options like ENGINE and AUTO_INCREMENT that PostgreSQL
+// cannot render as KEY=value. PostgreSQL storage parameters live in table
+// facets and render as WITH (...). Give AUTO_INCREMENT the identity_start
+// remedy here and sort the keys to keep the omission report deterministic.
 func (r *Renderer) writeTableOptionsSkipped(table string, options map[string]string) {
 	for _, key := range slices.Sorted(maps.Keys(options)) {
 		r.writeObjectSkippedLine(tableOptionKind, key+"="+options[key])

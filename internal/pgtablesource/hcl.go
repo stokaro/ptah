@@ -8,14 +8,25 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
+	"ptah.run/internal/pgsettings"
 )
 
-// HCL reads and writes table persistence and partition keys. The frontend
-// evaluates HCL expressions; the owner receives typed values and returns facets.
+// HCL reads and writes PostgreSQL table persistence, partition keys, storage
+// parameters, access methods and replica identity from typed HCL values.
 func HCL() hclext.Extension {
-	return hclext.Extension{Owner: pgtable.Owner, Kinds: []schemaext.Kind{pgtable.PersistenceKind, pgtable.PartitionKind, pgtable.PartitionMemberKind},
-		Blocks:  []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}}}, partitionBlock(), memberBlock()},
-		Decoder: hclCodec{}, Encoder: hclCodec{}, Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return Coverage() }}
+	return hclext.Extension{Owner: pgtable.Owner, Kinds: append([]schemaext.Kind{pgtable.PersistenceKind, pgtable.PartitionKind, pgtable.PartitionMemberKind}, pgsettings.Kinds()...),
+		Blocks:  []hclext.Block{{Type: "table", Site: hclext.TableAttributes, Attributes: []hclext.Attribute{{Name: "unlogged", Kind: hclext.Bool}, {Name: pgsettings.Access, Kind: hclext.Text}, {Name: pgsettings.Replica, Kind: hclext.Text}}}, partitionBlock(), memberBlock(), pgsettings.StorageBlock()},
+		Decoder: hclCodec{}, Encoder: hclCodec{}, Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) {
+			coverage, err := Coverage()
+			if err != nil {
+				return coverage, err
+			}
+			settings, err := pgsettings.Coverage(schemaext.Desired)
+			if err != nil {
+				return coverage, err
+			}
+			return coverage.Combine(settings)
+		}}
 }
 
 type hclCodec struct{}
@@ -53,19 +64,29 @@ func hclPersistence(claim hclext.Claim) (schemaext.Facets, error) {
 	if claim.Block == "partition" {
 		return hclPartition(claim)
 	}
+	if claim.Block == pgsettings.Storage {
+		return pgsettings.DecodeHCL(claim)
+	}
 	if claim.Block != "table" || claim.Table == nil {
 		return schemaext.Facets{}, fmt.Errorf("%w: persistence requires a table claim", schemaext.ErrInvalidValue)
 	}
 	for name, value := range claim.Attributes {
+		if name == pgsettings.Replica || name == pgsettings.Access {
+			continue
+		}
 		if name != "unlogged" || value.Kind != hclext.Bool {
 			return schemaext.Facets{}, fmt.Errorf("%w: table persistence requires a boolean unlogged attribute, got %q", schemaext.ErrInvalidValue, name)
 		}
 	}
+	settings, err := pgsettings.DecodeHCL(claim)
+	if err != nil {
+		return schemaext.Facets{}, err
+	}
 	value, present := claim.Attributes["unlogged"]
 	if !present {
-		return schemaext.Facets{}, nil
+		return settings, nil
 	}
-	return schemaext.NewFacets(&pgtable.DesiredPersistence{Unlogged: value.Bool})
+	return settings.With(&pgtable.DesiredPersistence{Unlogged: value.Bool})
 }
 
 func (hclCodec) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hclext.EncodeResult, error) {
@@ -75,7 +96,10 @@ func (hclCodec) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hc
 	if err := exportCoverage(request.Coverage); err != nil {
 		return hclext.EncodeResult{}, err
 	}
-	result := hclext.EncodeResult{}
+	result, err := pgsettings.EncodeHCL(ctx, request)
+	if err != nil {
+		return result, err
+	}
 	for _, table := range request.Tables {
 		if err := ctx.Err(); err != nil {
 			return hclext.EncodeResult{}, err

@@ -1504,6 +1504,15 @@
   },
   {
     "area": "Schema object kinds",
+    "feature": "PostgreSQL table storage, replica identity and access method",
+    "ptah": "yes",
+    "atlas_oss": "unknown",
+    "atlas_pro": "unknown",
+    "note": "Set them in SQL or HCL. A declared storage parameter set resets omitted keys. Changing an existing access method requires PostgreSQL 15 or later.",
+    "evidence": "internal/pgsettings/settings_test.go and TestPostgresTableSettingsLive cover PostgreSQL. There is no Atlas binary measurement for this combination."
+  },
+  {
+    "area": "Schema object kinds",
     "feature": "PostgreSQL event triggers",
     "ptah": "yes",
     "atlas_oss": "unknown",

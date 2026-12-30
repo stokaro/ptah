@@ -136,3 +136,44 @@ func TestPostgresObjectRehearsalLive(t *testing.T) {
 	err = plan.SimulateOnDev(ctx, atlasschema.SimulateOptions{DevURL: devURL, TargetURL: targetURL})
 	c.Assert(err, qt.IsNil)
 }
+
+func TestPostgresTableSettingsLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	plan := func(sql string) string {
+		c.Helper()
+		db, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"public"})
+		c.Assert(err, qt.IsNil)
+		desired, _, err := sqlschema.ReadWith(ctx, []byte(sql), "postgres", nil, sqlschema.Options{Owners: runtime.SQL()})
+		c.Assert(err, qt.IsNil)
+		opts := config.DefaultCompareOptions()
+		opts.Dialect = "postgres"
+		diff, err := schemadiff.CompareWithOptions(ctx, &desired, db, opts, runtime)
+		c.Assert(err, qt.IsNil)
+		ddl, err := planner.GenerateSchemaDiffSQLWithOptions(ctx, runtime, diff, "postgres", planext.Options{Statements: planext.StatementStyleExact})
+		c.Assert(err, qt.IsNil)
+		return strings.TrimSpace(ddl)
+	}
+	const declaration = "CREATE TABLE t(id integer) USING heap WITH (fillfactor=70,autovacuum_enabled=false); ALTER TABLE ONLY t REPLICA IDENTITY FULL;"
+	create := plan(declaration)
+	c.Assert(create, qt.Contains, "fillfactor=70")
+	c.Assert(create, qt.Contains, "REPLICA IDENTITY FULL")
+	_, err = conn.ExecContext(ctx, create)
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan(declaration), qt.Equals, "")
+	_, err = conn.ExecContext(ctx, "ALTER TABLE t SET (fillfactor=50,parallel_workers=2); ALTER TABLE t REPLICA IDENTITY NOTHING")
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan("CREATE TABLE t(id integer);"), qt.Equals, "")
+	alter := plan(declaration)
+	c.Assert(alter, qt.Contains, "SET (fillfactor=70)")
+	c.Assert(alter, qt.Contains, "RESET (parallel_workers)")
+	c.Assert(alter, qt.Contains, "REPLICA IDENTITY FULL")
+	_, err = conn.ExecContext(ctx, alter)
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan(declaration), qt.Equals, "")
+}

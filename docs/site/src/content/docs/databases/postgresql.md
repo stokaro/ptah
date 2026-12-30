@@ -1644,7 +1644,7 @@ partition, and `ALTER INDEX parent_index ATTACH PARTITION copy` for each copy:
   SEQUENCE`, `ALTER SEQUENCE ... OWNED BY` and `SET DEFAULT nextval(...)` for the
   first, `ADD GENERATED ... AS IDENTITY` for the second. Each reads as the column.
   [Serial and identity columns](../../schema/sql/#serial-and-identity-columns) has
-  the rule, and the `REPLICA IDENTITY` line the reader refuses.
+  the rule. A separate `REPLICA IDENTITY` line sets the table's replication identity.
 
 YugabyteDB reads a dump the same way, except the `ALTER ... OWNER TO` lines of
 objects other than a view, a materialized view or a routine, and `ADD GENERATED ... AS
@@ -4770,3 +4770,38 @@ During [dev database rehearsal](../../concepts/database-urls-and-dev-databases/)
 Ptah checks a view against an empty local table with the foreign table's
 columns. The run does not connect to a foreign server, install a cast or
 fire an event trigger.
+
+## Table storage and replication
+
+A SQL schema can set a table access method, storage parameters and replica
+identity. A dump can include `ONLY` in the `ALTER TABLE` statement.
+
+```sql
+CREATE TABLE events (id bigint)
+  USING heap WITH (fillfactor = 70, autovacuum_enabled = false);
+ALTER TABLE ONLY events REPLICA IDENTITY FULL;
+```
+
+The same declaration in Atlas HCL uses table attributes and a block.
+
+```hcl
+table "events" {
+  access_method    = heap
+  replica_identity = FULL
+  storage_params {
+    fillfactor         = 70
+    autovacuum_enabled = false
+  }
+  column "id" {
+    type = bigint
+    null = true
+  }
+}
+```
+
+Ptah leaves each omitted setting alone. A declared set of storage
+parameters replaces the table's set. The plan uses `SET` for changed values
+and `RESET` for parameters absent from that set. An empty `storage_params {}`
+resets all of them. A change of access method on an existing table needs
+PostgreSQL 15 or later. A replica identity can be `DEFAULT`, `FULL`,
+`NOTHING` or `USING INDEX` with an existing unique index.
