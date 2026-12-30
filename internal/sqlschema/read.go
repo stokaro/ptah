@@ -173,6 +173,9 @@ func ReadWith(
 	if err := takeNotValidAllowances(ctx, &database, allowances); err != nil {
 		return schemamodel.Database{}, nil, err
 	}
+	if err := declareInserts(ctx, &database, document, string(data), dialect); err != nil {
+		return schemamodel.Database{}, nil, err
+	}
 	return database, statements, nil
 }
 

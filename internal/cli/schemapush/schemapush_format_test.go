@@ -12,6 +12,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ociregistrytest"
 )
@@ -202,28 +203,34 @@ func TestSchemaPush_PartialPushPrintsNoReference(t *testing.T) {
 
 // A write-once tag that already names other content fails the push, and the
 // failure prints no reference in either machine format.
+func writeOnceConflict(c *qt.C, format string) ptahRun {
+	c.Helper()
+	registry := startRegistry(c)
+	first := runPtah(c, pushArgs(registry.Reference("release"), writeSchema(c, "gadgets"),
+		"--version", "v1.0.0", "--format", format)...)
+	c.Assert(first.code, qt.Equals, 0, qt.Commentf("stderr:\n%s", first.stderr))
+
+	got := runPtah(c, pushArgs(registry.Reference("release"), writeSchema(c, "widgets"),
+		"--version", "v1.0.0", "--format", format)...)
+
+	c.Assert(got.code, qt.Equals, 2)
+
+	c.Assert(got.stderr, qt.Contains, "OCI write-once tag already exists")
+	return got
+}
+
 func TestSchemaPush_WriteOnceConflictPrintsNoReference(t *testing.T) {
-	tests := []struct {
-		name   string
-		format string
-	}{
-		{name: "reference", format: "reference"},
-		{name: "json", format: "json"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			c := qt.New(t)
-			registry := startRegistry(c)
-			first := runPtah(c, pushArgs(registry.Reference("release"), writeSchema(c, "gadgets"),
-				"--version", "v1.0.0", "--format", tc.format)...)
-			c.Assert(first.code, qt.Equals, 0, qt.Commentf("stderr:\n%s", first.stderr))
+	c := qt.New(t)
+	got := writeOnceConflict(c, "reference")
+	c.Assert(got.stdout, qt.Equals, "")
+}
 
-			got := runPtah(c, pushArgs(registry.Reference("release"), writeSchema(c, "widgets"),
-				"--version", "v1.0.0", "--format", tc.format)...)
-
-			c.Assert(got.code, qt.Equals, 2)
-			c.Assert(got.stdout, qt.Equals, "")
-			c.Assert(got.stderr, qt.Contains, "OCI write-once tag already exists")
-		})
-	}
+func TestSchemaPush_WriteOnceConflictReportsJSONFailure(t *testing.T) {
+	c := qt.New(t)
+	got := writeOnceConflict(c, "json")
+	var report errorkind.Failure
+	c.Assert(json.Unmarshal([]byte(got.stdout), &report), qt.IsNil)
+	c.Assert(report.Command, qt.Equals, "schema push")
+	c.Assert(report.Error.Message, qt.Contains, "OCI write-once tag already exists")
+	c.Assert(got.stdout, qt.Not(qt.Contains), `"pinned_reference":`)
 }
