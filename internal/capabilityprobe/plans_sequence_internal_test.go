@@ -1,8 +1,12 @@
 package capabilityprobe
 
+// White-box testing required: the public matrix omits the reasons the
+// per-engine probe plan records for a capability it cannot exercise.
+
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"

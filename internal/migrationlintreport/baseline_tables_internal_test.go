@@ -1,5 +1,8 @@
 package migrationlintreport
 
+// White-box testing required: the report contains findings, so its output
+// cannot show how many tables the baseline reader had to copy.
+
 import (
 	"fmt"
 	"testing"

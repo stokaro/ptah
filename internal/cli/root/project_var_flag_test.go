@@ -144,6 +144,16 @@ func commandPath(cmd *cobra.Command) string {
 }
 
 func TestNativeSchemaVariablesReachTheFile(t *testing.T) {
+	checkPlan := func(c *qt.C, stdout string) { c.Assert(stdout, qt.Contains, "'example'") }
+	checkFile := func(c *qt.C, _ string) {
+		files, err := filepath.Glob(filepath.Join("migrations", "*.up.sql"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(files, qt.HasLen, 1)
+		data, err := os.ReadFile(files[0])
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(data), qt.Contains, "'example'")
+	}
+	checkTable := func(c *qt.C, stdout string) { c.Assert(stdout, qt.Contains, "accounts") }
 	const document = `variable "label" {
   type = string
 }
@@ -160,13 +170,14 @@ table "accounts" {
 }
 `
 	for _, test := range []struct {
-		name string
-		args []string
+		name  string
+		args  []string
+		check func(*qt.C, string)
 	}{
-		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}},
-		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}},
-		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}},
-		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}},
+		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}, checkTable},
+		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}, checkTable},
+		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}, checkFile},
+		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}, checkPlan},
 	} {
 		for _, source := range []struct {
 			name      string
@@ -184,17 +195,7 @@ table "accounts" {
 				stdout, stderr, code := runRoot(c, args...)
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
 				c.Assert(stdout, qt.Contains, "accounts")
-				if test.name == "plan" {
-					c.Assert(stdout, qt.Contains, "'example'")
-				}
-				if test.name == "generate" {
-					files, err := filepath.Glob(filepath.Join("migrations", "*.up.sql"))
-					c.Assert(err, qt.IsNil)
-					c.Assert(files, qt.HasLen, 1)
-					data, err := os.ReadFile(files[0])
-					c.Assert(err, qt.IsNil)
-					c.Assert(string(data), qt.Contains, "'example'")
-				}
+				test.check(c, stdout)
 			})
 		}
 	}
@@ -221,19 +222,15 @@ func TestNativeSchemaFileFlagsReachTheEvaluator(t *testing.T) {
 		"ptah migrations generate": {"--db-url", "sqlite://live.db", "--name", "accounts", "--migrations-dir", "migrations"},
 		"ptah viz":                 {"--dialect", "sqlite"},
 	}
-	walkCommands(root.NewRootCommand(), func(cmd *cobra.Command) {
-		flags := cmd.Flags()
-		if flags.Lookup("schema-file") == nil || (flags.Lookup("var") == nil && flags.Lookup("env") == nil) {
-			return
-		}
+	walkSourceCommands(root.NewRootCommand(), func(cmd *cobra.Command, env []string) {
 		path := commandPath(cmd)
 		extra, found := extras[path]
 		c.Assert(found, qt.IsTrue, qt.Commentf("exercise schema flags on %s", path))
 		delete(extras, path)
 		args := append(strings.Fields(path)[1:], extra...)
 		t.Run(path+"/file", func(t *testing.T) { checkSourceFlags(t, args, "schema.hcl") })
-		if flags.Lookup("env") != nil {
-			t.Run(path+"/env", func(t *testing.T) { checkSourceFlags(t, append(args, "--env", "local"), "env://src") })
+		for _, key := range env {
+			t.Run(path+"/env", func(t *testing.T) { checkSourceFlags(t, append(args, "--env", key), "env://src") })
 		}
 	})
 	c.Assert(extras, qt.HasLen, 0)
@@ -269,4 +266,18 @@ table "accounts" {
 	stdout, stderr, code := runRoot(c, append(args, "--schema-file", source, "--var", "required=bad_number")...)
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(stdout+stderr, qt.Contains, `variable "required": a number is required`)
+}
+
+func walkSourceCommands(rootCmd *cobra.Command, visit func(*cobra.Command, []string)) {
+	walkCommands(rootCmd, func(cmd *cobra.Command) {
+		flags := cmd.Flags()
+		if flags.Lookup("schema-file") == nil || (flags.Lookup("var") == nil && flags.Lookup("env") == nil) {
+			return
+		}
+		var environments []string
+		if flags.Lookup("env") != nil {
+			environments = []string{"local"}
+		}
+		visit(cmd, environments)
+	})
 }

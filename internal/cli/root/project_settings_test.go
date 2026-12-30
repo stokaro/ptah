@@ -66,7 +66,13 @@ func runProjectSetting(c *qt.C, path, setting string) (int, string) {
 	if strings.HasPrefix(path, "compat ") {
 		content := "env \"local\" {\n url = \"sqlite://target.db\"\n src = \"file://schema.sql\"\n dev = \"sqlite://dev.db\"\n"
 		if setting == "schemas" {
-			content += " schemas = [\"in\\\"valid\"]\n"
+			// The lint adapter delegates to the native schema list parser.
+			// It accepts quotes in identifiers but refuses embedded newlines.
+			if path == "compat schema lint" {
+				content += " schemas = [\"bad\\nscope\"]\n"
+			} else {
+				content += " schemas = [\"in\\\"valid\"]\n"
+			}
 		}
 		content += " migration {\n dir = \"file://migrations\"\n"
 		if strings.HasSuffix(setting, "timeout") {
@@ -268,7 +274,7 @@ func projectSettingDiagnostic(path, key string) string {
 	case "env":
 		return "absent_probe"
 	case "schemas":
-		if strings.HasPrefix(path, "compat ") {
+		if strings.HasPrefix(path, "compat ") && path != "compat schema lint" {
 			return "--schema"
 		}
 		return "a schema list is one line"

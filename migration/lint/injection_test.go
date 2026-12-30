@@ -1,6 +1,8 @@
 package lint_test
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -198,6 +200,11 @@ func TestSQLInjectionRule_NamesItsInputWithoutADialect(t *testing.T) {
 }
 
 func TestDynamicStatementOperands(t *testing.T) {
+	routines := map[string]string{
+		"postgres":  "CREATE FUNCTION f(tbl text, v text) RETURNS void AS $$ BEGIN %s; END $$ LANGUAGE plpgsql;",
+		"sqlserver": "CREATE PROCEDURE p @t sysname AS BEGIN %s; END",
+		"mariadb":   "CREATE PROCEDURE p(IN t VARCHAR(64)) BEGIN %s; END",
+	}
 	const rule = "security/dynamic-sql-from-value"
 	for _, tc := range []struct{ name, dialect, body, want string }{
 		{"computed pattern", "postgres", `EXECUTE format('SELECT ' || tbl || ' WHERE id = %L', v)`, "computed format"},
@@ -218,19 +225,11 @@ func TestDynamicStatementOperands(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			sql := "CREATE FUNCTION f(tbl text, v text) RETURNS void AS $$ BEGIN " + tc.body + "; END $$ LANGUAGE plpgsql;"
-			switch tc.dialect {
-			case "sqlserver":
-				sql = "CREATE PROCEDURE p @t sysname AS BEGIN " + tc.body + "; END"
-			case "mariadb":
-				sql = "CREATE PROCEDURE p(IN t VARCHAR(64)) BEGIN " + tc.body + "; END"
-			}
+			sql := fmt.Sprintf(routines[tc.dialect], tc.body)
 			analysis := analyzeRoutine(c, tc.dialect, sql)
-			if tc.want == "" {
-				c.Assert(rulesOf(analysis.Findings()), qt.Not(qt.Contains), rule)
-				c.Assert(rulesOf(analysis.Findings()), qt.Not(qt.Contains), "coverage/unparsed-statement")
-				return
-			}
+			rules := rulesOf(analysis.Findings())
+			c.Assert(rules, qt.Not(qt.Contains), "coverage/unparsed-statement")
+			c.Assert(slices.Contains(rules, rule), qt.Equals, tc.want != "")
 			c.Assert(messageOf(analysis.Findings(), rule), qt.Contains, tc.want)
 		})
 	}

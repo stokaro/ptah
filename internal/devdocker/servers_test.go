@@ -59,18 +59,10 @@ func TestDevelopmentServerLifecycle(t *testing.T) {
 			c.Assert(parsed.Scheme, qt.Equals, tc.dialect)
 			c.Assert(parsed.Host, qt.Equals, r.hostPort)
 			c.Assert(instance.URL(), qt.Contains, "dev")
-			if tc.cmd != "" {
-				c.Assert(r.command[0], qt.Equals, tc.cmd)
-				c.Assert(r.command, qt.Not(qt.Contains), "--listen-addr=0.0.0.0:26257")
-				c.Assert(strings.Join(r.command, " "), qt.Not(qt.Contains), "hostname -i")
-				c.Assert(r.port, qt.Equals, tc.port)
-				c.Assert(spec.Anonymous(), qt.IsTrue)
-			} else {
-				password, present := parsed.User.Password()
-				c.Assert(present, qt.IsTrue)
-				c.Assert(password, qt.Not(qt.Equals), "")
-				c.Assert(strings.Join(r.startedEnv[0], "\\n"), qt.Contains, "PASSWORD="+password)
-			}
+			c.Assert(spec.Anonymous(), qt.Equals, tc.cmd != "")
+			c.Assert(r.command, qt.Not(qt.Contains), "--listen-addr=0.0.0.0:26257")
+			c.Assert(strings.Join(r.command, " "), qt.Not(qt.Contains), "hostname -i")
+			checkServerStart(c, r, parsed, tc.cmd, tc.port)
 			c.Assert(instance.Close(), qt.IsNil)
 			started, removed := r.calls()
 			c.Assert(removed, qt.DeepEquals, started)
@@ -100,4 +92,17 @@ func TestAdditionalServersRefuseRedirectsAndUnprotectedRemotePorts(t *testing.T)
 		_, err := devdocker.Parse(raw)
 		c.Assert(err, qt.ErrorMatches, `.*would point the connection away.*`)
 	}
+}
+
+func checkServerStart(c *qt.C, r *presetRunner, parsed *url.URL, cmd, port string) {
+	c.Helper()
+	if cmd != "" {
+		c.Assert(r.command[0], qt.Equals, cmd)
+		c.Assert(r.port, qt.Equals, port)
+		return
+	}
+	password, present := parsed.User.Password()
+	c.Assert(present, qt.IsTrue)
+	c.Assert(password, qt.Not(qt.Equals), "")
+	c.Assert(strings.Join(r.startedEnv[0], "\n"), qt.Contains, "PASSWORD="+password)
 }
