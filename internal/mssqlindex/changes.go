@@ -64,25 +64,25 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 }
 
 func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
-	catalogs := map[string]schemaext.FullTextCatalog{}
-	seen := map[string]bool{}
-	for _, catalog := range current {
-		catalogs[catalog.Name] = catalog
+	catalogs := make(map[string]schemaext.FullTextCatalog, len(current))
+	seen := make(map[string]bool, len(desired))
+	for _, entry := range current {
+		catalogs[entry.Name] = entry
 	}
-	for _, catalog := range desired {
-		if seen[catalog.Name] || catalog.Name == "" {
-			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", catalog.Name)
+	for _, entry := range desired {
+		if seen[entry.Name] || entry.Name == "" {
+			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", entry.Name)
 		}
-		seen[catalog.Name] = true
-		if old, ok := catalogs[catalog.Name]; !ok {
-			c.CatalogsAdded = append(c.CatalogsAdded, catalog)
-		} else if old.Default != catalog.Default {
-			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", catalog.Name)
+		seen[entry.Name] = true
+		if old, ok := catalogs[entry.Name]; !ok {
+			c.CatalogsAdded = append(c.CatalogsAdded, entry)
+		} else if old.Default != entry.Default {
+			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", entry.Name)
 		}
 	}
-	for _, catalog := range current {
-		if len(desired) > 0 && !seen[catalog.Name] {
-			c.CatalogsRemoved = append(c.CatalogsRemoved, catalog)
+	for _, entry := range current {
+		if len(desired) > 0 && !seen[entry.Name] {
+			c.CatalogsRemoved = append(c.CatalogsRemoved, entry)
 		}
 	}
 	return catalogs, nil
@@ -92,8 +92,8 @@ func compareFullTextIndexes(
 	c *difftypes.FullTextChanges, desired *schemamodel.Database,
 	current []schemaext.FullTextIndex, catalogs map[string]schemaext.FullTextCatalog,
 ) error {
-	held := map[string]schemaext.FullTextIndex{}
-	seen := map[string]bool{}
+	held := make(map[string]schemaext.FullTextIndex, len(current))
+	seen := make(map[string]bool, len(desired.FullTextIndexes))
 	for _, i := range current {
 		held[tableKey(i.Schema, i.Table)] = i
 	}
