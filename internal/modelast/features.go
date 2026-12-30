@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/routineidentity"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
@@ -36,6 +37,11 @@ func validateFeatureLowering(database schemamodel.Database, dialect string) ([]a
 	notes, err := validateLoweringCoverage(database.FeatureCoverage, database.FeatureObjects)
 	if err != nil {
 		return nil, err
+	}
+	for _, table := range database.Tables {
+		if table.Mode != nil && !mssqlmode.Enabled(dialect) {
+			return nil, fmt.Errorf("%w: SQL Server table mode on %s is unsupported for %s", ptaherr.ErrUnsupportedFeature, table.QualifiedName(), dialect)
+		}
 	}
 	if err := validateFacetLowering(&database, dialect); err != nil {
 		return nil, err

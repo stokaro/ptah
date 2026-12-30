@@ -8,10 +8,25 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/modelast"
 )
+
+func TestCollectDatabase_SQLServerModeRequiresTransactSQL(t *testing.T) {
+	c := qt.New(t)
+	db := schemamodel.Database{Tables: []schemamodel.Table{{StructName: "T", Name: "events", Mode: &schemaext.TableMode{Graph: "NODE"}}},
+		Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "int"}}}
+	lowering := modelast.Lowering{Context: t.Context()}
+	_, err := modelast.CollectDatabase(db, platform.Postgres, lowering)
+	c.Assert(err, qt.ErrorMatches, ".*SQL Server table mode on events is unsupported for postgres")
+	statements, err := modelast.CollectDatabase(db, platform.SQLServer, lowering)
+	c.Assert(err, qt.IsNil)
+	sql, err := builtin.RenderSQL(platform.SQLServer, statements)
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "AS NODE")
+}
 
 func TestFromField_SQLServerTypeConversions(t *testing.T) {
 	tests := []struct {
