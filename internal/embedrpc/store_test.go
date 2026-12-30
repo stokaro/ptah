@@ -448,3 +448,32 @@ func TestStore_PointerMovesAnswerWhatTheEngineStored(t *testing.T) {
 	c.Assert(at, qt.Equals, rolledBack.CutOverAt)
 	c.Assert(at.IsZero(), qt.IsFalse)
 }
+
+func TestStore_BindsTheModelOnceAcrossCheckpoints(t *testing.T) {
+	c := qt.New(t)
+	store := seeded(c)
+	backend := backendOver(store)
+	saved := pendingRun()
+	saved.Phase = embedrun.PhaseBackfilling
+	saved.ResolvedModel = "model-x"
+	c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.IsNil)
+	c.Assert(store.mutations, qt.HasLen, 1)
+	records := store.mutations[0].GetRecords()
+	c.Assert(records.GetGenerations(), qt.HasLen, 1)
+	c.Assert(records.GetGenerations()[0].GetResolvedModel(), qt.Equals, saved.ResolvedModel)
+	c.Assert(records.GetRuns(), qt.HasLen, 1)
+	c.Assert(records.GetRuns()[0].GetResolvedModel(), qt.Equals, saved.ResolvedModel)
+	saved.Progress.RetryCount++
+	c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.IsNil)
+	c.Assert(backend.Store().ReachPhase(c.Context(), saved.ID, embedrun.PhaseBackfilled), qt.IsNil)
+	c.Assert(store.mutations, qt.HasLen, 3)
+	for _, mutation := range store.mutations[1:] {
+		c.Assert(mutation.GetScope().GetRun(), qt.Equals, saved.ID)
+	}
+	saved.Phase = embedrun.PhaseBackfilled
+	for _, model := range []string{"model-y", ""} {
+		saved.ResolvedModel = model
+		c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.ErrorIs, embedstore.ErrConflict)
+	}
+	c.Assert(store.mutations, qt.HasLen, 3)
+}

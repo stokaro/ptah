@@ -167,6 +167,13 @@ func (t *Target) Commit(ctx context.Context, writes []embedrun.TargetWrite, run 
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
+		if stored := state.GetRun(); stored != nil && stored.GetResolvedModel() == "" && run.ResolvedModel != "" {
+			if err := t.bindBatchModel(ctx, run); err != nil {
+				return err
+			}
+			// Binding changes the run token. Read it again before writing vectors.
+			continue
+		}
 		winners, err := t.decide(ctx, state, sets, run)
 		if err != nil {
 			return err
@@ -315,4 +322,22 @@ func joinedKeys(keys []*protocol.EmbeddingKey) []string {
 		joined[i] = strings.Join(found.GetComponents(), embedverify.KeyFieldSeparator)
 	}
 	return joined
+}
+
+// The batch protocol writes vectors and a run, but cannot update the
+// generation. Reserve the reported model on both records first. A failed
+// batch can retry with that model and the same cursor.
+func (t *Target) bindBatchModel(ctx context.Context, run embedrun.Run) error {
+	_, err := t.backend.store.decide(ctx, everything(), "bind model of run "+run.ID, func(memory *embedstore.Memory) error {
+		stored, err := memory.Run(ctx, run.ID)
+		if err != nil {
+			return err
+		}
+		if stored.FencingToken != run.FencingToken || stored.GenerationIdentity != run.GenerationIdentity {
+			return fmt.Errorf("bind model of run %s: %w: worker or generation changed", run.ID, embedstore.ErrConflict)
+		}
+		stored.ResolvedModel = run.ResolvedModel
+		return memory.SaveRun(ctx, stored)
+	})
+	return err
 }
