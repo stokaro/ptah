@@ -50,7 +50,7 @@ func checkRoleVersions(ctx context.Context, conn *dbschema.DatabaseConnection, f
 				return err
 			}
 			// Removing the declarations at 013 must leave the roles from 016 intact.
-			return verifyRoleAttributes(ctx, conn, vem.rolePrefix, version == "017-roles-advanced")
+			return verifyRoleAttributes(ctx, conn, vem.rolePrefix, version)
 		}); err != nil {
 			return fmt.Errorf("check roles after %s: %w", version, err)
 		}
@@ -60,7 +60,8 @@ func checkRoleVersions(ctx context.Context, conn *dbschema.DatabaseConnection, f
 
 var fixtureRoles = []string{"app_user", "admin_user", "readonly_user", "service_user", "backup_user", "api_user"}
 
-func verifyRoleAttributes(ctx context.Context, conn *dbschema.DatabaseConnection, prefix string, advanced bool) error {
+func verifyRoleAttributes(ctx context.Context, conn *dbschema.DatabaseConnection, prefix, version string) error {
+	advanced := version == "017-roles-advanced"
 	type attributes struct{ login, superuser, createDB, replication, inherit bool }
 	for _, name := range fixtureRoles {
 		if !advanced && (name == "service_user" || name == "backup_user" || name == "api_user") {
