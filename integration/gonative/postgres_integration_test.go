@@ -4,6 +4,7 @@ package gonative_test
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -109,7 +110,7 @@ func TestPostgreSQLReader_ReadSchema_Integration(t *testing.T) {
 }
 
 func TestPostgreSQLWriter_Integration(t *testing.T) {
-	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.PostgreSQL)
+	dsn := strings.Replace(dbtarget.ScratchDSN(qt.New(t), dbtarget.PostgreSQL), "postgres://", "postgresql://", 1)
 	c := qt.New(t)
 
 	db, err := sql.Open("pgx", dsn)

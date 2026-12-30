@@ -96,32 +96,26 @@ func TestInlineEnumConvergence_Integration(t *testing.T) {
 			c := qt.New(t)
 			ctx := context.Background()
 			conn := tc.connect(t)
-			dialect := conn.Info().Dialect
-			cleanupInlineEnumTable(conn, dialect)
-			t.Cleanup(func() { cleanupInlineEnumTable(conn, dialect) })
-
-			// 1. Apply the declaration, then read the catalog back and require
-			// the comparison to have nothing left to do.
 			base := inlineEnumEntities(c, "new,paid")
-			applyInlineEnum(c, ctx, conn, dialect, base)
-			c.Assert(inlineEnumDiffCount(c, conn, dialect, base), qt.Equals, 0)
+			applyInlineEnum(c, ctx, conn, base)
+			c.Assert(inlineEnumPlan(c, conn, base), qt.HasLen, 0)
 
 			// 2. A real change is still seen.
 			changed := inlineEnumEntities(c, "new,paid,shipped")
-			c.Assert(inlineEnumDiffCount(c, conn, dialect, changed) > 0, qt.IsTrue,
+			c.Assert(len(inlineEnumPlan(c, conn, changed)) > 0, qt.IsTrue,
 				qt.Commentf("adding an enum value must produce a change"))
 
 			// 3. Applied, it converges again.
-			applyInlineEnum(c, ctx, conn, dialect, changed)
-			c.Assert(inlineEnumDiffCount(c, conn, dialect, changed), qt.Equals, 0)
+			applyInlineEnum(c, ctx, conn, changed)
+			c.Assert(inlineEnumPlan(c, conn, changed), qt.HasLen, 0)
 
 			// 4. And a removal is seen and converges too, which is what a
 			// comparison that merely stopped reporting would fail.
 			shrunk := inlineEnumEntities(c, "new,shipped")
-			c.Assert(inlineEnumDiffCount(c, conn, dialect, shrunk) > 0, qt.IsTrue,
+			c.Assert(len(inlineEnumPlan(c, conn, shrunk)) > 0, qt.IsTrue,
 				qt.Commentf("removing an enum value must produce a change"))
-			applyInlineEnum(c, ctx, conn, dialect, shrunk)
-			c.Assert(inlineEnumDiffCount(c, conn, dialect, shrunk), qt.Equals, 0)
+			applyInlineEnum(c, ctx, conn, shrunk)
+			c.Assert(inlineEnumPlan(c, conn, shrunk), qt.HasLen, 0)
 		})
 	}
 }
@@ -147,31 +141,13 @@ func inlineEnumDiff(
 	return diff
 }
 
-// inlineEnumDiffCount reads the live schema and counts what the comparison
-// still wants to do to it.
-func inlineEnumDiffCount(
-	c *qt.C,
-	conn *dbschema.DatabaseConnection,
-	dialect string,
-	description *schemamodel.Database,
-) int {
-	c.Helper()
-	diff := inlineEnumDiff(c, conn, description)
-	_ = dialect
-	return len(diff.TablesAdded) + len(diff.TablesModified) +
-		len(diff.ConstraintsAdded) + len(diff.ConstraintsRemoved)
-}
-
 // applyInlineEnum renders the comparison's plan and executes it.
-func applyInlineEnum(
+func inlineEnumPlan(
 	c *qt.C,
-	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
-	dialect string,
 	description *schemamodel.Database,
-) {
+) []string {
 	c.Helper()
-	_ = dialect
 	diff := inlineEnumDiff(c, conn, description)
 	info := conn.Info()
 	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
@@ -179,15 +155,16 @@ func applyInlineEnum(
 		diff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
 	)
 	c.Assert(err, qt.IsNil)
+	return statements
+}
+
+func applyInlineEnum(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection, description *schemamodel.Database) {
+	c.Helper()
+	statements := inlineEnumPlan(c, conn, description)
 	for _, statement := range statements {
 		_, execErr := conn.ExecContext(ctx, statement)
 		c.Assert(execErr, qt.IsNil, qt.Commentf("statement:\n%s", statement))
 	}
-}
-
-func cleanupInlineEnumTable(conn *dbschema.DatabaseConnection, dialect string) {
-	_ = dialect
-	_, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS ptah_inline_enum")
 }
 
 // requireInlineEnumSQLiteConnection opens a throwaway SQLite database.

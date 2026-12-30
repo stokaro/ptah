@@ -21,8 +21,8 @@ import (
 // capability. Strict CE policy remains covered by its separate refusal suite.
 func TestCompatSchemaApplyCreatesExtensionInDeclaredSchemaPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`
 schema "extensions" {}
@@ -46,8 +46,8 @@ extension "pgcrypto" {
 // fail before schema apply reports a synced state or emits SQL.
 func TestCompatSchemaApplyRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`schema "pg_catalog" {}`), 0o600), qt.IsNil)
 
@@ -63,8 +63,8 @@ func TestCompatSchemaApplyRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *t
 // without the pre-scope validation each case plans that table successfully.
 func TestCompatSchemaApplyScopeCannotHideDeclaredSystemSchemaPostgres(t *testing.T) {
 	c := qt.New(t)
-	dsn := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL, devURL := createRLSSpellingDatabases(t, dsn)
+
+	targetURL, devURL := dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL), dbtarget.Scratch(qt.New(t), dbtarget.PostgreSQL)
 	path := filepath.Join(t.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`
 schema "pg_catalog" {}

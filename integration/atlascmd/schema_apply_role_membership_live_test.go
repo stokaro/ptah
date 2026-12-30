@@ -30,7 +30,7 @@ import (
 func TestSchemaApplyRoleMembershipBlockPostgresLive(t *testing.T) {
 	c := qt.New(t)
 	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL16)
-	targetURL, devURL := createRLSSpellingDatabases(t, adminURL)
+	targetURL, devURL := dbtarget.Scratch(c, dbtarget.PostgreSQL16), dbtarget.Scratch(c, dbtarget.PostgreSQL16)
 	envbooltest.Set(devdocker.DisposableServerEnvVar, "1")(c)
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
 	group, member := "ptah_blk_grp_"+suffix, "ptah_blk_mem_"+suffix

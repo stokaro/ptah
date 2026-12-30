@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -28,7 +29,7 @@ import (
 // plain CREATE VIEW, which it accepts only because both are gone. The database
 // is read back for the column's new length and for both views.
 func TestRetypeUnderAViewChainLive(t *testing.T) {
-	adminURL := livePostgresURLForRLSEnable(t)
+
 	tests := []struct {
 		name  string
 		style planext.StatementStyle
@@ -39,7 +40,7 @@ func TestRetypeUnderAViewChainLive(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			dbURL := createRLSEnableDatabase(c, adminURL)
+			dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 			executeSQL(c, dbURL, []string{
 				`CREATE TABLE items (id integer PRIMARY KEY, sku varchar)`,
 				`CREATE VIEW item_skus AS SELECT id, sku FROM items`,
