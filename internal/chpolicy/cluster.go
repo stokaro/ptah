@@ -92,7 +92,8 @@ func distributeOne(ctx context.Context, statement, cluster string, tokens []lexe
 	default:
 		return "", fmt.Errorf("%w: cannot distribute %s on a cluster", ptaherr.ErrUnsupportedFeature, verb)
 	}
-	kind, database, i, err := clusterTarget(tokens, word)
+	target, err := clusterTarget(tokens, word)
+	kind, database, i := target.kind, target.database, target.end
 	if err != nil {
 		return "", err
 	}
@@ -132,7 +133,12 @@ func syncDistributed(distributed, verb, kind, last string) string {
 	return distributed
 }
 
-func clusterTarget(tokens []lexer.Token, word func(int) string) (string, string, int, error) {
+type ddlTarget struct {
+	kind, database string
+	end            int
+}
+
+func clusterTarget(tokens []lexer.Token, word func(int) string) (ddlTarget, error) {
 	verb := word(0)
 	i := 1
 	if word(i) == "OR" && word(i+1) == "REPLACE" {
@@ -146,7 +152,7 @@ func clusterTarget(tokens []lexer.Token, word func(int) string) (string, string,
 	switch kind {
 	case "TABLE", "DATABASE", "VIEW", "ROLE", "POLICY", "DICTIONARY", "FUNCTION":
 	default:
-		return "", "", 0, fmt.Errorf("%w: cannot distribute %s %s on a cluster", ptaherr.ErrUnsupportedFeature, verb, kind)
+		return ddlTarget{}, fmt.Errorf("%w: cannot distribute %s %s on a cluster", ptaherr.ErrUnsupportedFeature, verb, kind)
 	}
 	i++
 	if word(i) == "IF" {
@@ -155,12 +161,12 @@ func clusterTarget(tokens []lexer.Token, word func(int) string) (string, string,
 			i++
 		}
 		if word(i) != "EXISTS" {
-			return "", "", 0, fmt.Errorf("expected EXISTS in %s %s", verb, kind)
+			return ddlTarget{}, fmt.Errorf("expected EXISTS in %s %s", verb, kind)
 		}
 		i++
 	}
 	if i >= len(tokens) {
-		return "", "", 0, fmt.Errorf("missing %s name in %s", kind, verb)
+		return ddlTarget{}, fmt.Errorf("missing %s name in %s", kind, verb)
 	}
 	name := tokens[i].Value
 	database := ""
@@ -174,7 +180,7 @@ func clusterTarget(tokens []lexer.Token, word func(int) string) (string, string,
 	if value, ok := chcolumn.UnquoteIdentifier(database); ok {
 		database = value
 	}
-	return kind, database, i, nil
+	return ddlTarget{kind: kind, database: database, end: i}, nil
 }
 
 func viewColumnEnd(tokens []lexer.Token, start int) (int, error) {

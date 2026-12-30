@@ -274,11 +274,12 @@ func quoted(d schemaext.Dictionary) string {
 
 // Statement validates a declaration, including values supplied by an
 // embedder, before writing SQL.
-func Statement(d schemaext.Dictionary, replace bool) (string, error) {
-	verb := "CREATE"
-	if replace {
-		verb += " OR REPLACE"
-	}
+func Statement(d schemaext.Dictionary) (string, error) { return statement(d, "CREATE") }
+
+// Replacement validates and renders a replacement for a known dictionary.
+func Replacement(d schemaext.Dictionary) (string, error) { return statement(d, "CREATE OR REPLACE") }
+
+func statement(d schemaext.Dictionary, verb string) (string, error) {
 	sql := fmt.Sprintf("%s DICTIONARY %s (%s) PRIMARY KEY %s SOURCE(%s) LAYOUT(%s) LIFETIME(%s)", verb, quoted(d), d.Attributes, d.Key, d.Source, d.Layout, d.Lifetime)
 	parsed, err := Parse(sql)
 	if err != nil {

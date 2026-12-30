@@ -65,7 +65,7 @@ func Check(desired *schemamodel.Database, current *catalog.Database, dialect, de
 	key := func(schema, name string) string {
 		return strings.ToLower(tableref.Canonical(cmp.Or(schema, defaultSchema), name))
 	}
-	held := map[string]schemaext.TableMode{}
+	held := make(map[string]schemaext.TableMode)
 	for _, table := range current.Tables {
 		held[key(table.Schema, table.Name)] = normalized(table.Mode)
 	}

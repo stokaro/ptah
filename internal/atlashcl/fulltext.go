@@ -51,8 +51,8 @@ func (p *parser) parseFullText(table *schemamodel.Table, b *hclsyntax.Block) err
 	}
 	if attr := b.Body.Attributes["catalog"]; attr != nil {
 		raw := p.rawExpr(attr)
-		if strings.HasPrefix(raw, "fulltext_catalog.") {
-			i.Catalog = strings.TrimPrefix(raw, "fulltext_catalog.")
+		if catalogName, ok := strings.CutPrefix(raw, "fulltext_catalog."); ok {
+			i.Catalog = catalogName
 		} else {
 			i.Catalog = p.optionalString(attr)
 		}

@@ -64,7 +64,7 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 		if err := rows.Scan(&schemaName, &tableName, &temporal, &ownerSchema, &ownerName); err != nil {
 			return fmt.Errorf("sqlserver: read temporal tables: %w", err)
 		}
-		if r.hasPeriod(schema, schemaName, tableName, temporal == temporalHistory) {
+		if r.hasPeriod(schema, schemaName, tableName, temporal) {
 			continue
 		}
 		table := readscope.Object{Kind: readscope.Tables, Schema: schemaName, Name: tableName}

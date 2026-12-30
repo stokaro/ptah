@@ -250,7 +250,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
 			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
 		}
-		chpolicy.RecordDatabase(ctx, dbName, engine, !r.qualified)
+		names := []string{dbName}
+		if !r.qualified {
+			names = append(names, "")
+		}
+		chpolicy.RecordDatabase(ctx, engine, names...)
 	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {

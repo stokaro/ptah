@@ -584,7 +584,7 @@ func (p *Parser) parseDictionary(start int) (ast.Node, error) {
 	if d.Schema == "" {
 		d.Schema = p.usedDatabase
 	}
-	sql, err := chdictionary.Statement(d, false)
+	sql, err := chdictionary.Statement(d)
 	if err != nil {
 		return nil, err
 	}

@@ -22,7 +22,7 @@ func TestDictionaryCanonical(t *testing.T) {
 	c.Assert(chdictionary.Same(declared, observed), qt.IsTrue)
 	observed.Lifetime = "600"
 	c.Assert(chdictionary.Same(declared, observed), qt.IsFalse)
-	sql, err := chdictionary.Statement(observed, true)
+	sql, err := chdictionary.Replacement(observed)
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, "CREATE OR REPLACE DICTIONARY `dd`")
 }

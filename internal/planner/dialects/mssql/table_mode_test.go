@@ -61,7 +61,7 @@ func TestSQLServerTableModes(t *testing.T) {
 	c.Assert(desired.Tables, qt.HasLen, 4)
 	hcl, err := atlashcl.ParseWithOptions(t.Context(), []byte(temporalHCL), "schema.hcl", atlashcl.Options{Dialect: platform.SQLServer, HCL: runtime.HCL()})
 	c.Assert(err, qt.IsNil)
-	modes := map[string]*schemaext.TableMode{}
+	modes := make(map[string]*schemaext.TableMode)
 	for _, table := range desired.Tables {
 		modes[table.Name] = table.Mode
 	}

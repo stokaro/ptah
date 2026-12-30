@@ -200,14 +200,14 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	handovers := p.planNameHandovers(diff)
 	result = reportUnsupportedObjectsBeforeTables(result, diff)
-	result = reportFunctions(result, diff, true)
+	result = reportFunctions(result, diff, lambdaFunctions)
 	result = append(result, handovers.beforeTables...)
 	result = p.addNewTables(result, diff)
 	projectionDrops, projectionAdds, err := planProjections(diff, rebuilds)
 	if err != nil {
 		return nil, err
 	}
-	before := append(result, projectionDrops...)
+	before := slices.Concat(result, projectionDrops)
 	checks := p.planCheckChanges(ctx, diff, rebuilds)
 	altered, err := p.modifyExistingTables(nil, diff, rebuilds)
 	if err != nil {

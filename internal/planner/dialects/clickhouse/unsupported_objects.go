@@ -69,7 +69,7 @@ func planObjectsAfterTables(
 	handovers nameHandovers,
 ) (after, replacementDrops []ast.Node, err error) {
 	result = planRoles(result, diff, caps)
-	result = reportFunctions(result, diff, false)
+	result = reportFunctions(result, diff, unsupportedFunctions)
 
 	result, replacementDrops, err = reportViewLikes(result, diff, caps, handovers)
 	if err != nil {
@@ -93,9 +93,17 @@ func reportSequences(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	return result
 }
 
+type routinePhase uint8
+
+const (
+	lambdaFunctions routinePhase = iota
+	unsupportedFunctions
+)
+
 // Only SQL lambdas run before table defaults. Diagnostics for other
 // routine shapes keep their place beside the grant and trigger reports.
-func reportFunctions(result []ast.Node, diff *difftypes.SchemaDiff, lambdas bool) []ast.Node {
+func reportFunctions(result []ast.Node, diff *difftypes.SchemaDiff, phase routinePhase) []ast.Node {
+	lambdas := phase == lambdaFunctions
 	for _, routine := range diff.FunctionsAdded {
 		if strings.Contains(routine.Body, "->") != lambdas {
 			continue

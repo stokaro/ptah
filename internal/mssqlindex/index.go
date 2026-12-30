@@ -30,7 +30,8 @@ func Clustered(kind string) bool {
 }
 
 // Kind maps an HCL type and its optional attributes to a SQL access method.
-func Kind(kind string, hasColumns bool, nonclustered *bool, scheme string) (string, error) {
+func Kind(kind string, columns int, nonclustered *bool, scheme string) (string, error) {
+	hasColumns := columns > 0
 	kind = strings.ToUpper(strings.TrimSpace(kind))
 	if scheme != "" {
 		if kind != "SPATIAL" {
@@ -123,7 +124,7 @@ func Statement(node *ast.IndexNode) (string, error) {
 		kind = "SPATIAL"
 		scheme = rest
 	}
-	method, err := Kind(kind, len(node.Columns) > 0, nil, scheme)
+	method, err := Kind(kind, len(node.Columns), nil, scheme)
 	if err != nil {
 		return "", err
 	}

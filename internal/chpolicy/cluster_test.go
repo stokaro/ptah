@@ -24,7 +24,7 @@ func TestDistribute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
 			ctx := chpolicy.WithOptions(t.Context(), chpolicy.Options{Cluster: "{cluster}"})
-			chpolicy.RecordDatabase(ctx, "rep", "Replicated", false)
+			chpolicy.RecordDatabase(ctx, "Replicated", "rep")
 			got, err := chpolicy.Distribute(ctx, tc.in)
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, tc.want)

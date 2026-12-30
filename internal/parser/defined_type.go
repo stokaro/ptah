@@ -10,6 +10,28 @@ import (
 	"ptah.run/internal/tableref"
 )
 
+func (p *Parser) readAliasType(d *schemaext.SQLServerType) error {
+	p.advance()
+	p.skipWhitespace()
+	base, err := p.parseColumnType()
+	if err != nil {
+		return err
+	}
+	d.Base = base
+	p.skipWhitespace()
+	d.Nullable = !p.current.MatchIdentifierValue("NOT")
+	if !d.Nullable {
+		p.advance()
+		p.skipWhitespace()
+	}
+	if !d.Nullable || p.current.MatchIdentifierValue("NULL") {
+		if err := p.expect(lexer.TokenIdentifier, "NULL"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (p *Parser) parseDefinedType(name string) (ast.Node, error) {
 	ref, ok := tableref.Parse(name)
 	if !ok {
@@ -17,23 +39,8 @@ func (p *Parser) parseDefinedType(name string) (ast.Node, error) {
 	}
 	d := schemaext.SQLServerType{Schema: ref.Schema, Name: ref.Name}
 	if p.current.MatchIdentifierValue("FROM") {
-		p.advance()
-		p.skipWhitespace()
-		base, err := p.parseColumnType()
-		if err != nil {
+		if err := p.readAliasType(&d); err != nil {
 			return nil, err
-		}
-		d.Base = base
-		p.skipWhitespace()
-		d.Nullable = !p.current.MatchIdentifierValue("NOT")
-		if !d.Nullable {
-			p.advance()
-			p.skipWhitespace()
-		}
-		if !d.Nullable || p.current.MatchIdentifierValue("NULL") {
-			if err := p.expect(lexer.TokenIdentifier, "NULL"); err != nil {
-				return nil, err
-			}
 		}
 	} else {
 		if err := p.readTableType(&d); err != nil {

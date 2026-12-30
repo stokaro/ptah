@@ -30,12 +30,9 @@ func quoted(d schemaext.SQLServerType) string {
 	}
 	return name
 }
-func nullable(yes bool) string {
-	if yes {
-		return " NULL"
-	}
-	return " NOT NULL"
-}
+
+var nullable = map[bool]string{true: " NULL", false: " NOT NULL"}
+
 func validScalar(s string) bool {
 	return strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ";\x00\r\n") && !strings.Contains(s, "--") && !strings.Contains(s, "/*")
 }
@@ -50,19 +47,19 @@ func Statement(d schemaext.SQLServerType) (string, error) {
 		if !validScalar(d.Base) || len(d.PrimaryKey) != 0 || d.MemoryOptimized {
 			return "", fmt.Errorf("alias type %q requires a scalar base type", d.Name)
 		}
-		return sql + " FROM " + d.Base + nullable(d.Nullable), nil
+		return sql + " FROM " + d.Base + nullable[d.Nullable], nil
 	}
 	if d.Base != "" || d.Nullable {
 		return "", fmt.Errorf("table type %q cannot have an alias base or nullability", d.Name)
 	}
 	var parts []string
-	names := map[string]bool{}
+	names := make(map[string]bool)
 	for _, col := range d.Columns {
 		if !validScalar(col.Type) || col.Name == "" || names[col.Name] {
 			return "", fmt.Errorf("invalid or duplicate column %q in table type %q", col.Name, d.Name)
 		}
 		names[col.Name] = true
-		parts = append(parts, sqlident.Quote(platform.SQLServer, col.Name)+" "+col.Type+nullable(col.Nullable && !slices.Contains(d.PrimaryKey, col.Name)))
+		parts = append(parts, sqlident.Quote(platform.SQLServer, col.Name)+" "+col.Type+nullable[col.Nullable && !slices.Contains(d.PrimaryKey, col.Name)])
 	}
 	if len(d.PrimaryKey) > 0 {
 		var key []string
@@ -128,11 +125,11 @@ func blocked(d schemaext.SQLServerType, current *catalog.Database, defaultSchema
 // Changes refuses a replacement while a table column depends on its type.
 func Changes(desired []schemaext.SQLServerType, current *catalog.Database, defaultSchema string, limits coverage.Set) ([]difftypes.DefinedTypeChange, error) {
 	key := func(d schemaext.SQLServerType) string { return typeKey(d.Schema, d.Name, defaultSchema) }
-	held := map[string]schemaext.SQLServerType{}
+	held := make(map[string]schemaext.SQLServerType)
 	for _, d := range current.DefinedTypes {
 		held[key(d)] = d
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool)
 	var changes []difftypes.DefinedTypeChange
 	for _, d := range desired {
 		if _, err := Statement(d); err != nil {
@@ -178,12 +175,21 @@ func Creates(changes []difftypes.DefinedTypeChange) []ast.Node {
 			types = append(types, change.After)
 		}
 	}
-	return append(removals(changes, true), Declarations(types)...)
+	return append(removals(changes, replaceType), Declarations(types)...)
 }
 
 // Drops removes obsolete types after tables and routines have gone.
-func Drops(changes []difftypes.DefinedTypeChange) []ast.Node { return removals(changes, false) }
-func removals(changes []difftypes.DefinedTypeChange, replacing bool) []ast.Node {
+func Drops(changes []difftypes.DefinedTypeChange) []ast.Node { return removals(changes, dropType) }
+
+type removalPhase uint8
+
+const (
+	replaceType removalPhase = iota
+	dropType
+)
+
+func removals(changes []difftypes.DefinedTypeChange, phase removalPhase) []ast.Node {
+	replacing := phase == replaceType
 	var result []ast.Node
 	for _, table := range []bool{true, false} {
 		for _, change := range changes {

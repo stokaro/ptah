@@ -1215,7 +1215,7 @@ func (p *parser) parseIndexKey(block *hclsyntax.Block) (schemamodel.Index, error
 	}
 	indexType := p.optionalString(block.Body.Attributes["type"])
 	if p.transactSQL() {
-		indexType, err = p.specialIndexKind(block, indexType, len(columns) > 0)
+		indexType, err = p.specialIndexKind(block, indexType, len(columns))
 		if err != nil {
 			return schemamodel.Index{}, err
 		}

@@ -48,12 +48,13 @@ func (r *renderer) renderBoundary(m *schemaext.TableMode, column string) {
 	p := m.Period
 	switch column {
 	case p.Start:
-		r.boundary("ROW_START", p.HiddenStart)
+		r.boundary("ROW_START", p)
 	case p.End:
-		r.boundary("ROW_END", p.HiddenEnd)
+		r.boundary("ROW_END", p)
 	}
 }
-func (r *renderer) boundary(kind string, hidden bool) {
+func (r *renderer) boundary(kind string, p *schemaext.SystemPeriod) {
+	hidden := kind == "ROW_START" && p.HiddenStart || kind == "ROW_END" && p.HiddenEnd
 	r.line("    generated_always {")
 	r.rawAttr(3, "as", kind)
 	if hidden {

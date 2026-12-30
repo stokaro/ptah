@@ -13,7 +13,7 @@ func specialIndexesByTable(dialect string, desired map[difftypes.IndexRef]genera
 	if !mssqlmode.Enabled(dialect) {
 		return nil
 	}
-	result := map[string]bool{}
+	result := make(map[string]bool)
 	for ref, index := range desired {
 		if mssqlindex.Special(index.index.Type) {
 			result[ref.TableName] = true

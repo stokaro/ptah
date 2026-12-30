@@ -57,8 +57,8 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 	if err != nil {
 		return nil, err
 	}
-	held := map[string]schemaext.FullTextIndex{}
-	seen := map[string]bool{}
+	held := make(map[string]schemaext.FullTextIndex)
+	seen := make(map[string]bool)
 	for _, i := range current.FullTextIndexes {
 		held[tableKey(i.Schema, i.Table)] = i
 	}
@@ -92,25 +92,25 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 }
 
 func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
-	catalogs := map[string]schemaext.FullTextCatalog{}
-	seen := map[string]bool{}
-	for _, catalog := range current {
-		catalogs[catalog.Name] = catalog
+	catalogs := make(map[string]schemaext.FullTextCatalog)
+	seen := make(map[string]bool)
+	for _, entry := range current {
+		catalogs[entry.Name] = entry
 	}
-	for _, catalog := range desired {
-		if seen[catalog.Name] || catalog.Name == "" {
-			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", catalog.Name)
+	for _, entry := range desired {
+		if seen[entry.Name] || entry.Name == "" {
+			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", entry.Name)
 		}
-		seen[catalog.Name] = true
-		if old, ok := catalogs[catalog.Name]; !ok {
-			c.CatalogsAdded = append(c.CatalogsAdded, catalog)
-		} else if old.Default != catalog.Default {
-			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", catalog.Name)
+		seen[entry.Name] = true
+		if old, ok := catalogs[entry.Name]; !ok {
+			c.CatalogsAdded = append(c.CatalogsAdded, entry)
+		} else if old.Default != entry.Default {
+			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", entry.Name)
 		}
 	}
-	for _, catalog := range current {
-		if len(desired) > 0 && !seen[catalog.Name] {
-			c.CatalogsRemoved = append(c.CatalogsRemoved, catalog)
+	for _, entry := range current {
+		if len(desired) > 0 && !seen[entry.Name] {
+			c.CatalogsRemoved = append(c.CatalogsRemoved, entry)
 		}
 	}
 	return catalogs, nil
@@ -129,9 +129,9 @@ func Before(changes *difftypes.FullTextChanges) []ast.Node {
 	for _, i := range changes.IndexesRemoved {
 		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT INDEX ON "+qualified(i)+";"))
 	}
-	for _, catalog := range changes.CatalogsAdded {
-		sql := "CREATE FULLTEXT CATALOG " + quote(catalog.Name)
-		if catalog.Default {
+	for _, entry := range changes.CatalogsAdded {
+		sql := "CREATE FULLTEXT CATALOG " + quote(entry.Name)
+		if entry.Default {
 			sql += " AS DEFAULT"
 		}
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
@@ -156,8 +156,8 @@ func After(changes *difftypes.FullTextChanges) []ast.Node {
 		}
 		nodes = append(nodes, ast.NewRawSQL(sql+";"))
 	}
-	for _, catalog := range changes.CatalogsRemoved {
-		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT CATALOG "+quote(catalog.Name)+";"))
+	for _, entry := range changes.CatalogsRemoved {
+		nodes = append(nodes, ast.NewRawSQL("DROP FULLTEXT CATALOG "+quote(entry.Name)+";"))
 	}
 	return nodes
 }

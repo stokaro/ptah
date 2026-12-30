@@ -138,7 +138,7 @@ func parameters(ts []lexer.Token, key *strings.Builder) (int, bool) {
 	if parens {
 		i++
 	}
-	params := map[string]bool{}
+	params := make(map[string]bool)
 
 	if !parens || ts[i].Value != ")" {
 		for {

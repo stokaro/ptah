@@ -60,7 +60,7 @@ func (p *Parser) finishSpecialIndex(target string) (ast.Node, bool, error) {
 	if target == "SPATIAL" && p.current.MatchIdentifierValue("USING") {
 		p.advance()
 		p.skipWhitespace()
-		index.Type, err = mssqlindex.Kind(target, true, nil, strings.ToUpper(p.current.Value))
+		index.Type, err = mssqlindex.Kind(target, len(index.Columns), nil, strings.ToUpper(p.current.Value))
 		if err != nil {
 			return nil, true, err
 		}
