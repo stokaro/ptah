@@ -193,6 +193,7 @@ func measuredLines() map[string]measuredLine {
 			carried: map[capability.Capability]string{
 				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -415,6 +416,7 @@ func measuredLines() map[string]measuredLine {
 			carried: map[capability.Capability]string{
 				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -637,6 +639,7 @@ func measuredLines() map[string]measuredLine {
 			carried: map[capability.Capability]string{
 				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,

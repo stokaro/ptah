@@ -3805,7 +3805,6 @@ func (r *Reader) readSequenceGrantsForSchema(ctx context.Context, schemaName str
 		WHERE c.relkind = 'S'
 		AND n.nspname = $1
 		AND acl.grantee <> c.relowner
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		ORDER BY n.nspname, c.relname, COALESCE(grantee.rolname, 'PUBLIC'), acl.privilege_type`
 
 	rows, err := r.db.QueryContext(ctx, query, schemaName)
@@ -5259,7 +5258,6 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 		-- LEFT JOIN would still yield one with no privilege in it.
 		AND (p.proacl IS NULL OR acl.grantee IS NOT NULL)
 		-- The same roles the table grant read leaves out.
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		AND (acl.grantee IS NULL OR acl.grantee <> p.proowner)
 		UNION ALL
 		SELECT
@@ -5356,7 +5354,6 @@ func (r *Reader) readColumnGrantsForSchema(ctx context.Context, schemaName strin
 		WHERE n.nspname = $1
 		AND ` + columnGrantPredicate + `
 		AND c.relname <> ` + applyLogSQLName + `
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		ORDER BY c.relname, a.attname, 1, 2`
 
 	rows, err := r.db.QueryContext(ctx, query, schemaName)
@@ -5393,7 +5390,6 @@ func (r *Reader) readTableGrantsForSchema(ctx context.Context, schemaName string
 		FROM (` + pgcatalogview.TableGrants + `) g
 		WHERE table_schema = $1
 		AND table_name <> ` + applyLogSQLName + `
-		AND grantee != 'postgres'
 		-- Not the owner's own entry. The source reports it whether or not
 		-- pg_class.relacl is null, and the first GRANT on a relation writes it
 		-- out. Describing it as a GRANT describes something no one wrote, and
@@ -5431,7 +5427,6 @@ func (r *Reader) readTableGrantsForSchema(ctx context.Context, schemaName string
 		AND c.relname <> ` + applyLogSQLName + `
 		AND acl.privilege_type = 'MAINTAIN'
 		AND acl.grantee <> c.relowner
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		UNION ALL
 		-- A materialized view's privileges, every one of them, because the
 		-- relation kinds above are the SQL-standard ones. A plan that drops
@@ -5452,7 +5447,6 @@ func (r *Reader) readTableGrantsForSchema(ctx context.Context, schemaName string
 		AND c.relkind = 'm'
 		AND c.relname <> ` + applyLogSQLName + `
 		AND acl.grantee <> c.relowner
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		ORDER BY 3, 4, 1, 2`
 
 	rows, err := r.db.QueryContext(ctx, query, schemaName)
@@ -5489,7 +5483,6 @@ func (r *Reader) readSchemaGrantsForSchema(ctx context.Context, schemaName strin
 		LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
 		JOIN pg_roles grantor ON grantor.oid = acl.grantor
 		WHERE n.nspname = $1
-		AND COALESCE(grantee.rolname, 'PUBLIC') != 'postgres'
 		-- Not the owner's own entry. PostgreSQL creates public owned by
 		-- pg_database_owner, with that role's own rights in nspacl, so a read
 		-- that keeps them describes a grant on every stock database, and the
@@ -5811,31 +5804,8 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 		return fmt.Errorf("failed to read undescribed default privileges: %w", err)
 	}
 	defaults := slices.Concat(global, defaultPrivileges)
-	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, creationDefaults(defaults))
-	return r.recordDefaultPrivilegeObjects(schema, describedDefaults(defaults), slices.Concat(undescribed, ownerUndescribed))
-}
-
-// creationDefaults are the rows a plan that creates an object again reads. The
-// read of an enum names every role that may use it, a reserved one among them,
-// and so do the defaults of a new type. The read of a grant leaves such a role
-// out, so of any other object the defaults for it stay out as well: a plan
-// would take them for more than the object had.
-func creationDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
-	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool {
-		return row.ObjectType != "TYPES" && pgreservedrole.Is(row.Grantee)
-	})
-}
-
-// describedDefaults are rows without the ones of a reserved grantee, which
-// [pgreservedrole.Is] knows, the Go spelling of the exclusion every role read
-// renders in SQL: a default privilege held by a pg_ role is left out of the
-// description exactly as an ordinary grant to it is. The prefix test is a plain
-// one: pgbouncer, pgadmin and pgpool are ordinary user roles and stay. The
-// GRANTOR is not filtered, because the bootstrap superuser is the ordinary
-// grantor of a default privilege -- excluding it there would empty this read on
-// a stock server.
-func describedDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
-	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool { return pgreservedrole.Is(row.Grantee) })
+	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, defaults)
+	return r.recordDefaultPrivilegeObjects(schema, defaults, slices.Concat(undescribed, ownerUndescribed))
 }
 
 // readConnectedRole reads the role of the connection and what it may do for

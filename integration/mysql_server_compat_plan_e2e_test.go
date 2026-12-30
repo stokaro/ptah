@@ -81,6 +81,13 @@ func TestCompatSchemaPlanReadsAMySQLServerAsApplyDoesE2E(t *testing.T) {
 			planned, err := runCompatVerb("schema", "plan", "--from", fixture.account.url,
 				"--to", "file://"+fixture.realm, "--output", planFile)
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", planned))
+			for _, verb := range []string{"validate", "lint"} {
+				out, checkErr := runCompatVerb("schema", "plan", verb, "--from", fixture.account.url,
+					"--file", "file://"+planFile, "--to", "file://"+fixture.realm, "--dev-url", dbtarget.URL(c, engine.dev))
+				c.Assert(checkErr, qt.IsNil, qt.Commentf("%s: %s", verb, out))
+				c.Assert(fixture.account.exists(c, "added"), qt.IsFalse)
+				c.Assert(databasesOn(c, engine.dev, fixture.account.names["kept"], fixture.account.names["added"]), qt.Equals, 0)
+			}
 			applied, err := runCompatVerb("schema", "apply", "--url", fixture.account.url,
 				"--plan", "file://"+planFile, "--to", "file://"+fixture.realm,
 				"--dev-url", dbtarget.URL(c, engine.dev), "--auto-approve")
@@ -126,6 +133,11 @@ func TestCompatSchemaPlanRefusesADevDatabaseBesideAMySQLServerE2E(t *testing.T) 
 				"--dev-url", devDatabase, "--auto-approve")
 
 			want := `cannot use HCL with more than 1 schema when dev-url is limited to schema "` + fixture.account.names["kept"] + `"`
+			for _, verb := range []string{"validate", "lint"} {
+				out, checkErr := runCompatVerb("schema", "plan", verb, "--from", fixture.account.url,
+					"--file", "file://"+planFile, "--to", "file://"+fixture.realm, "--dev-url", devDatabase)
+				c.Assert(checkErr, qt.ErrorMatches, want, qt.Commentf("%s: %s", verb, out))
+			}
 			c.Assert(planErr, qt.ErrorMatches, want, qt.Commentf("%s", plan))
 			c.Assert(applyErr, qt.ErrorMatches, want, qt.Commentf("%s", apply))
 			c.Assert(fixture.account.exists(c, "added"), qt.IsFalse)

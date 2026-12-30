@@ -477,8 +477,15 @@ func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {
 		return p.exactStatements(fragments)
 	}
 	var statements []PlannedStatement
-	carry := ""
+	var carry strings.Builder
 	for node, fragment := range fragments {
+		// Accumulate complete recovery notes without splitting the whole
+		// prefix again. The next SQL fragment retains the notes verbatim.
+		if strings.HasSuffix(fragment, "\n") && strings.HasPrefix(strings.TrimSpace(fragment), "--") &&
+			strings.TrimSpace(sqlutil.StripCommentsForSession(fragment, p.Dialect, p.Request.Capabilities)) == "" {
+			carry.WriteString(fragment)
+			continue
+		}
 		// The dialect decides where one statement ends. The blind splitter
 		// treats every semicolon outside a BEGIN block as a boundary, which is
 		// right for most targets and wrong for the one whose routine body is
@@ -489,7 +496,8 @@ func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {
 		// keeps a backslash before its closing quote, which the default rule
 		// reads as an escape, and would cut the statement at a semicolon
 		// further on.
-		text := carry + fragment
+		text := carry.String() + fragment
+		carry.Reset()
 		pieces := sqlutil.SplitSQLStatementsForSession(text, p.Dialect, p.Request.Capabilities)
 		executable := len(pieces)
 		for executable > 0 && strings.TrimSpace(sqlutil.StripCommentsForSession(pieces[executable-1], p.Dialect, p.Request.Capabilities)) == "" {
@@ -498,9 +506,9 @@ func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {
 		for _, piece := range pieces[:executable] {
 			statements = append(statements, PlannedStatement{SQL: piece, Node: node})
 		}
-		carry = trailingPieces(text, pieces, executable)
+		carry.WriteString(trailingPieces(text, pieces, executable))
 	}
-	for _, piece := range sqlutil.SplitSQLStatementsForSession(carry, p.Dialect, p.Request.Capabilities) {
+	for _, piece := range sqlutil.SplitSQLStatementsForSession(carry.String(), p.Dialect, p.Request.Capabilities) {
 		statements = append(statements, PlannedStatement{SQL: piece, Node: -1})
 	}
 	return statements

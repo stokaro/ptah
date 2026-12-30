@@ -25,6 +25,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withTemporalKeys(withKeys, normalized)
 	withKeys = withVirtualGeneratedColumns(withKeys, normalized)
 	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
+	withKeys = withMaintainPrivilege(withKeys, normalized)
 	withKeys = withImmediateNewEnumValue(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withForeignKeyNameScope(withKeys, normalized)
@@ -1117,5 +1118,15 @@ func withForeignKeyNameScope(p plan, dialect string) plan {
 		"CREATE TABLE fkn_parent (id INT PRIMARY KEY) ENGINE=InnoDB",
 		"CREATE TABLE fkn_first (id INT, CONSTRAINT fkn_shared FOREIGN KEY (id) REFERENCES fkn_parent(id)) ENGINE=InnoDB",
 	}, "CREATE TABLE fkn_second (id INT, CONSTRAINT fkn_shared FOREIGN KEY (id) REFERENCES fkn_parent(id)) ENGINE=InnoDB"))
+	return p
+}
+
+func withMaintainPrivilege(p plan, dialect string) plan {
+	key := capability.MaintainPrivilege
+	if dialect != platform.Postgres {
+		p.undecided[key] = "Ptah includes MAINTAIN in table default privileges only on native PostgreSQL"
+		return p
+	}
+	p.experiments = append(p.experiments, acceptance(key, []string{"CREATE TABLE p_maintain (id int)"}, "GRANT MAINTAIN ON TABLE p_maintain TO CURRENT_USER"))
 	return p
 }

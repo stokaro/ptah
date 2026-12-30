@@ -27,6 +27,11 @@ func TestGetOrderedCreateStatements_PostgresComparableForeignKeyTypes(t *testing
 		{name: "shorter varchar", parentType: "VARCHAR(64)", childType: "VARCHAR(32)"},
 		{name: "longer varchar", parentType: "VARCHAR(32)", childType: "VARCHAR(64)"},
 		{name: "varchar alias", parentType: "CHARACTER VARYING(64)", childType: "VARCHAR(32)"},
+		{name: "varchar to text", parentType: "TEXT", childType: "VARCHAR(36)"},
+		{name: "integer to numeric", parentType: "NUMERIC", childType: "INTEGER"},
+		{name: "numeric precision", parentType: "NUMERIC(12,2)", childType: "NUMERIC(10,2)"},
+		{name: "char length", parentType: "CHAR(3)", childType: "CHAR(2)"},
+		{name: "timestamp precision", parentType: "TIMESTAMP(3)", childType: "TIMESTAMP(6)"},
 		{name: "unbounded varchar", parentType: "VARCHAR", childType: "VARCHAR(32)"},
 	}
 	for _, test := range tests {
@@ -41,4 +46,11 @@ func TestGetOrderedCreateStatements_PostgresComparableForeignKeyTypes(t *testing
 			c.Assert(rendered, qt.Contains, `REFERENCES "parents"("id")`)
 		})
 	}
+}
+
+func TestPostgresRejectsNumericReferenceToInteger(t *testing.T) {
+	c := qt.New(t)
+	statements, err := builtin.GetOrderedCreateStatements(simpleForeignKeyDatabase("INTEGER", "NUMERIC"), platform.Postgres)
+	c.Assert(err, qt.ErrorMatches, ".*incompatible types")
+	c.Assert(statements, qt.IsNil)
 }

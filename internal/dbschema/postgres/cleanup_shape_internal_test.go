@@ -249,3 +249,15 @@ func (r recordingRunner) QueryRow(query string, args ...any) *sql.Row {
 	lastRecordedQuery = query
 	return r.db.QueryRow(query, args...)
 }
+
+func TestCleanupRoutineDependencies(t *testing.T) {
+	c := qt.New(t)
+	postgres := collectedQueryFor(t, capability.Postgres16())
+	c.Assert(postgres, qt.Contains, "FROM pg_catalog.pg_attrdef ad")
+	c.Assert(postgres, qt.Contains, "con.contype = 'c' AND con.conislocal")
+	c.Assert(postgres, qt.Contains, "JOIN managed_namespaces mn ON mn.oid = p.pronamespace")
+	c.Assert(postgres, qt.Not(qt.Contains), "{{")
+	flat := collectedQueryFor(t, capability.Postgres16().With(capability.CatalogDependencies, false))
+	c.Assert(flat, qt.Not(qt.Contains), "pg_attrdef")
+	c.Assert(flat, qt.Not(qt.Contains), "con.conislocal")
+}

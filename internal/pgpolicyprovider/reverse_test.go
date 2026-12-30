@@ -116,19 +116,23 @@ func TestReverseChanges_TableSwitches(t *testing.T) {
 	c.Assert(reversed[0].Limitations, qt.DeepEquals, []string{accessLimitation})
 }
 
-// TestReverseChanges_FailurePath pins the inverses that have no answer: a
-// policy TO a role keyword nobody resolved, whose forward state names a role
-// no prediction can know, and a target outside the PostgreSQL family asked
-// directly.
+func TestReverseSessionKeywordPolicy(t *testing.T) {
+	for _, role := range []pgpolicy.RoleKeyword{pgpolicy.CurrentRole, pgpolicy.CurrentUser, pgpolicy.SessionUser} {
+		t.Run(string(role), func(t *testing.T) {
+			c := qt.New(t)
+			keyword := pgpolicy.DesiredPolicy{Roles: []pgpolicy.RoleSelector{{Keyword: role}}, Using: new("true")}
+			reversed, err := newRuntime(c).ReverseChanges(t.Context(), reversal(policyChange("tenant", nil, &keyword, false)))
+			c.Assert(err, qt.IsNil)
+			c.Assert(reversed, qt.HasLen, 1)
+			change := reversed[0].Change.Value.(*pgpolicy.PolicyChange)
+			c.Assert(change.After, qt.IsNil)
+			c.Assert(change.Before.Roles, qt.DeepEquals, keyword.Roles)
+		})
+	}
+}
+
 func TestReverseChanges_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	keyword := pgpolicy.DesiredPolicy{Roles: []pgpolicy.RoleSelector{{Keyword: pgpolicy.CurrentUser}}, Using: new("true")}
-
-	reversed, err := newRuntime(c).ReverseChanges(t.Context(), reversal(policyChange("tenant", nil, &keyword, false)))
-
-	c.Assert(err, qt.ErrorIs, schemaext.ErrIrreversible)
-	c.Assert(reversed, qt.IsNil)
-
 	request := reversal(policyChange("tenant", nil, &permissiveDeclared, false))
 	request.Target = "mysql"
 	direct, err := policyreverse.Service{}.ReverseChanges(t.Context(), request)

@@ -137,6 +137,9 @@ was taken, keeps its name. A reference to anything else keeps its name and
 resolves where the session finds it: a trigger that runs the built-in
 `suppress_redundant_updates_trigger()` runs the one in `pg_catalog`.
 
+A qualified `depends_on` entry orders a table after the named table in
+that schema. For example, `app.items` can depend on `archive.items`.
+
 A foreign key reference to a table follows the same rule. `REFERENCES users`
 from a table of `app` reaches the table the session finds along its search
 path, `public.users` under the default one, even beside a table `app.users`.
@@ -1375,7 +1378,9 @@ The default start is the minimum for an ascending sequence and the maximum
 for a descending one. With `MINVALUE 0`, the reader keeps `START WITH 1`
 on an ascending sequence because omitting it would start the sequence at `0`.
 
-`SEQUENCE NAME` names the sequence when the identity is created. The plan
+`SEQUENCE NAME` names the sequence when the identity is created. Inspection
+keeps a custom sequence name so another column can call `nextval` on it.
+It also keeps a primary key name that differs from the generated name. The plan
 compares the other options on an existing identity. It leaves the sequence's
 name in place.
 
@@ -2922,6 +2927,11 @@ written with either name to the column. A description from `schema inspect`
 names the sequence the column creates, so it replays on an empty database, and
 a plan names the sequence the database holds.
 
+A routine grant matches argument types by their PostgreSQL spelling.
+For example, `float` and `double precision` identify the same argument,
+as do `integer ARRAY`, `integer[3]` and `integer[]`. When a function and
+a procedure share a name, the plan orders them by kind and argument list.
+
 A function or procedure is named with its argument types, because PostgreSQL
 tells overloads apart by them: `on_function="purge_workspace(uuid)"` in Go,
 `GRANT EXECUTE ON FUNCTION purge_workspace(uuid) TO app` in a SQL schema file.
@@ -2969,8 +2979,10 @@ A value is written in SQL, as it stands after the equals sign of `SET`: a
 string literal in single quotes, a number, a bare word, an identifier in double
 quotes, or a list of them separated by commas. A value with a unit is a string,
 `'30s'`; PostgreSQL refuses `30s` without quotes, and so does Ptah. A string
-literal that holds a backslash is refused, because a server with
-`standard_conforming_strings` off reads the backslash as an escape. In SQL,
+literal with a backslash needs the escape form and doubled backslashes, as
+in `E'C:\\data'`. Ptah writes that form when it reads a stored setting.
+A plain literal with a backslash depends on `standard_conforming_strings`
+and is refused. In SQL,
 `SET name TO value` is the same statement, `SET name TO DEFAULT` is a reset,
 `ALTER USER` is `ALTER ROLE`, and later statements about a setting replace
 earlier ones, as they do on the server.
@@ -3084,6 +3096,10 @@ PostgreSQL 17 added to `ALL`, is not required: the comparison does not know the
 server version, and PostgreSQL 16 has no `MAINTAIN` to report. A `REVOKE` of
 everything `ALL` names on a table the plan creates is planned as `REVOKE ALL`,
 because PostgreSQL 16 refuses the word `MAINTAIN`.
+
+If you revoke `ALL` on tables from the owner in global default privileges
+and grant back only `SELECT`, Ptah includes `MAINTAIN` in the revoked
+rights on PostgreSQL 17 and later. It omits it on earlier versions.
 
 A declared `REVOKE ALL` takes every privilege the server reports the role
 holding on the object and on its columns, whatever the server calls it. On
@@ -3438,9 +3454,9 @@ and a `pg_` name because the prefix is reserved (`role name "pg_monitor" is
 reserved`, SQLSTATE 42939). The prefix is matched literally, so `pgbouncer`,
 `pgadmin` and `pgpool` are ordinary roles and are planned as before.
 
-A grant to a `pg_` role is read and compared like any other, so `GRANT SELECT
-ON t TO pg_monitor` is planned once. A source cannot declare the role, so Ptah
-never revokes a grant it holds. The rights `pg_database_owner` holds on `public`,
+Ptah reads grants and default privileges for `postgres` and `pg_` roles.
+For example, `GRANT SELECT ON t TO pg_monitor` is planned once. Omitting
+the grant from a declaration does not revoke it. The rights `pg_database_owner` holds on `public`,
 the schema it owns on a stock database, are not read as grants, because no
 statement declared them.
 
@@ -3527,6 +3543,11 @@ a different column, constant, operator, grouping or operand order does. A clause
 this cannot reconcile, such as `n = 1 + 1`, which CockroachDB stores as `n =
 (1:::INT8 + 1:::INT8)`, plans `ALTER POLICY` on every run. Declaring it as the
 server stores it plans nothing.
+
+A function can take the row type of the original table and reject the
+temporary copy. In that case Ptah compares `can_see(notes)` with the stored
+`can_see(notes.*)` as the same call when the table has no column named
+`notes`. If such a column exists, `notes` refers to that column.
 
 Changes to a policy's roles, or additions and edits of its `USING` and
 `WITH CHECK` clauses, use `ALTER POLICY`. This step needs no transaction and
@@ -3665,6 +3686,11 @@ objects in `pg_catalog`. A foreign table takes its lock through
 `DROP FOREIGN TABLE`, and an aggregate declared with `(*)` keeps that
 signature in the plan.
 
+Cleanup removes a column default or a table `CHECK` that calls a routine in
+the selected schemas before it drops either object. This lets cleanup drop
+a function that also reads the table. A dependency from a schema outside
+the selection still blocks the drop.
+
 `//ptah:schema:extension` manages `CREATE EXTENSION`. Some extensions are
 pre-installed and should not be migration-managed, so Ptah keeps an ignore
 list, with `plpgsql` ignored by default. An ignored extension is neither
@@ -3695,7 +3721,8 @@ that placement, so a second comparison is synced. Moving an existing extension
 to another schema plans `ALTER EXTENSION ... SET SCHEMA`, after creating that
 schema when it is new. An extension the server marks as not relocatable, such
 as `plpgsql`, is refused before SQL is emitted, because the server refuses the
-move too. A declared version the extension does not have plans `ALTER
+move too. A comparison between files has no catalog record of this property.
+It plans the move and leaves that check to the server. A declared version the extension does not have plans `ALTER
 EXTENSION ... UPDATE TO`; a lower one is refused, because an extension updates
 in one direction only. For the same reason a generated migration's down file
 does not take the version back: it says, in a `Recovery limit` comment, which
@@ -3822,6 +3849,10 @@ Some forms are refused rather than changed silently:
 A desired schema cannot declare a row filter or a column list. Manage a
 publication that uses one by hand, or leave it to a desired schema that
 declares no publication.
+
+If a migration removes a filtered member or its publication, the rollback
+restores the unfiltered members. A `Recovery limit` comment names each
+member you must restore by hand with its row filter or column list.
 
 PostgreSQL decides who may create a publication and who may own one. A new
 owner needs `CREATE` on the database. Only a superuser may create a `FOR ALL
@@ -4485,7 +4516,12 @@ so a table declared as `Readings` would otherwise not be found.
 A table that already exists and becomes a hypertable gets the same call after
 the statements that create or change its columns.
 
-`chunk_interval` is optional and takes an interval in PostgreSQL's input form,
+`chunk_interval` is optional. For an integer range column, give the width
+as a positive integer. For example, `chunk_interval = "100000"` on the
+`bigint` column `id` renders `by_range('id', 100000)`. Inspection reads the
+width from `integer_interval`.
+
+For a time column, use an interval in PostgreSQL's input form,
 such as `1 hour`, `90 minutes`, `1 week` or `1 month`, or in the short form
 `1h` or `7d`. The server reports the same interval in its own form, such as
 `01:00:00`, `7 days` or `30 days`, and `timescaledb_information.dimensions`

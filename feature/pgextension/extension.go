@@ -51,6 +51,9 @@ type ObservedExtension struct {
 	// refused by the server: `extension "plpgsql" does not support SET
 	// SCHEMA`.
 	Relocatable bool `json:"relocatable"`
+	// RelocationUnknown marks a prediction from a document. Only the server
+	// can report whether an installed extension can move.
+	RelocationUnknown bool `json:"relocation_unknown,omitempty"`
 	// Comment is the extension's comment, nil when it has none.
 	Comment *string `json:"comment,omitempty"`
 	// Provides lists the catalog names the extension supplies that do not
@@ -158,7 +161,7 @@ func (v *ObservedExtension) Equal(other schemaext.Value) bool {
 	if !ok || v == nil || w == nil {
 		return ok && v == nil && w == nil
 	}
-	return v.Schema == w.Schema && v.Version == w.Version && v.Relocatable == w.Relocatable &&
+	return v.Schema == w.Schema && v.Version == w.Version && v.Relocatable == w.Relocatable && v.RelocationUnknown == w.RelocationUnknown &&
 		equalComment(v.Comment, w.Comment) && slices.Equal(sortedMembers(v.Requires), sortedMembers(w.Requires)) &&
 		slices.Equal(sortedMembers(v.Provides), sortedMembers(w.Provides)) &&
 		slices.Equal(sortedMembers(v.DependentForeignTables), sortedMembers(w.DependentForeignTables))
@@ -202,7 +205,7 @@ func (v *DesiredExtension) Observed() *ObservedExtension {
 	if v == nil {
 		return nil
 	}
-	observed := &ObservedExtension{Schema: v.Schema, Version: v.Version, Provides: slices.Clone(v.Provides), Requires: slices.Clone(v.Requires), SourceOrder: v.SourceOrder}
+	observed := &ObservedExtension{RelocationUnknown: true, Schema: v.Schema, Version: v.Version, Provides: slices.Clone(v.Provides), Requires: slices.Clone(v.Requires), SourceOrder: v.SourceOrder}
 	if v.Comment != "" {
 		observed.Comment = new(v.Comment)
 	}

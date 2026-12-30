@@ -237,7 +237,7 @@ name in another schema, or one whose name differs only in case, because the rows
 of the dropped table would be lost; a column dropped and added under a name
 that differs only in case is refused the same way.
 The refusal names the statement that moves the table, such as
-`ALTER TABLE public.t SET SCHEMA app`, and names this variable. See
+`ALTER TABLE "public"."t" SET SCHEMA "app"`, and names this variable. See
 [A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).
 
 Set it to `1` and the plan drops the table and creates the new one. The

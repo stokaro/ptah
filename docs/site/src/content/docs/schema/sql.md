@@ -347,9 +347,18 @@ keeps its value, and `NOT DEFERRABLE` clears the timing. The name has to belong
 to a foreign key; the reader refuses any other constraint, as PostgreSQL does.
 
 A deferrable key on a column is read as the table's key over the column, as
-PostgreSQL reports it. A key that defers is a different key from one that
-does not, so changing the clause plans a drop and an add. A foreign key
-cannot reference a deferrable key; PostgreSQL refuses it.
+PostgreSQL reports it. Changing the timing or reordering the columns of a
+`UNIQUE` constraint plans a replacement.
+
+On PostgreSQL a foreign key needs a matching key that is not `DEFERRABLE`.
+If the same columns also have a nondeferrable key, that key can satisfy the
+reference. On Oracle a unique index alone is insufficient. Declare a primary
+key or a `UNIQUE` constraint.
+
+PostgreSQL also accepts some differences between column types. A `varchar`
+column can reference a `text` key, and `integer` can reference `numeric`.
+The reverse reference from `numeric` to `integer` is refused. Ptah keeps
+each column's declared type.
 
 A render for a target without the clause refuses the constraint rather than
 write one that checks at once:
@@ -1026,7 +1035,7 @@ error: error parsing schema file: read SQL schema file schema.sql:3:14: unsuppor
 A database built from a file with `SET search_path TO app` by a reader that
 did not follow the path holds the tables in `public`. Planned against it, the file would create
 `app.t` and drop `public.t` with its rows, so the plan is refused and names
-the statement that moves each table, `ALTER TABLE public.t SET SCHEMA app`.
+the statement that moves each table, `ALTER TABLE "public"."t" SET SCHEMA "app"`.
 Run it, and the same for each other object of the file, before the first
 apply; see
 [A table declared in another schema](../../direct/apply/#a-table-declared-in-another-schema).

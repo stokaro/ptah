@@ -42,6 +42,14 @@ type Comparison struct {
 	// CockroachDB and SQLite take REFERENCES parent (a, b) over PRIMARY KEY (b, a),
 	// while MySQL answers with Error 6125 and MariaDB with errno 150.
 	ForeignKeyMatchesKeyInAnyOrder bool `json:"foreign_key_matches_key_in_any_order,omitempty"`
+	// ForeignKeyRequiresImmediateKey excludes DEFERRABLE keys from foreign key targets.
+	ForeignKeyRequiresImmediateKey bool `json:"foreign_key_requires_immediate_key,omitempty"`
+	// ForeignKeyRequiresConstraint excludes standalone unique indexes from foreign key targets.
+	ForeignKeyRequiresConstraint bool `json:"foreign_key_requires_constraint,omitempty"`
+	// ForeignKeyChecksSetNullAtWrite allows SET NULL on a required column at definition time.
+	ForeignKeyChecksSetNullAtWrite bool `json:"foreign_key_checks_set_null_at_write,omitempty"`
+	// ForeignKeyTypeComparison selects the target's rules for comparable column types.
+	ForeignKeyTypeComparison string `json:"foreign_key_type_comparison,omitempty"`
 	// ColumnPrimaryKeyIsTheTablesKey reports that a primary key a column declares
 	// is compared as the table's key where the table holds another key or none:
 	// the planner has a statement for a change of the key, in both directions, and

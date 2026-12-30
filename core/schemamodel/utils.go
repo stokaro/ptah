@@ -251,35 +251,28 @@ func sequenceOrderColumns(r *Database) []sequenceorder.Column {
 //
 // A name matching no table in this schema contributes no edge rather than an
 // error: the set is what this render carries, and a table scoped to another
-// dialect is absent from it by design. The qualifier folds off both sides,
-// because the declaration names its dependency the way its author wrote it
-// while the map is keyed on the qualified name (stokaro/ptah#3113).
+// dialect is absent from it by design. A qualified reference selects one
+// table. An unqualified reference keeps every matching table except itself.
 func analyzeDeclaredTableDependencies(r *Database) {
 	byBareName := make(map[string][]string, len(r.Tables))
 	for _, table := range r.Tables {
-		qualified := table.QualifiedName()
-		byBareName[bareTableName(qualified)] = append(byBareName[bareTableName(qualified)], qualified)
+		byBareName[table.Name] = append(byBareName[table.Name], table.QualifiedName())
 	}
 	for _, table := range r.Tables {
-		qualified := table.QualifiedName()
+		owner := table.QualifiedName()
 		for _, declared := range table.DependsOn {
-			wanted := bareTableName(declared)
-			if wanted == "" || wanted == bareTableName(qualified) {
+			ref, ok := tableref.Parse(declared)
+			if !ok {
 				continue
 			}
-			r.Dependencies[qualified] = append(r.Dependencies[qualified], byBareName[wanted]...)
+			for _, candidate := range byBareName[ref.Name] {
+				if candidate == owner || ref.Qualified && candidate != tableref.Canonical(ref.Schema, ref.Name) {
+					continue
+				}
+				r.Dependencies[owner] = append(r.Dependencies[owner], candidate)
+			}
 		}
 	}
-}
-
-// bareTableName drops a schema qualifier so two spellings of one table compare
-// equal.
-func bareTableName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if _, bare, qualified := strings.Cut(trimmed, "."); qualified {
-		return bare
-	}
-	return trimmed
 }
 
 // Finalize prepares a programmatically constructed Database for rendering.

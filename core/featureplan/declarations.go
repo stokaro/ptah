@@ -30,7 +30,9 @@ type DeclarationRequest struct {
 	// Types supplies declared type identities and references across owners,
 	// including types outside Objects. Order and SQL spelling are preserved.
 	// Each identity is unique; nil supplies no facts and implies no absence.
-	Types       []schemaext.DefinedType
+	Types []schemaext.DefinedType
+	// The host orders these steps as a chain. A declaration after the
+	// last step follows the entire chain. One before the first precedes it.
 	CommonSteps []CommonStep
 }
 

@@ -74,8 +74,8 @@ func TestPostgresFamilyReaderReportsIdentityOptionsLive(t *testing.T) {
 		{
 			name:   "PostgreSQL",
 			engine: dbtarget.PostgreSQL,
-			tables: identityOptionTables + identityCycleTable + startOneTables,
-			want: slices.Concat([]identityOptionsRead{cycle}, common, []identityOptionsRead{options}, rest, []identityOptionsRead{
+			tables: identityOptionTables + identityCycleTable + startOneTables + `CREATE TABLE SCHEMA.t_named (id int GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME SCHEMA."named.seq" START 3));`,
+			want: slices.Concat([]identityOptionsRead{cycle}, common, []identityOptionsRead{{Table: "t_named", Start: "3", Options: `START WITH 3 SEQUENCE NAME SCHEMA."named.seq"`}, options}, rest, []identityOptionsRead{
 				{Table: "t_x", Start: "1", Options: "START WITH 1 MINVALUE 0"},
 				{Table: "t_y", Start: "1", Increment: "-1", Options: "START WITH 1 INCREMENT BY -1 MINVALUE -100 MAXVALUE 100"},
 				{Table: "t_z", Start: "1", Increment: "2", Options: "START WITH 1 INCREMENT BY 2 MINVALUE -5"},
@@ -129,6 +129,9 @@ func TestPostgresFamilyReaderReportsIdentityOptionsLive(t *testing.T) {
 				}
 			}
 			slices.SortFunc(got, func(a, b identityOptionsRead) int { return strings.Compare(a.Table, b.Table) })
+			for i := range engine.want {
+				engine.want[i].Options = strings.ReplaceAll(engine.want[i].Options, "SCHEMA.", `"`+schemaName+`".`)
+			}
 			c.Assert(got, qt.DeepEquals, engine.want)
 		})
 	}

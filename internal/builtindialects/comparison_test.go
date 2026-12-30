@@ -54,6 +54,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	postgresMoney := descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2}
 	want := map[string]descriptor.Comparison{
 		"postgres": {
+			ForeignKeyChecksSetNullAtWrite: true, ForeignKeyRequiresImmediateKey: true, ForeignKeyTypeComparison: "postgres",
+
 			DeclaredRenames:                true,
 			QuotedNamesKeepCase:            true,
 			OperatorPrecedence:             "postgres-operators",
@@ -80,6 +82,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			TypeAttributes:                 descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
 		},
 		"cockroachdb": {
+			ForeignKeyTypeComparison: "integer-width",
+
 			TypeAttributes:                 descriptor.TypeAttributes{GeneratedIdentity: true, Nullability: true},
 			QuotedNamesKeepCase:            true,
 			OperatorPrecedence:             "postgres-operators",
@@ -108,6 +112,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DefaultGeneratedKind:           "STORED",
 		},
 		"yugabytedb": {
+			ForeignKeyTypeComparison: "integer-width",
+
 			TypeAttributes:       descriptor.TypeAttributes{Nullability: true},
 			QuotedNamesKeepCase:  true,
 			OperatorPrecedence:   "postgres-operators",
@@ -125,6 +131,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mysql":   mysqlFamily,
 		"mariadb": mariaDB,
 		"sqlite": {
+			ForeignKeyChecksSetNullAtWrite: true,
+
 			DeclaredRenames:                true,
 			ConstraintChangesRebuild:       true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
@@ -186,6 +194,8 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			GeneratedColumnsBecomePlain: true,
 		},
 		"oracle": {
+			ForeignKeyRequiresConstraint: true, ForeignKeyTypeComparison: "oracle",
+
 			ForeignKeysOutside:           true,
 			ForeignKeyHoldsItsKey:        true,
 			TimePrecision:                descriptor.TimePrecision{Compared: true, Default: 6},

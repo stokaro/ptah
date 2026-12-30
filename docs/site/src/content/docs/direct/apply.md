@@ -702,7 +702,7 @@ names both tables and the statement that moves the table on the engine, so the
 rows stay:
 
 ```text
-error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app. To drop the table and create the new one, pass --recreate-moved-tables
+error: ... table or column dropped and created again: the plan drops table public.t and creates table app.t, and the rows of public.t would be lost; the comparison reads a table in another schema as another table. To keep the rows, create schema app and move the table before the plan runs: ALTER TABLE "public"."t" SET SCHEMA "app". To drop the table and create the new one, pass --recreate-moved-tables
 ```
 
 Two tables have the same name when the engine reads their own names as one
@@ -711,10 +711,10 @@ and on PostgreSQL `public.t` and `app."T"` do not. Columns are not compared.
 
 | Engine | Statement that moves the table |
 | --- | --- |
-| PostgreSQL, CockroachDB, YugabyteDB | `ALTER TABLE public.t SET SCHEMA app` |
-| SQL Server | `ALTER SCHEMA app TRANSFER dbo.t` |
-| MySQL | `RENAME TABLE db1.t TO db2.t` |
-| ClickHouse | `RENAME TABLE db1.t TO db2.t` |
+| PostgreSQL, CockroachDB, YugabyteDB | `ALTER TABLE "public"."t" SET SCHEMA "app"` |
+| SQL Server | `ALTER SCHEMA [app] TRANSFER [dbo].[t]` |
+| MySQL | `` RENAME TABLE `db1`.`t` TO `db2`.`t` `` |
+| ClickHouse | `` RENAME TABLE `db1`.`t` TO `db2`.`t` `` |
 
 On another engine the error asks you to move the table yourself. After the
 move, the next plan finds the table where the schema declares it and plans

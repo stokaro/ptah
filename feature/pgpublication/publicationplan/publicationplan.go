@@ -353,7 +353,9 @@ func addDependencies(step plangraph.Step[featureplan.Operation], common []featur
 					continue
 				}
 				switch effect.Action {
-				case plangraph.Create, plangraph.Alter:
+				// Publishing a member requires the table to exist. An ALTER
+				// that adds a constraint can follow publication in the host plan.
+				case plangraph.Create:
 					contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: shared.ID, After: step.ID})
 				case plangraph.Drop:
 					contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: step.ID, After: shared.ID})

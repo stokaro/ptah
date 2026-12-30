@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dialect/postgres/pgtable"
+	"ptah.run/engine/builtin"
 )
 
 // A table-level foreign key's ON DELETE column list reaches the model's
@@ -98,4 +99,24 @@ ALTER TABLE c ADD COLUMN "Parent,ID" int CONSTRAINT "Parent.Key" REFERENCES p (i
 	c.Assert(err, qt.IsNil)
 	c.Assert(columns, qt.DeepEquals, []string{"Parent,ID"})
 	c.Assert(database.Fields[2].Foreign, qt.Equals, "")
+}
+
+func TestDeferrableOnlyReference(t *testing.T) {
+	for _, key := range []string{"PRIMARY KEY DEFERRABLE", "UNIQUE DEFERRABLE", ", CONSTRAINT only_key UNIQUE (k) DEFERRABLE"} {
+		t.Run(key, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, err := readWithOwners([]byte("CREATE TABLE p (k INTEGER "+key+"); CREATE TABLE c (k INTEGER REFERENCES p(k));"), "postgres")
+			c.Assert(err, qt.IsNil)
+			statements, err := builtin.GetOrderedCreateStatements(&db, "postgres")
+			c.Assert(err, qt.ErrorMatches, ".*DEFERRABLE.*")
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+func TestImmediateReferenceBesideDeferrable(t *testing.T) {
+	c := qt.New(t)
+	db, _, err := readWithOwners([]byte("CREATE TABLE p (k INTEGER, CONSTRAINT delayed UNIQUE (k) DEFERRABLE, CONSTRAINT undelayed UNIQUE (k)); CREATE TABLE c (k INTEGER REFERENCES p(k));"), "postgres")
+	c.Assert(err, qt.IsNil)
+	_, err = builtin.GetOrderedCreateStatements(&db, "postgres")
+	c.Assert(err, qt.IsNil)
 }

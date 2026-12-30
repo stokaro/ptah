@@ -27,8 +27,8 @@ import (
 type DesiredHypertable struct {
 	// Column is the range dimension: the column chunks are cut on.
 	Column string `json:"column"`
-	// ChunkInterval is the width of one chunk, written as a PostgreSQL interval
-	// -- `7 days`, `1 hour`, `01:30:00`, `1 month`. Empty requests TimescaleDB's
+	// ChunkInterval is the width of one chunk, written as a positive integer
+	// for integer columns or a PostgreSQL interval such as "7 days" for time columns. Empty requests TimescaleDB's
 	// own default, which is 7 days for a timestamptz column, and is never
 	// compared against the interval a server reports.
 	//
@@ -55,8 +55,8 @@ type ObservedHypertable struct {
 	// ColumnType is that column's type as the catalog spells it.
 	ColumnType string `json:"column_type,omitempty"`
 	// ChunkInterval is the width of one chunk on the first dimension, in the
-	// server's own spelling. It is empty for a dimension the catalog reports no
-	// time interval for, which is every hash dimension and an integer range one.
+	// server's own spelling. An integer range reports its numeric width.
+	// A hash dimension has no chunk width.
 	ChunkInterval string `json:"chunk_interval,omitempty"`
 	// Dimensions counts the partitioning dimensions. A declaration carries one,
 	// so a hypertable with more is described with its first only.

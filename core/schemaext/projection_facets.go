@@ -28,7 +28,11 @@ func (r Registry) ProjectFacets(ctx context.Context, current FacetState, project
 		return FacetState{}, err
 	}
 	seen := make(map[subjectKey]bool)
-	claims := state.Coverage.SubjectRecords()
+	claims := make([]SubjectCoverage, 0, len(projections))
+	positions := make(map[objectidentity.Key]int, len(state.Records))
+	for i, record := range state.Records {
+		positions[record.Subject.Key()] = i
+	}
 	for _, projection := range projections {
 		if err := ctx.Err(); err != nil {
 			return FacetState{}, err
@@ -38,9 +42,10 @@ func (r Registry) ProjectFacets(ctx context.Context, current FacetState, project
 			return FacetState{}, fmt.Errorf("%w: invalid or duplicate facet projection", ErrInvalidValue)
 		}
 		seen[key] = true
-		index := slices.IndexFunc(state.Records, func(record FacetRecord) bool { return record.Subject.Key() == projection.Subject.Key() })
-		if index < 0 {
+		index, found := positions[key.ref]
+		if !found {
 			index = len(state.Records)
+			positions[key.ref] = index
 			state.Records = append(state.Records, FacetRecord{Subject: projection.Subject})
 		}
 		facets, err := r.projectFacet(ctx, state.Records[index].Values, state.Coverage, projection)
@@ -52,13 +57,13 @@ func (r Registry) ProjectFacets(ctx context.Context, current FacetState, project
 		if projection.Value != nil {
 			knowledge.State = Complete
 		}
-		claims = slices.DeleteFunc(claims, func(claim SubjectCoverage) bool {
-			return claim.Kind == projection.Kind && claim.Subject.Key() == projection.Subject.Key()
-		})
 		claims = append(claims, SubjectCoverage{Kind: projection.Kind, Subject: projection.Subject, Knowledge: knowledge})
 	}
 	if len(projections) > 0 {
-		state.Coverage, err = NewCoverage(Observed, state.Coverage.KindRecords(), claims)
+		kept := slices.DeleteFunc(state.Coverage.SubjectRecords(), func(claim SubjectCoverage) bool {
+			return seen[subjectKey{kind: claim.Kind, ref: claim.Subject.Key()}]
+		})
+		state.Coverage, err = NewCoverage(Observed, state.Coverage.KindRecords(), append(kept, claims...))
 		if err != nil {
 			return FacetState{}, err
 		}

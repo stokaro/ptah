@@ -111,7 +111,7 @@ const (
 // DEFAULT alone is [ValueDefault].
 //
 // It refuses anything else rather than pass text it does not understand into
-// a statement: an escape string (E'...'), a backslash in a string literal, a
+// a statement: an escape other than a doubled backslash, a backslash in a plain string literal, a
 // dollar-quoted string, an operator, a number in another radix or with digit
 // separators, an empty value and an unclosed quote.
 func ParseValue(written string) (string, ValueForm, error) {
@@ -169,7 +169,11 @@ func valueElement(text string) (element, rest string, err error) {
 		}
 		word := text[:end]
 		if (word == "E" || word == "e") && end < len(text) && text[end] == '\'' {
-			return "", "", fmt.Errorf("an escape string, which a setting does not take; write a plain literal")
+			contents, remainder, closed := cutDoubled(text[end:], '\'')
+			if !closed || !strings.Contains(contents, `\\`) || strings.Contains(strings.ReplaceAll(contents, `\\`, ""), `\`) {
+				return "", "", fmt.Errorf("an escape string must use doubled backslashes")
+			}
+			return text[:len(text)-len(remainder)], remainder, nil
 		}
 		return word, text[end:], nil
 	default:
@@ -300,6 +304,12 @@ func cutDoubled(text string, quote byte) (contents, rest string, closed bool) {
 // search_path's '$user', 'public' is "$user", public. It is the spelling an
 // observation holds, so a declaration and the server's row compare as text.
 func StoredValue(name, value string) string {
+	if len(value) >= 3 && (value[0] == 'E' || value[0] == 'e') && value[1] == '\'' {
+		contents, rest, closed := cutDoubled(value[1:], '\'')
+		if closed && rest == "" {
+			return strings.ReplaceAll(contents, `\\`, `\`)
+		}
+	}
 	stored := routinesetting.ToCatalog(name + "=" + value)
 	_, after, _ := strings.Cut(stored, "=")
 	return after
@@ -310,6 +320,9 @@ func StoredValue(name, value string) string {
 // '$user', 'public'. It refuses nothing: a stored value it cannot read as a
 // list stays one literal.
 func SQLValue(name, stored string) string {
+	if strings.Contains(stored, `\`) {
+		return "E'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(stored) + "'"
+	}
 	spelled := routinesetting.FromCatalog(name + "=" + stored)
 	_, after, _ := strings.Cut(spelled, "=")
 	return after

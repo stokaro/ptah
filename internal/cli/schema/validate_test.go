@@ -233,3 +233,16 @@ func TestSchemaValidateNoSkippedMySQLDefiner(t *testing.T) {
 	c.Assert(out, qt.Contains, "view")
 	c.Assert(out, qt.Contains, "trigger")
 }
+
+func TestSchemaValidateWarnsWhenSetNullCanFailAtWrite(t *testing.T) {
+	for _, dialect := range []string{"postgres", "sqlite"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeSchemaSQLFile(c, t.TempDir(), "schema.sql", "CREATE TABLE p (k INTEGER PRIMARY KEY); CREATE TABLE c (k INTEGER NOT NULL REFERENCES p(k) ON DELETE SET NULL);")
+			out, code := validateExitCode(c, "--schema-file", path, "--dialect", dialect)
+			c.Assert(code, qt.Equals, 0)
+			c.Assert(out, qt.Contains, "SET NULL")
+			c.Assert(out, qt.Contains, "NOT NULL")
+		})
+	}
+}
