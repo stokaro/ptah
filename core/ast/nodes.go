@@ -3129,6 +3129,13 @@ func (n *AlterTableForceRLSNode) Accept(visitor Visitor) error { return visitor.
 // login capabilities, password, privileges, and other role attributes.
 // It supports various PostgreSQL role attributes for comprehensive role management.
 type CreateRoleNode struct {
+	// BypassRLS allows this role to bypass row security policies.
+	BypassRLS bool `json:"bypass_rls,omitempty"`
+	// ConnectionLimit bounds concurrent sessions. Minus one removes the limit.
+	ConnectionLimit *int64 `json:"conn_limit,omitempty"`
+	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
+	ValidUntil string `json:"valid_until,omitempty"`
+
 	// Name is the name of the role to create
 	Name string
 	// Login indicates whether the role can login (default: false)

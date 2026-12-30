@@ -2998,6 +2998,31 @@ its overload is unambiguous. Role creation inside a `DO` block is not a
 schema declaration; declare roles with `CREATE ROLE`, or create them in your
 versioned migrations before a grant uses them.
 
+### Role access
+
+SQL and Atlas HCL can declare a role's row security bypass, connection
+limit and password expiration. For example, the following limits a
+login to three connections.
+
+```sql
+CREATE ROLE reader LOGIN NOBYPASSRLS CONNECTION LIMIT 3 VALID UNTIL '2030-01-01';
+```
+
+```hcl
+role "reader" {
+  login       = true
+  bypass_rls  = false
+  conn_limit  = 3
+  valid_until = "2030-01-01"
+}
+```
+
+A date means midnight UTC. An ISO timestamp can include a zone. To
+remove a limit, use `conn_limit = -1` or `valid_until = "infinity"`.
+Omit either limit to preserve it on an existing role. `bypass_rls`
+defaults to false. `ptah schema security` warns with `RLS01` when a role
+with `BYPASSRLS` can reach a table with row security enabled.
+
 ### Role settings
 
 A role's configuration defaults are what `ALTER ROLE app SET

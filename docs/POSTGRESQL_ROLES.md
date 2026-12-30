@@ -227,6 +227,10 @@ ALTER ROLE "api_user" NOLOGIN;
 ALTER ROLE "app_user" PASSWORD $PTAH_SECRET_PASSWORD_APP_USER;
 ```
 
+SQL and Atlas HCL can set `BYPASSRLS`, `CONNECTION LIMIT` and
+`VALID UNTIL`. See [Role access](site/src/content/docs/databases/postgresql.md#role-access)
+for the scope of each attribute and the `RLS01` warning.
+
 ### Role Settings
 
 A role's settings are the defaults `ALTER ROLE ... SET` stores for it in every

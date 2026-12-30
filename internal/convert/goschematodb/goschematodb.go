@@ -1044,14 +1044,18 @@ func toDBRoles(roles []schemamodel.Role) []catalog.Role {
 			passwordState = catalog.RolePasswordPresent
 		}
 		out = append(out, catalog.Role{
-			Facets:        role.Facets,
-			Name:          role.Name,
-			Login:         role.Login,
-			Superuser:     role.Superuser,
-			CreateDB:      role.CreateDB,
-			CreateRole:    role.CreateRole,
-			Inherit:       role.Inherit,
-			Replication:   role.Replication,
+			Facets:          role.Facets,
+			Name:            role.Name,
+			Login:           role.Login,
+			Superuser:       role.Superuser,
+			CreateDB:        role.CreateDB,
+			CreateRole:      role.CreateRole,
+			Inherit:         role.Inherit,
+			Replication:     role.Replication,
+			BypassRLS:       role.BypassRLS,
+			ConnectionLimit: role.ConnectionLimit,
+			ValidUntil:      role.ValidUntil,
+
 			PasswordState: passwordState,
 			Comment:       role.Comment,
 			Group:         role.Group,

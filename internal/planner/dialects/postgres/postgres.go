@@ -2603,6 +2603,12 @@ func (p *Planner) addRoleOperation(alterRoleNode *ast.AlterRoleNode, changeType,
 		p.addCreateRoleOperation(alterRoleNode, changeValue)
 	case "inherit":
 		p.addInheritOperation(alterRoleNode, changeValue)
+	case "bypass_rls":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{BypassRLS: &targetRole.BypassRLS})
+	case "conn_limit":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ConnectionLimit: targetRole.ConnectionLimit})
+	case "valid_until":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ValidUntil: targetRole.ValidUntil})
 	case "replication":
 		p.addReplicationOperation(alterRoleNode, changeValue)
 	}

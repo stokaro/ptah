@@ -141,6 +141,8 @@ type ReachMembership struct {
 
 // ReachPrincipal is one role whose reach is measured.
 type ReachPrincipal struct {
+	// BypassRLS is effective for this role itself, not its members.
+	BypassRLS bool
 	// Name is the role's name.
 	Name string
 	// Superuser reports a role that bypasses every privilege check, and so
@@ -217,7 +219,7 @@ func ReachFromCatalog(live *catalog.Database, defaultSchema string, warnPercent,
 	reach.Relations = slices.Compact(reach.Relations)
 	for _, roles := range [][]catalog.Role{live.Roles, live.RolesOutOfScope} {
 		for _, role := range roles {
-			reach.Principals = append(reach.Principals, ReachPrincipal{Name: role.Name, Superuser: role.Superuser})
+			reach.Principals = append(reach.Principals, ReachPrincipal{Name: role.Name, Superuser: role.Superuser, BypassRLS: role.BypassRLS})
 		}
 	}
 	return reach

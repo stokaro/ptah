@@ -862,6 +862,7 @@ The rules:
 
 | Code | Finding | Severity |
 | --- | --- | --- |
+| `RLS01` | a PostgreSQL role with `BYPASSRLS` can reach a table protected by row security | warning |
 | `PRV01` | a table granted without row-level security, or a view whose grants call for a review of the underlying tables; a grant on a routine, a sequence or a synonym is not one | info |
 | `PRV02` | a `SECURITY DEFINER` routine, which runs with its owner's privileges | info |
 | `PRV03` | a privilege granted to `PUBLIC`, which every current and future role holds | warning |

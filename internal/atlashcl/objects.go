@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"ptah.run/internal/pgroleaccess"
 	"slices"
 	"strconv"
 	"strings"
@@ -791,14 +792,18 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 		memberOf = nil
 	}
 	p.db.Roles = append(p.db.Roles, schemamodel.Role{
-		Name:           name,
-		Login:          attrs.login,
-		Password:       password,
-		Superuser:      attrs.superuser,
-		CreateDB:       attrs.createDB,
-		CreateRole:     attrs.createRole,
-		Inherit:        attrs.inherit,
-		Replication:    attrs.replication,
+		Name:            name,
+		Login:           attrs.login,
+		Password:        password,
+		Superuser:       attrs.superuser,
+		CreateDB:        attrs.createDB,
+		CreateRole:      attrs.createRole,
+		Inherit:         attrs.inherit,
+		Replication:     attrs.replication,
+		BypassRLS:       attrs.BypassRLS,
+		ConnectionLimit: attrs.ConnectionLimit,
+		ValidUntil:      attrs.ValidUntil,
+
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
 		Group:          attrs.group,
 		MemberOf:       memberOf,
@@ -904,12 +909,15 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 }
 
 type roleBoolAttrs struct {
-	login       bool
-	superuser   bool
-	createDB    bool
-	createRole  bool
-	inherit     bool
-	replication bool
+	BypassRLS       bool
+	ConnectionLimit *int64
+	ValidUntil      string
+	login           bool
+	superuser       bool
+	createDB        bool
+	createRole      bool
+	inherit         bool
+	replication     bool
 	// group declares a YDB group; see [schemamodel.Role.Group].
 	group bool
 }
@@ -943,7 +951,31 @@ func (p *parser) parseRoleBoolAttrs(block *hclsyntax.Block) (roleBoolAttrs, erro
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
+	bypass, err := p.optionalBool(block, "bypass_rls", "role", false)
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	limit, err := p.optionalInt64(block, "conn_limit", "role")
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	if limit != nil {
+		if err := pgroleaccess.CheckLimit(*limit); err != nil {
+			return roleBoolAttrs{}, p.blockError(block, "conn_limit: %s", err)
+		}
+	}
+	until, err := p.stringAttr(block, "valid_until", "role")
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	if block.Body.Attributes["valid_until"] != nil {
+		until, err = pgroleaccess.Expiration(until)
+		if err != nil {
+			return roleBoolAttrs{}, p.blockError(block, "valid_until: %s", err)
+		}
+	}
 	return roleBoolAttrs{
+		BypassRLS: bypass, ConnectionLimit: limit, ValidUntil: until,
 		login:       login,
 		superuser:   superuser,
 		createDB:    createDB,
@@ -1376,10 +1408,11 @@ func (p *parser) rejectUnsupportedRoleAttrs(block *hclsyntax.Block) error {
 		"create_role": true,
 		"inherit":     true,
 		"replication": true,
-		"comment":     true,
-		"group":       true,
-		"member_of":   true,
-		"external":    true,
+		"bypass_rls":  p.postgresTypeNames(), "conn_limit": p.postgresTypeNames(), "valid_until": p.postgresTypeNames(),
+		"comment":   true,
+		"group":     true,
+		"member_of": true,
+		"external":  true,
 	}, "role")
 }
 

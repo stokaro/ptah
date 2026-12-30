@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"ptah.run/internal/pgroleaccess"
 	"regexp"
 	"slices"
 	"strconv"
@@ -4875,6 +4876,13 @@ func (r *Reader) queryRoles(
 		protectedJoin = `LEFT JOIN pg_catalog.pg_authid a ON r.oid = a.oid`
 	}
 
+	accessProjection := "false, -1, ''"
+	if r.dialect == platform.Postgres {
+		accessProjection = `r.rolbypassrls, r.rolconnlimit,
+ CASE WHEN r.rolvaliduntil IS NULL THEN ''
+      WHEN NOT pg_catalog.isfinite(r.rolvaliduntil) THEN r.rolvaliduntil::text
+      ELSE pg_catalog.to_char(r.rolvaliduntil AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END`
+	}
 	rolesQuery := `
 		WITH scope AS (
 			SELECT n.oid, n.nspacl, n.nspowner
@@ -4894,6 +4902,7 @@ func (r *Reader) queryRoles(
 			r.rolcreaterole AS create_role,
 			r.rolinherit AS inherit,
 			r.rolreplication AS replication,
+` + accessProjection + `,
 			` + authProjection + `,
 			COALESCE(shobj_description(r.oid, 'pg_authid'), '') AS comment
 		FROM pg_roles r
@@ -4919,6 +4928,7 @@ func (r *Reader) queryRoles(
 	for rows.Next() {
 		var role catalog.Role
 		var hasPassword sql.NullBool
+		var limit int64
 		err := rows.Scan(
 			&role.Name,
 			&role.Login,
@@ -4927,6 +4937,7 @@ func (r *Reader) queryRoles(
 			&role.CreateRole,
 			&role.Inherit,
 			&role.Replication,
+			&role.BypassRLS, &limit, &role.ValidUntil,
 			&hasPassword,
 			&role.Comment,
 		)
@@ -4934,6 +4945,15 @@ func (r *Reader) queryRoles(
 			return nil, fmt.Errorf("failed to scan role: %w", err)
 		}
 
+		if limit != -1 {
+			role.ConnectionLimit = &limit
+		}
+		if role.ValidUntil != "" {
+			role.ValidUntil, err = pgroleaccess.Expiration(role.ValidUntil)
+			if err != nil {
+				return nil, fmt.Errorf("read role %q: %w", role.Name, err)
+			}
+		}
 		switch {
 		case !hasPassword.Valid:
 			role.PasswordState = catalog.RolePasswordUnknown

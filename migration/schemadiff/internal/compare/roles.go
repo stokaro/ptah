@@ -310,6 +310,27 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 	}
 
 	// Compare replication capability
+	if desired.BypassRLS != database.BypassRLS {
+		roleDiff.Changes["bypass_rls"] = fmt.Sprintf("%t -> %t", database.BypassRLS, desired.BypassRLS)
+	}
+	if desired.ConnectionLimit != nil {
+		before := int64(-1)
+		if database.ConnectionLimit != nil {
+			before = *database.ConnectionLimit
+		}
+		if before != *desired.ConnectionLimit {
+			roleDiff.Changes["conn_limit"] = fmt.Sprintf("%d -> %d", before, *desired.ConnectionLimit)
+		}
+	}
+	if desired.ValidUntil != "" {
+		before := database.ValidUntil
+		if before == "" {
+			before = "infinity"
+		}
+		if desired.ValidUntil != before {
+			roleDiff.Changes["valid_until"] = before + " -> " + desired.ValidUntil
+		}
+	}
 	if desired.Replication != database.Replication {
 		roleDiff.Changes["replication"] = fmt.Sprintf("%t -> %t", database.Replication, desired.Replication)
 	}

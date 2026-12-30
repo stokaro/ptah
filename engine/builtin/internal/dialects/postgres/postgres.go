@@ -3917,6 +3917,15 @@ func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
 		}
 	}
 
+	access := ast.SetRoleAccessOperation{ConnectionLimit: node.ConnectionLimit, ValidUntil: node.ValidUntil}
+	if node.BypassRLS {
+		access.BypassRLS = &node.BypassRLS
+	}
+	extra, err := r.roleAccess(access)
+	if err != nil {
+		return err
+	}
+	attributes = append(attributes, extra...)
 	if node.Replication {
 		attributes = append(attributes, "REPLICATION")
 	} else {
@@ -4232,6 +4241,15 @@ func (r *Renderer) renderRoleOperation(roleName string, operation ast.RoleOperat
 			parts = append(parts, "NOINHERIT")
 		}
 
+	case *ast.SetRoleAccessOperation:
+		extra, err := r.roleAccess(*op)
+		if err != nil {
+			return err
+		}
+		if len(extra) == 0 {
+			return fmt.Errorf("empty role access operation")
+		}
+		parts = append(parts, extra...)
 	case *ast.SetReplicationOperation:
 		if op.Replication {
 			parts = append(parts, "REPLICATION")
