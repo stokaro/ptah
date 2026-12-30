@@ -859,7 +859,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		append(LayoutReplayOptions(source.Layout), migrationreplay.LockTimeout(opts.DevLockTimeout), migrationreplay.AtlasEnv(s.atlasEnv))...,
+		append(source.ReplayOptions(), migrationreplay.LockTimeout(opts.DevLockTimeout), migrationreplay.AtlasEnv(s.atlasEnv))...,
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}
@@ -1318,4 +1318,10 @@ func verifyLayoutSum(fsys fs.FS, layout atlasmigrateimport.Format) (*migratesum.
 // ([revisiontable.WithoutOn]).
 func WithoutRevisionTable(schema *catalog.Database, info catalog.ServerInfo) *catalog.Database {
 	return revisiontable.WithoutOn(schema, []string{revisiontable.Atlas}, info)
+}
+
+// ReplayOptions includes the selected version for every reader of a
+// migration directory, including schema inspect's dedicated dev session.
+func (s Source) ReplayOptions() []migrationreplay.SnapshotOption {
+	return append(LayoutReplayOptions(s.Layout), migrationreplay.ThroughVersion(s.Version))
 }
