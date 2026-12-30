@@ -6,6 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/schemadiff"
 )
@@ -298,4 +300,71 @@ func TestMySQLViewExpression_IsTheMySQLFamilysAlone(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
+}
+
+func TestMySQLStoredViewExpressions(t *testing.T) {
+	for _, test := range []struct {
+		name, declared, stored string
+		changed                bool
+	}{
+		{"report", "SELECT DATE(d) AS d, COUNT(*) AS n FROM t WHERE a != 0 GROUP BY DATE(d)", "select cast(`t`.`d` as date) AS `d`, count(0) AS `n` from `t` where (`t`.`a` <> 0) group by cast(`t`.`d` as date)", false},
+		{"aliases", "SELECT COUNT(*) c, id x FROM t", "select count(0) AS `c`,`t`.`id` AS `x` from `t`", false},
+		{"unnamed", "SELECT UPPER(a), id + b FROM t", "select upper(`t`.`a`) AS `UPPER(a)`,(`t`.`id` + `t`.`b`) AS `id + b` from `t`", false},
+		{"not like", "SELECT id FROM t WHERE a NOT LIKE 'x%'", "select id from t where not((a like 'x%'))", false},
+		{"exists", "SELECT id FROM t WHERE EXISTS (SELECT id FROM u)", "select id from t where exists(select id from u)", false},
+		{"regexp", "SELECT id FROM t WHERE a REGEXP '^x'", "select id from t where regexp_like(a,'^x')", false},
+		{"truth", "SELECT id FROM t WHERE b", "select id from t where (0 <> b)", false},
+		{"not", "SELECT id FROM t WHERE NOT b", "select id from t where (0 = b)", false},
+		{"concat", "SELECT GROUP_CONCAT(a) AS x FROM t", "select group_concat(a separator ',') AS x from t", false},
+		{"ordered concat", "SELECT GROUP_CONCAT(a ORDER BY a) AS x FROM t", "select group_concat(a order by a asc separator ',') AS x from t", false},
+		{"date add", "SELECT DATE_ADD(d, INTERVAL 1 DAY) AS x FROM t", "select (d + interval 1 day) AS x from t", false},
+		{"interval", "SELECT id FROM t WHERE d > NOW() - INTERVAL 7 DAY", "select id from t where (d > (now() - interval 7 day))", false},
+		{"typed date", "SELECT id FROM t WHERE d >= DATE '2020-01-01'", "select id from t where (d >= date'2020-01-01')", false},
+		{"limit", "SELECT id FROM t LIMIT 5 OFFSET 2", "select id from t limit 2,5", false},
+		{"json", "SELECT j->>'$.a' AS x FROM t", "select json_unquote(json_extract(j,'$.a')) AS x from t", false},
+		{"nested", "SELECT a * b + c AS x FROM t", "select ((a * b) + c) AS x from t", false},
+		{"nested condition", "SELECT id FROM t WHERE a + 1 > b", "select id from t where ((a + 1) > b)", false},
+		{"round", "SELECT round(a * 100 / b, 2) AS x FROM t", "select round(((a * 100) / b),2) AS x from t", false},
+		{"negation", "SELECT id FROM t WHERE NOT a = 1", "select id from t where (a <> 1)", false},
+		{"and", "SELECT id FROM t WHERE active AND id > 1", "select id from t where ((0 <> active) and (id > 1))", false},
+		{"is true", "SELECT id FROM t WHERE active IS TRUE", "select id from t where ((0 <> active) is true)", false},
+		{"sum", "SELECT sum(a*b) AS x, sum((a=1)*b) AS y, sum(a)+sum(b)-count(*) AS z FROM t", "select sum((a*b)) AS x,sum(((a=1)*b)) AS y,((sum(a)+sum(b))-count(0)) AS z from t", false},
+		{"grouping changed", "SELECT (a+b)*c AS x FROM t", "select (a+(b*c)) AS x from t", true},
+		{"condition changed", "SELECT id FROM t WHERE b", "select id from t where (0 = b)", true},
+		{"column changed", "SELECT id FROM t WHERE active", "select id from t where (0 <> inactive)", true},
+		{"alias changed", "SELECT COUNT(*) c FROM t", "select count(0) AS d from t", true},
+		{"separator changed", "SELECT GROUP_CONCAT(a) AS x FROM t", "select group_concat(a separator '/') AS x from t", true},
+		{"direction changed", "SELECT GROUP_CONCAT(a ORDER BY a) AS x FROM t", "select group_concat(a order by a desc separator ',') AS x from t", true},
+		{"limit changed", "SELECT id FROM t LIMIT 5 OFFSET 2", "select id from t limit 5,2", true},
+		{"path changed", "SELECT j->>'$.a' AS x FROM t", "select json_unquote(json_extract(j,'$.b')) AS x from t", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, held := mysqlLocalViewBodies(test.declared, test.stored)
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
+		})
+	}
+}
+
+func TestMySQLStoredStarOverView(t *testing.T) {
+	for _, test := range []struct {
+		name, stored string
+		changed      bool
+	}{
+		{"named columns", "select `inner_v`.`id` AS `id`, `inner_v`.`label` AS `label` from `inner_v`", false},
+		{"different order", "select label,id from inner_v", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, held := mysqlLocalViewBodies("SELECT * FROM inner_v", test.stored)
+			const query = "SELECT id, UPPER(a) AS label FROM t"
+			desired.Views = append(desired.Views, schemamodel.View{Name: "inner_v", Body: query})
+			held.Views = append(held.Views, catalog.View{Name: "inner_v", Body: query})
+			diff, err := schemadiff.CompareWithOptions(t.Context(), desired, held, mysqlSessionOptions("mysql", "utf8mb4", "utf8mb4_general_ci"), must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.Equals, test.changed)
+		})
+	}
 }

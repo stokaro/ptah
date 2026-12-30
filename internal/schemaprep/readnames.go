@@ -258,7 +258,10 @@ func newReadRespeller(read ReadNames, rule NameRule) *readRespeller {
 		if in == "" {
 			in = read.Session
 		}
-		r.found[in] = distinctNames(append(r.found[in], relation.Name))
+		r.found[in] = append(r.found[in], relation.Name)
+	}
+	for in, names := range r.found {
+		r.found[in] = distinctNames(names)
 	}
 	return r
 }
@@ -399,7 +402,7 @@ func (r *readRespeller) declaredRelations(database, respelled *schemamodel.Datab
 	declared := &declaredSpellings{kind: "table", key: r.match.rule.key}
 	declare := func(schema, name, writtenSchema, written string) {
 		in, respelledName := r.declaredAt(schema, name)
-		relations[in] = distinctNames(append(relations[in], respelledName))
+		relations[in] = append(relations[in], respelledName)
 		writtenIn, writtenName := r.writtenAt(writtenSchema, written)
 		declared.add(declaredSpelling{in: writtenIn, name: writtenName, respelledIn: in, respelled: respelledName})
 	}
@@ -413,6 +416,9 @@ func (r *readRespeller) declaredRelations(database, respelled *schemamodel.Datab
 		declare(sequence.Schema, sequence.Name, database.Sequences[i].Schema, database.Sequences[i].Name)
 	}
 	declared.refuse(r.match)
+	for in, names := range relations {
+		relations[in] = distinctNames(names)
+	}
 	return relations
 }
 
@@ -567,9 +573,11 @@ func (m *nameMatch) fail(err error) {
 
 // distinctNames is names trimmed, without empty names and repeats, in order.
 func distinctNames(names []string) []string {
+	seen := make(map[string]bool, len(names))
 	distinct := make([]string, 0, len(names))
 	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" && !slices.Contains(distinct, name) {
+		if name = strings.TrimSpace(name); name != "" && !seen[name] {
+			seen[name] = true
 			distinct = append(distinct, name)
 		}
 	}

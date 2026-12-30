@@ -88,3 +88,50 @@ func TestCompareNiladicDefault_Changed(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareMySQLColumnDefault(t *testing.T) {
+	for _, test := range []struct {
+		column, reported string
+		modified         int
+	}{
+		{"a decimal(12,2) unsigned DEFAULT 0", "0.00", 0},
+		{"a decimal(12,2) unsigned DEFAULT 2.5", "2.50", 0},
+		{"a double DEFAULT 0.0", "0", 0},
+		{"a float DEFAULT 1.0", "1", 0},
+		{"a int DEFAULT 1.0", "1", 0},
+		{"a int DEFAULT 007", "7", 0},
+		{"a int DEFAULT TRUE", "1", 0},
+		{"a tinyint(1) DEFAULT '01'", "1", 0},
+		{"a int(5) zerofill DEFAULT 7", "00007", 0},
+		{"a bit(4) DEFAULT 5", "b'101'", 0},
+		{"a bit(1) DEFAULT 0", "b'0'", 0},
+		{"a bit(1) DEFAULT TRUE", "b'1'", 0},
+		{"a year DEFAULT '20'", "2020", 0},
+		{"a year DEFAULT '70'", "1970", 0},
+		{"a enum('a','b') COLLATE utf8mb4_general_ci DEFAULT 'A'", "a", 0},
+		{"a datetime DEFAULT '2020-01-01'", "2020-01-01 00:00:00", 0},
+		{"a datetime(3) DEFAULT '2020-01-01 00:00:00'", "2020-01-01 00:00:00.000", 0},
+		{"a timestamp(6) DEFAULT '1970-01-02 00:00:01'", "1970-01-02 00:00:01.000000", 0},
+		{"a time DEFAULT '10:00'", "10:00:00", 0},
+		{"a date DEFAULT '20200101'", "2020-01-01", 0},
+		{"a binary(16) DEFAULT (UUID_TO_BIN(UUID()))", "uuid_to_bin(uuid())", 0},
+		{"a varbinary(8) DEFAULT (RANDOM_BYTES(8))", "random_bytes(8)", 0},
+		{"a datetime DEFAULT (UTC_TIMESTAMP())", "utc_timestamp()", 0},
+		{"a datetime DEFAULT (UTC_TIMESTAMP)", "utc_timestamp()", 0},
+		{"a date DEFAULT (UTC_DATE())", "utc_date()", 0},
+		{"a decimal(12,2) unsigned DEFAULT 0", "0.01", 1},
+		{"a bigint unsigned DEFAULT 9007199254740993", "9007199254740992", 1},
+		{"a bit(1) DEFAULT 1", "b'0'", 1},
+		{"a enum('a','A') COLLATE utf8mb4_bin DEFAULT 'A'", "a", 1},
+		{"a datetime DEFAULT '2020-01-01'", "2020-01-02 00:00:00", 1},
+		{"a datetime(3) DEFAULT '2020-01-01 00:00:00'", "2020-01-01 00:00:00.001", 1},
+		{"a binary(16) DEFAULT 'random_bytes(8)'", "random_bytes(8)", 1},
+		{"a binary(16) DEFAULT (UUID_TO_BIN(UUID()))", "random_bytes(16)", 1},
+		{"a datetime DEFAULT (UTC_TIMESTAMP())", "CURRENT_TIMESTAMP", 1},
+	} {
+		t.Run(test.column+" reported "+test.reported, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(compareDeclaredDefault(c, platform.MySQL, test.column, test.reported), qt.Equals, test.modified)
+		})
+	}
+}

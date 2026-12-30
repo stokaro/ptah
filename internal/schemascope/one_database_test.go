@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/sqlschema"
 )
 
 // TestRefuseOutsideDatabase_FailurePath refuses each kind of object a
@@ -278,4 +279,19 @@ func TestRefuseOutsideTargetDatabase(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches, `table "APP.t" is in database "APP", but the target URL is limited to database "app"; .*`)
 	})
+}
+
+func TestMySQLParsedDottedObjects(t *testing.T) {
+	for _, sql := range []string{
+		"CREATE VIEW `v.one` AS SELECT 1 AS x;",
+		"CREATE FUNCTION `f.one`() RETURNS INT DETERMINISTIC RETURN 1;",
+		"CREATE TABLE `a.b`(id int); CREATE TRIGGER tr BEFORE INSERT ON `a.b` FOR EACH ROW SET NEW.id = 1;",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, err := sqlschema.Read([]byte(sql), platform.MySQL)
+			c.Assert(err, qt.IsNil)
+			c.Assert(schemascope.RefuseOutsideDatabase(platform.MySQL, "app", mysqlname.NamesOf(false), "the target URL", &db), qt.IsNil)
+		})
+	}
 }

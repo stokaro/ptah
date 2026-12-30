@@ -15,6 +15,8 @@
 package protectedtable
 
 import (
+	"fmt"
+	"io"
 	"strings"
 
 	"ptah.run/core/schemamodel"
@@ -82,10 +84,52 @@ func (s Set) Entry(schema, table string) (string, bool) {
 	if s.Empty() {
 		return "", false
 	}
-	for _, key := range []string{table, tableref.Canonical("", table), schemamodel.QualifyTableName(schema, table)} {
+	for _, key := range tableKeys(schema, table) {
 		if entry, ok := s.entries[strings.ToLower(key)]; ok {
 			return entry, true
 		}
 	}
 	return "", false
+}
+
+func tableKeys(schema, table string) []string {
+	return []string{table, tableref.Canonical("", table), schemamodel.QualifyTableName(schema, table)}
+}
+
+// WarnUnmatched checks every configured entry against the declared row sets.
+// A deployment may share its list across schemas. A missing row set merits
+// a warning even when the schema has no changes.
+func WarnUnmatched(w io.Writer, entries []string, desired *schemamodel.Database) []string {
+	if len(entries) == 0 {
+		return nil
+	}
+	keys := make(map[string]bool)
+	if desired != nil {
+		for _, rows := range desired.ManagedData {
+			for _, key := range tableKeys(rows.Schema, rows.Table) {
+				keys[strings.ToLower(key)] = true
+			}
+		}
+	}
+	var missing []string
+	for _, raw := range entries {
+		entry := strings.TrimSpace(raw)
+		aliases := New([]string{entry})
+		if aliases.Empty() || aliases.matches(keys) {
+			continue
+		}
+		missing = append(missing, entry)
+		if w != nil {
+			_, _ = fmt.Fprintf(w, "warning: --protected-table %q matched no declared row set\n", entry)
+		}
+	}
+	return missing
+}
+func (s Set) matches(keys map[string]bool) bool {
+	for key := range s.entries {
+		if keys[key] {
+			return true
+		}
+	}
+	return false
 }

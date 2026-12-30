@@ -24,10 +24,8 @@ type answer struct {
 // measuredLine is a release line whose capability answers were read off a live
 // server rather than inherited from the line below it.
 //
-// PostgreSQL 18, MySQL 26.7 and MariaDB 12.3 are those lines. MySQL 26.7 and
-// MariaDB 12.3 resolve onto the preset of the line beneath them — MySQL84 and
-// MariaDB1011 — and that equality is this table's subject for them: it is what
-// the servers answered, not an assumption.
+// These runs cover PostgreSQL 18, MySQL 26.7 and MariaDB 12.3. Each
+// capability outside the run carries its own source below.
 //
 // PostgreSQL 18 is what the table is FOR. It resolved onto Postgres17 until a
 // probe asked the question that separates them, and the answer came back
@@ -193,6 +191,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:          {true, "ACCEPTED CREATE TABLE xmlt (c XML)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
@@ -414,6 +413,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 1064 (42000)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
@@ -635,6 +635,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 4161 (HY000): Unknown data type: 'XML'"},
 			},
 			carried: map[capability.Capability]string{
+				capability.ForeignKeyNamesPerTable:         "The run did not reuse a foreign key name in one database. Separate InnoDB tests on MariaDB 11.8.10 and 12.3.4 establish the MariaDB namespace change.",
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/columnkey"
 )
 
 // nameAddedIndex gives an unnamed index an ALTER TABLE adds the name the
@@ -124,9 +125,11 @@ func heldIndexNames(target alterTarget) indexNames {
 // claimDeclaredNames claims the names of the keys database declares for the
 // table: its indexes, its UNIQUEs and its columns' own UNIQUEs.
 func claimDeclaredNames(claimed indexNames, database *schemamodel.Database, target alterTarget) {
+	taken := columnkey.Taken(target.sourcePlatform, target.databases, *target.table)
 	for _, field := range database.Fields {
 		if field.StructName == target.structName && field.Unique {
-			claimed.claim(field.Name)
+			own, _ := columnkey.Name(target.sourcePlatform, target.table.Name, field.Name, taken)
+			claimed.claim(own)
 		}
 	}
 	for _, index := range database.Indexes {

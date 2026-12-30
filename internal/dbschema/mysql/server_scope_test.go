@@ -10,6 +10,10 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mysql"
 	"ptah.run/internal/mysqlname"
@@ -115,6 +119,11 @@ func TestReader_ReadsAWholeServer_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tableNames(got), qt.DeepEquals, test.wantTables)
+			identities := objectidentity.NewBuilder(identifier.ForDialect("mysql"))
+			for _, table := range got.Tables {
+				subject := identities.TableParts(table.Schema, table.Name)
+				c.Assert(got.FeatureCoverage.Lookup(mysqlschema.PartitionKind, subject).State, qt.Equals, schemaext.Complete)
+			}
 			c.Assert(got.Schemas, qt.DeepEquals, test.wantSchemas)
 		})
 	}

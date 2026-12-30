@@ -544,6 +544,7 @@ Against a database whose password the URL gets wrong, the plan reports:
 | `plan_path` | Where `--save` or `--output` wrote the file |
 | `plan` | The plan file itself, with each statement's `sql`, `severity`, `reason` and [`effects`](../../reference/statement-effects/), the plan-level `destructive` flag, and the `name` and fingerprints that identify it |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects) |
+| `unmatched_protected_tables` | Entries of `--protected-table` that matched no declared row set, in the order of the warnings on standard error |
 | `unmatched_exclude` | The exclude selectors that matched no object on either side, as written and in the order the warning on standard error names them. Such a selector left nothing out of the plan. A `refused` plan lists them too when the refusal came after the selection |
 | `command` | `schema plan` |
 | `refusal` | Why planning refused; see below |
@@ -579,6 +580,7 @@ the saved SQL plan format.
 | `units` | The planned operations in order. Each entry has `sql` or a `native` summary with its kind, subject, severity, reason, and access assessment, and [`effects`](../../reference/statement-effects/) where Ptah describes it |
 | `annotations` | Non-executable notes with `text` and a zero-based `before` position in `units`. A position equal to the unit count is a trailing note |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects). Absent with `--plan` |
+| `unmatched_protected_tables` | Entries of `--protected-table` that matched no declared row set. Absent with `--plan` |
 | `not_planned` | A sentence for each index and generated column whose expression the comparison could not decide, as on [Oracle](../../databases/oracle/#indexes). Absent with `--plan` |
 | `command` | `schema apply` |
 | `refusal` | Why the apply refused; see below |

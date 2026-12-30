@@ -227,3 +227,14 @@ func TestMigrateDataCommand_RefusesDrift(t *testing.T) {
 	_, err = runData(args...)
 	c.Assert(err, qt.ErrorMatches, "(?s).*changed: 0000000001_data.down.sql.*")
 }
+
+func TestMigrateDataCommand_UnmatchedProtectedTable(t *testing.T) {
+	c := qt.New(t)
+	dbURL := seedLiveDB(t, [][2]string{{"CZ", "Czech Republic"}})
+	root := t.TempDir()
+	writeRegionsFixture(t, root, desiredRows)
+	out, err := runData("--root-dir", root, "--db-url", dbURL, "--migrations-dir", t.TempDir(), "--allow-destructive", "--protected-table", "region")
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, `--protected-table "region" matched no declared row set`)
+	c.Assert(out, qt.Contains, "Wrote data migration version 1")
+}

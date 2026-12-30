@@ -321,43 +321,44 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	}
 	// The selectors that matched nothing are reported on a refusal too, which
 	// can come after the selection was applied.
-	var unmatched []string
+	var unmatched, unmatchedTables []string
 	plan, undecided, err := atlasschema.PreparePlanFileReportingUndecided(cmd.Context(), conn, atlasschema.PlanFileOptions{
-		Runtime:          runtime,
-		ProjectRoots:     schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles),
-		Name:             opts.name,
-		DevURL:           opts.devURL,
-		SkipUnusedDevURL: !dbcli.ChecksUnusedDevURL(cmd, planDevURLFlag),
-		Names:            dbcli.URLNames(cmd, planDBURLFlag, planDevURLFlag, opts.devURL),
-		ConnectTimeout:   connectTimeout,
-		Desired:          desired,
-		Include:          opts.include,
-		IncludeSource:    opts.includeSource,
-		Exclude:          opts.exclude,
-		ExcludeSources:   opts.excludeSources,
-		HistoryTables:    historyTables,
-		UnmatchedExclude: func(selectors []string) { unmatched = selectors },
-		Schemas:          schemas,
-		Policy:           policy,
-		ProtectedTables:  opts.protectedTables,
-		Diagnostics:      cmd.ErrOrStderr(),
+		Runtime:                  runtime,
+		ProjectRoots:             schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles),
+		Name:                     opts.name,
+		DevURL:                   opts.devURL,
+		SkipUnusedDevURL:         !dbcli.ChecksUnusedDevURL(cmd, planDevURLFlag),
+		Names:                    dbcli.URLNames(cmd, planDBURLFlag, planDevURLFlag, opts.devURL),
+		ConnectTimeout:           connectTimeout,
+		Desired:                  desired,
+		Include:                  opts.include,
+		IncludeSource:            opts.includeSource,
+		Exclude:                  opts.exclude,
+		ExcludeSources:           opts.excludeSources,
+		HistoryTables:            historyTables,
+		UnmatchedExclude:         func(selectors []string) { unmatched = selectors },
+		Schemas:                  schemas,
+		Policy:                   policy,
+		ProtectedTables:          opts.protectedTables,
+		UnmatchedProtectedTables: func(entries []string) { unmatchedTables = entries },
+		Diagnostics:              cmd.ErrOrStderr(),
 		// Warned about as `schema apply` warns, since this plan is what
 		// `schema apply --plan` runs; see [schemascope.UndescribedRemovals].
 		WarnUndescribedSchemas: true,
 	})
-	failed := atlasschema.PlanEvidence{UnmatchedExclude: unmatched}
+	failed := atlasschema.PlanEvidence{UnmatchedExclude: unmatched, UnmatchedProtectedTables: unmatchedTables}
 	if err != nil {
 		return failed, err
 	}
 	if !plan.HasChanges() && len(plan.Annotations) == 0 {
 		printNothingPlanned(human, undecided, 0)
-		return atlasschema.PlanEvidence{Plan: &plan, Undecided: undecided, UnmatchedExclude: unmatched}, nil
+		return atlasschema.PlanEvidence{Plan: &plan, Undecided: undecided, UnmatchedExclude: unmatched, UnmatchedProtectedTables: unmatchedTables}, nil
 	}
 	document, err := atlasschema.MarshalPlanFile(plan)
 	if err != nil {
 		return failed, err
 	}
-	evidence := atlasschema.PlanEvidence{Plan: &plan, Document: document, Undecided: undecided, UnmatchedExclude: unmatched}
+	evidence := atlasschema.PlanEvidence{Plan: &plan, Document: document, Undecided: undecided, UnmatchedExclude: unmatched, UnmatchedProtectedTables: unmatchedTables}
 	if opts.dryRun {
 		// Under --json the report carries the document, and printing it a
 		// second time would put two JSON values on one stream.

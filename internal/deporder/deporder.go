@@ -1255,10 +1255,16 @@ func sqlMasksForDialect(body, dialect string) sqlMasks {
 		switch {
 		case opensLineComment(body[i:]):
 			i = skipLineComment(body, i)
-		case strings.HasPrefix(body[i:], "--"):
+		case strings.HasPrefix(body[i:], "--") && (!options.RequireWhitespaceAfterDashDash ||
+			lexer.NewLexerWithOptions(body[i:], options).NextToken().Type == lexer.TokenComment):
 			i = skipLineComment(body, i)
 		case strings.HasPrefix(body[i:], "/*"):
-			i = skipBlockComment(body, i)
+			i = skipBlockComment(body, i, dialect == "" || options.NestedBlockComments)
+		case brackets && body[i] == '[':
+			end := i + lexer.NewLexerWithOptions(body[i:], options).NextToken().End
+			for ; i < end; i++ {
+				masks.code[i] = true
+			}
 		case quoting.OpensString(body, i):
 			i = quotedEnd(quoting, body, i)
 		case body[i] == '"' || body[i] == '`':
@@ -1384,11 +1390,11 @@ func skipLineComment(body string, start int) int {
 
 // skipBlockComment consumes a /* ... */ comment. PostgreSQL nests them, so the
 // scan counts depth rather than stopping at the first close.
-func skipBlockComment(body string, start int) int {
+func skipBlockComment(body string, start int, nested bool) int {
 	depth := 0
 	for i := start; i < len(body); {
 		switch {
-		case strings.HasPrefix(body[i:], "/*"):
+		case (nested || depth == 0) && strings.HasPrefix(body[i:], "/*"):
 			depth++
 			i += 2
 		case strings.HasPrefix(body[i:], "*/"):

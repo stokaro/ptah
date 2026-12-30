@@ -181,7 +181,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "changing the storage engine copies the table and blocks writes for the duration",
 	},
 	"rewrite/change-partitioning": {
-		Summary: "a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it",
+		Summary: "partitioning a table or removing its partitioning requires a copy and blocks writes on MySQL",
 	},
 	"destructive/drop-partition": {
 		Summary: "dropping or truncating a partition deletes every row it holds, and no rollback restores them; " +

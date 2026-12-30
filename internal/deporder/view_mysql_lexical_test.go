@@ -25,6 +25,10 @@ func TestViewLikesForCreateForDialect_MySQLFamilyStringsAndComments(t *testing.T
 		{
 			// Read without the escape, the string ends at \' and the next
 			// quote hides the rest of the body, the reference included.
+			name: "subtraction of a negative number", report: "SELECT id--1 FROM app.z_base", base: "SELECT 1 AS id",
+		}, {
+			name: "unnested comment", report: "SELECT /* was /* old */ id FROM app.z_base", base: "SELECT 1 AS id",
+		}, {
 			name:   "a string the catalog wrote with an escaped quote",
 			report: "select 'it\\'s' AS `x`,`app`.`z_base`.`id` AS `id` from `app`.`z_base`",
 			base:   "select 1 AS `id`",
@@ -55,4 +59,13 @@ func TestViewLikesForCreateForDialect_MySQLFamilyStringsAndComments(t *testing.T
 			})
 		}
 	}
+}
+
+func TestViewLikesForCreateForDialect_BracketedName(t *testing.T) {
+	c := qt.New(t)
+	objects := deporder.ViewLikesForCreateForDialect([]deporder.ViewLike{
+		{Name: "a", Body: "SELECT 1 AS [O'Brien], id FROM z"},
+		{Name: "z", Body: "SELECT 1 AS id"},
+	}, "sqlserver")
+	c.Assert(viewLikeNames(objects), qt.DeepEquals, []string{"z", "a"})
 }

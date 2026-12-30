@@ -231,7 +231,7 @@ var checks = []Check{
 	{
 		Code: "MY139", Meaning: "partitioning or removing partitioning requires a table copy and blocks DML", Pro: true,
 		PtahRules: []string{"rewrite/change-partitioning"}, Status: StatusCovered,
-		Note: "measured, this statement form accepts no ALGORITHM or LOCK clause at all, so the finding says there is no online-DDL negotiation rather than naming a copy",
+		Note: "MySQL requires a copy and at least LOCK=SHARED. The clauses precede PARTITION BY or REMOVE PARTITIONING",
 	},
 	{
 		Code: "MY140", Meaning: "adding a STORED generated column requires a table copy and blocks DML", Pro: true,

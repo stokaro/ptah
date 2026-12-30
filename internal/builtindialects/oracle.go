@@ -293,6 +293,7 @@ END;`,
 		// whose spelling of the column disagrees with the column, so the CHECK
 		// names it as every other Oracle statement does.
 		Preparation: descriptor.Preparation{
+			ForeignKeyNamespace:   descriptor.NamespaceSchema,
 			Enums:                 descriptor.EnumCheck,
 			EnumCheckType:         "VARCHAR2(255)",
 			EnumCheckQuotesColumn: true,

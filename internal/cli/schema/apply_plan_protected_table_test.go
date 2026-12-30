@@ -20,11 +20,15 @@ import (
 // command alone reads no environment variable and can say nothing about a
 // fence that arrives through one.
 func runApplyThroughRoot(args ...string) (stdout, stderr string, err error) {
+	return runProtectedTableCommand("apply", args...)
+}
+
+func runProtectedTableCommand(verb string, args ...string) (stdout, stderr string, err error) {
 	cmd := root.NewRootCommand()
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs(append([]string{"schema", "apply"}, args...))
+	cmd.SetArgs(append([]string{"schema", verb}, args...))
 	err = cmd.Execute()
 	return out.String(), errOut.String(), err
 }
@@ -168,4 +172,20 @@ func TestSchemaApplyRefusesSignerWithoutVerificationOfSavedPlan(t *testing.T) {
 	c := qt.New(t)
 	_, _, err := runApplyThroughRoot("--plan", "unsigned", "--signer", "reviewer")
 	c.Assert(err, qt.ErrorMatches, "(?s).*--signer requires --require-approval.*")
+}
+
+func TestSchemaUnmatchedProtectedTable(t *testing.T) {
+	for _, verb := range []string{"apply", "plan"} {
+		t.Run(verb, func(t *testing.T) {
+			c := qt.New(t)
+			f := newRowsFixture(c)
+			t.Setenv("PTAH_PROTECTED_TABLE", "region")
+			stdout, stderr, err := runProtectedTableCommand(verb, "--db-url", f.dbURL, "--root-dir", f.entities, "--dry-run", "--json")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+			c.Assert(stderr, qt.Contains, `--protected-table "region" matched no declared row set`)
+			report := decodeOneDocument[map[string]any](c, stdout)
+			c.Assert(report["unmatched_protected_tables"], qt.DeepEquals, []any{"region"})
+			c.Assert(regionName(c, f.dbPath, "NO"), qt.Equals, "Norway")
+		})
+	}
 }

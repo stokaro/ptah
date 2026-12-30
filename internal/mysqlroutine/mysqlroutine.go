@@ -610,10 +610,15 @@ var ambiguousRoutineTypes = map[string]string{
 	"real": "REAL is read back as `double` or `float` depending on whether the " +
 		"connection's sql_mode includes REAL_AS_FLOAT, so Ptah cannot tell which " +
 		"type this declaration means; declare DOUBLE or FLOAT",
-	"national char":    nationalCharsetReason,
-	"national varchar": nationalCharsetReason,
-	"nchar":            nationalCharsetReason,
-	"nvarchar":         nationalCharsetReason,
+	"national character":         nationalCharsetReason,
+	"national character varying": nationalCharsetReason,
+	"national char varying":      nationalCharsetReason,
+	"nchar varchar":              nationalCharsetReason,
+	"nchar varying":              nationalCharsetReason,
+	"national char":              nationalCharsetReason,
+	"national varchar":           nationalCharsetReason,
+	"nchar":                      nationalCharsetReason,
+	"nvarchar":                   nationalCharsetReason,
 }
 
 const nationalCharsetReason = "the NATIONAL spellings select the server's national " +
@@ -632,7 +637,7 @@ func ValidateSignature(parameters, returns string) error {
 		return fmt.Errorf("return type: %w", err)
 	}
 	for _, declaration := range splitTopLevel(parameters, ',') {
-		name, dataType := splitParameterDeclaration(declaration)
+		_, name, dataType := parameterParts(declaration)
 		if name == "" {
 			continue
 		}
@@ -983,7 +988,7 @@ func splitTopLevel(s string, separator byte) []string {
 // resolved as if the second word were an attribute like `unsigned`.
 func splitTypeBase(dataType string) (base, rest string) {
 	if open := strings.Index(dataType, "("); open >= 0 {
-		return strings.TrimSpace(dataType[:open]), dataType[open:]
+		return strings.Join(strings.Fields(dataType[:open]), " "), dataType[open:]
 	}
 	fields := strings.Fields(dataType)
 	for size := min(len(fields), 2); size >= 1; size-- {
@@ -1025,19 +1030,13 @@ func NormalizeParameterListWithFacts(parameters string, facts TypeFacts) string 
 	declarations := splitTopLevel(trimmed, ',')
 	normalized := make([]string, 0, len(declarations))
 	for _, declaration := range declarations {
-		name, dataType := splitParameterDeclaration(declaration)
+		mode, name, dataType := parameterParts(declaration)
 		if name == "" && dataType == "" {
 			continue
 		}
 		if name == "" {
 			normalized = append(normalized, NormalizeTypeWithFacts(dataType, facts))
 			continue
-		}
-		mode := ""
-		if parameterMode(name) {
-			if moded, rest := splitParameterDeclaration(dataType); moded != "" {
-				mode, name, dataType = name+" ", moded, rest
-			}
 		}
 		normalized = append(normalized, mode+ParameterName(unquoteName(name))+" "+NormalizeTypeWithFacts(dataType, facts))
 	}
@@ -1080,4 +1079,16 @@ func splitParameterDeclaration(declaration string) (name, dataType string) {
 		}
 	}
 	return "", trimmed
+}
+
+// parameterParts keeps validation and comparison on the same type when
+// a procedure declares the parameter mode.
+func parameterParts(declaration string) (mode, name, dataType string) {
+	name, dataType = splitParameterDeclaration(declaration)
+	if parameterMode(name) {
+		if moded, rest := splitParameterDeclaration(dataType); moded != "" {
+			return name + " ", moded, rest
+		}
+	}
+	return "", name, dataType
 }

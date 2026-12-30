@@ -231,15 +231,30 @@ func validateAlterPartitioning(ctx renderer.ExtensionContext, op *mysqlast.Alter
 	return op.Validate()
 }
 
-// renderAlterPartitioning writes `ALTER TABLE t <clause>`. The statement
-// takes no ALGORITHM or LOCK clause the parent asks for: measured on MySQL
-// 8.4.11 and MariaDB 11.8.9, PARTITION BY and REMOVE PARTITIONING accept
-// neither (see the mysqllint rule rewrite/change-partitioning).
+// The algorithm and lock precede the partition clause. PARTITION BY and
+// REMOVE PARTITIONING are outside the comma-separated alter options.
 func renderAlterPartitioning(ctx renderer.ExtensionContext, op *mysqlast.AlterPartitioning) ([]string, error) {
 	if ctx.Parent == nil {
 		return nil, fmt.Errorf("%w: MySQL partitioning change has no ALTER TABLE parent", ptaherr.ErrInvalidSchemaDiff)
 	}
-	return []string{fmt.Sprintf("ALTER TABLE %s %s;", QuoteQualifiedIdentifier(ctx.Parent.Name), op.SQL())}, nil
+	statement := "ALTER TABLE " + QuoteQualifiedIdentifier(ctx.Parent.Name)
+	var options []string
+	if ctx.Parent.Algorithm != "" {
+		options = append(options, "ALGORITHM="+strings.ToUpper(ctx.Parent.Algorithm))
+	}
+	if ctx.Parent.Lock != "" {
+		options = append(options, "LOCK="+strings.ToUpper(ctx.Parent.Lock))
+	}
+	if len(options) > 0 && ctx.Capabilities.Has(capability.AlterTableAlgorithmLock) {
+		statement += " " + strings.Join(options, ", ")
+		if op.Action != mysqlast.Repartition && op.Action != mysqlast.RemovePartitioning {
+			if platform.NormalizeDialect(ctx.Target) == platform.MariaDB {
+				return nil, fmt.Errorf("%w: MariaDB does not accept ALGORITHM or LOCK for %s on %s", ptaherr.ErrUnsupportedFeature, op.SQL(), ctx.Parent.Name)
+			}
+			statement += ","
+		}
+	}
+	return []string{statement + " " + op.SQL() + ";"}, nil
 }
 
 func validateReplaceIndex(ctx renderer.ExtensionContext, op *mysqlast.ReplaceIndex) error {

@@ -21,6 +21,15 @@ func TestOtherColumn(t *testing.T) {
 		want       string
 		wantFound  bool
 	}{
+		{name: "EXTRACT unit", column: "d", expression: "EXTRACT(YEAR FROM d) > 1999", columns: []string{"year", "d"}},
+		{name: "TIMESTAMPDIFF unit", column: "d", expression: "TIMESTAMPDIFF(DAY,d,'2030-01-01') > 0", columns: []string{"day", "d"}},
+		{name: "TIMESTAMPADD unit", column: "d", expression: "TIMESTAMPADD(DAY,1,d) > '2020-01-01'", columns: []string{"day", "d"}},
+		{name: "signed interval", column: "d", expression: "d + INTERVAL -1 DAY", columns: []string{"day", "d"}},
+		{name: "interval function", column: "d", expression: "d + INTERVAL ABS(4) DAY", columns: []string{"day", "d"}},
+		{name: "interval operand", column: "d", expression: "d + INTERVAL ABS(day) DAY", columns: []string{"day", "d"}, want: "day", wantFound: true},
+		{name: "CONVERT type", column: "s", expression: "CONVERT(COALESCE(s,''),DATE) IS NOT NULL", columns: []string{"date", "s"}},
+		{name: "GET_FORMAT type", column: "s", expression: "s <> GET_FORMAT(DATE,'USA')", columns: []string{"date", "s"}},
+		{name: "digit leading name", column: "b", expression: "b > 2fa", columns: []string{"2fa", "b"}, want: "2fa", wantFound: true},
 		{name: "another column", column: "b", expression: "b > a", columns: []string{"a", "b"}, want: "a", wantFound: true},
 		{name: "its own column", column: "b", expression: "b > 0", columns: []string{"a", "b"}},
 		{name: "its own column in another case", column: "b", expression: "B > 0", columns: []string{"a", "b"}},

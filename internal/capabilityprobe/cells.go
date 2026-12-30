@@ -440,10 +440,10 @@ var Cells = []Cell{
 	// dropping off the table is not a line that stopped receiving fixes.
 	{
 		Dialect: platform.MariaDB, Line: capabilityline.MariaDB12,
-		Preset: capability.MariaDB1011, PresetName: "MariaDB1011",
+		Preset: capability.MariaDB121, PresetName: "MariaDB121",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "mariadb:12.3",
-		Note: "measured live on MariaDB 12.3.2 in capability-matrix run 31615442780: all 23 observable " +
-			"rows agree with MariaDB1011; role_management and sequences remain deliberately undecidable",
+		Note: "MariaDB 12.3.4 accepts a foreign key name on another table in the same database. " +
+			"MariaDB 11.8.10 refuses it with errno 121",
 	},
 	{
 		Dialect: platform.MariaDB, Line: capabilityline.MariaDB11LTS,

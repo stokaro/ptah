@@ -131,7 +131,7 @@ func plainViewFamilyFor(
 	schemamodel.View, catalog.View, difftypes.ViewDiff,
 ] {
 	family := plainViewFamily
-	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, session: session, rules: rules}
+	bodies := declaredBodies{columns: declaredRelationColumns(desired, owners.dialect), spelled: spelled, session: session, rules: rules}
 	family.Compare = func(genView schemamodel.View, dbView catalog.View, dialect string) difftypes.ViewDiff {
 		// A dev-replayed MySQL view is unqualified when compared with a
 		// target database, so its plan can move to that database. Its stored
@@ -159,7 +159,7 @@ func materializedViewFamilyFor(
 	schemamodel.MaterializedView, catalog.MaterializedView, difftypes.MaterializedViewDiff,
 ] {
 	family := materializedViewFamily
-	bodies := declaredBodies{columns: declaredRelationColumns(desired), spelled: spelled, session: session, rules: rules}
+	bodies := declaredBodies{columns: declaredRelationColumns(desired, owners.dialect), spelled: spelled, session: session, rules: rules}
 	family.Compare = func(
 		genView schemamodel.MaterializedView,
 		dbView catalog.MaterializedView,

@@ -45,3 +45,20 @@ func TestDropTableReadByRetainedMySQLViewWarns(t *testing.T) {
 		})
 	}
 }
+
+func TestDropTableMySQLCommentAndEscape(t *testing.T) {
+	runtime := must.Must(builtin.New())
+	for _, body := range []string{"SELECT 'it\\'s' AS label, id FROM gone", "SELECT id # it's here\n FROM gone"} {
+		t.Run(body, func(t *testing.T) {
+			c := qt.New(t)
+			current := &catalog.Database{
+				Tables: []catalog.Table{{Name: "gone", Type: "BASE TABLE", Columns: []catalog.Column{{Name: "id", DataType: "int"}}}},
+				Views:  []catalog.View{{Name: "v", Body: body}},
+			}
+			desired := &schemamodel.Database{Views: []schemamodel.View{{Name: "v", Body: body}}}
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, platform.MySQL, runtime))
+			plan := must.Must(planner.GenerateSchemaDiffSQL(t.Context(), runtime, diff, platform.MySQL))
+			c.Assert(plan, qt.Contains, "Dropping table gone leaves view v invalid")
+		})
+	}
+}

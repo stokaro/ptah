@@ -58,7 +58,7 @@ func DevCheckSpellings(
 			if err != nil {
 				return fmt.Errorf("read dev database tables: %w", err)
 			}
-			statements, err := atlascheckform.Statements(dialect, probes, created)
+			statements, err := atlascheckform.StatementsWithFolding(dialect, probes, created, conn.Info().NameFolding)
 			if err != nil {
 				return err
 			}
