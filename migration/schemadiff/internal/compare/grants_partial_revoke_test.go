@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/clickhouserbac"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
 
@@ -94,4 +95,27 @@ func TestGrants_APartialRevokeDoesNotSatisfyADeclaration(t *testing.T) {
 
 	c.Assert(diff.GrantsAdded, qt.HasLen, 1)
 	c.Assert(diff.GrantsAdded[0].Privilege, qt.Equals, "DELETE")
+}
+
+func TestClickHouseGrantAliases(t *testing.T) {
+	c := qt.New(t)
+	grant := schemamodel.Grant{Role: "app", OnTable: "shop.events", Privileges: []string{"UPDATE", "DELETE"}}
+	current := &catalog.Database{
+		Roles: []catalog.Role{{Name: "app"}},
+		Grants: []catalog.Grant{
+			{Role: "app", Privilege: "ALTER UPDATE", ObjectType: "TABLE", Schema: "shop", ObjectName: "events"},
+			{Role: "app", Privilege: "ALTER DELETE", ObjectType: "TABLE", Schema: "shop", ObjectName: "events"},
+		},
+	}
+	run := func(desired *schemamodel.Database) *difftypes.SchemaDiff {
+		diff := &difftypes.SchemaDiff{}
+		compare.GrantsWithSemantics(clickhouserbac.ForComparison("clickhouse", desired), current, diff, identifier.ForDialect("clickhouse"))
+		return diff
+	}
+	diff := run(&schemamodel.Database{Roles: []schemamodel.Role{{Name: "app"}}, Grants: []schemamodel.Grant{grant}})
+	c.Assert(diff.GrantsAdded, qt.HasLen, 0)
+	c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
+	revoke := run(&schemamodel.Database{RevokedGrants: []schemamodel.Grant{grant}})
+	c.Assert(revoke.GrantsRemoved, qt.HasLen, 2)
+	c.Assert(grant.Privileges, qt.DeepEquals, []string{"UPDATE", "DELETE"})
 }

@@ -1,8 +1,10 @@
 # The reviewed snapshot of the Atlas analyzer check table.
 #
 # Source:      https://atlasgo.io/lint/analyzers
-# Reviewed on: 2026-09-06
-# Assessed against Ptah at 48c3b61b5bd183218ea6527f87113d0a4fae65df
+# Reviewed on: 2026-12-30
+# Includes the ClickHouse migration checks and transaction directive
+# placement described in stokaro/ptah#8090 alongside the analyzer table.
+# Assessed against Ptah at 828a75557b6ff9b7711285152894b07cbb574e7e
 #
 # The Ptah commit is here for the same reason the server versions are in
 # migration/lint/atlasgaps.go: every verdict beside a code in the catalog --
@@ -46,6 +48,7 @@ PG104 PRO PRIMARY KEY constraint creation that acquires an ACCESS EXCLUSIVE lock
 PG105 PRO UNIQUE constraint creation that acquires an ACCESS EXCLUSIVE lock
 PG108 PRO Creating an index on a partitioned table blocks writes on all its partitions
 PG109 PRO Adding an EXCLUDE constraint acquires an ACCESS EXCLUSIVE lock and scans the table
+PG115 PRO Materialized view replacement outside a transaction
 PG301 PRO Column type or collation change that requires a table or index rewrite
 PG302 PRO Adding a column with a volatile DEFAULT value requires a rewrite of the table
 PG303 PRO Modifying a nullable column to non-nullable requires a full table scan
@@ -98,5 +101,9 @@ NM104 FREE Index name violates the naming convention
 NM105 FREE Foreign-key constraint name violates the naming convention
 NM106 FREE Check constraint name violates the naming convention
 LT101 FREE Modifying a nullable column to non-nullable without a DEFAULT value
+CH301 PRO Column type change rewrites existing parts
+CH302 PRO Rebuild and swap can lose concurrent writes
+CH303 PRO Materializing an index or projection processes existing parts
+TX102 PRO Transaction directive on a statement instead of the file
 TX101 PRO Migration file contains multiple statements that cannot run in a single transaction
 TX201 PRO Nested transaction detected

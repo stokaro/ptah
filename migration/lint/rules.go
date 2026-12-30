@@ -319,20 +319,6 @@ func rebuildDropFindings(path string, stmt *Statement, change lintkit.RebuildCha
 	return findings
 }
 
-// exchangedTables reads ClickHouse's EXCHANGE TABLES a AND b, which swaps the
-// names of two tables in one step.
-func exchangedTables(w, sourceWords []string) (a, b lintkit.TableReference, ok bool) {
-	if !lintkit.HasWordPrefix(w, "EXCHANGE", "TABLES") {
-		return a, b, false
-	}
-	first, next := lintkit.TableRefAt(w, sourceWords, 2)
-	if first.Normalized == "" || next >= len(w) || w[next] != "AND" {
-		return a, b, false
-	}
-	second, _ := lintkit.TableRefAt(w, sourceWords, next+1)
-	return first, second, second.Normalized != ""
-}
-
 // lostTables are the tables the statement at index takes away with rows from
 // before the file ran: those of a DROP TABLE, and the one of ClickHouse's
 // DETACH TABLE ... PERMANENTLY. A table the file itself made holds none

@@ -22,6 +22,10 @@ func TestParserGrantPrivilegeWords_HappyPath(t *testing.T) {
 		objectType, objectName string
 	}{
 		{
+			name: "ClickHouse mutations", dialect: platform.ClickHouse, sql: "GRANT ALTER UPDATE, ALTER DELETE, ALTER ADD COLUMN ON shop.events TO app;",
+			privileges: []string{"ALTER UPDATE", "ALTER DELETE", "ALTER ADD COLUMN"}, objectType: "TABLE", objectName: "shop.events",
+		},
+		{
 			name: "MySQL SHOW VIEW", dialect: platform.MySQL, sql: "GRANT SELECT, SHOW VIEW ON `d`.`t1` TO `r`;",
 			privileges: []string{"SELECT", "SHOW VIEW"}, objectType: "TABLE", objectName: "`d`.`t1`",
 		},

@@ -2109,7 +2109,11 @@ The columns follow the declaration:
   the new `ORDER BY` is refused.
 
 The steps are not atomic. A row written to the table between the count and the swap
-is lost. The plan says so in a comment and marks the plan destructive. `migrations lint` reports the
+is lost. The plan says so in a comment and marks the plan destructive.
+`migrations lint` warns about this risk at `EXCHANGE TABLES` (`CH302`).
+It also reports column mutations (`CH301`) and materializing an index or
+projection (`CH303`) on an existing table. The compatibility command
+prints the codes in parentheses. The native command reports the
 last `DROP TABLE` as `destructive/drop-table`, since after the swap it drops the old
 table and its rows, and the report is meant to stand. Stop writers before applying
 it.
@@ -3396,6 +3400,10 @@ each is worth knowing in advance:
   Dropping a password would leave you believing a credential was set on an
   object that cannot hold one. `ALTER ROLE` is refused for the same reason:
   there is nothing to alter.
+- `UPDATE` and `DELETE` match the privileges `ALTER UPDATE` and
+  `ALTER DELETE` in `system.grants`. A revoke takes the same privilege
+  under either spelling. A group such as `ALTER TABLE` covers its
+  members on that table. Declare the group or the individual members.
 - **The server absorbs a narrower grant into a broader one.** Granting `SELECT`
   on `db.*` and on `db.t` leaves one row for `db.*`, in either order, and the
   table-level grant is recorded nowhere. Declaring both is refused, because the

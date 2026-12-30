@@ -75,7 +75,8 @@ func TestValidateDeclared_HappyPath(t *testing.T) {
 			name:  "group privileges the server stores as written",
 			roles: []schemamodel.Role{clickHouseRole("writer")},
 			grants: []schemamodel.Grant{
-				{Role: "writer", Privileges: []string{"ALTER TABLE", "ALTER COLUMN"}, OnTable: "shop.orders"},
+				{Role: "writer", Privileges: []string{"ALTER TABLE"}, OnTable: "shop.orders"},
+				{Role: "writer", Privileges: []string{"ALTER COLUMN"}, OnTable: "shop.customers"},
 				{Role: "writer", Privileges: []string{"ALTER VIEW"}, OnTable: "shop.summary"},
 				{Role: "writer", Privileges: []string{"SYSTEM SENDS"}, OnSchema: "warehouse"},
 			},
@@ -383,5 +384,23 @@ func TestValidateDeclared_IsDeterministic(t *testing.T) {
 		again := clickhouserbac.ValidateDeclared(platform.ClickHouse, roles, grants, "")
 		c.Assert(again, qt.IsNotNil)
 		c.Assert(again.Error(), qt.Equals, first.Error())
+	}
+}
+
+func TestGrantGroupAbsorption(t *testing.T) {
+	for _, test := range []struct{ group, member, schema, table string }{
+		{"ALTER TABLE", "ALTER COLUMN", "", "shop.events"},
+		{"ALTER TABLE", "UPDATE", "", "shop.events"},
+		{"ALTER", "ALTER DELETE", "shop", ""},
+		{"ALTER", "ALTER TABLE", "shop", ""},
+	} {
+		t.Run(test.group+"/"+test.member, func(t *testing.T) {
+			c := qt.New(t)
+			grants := []schemamodel.Grant{
+				{Role: "app", Privileges: []string{test.group}, OnSchema: test.schema, OnTable: test.table},
+				{Role: "app", Privileges: []string{test.member}, OnTable: "shop.events"},
+			}
+			c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, ".*absorbs.*")
+		})
 	}
 }
