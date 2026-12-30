@@ -3003,9 +3003,73 @@ func MySQL84() Capabilities { return presetMySQL84() }
 // panics again on every call.
 var presetMySQL84 = sync.OnceValue(buildMySQL84)
 
+// basePreset adds the explicit negative answers shared by every base
+// engine. These keys require a provider declaration, a session setting or
+// an extension, such as TimescaleDB. Enumerate them so a new capability
+// with no decision still fails the preset coverage check.
+func basePreset(flags map[Capability]bool) Capabilities {
+	for _, key := range []Capability{
+		Hypertables,
+		ContinuousAggregates,
+		CoordinationNodes,
+		GroupPrincipals,
+		RelativeGrantPaths,
+		ForeignKeysCreateBackingIndex,
+		SequenceStartCounterOnly,
+		CommentAttributes,
+		RowDeletionPolicy,
+		RowDeletionPolicyEpochColumn,
+		PrimaryKeyRequired,
+		NoBackslashEscapes,
+		StandardStringSize,
+		OfflineRebuildsOnly,
+		UncheckedFunctionDataAccess,
+		WideDateTimeTypes,
+		AsyncIndexes,
+		IndexRename,
+		IndexPartitioning,
+		VectorIndexes,
+		FullTextIndexes,
+		ColumnStoreTables,
+		LocalBloomIndexes,
+		LocalNgramIndexes,
+		LocalMinMaxIndexes,
+		TieredTTL,
+		VectorIndexMaintainedOnWrite,
+		VectorBitType,
+		ColumnFamilies,
+		ColumnFamilyCacheMode,
+		Changefeeds,
+		ChangefeedUserSIDs,
+		ChangefeedSchemaChanges,
+		ChangefeedTopicAutoPartitioning,
+		Topics,
+		TopicConsumerAvailabilityPeriod,
+		ResourcePools,
+		BackupCollections,
+		StreamingQueries,
+		DocumentTypeDefaults,
+		AsyncReplication,
+		Transfers,
+		ReplicationSecretPaths,
+		PartitioningOptions,
+		ReadReplicas,
+		KeyBloomFilter,
+		Secrets,
+		ExternalDataSources,
+		ExternalDataSourceSecretPaths,
+		ExternalObjectReplace,
+		SerialSequenceOptions,
+		SerialSequenceKeepsRange,
+	} {
+		flags[key] = false
+	}
+	return Of(flags)
+}
+
 // buildMySQL84 builds the [MySQL84] set; the preset builds it once and shares it.
 func buildMySQL84() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		DomainTypes:                     false,
 		CompositeTypes:                  false,
 		RangeTypes:                      false,
@@ -3032,9 +3096,6 @@ func buildMySQL84() Capabilities {
 		CreateOrReplaceTrigger:          false,
 		AlterGeneratedColumnExpression:  false,
 		RowLevelSecurity:                false,
-		Hypertables:                     false,
-		ContinuousAggregates:            false,
-		CoordinationNodes:               false,
 		PostgresCatalogFunctions:        false,
 		CatalogRowStatistics:            false,
 		CatalogVectorInfo:               false,
@@ -3057,22 +3118,18 @@ func buildMySQL84() Capabilities {
 		// refused rather than created without it.
 		RoleManagement: true,
 		// MySQL 8 holds WITH ADMIN OPTION on a membership and no INHERIT or SET option.
-		// Groups and relative grant paths are YDB's. A grant on the database
+		// A grant on the database
 		// itself is GRANT ... ON *, which names the database the session
 		// selected.
 		RoleMembership:                     true,
 		RoleMembershipAdmin:                true,
 		RoleMembershipInheritSet:           false,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     true,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
-		SequenceStartCounterOnly:           false,
 		// MySQL comments live on the table and the column; there is no COMMENT ON SCHEMA.
 		SchemaComments:                  false,
 		ViewComments:                    false,
@@ -3088,12 +3145,9 @@ func buildMySQL84() Capabilities {
 		ConstraintComments:              false,
 		IndexComments:                   false,
 		RoleComments:                    false,
-		CommentAttributes:               false,
 		XMLType:                         false,
 		AdvisoryLocks:                   false,
 		RowLevelTTL:                     false,
-		RowDeletionPolicy:               false,
-		RowDeletionPolicyEpochColumn:    false,
 		NamedNotNullConstraints:         false,
 		MigrationLockTimeout:            true,
 		MigrationStatementTimeout:       true,
@@ -3134,7 +3188,6 @@ func buildMySQL84() Capabilities {
 		InstantAddColumnAnyPosition:     true,
 		AddConstraintNotValid:           false,
 		InvisibleIndexes:                true,
-		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
 		IndexedColumnConversion:         false,
@@ -3144,78 +3197,16 @@ func buildMySQL84() Capabilities {
 		AlterColumnDefault:              true,
 		AddColumnWithDefault:            true,
 		ExpressionDefaults:              true,
-		NoBackslashEscapes:              false,
-		StandardStringSize:              false,
-		OfflineRebuildsOnly:             false,
-		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            false,
 		UniqueIndexOnExistingTable:      true,
-		// The six keys below describe YDB's type system and SERIAL. MySQL has
-		// DECIMAL(p,s), a SERIAL alias for BIGINT UNSIGNED AUTO_INCREMENT, and
-		// SMALLINT defaults; it has none of YDB's wide date types, async
-		// indexes, JsonDocument or DyNumber.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		ParameterizedDecimal:            true,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    true,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     true,
 		// MySQL has no RETURNING. CTEs arrived in 8.0.1, correlated subqueries
 		// and any JOIN condition are older, and OFFSET is taken only after a
 		// LIMIT.
@@ -3351,7 +3342,7 @@ var presetMariaDB1011 = sync.OnceValue(buildMariaDB1011)
 
 // buildMariaDB1011 builds the [MariaDB1011] set; the preset builds it once and shares it.
 func buildMariaDB1011() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		DomainTypes:                     false,
 		CompositeTypes:                  false,
 		RangeTypes:                      false,
@@ -3378,9 +3369,6 @@ func buildMariaDB1011() Capabilities {
 		CreateOrReplaceTrigger:          true,
 		AlterGeneratedColumnExpression:  false,
 		RowLevelSecurity:                false,
-		Hypertables:                     false,
-		ContinuousAggregates:            false,
-		CoordinationNodes:               false,
 		PostgresCatalogFunctions:        false,
 		CatalogRowStatistics:            false,
 		CatalogVectorInfo:               false,
@@ -3402,20 +3390,16 @@ func buildMariaDB1011() Capabilities {
 		// because what they ask for is a USER, and a declaration carrying one is
 		// refused rather than created without it.
 		RoleManagement: true,
-		// Membership, groups and relative grant paths are YDB's, or a plan
-		// this target's planner does not make. A grant on the database itself
+		// A grant on the database itself
 		// is GRANT ... ON *, as on MySQL.
 		RoleMembership:                     false,
 		RoleMembershipAdmin:                false,
 		RoleMembershipInheritSet:           false,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     true,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  false,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: true,
-		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because the three halves the key requires now all
 		// exist. MariaDB the engine has had SEQUENCE objects since 10.3; what
 		// was missing was Ptah's side, named here as introspection and
@@ -3425,8 +3409,7 @@ func buildMariaDB1011() Capabilities {
 		// sequence's own row, which is the only place MariaDB reports the cache
 		// size. Measured on MariaDB 12.3, and MySQL keeps the key off because
 		// `CREATE SEQUENCE` there is a syntax error (stokaro/ptah#1759).
-		Sequences:                true,
-		SequenceStartCounterOnly: false,
+		Sequences: true,
 		// As MySQL: no COMMENT ON SCHEMA.
 		SchemaComments:                  false,
 		ViewComments:                    false,
@@ -3442,12 +3425,9 @@ func buildMariaDB1011() Capabilities {
 		ConstraintComments:              false,
 		IndexComments:                   false,
 		RoleComments:                    false,
-		CommentAttributes:               false,
 		XMLType:                         false,
 		AdvisoryLocks:                   false,
 		RowLevelTTL:                     false,
-		RowDeletionPolicy:               false,
-		RowDeletionPolicyEpochColumn:    false,
 		NamedNotNullConstraints:         false,
 		MigrationLockTimeout:            true,
 		MigrationStatementTimeout:       true,
@@ -3488,7 +3468,6 @@ func buildMariaDB1011() Capabilities {
 		InstantAddColumnAnyPosition:     true,
 		AddConstraintNotValid:           false,
 		InvisibleIndexes:                true,
-		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
 		IndexedColumnConversion:         false,
@@ -3498,76 +3477,16 @@ func buildMariaDB1011() Capabilities {
 		AlterColumnDefault:              true,
 		AddColumnWithDefault:            true,
 		ExpressionDefaults:              true,
-		NoBackslashEscapes:              false,
-		StandardStringSize:              false,
-		OfflineRebuildsOnly:             false,
-		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            false,
 		UniqueIndexOnExistingTable:      true,
-		// As MySQL84: DECIMAL(p,s), the SERIAL alias and SMALLINT defaults,
-		// and none of YDB's own types.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		ParameterizedDecimal:            true,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    true,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     true,
 		// RETURNING on INSERT and DELETE, not on UPDATE: measured on 12.3.3,
 		// `UPDATE ... RETURNING id` is a syntax error. A bare OFFSET is one
 		// too, while `OFFSET 1 ROWS` is accepted.
@@ -3644,7 +3563,7 @@ var presetPostgres16 = sync.OnceValue(buildPostgres16)
 
 // buildPostgres16 builds the [Postgres16] set; the preset builds it once and shares it.
 func buildPostgres16() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		DropConstraintGeneric:           true,
 		DropConstraintIfExists:          true,
 		DropIndexIfExists:               true,
@@ -3671,9 +3590,6 @@ func buildPostgres16() Capabilities {
 		CreateOrReplaceTrigger:          true,
 		AlterGeneratedColumnExpression:  false,
 		RowLevelSecurity:                true,
-		Hypertables:                     false,
-		ContinuousAggregates:            false,
-		CoordinationNodes:               false,
 		PostgresCatalogFunctions:        true,
 		CatalogRowStatistics:            true,
 		CatalogVectorInfo:               false,
@@ -3684,20 +3600,15 @@ func buildPostgres16() Capabilities {
 		CatalogTriggerDefinitions:       true,
 		RoleManagement:                  true,
 		// PostgreSQL holds ADMIN on every line and INHERIT and SET from 16.
-		// Groups, database grants and relative grant paths are YDB's.
 		RoleMembership:                     true,
 		RoleMembershipAdmin:                true,
 		RoleMembershipInheritSet:           true,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     false,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          true,
-		SequenceStartCounterOnly:           false,
 		// Measured on PostgreSQL 17: accepted, and obj_description reads it back (stokaro/ptah#2651).
 		SchemaComments: true,
 		// Measured on PostgreSQL 14 and 18.6: each COMMENT ON is accepted and
@@ -3717,12 +3628,9 @@ func buildPostgres16() Capabilities {
 		ConstraintComments:              true,
 		IndexComments:                   true,
 		RoleComments:                    true,
-		CommentAttributes:               false,
 		XMLType:                         true,
 		AdvisoryLocks:                   true,
 		RowLevelTTL:                     false,
-		RowDeletionPolicy:               false,
-		RowDeletionPolicyEpochColumn:    false,
 		NamedNotNullConstraints:         false,
 		MigrationLockTimeout:            true,
 		MigrationStatementTimeout:       true,
@@ -3763,7 +3671,6 @@ func buildPostgres16() Capabilities {
 		InstantAddColumnAnyPosition:     false,
 		AddConstraintNotValid:           true,
 		InvisibleIndexes:                false,
-		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
 		IndexedColumnConversion:         true,
@@ -3773,80 +3680,16 @@ func buildPostgres16() Capabilities {
 		AlterColumnDefault:              true,
 		AddColumnWithDefault:            true,
 		ExpressionDefaults:              true,
-		NoBackslashEscapes:              false,
-		StandardStringSize:              false,
-		OfflineRebuildsOnly:             false,
-		UncheckedFunctionDataAccess:     false,
 		CheckConstraints:                true,
 		CreateIndexStatement:            true,
 		IndexCoveringColumns:            true,
 		UniqueIndexOnExistingTable:      true,
-		// numeric(p,s), the serial pseudo-types and smallint defaults are
-		// PostgreSQL's own; YDB's wide date types, async indexes, JsonDocument
-		// and DyNumber are not.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		// CockroachDB's CREATE CHANGEFEED, inherited from this preset, is a
-		// job that exports rows rather than a setting of the table, and Ptah
-		// models none.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		ParameterizedDecimal:            true,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        true,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    false,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     false,
 		// The family takes every query-builder construct in the standard
 		// spelling, a bare OFFSET included.
 		ReturningClause:        true,
@@ -4005,7 +3848,7 @@ var presetClickHouse24 = sync.OnceValue(buildClickHouse24)
 
 // buildClickHouse24 builds the [ClickHouse24] set; the preset builds it once and shares it.
 func buildClickHouse24() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		// ClickHouse has no pg catalogs at all, so the question the key asks
 		// does not arise; false is the honest answer for the same reason it is
 		// false for every non-PostgreSQL-family engine.
@@ -4069,9 +3912,6 @@ func buildClickHouse24() Capabilities {
 		// is then ignored, so a declaration carrying either is named and skipped
 		// rather than rendered into something weaker than it says.
 		RowLevelSecurity:          true,
-		Hypertables:               false,
-		ContinuousAggregates:      false,
-		CoordinationNodes:         false,
 		PostgresCatalogFunctions:  false,
 		CatalogRowStatistics:      false,
 		CatalogVectorInfo:         false,
@@ -4091,20 +3931,15 @@ func buildClickHouse24() Capabilities {
 		// RoleMembership controls grants between roles separately.
 		RoleManagement: true,
 		// ClickHouse holds WITH ADMIN OPTION on a membership and no INHERIT or SET option.
-		// Groups, database grants and relative grant paths are YDB's.
 		RoleMembership:                     true,
 		RoleMembershipAdmin:                true,
 		RoleMembershipInheritSet:           false,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     false,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        false,
 		ForeignKeysRequireUniqueReference:  false,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
-		SequenceStartCounterOnly:           false,
 		// ClickHouse comments a database in CREATE DATABASE; there is no COMMENT ON SCHEMA.
 		SchemaComments:           false,
 		ViewComments:             false,
@@ -4120,7 +3955,6 @@ func buildClickHouse24() Capabilities {
 		ConstraintComments:       false,
 		IndexComments:            false,
 		RoleComments:             false,
-		CommentAttributes:        false,
 		XMLType:                  false,
 		AdvisoryLocks:            false,
 		// NOT the MergeTree `TTL <expr>` clause, which ClickHouse accepts. This
@@ -4128,17 +3962,15 @@ func buildClickHouse24() Capabilities {
 		// shape CockroachDB answers and the probe reads back out of
 		// pg_class.reloptions; `WITH (ttl_expiration_expression = ...)` is a
 		// syntax error here. Measured both ways on 26.7.3.19.
-		RowLevelTTL:                  false,
-		RowDeletionPolicy:            false,
-		RowDeletionPolicyEpochColumn: false,
-		NamedNotNullConstraints:      false,
-		MigrationLockTimeout:         false,
-		MigrationStatementTimeout:    false,
-		TransactionalDDL:             false,
-		ImmediateNewEnumValue:        false,
-		MaintainPrivilege:            false,
-		DDLInsideTransaction:         false,
-		CheckGrantStatement:          false,
+		RowLevelTTL:               false,
+		NamedNotNullConstraints:   false,
+		MigrationLockTimeout:      false,
+		MigrationStatementTimeout: false,
+		TransactionalDDL:          false,
+		ImmediateNewEnumValue:     false,
+		MaintainPrivilege:         false,
+		DDLInsideTransaction:      false,
+		CheckGrantStatement:       false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
 		// runs only in JOIN ON; [ClickHouse2510] turns it on.
 		StoredNullSafeComparison: false,
@@ -4173,7 +4005,6 @@ func buildClickHouse24() Capabilities {
 		InstantAddColumnAnyPosition:     false,
 		AddConstraintNotValid:           false,
 		InvisibleIndexes:                false,
-		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             false,
 		AlterColumnType:                 true,
 		IndexedColumnConversion:         false,
@@ -4181,83 +4012,22 @@ func buildClickHouse24() Capabilities {
 		// Measured on 24.10: MODIFY COLUMN from Nullable(Int32) to Int32 is
 		// accepted and system.columns then reports Int32. ClickHouse2411 turns
 		// it off.
-		AlterColumnSetNotNull:       true,
-		AlterColumnDropNotNull:      true,
-		AlterColumnDefault:          true,
-		AddColumnWithDefault:        true,
-		ExpressionDefaults:          true,
-		NoBackslashEscapes:          false,
-		StandardStringSize:          false,
-		OfflineRebuildsOnly:         false,
-		UncheckedFunctionDataAccess: false,
-		CheckConstraints:            true,
-		CreateIndexStatement:        true,
-		IndexCoveringColumns:        false,
-		UniqueIndexOnExistingTable:  false,
-		// Decimal(P, S) and Int16 defaults exist; SERIAL does not, and neither
-		// do YDB's wide date types (ClickHouse spells its own DateTime64),
-		// async indexes, JsonDocument or DyNumber.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		AlterColumnSetNotNull:      true,
+		AlterColumnDropNotNull:     true,
+		AlterColumnDefault:         true,
+		AddColumnWithDefault:       true,
+		ExpressionDefaults:         true,
+		CheckConstraints:           true,
+		CreateIndexStatement:       true,
+		IndexCoveringColumns:       false,
+		UniqueIndexOnExistingTable: false,
+		ParameterizedDecimal:       true,
 		// Resources and workloads arrive in 24.11; [ClickHouse2411] turns
 		// the key on.
 		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    false,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     false,
 		// No RETURNING. Measured on 24.10.4.191: a correlated EXISTS and `ON
 		// a.n < b.n` are refused, while a CTE and a bare OFFSET run.
 		ReturningClause:        false,
@@ -4358,85 +4128,73 @@ var presetSQLite3 = sync.OnceValue(buildSQLite3)
 
 // buildSQLite3 builds the [SQLite3] set; the preset builds it once and shares it.
 func buildSQLite3() Capabilities {
-	return Of(map[Capability]bool{
-		DomainTypes:                     false,
-		CompositeTypes:                  false,
-		RangeTypes:                      false,
-		DropConstraintGeneric:           false,
-		DropConstraintIfExists:          false,
-		DropIndexIfExists:               true,
-		ObjectExistenceGuards:           true,
-		CheckConstraintsEnforced:        true,
-		DropCheckClause:                 false,
-		EnumInlineColumn:                false,
-		EnumCustomType:                  false,
-		CreateIndexConcurrently:         false,
-		DropIndexConcurrently:           false,
-		IndexIncludeSPGiST:              false,
-		Views:                           true,
-		CreateOrReplaceView:             false,
-		MaterializedViews:               false,
-		ViewOptions:                     false,
-		MaterializedViewOptions:         false,
-		Functions:                       false,
-		Procedures:                      false,
-		RoutineReplacementResetsDefiner: false,
-		Triggers:                        true,
-		CreateOrReplaceTrigger:          false,
-		AlterGeneratedColumnExpression:  false,
-		RowLevelSecurity:                false,
-		Hypertables:                     false,
-		ContinuousAggregates:            false,
-		CoordinationNodes:               false,
-		PostgresCatalogFunctions:        false,
-		CatalogRowStatistics:            false,
-		CatalogVectorInfo:               false,
-		CatalogSchemaPrivileges:         false,
-		CatalogKeepSequenceGrants:       false,
-		CatalogDependencies:             false,
-		CatalogDefaultPrivileges:        false,
-		CatalogTriggerDefinitions:       false,
-		RoleManagement:                  false,
-		// Membership, groups, database grants and relative grant paths are
-		// YDB's, or a plan this target's planner does not make.
+	return basePreset(map[Capability]bool{
+		DomainTypes:                        false,
+		CompositeTypes:                     false,
+		RangeTypes:                         false,
+		DropConstraintGeneric:              false,
+		DropConstraintIfExists:             false,
+		DropIndexIfExists:                  true,
+		ObjectExistenceGuards:              true,
+		CheckConstraintsEnforced:           true,
+		DropCheckClause:                    false,
+		EnumInlineColumn:                   false,
+		EnumCustomType:                     false,
+		CreateIndexConcurrently:            false,
+		DropIndexConcurrently:              false,
+		IndexIncludeSPGiST:                 false,
+		Views:                              true,
+		CreateOrReplaceView:                false,
+		MaterializedViews:                  false,
+		ViewOptions:                        false,
+		MaterializedViewOptions:            false,
+		Functions:                          false,
+		Procedures:                         false,
+		RoutineReplacementResetsDefiner:    false,
+		Triggers:                           true,
+		CreateOrReplaceTrigger:             false,
+		AlterGeneratedColumnExpression:     false,
+		RowLevelSecurity:                   false,
+		PostgresCatalogFunctions:           false,
+		CatalogRowStatistics:               false,
+		CatalogVectorInfo:                  false,
+		CatalogSchemaPrivileges:            false,
+		CatalogKeepSequenceGrants:          false,
+		CatalogDependencies:                false,
+		CatalogDefaultPrivileges:           false,
+		CatalogTriggerDefinitions:          false,
+		RoleManagement:                     false,
 		RoleMembership:                     false,
 		RoleMembershipAdmin:                false,
 		RoleMembershipInheritSet:           false,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     false,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		ForeignKeysCreateBackingIndex:      false,
 		Sequences:                          false,
-		SequenceStartCounterOnly:           false,
 		// SQLite has neither schemas in this sense nor comment statements.
-		SchemaComments:               false,
-		ViewComments:                 false,
-		SequenceComments:             false,
-		TypeComments:                 false,
-		DomainComments:               false,
-		ExtensionComments:            false,
-		FunctionComments:             false,
-		ProcedureComments:            false,
-		MaterializedViewComments:     false,
-		TriggerComments:              false,
-		PolicyComments:               false,
-		ConstraintComments:           false,
-		IndexComments:                false,
-		RoleComments:                 false,
-		CommentAttributes:            false,
-		XMLType:                      false,
-		AdvisoryLocks:                false,
-		RowLevelTTL:                  false,
-		RowDeletionPolicy:            false,
-		RowDeletionPolicyEpochColumn: false,
-		NamedNotNullConstraints:      false,
-		MigrationLockTimeout:         false,
-		MigrationStatementTimeout:    false,
-		TransactionalDDL:             true,
+		SchemaComments:            false,
+		ViewComments:              false,
+		SequenceComments:          false,
+		TypeComments:              false,
+		DomainComments:            false,
+		ExtensionComments:         false,
+		FunctionComments:          false,
+		ProcedureComments:         false,
+		MaterializedViewComments:  false,
+		TriggerComments:           false,
+		PolicyComments:            false,
+		ConstraintComments:        false,
+		IndexComments:             false,
+		RoleComments:              false,
+		XMLType:                   false,
+		AdvisoryLocks:             false,
+		RowLevelTTL:               false,
+		NamedNotNullConstraints:   false,
+		MigrationLockTimeout:      false,
+		MigrationStatementTimeout: false,
+		TransactionalDDL:          true,
 		// Both keys name a PostgreSQL catalog, and SQLite has neither.
 		// Measured on 3.53.4: `SELECT COUNT(*) FROM pg_inherits` answers `no
 		// such table: pg_inherits`, and the recursive query over pg_class
@@ -4487,7 +4245,6 @@ func buildSQLite3() Capabilities {
 		InstantAddColumnAnyPosition: false,
 		AddConstraintNotValid:       false,
 		InvisibleIndexes:            false,
-		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         false,
 		AlterColumnType:             false,
 		IndexedColumnConversion:     false,
@@ -4496,84 +4253,21 @@ func buildSQLite3() Capabilities {
 		// accepted, and a NULL insert is refused after the first and accepted
 		// after the second. They arrived in 3.53.0; SQLite352 turns them off
 		// for the lines below.
-		AlterColumnSetNotNull:       true,
-		AlterColumnDropNotNull:      true,
-		AlterColumnDefault:          false,
-		AddColumnWithDefault:        true,
-		ExpressionDefaults:          true,
-		NoBackslashEscapes:          false,
-		StandardStringSize:          false,
-		OfflineRebuildsOnly:         false,
-		UncheckedFunctionDataAccess: false,
-		CheckConstraints:            true,
-		CreateIndexStatement:        true,
-		IndexCoveringColumns:        false,
-		UniqueIndexOnExistingTable:  true,
-		// SQLite stores any declared type name and keeps only its affinity, so
-		// DECIMAL(10,2) is NUMERIC with the precision ignored and SERIAL is not
-		// a rowid alias: false for both, and the probe declares the type keys
-		// undecidable because acceptance shows nothing here. A SMALLINT
-		// default is an INTEGER default.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: false,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		AlterColumnSetNotNull:      true,
+		AlterColumnDropNotNull:     true,
+		AlterColumnDefault:         false,
+		AddColumnWithDefault:       true,
+		ExpressionDefaults:         true,
+		CheckConstraints:           true,
+		CreateIndexStatement:       true,
+		IndexCoveringColumns:       false,
+		UniqueIndexOnExistingTable: true,
+		ParameterizedDecimal:       false,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    false,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     false,
 		// RETURNING arrived in 3.35; OFFSET is taken only after a LIMIT.
 		ReturningClause:        true,
 		CommonTableExpressions: true,
@@ -4655,7 +4349,7 @@ var presetSQLServer2022 = sync.OnceValue(buildSQLServer2022)
 
 // buildSQLServer2022 builds the [SQLServer2022] set; the preset builds it once and shares it.
 func buildSQLServer2022() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		DomainTypes:           false,
 		CompositeTypes:        false,
 		RangeTypes:            false,
@@ -4717,9 +4411,6 @@ func buildSQLServer2022() Capabilities {
 		// unchanged. It cannot: T-SQL rejects an inline predicate expression
 		// outright, so a declaration carrying one is refused at its source.
 		RowLevelSecurity:          true,
-		Hypertables:               false,
-		ContinuousAggregates:      false,
-		CoordinationNodes:         false,
 		PostgresCatalogFunctions:  false,
 		CatalogRowStatistics:      false,
 		CatalogVectorInfo:         false,
@@ -4743,14 +4434,11 @@ func buildSQLServer2022() Capabilities {
 		RoleMembership:                     true,
 		RoleMembershipAdmin:                false,
 		RoleMembershipInheritSet:           false,
-		GroupPrincipals:                    false,
 		DatabaseGrants:                     false,
-		RelativeGrantPaths:                 false,
 		ForeignKeys:                        true,
 		ForeignKeysRequireUniqueReference:  true,
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		ForeignKeysCreateBackingIndex:      false,
 		// Sequences is on because all three halves the key requires now exist
 		// for this target: the renderer emits T-SQL CREATE/ALTER/DROP SEQUENCE,
 		// internal/dbschema/mssql reads sys.sequences back into
@@ -4759,33 +4447,29 @@ func buildSQLServer2022() Capabilities {
 		// describes Ptah's generator, not the engine's brochure -- and the
 		// engine itself has had CREATE SEQUENCE since 2012
 		// (stokaro/ptah#1626).
-		Sequences:                true,
-		SequenceStartCounterOnly: false,
+		Sequences: true,
 		// SQL Server carries this as an extended property, not COMMENT ON. Ptah
 		// writes the property and reads it back.
-		SchemaComments:               true,
-		ViewComments:                 false,
-		SequenceComments:             false,
-		TypeComments:                 false,
-		DomainComments:               false,
-		ExtensionComments:            false,
-		FunctionComments:             false,
-		ProcedureComments:            false,
-		MaterializedViewComments:     false,
-		TriggerComments:              false,
-		PolicyComments:               false,
-		ConstraintComments:           false,
-		IndexComments:                false,
-		RoleComments:                 false,
-		CommentAttributes:            false,
-		XMLType:                      true,
-		AdvisoryLocks:                false,
-		RowLevelTTL:                  false,
-		RowDeletionPolicy:            false,
-		RowDeletionPolicyEpochColumn: false,
-		NamedNotNullConstraints:      false,
-		MigrationLockTimeout:         false,
-		MigrationStatementTimeout:    false,
+		SchemaComments:            true,
+		ViewComments:              false,
+		SequenceComments:          false,
+		TypeComments:              false,
+		DomainComments:            false,
+		ExtensionComments:         false,
+		FunctionComments:          false,
+		ProcedureComments:         false,
+		MaterializedViewComments:  false,
+		TriggerComments:           false,
+		PolicyComments:            false,
+		ConstraintComments:        false,
+		IndexComments:             false,
+		RoleComments:              false,
+		XMLType:                   true,
+		AdvisoryLocks:             false,
+		RowLevelTTL:               false,
+		NamedNotNullConstraints:   false,
+		MigrationLockTimeout:      false,
+		MigrationStatementTimeout: false,
 		// TransactionalDDL is on because both halves the key needs are here.
 		// The engine rolls a schema change back: measured on 17.0.4075.5, one
 		// session inside a throwaway database, six DDL batches -- CREATE TABLE,
@@ -4859,7 +4543,6 @@ func buildSQLServer2022() Capabilities {
 		InstantAddColumnAnyPosition: false,
 		AddConstraintNotValid:       false,
 		InvisibleIndexes:            false,
-		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         true,
 		AlterColumnType:             true,
 		IndexedColumnConversion:     false,
@@ -4869,10 +4552,6 @@ func buildSQLServer2022() Capabilities {
 		AlterColumnDefault:          true,
 		AddColumnWithDefault:        true,
 		ExpressionDefaults:          true,
-		NoBackslashEscapes:          false,
-		StandardStringSize:          false,
-		OfflineRebuildsOnly:         false,
-		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
 		// INCLUDE on an index, rendered, read back from sys.index_columns and
@@ -4881,68 +4560,12 @@ func buildSQLServer2022() Capabilities {
 		// clustered index refuses it (Msg 10601).
 		IndexCoveringColumns:       true,
 		UniqueIndexOnExistingTable: true,
-		// DECIMAL(p,s) and SMALLINT defaults exist; SERIAL does not (an
-		// identity column is IDENTITY), and none of YDB's own types do.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		ParameterizedDecimal:       true,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    false,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     false,
 		// T-SQL spells RETURNING as OUTPUT, a different clause, and pages
 		// only with `OFFSET n ROWS`.
 		ReturningClause:        false,
@@ -5326,7 +4949,7 @@ var presetOracle23 = sync.OnceValue(buildOracle23)
 
 // buildOracle23 builds the [Oracle23] set; the preset builds it once and shares it.
 func buildOracle23() Capabilities {
-	return Of(map[Capability]bool{
+	return basePreset(map[Capability]bool{
 		// Oracle 23 has a real CREATE DOMAIN -- measured usable as a column
 		// type and enforcing its own NOT NULL against an INSERT of NULL -- and
 		// the renderer, the reader and the planner all reach it now
@@ -5411,9 +5034,6 @@ func buildOracle23() Capabilities {
 		// MOVEMENT keyword. Oracle's row-level access control is a different
 		// mechanism, not this statement.
 		RowLevelSecurity:         false,
-		Hypertables:              false,
-		ContinuousAggregates:     false,
-		CoordinationNodes:        false,
 		PostgresCatalogFunctions: false,
 		CatalogRowStatistics:     false,
 		// ALL_TAB_COLS.VECTOR_INFO reports VECTOR(1536,FLOAT32,DENSE) for a
@@ -5454,9 +5074,7 @@ func buildOracle23() Capabilities {
 		RoleMembership:           true,
 		RoleMembershipAdmin:      true,
 		RoleMembershipInheritSet: false,
-		GroupPrincipals:          false,
 		DatabaseGrants:           false,
-		RelativeGrantPaths:       false,
 		ForeignKeys:              true,
 		// A foreign key onto a column with no unique or primary key ->
 		// ORA-02270: no matching unique or primary key for this column-list.
@@ -5465,14 +5083,7 @@ func buildOracle23() Capabilities {
 		// rule, which is what this key names.
 		ForeignKeyNamesPerTable:            false,
 		ForeignKeysRequireIndexedReference: false,
-		// Measured after adding a foreign key: user_ind_columns has no row for
-		// the child column, so nothing was created on Ptah's behalf.
-		ForeignKeysCreateBackingIndex: false,
-		Sequences:                     true,
-		// `CREATE SEQUENCE s START WITH 5 INCREMENT BY 2 MAXVALUE 100 CACHE 5
-		// CYCLE` is ACCEPTED whole, so the option clauses are available and
-		// this is not the name-and-counter shape Spanner has.
-		SequenceStartCounterOnly: false,
+		Sequences:                          true,
 		// XMLType is ACCEPTED. It is refused on a connection whose default
 		// tablespace is SYSTEM -- ORA-43853, about SecureFiles LOBs rather
 		// than about the type -- which is a property of that account, not of
@@ -5492,17 +5103,14 @@ func buildOracle23() Capabilities {
 		ConstraintComments:       false,
 		IndexComments:            false,
 		RoleComments:             false,
-		CommentAttributes:        false,
 		XMLType:                  true,
 		// pg_advisory_lock is ORA-00904: invalid identifier. Oracle's lock
 		// package is not these functions.
-		AdvisoryLocks:                false,
-		RowLevelTTL:                  false,
-		RowDeletionPolicy:            false,
-		RowDeletionPolicyEpochColumn: false,
-		NamedNotNullConstraints:      false,
-		MigrationLockTimeout:         false,
-		MigrationStatementTimeout:    false,
+		AdvisoryLocks:             false,
+		RowLevelTTL:               false,
+		NamedNotNullConstraints:   false,
+		MigrationLockTimeout:      false,
+		MigrationStatementTimeout: false,
 		// A CREATE TABLE inside an explicit transaction survives ROLLBACK:
 		// Oracle commits the transaction in progress before every schema
 		// statement, so there is nothing left to roll back. --tx-mode all
@@ -5551,7 +5159,6 @@ func buildOracle23() Capabilities {
 		InstantAddColumnAnyPosition: false,
 		AddConstraintNotValid:       false,
 		InvisibleIndexes:            false,
-		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         true,
 		AlterColumnType:             true,
 		IndexedColumnConversion:     false,
@@ -5561,77 +5168,16 @@ func buildOracle23() Capabilities {
 		AlterColumnDefault:          true,
 		AddColumnWithDefault:        true,
 		ExpressionDefaults:          true,
-		NoBackslashEscapes:          false,
-		StandardStringSize:          false,
-		OfflineRebuildsOnly:         false,
-		UncheckedFunctionDataAccess: false,
 		CheckConstraints:            true,
 		CreateIndexStatement:        true,
 		IndexCoveringColumns:        false,
 		UniqueIndexOnExistingTable:  true,
-		// DECIMAL(p,s) is NUMBER(p,s) and SMALLINT defaults exist; SERIAL does
-		// not (an identity column is GENERATED ... AS IDENTITY), and none of
-		// YDB's own types do.
-		WideDateTimeTypes:    false,
-		ParameterizedDecimal: true,
-		AsyncIndexes:         false,
-		// Only the YDB planner pairs a removed index with an added one, and
-		// index partitioning is YDB's, so both index keys are false here.
-		IndexRename:       false,
-		IndexPartitioning: false,
-		// A vector index of YDB's kind is YDB's: pgvector's indexes pass through
-		// as a method, an operator class and storage parameters instead.
-		VectorIndexes:                false,
-		FullTextIndexes:              false,
-		ColumnStoreTables:            false,
-		LocalBloomIndexes:            false,
-		LocalNgramIndexes:            false,
-		LocalMinMaxIndexes:           false,
-		TieredTTL:                    false,
-		VectorIndexMaintainedOnWrite: false,
-		VectorBitType:                false,
-		// Column families are YDB's, so both family keys are false here.
-		ColumnFamilies:        false,
-		ColumnFamilyCacheMode: false,
-		// A changefeed, a standalone topic and the consumers either carries
-		// are YDB's, so the changefeed and topic keys are false here.
-		Changefeeds:                     false,
-		ChangefeedUserSIDs:              false,
-		ChangefeedSchemaChanges:         false,
-		ChangefeedTopicAutoPartitioning: false,
-		Topics:                          false,
-		TopicConsumerAvailabilityPeriod: false,
-		// Resource pools, backup collections and streaming queries are
-		// YDB's, so the three keys are false here.
-		ResourcePools:     false,
-		BackupCollections: false,
-		StreamingQueries:  false,
+		ParameterizedDecimal:        true,
 		// Resources and workloads, the workload entities, are ClickHouse's.
 		WorkloadEntities:     false,
 		SerialColumns:        false,
 		SmallIntegerDefaults: true,
-		DocumentTypeDefaults: false,
-		// An async replication and a transfer are YDB's, so the three
-		// replication keys are false here.
-		AsyncReplication:       false,
-		Transfers:              false,
-		ReplicationSecretPaths: false,
-		// A row table's partitioning, read replicas and key bloom filter are
-		// YDB's table settings, so the three keys about them are false here.
-		PartitioningOptions: false,
-		InlinePartitions:    false,
-		ReadReplicas:        false,
-		KeyBloomFilter:      false,
-		// A secret Ptah models is a YDB scheme object; no other engine has one.
-		Secrets: false,
-		// External data sources and external tables Ptah models are YDB's.
-		ExternalDataSources:           false,
-		ExternalDataSourceSecretPaths: false,
-		ExternalObjectReplace:         false,
-		// Only the YDB planner compares and changes a Serial's sequence, so
-		// both sequence keys are false here.
-		SerialSequenceOptions:    false,
-		SerialSequenceKeepsRange: false,
+		InlinePartitions:     false,
 		// RETURNING needs an INTO clause binding out-parameters (measured on
 		// 23.26, `RETURNING id` alone answers ORA-00925), and OFFSET needs
 		// ROWS.
