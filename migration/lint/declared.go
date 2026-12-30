@@ -101,6 +101,12 @@ func compileDeclaredRule(name string, config RuleConfig, dialect string) (Rule, 
 	// path does -- direction gating and per-statement suppression -- rather
 	// than skipping them, which is the difference between a declared rule that
 	// honors `nolint` and one that ignores it.
+	if expression.ObjectKind() != "" {
+		rule.CheckFile = func(file *File) []Finding {
+			return objectFindings(file, expression, name, title, config.Message, dialect)
+		}
+		return rule, nil
+	}
 	rule.CheckFile = func(file *File) []Finding {
 		if !file.IsUp && !config.AppliesToDown {
 			return nil

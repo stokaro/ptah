@@ -439,6 +439,7 @@ func newAtlasSchemaCommand(policy atlascompatpolicy.Policy) *cobra.Command {
 		cmd.AddCommand(newAtlasSchemaPlanCommand())
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaTestVerb()))
 		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaValidateVerb()))
+		cmd.AddCommand(newAtlasAdapterCommand("schema", atlasSchemaLintVerb()))
 		cmd.AddCommand(newAtlasSchemaStatsCommand())
 		cmd.AddCommand(newAtlasSchemaPushCommand())
 	}
@@ -2371,7 +2372,7 @@ func atlasEnvAwareSourceFlags(
 	switch verb.use {
 	case "test":
 		sourceFlag = "url"
-	case "validate":
+	case "validate", "lint":
 		sourceFlag, mapper = "schema-file", atlasSchemaValidateSourceValueWithEnv
 	}
 	if group != "schema" || sourceFlag == "" || !project.projectLoaded || project.projectFlags.envName == "" {

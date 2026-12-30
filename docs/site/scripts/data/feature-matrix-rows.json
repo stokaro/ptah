@@ -1162,6 +1162,15 @@
   },
   {
     "area": "Lint analyzers",
+    "feature": "Desired schema and migration object rules",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "Schema lint checks naming and declared rules. Migration lint uses a dev database to check tables, columns, indexes and foreign keys after each version. Use native rules, not .rule.hcl files.",
+    "evidence": "docs/site/src/content/docs/versioned/lint.md"
+  },
+  {
+    "area": "Lint analyzers",
     "feature": "Custom lint rules and check-level policy",
     "ptah": "yes",
     "atlas_oss": "no",
