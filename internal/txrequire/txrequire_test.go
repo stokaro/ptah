@@ -305,10 +305,15 @@ func TestEnumUseNeedsTheRightType(t *testing.T) {
 	c.Assert(analyze(add, "INSERT INTO log VALUES ('unknown')").Findings[0].Message, qt.Contains, "may use")
 	const set = `ALTER TABLE "public"."log" ALTER COLUMN "state" SET DEFAULT 'unknown';`
 	for _, tc := range []struct {
-		typ, sql string
-		refuse   bool
-	}{{"text", set, false}, {"mood", set, true}, {"text", `ALTER TABLE log ALTER COLUMN state SET DEFAULT 'unknown'::mood::text`, true}} {
-		c.Run(tc.typ, func(c *qt.C) {
+		name, typ, sql string
+		refuse         bool
+	}{
+		{"text default", "text", set, false},
+		{"enum default", "mood", set, true},
+		{"enum cast to text", "text", `ALTER TABLE log ALTER COLUMN state SET DEFAULT 'unknown'::mood::text`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
 			node := &ast.AlterTableNode{Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{Column: &ast.ColumnNode{Name: "state", Type: tc.typ}}}}
 			result := txrequire.Analyze(platform.Postgres, capability.Postgres17(), []txrequire.Statement{{SQL: add}, {SQL: tc.sql, NonEnumDefault: txrequire.NonEnumDefault(platform.Postgres, node, tc.sql)}})
 			c.Assert(result.RequiresAutocommit(), qt.Equals, tc.refuse)
