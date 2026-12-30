@@ -41,6 +41,7 @@ func TestLintSource_ValidSQLIsNotAnError(t *testing.T) {
 		want    []string
 	}{
 		{name: "a dropped view", dialect: platform.SQLite, sql: "DROP VIEW v;", want: []string{notAnalyzed + "DROP VIEW in this file"}},
+		{name: "a PostgreSQL collation", dialect: platform.Postgres, sql: "CREATE COLLATION c (locale = 'C');", want: []string{notAnalyzed + "CREATE COLLATION in this file"}},
 		{name: "a dropped view on PostgreSQL", dialect: platform.Postgres, sql: "DROP VIEW IF EXISTS v, w CASCADE;", want: []string{notAnalyzed + "DROP VIEW in this file"}},
 		{name: "a provider view security clause", dialect: "spanner", sql: "CREATE VIEW v SQL SECURITY INVOKER AS SELECT 1;", want: []string{notAnalyzed + "CREATE VIEW in this file"}},
 		{name: "a dropped trigger", dialect: platform.MySQL, sql: "DROP TRIGGER IF EXISTS t;", want: []string{notAnalyzed + "DROP TRIGGER in this file"}},
@@ -80,7 +81,7 @@ func TestLintSource_WhatNothingReadStaysAnError(t *testing.T) {
 		{name: "REPLACE, as INSERT", dialect: platform.MySQL, sql: "REPLACE INTO t VALUES (1);", want: []string{"coverage/unsupported-statement error ptah sql lint does not lint REPLACE statements yet"}},
 		{name: "UPSERT, as INSERT", dialect: platform.CockroachDB, sql: "UPSERT INTO t VALUES (1);", want: []string{"coverage/unsupported-statement error ptah sql lint does not lint UPSERT statements yet"}},
 		{name: "a target the parser does not model", dialect: platform.Postgres, sql: "DROP AGGREGATE a(int);", want: []string{nothingRead + "unsupported DROP target: AGGREGATE"}},
-		{name: "a CREATE the parser does not model", dialect: platform.Postgres, sql: "CREATE COLLATION c (locale = 'C');", want: []string{nothingRead + "unsupported CREATE target: COLLATION"}},
+		{name: "a CREATE the parser does not model", dialect: platform.Postgres, sql: "CREATE AGGREGATE a(integer) (SFUNC = int4pl, STYPE = integer);", want: []string{nothingRead + "unsupported CREATE target: AGGREGATE"}},
 		{name: "a word it cannot tell from a mistake", dialect: platform.Postgres, sql: "CREATE TABLE b BOGUS;", want: []string{nothingRead + "unsupported table option: BOGUS"}},
 		{name: "valid SQL it cannot tell from one", dialect: platform.ClickHouse, sql: "DROP TABLE t ON CLUSTER c;", want: []string{nothingRead + "unsupported DROP TABLE clause: ON"}},
 		{name: "a clause another engine has", dialect: platform.Postgres, sql: "DROP VIEW v SYNC;", want: []string{nothingRead + "unsupported DROP VIEW clause: SYNC"}},
