@@ -2631,6 +2631,17 @@ func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level
 	}
 	for _, name := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[name]
+		if name == "materialize_index" {
+			if !described.Atlas.HCL.MergeTreeStorage {
+				return fmt.Errorf("%w: %s has no MATERIALIZE INDEX", unsupportedAttr(name, attr), dialect)
+			}
+			value, err := p.configBoolAttr(name, attr)
+			if err != nil {
+				return err
+			}
+			cfg.Diff.MergeTree.MaterializeIndex = value
+			continue
+		}
 		if name != "allow_recreate" {
 			if err := p.tolerateUnknownAttr("diff", name, attr); err != nil {
 				return err
@@ -2653,6 +2664,17 @@ func (p atlasParser) parseDialectDiff(block *hclsyntax.Block, cfg *Config, level
 	var blocks []string
 	policy := p.diffPolicyBlocks()
 	for _, child := range block.Body.Blocks {
+		if child.Type == "cluster" {
+			if !described.Atlas.HCL.MergeTreeStorage {
+				return fmt.Errorf("%w: %s does not distribute DDL with ON CLUSTER", unsupportedBlock(child), dialect)
+			}
+			cluster, err := p.parseDiffCluster(child)
+			if err != nil {
+				return err
+			}
+			cfg.Diff.MergeTree.Cluster = cluster
+			continue
+		}
 		parse, known := policy[child.Type]
 		if !known {
 			if err := p.tolerateUnknownBlock("diff", child); err != nil {

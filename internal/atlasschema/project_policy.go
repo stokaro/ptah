@@ -16,6 +16,7 @@ import (
 // comparison.
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
+		MergeTree:                     cfg.Diff.MergeTree,
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
 		GuardedSkips:                  cfg.Diff.Skip.GuardedSkips(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),

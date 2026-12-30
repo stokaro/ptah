@@ -115,10 +115,10 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 				labeled: &atlasBlockStructure{
 					labels: 1,
 					body: atlasBodyStructure{
-						attributes:             []string{"allow_recreate"},
+						attributes:             []string{"allow_recreate", "materialize_index"},
 						allowUnknownAttributes: true,
 						allowUnknownBlocks:     true,
-						blocks:                 atlasDiffPolicyStructures(),
+						blocks:                 atlasDialectDiffPolicyStructures(),
 					},
 				},
 				body: atlasBodyStructure{
