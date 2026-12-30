@@ -44,7 +44,9 @@ SHOW_DETAILS=1 go run ./examples/annotation_parser ./examples/annotation_parser/
 
 ## Cleanup
 
-The example writes only to stdout and creates no database or generated file.
+The example writes SQL to standard output and creates no database or generated
+file. A missing argument, a parsing error or a rendering error writes a
+diagnostic to standard error and exits with a nonzero status.
 
 ## Learn more
 

@@ -43,7 +43,7 @@ type EmbeddedUser struct {
 	Email string `db:"email"`
 }
 
-// Example table demonstrating all 4 embedded modes
+// Example table demonstrating all five embedded modes
 //
 //ptah:schema:table name="articles"
 type Article struct {
@@ -75,15 +75,15 @@ type Article struct {
 }
 
 // ExampleUsage demonstrates how to use embedded fields
-// This example shows the 4 embedded field modes:
+// This example shows the five embedded field modes:
 // 1. inline - Injects fields as separate columns
 // 2. inline with prefix - Injects fields with prefix
 // 3. json - Serializes to JSON/JSONB column
 // 4. relation - Creates foreign key relationship
 // 5. skip - Ignores the embedded field
 //
-// Run ptah on this file to see the generated SQL:
-// go run ../main.go embedded_example.go
+// Run the example from the repository root to see the generated SQL.
+// go run ./examples/annotation_parser ./examples/annotation_parser/models/embedded_example.go
 func ExampleUsage() {
 	fmt.Println("This is an example of embedded field usage")
 }

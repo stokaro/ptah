@@ -414,3 +414,35 @@ func applyGeneratedMigrations(c *qt.C, migrationsDir, databaseFile string) {
 		c.Assert(execErr, qt.IsNil, qt.Commentf("file: %s", file))
 	}
 }
+
+func TestMigrateGenerateRejectsInvalidFlagsBeforeDocker(t *testing.T) {
+	t.Setenv("DOCKER_HOST", "unix:///tmp/ptah-migrate-no-such-socket.sock")
+	dir := t.TempDir()
+	replay := []string{"--replay", "--dev-url", "docker://postgres/16/dev"}
+	target := append(append([]string{}, replay...), "--migrations-dir", dir)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"directory", replay, "migrations directory is required"},
+		{"timeout", append(target, "--connect-timeout", "bogus"), "invalid --connect-timeout value \"bogus\""},
+		{"exclude", append(target, "--exclude", "["), "invalid --exclude: invalid Atlas exclude glob \"[\""},
+		{"format", append(target, "--migration-format", "bogus"), "migration format \"bogus\" is not one"},
+		{"directory format", append(target, "--dir-format", "bogus"), "unknown migration directory format \"bogus\""},
+		{"schema", []string{"--replay", "--dev-url", "docker://mysql/8/dev", "--migrations-dir", dir, "--schemas", "other"}, "URL is limited to database \"dev\""},
+		{"shadow", []string{"--db-url", "sqlite://local.db", "--shadow-db", "docker://postgres/16/dev", "--migrations-dir", dir, "--connect-timeout", "bogus"}, "invalid --connect-timeout value \"bogus\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			cmd := migrate.NewMigrateGenerateCommand()
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs(append([]string{"--schema-file", "s.sql"}, tc.args...))
+			err := cmd.Execute()
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, tc.want)
+		})
+	}
+}
