@@ -513,6 +513,7 @@ func cleanPostgresFixtureFunctions(ctx context.Context, conn *dbschema.DatabaseC
 
 // VersionedEntityManager manages versioned entity fixtures for tests
 type VersionedEntityManager struct {
+	rolePrefix  string // Isolate server-wide PostgreSQL role names for each scenario.
 	runtime     generator.Runtime
 	fixturesFS  fs.FS
 	tempDir     string
@@ -603,6 +604,9 @@ func (vem *VersionedEntityManager) LoadEntityVersion(versionDir string) error {
 		}
 
 		// Write to temp entities directory
+		if vem.rolePrefix != "" {
+			content = []byte(strings.ReplaceAll(string(content), "ptah_fixture_", vem.rolePrefix))
+		}
 		destPath := path.Join(vem.entitiesDir, entry.Name())
 		if err := os.WriteFile(destPath, content, 0644); err != nil { // #nosec G306 -- 0644 is fine
 			return fmt.Errorf("failed to write entity file %s: %w", destPath, err)

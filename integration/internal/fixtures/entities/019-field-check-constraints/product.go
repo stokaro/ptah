@@ -2,13 +2,8 @@ package entities
 
 import "time"
 
-// 019-field-check-constraints exercises PR #123 / issue #112 on the natural
-// fixture-driven migration path: a Product table with three field-level CHECK
-// constraints. The framework migrates here from 000-initial — its Product
-// table has `price` already, so the existing-column CHECK is synthesized into
-// ALTER TABLE ADD CONSTRAINT, while the brand-new `stock` and `status`
-// columns ship their CHECKs inline via ALTER TABLE ADD COLUMN.
-
+// The status CHECK allows draft. Fixture 020 tightens the same named CHECK.
+//
 //ptah:schema:table name="products"
 //ptah:schema:index table="products" name="idx_products_name" columns="name"
 type Product struct {
@@ -28,8 +23,6 @@ type Product struct {
 	//ptah:schema:field name="stock" type="INTEGER" not_null="true" default_expr="0" check="stock >= 0"
 	Stock int
 
-	// New column with an explicit `check_name=` so we can exercise the
-	// "trust the name" matching during a later rename (in 020).
 	//ptah:schema:field name="status" type="VARCHAR(32)" not_null="true" default="active" check="status IN ('active','draft','archived')" check_name="products_status_valid"
 	Status string
 

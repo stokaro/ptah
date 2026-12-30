@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"ptah.run/core/schemamodel"
 	"strings"
 
 	"ptah.run/core/difftypes"
@@ -618,6 +619,10 @@ func validateSchemaConsistency(ctx context.Context, conn *dbschema.DatabaseConne
 	}
 
 	// Read actual database schema
+	return compareLiveSchema(ctx, conn, vem, versionDir, expectedSchema)
+}
+
+func compareLiveSchema(ctx context.Context, conn *dbschema.DatabaseConnection, vem *VersionedEntityManager, versionDir string, expectedSchema *schemamodel.Database) error {
 	actualSchema, err := conn.Reader().ReadSchemaContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to read database schema: %w", err)

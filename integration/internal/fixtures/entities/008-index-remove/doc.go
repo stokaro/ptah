@@ -1,3 +1,3 @@
-// Package entities is integration fixture 008-index-remove: removes the index
-// introduced in 007-index-add.
+// Package entities removes idx_users_email from the initial schema.
+// Both indexes added by 007 remain.
 package entities

@@ -16,11 +16,6 @@ import (
 //   - set_tenant_context: body switches from set_config(..., false) to
 //     set_config(..., true), and SECURITY DEFINER is dropped (back to INVOKER).
 //   - get_current_tenant_id: volatility tightens from STABLE to IMMUTABLE.
-//
-// Before PR #129 the diff comparator already populated diff.FunctionsModified
-// for these changes, but the postgres planner had no handler for that field —
-// the rewrites silently never reached the database. This scenario is what the
-// natural-migration fixture suite was missing to catch that class of bug.
 func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
 	if conn.Info().Dialect != "postgres" {
 		return recorder.RecordStep("Skip Non-PostgreSQL", "Function attribute modification reads pg_proc; PostgreSQL-only", func() error {
@@ -101,30 +96,9 @@ func testDynamicFunctionAttributeModification(ctx context.Context, conn *dbschem
 	})
 }
 
-// testDynamicFieldCheckConstraintEvolution exercises the field-level CHECK
-// constraint lifecycle (PR #123 / issue #112) through the natural fixture
-// migration path:
-//
-//  1. Migrate to 000-initial (baseline, no field-level CHECKs).
-//  2. Migrate to 019-field-check-constraints: introduces three CHECKs —
-//     `products_price_check` (auto-named, on an existing column),
-//     `products_stock_check` (inline on a new column), and
-//     `products_status_valid` (explicit check_name= on a new column).
-//  3. Migrate to 020-field-check-constraints-modified:
-//     - price gets an explicit check_name → constraint is renamed
-//     (drop old auto-name + add new name).
-//     - stock loses its CHECK annotation → ConstraintsRemoved.
-//     - status keeps the same check_name and tightens the IN list; the
-//     "trust the name" contract from #112 means the diff does NOT regen
-//     this constraint — same-name CHECK is treated as unchanged.
-//  4. Re-diff to confirm idempotency.
-//
-// The synthesized CHECK drop here is exactly the path that was a silent no-op
-// in master before PR #129's planner fix. With the DO-block drop in place,
-// this test verifies the natural-migration flow round-trips correctly.
+// testDynamicFieldCheckConstraintEvolution checks that PostgreSQL applies
+// additions, renames, removals and a changed expression under the same name.
 func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {
-	// Reads pg_constraint directly, so explicitly hard-skip on non-PostgreSQL.
-	// (See the matching comment on testDynamicFunctionAttributeModification.)
 	if conn.Info().Dialect != "postgres" {
 		return recorder.RecordStep("Skip Non-PostgreSQL", "Field-level CHECK lifecycle reads pg_constraint; PostgreSQL-only", func() error {
 			return nil
@@ -159,7 +133,7 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 				return fmt.Errorf("expected CHECK constraint %q on products; got: %v", want, names)
 			}
 		}
-		return nil
+		return checkProductsStatus(ctx, conn, true)
 	}); err != nil {
 		return err
 	}
@@ -178,12 +152,12 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 	}
 
 	if err := recorder.RecordStep("Rename + Drop + Same-name CHECKs", "Migrate to 020-field-check-constraints-modified", func() error {
-		return vem.MigrateToVersion(ctx, conn, "020-field-check-constraints-modified", "Rename one CHECK, drop one, leave same-name unchanged")
+		return vem.MigrateToVersion(ctx, conn, "020-field-check-constraints-modified", "Rename one CHECK, drop one, replace a same-name expression")
 	}); err != nil {
 		return err
 	}
 
-	if err := recorder.RecordStep("Verify Modify Lifecycle", "Old auto-name gone, new name present, dropped constraint absent, same-name untouched", func() error {
+	if err := recorder.RecordStep("Verify Modify Lifecycle", "Old auto-name gone, new name present, dropped constraint absent, draft status refused", func() error {
 		names, err := readUserCheckConstraints(ctx, conn, "products")
 		if err != nil {
 			return err
@@ -198,9 +172,9 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 			return fmt.Errorf("products_stock_check should have been dropped; got: %v", names)
 		}
 		if !names["products_status_valid"] {
-			return fmt.Errorf("products_status_valid should still exist (same-name CHECK is treated as unchanged); got: %v", names)
+			return fmt.Errorf("products_status_valid should still exist; got: %v", names)
 		}
-		return nil
+		return checkProductsStatus(ctx, conn, false)
 	}); err != nil {
 		return err
 	}
@@ -253,8 +227,8 @@ func readFunctionAttributes(ctx context.Context, conn *dbschema.DatabaseConnecti
 // on a table. Synthetic `<col>_not_null` constraints created by PG18 to back
 // NOT NULL declarations are filtered out — they are owned by the column, not
 // by the user's annotation, and the diff layer already ignores them.
-func readUserCheckConstraints(_ctx context.Context, conn *dbschema.DatabaseConnection, table string) (map[string]bool, error) {
-	rows, err := conn.Query(`
+func readUserCheckConstraints(ctx context.Context, conn *dbschema.DatabaseConnection, table string) (map[string]bool, error) {
+	rows, err := conn.QueryContext(ctx, `
 		SELECT con.conname
 		FROM pg_constraint con
 		JOIN pg_class c ON c.oid = con.conrelid
@@ -300,4 +274,28 @@ func hasNonCommentStatement(statements []string) bool {
 		return true
 	}
 	return false
+}
+
+// PostgreSQL rewrites IN to ANY with casts. Check the allowed values
+// independently of that spelling and exercise the tightened constraint.
+func checkProductsStatus(ctx context.Context, conn *dbschema.DatabaseConnection, draftAllowed bool) error {
+	var def string
+	err := conn.QueryRowContext(ctx, "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='products'::regclass AND conname='products_status_valid'").Scan(&def)
+	if err != nil {
+		return fmt.Errorf("read products_status_valid: %w", err)
+	}
+	if !strings.Contains(def, "'active'") || !strings.Contains(def, "'archived'") || strings.Contains(def, "'draft'") != draftAllowed {
+		return fmt.Errorf("unexpected products_status_valid (draft allowed %t): %s", draftAllowed, def)
+	}
+	if draftAllowed {
+		return nil
+	}
+	_, err = conn.ExecContext(ctx, "INSERT INTO products (name, price, status) VALUES ('ptah_draft_probe',1,'draft')")
+	if err == nil {
+		return fmt.Errorf("products_status_valid accepted draft")
+	}
+	if !strings.Contains(err.Error(), "products_status_valid") || !strings.Contains(err.Error(), "23514") {
+		return fmt.Errorf("expected a products_status_valid CHECK violation: %w", err)
+	}
+	return nil
 }
