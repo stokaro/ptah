@@ -93,10 +93,10 @@ END $$`}))
 
 func TestProfile_PostgresAttributedWAL_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	url := dbtarget.URL(c, dbtarget.PostgreSQLProfileWAL)
+	postgresURL := dbtarget.URL(c, dbtarget.PostgreSQLProfileWAL)
 
 	profile := &dbtest.ProfileOptions{Require: []dbtest.ProfileMetric{dbtest.MetricWAL}}
-	report := runProfile(c, url, profile, profiledCase("generate WAL", dbtest.Step{
+	report := runProfile(c, postgresURL, profile, profiledCase("generate WAL", dbtest.Step{
 		Exec: "INSERT INTO t SELECT g, md5(g::text) FROM generate_series(20001, 21000) g",
 	}), profiledCase("read only", dbtest.Step{Exec: "SELECT count(*) FROM t"}))
 

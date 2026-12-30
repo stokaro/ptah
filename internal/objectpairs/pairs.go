@@ -31,9 +31,9 @@ func Match[P any](ctx context.Context, request schemaext.ObjectComparisonRequest
 	type entry struct {
 		pair             P
 		subject          objectidentity.ID
-		desired, current bool
+		desired, current schemaext.Knowledge
 	}
-	pairs := map[objectidentity.Key]*entry{}
+	pairs := make(map[objectidentity.Key]*entry)
 	for _, source := range []struct {
 		state     schemaext.ObjectState
 		direction schemaext.Representation
@@ -56,9 +56,9 @@ func Match[P any](ctx context.Context, request schemaext.ObjectComparisonRequest
 				return nil, err
 			}
 			if source.direction == schemaext.Desired {
-				found.desired = true
+				found.desired = schemaext.Knowledge{State: schemaext.Complete}
 			} else {
-				found.current = true
+				found.current = schemaext.Knowledge{State: schemaext.Complete}
 			}
 		}
 	}
@@ -78,7 +78,7 @@ func Match[P any](ctx context.Context, request schemaext.ObjectComparisonRequest
 type known map[objectidentity.Key]schemaext.Knowledge
 
 func subjects(c schemaext.Coverage, kind schemaext.Kind, names identifier.Semantics, resolve Resolve) known {
-	result := known{}
+	result := make(known)
 	for _, record := range c.SubjectRecords() {
 		if record.Kind == kind {
 			key := resolve(names, record.Subject).Key()
@@ -90,12 +90,12 @@ func subjects(c schemaext.Coverage, kind schemaext.Kind, names identifier.Semant
 	return result
 }
 
-func (records known) lookup(key objectidentity.Key, c schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID, present bool) schemaext.Knowledge {
+func (records known) lookup(key objectidentity.Key, c schemaext.Coverage, kind schemaext.Kind, ref objectidentity.ID, captured schemaext.Knowledge) schemaext.Knowledge {
 	if k, found := records[key]; found {
 		return k
 	}
-	if present {
-		return schemaext.Knowledge{State: schemaext.Complete}
+	if captured.State == schemaext.Complete {
+		return captured
 	}
 	return c.Lookup(kind, ref)
 }

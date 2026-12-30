@@ -31,7 +31,7 @@ func For(dialect string, procedure bool) Properties {
 	return Properties{
 		Settings:   quoted,
 		DataAccess: grammar == descriptor.RoutineCompoundStatement,
-		Volatility: !(quoted && procedure),
+		Volatility: !quoted || !procedure,
 	}
 }
 

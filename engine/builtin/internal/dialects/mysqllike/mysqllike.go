@@ -142,7 +142,7 @@ func (r *Renderer) columnDefaultSQL(column *ast.ColumnNode) (string, error) {
 	if strings.TrimSpace(value) == "" {
 		return "", nil
 	}
-	if !r.caps.Has(capability.ExpressionDefaults) && !mysqlBareDefault(column.Type, value, r.caps) && !(r.dialect == platform.MariaDB && literal) {
+	if !r.caps.Has(capability.ExpressionDefaults) && !mysqlBareDefault(column.Type, value, r.caps) && (r.dialect != platform.MariaDB || !literal) {
 		return "", fmt.Errorf("%w: column %q requires expression_defaults (MySQL 8.0.13 or MariaDB 10.2 and later)", ptaherr.ErrUnsupportedFeature, column.Name)
 	}
 	if r.dialect != platform.MySQL {

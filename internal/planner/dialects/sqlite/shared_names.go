@@ -48,7 +48,7 @@ func freeRebuildNames(diff *difftypes.SchemaDiff, r tableRebuilds) ([]ast.Node, 
 			}
 		}
 	}
-	wanted := map[string]bool{}
+	wanted := make(map[string]bool)
 	for _, add := range diff.TriggersAdded {
 		if r.contains(add.TableName) {
 			wanted[objectNameKey(add.TriggerName, add.TableName, r.semantics)] = true
@@ -68,7 +68,7 @@ func freeRebuildNames(diff *difftypes.SchemaDiff, r tableRebuilds) ([]ast.Node, 
 // Tables, views and indexes share SQLite's namespace, including objects a
 // selector keeps outside the diff and names still held until a later DROP.
 func rebuildNames(diff *difftypes.SchemaDiff, s identifier.Semantics) map[string]bool {
-	taken := map[string]bool{}
+	taken := make(map[string]bool)
 	reserve := func(name string) { taken[s.QualifiedTableIdentityKey(name)] = true }
 	for _, t := range diff.DeclaredTables {
 		reserve(t.QualifiedName())
