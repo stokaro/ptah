@@ -6,8 +6,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"ptah.run/internal/cli/internal/cmdflags"
-	"ptah.run/internal/envbinding"
 	"strings"
 	"time"
 
@@ -15,10 +13,12 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/serverversion"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/schemaviz"

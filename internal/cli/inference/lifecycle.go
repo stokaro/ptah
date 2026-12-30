@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"ptah.run/internal/envbinding"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,6 +20,7 @@ import (
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
+	"ptah.run/internal/envbinding"
 )
 
 // newPrepareCommand returns "ptah inference prepare".

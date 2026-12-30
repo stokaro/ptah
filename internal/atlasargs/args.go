@@ -548,7 +548,7 @@ func nativeEnvironmentPresent(flag Flag) bool {
 	if flag.EnvDisabled || flag.TargetEnvDisabled || flag.NativeName == "" || flag.NativeName == flag.Name {
 		return false
 	}
-	value, ok := os.LookupEnv(envbinding.Variable("PTAH", flag.NativeName, flag.Kind == BoolFlag))
+	value, ok := os.LookupEnv(flag.variable(flag.NativeName))
 	return ok && value != ""
 }
 
@@ -624,10 +624,10 @@ func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 // value of another kind is not refused here: it selects nothing the given flag
 // does not already decide.
 func checkGivenFlagEnv(flag Flag) error {
-	name := envbinding.Variable("PTAH", flag.Name, flag.Kind == BoolFlag)
+	name := flag.variable(flag.Name)
 	value, ok := os.LookupEnv(name)
 	if (!ok || value == "") && flag.NativeEnv && flag.NativeName != "" {
-		nativeName := envbinding.Variable("PTAH", flag.NativeName, flag.Kind == BoolFlag)
+		nativeName := flag.variable(flag.NativeName)
 		if native, present := os.LookupEnv(nativeName); present {
 			name, value, ok = nativeName, native, true
 		}
@@ -683,7 +683,7 @@ type flagVariable struct{ name, value string }
 // flag's own is absent; on one that declares none, it is read when the flag's
 // own is absent or empty.
 func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
-	found.name = envbinding.Variable("PTAH", flag.Name, flag.Kind == BoolFlag)
+	found.name = flag.variable(flag.Name)
 	found.value, ok = os.LookupEnv(found.name)
 	if ok {
 		if err := flag.EmptyEnv.Check(found.name, flag.Name, found.value); err != nil {
@@ -693,7 +693,7 @@ func lookupFlagEnv(flag Flag) (found flagVariable, ok bool, err error) {
 	if !flag.NativeEnv || flag.NativeName == "" || found.value != "" {
 		return found, ok, nil
 	}
-	nativeName := envbinding.Variable("PTAH", flag.NativeName, flag.Kind == BoolFlag)
+	nativeName := flag.variable(flag.NativeName)
 	native, present := os.LookupEnv(nativeName)
 	if !present {
 		return found, ok, nil
@@ -709,4 +709,11 @@ func mapFlagValue(flag Flag, value string) (string, error) {
 		return value, nil
 	}
 	return flag.MapValue(value)
+}
+
+func (flag Flag) variable(name string) string {
+	if flag.Kind == BoolFlag {
+		return envbinding.BoolName("PTAH", name)
+	}
+	return envbinding.Name("PTAH", name)
 }

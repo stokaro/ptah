@@ -3,7 +3,6 @@ package atlas
 import (
 	"fmt"
 	"io/fs"
-	"ptah.run/internal/envbinding"
 	"slices"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/migratevalidate"
+	"ptah.run/internal/envbinding"
 	"ptah.run/migration/importer"
 )
 

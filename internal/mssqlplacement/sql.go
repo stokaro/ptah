@@ -3,11 +3,12 @@ package mssqlplacement
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/tsqlddl"
-	"strings"
 )
 
 // SQL reads the data space the table or standalone index names. A key
