@@ -11,8 +11,8 @@ import (
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedstore"
 	"ptah.run/internal/embedverify"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
-	"ptah.run/provider-sdk/provider"
 )
 
 // verificationPage bounds the rows one page of the verification walk carries.
@@ -133,6 +133,7 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 	}
 	return func(yield func(embedverify.Pair, error) bool) {
 		token := ""
+		var progress providerpage.Progress
 		for {
 			page, err := b.session.Store.ReadEmbeddingVerification(ctx, &protocol.ReadEmbeddingVerificationRequest{
 				SessionId: b.session.ID, Spec: record, PageToken: token, MaxRows: verificationPage,
@@ -141,8 +142,8 @@ func (b *Backend) VerificationCorpus(ctx context.Context, spec embedgen.Spec) (e
 				yield(embedverify.Pair{}, fmt.Errorf("read generation %s for verification on %s: %w", spec.Identity().Short(), b.engineName(), err))
 				return
 			}
-			if !page.GetComplete() && (len(page.GetRows()) == 0 || page.GetNextPageToken() == token) {
-				yield(embedverify.Pair{}, fmt.Errorf("%w: unfinished verification page must contain rows and advance its token", provider.ErrProtocol))
+			if err := progress.Check("verification", page.GetComplete(), len(page.GetRows()), page.GetNextPageToken()); err != nil {
+				yield(embedverify.Pair{}, err)
 				return
 			}
 			for _, row := range page.GetRows() {

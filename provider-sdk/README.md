@@ -2179,7 +2179,8 @@ complete page with `exists=true` and no rows. A read that cannot finish is an
 error and no page. The SDK refuses a page of another table, more rows than the
 bound, an unset value, a value of the wrong kind, and a completion that
 disagrees with the next page token. Every unfinished page must return rows
-and a token different from the one in the request.
+and a fresh token. Ptah rejects a token that appeared on any earlier
+page of the same read.
 
 `RenderRowWrites` is offline. The host sends `RowWrite` operations with a mode
 (`INSERT`, `UPSERT`, `UPDATE_BY_KEY`, `DELETE_BY_KEY`), the table, the columns
@@ -2680,8 +2681,8 @@ has the shape a generation creates. `DropEmbeddingGeneration` checks ownership
 before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
-10,000 rows. An unfinished verification page must return rows and advance
-the token. A verification page keeps a key's rows together and never splits
+10,000 rows. An unfinished verification page must return rows and a token
+that no earlier page of the read returned. A verification page keeps a key's rows together and never splits
 them across pages. A host must check each key against the page size it
 will request before embedding. Ptah requests 1,000 rows and refuses a
 larger set during input preparation. The stored side carries the width of a vector, never the
