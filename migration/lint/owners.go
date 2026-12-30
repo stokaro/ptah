@@ -116,7 +116,8 @@ func (a ownerAnswer) bind(rules []Rule, dialect string) []Rule {
 			case "locking/add-fulltext-index", "locking/add-spatial-index", "locking/create-index", "locking/add-foreign-key",
 				"locking/add-check", "locking/add-unique-constraint", "locking/add-primary-key", "locking/add-primary-key-on-nullable",
 				"locking/set-not-null", "locking/create-trigger", "rewrite/add-stored-generated-column", "rewrite/add-identity-column",
-				"rewrite/volatile-default", "rewrite/set-persistence", "rewrite/add-primary-key", "rewrite/alter-column-type":
+				"rewrite/volatile-default", "rewrite/set-persistence", "rewrite/add-primary-key", "rewrite/alter-column-type",
+				"rewrite/mutate-column", "rewrite/materialize-parts":
 				return slices.DeleteFunc(findings, file.emptyTableHazard)
 			}
 			return findings

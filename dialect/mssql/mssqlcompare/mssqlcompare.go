@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -18,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/objectpairs"
 )
 
 // Service compares security policies by schema and name. Its zero value is
@@ -44,6 +44,7 @@ type Service struct{}
 // identity its source captured it with, which is what that source's coverage
 // is keyed by.
 type pair struct {
+	objectpairs.Evidence
 	desiredRef, currentRef objectidentity.ID
 	desired                *mssqlschema.DesiredSecurityPolicy
 	current                *mssqlschema.ObservedSecurityPolicy
@@ -126,20 +127,20 @@ type outcome struct {
 
 func comparePair(request schemaext.ObjectComparisonRequest, candidate pair, result *schemaext.ObjectComparisonResult) (outcome, error) {
 	subject := candidate.subject()
-	if candidate.desired != nil && limited(request.Desired.Coverage, candidate.desiredRef) {
-		knowledge := request.Desired.Coverage.Lookup(mssqlschema.SecurityPolicyKind, candidate.desiredRef)
+	if candidate.desired != nil && objectpairs.Unknown(candidate.DesiredKnowledge) {
+		knowledge := candidate.DesiredKnowledge
 		undecided(result, subject, "the desired source cannot describe the complete security policy: "+knowledge.Reason)
 		return outcome{remains: candidate.desired}, nil
 	}
-	currentKnowledge := request.Current.Coverage.Lookup(mssqlschema.SecurityPolicyKind, rekey(request.Identifiers, subject))
-	if candidate.current != nil && limited(request.Current.Coverage, candidate.currentRef) || candidate.current == nil && unknown(currentKnowledge) {
+	currentKnowledge := candidate.CurrentKnowledge
+	if objectpairs.Unknown(currentKnowledge) {
 		if candidate.desired != nil {
 			undecided(result, subject, "the current security policy or its absence was not established: "+currentKnowledge.Reason)
 			return outcome{remains: candidate.desired}, nil
 		}
 		return outcome{remains: observedAsDeclared(candidate.current)}, nil
 	}
-	desiredKnowledge := request.Desired.Coverage.Lookup(mssqlschema.SecurityPolicyKind, subject)
+	desiredKnowledge := candidate.DesiredKnowledge
 	switch {
 	case candidate.desired == nil && unknown(desiredKnowledge):
 		// A description that could not express a security policy has not asked
@@ -212,40 +213,19 @@ func refuseSharedTables(policies []kept) error {
 }
 
 func pairPolicies(ctx context.Context, request schemaext.ObjectComparisonRequest) ([]pair, error) {
-	pairs := make(map[objectidentity.Key]*pair)
-	for _, source := range []struct {
-		state     schemaext.ObjectState
-		direction schemaext.Representation
-	}{{request.Desired, schemaext.Desired}, {request.Current, schemaext.Observed}} {
-		objects, err := source.state.Objects.All()
-		if err != nil {
-			return nil, err
-		}
-		for _, object := range objects {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+	return objectpairs.Match(ctx, request, mssqlschema.SecurityPolicyKind, rekey,
+		func(pair *pair, object schemaext.Object, direction schemaext.Representation) error {
 			if err := mssqlschema.ValidateSecurityPolicyRef(object.Ref); err != nil {
-				return nil, err
+				return err
 			}
-			key := rekey(request.Identifiers, object.Ref).Key()
-			found := pairs[key]
-			if found == nil {
-				found = &pair{}
-				pairs[key] = found
+
+			if err := capture(pair, object, direction); err != nil {
+				return err
 			}
-			if err := capture(found, object, source.direction); err != nil {
-				return nil, err
-			}
-			found.desired = found.desired.ResolvedIn(request.Identifiers.DefaultSchema)
-		}
-	}
-	result := make([]pair, 0, len(pairs))
-	for _, found := range pairs {
-		result = append(result, *found)
-	}
-	slices.SortFunc(result, func(a, b pair) int { return schemaext.CompareRefs(a.subject(), b.subject()) })
-	return result, nil
+			pair.desired = pair.desired.ResolvedIn(request.Identifiers.DefaultSchema)
+			return nil
+		}, func(p *pair) *objectpairs.Evidence { return &p.Evidence },
+	)
 }
 
 func capture(found *pair, object schemaext.Object, direction schemaext.Representation) error {
@@ -288,28 +268,10 @@ func name(ref objectidentity.ID) string {
 // policies it adopted, so a later stage knows they are known rather than
 // declared.
 func desiredCoverage(request schemaext.ObjectComparisonRequest, adopted []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
-	kinds := request.Desired.Coverage.KindRecords()
-	if len(kinds) == 0 {
-		enrolled, err := mssqlschema.Coverage(schemaext.Desired,
+	return objectpairs.Adopt(request.Desired.Coverage, mssqlschema.SecurityPolicyKind, adopted, func() (schemaext.Coverage, error) {
+		return mssqlschema.Coverage(schemaext.Desired,
 			schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the desired source did not describe security policies"}, nil)
-		if err != nil {
-			return schemaext.Coverage{}, err
-		}
-		kinds = enrolled.KindRecords()
-	}
-	records := make(map[objectidentity.Key]schemaext.SubjectCoverage)
-	for _, record := range request.Desired.Coverage.SubjectRecords() {
-		records[record.Subject.Key()] = record
-	}
-	for _, record := range adopted {
-		records[record.Subject.Key()] = record
-	}
-	return schemaext.NewCoverage(schemaext.Desired, kinds, slices.Collect(maps.Values(records)))
-}
-
-func limited(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	knowledge, found := coverage.SubjectKnowledge(mssqlschema.SecurityPolicyKind, ref)
-	return found && unknown(knowledge)
+	})
 }
 
 func unknown(knowledge schemaext.Knowledge) bool {

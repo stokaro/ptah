@@ -227,21 +227,12 @@ func typedModifications(stmt *Statement) []typedModification {
 	var changes []typedModification
 	for _, i := range lintkit.ClauseStarts(w) {
 		end := lintkit.ClauseEnd(w, i)
-		if !lintkit.HasWordPrefix(w[i:end], "MODIFY", "COLUMN") {
+		offset, ok := lintkit.ColumnTypeModification(w[i:end])
+		if !ok {
 			continue
 		}
-		name := lintkit.SkipIfExists(w, i+2)
-		if name+1 >= end || !lintkit.IdentLike(w[name]) {
-			continue
-		}
+		name := i + offset
 		target := w[name+1 : end]
-		switch target[0] {
-		case "REMOVE", "COMMENT", "CODEC", "TTL", "DEFAULT", "ALIAS", "MATERIALIZED", "RESET", "MODIFY", "SET", "SETTINGS", "FIRST", "AFTER":
-			continue
-		}
-		if !lintkit.IdentLike(target[0]) {
-			continue
-		}
 		changes = append(changes, typedModification{
 			column:   lintkit.SourceWordAt(w, stmt.sourceWords, name),
 			nullable: lintkit.HasWordPrefix(target, "NULLABLE", "(") || lintkit.HasWordPrefix(target, "LOWCARDINALITY", "(", "NULLABLE", "("),

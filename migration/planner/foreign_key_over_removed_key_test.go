@@ -183,3 +183,37 @@ func TestForeignKeyOverRemovedKey_AnotherEngineKeepsItsPlan(t *testing.T) {
 	c.Assert(got, qt.Not(qt.Contains), dropChildFK)
 	c.Assert(got, qt.Not(qt.Contains), addFKOnID)
 }
+
+func TestReplacedKeyUnderAForeignKeySpelledInAnotherCase(t *testing.T) {
+	schema := func(key, referenced string) *schemamodel.Database {
+		database := &schemamodel.Database{
+			Tables: []schemamodel.Table{{StructName: "P", Name: "p"}, {StructName: "C", Name: "c"}},
+			Fields: []schemamodel.Field{
+				{StructName: "P", Name: "a", Type: "INT"},
+				{StructName: "C", Name: "a", Type: "INT"},
+			},
+			Constraints: []schemamodel.Constraint{
+				{StructName: "P", Table: "p", Name: key, Type: "UNIQUE", Columns: []string{"a"}},
+				{
+					StructName: "C", Table: "c", Name: "fk", Type: "FOREIGN KEY",
+					Columns: []string{"a"}, ForeignTable: "p", ForeignColumns: []string{referenced},
+				},
+			},
+		}
+		schemamodel.Finalize(database)
+		return database
+	}
+	for _, dialect := range []string{platform.SQLServer, platform.Oracle} {
+		for _, referenced := range []string{"a", "A"} {
+			t.Run(dialect+"/"+referenced, func(t *testing.T) {
+				c := qt.New(t)
+				diff := must.Must(schemadiff.CompareSchemas(t.Context(),
+					schema("uk2", referenced), schema("uk1", referenced), dialect, must.Must(builtin.New())))
+				c.Assert(diff.ConstraintsRemoved, qt.HasLen, 2)
+				plan, err := planner.GenerateSchemaDiffSQL(t.Context(), must.Must(builtin.New()), diff, dialect)
+				c.Assert(err, qt.IsNil)
+				c.Assert(plan, qt.Matches, `(?si).*DROP CONSTRAINT[^;]*fk.*DROP CONSTRAINT[^;]*uk1.*ADD CONSTRAINT[^;]*uk2.*ADD CONSTRAINT[^;]*fk.*`)
+			})
+		}
+	}
+}

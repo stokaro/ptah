@@ -557,7 +557,7 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// The 8.0 patch ladder, one row per step. Each threshold is the one the
 		// hand-rolled gate it replaced carried: VIEW_TABLE_USAGE at 8.0.13 and
 		// SHOW_ROUTINE at 8.0.20 (stokaro/ptah#916 item 3).
-		{"mysql 8.0 below the catalog step", "mysql", "8.0.12", capability.MySQLLegacy(), false, false, "26.10"},
+		{"mysql 8.0 below the catalog step", "mysql", "8.0.12", capability.MySQL80(), false, false, "26.10"},
 		{"mysql 8.0 at the catalog step", "mysql", "8.0.13", capability.MySQL8013(), false, false, "26.10"},
 		{"mysql 8.0 at the check step", "mysql", "8.0.16", capability.MySQL8016(), false, false, "26.10"},
 		{"mysql 8.0 at the drop-constraint step", "mysql", "8.0.19", capability.MySQL8019(), false, false, "26.10"},
@@ -578,8 +578,8 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 
 		// MariaDB scopes foreign key names to the table from 12.1.
 		{"mariadb undeclared legacy line", "mariadb", "10.1.48-MariaDB", capability.MariaDBLegacy(), false, false, "12.3"},
-		{"mariadb below the instant-position step", "mariadb", "10.3.39-MariaDB", capability.MariaDB102(), false, false, "12.3"},
-		{"mariadb at the instant-position step", "mariadb", "10.4.0-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
+		{"mariadb below the instant-position step", "mariadb", "10.3.39-MariaDB", capability.MariaDB103(), false, false, "12.3"},
+		{"mariadb at the instant-position step", "mariadb", "10.4.0-MariaDB", capability.MariaDB104(), false, false, "12.3"},
 		{"mariadb inside", "mariadb", "10.11.6-MariaDB", capability.MariaDB1011(), true, false, "12.3"},
 		{"mariadb measured 11.4 LTS line", "mariadb", "11.4.5-MariaDB", capability.MariaDB1011(), true, false, "12.3"},
 		{"mariadb gap inside major 11", "mariadb", "11.5.2-MariaDB", capability.MariaDB1011(), false, false, "12.3"},
@@ -686,7 +686,7 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		// (stokaro/ptah#916).
 		{"sqlite at the NOT NULL step", "sqlite", "3.53.0", capability.SQLite3(), true, false, ""},
 		{"sqlite below the NOT NULL step", "sqlite", "3.52.9", capability.SQLite352(), true, false, ""},
-		{"sqlite at the table rename step", "sqlite", "3.26.0", capability.SQLite352(), true, false, ""},
+		{"sqlite at the table rename step", "sqlite", "3.26.0", capability.SQLite326(), true, false, ""},
 		{"sqlite at the column rename step", "sqlite", "3.25.0", capability.SQLite325(), true, false, ""},
 		{"sqlite below the rename step", "sqlite", "3.24.0", capability.SQLite324(), true, false, ""},
 		// SQL Server has a ladder of one arm: the three declared lines answered
@@ -1442,4 +1442,30 @@ func TestResolveServerVersionPostgresFamilyPresetsAreNotOnePreset(t *testing.T) 
 
 	c.Assert(capability.YugabyteDB25(), qt.Not(qt.DeepEquals), capability.Postgres16())
 	c.Assert(capability.CockroachDB25(), qt.Not(qt.DeepEquals), capability.Postgres16())
+}
+
+func TestDDLFeatureBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		dialect, below, first string
+		key                   capability.Capability
+	}{
+		{"mysql", "5.7.44", "8.0.0", capability.RoleManagement},
+		{"mysql", "5.7.44", "8.0.0", capability.RoleMembership},
+		{"mysql", "5.7.44", "8.0.0", capability.RoleMembershipAdmin},
+		{"mysql", "5.7.44", "8.0.0", capability.RenameColumnClause},
+		{"mysql", "8.0.12", "8.0.13", capability.ExpressionDefaults},
+		{"mariadb", "10.1.48", "10.2.1", capability.ExpressionDefaults},
+		{"mariadb", "10.2.44", "10.3.0", capability.Sequences},
+		{"mariadb", "10.5.1", "10.5.2", capability.RenameColumnClause},
+		{"mariadb", "10.5.29", "10.6.0", capability.InvisibleIndexes},
+		{"sqlite", "3.30.1", "3.31.0", capability.GeneratedColumns},
+		{"sqlite", "3.30.1", "3.31.0", capability.VirtualGeneratedColumns},
+		{"sqlite", "3.34.1", "3.35.0", capability.ReturningClause},
+	} {
+		t.Run(test.dialect+"/"+string(test.key), func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(capability.ResolveServerVersion(test.dialect, test.below).Capabilities.Has(test.key), qt.IsFalse)
+			c.Assert(capability.ResolveServerVersion(test.dialect, test.first).Capabilities.Has(test.key), qt.IsTrue)
+		})
+	}
 }

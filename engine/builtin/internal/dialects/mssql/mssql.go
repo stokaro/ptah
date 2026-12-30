@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
@@ -259,7 +260,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	}
 	r.w.Write(clause)
 	// The author's own raw tail closes the statement (stokaro/ptah#2590).
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(&r.w, node)
 	r.w.WriteLine(";")
 	return r.writeCreatedComments(node)
 }
@@ -291,18 +292,6 @@ func (r *Renderer) writeCreatedComments(node *ast.CreateTableNode) error {
 		}
 	}
 	return nil
-}
-
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		r.w.Write(" " + custom)
-	}
 }
 
 func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
@@ -534,7 +523,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	r.sink.RecordLostComment(renderdiag.IndexKind, node.Name, node.Comment)
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
-	r.recordLostOperatorClasses(node)
+	ddlparts.LostOperatorClasses(r.sink, node)
 	// Storage parameters are a PostgreSQL clause; this target has none.
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
 	// There is no clause here to name an access method, so a declared one
@@ -639,12 +628,7 @@ func (r *Renderer) renderAlterType(node *ast.AlterTypeNode) error {
 // renderComment writes a comment node -- a planner's note or warning -- as a
 // plain line comment. An empty comment is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(&r.w, node)
 }
 
 func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
@@ -984,16 +968,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 }
 
 func (r *Renderer) renderDropView(node *ast.DropViewNode) error {
-	if node.Comment != "" {
-		r.w.WriteLinef("-- %s", node.Comment)
-	}
-	parts := []string{"DROP VIEW"}
-	if node.IfExists {
-		parts = append(parts, "IF EXISTS")
-	}
-	parts = append(parts, escapeQualifiedIdentifier(node.Name))
-	r.w.WriteLinef("%s;", strings.Join(parts, " "))
-	return nil
+	return ddlparts.DropView(&r.w, node, escapeQualifiedIdentifier)
 }
 
 // renderCreateMaterializedView refuses: SQL Server has no materialized view
@@ -1046,7 +1021,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 		triggerIdentifier(node.Name, node.Table),
 		escapeQualifiedIdentifier(node.Table),
 		event,
-		terminateStatement(body),
+		ddlparts.Terminate(body),
 	)
 	return nil
 }
@@ -1862,48 +1837,15 @@ func renderConstraintColumns(constraint *ast.ConstraintNode) string {
 }
 
 func renderInlineForeignKey(ref *ast.ForeignKeyRef) string {
-	return "REFERENCES " + escapeQualifiedIdentifier(ref.Table) + " (" +
-		strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref)
+	return ddlparts.ForeignKey(ref.Name, nil, ref, escapeIdentifier, escapeQualifiedIdentifier, ddlparts.Actions(ref))
 }
 
 func renderNamedForeignKey(name string, columns []string, ref *ast.ForeignKeyRef) string {
-	prefix := ""
-	if name != "" {
-		prefix = "CONSTRAINT " + escapeIdentifier(name) + " "
-	}
-	return prefix + "FOREIGN KEY (" + strings.Join(escapeIdentifierList(columns), ", ") + ") REFERENCES " +
-		escapeQualifiedIdentifier(ref.Table) + " (" + strings.Join(escapeIdentifierList(ref.ReferencedColumns()), ", ") + ")" +
-		renderReferentialActions(ref)
-}
-
-func renderReferentialActions(ref *ast.ForeignKeyRef) string {
-	var parts []string
-	if ref.OnDelete != "" {
-		parts = append(parts, "ON DELETE "+ref.OnDelete)
-	}
-	if ref.OnUpdate != "" {
-		parts = append(parts, "ON UPDATE "+ref.OnUpdate)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " " + strings.Join(parts, " ")
+	return ddlparts.ForeignKey(name, columns, ref, escapeIdentifier, escapeQualifiedIdentifier, ddlparts.Actions(ref))
 }
 
 func renderIndexParts(parts []ast.IndexPart) []string {
-	rendered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		spec := escapeIdentifier(part.Name)
-		if part.Expr != "" {
-			spec = part.Expr
-		}
-		if part.Desc {
-			spec += " DESC"
-		}
-		rendered = append(rendered, spec)
-	}
-	return rendered
+	return ddlparts.IndexParts(parts, escapeIdentifier, nil)
 }
 
 // renderTriggerEvent builds the timing/event clause of a T-SQL trigger.
@@ -1945,17 +1887,6 @@ func renderTriggerEvent(node *ast.CreateTriggerNode) (string, error) {
 		keywords[i] = event.Keyword
 	}
 	return timing + " " + strings.Join(keywords, ", "), nil
-}
-
-// terminateStatement returns body with exactly one trailing semicolon. A body
-// annotation is naturally spelled as a complete SQL statement ending in ";",
-// and appending another one unconditionally produced ";;".
-func terminateStatement(body string) string {
-	trimmed := strings.TrimSpace(body)
-	if strings.HasSuffix(trimmed, ";") {
-		return trimmed
-	}
-	return trimmed + ";"
 }
 
 // escapeIdentifier brackets one stored name. A bracket or quote character the
@@ -2148,35 +2079,6 @@ func commentTarget(table string) (schemaName, tableName string, bare bool) {
 		return "", last, true
 	}
 	return sequenceSchemaOrDefault(unquoteIdentifier(parts[len(parts)-2])), last, false
-}
-
-// recordLostOperatorClasses names every operator class the index declares.
-//
-// A class is declared per index or per part, and the distinct values are
-// recorded once each: two columns sharing a class lost one thing, not two.
-func (r *Renderer) recordLostOperatorClasses(node *ast.IndexNode) {
-	seen := make(map[string]struct{})
-	for _, class := range append([]string{node.Operator}, partOperatorClasses(node)...) {
-		if class == "" {
-			continue
-		}
-		if _, repeated := seen[class]; repeated {
-			continue
-		}
-		seen[class] = struct{}{}
-		r.sink.RecordLostProperty(
-			renderdiag.IndexKind, node.Name, renderdiag.OperatorClassProperty, class)
-	}
-}
-
-// partOperatorClasses returns the class each declared part carries.
-func partOperatorClasses(node *ast.IndexNode) []string {
-	parts := node.EffectiveParts()
-	classes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		classes = append(classes, part.Operator)
-	}
-	return classes
 }
 
 // renderObjectComment sets a schema's comment, as one of the three stored

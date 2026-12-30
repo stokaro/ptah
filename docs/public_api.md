@@ -92,6 +92,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`
 - `ptah.run/dialect/clickhouse/chdiff`
+- `ptah.run/dialect/clickhouse/chlint`
 - `ptah.run/dialect/clickhouse/chplan`
 - `ptah.run/dialect/clickhouse/chprepare`
 - `ptah.run/dialect/clickhouse/chprobe`
@@ -775,6 +776,10 @@ runtime registers it on the sqlserver target.
 publishes the PG and TX families and the online rules online/unproven and online/lock-held-across-scan as data,
 and `Service` checks them, rules that read the starting schema state included.
 The bundled runtime registers both on the postgres target.
+
+`dialect/clickhouse/chlint` publishes the ClickHouse migration rules.
+Its service checks table swaps, column mutations and materialization over
+existing parts.
 
 `dialect/mysql/mysqllint` is the MySQL owner's lint rules for MySQL and
 MariaDB: `Rules` publishes the MY family and the online rule online/unproven as data, and

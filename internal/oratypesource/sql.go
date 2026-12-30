@@ -13,6 +13,7 @@ import (
 	"ptah.run/feature/oratype"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
 )
 
 // The SQL patterns, each consulted on an Oracle document alone.
@@ -132,20 +133,19 @@ func (t *tokens) punctuation(text string) error {
 	return nil
 }
 
-// name reads one name part: an identifier as written, which Oracle folds
-// when it resolves it, or a double-quoted one without its quotes.
+// name keeps quotes where removing them would change the stored name.
 func (t *tokens) name(label string) (string, error) {
 	token := t.current()
 	switch {
 	case token.Type == lexer.TokenIdentifier:
 		t.pos++
-		return token.Value, nil
+		return sqlident.UnquotedName(platform.Oracle, token.Value), nil
 	case token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`):
 		if len(token.Value) < 2 || !strings.HasSuffix(token.Value, `"`) {
 			return "", ptaherr.At(t.offset+token.Start, fmt.Errorf("expected a closed quoted %s", label))
 		}
 		t.pos++
-		return strings.ReplaceAll(token.Value[1:len(token.Value)-1], `""`, `"`), nil
+		return sqlident.CatalogName(platform.Oracle, sqlident.UnquoteDoubleQuoted(token.Value)), nil
 	default:
 		return "", ptaherr.At(t.offset+token.Start, fmt.Errorf("expected %s", label))
 	}

@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/oratype"
+	"ptah.run/internal/sqlident"
 )
 
 // compositeQuery reads the types this schema owns, one row per type, with the
@@ -95,7 +97,7 @@ func (r *Reader) readComposites(ctx context.Context, db *catalog.Database) error
 		if err := rows.Scan(&name, &typeCode, &methods, &supertype, &incomplete, &final, &instantiable); err != nil {
 			return err
 		}
-		ref := oratype.Ref(oratype.ObjectTypeKind, "", name)
+		ref := oratype.Ref(oratype.ObjectTypeKind, "", sqlident.CatalogName(platform.Oracle, name))
 		shape := typeShape{code: typeCode.String, methods: methods.Int64, supertype: supertype.String,
 			incomplete: incomplete.String, final: final.String, instantiable: instantiable.String, attributes: len(attributes[name])}
 		if reason := shape.undescribed(); reason != "" {
@@ -172,7 +174,7 @@ func (r *Reader) readCompositeAttributes(ctx context.Context) (map[string][]orat
 			spelled = r.objectTypeName(dataType, owner.String, mod.String)
 		}
 		attributes[typeName] = append(attributes[typeName], oratype.Attribute{
-			Name: attrName,
+			Name: sqlident.CatalogName(platform.Oracle, attrName),
 			// ALL_TYPE_ATTRS carries no vector description, so an attribute of that
 			// type reads as a bare VECTOR here.
 			Type: spelled,

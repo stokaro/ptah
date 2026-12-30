@@ -1668,6 +1668,10 @@ and that the run leaves out stops the drop at the server's error.
 
 ## Function changes
 
+PostgreSQL stores routine `settings`. It has no `data_access` clause,
+and a procedure cannot declare volatility. Ptah reports unsupported
+attributes as skipped. They do not cause repeated replacements.
+
 Ptah creates a function before routines that call it in their bodies or
 parameter defaults. It recognizes calls with quoted names and unqualified
 calls to a function declared with its schema. A name inside a string or

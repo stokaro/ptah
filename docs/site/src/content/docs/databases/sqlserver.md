@@ -103,6 +103,8 @@ The rest of the file resolves by the same rule, so one file never changes
   schema when its own name has none. Give every predicate table an explicit
   schema when one policy binds several tables. Go export keeps an explicit
   policy schema even when the policy's table has no schema.
+  If a read cannot describe a policy, Ptah resolves the policy name under
+  the target collation and login's default schema before planning a creation.
 - A key the server named is found by its table and the table it references,
   each named as the read names it. A key added back around a column change or
   by a rollback references the table as the read names it.
@@ -733,7 +735,8 @@ from the database. `--schemas dbo,app` reads both.
 
 A selection runs after the names are paired. `--schemas`, `--include` and
 `--exclude`, in both binaries (`--schema` in `ptah-compat`), select a schema
-by the spelling the database holds. Under a case-insensitive collation,
+by the spelling the database holds. An inline `REFERENCES` clause keeps its constraint name. Under a
+case-insensitive collation,
 `--schemas sales` selects the database's `Sales` and the file's `sales`, so
 the plan keeps both sides of the schema. Under a case-sensitive collation
 the two are two schemas.
@@ -1111,6 +1114,9 @@ the schema drops, or points at the new key, goes before the old key, because SQL
 Server refuses to drop a key that a foreign key references with error 3725. One the
 schema points at the new key comes back after the new key. The rollback runs the
 same steps the other way.
+
+Under a case-insensitive collation, `REFERENCES p (A)` and `REFERENCES
+p (a)` depend on the same key. This also applies when comparing schema files.
 
 A foreign key that the schema keeps unchanged over the old columns goes before the
 old key too, and comes back unchanged after the new keys, so the schema gives those

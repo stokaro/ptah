@@ -44,6 +44,12 @@ func TestPlannerRebuildRenamesBesideWhatNamesTheTable_HappyPath(t *testing.T) {
 		dependents func(*difftypes.SchemaDiff)
 	}{
 		{
+			name: "an output alias for a dropped column",
+			dependents: func(diff *difftypes.SchemaDiff) {
+				diff.DeclaredViewLikes.Views = []schemamodel.View{{Name: "names", Body: "SELECT email AS name FROM users"}}
+			},
+		},
+		{
 			name: "a declared view that selects from the table",
 			dependents: func(diff *difftypes.SchemaDiff) {
 				diff.DeclaredViewLikes.Views = []schemamodel.View{{Name: "emails", Body: "SELECT id, email FROM users"}}
@@ -138,7 +144,7 @@ func TestPlannerRebuildRenamesBesideWhatNamesTheTable_FailurePath(t *testing.T) 
 		{
 			name: "a declared view that selects the dropped column",
 			dependents: func(diff *difftypes.SchemaDiff) {
-				diff.DeclaredViewLikes.Views = []schemamodel.View{{Name: "names", Body: "SELECT id, name FROM users"}}
+				diff.DeclaredViewLikes.Views = []schemamodel.View{{Name: "names", Body: "SELECT id, name AS first_name FROM users"}}
 			},
 			want: `sqlite: rebuilding table users would break view names: it reads column name, which the rebuilt table drops\. ` +
 				`Keep the column, or change the view first`,

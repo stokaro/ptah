@@ -4,9 +4,11 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/oracleroutine"
 	"ptah.run/internal/renderdiag"
+	"ptah.run/internal/routineproperties"
 )
 
 // Oracle hosts standalone functions and procedures, and the header it needs is
@@ -65,6 +67,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		r.sink.Record(renderdiag.Omission{Kind: "CREATE FUNCTION", Name: node.Name, Reason: renderdiag.ReasonUnsupported, Commented: true, Remedy: remedy})
 		return nil
 	}
+	routineproperties.Report(r.sink, platform.Oracle, node)
 	determinism, err := oracleroutine.DeterminismClause(node.Volatility)
 	if err != nil {
 		return unsupportedFeaturef("CREATE FUNCTION %s: %s", node.Name, err)

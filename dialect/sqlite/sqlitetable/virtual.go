@@ -32,10 +32,10 @@ type Virtual struct {
 // SameDeclaration reports whether two declarations create the same table.
 // The module is an identifier, which SQLite resolves without regard to ASCII
 // letter case, and only ASCII: SQLite folds no other letter. The arguments are
-// compared as written, because normalizing them would equate two different
+// trimmed at the edges. Normalizing the inner text would equate two different
 // tokenizer settings.
 func (v Virtual) SameDeclaration(other Virtual) bool {
-	return asciiLower(v.Module) == asciiLower(other.Module) && v.Arguments == other.Arguments
+	return asciiLower(v.Module) == asciiLower(other.Module) && strings.TrimSpace(v.Arguments) == strings.TrimSpace(other.Arguments)
 }
 
 // SQLiteVirtualDeclaration returns the module and its arguments. The SQLite

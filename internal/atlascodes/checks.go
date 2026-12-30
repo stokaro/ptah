@@ -384,6 +384,11 @@ var checks = []Check{
 	{Code: "CD102", Meaning: "a check constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-check"}, Status: StatusCovered, Community: CommunitySilent},
 	{Code: "CD103", Meaning: "a primary-key constraint was dropped", Pro: true, PtahRules: []string{"integrity/drop-primary-key"}, Status: StatusCovered, Community: CommunitySilent},
 
+	{Code: "CH301", Meaning: "a column type or nullability change rewrites existing parts", Pro: true, PtahRules: []string{"rewrite/mutate-column"}, Status: StatusCovered},
+	{Code: "CH302", Meaning: "rebuilding through EXCHANGE TABLES can lose concurrent writes", Pro: true, PtahRules: []string{"rewrite/exchange-tables"}, Status: StatusCovered},
+	{Code: "CH303", Meaning: "materializing an index or projection builds it over existing parts", Pro: true, PtahRules: []string{"rewrite/materialize-parts"}, Status: StatusCovered},
+	{Code: "PG115", Meaning: "a lock-safe materialized view swap runs outside a transaction", Pro: true, Status: StatusAbsent, Note: "Ptah does not recognize this swap as a unit"},
+	{Code: "TX102", Meaning: "a statement carries a file-level transaction directive", Pro: true, Status: StatusAbsent, Note: "Ptah does not lint placement of the atlas:txmode directive"},
 	{Code: "TX101", Meaning: "statements cannot run in a single transaction", Pro: true, PtahRules: []string{"transaction/mixed-statements"}, Status: StatusCovered},
 	{Code: "TX201", Meaning: "a nested transaction was detected", Pro: true, PtahRules: []string{"transaction/explicit-transaction"}, Status: StatusCovered,
 		Note: "reported on every engine the migrator applies, because the migrator refuses the file; a golang-migrate file on PostgreSQL, up or down, is read as the migrator runs its own transactions"},

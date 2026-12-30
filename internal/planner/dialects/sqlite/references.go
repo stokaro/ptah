@@ -162,12 +162,11 @@ func tokenAt(tokens []sqlToken, i int) sqlToken {
 	return tokens[i]
 }
 
-// columnReference reports whether the token at i names a column: an
-// identifier that is not a qualifier, a function, or the collation after
-// COLLATE.
+// columnReference reports whether the token at i names a column. A
+// qualifier, function, collation, alias or CAST type names another object.
 func columnReference(tokens []sqlToken, i int) bool {
 	token := tokens[i]
-	if !token.word || tokenAt(tokens, i+1).text == "." || tokenAt(tokens, i-1).is("COLLATE") {
+	if !token.word || tokenAt(tokens, i+1).text == "." || tokenAt(tokens, i-1).is("COLLATE") || tokenAt(tokens, i-1).is("AS") {
 		return false
 	}
 	return token.quoted || tokenAt(tokens, i+1).text != "("

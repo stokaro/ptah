@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/tableref"
 )
 
 // sqlVirtualTable names the owner's SQL pattern, which each claim carries
@@ -215,6 +216,9 @@ func (t *virtualTokens) declaration() (*sqlext.TableDeclaration, error) {
 	module, err := t.qualifiedIdentifier("virtual table module")
 	if err != nil {
 		return nil, err
+	}
+	if ref, ok := tableref.Parse(module); ok && ref.Schema == "" {
+		module = ref.Name
 	}
 	arguments, err := t.arguments()
 	if err != nil {

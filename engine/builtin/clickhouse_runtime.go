@@ -8,6 +8,7 @@ import (
 	"ptah.run/dialect/clickhouse/chcompare"
 	"ptah.run/dialect/clickhouse/chconvert"
 	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/dialect/clickhouse/chlint"
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chprepare"
 	"ptah.run/dialect/clickhouse/chprobe"
@@ -32,6 +33,7 @@ import (
 // this target. A selector names a row policy through its table, and one that
 // names every row policy keeps the read off the catalog that lists them.
 func registerClickHouseServices(provider *engine.Provider, name string) {
+	provider.Lint = append(provider.Lint, engine.Lint{Rules: chlint.Rules(), Service: chlint.Service{}})
 	provider.Annotations = append(provider.Annotations, chsource.Annotations())
 	provider.YAML = append(provider.YAML, chsource.YAML())
 	provider.HCL = append(provider.HCL, chsource.HCL())

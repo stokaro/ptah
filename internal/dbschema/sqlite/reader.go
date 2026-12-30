@@ -685,18 +685,13 @@ func (r *Reader) buildIndexesForTable(
 	ddl := tableDDLByName[tableName]
 	var indexes []catalog.Index
 	var constraints []catalog.Constraint
-	uniqueDefs := extractUniqueDefinitions(ddl)
-	uniqueDefsByColumns := uniqueDefinitionsByColumns(uniqueDefs)
-	uniqueOrdinal := 0
+	uniqueDefsByColumns := uniqueDefinitionsByColumns(extractUniqueDefinitions(ddl))
 	for _, entry := range entries {
 		definition := indexDDLByName[entry.name]
 		indexColumns := columnsByIndex[entry.name]
 		columns := indexColumns.names
 		if indexColumns.needsDDLParsing || len(columns) == 0 || slices.ContainsFunc(extractIndexColumns(definition), keyCollates) {
 			columns = extractIndexColumns(definition)
-		}
-		if entry.origin == "u" && len(columns) == 0 && uniqueOrdinal < len(uniqueDefs) {
-			columns = uniqueDefs[uniqueOrdinal].columns
 		}
 		index := catalog.Index{
 			Name:       entry.name,
@@ -713,7 +708,6 @@ func (r *Reader) buildIndexesForTable(
 		}
 		indexes = append(indexes, index)
 		if entry.origin == "u" {
-			uniqueOrdinal++
 			constraintName := entry.name
 			uniqueDef, declared := uniqueDefsByColumns[uniqueColumnsKey(columns)]
 			if uniqueDef.name != "" {
@@ -747,7 +741,7 @@ func uniqueDefinitionsByColumns(definitions []uniqueDefinition) map[string]uniqu
 // uniqueColumnsKey keys a UNIQUE by its columns, folded as SQLite compares
 // them: the DDL may write them in another case than the catalog reports.
 func uniqueColumnsKey(columns []string) string {
-	return identifier.ComparisonASCIIInsensitive.IdentityKey(strings.Join(columns, ","))
+	return identifier.ComparisonASCIIInsensitive.IdentityKey(strings.Join(columns, "\x00"))
 }
 
 type sqliteIndexColumns struct {

@@ -40,7 +40,7 @@ func pairGeneratedNameUniques(
 			if have.table != want.table ||
 				wanted.NotEnforced != held.NotEnforced ||
 				deferralChanged(wanted, held) ||
-				!sameColumns(wanted.Columns, held.ColumnNamesOrDefault(), semantics) {
+				!sameColumnNames(semantics, wanted.Columns, held.ColumnNamesOrDefault()) {
 				continue
 			}
 			dbConstraints[want] = held
@@ -49,18 +49,4 @@ func pairGeneratedNameUniques(
 			break
 		}
 	}
-}
-
-// sameColumns reports whether two column lists name the same columns in the
-// same order, by the target's identity rules.
-func sameColumns(declared, held []string, semantics identifier.Semantics) bool {
-	if len(declared) != len(held) {
-		return false
-	}
-	for i := range declared {
-		if semantics.ColumnIdentityKey(declared[i]) != semantics.ColumnIdentityKey(held[i]) {
-			return false
-		}
-	}
-	return true
 }

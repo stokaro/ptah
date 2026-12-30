@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // DesiredObjectType declares an object type: an ordered list of named, typed
@@ -133,7 +135,7 @@ func (v *DesiredObjectType) Observed() *ObservedObjectType {
 // TIMESTAMP(6) agree. A length in characters and one in bytes differ.
 func SameAttributes(declared, held []Attribute) bool {
 	return slices.EqualFunc(declared, held, func(a, b Attribute) bool {
-		return strings.EqualFold(a.Name, b.Name) && sameAttributeType(a.Type, b.Type)
+		return sqlident.StoredName(platform.Oracle, a.Name) == sqlident.StoredName(platform.Oracle, b.Name) && sameAttributeType(a.Type, b.Type)
 	})
 }
 
@@ -176,10 +178,11 @@ func validAttributes(attributes []Attribute) error {
 		if err := validTexts("object type", "attribute name", attribute.Name, "attribute type", attribute.Type); err != nil {
 			return err
 		}
-		if seen[attribute.Name] {
+		name := sqlident.StoredName(platform.Oracle, attribute.Name)
+		if seen[name] {
 			return fmt.Errorf("%w: object type attribute %q is declared twice", schemaext.ErrInvalidValue, attribute.Name)
 		}
-		seen[attribute.Name] = true
+		seen[name] = true
 	}
 	return nil
 }

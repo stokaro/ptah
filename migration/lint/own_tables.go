@@ -167,7 +167,7 @@ func (t *ownTables) read(file *File, index int) {
 	case "RENAME", "ALTER":
 		t.move(file, index)
 	case "EXCHANGE":
-		if a, b, ok := exchangedTables(w, stmt.sourceWords); ok {
+		if a, b, ok := lintkit.ExchangedTables(w, stmt.sourceWords); ok {
 			t.exchange(file, index, a, b)
 		}
 	default:

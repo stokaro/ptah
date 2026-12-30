@@ -3300,55 +3300,36 @@ func buildMySQL8016() Capabilities {
 	return MySQL8019().With(DropConstraintGeneric, false)
 }
 
-// MySQLLegacy is the preset for MySQL before 8.0.16: no generic
-// DROP CONSTRAINT, no DROP CHECK, and CHECK constraints are parsed but not
-// enforced.
+// MySQLLegacy is the preset for MySQL before 8.0. Role grants need
+// role discovery and management, both absent on these servers.
 func MySQLLegacy() Capabilities { return presetMySQLLegacy() }
 
 var presetMySQLLegacy = sync.OnceValue(buildMySQLLegacy)
 
 // buildMySQLLegacy builds the [MySQLLegacy] set; the preset builds it once and shares it.
 func buildMySQLLegacy() Capabilities {
-	return MySQL8016().
-		With(CheckConstraintsEnforced, false).
-		// [NOT] ENFORCED arrived with CHECK enforcement in 8.0.16. Unmeasured
-		// on this line and false on the conservative side: a render refuses a
-		// CHECK the server may not take, rather than write it.
-		With(NotEnforcedChecks, false).
-		With(DropCheckClause, false).
-		// information_schema.VIEW_TABLE_USAGE arrived in 8.0.13, which is
-		// inside this arm's range rather than above it -- hence [MySQL8013].
-		With(CatalogViewDependencies, false).
-		// MySQL 5.7 has no invisible index. MySQL 8.0 does, from its first
-		// GA release, and [MySQL8013] restores it for the arm above.
-		With(InvisibleIndexes, false).
-		// An expression default, `DEFAULT (expr)`, arrived in 8.0.13, and
-		// [MySQL8013] restores it for the arm above.
-		With(ExpressionDefaults, false).
-		// A WITH clause arrived in 8.0.1, inside this arm's range, and 5.7
-		// has none; [MySQL8013] restores it for the arm above.
-		With(CommonTableExpressions, false)
+	return MySQL80().With(DatabaseGrants, false).With(RoleMembershipAdmin, false).
+		With(RoleMembership, false).With(RoleManagement, false).With(RenameColumnClause, false).
+		With(InvisibleIndexes, false)
 }
 
-// MySQL8013 is the preset for MySQL 8.0.13 through 8.0.15: [MySQLLegacy] plus
-// information_schema.VIEW_TABLE_USAGE, which MySQL added in 8.0.13.
-//
-// It exists because that threshold falls INSIDE the legacy arm rather than at
-// its edge: 8.0.13 is below the 8.0.16 CHECK-enforcement step, so the catalog
-// arrives before the constraint behavior does and neither arm can carry both
-// (stokaro/ptah#916 item 3).
+// MySQL80 describes 8.0 before 8.0.13. These releases support roles and
+// RENAME COLUMN but lack expression defaults and VIEW_TABLE_USAGE.
+func MySQL80() Capabilities { return presetMySQL80() }
+
+var presetMySQL80 = sync.OnceValue(func() Capabilities {
+	return MySQL8013().With(CatalogViewDependencies, false).
+		With(ExpressionDefaults, false).With(CommonTableExpressions, false)
+})
+
+// MySQL8013 describes MySQL 8.0.13 through 8.0.15. CHECK enforcement and
+// DROP CHECK start at 8.0.16.
 func MySQL8013() Capabilities { return presetMySQL8013() }
 
-var presetMySQL8013 = sync.OnceValue(buildMySQL8013)
-
-// buildMySQL8013 builds the [MySQL8013] set; the preset builds it once and shares it.
-func buildMySQL8013() Capabilities {
-	return MySQLLegacy().
-		With(CatalogViewDependencies, true).
-		With(InvisibleIndexes, true).
-		With(ExpressionDefaults, true).
-		With(CommonTableExpressions, true)
-}
+var presetMySQL8013 = sync.OnceValue(func() Capabilities {
+	return MySQL8016().With(CheckConstraintsEnforced, false).
+		With(NotEnforcedChecks, false).With(DropCheckClause, false)
+})
 
 // MariaDB1011 is the preset for the current MariaDB LTS line (10.6+ /
 // 10.11 / 11.x share these): IF EXISTS guards are available on both
@@ -3610,9 +3591,7 @@ var presetMariaDBLegacy = sync.OnceValue(buildMariaDBLegacy)
 
 // buildMariaDBLegacy builds the [MariaDBLegacy] set; the preset builds it once and shares it.
 func buildMariaDBLegacy() Capabilities {
-	return MariaDB1011().
-		// IGNORED arrived in MariaDB 10.6.
-		With(InvisibleIndexes, false).
+	return MariaDB102().
 		With(DropConstraintGeneric, false).
 		With(DropConstraintIfExists, false).
 		With(DropIndexIfExists, false).
@@ -3621,23 +3600,36 @@ func buildMariaDBLegacy() Capabilities {
 		// A DEFAULT that is an expression arrived in MariaDB 10.2.1, the
 		// first release above this arm, and so did the WITH clause.
 		With(ExpressionDefaults, false).
-		With(CommonTableExpressions, false).
-		// A column placed before existing ones became instant in 10.4.
-		With(InstantAddColumnAnyPosition, false)
+		With(CommonTableExpressions, false)
 }
 
-// MariaDB102 is the preset for MariaDB 10.2 and 10.3: [MariaDB1011] without
-// a column added before existing ones as an instant change, which MariaDB
-// 10.3 refuses with ALGORITHM=INSTANT and 10.4 accepts
-// ([InstantAddColumnAnyPosition]).
+// MariaDB1052 supports RENAME COLUMN but lacks IGNORED indexes until 10.6.
+func MariaDB1052() Capabilities { return presetMariaDB1052() }
+
+var presetMariaDB1052 = sync.OnceValue(func() Capabilities {
+	return MariaDB1011().With(InvisibleIndexes, false)
+})
+
+// MariaDB104 describes 10.4 through 10.5.1, before RENAME COLUMN.
+func MariaDB104() Capabilities { return presetMariaDB104() }
+
+var presetMariaDB104 = sync.OnceValue(func() Capabilities {
+	return MariaDB1052().With(RenameColumnClause, false)
+})
+
+// MariaDB103 accepts sequences but refuses an instant column before existing ones.
+func MariaDB103() Capabilities { return presetMariaDB103() }
+
+var presetMariaDB103 = sync.OnceValue(func() Capabilities {
+	return MariaDB104().With(InstantAddColumnAnyPosition, false)
+})
+
+// MariaDB102 describes the release line before standalone sequences.
 func MariaDB102() Capabilities { return presetMariaDB102() }
 
-var presetMariaDB102 = sync.OnceValue(buildMariaDB102)
-
-// buildMariaDB102 builds the [MariaDB102] set; the preset builds it once and shares it.
-func buildMariaDB102() Capabilities {
-	return MariaDB1011().With(InstantAddColumnAnyPosition, false)
-}
+var presetMariaDB102 = sync.OnceValue(func() Capabilities {
+	return MariaDB103().With(Sequences, false)
+})
 
 // Postgres16 is the preset for PostgreSQL 16.
 //
@@ -4602,7 +4594,7 @@ func buildSQLite3() Capabilities {
 	})
 }
 
-// SQLite352 is the preset for SQLite 3.26 through 3.52: [SQLite3] without
+// SQLite352 is the preset for SQLite 3.35 through 3.52: [SQLite3] without
 // ALTER TABLE ... ALTER COLUMN ... SET NOT NULL and DROP NOT NULL, which
 // arrived in 3.53.0.
 func SQLite352() Capabilities { return presetSQLite352() }
@@ -4616,12 +4608,26 @@ func buildSQLite352() Capabilities {
 		With(AlterColumnDropNotNull, false)
 }
 
+// SQLite331 describes SQLite 3.31 through 3.34, before RETURNING.
+func SQLite331() Capabilities { return presetSQLite331() }
+
+var presetSQLite331 = sync.OnceValue(func() Capabilities {
+	return SQLite352().With(ReturningClause, false)
+})
+
+// SQLite326 describes SQLite 3.26 through 3.30, before generated columns.
+func SQLite326() Capabilities { return presetSQLite326() }
+
+var presetSQLite326 = sync.OnceValue(func() Capabilities {
+	return SQLite331().With(GeneratedColumns, false).With(VirtualGeneratedColumns, false)
+})
+
 // SQLite325 is the preset for SQLite 3.25, when renaming a table with
 // foreign-key enforcement off leaves incoming references to the original name.
 func SQLite325() Capabilities { return presetSQLite325() }
 
 var presetSQLite325 = sync.OnceValue(func() Capabilities {
-	return SQLite352().With(SQLiteRenameUpdatesForeignKeys, false)
+	return SQLite326().With(SQLiteRenameUpdatesForeignKeys, false)
 })
 
 // SQLite324 is the preset for SQLite below 3.25, which has no
@@ -4639,16 +4645,7 @@ var presetSQLite324 = sync.OnceValue(buildSQLite324)
 
 // buildSQLite324 builds the [SQLite324] set; the preset builds it once and shares it.
 func buildSQLite324() Capabilities {
-	return SQLite325().
-		With(RenameColumnClause, false).
-		// Generated columns arrived in 3.31, well above this arm's ceiling, so
-		// a target pinned here cannot parse the clause either. Measured on the
-		// linked engine for the upper arm: sqlite_version() 3.53.3 accepts
-		// `GENERATED ALWAYS AS (n + 1) STORED`.
-		With(GeneratedColumns, false).
-		With(VirtualGeneratedColumns, false).
-		// RETURNING arrived in 3.35.
-		With(ReturningClause, false)
+	return SQLite325().With(RenameColumnClause, false)
 }
 
 // SQLServer2022 is the preset for the portable SQL Server/Azure SQL DDL subset
@@ -5747,6 +5744,7 @@ type NamedPreset struct {
 func NamedPresets() []NamedPreset {
 	return []NamedPreset{
 		{"MySQLLegacy", MySQLLegacy()},
+		{"MySQL80", MySQL80()},
 		{"MySQL8013", MySQL8013()},
 		{"MySQL8016", MySQL8016()},
 		{"MySQL8019", MySQL8019()},
@@ -5756,6 +5754,9 @@ func NamedPresets() []NamedPreset {
 		{"MySQL84", MySQL84()},
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
+		{"MariaDB103", MariaDB103()},
+		{"MariaDB104", MariaDB104()},
+		{"MariaDB1052", MariaDB1052()},
 		{"MariaDB1011", MariaDB1011()},
 		{"MariaDB121", MariaDB121()},
 		{"Postgres12", Postgres12()},
@@ -5780,6 +5781,8 @@ func NamedPresets() []NamedPreset {
 		{"YugabyteDB25", YugabyteDB25()},
 		{"SQLite324", SQLite324()},
 		{"SQLite325", SQLite325()},
+		{"SQLite326", SQLite326()},
+		{"SQLite331", SQLite331()},
 		{"SQLite352", SQLite352()},
 		{"SQLite3", SQLite3()},
 		{"SQLServer2022", SQLServer2022()},

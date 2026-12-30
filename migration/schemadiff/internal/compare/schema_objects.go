@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinebody"
+	"ptah.run/internal/routineproperties"
 	"ptah.run/internal/routinesetting"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/tableref"
@@ -836,11 +837,14 @@ func functionDefinitions(
 	}
 
 	// Compare volatility (VOLATILE/STABLE/IMMUTABLE)
-	if genFunction.Volatility != dbFunction.Volatility {
+	properties := routineproperties.For(dialect, genFunction.IsProcedure())
+	if properties.Volatility && genFunction.Volatility != dbFunction.Volatility {
 		functionDiff.Changes["volatility"] = fmt.Sprintf("%s -> %s", dbFunction.Volatility, genFunction.Volatility)
 	}
 
-	compareMySQLRoutineState(functionDiff.Changes, genFunction, dbFunction, caps)
+	if properties.DataAccess {
+		compareMySQLRoutineState(functionDiff.Changes, genFunction, dbFunction, caps)
+	}
 
 	// Compare the routine's own configuration settings, each read down to what
 	// the server stores, so a declared `work_mem = '8MB'` equals the catalog's
@@ -850,7 +854,7 @@ func functionDefinitions(
 	// apply without anything reporting it (stokaro/ptah#2356).
 	genSettings := routinesetting.ComparableAll(genFunction.Settings)
 	dbSettings := routinesetting.ComparableAll(dbFunction.Settings)
-	if !slices.Equal(genSettings, dbSettings) {
+	if properties.Settings && !slices.Equal(genSettings, dbSettings) {
 		functionDiff.Changes["settings"] = fmt.Sprintf("%s -> %s",
 			strings.Join(dbSettings, ", "), strings.Join(genSettings, ", "))
 	}

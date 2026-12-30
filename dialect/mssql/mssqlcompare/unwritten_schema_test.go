@@ -107,3 +107,32 @@ func TestCompareObjects_ABarePolicyTheReadCouldNotSee(t *testing.T) {
 	c.Assert(result.Undecided, qt.HasLen, 1)
 	c.Assert(result.Undecided[0].Reason, qt.Contains, "its predicates are hidden")
 }
+
+func TestCompareObjects_UnreadPolicyInTheDefaultSchema(t *testing.T) {
+	for _, name := range []string{"p", "app.P"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			ref, declared, err := (mssqlpolicysource.Attributes{Name: name, Table: "t", Using: "rls.fn(n)"}).Policy()
+			c.Assert(err, qt.IsNil)
+			semantics := identifier.ForDialect(platform.SQLServer)
+			semantics.TableNames = identifier.ComparisonASCIIInsensitive
+			semantics.DefaultSchema = "app"
+			complete := schemaext.Knowledge{State: schemaext.Complete}
+			limited := schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: "unread predicate"}
+			result, err := mssqlcompare.Service{}.CompareObjects(c.Context(), schemaext.ObjectComparisonRequest{
+				Target: platform.SQLServer, Identifiers: semantics, Kinds: []schemaext.Kind{mssqlschema.SecurityPolicyKind},
+				Desired: schemaext.ObjectState{
+					Objects:  must.Must(schemaext.NewObjects(must.Must(mssqlschema.DesiredSecurityPolicyObject(ref, declared)))),
+					Coverage: must.Must(mssqlschema.Coverage(schemaext.Desired, complete, nil)),
+				},
+				Current: schemaext.ObjectState{Coverage: must.Must(mssqlschema.Coverage(schemaext.Observed, complete, []schemaext.SubjectCoverage{
+					{Kind: mssqlschema.SecurityPolicyKind, Subject: mssqlschema.SecurityPolicyRef("app", "p"), Knowledge: limited},
+				}))},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, 0)
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			c.Assert(result.Undecided[0].Reason, qt.Contains, limited.Reason)
+		})
+	}
+}

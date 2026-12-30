@@ -24,3 +24,28 @@ func TestRenderReportsUnsupportedRoutineLanguage(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderReportsUnsupportedRoutineProperties(t *testing.T) {
+	for _, test := range []struct {
+		target, kind, volatility, access, property string
+		settings                                   []string
+	}{
+		{"mysql", "function", "", "", "settings", []string{"search_path=public"}},
+		{"mariadb", "function", "", "", "settings", []string{"search_path=public"}},
+		{"oracle", "function", "", "", "settings", []string{"search_path=public"}},
+		{"sqlserver", "function", "", "", "settings", []string{"search_path=public"}},
+		{"postgres", "function", "IMMUTABLE", "NO SQL", "data_access", nil},
+		{"postgres", "procedure", "", "CONTAINS SQL", "data_access", nil},
+		{"postgres", "procedure", "STABLE", "", "volatility", nil},
+	} {
+		t.Run(test.target+"/"+test.property, func(t *testing.T) {
+			c := qt.New(t)
+			node := &ast.CreateFunctionNode{Name: "touch", Kind: test.kind, Returns: "int", Body: "BEGIN RETURN 1; END;", Volatility: test.volatility, DataAccess: test.access, Settings: test.settings}
+			_, omissions, err := builtin.RenderSQLReportingOmissions(test.target, capability.ForDialect(test.target), node)
+			c.Assert(err, qt.IsNil)
+			c.Assert(omissions, qt.HasLen, 1)
+			c.Assert(omissions[0].Name, qt.Equals, "touch")
+			c.Assert(omissions[0].Property, qt.Equals, test.property)
+		})
+	}
+}

@@ -176,8 +176,8 @@ type Service interface {
 	// represents a binary value.
 	HoldsBytes(databaseType string) bool
 	// RowValue converts a value the driver scanned into the value a row read
-	// returns.
-	RowValue(scanned any) (any, error)
+	// returns, before treating nonbinary byte slices as text.
+	RowValue(databaseType string, scanned any) (any, error)
 
 	// RunsOutsideTransaction reports a page query the engine refuses inside a
 	// transaction.
@@ -457,7 +457,7 @@ func (Base) HoldsBytes(databaseType string) bool {
 }
 
 // RowValue returns scanned unchanged.
-func (Base) RowValue(scanned any) (any, error) { return scanned, nil }
+func (Base) RowValue(_ string, scanned any) (any, error) { return scanned, nil }
 
 // Seeds returns nil: the engine's seed files run as split statements.
 func (Base) Seeds() dataext.Seeds { return nil }

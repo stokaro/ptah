@@ -967,3 +967,17 @@ func (s *ColumnConstraints) readFill(definition []string, i int) {
 func (s ColumnConstraints) RiskyUnique() bool {
 	return s.Unique && (s.DefaultValue || s.NullsNotDistinct)
 }
+
+// ExchangedTables reads ClickHouse's EXCHANGE TABLES a AND b, which swaps the
+// names of two tables in one step.
+func ExchangedTables(w, sourceWords []string) (a, b TableReference, ok bool) {
+	if !HasWordPrefix(w, "EXCHANGE", "TABLES") {
+		return a, b, false
+	}
+	first, next := TableRefAt(w, sourceWords, 2)
+	if first.Normalized == "" || next >= len(w) || w[next] != "AND" {
+		return a, b, false
+	}
+	second, _ := TableRefAt(w, sourceWords, next+1)
+	return first, second, second.Normalized != ""
+}

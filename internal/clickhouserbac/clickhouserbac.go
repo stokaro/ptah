@@ -55,6 +55,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/builtindialects"
 )
 
 // reservedRoleNames are principals ClickHouse ships or reserves. Declaring one
@@ -182,7 +183,7 @@ func grantProblems(roles []schemamodel.Role, grants []schemamodel.Grant, default
 		}
 		problems = append(problems, privilegeProblems(grant, scope)...)
 		for _, privilege := range grant.Privileges {
-			key := grant.Role + "\x00" + strings.ToUpper(privilege)
+			key := grant.Role + "\x00" + privilegeName(privilege)
 			scopes[key] = append(scopes[key], scope)
 		}
 	}
@@ -305,7 +306,7 @@ func privilegeProblems(grant schemamodel.Grant, scope Scope) []error {
 	}
 	var problems []error
 	for _, privilege := range grant.Privileges {
-		normalized := strings.ToUpper(strings.TrimSpace(privilege))
+		normalized := privilegeName(privilege)
 		if normalized == "NONE" {
 			problems = append(problems, fmt.Errorf(
 				"grant to role %q declares privilege %q: it names no privilege; omit the grant instead",
@@ -329,7 +330,7 @@ func privilegeProblems(grant schemamodel.Grant, scope Scope) []error {
 
 // absorptionProblems reports the declared pairs the server would collapse.
 //
-// The check is per (role, privilege) because absorption is per privilege: SELECT
+// The check includes a privilege and its parents for the same role. SELECT
 // on `db`.* and INSERT on `db`.`t` coexist happily, while SELECT on both does
 // not. Scopes are compared with [Scope.Contains], the same rule the server
 // applies, so the refusal covers database-over-table and an exact duplicate
@@ -339,6 +340,13 @@ func absorptionProblems(scopes map[string][]Scope) []error {
 	for _, key := range slices.Sorted(maps.Keys(scopes)) {
 		declared := scopes[key]
 		role, privilege, _ := strings.Cut(key, "\x00")
+		for group := builtindialects.ClickHousePrivilegeParent(privilege); group != ""; group = builtindialects.ClickHousePrivilegeParent(group) {
+			for _, wide := range scopes[role+"\x00"+group] {
+				if slices.ContainsFunc(declared, wide.Contains) {
+					return []error{fmt.Errorf("role %q declares %s under %s on %s: ClickHouse absorbs the member into the group", role, privilege, group, wide.Describe())}
+				}
+			}
+		}
 		for i := range declared {
 			for j := range declared {
 				if i == j {
@@ -355,4 +363,39 @@ func absorptionProblems(scopes map[string][]Scope) []error {
 		}
 	}
 	return problems
+}
+
+// ForComparison spells grants and revokes as ClickHouse records them. Keep
+// the source unchanged for its other dialects.
+func ForComparison(dialect string, desired *schemamodel.Database) *schemamodel.Database {
+	if platform.NormalizeDialect(dialect) != platform.ClickHouse || desired == nil {
+		return desired
+	}
+	result := *desired
+	result.Grants = canonicalGrants(desired.Grants)
+	result.RevokedGrants = canonicalGrants(desired.RevokedGrants)
+	return &result
+}
+
+func canonicalGrants(grants []schemamodel.Grant) []schemamodel.Grant {
+	result := slices.Clone(grants)
+	for i, grant := range result {
+		names := slices.Clone(grant.Privileges)
+		for j, name := range names {
+			names[j] = privilegeName(name)
+		}
+		result[i].Privileges = names
+	}
+	return result
+}
+
+// privilegeName resolves the aliases the SQL grammar accepts as single words.
+func privilegeName(privilege string) string {
+	name := strings.ToUpper(strings.TrimSpace(privilege))
+	switch name {
+	case "UPDATE", "DELETE":
+		return "ALTER " + name
+	default:
+		return name
+	}
 }

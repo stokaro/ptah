@@ -785,8 +785,8 @@ var PresetsWithoutCell = map[string]string{
 	"CockroachDB243": "describes the historical 24.3 line with triggers and transactional DDL, below the maintained 25.x line",
 	"CockroachDB23": "is the conservative historical preset below the maintained 25.x and 26.x lines; " +
 		"the matrix tests the vendor-supported lines through CockroachDB25 and CockroachDB26",
-	"MySQLLegacy": "describes MySQL before 8.0.13, which left vendor support on 2026-04-30; the 8.0 line " +
-		"is six presets split at 8.0.13, 8.0.16, 8.0.19, 8.0.20 and 8.0.29, so no single 8.0 cell could name one of them",
+	"MySQLLegacy": "describes MySQL before 8.0, outside the probed release lines and without roles",
+	"MySQL80":     "describes MySQL 8.0 before 8.0.13, outside the probed lines and without expression defaults",
 	"MySQL8013": "describes MySQL 8.0.13 to 8.0.15, inside the out-of-support 8.0 line. The split is where " +
 		"information_schema.VIEW_TABLE_USAGE arrived, which is below the 8.0.16 CHECK-enforcement step rather " +
 		"than at its edge (stokaro/ptah#916)",
@@ -805,10 +805,15 @@ var PresetsWithoutCell = map[string]string{
 		"offline render pinned with --server-version at an older consumer (stokaro/ptah#916)",
 	"SQLite325": "describes SQLite 3.25, where a table rename with foreign-key enforcement off leaves references " +
 		"to the original name. Ptah's linked engine is much newer, so this preset is only for pinned offline renders",
-	"SQLite352": "describes SQLite 3.26 through 3.52, which has no ALTER TABLE ... ALTER COLUMN ... SET NOT " +
+	"SQLite326": "describes SQLite 3.26 through 3.30, before generated columns and older than the linked library",
+	"SQLite331": "describes SQLite 3.31 through 3.34, before RETURNING and older than the linked library",
+	"SQLite352": "describes SQLite 3.35 through 3.52, which has no ALTER TABLE ... ALTER COLUMN ... SET NOT " +
 		"NULL or DROP NOT NULL. The engine Ptah links is pinned above that step, so no cell can name this " +
 		"preset: it exists for an offline render pinned with --server-version at an older consumer",
-	"MariaDB102": "describes MariaDB 10.2 and 10.3, whose newest release left support in 2023. The split is " +
+	"MariaDB102":  "describes MariaDB 10.2, outside the probed lines and without sequences",
+	"MariaDB104":  "describes MariaDB 10.4 through 10.5.1, outside the probed lines and without RENAME COLUMN",
+	"MariaDB1052": "describes MariaDB 10.5 from 10.5.2, outside the probed lines and without IGNORED indexes",
+	"MariaDB103": "describes MariaDB 10.3, whose newest release left support in 2023. The split is " +
 		"where a column placed before existing ones became an instant change: measured, 10.3.39 refuses ADD " +
 		"COLUMN ... FIRST with ALGORITHM=INSTANT and 10.4.34 accepts it",
 	"MariaDBLegacy": "describes MariaDB before 10.2, whose newest release left support in 2022; it is the " +

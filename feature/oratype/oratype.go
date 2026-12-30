@@ -22,7 +22,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/sqlident"
-	"ptah.run/internal/tableref"
 )
 
 // Owner is the provider identity that owns every codec and service of the
@@ -57,7 +56,7 @@ var labels = map[schemaext.Kind]string{
 func Label(ref objectidentity.ID) string { return labels[schemaext.Kind(ref.Kind)] }
 
 // Ref builds the identity of the type of kind named schema.name under Oracle's
-// identifier rules, which compare names without regard to ASCII case. An empty
+// identifier rules, which fold bare names to uppercase. An empty
 // schema leaves the type to the connection's schema.
 func Ref(kind schemaext.Kind, schema, name string) objectidentity.ID {
 	return RefWith(identifier.ForDialect(platform.Oracle), kind, schema, name)
@@ -100,61 +99,19 @@ func AuthoredSchema(ref objectidentity.ID) string { return ref.Schema.Authored()
 // QualifiedName renders a reference the way the source spelled it: schema.name
 // when the schema was written, and the bare name otherwise.
 func QualifiedName(ref objectidentity.ID) string {
-	return tableref.Canonical(AuthoredSchema(ref), ref.Name.Source)
+	return statementName(AuthoredSchema(ref), ref.Name.Source)
 }
 
-// statementName is a qualified name as an Oracle statement writes it, the
-// spelling the Oracle renderer gives every other object: the dotted name split
-// outside quotes, each part without one level of quoting, bare where Oracle
-// accepts it bare and double-quoted otherwise. A plain name is written bare,
-// so it folds to upper case as the tables that name the type do.
+// statementName gives each part the same spelling as in the table renderer.
 func statementName(schema, name string) string {
-	parts := splitQualified(tableref.Canonical(schema, name))
-	for i, part := range parts {
-		parts[i] = identifierName(part)
+	if schema != "" {
+		return identifierName(schema) + "." + identifierName(name)
 	}
-	return strings.Join(parts, ".")
+	return identifierName(name)
 }
 
-// identifierName is one name part as an Oracle statement writes it.
 func identifierName(part string) string {
-	return sqlident.Ident(platform.Oracle, unquote(part))
-}
-
-// unquote removes one level of double quotes or backticks from a part and
-// undoubles the quote inside it.
-func unquote(part string) string {
-	if len(part) >= 2 {
-		switch {
-		case part[0] == '"' && part[len(part)-1] == '"':
-			return strings.ReplaceAll(part[1:len(part)-1], `""`, `"`)
-		case part[0] == '`' && part[len(part)-1] == '`':
-			return strings.ReplaceAll(part[1:len(part)-1], "``", "`")
-		}
-	}
-	return part
-}
-
-// splitQualified splits on the dots outside double quotes and backticks. Each
-// part is a slice of the input, so a byte that is not a delimiter comes back
-// as it arrived.
-func splitQualified(name string) []string {
-	var parts []string
-	start, inQuotes, inBackticks := 0, false, false
-	for i := range len(name) {
-		switch name[i] {
-		case '"':
-			inQuotes = !inQuotes
-		case '`':
-			inBackticks = !inBackticks
-		case '.':
-			if !inQuotes && !inBackticks {
-				parts = append(parts, name[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, name[start:])
+	return sqlident.ModelIdent(platform.Oracle, part)
 }
 
 // definedType is the type the object ref identifies defines, naming

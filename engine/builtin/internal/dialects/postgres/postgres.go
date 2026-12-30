@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/nodedispatch"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
@@ -35,6 +36,7 @@ import (
 	"ptah.run/internal/rlspolicy"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
+	"ptah.run/internal/routineproperties"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
@@ -731,7 +733,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// The author's own raw tail closes the statement. It goes last because it
 	// is unparsed text: nothing here knows which clause it is, so there is no
 	// position to interleave it with (stokaro/ptah#2590).
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(&r.w, node)
 
 	r.w.WriteLine(";")
 	r.w.WriteLine("")
@@ -823,18 +825,6 @@ func constraintHasComment(constraint *ast.ConstraintNode) bool {
 	return constraint.Comment != "" && constraint.Name != ""
 }
 
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		r.w.Write(" " + custom)
-	}
-}
-
 func (r *Renderer) visitCreateTableAsSelect(node *ast.CreateTableNode, guard, prefix string) error {
 	if len(node.Columns) > 0 || len(node.Constraints) > 0 {
 		return fmt.Errorf("postgres: create table as select with explicit column definitions is not supported")
@@ -844,7 +834,7 @@ func (r *Renderer) visitCreateTableAsSelect(node *ast.CreateTableNode, guard, pr
 	// A raw tail belongs to the table, so it precedes the AS the query hangs
 	// off. No producer builds a node carrying both today, and writing it here
 	// is what keeps that from becoming a silent drop if one does.
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(&r.w, node)
 	r.w.WriteLine(" AS")
 	r.w.WriteLine(strings.TrimSpace(node.SelectBody))
 	r.w.WriteLine(";")
@@ -1564,12 +1554,7 @@ func (r *Renderer) renderEnum(node *ast.EnumNode) error {
 // that ends in " --" then reads as "--;" (stokaro/ptah#3903). An empty comment
 // is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(&r.w, node)
 }
 
 func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
@@ -2719,6 +2704,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		parts = append(parts, "RETURNS", node.Returns)
 	}
 
+	routineproperties.Report(r.sink, r.dialect, node)
 	attributes, err := routineAttributes(node)
 	if err != nil {
 		return err

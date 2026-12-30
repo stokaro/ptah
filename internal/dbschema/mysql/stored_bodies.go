@@ -280,7 +280,7 @@ type bodyReader struct {
 // CREATE prints around it.
 func (b bodyReader) body(ctx context.Context, db sqlrunner.Runner, object storedBodyObject) (string, error) {
 	kind, name := object.kind, object.name
-	query := "SHOW CREATE " + kind + " " + quoteName(b.dbName) + "." + quoteName(name)
+	query := "SHOW CREATE " + kind + " " + quoteQualifiedIdent(b.dbName, name)
 	rows, err := db.QueryContext(ctx, query)
 	var serverErr *mysqldriver.MySQLError
 	if errors.As(err, &serverErr) && (serverErr.Number == errTriggerDoesNotExist || serverErr.Number == errRoutineDoesNotExist) {
@@ -428,9 +428,4 @@ func nameEncoding(charset string) string {
 		return "utf8"
 	}
 	return charset
-}
-
-// quoteName writes name between backquotes, each backquote in it doubled.
-func quoteName(name string) string {
-	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }

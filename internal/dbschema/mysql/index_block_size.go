@@ -1,7 +1,6 @@
 package mysql
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -12,7 +11,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlindex"
-	"ptah.run/internal/readscope"
 )
 
 // readIndexBlockSizes supplements STATISTICS with the hint only SHOW CREATE
@@ -21,16 +19,9 @@ import (
 // observation where it says more than its absence: a hint, or a MySQL table
 // that keeps one (see [mysqlschema.ObservationNeeded]). The primary index's
 // observation is returned by table name for the key's constraint, where one is
-// needed. QueryRow completes before the next query, so a reader using one
-// transaction does not hold an open result while asking for another.
-//
-// SHOW CREATE TABLE names one table, so it is sent only for a table the run
-// keeps ([readscope.Keeps]); current is the database the selectors read an
-// unqualified name in, as in [Reader.storedBodyRead]. A table an --include or
-// --exclude selector leaves out is seen only through the catalog queries that
-// list the whole database, and a failure to read its definition cannot fail
-// the run.
-func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, current string, schema *catalog.Database) (map[string]schemaext.Facets, error) {
+// needed. [Reader.tableDDL] shares the definitions with partition inspection.
+func (r *Reader) readIndexBlockSizes(ctx context.Context, defs tableDefinitions, schema *catalog.Database) (map[string]schemaext.Facets, error) {
+	dialect := defs.dialect
 	claim, err := mysqlschema.IndexBlockSizeCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
 	if err != nil {
 		return nil, err
@@ -41,7 +32,7 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 	if len(schema.Indexes) == 0 {
 		return make(map[string]schemaext.Facets), nil
 	}
-	scope := readscope.Read{Dialect: dialect, Current: current}
+
 	fulltext := make(map[string]bool)
 	for _, index := range schema.Indexes {
 		if strings.EqualFold(index.Method, "FULLTEXT") {
@@ -52,10 +43,12 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 	for _, table := range schema.Tables {
 		if fulltext[table.Name] || mysqlindex.KeepsBlockSize(dialect, table.RowFormat) {
 			keeping = append(keeping, table)
-			scope.Objects = append(scope.Objects, readscope.Object{Kind: readscope.Tables, Schema: cmp.Or(table.Schema, dbName), Name: table.Name})
 		}
 	}
-	kept := readscope.Keeps(ctx, scope)
+	kept, err := r.tableDDL(ctx, defs, keeping)
+	if err != nil {
+		return nil, err
+	}
 	retained := make(map[string]bool, len(keeping))
 	known := make(map[indexKey]bool, len(schema.Indexes))
 	for _, index := range schema.Indexes {
@@ -63,16 +56,9 @@ func (r *Reader) readIndexBlockSizes(ctx context.Context, dialect, dbName, curre
 	}
 	sizes := make(map[indexKey]uint64)
 	parsers := make(map[indexKey]string)
-	for position, table := range keeping {
-		if !kept[position] {
-			continue
-		}
+	for _, table := range kept {
 		retained[table.Name] = mysqlindex.KeepsBlockSize(dialect, table.RowFormat)
-		var name, ddl string
-		query := "SHOW CREATE TABLE `" + strings.ReplaceAll(dbName, "`", "``") + "`.`" + strings.ReplaceAll(table.Name, "`", "``") + "`"
-		if err := r.db.QueryRowContext(ctx, query).Scan(&name, &ddl); err != nil {
-			return nil, fmt.Errorf("table %q: %w", table.Name, err)
-		}
+		ddl := defs.ddl[table.Name]
 		plugins := make(map[string]string)
 		read, err := mysqlindex.ReadIndexOptions(ddl, plugins)
 		for index, parser := range plugins {

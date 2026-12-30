@@ -450,3 +450,37 @@ func TestGenerateCommand_WithoutServerVersionRendersExactlyAsBefore(t *testing.T
 	c.Assert(unpinned, qt.Equals, pinned)
 	c.Assert(unpinned, qt.Contains, "fk_child_parent_code")
 }
+
+func TestRenderRefusesUnavailableSyntax(t *testing.T) {
+	for _, test := range []struct{ dialect, version, ddl, reason string }{
+		{"mysql", "5.7.44", "CREATE ROLE app;", "role"},
+		{"mariadb", "10.5.0", "CREATE TABLE t(id INT,KEY k(id) IGNORED);", "invisible_indexes"},
+		{"mariadb", "10.2.9", "CREATE SEQUENCE s START WITH 1 INCREMENT BY 1;", "sequence"},
+		{"mysql", "8.0.12", "CREATE TABLE t(id VARCHAR(40) DEFAULT (uuid()));", "expression_defaults"},
+		{"mariadb", "10.1", "CREATE TABLE t(id VARCHAR(40) DEFAULT (uuid()));", "expression_defaults"},
+		{"sqlite", "3.30.0", "CREATE TABLE t(a INT,b INT GENERATED ALWAYS AS (a*2) STORED);", "generated columns"},
+	} {
+		t.Run(test.dialect+"/"+test.version, func(t *testing.T) {
+			c := qt.New(t)
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte(test.ddl), 0o600), qt.IsNil)
+			_, _, err := renderFixture(c, "--schema-file", file, "--dialect", test.dialect, "--server-version", test.version)
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, test.reason)
+		})
+	}
+}
+
+func TestRenderKeepsLegacyLiteralAndTimestampDefaults(t *testing.T) {
+	for _, test := range []struct{ dialect, version string }{{"mysql", "5.7.44"}, {"mariadb", "10.1"}} {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(file, []byte("CREATE TABLE t(id INT DEFAULT 3, at_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP);"), 0o600), qt.IsNil)
+			stdout, _, err := renderFixture(c, "--schema-file", file, "--dialect", test.dialect, "--server-version", test.version)
+			c.Assert(err, qt.IsNil)
+			c.Assert(stdout, qt.Contains, "DEFAULT CURRENT_TIMESTAMP")
+			c.Assert(stdout, qt.Contains, "DEFAULT 3")
+		})
+	}
+}

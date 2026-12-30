@@ -4,10 +4,12 @@ package mysqlprofile
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/profiling"
 )
 
@@ -37,6 +39,11 @@ func open(ctx context.Context, url, engine string) (profiling.Collector, error) 
 	session, err := profiling.ConnectObserver(ctx, url)
 	if err != nil {
 		return nil, err
+	}
+	// TIMESTAMP reads use the session time zone. Pin just this observer so
+	// changing the connection URL cannot change a stored row's digest.
+	if _, err := session.ExecContext(ctx, "SET SESSION time_zone = '+00:00'"); err != nil {
+		return nil, errors.Join(fmt.Errorf("set profile observer time zone: %w", err), session.Close())
 	}
 	return &collector{ObserverSession: session, engine: engine}, nil
 }
@@ -79,17 +86,17 @@ func (c *collector) Environment(ctx context.Context) (profiling.Environment, err
 	return environment, err
 }
 
-const readRelations = `SELECT TABLE_SCHEMA, TABLE_NAME
+const readRelations = `SELECT TABLE_NAME
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
 ORDER BY TABLE_NAME`
 
 func scanRelation(rows *sql.Rows) (profiling.Relation, error) {
-	var schema, table string
-	if err := rows.Scan(&schema, &table); err != nil {
+	var table string
+	if err := rows.Scan(&table); err != nil {
 		return profiling.Relation{}, err
 	}
-	return profiling.Relation{Name: quote(schema) + "." + quote(table), Kind: profiling.RelationTable}, nil
+	return profiling.Relation{Name: quote(table), Kind: profiling.RelationTable}, nil
 }
 
 func quote(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
@@ -106,19 +113,22 @@ func (c *collector) Fingerprint(ctx context.Context, exclude []string) (profilin
 	if err != nil {
 		return profiling.Fingerprints{}, err
 	}
-	var database string
-	if err := c.QueryRowContext(ctx, "SELECT DATABASE()").Scan(&database); err != nil {
-		return profiling.Fingerprints{}, err
-	}
+	// Every relation belongs to the scratch database. A qualified name
+	// would include its random name in every baseline. Let the server
+	// resolve revision table names with its own identifier rules.
 	excluded := make(map[string]bool)
 	for _, name := range exclude {
+		ref, ok := tableref.Parse(name)
+		if !ok {
+			return profiling.Fingerprints{}, fmt.Errorf("invalid revision table name %q", name)
+		}
 		var table string
 		err := c.QueryRowContext(ctx, `SELECT COALESCE(MAX(TABLE_NAME), '') FROM information_schema.TABLES
-WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME = ? OR CONCAT(TABLE_SCHEMA, '.', TABLE_NAME) = ?)`, name, name).Scan(&table)
+WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND (? = '' OR TABLE_SCHEMA = ?)`, ref.Name, ref.Schema, ref.Schema).Scan(&table)
 		if err != nil {
 			return profiling.Fingerprints{}, err
 		}
-		excluded[quote(database)+"."+quote(table)] = true
+		excluded[quote(table)] = true
 	}
 
 	var result profiling.Fingerprints
@@ -136,7 +146,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND (TABLE_NAME = ? OR CONCAT(TABLE_SCHEMA, '.',
 	return result, nil
 }
 
-const readLocks = `SELECT t.PROCESSLIST_ID, l.OBJECT_SCHEMA, l.OBJECT_NAME, l.LOCK_TYPE, l.LOCK_STATUS,
+const readLocks = `SELECT t.PROCESSLIST_ID, l.OBJECT_NAME, l.LOCK_TYPE, l.LOCK_STATUS,
        COALESCE(t.PROCESSLIST_COMMAND, '')
 FROM performance_schema.metadata_locks l
 JOIN performance_schema.threads t ON t.THREAD_ID = l.OWNER_THREAD_ID
@@ -151,12 +161,12 @@ func (c *collector) Locks(ctx context.Context) ([]profiling.Lock, error) {
 
 func scanLock(rows *sql.Rows) (profiling.Lock, error) {
 	var lock profiling.Lock
-	var schema, table, status, command string
-	if err := rows.Scan(&lock.PID, &schema, &table, &lock.Mode, &status, &command); err != nil {
+	var table, status, command string
+	if err := rows.Scan(&lock.PID, &table, &lock.Mode, &status, &command); err != nil {
 		return profiling.Lock{}, err
 	}
 	lock.LockType = "metadata"
-	lock.RelationName = quote(schema) + "." + quote(table)
+	lock.RelationName = quote(table)
 	lock.Object = lock.RelationName
 	lock.Granted = status == "GRANTED"
 	if command != "" && command != "Sleep" {

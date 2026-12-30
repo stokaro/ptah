@@ -40,6 +40,7 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/ddlparts"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chindexkey"
@@ -545,7 +546,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		}
 		r.w.Writef("CREATE TABLE%s %s", guard, quoteTable(node.Name))
 		r.writeEngineSpec(spec)
-		r.writeCustomSQL(node)
+		ddlparts.CustomSQL(r.w, node)
 		r.w.WriteLine(" AS")
 		r.w.WriteLine(strings.TrimSpace(node.SelectBody))
 		r.w.WriteLine(";")
@@ -599,7 +600,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	}
 	// The author's own raw tail follows the engine clause and the comment, and
 	// precedes any SELECT the table is populated from (stokaro/ptah#2590).
-	r.writeCustomSQL(node)
+	ddlparts.CustomSQL(r.w, node)
 	if node.SelectBody != "" {
 		r.w.Write(" AS ")
 		r.w.Write(strings.TrimSpace(node.SelectBody))
@@ -629,18 +630,6 @@ func (r *Renderer) renderOwnedRowPolicies(node *ast.CreateTableNode) error {
 		}
 	}
 	return nil
-}
-
-// writeCustomSQL writes the raw SQL tail the author attached to CREATE TABLE,
-// preceded by one space, and writes nothing for a table declaring none.
-//
-// The text is emitted verbatim. Ptah does not parse it, so there is nothing to
-// validate it against and nothing to normalize -- see
-// [ptah.run/core/ast.CreateTableNode.CustomSQL].
-func (r *Renderer) writeCustomSQL(node *ast.CreateTableNode) {
-	if custom := strings.TrimSpace(node.CustomSQL); custom != "" {
-		r.w.Write(" " + custom)
-	}
 }
 
 // keyColumn returns the column a sorting-key entry names when the entry is a
@@ -1281,7 +1270,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	}
 	// Only the PostgreSQL family has an operator-class clause, so a declared
 	// class reaches the output nowhere here.
-	r.recordLostOperatorClasses(node)
+	ddlparts.LostOperatorClasses(r.sink, node)
 	// Storage parameters are a PostgreSQL clause; this target has none.
 	r.sink.RecordLostStorageParams(node.Name, node.StorageParams)
 	// The statement below reads node.Columns, which carries each part's
@@ -1394,12 +1383,7 @@ func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
 // that ends in " --" then reads as "--;" (stokaro/ptah#3903). An empty comment
 // is a separator line.
 func (r *Renderer) renderComment(node *ast.CommentNode) error {
-	if node.Text == "" {
-		r.w.WriteLine("--")
-		return nil
-	}
-	r.w.WriteLinef("-- %s", node.Text)
-	return nil
+	return ddlparts.Comment(r.w, node)
 }
 
 // renderRawSQL passes through raw SQL verbatim.
@@ -1703,35 +1687,6 @@ func (r *Renderer) renderDropTrigger(node *ast.DropTriggerNode) error {
 // The five role and privilege visitors live in rbac.go. ClickHouse has roles and
 // grants, so they render SQL rather than a diagnostic; the syntax they render,
 // and what it refuses, is documented there.
-
-// recordLostOperatorClasses names every operator class the index declares.
-//
-// A class is declared per index or per part, and the distinct values are
-// recorded once each: two columns sharing a class lost one thing, not two.
-func (r *Renderer) recordLostOperatorClasses(node *ast.IndexNode) {
-	seen := make(map[string]struct{})
-	for _, class := range append([]string{node.Operator}, partOperatorClasses(node)...) {
-		if class == "" {
-			continue
-		}
-		if _, repeated := seen[class]; repeated {
-			continue
-		}
-		seen[class] = struct{}{}
-		r.sink.RecordLostProperty(
-			renderdiag.IndexKind, node.Name, renderdiag.OperatorClassProperty, class)
-	}
-}
-
-// partOperatorClasses returns the class each declared part carries.
-func partOperatorClasses(node *ast.IndexNode) []string {
-	parts := node.EffectiveParts()
-	classes := make([]string, 0, len(parts))
-	for _, part := range parts {
-		classes = append(classes, part.Operator)
-	}
-	return classes
-}
 
 // renderObjectComment names a comment statement this dialect has no spelling
 // of. COMMENT ON is the PostgreSQL family's, and only its planner emits the

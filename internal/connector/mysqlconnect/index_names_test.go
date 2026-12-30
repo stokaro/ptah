@@ -2,6 +2,8 @@ package mysqlconnect_test
 
 import (
 	"database/sql/driver"
+	"fmt"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -41,6 +43,37 @@ func TestResolveIdentifierSemantics_KeepsTheDefaultSchema(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(semantics.DefaultSchema, qt.Equals, "mn_é")
 			c.Assert(db.ExecCount(), qt.Equals, test.wantExecs)
+		})
+	}
+}
+
+func TestResolveIdentifierSemantics_Blocks(t *testing.T) {
+	for _, n := range []int{1, 63, 64, 65, 129} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			c := qt.New(t)
+			names := []string{"K", "k", "K", "userID", "userId"}
+			for i := 1; i < n; i++ {
+				names = append(names, fmt.Sprintf("поле%d", i))
+			}
+			db := dbtest.OpenWithExec(c, nil, func(sql string, _ []driver.NamedValue) (driver.Result, error) {
+				if strings.Count(sql, "KEY ") > 64 {
+					return nil, fmt.Errorf("more than 64 keys")
+				}
+				if strings.Contains(sql, "`userID`") && strings.Contains(sql, "`userId`") {
+					return nil, fmt.Errorf("unnecessary ASCII pair")
+				}
+				if strings.Contains(sql, "`K`") && (strings.Contains(sql, "`K`") || strings.Contains(sql, "`k`")) {
+					return nil, fmt.Errorf("Error 1061")
+				}
+				return driver.RowsAffected(0), nil
+			})
+			info := catalog.ServerInfo{Dialect: platform.MySQL, Schema: "app", IdentifierSemantics: identifier.ForDialect(platform.MySQL)}
+			s, err := mysqlconnect.Service{}.ResolveIdentifierSemantics(c.Context(), db.SQL, info, names)
+			c.Assert(err, qt.IsNil)
+			c.Assert(s.ColumnIdentityKey("K"), qt.Equals, s.ColumnIdentityKey("K"))
+			c.Assert(s.ColumnIdentityKey("k"), qt.Equals, s.ColumnIdentityKey("K"))
+			c.Assert(s.ColumnIdentityKey("userID"), qt.Equals, s.ColumnIdentityKey("userId"))
+			c.Assert(db.ExecCount() < 150, qt.IsTrue, qt.Commentf("%d calls", db.ExecCount()))
 		})
 	}
 }

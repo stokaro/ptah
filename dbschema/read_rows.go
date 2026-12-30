@@ -29,7 +29,9 @@ import (
 // and YDB's String and Yson) is returned as []byte holding exactly the bytes
 // the database stores. Several drivers also scan character, numeric, date and
 // JSON columns as []byte; those values are returned as string, so text
-// compares stably regardless of driver. On YDB a Decimal is returned as its
+// compares stably regardless of driver. MySQL BIT returns uint64, spatial
+// columns retain their bytes and SQL Server uniqueidentifier returns the
+// lowercase GUID string. On YDB a Decimal is returned as its
 // digits in a string and a moment as a time.Time in UTC, where the driver hands
 // over a type of its own and the local zone. All other values are returned as
 // scanned.
@@ -170,8 +172,9 @@ func readTableRows(ctx context.Context, conn *DatabaseConnection, schema, table 
 // columnValues turns what the driver scanned for each column into the value
 // ReadTableRows returns.
 type columnValues struct {
-	binary  []bool
-	service connector.Service
+	databaseTypes []string
+	binary        []bool
+	service       connector.Service
 }
 
 // newColumnValues asks the dialect's connector which columns hold binary
@@ -179,11 +182,13 @@ type columnValues struct {
 // of its names are binary.
 func newColumnValues(service connector.Service, columnTypes []*sql.ColumnType) columnValues {
 	values := columnValues{
-		binary:  make([]bool, len(columnTypes)),
-		service: service,
+		databaseTypes: make([]string, len(columnTypes)),
+		binary:        make([]bool, len(columnTypes)),
+		service:       service,
 	}
 	for i, columnType := range columnTypes {
-		values.binary[i] = service.HoldsBytes(columnType.DatabaseTypeName())
+		values.databaseTypes[i] = columnType.DatabaseTypeName()
+		values.binary[i] = service.HoldsBytes(values.databaseTypes[i])
 	}
 	return values
 }
@@ -196,8 +201,12 @@ func newColumnValues(service connector.Service, columnTypes []*sql.ColumnType) c
 // escape, or refuses outright on SQL Server (stokaro/ptah#3297). On YDB the
 // driver's own Decimal and its local moments become plain values.
 func (v columnValues) value(i int, scanned any) (any, error) {
-	if raw, isBytes := scanned.([]byte); isBytes && !v.binary[i] {
-		scanned = string(raw)
+	value, err := v.service.RowValue(v.databaseTypes[i], scanned)
+	if err != nil {
+		return nil, err
 	}
-	return v.service.RowValue(scanned)
+	if raw, isBytes := value.([]byte); isBytes && !v.binary[i] {
+		return string(raw), nil
+	}
+	return value, nil
 }

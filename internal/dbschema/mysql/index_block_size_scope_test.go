@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -22,9 +23,11 @@ import (
 // fails, as it does for an account that may not open the table. Each SHOW
 // CREATE TABLE the server is sent is recorded in shown.
 type blockSizeServer struct {
-	mu    sync.Mutex
-	shown []string
-	ddl   string
+	mu          sync.Mutex
+	shown       []string
+	ddl         string
+	partitioned bool
+	ready       chan struct{}
 }
 
 // errShowCreateRefused is the answer to SHOW CREATE TABLE of other.
@@ -52,10 +55,23 @@ func (s *blockSizeServer) answer(query string, _ []driver.NamedValue) (dbtest.Qu
 				{"PRIMARY", "other", "id", int64(0), "BTREE", nil, "A", "", int64(0), nil},
 			},
 		}, nil
+	case s.partitioned && strings.Contains(query, "FROM information_schema.PARTITIONS"):
+		return dbtest.QueryResult{Columns: []string{"table", "partition", "method", "expression", "description", "subpartition", "comment"},
+			Rows: [][]driver.Value{{"keep", "p0", "HASH", "id", "", "", ""}, {"keep", "p1", "HASH", "id", "", "", ""}}}, nil
 	case strings.HasPrefix(strings.TrimSpace(query), "SHOW CREATE TABLE"):
 		s.mu.Lock()
 		s.shown = append(s.shown, strings.TrimSpace(query))
+		if s.ready != nil && len(s.shown) == 2 {
+			close(s.ready)
+		}
 		s.mu.Unlock()
+		if s.ready != nil {
+			select {
+			case <-s.ready:
+			case <-time.After(5 * time.Second):
+				return dbtest.QueryResult{}, errors.New("SHOW CREATE queries did not overlap")
+			}
+		}
 		if strings.Contains(query, "`other`") {
 			return dbtest.QueryResult{}, errShowCreateRefused
 		}
@@ -117,10 +133,17 @@ func TestReader_IndexBlockSizesFollowTheSelection_HappyPath(t *testing.T) {
 // on a server that never refuses.
 func TestReader_IndexBlockSizesFollowTheSelection_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	server := &blockSizeServer{}
+	server := &blockSizeServer{ready: make(chan struct{})}
 
 	err := server.read(c, c.Context())
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*failed to read index block sizes: table "other": .*SELECT command denied.*`)
-	c.Assert(server.shown, qt.DeepEquals, []string{"SHOW CREATE TABLE `app`.`keep`", "SHOW CREATE TABLE `app`.`other`"})
+	c.Assert(server.shown, qt.ContentEquals, []string{"SHOW CREATE TABLE `app`.`keep`", "SHOW CREATE TABLE `app`.`other`"})
+}
+
+func TestReaderSharesTableDDLWithPartitionReader(t *testing.T) {
+	c := qt.New(t)
+	server := &blockSizeServer{partitioned: true, ddl: "CREATE TABLE `keep` (`id` int, PRIMARY KEY (`id`)) ENGINE=InnoDB PARTITION BY HASH(id) PARTITIONS 2"}
+	c.Assert(server.read(c, keepingTables(c.Context(), "keep")), qt.IsNil)
+	c.Assert(server.shown, qt.DeepEquals, []string{"SHOW CREATE TABLE `app`.`keep`"})
 }
