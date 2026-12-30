@@ -6117,6 +6117,13 @@ in place of a dialect's name:
   release without a lock, and a reason beside a lock.
 
 A `descriptor.Registry` is an immutable, validated set of descriptors.
+Both `descriptor.NewRegistry` and `platform.Register` reject undeclared
+values with `descriptor.ErrInvalidDescriptor` and list the accepted values.
+Use the constants in `descriptor` for revision queries, lint rules, comparison
+options, schema preparation, online DDL, and identity inserts. The numeric
+JSON values for `Atlas.CatalogForm`, `Atlas.ChangeWords`, and
+`Atlas.CheckSpelling` each have a fixed meaning.
+
 `core/platform` serves the process registry through `Dialects` and `Lookup`,
 and `NormalizeDialect`, `DialectSpellings` and `IsPostgresFamily` read it. The
 registry starts with the built-in engines, ready before any package-level

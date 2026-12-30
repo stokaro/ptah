@@ -703,6 +703,7 @@ func (d Dialect) validate() error {
 	}
 	// Each check reads one part of the descriptor; the first refusal stands.
 	checks := []func() error{
+		d.validateChoices,
 		d.validateConnection,
 		d.validateURLs,
 		d.validateAtlas,

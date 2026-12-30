@@ -3,10 +3,8 @@ package descriptor
 import "fmt"
 
 // Comparison states facts about an engine that comparing a declared schema
-// with the catalog it is applied to depends on. migration/schemadiff,
-// internal/indexbacking, internal/foreignkeyscope, internal/dbexprprobe,
-// internal/storedbody and internal/tableidentity read it and check the
-// enumerated values when they do. The zero value is an engine with none of these properties.
+// with its catalog depends on. The registry validates the enumerated values.
+// The zero value describes an engine with none of these properties.
 type Comparison struct {
 	// DeclaredRenames reports that comparison can project the target's
 	// observed table and column references after an explicit rename.

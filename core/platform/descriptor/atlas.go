@@ -86,16 +86,17 @@ type ModeExclusion struct {
 // string.
 type CheckSpelling int
 
+// Atlas numbers are part of the descriptor JSON. Keep each explicit.
 const (
 	// DeclaredCheckSpelling writes a CHECK as the desired schema declares it,
 	// the zero value.
-	DeclaredCheckSpelling CheckSpelling = iota
+	DeclaredCheckSpelling CheckSpelling = 0
 	// DevCheckSpelling writes a CHECK as the dev database reports it.
-	DevCheckSpelling
+	DevCheckSpelling CheckSpelling = 1
 	// DevCheckSpellingUnwrapped writes a CHECK as the dev database reports it,
 	// without the pair of parentheses the server puts around the whole
 	// expression.
-	DevCheckSpellingUnwrapped
+	DevCheckSpellingUnwrapped CheckSpelling = 2
 )
 
 // ChangeWords names whose words the pinned community binary uses for an
@@ -108,11 +109,11 @@ type ChangeWords int
 const (
 	// PostgresDriverChangeWords is the PostgreSQL driver's wording, the zero
 	// value.
-	PostgresDriverChangeWords ChangeWords = iota
+	PostgresDriverChangeWords ChangeWords = 0
 	// MySQLDriverChangeWords is the MySQL driver's wording.
-	MySQLDriverChangeWords
+	MySQLDriverChangeWords ChangeWords = 1
 	// SQLiteDriverChangeWords is the SQLite driver's wording.
-	SQLiteDriverChangeWords
+	SQLiteDriverChangeWords ChangeWords = 2
 )
 
 // CatalogForm names the driver whose statements a compatibility plan follows
@@ -124,17 +125,17 @@ type CatalogForm int
 const (
 	// NoCatalogForm says the community binary has no driver for the engine, the
 	// zero value.
-	NoCatalogForm CatalogForm = iota
+	NoCatalogForm CatalogForm = 0
 	// PostgresCatalogForm is the PostgreSQL driver's form.
-	PostgresCatalogForm
+	PostgresCatalogForm CatalogForm = 1
 	// MySQLCatalogForm is the MySQL driver's form on a server that reports NO
 	// ACTION for a foreign key that declares no action.
-	MySQLCatalogForm
+	MySQLCatalogForm CatalogForm = 2
 	// MariaDBCatalogForm is the MySQL driver's form on a server that reports
 	// RESTRICT for a foreign key that declares no action.
-	MariaDBCatalogForm
+	MariaDBCatalogForm CatalogForm = 3
 	// SQLiteCatalogForm is the SQLite driver's form.
-	SQLiteCatalogForm
+	SQLiteCatalogForm CatalogForm = 4
 )
 
 // AtlasHCL states the parts of an Atlas HCL schema that belong to one engine.
