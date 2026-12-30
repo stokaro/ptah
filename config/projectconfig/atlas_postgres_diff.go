@@ -25,25 +25,8 @@ func (p atlasParser) parseStatementDiff(block *hclsyntax.Block, cfg *Config) err
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	policy := &cfg.Diff.Postgres
-	guards := &cfg.Diff.Guards
-	fields := make(map[string]*ConfigBool)
-	switch block.Type {
-	case "not_null":
-		fields["lock_safe"] = &policy.NotNullLockSafe
-	case "materialized":
-		fields["lock_safe"] = &policy.MaterializedLockSafe
-		fields["with_no_data"] = &policy.MaterializedWithNoData
-	case "add_table":
-		fields["if_not_exists"] = &guards.AddTableIfNotExists
-	case "add_column":
-		fields["if_not_exists"] = &guards.AddColumnIfNotExists
-	case "add_index":
-		fields["if_not_exists"] = &guards.AddIndexIfNotExists
-	case "drop_table":
-		fields["if_exists"] = &guards.DropTableIfExists
-		fields["cascade"] = &guards.DropTableCascade
-	default:
+	fields, ok := statementDiffFields(&cfg.Diff)[block.Type]
+	if !ok {
 		return unsupportedBlock(block)
 	}
 	for _, name := range sortedAttributeNames(block.Body.Attributes) {
@@ -65,4 +48,18 @@ func (p atlasParser) parseStatementDiff(block *hclsyntax.Block, cfg *Config) err
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
 	return nil
+}
+
+// Both the environment structure check and the decoder use this list.
+// A decoded option missing from the check produces an ignored-setting warning.
+func statementDiffFields(diff *DiffConfig) map[string]map[string]*ConfigBool {
+	policy, guards := &diff.Postgres, &diff.Guards
+	return map[string]map[string]*ConfigBool{
+		"not_null":     {"lock_safe": &policy.NotNullLockSafe},
+		"materialized": {"lock_safe": &policy.MaterializedLockSafe, "with_no_data": &policy.MaterializedWithNoData},
+		"add_table":    {"if_not_exists": &guards.AddTableIfNotExists},
+		"add_column":   {"if_not_exists": &guards.AddColumnIfNotExists},
+		"add_index":    {"if_not_exists": &guards.AddIndexIfNotExists},
+		"drop_table":   {"if_exists": &guards.DropTableIfExists, "cascade": &guards.DropTableCascade},
+	}
 }

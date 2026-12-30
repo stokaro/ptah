@@ -56,3 +56,30 @@ func TestDiffStatementClausesFailurePath(t *testing.T) {
 	_, err = projectconfig.LoadPtahFile(writeOnlineAlterConfig(c, t, "diff:\n  drop_table:\n    cascades: true\n"), "")
 	c.Assert(err, qt.IsNotNil)
 }
+
+func TestDiffStatementClausesEnvironment(t *testing.T) {
+	c := qt.New(t)
+	for _, block := range []string{"diff", "diff \"postgres\""} {
+		cfg, err := projectconfig.ParseAtlas([]byte("env \"dev\" {\n"+block+" {\n"+`
+  add_table { if_not_exists = true }
+  add_column { if_not_exists = true }
+  add_index { if_not_exists = true }
+  drop_table {
+    if_exists = true
+    cascade = true
+  }
+  materialized {
+    lock_safe = true
+    with_no_data = true
+  }
+  not_null { lock_safe = true }
+}
+}`), "atlas.hcl", "dev")
+		c.Assert(err, qt.IsNil)
+		c.Assert(cfg.IgnoredConstructs, qt.HasLen, 0)
+		resolved := cfg.Diff.ForDialect("postgres")
+		c.Assert(resolved.Postgres.NotNullLockSafe.Value, qt.IsTrue)
+		c.Assert(resolved.Postgres.MaterializedLockSafe.Value, qt.IsTrue)
+		c.Assert(resolved.StatementClauses(), qt.Equals, planext.StatementClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true, MaterializedWithNoData: true})
+	}
+}

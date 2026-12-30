@@ -2599,16 +2599,14 @@ func (p atlasParser) parseDiff(block *hclsyntax.Block, cfg *Config) error {
 // would be reported as having no effect in the labeled spelling, where the
 // community binary applies it.
 func (p atlasParser) diffPolicyBlocks() map[string]atlasNestedParser {
-	return map[string]atlasNestedParser{
+	policies := map[string]atlasNestedParser{
 		"skip":             p.parseDiffSkip,
 		"concurrent_index": p.parseDiffConcurrentIndex,
-		"not_null":         p.parseStatementDiff,
-		"materialized":     p.parseStatementDiff,
-		"add_table":        p.parseStatementDiff,
-		"add_column":       p.parseStatementDiff,
-		"add_index":        p.parseStatementDiff,
-		"drop_table":       p.parseStatementDiff,
 	}
+	for name := range statementDiffFields(&DiffConfig{}) {
+		policies[name] = p.parseStatementDiff
+	}
+	return policies
 }
 
 // parseDialectDiffs reads every top-level diff block that carries a label.
