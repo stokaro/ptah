@@ -263,7 +263,8 @@ func bareViewPredicate(body string, tokens []lexer.Token, start int) (bodyEdit, 
 	if isOperator(tokens, end, ".") && isName(tokens, end+1) {
 		end += 2
 	}
-	if !endsCondition(tokens, end) && !(isWord(tokens, end, "is") && isWord(tokens, end+1, "true", "false")) {
+	isTruthTest := isWord(tokens, end, "is") && isWord(tokens, end+1, "true", "false")
+	if !endsCondition(tokens, end) && !isTruthTest {
 		return bodyEdit{}, false
 	}
 	from, to := tokens[start].Start, tokens[end-1].End

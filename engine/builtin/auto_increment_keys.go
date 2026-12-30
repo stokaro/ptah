@@ -109,7 +109,7 @@ func keyLeadingColumns(database *schemamodel.Database) map[string]map[string]boo
 		leading[table][strings.ToLower(column)] = true
 	}
 	for _, constraint := range database.Constraints {
-		if len(constraint.Columns) == 0 || !(strings.EqualFold(constraint.Type, "PRIMARY KEY") || strings.EqualFold(constraint.Type, "UNIQUE")) {
+		if len(constraint.Columns) == 0 || (!strings.EqualFold(constraint.Type, "PRIMARY KEY") && !strings.EqualFold(constraint.Type, "UNIQUE")) {
 			continue
 		}
 		owner := constraint.Table

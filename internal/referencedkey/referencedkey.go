@@ -187,24 +187,9 @@ func tableIndexesHaveUniqueKey(
 }
 
 func tableHasIndexedKey(database *Keys, dialect string, table schemamodel.Table, columns []string) bool {
-	primary := table.PrimaryKey
-	if primaryKeyPartsAreFullColumns(table.PrimaryKeyParts) {
-		primary = primaryKeyPartNames(table.PrimaryKeyParts)
-	}
 	fields := database.fields[table.StructName]
 	constraints := database.constraints[table.QualifiedName()]
-	if len(primary) == 0 {
-		for _, field := range fields {
-			if field.Primary {
-				primary = append(primary, field.Name)
-			}
-		}
-		for _, constraint := range constraints {
-			if strings.EqualFold(constraint.Type, "PRIMARY KEY") {
-				primary = constraint.Columns
-			}
-		}
-	}
+	primary := indexedReferencePrimaryKey(table, fields, constraints)
 	key := identifier.ForDialect(dialect).ColumnIdentityKey
 	same := func(a, b string) bool { return key(a) == key(b) }
 	serves := func(parts []string) bool {
@@ -284,7 +269,7 @@ func indexHasFullColumnPrefix(index schemamodel.Index, dialect string, count int
 		return false
 	}
 	method := strings.ToUpper(strings.TrimSpace(index.Type))
-	if method != "" && method != "BTREE" && !(method == "HASH" && mysqlindex.MethodSatisfiedBy(dialect, method, "BTREE")) {
+	if method != "" && method != "BTREE" && (method != "HASH" || !mysqlindex.MethodSatisfiedBy(dialect, method, "BTREE")) {
 		return false
 	}
 	if len(index.Parts) > count {
@@ -514,4 +499,25 @@ func referencedTable(tables []schemamodel.Table, owner schemamodel.Table, refere
 		}
 	}
 	return nil
+}
+
+func indexedReferencePrimaryKey(table schemamodel.Table, fields []*schemamodel.Field, constraints []*schemamodel.Constraint) []string {
+	if primaryKeyPartsAreFullColumns(table.PrimaryKeyParts) {
+		return primaryKeyPartNames(table.PrimaryKeyParts)
+	}
+	if len(table.PrimaryKey) > 0 {
+		return table.PrimaryKey
+	}
+	for _, constraint := range constraints {
+		if strings.EqualFold(constraint.Type, "PRIMARY KEY") {
+			return constraint.Columns
+		}
+	}
+	var primary []string
+	for _, field := range fields {
+		if field.Primary {
+			primary = append(primary, field.Name)
+		}
+	}
+	return primary
 }
