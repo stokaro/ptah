@@ -393,8 +393,18 @@ func canonicalGrants(grants []schemamodel.Grant) []schemamodel.Grant {
 func privilegeName(privilege string) string {
 	name := strings.ToUpper(strings.TrimSpace(privilege))
 	switch name {
-	case "UPDATE", "DELETE":
+	case "UPDATE", "DELETE", "INDEX", "CONSTRAINT", "PROJECTION":
 		return "ALTER " + name
+	case "STATISTIC":
+		return "ALTER STATISTICS"
+	case "UNFREEZE":
+		return "ALTER FREEZE PARTITION"
+	case "USAGE":
+		return "NONE"
+	case "SHUTDOWN":
+		return "SYSTEM SHUTDOWN"
+	case "DICTHAS", "DICTGETHIERARCHY", "DICTGETROOT", "DICTGETCHILDREN", "DICTGETDESCENDANTS", "DICTISIN":
+		return "DICTGET"
 	default:
 		return name
 	}

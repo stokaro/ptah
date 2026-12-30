@@ -391,6 +391,12 @@ func TestGrantGroupAbsorption(t *testing.T) {
 	for _, test := range []struct{ group, member, schema, table string }{
 		{"ALTER TABLE", "ALTER COLUMN", "", "shop.events"},
 		{"ALTER TABLE", "UPDATE", "", "shop.events"},
+		{"INDEX", "ALTER ORDER BY", "", "shop.events"},
+		{"ALTER TABLE", "UNFREEZE", "", "shop.events"},
+		{"ALTER TABLE", "STATISTIC", "", "shop.events"},
+		{"ALTER TABLE", "CONSTRAINT", "", "shop.events"},
+		{"ALTER TABLE", "PROJECTION", "", "shop.events"},
+		{"ACCESS MANAGEMENT", "SHOW ACCESS", "shop", ""},
 		{"ALTER", "ALTER DELETE", "shop", ""},
 		{"ALTER", "ALTER TABLE", "shop", ""},
 	} {
@@ -400,7 +406,14 @@ func TestGrantGroupAbsorption(t *testing.T) {
 				{Role: "app", Privileges: []string{test.group}, OnSchema: test.schema, OnTable: test.table},
 				{Role: "app", Privileges: []string{test.member}, OnTable: "shop.events"},
 			}
-			c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, ".*absorbs.*")
+			c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, "(?s).*absorbs.*")
 		})
 	}
+}
+
+// ClickHouse 26.12.6.9 accepts USAGE but records no row in system.grants.
+func TestUsageNamesNoPrivilege(t *testing.T) {
+	c := qt.New(t)
+	grants := []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnTable: "shop.events"}}
+	c.Assert(clickhouserbac.ValidateDeclared(platform.ClickHouse, []schemamodel.Role{clickHouseRole("app")}, grants, ""), qt.ErrorMatches, "(?s).*names no privilege.*")
 }
