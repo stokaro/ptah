@@ -124,7 +124,9 @@ jobs:
           version="$(jq -r .version dist/metadata.json)"
           for arch in amd64 arm64; do
             image="ghcr.io/stokaro/ptah:${version}-${arch}"
-            docker run --rm --platform "linux/$arch" --entrypoint cat "$image" /usr/share/licenses/ptah/LICENSE | cmp LICENSE -
+            for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt; do
+              docker run --rm --platform "linux/$arch" --entrypoint cat "$image" "/usr/share/licenses/ptah/$file" | cmp "$file" -
+            done
             docker run --rm --platform "linux/$arch" "$image" version
             docker run --rm --platform "linux/$arch" --entrypoint ptah-compat "$image" version
             docker run --rm --platform "linux/$arch" --entrypoint ptah-ls "$image" --version
@@ -146,6 +148,9 @@ jobs:
           root_tarball="$(npm pack dist/npm/ptah --pack-destination dist/npm --silent)"
           compat_tarball="$(npm pack dist/npm/ptah-compat --pack-destination dist/npm --silent)"
           platform_tarball="$(npm pack dist/npm/ptah-linux-x64 --pack-destination dist/npm --silent)"
+          for file in LICENSE NOTICE THIRD_PARTY_LICENSES.txt; do
+            tar -xOzf "dist/npm/$platform_tarball" "package/$file" | cmp "$file" -
+          done
           mkdir dist/npm-smoke
           cd dist/npm-smoke
           npm install --offline --ignore-scripts --no-save \
