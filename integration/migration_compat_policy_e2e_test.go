@@ -21,11 +21,10 @@ import (
 
 func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		rehearse bool
+		name, devFlag string
 	}{
-		{"direct", false},
-		{"rehearsed", true},
+		{"direct", ""},
+		{"rehearsed", "--dev-url"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -39,7 +38,7 @@ func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 			valid := clirun.Run(c, clirun.Compat, opts, "schema", "plan", "validate", "--from", db, "--to", "file://schema.sql", "--dev-url", dev, "--file", plan)
 			c.Assert(valid.ExitCode, qt.Equals, 0, historyComment(valid))
 			args := []string{"schema", "apply", "--url", db, "--to", "file://schema.sql", "--plan", plan, "--auto-approve"}
-			args = schemaApplyRehearsalArgs(args, dev, test.rehearse)
+			args = schemaApplyRehearsalArgs(args, test.devFlag, dev)
 			applied := clirun.Run(c, clirun.Compat, opts, args...)
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(readScopeTables(c, db), qt.Contains, "public.accounts")
@@ -50,9 +49,9 @@ func TestCompatPlanRehearsalSelectionPostgres(t *testing.T) {
 	}
 }
 
-func schemaApplyRehearsalArgs(args []string, dev string, rehearse bool) []string {
-	if rehearse {
-		return append(args, "--dev-url", dev)
+func schemaApplyRehearsalArgs(args []string, flag, dev string) []string {
+	if flag != "" {
+		return append(args, flag, dev)
 	}
 	return args
 }
