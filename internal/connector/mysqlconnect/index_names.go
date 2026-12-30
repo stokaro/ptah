@@ -154,7 +154,7 @@ func probeTable(
 // sorted, so the first spelling is the class key just as in merge.
 func (n *nameClasses) asciiNames() []string {
 	var result []string
-	first := map[string]string{}
+	first := make(map[string]string)
 	for _, name := range n.names {
 		if !isASCIIName(name) {
 			continue
@@ -199,7 +199,7 @@ func (p indexNameProbe) chunks(ctx context.Context, ascii, other []string, class
 // the pair within that otherwise unique prefix. Each search halves the
 // remaining range, so a single collision takes logarithmic round trips.
 func (p indexNameProbe) set(ctx context.Context, chunk []string, classes *nameClasses) error {
-	seen := map[string]bool{}
+	seen := make(map[string]bool)
 	remaining := slices.DeleteFunc(chunk, func(name string) bool {
 		key := classes.keys[name]
 		duplicate := seen[key]

@@ -43,7 +43,7 @@ func DropView(w *bufwriter.Writer, node *ast.DropViewNode, quote func(string) st
 
 // LostOperatorClasses records each omitted operator class once per index.
 func LostOperatorClasses(sink *renderdiag.Sink, node *ast.IndexNode) {
-	seen := map[string]bool{}
+	seen := make(map[string]bool)
 	record := func(class string) {
 		if class != "" && !seen[class] {
 			seen[class] = true
