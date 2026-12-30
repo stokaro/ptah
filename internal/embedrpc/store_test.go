@@ -473,7 +473,7 @@ func TestStore_BindsTheModelOnceAcrossCheckpoints(t *testing.T) {
 	saved.Phase = embedrun.PhaseBackfilled
 	for _, model := range []string{"model-y", ""} {
 		saved.ResolvedModel = model
-		c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.ErrorIs, embedstore.ErrConflict)
+		c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.ErrorIs, embedrun.ErrGeneration)
 	}
 	c.Assert(store.mutations, qt.HasLen, 3)
 }

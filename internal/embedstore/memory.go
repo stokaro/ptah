@@ -969,17 +969,19 @@ func (p Pointer) ValidateMove(expectedActive string) error {
 }
 
 // bindRunModel runs under the same lock as the checkpoint. A checkpoint
-// that keeps the model needs only the run in its snapshot.
+// that keeps the model needs only the run in its snapshot. A different
+// model is a generation error. The engine treats ErrConflict as lease
+// loss and would skip recording the failure and the provider usage.
 func (m *Memory) bindRunModel(stored, run embedrun.Run) error {
 	if stored.ResolvedModel == run.ResolvedModel {
 		return nil
 	}
 	if stored.ResolvedModel != "" {
-		return fmt.Errorf("save run %s: %w: reported model is immutable", run.ID, ErrConflict)
+		return fmt.Errorf("save run %s: %w: reported model is immutable", run.ID, embedrun.ErrGeneration)
 	}
 	generation, ok := m.generations[run.GenerationIdentity]
 	if !ok || generation.Retired() || generation.ResolvedModel != "" && generation.ResolvedModel != run.ResolvedModel {
-		return fmt.Errorf("cannot bind the reported model to generation %s: %w: the model differs or the generation is unavailable", run.GenerationIdentity, ErrConflict)
+		return fmt.Errorf("cannot bind the reported model to generation %s: %w: the model differs or the generation is unavailable", run.GenerationIdentity, embedrun.ErrGeneration)
 	}
 	generation.ResolvedModel = run.ResolvedModel
 	m.generations[run.GenerationIdentity] = generation
