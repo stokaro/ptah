@@ -218,7 +218,7 @@ func TestSchemaApplyRehearsesOnADevDatabaseOfAnotherCurrentSchema_HappyPathE2E(t
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c, test.seed...)
 			root := realmCurrentSchemaRoot(c, test.schema)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 
 			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: env}, fixture.applyArgs(test.target)...)
 
@@ -241,7 +241,7 @@ func TestSchemaApplyRefusesADevURLBoundToAnotherSchema_FailurePathE2E(t *testing
 	devURL := realmCurrentSchemaURL(c, adminURL, fixture.role, fixture.role+"_dev", url.Values{"search_path": {"public"}})
 	root := realmCurrentSchemaRoot(c, `CREATE TABLE "public"."notes" (id bigint PRIMARY KEY, body text NOT NULL, title text);`+"\n")
 
-	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		realmApplyArgs(clirun.Compat, targetURL, devURL)...)
 
 	c.Assert(result.ExitCode, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -308,7 +308,7 @@ func TestSchemaApplyRehearsesASavedPlanOnADevDatabaseOfAnotherCurrentSchema_Happ
 	root := realmCurrentSchemaRoot(c, "CREATE TABLE "+quoteE2EIdent(fixture.role)+".items (id bigint PRIMARY KEY);\n"+
 		"CREATE TABLE fresh (id bigint PRIMARY KEY);\n"+
 		`CREATE TABLE "public"."notes" (id bigint PRIMARY KEY, body text NOT NULL, title text);`+"\n")
-	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	planned := clirun.Run(c, clirun.Compat, options, "schema", "plan", "--from", fixture.targetURL,
 		"--to", "file://schema.sql", "--dev-url", fixture.devURL, "--output", "realm.plan.hcl")

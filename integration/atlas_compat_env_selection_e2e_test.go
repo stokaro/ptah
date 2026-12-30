@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/atlascompat"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrationfile"
@@ -65,7 +66,7 @@ func envSelectionTables(c *qt.C, dir string) []string {
 // migrates prod.db at exit 0, with or without --config, --var or strict
 // compatibility.
 func TestCompatMigrateApplyWithoutEnvLeavesTheEnvDatabaseAloneE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name string
 		args []string
@@ -87,7 +88,7 @@ func TestCompatMigrateApplyWithoutEnvLeavesTheEnvDatabaseAloneE2E(t *testing.T) 
 			communityErr := testutils.WithoutAtlasCommunityBuildNotice(communityStderr)
 			compat := clirun.Run(c, clirun.Compat, clirun.Options{
 				Dir: compatDir,
-				Env: append(environmentWithoutPtahVariables(), test.env...),
+				Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...),
 			}, args...)
 
 			c.Assert(exitStatusOf(c, err), qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityErr))
@@ -108,13 +109,13 @@ func TestCompatMigrateApplyWithoutEnvLeavesTheEnvDatabaseAloneE2E(t *testing.T) 
 // is never read.
 func TestCompatMigrateApplyWithEnvMigratesTheEnvDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	communityDir := envSelectionProject(c)
 	compatDir := envSelectionProject(c)
 	args := []string{"migrate", "apply", "--dir", "file://migrations", "--env", "prod"}
 
 	communityOut, communityErr, err := runCLIProcess(c.Context(), communityDir, reference, args...)
-	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: compatDir, Env: environmentWithoutPtahVariables()}, args...)
+	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: compatDir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityErr))
 	c.Assert(envSelectionTables(c, communityDir), qt.DeepEquals, []string{"atlas_schema_revisions", "t1", "t2"})

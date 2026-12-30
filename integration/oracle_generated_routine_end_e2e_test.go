@@ -91,7 +91,7 @@ func TestMigrationsGenerateEndsAnOracleRoutineOnceE2E(t *testing.T) {
 	c.Assert(os.WriteFile(empty, []byte(`schema "`+account+`" {
 }
 `), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	both := []string{"FUNCTION RT VALID", "PROCEDURE RP VALID"}
 
 	created := clirun.Run(c, clirun.Ptah, options, "migrations", "generate", "--db-url", accountURL,

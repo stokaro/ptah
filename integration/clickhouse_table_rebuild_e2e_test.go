@@ -155,7 +155,7 @@ func rebuildApply(c *qt.C, url, declaration string, extraArgs ...string) clirun.
 	dir := c.TempDir()
 	file := filepath.Join(dir, "schema.yaml")
 	c.Assert(os.WriteFile(file, []byte(declaration), 0o600), qt.IsNil)
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{"schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve"}, extraArgs...)...)
 }
 
@@ -1061,7 +1061,7 @@ func TestClickHouseTableRebuild_PlanIsMarkedDestructive(t *testing.T) {
 	file := filepath.Join(dir, "schema.yaml")
 	c.Assert(os.WriteFile(file, []byte(rebuildEvents), 0o600), qt.IsNil)
 
-	planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"schema", "plan", "--db-url", url, "--schema-file", file, "--allow-table-rebuild", "--dry-run", "--json")
 
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
@@ -1137,7 +1137,7 @@ func TestClickHouseTableRebuild_CompatSurface(t *testing.T) {
 				test.envBody + "}\n"
 			c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), []byte(project), 0o600), qt.IsNil)
 
-			applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)},
+			applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)},
 				"schema", "apply", "--env", "local", "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
@@ -1182,7 +1182,7 @@ func TestClickHouseTableRebuild_NativeProjectFile(t *testing.T) {
 			c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"),
 				[]byte("env \"local\" {\n  url = \""+url+"\"\n"+test.envBody+"}\n"), 0o600), qt.IsNil)
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append(test.args, "--env", "local", "--schema-file", "schema.sql")...)
 
 			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

@@ -83,7 +83,7 @@ func TestRowsOfABareNameStayOutOfAnotherSchema_SQLServerE2E(t *testing.T) {
 	root := twoSchemasRoot(c)
 
 	for _, run := range []string{"creates dbo.regions", "finds both tables"} {
-		applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+		applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 			"schema", "apply", "--root-dir", ".", "--db-url", url, "--auto-approve")
 
 		c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s\nstdout:\n%s\nstderr:\n%s", run, applied.Stdout, applied.Stderr))
@@ -110,7 +110,7 @@ func TestRowsOfABareNameStayOutOfAnotherSchema_PostgresE2E(t *testing.T) {
 	seedAppRegions(c, db)
 	root := twoSchemasRoot(c)
 
-	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "data", "--root-dir", ".", "--db-url", scoped, "--migrations-dir", "migrations", "--allow-destructive", "--dry-run")
 
 	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)

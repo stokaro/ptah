@@ -6,8 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -16,15 +14,6 @@ import (
 	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/builtintest"
 )
-
-// referenceEnv names the environment variable holding the path to the pinned
-// Atlas CE binary this conformance run compares against.
-const referenceEnv = atlasreference.EnvVar
-
-// referenceVersion is the only build this conformance run trusts. A different
-// build may have changed the very rules under test, so comparing against it
-// would report divergences that are really version drift.
-const referenceVersion = atlasreference.Version
 
 // referenceDevURL is the dev database the reference evaluates a `file://` schema
 // source on. In-memory SQLite keeps the gate self-contained: no container, no
@@ -51,7 +40,7 @@ const referenceDevURL = "sqlite://file?mode=memory"
 // makes this a general "drop names I do not model" policy rather than support
 // for any particular name.
 func TestReferenceAcceptsAndDropsUnknownSchemaHCLNames(t *testing.T) {
-	reference := requireSchemaReference(t)
+	reference := atlasreference.Require(t)
 
 	tests := []struct {
 		name       string
@@ -357,7 +346,7 @@ table "t" {
 // wildcards that stood in for unlabeled blocks and for declared variables
 // stayed invisible while accepting all twelve of these.
 func TestReferenceRefusesUnevaluableDroppedBodies(t *testing.T) {
-	reference := requireSchemaReference(t)
+	reference := atlasreference.Require(t)
 
 	tests := []struct {
 		name string
@@ -737,7 +726,7 @@ table "t" {
 // `column` and `table`, which need a reference root built from the file's own
 // blocks — the thing every attempt so far has had to guess a member of.
 func TestReferenceAcceptsReferencesPtahRefuses(t *testing.T) {
-	reference := requireSchemaReference(t)
+	reference := atlasreference.Require(t)
 
 	tests := []struct {
 		name string
@@ -818,7 +807,7 @@ table "t" {
 // dialect-independent fact is pinned instead: `HASH` is not a reference root in
 // a dropped body anywhere, which is the mechanism behind the MySQL refusal.
 func TestReferencePartitionIsDialectSplit(t *testing.T) {
-	reference := requireSchemaReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 
 	const bare = `schema "main" {
@@ -839,69 +828,10 @@ annotation "gql" {
 	c.Assert(err, qt.ErrorMatches, `.*unknown variable "HASH"`)
 }
 
-// requireSchemaReference resolves the pinned binary, refusing to compare against
-// any other build. The skip is deliberately loud: a silently absent reference is
-// the failure mode this whole file exists to avoid.
-func requireSchemaReference(t *testing.T) string {
-	t.Helper()
-
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the schema-HCL conformance run",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rules under test",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
-}
-
-// schemaReferenceWarmup absorbs a once-per-environment notice before the first
-// measurement.
-//
-// The binary prints an edition notice on its first `schema inspect` in a fresh
-// environment -- a CI runner -- and on that run only. Every comparison here runs
-// the reference twice and asserts the two captures are equal, so a notice attached
-// to the first of the pair but not the second makes a row unequal whose DDL is
-// in fact identical. That is exactly how this failed on its first CI run: the
-// first subtest failed and every later one passed, because the notice was spent
-// on the first invocation of the job.
-//
-// A throwaway inspect is preferred over matching the notice by its wording. The
-// text is not part of any contract the reference owes us, so a matcher for it would
-// rot silently the next time it is reworded, and this run would go green while
-// comparing whatever the new text happened to be. `requireSchemaReference` cannot
-// serve as the warm-up either: it runs `version`, whose stdout it parses, and
-// the notice does not appear there.
-var schemaReferenceWarmup sync.Once
-
-func warmUpSchemaReference(c *qt.C, reference string) {
-	c.Helper()
-
-	schemaReferenceWarmup.Do(func() {
-		path := filepath.Join(c.TempDir(), "warmup.hcl")
-		//nolint:errcheck // best effort: a failed write still runs the reference, which is all the warm-up needs
-		_ = os.WriteFile(path, []byte("schema \"main\" {\n}\n"), 0o600)
-		// #nosec G204 -- operator-provided reference path, and path is a test temp dir
-		cmd := exec.Command(reference, "schema", "inspect", "-u", "file://"+path, "--dev-url", referenceDevURL)
-		//nolint:errcheck // output and status are both discarded; this run exists only to spend the notice
-		_, _ = cmd.CombinedOutput()
-	})
-}
-
 // runSchemaReference inspects one schema source with the pinned binary and returns
 // its combined output and exit code.
 func runSchemaReference(c *qt.C, reference, source string) (string, int) {
 	c.Helper()
-
-	warmUpSchemaReference(c, reference)
 
 	path := filepath.Join(c.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)

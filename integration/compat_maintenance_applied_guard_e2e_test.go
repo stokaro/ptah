@@ -31,7 +31,7 @@ import (
 // maintenanceGuardEnv is the environment of a run that gives the guard
 // database and an editor that leaves the file as it is.
 func maintenanceGuardEnv(database string) []string {
-	return append(environmentWithoutPtahVariables(), "PTAH_DB_URL=sqlite://"+database, "EDITOR=true", "VISUAL=true")
+	return append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_DB_URL=sqlite://"+database, "EDITOR=true", "VISUAL=true")
 }
 
 // newMaintenanceGuardDir writes and hashes the directory, applies version 1 to
@@ -52,7 +52,7 @@ func newMaintenanceGuardDir(c *qt.C) string {
 		{"migrate", "hash", "--dir", "file://migrations"},
 		{"migrate", "apply", "--url", "sqlite://app.db", "--dir", "file://migrations", "1"},
 	} {
-		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+		got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 		c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%v\nstdout:\n%s\nstderr:\n%s", args, got.Stdout, got.Stderr))
 	}
 	return dir
@@ -168,7 +168,7 @@ func TestMigrationsRmOverADatabaseWithNoHistoryE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	dir := newMaintenanceGuardDir(c)
 
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "rm", "--version", "2", "--migrations-dir", "migrations", "--db-url", "sqlite://fresh.db")
 
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

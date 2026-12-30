@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"database/sql"
+	"os"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestSchemaApplyCreatesACalleeBeforeACallerItNamesInTextE2E(t *testing.T) {
 	target := postgresScratchURLOn(c, dbtarget.PostgreSQL, "routine_text_call")
 	schema := writeDeclaredSchemaFile(c, "routines.sql", routinesNamingTheCallerInText)
 
-	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()},
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))

@@ -117,7 +117,7 @@ func compatMovedTableApply(c *qt.C, prefix string, env ...string) (clirun.Result
 	c.Helper()
 	target, file := heldPublicTable(c, prefix)
 	dev := postgresScratchURLOn(c, dbtarget.PostgreSQL, prefix+"_dev")
-	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: append(environmentWithoutPtahVariables(), env...)},
+	run := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		"schema", "apply", "--url", target, "--to", "file://"+filepath.ToSlash(file), "--dev-url", dev, "--auto-approve")
 	return run, target
 }

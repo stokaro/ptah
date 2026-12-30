@@ -79,7 +79,7 @@ func TestSchemaApplyPlacesAnUnqualifiedNameWhereTheDevDatabaseResolvesIt_HappyPa
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c, realmNotes)
 			root := realmCurrentSchemaRoot(c, realmUnqualifiedSchema)
-			options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
 			again := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
@@ -154,7 +154,7 @@ func TestSchemaApplyRefusesAnUnqualifiedTableItsTwoReadingsPlaceApart_FailurePat
 			role := strings.NewReplacer("{role}", fixture.role)
 			schema := role.Replace(test.schema)
 
-			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				test.args(fixture, test.target)...)
 
 			c.Assert(result.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -199,7 +199,7 @@ func TestSchemaDiffPlacesAnUnqualifiedNameWhereTheDevDatabaseResolvesIt_HappyPat
 			root := realmCurrentSchemaRoot(c, "CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL);\n"+
 				"CREATE TABLE fresh (id bigint PRIMARY KEY);\n")
 
-			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"schema", "diff", "--from", fixture.targetURL, "--to", test.to, "--dev-url", fixture.devURL)
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -248,7 +248,7 @@ func TestMigrateDiffQualifiesAnUnqualifiedName_HappyPathE2E(t *testing.T) {
 			fixture := newRealmCurrentSchemaFixture(c)
 			root := realmCurrentSchemaRoot(c, "CREATE TABLE notes (id bigint PRIMARY KEY, body text NOT NULL);\n")
 			c.Assert(os.Mkdir(filepath.Join(root, "migrations"), 0o750), qt.IsNil)
-			options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			first := clirun.Run(c, test.target, options, append(test.first, "--dev-url", fixture.devURL)...)
 			second := clirun.Run(c, test.target, options, append(test.second, "--dev-url", fixture.devURL)...)
@@ -286,7 +286,7 @@ func TestSchemaApplyLeavesAnUndeclaredTriggerFunctionWhereTheSessionFindsIt_Happ
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c)
-			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
 			again := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
@@ -322,7 +322,7 @@ func TestSchemaApplyGrantsOnTheSequenceOfAPlacedSerialColumn_HappyPathE2E(t *tes
 			fixture := newRealmCurrentSchemaFixture(c)
 			schema := "CREATE TABLE notes (id serial PRIMARY KEY);\n" +
 				"GRANT USAGE ON SEQUENCE notes_id_seq TO " + grantee + ";\n"
-			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
 			again := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
@@ -380,7 +380,7 @@ func TestSchemaApplyPlacesASavedPlansNamesWhereThePlanPlacedThem_HappyPathE2E(t 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c)
-			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, "CREATE TABLE fresh (id bigint PRIMARY KEY);\n"), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, "CREATE TABLE fresh (id bigint PRIMARY KEY);\n"), Env: clirun.WithoutPtahVariables(os.Environ())}
 			dev := map[bool][]string{true: {"--dev-url", fixture.devURL}, false: nil}
 
 			planned := clirun.Run(c, clirun.Compat, options, append([]string{"schema", "plan", "--from", fixture.targetURL,
@@ -421,7 +421,7 @@ func TestSchemaApplyRefusesAnUnqualifiedSequenceItsTwoReadingsPlaceApart_Failure
 			root := realmCurrentSchemaRoot(c, "CREATE SEQUENCE s1;\n")
 			role := strings.NewReplacer("{role}", fixture.role)
 
-			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				fixture.applyArgs(test.target)...)
 
 			c.Assert(result.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -456,7 +456,7 @@ func TestSchemaApplyRendersASequenceOwnerInTheSequencesSchema_HappyPathE2E(t *te
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c, "CREATE SCHEMA app", "CREATE TABLE app.t (id bigint PRIMARY KEY)",
 				"CREATE SEQUENCE app.s OWNED BY app.t.id")
-			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, schema), Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
 			again := clirun.Run(c, test.target, options, fixture.applyArgs(test.target)...)
@@ -520,7 +520,7 @@ func TestSchemaDiffQualifiesTwoDocumentsOnARealmDevDatabase_HappyPathE2E(t *test
 			c.Assert(os.WriteFile(filepath.Join(root, "b.sql"),
 				[]byte("CREATE TABLE t (id int PRIMARY KEY, a int, b text);\nCREATE TABLE u (id int PRIMARY KEY);\n"), 0o600), qt.IsNil)
 
-			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, test.target, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append(slices.Clone(test.args), "--dev-url", devURL)...)
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

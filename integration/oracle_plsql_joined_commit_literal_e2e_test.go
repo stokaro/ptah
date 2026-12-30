@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestMigrationsOracleRefusesABlockThatCommitsThroughJoinedLiteralsE2E(t *tes
 	writeRoutineMigration(c, dir, "1700000000_commit.up.sql", "CREATE TABLE before_commit (id NUMBER);\n"+
 		"BEGIN EXECUTE IMMEDIATE 'COM' || 'MIT'; END;\n")
 	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

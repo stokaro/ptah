@@ -100,7 +100,7 @@ func TestMigrationsDownPlanRecreatesAJavaScriptRoutineE2E(t *testing.T) {
 	}
 	options := clirun.Options{
 		Dir: c.TempDir(), Timeout: 2 * time.Minute,
-		Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+		Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 	}
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", target, "--migrations-dir", dir,
 		"--allow-destructive")

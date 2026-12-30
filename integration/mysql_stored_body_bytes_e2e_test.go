@@ -93,7 +93,7 @@ func TestMigrationsDownPlanRecreatesAnEscapedBodyE2E(t *testing.T) {
 			for name, body := range escapedBodyDownMigrations {
 				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 			}
-			run := clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables(), Timeout: 2 * time.Minute}
+			run := clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ()), Timeout: 2 * time.Minute}
 			up := clirun.Run(c, clirun.Ptah, run, "migrations", "up", "--db-url", targetURL, "--migrations-dir", dir, "--allow-destructive")
 			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
 

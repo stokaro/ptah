@@ -123,7 +123,7 @@ func TestAtlasMigrateDownAmountE2E_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir, targetURL := appliedLimitHistory(c)
-			opts := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+			opts := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)}
 
 			got := clirun.Run(c, clirun.Compat, opts,
 				append([]string{"migrate", "down", "--url", targetURL, "--dir", "file://migrations"}, test.args...)...)
@@ -144,10 +144,10 @@ func TestAtlasMigrateDownAmountE2E_HappyPath(t *testing.T) {
 func TestAtlasMigrateDownAmountE2E_PTAHTargetIsNotReadBesideATag(t *testing.T) {
 	c := qt.New(t)
 	dir, targetURL := appliedLimitHistory(c)
-	tagged := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	tagged := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrations", "tag", "v1", "--db-url", targetURL, "--version", "2", "--revision-format", "atlas")
 	c.Assert(tagged.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", tagged.Stdout, tagged.Stderr))
-	opts := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), "PTAH_TARGET=1")}
+	opts := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TARGET=1")}
 
 	got := clirun.Run(c, clirun.Compat, opts,
 		"migrate", "down", "--url", targetURL, "--dir", "file://migrations", "--to-tag", "v1")
@@ -239,7 +239,7 @@ func TestAtlasMigrateDownAmountE2E_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir, targetURL := appliedLimitHistory(c)
-			opts := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+			opts := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)}
 
 			got := clirun.Run(c, clirun.Compat, opts,
 				append([]string{"migrate", "down", "--url", targetURL, "--dir", "file://migrations"}, test.args...)...)
@@ -314,7 +314,7 @@ func TestMigrationsDownLimitE2E_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir, targetURL := appliedLimitHistory(c)
-			opts := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+			opts := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)}
 
 			got := clirun.Run(c, clirun.Ptah, opts, append(nativeLimitDown(targetURL), test.args...)...)
 
@@ -366,7 +366,7 @@ func TestMigrationsDownLimitE2E_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir, targetURL := appliedLimitHistory(c)
-			opts := clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), test.env...)}
+			opts := clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), test.env...)}
 
 			got := clirun.Run(c, clirun.Ptah, opts, append(nativeLimitDown(targetURL), test.args...)...)
 
@@ -394,7 +394,7 @@ func nativeLimitDown(targetURL string) []string {
 func appliedLimitHistory(c *qt.C) (dir, targetURL string) {
 	c.Helper()
 	dir, targetURL = pendingLimitHistory(c)
-	applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	applied := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "apply", "--url", targetURL, "--dir", "file://migrations")
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(limitHistoryTables(c, targetURL), qt.DeepEquals, []string{"a", "b", "c"})

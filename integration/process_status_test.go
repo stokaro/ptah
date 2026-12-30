@@ -6,7 +6,6 @@ import (
 	"os/exec"
 
 	qt "github.com/frankban/quicktest"
-	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 )
 
 // exitStatusOf reports the process exit code a run finished with. The exit code

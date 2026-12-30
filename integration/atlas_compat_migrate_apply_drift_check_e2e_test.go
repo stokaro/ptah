@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/atlascompat"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrationfile"
@@ -89,7 +90,7 @@ func compatDriftProject(c *qt.C, engine compatDriftEngine, check string) string 
 // compatDriftApply runs `migrate apply --env local` in dir, with extra after it.
 func compatDriftApply(c *qt.C, dir string, env []string, extra ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrate", "apply", "--env", "local"}, extra...)...)
 }
 
@@ -257,7 +258,7 @@ func TestCompatMigrateApplyWithoutTheDriftCheckAppliesToADriftedTargetE2E(t *tes
 // capability the community binary lacks, not a parity claim.
 func TestCompatMigrateApplyDriftCheckDivergesFromTheCommunityBinaryE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	engine := compatDriftSQLite(filepath.Join(c.TempDir(), "target.db"))
 	dir := compatDriftProject(c, engine, compatDriftBlock)
 	first := compatDriftApply(c, dir, nil, "1")
@@ -266,7 +267,7 @@ func TestCompatMigrateApplyDriftCheckDivergesFromTheCommunityBinaryE2E(t *testin
 	args := []string{"migrate", "apply", "--env", "local", "--dry-run"}
 
 	communityOut, communityStderr, err := runCLIProcess(c.Context(), dir, reference, args...)
-	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+	compat := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityStderr))
 	c.Assert(testutils.WithoutAtlasCommunityBuildNotice(communityStderr), qt.Equals, "")

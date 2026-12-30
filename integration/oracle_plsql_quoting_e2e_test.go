@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ INSERT INTO plu_notes (n, body) VALUES (2, nq'#a; b'#');
 CREATE TABLE after_notes (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_quoting.down.sql", "DROP TABLE plu_notes;\nDROP TABLE after_notes;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -62,7 +63,7 @@ CREATE TABLE after_epk (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_inquiry.down.sql",
 		"DROP FUNCTION plu_unit;\nDROP PACKAGE plu_epk;\nDROP TABLE after_unit;\nDROP TABLE after_epk;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

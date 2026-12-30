@@ -89,7 +89,7 @@ func TestAtlasCompatMigrateDiffRefusesTheExcludeFlag_FailurePathE2E(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			root := migrateDiffExcludeRoot(c)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 			args := append([]string{"migrate", "diff", "--exclude", "x"}, migrateDiffExcludeArgs...)
 
 			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env}, args...)
@@ -120,7 +120,7 @@ func TestAtlasCompatMigrateDiffReadsTheExcludeVariable_HappyPathE2E(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			root := migrateDiffExcludeRoot(c)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 			args := append([]string{"migrate", "diff", "add"}, migrateDiffExcludeArgs...)
 
 			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env}, args...)
@@ -145,7 +145,7 @@ func TestAtlasStrictCompatRefusesTheMigrateDiffExcludeVariable_FailurePathE2E(t 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			root := migrateDiffExcludeRoot(c)
-			env := append(environmentWithoutPtahVariables(),
+			env := append(clirun.WithoutPtahVariables(os.Environ()),
 				"PTAH_ATLAS_STRICT_COMPAT=1", migrateDiffExcludeEnvVar+"="+test.value)
 			args := append([]string{"migrate", "diff", "add"}, migrateDiffExcludeArgs...)
 
@@ -177,7 +177,7 @@ func TestAtlasCompatMigrateDiffReadsTheEnvExclude_HappyPathE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			root := migrateDiffExcludeRoot(c)
-			env := append(environmentWithoutPtahVariables(), test.env...)
+			env := append(clirun.WithoutPtahVariables(os.Environ()), test.env...)
 
 			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: env},
 				"migrate", "diff", "add", "--env", "local")
@@ -210,7 +210,7 @@ func migrateDiffReplayRoot(c *qt.C) string {
   }
 }
 `), 0o600), qt.IsNil)
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 	return root
@@ -259,7 +259,7 @@ func TestAtlasCompatMigrateDiffEnvExcludeReachesTheReplay_HappyPathE2E(t *testin
 			c := qt.New(t)
 			root := migrateDiffReplayRoot(c)
 
-			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()},
+			result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append([]string{"migrate", "diff", "add"}, test.args...)...)
 
 			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))

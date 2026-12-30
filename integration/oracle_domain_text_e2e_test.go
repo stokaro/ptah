@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func TestSchemaInspectOracleDomainChecksE2E(t *testing.T) {
 	runOracleStatements(c, source, []string{
 		"CREATE DOMAIN qty_d AS NUMBER CONSTRAINT a CHECK (VALUE < 0 OR VALUE = 20) CONSTRAINT b CHECK (VALUE > -5)",
 	})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", source.url, "--format", "sql")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
@@ -50,7 +51,7 @@ func TestSchemaApplyOracleDomainSequenceDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	source := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE DOMAIN, CREATE SEQUENCE")
 	target := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE DOMAIN, CREATE SEQUENCE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	declared := writeDeclaredSchema(c, "CREATE SEQUENCE ticket_seq;\n"+
 		"CREATE DOMAIN ticket_d AS NUMBER DEFAULT ticket_seq.NEXTVAL;\n"+
 		"CREATE TABLE t (no ticket_d, a NUMBER(10));\n")

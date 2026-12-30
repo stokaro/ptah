@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"encoding/json"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -36,7 +37,7 @@ type compatSecurityScanReport struct {
 // compatSecurityScanEnvironment is the environment of a ptah-compat run with
 // no PTAH_* variable but the ones given.
 func compatSecurityScanEnvironment(variables ...string) []string {
-	return append(environmentWithoutPtahVariables(), variables...)
+	return append(clirun.WithoutPtahVariables(os.Environ()), variables...)
 }
 
 // bundledAdvisories selects the advisory snapshots built into the binary, so

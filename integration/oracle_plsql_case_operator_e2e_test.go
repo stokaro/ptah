@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -36,7 +37,7 @@ CREATE TABLE after_tcc (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_case.down.sql",
 		"DROP FUNCTION plu_twocase;\nDROP TABLE after_twocase;\nDROP TABLE plu_tcc;\nDROP TABLE after_tcc;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

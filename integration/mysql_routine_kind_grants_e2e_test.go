@@ -136,7 +136,7 @@ func TestMigrationsCheckpointCarriesAFunctionAndAProcedureOfOneNameE2E(t *testin
 			} {
 				c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 			}
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			checkpoint := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 				"--shadow-db", shadow, "--trust-replay-sql")

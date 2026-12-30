@@ -30,7 +30,7 @@ func TestSchemaApplyPostgresRevokeOnARoutineThePlanCreatesE2E(t *testing.T) {
 		"CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$;\n"+
 		"GRANT EXECUTE ON FUNCTION f() TO "+role+";\nGRANT EXECUTE ON PROCEDURE p() TO "+role+";\n"+
 		"REVOKE EXECUTE ON PROCEDURE p() FROM "+role+";\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", url, "--schema-file", schema, "--auto-approve")
 

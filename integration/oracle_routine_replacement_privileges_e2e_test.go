@@ -41,7 +41,7 @@ func TestMigrationsOracleBodyReplacementKeepsPrivilegesWithoutCatalogAccessE2E(t
 			writeRoutineMigration(c, dir, "1700000000_init.up.sql",
 				"CREATE OR REPLACE PROCEDURE rt AUTHID DEFINER IS\nBEGIN NULL; END;\n")
 			writeRoutineMigration(c, dir, "1700000000_init.down.sql", "DROP PROCEDURE rt;\n")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			initial := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 			c.Assert(initial.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", initial.Stdout, initial.Stderr))
 			for _, statement := range []string{

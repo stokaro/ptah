@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestSchemaInspectOracleUnmodeledPropertiesE2E(t *testing.T) {
 		"CREATE FUNCTION tax(p IN NUMBER, rate IN NUMBER DEFAULT 0.2) RETURN NUMBER RESULT_CACHE IS BEGIN RETURN p * rate; END;",
 		"CREATE FUNCTION pf(p IN NUMBER) RETURN nums PIPELINED IS BEGIN PIPE ROW(p); RETURN; END;",
 	})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
 	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url,

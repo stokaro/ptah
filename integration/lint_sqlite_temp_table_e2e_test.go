@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
@@ -48,12 +49,12 @@ func sqliteTempTableProject(c *qt.C) string {
 // ptah-compat on a directory whose second version creates a TEMP table, and
 // holds the compatibility report to the community one apart from durations.
 func TestCompatMigrateLintSQLiteTempTableE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, scope := range sqliteTempTableLintScopes {
 		t.Run(scope.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := sqliteTempTableProject(c)
-			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				"migrate", "hash", "--dir", "file://migrations")
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hashed.Stderr))
 			args := append([]string{"migrate", "lint", "--dir", "file://migrations", "--dev-url", "sqlite://dev?mode=memory"}, scope.args...)
@@ -78,7 +79,7 @@ func TestMigrationsLintSQLiteTempTableE2E(t *testing.T) {
 			dir := sqliteTempTableProject(c)
 			args := append([]string{"migrations", "lint", "--migrations-dir", "migrations", "--dev-url", "sqlite://dev?mode=memory"}, scope.args...)
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}, args...)
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 
 			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 		})

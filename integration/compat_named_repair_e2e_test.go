@@ -39,7 +39,7 @@ func namedPtahArgs(c *qt.C, text, identity string) []string {
 // directory dir, requires it to succeed, and returns its standard output.
 func runNamedPtah(c *qt.C, target, dir string, args []string) string {
 	c.Helper()
-	env := append(environmentWithoutPtahVariables(), "PTAH_DB_URL="+target, "PTAH_MIGRATIONS_DIR="+dir)
+	env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_DB_URL="+target, "PTAH_MIGRATIONS_DIR="+dir)
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Timeout: time.Minute, Env: env}, args...)
 	c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("%v\n%s%s", args, got.Stdout, got.Stderr))
 	return got.Stdout
@@ -47,7 +47,7 @@ func runNamedPtah(c *qt.C, target, dir string, args []string) string {
 
 // compatNamedRepairOptions runs ptah-compat with no PTAH_* variable.
 func compatNamedRepairOptions(env ...string) clirun.Options {
-	return clirun.Options{Timeout: time.Minute, Env: append(environmentWithoutPtahVariables(), env...)}
+	return clirun.Options{Timeout: time.Minute, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}
 }
 
 // compatHashedDirectory writes files into a new directory and hashes it with

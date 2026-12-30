@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -81,7 +82,7 @@ func postgresTextRefusalCensus(c *qt.C, url, revisionTable string) (int, []strin
 // target, in an environment that carries no PTAH_ variable.
 func migrationsDown(c *qt.C, dir, target string, flags ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 		append([]string{"migrations", "down", "--migrations-dir", dir, "--db-url", target, "--target", "0", "--confirm"},
 			flags...)...)
 }
@@ -309,7 +310,7 @@ func TestAtlasMigrateApplyRefusesTransactionControlBeforeTheFirstFileE2E(t *test
 			c := qt.New(t)
 			dir := textRefusalDirectory(c, test.up, atlasFileName)
 			target, _ := scratchReplayDatabase(c)
-			options := clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}
 			hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://"+dir)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 
@@ -436,7 +437,7 @@ func TestAtlasMigrateApplyRefusesWhatTheWitnessRefusesBeforeTheFirstFileE2E(t *t
 			scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
 			database, target := scratch.database(c, "witness")
 			dir := textRefusalDirectory(c, "CREATE TABLE b (id int) ENGINE=MyISAM;\n", atlasFileName)
-			options := clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}
 			hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://"+dir)
 			c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 

@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ CREATE TABLE after_anon (id NUMBER);
 	writeRoutineMigration(c, dir, "1700000001_mle.up.sql",
 		"CREATE OR REPLACE FUNCTION plu_mle RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ let a = 1; /* it's */ return a; }};\n")
 	writeRoutineMigration(c, dir, "1700000001_mle.down.sql", "DROP FUNCTION plu_mle;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -83,7 +84,7 @@ BEGIN
 END committing_block;
 `)
 	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -114,7 +115,7 @@ func TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E(t 
 			dir := c.TempDir()
 			writeRoutineMigration(c, dir, "1700000000_commit.up.sql", "CREATE TABLE before_commit (id NUMBER);\n"+test.block)
 			writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -149,7 +150,7 @@ func TestMigrationsOracleRefusesABlockThatRunsComputedSQLE2E(t *testing.T) {
 			dir := c.TempDir()
 			writeRoutineMigration(c, dir, "1700000000_commit.up.sql", "CREATE TABLE before_commit (id NUMBER);\n"+test.block)
 			writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -178,7 +179,7 @@ BEGIN
 END;
 `)
 	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -202,7 +203,7 @@ END;
 CREATE TABLE after_literal (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_literal.down.sql", "DROP TABLE plu_literal;\nDROP TABLE after_literal;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -241,7 +242,7 @@ END main;
 CREATE TABLE after_labeled (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_labeled.down.sql", "DROP TABLE after_labeled;\nDROP TABLE plu_labeled;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

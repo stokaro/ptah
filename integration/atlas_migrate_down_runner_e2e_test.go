@@ -41,7 +41,7 @@ func compatOwnTransactionDirectory(c *qt.C) (root, target string) {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
 	}
 	target, _ = scratchReplayDatabase(c)
-	options := clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}
 	hashed := clirun.Run(c, clirun.Compat, options, "migrate", "hash", "--dir", "file://m")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
 	applied := clirun.Run(c, clirun.Compat, options, "migrate", "apply", "--url", target, "--dir", "file://m")
@@ -53,7 +53,7 @@ func compatOwnTransactionDirectory(c *qt.C) (root, target string) {
 // down`, in an environment that carries no PTAH_ variable but env.
 func compatRollBack(c *qt.C, root, target string, env []string, flags ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Compat, clirun.Options{Dir: root, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrate", "down", "--url", target, "--dir", "file://m", "--to-version", "1"}, flags...)...)
 }
 

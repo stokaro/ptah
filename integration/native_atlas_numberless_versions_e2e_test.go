@@ -19,7 +19,7 @@ import (
 // number.
 func nativeAtlasDirectory(c *qt.C, dir string) {
 	c.Helper()
-	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
+	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())),
 		[]string{"1_a.sql", "2_b.sql", "v1_x.sql"})
 }
 
@@ -31,7 +31,7 @@ func nativePtah(c *qt.C, dir string, args ...string) clirun.Result {
 		"--db-url", "sqlite://app.db", "--migrations-dir", "migrations",
 		"--dir-format", "atlas", "--revision-format", "atlas",
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append(append(args[:2:2], common...), args[2:]...)...)
 }
 
@@ -134,7 +134,7 @@ func TestNativeAtlasNumberlessVersionTarget_FailurePath(t *testing.T) {
 func TestNativeAtlasNumberlessVersionPlanWithoutShadow_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
+	writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())),
 		[]string{"1_a.sql", "v1_x.sql", "v2_y.sql"})
 	up := nativePtah(c, dir, "migrations", "up")
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", up.Stderr))
@@ -194,7 +194,7 @@ func TestNativeAtlasSpelledNumberVersionsE2E(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
+			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())),
 				spelledNumberFiles)
 			up := nativePtah(c, dir, "migrations", "up")
 			c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", up.Stderr))
@@ -227,7 +227,7 @@ func TestNativeAtlasSpelledNumberVersionBaselineE2E(t *testing.T) {
 		t.Run(tt.version, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
+			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())),
 				spelledNumberFiles)
 
 			got := nativePtah(c, dir, "migrations", "baseline", "--version="+tt.version, "--force")
@@ -333,7 +333,7 @@ func TestNativeAtlasNumberlessVersionRepairHintE2E(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(migrations, "1_a.sql"), []byte("CREATE TABLE t_a (id int);\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(migrations, "v1_x.sql"),
 		[]byte("-- atlas:txmode none\nCREATE TABLE t_x (id int);\nINSERT INTO t_fix (id) VALUES (1);\n"), 0o600), qt.IsNil)
-	hash := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())("migrate", "hash", "--dir", "file://migrations")
+	hash := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))("migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hash.Stderr))
 
 	up := nativePtah(c, dir, "migrations", "up")
@@ -341,7 +341,7 @@ func TestNativeAtlasNumberlessVersionRepairHintE2E(t *testing.T) {
 	sqliteExec(c, filepath.Join(dir, "app.db"), "CREATE TABLE t_fix (id int)")
 	printed := regexp.MustCompile(`'ptah (migrations repair [^']*)'`).FindStringSubmatch(status.Stdout)
 	c.Assert(printed, qt.HasLen, 2, qt.Commentf("stdout:\n%s", status.Stdout))
-	repair := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	repair := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append(strings.Fields(printed[1]), "--db-url", "sqlite://app.db", "--migrations-dir", "migrations")...)
 
 	c.Assert(up.ExitCode, qt.Not(qt.Equals), 0)
@@ -382,7 +382,7 @@ func TestNativeAtlasNumberlessVersionApplyFailure_FailurePath(t *testing.T) {
 			c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(migrations, "1_a.sql"), []byte(tt.a), 0o600), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(migrations, "v1_x.sql"), []byte(tt.x), 0o600), qt.IsNil)
-			hash := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())(
+			hash := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))(
 				"migrate", "hash", "--dir", "file://migrations",
 			)
 			c.Assert(hash.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", hash.Stderr))
@@ -404,7 +404,7 @@ func TestNativeAtlasNumberlessVersionOutOfOrder_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
 	migrations := filepath.Join(dir, "migrations")
-	hash := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	hash := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(migrations, "1_a.sql"), []byte("CREATE TABLE t_a (id int);\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(migrations, "v1_x.sql"), []byte("CREATE TABLE t_x (id int);\n"), 0o600), qt.IsNil)
@@ -444,10 +444,10 @@ func TestNativeAutoFormatOverAnAtlasSumRefusesANumberlessVersion_FailurePath(t *
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
-			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables()),
+			writeVersionOrderFiles(c, dir, compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ())),
 				[]string{"1_a.sql", "README_x.sql"})
 
-			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 				append(append([]string{"migrations"}, tt.args...), "--db-url", "sqlite://app.db", "--migrations-dir", "migrations")...)
 
 			c.Assert(got.ExitCode, qt.Equals, 2)
@@ -465,7 +465,7 @@ func TestNativeAutoFormatOverAnAtlasSumRefusesANumberlessVersion_FailurePath(t *
 func TestAtlasRemovedNumberlessFileStaysReadableE2E(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
-	compat := compatVersionOrderRunner(c, dir, environmentWithoutPtahVariables())
+	compat := compatVersionOrderRunner(c, dir, clirun.WithoutPtahVariables(os.Environ()))
 	nativeAtlasDirectory(c, dir)
 	c.Assert(os.Remove(filepath.Join(dir, "migrations", "2_b.sql")), qt.IsNil)
 	writeVersionOrderFiles(c, dir, compat, nil)

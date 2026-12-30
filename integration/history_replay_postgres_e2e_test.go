@@ -252,7 +252,7 @@ func newHistoryReplayDatabase(c *qt.C, engine dbtarget.Engine, role string) stri
 // PTAH_ variable but env.
 func (h postgresHistory) run(c *qt.C, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: h.root, Env: append(environmentWithoutPtahVariables(), env...)}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: h.root, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}, args...)
 }
 
 // pendingApplied counts the tables named pending_note in the target, which

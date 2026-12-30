@@ -122,7 +122,7 @@ func TestMigrationsDownPlanNamesNoShadowDatabaseE2E(t *testing.T) {
 			dir := writeDatabaseNameMigrations(c, 3)
 			options := clirun.Options{
 				Dir: c.TempDir(), Timeout: 2 * time.Minute,
-				Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+				Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 			}
 			up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", target, "--migrations-dir", dir,
 				"--allow-destructive")
@@ -170,7 +170,7 @@ func TestMigrationsGenerateReplayNamesNoDevDatabaseE2E(t *testing.T) {
 			c.Assert(os.WriteFile(schema, []byte("CREATE TABLE t (id int PRIMARY KEY, n int);\n"), 0o600), qt.IsNil)
 			options := clirun.Options{
 				Dir: c.TempDir(), Timeout: 2 * time.Minute,
-				Env: append(environmentWithoutPtahVariables(), "PTAH_TRUST_REPLAY_SQL=1"),
+				Env: append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_TRUST_REPLAY_SQL=1"),
 			}
 			for _, url := range []string{target, namesake} {
 				up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", url, "--migrations-dir", dir)
@@ -216,7 +216,7 @@ func TestMigrationsCheckpointNamesNoShadowDatabaseE2E(t *testing.T) {
 			c := qt.New(t)
 			shadowName, shadow := newMySQLFamilyScratch(c, engine.dev).database(c, "ckp_shadow")
 			dir := writeDatabaseNameMigrations(c, 2)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			got := clirun.Run(c, clirun.Ptah, options, "migrations", "checkpoint", "--migrations-dir", dir,
 				"--shadow-db", shadow, "--trust-replay-sql", "--dry-run")
@@ -253,7 +253,7 @@ func TestSchemaApplyViewNamingItsDatabasePlansNothingE2E(t *testing.T) {
 			other := filepath.Join(dir, "other.sql")
 			c.Assert(os.WriteFile(other, []byte(tables+"CREATE VIEW v AS select "+qualified+".`u`.`id` AS `id` from "+
 				qualified+".`u`;\n"), 0o600), qt.IsNil)
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", target, "--schema-file", declared,
 				"--auto-approve")
 			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))

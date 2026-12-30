@@ -16,15 +16,6 @@ import (
 	"ptah.run/internal/clirun"
 )
 
-// referenceEnv names the environment variable holding the path to the pinned
-// Atlas CE binary this conformance run compares against.
-const referenceEnv = atlasreference.EnvVar
-
-// referenceVersion is the only build this run trusts. A different build may have
-// changed the very rule under test, so comparing against it would report
-// version drift as a divergence.
-const referenceVersion = atlasreference.Version
-
 func writeSchemaSourceDir(c *qt.C, files map[string]string) string {
 	c.Helper()
 	dir := c.TempDir()
@@ -68,7 +59,7 @@ func writeEmptySchemaHCL(c *qt.C) string {
 // TestPtahRefusesAnHCLDirectoryThatRedeclaresATable, because a row asserting
 // divergence would read as agreement in this matrix.
 func TestReferenceAgreesOnSQLSchemaDirectories(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -130,7 +121,7 @@ func TestReferenceAgreesOnSQLSchemaDirectories(t *testing.T) {
 // printed. Ptah refuses at read time on both verbs, which can never accept a
 // source that binary rejects.
 func TestPtahRefusesAnHCLDirectoryThatRedeclaresATable(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 
@@ -206,26 +197,4 @@ func runForExitCode(c *qt.C, binary string, args ...string) int {
 	}
 	c.Assert(err, qt.IsNil, qt.Commentf("%s %s\n%s", binary, strings.Join(args, " "), out))
 	return 0
-}
-
-// requireAtlasReference resolves the pinned binary and refuses a different build.
-func requireAtlasReference(t *testing.T) string {
-	t.Helper()
-
-	reference := os.Getenv(referenceEnv)
-	if reference == "" {
-		t.Skipf("SKIPPED: set %s to the pinned Atlas CE binary (%s) to run the schema-directory conformance run",
-			referenceEnv, referenceVersion)
-	}
-
-	out, err := exec.Command(reference, "version").Output() // #nosec G204 G702 -- the reference path is operator-provided via PTAH_ATLAS_REFERENCE
-	if err != nil {
-		t.Fatalf("%s=%s is not runnable: %v", referenceEnv, reference, err)
-	}
-	got, _, _ := strings.Cut(string(out), "\n")
-	if strings.TrimSpace(got) != referenceVersion {
-		t.Fatalf("%s=%s reports %q, want %q; a different build may have changed the rule under test",
-			referenceEnv, reference, strings.TrimSpace(got), referenceVersion)
-	}
-	return reference
 }

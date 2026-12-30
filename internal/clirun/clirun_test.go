@@ -319,3 +319,10 @@ func seedDir(c *qt.C, temp, name, file string, modified time.Time) string {
 	c.Assert(os.Chtimes(dir, modified, modified), qt.IsNil)
 	return dir
 }
+
+func TestWithoutPtahVariables(t *testing.T) {
+	c := qt.New(t)
+	env := []string{"Ptah_Schema=1", "PTAH_ABC=2", "x=PTAH_VAR", "PATH=/tmp"}
+	c.Assert(clirun.WithoutPtahVariables(env), qt.DeepEquals, []string{"x=PTAH_VAR", "PATH=/tmp"})
+	c.Assert(env[0], qt.Equals, "Ptah_Schema=1")
+}

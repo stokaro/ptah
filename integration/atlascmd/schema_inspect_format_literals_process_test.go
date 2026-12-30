@@ -9,12 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // TestCompatBinarySchemaInspectFormatLiterals exercises the compatibility
@@ -215,23 +215,13 @@ func buildSchemaInspectBinary(c *qt.C, name, packagePath string) string {
 func runSchemaInspectProcess(binary, dir string, args ...string) (stdout, stderr string, runErr error) {
 	cmd := exec.Command(binary, args...)
 	cmd.Dir = dir
-	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	var stdoutBuffer bytes.Buffer
 	var stderrBuffer bytes.Buffer
 	cmd.Stdout = &stdoutBuffer
 	cmd.Stderr = &stderrBuffer
 	runErr = cmd.Run()
 	return stdoutBuffer.String(), stderrBuffer.String(), runErr
-}
-
-func environmentWithoutPtahVariables() []string {
-	env := make([]string, 0, len(os.Environ()))
-	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "PTAH_") {
-			env = append(env, entry)
-		}
-	}
-	return env
 }
 
 func createSchemaInspectSQLiteDatabase(c *qt.C, dbPath string, statements ...string) {

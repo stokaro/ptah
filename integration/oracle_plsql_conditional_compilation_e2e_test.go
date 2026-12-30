@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ CREATE TABLE after_ccdef (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_cc.down.sql",
 		"DROP PACKAGE plu_ccpk;\nDROP FUNCTION plu_ccdef;\nDROP TABLE after_ccpk;\nDROP TABLE after_ccdef;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 
@@ -83,7 +84,7 @@ BEGIN
 CREATE TABLE after_ccend (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_branches.down.sql", "DROP FUNCTION plu_ccend;\nDROP TABLE after_ccend;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

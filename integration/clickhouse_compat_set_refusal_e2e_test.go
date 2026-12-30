@@ -3,10 +3,12 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -30,7 +32,7 @@ func TestCompatAtlasSetOnClickHouseCreatesNothing_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			dir := c.TempDir()
-			env := append(environmentWithoutPtahVariables(), "PTAH_MIGRATIONS_ENGINE=ReplacingMergeTree")
+			env := append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_MIGRATIONS_ENGINE=ReplacingMergeTree")
 			run := compatVersionOrderRunner(c, dir, env)
 			writeVersionOrderFiles(c, dir, run, []string{"1_a.sql"})
 

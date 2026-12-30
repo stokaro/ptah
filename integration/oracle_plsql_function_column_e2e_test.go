@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ CREATE TABLE after_pcol (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_fcol.down.sql",
 		"DROP PROCEDURE plu_pcol;\nDROP PACKAGE plu_fpkg;\nDROP TABLE after_pcol;\nDROP TABLE after_fcol;\nDROP TABLE plu_fcol;\n")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
 

@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -78,7 +79,7 @@ func TestSchemaApplyInMemoryDevDatabaseE2E_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
 			migrations := writeMemoryDevHistory(c, dir)
-			opts := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			opts := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.binary, opts, memoryApplyArgs(test, migrations)...)
 
@@ -135,7 +136,7 @@ func TestSchemaApplyInMemoryDevDatabaseE2E_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			dir := c.TempDir()
 			migrations := writeMemoryDevHistory(c, dir)
-			opts := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
+			opts := clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, test.binary, opts, memoryApplyArgs(test.memoryApplyCase, migrations)...)
 

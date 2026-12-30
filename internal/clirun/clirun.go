@@ -398,3 +398,16 @@ func exitCode(c *qt.C, err error) int {
 	c.Fatalf("the command did not run: %v", err)
 	return 0
 }
+
+// WithoutPtahVariables copies an environment without Ptah overrides.
+// Windows treats environment variable names as case insensitive.
+func WithoutPtahVariables(environment []string) []string {
+	filtered := make([]string, 0, len(environment))
+	for _, entry := range environment {
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}

@@ -36,7 +36,7 @@ func TestMigrationsGenerateKeepsTheOracleCheckTwinInItsStateE2E(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.up.sql"),
 		[]byte("CREATE TABLE t1 (id NUMBER, v NUMBER, CHECK (v > 0), CHECK (v > 0));\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_base.down.sql"), []byte("DROP TABLE t1 PURGE;\n"), 0o600), qt.IsNil)
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", accountURL, "--migrations-dir", dir)
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 	twins := accountNames(c, ctx, admin, "SELECT constraint_name FROM all_constraints WHERE owner = '"+account+

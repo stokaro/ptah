@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -19,7 +20,7 @@ import (
 // the hashes of the directory's atlas.sum and Ptah the checksum of the SQL, so the
 // history holds both.
 func TestSourceDirectoryContinuesAtlasCEHistory(t *testing.T) {
-	reference := requireAtlasReference(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	compat := clirun.Build(c, clirun.Compat)
 	const (

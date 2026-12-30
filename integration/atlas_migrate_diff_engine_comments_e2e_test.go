@@ -97,10 +97,7 @@ func runEngineVerb(path string, args []string) (string, error) {
 // which the integration contour refuses.
 func requireEngineReference(t *testing.T) string {
 	t.Helper()
-	reference, ok := atlasreference.Binary()
-	if !ok {
-		t.Skipf("set %s to the pinned Atlas CE binary to compare the files", atlasreference.EnvVar)
-	}
+	reference := atlasreference.Require(t)
 	return reference
 }
 

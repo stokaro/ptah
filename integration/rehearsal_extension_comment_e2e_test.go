@@ -85,7 +85,7 @@ func rehearsalValues(c *qt.C, h postgresHistory, dev string) map[string]string {
 // variable.
 func rehearse(c *qt.C, h postgresHistory, target clirun.Target, args []string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, target, clirun.Options{Dir: h.root, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, target, clirun.Options{Dir: h.root, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 // TestRehearsalExtensionCommentE2E_HappyPath rehearses a plan that creates

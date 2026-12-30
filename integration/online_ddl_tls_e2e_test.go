@@ -96,11 +96,11 @@ func TestOnlineDDLToolOutputE2E(t *testing.T) {
 			up := migrationsUp(c, dir, target, test.flags...)
 			checkToolDocument(c, up)
 			statusArgs := []string{"migrations", "status", "--db-url", target, "--migrations-dir", dir}
-			status := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, append(statusArgs, test.flags...)...)
+			status := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}, append(statusArgs, test.flags...)...)
 			c.Assert(status.ExitCode, qt.Equals, 0)
 			c.Assert(json.Valid([]byte(status.Stdout)), qt.IsTrue)
 			args := []string{"migrations", "down", "--db-url", target, "--migrations-dir", dir, "--target", "0", "--confirm"}
-			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, append(args, test.flags...)...)
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())}, append(args, test.flags...)...)
 			checkToolDocument(c, down)
 			argv, err := os.ReadFile(started)
 			c.Assert(err, qt.IsNil)

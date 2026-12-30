@@ -5,6 +5,7 @@ package integration_test
 import (
 	"cmp"
 	"database/sql"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestSchemaApplyOracleIndexDefinitionChangeE2E(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
 			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (a)"})
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			schema := writeDeclaredSchema(c, indexedOracleTable+test.index+";\n")
 
 			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
@@ -73,7 +74,7 @@ func TestSchemaApplyOracleTypeChangeUnderIndexE2E(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
 			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (UPPER(b))"})
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve",
 				"--schema-file", writeDeclaredSchema(c, wider+test.index))
@@ -101,7 +102,7 @@ func TestSchemaApplyOracleIndexExpressionChangeE2E(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
 			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (" + test.from + ")"})
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			schema := writeDeclaredSchema(c, indexedOracleTable+"CREATE INDEX ix ON t ("+test.to+");\n")
 
 			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
@@ -125,7 +126,7 @@ func TestSchemaApplyOracleFailedTypeChangeKeepsAnIndexE2E(t *testing.T) {
 		"CREATE UNIQUE INDEX ux ON t (UPPER(b))",
 		"INSERT INTO t VALUES (1, 1, 'x')",
 	})
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 
 	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve", "--schema-file",
 		writeDeclaredSchema(c, "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20), b VARCHAR2(20));\nCREATE UNIQUE INDEX ux ON t (LOWER(b));\n"))
@@ -162,7 +163,7 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 	}
 	open := "CREATE INDEX i8 ON t (CASE WHEN a IN (1, 2) THEN id END)"
 	runOracleStatements(c, account, append([]string{strings.TrimSuffix(indexedOracleTable, ";\n"), open}, settled...))
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	schema := writeDeclaredSchema(c, indexedOracleTable+strings.Join(settled, ";\n")+";\n"+open+";\n")
 
 	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
@@ -193,7 +194,7 @@ func TestSchemaCompareOracleIndexOnASharedExpressionE2E(t *testing.T) {
 		strings.TrimSuffix(indexedOracleTable, ";\n"),
 		"DECLARE n VARCHAR2(200); BEGIN n := DBMS_STATS.CREATE_EXTENDED_STATS(USER, 'T', '(LOWER(B))'); END;",
 	}, indexes...))
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	declared := indexedOracleTable + strings.Join(indexes, ";\n") + ";\n"
 
 	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", writeDeclaredSchema(c, declared), "--exit-code")

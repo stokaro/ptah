@@ -16,6 +16,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // oracleTriggerTable is the table every declaration in these tests holds.
@@ -385,7 +386,7 @@ func runCLIProcessAnswering(
 ) (stdoutText, stderrText string, err error) {
 	cmd := exec.CommandContext(ctx, binaryPath, args...)
 	cmd.Dir = dir
-	cmd.Env = environmentWithoutPtahVariables()
+	cmd.Env = clirun.WithoutPtahVariables(os.Environ())
 	cmd.Stdin = strings.NewReader(answer)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

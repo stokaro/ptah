@@ -3,10 +3,12 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
@@ -19,7 +21,7 @@ import (
 // first answers `unknown flag: --url` instead, which points at the flag and
 // hides the verb.
 func TestCompatUnknownCommandBeforeAnyFlagE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name string
 		args []string
@@ -40,7 +42,7 @@ func TestCompatUnknownCommandBeforeAnyFlagE2E(t *testing.T) {
 			communityErr := testutils.WithoutAtlasCommunityBuildNotice(communityStderr)
 			compat := clirun.Run(c, clirun.Compat, clirun.Options{
 				Dir: c.TempDir(),
-				Env: environmentWithoutPtahVariables(),
+				Env: clirun.WithoutPtahVariables(os.Environ()),
 			}, test.args...)
 
 			c.Assert(exitStatusOf(c, err), qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityErr))
@@ -59,14 +61,14 @@ func TestCompatUnknownCommandBeforeAnyFlagE2E(t *testing.T) {
 // that stopped reporting unknown flags.
 func TestCompatUnknownFlagWhenNoCommandIsNamedE2E(t *testing.T) {
 	c := qt.New(t)
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	args := []string{"--url", "sqlite://x.db"}
 
 	communityOut, communityStderr, err := runCLIProcess(c.Context(), c.TempDir(), reference, args...)
 	communityErr := testutils.WithoutAtlasCommunityBuildNotice(communityStderr)
 	compat := clirun.Run(c, clirun.Compat, clirun.Options{
 		Dir: c.TempDir(),
-		Env: environmentWithoutPtahVariables(),
+		Env: clirun.WithoutPtahVariables(os.Environ()),
 	}, args...)
 
 	c.Assert(exitStatusOf(c, err), qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityErr))
@@ -83,7 +85,7 @@ func TestCompatUnknownFlagWhenNoCommandIsNamedE2E(t *testing.T) {
 // text itself differs: each binary names itself and lists the commands it
 // registers.
 func TestCompatHelpWhenNoCommandIsNamedE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name string
 		args []string
@@ -100,7 +102,7 @@ func TestCompatHelpWhenNoCommandIsNamedE2E(t *testing.T) {
 			communityErr := testutils.WithoutAtlasCommunityBuildNotice(communityStderr)
 			compat := clirun.Run(c, clirun.Compat, clirun.Options{
 				Dir: c.TempDir(),
-				Env: environmentWithoutPtahVariables(),
+				Env: clirun.WithoutPtahVariables(os.Environ()),
 			}, test.args...)
 
 			c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", communityOut, communityErr))

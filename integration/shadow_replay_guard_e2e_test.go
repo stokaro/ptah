@@ -372,7 +372,7 @@ func shadowGuardPrepareTarget(c *qt.C, surface shadowGuardSurface, r shadowGuard
 // carries no PTAH_ variable but env.
 func runShadowGuard(c *qt.C, program clirun.Target, r shadowGuardRun, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, program, clirun.Options{Dir: r.root, Env: append(environmentWithoutPtahVariables(), env...)}, args...)
+	return clirun.Run(c, program, clirun.Options{Dir: r.root, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)}, args...)
 }
 
 // runShadowGuardSurface writes the surface's project, when it has one, and

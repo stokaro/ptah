@@ -14,6 +14,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/envbool/envbooltest"
@@ -265,7 +266,7 @@ func TestSchemaApplyRehearsesASchemaCommentOnADisposableServerE2E(t *testing.T) 
 // a public the rehearsal has to write to. Measured on v1.3.0: the access list reads
 // NULL after one `schema apply --dev-url`.
 func TestSchemaApplyRehearsesOnADevDatabaseTheCommunityBinaryUsedE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	target := newEmptyReadScopeDatabase(c, "dev_state_target")
 	dev := newEmptyReadScopeDatabase(c, "dev_state_dev")

@@ -11,6 +11,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
@@ -210,7 +211,7 @@ func TestCompatSchemaApplyResetsAnInheritedMySQLCollationE2E(t *testing.T) {
 // needs one. ptah-compat does not copy that plan, because it describes a
 // state the apply does not reach.
 func TestInheritedMySQLCollationOnTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name    string
 		withDev bool

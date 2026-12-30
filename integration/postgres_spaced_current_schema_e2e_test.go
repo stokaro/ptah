@@ -16,6 +16,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
@@ -110,7 +111,7 @@ func TestSpacedCurrentSchemaRoundTripE2E(t *testing.T) {
 // document is taken through that URL; Ptah reads the server's grammar, which
 // trims an unquoted name, so it connects through the quoted one.
 func TestSpacedCurrentSchemaAppliesTheReferenceInspectE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, surface := range spacedCurrentSchemaSurfaces {
 		t.Run(surface.name, func(t *testing.T) {
 			c := qt.New(t)

@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -133,7 +134,7 @@ func TestMySQLScopedCleanupKeepsExternalDependents(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 	}
 	for _, mode := range []string{"--dry-run", "--auto-approve"} {
-		result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()},
+		result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Env: clirun.WithoutPtahVariables(os.Environ())},
 			"schema", "clean", "--url", target, "--include", "aaa", "--include", "t1", mode)
 		c.Assert(result.ExitCode, qt.Not(qt.Equals), 0, historyComment(result))
 		c.Assert(result.Stderr, qt.Contains, `table "`+elsewhere+`.t1" depends on t1`, historyComment(result))

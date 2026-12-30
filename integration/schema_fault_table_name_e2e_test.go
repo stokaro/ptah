@@ -147,7 +147,7 @@ func (f faultFixture) run(c *qt.C, cmd targetCommand, schema string, extra ...st
 	for _, arg := range slices.Concat(cmd.args, extra) {
 		args = append(args, placeholders.Replace(arg))
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 // TestSchemaCommandsNameAFaultTableByTheCurrentSchema_FailurePathE2E runs each
@@ -243,7 +243,7 @@ func (f faultFixture) runDocumentDiff(c *qt.C, from, to string, extra ...string)
 	for _, arg := range extra {
 		args = append(args, strings.ReplaceAll(arg, "{schema}", f.current["dev"]))
 	}
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: environmentWithoutPtahVariables()}, args...)
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: root, Env: clirun.WithoutPtahVariables(os.Environ())}, args...)
 }
 
 // TestSchemaDiffRefusesAReferenceFaultOfEitherDocument_FailurePathE2E puts the
@@ -391,7 +391,7 @@ func TestSchemaValidateNamesAFaultTableAsTheSourceWritesIt_FailurePathE2E(t *tes
 			c := qt.New(t)
 			result := clirun.Run(c, clirun.Ptah, clirun.Options{
 				Dir: realmCurrentSchemaRoot(c, fault.schema),
-				Env: environmentWithoutPtahVariables(),
+				Env: clirun.WithoutPtahVariables(os.Environ()),
 			}, "schema", "validate", "--schema-file", "schema.sql", "--dialect", "postgres")
 			comment := qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
 			c.Assert(result.ExitCode, qt.Equals, 1, comment)
@@ -406,7 +406,7 @@ func TestSchemaValidateAcceptsTheCorrectedSchema_HappyPathE2E(t *testing.T) {
 	c := qt.New(t)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{
 		Dir: realmCurrentSchemaRoot(c, soundSchema),
-		Env: environmentWithoutPtahVariables(),
+		Env: clirun.WithoutPtahVariables(os.Environ()),
 	}, "schema", "validate", "--schema-file", "schema.sql", "--dialect", "postgres")
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	c.Assert(result.Stdout, qt.Equals, "")

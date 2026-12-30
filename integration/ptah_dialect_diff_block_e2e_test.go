@@ -56,7 +56,7 @@ func (f dialectDiffFixture) run(c *qt.C, args ...string) (clirun.Result, string)
 	for _, arg := range args {
 		expanded = append(expanded, strings.ReplaceAll(arg, "{db}", f.target))
 	}
-	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: environmentWithoutPtahVariables()},
+	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: f.dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		append(expanded, "--env", "e")...)
 	written, err := filepath.Glob(filepath.Join(f.dir, "migrations", "*.up.sql"))
 	c.Assert(err, qt.IsNil)

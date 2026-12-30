@@ -43,7 +43,7 @@ func newMigrationsEngineTarget(c *qt.C) migrationsEngineTarget {
 // environment holding no PTAH_* variable.
 func (t migrationsEngineTarget) up(c *qt.C, env []string, args ...string) clirun.Result {
 	c.Helper()
-	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(environmentWithoutPtahVariables(), env...)},
+	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrations", "up", "--db-url", t.url, "--migrations-dir", t.dir}, args...)...)
 }
 
@@ -120,7 +120,7 @@ func compatMigrationsEngineDir(c *qt.C) string {
 	c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o755), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "migrations", "20240101000001_a.sql"),
 		[]byte("CREATE TABLE a (id UInt64) ENGINE = MergeTree ORDER BY id;\n"), 0o600), qt.IsNil)
-	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
 		"migrate", "hash", "--dir", "file://migrations")
 	c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", hashed.Stdout, hashed.Stderr))
 	return dir
@@ -132,7 +132,7 @@ func compatMigrationsEngineDir(c *qt.C) string {
 func (t migrationsEngineTarget) compatApply(c *qt.C, env []string) clirun.Result {
 	c.Helper()
 	return clirun.Run(c, clirun.Compat,
-		clirun.Options{Dir: compatMigrationsEngineDir(c), Env: append(environmentWithoutPtahVariables(), env...)},
+		clirun.Options{Dir: compatMigrationsEngineDir(c), Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		"migrate", "apply", "--url", t.url, "--dir", "file://migrations")
 }
 

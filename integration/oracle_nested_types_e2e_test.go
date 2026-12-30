@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 func TestSchemaApplyOracleNestedTypesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE TYPE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	const table = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY);\n"
 	const types = "SELECT object_name || ' ' || status FROM user_objects WHERE object_type = 'TYPE' ORDER BY 1"
 	apply := func(schema string) {

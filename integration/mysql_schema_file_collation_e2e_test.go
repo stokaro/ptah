@@ -11,6 +11,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -174,7 +175,7 @@ func TestCompatSchemaDiffComparesMySQLCollationsOfTwoFilesE2E(t *testing.T) {
 // the measurement ptah-compat is compared with: the pinned community binary,
 // on the same files and dev databases.
 func TestSchemaDiffComparesMySQLCollationsOfTwoFilesOnTheCommunityBinaryE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, engine := range inheritedCollationEngines {
 		for _, row := range schemaFileCollationRows {
 			t.Run(engine.name+"/"+row.name, func(t *testing.T) {
@@ -198,7 +199,7 @@ func TestSchemaDiffComparesMySQLCollationsOfTwoFilesOnTheCommunityBinaryE2E(t *t
 // prediction of the --from side and the resolution of the --to side read the
 // same server, so a file is synced with itself.
 func TestSchemaDiffOfAMySQLFileWithItselfE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	for _, engine := range inheritedCollationEngines {
 		for _, row := range schemaFileCollationRows {
 			t.Run(engine.name+"/"+row.name, func(t *testing.T) {
@@ -274,7 +275,7 @@ func TestSchemaDiffOfAMySQLFileWithTheDatabaseBuiltFromItE2E(t *testing.T) {
 // which is the same table. Each binary answers both the way the community
 // binary does.
 func TestSchemaDiffReadsTheDevSessionsDefaultOfUTF8MB4E2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	tests := []struct {
 		name   string
 		query  string
@@ -360,7 +361,7 @@ const (
 // column is stored as, so each direction is synced. A length that differs is
 // still a change.
 func TestSchemaDiffOfBinaryCharacterSetFilesE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	rows := []struct {
 		name     string
 		from, to string

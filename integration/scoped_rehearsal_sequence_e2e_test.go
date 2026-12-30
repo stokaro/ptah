@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -184,7 +185,7 @@ func TestScopedRehearsalReplaysASavedPlanBesideAKeptNextvalDefault_HappyPathE2E(
 			c := qt.New(t)
 			env := newScopedRehearsalEnv(c, test.tc, form)
 			plan := filepath.ToSlash(filepath.Join(c.TempDir(), "tasks.plan.json"))
-			options := clirun.Options{Dir: c.TempDir(), Env: append(environmentWithoutPtahVariables(), scopedRehearsalDisposable...)}
+			options := clirun.Options{Dir: c.TempDir(), Env: append(clirun.WithoutPtahVariables(os.Environ()), scopedRehearsalDisposable...)}
 			desired := "file://" + filepath.ToSlash(env.desired)
 
 			planned := clirun.Run(c, clirun.Compat, options, append([]string{
@@ -299,7 +300,7 @@ func TestScopedRehearsalFindsABareSequenceNameAsTheTargetDoes_HappyPathE2E(t *te
 		t.Run(surface.name, func(t *testing.T) {
 			c := qt.New(t)
 			fixture := newRealmCurrentSchemaFixture(c, realmNotes, "CREATE SEQUENCE ids")
-			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, desired), Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: realmCurrentSchemaRoot(c, desired), Env: clirun.WithoutPtahVariables(os.Environ())}
 			args := append(fixture.applyArgs(surface.target), "--include", "public.notes")
 
 			first := clirun.Run(c, surface.target, options, args...)

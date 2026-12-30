@@ -21,6 +21,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
@@ -1380,7 +1381,7 @@ func TestStrictCompatSchemaCleanRevalidatesConfirmedSnapshotUnderRelationLock(t 
 	defer cancelCommand()
 	var stderr bytes.Buffer
 	command := exec.CommandContext(commandContext, compat, "schema", "clean", "--url", commandURL.String())
-	command.Env = append(environmentWithoutPtahVariables(), "PTAH_ATLAS_STRICT_COMPAT=1")
+	command.Env = append(clirun.WithoutPtahVariables(os.Environ()), "PTAH_ATLAS_STRICT_COMPAT=1")
 	command.Stdin = stdinReader
 	command.Stdout = stdoutFile
 	command.Stderr = &stderr
@@ -1570,7 +1571,7 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 			"--lock-timeout", "5s",
 			"--dry-run",
 		)
-		command.Env = environmentWithoutPtahVariables()
+		command.Env = clirun.WithoutPtahVariables(os.Environ())
 		command.Stdout = &stdoutBuffer
 		command.Stderr = &stderrBuffer
 		c.Assert(command.Start(), qt.IsNil)
@@ -1938,7 +1939,7 @@ func TestStrictCompatSchemaInspectValidatesMigrationBeforeDevReset(t *testing.T)
 
 func runAtlasBinary(binary string, additions []string, args ...string) (stdout, stderr string, code int) {
 	cmd := exec.Command(binary, args...)
-	cmd.Env = append(environmentWithoutPtahVariables(), additions...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), additions...)
 	var stdoutBuffer bytes.Buffer
 	var stderrBuffer bytes.Buffer
 	cmd.Stdout = &stdoutBuffer

@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func TestSchemaApplyOracleSharedNameE2E_FailurePath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
-			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 			apply := func(schema string) clirun.Result {
 				return clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file",
 					writeDeclaredSchema(c, schema), "--auto-approve")
@@ -63,7 +64,7 @@ func TestSchemaApplyOracleSharedNameE2E_FailurePath(t *testing.T) {
 func TestSchemaApplyOracleTableInPlaceOfARoutineE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
-	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: clirun.WithoutPtahVariables(os.Environ())}
 	for _, step := range []struct{ schema, want string }{
 		{schema: "CREATE FUNCTION x(p IN NUMBER) RETURN NUMBER IS\nBEGIN\n  RETURN p;\nEND;\n/\n", want: "FUNCTION"},
 		{schema: "CREATE TABLE x (id NUMBER(10) PRIMARY KEY);\n", want: "TABLE"},

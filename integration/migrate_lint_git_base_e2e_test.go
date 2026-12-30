@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestMigrateLintGitBaseE2E covers stokaro/ptah#1235 cell 9.12, the last of the
@@ -160,7 +162,7 @@ func TestMigrateLintGitBaseE2E(t *testing.T) {
 func newGitFixtureRepository(c *qt.C, ctx context.Context, hashBinary string) string {
 	c.Helper()
 	dir := c.TempDir()
-	environment := append(environmentWithoutPtahVariables(),
+	environment := append(clirun.WithoutPtahVariables(os.Environ()),
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_CONFIG_SYSTEM="+os.DevNull,
 		"GIT_AUTHOR_NAME=Fixture",

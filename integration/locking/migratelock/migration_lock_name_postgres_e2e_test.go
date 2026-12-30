@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,7 +149,7 @@ func holdLock(c *qt.C, target lockNameTarget, name string) (release func()) {
 // cleanEnv is the environment of a run with no PTAH_* variable in it, so the
 // flags a test passes are the only inputs.
 func cleanEnv(extra ...string) []string {
-	env := slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "PTAH_") })
+	env := clirun.WithoutPtahVariables(os.Environ())
 	return append(env, extra...)
 }
 

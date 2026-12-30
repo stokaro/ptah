@@ -13,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasreference"
 	"ptah.run/internal/clirun"
 )
 
@@ -111,7 +112,7 @@ var strictSearchPathRows = []struct {
 // the current one, and following the server would select a schema the binary
 // does not.
 func TestStrictSearchPathRefusesWhatTheReferenceReadsLiterallyE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	database := newEmptyReadScopeDatabase(c, "strict_search_path")
 	for _, statement := range strictSearchPathSchemas {
@@ -209,7 +210,7 @@ func TestStrictSearchPathRefusesADevURLE2E(t *testing.T) {
 // lower-case name both readings agree on selects the same schema on the pinned
 // binary and under strict mode.
 func TestStrictSearchPathAcceptsAPlainNameE2E(t *testing.T) {
-	reference := atlasReferenceBinary(t)
+	reference := atlasreference.Require(t)
 	c := qt.New(t)
 	database := newEmptyReadScopeDatabase(c, "strict_search_path_plain")
 	for _, statement := range strictSearchPathSchemas {

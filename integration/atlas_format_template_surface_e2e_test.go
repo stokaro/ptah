@@ -195,7 +195,7 @@ func runFormatTemplateVerb(c *qt.C, binary, dir string, env []string, args ...st
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(c.Context(), binary, args...) // #nosec G204 G702 -- the binary is this repository's build or the operator-provided PTAH_ATLAS_REFERENCE
 	cmd.Dir = dir
-	cmd.Env = append(withoutPtahVariables(os.Environ()), env...)
+	cmd.Env = append(clirun.WithoutPtahVariables(os.Environ()), env...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
@@ -206,18 +206,6 @@ func runFormatTemplateVerb(c *qt.C, binary, dir string, env []string, args ...st
 		c.Assert(err, qt.IsNil, qt.Commentf("%s %s", binary, strings.Join(args, " ")))
 	}
 	return clirun.Result{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}
-}
-
-func withoutPtahVariables(environment []string) []string {
-	kept := make([]string, 0, len(environment))
-	for _, item := range environment {
-		key, _, _ := strings.Cut(item, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "PTAH_") {
-			continue
-		}
-		kept = append(kept, item)
-	}
-	return kept
 }
 
 // assertFormatTemplateRefused runs one refusal on binary over a fresh fixture.
