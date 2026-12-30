@@ -5836,8 +5836,9 @@ the records; `Names()` answers the question the name list answered, including
 its multiplicity: a name repeats once per host, which is what an embedded
 inline-relation mixin produces and what `migration/safety` counts.
 
-The JSON keys `constraints_added` and `constraints_removed` carry the records
-now, and the `_with_tables` keys are gone. Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
+Only `SchemaDiff` carries the `constraints_added` and `constraints_removed` JSON keys.
+Each record names its table, even when the table also has column changes.
+Use `additions, missing := difftypes.ResolveConstraintAdditions(desired, dialect, names...)`
 to build a diff by hand. Check `missing` before assigning `additions` to
 `ConstraintsAdded`. Each name appears once per host, even for repeated
 requests. The resolver includes field foreign keys and column checks.

@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
@@ -470,8 +471,7 @@ func reverseCoverageDiff() *difftypes.SchemaDiff {
 
 	// Captured children belong to their captured table. Keep the generated
 	// property values, but give their owner the same identity as that table.
-	for i := range diff.ObservedConstraintHosts {
-		host := &diff.ObservedConstraintHosts[i]
+	alignChildren := func(host *schemacapture.TableObservation) {
 		for j := range host.Indexes {
 			host.Indexes[j].Schema, host.Indexes[j].TableName = host.Table.Schema, host.Table.Name
 		}
@@ -479,10 +479,21 @@ func reverseCoverageDiff() *difftypes.SchemaDiff {
 			host.Constraints[j].Schema, host.Constraints[j].TableName = host.Table.Schema, host.Table.Name
 		}
 	}
+	for i := range diff.ObservedConstraintHosts {
+		alignChildren(&diff.ObservedConstraintHosts[i])
+	}
 	for i := range diff.TablesModified {
 		// Typed child changes are tested with their owners. The generic
 		// common-field fixture cannot invent a valid owner payload.
-		diff.TablesModified[i].FeatureChanges = nil
+		table := &diff.TablesModified[i]
+		table.FeatureChanges = nil
+		alignChildren(&table.Current)
+		// Projecting a reversal requires each dropped or changed column
+		// to exist in the capture under the name the diff uses.
+		column := &table.ColumnsModified[0]
+		column.Desired.Name = column.ColumnName
+		table.Current.Table.Columns[0].Name = table.ColumnsRemoved[0].Name
+		table.Current.Table.Columns = append(table.Current.Table.Columns, catalog.Column{Name: column.ColumnName, DataType: "integer"})
 	}
 	for i := range diff.ViewsModified {
 		// The same for the settings attached to a view, whose real control is

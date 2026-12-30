@@ -492,7 +492,6 @@ var unplannedRemovals = map[string]string{
 	"unique_protections_removed": "a qualifier of indexes_removed, which a row above plans",
 	"column_protections_removed": "column nullability and CHECK changes tested by TestDriftColumnProtections",
 	"column_identities_removed":  "a qualifier of columns_modified, which TestPlanCheck_RatesARemovedIdentityAsTheDriftReportDoes plans",
-	"table_constraints_removed":  "a table's own constraint lists, which only a diff assembled by hand fills",
 	"denies_removed":             "a comparison of two documents takes no DENY away; TestPlanCheck_ADocumentLeavesADenyInPlace holds that, and a down migration of an added DENY plans the REVOKE the plan check rates a warning",
 }
 

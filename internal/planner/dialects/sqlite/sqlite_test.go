@@ -639,7 +639,7 @@ func TestPlannerRebuildsTableForChangesAlterTableCannotExpress(t *testing.T) {
 			wantSQL: []string{`SELECT "id", IFNULL("name", 'x') AS "name" FROM "users";`},
 		},
 		{
-			name: "table-level constraint change",
+			name: "replacing a CHECK rebuilds the table",
 			desired: usersRebuildSchema(
 				usersNameField(schemamodel.Field{Name: "name", Type: "TEXT", StructName: "User"}),
 				[]schemamodel.Constraint{{
@@ -649,10 +649,10 @@ func TestPlannerRebuildsTableForChangesAlterTableCannotExpress(t *testing.T) {
 					CheckExpression: "length(name) > 2",
 				}},
 			),
-			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
-				TableName:        "users",
-				ConstraintsAdded: []string{"users_name_check"},
-			}}},
+			diff: &difftypes.SchemaDiff{
+				ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: "users_name_check", TableName: "users", Type: "CHECK"}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{{Name: "users_name_check", TableName: "users", Type: "CHECK", CheckExpression: "length(name) > 2"}},
+			},
 			wantSQL: []string{`CONSTRAINT "users_name_check" CHECK (length(name) > 2)`},
 		},
 		{

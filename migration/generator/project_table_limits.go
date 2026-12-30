@@ -11,8 +11,7 @@ import (
 // feature projector. Never return an unchanged capture for these transitions:
 // that would claim a reverse input the forward plan did not leave behind.
 func pendingTableProjection(diff *difftypes.SchemaDiff, table difftypes.TableDiff, semantics identifier.Semantics) bool {
-	if len(table.ConstraintsAdded)+len(table.ConstraintsRemoved) > 0 ||
-		unresolvedIndexHost(diff) ||
+	if unresolvedIndexHost(diff) ||
 		pendingConstraintProjection(diff, table.TableName, semantics) {
 		return true
 	}

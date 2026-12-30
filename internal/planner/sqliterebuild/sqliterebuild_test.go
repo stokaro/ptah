@@ -50,13 +50,13 @@ func TestNeedsTableRebuildReadsEveryChangeField(t *testing.T) {
 			want: true,
 		},
 		{
-			name:  "an added constraint rebuilds",
-			table: difftypes.TableDiff{TableName: "users", ConstraintsAdded: []string{"users_chk"}},
+			name:  "adding a column check rebuilds",
+			table: difftypes.TableDiff{TableName: "users", ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "age", Changes: map[string]string{"check": " -> age > 0"}}}},
 			want:  true,
 		},
 		{
-			name:  "a removed constraint rebuilds",
-			table: difftypes.TableDiff{TableName: "users", ConstraintsRemoved: []string{"users_chk"}},
+			name:  "dropping a column check rebuilds",
+			table: difftypes.TableDiff{TableName: "users", ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "age", Changes: map[string]string{"check": "age > 0 -> "}}}},
 			want:  true,
 		},
 		{
@@ -143,8 +143,6 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		"ProjectionsRemoved": false,
 		"ColumnsRemoved":     true,
 		"ColumnsModified":    true,
-		"ConstraintsAdded":   true,
-		"ConstraintsRemoved": true,
 		// Named feature changes require an owning planning handler, and the
 		// SQLite planner refuses them before deciding whether to rebuild. A
 		// change of the table's own options is the exception, which a row

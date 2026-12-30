@@ -67,10 +67,6 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 		message := fmt.Sprintf("missing column %s.%s", table.TableName, columnName)
 		mismatches = append(mismatches, Mismatch{Kind: "missing_column", Table: table.TableName, Column: columnName, Object: table.TableName + "." + columnName, Message: message})
 	}
-	for _, constraintName := range sortedStrings(table.ConstraintsAdded) {
-		message := fmt.Sprintf("missing constraint %s.%s", table.TableName, constraintName)
-		mismatches = append(mismatches, Mismatch{Kind: "missing_constraint", Table: table.TableName, Constraint: constraintName, Object: table.TableName + "." + constraintName, Message: message})
-	}
 	for _, column := range sortedColumnDiffs(table.ColumnsModified) {
 		changes := maps.Clone(column.Changes)
 		if value := column.CommentChange; value != nil {
@@ -85,10 +81,6 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 	for _, columnName := range sortedStrings(table.ColumnsRemoved.Names()) {
 		message := fmt.Sprintf("extra column %s.%s", table.TableName, columnName)
 		mismatches = append(mismatches, Mismatch{Kind: "extra_column", Table: table.TableName, Column: columnName, Object: table.TableName + "." + columnName, Message: message})
-	}
-	for _, constraintName := range sortedStrings(table.ConstraintsRemoved) {
-		message := fmt.Sprintf("extra constraint %s.%s", table.TableName, constraintName)
-		mismatches = append(mismatches, Mismatch{Kind: "extra_constraint", Table: table.TableName, Constraint: constraintName, Object: table.TableName + "." + constraintName, Message: message})
 	}
 	if change := table.CommentChange; change != nil {
 		mismatches = append(mismatches, metadataMismatch("table", table.TableName, "comment", change.Current, change.Desired))

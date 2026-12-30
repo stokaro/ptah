@@ -219,12 +219,6 @@ var countedCategories = slices.Concat(kindCategories(), []countedCategory{
 	{name: "column_identities_removed", severity: Destructive, count: func(d *difftypes.SchemaDiff) int {
 		return sumTables(d, func(table difftypes.TableDiff) int { return removedIdentities(table.ColumnsModified) })
 	}},
-	{name: "table_constraints_added", severity: Warning, count: func(d *difftypes.SchemaDiff) int {
-		return sumTables(d, func(table difftypes.TableDiff) int { return len(table.ConstraintsAdded) })
-	}},
-	{name: "table_constraints_removed", severity: Destructive, count: func(d *difftypes.SchemaDiff) int {
-		return sumTables(d, func(table difftypes.TableDiff) int { return len(table.ConstraintsRemoved) })
-	}},
 })
 
 // kindCategories are stem_added and stem_removed for every kind in
