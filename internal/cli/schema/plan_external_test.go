@@ -13,12 +13,15 @@ import (
 	"ptah.run/internal/cli/root"
 )
 
-func TestPlanExternalHelper(t *testing.T) {
-	if !slices.Contains(os.Args, "-test.run=^TestPlanExternalHelper$") {
+const planLoaderFlag = "--emit-plan-loader-sql"
+
+// Let the test binary act as a schema loader without shell dependencies.
+func TestMain(m *testing.M) {
+	if slices.Contains(os.Args, planLoaderFlag) {
+		fmt.Print("CREATE TABLE loader_output(id INTEGER PRIMARY KEY);")
 		return
 	}
-	fmt.Print("CREATE TABLE loader_output(id INTEGER PRIMARY KEY);")
-	os.Exit(0)
+	m.Run()
 }
 
 func TestPlanExternalProgram(t *testing.T) {
@@ -33,7 +36,7 @@ func TestPlanExternalProgram(t *testing.T) {
 		err := cmd.ExecuteContext(t.Context())
 		return out.String(), err
 	}
-	const selector = "-test.run=^TestPlanExternalHelper$"
+	const selector = planLoaderFlag
 	writeSchemaSQLFile(c, ".", "ptah.yaml", "external_schema:\n  program: ["+strconv.Quote(os.Args[0])+", "+strconv.Quote(selector)+"]\n  format: sql\n")
 	_, err := run("--config", "ptah.yaml")
 	c.Assert(err, qt.IsNotNil)

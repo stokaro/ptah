@@ -252,13 +252,11 @@ func TestSchemaPlanExternalSchemaSource(t *testing.T) {
 	t.Chdir(t.TempDir())
 	path := writeExternalSchemaAtlasHCL(t, "sql")
 	config := "file://" + filepath.ToSlash(path)
-	for _, explicit := range []bool{false, true} {
-		args := []string{"schema", "plan", "--config", config, "--env", "dev", "--from", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}
-		if explicit {
-			args = append(args, "--to", "env://src", "--dry-run")
-		} else {
-			args = append(args, "--name", "external", "--save")
-		}
+	for _, extra := range [][]string{
+		{"--name", "external", "--save"},
+		{"--to", "env://src", "--dry-run"},
+	} {
+		args := append([]string{"schema", "plan", "--config", config, "--env", "dev", "--from", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}, extra...)
 		out, err := atlastest.RunCompatCommand(t, args...)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	}
