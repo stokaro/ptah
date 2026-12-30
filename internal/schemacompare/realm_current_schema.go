@@ -159,13 +159,13 @@ func PlaceUnqualifiedNames(info catalog.ServerInfo, desired *schemamodel.Databas
 	return NamingFor(info, nil).Place(desired, info.Dialect)
 }
 
-// place returns desired with every name it writes without a schema placed where
+// Place returns desired with every name it writes without a schema placed where
 // naming says; see [schemaprep.PlaceUnqualified].
 func (n DesiredNaming) Place(desired *schemamodel.Database, dialect string) (*schemamodel.Database, error) {
 	return schemaprep.PlaceUnqualified(desired, n.Schema, dialect)
 }
 
-// held returns database holding the schema naming places names in, as a
+// Held returns database holding the schema naming places names in, as a
 // database read on that connection does, and database as it is when it
 // declares that schema already or naming places nothing. database is not
 // modified.
@@ -198,7 +198,7 @@ func CheckDevNaming(planned DesiredNaming, target, dev catalog.ServerInfo) error
 }
 
 // UnqualifiedNames are the tables and sequences desired names without a
-// schema, read before [DesiredNaming.place] gives each one. Those are the
+// schema, read before [DesiredNaming.Place] gives each one. Those are the
 // objects that hold something a drop loses: a table its rows, a sequence its
 // current value.
 type UnqualifiedNames struct {

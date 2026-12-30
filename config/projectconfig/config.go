@@ -815,7 +815,10 @@ type ExternalSchemaConfig struct {
 
 // ConfigBool preserves whether a boolean project config value was set
 // explicitly, which is needed for Atlas global/env inheritance.
-type ConfigBool = projectpolicy.ConfigBool
+type ConfigBool struct {
+	Value bool
+	Set   bool
+}
 
 // SchemaConfig holds Atlas env.schema settings.
 type SchemaConfig struct {
@@ -1288,7 +1291,10 @@ func (m SchemaModeConfig) ExcludePatterns() []string {
 
 // SchemaModeSetting is one setting of the unlabeled schema.mode block and the
 // selector types a false value leaves out.
-type SchemaModeSetting = projectpolicy.SchemaModeSetting
+type SchemaModeSetting struct {
+	Name  string
+	Types []string
+}
 
 // UndecidedSchemaObjects returns the settings for schemas and for what a
 // schema holds that the block leaves absent although it reads as the block of
@@ -1338,27 +1344,27 @@ var schemaModeSettings = []schemaModeSetting{
 		holdsSchemas:      true,
 	},
 	{
-		SchemaModeSetting: projectpolicy.TablesSetting(),
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TablesSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Tables },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: projectpolicy.ViewsSetting(),
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.ViewsSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Views },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: projectpolicy.TriggersSetting(),
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TriggersSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Triggers },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: projectpolicy.FuncsSetting(),
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.FuncsSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Funcs },
 		inSchema:          true,
 	},
 	{
-		SchemaModeSetting: projectpolicy.TypesSetting(),
+		SchemaModeSetting: SchemaModeSetting(projectpolicy.TypesSetting()),
 		value:             func(m SchemaModeConfig) ConfigBool { return m.Types },
 		inSchema:          true,
 	},

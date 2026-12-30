@@ -1079,19 +1079,20 @@ process, the check then requires a second process to fail to open the
 database while the first holds a session of it
 ([ADR 0107](../docs/adr/0107-the-lock-check-of-an-engine-one-process-holds-contends-from-that-process.md)).
 
-Across the run, a refusal or a result carries a reason only when both sides
-list `errors.reasons`, and then one reason of the valid shape; no reason,
-gRPC error message, execution or transaction message, context root or session field quotes the live address, a
-credential in it, or the canary. They are matched in any letter case, and by
-the rule Ptah hides a password in its own output with: a credential of five
-characters or more counts wherever a reply holds it, and a shorter one only
-where the reply quotes it as a credential, such as between the `:` and the `@`
-of an address, after the user name and a `:`, or as the value of `password=`.
-The letters of a short credential inside a word, as `data` stands in
-`database`, are the reply's own. So a live password of five characters or more
-lets the suite find more. Choose a password distinct from the server version.
-The suite refuses a configuration if a password of that length occurs in the
-user or database path. A provider may need to report those names.
+A refusal or result may carry a reason only when both sides list
+`errors.reasons`. The suite checks the shape of the reason. It also checks
+that no reason, gRPC error, execution or transaction message, context root
+or session field quotes the live address, a credential in it, or the canary.
+
+The check ignores letter case. A credential of five characters or more
+counts wherever a reply holds it. A shorter one counts only where the reply
+quotes it as a credential, such as between the `:` and the `@` of an address,
+after the username and a `:`, or as the value of `password=`. The letters
+`data` inside `database` do not count as a credential.
+
+Choose a password of at least five characters that differs from the server
+version. The suite refuses a configuration if a password of that length
+occurs in the user or database path. A provider may need to report those names.
 
 A credential is the password of the live address and the value of each of its
 query parameters whose name says it carries one. Names are compared without case or

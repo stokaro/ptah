@@ -522,7 +522,7 @@ type Result struct {
 	report            atlasreport.SchemaDiffOptions
 }
 
-// plan plans the diff, each CHECK it adds written as spellings say, and
+// Plan renders the diff, each CHECK it adds written as spellings say, and
 // returns the report with the diff the policy left.
 func (d Result) Plan(
 	ctx context.Context,

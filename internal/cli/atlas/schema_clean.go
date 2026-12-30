@@ -19,11 +19,13 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/schemaclean"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
@@ -52,7 +54,7 @@ type atlasSchemaCleanOptions struct {
 	schemas atlasSchemaCleanList
 	// undecided are the schema.mode settings the selected env leaves absent
 	// that a drop needs stated; see [schemamode.RefuseCleanup].
-	undecided []projectconfig.SchemaModeSetting
+	undecided []projectpolicy.SchemaModeSetting
 }
 
 // scoped reports whether a selector narrowed the cleanup plan. A scoped run
@@ -175,7 +177,7 @@ func runAtlasSchemaClean(
 			return cmdutil.Fail(cmd, err)
 		}
 		opts.schemas = atlasSchemaCleanList{names: names, origin: atlasEnvOrigin(projectCfg), env: projectCfg.EnvName}
-		opts.undecided = projectCfg.Schema.Mode.UndecidedSchemaObjects()
+		opts.undecided = atlasschema.UndecidedSchemaObjects(projectCfg.Schema.Mode)
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
