@@ -17,18 +17,17 @@
 package embedguard
 
 import (
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // Finding is one declaration nothing outside a test calls.
@@ -392,43 +391,12 @@ func parseFile(fset *token.FileSet, root, rel string) (*ast.File, error) {
 	return file, nil
 }
 
-// goFiles is the module's non-test Go files, as git lists them, by
-// slash-separated path relative to root.
-//
-// git names the files, not a walk of the filesystem. AGENTS.md requires it of
-// every gate that enumerates files: a linked worktree parked under the
-// repository is an ordinary directory to a walk, and its files would count as
-// this checkout's callers. `--others --exclude-standard` keeps a file that is
-// not staged yet in the corpus.
-//
-// Vendored and generated trees are skipped by directory name rather than by
-// content, because a caller in one of them is not a caller this repository
-// maintains.
 func goFiles(root string) ([]string, error) {
-	command := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	command.Dir = root
-	output, err := command.Output()
+	files, err := sourceguard.Files(root, "*.go")
 	if err != nil {
-		return nil, fmt.Errorf("list the Go files of %s: %w", root, err)
+		return nil, err
 	}
-	var files []string
-	for listed := range strings.SplitSeq(string(output), "\x00") {
-		if !strings.HasSuffix(listed, ".go") ||
-			strings.HasSuffix(listed, "_test.go") || inSkippedTree(listed) {
-			continue
-		}
-		// --cached still names a file a move took out of the working tree,
-		// until the move is staged. Judge what exists here.
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(listed)))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, listed)
-	}
-	return files, nil
+	return slices.DeleteFunc(files, func(path string) bool { return strings.HasSuffix(path, "_test.go") || inSkippedTree(path) }), nil
 }
 
 // inSkippedTree reports whether a path runs through a directory the scan does

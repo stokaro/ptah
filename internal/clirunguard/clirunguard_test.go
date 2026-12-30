@@ -1,13 +1,11 @@
 package clirunguard_test
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -18,6 +16,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // clirunPath is the import path this guard follows.
@@ -285,44 +285,16 @@ func parse(c *qt.C, root, name string, mode parser.Mode) *ast.File {
 	return file
 }
 
-// goFiles lists the repository's Go files, tests included, slash-separated.
-//
-// git is the path source for the reason scripts/check-test-style.sh gives: a
-// filesystem walk descends into every linked worktree parked under the
-// repository, and judges code that is not in this working tree at all.
 func goFiles(c *qt.C, root string) []string {
 	c.Helper()
-	cmd := exec.Command("git", "-c", "core.quotePath=false",
-		"ls-files", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	cmd.Dir = root
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-
-	var paths []string
-	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
-		if line == "" {
-			continue
-		}
-		// --cached includes index entries that have been removed from the
-		// working tree. Judge the files that exist in this working tree.
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(line)))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		c.Assert(err, qt.IsNil, qt.Commentf("stat %s", line))
-		paths = append(paths, line)
-	}
-	c.Assert(len(paths) > 100, qt.IsTrue, qt.Commentf(
-		"selected %d files; a guard that scans nothing is also green", len(paths)))
+	paths, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
 	return paths
 }
 
 func repositoryRoot(c *qt.C) string {
 	c.Helper()
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-	return strings.TrimSpace(out.String())
+	root, err := sourceguard.Root()
+	c.Assert(err, qt.IsNil)
+	return root
 }

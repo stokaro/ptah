@@ -6,13 +6,14 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // listPositions are the files whose "at position %d" counts entries of a list,
@@ -101,33 +102,18 @@ func writesAnOffset(c *qt.C, name string, source []byte) bool {
 	return found
 }
 
-// productionFiles lists the tree's Go files outside tests and test fixtures, from
-// git rather than the filesystem, since a linked worktree parked under the
-// repository holds another branch's files.
 func productionFiles(c *qt.C, root string) []string {
 	c.Helper()
-	cmd := exec.Command("git", "-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	cmd.Dir = root
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-	files := slices.DeleteFunc(strings.Split(strings.TrimSpace(out.String()), "\n"), func(file string) bool {
-		if strings.HasSuffix(file, "_test.go") || strings.Contains("/"+file, "/testdata/") {
-			return true
-		}
-		// --cached names a file a move has taken out of the working tree.
-		_, err := os.Stat(filepath.Join(root, filepath.FromSlash(file)))
-		return err != nil
+	files, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
+	return slices.DeleteFunc(files, func(file string) bool {
+		return strings.HasSuffix(file, "_test.go") || strings.Contains("/"+file, "/testdata/")
 	})
-	slices.Sort(files)
-	return files
 }
 
 func repositoryRoot(c *qt.C) string {
 	c.Helper()
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-	return strings.TrimSpace(out.String())
+	root, err := sourceguard.Root()
+	c.Assert(err, qt.IsNil)
+	return root
 }

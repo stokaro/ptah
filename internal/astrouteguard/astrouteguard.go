@@ -42,6 +42,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"ptah.run/internal/sourceguard"
 )
 
 // NodeKind is one concrete type that implements ast.Node.
@@ -265,25 +267,10 @@ func receiverTypeName(expression ast.Expr) (string, bool) {
 	return identifier.Name, true
 }
 
-// trackedFiles asks git for the files matching pattern, so a path git does not
-// track cannot reach the corpus and a linked worktree cannot contribute one.
-//
-// `--others --exclude-standard` is what lets a brand-new node kind count before
-// it is staged; without it a gate reads the index and cannot see the file the
-// change adds.
 func trackedFiles(root string, patterns ...string) ([]string, error) {
-	command := exec.Command("git", "-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "--")
-	command.Args = append(command.Args, patterns...)
-	command.Dir = root
-	output, err := command.Output()
+	files, err := sourceguard.Files(root, patterns...)
 	if err != nil {
 		return nil, fmt.Errorf("astrouteguard: listing %s: %w", strings.Join(patterns, ", "), err)
-	}
-	var files []string
-	for line := range strings.SplitSeq(strings.TrimSpace(string(output)), "\n") {
-		if line != "" {
-			files = append(files, line)
-		}
 	}
 	return files, nil
 }

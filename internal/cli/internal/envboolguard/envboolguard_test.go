@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,8 +30,9 @@ import (
 	_ "ptah.run/internal/migrationintegrity" // links its PTAH_* declarations into the registry
 	_ "ptah.run/internal/pgreservedrole"     // links its PTAH_* declarations into the registry
 	_ "ptah.run/internal/rolescope"          // links its PTAH_* declarations into the registry
-	_ "ptah.run/internal/sqlitevirtual"      // links its PTAH_* declarations into the registry
-	_ "ptah.run/migration/migrator"          // links its PTAH_* declarations into the registry
+	"ptah.run/internal/sourceguard"
+	_ "ptah.run/internal/sqlitevirtual" // links its PTAH_* declarations into the registry
+	_ "ptah.run/migration/migrator"     // links its PTAH_* declarations into the registry
 )
 
 // nonBooleanPtahVars is the ONLY hand-written list in this file: the `PTAH_*`
@@ -814,16 +814,11 @@ func mayNameAVariable(source []byte) bool {
 // repository, and judges code that is not in this working tree at all.
 func goSourceFiles(c *qt.C, root string) []string {
 	c.Helper()
-	cmd := exec.Command("git", "-c", "core.quotePath=false",
-		"ls-files", "--cached", "--others", "--exclude-standard", "--", "*.go")
-	cmd.Dir = root
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	c.Assert(cmd.Run(), qt.IsNil)
-
+	files, err := sourceguard.GoFiles(root)
+	c.Assert(err, qt.IsNil)
 	var paths []string
-	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
-		if line == "" || strings.HasSuffix(line, "_test.go") {
+	for _, line := range files {
+		if strings.HasSuffix(line, "_test.go") {
 			continue
 		}
 		if strings.HasPrefix(line, "internal/envbool/") || strings.HasPrefix(line, "internal/cli/internal/envboolguard/") {
@@ -836,10 +831,9 @@ func goSourceFiles(c *qt.C, root string) []string {
 	return paths
 }
 
-// repositoryRoot resolves the checkout this test belongs to.
 func repositoryRoot(c *qt.C) string {
 	c.Helper()
-	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	root, err := sourceguard.Root()
 	c.Assert(err, qt.IsNil)
 	return root
 }
