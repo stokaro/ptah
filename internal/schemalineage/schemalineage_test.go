@@ -162,14 +162,9 @@ func TestDeriveDoesNotMistakeASubqueryFromForTheSourcesOwn(t *testing.T) {
 
 	result := schemalineage.Derive(db)
 
-	c.Assert(result.Undecided, qt.HasLen, 0)
-	// Every edge names users, never audit.
-	for _, edge := range result.Edges {
-		c.Assert(edge.FromTable, qt.Equals, "users")
-	}
-	c.Assert(result.Edges, qt.Contains, schemalineage.Edge{
-		FromTable: "users", FromColumn: "email", ToView: "v", ToColumn: "email",
-	})
+	c.Assert(result.Undecided, qt.HasLen, 1)
+	c.Assert(result.Undecided[0].Reason, qt.Contains, "subquery")
+	c.Assert(result.Edges, qt.HasLen, 0)
 }
 
 // TestDeriveMarksMaterializedViews keeps the two kinds apart: refreshing a
@@ -364,4 +359,37 @@ func TestDeriveQualifiedKeepsQuotedSourceNames(t *testing.T) {
 		{FromTable: "Sales.t", FromColumn: "x", ToView: "v", ToColumn: "x"},
 		{FromTable: "sales.t", FromColumn: "y", ToView: "w", ToColumn: "y"},
 	})
+}
+
+func TestProjectionSyntax(t *testing.T) {
+	for _, tc := range []struct{ dialect, expr, col string }{
+		{"postgres", `lower("Mixed")`, "Mixed"},
+		{"sqlite", `u."Mixed"`, "Mixed"},
+		{"postgres", `'x'::text = email`, "email"},
+		{"postgres", `extract(year from created_at)`, "created_at"},
+		{"postgres", `row_number() OVER (PARTITION BY id ORDER BY id DESC)`, "id"},
+		{"sqlite", "CAST(id AS TEXT)", "id"},
+		{"mysql", "CAST(id AS UNSIGNED)", "id"},
+		{"mysql", `email = "Mixed"`, "email"},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			c := qt.New(t)
+			db := schemaWith(schemamodel.View{Name: "v", Body: "SELECT " + tc.expr + " AS m FROM users u"})
+			db.Fields = append(db.Fields, schemamodel.Field{StructName: "User", Name: "Mixed"})
+			result := schemalineage.DeriveForDialect(db, tc.dialect)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+			c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{{FromTable: "users", FromColumn: tc.col, ToView: "v", ToColumn: "m"}})
+		})
+	}
+}
+func TestProjectionUnknownNames(t *testing.T) {
+	for _, expr := range []string{"lower(missing)", "missing", "other.email"} {
+		t.Run(expr, func(t *testing.T) {
+			c := qt.New(t)
+			db := schemaWith(schemamodel.View{Name: "v", Body: "SELECT " + expr + " AS m FROM users"})
+			result := schemalineage.DeriveForDialect(db, "postgres")
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			c.Assert(result.Edges, qt.HasLen, 0)
+		})
+	}
 }

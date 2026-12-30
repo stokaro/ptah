@@ -589,3 +589,35 @@ func checkRoutineTargets(c *qt.C, result schemalineage.RoutineResult, want []str
 	c.Assert(result.Undecided[0].Reason, qt.Contains, "writes are complete")
 	c.Assert(readTargets(result), qt.Not(qt.Contains), "customers.email:update")
 }
+
+func TestPostgresQueryStatements(t *testing.T) {
+	for _, body := range []string{
+		"RETURN QUERY DELETE FROM audit RETURNING id;",
+		"FOR r IN DELETE FROM audit RETURNING id LOOP PERFORM 1; END LOOP;",
+		"DECLARE x int; BEGIN DELETE FROM audit; END;",
+	} {
+		t.Run(body, func(t *testing.T) {
+			c := qt.New(t)
+			result := deriveRoutines(c, proceduralRoutine("BEGIN "+body+" END;"), "postgres")
+			c.Assert(writeTargets(result), qt.DeepEquals, []string{"audit:delete"})
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			c.Assert(result.Undecided[0].Reason, qt.Contains, "the writes are complete")
+		})
+	}
+}
+func TestPostgresDynamicQueries(t *testing.T) {
+	for _, body := range []string{
+		"RETURN QUERY EXECUTE 'SELECT 1';",
+		"FOR r IN EXECUTE 'SELECT 1' LOOP PERFORM 1; END LOOP;",
+		"OPEN c FOR EXECUTE 'SELECT 1';",
+		"DROP TABLE IF EXISTS t; EXECUTE 'SELECT 1';",
+	} {
+		t.Run(body, func(t *testing.T) {
+			c := qt.New(t)
+			result := deriveRoutines(c, proceduralRoutine("<<f>> DECLARE v int; BEGIN DELETE FROM audit; "+body+" END;"), "postgres")
+			c.Assert(writeTargets(result), qt.DeepEquals, []string{"audit:delete"})
+			c.Assert(result.Undecided, qt.HasLen, 1)
+			c.Assert(result.Undecided[0].Reason, qt.Contains, "EXECUTE composes")
+		})
+	}
+}

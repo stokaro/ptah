@@ -175,6 +175,9 @@ type Finding struct {
 	// Context identifies the exact analyzed statement. Renderers should use it
 	// instead of trying to match findings back to statements by line number.
 	Context *FindingContext `json:"context,omitempty"`
+	// Prechecked means a before-migration assertion proves the data
+	// condition the finding would otherwise recommend.
+	Prechecked bool `json:"prechecked,omitempty"`
 }
 
 // Statement is one SQL statement of a migration file, in the forms rules
@@ -1490,7 +1493,11 @@ func findingsForFiles(ctx context.Context, files []File, opts Options, rules []R
 			continue
 		}
 		file := cloneFile(files[i])
-		findings = append(findings, fileFindings(ctx, &file, opts, rules, scope)...)
+		reported := fileFindings(ctx, &file, opts, rules, scope)
+		if !opts.ApplyGate {
+			refineWithPreconditions(&file, reported, opts)
+		}
+		findings = append(findings, reported...)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

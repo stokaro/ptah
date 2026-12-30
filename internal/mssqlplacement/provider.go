@@ -5,6 +5,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/sqlext"
 	"ptah.run/engine"
 )
 
@@ -19,6 +20,7 @@ func Provider() engine.Provider {
 	service := Service{}
 	return engine.Provider{
 		ID:          Owner,
+		SQL:         []sqlext.Extension{SQL()},
 		Codecs:      append(Codecs(), ChangeCodec(), OperationCodec()),
 		Conversions: []engine.Conversion{{Target: platform.SQLServer, Kinds: kinds, Service: service}},
 		FacetComparisons: []engine.FacetComparison{{Target: platform.SQLServer,

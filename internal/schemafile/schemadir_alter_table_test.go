@@ -71,3 +71,25 @@ func TestLoadPathAltersAnEarlierTableFromALaterFile_FailurePath(t *testing.T) {
 		`read SQL schema file .*2_b\.sql:1:1: ALTER TABLE users ALTER COLUMN note names a column the table does not declare`)
 	c.Assert(db, qt.IsNil)
 }
+
+func TestOnlyIndexAcrossFiles(t *testing.T) {
+	const parent = `CREATE TABLE m(id int) PARTITION BY RANGE(id);
+ CREATE TABLE m1 PARTITION OF m FOR VALUES FROM(0) TO(10);
+ CREATE INDEX i ON ONLY m(id);`
+	const child = "CREATE INDEX i1 ON m1(id);"
+	runtime := builtintest.Runtime()
+	opts := schemafile.Options{YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "postgres"}
+	t.Run("attached", func(t *testing.T) {
+		c := qt.New(t)
+		dir := writeSchemaDir(c, map[string]string{"1.sql": parent, "2.sql": child + "ALTER INDEX i ATTACH PARTITION i1;"})
+		db, err := schemafile.LoadPath(t.Context(), dir, opts)
+		c.Assert(err, qt.IsNil)
+		c.Assert(db.Indexes, qt.HasLen, 1)
+	})
+	t.Run("missing", func(t *testing.T) {
+		c := qt.New(t)
+		dir := writeSchemaDir(c, map[string]string{"1.sql": parent, "2.sql": child})
+		_, err := schemafile.LoadPath(t.Context(), dir, opts)
+		c.Assert(err, qt.ErrorMatches, "(?s).*partition m1 attaches no copy.*")
+	})
+}

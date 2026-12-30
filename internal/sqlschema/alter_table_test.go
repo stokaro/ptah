@@ -440,3 +440,40 @@ func TestToDatabase_RefusesAnAlterOperationItDoesNotModel(t *testing.T) {
 		`the schema model has no place for this statement: ALTER TABLE t AlterGeneratedColumnExpressionOperation`)
 	c.Assert(database.Tables, qt.HasLen, 0)
 }
+
+func TestOnlineAlterAndColumnPositions(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, err := sqlschema.Read([]byte(`CREATE TABLE t(id int PRIMARY KEY,a int);
+ALTER TABLE t ADD COLUMN b int NOT NULL FIRST, ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE t CHANGE a c bigint AFTER b;
+ALTER TABLE t MODIFY COLUMN id int NOT NULL AFTER c;
+ALTER TABLE t ADD INDEX i(c), ALGORITHM INPLACE, LOCK NONE;
+CREATE INDEX i2 ON t (c) ALGORITHM=INPLACE LOCK=NONE;
+DROP INDEX i2 ON t ALGORITHM=INPLACE LOCK=NONE;`), dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(columnNamesOf(db), qt.DeepEquals, []string{"b", "c", "id"})
+			c.Assert(fieldOf(c, db, "c").Type, qt.Equals, "bigint")
+			c.Assert(db.Indexes, qt.HasLen, 1)
+			c.Assert(db.Indexes[0].Name, qt.Equals, "i")
+		})
+	}
+}
+
+func TestRefuseInvalidAlterOptions(t *testing.T) {
+	for _, test := range []struct{ dialect, sql string }{
+		{"mysql", "ALTER TABLE t ADD b int AFTER absent"},
+		{"mysql", "ALTER TABLE t ADD b int, LOCK=bogus"},
+		{"mysql", "CREATE INDEX i ON t(id) ALGORITHM=bogus"},
+		{"postgres", "ALTER TABLE t ADD b int FIRST"},
+		{"postgres", "ALTER TABLE t CHANGE id b int"},
+		{"postgres", "CREATE INDEX i ON t(id) ALGORITHM=INPLACE"},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			_, _, err := sqlschema.Read([]byte("CREATE TABLE t(id int);"+test.sql+";"), test.dialect)
+			c.Assert(err, qt.IsNotNil)
+		})
+	}
+}

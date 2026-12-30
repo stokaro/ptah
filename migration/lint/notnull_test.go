@@ -205,3 +205,43 @@ func TestNullableMadeNotNullRule_IsDisabledByItsName(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(rulesOf(analysis.Findings()), qt.Not(qt.Contains), "data-dependent/set-not-null")
 }
+
+func TestMigrationChecksRefineFindings(t *testing.T) {
+	const drop = "DROP TABLE orders;"
+	const empty = "SELECT NOT EXISTS (SELECT 1 FROM orders) AS is_empty;"
+	const txtar = "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert DS102\n"
+	const up = "\n-- migration.sql --\n"
+	for _, tc := range []struct {
+		name, sql, rule string
+		guarded         bool
+	}{
+		{"txtar", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"txtar sqlite", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"code alone", txtar + "SELECT true;" + up + drop, "destructive/drop-table", false},
+		{"another table", txtar + "SELECT NOT EXISTS (SELECT 1 FROM users);" + up + drop, "destructive/drop-table", false},
+		{"weaker predicate", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders) OR true;" + up + drop, "destructive/drop-table", false},
+		{"oneof", "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert oneof\n" + empty + "\nSELECT true;" + up + drop, "destructive/drop-table", false},
+		{"native", `-- +ptah check name="clear" assert="SELECT count(*) = 0 FROM orders" on_fail=abort` + "\n" + drop, "destructive/drop-table", true},
+		{"postcondition", `-- +ptah check phase=after assert="SELECT count(*) = 0 FROM orders"` + "\n" + drop, "destructive/drop-table", false},
+		{"intervening write", txtar + empty + up + "INSERT INTO orders VALUES(1,2); " + drop, "destructive/drop-table", false},
+		{"null data", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", true},
+		{"different column", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE id IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", false},
+		{"set not null", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NULL);" + up + "ALTER TABLE orders ALTER COLUMN total SET NOT NULL;", "locking/set-not-null", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			dialect := "postgres"
+			if tc.name == "txtar sqlite" {
+				dialect = "sqlite"
+			}
+			analysis := analyzeNotNull(c, dialect, tc.sql)
+			var matches []bool
+			for _, f := range analysis.Findings() {
+				if f.Rule == tc.rule {
+					matches = append(matches, f.Severity == lint.SeverityInfo)
+				}
+			}
+			c.Assert(matches, qt.DeepEquals, []bool{tc.guarded}, qt.Commentf("%#v", analysis.Findings()))
+		})
+	}
+}

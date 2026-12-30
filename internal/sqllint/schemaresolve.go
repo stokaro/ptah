@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"strings"
 
+	"maps"
 	"ptah.run/core/ast"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/parser"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/schemaprep"
 )
 
@@ -34,7 +35,7 @@ func (indexColumnRule) CheckStatement(ctx Context, stmt ast.Node) []Finding {
 	if !ok {
 		return nil
 	}
-	columns, known := ctx.tableColumns(index.Table)
+	columns, known := ctx.tableColumns(index)
 	if !known {
 		return nil
 	}
@@ -145,47 +146,137 @@ func schemaColumns(schema *schemamodel.Database, dialect string) map[string]map[
 // run against, and a CREATE TABLE earlier in the same file is a statement that
 // has not run yet. Where both know the table they agree, and where they differ
 // the schema is the one that decides whether the index will work.
-func (c Context) tableColumns(table string) (map[string]bool, bool) {
+func (c Context) tableColumns(index *ast.IndexNode) (map[string]bool, bool) {
 	if c.Schema != nil {
-		columns, ok := schemaColumns(c.Schema, c.Dialect)[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(table)]
+		columns, ok := schemaColumns(c.Schema, c.Dialect)[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(index.Table)]
 		if ok {
 			return columns, true
 		}
 	}
-	columns, ok := c.fileTables[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(table)]
+	columns, ok := c.fileTables.atIndex[index]
 	return columns, ok
 }
 
-// declaredTablesIn reads the tables a file declares, so an index can find its
-// table without any schema being supplied.
-func declaredTablesIn(source Source, opts Options, caps capability.Capabilities) map[string]map[string]bool {
-	tables := make(map[string]map[string]bool)
-	for _, statement := range splitSourceStatements(source, opts.Dialect) {
-		stmtList, err := parser.NewParser(
-			statementParserSQL(statement.sql), parserOptions(opts, caps)...,
-		).Parse()
-		if err != nil {
+// An index needs the columns at its own position. The primary key warning,
+// in contrast, must wait for the constraints a dump adds after CREATE TABLE.
+type fileDeclarations struct {
+	atIndex  map[*ast.IndexNode]map[string]bool
+	keyAdded map[*ast.CreateTableNode]bool
+}
+type fileTable struct {
+	create  *ast.CreateTableNode
+	columns map[string]bool
+}
+
+func declaredTablesIn(items []sourceItem, dialect string) fileDeclarations {
+	result := fileDeclarations{atIndex: make(map[*ast.IndexNode]map[string]bool), keyAdded: make(map[*ast.CreateTableNode]bool)}
+	tables := make(map[string]fileTable)
+	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
+	for _, item := range items {
+		if item.findings != nil {
+			if name := unreadAlterTable(item.statement.sql, dialect); name != "" {
+				delete(tables, key(name))
+			}
 			continue
 		}
-		for _, stmt := range stmtList.Statements {
-			create, ok := stmt.(*ast.CreateTableNode)
-			if !ok || create.SelectBody != "" {
-				continue
-			}
-			if _, defined := schemaext.DefiningKind(create.Facets); defined {
-				continue
-			}
-			columns := make(map[string]bool, len(create.Columns))
-			for _, column := range create.Columns {
-				columns[columnKey(opts.Dialect, column.Name)] = true
-				for _, part := range schemaprep.NestedPartNames(column.Name, column.Type, opts.Dialect) {
-					columns[columnKey(opts.Dialect, part)] = true
+		for _, node := range item.nodes {
+			switch n := node.(type) {
+			case *ast.CreateTableNode:
+				if _, defined := schemaext.DefiningKind(n.Facets); defined || n.SelectBody != "" {
+					delete(tables, key(n.Name))
+					continue
+				}
+				table := fileTable{create: n, columns: make(map[string]bool)}
+				for _, col := range n.Columns {
+					table.add(col, dialect)
+				}
+				tables[key(n.Name)] = table
+			case *ast.DropTableNode:
+				delete(tables, key(n.Name))
+				for _, name := range n.Names {
+					delete(tables, key(name))
+				}
+			case *ast.AlterTableNode:
+				result.alter(tables, n, dialect)
+			case *ast.IndexNode:
+				if table, ok := tables[key(n.Table)]; ok {
+					result.atIndex[n] = table.columns
 				}
 			}
-			tables[identifier.ForDialect(opts.Dialect).QualifiedTableIdentityKey(create.Name)] = columns
 		}
 	}
-	return tables
+	return result
+}
+
+func (t fileTable) add(column *ast.ColumnNode, dialect string) {
+	t.columns[columnKey(dialect, column.Name)] = true
+	for _, part := range schemaprep.NestedPartNames(column.Name, column.Type, dialect) {
+		t.columns[columnKey(dialect, part)] = true
+	}
+}
+
+func (f fileDeclarations) alter(tables map[string]fileTable, alter *ast.AlterTableNode, dialect string) {
+	key := identifier.ForDialect(dialect).QualifiedTableIdentityKey
+	name := key(alter.Name)
+	table, ok := tables[name]
+	if !ok {
+		return
+	}
+	// Earlier indexes still point to the columns as they stood before ALTER.
+	table.columns = maps.Clone(table.columns)
+	for _, op := range alter.Operations {
+		switch change := op.(type) {
+		case *ast.AddColumnOperation:
+			table.add(change.Column, dialect)
+			if change.Column.Primary {
+				f.keyAdded[table.create] = true
+			}
+		case *ast.DropColumnOperation:
+			delete(table.columns, columnKey(dialect, change.ColumnName))
+		case *ast.RenameColumnOperation:
+			delete(table.columns, columnKey(dialect, change.OldName))
+			table.columns[columnKey(dialect, change.NewName)] = true
+		case *ast.RenameTableOperation:
+			delete(tables, name)
+			name = key(change.NewName)
+		case *ast.AddConstraintOperation:
+			if change.Constraint.Type == ast.PrimaryKeyConstraint {
+				f.keyAdded[table.create] = true
+			}
+		}
+	}
+	tables[name] = table
+}
+
+// Read just enough of a failed ALTER to invalidate the affected table.
+// Keep quoted names intact for the same identity rules as a parsed name.
+func unreadAlterTable(sql, dialect string) string {
+	scan := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
+	next := func() *lexer.Token {
+		for {
+			token := scan.NextToken()
+			if token.Type != lexer.TokenComment && token.Type != lexer.TokenWhitespace {
+				return &token
+			}
+		}
+	}
+	if !next().MatchIdentifierValue("ALTER") || !next().MatchIdentifierValue("TABLE") {
+		return ""
+	}
+	token := next()
+	if token.MatchIdentifierValue("IF") && next().MatchIdentifierValue("EXISTS") {
+		token = next()
+	}
+	if token.MatchIdentifierValue("ONLY") {
+		token = next()
+	}
+	var name strings.Builder
+	name.WriteString(token.Value)
+	for next().MatchOperatorValue(".") {
+		name.WriteByte('.')
+		name.WriteString(next().Value)
+	}
+	return name.String()
 }
 
 func columnKey(dialect, name string) string {

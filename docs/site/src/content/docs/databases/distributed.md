@@ -115,6 +115,11 @@ anything is read, and is never inspected or planned as PostgreSQL.
   `ASC` or `DESC` on the first column of a primary key is refused.
   An ascending key with a NULLS ordering is written with `ASC`: YugabyteDB
   ignores the ordering on a hash key.
+  On a table key, `PRIMARY KEY ((id) HASH, b ASC)` from `ysql_dump`
+  and `PRIMARY KEY (id HASH, b)` both read as `PRIMARY KEY (id, b)`.
+  This relies on the default split. Ptah refuses a hash over several
+  columns and a different split on a table key. Only a separate index
+  can keep these choices.
   A column of a serial type or one declared `GENERATED ... AS IDENTITY` is
   `NOT NULL` whether or not the file says so, as the server builds it.
   YugabyteDB 2026.1 answers `syntax error at or near "VIRTUAL"`, so a

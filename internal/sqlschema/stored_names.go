@@ -155,6 +155,9 @@ type storedEntry struct {
 // one still reads, as it models no cascade, so one a DROP COLUMN leaves is
 // one the server keeps.
 type ownership struct {
+	// paired binds the constraint to its backing index, which moves with it.
+	paired  bool
+	schema  string
 	table   string
 	columns []string
 }
@@ -581,15 +584,28 @@ func (s *storedNames) dropName(space, owner, written string) {
 }
 
 func (s *storedNames) rename(space, owner, kind, from, to string) error {
-	s.drop(space, owner, from)
-	_, err := s.declare(space, owner, kind, to, refuseExisting)
-	return err
+	return s.renameName(space, owner, kind, foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(from)), to)
 }
 
-// renameName is [storedNames.rename] from a name already read.
+// renameName keeps ownership when a name changes. A key and its backing index
+// move together, but a check can share a name with an unrelated relation.
 func (s *storedNames) renameName(space, owner, kind, from, to string) error {
+	previous := s.spaces[spaceKey(space, owner)][s.keyIn(space, from)]
 	s.dropName(space, owner, from)
-	_, err := s.declare(space, owner, kind, to, refuseExisting)
+	if _, err := s.declareOwned(space, owner, cmp.Or(previous.kind, kind), to, refuseExisting, previous.ownership); err != nil {
+		return err
+	}
+	if !previous.paired {
+		return nil
+	}
+	other, scope := constraintSpace, previous.table
+	if space == constraintSpace {
+		other = relationSpace
+		scope = previous.schema
+	}
+	pair := s.spaces[spaceKey(other, scope)][s.keyIn(other, from)]
+	s.dropName(other, scope, from)
+	_, err := s.claimOwned(other, scope, pair.kind, to, refuseExisting, pair.ownership)
 	return err
 }
 
@@ -692,7 +708,16 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 		return true, s.skipIfExisted(node, rule)(s.declareRelation("materialized view", node.Name, rule))
 	case *ast.CreateSequenceNode:
 		rule := existingRule[node.IfNotExists]
-		return true, s.skipIfExisted(node, rule)(s.declareRelation("sequence", schemaQualified(node.Schema, node.Name), rule))
+		written := schemaQualified(node.Schema, node.Name)
+		existed, err := s.declareRelation("sequence", written, rule)
+		if err == nil && !existed {
+			s.sequenceOwner(written, node.OwnedBy)
+		}
+		return true, s.skipIfExisted(node, rule)(existed, err)
+	case *ast.AlterSequenceNode:
+		if node.OwnedBy != "" {
+			s.sequenceOwner(schemaQualified(node.Schema, node.Name), node.OwnedBy)
+		}
 	case *ast.CreateFunctionNode:
 		return true, s.routine(string(ast.RoutineKindFunction), node.Name, node.Parameters, node.Replace)
 	case *ast.RoutineNode:
@@ -716,7 +741,7 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 	case *ast.DropViewNode:
 		s.dropRelation(node.Name)
 	case *ast.DropMaterializedViewNode:
-		s.dropRelation(node.Name)
+		s.dropTable(s.relation(node.Name))
 	case *ast.DropSequenceNode:
 		s.dropRelation(schemaQualified(node.Schema, node.Name))
 	}
@@ -774,7 +799,7 @@ func (s *storedNames) followShared(statement ast.Node) (declares bool, err error
 	case *ast.DropViewNode:
 		s.dropRelation(node.Name)
 	case *ast.DropMaterializedViewNode:
-		s.dropRelation(node.Name)
+		s.dropTable(s.relation(node.Name))
 	case *ast.DropSequenceNode:
 		s.dropRelation(schemaQualified(node.Schema, node.Name))
 	}
@@ -1144,6 +1169,8 @@ func (s *storedNames) claimColumnKeys(table relation, column *ast.ColumnNode) {
 // claimIndexConstraintName enters the derived name of an unnamed constraint
 // that builds an index, on the table and in the schema.
 func (s *storedNames) claimIndexConstraintName(table relation, kind, name string, owned ownership) {
+	owned.paired = true
+	owned.schema = table.schema
 	s.claimDerived(constraintSpace, table.tableKey(), kind, name, owned)
 	s.claimDerived(relationSpace, table.schema, "index of "+kind, name, owned)
 }
@@ -1212,6 +1239,8 @@ func (s *storedNames) constraint(table relation, constraint *ast.ConstraintNode)
 // which lives in the schema's relation namespace as well as on the table. A cut
 // name is the constraint's, reported once.
 func (s *storedNames) indexConstraint(table relation, kind, name string, owned ownership) error {
+	owned.paired = true
+	owned.schema = table.schema
 	if _, err := s.declareOwned(constraintSpace, table.tableKey(), kind, name, refuseExisting, owned); err != nil {
 		return err
 	}
@@ -1290,8 +1319,10 @@ func (s *storedNames) alterOperation(table *relation, operation ast.AlterOperati
 			return err
 		}
 	case *ast.DropConstraintOperation:
+		written := foldedIdentifierPart(s.sourcePlatform, strings.TrimSpace(op.ConstraintName))
+		constraint := s.spaces[spaceKey(constraintSpace, owner)][s.keyIn(constraintSpace, written)]
 		s.drop(constraintSpace, owner, op.ConstraintName)
-		if !op.ForeignKey && !op.Check {
+		if constraint.paired {
 			s.drop(relationSpace, table.schema, op.ConstraintName)
 		}
 	case *ast.DropColumnOperation:
@@ -1468,4 +1499,18 @@ func (d *Document) followStoredNames(
 		}
 	}
 	return d.names.duplicate, nil
+}
+
+func (s *storedNames) sequenceOwner(name, owner string) {
+	sequence := s.relation(name)
+	relations := s.spaces[spaceKey(relationSpace, sequence.schema)]
+	entry, ok := relations[sequence.stored]
+	if !ok {
+		return
+	}
+	entry.ownership = ownership{}
+	if table, col, err := ownedByColumn(owner); err == nil {
+		entry.ownership = ownership{table: s.relation(table).tableKey(), columns: []string{s.storedColumn(col)}}
+	}
+	relations[sequence.stored] = entry
 }

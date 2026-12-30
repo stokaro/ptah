@@ -297,6 +297,9 @@ func (c RuleConfig) Declares() bool { return strings.TrimSpace(c.Match) != "" }
 
 // Options configures a lint run.
 type Options struct {
+	// ApplyGate keeps destructive findings independent of preconditions when
+	// deciding whether to allow execution.
+	ApplyGate bool
 	// Compatibility selects command-surface-specific semantics. The zero value
 	// is native Ptah behavior.
 	Compatibility CompatibilityProfile

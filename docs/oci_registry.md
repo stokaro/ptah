@@ -831,6 +831,12 @@ represented without loss. In particular:
 - any lossy renderer diagnostic rejects the artifact;
 - the generated HCL must parse and render back to identical canonical bytes.
 
+For MySQL and MariaDB, the artifact carries a column's `ON UPDATE` and
+character set and a full-text index's parser in platform overrides.
+An SQL Server identity with a seed and an increment records its default
+generation mode explicitly. A mismatch reports the first differing line
+without printing the values.
+
 No partial or best-effort schema artifact is pushed.
 
 Ptah knows the credentials of a role and those that the ClickHouse integrations

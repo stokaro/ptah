@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/dialectscope"
 	"ptah.run/internal/goannotationsource"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
@@ -958,7 +959,7 @@ func indexAttrs(index schemamodel.Index, owned, afterProperties []attr) []attr {
 func indexDefinitionAttrs(index schemamodel.Index) []attr {
 	return []attr{
 		{name: "name", value: index.Name, set: true},
-		{name: "fields", value: strings.Join(index.Fields, ","), set: len(index.Fields) > 0},
+		{name: "fields", value: indexkey.FormatAnnotation(index), set: len(index.Fields)+len(index.Parts) > 0},
 		{name: "include", value: strings.Join(index.IncludeColumns, ","), set: len(index.IncludeColumns) > 0},
 		{name: "unique", value: strconv.FormatBool(index.Unique), set: index.Unique},
 		nullsDistinctAttr(index.NullsDistinct),

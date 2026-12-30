@@ -72,14 +72,14 @@ func unsupportedIndexPart(part schemamodel.IndexPart, indexOperator, commonOpera
 	switch {
 	case part.Collation != "" || part.Sharding != "":
 		return "a COLLATE, a HASH or an ASC of its own"
-	case part.Expr != "" || part.Name == "":
-		return "an expression instead of a column"
+	case part.Expr == "" && part.Name == "":
+		return "a missing expression or column"
+	case part.Expr != "" && part.Prefix != "":
+		return "a prefix on an expression"
 	case strings.Contains(part.Name, ",") || strings.TrimSpace(part.Name) != part.Name:
 		return "a column name containing a comma or leading or trailing whitespace"
-	case part.Desc || part.NullsOrder != "":
-		return "DESC or explicit NULLS ordering"
-	case part.Prefix != "":
-		return "a prefix length"
+	case part.NullsOrder != "":
+		return "explicit NULLS ordering"
 	case part.Operator == "" && indexOperator != commonOperator || part.Operator != "" && part.Operator != commonOperator:
 		return "a per-key operator class"
 	}

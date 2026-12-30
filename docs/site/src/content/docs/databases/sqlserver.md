@@ -456,6 +456,11 @@ CREATE PARTITION FUNCTION [pf_orders] (int) AS RANGE RIGHT FOR VALUES (100, 200)
 CREATE PARTITION SCHEME [ps_orders] AS PARTITION [pf_orders] TO ([fg_hot], [fg_hot], [PRIMARY]);
 ```
 
+A SQL schema file accepts the statements above. Each `ADD FILE` needs
+a literal path and a filegroup declared earlier in the script. Name the
+path explicitly when the SQL must read back. The reader refuses the
+dynamic batch that looks up a path on the server.
+
 The listing leaves out the statement that adds `fg_hot_1`. That file has no
 path, so an `EXEC sp_executesql` statement builds its path on the server (see
 below).
@@ -546,10 +551,16 @@ not compare them.
 the shape Atlas documents them. It writes the input type as `sql("int")` and
 the range as a quoted string, and reads both spellings back.
 `PTAH_ATLAS_STRICT_COMPAT=1` refuses them, as it refuses every SQL Server
-object. The HCL format has no filegroup block, so a filegroup is declared with
-the Go directive.
+object. The HCL format has no filegroup block, so declare filegroups in Go or SQL.
 
 ### Table and index placement
+
+In a SQL schema file, write `ON [fg_hot]` or `ON [ps_orders]([id])`
+after a table or standalone index. `ON [PRIMARY]` means the default,
+including on a key. A key on a different filegroup requires a migration.
+The reader accepts default index settings such as `WITH (PAD_INDEX = OFF,
+ALLOW_ROW_LOCKS = ON)`. It refuses a setting it cannot preserve and names
+the option.
 
 The `on` attribute of a table or an index directive stores its rows on a
 filegroup, or spreads them over a partition scheme by one column:

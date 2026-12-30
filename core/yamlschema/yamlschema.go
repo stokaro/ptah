@@ -729,7 +729,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 			return err
 		}
 
-		if err := addFields(db, owners, data, structName, tableKey, table.Columns, table.Fields, enums); err != nil {
+		if err := addFields(db, owners, structName, tableKey, table.Columns, table.Fields, enums); err != nil {
 			return err
 		}
 		if err := addTableIndexes(db, owners, structName, tableKey, table.Indexes, indexEntries); err != nil {
@@ -746,7 +746,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 // addFields adds the columns of a table entry. A column entry holds no key
 // the frontend does not read but the ones a document owner reads, which
 // addOwnerDocuments hands to it.
-func addFields(db *schemamodel.Database, owners yamlext.Set, data []byte, structName, tableKey string, columns, fields orderedMap[fieldSpec], enums enumDeclarations) error {
+func addFields(db *schemamodel.Database, owners yamlext.Set, structName, tableKey string, columns, fields orderedMap[fieldSpec], enums enumDeclarations) error {
 	names := make(declarationNames[string], len(columns)+len(fields))
 	keys := make(map[string]bool, len(columns)+len(fields))
 	for _, group := range []struct {
@@ -758,7 +758,7 @@ func addFields(db *schemamodel.Database, owners yamlext.Set, data []byte, struct
 				return fmt.Errorf("duplicate column %q in columns and fields", column.Name)
 			}
 			keys[column.Name] = true
-			if err := checkColumnKeys(owners, data, tableKey, group.name, column); err != nil {
+			if err := checkColumnKeys(owners, tableKey, column); err != nil {
 				return err
 			}
 			field, err := buildField(structName, column.Name, column.Value)
@@ -787,18 +787,12 @@ func addFields(db *schemamodel.Database, owners yamlext.Set, data []byte, struct
 // nor a selected owner reads, naming the line the author wrote it on. The
 // entry's Owned nodes come from a re-encoded copy, whose lines are not the
 // document's.
-func checkColumnKeys(owners yamlext.Set, data []byte, tableKey, group string, column yamlvalue.Entry[fieldSpec]) error {
+func checkColumnKeys(owners yamlext.Set, tableKey string, column yamlvalue.Entry[fieldSpec]) error {
 	for _, key := range sortedKeys(column.Value.Owned) {
 		if found, _ := owners.EntryKey(yamlext.EntryColumn, key); found {
 			continue
 		}
-		line := 0
-		var root yaml.Node
-		if yaml.Unmarshal(data, &root) == nil {
-			if node := entryNode(&root, yamlext.EntryTable, tableKey, group, column.Name); node != nil {
-				line = keyNodeLine(node, key)
-			}
-		}
+		line := column.Value.Owned[key].Line
 		return fmt.Errorf("parse YAML schema: line %d: unknown key %q of column %q of table %q", line, key, column.Name, tableKey)
 	}
 	return nil

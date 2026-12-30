@@ -67,3 +67,15 @@ func atlasProperties(overrides map[string]map[string]string, block propertyBlock
 	}
 	return result
 }
+
+// ColumnOverrides maps direct column settings to the same target overrides
+// as an HCL read. The artifact writer uses it to produce stable bytes.
+func ColumnOverrides(overrides map[string]map[string]string, settings map[string]string) map[string]map[string]string {
+	return atlasProperties(overrides, columnProperties, settings)
+}
+
+// IndexOverrides maps direct index settings to the target overrides
+// the schema reader records.
+func IndexOverrides(overrides map[string]map[string]string, settings map[string]string) map[string]map[string]string {
+	return atlasProperties(overrides, indexProperties, settings)
+}

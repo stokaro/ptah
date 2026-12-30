@@ -613,3 +613,51 @@ func defaultPrivilegeObject(c *qt.C, db *schemamodel.Database, class string) sch
 	c.Assert(found, qt.IsTrue)
 	return object
 }
+
+func TestOrderedNodeValues(t *testing.T) {
+	c := qt.New(t)
+	db, err := yamlschema.Parse(t.Context(), noOwners, []byte(`enums:
+  color: {values: &colors [blue, red]}
+  shade: {values: *colors}
+tables:
+  a:
+    columns: &defs
+      id: &id {type: &ty INTEGER, primary: true}
+      script:
+        type: TEXT
+        default: >
+          - "run"
+            step
+    indexes:
+      by_id: &index {fields: &cols [id]}
+    constraints:
+      uq_a: &constraint {type: UNIQUE, columns: *cols}
+  b:
+    columns:
+      <<: *defs
+      code: {type: *ty}
+      id: *id
+    indexes:
+      also_id: *index
+    constraints:
+      uq_b: *constraint
+  c:
+    fields:
+      id: {<<: *id}
+`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Fields, qt.HasLen, 6)
+	c.Assert(db.Fields[1].Default, qt.Equals, "- \"run\"\n  step\n")
+	c.Assert(db.Indexes, qt.HasLen, 2)
+	c.Assert(db.Constraints, qt.HasLen, 2)
+	c.Assert(db.Enums, qt.HasLen, 2)
+}
+func TestOrderedNodeLines(t *testing.T) {
+	for _, section := range []string{"columns:\n      id: {type: int, not_null: maybe}", "indexes:\n      i: {fields: [id], uniq: true}", "constraints:\n      u: {type: UNIQUE, zz: true}", "columns:\n      x: {type: int, bad: true}"} {
+		t.Run(section, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := yamlschema.Parse(t.Context(), noOwners, []byte("tables:\n  t:\n    "+section+"\n"))
+			c.Assert(err, qt.ErrorMatches, "(?s).*line 4:.*")
+		})
+	}
+}

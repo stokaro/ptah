@@ -49,6 +49,13 @@ const atlasAnalyzerDocsURL = "https://atlasgo.io/lint/analyzers#"
 // divergence than inventing a sentence Atlas never prints. dialect is the
 // run's, which decides how a column type is spelled.
 func atlasDiagnosticText(code string, finding migrationlint.Finding, dialect string) (atlasDiagnosticCopy, bool) {
+	copyText, ok := diagnosticWithAdvice(code, finding, dialect)
+	if finding.Prechecked {
+		copyText.fix = ""
+	}
+	return copyText, ok
+}
+func diagnosticWithAdvice(code string, finding migrationlint.Finding, dialect string) (atlasDiagnosticCopy, bool) {
 	subject := atlasSoleSubject(finding)
 	switch code {
 	case "DS102":

@@ -700,6 +700,19 @@ resolved destination leaves the root.
 
 ## Migration checks
 
+For the first statement of a migration, lint recognizes an empty-table
+check such as `SELECT NOT EXISTS (SELECT 1 FROM orders)`. For a column
+drop add `WHERE total IS NOT NULL` inside the subquery. For `SET NOT NULL`
+use `WHERE total IS NULL`. Each check must cover the affected object.
+Lint also reads `SELECT count(*) = 0 FROM orders` and the same predicates
+in Atlas txtar check files. A label alone, a postcondition or an
+`atlas:assert oneof` group gives no guarantee.
+
+A covered finding stays visible at info level unless a severity override
+applies. The compatibility report omits the suggestion to add the check.
+The check does not remove a lock or let `migrations up` bypass
+`--allow-destructive`.
+
 Guard a migration on a data-state precondition with a `-- +ptah check`
 directive, which runs before the migration's statements and aborts if the
 assertion fails:

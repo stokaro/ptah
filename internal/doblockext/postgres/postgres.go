@@ -23,7 +23,7 @@ import (
 
 // Services returns the DO-block services of PL/pgSQL.
 func Services() doblockext.Services {
-	return doblockext.Services{Languages: []string{descriptor.DoBlocksPLpgSQL}, Label: "PL/pgSQL", Roles: reader{}}
+	return doblockext.Services{Languages: []string{descriptor.DoBlocksPLpgSQL}, Label: "PL/pgSQL", GuardedCreate: guardedCreate, Roles: reader{}}
 }
 
 // reader reads a DO block with [roleBootstrap].
@@ -334,4 +334,84 @@ func (p *roleBootstrap) tokenize() error {
 		}
 	}
 	return nil
+}
+
+// guardedCreate recognizes only the schema lookup and duplicate-type
+// handler written by exporters. Parse the body statement with the same DDL
+// parser as an unguarded declaration, after proving it stands alone.
+func guardedCreate(request doblockext.Request) ast.Node {
+	p := roleBootstrap{sql: request.Body, dialect: request.Dialect}
+	if p.tokenize() != nil || !p.take("BEGIN") {
+		return nil
+	}
+	if p.take("IF") {
+		return p.guardedSchema()
+	}
+	node, ok := p.guardedStatement().(*ast.EnumNode)
+	if !ok || !p.takeWords("EXCEPTION", "WHEN", "duplicate_object", "THEN", "NULL", ";", "END") || !p.atBlockEnd() {
+		return nil
+	}
+	return node
+}
+
+func (p *roleBootstrap) guardedSchema() ast.Node {
+	if !p.takeWords("NOT", "EXISTS", "(", "SELECT", "1", "FROM", "pg_namespace", "WHERE", "nspname", "=") || p.pos >= len(p.tokens) {
+		return nil
+	}
+	test := p.tokens[p.pos]
+	if test.Type != lexer.TokenString || !strings.HasPrefix(test.Value, "'") {
+		return nil
+	}
+	name, valid := lexer.StringValue(test.Value, dialectlexer.Options(p.dialect))
+	p.pos++
+	if !valid || !p.takeWords(")", "THEN") {
+		return nil
+	}
+	node, ok := p.guardedStatement().(*ast.CreateSchemaNode)
+	if !ok || !p.takeWords("END", "IF", ";", "END") || !p.atBlockEnd() {
+		return nil
+	}
+	actual := strings.ToLower(node.Name)
+	if strings.HasPrefix(node.Name, `"`) {
+		actual = writtenRoleName(node.Name)
+	}
+	if actual != name {
+		return nil
+	}
+	node.IfNotExists = true
+	return node
+}
+
+func (p *roleBootstrap) takeWords(words ...string) bool {
+	for _, word := range words {
+		if !p.take(word) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *roleBootstrap) atBlockEnd() bool {
+	p.take(";")
+	return p.pos == len(p.tokens)
+}
+
+func (p *roleBootstrap) guardedStatement() ast.Node {
+	start := p.pos
+	if !p.take("CREATE") {
+		return nil
+	}
+	for p.pos < len(p.tokens) && p.tokens[p.pos].Type != lexer.TokenSemicolon {
+		p.pos++
+	}
+	if p.pos >= len(p.tokens) {
+		return nil
+	}
+	sql := p.sql[p.tokens[start].Start:p.tokens[p.pos].Start]
+	p.pos++
+	statements, err := parser.NewParser(sql, parser.WithDialect(p.dialect)).Parse()
+	if err != nil || len(statements.Statements) != 1 {
+		return nil
+	}
+	return statements.Statements[0]
 }

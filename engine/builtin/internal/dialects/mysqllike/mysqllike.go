@@ -456,7 +456,11 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 		guard = " IF NOT EXISTS"
 	}
 	var parts []string
-	parts = append(parts, "CREATE SCHEMA"+guard, escapeIdentifier(node.Name))
+	if node.Name == "" && node.Charset != "" {
+		parts = append(parts, "ALTER DATABASE")
+	} else {
+		parts = append(parts, "CREATE SCHEMA"+guard, escapeIdentifier(node.Name))
+	}
 	if node.Charset != "" {
 		parts = append(parts, "DEFAULT CHARACTER SET", node.Charset)
 	}

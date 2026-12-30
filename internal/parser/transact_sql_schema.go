@@ -29,6 +29,9 @@ func (p *Parser) parseGuardedCreateSchema() (ast.Node, error) {
 		return nil, unsupported
 	}
 	p.skipWhitespace()
+	if p.target.labels && p.current.MatchIdentifierValue("OBJECT_ID") {
+		return p.guardedTable(unsupported)
+	}
 	if p.current.MatchIdentifierValue("NOT") {
 		return p.parseNotExistsGuard(unsupported)
 	}
@@ -43,7 +46,7 @@ func (p *Parser) parseGuardedCreateSchema() (ast.Node, error) {
 		return nil, unsupported
 	}
 	created, ok := p.parenthesizedString()
-	if !ok || !strings.EqualFold(created, "CREATE SCHEMA ["+strings.ReplaceAll(name, "]", "]]")+"]") {
+	if !ok || !strings.EqualFold(strings.TrimSuffix(created, ";"), "CREATE SCHEMA ["+strings.ReplaceAll(name, "]", "]]")+"]") {
 		return nil, unsupported
 	}
 	return &ast.CreateSchemaNode{Name: name, IfNotExists: true}, nil
@@ -334,4 +337,148 @@ func sameTableReference(a, b string) bool {
 	}
 	right, ok := tableref.Parse(b)
 	return ok && left == right
+}
+
+// guardedTable accepts only the user table test for the table being created.
+func (p *Parser) guardedTable(unsupported error) (ast.Node, error) {
+	p.advance()
+	p.skipWhitespace()
+	if !p.current.MatchOperatorValue("(") {
+		return nil, unsupported
+	}
+	p.advance()
+	name, ok := p.guardString()
+	if !ok || !p.current.MatchOperatorValue(",") {
+		return nil, unsupported
+	}
+	p.advance()
+	kind, ok := p.guardString()
+	if !ok || kind != "U" || !p.current.MatchOperatorValue(")") {
+		return nil, unsupported
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.expectWords("IS", "NULL") != nil {
+		return nil, unsupported
+	}
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("CREATE") {
+		return nil, unsupported
+	}
+	statement, err := p.parseCreateStatement()
+	if err != nil {
+		return nil, err
+	}
+	table, ok := statement.(*ast.CreateTableNode)
+	if !ok || !sameTableReference(table.Name, name) {
+		return nil, unsupported
+	}
+	table.IfNotExists = true
+	return table, nil
+}
+
+func (p *Parser) guardString() (string, bool) {
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("N") {
+		p.advance()
+	}
+	token := p.current
+	if token.Type != lexer.TokenString || len(token.Value) < 2 || !strings.HasPrefix(token.Value, "'") {
+		return "", false
+	}
+	p.advance()
+	p.skipWhitespace()
+	return strings.ReplaceAll(token.Value[1:len(token.Value)-1], "''", "'"), true
+}
+
+// tryDDL reads a transaction of DDL followed by a handler that rolls
+// back and rethrows. A handler with a separate effect is not a guard.
+func (p *Parser) tryDDL() (ast.Node, error) {
+	unsupported := ptaherr.At(p.current.Start, fmt.Errorf("expected a DDL transaction with rollback and THROW in BEGIN CATCH"))
+	if p.expectWords("BEGIN", "TRY", "BEGIN") != nil || !p.transactionWord() {
+		return nil, unsupported
+	}
+	p.endGuardClause()
+	body := &ast.StatementList{}
+	for p.current.MatchIdentifierValue("CREATE") || p.current.MatchIdentifierValue("DROP") || p.current.MatchIdentifierValue("ALTER") {
+		if err := p.checkTimeout(); err != nil {
+			return nil, err
+		}
+		stmt, err := p.readStatement()
+		if err != nil {
+			return nil, err
+		}
+		if stmt == nil {
+			return nil, unsupported
+		}
+		body.Statements = append(body.Statements, stmt)
+		p.endGuardClause()
+	}
+	if len(body.Statements) == 0 || p.expectWords("COMMIT") != nil {
+		return nil, unsupported
+	}
+	p.transactionWord()
+	p.endGuardClause()
+	if p.expectWords("END", "TRY", "BEGIN", "CATCH") != nil || !p.rollbackAndThrow() {
+		return nil, unsupported
+	}
+	return body, nil
+}
+func (p *Parser) transactionWord() bool {
+	p.skipWhitespace()
+	if !p.current.MatchIdentifierValue("TRAN") && !p.current.MatchIdentifierValue("TRANSACTION") {
+		return false
+	}
+	p.advance()
+	return true
+}
+
+func (p *Parser) endGuardClause() {
+	p.skipWhitespace()
+	if p.current.Type == lexer.TokenSemicolon {
+		p.advance()
+		p.skipWhitespace()
+	}
+}
+
+func (p *Parser) rollbackAndThrow() bool {
+	p.skipWhitespace()
+	block := false
+	if p.current.MatchIdentifierValue("IF") {
+		p.advance()
+		var condition strings.Builder
+		for !p.isAtEnd() && !p.current.MatchIdentifierValue("ROLLBACK") && !p.current.MatchIdentifierValue("BEGIN") {
+			if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment {
+				condition.WriteString(p.current.Value)
+			}
+			if condition.Len() > 24 {
+				return false
+			}
+			p.advance()
+		}
+		if !strings.EqualFold(condition.String(), "@@TRANCOUNT>0") {
+			return false
+		}
+		if p.current.MatchIdentifierValue("BEGIN") {
+			block = true
+			p.advance()
+			p.skipWhitespace()
+		}
+	}
+	if p.expectWords("ROLLBACK") != nil {
+		return false
+	}
+	p.transactionWord()
+	p.endGuardClause()
+	if block {
+		if p.expectWords("END") != nil {
+			return false
+		}
+		p.endGuardClause()
+	}
+	if p.expectWords("THROW") != nil {
+		return false
+	}
+	p.endGuardClause()
+	return p.expectWords("END", "CATCH") == nil
 }

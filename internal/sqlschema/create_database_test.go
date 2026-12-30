@@ -295,3 +295,67 @@ func TestRead_CommentQualifiedWithTheDefaultSchema_HappyPath(t *testing.T) {
 	c.Assert(database.Tables, qt.HasLen, 1)
 	c.Assert(database.Tables[0].Comment, qt.Equals, "x")
 }
+
+func TestExportedSchemaGuards(t *testing.T) {
+	for _, test := range []struct {
+		name, dialect, sql     string
+		schemas, tables, enums int
+	}{
+		{"ef schema", "sqlserver", `IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app];');`, 1, 0, 0},
+		{"object id", "sqlserver", `IF OBJECT_ID('[dbo].[r]', 'U') IS NULL CREATE TABLE [dbo].[r] (id int);`, 0, 1, 0},
+		{"try catch", "sqlserver", `BEGIN TRY
+ BEGIN TRAN;
+ CREATE TABLE [dbo].[r](id int);
+ ALTER TABLE [dbo].[r] ADD name nvarchar(10);
+ COMMIT TRAN;
+ END TRY
+ BEGIN CATCH
+ IF @@TRANCOUNT > 0
+ BEGIN
+ ROLLBACK TRAN;
+ END;
+ THROW;
+ END CATCH`, 0, 1, 0},
+		{"pg schema", "postgres", `DO $EF$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = 'app') THEN CREATE SCHEMA app; END IF; END $EF$;`, 1, 0, 0},
+		{"enum", "postgres", `DO $$ BEGIN CREATE TYPE "role" AS ENUM('a'); EXCEPTION WHEN duplicate_object THEN null; END $$;`, 0, 0, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, err := sqlschema.Read([]byte(test.sql), test.dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Schemas, qt.HasLen, test.schemas)
+			c.Assert(db.Tables, qt.HasLen, test.tables)
+			c.Assert(db.Enums, qt.HasLen, test.enums)
+		})
+	}
+}
+
+func TestRefuseOtherGuards(t *testing.T) {
+	for _, test := range []struct{ dialect, sql string }{
+		{"sqlserver", `IF OBJECT_ID('[dbo].[r]', 'U') IS NULL CREATE TABLE [dbo].[s] (id int);`},
+		{"sqlserver", `BEGIN TRY BEGIN TRAN; CREATE TABLE r(id int); COMMIT TRAN; END TRY BEGIN CATCH DROP TABLE r; THROW; END CATCH;`},
+		{"sqlserver", `IF SCHEMA_ID(N'app') IS NULL EXEC(N'CREATE SCHEMA [app]; DROP TABLE r;');`},
+		{"postgres", `DO $$ BEGIN CREATE TYPE "role" AS ENUM('a'); DROP TABLE t; EXCEPTION WHEN duplicate_object THEN null; END $$;`},
+		{"postgres", `DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = 'x') THEN CREATE SCHEMA app; END IF; END $$;`},
+		{"postgres", `DO $$ BEGIN CREATE TYPE "role" AS ENUM('a'); EXCEPTION WHEN others THEN null; END $$;`},
+		{"postgres", "ALTER DATABASE CHARACTER SET utf8mb4;"},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			_, _, err := sqlschema.Read([]byte(test.sql), test.dialect)
+			c.Assert(err, qt.IsNotNil)
+		})
+	}
+}
+
+func TestAlterDatabaseCharacterSet(t *testing.T) {
+	for _, dialect := range []string{"mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			db, _, err := sqlschema.Read([]byte("ALTER DATABASE CHARACTER SET utf8mb4;"), dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Schemas, qt.HasLen, 1)
+			c.Assert(db.Schemas[0].Charset, qt.Equals, "utf8mb4")
+		})
+	}
+}
