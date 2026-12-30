@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/pgsettings"
 )
 
 func TestFeatureCensusIncludesEveryBundledDesiredCodec(t *testing.T) {
@@ -68,6 +69,18 @@ func TestCensusAblatesNestedOwnerValuesWithoutChangingTheSource(t *testing.T) {
 			c.Assert(ablated.FeatureCoverage.Equal(source.FeatureCoverage), qt.IsTrue)
 		})
 	}
+}
+
+func TestCensusAblatesFacetDiscriminator(t *testing.T) {
+	c := qt.New(t)
+	source := postgresSettingsFixture()
+	ablated := Ablate(source, "pgsettings.Setting.Class")
+	_, found, err := schemaext.FacetAs[*pgsettings.Setting](ablated.Tables[0].Facets, pgsettings.Kind(pgsettings.Storage))
+	c.Assert(err, qt.IsNil)
+	c.Assert(found, qt.IsFalse)
+	c.Assert(Populated(ablated, "pgsettings.Setting.Class"), qt.IsFalse)
+	c.Assert(Populated(source, "pgsettings.Setting.Class"), qt.IsTrue)
+	c.Assert(ablated.FeatureCoverage.Equal(source.FeatureCoverage), qt.IsTrue)
 }
 
 func TestCensusAblationRetainsFacetTargetScope(t *testing.T) {

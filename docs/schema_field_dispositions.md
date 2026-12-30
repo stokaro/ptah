@@ -79,18 +79,18 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-619 fields are reachable from the desired schema, and each one carries
+695 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 487 | reaches rendered SQL on at least one target |
-| `comparison` | 44 | read when two schemas are compared, and written into no statement |
-| `planning` | 13 | read while a change set is assembled or ordered |
+| `ddl` | 558 | reaches rendered SQL on at least one target |
+| `comparison` | 45 | read when two schemas are compared, and written into no statement |
+| `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
 | `source` | 26 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
-| `data` | 11 | reference or seed rows, which are not DDL |
+| `data` | 13 | reference or seed rows, which are not DDL |
 
 ### Fields that should render and do not
 
@@ -164,10 +164,26 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-78 exemptions, each with the reason it is right.
+94 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
+| `schemaext.FullTextCatalog.Default` | `sqlserver` | both | changing the default full-text catalog requires an explicit migration |
+| `schemaext.SystemPeriod.End` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.HiddenEnd` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.HiddenStart` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.HistorySchema` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.HistoryTable` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.Retention` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.Start` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.Unit` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.SystemPeriod.Versioned` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemaext.TableMode.Graph` | `sqlserver` | both | switching a table between ordinary, node and edge storage requires a rebuild |
+| `schemaext.TableMode.MemoryOptimized` | `sqlserver` | both | switching between memory-optimized and disk storage requires a rebuild |
+| `schemaext.TableMode.Period` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
+| `schemamodel.Table.Mode` | `sqlserver` | both | changing the storage mode or system period requires a rebuild or an explicit migration |
+| `pgobjects.Definition.Class` | `postgres` | both | the object class determines its required fields, so changing only the class leaves an invalid declaration |
+| `schemamodel.Table.ProjectionsStated` | any | both | only an empty declaration distinguishes omission from removal, and the catalog records projections without the declaration's intent |
 | `schemamodel.Grant.GrantOptionRevoked` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | both | a declared REVOKE GRANT OPTION FOR says the schema takes an option, and no catalog records who took one: a privilege held without the option converts the same with the flag and without it, so the comparison it changes is with a database that holds the option, which compare.TestGrants_TakesAGrantOptionTheSchemaRevokes measures |
 | `pgtable.PartitionMember.Bound` | `postgres`, `yugabytedb` | both | a changed bound is compared once a connected server normalizes it; without one the owner leaves the change undecided |
 | `chschema.DesiredWorkloadEntity.WorkloadEntity` | `clickhouse` | both | an entity is a resource or a workload, so the owner refuses one that is neither |
@@ -420,6 +436,7 @@ migration nobody asked for.
 | `mysqlschema.DesiredTable.AutoIncrement` | `ddl` | — |
 | `mysqlschema.DesiredTable.Charset` | `ddl` | — |
 | `mysqlschema.DesiredTable.Engine` | `ddl` | — |
+| `mysqlschema.PartitionDefinition.Comment` | `ddl` | — |
 | `mysqlschema.PartitionDefinition.Name` | `ddl` | — |
 | `mysqlschema.PartitionDefinition.Values` | `ddl` | — |
 | `oraclephysical.Attributes.IniTrans` | `ddl` | — |
@@ -449,6 +466,23 @@ migration nobody asked for.
 | `pgextension.DesiredExtension.Schema` | `ddl` | — |
 | `pgextension.DesiredExtension.SourceOrder` | `planning` | the order of SQL declarations determines installation order when the server supplies no dependency edges |
 | `pgextension.DesiredExtension.Version` | `ddl` | — |
+| `pgobjects.Column.Name` | `ddl` | — |
+| `pgobjects.Column.Required` | `ddl` | — |
+| `pgobjects.Column.Type` | `ddl` | — |
+| `pgobjects.Definition.Class` | `ddl` | — |
+| `pgobjects.Definition.Columns` | `ddl` | — |
+| `pgobjects.Definition.Event` | `ddl` | — |
+| `pgobjects.Definition.Function` | `ddl` | — |
+| `pgobjects.Definition.Method` | `ddl` | — |
+| `pgobjects.Definition.Mode` | `ddl` | — |
+| `pgobjects.Definition.Name` | `ddl` | — |
+| `pgobjects.Definition.Options` | `ddl` | — |
+| `pgobjects.Definition.Schema` | `ddl` | — |
+| `pgobjects.Definition.Secret` | `planning` | the catalog reports hidden mapping options so the planner can refuse to replace a mapping it cannot reconstruct |
+| `pgobjects.Definition.Server` | `ddl` | — |
+| `pgobjects.Definition.Tags` | `ddl` | — |
+| `pgobjects.Definition.Target` | `ddl` | — |
+| `pgobjects.Definition.Wrapper` | `ddl` | — |
 | `pgpolicy.DesiredPolicy.Command` | `ddl` | — |
 | `pgpolicy.DesiredPolicy.Comment` | `ddl` | — |
 | `pgpolicy.DesiredPolicy.Composition` | `ddl` | — |
@@ -484,6 +518,11 @@ migration nobody asked for.
 | `pgroutine.DesiredProperties.Leakproof` | `ddl` | — |
 | `pgroutine.DesiredProperties.Parallel` | `ddl` | — |
 | `pgroutine.DesiredProperties.Strict` | `ddl` | — |
+| `pgsettings.Setting.Class` | `ddl` | — |
+| `pgsettings.Setting.Index` | `ddl` | — |
+| `pgsettings.Setting.Parameters` | `ddl` | — |
+| `pgsettings.Setting.ReadOnly` | `planning` | the observed server version determines whether an existing table can switch access methods |
+| `pgsettings.Setting.Value` | `ddl` | — |
 | `pgtable.DesiredDeleteColumns.Columns` | `ddl` | — |
 | `pgtable.DesiredExclusion.Exclusion` | `ddl` | — |
 | `pgtable.DesiredExclusion.Normalized` | `comparison` | the connected server's expression spelling; source encoders preserve the declaration |
@@ -546,6 +585,45 @@ migration nobody asked for.
 | `pgtype.NormalizedDomain.Unanswered` | `comparison` | why the server judged none of a domain's expressions, which leaves the domain undecided; a statement writes the declaration |
 | `pgtype.NormalizedExpression.Refused` | `comparison` | the server's refusal of a declared expression, which the catalog cannot hold; a statement writes the declaration |
 | `pgtype.NormalizedExpression.SQL` | `comparison` | the server's spelling of a declared domain expression, compared with the catalog's and never rendered |
+| `schemaext.Dictionary.Attributes` | `ddl` | — |
+| `schemaext.Dictionary.Key` | `ddl` | — |
+| `schemaext.Dictionary.Layout` | `ddl` | — |
+| `schemaext.Dictionary.Lifetime` | `ddl` | — |
+| `schemaext.Dictionary.Name` | `ddl` | — |
+| `schemaext.Dictionary.Schema` | `ddl` | — |
+| `schemaext.Dictionary.Source` | `ddl` | — |
+| `schemaext.FullTextCatalog.Default` | `ddl` | — |
+| `schemaext.FullTextCatalog.Name` | `ddl` | — |
+| `schemaext.FullTextIndex.Catalog` | `ddl` | — |
+| `schemaext.FullTextIndex.Columns` | `ddl` | — |
+| `schemaext.FullTextIndex.Key` | `ddl` | — |
+| `schemaext.FullTextIndex.Primary` | `ddl` | — |
+| `schemaext.FullTextIndex.Schema` | `ddl` | — |
+| `schemaext.FullTextIndex.Table` | `ddl` | — |
+| `schemaext.SQLServerType.Base` | `ddl` | — |
+| `schemaext.SQLServerType.Columns` | `ddl` | — |
+| `schemaext.SQLServerType.MemoryOptimized` | `ddl` | — |
+| `schemaext.SQLServerType.Name` | `ddl` | — |
+| `schemaext.SQLServerType.Nullable` | `ddl` | — |
+| `schemaext.SQLServerType.PrimaryKey` | `ddl` | — |
+| `schemaext.SQLServerType.Schema` | `ddl` | — |
+| `schemaext.SystemPeriod.End` | `ddl` | — |
+| `schemaext.SystemPeriod.HiddenEnd` | `ddl` | — |
+| `schemaext.SystemPeriod.HiddenStart` | `ddl` | — |
+| `schemaext.SystemPeriod.HistorySchema` | `ddl` | — |
+| `schemaext.SystemPeriod.HistoryTable` | `ddl` | — |
+| `schemaext.SystemPeriod.Retention` | `ddl` | — |
+| `schemaext.SystemPeriod.Start` | `ddl` | — |
+| `schemaext.SystemPeriod.Unit` | `ddl` | — |
+| `schemaext.SystemPeriod.Versioned` | `ddl` | — |
+| `schemaext.TableMode.Graph` | `ddl` | — |
+| `schemaext.TableMode.MemoryOptimized` | `ddl` | — |
+| `schemaext.TableMode.Period` | `ddl` | — |
+| `schemaext.TableProjection.Definition` | `ddl` | — |
+| `schemaext.TableProjection.Name` | `ddl` | — |
+| `schemaext.TypeColumn.Name` | `ddl` | — |
+| `schemaext.TypeColumn.Nullable` | `ddl` | — |
+| `schemaext.TypeColumn.Type` | `ddl` | — |
 | `schemamodel.Constraint.CheckExpression` | `ddl` | — |
 | `schemamodel.Constraint.Columns` | `ddl` | — |
 | `schemamodel.Constraint.Comment` | `ddl` | — |
@@ -574,8 +652,10 @@ migration nobody asked for.
 | `schemamodel.Constraint.UsingMethod` | `ddl` | — |
 | `schemamodel.Constraint.WithoutOverlaps` | `ddl` | — |
 | `schemamodel.Database.Constraints` | `ddl` | — |
+| `schemamodel.Database.DefinedTypes` | `ddl` | — |
 | `schemamodel.Database.DeniedGrants` | `ddl` | — |
 | `schemamodel.Database.Dependencies` | `derived` | table creation order, derived by Finalize from the declared foreign keys |
+| `schemamodel.Database.Dictionaries` | `ddl` | — |
 | `schemamodel.Database.EmbeddedFields` | `ddl` | — |
 | `schemamodel.Database.EmbeddedSources` | `ddl` | — |
 | `schemamodel.Database.Enums` | `ddl` | — |
@@ -583,6 +663,8 @@ migration nobody asked for.
 | `schemamodel.Database.FeatureCoverage` | `comparison` | records source knowledge for exact feature models and subjects; limits which state can be compared or reconstructed |
 | `schemamodel.Database.FeatureObjects` | `ddl` | — |
 | `schemamodel.Database.Fields` | `ddl` | — |
+| `schemamodel.Database.FullTextCatalogs` | `ddl` | — |
+| `schemamodel.Database.FullTextIndexes` | `ddl` | — |
 | `schemamodel.Database.FunctionDependencies` | `derived` | function creation order, derived by Finalize from the declared bodies |
 | `schemamodel.Database.Functions` | `ddl` | — |
 | `schemamodel.Database.Grants` | `ddl` | — |
@@ -735,6 +817,8 @@ migration nobody asked for.
 | `schemamodel.IndexUnstated.StorageParams` | `source` | part of Index.Unstated |
 | `schemamodel.ManagedData.File` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.Keys` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
+| `schemamodel.ManagedData.MaxRows` | `data` | bounds the number of desired and existing reference rows the data writer accepts |
+| `schemamodel.ManagedData.Mode` | `data` | selects the operation the data writer applies to reference rows |
 | `schemamodel.ManagedData.Rows` | `data` | the declared rows themselves, read from File; the schema artifact carries these because it cannot carry the working copy File names |
 | `schemamodel.ManagedData.Schema` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.SourceDir` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
@@ -774,14 +858,18 @@ migration nobody asked for.
 | `schemamodel.ReferenceKeys.Fields` | `derived` | original field declarations for referenced primary and unique keys |
 | `schemamodel.ReferenceKeys.Indexes` | `derived` | original indexes used to recognize unique keys outside the selection |
 | `schemamodel.ReferenceKeys.Tables` | `derived` | original tables used to resolve the owners of referenced keys |
+| `schemamodel.Role.BypassRLS` | `ddl` | — |
 | `schemamodel.Role.Comment` | `ddl` | — |
+| `schemamodel.Role.ConnectionLimit` | `ddl` | — |
 | `schemamodel.Role.CreateDB` | `ddl` | — |
 | `schemamodel.Role.CreateRole` | `ddl` | — |
+| `schemamodel.Role.DatabaseUser` | `ddl` | — |
 | `schemamodel.Role.Dialects` | `ddl` | — |
 | `schemamodel.Role.Facets` | `ddl` | — |
 | `schemamodel.Role.Group` | `ddl` | — |
 | `schemamodel.Role.Inherit` | `ddl` | — |
 | `schemamodel.Role.Login` | `ddl` | — |
+| `schemamodel.Role.LoginName` | `ddl` | — |
 | `schemamodel.Role.MemberOf` | `ddl` | — |
 | `schemamodel.Role.MemberOfStated` | `comparison` | decides whether a membership the server holds and the declaration leaves out is revoked; a statement names only the memberships |
 | `schemamodel.Role.MemberOptions` | `ddl` | — |
@@ -790,6 +878,7 @@ migration nobody asked for.
 | `schemamodel.Role.Replication` | `ddl` | — |
 | `schemamodel.Role.StructName` | `source` | the Go struct the declaration was read from; the object's own name is its identity |
 | `schemamodel.Role.Superuser` | `ddl` | — |
+| `schemamodel.Role.ValidUntil` | `ddl` | — |
 | `schemamodel.RoleMembershipOptions.Admin` | `derived` | part of the Role.MemberOptions entry, which the census removes whole |
 | `schemamodel.RoleMembershipOptions.Inherit` | `derived` | part of the Role.MemberOptions entry, which the census removes whole |
 | `schemamodel.RoleMembershipOptions.Set` | `derived` | part of the Role.MemberOptions entry, which the census removes whole |
@@ -832,6 +921,7 @@ migration nobody asked for.
 | `schemamodel.Table.DependsOn` | `planning` | an ordering edge the author declares because no foreign key states it; the CREATE TABLE it orders does not mention it |
 | `schemamodel.Table.Engine` | `ddl` | — |
 | `schemamodel.Table.Facets` | `ddl` | — |
+| `schemamodel.Table.Mode` | `ddl` | — |
 | `schemamodel.Table.Name` | `ddl` | — |
 | `schemamodel.Table.Overrides` | `ddl` | — |
 | `schemamodel.Table.PrimaryKey` | `ddl` | — |
@@ -845,6 +935,8 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyParts` | `ddl` | — |
 | `schemamodel.Table.PrimaryKeyServerNamed` | `ddl` | — |
 | `schemamodel.Table.PrimaryKeyWithoutOverlaps` | `ddl` | — |
+| `schemamodel.Table.Projections` | `ddl` | — |
+| `schemamodel.Table.ProjectionsStated` | `comparison` | an explicit empty set requests removal of existing projections while an omitted set leaves them in place |
 | `schemamodel.Table.RenamedFrom` | `planning` | identifies the existing table to rename in a migration, while a fresh table uses the declared table name |
 | `schemamodel.Table.Schema` | `ddl` | — |
 | `schemamodel.Table.StructName` | `ddl` | — |

@@ -2876,7 +2876,8 @@ for inspection and checkpoints. It reports the names of dictionaries it
 cannot describe. Credentials and external sources are refused without
 printing their values. A file without dictionary declarations keeps the
 dictionaries it finds. A file that declares dictionaries manages the set
-within the selected databases.
+within the selected databases. To remove the last dictionary, write a
+migration such as `DROP DICTIONARY dd` after removing its callers.
 
 ## SQL functions
 
