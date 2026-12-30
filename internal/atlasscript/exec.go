@@ -97,55 +97,46 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	return outcomes, nil
 }
 
-// runExecSteps runs a script's steps in order. evaluation is what their args
-// read: nothing in an exec script, and the page in a loop's do body.
+// runExecSteps shares bindings between steps and rolls back the transaction
+// on the first failure, including a failed assertion after a write.
 func runExecSteps(
 	ctx context.Context, tx *sql.Tx, script Script, opts RunOptions, now func() time.Time,
 	evaluation *hcl.EvalContext,
 ) ([]ExecOutcome, error) {
 	outcomes := make([]ExecOutcome, 0, len(script.Steps))
 	for index, step := range script.Steps {
+		var err error
+		var stop bool
 		switch step.Kind {
 		case StepBreak, StepContinue:
-			stop, err := shouldStop(ctx, tx, step, opts, evaluation)
-			if err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
-			if stop {
-				if step.Kind == StepBreak && opts.stop != nil {
-					*opts.stop = true
-				}
-				return outcomes, nil
-			}
+			stop, err = shouldStop(ctx, tx, step, opts, evaluation)
 		case StepCheck:
-			if err := runCheck(ctx, tx, step, opts, now, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
+			err = runCheck(ctx, tx, step, opts, now, evaluation)
 		case StepOutput, StepLog:
-			if err := writeMessage(opts, step, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
+			err = writeMessage(opts, step, evaluation)
 		case StepCondition, StepAssert:
-			if err := runCondition(ctx, tx, step, opts, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
+			err = runCondition(ctx, tx, step, opts, evaluation)
 		case StepExec:
-			outcome, err := runExecStep(ctx, tx, step, opts, now, evaluation)
-			if err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			var outcome ExecOutcome
+			outcome, err = runExecStep(ctx, tx, step, opts, now, evaluation)
+			if err == nil {
+				if opts.Trace != nil {
+					end := now()
+					opts.Trace.Execs = append(opts.Trace.Execs, Statement{Name: step.Name, SQL: step.SQL, AffectedRows: outcome.Affected, Start: end.Add(-outcome.Elapsed), End: end})
+				}
+				outcomes = append(outcomes, outcome)
 			}
-			if opts.Trace != nil {
-				end := now()
-				opts.Trace.Execs = append(opts.Trace.Execs, Statement{Name: step.Name, SQL: step.SQL, AffectedRows: outcome.Affected, Start: end.Add(-outcome.Elapsed), End: end})
-			}
-			outcomes = append(outcomes, outcome)
 		case StepQuery:
-			// A query inside an exec script is a read the author put there to
-			// report on. It runs, and its rows go to the product like a query
-			// script's do.
-			if _, err := runQueryStep(ctx, tx, step, opts, now, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			_, err = runQueryStep(ctx, tx, step, opts, now, evaluation)
+		}
+		if err != nil {
+			return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+		}
+		if stop {
+			if step.Kind == StepBreak && opts.stop != nil {
+				*opts.stop = true
 			}
+			return outcomes, nil
 		}
 	}
 	return outcomes, nil

@@ -88,37 +88,10 @@ func managedDataStatements(
 	if err != nil {
 		return nil, nil, fmt.Errorf("select the data services: %w", err)
 	}
-	declared := make([]managedrows.Set, 0, len(desired.ManagedData))
-	for _, source := range desired.ManagedData {
-		declaration, selected := rowpolicy.Select(ctx, source, OneCurrentSchema(conn.Info()))
-		if !selected {
-			continue
-		}
-		rows, err := declaredRows(declaration, projectRoots)
-		if err != nil {
-			return nil, nil, err
-		}
-		declared = append(declared, managedrows.NewSet(declaration, rows))
-	}
-	// Joined before anything is compared: two declarations of one table
-	// compared one by one would each delete the rows of the other.
-	sets, err := managedrows.Join(declared, current, conn.Info().IdentifierSemantics)
+	sets, err := orderedManagedSets(ctx, conn, desired, current, projectRoots)
 	if err != nil {
 		return nil, nil, err
 	}
-	ranker := dataorder.New(desired)
-	// One order for the statements a plan records, so two runs over one
-	// declaration produce one plan. Tables the schema does not define rank
-	// together at the end and keep their names' order.
-	sort.SliceStable(sets, func(i, j int) bool {
-		left, right := sets[i].Declaration, sets[j].Declaration
-		leftRank := ranker.Rank(left.Schema, left.Table)
-		rightRank := ranker.Rank(right.Schema, right.Table)
-		if leftRank != rightRank {
-			return leftRank < rightRank
-		}
-		return managedDataTableName(left) < managedDataTableName(right)
-	})
 	phases := make([][]dataStatement, len(dataPhases))
 	var deletes [][]dataStatement
 	var fenced []string
@@ -344,4 +317,39 @@ func managedDataTableName(declaration schemamodel.ManagedData) string {
 		return declaration.Table
 	}
 	return declaration.Schema + "." + declaration.Table
+}
+
+func orderedManagedSets(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schemamodel.Database, current *catalog.Database, projectRoots []string) ([]managedrows.Set, error) {
+	declared := make([]managedrows.Set, 0, len(desired.ManagedData))
+	for _, source := range desired.ManagedData {
+		declaration, selected := rowpolicy.Select(ctx, source, OneCurrentSchema(conn.Info()))
+		if !selected {
+			continue
+		}
+		rows, err := declaredRows(declaration, projectRoots)
+		if err != nil {
+			return nil, err
+		}
+		declared = append(declared, managedrows.NewSet(declaration, rows))
+	}
+	// Joined before anything is compared: two declarations of one table
+	// compared one by one would each delete the rows of the other.
+	sets, err := managedrows.Join(declared, current, conn.Info().IdentifierSemantics)
+	if err != nil {
+		return nil, err
+	}
+	ranker := dataorder.New(desired)
+	// One order for the statements a plan records, so two runs over one
+	// declaration produce one plan. Tables the schema does not define rank
+	// together at the end and keep their names' order.
+	sort.SliceStable(sets, func(i, j int) bool {
+		left, right := sets[i].Declaration, sets[j].Declaration
+		leftRank := ranker.Rank(left.Schema, left.Table)
+		rightRank := ranker.Rank(right.Schema, right.Table)
+		if leftRank != rightRank {
+			return leftRank < rightRank
+		}
+		return managedDataTableName(left) < managedDataTableName(right)
+	})
+	return sets, nil
 }
