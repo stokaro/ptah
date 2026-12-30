@@ -1637,11 +1637,16 @@ the target database is contacted.
 | `--dry-run` | Prints the plan without applying. Mutually exclusive with `--auto-approve` on the command line. |
 | `--auto-approve` | Applies without the interactive confirmation. Mutually exclusive with `--dry-run` on the command line. |
 | `--tx-mode` | `file` (the default) executes the generated plan in one transaction; `none` executes statements without transaction wrapping. Any other value is refused as Atlas refuses it, `unknown tx-mode "<value>"`; `--plan` also takes `all`. |
-| `--format` | Atlas-style templates over Atlas's report, `.Changes.Pending` or `.Changes.Applied`, with the shared helper set including `json`. `{{ json . }}` renders `{Driver, URL, Changes}`. An approved run reports the confirmed applied statements and leaves the rest pending. On failure, `.Changes.Error.Text` gives the error and `.Changes.Error.Stmt` identifies the statement when known. A policy refusal or full rollback leaves all statements pending. Needs `--dry-run` or `--auto-approve`, as in Atlas; `sql`, `.MarshalSQL` and a prompting run need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
+| `--format` | Atlas-style templates over Atlas's report, `.Changes.Pending` and `.Changes.Applied`. Use `{{ json . }}` for `{Driver, URL, Changes}`. Requires `--dry-run` or `--auto-approve`. Set `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1` to use `sql`, `.MarshalSQL` or a prompting run. |
 | `--exclude` | Filters matching resources out of both sides of the comparison before planning, as do disabled `schema.mode` values. |
 | `--edit` | Opens the planned SQL in `$VISUAL`/`$EDITOR` before approval; the edited SQL is what gets applied. |
 | `--file`/`-f` | Atlas's hidden alias, accepted for local HCL or SQL paths. |
 | `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
+
+The apply report counts only statements confirmed as applied. The remaining
+statements stay pending. On failure, `.Changes.Error.Text` gives the error
+and `.Changes.Error.Stmt` identifies the statement when known. A policy
+refusal or full rollback leaves all statements pending.
 
 `--dry-run` and `--auto-approve` contradict each other — one asks for the plan
 and no execution, the other for execution with no prompt — and the pair is
@@ -2252,11 +2257,16 @@ so a `--dry-run` or `--format` report is not narrower than the apply:
 
 | Dialect | Reported and destroyed |
 | --- | --- |
-| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. PostgreSQL itself also reports standalone sequences, foreign tables, procedures, aggregates, operators, operator classes and families, collations, conversions, text search objects, user casts that depend on a type or function in scope, and default privileges. |
+| PostgreSQL family | Foreign keys, tables, views, materialized views, enum, domain, composite and range types, and functions. |
 | MySQL, MariaDB | Foreign keys, tables, views, stored functions and procedures, events, and MariaDB sequences. |
 | SQLite | Tables and views. |
 | SQL Server | Foreign keys and tables. Views are not dropped, so they are not reported. |
 | ClickHouse | Tables of every engine, views, materialized views, live and window views, and dictionaries. A materialized view is removed with `DROP VIEW`, after the storage table it owns and the table a failed refresh left, which the plan drops first and a selector keeps or drops with its view. Each `Cmd` names its object with the database. |
+
+PostgreSQL also reports standalone sequences, foreign tables, procedures,
+aggregates, operators, operator classes and families, collations, conversions,
+text search objects, user casts that depend on a type or function in scope,
+and default privileges.
 
 On a database an executable provider serves, the plan is the provider's own
 list of what its cleanup removes, each object under the provider's name for its

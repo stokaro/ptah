@@ -588,13 +588,6 @@ type retireOptions struct {
 	evidence   evidenceOptions
 }
 
-// reachPhase records how far a verb got, on its own connection.
-//
-// Its own, because the verbs call it after the work is done, when the session
-// they did it through may already be closed. It is a second connection on a
-// path that has just written to the database, and it is the alternative to
-// threading a session through every return.
-
 // runRetire decides and destroys.
 func runRetire(ctx context.Context, out io.Writer, options retireOptions) error {
 	if err := refuseMixedPlainHTTP(options.commonOptions, options.evidence); err != nil {
