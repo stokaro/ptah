@@ -136,8 +136,11 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 	// The classification, maintained by hand because that is the point: adding
 	// a field to TableDiff must make somebody answer this question.
 	classified := map[string]bool{
-		"TableName":          false, // the name, not a change
-		"ColumnsAdded":       false, // ALTER TABLE ... ADD COLUMN
+		"TableName":    false, // the name, not a change
+		"ColumnsAdded": false, // ALTER TABLE ... ADD COLUMN
+		// Only ClickHouse projects stored queries. Rebuilding SQLite tables cannot apply these changes.
+		"ProjectionsAdded":   false,
+		"ProjectionsRemoved": false,
 		"ColumnsRemoved":     true,
 		"ColumnsModified":    true,
 		"ConstraintsAdded":   true,

@@ -96,6 +96,7 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 	if change := table.CollationChange; change != nil {
 		mismatches = append(mismatches, metadataMismatch("table", table.TableName, "collation", change.Current, change.Desired))
 	}
+	mismatches = append(mismatches, projectionMismatches(table)...)
 	mismatches = append(mismatches, featureMismatches(table.TableName, table.FeatureChanges)...)
 	if len(mismatches) == 0 {
 		return []Mismatch{{Kind: "table_mismatch", Table: table.TableName, Object: table.TableName, Message: "table differs " + table.TableName}}
@@ -137,6 +138,8 @@ func collectMismatches(diff *difftypes.SchemaDiff) []Mismatch {
 	var mismatches []Mismatch
 	mismatches = append(mismatches, collectTableMismatches(diff)...)
 	mismatches = append(mismatches, collectEnumAndIndexMismatches(diff)...)
+	mismatches = append(mismatches, fullTextMismatches(diff.FullText)...)
+	mismatches = append(mismatches, definitionMismatches(diff)...)
 	mismatches = append(mismatches, collectSchemaObjectMismatches(diff)...)
 	mismatches = append(mismatches, featureMismatches("", diff.FeatureChanges)...)
 	mismatches = append(mismatches, collectAccessControlMismatches(diff)...)

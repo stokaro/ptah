@@ -393,7 +393,7 @@ func (w subjectWords) subject() int {
 // subjectKinds are the kinds of object a CREATE, an ALTER, a DROP or a
 // COMMENT ON names before the object's name.
 var subjectKinds = map[string]bool{
-	"COLUMN": true, "DATABASE": true, "DOMAIN": true, "EXTENSION": true, "FUNCTION": true, "INDEX": true,
+	"COLUMN": true, "DATABASE": true, "DICTIONARY": true, "DOMAIN": true, "EXTENSION": true, "FUNCTION": true, "INDEX": true,
 	"POLICY": true, "PROCEDURE": true, "ROLE": true, "SCHEMA": true, "SEQUENCE": true, "SYNONYM": true,
 	"TABLE": true, "TRIGGER": true, "TYPE": true, "USER": true, "VIEW": true,
 }
@@ -473,6 +473,16 @@ func (w subjectWords) skip(index int, seq ...string) int {
 // index, past the modifiers before the kind and after it, and -1 when the
 // words at index name no kind this reader lists.
 func (w subjectWords) kind(index int) int {
+	// SQL Server names a full-text index by its table. MySQL's FULLTEXT
+	// modifier still precedes a named index.
+	if w.at(index, "FULLTEXT") {
+		if w.at(index+1, "CATALOG") {
+			return w.pastNameModifiers(index + 2)
+		}
+		if w.at(index+1, "INDEX") && w.at(index+2, "ON") {
+			return index + 3
+		}
+	}
 	index = w.pastAny(index, kindModifiers)
 	if !w.atAny(index, subjectKinds) {
 		return -1

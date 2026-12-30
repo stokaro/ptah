@@ -10,3 +10,8 @@ type FullTextChanges struct {
 	IndexesAdded    []schemaext.FullTextIndex   `json:"indexes_added,omitempty"`
 	IndexesRemoved  []schemaext.FullTextIndex   `json:"indexes_removed,omitempty"`
 }
+
+// HasChanges reports whether the plan adds or removes a catalog or index.
+func (c *FullTextChanges) HasChanges() bool {
+	return c != nil && len(c.CatalogsAdded)+len(c.CatalogsRemoved)+len(c.IndexesAdded)+len(c.IndexesRemoved) > 0
+}

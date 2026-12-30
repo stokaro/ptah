@@ -1922,7 +1922,7 @@ func (r DeclaredRename) String() string {
 }
 
 func (d *SchemaDiff) hasFeatureChanges() bool {
-	return len(d.FeatureChanges) > 0
+	return len(d.FeatureChanges) > 0 || d.FullText.HasChanges() || len(d.DefinedTypes) > 0 || len(d.Dictionaries) > 0
 }
 
 // The kinds of drop a [BlockedRemoval] withholds.
@@ -2214,7 +2214,7 @@ func sortedIndexRefs(refs []IndexRef) []IndexRef {
 
 // hasFunctionChanges returns true if there are any function-related changes
 func (d *SchemaDiff) hasFunctionChanges() bool {
-	return d.FullText != nil || len(d.DefinedTypes) > 0 || len(d.Dictionaries) > 0 || len(d.FunctionsAdded) > 0 ||
+	return len(d.FunctionsAdded) > 0 ||
 		len(d.FunctionsRemoved) > 0 ||
 		len(d.ProceduresRemoved) > 0 ||
 		len(d.FunctionsModified) > 0

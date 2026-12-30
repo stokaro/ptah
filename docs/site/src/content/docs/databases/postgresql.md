@@ -3026,8 +3026,10 @@ role "reader" {
 
 A date means midnight UTC. An ISO timestamp can include a zone. To
 remove a limit, use `conn_limit = -1` or `valid_until = "infinity"`.
-Omit either limit to preserve it on an existing role. `bypass_rls`
-defaults to false. `ptah schema security` warns with `RLS01` when a role
+Omit any of these attributes to preserve it on an existing role. New roles
+default to `NOBYPASSRLS`. To remove the bypass from an existing role, set
+`bypass_rls = false` or write `NOBYPASSRLS` in SQL.
+`ptah schema security` warns with `RLS01` when a role
 with `BYPASSRLS` can reach a table with row security enabled.
 
 ### Role settings

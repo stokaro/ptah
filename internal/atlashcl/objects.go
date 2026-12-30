@@ -817,6 +817,7 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 		Inherit:         attrs.inherit,
 		Replication:     attrs.replication,
 		BypassRLS:       attrs.BypassRLS,
+		BypassRLSStated: block.Body.Attributes["bypass_rls"] != nil,
 		ConnectionLimit: attrs.ConnectionLimit,
 		ValidUntil:      attrs.ValidUntil,
 

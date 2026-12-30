@@ -716,6 +716,7 @@ func convertRoles(database *schemamodel.Database, dbRoles []catalog.Role, member
 			Inherit:         dbRole.Inherit,
 			Replication:     dbRole.Replication,
 			BypassRLS:       dbRole.BypassRLS,
+			BypassRLSStated: dbRole.BypassRLSStated,
 			ConnectionLimit: dbRole.ConnectionLimit,
 			ValidUntil:      dbRole.ValidUntil,
 

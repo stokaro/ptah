@@ -276,6 +276,7 @@ func (p *Parser) applyRoleOption(role *ast.CreateRoleNode, keyword string) error
 		return nil
 	case "BYPASSRLS", "NOBYPASSRLS":
 		role.BypassRLS = keyword == "BYPASSRLS"
+		role.BypassRLSStated = true
 		return nil
 	case "CONNECTION":
 		p.skipWhitespace()

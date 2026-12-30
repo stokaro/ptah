@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/schemaext"
 	"ptah.run/migration/safety"
 )
 
@@ -97,6 +98,24 @@ func changeSlots() []changeSlot {
 			continue
 		}
 		switch field.Name {
+		case "FullText":
+			for name, change := range memberSlots[difftypes.FullTextChanges](nil) {
+				slots = append(slots, changeSlot{name: field.Name + "." + name, diff: &difftypes.SchemaDiff{FullText: &change}})
+			}
+		case "DefinedTypes":
+			typeName := schemaext.SQLServerType{Name: "code"}
+			for name, change := range map[string]difftypes.DefinedTypeChange{
+				"Added": {After: typeName}, "Removed": {Before: typeName}, "Modified": {Before: typeName, After: typeName},
+			} {
+				slots = append(slots, changeSlot{name: field.Name + "." + name, diff: &difftypes.SchemaDiff{DefinedTypes: []difftypes.DefinedTypeChange{change}}})
+			}
+		case "Dictionaries":
+			dict := schemaext.Dictionary{Name: "countries"}
+			for name, change := range map[string]difftypes.DictionaryChange{
+				"Added": {After: dict}, "Removed": {Before: dict}, "Modified": {Before: dict, After: dict},
+			} {
+				slots = append(slots, changeSlot{name: field.Name + "." + name, diff: &difftypes.SchemaDiff{Dictionaries: []difftypes.DictionaryChange{change}}})
+			}
 		case "Renames":
 			slots = append(slots,
 				changeSlot{name: field.Name + ".Table", diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
@@ -206,6 +225,15 @@ func TestClassifySchemaDiff_TheWalkRefusesAnUncountedChange(t *testing.T) {
 		classify func(*difftypes.SchemaDiff) []safety.Finding
 		want     []string
 	}{
+		{
+			name: "all full-text change lists",
+			classify: func(diff *difftypes.SchemaDiff) []safety.Finding {
+				blind := *diff
+				blind.FullText = nil
+				return safety.ClassifySchemaDiff(&blind)
+			},
+			want: []string{"FullText.CatalogsAdded", "FullText.CatalogsRemoved", "FullText.IndexesAdded", "FullText.IndexesRemoved"},
+		},
 		{
 			name: "a list of the diff",
 			classify: func(diff *difftypes.SchemaDiff) []safety.Finding {

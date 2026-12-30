@@ -35,6 +35,9 @@ type refusedFixture struct {
 }
 
 var supplementalDiffCategories = map[string]string{
+	"TablePreparation":                "the planner reads prepared declarations only with a table change",
+	"IdentifierSemantics":             "the rules for resolving a name in a change",
+	"ConnectedAccount":                "the identity of the connection whose access the planner checks",
 	"RenamesAfterChanges":             "orders inverse renames after the ordinary rollback changes and produces no operation on its own; generator.TestPlanBidirectionalSchemaDiff_DeclaredRenames verifies the rollback order",
 	"ConnectedRole":                   "the connection role used to read PostgreSQL grants; it decides whether a planned REVOKE can remove the observed grant but renders no statement alone",
 	"ConnectedRoleSuperuser":          "the connection's superuser status decides whether an owner grantor's privilege can be revoked; it renders no statement alone",
@@ -95,6 +98,9 @@ var supplementalDiffCategories = map[string]string{
 // without anything noticing, which is the failure this whole file exists to
 // prevent one level down.
 var refusedDiffCategories = map[string]refusedFixture{
+	"FullText":     {why: "PostgreSQL has no SQL Server full-text catalogs", diff: &difftypes.SchemaDiff{FullText: &difftypes.FullTextChanges{CatalogsAdded: []schemaext.FullTextCatalog{{Name: "search"}}}}},
+	"DefinedTypes": {why: "SQL Server alias types require SQL Server", diff: &difftypes.SchemaDiff{DefinedTypes: []difftypes.DefinedTypeChange{{After: schemaext.SQLServerType{Name: "code", Base: "int"}}}}},
+	"Dictionaries": {why: "ClickHouse dictionaries have no PostgreSQL declaration", diff: &difftypes.SchemaDiff{Dictionaries: []difftypes.DictionaryChange{{After: schemaext.Dictionary{Name: "countries"}}}}},
 	"ConstraintsDisabled": {
 		why:  "a disabled constraint needs capability disabled_constraints, which only SQL Server has, so the renderer refuses the declaration and a PostgreSQL plan reaches a disable only through a diff built by hand",
 		diff: &difftypes.SchemaDiff{ConstraintsDisabled: []difftypes.ConstraintValidation{{TableName: "t", Name: "t_pos"}}},
@@ -244,7 +250,7 @@ func uncoveredDiffCategories(fixtures []categoryFixture) []string {
 		// spelled as a struct or a map that a slice-only walk skips is not
 		// exempt, and a gate reporting on a set it chose not to look at reports
 		// nothing. The full walk names exactly the three carries below.
-		if !field.IsExported() || field.Type.Kind() == reflect.Pointer {
+		if !field.IsExported() {
 			continue
 		}
 		if covered[field.Name] {
@@ -569,5 +575,15 @@ func diffCategoryFixtures() []categoryFixture {
 			}},
 			&schemamodel.Database{},
 		},
+	}
+}
+
+func TestPostgresRefusesClickHouseProjections(t *testing.T) {
+	projection := []schemaext.TableProjection{{Name: "by_id", Definition: "SELECT id ORDER BY id"}}
+	for _, table := range []difftypes.TableDiff{{TableName: "items", ProjectionsAdded: projection}, {TableName: "items", ProjectionsRemoved: projection}} {
+		c := qt.New(t)
+		nodes, err := postgres.New().GenerateMigrationAST(t.Context(), builtintest.Runtime(), &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{table}})
+		c.Assert(err, qt.ErrorMatches, ".*ClickHouse projection changes.*items.*")
+		c.Assert(nodes, qt.IsNil)
 	}
 }

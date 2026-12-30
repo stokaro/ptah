@@ -301,9 +301,7 @@ func AssessRenderedWithCapabilities(
 			assessment.NodeType = nodeAssessment.NodeType
 			assessment.Subject = renderedSubject(node, nodeAssessment.Subject, statement, target)
 			ownedText := raw && judged != nil
-			_, dropped := destructiveDrop(node)
-			// The node of a drop knows nothing of the plan around it.
-			settled := dropped && len(known.drops) > 0
+			settled := dropRatingSettled(node, raw, known.drops)
 			if !ownedText && !settled && (placement != ast.NoExtension || len(rendered[i]) == 1 || isTypeChangeSQL(statement, target)) {
 				raiseAssessment(&assessment, nodeAssessment)
 			}
@@ -321,6 +319,13 @@ func AssessRenderedWithCapabilities(
 		return nil, err
 	}
 	return assessments, nil
+}
+
+// A raw node's isolated DROP verdict has no information beyond its text.
+// The rendered plan can prove the object is replaced.
+func dropRatingSettled(node ast.Node, raw bool, drops planDrops) bool {
+	_, dropped := destructiveDrop(node)
+	return (dropped || raw) && len(drops) > 0
 }
 
 // renderUnits returns the statements each node of request renders.
@@ -1195,6 +1200,23 @@ type nodeKnowledge struct {
 	settlesCollation bool
 }
 
+// A projection or full-text index can change query costs without removing
+// rows. Check each ALTER clause so a column removal still takes precedence.
+func searchStructureReason(words []string) string {
+	switch {
+	case lintkit.HasWordPrefix(words, "CREATE", "FULLTEXT", "INDEX", "ON"):
+		return "building a full-text index reads the table and can affect other queries"
+	case lintkit.HasWordPrefix(words, "DROP", "FULLTEXT", "INDEX", "ON"):
+		return "dropping a full-text index can break queries that search the table"
+	case lintkit.HasWordPrefix(words, "ALTER", "TABLE") && lintkit.AnyAlterClause(words, func(clause []string) bool {
+		return lintkit.HasWordPrefix(clause, "ADD", "PROJECTION") || lintkit.HasWordPrefix(clause, "DROP", "PROJECTION") || lintkit.HasWordPrefix(clause, "MATERIALIZE", "PROJECTION")
+	}):
+		return "changing a projection can affect query performance and storage"
+	default:
+		return ""
+	}
+}
+
 // assessWords classifies one statement by its words. What it removes is read by
 // the readers migration lint and the apply gate use
 // (ptah.run/internal/lintkit), so a statement one of them reports is not one
@@ -1238,6 +1260,9 @@ func assessWords(statement *lintext.Statement, target string, known nodeKnowledg
 	case !known.keepsNullability && restatedNotNullReason(words) != "":
 		assessment.Severity = Warning
 		assessment.Reason = restatedNotNullReason(words)
+	case searchStructureReason(words) != "":
+		assessment.Severity = Warning
+		assessment.Reason = searchStructureReason(words)
 	case lintkit.HasWordPrefix(words, "CREATE", "UNIQUE", "INDEX"):
 		assessment.Severity = Warning
 		assessment.Reason = "CREATE UNIQUE INDEX can fail on existing duplicate values"
