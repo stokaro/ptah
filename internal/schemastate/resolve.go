@@ -65,6 +65,9 @@ type ResolveOptions struct {
 	// may declare. It is required, including for a source with no feature
 	// declarations.
 	Runtime Runtime
+	// BuiltByCaller marks a connection where the caller replayed migrations.
+	// Only the catalog read needs this origin when classifying incomplete reads.
+	BuiltByCaller bool
 	// DatabaseURL supplies the target address for context binding and absolute
 	// source references. The URL is never stored in the desired model or
 	// included in source errors.
@@ -425,30 +428,30 @@ func (s State) WithoutEnvironment(declared devclean.Environment) State {
 }
 
 // ReadDatabase reads a caller-owned connection without changing its lifetime.
-func (opts ResolveOptions) ReadDatabase(ctx context.Context, conn *dbschema.DatabaseConnection, flag string, built bool) (State, error) {
+func (o ResolveOptions) ReadDatabase(ctx context.Context, conn *dbschema.DatabaseConnection, flag string) (State, error) {
 	readCtx := ctx
-	if built {
+	if o.BuiltByCaller {
 		readCtx = readscope.Built(ctx)
 	}
-	read, err := opts.readSource(readCtx, conn)
+	read, err := o.readSource(readCtx, conn)
 	if err != nil {
 		return State{}, fmt.Errorf("read %s database schema: %w", flag, err)
 	}
 	schema := read.schema
-	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
+	if o.ValidateInspectedDatabase != nil {
+		if err := o.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return State{}, err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, read.info)
+	convertible, err := o.convertibleRead(schema, read.info)
 	if err != nil {
 		return State{}, fmt.Errorf("select %s database schema: %w", flag, err)
 	}
-	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, o.Runtime)
 	if err != nil {
 		return State{}, fmt.Errorf("convert %s database schema: %w", flag, err)
 	}
-	searched, err := opts.namesUsed(ctx, conn, &read)
+	searched, err := o.namesUsed(ctx, conn, &read)
 	if err != nil {
 		return State{}, fmt.Errorf("read %s database schema: %w", flag, err)
 	}
@@ -482,13 +485,13 @@ func (o ResolveOptions) DevURLName() urlname.Source {
 // dev connection's own schema alone: a directory or a schema file that creates
 // a second schema describes it, and a read scoped to the connection's schema
 // would report it as having created nothing there (stokaro/ptah#1276). The
-// revision table is left out, and opts.ValidateInspectedDatabase runs on the
-// session. opts.ValidateInspectedSchema does not; the caller runs it.
-func (opts ResolveOptions) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, kind Kind, baseline devclean.Baseline) (State, error) {
-	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
+// revision table is left out. ValidateInspectedDatabase runs on the session.
+// The caller runs ValidateInspectedSchema on the result.
+func (o ResolveOptions) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, kind Kind, baseline devclean.Baseline) (State, error) {
+	if err := schemaext.RequireRuntime(ctx, o.Runtime); err != nil {
 		return State{}, err
 	}
-	read, err := opts.readSource(readscope.Authored(ctx), conn)
+	read, err := o.readSource(readscope.Authored(ctx), conn)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
@@ -496,20 +499,20 @@ func (opts ResolveOptions) DevState(ctx context.Context, conn *dbschema.Database
 		return State{}, fmt.Errorf("restore replayed objects: %w", err)
 	}
 	schema := WithoutRevisionTable(read.schema, conn.Info())
-	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
+	if o.ValidateInspectedDatabase != nil {
+		if err := o.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return State{}, err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, read.info)
+	convertible, err := o.convertibleRead(schema, read.info)
 	if err != nil {
 		return State{}, fmt.Errorf("select dev database schema: %w", err)
 	}
-	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, opts.Runtime)
+	desired, err := DesiredFromRead(ctx, convertible, conn.Info().Dialect, o.Runtime)
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
-	searched, err := opts.namesUsed(ctx, conn, &read)
+	searched, err := o.namesUsed(ctx, conn, &read)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}

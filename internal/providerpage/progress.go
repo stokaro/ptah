@@ -13,12 +13,9 @@ type Progress struct {
 	seen map[string]struct{}
 }
 
-// Check refuses an empty unfinished page or any repeated continuation token.
-// Call it before consuming the page. Tokens are opaque and stay out of errors.
-func (p *Progress) Check(kind string, complete bool, rows int, next string) error {
-	if complete {
-		return nil
-	}
+// Advance checks an unfinished page before the caller consumes it.
+// Tokens are opaque and stay out of errors.
+func (p *Progress) Advance(kind string, rows int, next string) error {
 	if _, seen := p.seen[next]; rows == 0 || next == "" || seen {
 		return fmt.Errorf("%w: unfinished %s page must contain rows and advance its token", provider.ErrProtocol, kind)
 	}

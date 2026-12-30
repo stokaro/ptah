@@ -276,8 +276,10 @@ func readTablePages(ctx context.Context, request *protocol.ReadRowsRequest, next
 		if !page.GetExists() {
 			return nil, fmt.Errorf("the provider reports that table %q does not exist", request.GetTable().GetName())
 		}
-		if err := progress.Check("row", page.GetComplete(), len(page.GetRows()), page.GetNextPageToken()); err != nil {
-			return nil, err
+		if !page.GetComplete() {
+			if err := progress.Advance("row", len(page.GetRows()), page.GetNextPageToken()); err != nil {
+				return nil, err
+			}
 		}
 		read, err := hostRows(page.GetRows(), request.GetColumns())
 		if err != nil {

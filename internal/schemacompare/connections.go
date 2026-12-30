@@ -34,11 +34,12 @@ func DiffConnections(ctx context.Context, from, to *dbschema.DatabaseConnection,
 		Runtime: opts.Runtime, Dialect: dialect, ServerScope: true, RequestedSchemas: opts.Schemas,
 		Schemas: opts.Schemas, Include: opts.Include, Exclude: opts.Exclude, ReportIgnored: opts.Diagnostics,
 	}
-	current, err := read.ReadDatabase(ctx, from, "--from", false)
+	current, err := read.ReadDatabase(ctx, from, "--from")
 	if err != nil {
 		return atlasreport.SchemaDiff{}, nil, fmt.Errorf("load --from schema: %w", err)
 	}
-	desired, err := ComparedWith(read, current).ReadDatabase(ctx, to, "--to", opts.ToReplaysMigrations)
+	read.BuiltByCaller = opts.ToReplaysMigrations
+	desired, err := ComparedWith(read, current).ReadDatabase(ctx, to, "--to")
 	if err != nil {
 		return atlasreport.SchemaDiff{}, nil, fmt.Errorf("load --to schema: %w", err)
 	}
