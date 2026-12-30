@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/providerrelease"
 )
 
@@ -160,5 +161,5 @@ func WriteRecord(root string, platform providerrelease.Platform, record Record) 
 	if err != nil {
 		return err
 	}
-	return replaceRecord(temp.Name(), RecordPath(root, record.ProviderID, platform))
+	return fsdurable.ReplaceFile(temp.Name(), RecordPath(root, record.ProviderID, platform))
 }
