@@ -38,7 +38,7 @@ jobs:
       oracle19c: ${{ steps.oracle19c.outputs.run }}
       oracle19c-reason: ${{ steps.oracle19c.outputs.reason }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The decision is a diff against the base, so the base commit has to
           # be in the clone. A shallow checkout has only the merge commit.
@@ -150,7 +150,7 @@ jobs:
       legs: ${{ steps.legs.outputs.legs }}
       oracle19c-legs: ${{ steps.legs.outputs.oracle19c-legs }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: scripts/fetch-integration-timings.sh
           sparse-checkout-cone-mode: false
@@ -166,7 +166,7 @@ jobs:
         run: scripts/fetch-integration-timings.sh "$RUNNER_TEMP/integration-weights/timings.json"
 
       - name: Hand every shard the same timings
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: integration-weights
           path: ${{ runner.temp }}/integration-weights/timings.json
@@ -574,11 +574,11 @@ jobs:
           - 5000:5000
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -1187,7 +1187,7 @@ jobs:
       # rebuilds.
       - name: Cache the pinned Atlas CE reference
         if: matrix.kind == 'contour'
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/ptah-atlas-ce
           key: atlas-ce-${{ runner.os }}-go${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('scripts/atlas-ce-reference.lock', 'scripts/build-atlas-ce-reference.sh', 'scripts/lib/atlas-ce-reference.sh') }}
@@ -1198,7 +1198,7 @@ jobs:
 
       - name: Download the contour timings
         if: matrix.kind == 'contour'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: integration-weights
           path: ${{ runner.temp }}/integration-weights
@@ -1349,7 +1349,7 @@ jobs:
       # and its partial report still says which of its tests finished.
       - name: Upload the shard report
         if: always() && matrix.kind == 'contour'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: integration-contour-${{ matrix.shard }}
           path: ${{ runner.temp }}/integration-contour
@@ -1405,7 +1405,7 @@ jobs:
           ./integration-test --databases=sqlserver --scenarios=apply_incremental_migrations,rollback_migrations,upgrade_to_specific_version,check_current_version,read_actual_db_schema,dry_run_support,operation_planning,failure_diagnostics,idempotency_reapply,idempotency_up_to_date,parallel_migrate_smoke,cleanup_support,dynamic_circular_dependencies,dynamic_sqlserver_identity_schema_bracket_reserved_words --report=stdout,txt,json,html --verbose --output=./reports
 
       - name: Upload integration test reports
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && matrix.kind == 'smoke'
         with:
           name: ptah-integration-test-reports
@@ -1447,10 +1447,10 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.oracle19c-legs) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -1460,7 +1460,7 @@ jobs:
         run: go mod download
 
       - name: Download the contour timings
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: integration-weights
           path: ${{ runner.temp }}/integration-weights
@@ -1497,7 +1497,7 @@ jobs:
 
       - name: Upload the leg report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: integration-oracle-19c-${{ matrix.shard }}
           path: ${{ runner.temp }}/oracle-19c-contour
@@ -1519,10 +1519,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -1532,7 +1532,7 @@ jobs:
       # selection with a shard missing.
       - name: Download every 19c shard report
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: integration-oracle-19c-*
           path: ${{ runner.temp }}/oracle-19c-contour
@@ -1575,10 +1575,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -1589,7 +1589,7 @@ jobs:
       # leave the verdict to the step that names what is missing.
       - name: Download every shard report
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: integration-contour-*
           path: ${{ runner.temp }}/integration-contour
@@ -1616,7 +1616,7 @@ jobs:
       # went wrong, such as tests that failed in milliseconds against a
       # database that never started, and balancing on that overloads a shard.
       - name: Keep the measured timings
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: integration-timings
           path: ${{ runner.temp }}/integration-timings/timings.json
@@ -1658,7 +1658,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify the aggregate result
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}

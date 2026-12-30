@@ -28,7 +28,7 @@ jobs:
       code: ${{ steps.decide.outputs.code }}
       reason: ${{ steps.decide.outputs.reason }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -66,10 +66,10 @@ jobs:
     timeout-minutes: 35
     
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -86,6 +86,10 @@ jobs:
         run: go build ./cmd/...
 
       - name: Run unit tests
+        # The race runtime sleeps for a second at process exit by default.
+        # Each package starts its own process. Tests join their workers.
+        env:
+          GORACE: atexit_sleep_ms=0
         run: |
           set -euo pipefail
           all_packages="$(go list ./...)"
@@ -102,7 +106,7 @@ jobs:
             echo "unit-test split requires the census package and remaining packages" >&2
             exit 1
           fi
-          go test -v -race "${unit_packages[@]}" -timeout 10m
+          go test -v -race -ldflags="-s -w" "${unit_packages[@]}" -timeout 10m
 
   # The census already took over six minutes with -race on a green run. Sharing
   # its runner with compilation and the rest of the suite exhausted the job's
@@ -114,8 +118,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -133,13 +137,13 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Same cache arrangement as windows-unit-tests below: restored on every
       # ref, saved from `master` only, under a key of its own.
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
@@ -154,7 +158,7 @@ jobs:
 
       - name: Restore the Go caches
         id: go-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.GO_BUILD_CACHE }}
@@ -203,7 +207,7 @@ jobs:
       # Skipped on an exact hit, where the entry already exists.
       - name: Save the Go caches
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.GO_BUILD_CACHE }}
@@ -225,7 +229,7 @@ jobs:
       - name: Keep the line endings the repository stores
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # The Go caches are saved from `master` only, in the step after the
       # tests. A pull request reads them and writes nothing: a pull request's
@@ -244,7 +248,7 @@ jobs:
       # saved under the same patch is a good start after a dependency change.
       - name: Set up Go
         id: setup-go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
@@ -259,7 +263,7 @@ jobs:
 
       - name: Restore the Go caches
         id: go-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.GO_BUILD_CACHE }}
@@ -315,7 +319,7 @@ jobs:
       # Skipped on an exact hit, where the entry already exists.
       - name: Save the Go caches
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ${{ env.GO_BUILD_CACHE }}
@@ -330,10 +334,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -368,10 +372,10 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -427,7 +431,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify the aggregate result
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}

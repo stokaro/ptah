@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: Check out Ptah at the commit of this workflow
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -50,7 +50,7 @@ jobs:
       # reads it: the gates enumerate this repository with git and walk it, and
       # a second checkout inside it would be read as this repository's files.
       - name: Check out the provider
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: .provider
           fetch-depth: 0
@@ -59,13 +59,13 @@ jobs:
       - name: Move the provider checkout out of the workspace
         run: mv .provider "$RUNNER_TEMP/provider"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
           cache: 'npm'
           cache-dependency-path: docs/site/package-lock.json
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
