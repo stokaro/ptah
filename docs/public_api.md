@@ -699,8 +699,11 @@ has no column list, and both implement `schemaext.TableParent`, which orders a
 partition after its parent. The observation does not define its table, so a source
 with no syntax for a partition still plans the removal of one it leaves out.
 
-`PartitionMemberService` converts and compares them. A `PartitionMemberChange`
-describes the detachment, attachment or change of bound. Its `ReferencingKeys`
+`PartitionMemberService` converts, compares, plans and reverses membership.
+A `PartitionMemberChange` that changes a parent or bound produces a
+`MovePartition` for `DETACH PARTITION` and another for `ATTACH PARTITION`.
+A partition that names a parent the desired schema removes is refused.
+The change's `ReferencingKeys`
 string names foreign keys whose rows can block the detachment. When the partition
 becomes an ordinary table, comparison treats inherited constraints and indexes
 as independent after detachment.
@@ -1858,7 +1861,9 @@ inside `ast.ExtensionAlterOperation` with an `ast.AlterTableNode` parent. An
 empty desired TTL removes the rule; whitespace-only rules are invalid.
 Non-owning targets refuse the payload without returning partial SQL. `Effect`
 reports a behavioral change, or a destructive one when an engine that merges
-rows by its sorting key loses a key expression. The planner contributes explicit
+rows by its sorting key loses a key expression. Setting or changing a table
+TTL is also destructive unless every rule only moves or recompresses rows.
+The planner contributes explicit
 object effects and requires execution outside a transaction. Its result must
 join the host's complete graph before execution.
 
@@ -1995,7 +2000,8 @@ column the desired table does not declare, checking each bare key part and bare
 call argument, and a plan that removes a column the declared expression reads.
 Parent receipts cover every table action: a surviving table keeps its settings
 unless a change or a common replacement covers the difference, a dropped table
-loses them, and a rebuild is refused.
+loses them, and a rebuilt table gets its declared skipping indexes again
+with their settings.
 
 `chreverse.IndexService` restores the captured definition and reports that
 replacement cannot restore materialized index data. Reverse planning projects
@@ -2480,6 +2486,20 @@ neither does an inner table with the default storage, whatever its columns.
 `chconvert.Service` projects the storage in both directions, and
 `chreport.ViewStorageService` and `ViewStorageDefinitions()` supply the counts
 and the omission label.
+
+`chschema.WorkloadEntityKind` covers resources and workloads. They share
+a server-wide namespace. `chschema.WorkloadEntityRef` preserves case.
+`chschema.DesiredWorkloadEntity` and `chschema.ObservedWorkloadEntity`
+hold a `Resource` or a `Workload`. Resources schedule disk reads and
+writes only. A setting is keyed by name and resource. Numeric values
+compare by value, strings by content, and a number differs from a string.
+`chschema.WorkloadEntityCodecs` handles both representations and
+`chschema.WorkloadEntityCoverage` records which subjects the reader knows.
+
+`chcompare.WorkloadEntityService` compares the entities.
+`chplan.WorkloadEntityService` creates parents and resources before the
+workloads that reference them. `chreverse.WorkloadEntityService` reverses
+the changes and `chreport.WorkloadEntityService` describes them.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and
@@ -4358,8 +4378,8 @@ the frozen set. The zero set is refused with `hclext.ErrUnselected`, and
 
 `synonym.HCL` reads and writes the `synonym` block, `tssource.HCL` the
 `hypertable` and `continuous_aggregate` blocks, and `mssqlproperty.HCL` the
-`extended_property` block. `pgpolicysource.HCL` reads and writes the `policy` block and a table's
-`row_security` block, and `pgextensionsource.HCL` the `extension` block.
+`extended_property` block. The bundled PostgreSQL runtime reads and writes
+the `policy` and `extension` blocks and a table's `row_security` block.
 
 `mysqlsource.HCL` reads no block: it claims that an index an HCL document
 declares has no block size, since the format cannot spell one. Its encoder
@@ -6303,13 +6323,6 @@ There is no provisional public surface. A package this document does not
 classify is a `main` package, a directory with no production source, or behind a
 Go `internal/` boundary. Promoting another package to public API must be an
 explicit design decision that updates this document in the same reviewed change.
-
-That invariant is being closed subtree by subtree under stokaro/ptah#2974, and
-until it is, `check-public-api.sh` still carries a named exemption for each
-subtree whose move has not landed. An exemption is not a boundary: it keeps a
-package out of this document while Go continues to publish it. Each one is
-deleted by the change that internalizes the subtree it names, and none may be
-added.
 
 ## Compatibility Guard
 

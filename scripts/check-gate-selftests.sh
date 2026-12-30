@@ -68,7 +68,8 @@ checked=0
 fixtured=()
 mjs_fixtured=()
 
-# run_case breaks one rule and requires the gate to notice.
+# run_node_gate_case checks the gate against a broken input. The node and
+# shell self-test cases change a rule and require its self-test to fail.
 #
 # The mutation is a shell snippet run inside the worktree. Restoring is
 # `git reset --hard` plus `git clean`, because a mutation can reach the index as
@@ -181,52 +182,7 @@ run_shell_selftest_case check-ci-scope-gate.sh \
 	"the scoped-job result mismatch refusal short-circuited" \
 	"perl -0pi -e 's/local expected=skipped/local expected=\"\$JOB_RESULT\"/' scripts/check-ci-scope-gate.sh"
 
-# The path is assembled rather than written out, because check-repository-local-
-# paths.sh reads this file too and would find its own fixture. Its exclusion
-# list names only the gate itself, which is the right list: a harness that had
-
-
-# Two fixtures, one per comparison mode. The command reference is three marker
-# blocks and one whole page, and a gate whose two rules are only ever broken
-# together cannot say which of them it still reads.
-#
-# Six fixtures on this one gate rather than one, for the same reason: docsync
-# checks eleven blocks from four generators, and a single fixture would leave
-# ten of them proven by nothing.
-#
-# Neither mutation writes a backtick or a dollar sign. The snippet is expanded
-# once by the caller and evaluated again by run_case, and a code span in a
-# generated table row would be command substitution on the second pass. `.`
-# matches the backtick in the pattern and perl's `\x60` writes one in the
-# replacement.
-
-
-# The derived feature inventory. Three fixtures, because the gate's rules fail
-# in three different places and only the first leaves a diff anyone would see.
-#
-# A row deleted from the committed artifact is the shape a merge produces, and
-# the byte comparison is the whole of the gate's coverage of every derived
-# column: kind, surface and identifier are checked by that one comparison and by
-# nothing else.
-
-# The one hand-written datum in the system. A page claiming an identifier the
-# derivation does not produce is the mistake the inverted direction exists to
-# catch: the closed attempt searched pages for a feature and credited any page
-# containing any token of its name.
-
-# The coverage floor. Removing an `owns:` line rewrites the artifact AND drops
-# the claimed count below the floor, so this fixture is the one that says the
-# floor is read rather than merely written down.
-
-# And the floor itself, edited in the artifact it governs. The floor used to be
-# read out of this file and written back by `--write`, which made it the one
-# field the byte comparison could not police: lowering the line lowered the
-# floor and the gate reported success, so a coverage regression could be
-# laundered through a regeneration. It is a source constant now, so the same
-# edit is a stale artifact. A tree whose floor is already 0 makes this mutation
-# a no-op and the harness reports the fixture as proving nothing.
-
-# And the self-test itself, against a rule short-circuited in its own source.
+# Break the unknown-claim check inside the inventory source.
 run_shell_selftest_case check-feature-inventory.sh \
 	"the unknown-claim refusal short-circuited inside applyClaims()" \
 	"perl -0pi -e 's/if !known \\{/if !known \\&\\& false \\{/' internal/featureinventory/pages.go"
@@ -243,9 +199,8 @@ run_shell_selftest_case check-feature-inventory.sh \
 # The `.mjs` route gates under docs/site/scripts. They take no npm dependency,
 # so they run here exactly as they run in the docs job.
 #
-# Two fixtures each, and the pair is the point. The first breaks the site and
-# requires the GATE to notice, which is what run_case does everywhere above. The
-# second breaks the rule in the gate's own source and requires its `--selftest`
+# run_node_gate_case breaks the site and checks for the gate's refusal.
+# run_node_selftest_case breaks the rule and requires its `--selftest`
 # to notice, which is the only thing that can tell a self-test that still reads
 # from one that has been reduced to a bare `OK`.
 

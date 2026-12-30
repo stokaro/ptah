@@ -169,7 +169,7 @@ func Identifiers(dialect string) IdentifierLimit {
 // dialect supplies the static engine knowledge, and caps supplies the modes
 // that are read off the boolean set.
 //
-// A nil caps is valid and reads as the conservative empty set, matching
+// The zero value of caps represents the conservative empty set, matching
 // [Capabilities.Has]: enums resolve to [EnumUnsupported] and foreign keys to
 // [ReferenceUnsupported].
 func TraitsFor(dialect string, caps Capabilities) Traits {

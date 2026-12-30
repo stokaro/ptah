@@ -954,8 +954,7 @@ env "local" {
 }
 ```
 
-This is stricter than the community binary, deliberately. Measured against the
-pinned community v1.3.0 build: an `atlas.hcl` calling `file("/etc/passwd")` or
+This is stricter than the community binary, deliberately. Measured against Atlas CE v1.3.0: an `atlas.hcl` calling `file("/etc/passwd")` or
 `file("../../../../etc/passwd")` exits 0 there with the file read, and the
 contents reach an observable place — a database URL, an error message on
 standard error. An `atlas.hcl` is repository-controlled and evaluated before

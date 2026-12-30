@@ -239,10 +239,8 @@ func TestDialectVerbs_ExemptOnesCarryNoServerVersionFlag(t *testing.T) {
 // TestServerVersion_EveryRegistrationSharesOneHelpString pins the other half of
 // the registrar.
 //
-// The flag is spelled --server-version on `schema render` and --version on
-// `sql lint`, which predates the name. Two spellings are already one more than
-// anybody wants; two spellings AND two descriptions would leave an operator
-// reading both help pages unable to tell whether they mean the same thing.
+// Every command that accepts --server-version shares one description so
+// readers can tell the setting has the same meaning on each command.
 func TestServerVersion_EveryRegistrationSharesOneHelpString(t *testing.T) {
 	c := qt.New(t)
 

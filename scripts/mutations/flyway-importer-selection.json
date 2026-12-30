@@ -5,9 +5,6 @@
     "./internal/cli/atlas/",
     "./migration/migrator/"
   ],
-  "env": {
-    "PTAH_ATLAS_FUZZ_N": "60"
-  },
   "mutations": [
     {
       "name": "the importer keeps its own selection instead of the covered set",

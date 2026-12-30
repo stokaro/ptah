@@ -908,10 +908,8 @@ const (
 	// -- an omitted attribute is not compared -- so a name nobody declared is
 	// never looked at.
 	//
-	// The key is false in every preset here. It is decided by the capability
-	// probe rather than by this file, and the preset that carries it true
-	// follows once a matrix run has the observation: adding it now would
-	// present a measurement no run made.
+	// [Postgres18] enables this key. The probe checks the declared
+	// name in the catalog after creating the column.
 	NamedNotNullConstraints Capability = "named_not_null_constraints"
 
 	// MigrationLockTimeout marks that Ptah can bound how long a migration's
@@ -3870,19 +3868,14 @@ func buildPostgres17() Capabilities {
 
 // Postgres18 is the preset for PostgreSQL 18+.
 //
-// It differs from Postgres17 by one key. PostgreSQL 18 persists a NOT NULL
+// PostgreSQL 18 persists a NOT NULL
 // constraint as a named, addressable catalog object -- one pg_constraint row
 // per NOT NULL with contype 'n', keyed to the column through conkey, droppable
 // and renamable by name. PostgreSQL 17 accepts the identical
 // `CONSTRAINT c NOT NULL` syntax and stores nothing, which is why the key is
 // about persistence rather than about the syntax parsing.
 //
-// Measured, not assumed. The tier-2 probe against a live PostgreSQL 18 read
-// `named_not_null_constraints  preset says false  server does true [DISAGREES]`
-// as the ONLY disagreement in 52 rows -- 45 agreed and 6 were undecidable -- on
-// run 32948628838. Every other key on the line resolves as Postgres17 does,
-// which is what makes deriving the preset from it correct rather than
-// convenient (stokaro/ptah#2161).
+// Probe run 32948628838 measured named_not_null_constraints on PostgreSQL 18.
 func Postgres18() Capabilities { return presetPostgres18() }
 
 var presetPostgres18 = sync.OnceValue(buildPostgres18)
@@ -4093,13 +4086,8 @@ func buildClickHouse24() Capabilities {
 		// column set differs (24.10 has 8 columns in system.grants, 26.7 adds
 		// access_object and is_wildcard), which is a projection question for
 		// the reader rather than a capability difference — so this key is true
-		// for every ClickHouse line the matrix declares, and there is no
-		// version ladder to hang it off.
-		//
-		// What ClickHouse does NOT have, and this key does not claim: role
-		// attributes of any kind (system.roles is name, id, storage), users,
-		// role membership, quotas, row policies and settings profiles.
-		// internal/clickhouserbac refuses what cannot be represented.
+		// for every ClickHouse line the matrix declares.
+		// RoleMembership controls grants between roles separately.
 		RoleManagement: true,
 		// ClickHouse holds WITH ADMIN OPTION on a membership and no INHERIT or SET option.
 		// Groups, database grants and relative grant paths are YDB's.
@@ -5109,7 +5097,7 @@ var presetCockroachDB243 = sync.OnceValue(func() Capabilities {
 
 // CockroachDB25 is the preset measured on CockroachDB 25.4. The line refuses
 // both generic DROP CONSTRAINT and CREATE OR REPLACE TRIGGER, which the 26.2
-// line accepts. The remaining registered capabilities match CockroachDB26.
+// line accepts.
 func CockroachDB25() Capabilities { return presetCockroachDB25() }
 
 var presetCockroachDB25 = sync.OnceValue(buildCockroachDB25)
@@ -5283,11 +5271,9 @@ func buildYugabyteDB25() Capabilities {
 // YugabyteDB24 is the preset for the 2024 LTS line, which is where YugabyteDB's
 // PostgreSQL engine is still 11.
 //
-// The two keys below it is the whole difference, and the engine swap is why:
 // 2024.2 reports "PostgreSQL 11.2-YB-2024.2.4.0-b0" and 2025.1 reports
-// "PostgreSQL 15.12-YB-2025.1.0.0-b0". Measured on both, plus 2026.1, with the
-// capability probe -- every other registered key answers identically across the
-// three, so this ladder has exactly one step and carries exactly two keys:
+// "PostgreSQL 15.12-YB-2025.1.0.0-b0". The probe measures the effects of
+// the underlying engine on DDL and locks.
 //
 //   - `SELECT pg_advisory_lock(1)` answers
 //     `advisory locks are not yet implemented` (SQLSTATE 0A000) on 2024.2 and
@@ -5299,10 +5285,8 @@ func buildYugabyteDB25() Capabilities {
 //
 //   - `GENERATED ALWAYS AS (n + 1) STORED` is `syntax error at or near "("`
 //     here and accepted on both newer lines: generated columns arrived in
-//     PostgreSQL 12. This is the one the ladder was actually needed for. The
-//     PostgreSQL renderer serves YugabyteDB, so before `generated_columns`
-//     existed an offline plan for a 2024 LTS server emitted a clause that
-//     server cannot parse.
+//     PostgreSQL 12. The PostgreSQL renderer checks generated_columns
+//     to avoid emitting this clause for 2024 LTS.
 //
 // alter_generated_column_expression is false on both arms and so carries
 // nothing: what differs there is why, not what (stokaro/ptah#916).
@@ -5662,15 +5646,14 @@ func buildOracle23() Capabilities {
 
 // Oracle21 is the capability set measured against Oracle 21.3.
 //
-// It differs from [Oracle23] in the two keys that carry the guards, and the
-// measurement that separates them is worth keeping next to the number: on 21.3 every
+// Unlike [Oracle23], Oracle 21.3 refuses every
 // `IF [NOT] EXISTS` guard is refused -- ORA-00922 on CREATE TABLE, ORA-00969
 // on CREATE INDEX, ORA-00933 on CREATE SEQUENCE and on all three DROP forms --
 // while a bare CREATE TABLE in the same session is accepted. The bare control
 // is what makes those refusals readable as being about the guard rather than
 // about the connection.
 //
-// Two more differences exist that no capability key carries: 21.3 has no
+// Oracle 21.3 has no
 // BOOLEAN type and no VECTOR type, both ORA-00902. The renderer handles the
 // first by never emitting BOOLEAN on any line; see mapColumnType there.
 func Oracle21() Capabilities { return presetOracle21() }
@@ -5873,22 +5856,17 @@ type VersionResolution struct {
 	// never true at the same time as VersionSpecific.
 	Saturated bool
 	// NewestMeasured names the newest measured version line for the dialect,
-	// for example "26.7" or "26.2". It is empty for dialects with no ladder.
+	// for example "17.0" for SQL Server. SQLite specifies no upper bound.
 	NewestMeasured string
 	// Recognized is false when the string named no server at all: the
 	// resolver found neither a product banner it answers from directly nor a
 	// numeric version its dialect's ladder could read, so the preset it
 	// returned was chosen without consulting the string.
 	//
-	// It is a separate field because the other three cannot express it.
-	// Measured on every dialect this package knows: an unreadable string on a
-	// laddered dialect (postgres "not-a-version") reports VersionSpecific
-	// false, Saturated false and an empty NewestMeasured — and so does a
-	// perfectly good version on a dialect with no ladder (sqlite "3.45.0",
-	// sqlserver "16.0.4025.1", clickhouse "24.8.4.13"). The two are opposite
-	// answers to "was the operator's string usable" and were indistinguishable
-	// before this field existed. internal/capabilityprobe.Refinement records
-	// the same collision from the other side.
+	// SQLite 3.45.0 selects a version-specific preset with no upper bound.
+	// SQL Server 16.0.4025.1 selects one and reports "17.0" as NewestMeasured.
+	// ClickHouse 24.8.4.13 is recognized without selecting a version-specific
+	// preset. Its upper bound comes from the ClickHouse ladder.
 	//
 	// Recognized false implies VersionSpecific false; a caller that must
 	// refuse an unusable string therefore reads this field alone. A caller

@@ -1,6 +1,7 @@
 package sqlreach_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -185,7 +186,7 @@ func TestSQLServerFileReaders(t *testing.T) {
 			finding, found, err := sqlreach.Scan("SELECT COUNT(*) FROM [sys].["+name+"]()", platform.SQLServer)
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsTrue)
-			c.Assert(finding.Construct, qt.Equals, name)
+			c.Assert(finding.Construct, qt.Equals, strings.ToUpper(name))
 			_, found, err = sqlreach.Scan("SELECT '"+name+"()'", platform.SQLServer)
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsFalse)

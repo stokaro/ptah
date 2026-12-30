@@ -120,6 +120,10 @@ answer does not win, a tombstone survives a late update — are restated with th
 source key as their subject and the set as what they carry. They are not applied
 per ordinal.
 
+All chunks of a set carry the same `_input_hash`. Ptah computes it from
+the whole canonical input of the source row. An edit to any part of the
+input makes the entire set stale, even if some chunk text stays the same.
+
 The alternative, a content-derived chunk id, is rejected in §4.
 
 ### 3.3 The chunking parameters join the generation identity
@@ -217,9 +221,8 @@ be gone.
 - `#2624` becomes blocking rather than adjacent, and its remaining half — Ptah
   creating the target table — is on this feature's path.
 - The four state columns (`_generation`, `_input_hash`, `_source_version`,
-  `_state`) stay per stored row, which is per chunk. The input hash of a chunk
-  is the hash of that chunk's text, not of the source row's, so a set write can
-  leave a chunk untouched when its text did not move.
+  `_state`) stay per stored row. A change to the canonical input causes
+  Ptah to embed and write the row's chunks again as a set.
 
 ### What this record does not decide
 
@@ -231,3 +234,9 @@ be gone.
   write's implementation rather than of the model.
 - The chunk column layout in the target table, which follows #2624's remaining
   half rather than preceding it.
+
+## Amendments
+
+Sections 3.2 and 5 specify the scope of `_input_hash`. The set needs
+one hash because its first chunk can stay unchanged while a later chunk
+changes. A hash of the first chunk alone would hide that edit.

@@ -236,8 +236,8 @@ func clickHousePlan() plan {
 			"SELECT 1 FROM information_schema.view_table_usage LIMIT 1",
 			"the catalog naming the tables a view reads",
 		),
-		// ClickHouse parses no FOREIGN KEY clause at all, so the whole statement
-		// is refused rather than just the deferral (stokaro/ptah#1624).
+		// ClickHouse accepts a FOREIGN KEY in CREATE TABLE. The ALTER TABLE
+		// experiment tests adding the constraint with deferred enforcement.
 		//
 		// The referenced table carries no unique constraint, which every other
 		// family's version of this experiment does need. ClickHouse accepts

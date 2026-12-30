@@ -219,6 +219,11 @@ func rules(c corpus) []rule {
 			violations: sqlReaderOwnerLinks,
 		},
 		{
+			ID:         "shared-imports-atlas-cli",
+			Summary:    "native and shared packages must not import the Atlas CLI",
+			violations: atlasCLIImports,
+		},
+		{
 			ID:         "native-programs-link-atlas-table",
 			Summary:    "the native programs must not link the Atlas check table, internal/atlascodes",
 			violations: nativeAtlasTableLinks,

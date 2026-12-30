@@ -26,8 +26,8 @@ Classify added compatibility behavior in the PR:
 
 General behavior belongs below both CLIs. Do not implement planning, testing,
 validation, or publishing only in the adapter. Native and shared packages must
-not import `internal/cli/atlas`; the architecture gate does not enforce this
-particular dependency rule, so inspect imports and callers yourself.
+not import `internal/cli/atlas`. The architecture rule
+`shared-imports-atlas-cli` reports the importer. Check callers too.
 
 ## Compare the right policies
 

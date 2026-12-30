@@ -284,7 +284,7 @@ var sqlServerOutsideReads = sqlServerReaders()
 func sqlServerReaders() []sqlServerOutsideRead {
 	reads := append([]sqlServerOutsideRead(nil), sqlServerOutsideKeywords...)
 	for _, file := range builtindialects.SQLServerFileReaders() {
-		reads = append(reads, sqlServerOutsideRead{name: file.Name, reason: file.Reason})
+		reads = append(reads, sqlServerOutsideRead{name: strings.ToLower(file.Name), reason: "it " + file.Reason})
 	}
 	return reads
 }

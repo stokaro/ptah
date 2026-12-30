@@ -1037,7 +1037,7 @@ the directory is read. `PTAH_ATLAS_STRICT_COMPAT=1` refuses `PTAH_RUNNER` on
 every command, whatever its value, because the community binary has no runner
 to select.
 
-The pinned community binary v1.3.0 wraps these files in a transaction of its
+Atlas CE v1.3.0 wraps these files in a transaction of its
 own, and a file with its own block nests in it. Measured on PostgreSQL 18: over
 `BEGIN; CREATE TABLE t1 (id int); INSERT INTO t1 VALUES (1); COMMIT;` the
 binary applies the block, records it, and then exits `1` with
@@ -1062,7 +1062,7 @@ then `SET search_path = s1; CREATE TABLE t2 (id int);`, then
 | run | where `t3` lands |
 | --- | --- |
 | golang-migrate v4.20.1 `up`, through `postgres://` and `pgx5://` | `s1` |
-| the pinned community binary v1.3.0, golang-migrate and Atlas layouts, `--tx-mode` `file`, `none` and `all` | `s1` |
+| Atlas CE v1.3.0, golang-migrate and Atlas layouts, `--tx-mode` `file`, `none` and `all` | `s1` |
 | `ptah-compat migrate apply`, the same layouts and modes | `s1` |
 | `up 2` then `up`, or `migrate apply 2` then `migrate apply`, on each | `public` |
 

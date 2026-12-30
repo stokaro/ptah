@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -49,4 +50,16 @@ func nativeAtlasTableLinks(pkg *packages.Package) []finding {
 	}
 	visit(pkg)
 	return found
+}
+
+// atlasCLIImports covers packages outside both native import graphs too.
+// The command owns the adapter. The reference generator constructs both
+// command trees to describe what the compatibility policy exposes.
+func atlasCLIImports(pkg *packages.Package) []finding {
+	adapter := func(path string) bool {
+		return path == "internal/cli/atlas" || strings.HasPrefix(path, "internal/cli/atlas/")
+	}
+	return importEdges(pkg, func(path string) bool {
+		return !adapter(path) && path != "cmd/ptah-compat" && path != "internal/cmdrefviews"
+	}, adapter)
 }

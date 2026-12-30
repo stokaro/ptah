@@ -17,8 +17,8 @@ name: Quick Start Acceptance
 # The three legs are not redundant. The published pages carry a Bash tab and a
 # PowerShell tab, and the PowerShell one has no other coverage anywhere in this
 # repository: go-integration-tests.yml is ubuntu-only and is skipped for a
-# documentation-only change, and go-unit-tests.yml's Windows job runs a
-# hand-written package list.
+# documentation-only change, and go-unit-tests.yml's Windows job runs go test ./...
+# without executing the PowerShell examples.
 on:
   workflow_call:
   push:

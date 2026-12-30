@@ -239,7 +239,7 @@
     "ptah": "yes",
     "atlas_oss": "na",
     "atlas_pro": "na",
-    "note": "check-public-api.sh keeps the committed API baseline and the package tree in sync; pre-v1 breaks need a per-baseline approval line.",
+    "note": "check-public-api.sh checks the package list in docs/public_api.md. check-public-api-released.sh compares the stable API with the latest release and requires approval for breaking changes.",
     "evidence": "scripts/check-public-api.sh; scripts/check-public-api-released.sh; docs/public_api_approvals.txt"
   },
   {

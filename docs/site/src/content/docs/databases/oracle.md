@@ -1616,11 +1616,24 @@ inside `CREATE TABLE` is refused too. Oracle answers `ORA-03075` there and
 takes the attributes of a key's index only in a `USING INDEX` clause, which
 Ptah does not read. Declare the index with `CREATE INDEX` to give it values.
 
-## Open work
+## Use a dedicated dev account
 
-What remains for Oracle is tracked by
-[#1875](https://github.com/stokaro/ptah/issues/1875) and
-[#1920](https://github.com/stokaro/ptah/issues/1920).
+Use an empty account on the Oracle service, for example
+`oracle://DEV@host:1521/FREEPDB1`. Give it a quota and permission to create
+tables and the schema objects the migration needs. Keep its privileges
+local to that account. The target and dev users must be different on the
+same database. Ptah checks the live container and user, including when
+the URLs use different aliases. It refuses a changed current schema.
+
+Migration replay, rehearsal and tests reserve the account with a temporary
+`PTAH_LOCKS` table. A busy or nonempty account is refused. Run test cases
+in sequence or give each worker its own account. On release Ptah removes
+the objects the run created, then the lock table. If the lock has changed,
+cleanup stops. Inspect the account before reusing it after an interrupted run.
+
+The default replay guard limits DDL to local objects. Review stored code
+before enabling trusted SQL. The account reset removes functions,
+procedures and packages, but cannot undo changes outside the account.
 
 ## Next steps
 

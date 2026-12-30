@@ -1,98 +1,24 @@
 # Dynamic Integration Testing with Versioned Entities
 
-This document describes the new dynamic integration testing approach for the Ptah migration library, which uses versioned entity fixtures instead of pre-bundled SQL migrations.
+Dynamic scenarios test migrations by loading Go entities, computing
+schema changes, applying the migrations and inspecting the resulting database.
 
-## Overview
+## Versioned entities
 
-The dynamic testing approach exercises the whole migration pipeline by:
+The [fixture directories](internal/fixtures/entities/) hold the schema
+versions. A version name starts with a three-digit number and a hyphen.
+Use the full directory name in code. The prefixes `016` and `017` each
+occur twice, so the prefix alone cannot identify a fixture.
 
-1. **Testing the Full Workflow**: Entity parsing → Schema generation → Migration generation → Application
-2. **Using Realistic Evolution**: Versioned entities represent real-world schema evolution patterns
-3. **Eliminating Manual SQL**: No need to manually write migration SQL files
-4. **Better Coverage**: Tests various migration scenarios and edge cases
+## Dynamic test scenarios
 
-## Versioned Entity Structure
+Run `ptah-integration-test list --dynamic` for the registered scenarios
+and their descriptions. Each scenario chooses its own path through the
+fixtures in [scenarios_dynamic.go](../internal/integrationharness/scenarios_dynamic.go).
 
-```text
-ptah/integration/internal/fixtures/entities/
-├── 000-initial/          # Basic entities (User, Product)
-│   ├── user.go
-│   └── product.go
-├── 001-add-fields/       # Added fields (age, bio, description, category)
-│   ├── user.go
-│   └── product.go
-├── 002-add-posts/        # Added Post entity with foreign keys
-│   ├── user.go
-│   ├── product.go
-│   └── post.go
-└── 003-add-enums/        # Added enum fields for status
-    ├── user.go
-    ├── product.go
-    └── post.go
-```
-
-## Entity Evolution Examples
-
-### Version 000-initial: Basic Entities
-```go
-//ptah:schema:table name="users"
-type User struct {
-    //ptah:schema:field name="id" type="SERIAL" primary="true"
-    ID int64
-    
-    //ptah:schema:field name="email" type="VARCHAR(255)" not_null="true" unique="true"
-    Email string
-    
-    //ptah:schema:field name="name" type="VARCHAR(255)" not_null="true"
-    Name string
-}
-```
-
-### Version 001-add-fields: Additional Fields
-```go
-type User struct {
-    // ... existing fields ...
-    
-    //ptah:schema:field name="age" type="INTEGER"
-    Age int
-    
-    //ptah:schema:field name="bio" type="TEXT"
-    Bio string
-    
-    //ptah:schema:field name="active" type="BOOLEAN" not_null="true" default="true"
-    Active bool
-}
-```
-
-### Version 003-add-enums: Enum Support
-```go
-type User struct {
-    // ... existing fields ...
-    
-    //ptah:schema:field name="status" type="ENUM" enum="active,inactive,suspended" not_null="true" default="active"
-    Status string
-}
-```
-
-## Dynamic Test Scenarios
-
-### 1. Basic Evolution (`dynamic_basic_evolution`)
-Tests sequential evolution through all versions: 000 → 001 → 002 → 003
-
-### 2. Skip Versions (`dynamic_skip_versions`)
-Tests non-sequential migration: 000 → 002 → 003 (skipping 001)
-
-### 3. Idempotency (`dynamic_idempotency`)
-Tests applying the same version multiple times (should be no-op)
-
-### 4. Partial Apply (`dynamic_partial_apply`)
-Tests applying to specific version, then continuing to final version
-
-### 5. Schema Diff (`dynamic_schema_diff`)
-Tests schema diff generation between versions without applying
-
-### 6. Migration SQL Generation (`dynamic_migration_sql_generation`)
-Tests SQL generation from entity changes
+- `dynamic_basic_evolution` applies every version from `000` through `013`.
+- `dynamic_skip_versions` applies `000` → `005` → `012`. This checks that a
+  direct migration reaches the intended schema without the intervening versions.
 
 ## VersionedEntityManager API
 
@@ -119,41 +45,20 @@ err = vem.MigrateToVersion(ctx, conn, "002-add-posts", "Add posts table")
 
 ## Running Dynamic Tests
 
-The dynamic scenarios are automatically included in all test runs:
+Use the scenario name printed by `list --dynamic` to select a run.
+For example, select the basic path on PostgreSQL with
+`ptah-integration-test --scenarios=dynamic_basic_evolution --databases=postgres`.
+See the [integration guide](README.md) for database setup.
 
-```bash
-# Run all tests (includes dynamic scenarios)
-docker compose --profile test run --rm ptah-tester
+## Add a version or scenario
 
-# Run only dynamic scenarios
-docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution,dynamic_idempotency
-
-# Run specific dynamic scenario
-docker compose --profile test run --rm ptah-tester --scenarios=dynamic_basic_evolution --databases=postgres
-```
-
-## Benefits Over Static Migrations
-
-1. **Realistic Testing**: Tests actual ptah functionality instead of applying pre-made SQL
-2. **Maintainable**: Entity files are easier to understand and modify than SQL
-3. **Full pipeline**: Tests entity parsing through to applied migrations
-4. **Cheap to extend**: A new evolution scenario is a new version directory
-5. **Self-Documenting**: Entity evolution tells a clear story of schema changes
-
-## Adding New Test Scenarios
-
-1. **Create New Entity Version**: Add new directory under `internal/fixtures/entities/`
-2. **Define Evolution**: Create entity files showing the desired changes
-3. **Add Test Scenario**: Create new test function in `scenarios_dynamic.go`
-4. **Register Scenario**: Add to `GetDynamicScenarios()` function
-
-Example:
-```go
-{
-    Name:        "dynamic_new_scenario",
-    Description: "Test new migration pattern",
-    TestFunc:    testDynamicNewScenario,
-}
-```
-
-This approach tests the migration library through the path a user takes, from entity files to a migrated database.
+1. Choose the next unused numeric prefix in the fixture tree and give the
+   directory a descriptive suffix. Define the entities for that version.
+2. Run `TestFixtureVersions_HappyPath`. It parses fixtures for the built-in
+   engines and lists the exceptions for YDB. Check that the new fixture runs
+   on its intended engines.
+3. For a new scenario, add its function and register it in `GetDynamicScenarios`.
+   Give it a unique name and describe the actual migration path.
+4. Update the expected registration count in
+   `TestGetDynamicScenariosRegistersRunnableMetadata`. Run the test and
+   confirm the name and description in `ptah-integration-test list --dynamic`.

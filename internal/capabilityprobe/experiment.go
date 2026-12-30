@@ -36,7 +36,7 @@ type decider func(ctx context.Context, s *session) (verdicts, []Attempt)
 
 // experiment is one measurement against a live server.
 //
-// It is not "one capability, one statement". Three of the twenty-five keys are
+// It is not "one capability, one statement". Some keys form
 // a mutual-exclusion group decided by two statements, and running them as
 // three independent experiments would let the group report a combination
 // Validate rejects. Two more need a DML follow-up because DDL acceptance is

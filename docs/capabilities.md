@@ -1053,8 +1053,10 @@ remaining resolver refinement work.
 The `Support` column states what this repository's continuous integration
 covers. It is not a statement about the server in front of you, and upstream
 end-of-life is not Ptah incompatibility: no code here consults a support level
-to decide whether an operation may proceed. A line the vendor retires moves from
-`certified` to `legacy-tested` and keeps working. A release line the table does
+to decide whether an operation may proceed. When the vendor retires a line,
+the daily job proposes `best-effort` and stops the probe once the change
+merges. Maintainers can choose `legacy-tested` if CI still tests the line.
+The preset and dialect stay available. A release line the table does
 not declare at all resolves to `best-effort` at runtime — capabilities are
 resolved for it and it is not refused.
 

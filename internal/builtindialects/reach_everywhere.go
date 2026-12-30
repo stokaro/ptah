@@ -1,9 +1,6 @@
 package builtindialects
 
-import (
-	"ptah.run/core/platform/descriptor"
-	"strings"
-)
+import "ptah.run/core/platform/descriptor"
 
 // The constructs of each engine whose spelling means nothing ordinary on any
 // engine, which internal/sqlreach refuses in a statement of every engine
@@ -256,7 +253,7 @@ func sqlServerEverywhere() []descriptor.ReachConstruct {
 		},
 	}
 	for _, file := range SQLServerFileReaders() {
-		rules = append(rules, descriptor.ReachConstruct{Construct: file.Name, Reach: strings.TrimPrefix(file.Reason, "it "), Calls: []string{strings.ToUpper(file.Name)}})
+		rules = append(rules, descriptor.ReachConstruct{Construct: file.Name, Reach: file.Reason, Calls: []string{file.Name}})
 	}
 	return rules
 }
@@ -265,12 +262,12 @@ func sqlServerEverywhere() []descriptor.ReachConstruct {
 // file reader refused on one path must have the same scope on the other.
 func SQLServerFileReaders() []struct{ Name, Reason string } {
 	return []struct{ Name, Reason string }{
-		{Name: "dm_os_enumerate_filesystem", Reason: "it lists the server's file system"},
-		{Name: "dm_os_file_exists", Reason: "it tells whether a path exists on the server"},
-		{Name: "fn_get_audit_file", Reason: "it reads audit files on the server"},
-		{Name: "fn_get_audit_file_v2", Reason: "it reads audit files on the server"},
-		{Name: "fn_xe_file_target_read_file", Reason: "it reads extended event files on the server"},
-		{Name: "fn_trace_gettable", Reason: "it reads trace files on the server"},
-		{Name: "fn_dump_dblog", Reason: "it reads a backup file on the server"},
+		{Name: "DM_OS_ENUMERATE_FILESYSTEM", Reason: "lists the server's file system"},
+		{Name: "DM_OS_FILE_EXISTS", Reason: "tells whether a path exists on the server"},
+		{Name: "FN_GET_AUDIT_FILE", Reason: "reads audit files on the server"},
+		{Name: "FN_GET_AUDIT_FILE_V2", Reason: "reads audit files on the server"},
+		{Name: "FN_XE_FILE_TARGET_READ_FILE", Reason: "reads extended event files on the server"},
+		{Name: "FN_TRACE_GETTABLE", Reason: "reads trace files on the server"},
+		{Name: "FN_DUMP_DBLOG", Reason: "reads a backup file on the server"},
 	}
 }

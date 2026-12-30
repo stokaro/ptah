@@ -349,7 +349,7 @@ not reproduce it. The entries below are stricter than Atlas CE, with one
 exception: a Goose file whose `Up` is written `-- +goose up` or `--+goose Up` runs
 as it does in Goose, where Atlas CE refuses it if a `Down` follows.
 
-Measured against the pinned Atlas CE v1.3.0 binary on SQLite targets. Each
+Measured against Atlas CE v1.3.0 on SQLite targets. Each
 reproduces on `migrate apply`, `migrate validate` and `migrate import`, under
 both the `?format=` query and the `atlas.hcl` `migration { format = ... }`
 spelling.
@@ -367,8 +367,7 @@ spelling.
 | dbmate file with two pairs of up and down sections | Exits 0 and leaves out the second pair. | Runs both up sections, in file order. | Authored SQL is left out without a message. |
 | dbmate migration with no `-- migrate:up` directive | Exits 0. `migrate apply` records the revision with 0 of 0 statements and creates nothing, so the migration is permanently marked done and no later apply will run it. `migrate import` writes a **zero-byte** file over the authored SQL and hashes the empty file into `atlas.sum` as if it were the migration. | Refused, stating that the file carries no `-- migrate:up` so none of its SQL would execute. | Discarding authored SQL and corrupting recorded state in one behavior. A file that *has* the directive with an empty section is a different, legitimate input and is converted and recorded normally. |
 
-The rows below concern the names of the files. They reproduce on SQLite with the
-pinned Atlas CE v1.3.0 binary and with v1.4.0:
+The rows below concern the names of the files. They reproduce on SQLite with Atlas CE v1.3.0 and with v1.4.0:
 
 | Input | Atlas CE | Ptah | Why not matched |
 | --- | --- | --- | --- |
@@ -391,7 +390,7 @@ file's bytes verbatim, drops nothing, and records the revision honestly. See
 
 ### A rating beside the approval prompt
 
-Measured against the pinned Atlas CE v1.3.0 binary on SQLite, `schema apply` over a
+Measured against Atlas CE v1.3.0 on SQLite, `schema apply` over a
 plan that drops a table prints the plan and its `Are you sure?` prompt, and rates
 nothing. `ptah-compat schema apply` writes the plan's rating to standard error ahead of
 its prompt, for a plan with a statement rated above safe: `Plan rating: destructive`,
@@ -403,7 +402,7 @@ nothing, so the default surface keeps it.
 
 ### An event neither binary compares
 
-Measured against the pinned Atlas CE v1.3.0 binary on MySQL 8.4 and MariaDB 12.3,
+Measured against Atlas CE v1.3.0 on MySQL 8.4 and MariaDB 12.3,
 `schema diff` between two databases that differ by one event answers `Schemas are
 synced` at exit 0, and Ptah gives the same output and exit code. Ptah adds a warning
 on standard error naming the event, on `schema diff`, `schema inspect` and `schema
@@ -414,7 +413,7 @@ no warning here and no refusal, since no answer here depends on it.
 
 `information_schema` lists only what an account holds a privilege on, and a
 comparison reads a missing row as a missing object. Measured against the pinned
-Atlas CE v1.3.0 binary on MySQL 8.4 and MariaDB 12.3, with `only_here` a table on
+Atlas CE v1.3.0 on MySQL 8.4 and MariaDB 12.3, with `only_here` a table on
 the `--from` side alone, and `t_trg` a trigger there:
 
 | `schema diff` between two databases | Atlas CE v1.3.0 | Ptah |
@@ -483,7 +482,7 @@ one by executing every file in filename order against the dev database, so a
 file that declares an object an earlier file already declared is an engine
 error rather than a merge, and Ptah refuses it for the same reason.
 
-Measured 2026-08-08 against the pinned Atlas CE v1.3.0 binary, SQLite fixtures
+Measured 2026-08-08 against Atlas CE v1.3.0, SQLite fixtures
 on both sides, on `schema diff` and `schema apply` alike.
 
 | Input | Atlas CE v1.3.0 | Ptah | Why |
@@ -500,7 +499,7 @@ on both sides, on `schema diff` and `schema apply` alike.
 `schema inspect` take no positional argument. Atlas CE accepts one anyway and
 discards it; `ptah-compat` exits 1 and names it.
 
-Measured on the pinned Atlas CE v1.3.0 binary, 2026-08-08, on SQLite and on
+Measured on Atlas CE v1.3.0, 2026-08-08, on SQLite and on
 PostgreSQL 17, with `./migrations` and a second hashed directory `mig2` both
 present:
 
@@ -877,10 +876,10 @@ database, with the same verbs:
 | ClickHouse 26.9: a view or a materialized view with its rows | `unknown driver` | 0, dropped | **1**, names it, kept |
 | ClickHouse 26.9: a dictionary | `unknown driver` | `migrate validate` 0, dropped | **1**, names it, kept |
 
-No verb reaches the Oracle reset, because the dev lock refuses Oracle first. Its
-`DropAllTables` drops a view, a sequence, a synonym, a type and, on Oracle 23,
-a domain, and keeps a function, a procedure and a package. The check counts
-every object it drops.
+Oracle replay requires a dedicated, empty account. Ptah refuses an account
+with an existing object, including a stored routine or a package. It
+removes routines and packages created during a trusted replay when the
+account still holds the lock for that run.
 
 Stricter, deliberately (stokaro/ptah#3808, stokaro/ptah#3851). Atlas CE keeps
 most of those objects because it does not model them, and drops the rest in
@@ -1797,7 +1796,7 @@ The PostgreSQL branch of the index comparator compared the partial predicate
 and `NULLS DISTINCT` and returned before reaching anything else, so every
 attribute the reader had learned to preserve was discarded at reconciliation
 time. Each pair below reported
-`Schemas are synced, no changes to be made.` while the pinned Atlas CE v1.3.0
+`Schemas are synced, no changes to be made.` while Atlas CE v1.3.0
 binary planned `DROP INDEX` + `CREATE INDEX`. Measured on PostgreSQL 17.10 by
 loading each side into its own database and diffing one against the other.
 
@@ -1861,7 +1860,7 @@ lost a key two ways, both of which a schema is free to hit:
 | a 16-part key of 64-character names, 1039 bytes past `group_concat_max_len` | the last name cut at 1024 bytes | exit 1, same error naming the truncated column |
 | `KEY idx_expr ((b + 1))` | nothing — the read failed | exit 1, `converting NULL to string is unsupported` |
 
-The pinned Atlas CE v1.3.0 binary reported all three synced, and so does Ptah
+Atlas CE v1.3.0 reported all three synced, and so does Ptah
 now. A comma is a legal character in a MySQL identifier and
 `group_concat_max_len` defaults to 1024 bytes on MySQL 9.7 (1048576 on MariaDB
 11.8, which is why only the comma reaches it there). A functional key part has a
@@ -1905,7 +1904,7 @@ filtered, so a desired state that spells the object as an index had nothing to
 match: index comparison reported it **added** and constraint comparison, finding
 no `UNIQUE` constraint on the desired side, reported the same name **removed**,
 in the same plan. Measured by replaying a database's own `schema inspect` output
-against the database it came from, where the pinned Atlas CE v1.3.0 binary
+against the database it came from, where Atlas CE v1.3.0
 reported the schema synced:
 
 | Target | Fixture | Ptah before | Result of applying it |
@@ -2065,11 +2064,11 @@ renderer — so the assumption survived being fixed anywhere less than all of
 them.
 
 Two divergences followed, both at exit 0, measured on 2026-08-08 against the pinned
-Atlas CE v1.3.0 binary with each binary in its own directory
+Atlas CE v1.3.0 with each binary in its own directory
 ([`stokaro/ptah#1235`](https://github.com/stokaro/ptah/issues/1235), findings
 5.1 and 6.3):
 
-| Command | Before | Pinned Atlas CE v1.3.0 |
+| Command | Before | Atlas CE v1.3.0 |
 | --- | --- | --- |
 | `schema apply --to file://users.hcl --auto-approve`, key column `null = false` | wrote `"id" integer PRIMARY KEY`, dropping the declared NOT NULL. Asked whether that database matched the file it came from, the pinned binary planned a **full table rebuild** | wrote `` `id` integer NOT NULL ``, and answered `Schemas are synced, no changes to be made.` |
 | `schema inspect --format '{{ json . }}'` over `id INTEGER PRIMARY KEY` | `"null"` omitted, meaning NOT NULL — the only column in the fixture whose flag the two binaries disagreed about | `"null": true` |
@@ -2122,10 +2121,10 @@ because both predate the change and reproduce identically without it:
 SQLite's answer is the same mistake in the other direction. A `STRICT` or
 `WITHOUT ROWID` table does enforce NOT NULL on its key columns, and the catalog
 reports them that way. Measured with `pragma table_info` on SQLite 3.51.0, and
-confirmed against the pinned Atlas CE v1.3.0 binary, which models the same
+confirmed against Atlas CE v1.3.0, which models the same
 nullability for each shape when it reads the same DDL through a dev database:
 
-| Table | `notnull` on the key column(s) | Pinned Atlas CE v1.3.0 `{{ json . }}` |
+| Table | `notnull` on the key column(s) | Atlas CE v1.3.0 `{{ json . }}` |
 | --- | --- | --- |
 | `id TEXT PRIMARY KEY` | 0 | `"null": true` |
 | `id INTEGER PRIMARY KEY` | 0 | `"null": true` |
@@ -2391,8 +2390,7 @@ full invocation, which is what makes a failed selection reproducible by hand.
 
 ### Shorthand-looking inspect format values can be literal text
 
-Finding 6.6 in the same register was measured on August 11, 2026, against the
-pinned Atlas CE v1.3.0 binary. Each invocation inspected an empty or populated
+Finding 6.6 in the same register was measured on August 11, 2026, against Atlas CE v1.3.0. Each invocation inspected an empty or populated
 SQLite database, and each exit code came from an unpiped process:
 
 | Format | Database | Pinned binary | Ptah, before | Ptah, now |
@@ -2748,7 +2746,8 @@ immutable source archive, verifies that the release tag resolves to the locked
 commit, checks the committed SHA-256 digest and the exact
 `atlas community version` line for the locked tag, then runs the migration-directory
 query, migrate-apply interoperability, and Flyway revision-identity controls,
-runs the differential migration-sum tests, and regenerates the committed corpus.
+and regenerates the committed corpus. The integration suite runs the
+differential migration-sum tests.
 Reproduce that reference locally:
 
 ```bash
@@ -2768,9 +2767,9 @@ GOWORK=off \
 GOWORK=off \
   PTAH_ATLAS_REFERENCE="$PWD/bin/atlas-ce-reference" \
   PTAH_ATLAS_FUZZ_N=200 \
-  go test -count=1 \
+  go test -tags=integration -count=1 \
   -run '^TestSumFileNamesDifferentialFuzz(RealisticFlyway|OtherFormats)?$' \
-  ./internal/atlasmigrateimport
+  ./integration/atlasreference/migratehash
 internal/atlasmigrateimport/testdata/ce-sums/regenerate.sh \
   "$PWD/bin/atlas-ce-reference"
 git diff --exit-code -- internal/atlasmigrateimport/testdata/ce-sums

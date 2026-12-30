@@ -756,7 +756,7 @@ following and a path swapped for a link between the check and the read.
 supplies one without that protection has chosen a weaker boundary; the loaders
 in this package and in `internal/cli/atlas` supply a rooted one.
 
-This is deliberately stricter than Atlas. The pinned community v1.3.0 binary
+This is deliberately stricter than Atlas. Atlas CE v1.3.0
 reads all three shapes and exits 0, and the contents land somewhere observable,
 so matching it would give any author of a repository-controlled `atlas.hcl` an
 arbitrary-file read wherever the tool runs. The divergence is measured by the

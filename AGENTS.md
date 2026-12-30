@@ -127,8 +127,8 @@ Stable Embedder API approval in [the public API ledger](docs/public_api.md).
 
 General capabilities live below both CLIs and are reachable natively.
 Compatibility spelling, codecs, and policy belong in the adapter. Native and
-shared code never import `internal/cli/atlas`; this boundary needs review
-because the architecture gate does not enforce it. Declare compat additions
+shared code never import `internal/cli/atlas`. The architecture rule
+`shared-imports-atlas-cli` reports the importer. Declare compat additions
 as `GENERAL CAPABILITY` or `COMPATIBILITY ADAPTER` in the PR.
 
 ### The native CLI surface

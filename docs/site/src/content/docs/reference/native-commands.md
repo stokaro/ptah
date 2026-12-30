@@ -237,7 +237,7 @@ A banner naming a different server product than `--dialect` is refused too:
 request, and it would otherwise render MySQL DDL against MariaDB capabilities.
 Pass the banner with the dialect it names.
 
-`ptah sql lint` spells the same contract `--version`.
+`ptah sql lint` also takes `--server-version`.
 
 ## Schema file paths
 

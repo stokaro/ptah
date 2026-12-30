@@ -40,7 +40,7 @@ plus the flag translation rules are on the
 | `ptah-compat schema fmt` | Formats local `.hcl` files using HCL canonical layout. |
 | `ptah-compat schema clean` | Plans and applies destructive cleanup of user-owned schema objects. |
 | `ptah-compat schema test [paths]` | Runs schema cases from YAML or Atlas `.test.hcl` files. Test expressions can use schema HCL functions and typed variables. |
-| `ptah-compat schema validate` | Forwards to `ptah schema validate`: loads the desired state, reports every structural problem found in it without a database, and exits 1 when it finds any. The pinned Atlas community binary v1.3.0 has no such verb, so it is unavailable under `PTAH_ATLAS_STRICT_COMPAT`. |
+| `ptah-compat schema validate` | Forwards to `ptah schema validate`: loads the desired state, reports every structural problem found in it without a database, and exits 1 when it finds any. Atlas CE v1.3.0 has no such verb, so it is unavailable under `PTAH_ATLAS_STRICT_COMPAT`. |
 | `ptah-compat schema stats inspect` | Forwards to `ptah schema stats`: reads a live database and writes one OpenMetrics gauge per schema object kind. See [Schema statistics](#schema-statistics). |
 | `ptah-compat schema push` | Publishes to the OCI namespace in `PTAH_ATLAS_REGISTRY`. Like `schema apply`, it warns about ignored HCL names and rejects invalid expressions. |
 
@@ -579,7 +579,7 @@ already removed — `--exclude users --exclude users.id` names two objects that
 both exist, so it is accepted even though the column leaves with its table.
 
 This is a [deliberate divergence](../retained-divergences/#an-exclude-selector-that-matches-nothing).
-The pinned Atlas community binary v1.3.0 exits 0 and prints no diagnostic for
+Atlas CE v1.3.0 exits 0 and prints no diagnostic for
 `--exclude nosuchobject`, or for the same selector in an `atlas.hcl` env;
 matching is the floor rather than the ceiling, and a silent scope failure is the
 one answer Ptah declines to reproduce.
@@ -1332,7 +1332,7 @@ before the target database is contacted.
 ### A view security option the document leaves out
 
 `ptah-compat` is stricter than the community binary here, deliberately. Measured
-on the pinned community binary v1.3.0 against PostgreSQL 18, with a view holding
+on Atlas CE v1.3.0 against PostgreSQL 18, with a view holding
 `security_invoker=true`:
 
 | Document | Community binary | `ptah-compat` |
@@ -1354,7 +1354,7 @@ plan: `does not support inspected schema views`.
 
 On PostgreSQL, CockroachDB, YugabyteDB and SQL Server, a schema the document
 declares and the database lacks is created, whether or not anything is in it. Measured on
-the pinned community binary v1.3.0 and PostgreSQL 18, with `schema apply`:
+Atlas CE v1.3.0 and PostgreSQL 18, with `schema apply`:
 
 | The document and the database | Community binary | `ptah-compat` |
 | --- | --- | --- |

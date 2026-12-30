@@ -747,7 +747,7 @@ func markdownProbedShort(cell CICell) string {
 }
 
 func writeSummaryNotes(w io.Writer, matrix Matrix) {
-	fmt.Fprintf(w, "\nDeclared release lines: %d. Probed on every pull request: %d.\n",
+	fmt.Fprintf(w, "\nDeclared release lines: %d. Probed on pushes to `master`, nightly and on request in pull requests: %d.\n",
 		matrix.Declared, len(matrix.Cells))
 	fmt.Fprintf(w, "\nSupport levels across the %d declared lines: %s.\n",
 		matrix.Declared, strings.Join(supportCensus(slices.Concat(matrix.Cells, matrix.Skipped)), ", "))
