@@ -57,15 +57,15 @@
 // statement in a schema the run reviews. Each file it keeps names a version
 // the host reads. With a dev database, the host replays the migration
 // directory on it in version order and, just before it applies each of those
-// versions, reads the schemas the run reviews: every column, index and
-// TimescaleDB hypertable, and the views and routines that read each column.
-// Those are the rows of a [Baseline], each naming the version whose starting
-// state it describes.
+// versions, reads the schemas the run reviews. [Baseline] describes the rows
+// for columns, indexes, hypertables, dependents, objects and constraints, and
+// how DefaultSchema and SearchPath resolve names.
 //
-// The host then calls again, with Baseline holding the rows of every version
-// it read. The second answer replaces the first, so the owner reports every
-// finding again rather than what the state added. A version the host read no
-// rows for resolves nothing, and its files are judged as on the first call. A
+// The host calls again with the state it read. The second answer replaces the
+// first, so the owner reports every finding again. A version in [Baseline.Reads]
+// with no rows starts from an empty schema. Rows also establish a read even
+// when the version is unlisted. Only a version with neither a read nor rows
+// has unknown state and is judged as on the first call. A
 // host may call more than twice for one run, for instance again with a server
 // version the dev database reported, and keeps the last answer. Without a dev
 // database it makes no second call: it keeps the first answer and reports

@@ -60,6 +60,7 @@ func readBaselineState(ctx context.Context,
 	version int64,
 	schemas []string,
 	runtime baselineRuntime,
+	tables baselineTables,
 ) (baselineState, error) {
 	info := conn.Info()
 	if len(schemas) == 0 && schemaselection.SelectsThroughSearchPath(info.Dialect) {
@@ -80,13 +81,16 @@ func readBaselineState(ctx context.Context,
 		return baselineState{}, fmt.Errorf("convert dev database baseline: %w", err)
 	}
 	listed := lintbaseline.ListedObjects(schema, info.Dialect)
+	// Resolve readers, sequences and standalone objects against the complete
+	// catalog before projecting the table-local facts for this version.
+	local := tables.project(schema)
 	return baselineState{
-		columns:     baselineColumnsOf(schema, version),
-		indexes:     baselineIndexesOf(schema, version),
+		columns:     baselineColumnsOf(local, version),
+		indexes:     baselineIndexesOf(local, version),
 		dependents:  dependents,
 		hypertables: baselineHypertablesOf(schema, version),
 		objects:     baselineObjectsOf(schema, version, info.Schema, listed),
-		constraints: lintbaseline.Constraints(schema, version),
+		constraints: lintbaseline.Constraints(local, version),
 		read:        lintext.BaselineRead{Version: version, Listed: listed},
 	}, nil
 }

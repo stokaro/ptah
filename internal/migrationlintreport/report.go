@@ -692,7 +692,7 @@ func lintDirectory(
 	if refusesRun(analysis) {
 		return lintOutcome{analysis: analysis, dialect: dialect}, nil
 	}
-	baseline := newBaselineCollector(analysis.BaselineVersions(), opts.DevURL, opts.Runtime)
+	baseline := newBaselineCollector(analysis, opts.DevURL, opts.Runtime)
 	capture := newReplaySchemaCapture(opts, analysis)
 	extensions := newExtensionCollector(analysis.ExtensionRequests(), analysis.ExtensionVersions())
 	server := newServerTargetCollector(lintOptions.Target, deferred, lintOptions.RequireOnline)
@@ -1010,6 +1010,7 @@ func replayVersionObserver(
 type baselineCollector struct {
 	runtime baselineRuntime
 	wanted  map[int64]bool
+	tables  map[int64]baselineTables
 	schemas []string
 	columns []lintext.BaselineColumn
 	// indexes is what covers those columns, from the same read.
@@ -1036,10 +1037,14 @@ type baselineCollector struct {
 	read []lintext.BaselineRead
 }
 
-func newBaselineCollector(versions []int64, devURL string, runtime baselineRuntime) *baselineCollector {
+func newBaselineCollector(analysis lint.Analysis, devURL string, runtime baselineRuntime) *baselineCollector {
+	versions := analysis.BaselineVersions()
 	collector := &baselineCollector{runtime: runtime, wanted: make(map[int64]bool, len(versions))}
 	for _, version := range versions {
 		collector.wanted[version] = true
+	}
+	if len(versions) > 0 {
+		collector.tables = baselineTablesByVersion(analysis.SelectedFiles())
 	}
 	if scope := schemaselection.FromURL(devURL).Scope; scope != "" {
 		collector.schemas = []string{scope}
@@ -1064,7 +1069,7 @@ func (c *baselineCollector) observe(
 	if c == nil || !c.wanted[version] {
 		return nil
 	}
-	state, err := readBaselineState(ctx, conn, version, c.schemas, c.runtime)
+	state, err := readBaselineState(ctx, conn, version, c.schemas, c.runtime, c.tables[version])
 	if err != nil {
 		return err
 	}
