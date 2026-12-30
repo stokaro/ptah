@@ -101,6 +101,12 @@ func (hclCodec) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hc
 	if err != nil {
 		return result, err
 	}
+	// One encoder may return each table slot only once. A table can have
+	// settings, persistence and a partition parent at the same time.
+	slots := make(map[hclext.Slot]int, len(result.Attributes))
+	for i, attr := range result.Attributes {
+		slots[attr.Slot] = i
+	}
 	for _, table := range request.Tables {
 		if err := ctx.Err(); err != nil {
 			return hclext.EncodeResult{}, err
@@ -112,15 +118,9 @@ func (hclCodec) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hc
 		if partition != nil {
 			result.Blocks = append(result.Blocks, *partition)
 		}
-		value, found, err := pgtable.PersistenceOf(table.Facets)
-		if err != nil {
+		if err := encodeTableAttributes(&result, slots, table); err != nil {
 			return hclext.EncodeResult{}, err
 		}
-		if !found {
-			continue
-		}
-		result.Attributes = append(result.Attributes, hclext.SlotAttributes{Slot: hclext.Slot{Kind: hclext.SlotTable, Table: table.Table},
-			Attributes: []hclext.EncodedAttribute{{Name: "unlogged", Value: hclext.Value{Kind: hclext.Bool, Bool: value.Unlogged}}}})
 	}
 	if err := ctx.Err(); err != nil {
 		return hclext.EncodeResult{}, err
@@ -138,6 +138,37 @@ func exportCoverage(coverage schemaext.Coverage) error {
 		if (record.Model.Kind == pgtable.PersistenceKind || record.Model.Kind == pgtable.PartitionKind) && record.Knowledge.Unscoped().State == schemaext.Unrepresentable {
 			return fmt.Errorf("%w: table %s cannot be exported without losing its coverage: %s", ptaherr.ErrUnsupportedFeature, record.Model.Kind, record.Knowledge.Unscoped().Reason)
 		}
+	}
+	return nil
+}
+
+func encodeTableAttributes(result *hclext.EncodeResult, slots map[hclext.Slot]int, table hclext.TableFacets) error {
+	value, persistence, err := pgtable.PersistenceOf(table.Facets)
+	if err != nil {
+		return err
+	}
+	_, member, err := pgtable.PartitionMemberOf(table.Facets)
+	if err != nil {
+		return err
+	}
+	if !persistence && !member {
+		return nil
+	}
+	slot := hclext.Slot{Kind: hclext.SlotTable, Table: table.Table}
+	i, found := slots[slot]
+	if !found {
+		i = len(result.Attributes)
+		result.Attributes = append(result.Attributes, hclext.SlotAttributes{Slot: slot})
+		slots[slot] = i
+	}
+	entry := &result.Attributes[i]
+	if persistence {
+		entry.Attributes = append(entry.Attributes, hclext.EncodedAttribute{Name: "unlogged", Value: hclext.Value{Kind: hclext.Bool, Bool: value.Unlogged}})
+	}
+	if member {
+		// The decoder accepts an explicit range. The table block the writer
+		// emits for an inspected child cannot express the parent or its bound.
+		entry.Losses = append(entry.Losses, fmt.Sprintf("feature facet %s is not represented in HCL", pgtable.PartitionMemberKind))
 	}
 	return nil
 }
