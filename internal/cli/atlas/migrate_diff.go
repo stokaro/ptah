@@ -639,6 +639,7 @@ func planCompatBidirectionalSchemaDiff(
 			SkipCheckScan:        input.SkipCheckScan,
 			NotNullLockSafe:      input.NotNullLockSafe,
 			MaterializedLockSafe: input.MaterializedLockSafe,
+			Clauses:              input.Clauses,
 
 			Statements: input.Statements,
 			Shape:      input.Shape,

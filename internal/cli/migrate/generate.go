@@ -1142,6 +1142,7 @@ func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (ge
 		OnlineAlter:                   projectCfg.Diff.OnlineAlterRequested(),
 		NotNullLockSafe:               projectCfg.Diff.Postgres.NotNullLockSafe.Value,
 		MaterializedLockSafe:          projectCfg.Diff.Postgres.MaterializedLockSafe.Value,
+		Clauses:                       projectCfg.Diff.StatementClauses(),
 
 		AllowTableRebuild:    rebuild,
 		RecreateMovedTables:  recreateMoved,

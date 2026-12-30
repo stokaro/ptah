@@ -13,34 +13,40 @@ import (
 
 func quote(identifier string) string { return sqlident.Quote(platform.Postgres, identifier) }
 
+// TableClauses separates CREATE TABLE options from a later ALTER TABLE.
+type TableClauses struct {
+	Storage         string
+	ReplicaIdentity string
+}
+
 // Clause leaves unrelated facets for their owners. A replica identity
 // needs a separate statement even when the table is new.
-func Clause(facets schemaext.Facets) (storage, replica string, rest schemaext.Facets, err error) {
+func Clause(facets schemaext.Facets) (clauses TableClauses, rest schemaext.Facets, err error) {
 	rest = facets
 	for _, class := range []string{Access, Storage, Replica} {
 		s, ok, readErr := schemaext.FacetAs[*Setting](facets, Kind(class))
 		if readErr != nil {
-			return "", "", rest, readErr
+			return TableClauses{}, rest, readErr
 		}
 		if !ok {
 			continue
 		}
 		if err = s.Validate(); err != nil {
-			return "", "", rest, err
+			return TableClauses{}, rest, err
 		}
 		rest = rest.Without(s.Kind())
 		switch class {
 		case Access:
-			storage += " USING " + quote(s.Value)
+			clauses.Storage += " USING " + quote(s.Value)
 		case Storage:
 			if len(s.Parameters) > 0 {
-				storage += " WITH (" + strings.Join(s.Parameters, ", ") + ")"
+				clauses.Storage += " WITH (" + strings.Join(s.Parameters, ", ") + ")"
 			}
 		case Replica:
-			replica = s.replicaClause()
+			clauses.ReplicaIdentity = s.replicaClause()
 		}
 	}
-	return storage, replica, rest, nil
+	return clauses, rest, nil
 }
 
 func (s *Setting) replicaClause() string {
@@ -75,7 +81,7 @@ func (op *Operation) statements(table string) ([]string, error) {
 	case Access:
 		return []string{alter + " SET ACCESS METHOD " + quote(op.After.Value) + ";"}, nil
 	case Storage:
-		before := map[string]string{}
+		before := make(map[string]string)
 		for _, entry := range op.Before.Parameters {
 			k, v, _ := strings.Cut(entry, "=")
 			before[k] = v

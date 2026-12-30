@@ -418,7 +418,7 @@ func (g *ReplayGuard) WithServerRealmRemedy(remedy string) *ReplayGuard {
 // the replay database realm.
 func (g *ReplayGuard) ValidateStatement(stmt string) error {
 	if g.projection != nil {
-		stmt = g.projection.preview.Rewrite(stmt, false)
+		stmt = g.projection.preview.Inspect(stmt)
 	}
 	err := g.validate(stmt, g.realm, g.trustSQL)
 	if err == nil {
@@ -559,7 +559,7 @@ func (g *ReplayGuard) serverRemedy(stmt string) string {
 // an Atomic database gets a fresh UUID, which its acceptance depends on.
 func (g *ReplayGuard) RewriteStatement(stmt string) string {
 	if g.projection != nil {
-		stmt = g.projection.preview.Rewrite(stmt, true)
+		stmt = g.projection.preview.Rewrite(stmt)
 	}
 	rewriter, ok := g.guard.(replay.Rewriter)
 	if !ok {

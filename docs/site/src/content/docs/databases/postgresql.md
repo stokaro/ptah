@@ -2123,6 +2123,13 @@ materialized view is created after it, and so is a function the plan adds
 whose result type is such a view. The rollback migration does the same in the
 other direction.
 
+To defer the first scan of a new or rebuilt materialized view, set
+`diff.materialized.with_no_data: true` in `ptah.yaml`. In `atlas.hcl`, use
+`with_no_data = true` in the `materialized` block. The plan adds
+`WITH NO DATA` once and refuses an explicit `WITH DATA` in the query.
+Run `REFRESH MATERIALIZED VIEW` before reading the view. Even with a
+lock-safe swap, the replacement cannot serve reads until that refresh.
+
 Readers wait for the full rebuild by default. To keep the old view
 available during the build, set `diff.materialized_lock_safe: true` in
 `ptah.yaml`. The Atlas project spelling for `ptah-compat` is

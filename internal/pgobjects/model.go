@@ -246,10 +246,10 @@ func shape(data json.RawMessage) error {
 	return nil
 }
 
-func nestedShape(operation bool) func(json.RawMessage) error {
+func nestedShape(representation schemaext.Representation) func(json.RawMessage) error {
 	return func(raw json.RawMessage) error {
 		form := schemaext.ObjectShape{Name: "database change", Allowed: []string{"before", "after"}}
-		if operation {
+		if representation == schemaext.Operation {
 			form = schemaext.ObjectShape{Name: "database operation", Allowed: []string{"object", "drop"}, Required: []string{"object", "drop"}}
 		}
 		fields, err := schemaext.DecodeObject(raw, form)
@@ -279,10 +279,10 @@ func Codecs() []schemaext.Codec {
 	return append(models(),
 		schemaext.ModelCodec[*Change]{Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
 			Definition: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"before":` + modelSchema + `,"after":` + modelSchema + `}}`),
-			Shape:      nestedShape(false), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
+			Shape:      nestedShape(schemaext.Change), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
 		schemaext.ModelCodec[*Operation]{Prototype: &Operation{}, Representation: schemaext.Operation, Version: 1,
 			Definition: json.RawMessage(`{"type":"object","required":["object","drop"],"additionalProperties":false,"properties":{"object":` + modelSchema + `,"drop":{"type":"boolean"}}}`),
-			Shape:      nestedShape(true), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
+			Shape:      nestedShape(schemaext.Operation), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
 }
 
 var owned = schemaext.OwnedCoverageSource(Owner, models)

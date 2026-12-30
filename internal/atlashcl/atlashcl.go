@@ -469,7 +469,7 @@ type parser struct {
 // whole is held in documentErr; see [parser.decodeOwnerClaims].
 func (p *parser) walk(body *hclsyntax.Body) error {
 	p.emitting = true
-	p.userLabels = map[string]bool{}
+	p.userLabels = make(map[string]bool)
 	for _, block := range body.Blocks {
 		if block.Type == "user" && len(block.Labels) == 1 {
 			p.userLabels[block.Labels[0]] = true

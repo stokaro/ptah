@@ -47,7 +47,7 @@ func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schem
 		var ran bool
 		ran, err = request.Session.WithRolledBackTransaction(ctx, "normalize table partition bound", func(ctx context.Context, tx *sql.Tx) error {
 			for _, group := range jobs {
-				if err := probeGroup(ctx, tx, group, len(jobs) > 1); err != nil {
+				if err := probeGroup(ctx, tx, group, len(jobs)); err != nil {
 					return err
 				}
 			}
@@ -149,8 +149,8 @@ func partitionJobs(ctx context.Context, request schemaext.FacetNormalizationRequ
 
 // Roll back the temporary child after each attempt. A later bound can overlap
 // it, and an invalid bound leaves PostgreSQL in a failed transaction.
-func probeGroup(ctx context.Context, tx *sql.Tx, group []boundJob, multiple bool) error {
-	if multiple {
+func probeGroup(ctx context.Context, tx *sql.Tx, group []boundJob, groupCount int) error {
+	if groupCount > 1 {
 		if _, err := tx.ExecContext(ctx, "SAVEPOINT ptah_bound_parent"); err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func probeGroup(ctx context.Context, tx *sql.Tx, group []boundJob, multiple bool
 	if err := probeParent(ctx, tx, group); err != nil {
 		return err
 	}
-	if multiple {
+	if groupCount > 1 {
 		return resetBound(ctx, tx, "ptah_bound_parent")
 	}
 	return nil

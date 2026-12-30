@@ -18,7 +18,7 @@ func (p PostgresDiff) mergedWith(v PostgresDiff) PostgresDiff {
 	}
 }
 
-func (p atlasParser) parsePostgresDiff(block *hclsyntax.Block, cfg *Config) error {
+func (p atlasParser) parseStatementDiff(block *hclsyntax.Block, cfg *Config) error {
 	if p.ignoreDialectDiffBlocks {
 		return p.tolerateUnknownBlock("diff", block)
 	}
@@ -26,10 +26,25 @@ func (p atlasParser) parsePostgresDiff(block *hclsyntax.Block, cfg *Config) erro
 		return unsupportedBlock(block)
 	}
 	policy := &cfg.Diff.Postgres
-	fields := map[string]*ConfigBool{"lock_safe": &policy.NotNullLockSafe}
-	if block.Type == "materialized" {
+	guards := &cfg.Diff.Guards
+	fields := make(map[string]*ConfigBool)
+	switch block.Type {
+	case "not_null":
+		fields["lock_safe"] = &policy.NotNullLockSafe
+	case "materialized":
 		fields["lock_safe"] = &policy.MaterializedLockSafe
 		fields["with_no_data"] = &policy.MaterializedWithNoData
+	case "add_table":
+		fields["if_not_exists"] = &guards.AddTableIfNotExists
+	case "add_column":
+		fields["if_not_exists"] = &guards.AddColumnIfNotExists
+	case "add_index":
+		fields["if_not_exists"] = &guards.AddIndexIfNotExists
+	case "drop_table":
+		fields["if_exists"] = &guards.DropTableIfExists
+		fields["cascade"] = &guards.DropTableCascade
+	default:
+		return unsupportedBlock(block)
 	}
 	for _, name := range sortedAttributeNames(block.Body.Attributes) {
 		attr := block.Body.Attributes[name]

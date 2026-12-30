@@ -272,7 +272,8 @@ func (p *parser) parseRoutineArgs(block *hclsyntax.Block, blockType string) ([]s
 		if typeAttr == nil {
 			return nil, p.blockError(nested, "%s arg requires type", blockType)
 		}
-		if len(nested.Labels) != 1 && !(len(nested.Labels) == 0 && blockType == routineBlockFunction && p.postgresTypeNames()) {
+		unnamed := len(nested.Labels) == 0 && blockType == routineBlockFunction && p.postgresTypeNames()
+		if len(nested.Labels) != 1 && !unnamed {
 			return nil, p.blockError(nested, "%s arg requires exactly one name label", blockType)
 		}
 		// optionalRawExpr, not rawExpr: an argument type is written as a bare

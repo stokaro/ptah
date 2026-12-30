@@ -67,6 +67,9 @@ type BidirectionalPlanPolicy struct {
 	// view alongside the live one and swaps them in one transaction.
 	MaterializedLockSafe bool
 
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses planext.StatementClauses
+
 	// OmitNullBackfill plans both directions' SET NOT NULL without filling
 	// the column's NULL rows from its declared default first. See
 	// [planext.Options.OmitNullBackfill].
@@ -356,6 +359,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		OnlineAlter:             opts.Policy.OnlineAlter,
 		NotNullLockSafe:         opts.Policy.NotNullLockSafe,
 		MaterializedLockSafe:    opts.Policy.MaterializedLockSafe,
+		Clauses:                 opts.Policy.Clauses,
 
 		OmitNullBackfill:    opts.Policy.OmitNullBackfill,
 		AllowTableRebuild:   opts.Policy.AllowTableRebuild,
@@ -562,6 +566,7 @@ func (p BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilities, fo
 		OnlineAlter:             p.OnlineAlter,
 		NotNullLockSafe:         p.NotNullLockSafe,
 		MaterializedLockSafe:    p.MaterializedLockSafe,
+		Clauses:                 p.Clauses,
 
 		OmitNullBackfill:    p.OmitNullBackfill,
 		AllowTableRebuild:   p.AllowTableRebuild,

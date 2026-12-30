@@ -83,7 +83,7 @@ func collationOption(key, value string) (string, error) {
 
 func (d *Definition) optionList() (string, error) {
 	var options []string
-	names := map[string]bool{}
+	names := make(map[string]bool)
 	for _, entry := range d.Options {
 		key, value, ok := strings.Cut(entry, "=")
 		if !ok || key == "" || names[key] || strings.ContainsRune(entry, 0) {
@@ -128,7 +128,6 @@ func (d *Definition) columnList() string {
 }
 
 func (d *Definition) triggerStatement(s string) (string, error) {
-
 	switch d.Event {
 	case "ddl_command_start", "ddl_command_end", "sql_drop", "table_rewrite", "login":
 	default:
@@ -158,7 +157,6 @@ func (d *Definition) triggerStatement(s string) (string, error) {
 }
 
 func (d *Definition) castStatement(s string) (string, error) {
-
 	if !typeRE.MatchString(d.Name) || !typeRE.MatchString(d.Target) {
 		return "", fmt.Errorf("invalid source or target type for cast")
 	}

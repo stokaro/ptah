@@ -7,6 +7,7 @@ import "ptah.run/core/platform/descriptor"
 // scheme libpq accepts.
 func postgres() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true, MaterializedWithNoData: true},
 		Name:          "postgres",
 		Aliases:       []string{"pgx", "postgresql"},
 		Family:        "postgres",

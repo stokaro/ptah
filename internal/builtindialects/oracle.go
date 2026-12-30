@@ -32,8 +32,9 @@ import (
 // answer ORA-00911, invalid character.
 func oracle() descriptor.Dialect {
 	return descriptor.Dialect{
-		Name:    "oracle",
-		Aliases: []string{"oracledb"},
+		DiffClauses: descriptor.DiffClauses{AddTableIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, VersionedGuards: true},
+		Name:        "oracle",
+		Aliases:     []string{"oracledb"},
 		Atlas: descriptor.Atlas{
 			HCL: descriptor.AtlasHCL{IdentityDefaultsToAlways: true},
 		},

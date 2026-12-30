@@ -15,6 +15,7 @@ import (
 // server accepts one index name on two tables.
 func cockroachDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true},
 		Name:          "cockroachdb",
 		Aliases:       []string{"cockroach", "crdb"},
 		Family:        "postgres",

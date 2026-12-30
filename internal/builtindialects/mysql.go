@@ -19,6 +19,7 @@ func mysql() descriptor.Dialect {
 	rounding := mysqlFamilyRounding()
 	rounding.Synonyms["geometrycollection"] = "geomcollection"
 	return descriptor.Dialect{
+		DiffClauses:       descriptor.DiffClauses{AddTableIfNotExists: true, DropTableIfExists: true},
 		Name:              "mysql",
 		VulnerabilityScan: "supported",
 		Aliases:           []string{"mysql+unix"},

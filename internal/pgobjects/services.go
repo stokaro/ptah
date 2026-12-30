@@ -43,38 +43,9 @@ func (Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionReques
 
 func (Service) CompareObjects(ctx context.Context, r schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
 	result := schemaext.ObjectComparisonResult{Complete: true, Desired: r.Desired, Counts: []schemaext.ObjectCount{{Kind: ChangeKind}}}
-	pairs := map[string]*Change{}
-	managed := map[string]bool{}
-	for _, side := range []struct {
-		desired bool
-		list    schemaext.Objects
-	}{{true, r.Desired.Objects}, {false, r.Current.Objects}} {
-		objects, err := side.list.All()
-		if err != nil {
-			return result, err
-		}
-		for _, o := range objects {
-			d, ok := o.Value.(*Definition)
-			if !ok || d.Ref() != o.Ref {
-				return result, fmt.Errorf("invalid database object %s", o.Ref)
-			}
-			d = d.Copy()
-			key := d.Ref().Name.Normalized
-			if d.Schema == "" && (d.Class == Collation || d.Class == Foreign) {
-				effective := d.Copy()
-				effective.Schema = r.Identifiers.DefaultSchema
-				key = effective.Ref().Name.Normalized
-			}
-			if pairs[key] == nil {
-				pairs[key] = &Change{}
-			}
-			if side.desired {
-				pairs[key].After = d
-				managed[d.Class] = true
-			} else {
-				pairs[key].Before = d
-			}
-		}
+	pairs, managed, err := comparisonPairs(r)
+	if err != nil {
+		return result, err
 	}
 	for _, k := range slices.Sorted(maps.Keys(pairs)) {
 		change := pairs[k]
@@ -146,14 +117,16 @@ func (Service) PlanDeclarations(ctx context.Context, r featureplan.DeclarationRe
 		if !ok {
 			return result, fmt.Errorf("unexpected database declaration %T", record.Value)
 		}
-		receipt, err := planSteps(&plan, i, record.Ref, &Change{After: d}, true)
+		receipt, err := planSteps(&plan, i, record.Ref, &Change{After: d}, featureplan.PhaseDefault)
 		if err != nil {
 			return result, err
 		}
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: record.Ref, Strategy: receipt.Strategy, Steps: receipt.Steps})
 	}
 	if len(plan.Steps) > 0 {
-		orderDependencies(&plan)
+		if err := orderDependencies(&plan); err != nil {
+			return result, err
+		}
 		result.Contributions = []steps{plan}
 	}
 	return result, ctx.Err()
@@ -167,20 +140,22 @@ func (Service) PlanFeatures(ctx context.Context, r featureplan.Request) (feature
 		if !ok {
 			return result, fmt.Errorf("unexpected database change %T", record.Value)
 		}
-		receipt, err := planSteps(&plan, i, record.Subject, c, false)
+		receipt, err := planSteps(&plan, i, record.Subject, c, featureplan.PhaseDependent)
 		if err != nil {
 			return result, err
 		}
 		result.Changes = append(result.Changes, receipt)
 	}
 	if len(plan.Steps) > 0 {
-		orderDependencies(&plan)
+		if err := orderDependencies(&plan); err != nil {
+			return result, err
+		}
 		result.Contributions = []steps{plan}
 	}
 	return result, ctx.Err()
 }
 
-func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, declaration bool) (featureplan.ChangePlan, error) {
+func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, defaultPhase featureplan.Phase) (featureplan.ChangePlan, error) {
 	result := featureplan.ChangePlan{Subject: subject, Kind: ChangeKind, Strategy: "apply the PostgreSQL object declaration"}
 	if err := c.Validate(); err != nil {
 		return result, err
@@ -197,10 +172,7 @@ func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, declara
 		if op.Drop {
 			action = plangraph.Drop
 		}
-		phase := featureplan.PhaseDependent
-		if declaration {
-			phase = featureplan.PhaseDefault
-		}
+		phase := defaultPhase
 		switch d.Class {
 		case Collation:
 			phase = featureplan.PhasePrerequisite
@@ -220,14 +192,20 @@ func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, declara
 	return result, nil
 }
 
-func orderDependencies(plan *steps) {
+func orderDependencies(plan *steps) error {
 	for _, step := range plan.Steps {
-		op := step.Payload.Payload.(*Operation)
+		op, ok := step.Payload.Payload.(*Operation)
+		if !ok {
+			return fmt.Errorf("unexpected database operation %T", step.Payload.Payload)
+		}
 		if !slices.Contains([]string{Foreign, Mapping}, op.Object.Class) {
 			continue
 		}
 		for _, candidate := range plan.Steps {
-			server := candidate.Payload.Payload.(*Operation)
+			server, ok := candidate.Payload.Payload.(*Operation)
+			if !ok {
+				return fmt.Errorf("unexpected database operation %T", candidate.Payload.Payload)
+			}
 			if server.Object.Class != Server || server.Object.Name != op.Object.Server || server.Drop != op.Drop {
 				continue
 			}
@@ -238,6 +216,45 @@ func orderDependencies(plan *steps) {
 			plan.Dependencies = append(plan.Dependencies, dep)
 		}
 	}
+	return nil
 }
 
 func (c *Change) RemovesState() bool { return c != nil && c.After == nil }
+
+func comparisonPairs(r schemaext.ObjectComparisonRequest) (map[string]*Change, map[string]bool, error) {
+	pairs := make(map[string]*Change)
+	managed := make(map[string]bool)
+	for _, side := range []struct {
+		desired bool
+		list    schemaext.Objects
+	}{{true, r.Desired.Objects}, {false, r.Current.Objects}} {
+		objects, err := side.list.All()
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, o := range objects {
+			d, ok := o.Value.(*Definition)
+			if !ok || d.Ref() != o.Ref {
+				return nil, nil, fmt.Errorf("invalid database object %s", o.Ref)
+			}
+			d = d.Copy()
+			key := d.Ref().Name.Normalized
+			if d.Schema == "" && (d.Class == Collation || d.Class == Foreign) {
+				effective := d.Copy()
+				effective.Schema = r.Identifiers.DefaultSchema
+				key = effective.Ref().Name.Normalized
+			}
+			if pairs[key] == nil {
+				pairs[key] = &Change{}
+			}
+			if side.desired {
+				pairs[key].After = d
+				managed[d.Class] = true
+			} else {
+				pairs[key].Before = d
+			}
+		}
+	}
+
+	return pairs, managed, nil
+}

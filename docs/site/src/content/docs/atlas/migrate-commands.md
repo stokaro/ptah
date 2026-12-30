@@ -1986,8 +1986,10 @@ ALTER TABLE `app/t` ADD CHANGEFEED `feed` WITH (MODE = 'UPDATES', FORMAT = 'JSON
 DROP TABLE `app/__ptah_replaced_t`;
 ```
 
-On a PostgreSQL-family dev database the statements carry no `IF EXISTS` or
-`IF NOT EXISTS`, and a drop carries `CASCADE` only where the plan relies on it.
+By default, on a PostgreSQL-family dev database the statements carry no
+`IF EXISTS` or `IF NOT EXISTS`, and a drop carries `CASCADE` only where the
+plan relies on it. Use [statement options](../../reference/configuration/#diff-statement-options)
+to request guards, cascading table drops or empty materialized views.
 A file run against a database in another state than the one it was planned
 against then stops, where a guard would make a statement do nothing. A column
 whose type changes under a view is the common case: the plan drops the view,

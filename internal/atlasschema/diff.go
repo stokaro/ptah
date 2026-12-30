@@ -1042,6 +1042,7 @@ func diffResolvedStates(
 			OnlineAlter:          opts.Policy.OnlineAlter,
 			NotNullLockSafe:      opts.Policy.NotNullLockSafe,
 			MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+			Clauses:              opts.Policy.Clauses,
 
 			ConcurrentIndexDropRefs: drops,
 			ConcurrentIndexRefs: declaredConcurrentIndexRefs(

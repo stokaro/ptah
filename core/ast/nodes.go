@@ -820,6 +820,9 @@ type IndexNode struct {
 	Invisible bool
 	// IfNotExists indicates whether to use IF NOT EXISTS clause for idempotent migrations
 	IfNotExists bool
+	// ExplicitGuard distinguishes a requested guard from the default
+	// declaration guard that MariaDB and ClickHouse omit.
+	ExplicitGuard bool
 
 	// PostgreSQL-specific features
 	// Condition specifies a WHERE clause for partial indexes
@@ -1925,6 +1928,9 @@ func (n *DropViewNode) Accept(visitor Visitor) error { return visitor.VisitNode(
 // operation, not schema state (stokaro/ptah#1625). [RefreshMaterializedViewNode]
 // is the operation, and nothing in schema reconciliation produces one.
 type CreateMaterializedViewNode struct {
+	// WithNoData asks a migration to defer population until the first refresh.
+	WithNoData bool
+
 	// SwapIndexes is non-nil when PostgreSQL should build a replacement
 	// alongside the live view. Build these indexes before the atomic swap.
 	SwapIndexes []*IndexNode

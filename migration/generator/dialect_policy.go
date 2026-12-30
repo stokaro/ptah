@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/schemamode"
+	"ptah.run/migration/planner"
 )
 
 // withDialectDiffPolicy returns policy as a plan for dialect follows it: the
@@ -25,6 +26,9 @@ func withDialectDiffPolicy(ctx context.Context, policy DiffPolicy, dialect strin
 	policy.ConcurrentIndex = resolved.ConcurrentIndexCreate
 	policy.ConcurrentIndexCreateDisabled = resolved.ConcurrentIndexCreateDisabled
 	policy.ConcurrentIndexDrop = resolved.ConcurrentIndexDrop
+	policy.NotNullLockSafe = resolved.NotNullLockSafe
+	policy.MaterializedLockSafe = resolved.MaterializedLockSafe
+	policy.Clauses = resolved.Clauses
 	policy.AllowTableRebuild = policy.AllowTableRebuild || resolved.AllowsTableRebuild(dialect)
 	return policy
 }
@@ -40,7 +44,7 @@ func reviewOtherDialectBlocks(
 ) error {
 	project, found := atlasschema.ProjectDiffPolicyFrom(ctx)
 	if !found {
-		return nil
+		return planner.ValidateStatementClauses(info.Dialect, info.Capabilities, opts.DiffPolicy.Clauses)
 	}
 	return project.ReviewOtherDialects(opts.Diagnostics, compared, info.Dialect, info.Capabilities)
 }

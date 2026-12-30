@@ -24,6 +24,7 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
 		NotNullLockSafe:               cfg.Diff.Postgres.NotNullLockSafe.Value,
 		MaterializedLockSafe:          cfg.Diff.Postgres.MaterializedLockSafe.Value,
+		Clauses:                       cfg.Diff.StatementClauses(),
 
 		TableRebuildDialects:   cfg.Diff.TableRebuildDialects(),
 		UndecidedSchemaObjects: cfg.Schema.Mode.UndecidedSchemaObjects(),
@@ -55,6 +56,12 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
 		notNullLockSafeSetting:          values.Postgres.NotNullLockSafe,
 		materializedLockSafeSetting:     values.Postgres.MaterializedLockSafe,
+		addTableIfNotExistsSetting:      values.Guards.AddTableIfNotExists,
+		addColumnIfNotExistsSetting:     values.Guards.AddColumnIfNotExists,
+		addIndexIfNotExistsSetting:      values.Guards.AddIndexIfNotExists,
+		dropTableIfExistsSetting:        values.Guards.DropTableIfExists,
+		dropTableCascadeSetting:         values.Guards.DropTableCascade,
+		materializedWithNoDataSetting:   values.Postgres.MaterializedWithNoData,
 	} {
 		if value.Set {
 			settings[setting] = value.Value

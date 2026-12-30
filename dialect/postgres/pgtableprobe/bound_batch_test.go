@@ -42,22 +42,14 @@ func TestMatchingPartitionBoundsAvoidProbes(t *testing.T) {
 
 func TestDifferentBoundsShareOneParentAndSession(t *testing.T) {
 	c := qt.New(t)
-	var copies int
+	var execution boundExecution
 	db := dbtest.OpenWithExec(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		answers := map[string]string{
 			"SELECT pg_get_partkeydef($1::regclass)": "RANGE (day)",
 			"SELECT pg_get_expr(relpartbound, oid) FROM pg_class WHERE oid = 'pg_temp.ptah_partition_bound_probe'::regclass": partitionBoundSource,
 		}
 		return dbtest.QueryResult{Columns: []string{"answer"}, Rows: [][]driver.Value{{answers[query]}}}, nil
-	}, func(query string, _ []driver.NamedValue) (driver.Result, error) {
-		if strings.Contains(query, "(LIKE ") {
-			copies++
-		}
-		if strings.Contains(query, "'bad'") {
-			return nil, errors.New("invalid bound")
-		}
-		return driver.RowsAffected(0), nil
-	})
+	}, execution.exec)
 	s := &countedBounds{probeSession: probeSession{db: db.SQL}}
 	r := boundProbeRequest(s, true)
 	other := objectidentity.NewBuilder(identifier.ForDialect("postgres")).TableParts("", "e2")
@@ -71,5 +63,15 @@ func TestDifferentBoundsShareOneParentAndSession(t *testing.T) {
 	result.Desired.Records = result.Desired.Records[1:]
 	c.Assert(normalizedBound(c, result), qt.IsNotNil)
 	c.Assert(s.opened, qt.Equals, 1)
-	c.Assert(copies, qt.Equals, 1)
+	c.Assert(execution.copies, qt.Equals, 1)
+}
+
+type boundExecution struct{ copies int }
+
+func (e *boundExecution) exec(query string, _ []driver.NamedValue) (driver.Result, error) {
+	e.copies += strings.Count(query, "(LIKE ")
+	if strings.Contains(query, "'bad'") {
+		return nil, errors.New("invalid bound")
+	}
+	return driver.RowsAffected(0), nil
 }

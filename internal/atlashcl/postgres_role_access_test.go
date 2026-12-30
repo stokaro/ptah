@@ -34,14 +34,12 @@ func TestPostgresRoleAccess(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(hcl.Roles, qt.DeepEquals, desired.Roles)
 	report := schemasecurity.Analyze(&desired, schemasecurity.Options{Capabilities: capability.Postgres18()})
-	var messages []string
+	messages := make(map[string][]string)
 	for _, finding := range report.Findings {
-		if finding.Code == "RLS01" {
-			messages = append(messages, finding.Message)
-		}
+		messages[finding.Code] = append(messages[finding.Code], finding.Message)
 	}
-	c.Assert(messages, qt.HasLen, 1)
-	c.Assert(messages[0], qt.Contains, "BYPASSRLS")
+	c.Assert(messages["RLS01"], qt.HasLen, 1)
+	c.Assert(messages["RLS01"][0], qt.Contains, "BYPASSRLS")
 	db := &catalog.Database{Roles: []catalog.Role{{Name: "reader", Login: true, Inherit: true}}}
 	cfg := config.DefaultCompareOptions()
 	cfg.Dialect = "postgres"

@@ -24,9 +24,18 @@ func NewPreview(info catalog.ServerInfo) *Preview {
 	return &Preview{schema: cmp.Or(info.Schema, info.IdentifierSemantics.DefaultSchema, "public"), definitions: make(map[string]*Definition)}
 }
 
-// Rewrite produces the same SQL for validation and execution. Only execution
-// records the result. Unrecognized statements always face the original guard.
-func (p *Preview) Rewrite(stmt string, record bool) string {
+// Inspect returns the same SQL as Rewrite without recording the result.
+func (p *Preview) Inspect(stmt string) string {
+	if p == nil {
+		return stmt
+	}
+	view := &Preview{schema: p.schema}
+	return view.Rewrite(stmt)
+}
+
+// Rewrite substitutes a local statement and records the database object.
+// Unrecognized statements always face the original guard.
+func (p *Preview) Rewrite(stmt string) string {
 	if p == nil {
 		return stmt
 	}
@@ -36,7 +45,7 @@ func (p *Preview) Rewrite(stmt string, record bool) string {
 	}
 	d, err := ParseCreate(stmt)
 	if err != nil {
-		return p.rewriteChange(stmt, record)
+		return p.rewriteChange(stmt)
 	}
 	if d.Class == Collation {
 		return stmt
@@ -46,13 +55,13 @@ func (p *Preview) Rewrite(stmt string, record bool) string {
 		sql = "CREATE TABLE " + qualified(d.Schema, d.Name) + d.columnList()
 		d.Schema = cmp.Or(d.Schema, p.schema)
 	}
-	if record {
+	if p.definitions != nil {
 		p.definitions[d.Ref().Name.Normalized] = d
 	}
 	return sql
 }
 
-func (p *Preview) rewriteChange(stmt string, record bool) string {
+func (p *Preview) rewriteChange(stmt string) string {
 	parser := scanStatement(stmt)
 	alter := parser.take("ALTER")
 	if !alter && !parser.take("DROP") {
@@ -110,7 +119,7 @@ func (p *Preview) rewriteChange(stmt string, record bool) string {
 		d.Schema = cmp.Or(d.Schema, p.schema)
 	}
 	key := d.Ref().Name.Normalized
-	if record {
+	if p.definitions != nil {
 		if alter {
 			if known := p.definitions[key]; known != nil {
 				known.Mode = d.Mode

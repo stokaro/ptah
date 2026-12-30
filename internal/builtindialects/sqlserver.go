@@ -11,6 +11,7 @@ import (
 // carries what a live catalog resolved.
 func sqlServer() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:      descriptor.DiffClauses{DropTableIfExists: true},
 		Name:             "sqlserver",
 		Aliases:          []string{"mssql", "sql-server", "sql_server", "tsql"},
 		DefaultSchema:    "dbo",

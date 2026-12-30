@@ -389,7 +389,7 @@ func preparePostgresTableFacets(dialect string, projected schemaext.Facets) (sch
 		if err != nil {
 			return schemaext.Facets{}, err
 		}
-		_, _, rest, err = pgsettings.Clause(remaining)
+		_, rest, err = pgsettings.Clause(remaining)
 		if err != nil {
 			return schemaext.Facets{}, err
 		}

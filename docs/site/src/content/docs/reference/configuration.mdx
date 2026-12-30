@@ -668,6 +668,65 @@ only a plan with the corresponding operation. An explicit `false` disables
 concurrent builds even for populated tables and declared `CONCURRENTLY` indexes. A skipped change is never
 emitted, so it never trips the `--check-destructive` gate.
 
+### Diff statement options
+
+Use nested blocks to request clauses in generated SQL. For example, a
+PostgreSQL project can use these settings in `ptah.yaml`.
+
+```yaml
+diff:
+  add_table:
+    if_not_exists: true
+  add_column:
+    if_not_exists: true
+  add_index:
+    if_not_exists: true
+  drop_table:
+    if_exists: true
+    cascade: false
+  materialized:
+    with_no_data: true
+```
+
+The same options in `atlas.hcl` use the same names.
+
+```hcl
+diff {
+  add_table { if_not_exists = true }
+  add_column { if_not_exists = true }
+  add_index { if_not_exists = true }
+  drop_table {
+    if_exists = true
+    cascade = false
+  }
+  materialized { with_no_data = true }
+}
+```
+
+An explicit `false` cancels an inherited request. A plan refuses an enabled
+option by name when the dialect cannot honor it, even on a database already
+in sync. Both directions of a generated migration use the policy.
+
+| Option | Dialects |
+| --- | --- |
+| `add_table.if_not_exists` | PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB, ClickHouse, SQLite and Oracle with existence guards |
+| `add_column.if_not_exists` | PostgreSQL, YugabyteDB, CockroachDB, MariaDB and ClickHouse |
+| `add_index.if_not_exists` | Same as `add_column`, plus SQLite and Oracle with existence guards |
+| `drop_table.if_exists` | Same as `add_table`, plus SQL Server |
+| `drop_table.cascade` | PostgreSQL, YugabyteDB and CockroachDB |
+| `materialized.with_no_data` | PostgreSQL and YugabyteDB |
+
+An existence guard can hide drift. For example, `ADD COLUMN IF NOT EXISTS`
+can skip a column of the wrong type. A cascading drop can also remove
+dependent objects outside the plan. Review both migration directions
+before allowing `cascade: true`.
+
+With `WITH NO DATA` the view cannot serve reads until you run
+`REFRESH MATERIALIZED VIEW`. A query that explicitly requests `WITH DATA`
+conflicts with this option.
+
+### Online changes
+
 `diff.online_alter: true` asks the server to apply the plan without blocking
 the writes already running against its tables. Migration generation applies
 the setting to both the up and down files. Generation can fail if the

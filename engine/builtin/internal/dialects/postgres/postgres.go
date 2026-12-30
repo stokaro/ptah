@@ -725,7 +725,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if err != nil {
 		return err
 	}
-	settings, replica, rest, err := pgsettings.Clause(storageFacets)
+	settings, rest, err := pgsettings.Clause(storageFacets)
 	if err != nil {
 		return err
 	}
@@ -733,7 +733,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if err != nil {
 		return err
 	}
-	r.w.Write(storage + settings)
+	r.w.Write(storage + settings.Storage)
 
 	// The author's own raw tail closes the statement. It goes last because it
 	// is unparsed text: nothing here knows which clause it is, so there is no
@@ -749,7 +749,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			r.w.WriteLinef("ALTER TABLE %s ADD %s;", r.escapeQualifiedIdentifier(node.Name), strings.TrimSpace(line))
 		}
 	}
-	if replica != "" {
+	if replica := settings.ReplicaIdentity; replica != "" {
 		r.w.WriteLinef("ALTER TABLE %s%s;", r.escapeQualifiedIdentifier(node.Name), replica)
 	}
 	r.renderTableComments(node)
@@ -3537,8 +3537,15 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 		return err
 	}
 	target := r.escapeQualifiedIdentifier(node.Name)
+	body, noData, err := materializedPopulation(node)
+	if err != nil {
+		return err
+	}
 	r.w.WriteLinef("CREATE MATERIALIZED VIEW %s%s AS", target, options)
-	r.w.WriteLine(strings.TrimSpace(node.Body))
+	r.w.WriteLine(body)
+	if noData {
+		r.w.WriteLine("WITH NO DATA")
+	}
 	r.w.WriteLine(";")
 	r.writeCreatedObjectComment(ast.CommentedMaterializedView, target, node.Name, node.Comment)
 	return r.writeOwner(objectowner.MaterializedView, node.Name, node.Owner)

@@ -230,6 +230,7 @@ func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
 		Create: createMode, Drop: dropMode, OnlineAlter: policy.OnlineAlter,
 		NotNullLockSafe:      policy.NotNullLockSafe,
 		MaterializedLockSafe: policy.MaterializedLockSafe,
+		Clauses:              policy.Clauses,
 		AllowTableRebuild:    policy.AllowTableRebuild,
 		RecreateMovedTables:  policy.RecreateMovedTables,
 		SkipCheckScan:        policy.SkipCheckScan, Statements: planstyle.Statements,

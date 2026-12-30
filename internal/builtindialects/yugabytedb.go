@@ -9,6 +9,7 @@ import (
 // PostgreSQL family, with PostgreSQL's identifier rules.
 func yugabyteDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true, MaterializedWithNoData: true},
 		Name:          "yugabytedb",
 		Aliases:       []string{"yugabyte", "ysql"},
 		Family:        "postgres",
