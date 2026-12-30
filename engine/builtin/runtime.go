@@ -27,6 +27,7 @@ import (
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/engine"
 	"ptah.run/internal/builtindialects"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/mssqlkey"
@@ -238,6 +239,15 @@ func (renderingService) Render(ctx context.Context, request renderer.Request) (r
 			}}}, nil
 		}
 		return renderer.Result{}, err
+	}
+	if target, ok := platform.Lookup(request.Target); ok && target.Atlas.HCL.MergeTreeStorage && chpolicy.From(ctx).Cluster != "" {
+		for i, fragment := range result.Fragments {
+			sql, err := chpolicy.Distribute(ctx, fragment.SQL)
+			if err != nil {
+				return renderer.Result{}, err
+			}
+			result.Fragments[i].SQL = sql
+		}
 	}
 	result.Omissions = publicOmissions(request.Target, sink)
 	return result, nil

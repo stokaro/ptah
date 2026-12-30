@@ -35,6 +35,9 @@ type Service struct {
 // read, the revision reads and the cleanup listing each read through it, and
 // none of them has to remember the hint ([clickhousereadfailure.Connector]).
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
+	if parsed, err := url.Parse(request.URL); err == nil && parsed.Query().Get("mode") == "cluster" {
+		return nil, fmt.Errorf("clickhouse: mode=cluster requires a cluster name. Remove the URL mode and set diff \"clickhouse\" { cluster { name = \"{cluster}\" } } in atlas.hcl")
+	}
 	dsn := convertClickHouseURL(request.URL)
 	registered, err := connector.OpenDB(request.Dialect.Driver, dsn)
 	if err != nil {

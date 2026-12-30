@@ -217,6 +217,37 @@ A read cannot find a table in another database, so without the refusal every run
 plans its `CREATE TABLE` again. Ptah creates no ClickHouse database, so a run
 against a database the server does not hold fails on the server instead.
 
+## Cluster plans
+
+By default, DDL for tables, columns, views and access control runs only on
+the connected server. To send a plan to a named cluster, set the policy in
+`atlas.hcl` for `ptah` or `ptah-compat`.
+
+```hcl
+env "prod" {
+  url = "clickhouse://host:9000/app"
+  diff "clickhouse" {
+    cluster {
+      name = "{cluster}"
+    }
+  }
+}
+```
+
+Ptah writes `ON CLUSTER` in the plan, requests `SYNC` for table, view and
+database drops, and sets `alter_sync = 2` on table changes. When the target
+catalog reports a `Replicated` database, Ptah leaves its object DDL local.
+The database distributes that DDL itself. A plan between files has no live
+catalog to establish that exception.
+
+A timeout, a failed host or an incomplete set of host results leaves the
+outcome unknown or partial. Check the distributed DDL queue on every host
+before retrying. The next comparison still reads only the connected node.
+Ptah refuses table rebuilds and scheduling entities under this policy.
+A URL with `mode=cluster` alone does not identify a cluster. Use the named
+policy and leave that parameter out. Restrictions on schema file input and
+dev-database replay still apply.
+
 ## Names
 
 Ptah writes every ClickHouse name it puts into a statement in backticks:
@@ -2186,8 +2217,7 @@ them elsewhere (`MySQL`, `URL`) or drop them (`Null`). `Join`, `Set` and
 A `Replicated*MergeTree` or `Shared*MergeTree` engine, as it is or as declared, is
 refused by name, whatever the request says. The new table is created on this server
 only, the copy reads one replica that may lag, and a new table at a fixed Keeper
-path meets the metadata the other replicas keep at that path. `ON CLUSTER` is not
-planned. Create such a table again by hand, on every replica. A table whose name
+path meets the metadata the other replicas keep at that path. A cluster plan refuses a table rebuild. Create such a table again by hand, on every replica. A table whose name
 contains a dot is refused earlier, by the feature planning (`feature table name
 disagrees with its captured identity`), whatever the request.
 
@@ -3536,10 +3566,8 @@ Three more boundaries shape what a run does:
   `ptah-compat schema inspect` says so on stderr. A checkpoint refuses such a
   read; see [Dev-database cleanup](#dev-database-cleanup).
 
-Two operational notes. ClickHouse RBAC statements carry no `ON CLUSTER` clause,
-so on a cluster they affect the connected replica only; Ptah does not model
-cluster propagation, and a multi-replica deployment needs its own arrangement
-for that. And a ClickHouse role is server-wide rather than database-scoped, so a
+Access control statements run on the connected replica unless you request a
+[cluster plan](#cluster-plans). A ClickHouse role is server-wide, so a
 role created against a dev or throwaway database outlives the database that
 workflow drops.
 

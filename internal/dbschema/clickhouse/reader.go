@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chtype"
@@ -182,6 +183,13 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	if len(names) == 0 {
 		return nil, nil
 	}
+	if chpolicy.From(ctx).Cluster != "" {
+		var engine string
+		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		}
+		chpolicy.RecordDatabase(ctx, dbName, engine, true)
+	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
@@ -224,6 +232,13 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
+	if chpolicy.From(ctx).Cluster != "" {
+		var engine string
+		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		}
+		chpolicy.RecordDatabase(ctx, dbName, engine, true)
+	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
 		return nil, err
