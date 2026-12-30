@@ -698,7 +698,7 @@ func (d Dialect) validate() error {
 	if !slices.Contains(Placeholders(), d.Placeholder) {
 		return fmt.Errorf("%w: dialect %q: placeholder %q is not one of %q", ErrInvalidDescriptor, d.Name, d.Placeholder, Placeholders())
 	}
-	if declared, stored := d.GeneratedColumnDefault, d.Comparison.DefaultGeneratedKind; declared != "" && stored != "" && declared != stored {
+	if declared, stored := d.GeneratedColumnDefault, d.Comparison.DefaultGeneratedKind; declared != "" && declared != stored {
 		return fmt.Errorf("%w: dialect %q: generated_column_default %q conflicts with comparison.default_generated_kind %q", ErrInvalidDescriptor, d.Name, declared, stored)
 	}
 	// Each check reads one part of the descriptor; the first refusal stands.

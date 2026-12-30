@@ -1,5 +1,7 @@
 package capabilityprobe
 
+// White-box testing required: the probe keeps namespace ownership and catalog refusal policies internal.
+
 import (
 	"strings"
 	"testing"

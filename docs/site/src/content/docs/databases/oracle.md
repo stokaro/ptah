@@ -650,8 +650,9 @@ as on SQL Server, and the same declaration renders on both targets. Ptah
 writes `CREATE SYNONYM`, reads the schema's own synonyms back from
 `ALL_SYNONYMS`, and changes the target in one statement with
 `CREATE OR REPLACE SYNONYM`. SQL Server must drop and recreate the alias,
-so only SQL Server leaves a gap between statements. Oracle
-records the target's owner even when the statement left it out, so a declared
+so only SQL Server leaves a gap between statements.
+
+Oracle records the target's owner even when the statement left it out, so a declared
 `orders` and a stored `APP.ORDERS` are one target for a connection whose schema
 is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link. If a declaration names that synonym, comparison

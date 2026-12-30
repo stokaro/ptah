@@ -572,11 +572,10 @@ In replay mode `--dev-url` defaults to the project’s `dev` URL. For a
 separate shadow check, supply `--shadow-db` with a different database.
 Without `--replay`, `dev` supplies the default shadow database.
 
-For a `docker://` dev or shadow URL, Ptah checks the migrations directory
-argument, connection timeout, selectors and directory format before starting a
-container. It also checks schema selection and the migration format for
-built-in engines. An external provider supplies its formats when Ptah
-connects.
+Before starting a `docker://` dev or shadow container, Ptah checks the
+migrations directory argument, connection timeout, selectors and directory
+format. For built-in engines it also validates schema selection and migration
+format. External providers supply formats on connection.
 
 An explicit `--db-url` conflicts with `--replay`. Without `--replay`,
 `--dev-url` and `--dir-format` are invalid. Environment variables for

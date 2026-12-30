@@ -219,10 +219,8 @@ func TestCommandsLoadNoThemeRegistry(t *testing.T) {
 			c := qt.New(t)
 			root := loadRoot(c, "ptah.run/cmd/"+name)
 			chain := chainToPackage(root, func(p *packages.Package) bool {
-				if name == "ptah-compat" && (p.PkgPath == "ptah.run/internal/cli/root" || p.PkgPath == "ptah.run/internal/cli/assist") {
-					return true
-				}
-				return strings.HasPrefix(p.PkgPath, "github.com/alecthomas/chroma/") && (p.Name == "lexers" || p.Name == "styles")
+				native := p.PkgPath == "ptah.run/internal/cli/root" || p.PkgPath == "ptah.run/internal/cli/assist"
+				return name == "ptah-compat" && native || strings.HasPrefix(p.PkgPath, "github.com/alecthomas/chroma/") && (p.Name == "lexers" || p.Name == "styles")
 			})
 			c.Assert(chain, qt.IsNil, qt.Commentf("unexpected dependency: %s", strings.Join(chain, " -> ")))
 		})
@@ -233,15 +231,17 @@ func TestLocalMigrationsExcludeRemoteClients(t *testing.T) {
 	for _, pkg := range []string{"ptah.run/migration/generator", "ptah.run/migration/shadow"} {
 		t.Run(pkg, func(t *testing.T) {
 			c := qt.New(t)
-			chain := chainToModule(loadRoot(c, pkg), func(module string) bool {
-				for _, prefix := range []string{"github.com/aws/aws-sdk-go-v2", "github.com/Azure/azure-sdk-for-go", "cloud.google.com/go", "google.golang.org/grpc", "oras.land", "gocloud.dev"} {
-					if module == prefix || strings.HasPrefix(module, prefix+"/") {
-						return true
-					}
-				}
-				return false
-			})
+			chain := chainToModule(loadRoot(c, pkg), remoteClientModule)
 			c.Assert(chain, qt.IsNil, qt.Commentf("remote client linked through %s", strings.Join(chain, " -> ")))
 		})
 	}
+}
+
+func remoteClientModule(module string) bool {
+	for _, prefix := range []string{"github.com/aws/aws-sdk-go-v2", "github.com/Azure/azure-sdk-for-go", "cloud.google.com/go", "google.golang.org/grpc", "oras.land", "gocloud.dev"} {
+		if module == prefix || strings.HasPrefix(module, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

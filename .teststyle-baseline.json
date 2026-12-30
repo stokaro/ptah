@@ -223,18 +223,6 @@
       "count": 1
     },
     {
-      "path": "integration/gonative/driver_validation_test.go",
-      "function": "TestDriverMigrationCompleteness",
-      "kind": "if",
-      "count": 1
-    },
-    {
-      "path": "integration/gonative/driver_validation_test.go",
-      "function": "TestPgxDriverValidation",
-      "kind": "if",
-      "count": 1
-    },
-    {
       "path": "integration/gonative/extension_functions_test.go",
       "function": "TestPostgreSQLReader_CustomFunctionIncluded_Integration",
       "kind": "if",
@@ -253,12 +241,6 @@
       "count": 1
     },
     {
-      "path": "integration/gonative/integration_test.go",
-      "function": "TestGenerateCreateTableFromStubs",
-      "kind": "if",
-      "count": 3
-    },
-    {
       "path": "integration/gonative/postgres_integration_test.go",
       "function": "TestPostgreSQLReader_ReadSchema_Integration",
       "kind": "if",
@@ -266,25 +248,7 @@
     },
     {
       "path": "integration/gonative/renderer_integration_test.go",
-      "function": "TestAlterType_Integration",
-      "kind": "if",
-      "count": 4
-    },
-    {
-      "path": "integration/gonative/renderer_integration_test.go",
-      "function": "TestCreateType_Integration",
-      "kind": "if",
-      "count": 3
-    },
-    {
-      "path": "integration/gonative/renderer_integration_test.go",
       "function": "TestDropIndex_Integration",
-      "kind": "if",
-      "count": 2
-    },
-    {
-      "path": "integration/gonative/renderer_integration_test.go",
-      "function": "TestRenderer_DialectSpecificSQL",
       "kind": "if",
       "count": 2
     },

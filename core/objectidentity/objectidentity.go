@@ -684,10 +684,15 @@ func (b Builder) CheckConstraintParts(schema, table, constraint, expression stri
 
 // FoldCheckExpression returns a dialect-neutral identity for a CHECK
 // condition. It preserves quoted tokens, folds unquoted words, collapses
-// whitespace, and strips CHECK and enclosing parentheses. Schema comparison
+// whitespace, and strips CHECK and enclosing parentheses. Backslashes are
+// literal in standard strings and escape characters in E strings. Schema comparison
 // uses the target's quoting, escape and cast rules instead.
 func FoldCheckExpression(expression string) string {
-	scan := lexer.NewLexer(expression)
+	scan := lexer.NewLexerWithOptions(expression, lexer.Options{
+		StandardStrings:         true,
+		PostgreSQLEscapeStrings: true,
+		BracketIdentifiers:      true,
+	})
 	var tokens []lexer.Token
 	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
 		if token.Type != lexer.TokenWhitespace {
@@ -705,7 +710,7 @@ func FoldCheckExpression(expression string) string {
 		if i > 0 && token.Start > tokens[i-1].End {
 			folded.WriteByte(' ')
 		}
-		if token.Type == lexer.TokenIdentifier {
+		if token.Type == lexer.TokenIdentifier && !strings.HasPrefix(token.Value, "[") && !strings.HasPrefix(token.Value, "`") {
 			folded.WriteString(strings.ToLower(token.Value))
 		} else {
 			folded.WriteString(token.Value)

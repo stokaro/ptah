@@ -140,9 +140,9 @@ reach neither shell history nor the process list:
 | `PTAH_GIT_PASSWORD` | the HTTPS password or access token |
 | `PTAH_GIT_SSH_KEY_FILE` | the file holding an unencrypted SSH private key |
 
-Supply a regular PEM file of at most 4 MiB with at least one certificate.
-Ptah refuses the entire file if any block is damaged or contains anything
-other than a certificate. The error identifies the file and block number.
+For Git over HTTPS, pass a regular PEM file up to 4 MiB to `--ca-file`.
+Include at least one certificate. If a block is malformed or holds a
+different kind of data, Ptah rejects the file and reports the block number.
 
 Over HTTPS, `--ca-file` names the only roots the server's certificate may
 chain to; without it, the system's roots are used. A redirect to another

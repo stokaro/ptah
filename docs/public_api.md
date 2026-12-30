@@ -291,8 +291,9 @@ by comparison and planning. Source spelling stays separate from normalized
 identity. `CheckConstraintParts` preserves quoted text in a dialect-neutral
 CHECK identity. Schema comparison applies the target's rules for quoting,
 escapes, and casts to the condition. Custom feature kinds use the same
-contract as common objects. A
-component the target's default filled in is marked `Defaulted`, and its
+contract as common objects.
+
+A component the target's default filled in is marked `Defaulted`, and its
 `Source` holds that default; `Part.Authored` returns what the source wrote,
 the empty string for a defaulted component, for a consumer that resolves an
 unqualified name under a default of its own. A table's primary key has an
@@ -2303,6 +2304,7 @@ planner lowers it. `mysqlplan.ReversalService` reverses the change.
 `mysqlrender.IndexDefinition` is the one writer of a MySQL-family index
 definition, the primary key's included, used by the common renderer and by
 the operation's handler in `mysqlrender.Handlers`.
+
 `mysqlrender.Registry()` returns the shared registry. Callers cannot
 replace the registry function. `mysqlast.AlterPartitioning.SQL` returns an
 empty clause for invalid operations. Call `Validate` for the error.
@@ -3836,6 +3838,7 @@ nothing of their own, so a chain and a hand-written literal mix freely, and a
 node the builders do not model stays reachable through `core/ast` directly. The
 schema-scoped types — `SchemaTableBuilder` and its siblings — carry the same
 configuration methods as the standalone ones and differ in where `End` returns.
+
 Opening a table or index adds it to the schema immediately in opening order.
 Calling `End` returns the parent without adding a second statement.
 AST constructors and setters copy slice arguments, including variadic lists.
@@ -6146,8 +6149,9 @@ A descriptor also states how the common model is lowered for the engine:
 - `GeneratedTimeouts`: the lock and statement timeouts a generated migration
   states when a statement waits for a table lock;
 - `GeneratedColumnDefault` specifies the persistence of a generated column
-  whose declaration names none. If `Comparison.DefaultGeneratedKind` also
-  gives a default, the values must agree.
+  whose declaration names none. When set, `Comparison.DefaultGeneratedKind`
+  must specify the same value. An engine may supply a comparison default
+  alone when the server chooses the storage.
 - `Preparation.Enums` selects the column form for both rendering and comparison.
   Use `EnumColumnType` for a list of labels, `EnumNumbered` for a numbered list,
   or `EnumCheck` with `Preparation.EnumCheckType` for a column with a CHECK.

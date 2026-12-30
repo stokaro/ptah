@@ -158,6 +158,11 @@ func TestCheckConstraintParts_PreservesQuotedText(t *testing.T) {
 	b := objectidentity.NewBuilder(postgresSemantics())
 	for _, row := range []struct{ expression, want string }{
 		{"checked > 0", "checked > 0"},
+		{`path = '\' OR status = 'A'`, `path = '\' or status = 'A'`},
+		{`status = E'it\',A'`, `status = E'it\',A'`},
+		{`[Case]]Sensitive] = 'A'`, `[Case]]Sensitive] = 'A'`},
+		{"`Case` = 'A'", "`Case` = 'A'"},
+		{`"Case" = 'A'`, `"Case" = 'A'`},
 		{"check_in < check_out", "check_in < check_out"},
 		{"CHECK ((A   = ')'))", "a = ')'"},
 		{"(A = 'a  B''C')", "a = 'a  B''C'"},

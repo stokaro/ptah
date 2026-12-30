@@ -1,6 +1,7 @@
 package schemaprep_test
 
 import (
+	"cmp"
 	"strconv"
 	"testing"
 
@@ -99,10 +100,7 @@ func TestLowerInlineEnums(t *testing.T) {
 			c.Assert(fields[0], qt.DeepEquals, test.field)
 
 			rendered := modelast.FromField(test.field, enums, test.dialect)
-			wantDDL := test.wantDDL
-			if wantDDL == "" {
-				wantDDL = test.wantType
-			}
+			wantDDL := cmp.Or(test.wantDDL, test.wantType)
 			c.Assert(rendered.Type, qt.Equals, wantDDL)
 			c.Assert(rendered.Check, qt.Equals, test.wantCheck)
 		})

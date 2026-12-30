@@ -438,13 +438,19 @@ func TestLoadRows_SameRefusalsAsResolvingTheDeclaration(t *testing.T) {
 			rows, err := manageddata.LoadRows(root, md)
 			c.Assert(err, qt.ErrorMatches, ".*"+tc.reason+".*")
 			c.Assert(rows, qt.IsNil)
-			declared, resolveErr := manageddata.LoadRowValues(root, md)
-			if resolveErr == nil {
-				md.Rows = declared
-				_, resolveErr = manageddata.ResolveRows(md)
-			}
+			resolveErr := resolveRowFile(root, md)
 			c.Assert(resolveErr, qt.IsNotNil)
 			c.Assert(resolveErr.Error(), qt.Equals, err.Error())
 		})
 	}
+}
+
+func resolveRowFile(root string, md schemamodel.ManagedData) error {
+	rows, err := manageddata.LoadRowValues(root, md)
+	if err != nil {
+		return err
+	}
+	md.Rows = rows
+	_, err = manageddata.ResolveRows(md)
+	return err
 }

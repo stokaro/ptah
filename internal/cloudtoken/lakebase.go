@@ -20,7 +20,23 @@ func LakebaseToken(ctx context.Context, endpoint, profile string) (string, error
 	if !lakebaseEndpoint.MatchString(endpoint) {
 		return "", errors.New("expected a Lakebase endpoint of the form projects/PROJECT/branches/BRANCH/endpoints/ENDPOINT")
 	}
-	args := []string{"databricks", "postgres", "generate-database-credential", endpoint, "-o", "json"}
+	output, err := databricksJSON(ctx, profile, "postgres", "generate-database-credential", endpoint)
+	if err != nil {
+		return "", err
+	}
+	var response struct {
+		Token string `json:"token"`
+	}
+	if json.Unmarshal(output, &response) != nil || strings.TrimSpace(response.Token) == "" {
+		return "", errors.New("Databricks CLI returned no usable Lakebase token")
+	}
+	return response.Token, nil
+}
+
+// The Databricks CLI may write credentials to either stream. Return only
+// successful JSON output to the token decoder.
+func databricksJSON(ctx context.Context, profile, group, operation, resource string) ([]byte, error) {
+	args := []string{"databricks", group, operation, resource, "-o", "json"}
 	if profile != "" {
 		args = append(args, "--profile", profile)
 	}
@@ -30,19 +46,12 @@ func LakebaseToken(ctx context.Context, endpoint, profile string) (string, error
 	})
 	if err != nil {
 		if errors.Is(err, execpolicy.ErrRefused) {
-			return "", err
+			return nil, err
 		}
 		if ctx != nil && ctx.Err() != nil {
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
-		// The program may include credentials on either stream, even on failure.
-		return "", errors.New("Databricks CLI could not generate a Lakebase credential. Check the CLI installation, endpoint and authentication profile")
+		return nil, errors.New("Databricks CLI could not generate a Lakebase credential. Check the CLI installation, endpoint and authentication profile")
 	}
-	var response struct {
-		Token string `json:"token"`
-	}
-	if json.Unmarshal(result.Stdout, &response) != nil || strings.TrimSpace(response.Token) == "" {
-		return "", errors.New("Databricks CLI returned no usable Lakebase token")
-	}
-	return response.Token, nil
+	return result.Stdout, nil
 }
