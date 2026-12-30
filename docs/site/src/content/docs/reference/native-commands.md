@@ -1035,6 +1035,7 @@ named beside it:
 | `ptah schema export` | `--schema-file` | desired schema |
 | `ptah schema inspect` | `--schema-file` | desired schema |
 | `ptah schema lineage` | `--schema-file` | desired schema |
+| `ptah schema lint` | `--schema-file` | desired schema |
 | `ptah schema compare` | `--schema-file` | desired schema |
 | `ptah schema drift` | `--schema-file` | desired schema |
 | `ptah schema plan` | `--schema-file` | desired schema |

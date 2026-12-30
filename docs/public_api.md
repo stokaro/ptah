@@ -1860,7 +1860,9 @@ handler refuse a transition the planner would refuse and render every changed
 clause, so the operation cannot acknowledge a change it does not make. Use it
 inside `ast.ExtensionAlterOperation` with an `ast.AlterTableNode` parent. An
 empty desired TTL removes the rule; whitespace-only rules are invalid.
-Non-owning targets refuse the payload without returning partial SQL. `Effect`
+Non-owning targets refuse the payload without returning partial SQL.
+
+`Effect`
 reports a behavioral change, or a destructive one when an engine that merges
 rows by its sorting key loses a key expression. Setting or changing a table
 TTL is also destructive unless every rule only moves or recompresses rows.

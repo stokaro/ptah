@@ -110,17 +110,14 @@ Useful controls:
   local path, OCI artifact or object storage reference. If a published
   migration is missing or differs, the command stops before replay. Do
   not combine this option with Git selectors or `--latest`.
-- `--latest N` lints only the newest N migration revision keys — the changeset
-  of a pull request rather than all of history. Atlas-format repeatables keep
-  their string keys (`R` or `<number>R`), and bare `R` sorts after numeric
-  files. `--git-base <branch>` selects the changeset from Git instead.
-  Git's path quoting settings do not affect selection. Names can include
-  non-ASCII characters in the file or in a parent directory.
-  `file-form/out-of-order` warns when a new migration sorts before the latest
-  version on the base branch. `file-form/edited-migration` warns on edits and
-  deletions of versioned files. Both skip repeatable migrations.
-- `--fail-on error` (default) fails only on error-severity findings;
-  `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
+- `--latest N` selects the newest N revision keys. Atlas repeatables retain
+  their string keys (`R` or `<number>R`). Bare `R` sorts after numeric files.
+  `--git-base <branch>` selects changes from Git, including non-ASCII paths
+  under any Git quoting setting. `file-form/out-of-order` warns on additions
+  before the latest base version. `file-form/edited-migration` warns on edits
+  and deletions. Both skip repeatables.
+- `--fail-on error` (default) fails on errors, `any` on warnings too, and
+  `none` allows all findings.
 - `--format json`, `--format sarif`, `--format github-actions`, and
   `--format gitlab` feed code scanners and merge-request annotations.
   A SARIF 2.1.0 report on stderr at exit `2` includes a failed invocation
@@ -282,11 +279,10 @@ rules from Go.
 
 ## Declare a rule of your own
 
-A `rules` entry that carries `match` **defines** a rule instead of configuring
-one. Its key is a rule name like any other: a category from the
-[lint rules reference](../../reference/lint-rules/#rule-names-and-categories)
-and a rule joined by a slash. The rule runs on `ptah migrations lint` and on the compat `migrate lint`
-alike, with no Go build anywhere:
+Define a rule with `match` under `rules`. Its key joins a
+[category and name](../../reference/lint-rules/#rule-names-and-categories)
+with a slash. Both `ptah migrations lint` and `ptah-compat migrate lint`
+evaluate it directly.
 
 ```yaml
 dialect: postgres
@@ -314,19 +310,15 @@ env "local" {
 }
 ```
 
-A rule fires where `match` is true. Statement expressions run once per statement.
-Object expressions run once per matching object in the schema. `message` is required — a finding whose text is its own rule name says
-what fired and not why it matters. `severity` defaults to `warning`, `title`
-defaults to the name, `dialects` restricts the rule to named dialects, and
-`applies-to-down` (`applies_to_down` in HCL) extends it to the down half of a
-migration.
+Ptah evaluates `match` per statement or matching schema object.
+Supply a `message` explaining the finding. The defaults are `warning`
+for `severity` and the rule name for `title`. Use `dialects` to limit
+engines and `applies-to-down` (`applies_to_down` in HCL) to cover
+rollback statements.
 
-The code follows the same form as every other rule — uppercase ASCII letters
-and digits — because it is what findings print and what `--disable`,
-`disabled-rules` and a `ptah:nolint` directive select. Put the readable name in
-`title`. A code that already belongs to a built-in rule is refused rather than
-overridden: replacing a data-safety check with an expression that never fires
-would leave the report naming a rule that is not running.
+Use uppercase ASCII letters and digits for the rule code. Findings,
+`--disable`, `disabled-rules` and `ptah:nolint` use it. A custom code
+cannot replace a built-in rule.
 
 ### Check the whole schema
 
@@ -592,10 +584,7 @@ writes to the deployed migration directory.
 
 ## Next steps
 
-- Every rule identifier, its meaning, and which surface reports it:
-  [Lint rules](../../reference/lint-rules/).
-- Running these gates on every pull request? [CI](../../testing/ci/).
-- Proving the directory is the one you reviewed?
-  [Integrity and safety](../integrity-and-safety/).
-- Registering a rule from Go instead of YAML?
-  [Reusable components](../../extend/components/).
+- [Lint rules](../../reference/lint-rules/)
+- [CI](../../testing/ci/)
+- [Integrity and safety](../integrity-and-safety/)
+- [Reusable components](../../extend/components/).

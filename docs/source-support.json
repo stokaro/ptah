@@ -860,13 +860,158 @@
       "externalExecutionRequiresOptIn": false
     },
     {
+      "command": "ptah schema lint",
+      "source": "sql-file",
+      "status": "verified",
+      "invocation": "ptah schema lint --schema-file schema.sql --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "yaml-file",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-file schema.yaml --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "hcl-file",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-file schema.hcl --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "dbml-file",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-file schema.dbml --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "go-annotations",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --root-dir ./models --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "external-program",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-cmd ./load-schema --schema-format sql --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "configured-external",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --config ptah.yaml --allow-config-exec --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": true
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "oci-artifact",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-file oci://registry.example/app:v1 --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": false,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "live-database",
+      "status": "unsupported-design",
+      "invocation": null,
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": false,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "migration-directory",
+      "status": "unsupported-design",
+      "invocation": null,
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": false,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
+      "command": "ptah schema lint",
+      "source": "composite-source",
+      "status": "supported-missing-command-test",
+      "invocation": "ptah schema lint --schema-file schema/tables.sql --schema-file schema/views.hcl --dialect sqlite",
+      "implementationOwner": "internal/cli/schema/lint.go",
+      "evidence": [
+        "internal/cli/schema/lint_test.go"
+      ],
+      "limitations": "",
+      "composable": true,
+      "externalExecutionRequiresOptIn": false
+    },
+    {
       "command": "ptah schema plan",
       "source": "sql-file",
       "status": "verified",
       "invocation": "ptah schema plan --schema-file schema.sql --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,
@@ -879,7 +1024,9 @@
       "invocation": "ptah schema plan --schema-file schema.yaml --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,
@@ -892,7 +1039,9 @@
       "invocation": "ptah schema plan --schema-file schema.hcl --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,
@@ -905,7 +1054,9 @@
       "invocation": "ptah schema plan --schema-file schema.dbml --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,
@@ -918,7 +1069,9 @@
       "invocation": "ptah schema plan --root-dir ./models --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,
@@ -927,27 +1080,31 @@
     {
       "command": "ptah schema plan",
       "source": "external-program",
-      "status": "unsupported-gap",
-      "invocation": null,
+      "status": "verified",
+      "invocation": "ptah schema plan --schema-cmd ./load-schema --schema-format sql --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
-      "limitations": "The command registers no --schema-cmd.",
-      "composable": false,
+      "limitations": "",
+      "composable": true,
       "externalExecutionRequiresOptIn": false
     },
     {
       "command": "ptah schema plan",
       "source": "configured-external",
-      "status": "unsupported-gap",
-      "invocation": null,
+      "status": "verified",
+      "invocation": "ptah schema plan --config ptah.yaml --allow-config-exec --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
-      "limitations": "The command does not read a configured external_schema.",
-      "composable": false,
+      "limitations": "The program requires explicit permission.",
+      "composable": true,
       "externalExecutionRequiresOptIn": true
     },
     {
@@ -957,7 +1114,9 @@
       "invocation": "ptah schema plan --schema-file oci://registry.example/app:v1 --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": false,
@@ -970,9 +1129,11 @@
       "invocation": "ptah schema plan --schema-file desired.sql --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
-      "limitations": "The live database is the target whose fingerprint the saved plan records.",
+      "limitations": "The live database can supply the starting state. A file or OCI artifact in --from requires --dev-url.",
       "composable": false,
       "externalExecutionRequiresOptIn": false
     },
@@ -983,7 +1144,9 @@
       "invocation": null,
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": false,
@@ -996,7 +1159,9 @@
       "invocation": "ptah schema plan --schema-file schema/tables.sql --schema-file schema/views.hcl --db-url sqlite://target.db --dry-run",
       "implementationOwner": "internal/cli/schema/plan.go",
       "evidence": [
-        "internal/cli/schema/plan_test.go"
+        "internal/cli/schema/plan_test.go",
+        "internal/cli/schema/plan_external_test.go",
+        "internal/cli/schema/plan_start_test.go"
       ],
       "limitations": "",
       "composable": true,

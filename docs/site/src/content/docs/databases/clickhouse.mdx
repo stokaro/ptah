@@ -2523,8 +2523,8 @@ plan already rebuilds the index for another reason, that rebuild carries the new
 settings and no second pair is planned. `ADD INDEX` indexes data written
 afterwards; existing parts have no index data until a separate
 `MATERIALIZE INDEX` runs. By default the plan reports the statement you can
-run to index existing parts. To include that mutation in a versioned or
-declarative plan, set this policy in `atlas.hcl`.
+run to index existing parts. To run that mutation in a migration or during
+schema apply, set this policy in `atlas.hcl`.
 
 ```hcl
 diff "clickhouse" {

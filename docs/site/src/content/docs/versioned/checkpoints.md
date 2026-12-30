@@ -45,6 +45,12 @@ ptah migrations checkpoint \
   --shadow-db postgres://user:pass@localhost/shadow
 ```
 
+The project settings `migration.dir`, `schemas`, `migration.connect_timeout`
+and `migration.migration_lock_timeout` supply defaults for the directory,
+schema selection, connection timeout and shadow lock timeout. Explicit flags
+take precedence. A shadow database without advisory locks reports a note
+and continues the replay.
+
 When replay fails, the error identifies the migration and failed statement.
 For example, dropping a missing PostgreSQL column reports the failed SQL and
 the database error. A schema mismatch means replay finished and the resulting

@@ -789,53 +789,21 @@ been inspected.
 
 ## Use cases
 
-Each entry below names the stable packages for a common embedding shape, the
-end-to-end example above to start from, and what stays in the host tool.
+Choose the example closest to your application. The host owns the decisions
+in the last column.
 
-**Internal platform CLI** — start from
-[Inspect a live database and diff](#inspect-a-live-database-and-diff).
-Stable packages: `core/goschema`, `dbschema`, `migration/schemadiff`,
-`migration/planner`, `migration/migrator`, `migration/safety`.
-The host tool keeps approval, locking, and production rollout policy.
+| Application | Example | Host responsibility |
+| --- | --- | --- |
+| Internal CLI | [Compare and apply](#inspect-a-live-database-and-diff) | Approval, locking and rollout |
+| Migration CI gate | [Build a CI gate](#build-a-ci-gate) | Failure policy and replay on a dev database |
+| Documentation generator | [Render annotations](#render-sql-from-go-annotations) | Format the public schema model |
+| Atlas migration | [Embed the migrator](#embed-the-migrator) | Check measured compatibility in conformance reports |
+| Dialect extension | [Use capabilities](#use-capabilities) | Choose how to handle unsupported features |
+| Application startup | [Embed the migrator](#embed-the-migrator) | Startup locks, approval, logs and rollback |
+| Drift monitoring | [Inspect a live database](#inspect-a-live-database-and-diff) | Send findings for review before destructive changes |
 
-**Migration CI gate** — start from [Build a CI gate](#build-a-ci-gate).
-Stable packages: `atlascompat`, `migration/migrator`, `migration/lint`,
-`migration/safety`, `migration/risk`.
-The host tool keeps failure policy; add a dev database replay when live
-compatibility matters.
-
-**Schema documentation generator** — start from
-[Render SQL from Go annotations](#render-sql-from-go-annotations).
-Stable packages: `core/goschema`, `atlascompat`, `catalog`,
-`migration/schemadiff`, `core/platform/capability`.
-The host tool keeps output formatting; generate from the stable schema IR, not
-internal renderers.
-
-**Atlas-compatible transition** — start from
-[Embed the migrator](#embed-the-migrator).
-Stable packages: `atlascompat`, `migration/migrator`, `engine/builtin`.
-The host tool keeps parity expectations; use the conformance reports for
-measured compatibility.
-
-**Dialect extension research** — start from [Use capabilities](#use-capabilities).
-Stable packages: `core/platform/capability`, `core/ast`, `engine/builtin`,
-`migration/planner`, `migration/safety`.
 A separate module can implement `engine.Provider`. Use `core/planext` for
 planning, `core/renderer` for rendering and `core/lintext` for lint rules.
-The host tool decides how to handle unsupported features.
-
-**Application embedded migrations** — start from
-[Embed the migrator](#embed-the-migrator).
-Stable packages: `migration/migrator`, `dbschema`.
-The host tool keeps startup locking, approvals, observability, and rollback
-policy; avoid uncontrolled production startup migrations.
-
-**Schema drift bot** — start from
-[Inspect a live database and diff](#inspect-a-live-database-and-diff).
-Stable packages: `core/goschema`, `dbschema`, `migration/schemadiff`,
-`migration/planner`, `migration/safety`.
-The host tool keeps review delivery; require human review for destructive
-changes.
 
 ## Stability and boundaries
 

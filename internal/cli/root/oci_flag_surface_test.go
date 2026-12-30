@@ -139,6 +139,12 @@ func ociSchemaSourceVerbs() []ociSourceVerb {
 			},
 		},
 		{
+			verb: "schema lint",
+			args: func(reference string) []string {
+				return []string{"schema", "lint", "--schema-file", reference, "--dialect", "sqlite", "--plain-http"}
+			},
+		},
+		{
 			verb: "schema lineage",
 			args: func(reference string) []string {
 				return []string{"schema", "lineage", "--schema-file", reference, "--dialect", "sqlite", "--plain-http"}

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lintkit"
@@ -57,19 +56,19 @@ func injectionSites(dialect string, body []string) []injectionSite {
 	for i := range body {
 		switch {
 		case body[i] == "EXECUTE" && form == "execute" && dynamicExecute(body, i):
-			if site, ok := unsafeExpression("EXECUTE", body, i+1, expressionEnd(body, i+1, "INTO", "USING")); ok {
+			if site, ok := unsafeExpression(dialect, "EXECUTE", body, i+1, expressionEnd(body, i+1, "INTO", "USING")); ok {
 				sites = append(sites, site)
 			}
 		case form == "prepare-from" && lintkit.HasWordPrefix(body[i:], "EXECUTE", "IMMEDIATE"):
-			if site, ok := unsafeExpression("EXECUTE IMMEDIATE", body, i+2, expressionEnd(body, i+2, "USING")); ok {
+			if site, ok := unsafeExpression(dialect, "EXECUTE IMMEDIATE", body, i+2, expressionEnd(body, i+2, "USING")); ok {
 				sites = append(sites, site)
 			}
 		case body[i] == "PREPARE" && i+2 < len(body) && body[i+2] == "FROM" && form == "prepare-from":
-			if site, ok := unsafeExpression("PREPARE ... FROM", body, i+3, expressionEnd(body, i+3)); ok {
+			if site, ok := unsafeExpression(dialect, "PREPARE ... FROM", body, i+3, expressionEnd(body, i+3)); ok {
 				sites = append(sites, site)
 			}
 		case (body[i] == "EXEC" || body[i] == "EXECUTE") && form == "exec":
-			if site, ok := sqlServerInjectionSite(body, i); ok {
+			if site, ok := sqlServerInjectionSite(dialect, body, i); ok {
 				sites = append(sites, site)
 			}
 		}
@@ -91,10 +90,10 @@ func dynamicExecute(body []string, i int) bool {
 
 // sqlServerInjectionSite reads an optional return status, a qualified
 // procedure name and the named statement argument of sp_executesql.
-func sqlServerInjectionSite(body []string, i int) (injectionSite, bool) {
+func sqlServerInjectionSite(dialect string, body []string, i int) (injectionSite, bool) {
 	j := i + 1
 	if j < len(body) && body[j] == "(" {
-		return unsafeExpression("EXEC (...)", body, j+1, matchingParen(body, j))
+		return unsafeExpression(dialect, "EXEC (...)", body, j+1, matchingParen(body, j))
 	}
 	j = skipAssignment(body, j, "")
 	var procedure string
@@ -110,7 +109,7 @@ func sqlServerInjectionSite(body []string, i int) (injectionSite, bool) {
 		return injectionSite{}, false
 	}
 	j = skipAssignment(body, j, "STMT")
-	return unsafeExpression("EXEC sp_executesql", body, j, expressionEnd(body, j, ","))
+	return unsafeExpression(dialect, "EXEC sp_executesql", body, j, expressionEnd(body, j, ","))
 }
 
 func skipAssignment(body []string, start int, name string) int {
@@ -174,12 +173,12 @@ func matchingParen(body []string, open int) int {
 
 // unsafeExpression judges the expression body[start:end] and reports the
 // first part that can carry a value into the statement text.
-func unsafeExpression(form string, body []string, start, end int) (injectionSite, bool) {
+func unsafeExpression(dialect, form string, body []string, start, end int) (injectionSite, bool) {
 	if start >= end {
 		return injectionSite{}, false
 	}
 	for _, part := range concatenationParts(body[start:end]) {
-		if operand, how, unsafe := unsafePart(part); unsafe {
+		if operand, how, unsafe := unsafePart(dialect, part); unsafe {
 			return injectionSite{form: form, operand: operand, how: how}, true
 		}
 	}
@@ -218,7 +217,7 @@ func concatenationParts(expr []string) [][]string {
 var quotingCalls = map[string]bool{"QUOTE_IDENT": true, "QUOTE_LITERAL": true, "QUOTE_NULLABLE": true, "QUOTENAME": true}
 
 // unsafePart judges one operand of a concatenation.
-func unsafePart(part []string) (operand, how string, unsafe bool) {
+func unsafePart(dialect string, part []string) (operand, how string, unsafe bool) {
 	words := trimOuterParens(part)
 	if len(words) == 0 {
 		return "", "", false
@@ -242,7 +241,7 @@ func unsafePart(part []string) (operand, how string, unsafe bool) {
 			if len(pattern) != 1 {
 				return spelled(words), "format() runs a computed format string", true
 			}
-			text, literal := lexer.StringValue(pattern[0], dialectlexer.Options(platform.Postgres))
+			text, literal := lexer.StringValue(pattern[0], dialectlexer.Options(dialect))
 			if !literal {
 				return spelled(words), "format() runs a computed format string", true
 			}

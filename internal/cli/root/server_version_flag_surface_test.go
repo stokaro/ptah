@@ -91,6 +91,10 @@ func offlineDialectVerbs() []dialectVerb {
 				"against, and the import reads files without connecting to a server",
 		},
 		{
+			verb: "schema lint",
+			why:  "Offline rules validate a desired schema against the selected server capabilities.",
+		},
+		{
 			verb: "migrations lint",
 			why: "--dialect gates dialect-specific rules by name and also resolves the capability " +
 				"preset a rule reads off lint.Target, which every analyzed statement carries. " +

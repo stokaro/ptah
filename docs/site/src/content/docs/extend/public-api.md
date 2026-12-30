@@ -181,6 +181,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `feature/pgtype/typereverse` | Reversal of PostgreSQL user-type changes. |
 | `feature/synonym` | Synonym model, codecs and every stage's service for SQL Server and Oracle. |
 | `migration/datadiff` | Row-level diffing between declared managed data and live table rows. |
+| `migration/declarative` | Select managed objects and execute a rendered schema plan. |
 | `migration/dbtest` | Declarative migration/schema test cases, runners, and reports. |
 | `migration/diffpolicy` | Declarative policy for which destructive changes a planner may emit. |
 | `migration/generator` | Migration file generation. |

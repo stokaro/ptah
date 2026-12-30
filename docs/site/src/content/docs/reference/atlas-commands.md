@@ -88,6 +88,7 @@ listed.
 | `ptah-compat schema diff` | Diff desired schema against another schema | — |
 | `ptah-compat schema fmt` | Format schema files | — |
 | `ptah-compat schema inspect` | Inspect a database schema | — |
+| `ptah-compat schema lint` | Check naming and custom rules over the desired schema | — |
 | `ptah-compat schema plan` | Plan a declarative migration for a schema transition | group |
 | `ptah-compat schema plan approve` | Approve a plan in a remote registry | — |
 | `ptah-compat schema plan lint` | Run analysis (migration linting) on a plan file | — |
@@ -107,6 +108,7 @@ listed.
 | `ptah-compat script exec` | Run a declared exec script | — |
 | `ptah-compat script loop` | Run a declared loop script | — |
 | `ptah-compat script query` | Run a declared query script | — |
+| `ptah-compat script test` | Run script tests against a dev database | — |
 | `ptah-compat security` | Security checks of connected databases | group, hidden |
 | `ptah-compat security scan` | Report known server vulnerabilities of connected databases | — |
 | `ptah-compat version` | Print Ptah version information | — |
@@ -375,6 +377,7 @@ the file name it was installed as.
 | `ptah-compat migrate rm` | refused | `1` | stderr | `ptah-compat migrate rm` |
 | `ptah-compat migrate show` | absorbed by the group | `0` | stdout | `ptah-compat migrate` |
 | `ptah-compat migrate test` | refused | `1` | stderr | `ptah-compat migrate test` |
+| `ptah-compat schema lint` | absorbed by the group | `0` | stdout | `ptah-compat schema` |
 | `ptah-compat schema plan` | refused | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan approve` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
 | `ptah-compat schema plan lint` | refused by its group | `1` | stderr | `ptah-compat schema plan` |
@@ -394,6 +397,7 @@ the file name it was installed as.
 | `ptah-compat script exec` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script loop` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script query` | unknown command | `1` | stderr | `ptah-compat script` |
+| `ptah-compat script test` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat security` | unknown command | `1` | stderr | `ptah-compat security` |
 | `ptah-compat security scan` | unknown command | `1` | stderr | `ptah-compat security` |
 
