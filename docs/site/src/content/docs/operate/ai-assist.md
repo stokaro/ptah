@@ -128,6 +128,9 @@ or the answer ends. The spinner stays visible while you wait. Ptah wraps the
 answer to the terminal width when it prints each part. Resizing the window
 does not reformat text that Ptah has already printed.
 
+Set `NO_COLOR` or use `TERM=dumb` for a plain opening message. The audit
+notice on standard error is plain on both `ptah assist` and `ptah mcp`.
+
 The history lives in the session and is not written to disk. The conversation
 itself is saved under `.ptah/sessions` unless `--ephemeral` is passed, and a
 second copy of what was typed would not honor that flag.

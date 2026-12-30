@@ -582,7 +582,7 @@ func (m *tuiModel) walk(direction string) {
 // suggestion API, so Tab is the caller's to handle.
 func (m *tuiModel) complete() {
 	line := m.input.Value()
-	if !strings.HasPrefix(line, "/") {
+	if !strings.HasPrefix(line, "/") || m.input.Column() != len(line) {
 		return
 	}
 	matches := directivesWithPrefix(line)

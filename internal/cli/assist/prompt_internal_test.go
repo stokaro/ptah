@@ -78,7 +78,6 @@ func assertPlainPrompter(c *qt.C, in io.Reader, out io.Writer) {
 
 	_, plain := input.(*plainPrompter)
 	c.Assert(plain, qt.IsTrue)
-	c.Assert(input.close(), qt.IsNil)
 }
 
 // openPipes gives a reader and a writer that are both *os.File and neither a
@@ -130,7 +129,7 @@ func TestPlainPrompterReadsOneLine_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			out := &strings.Builder{}
-			input := newPrompter(strings.NewReader(test.input), out)
+			input := newPlainPrompter(strings.NewReader(test.input), out)
 
 			line, err := input.ask("> ")
 
@@ -148,7 +147,7 @@ func TestPlainPrompterReadsOneLine_HappyPath(t *testing.T) {
 func TestPlainPrompterReadsOneLine_FailurePath(t *testing.T) {
 	t.Run("end of input with a partial line", func(t *testing.T) {
 		c := qt.New(t)
-		input := newPrompter(strings.NewReader("no newline"), &strings.Builder{})
+		input := newPlainPrompter(strings.NewReader("no newline"), &strings.Builder{})
 
 		line, err := input.ask("> ")
 
@@ -158,7 +157,7 @@ func TestPlainPrompterReadsOneLine_FailurePath(t *testing.T) {
 
 	t.Run("end of input with nothing typed", func(t *testing.T) {
 		c := qt.New(t)
-		input := newPrompter(strings.NewReader(""), &strings.Builder{})
+		input := newPlainPrompter(strings.NewReader(""), &strings.Builder{})
 
 		line, err := input.ask("> ")
 
@@ -175,7 +174,7 @@ func TestPlainPrompterReadsOneLine_FailurePath(t *testing.T) {
 func TestPlainPrompterSharesOneReader(t *testing.T) {
 	t.Run("an approval and the question after it", func(t *testing.T) {
 		c := qt.New(t)
-		input := newPrompter(strings.NewReader("o\nwhat next?\n/exit\n"), &strings.Builder{})
+		input := newPlainPrompter(strings.NewReader("o\nwhat next?\n/exit\n"), &strings.Builder{})
 
 		approval, approvalErr := input.confirm("Allow? ")
 		question, questionErr := input.ask("> ")
@@ -218,58 +217,47 @@ func TestDirectivesWithPrefix(t *testing.T) {
 	}
 }
 
-// TestCompleteAnswersOnlyTabOnASingleDirective covers the callback's decision.
-// It is asked on every keystroke, so declining is the common answer and the
-// expensive mistake is completing when it should not: rewriting the line under
-// someone who was typing prose.
-func TestCompleteAnswersOnlyTabOnASingleDirective(t *testing.T) {
-	tests := []struct {
-		name    string
-		line    string
-		pos     int
-		key     rune
-		wantOK  bool
-		newLine string
-		newPos  int
+func TestChatCompletionUsesOneDirectiveAtTheCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		key               rune
+		pos               int
 	}{
-		{name: "tab on one match completes", line: "/he", pos: 3, key: '\t',
-			wantOK: true, newLine: "/help ", newPos: 6},
-		{name: "tab on an ambiguous prefix declines", line: "/t", pos: 2, key: '\t'},
-		{name: "tab on prose declines", line: "what tables", pos: 11, key: '\t'},
-		{name: "a letter declines", line: "/he", pos: 3, key: 'l'},
-		{name: "tab mid-line declines", line: "/help", pos: 2, key: '\t'},
-		{name: "tab on an unknown directive declines", line: "/zz", pos: 3, key: '\t'},
-		{name: "tab on an empty line declines", line: "", pos: 0, key: '\t'},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		{"single match", "/he", "/help ", tea.KeyTab, 3},
+		{"ambiguous", "/t", "/t", tea.KeyTab, 2},
+		{"prose", "what tables", "what tables", tea.KeyTab, 11},
+		{"mid-line", "/help", "/help", tea.KeyTab, 2},
+		{"other key", "/he", "/he", tea.KeyUp, 3},
+		{"unknown", "/zz", "/zz", tea.KeyTab, 3},
+		{"empty", "", "", tea.KeyTab, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			p := &termPrompter{}
-
-			line, pos, ok := p.complete(test.line, test.pos, test.key)
-
-			c.Assert(ok, qt.Equals, test.wantOK)
-			c.Assert(line, qt.Equals, test.newLine)
-			c.Assert(pos, qt.Equals, test.newPos)
+			m := newTUIModel(nil, false)
+			m.input.InsertString(tc.input)
+			m.input.SetCursorColumn(tc.pos)
+			_, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tc.key}))
+			c.Assert(m.input.Value(), qt.Equals, tc.want)
 		})
 	}
 }
 
-// TestRememberSkipsRepeatsAndBlanks keeps the history walkable. Asking the same
-// question twice should not mean pressing Up twice to get past it.
-func TestRememberSkipsRepeatsAndBlanks(t *testing.T) {
-	t.Run("a repeated line is recorded once", func(t *testing.T) {
-		c := qt.New(t)
-		p := newTermPrompter(os.Stdin, os.Stdout)
-
-		p.remember("first")
-		p.remember("first")
-		p.remember("second")
-		p.remember("first")
-
-		c.Assert(p.history, qt.DeepEquals, []string{"first", "second", "first"})
-	})
+func TestChatHistorySkipsBlanksAndAdjacentRepeats(t *testing.T) {
+	c := qt.New(t)
+	m := newTUIModel(nil, false)
+	for _, line := range []string{"/help", "/help", "  ", "/trace", "/help"} {
+		m.input.SetValue(line)
+		_ = m.submit()
+	}
+	c.Assert(m.history, qt.DeepEquals, []string{"/help", "/trace", "/help"})
+	m.input.SetValue("draft")
+	m.walk("up")
+	c.Assert(m.input.Value(), qt.Equals, "/help")
+	m.walk("up")
+	c.Assert(m.input.Value(), qt.Equals, "/trace")
+	m.walk("down")
+	m.walk("down")
+	c.Assert(m.input.Value(), qt.Equals, "draft")
 }
 
 // TestSplitRenderableHoldsWhatIsNotSettled covers the decision that makes the
@@ -787,6 +775,29 @@ func TestTraceDirectiveExplainsBothStates(t *testing.T) {
 			c.Assert(leave, qt.IsFalse)
 			c.Assert(showTrace, qt.Equals, !test.start)
 			c.Assert(strings.Join(lines, "\n"), qt.Contains, test.want)
+		})
+	}
+}
+
+func TestOpeningLinesRespectTheTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name, term string
+		env        []string
+	}{
+		{"no color", "xterm-256color", []string{"NO_COLOR"}},
+		{"dumb", "dumb", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("TERM", tc.term)
+			t.Setenv("CLICOLOR_FORCE", "1")
+			for _, key := range tc.env {
+				t.Setenv(key, "1")
+			}
+			var out strings.Builder
+			_, err := io.WriteString(openingWriter(&out), logoStyle.Render("Ptah"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(out.String(), qt.Equals, "Ptah")
 		})
 	}
 }
