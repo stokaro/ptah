@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/renderdiag"
+	"ptah.run/internal/routineproperties"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlmode"
 	"ptah.run/internal/sqlqualifier"
@@ -1748,6 +1749,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 	// DROP for a replacement in front of this node, and a CREATE that is
 	// refused after that drop has already been rendered would leave a
 	// migration whose only effect is to delete the operator's function.
+	routineproperties.Report(r.sink, r.dialect, node)
 	characteristic, err := mysqlroutine.Characteristics(node.Kind, node.Volatility, node.DataAccess, r.caps)
 	if err != nil {
 		return &ptaherr.RenderError{

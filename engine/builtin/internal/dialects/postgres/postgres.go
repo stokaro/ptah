@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/rlspolicy"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
+	"ptah.run/internal/routineproperties"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
@@ -2703,6 +2704,7 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		parts = append(parts, "RETURNS", node.Returns)
 	}
 
+	routineproperties.Report(r.sink, r.dialect, node)
 	attributes, err := routineAttributes(node)
 	if err != nil {
 		return err

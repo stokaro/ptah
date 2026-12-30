@@ -68,3 +68,29 @@ func TestFunctionDefinitions_SettingsAreCompared(t *testing.T) {
 		})
 	}
 }
+
+func TestRoutinePropertiesTheTargetCannotStore(t *testing.T) {
+	settings := []string{"search_path=public"}
+	for _, test := range []struct {
+		target, kind, volatility, access, heldVolatility string
+		settings                                         []string
+	}{
+		{"mysql", "function", "VOLATILE", "", "VOLATILE", settings},
+		{"mariadb", "function", "VOLATILE", "", "VOLATILE", settings},
+		{"oracle", "function", "VOLATILE", "", "VOLATILE", settings},
+		{"sqlserver", "function", "VOLATILE", "", "VOLATILE", settings},
+		{"postgres", "function", "IMMUTABLE", "NO SQL", "IMMUTABLE", nil},
+		{"postgres", "function", "STABLE", "READS SQL DATA", "STABLE", nil},
+		{"postgres", "procedure", "STABLE", "MODIFIES SQL DATA", "VOLATILE", nil},
+	} {
+		t.Run(test.target+"/"+test.kind+"/"+test.volatility, func(t *testing.T) {
+			c := qt.New(t)
+			declared := schemamodel.Function{Name: "f", Kind: test.kind, Volatility: test.volatility, DataAccess: test.access, Settings: test.settings}
+			held := catalog.Function{Name: "f", Kind: test.kind, Volatility: test.heldVolatility}
+			diff := compare.FunctionDefinitionsWithDialect(declared, held, test.target)
+			c.Assert(diff.Changes["settings"], qt.Equals, "")
+			c.Assert(diff.Changes["data_access"], qt.Equals, "")
+			c.Assert(diff.Changes["volatility"], qt.Equals, "")
+		})
+	}
+}

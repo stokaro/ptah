@@ -23,6 +23,9 @@ dialects with different capability sets. Pass an explicit `--dialect mysql` or
 variant as unreviewed for the other. Differences that show up in generated
 SQL:
 
+- MySQL and MariaDB store routine `data_access`. A PostgreSQL
+  `settings` declaration on a routine is reported as skipped and
+  does not cause a replacement on the next plan.
 - Enums are inline `ENUM` column types, not standalone type objects.
   `ENUM` and `SET` lists can span lines. Whitespace between values does
   not affect comparison. A trailing space inside a value still prevents
