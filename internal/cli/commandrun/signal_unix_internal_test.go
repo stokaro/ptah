@@ -1,6 +1,6 @@
 //go:build unix
 
-package root
+package commandrun
 
 // White-box testing required: runCommand is the seam where the process exit
 // code is decided, and observing an interrupted command through ExecuteCommand

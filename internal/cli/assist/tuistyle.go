@@ -6,9 +6,6 @@ import (
 	"regexp"
 	"strings"
 
-	"charm.land/glamour/v2"
-	"charm.land/glamour/v2/ansi"
-	"charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
 )
 
@@ -116,26 +113,7 @@ func dim(lines []string) []string {
 	return out
 }
 
-// answerStyle is the dark style with one change: inline code is padded with an
-// ordinary space rather than a non-breaking one.
-//
-// The upstream style uses U+00A0 to keep a line break out of the middle of a
-// short code span. Wrapping is off here, so nothing is going to break the line
-// anyway, and the character costs more than it buys: a terminal or a font
-// without it draws a replacement glyph on both sides of every piece of inline
-// code, which is most of what an answer about a schema contains.
-func answerStyle() ansi.StyleConfig {
-	style := styles.DarkStyleConfig
-	style.Code.Prefix = " "
-	style.Code.Suffix = " "
-	return style
-}
-
-// answerWidth is how wide an answer may be rendered.
-//
-// A terminal that has not reported its size yet reads as zero, and so does a
-// pipe. Both want the fallback rather than a wrap at nothing, which glamour
-// reads as "do not wrap".
+// answerWidth supplies a readable width before the first resize event.
 func answerWidth(width int) int {
 	if width < minAnswerWidth {
 		return defaultAnswerWidth
@@ -147,53 +125,6 @@ const (
 	minAnswerWidth     = 20
 	defaultAnswerWidth = 96
 )
-
-// renderAnswer turns the model's Markdown into what a terminal shows: bold is
-// bold, a list is bullets, a fenced block is syntax-highlighted.
-//
-// The answer arrives as Markdown -- every model writes it -- and a terminal
-// that prints it verbatim shows `**What is configured**` with the asterisks,
-// which is the one place this surface was harder to read than the chat window
-// the same model is used from.
-//
-// Glamour wraps each block to the terminal width at print time. Resizing
-// the terminal cannot reformat a block already in scrollback.
-//
-// A failure returns the Markdown unchanged. An answer that cannot be styled is
-// still the answer, and losing it to a rendering error would be the worse
-// outcome by a wide margin.
-func renderAnswer(markdown string, width int) []string {
-	if strings.TrimSpace(markdown) == "" {
-		return nil
-	}
-	// Wrapped to the terminal rather than left to it. With wrapping off the
-	// renderer emits lines longer than the screen, and what happens to them
-	// depends on where they go: the scrollback lets the terminal break them,
-	// which it does mid-word, and the live view is clipped to the width, which
-	// loses characters off a line the reader is watching arrive.
-	renderer, err := glamour.NewTermRenderer(
-		glamour.WithStyles(answerStyle()),
-		glamour.WithWordWrap(answerWidth(width)),
-	)
-	if err != nil {
-		return strings.Split(strings.TrimRight(markdown, "\n"), "\n")
-	}
-	rendered, err := renderer.Render(markdown)
-	if err != nil {
-		return strings.Split(strings.TrimRight(markdown, "\n"), "\n")
-	}
-	// Glamour separates the blocks inside one render, but a streamed answer is
-	// rendered in several: a block that has settled is printed before the next
-	// one exists. So the spacing between two renders is this function's, and
-	// without it a heading sat on the line under the paragraph above it and
-	// the whole answer read as one wall.
-	//
-	// Exactly one blank line, which means trimming what the renderer already
-	// put at each end first. Those lines are not empty strings: they carry
-	// indent and a colour reset, so they have to be recognised by what they
-	// show rather than by their length.
-	return append(trimBlank(strings.Split(rendered, "\n")), "")
-}
 
 // renderProse renders lines that are part of a block still being written.
 //

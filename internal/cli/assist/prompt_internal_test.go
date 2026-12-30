@@ -801,3 +801,29 @@ func TestOpeningLinesRespectTheTerminal(t *testing.T) {
 		})
 	}
 }
+
+func TestAnswerPreservesMarkdownContent(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"heading", "## A heading", "A heading"},
+		{"inline", "A **bold** and *short* [link](https://ptah.run)", "A bold and short link (https://ptah.run)"},
+		{"code", "~~~sql\nSELECT 'a' FROM users WHERE id = 2;\n~~~", "SELECT 'a' FROM users WHERE id = 2;"},
+		{"list", "2. one\n3. two", "2. one\n3. two"},
+		{"quote", "> one\n> two", "│ one\n│ two"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			output := strings.Join(renderProse(tc.input, 80), "\n")
+			c.Assert(ansiPattern.ReplaceAllString(output, ""), qt.Equals, tc.want)
+		})
+	}
+}
+
+func TestAnswerColorsSQLAndWrapsUnicode(t *testing.T) {
+	c := qt.New(t)
+	code := strings.Join(renderAnswer("~~~sql\nSELECT 'text'\n~~~", 40), "\n")
+	c.Assert(code, qt.Contains, "\x1b[38;5;39mSELECT")
+	c.Assert(code, qt.Contains, "\x1b[38;5;114m'text'")
+	lines := renderProse(strings.Repeat("界", 16), 20)
+	c.Assert(lines, qt.HasLen, 2)
+	c.Assert(strings.Join(lines, ""), qt.Equals, strings.Repeat("界", 16))
+}

@@ -1,4 +1,4 @@
-package root
+package commandrun
 
 import (
 	"context"
@@ -60,7 +60,7 @@ func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStat
 	cmd.SetContext(rundiag.With(ctx, report))
 	hideHelpTopics(ctx, cmd)
 
-	if err := executeWithRecovery(cmd); err != nil {
+	if err := ExecuteWithRecovery(cmd); err != nil {
 		return runStatus{code: exitcode.Code(err, 2), owned: exitcode.IsOwned(err)}
 	}
 	return runStatus{}

@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/commandrun"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
 )
@@ -156,7 +157,7 @@ func TestExecuteWithRecovery_ConvertsCommandPanicToError(t *testing.T) {
 			cmd.SetErr(&stderr)
 			tt.declare(cmd)
 
-			err := executeWithRecovery(cmd)
+			err := commandrun.ExecuteWithRecovery(cmd)
 
 			c.Assert(err, qt.ErrorMatches, "internal error: bad annotation")
 			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -315,6 +316,6 @@ func executeRoot(args ...string) (stdout, stderr string, err error) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
 	cmd.SetArgs(args)
-	err = executeWithRecovery(cmd)
+	err = commandrun.ExecuteWithRecovery(cmd)
 	return out.String(), errOut.String(), err
 }

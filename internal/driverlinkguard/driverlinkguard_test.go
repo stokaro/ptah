@@ -212,3 +212,19 @@ func sortedKeys(imports map[string]*packages.Package) []string {
 	slices.Sort(paths)
 	return paths
 }
+
+func TestCommandsLoadNoThemeRegistry(t *testing.T) {
+	for _, name := range []string{"ptah", "ptah-compat"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			root := loadRoot(c, "ptah.run/cmd/"+name)
+			chain := chainToPackage(root, func(p *packages.Package) bool {
+				if name == "ptah-compat" && (p.PkgPath == "ptah.run/internal/cli/root" || p.PkgPath == "ptah.run/internal/cli/assist") {
+					return true
+				}
+				return strings.HasPrefix(p.PkgPath, "github.com/alecthomas/chroma/") && (p.Name == "lexers" || p.Name == "styles")
+			})
+			c.Assert(chain, qt.IsNil, qt.Commentf("unexpected dependency: %s", strings.Join(chain, " -> ")))
+		})
+	}
+}

@@ -1,4 +1,4 @@
-package root
+package commandrun
 
 // White-box testing required: watchInterrupts is the seam that lets an
 // interrupt be delivered without sending a real signal to the test binary, and
