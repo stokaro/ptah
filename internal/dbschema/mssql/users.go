@@ -12,7 +12,8 @@ import (
 // readDatabaseUsers keeps loginless and login-backed SQL users separate from
 // contained users. A hidden or orphaned login cannot become WITHOUT LOGIN.
 func (r *Reader) readDatabaseUsers(ctx context.Context, schema *catalog.Database) error {
-	rows, err := r.db.QueryContext(ctx, `SELECT p.name,p.authentication_type,SUSER_SNAME(p.sid)
+	rows, err := r.db.QueryContext(ctx, `SELECT p.name,p.authentication_type,SUSER_SNAME(p.sid),
+ CASE WHEN p.principal_id=USER_ID() THEN 1 ELSE 0 END
  FROM sys.database_principals AS p
  WHERE p.principal_id>4 AND p.type='S' AND p.authentication_type IN (0,1)
  ORDER BY p.name`)
@@ -24,13 +25,17 @@ func (r *Reader) readDatabaseUsers(ctx context.Context, schema *catalog.Database
 		var role catalog.Role
 		var auth int
 		var login sql.NullString
-		if err := rows.Scan(&role.Name, &auth, &login); err != nil {
+		var connected bool
+		if err := rows.Scan(&role.Name, &auth, &login, &connected); err != nil {
 			return err
 		}
 		if err := refuseAmbiguousPrincipal(role.Name); err != nil {
 			return err
 		}
 		role.Name = strings.TrimRight(role.Name, " ")
+		if connected {
+			schema.ConnectedRole = role.Name
+		}
 		role.DatabaseUser = true
 		role.Inherit = true
 		role.PasswordState = catalog.RolePasswordAbsent

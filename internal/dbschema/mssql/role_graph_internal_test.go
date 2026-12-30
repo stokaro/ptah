@@ -20,12 +20,14 @@ func TestReadDatabaseUsers(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(c, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		c.Assert(query, qt.Contains, "p.authentication_type IN (0,1)")
-		return dbtest.QueryResult{Columns: []string{"name", "auth", "login"}, Rows: [][]driver.Value{
-			{"local", int64(0), nil}, {"svc", int64(1), "app_login"}, {"orphan", int64(1), nil},
+		c.Assert(query, qt.Contains, "p.principal_id=USER_ID()")
+		return dbtest.QueryResult{Columns: []string{"name", "auth", "login", "connected"}, Rows: [][]driver.Value{
+			{"local", int64(0), nil, false}, {"svc", int64(1), "app_login", true}, {"orphan", int64(1), nil, false},
 		}}, nil
 	})
 	schema := new(catalog.Database)
 	c.Assert(NewSQLServerReader(db.SQL, "dbo").readDatabaseUsers(t.Context(), schema), qt.IsNil)
+	c.Assert(schema.ConnectedRole, qt.Equals, "svc")
 	c.Assert(schema.Roles, qt.DeepEquals, []catalog.Role{
 		{Name: "local", DatabaseUser: true, Inherit: true, PasswordState: catalog.RolePasswordAbsent},
 		{Name: "svc", DatabaseUser: true, LoginName: "app_login", Inherit: true, PasswordState: catalog.RolePasswordAbsent},
