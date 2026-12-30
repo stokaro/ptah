@@ -5703,6 +5703,11 @@ anything a per-entry operand could carry. A `TableCreation` carries the columns
 whose references become constraints and the self-references the declaration
 recorded for it; this is the other half.
 
+`TableCreationsFor` computes dependencies once per batch. For an existing
+snapshot, `TableCreationFrom` takes ownership of the supplied table declaration
+and copies the dependency and self-reference lists for that table. Pass an
+independent declaration for each creation.
+
 `TableCreationFor`, `TableObservationFor`, and
 `TableCreationsFor` require the
 target's identifier semantics. `TableObservationFor` also requires the target

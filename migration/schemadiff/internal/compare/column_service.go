@@ -10,13 +10,12 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/internal/columnsemantics"
-	"ptah.run/migration/internal/generatedschema"
+	"ptah.run/internal/tablemembers"
 )
 
 // ColumnFacts contains accepted owner receipts. The common comparison consumes
@@ -91,6 +90,8 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 		observed[tableMapIdentity(table.Schema, table.Name, target, semantics)] = table
 	}
 	types := desiredTypesOf(desired, semantics)
+	observationFor := tablemembers.Observed(current, target, semantics)
+	members := tablemembers.New(desired, semantics)
 	for _, table := range desired.Tables {
 		identity := tableMapIdentity(table.Schema, table.Name, target, semantics)
 		held, found := observed[identity]
@@ -98,8 +99,8 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 			continue
 		}
 		capture := schemacomparison.ColumnTable{DesiredSubject: builder.TableParts(table.Schema, table.Name), CurrentSubject: builder.TableParts(held.Schema, held.Name),
-			Desired: schemacapture.DeclareTable(desired, table, semantics), Current: difftypes.TableObservationFor(current, held, target, semantics)}
-		_, heldColumns := tableColumnMaps(desired, table, held, semantics)
+			Desired: members.Declare(table), Current: difftypes.TableObservationFor(observationFor(held), held, target, semantics)}
+		_, heldColumns := tableColumnMaps(capture.Desired.Fields, held, semantics)
 		keys := prepared[identity]
 		for i, field := range capture.Desired.Fields {
 			column, found := heldColumns[semantics.ColumnIdentityKey(field.Name)]
@@ -131,9 +132,9 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 
 // Shared pairing keeps the service request and common comparison on the same
 // folded column inventory. Neither path independently interprets a name list.
-func tableColumnMaps(desired *schemamodel.Database, table schemamodel.Table, observed catalog.Table, semantics identifier.Semantics) (map[string]schemamodel.Field, map[string]catalog.Column) {
+func tableColumnMaps(fields []schemamodel.Field, observed catalog.Table, semantics identifier.Semantics) (map[string]schemamodel.Field, map[string]catalog.Column) {
 	declared := make(map[string]schemamodel.Field)
-	for _, field := range generatedschema.FieldsForTable(desired, table) {
+	for _, field := range fields {
 		declared[semantics.ColumnIdentityKey(field.Name)] = field
 	}
 	current := make(map[string]catalog.Column)

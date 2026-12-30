@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -20,6 +19,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
 )
@@ -226,6 +226,8 @@ func TablesAndColumnsWithTableContext(
 	// The declaration's dependency graph orders removals alongside tables that
 	// remain. Captured observations retain their own prior constraints.
 	diff.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+	members := tablemembers.New(desired, semantics)
+	var self map[string][]schemamodel.SelfReferencingFK
 	// The ordering inputs for creating functions: a body may call another
 	// function, and the additions are sorted by name rather than by either.
 	diff.DeclaredFunctions = difftypes.FunctionOrderingOf(desired)
@@ -241,7 +243,12 @@ func TablesAndColumnsWithTableContext(
 	for identity, table := range genTables {
 		if _, exists := dbTables[identity]; !exists {
 			table, _ = schemaprep.NameCreatedPrimaryKey(desired, table, dialect, held)
-			creation := difftypes.TableCreationFor(desired, table, tableDiffName(table.Schema, table.Name, dialect), semantics)
+			if self == nil {
+				self = deporder.GeneratedSelfReferencingForeignKeys(desired)
+			}
+			key := table.QualifiedName()
+			creation := difftypes.TableCreationFrom(tableDiffName(table.Schema, table.Name, dialect), members.Declare(table),
+				diff.DeclaredTableDependencies[key], self[key])
 			diff.TablesAdded = append(diff.TablesAdded, creation)
 		}
 	}
@@ -275,6 +282,7 @@ func TablesAndColumnsWithTableContext(
 			// rather than this comparison answers for its columns: both sides
 			// hold the table.
 			diff.Matched.Tables++
+			declaration := members.Declare(genTable)
 			// A table a facet defines on either side has no column list of its
 			// own. A SQLite virtual table's columns are the module's answer,
 			// and when the module is not registered in this build the catalog
@@ -290,10 +298,11 @@ func TablesAndColumnsWithTableContext(
 			// an error. See stokaro/ptah#1028.
 			var tableDiff difftypes.TableDiff
 			if tableDefinesColumns(genTable.Facets, dbTable.Facets) {
-				tableDiff = difftypes.TableDiff{TableName: genTable.QualifiedName(), Desired: schemacapture.DeclareTable(desired, genTable, semantics)}
+				tableDiff = difftypes.TableDiff{TableName: genTable.QualifiedName(), Desired: declaration}
 			} else {
 				var matchedColumns int
 				tableDiff, matchedColumns = tableColumnsWithSemantics(
+					declaration,
 					genTable,
 					dbTable,
 					desired,

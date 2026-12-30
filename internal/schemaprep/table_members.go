@@ -48,3 +48,17 @@ func (m TableMembers) Constraints(table schemamodel.Table) []int {
 	slices.Sort(positions)
 	return positions
 }
+
+// CheckInputs selects the columns and constraints used to assign CHECK names.
+// Pass the same slices used to build the index.
+func (m TableMembers) CheckInputs(table schemamodel.Table, fields []schemamodel.Field, constraints []schemamodel.Constraint) ([]schemamodel.Field, []schemamodel.Constraint) {
+	return selectMembers(fields, m.Fields(table)), selectMembers(constraints, m.Constraints(table))
+}
+
+func selectMembers[T any](items []T, positions []int) []T {
+	selected := make([]T, len(positions))
+	for i, pos := range positions {
+		selected[i] = items[pos]
+	}
+	return selected
+}

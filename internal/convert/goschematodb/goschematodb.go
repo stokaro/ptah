@@ -595,10 +595,7 @@ func toDBIndexParts(parts []schemamodel.IndexPart, fields []string, indexOperato
 
 func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamodel.Table, dialect string) []catalog.Constraint {
 	tablesList, fields, constraints := declared.Tables, declared.Fields, declared.Constraints
-	fieldsByStruct := make(map[string][]schemamodel.Field)
-	for _, field := range fields {
-		fieldsByStruct[field.StructName] = append(fieldsByStruct[field.StructName], field)
-	}
+	members := schemaprep.IndexTableMembers(fields, constraints)
 
 	out := make([]catalog.Constraint, 0, len(constraints)+len(tablesList)+len(fields))
 	type constraintIdentity struct {
@@ -706,19 +703,20 @@ func toDBConstraints(declared *schemamodel.Database, tables map[string]schemamod
 	for _, table := range tablesList {
 		// The names the comparison's other side gives these CHECKs, so a
 		// document compared with itself pairs every one of them.
-		checkNames := schemaprep.ColumnCheckNames(table, fields, constraints, dialect)
-		for _, field := range fieldsByStruct[table.StructName] {
+		ownFields, ownConstraints := members.CheckInputs(table, fields, constraints)
+		checkNames := schemaprep.ColumnCheckNames(table, ownFields, ownConstraints, dialect)
+		for _, field := range ownFields {
 			for _, constraint := range toDBFieldConstraints(table, schemaprep.WithJSONCheck(field, dialect), checkNames[field.Name]) {
 				appendConstraint(constraint)
 			}
 		}
-		for _, key := range columnOwnKeys(declared, table, fieldsByStruct[table.StructName], dialect) {
+		for _, key := range columnOwnKeys(declared, table, ownFields, dialect) {
 			appendConstraint(key)
 		}
 		// A table's `checks` list renders as named CHECKs, and the comparison's
 		// other side holds them. Left out here, a document compared with itself
 		// planned every entry as an addition.
-		for _, check := range schemaprep.TableCheckConstraints(table, fields, constraints, dialect) {
+		for _, check := range schemaprep.TableCheckConstraints(table, ownFields, ownConstraints, dialect) {
 			appendConstraint(catalog.Constraint{
 				Name:        check.Name,
 				TableName:   table.Name,

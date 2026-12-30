@@ -43,9 +43,11 @@ func synthesizeFieldLevelCheckConstraints(
 
 	structToTable := make(map[string]schemamodel.Table, len(desired.Tables))
 	checkNames := make(map[string]map[string]string, len(desired.Tables))
+	members := schemaprep.IndexTableMembers(desired.Fields, desired.Constraints)
 	for _, t := range desired.Tables {
 		structToTable[t.StructName] = t
-		checkNames[t.StructName] = schemaprep.ColumnCheckNames(t, desired.Fields, desired.Constraints, dialect)
+		fields, constraints := members.CheckInputs(t, desired.Fields, desired.Constraints)
+		checkNames[t.StructName] = schemaprep.ColumnCheckNames(t, fields, constraints, dialect)
 	}
 
 	dbColumns := make(map[tableMemberKey]string, 16)
@@ -634,9 +636,10 @@ func resolveTableFields(desired *schemamodel.Database) []resolvedField {
 		return nil
 	}
 
+	fieldsFor := generatedschema.TableFields(desired)
 	var resolved []resolvedField
 	for _, table := range desired.Tables {
-		for _, f := range generatedschema.FieldsForTable(desired, table) {
+		for _, f := range fieldsFor(table) {
 			resolved = append(resolved, resolvedField{Field: f, tableName: table.Name, qualifiedTableName: table.QualifiedName()})
 		}
 	}

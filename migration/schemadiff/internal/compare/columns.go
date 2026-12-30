@@ -48,7 +48,6 @@ import (
 	"ptah.run/internal/sqlservertype"
 	"ptah.run/internal/storedtype"
 	"ptah.run/internal/typechange"
-	"ptah.run/migration/internal/generatedschema"
 )
 
 // TableColumns performs detailed column-level comparison within a specific table.
@@ -150,6 +149,7 @@ func TableColumnsWithSemantics(
 	semantics identifier.Semantics,
 ) difftypes.TableDiff {
 	tableDiff, _ := tableColumnsWithSemantics(
+		schemacapture.DeclareTable(desired, genTable, semantics),
 		genTable,
 		dbTable,
 		desired,
@@ -166,6 +166,7 @@ func TableColumnsWithSemantics(
 // table's changes with the number of columns it paired: the columns both sides
 // hold, whether or not they differ.
 func tableColumnsWithSemantics(
+	declaration schemacapture.TableDeclaration,
 	genTable schemamodel.Table,
 	dbTable catalog.Table,
 	desired *schemamodel.Database,
@@ -179,17 +180,17 @@ func tableColumnsWithSemantics(
 		TableName: genTable.QualifiedName(),
 		// Everything the declaration says about this table, for the rebuild a
 		// dialect reaches for when ALTER TABLE cannot express the change.
-		Desired: schemacapture.DeclareTable(desired, genTable, semantics),
+		Desired: declaration,
 	}
 
 	// Create maps for quick lookup
-	genFields := generatedschema.FieldsForTable(desired, genTable)
+	genFields := declaration.Fields
 	prepared := spellings.Prepared[tableMapIdentity(genTable.Schema, genTable.Name, dialect, semantics)]
 	preparedKeys := make(map[string]bool, len(prepared.Desired.Fields))
 	for _, field := range prepared.Desired.Fields {
 		preparedKeys[semantics.ColumnIdentityKey(field.Name)] = field.Primary
 	}
-	genColumns, dbColumns := tableColumnMaps(desired, genTable, dbTable, semantics)
+	genColumns, dbColumns := tableColumnMaps(genFields, dbTable, semantics)
 	keyColumns := sqlitekey.KeyColumns(genTable, genFields)
 
 	types := desiredTypesOf(desired, semantics)

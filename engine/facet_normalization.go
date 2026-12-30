@@ -146,15 +146,15 @@ func (r *Runtime) snapshotFacetNormalization(ctx context.Context, request schema
 	}
 	request.Owners = slices.Clone(request.Owners)
 	request.Identifiers = request.Identifiers.Clone()
-	seen := make(map[objectidentity.Key]bool)
+	owners := make(map[objectidentity.Key]schemaext.ParentState, len(request.Owners))
 	for _, owner := range request.Owners {
 		ref := owner.Subject
-		if ref.Kind == "" || ref.Name.Source == "" || ref.Name.Normalized == "" || (!owner.Desired && !owner.Current) || seen[ref.Key()] {
+		if _, duplicate := owners[ref.Key()]; ref.Kind == "" || ref.Name.Source == "" || ref.Name.Normalized == "" || (!owner.Desired && !owner.Current) || duplicate {
 			return schemaext.FacetNormalizationRequest{}, fmt.Errorf("%w: invalid or duplicate normalization parent %s", schemaext.ErrInvalidValue, ref)
 		}
-		seen[ref.Key()] = true
+		owners[ref.Key()] = owner
 	}
-	if err := facetInputSubjects(schemaext.FacetComparisonRequest{Desired: request.Desired, Current: request.Current, Owners: request.Owners}); err != nil {
+	if err := facetInputSubjects(schemaext.FacetComparisonRequest{Desired: request.Desired, Current: request.Current}, owners); err != nil {
 		return schemaext.FacetNormalizationRequest{}, err
 	}
 	return request, nil
