@@ -1230,7 +1230,7 @@ func lintVersions(
 		if err != nil {
 			return lintVersionSelection{}, err
 		}
-		selection, err := gitChangedMigrationSelection(ctx, opts.Dir, git.base, git.dir, dirFormat, repeatables, opts.Atlas == nil || opts.Atlas.Only == nil)
+		selection, err := opts.gitChangedMigrationSelection(ctx, git.base, git.dir, dirFormat, repeatables)
 		selection.restricted = true
 		return selection, err
 	}
@@ -1421,14 +1421,11 @@ func gitDirConfigured(
 	return configGitDir.Present && configGitDir.Value != ""
 }
 
-func gitChangedMigrationSelection(
+func (opts Options) gitChangedMigrationSelection(
 	ctx context.Context,
-	migrationsDir,
-	gitBase,
-	gitDir string,
+	gitBase, gitDir string,
 	dirFormat migrationfile.DirFormat,
 	repeatables map[string]struct{},
-	withHistory bool,
 ) (lintVersionSelection, error) {
 	repoRoot, err := gitOutput(ctx, gitDir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -1446,7 +1443,7 @@ func gitChangedMigrationSelection(
 	// C:/Users/runneradmin/... -- which is what windows-latest reported.
 	// ResolveWithinRoot with no root is the house Abs+Clean+EvalSymlinks, and
 	// on Windows its EvalSymlinks also expands the short name.
-	migrationsAbs, err := pathguard.ResolveWithinRoot(migrationsDir, "")
+	migrationsAbs, err := pathguard.ResolveWithinRoot(opts.Dir, "")
 	if err != nil {
 		return lintVersionSelection{}, fmt.Errorf("resolve migrations directory: %w", err)
 	}
@@ -1461,7 +1458,8 @@ func gitChangedMigrationSelection(
 	if strings.HasPrefix(relDir, ".."+string(filepath.Separator)) || relDir == ".." || filepath.IsAbs(relDir) {
 		return lintVersionSelection{}, fmt.Errorf("migrations directory %s is outside git repository %s", migrationsAbs, repoRootPath)
 	}
-	if withHistory {
+	// Strict compatibility selects changed paths without checking history.
+	if opts.Atlas == nil || opts.Atlas.Only == nil {
 		return gitHistorySelection(ctx, repoRootPath, gitBase, filepath.ToSlash(relDir), dirFormat, repeatables)
 	}
 	changed, err := gitOutput(ctx, repoRootPath,
