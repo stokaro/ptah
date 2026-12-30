@@ -1229,14 +1229,31 @@ v0.47.1 ptah.run/feature/pgtype
 
 # v0.47.2 is tagged on the commit before stokaro/ptah#9536, so it carries none
 # of the five changes approved above for v0.47.1: tsast, tsdiff, config,
-# difftypes and pgtype. They are the same breaks against the newer baseline.
+# difftypes and pgtype. The difftypes entry below also covers constraint lists.
 v0.47.2 ptah.run/dialect/timescaledb/tsast 07eb1626df177e9f7bbdbb03312000d52fc935de768cb9f94471a32b76e74ed2
 v0.47.2 ptah.run/dialect/timescaledb/tsdiff 07eb1626df177e9f7bbdbb03312000d52fc935de768cb9f94471a32b76e74ed2
 v0.47.2 ptah.run/config 94ef798ea3a37a3ae3d3a985f97a2c1e3960ff0a2d55883977a8dc079f4500a2
-v0.47.2 ptah.run/core/difftypes 2a913b82ed7c5839c2cfb8e04db0de933c5e6a8cb51511e7f05748b9f9b16029
 v0.47.2 ptah.run/feature/pgtype b9bdb963a67714c92d7bf16f65397578fce8d04274d50bb7589332bb5c4b7424
 
 # ObservedContinuousAggregate names the aggregates an aggregate reads, in a list,
 # so a value of it no longer compares with ==. Equal compares two of them. Ptah is
 # pre-v1; no compatibility is owed.
 v0.47.2 ptah.run/dialect/timescaledb/tsschema 9de63ec7d30a4179c5b845a4c3f472c4e5cc0c77bfc170b7a9d3343db349222f
+
+# The report includes EnumColumnUsage and EnumDiff.Usages as above.
+# SchemaDiff carries complete constraint changes. The duplicate TableDiff
+# name lists always produced null JSON fields for real comparisons. Remove
+# both lists and their drift categories (stokaro/ptah#9399).
+v0.47.2 ptah.run/core/difftypes 8c65694827e34fb78d256c72ae8e1dd51ffc31047c04748a96326718ac6568e4
+
+# Preparation.Enums selects the form for both rendering and comparison.
+# Remove InlineEnum.Type, Check and the constants that described those
+# fields. A dialect that cleans revision tables must provide RevisionProbe.
+# No engine implements RevisionTablesEverywhere (stokaro/ptah#9410 and
+# stokaro/ptah#9393).
+v0.47.2 ptah.run/core/platform/descriptor 49791957c4b7994cd5efe42a2b694b4d7c209b3bed7be504dd9eb25bf926805a
+
+# Callers can still call or pass Registry. Making it a function prevents
+# one caller from replacing the MySQL renderer for the process
+# (stokaro/ptah#9404). These breaks are intentional before v1.
+v0.47.2 ptah.run/dialect/mysql/mysqlrender 10713e0edcf909bdfcf24bc5d117446645dafe52452eedbac286a4721269a601
