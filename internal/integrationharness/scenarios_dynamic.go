@@ -594,15 +594,6 @@ func containsCreateTableStatement(stmt, dialect, tableName string) bool {
 	return false
 }
 
-func containsSubstring(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}
-
 // ============================================================================
 // ROLLBACK/DOWNGRADE SCENARIOS
 // ============================================================================
@@ -2396,58 +2387,6 @@ func skipNonPostgreSQLForRoles(conn *dbschema.DatabaseConnection, recorder *Step
 		return nil
 	})
 	return true, err
-}
-
-// verifyBasicRolesSchema verifies the basic roles schema contains expected roles
-func verifyBasicRolesSchema(schema *schemamodel.Database) error {
-	// Should have 3 roles
-	if len(schema.Roles) != 3 {
-		return fmt.Errorf("expected 3 roles, got %d", len(schema.Roles))
-	}
-
-	// Verify role names
-	roleNames := make(map[string]bool)
-	for _, role := range schema.Roles {
-		roleNames[role.Name] = true
-	}
-	if !roleNames["app_user"] {
-		return fmt.Errorf("expected app_user role")
-	}
-	if !roleNames["admin_user"] {
-		return fmt.Errorf("expected admin_user role")
-	}
-	if !roleNames["readonly_user"] {
-		return fmt.Errorf("expected readonly_user role")
-	}
-
-	// Verify role attributes
-	for _, role := range schema.Roles {
-		switch role.Name {
-		case "app_user":
-			if !role.Login {
-				return fmt.Errorf("app_user should have login capability")
-			}
-			if role.Superuser {
-				return fmt.Errorf("app_user should not be superuser")
-			}
-		case "admin_user":
-			if !role.Login {
-				return fmt.Errorf("admin_user should have login capability")
-			}
-			if !role.Superuser {
-				return fmt.Errorf("admin_user should be superuser")
-			}
-		case "readonly_user":
-			if !role.Login {
-				return fmt.Errorf("readonly_user should have login capability")
-			}
-			if role.Superuser {
-				return fmt.Errorf("readonly_user should not be superuser")
-			}
-		}
-	}
-
-	return nil
 }
 
 func testDynamicRolesBasic(ctx context.Context, conn *dbschema.DatabaseConnection, fixtures fs.FS, recorder *StepRecorder) error {

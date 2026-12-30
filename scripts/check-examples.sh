@@ -15,11 +15,29 @@ run_go() {
 cd "$repo_dir"
 
 run_go run ./examples/annotation_parser ./examples/annotation_parser/models/example_entities.go >"$work_dir/annotation.txt"
-if run_go run ./examples/annotation_parser "$work_dir/missing/models.go" >"$work_dir/status.txt" 2>"$work_dir/error.txt"; then
-    echo 'check-examples: annotation_parser accepted a missing directory' >&2
-    exit 1
-fi
-grep -qF 'parse directory' "$work_dir/error.txt"
+expect_parser_error() {
+    diagnostic=$1
+    shift
+    if run_go run ./examples/annotation_parser "$@" >"$work_dir/status.txt" 2>"$work_dir/error.txt"; then
+        echo "check-examples: annotation_parser accepted invalid input for $diagnostic" >&2
+        exit 1
+    fi
+    grep -qF "$diagnostic" "$work_dir/error.txt"
+}
+expect_parser_error 'Usage:'
+expect_parser_error 'parse directory' "$work_dir/missing/models.go"
+# PostgreSQL accepts this column. MySQL requires a key on AUTO_INCREMENT.
+mkdir "$work_dir/keyless"
+cat >"$work_dir/keyless/models.go" <<'GO'
+package models
+
+//ptah:schema:table name="entries"
+type Entry struct {
+    //ptah:schema:field name="id" type="SERIAL"
+    ID int
+}
+GO
+expect_parser_error 'generate mysql DDL' "$work_dir/keyless/models.go"
 for expected in 'Found 4 tables' '=== POSTGRES ===' 'CREATE TABLE "users"' '=== MYSQL ===' '=== MARIADB ==='; do
 	grep -qF "$expected" "$work_dir/annotation.txt" || {
 		echo "check-examples: annotation_parser did not print $expected" >&2
