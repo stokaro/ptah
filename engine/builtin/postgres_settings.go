@@ -23,7 +23,9 @@ func registerPostgresSettings(p *engine.Provider) {
 		p.Reversals = append(p.Reversals, engine.Reversal{Target: target, Kinds: changes, Service: service})
 		p.OffTarget = append(p.OffTarget, engine.OffTargetPolicy{Kinds: kinds, Action: schemaext.OffTargetRefuse, Label: "PostgreSQL table " + class})
 		for _, rep := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
-			p.Reporting = append(p.Reporting, engine.Reporting{Representation: rep, Definitions: []schemaext.ReportDefinition{{Kind: kind, DisplayName: class, Metrics: []schemaext.MetricDefinition{{Name: class, Help: "PostgreSQL table " + class}}}}, Service: service})
+			p.Reporting = append(p.Reporting, engine.Reporting{Representation: rep,
+				Definitions: []schemaext.ReportDefinition{{Kind: kind, DisplayName: class,
+					Metrics: []schemaext.MetricDefinition{{Name: class, Help: "PostgreSQL table " + class}}}}, Service: service})
 		}
 	}
 }

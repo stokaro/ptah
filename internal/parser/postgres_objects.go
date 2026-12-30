@@ -3,7 +3,6 @@ package parser
 import (
 	"errors"
 	"fmt"
-	"ptah.run/internal/pgroleaccess"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlgrants"
+	"ptah.run/internal/pgroleaccess"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/viewcolumns"
 )

@@ -71,11 +71,11 @@ func (d *Definition) Equal(other schemaext.Value) bool {
 	if !ok || d == nil || o == nil {
 		return ok && d == nil && o == nil
 	}
-	a, b := *d, *o
-	a.Options, b.Options = nil, nil
-	a.Tags, b.Tags = nil, nil
-	a.Columns, b.Columns = nil, nil
-	return a.Class == b.Class && a.Schema == b.Schema && a.Name == b.Name && a.Server == b.Server && a.Wrapper == b.Wrapper && a.Event == b.Event && a.Function == b.Function && a.Mode == b.Mode && a.Target == b.Target && a.Method == b.Method && a.Secret == b.Secret && slices.Equal(d.Columns, o.Columns) && slices.Equal(d.Options, o.Options) && slices.Equal(d.Tags, o.Tags)
+	return d.Class == o.Class && d.Schema == o.Schema && d.Name == o.Name &&
+		d.Server == o.Server && d.Wrapper == o.Wrapper && d.Event == o.Event &&
+		d.Function == o.Function && d.Mode == o.Mode && d.Target == o.Target &&
+		d.Method == o.Method && d.Secret == o.Secret && slices.Equal(d.Columns, o.Columns) &&
+		slices.Equal(d.Options, o.Options) && slices.Equal(d.Tags, o.Tags)
 }
 
 func (d *Definition) Ref() objectidentity.ID {
@@ -226,7 +226,9 @@ const modelSchema = `{"type":"object","required":["class","name"],"additionalPro
 }}`
 
 func shape(data json.RawMessage) error {
-	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "PostgreSQL database object", Allowed: []string{"class", "name", "schema", "server", "wrapper", "event", "tags", "function", "mode", "method", "target", "secret", "options", "columns"}, Required: []string{"class", "name"}})
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "PostgreSQL database object",
+		Allowed:  []string{"class", "name", "schema", "server", "wrapper", "event", "tags", "function", "mode", "method", "target", "secret", "options", "columns"},
+		Required: []string{"class", "name"}})
 	if err != nil {
 		return err
 	}
@@ -268,14 +270,19 @@ func nestedShape(operation bool) func(json.RawMessage) error {
 func models() []schemaext.Codec {
 	var codecs []schemaext.Codec
 	for _, rep := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
-		codecs = append(codecs, schemaext.ModelCodec[*Definition]{Prototype: &Definition{}, Representation: rep, Version: 1, Definition: json.RawMessage(modelSchema), Shape: shape, Validate: (*Definition).Validate, Clone: (*Definition).Copy}.Codec())
+		codecs = append(codecs, schemaext.ModelCodec[*Definition]{Prototype: &Definition{}, Representation: rep, Version: 1,
+			Definition: json.RawMessage(modelSchema), Shape: shape, Validate: (*Definition).Validate, Clone: (*Definition).Copy}.Codec())
 	}
 	return codecs
 }
 func Codecs() []schemaext.Codec {
 	return append(models(),
-		schemaext.ModelCodec[*Change]{Prototype: &Change{}, Representation: schemaext.Change, Version: 1, Definition: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"before":` + modelSchema + `,"after":` + modelSchema + `}}`), Shape: nestedShape(false), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
-		schemaext.ModelCodec[*Operation]{Prototype: &Operation{}, Representation: schemaext.Operation, Version: 1, Definition: json.RawMessage(`{"type":"object","required":["object","drop"],"additionalProperties":false,"properties":{"object":` + modelSchema + `,"drop":{"type":"boolean"}}}`), Shape: nestedShape(true), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
+		schemaext.ModelCodec[*Change]{Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
+			Definition: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"before":` + modelSchema + `,"after":` + modelSchema + `}}`),
+			Shape:      nestedShape(false), Validate: (*Change).Validate, Clone: (*Change).Copy}.Codec(),
+		schemaext.ModelCodec[*Operation]{Prototype: &Operation{}, Representation: schemaext.Operation, Version: 1,
+			Definition: json.RawMessage(`{"type":"object","required":["object","drop"],"additionalProperties":false,"properties":{"object":` + modelSchema + `,"drop":{"type":"boolean"}}}`),
+			Shape:      nestedShape(true), Validate: (*Operation).Validate, Clone: (*Operation).Copy}.Codec())
 }
 
 var owned = schemaext.OwnedCoverageSource(Owner, models)

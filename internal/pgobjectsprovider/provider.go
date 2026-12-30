@@ -31,7 +31,9 @@ func Provider() engine.Provider {
 		Reversals:    []engine.Reversal{{Target: target, Kinds: changes, Service: service}},
 	}
 	for _, rep := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
-		p.Reporting = append(p.Reporting, engine.Reporting{Representation: rep, Definitions: []schemaext.ReportDefinition{{Kind: pgobjects.Kind, DisplayName: "database objects", Metrics: []schemaext.MetricDefinition{{Name: "database_objects", Help: "PostgreSQL database objects"}}}}, Service: service})
+		p.Reporting = append(p.Reporting, engine.Reporting{Representation: rep,
+			Definitions: []schemaext.ReportDefinition{{Kind: pgobjects.Kind, DisplayName: "database objects",
+				Metrics: []schemaext.MetricDefinition{{Name: "database_objects", Help: "PostgreSQL database objects"}}}}, Service: service})
 	}
 	return p
 }

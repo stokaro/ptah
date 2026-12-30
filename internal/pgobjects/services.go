@@ -208,7 +208,9 @@ func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, declara
 			phase = featureplan.PhaseType
 		}
 		id := plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("database/%06d/%s", i, action)}
-		step := plangraph.Step[featureplan.Operation]{ID: id, Payload: featureplan.Operation{Role: ast.StatementExtension, Phase: phase, Payload: op}, Transaction: plangraph.TransactionAllowed, Impact: op.Effect(), Effects: []plangraph.Effect{{Subject: subject, Action: action}}}
+		step := plangraph.Step[featureplan.Operation]{ID: id,
+			Payload:     featureplan.Operation{Role: ast.StatementExtension, Phase: phase, Payload: op},
+			Transaction: plangraph.TransactionAllowed, Impact: op.Effect(), Effects: []plangraph.Effect{{Subject: subject, Action: action}}}
 		if len(result.Steps) != 0 {
 			plan.Dependencies = append(plan.Dependencies, plangraph.Dependency{Before: result.Steps[0], After: id})
 		}
