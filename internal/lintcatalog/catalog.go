@@ -393,8 +393,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote:    "the migration directory's files",
 	},
 	"rollout/rename": {
-		Summary: "a table or column rename retires a name deployed code still refers to. The rule tracks changes to these names only. " +
-			"It skips `ALTER TABLE ... SET SCHEMA` because the table keeps its name, and `ALTER VIEW ... RENAME` and `ALTER SCHEMA ... RENAME` because they rename other objects",
+		Summary:    "renaming a table or column can break deployed code that uses the old name. The rule skips schema moves and renames of views or schemas",
 		NativeOnly: true,
 		YDB:        YDBApplies,
 		YDBNote:    "`ALTER TABLE ... RENAME TO`",

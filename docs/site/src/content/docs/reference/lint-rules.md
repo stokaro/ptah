@@ -692,7 +692,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `naming/table-name` | a table this migration creates or renames to violates the configured naming convention | both | `NM102` |
 | `rollout/drop-column` | dropping a column retires a name deployed clients still select and insert, whether or not the column held rows | native only | `BC104` |
 | `rollout/drop-table` | dropping a table retires a name deployed clients still query, which is a rollout break a backup does not mitigate | native only | `BC103` |
-| `rollout/rename` | a table or column rename retires a name deployed code still refers to. The rule tracks changes to these names only. It skips `ALTER TABLE ... SET SCHEMA` because the table keeps its name, and `ALTER VIEW ... RENAME` and `ALTER SCHEMA ... RENAME` because they rename other objects | native only | `BC101` |
+| `rollout/rename` | renaming a table or column can break deployed code that uses the old name. The rule skips schema moves and renames of views or schemas | native only | `BC101` |
 | `security/disable-row-level-security` | DISABLE ROW LEVEL SECURITY removes an access-control protection | both | — |
 | `security/dynamic-sql-from-value` | a routine builds and runs a statement from a value it does not quote | both | `SA101` |
 | `security/no-force-row-level-security` | NO FORCE ROW LEVEL SECURITY exempts the table owner from every policy on the table | both | — |
