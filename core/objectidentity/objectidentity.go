@@ -54,6 +54,7 @@ import (
 	"unique"
 
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/tableref"
 )
 
@@ -681,50 +682,47 @@ func (b Builder) CheckConstraintParts(schema, table, constraint, expression stri
 	return id
 }
 
-// FoldCheckExpression reduces a condition to the form two sources can be
-// compared on: case-insensitive, with whitespace collapsed, the parentheses a
-// server adds around the whole expression removed, and the keyword a definition
-// carries dropped.
-//
-// It folds for COMPARISON only. What a renderer writes is the source text, for
-// the reason the type folds separately from what it emits: writing the folded
-// form into DDL would put Ptah's normalization into the author's schema.
-//
-// Exported because the identity is not the only place one condition arrives in
-// two spellings. A comparator holding `b > 0` against a catalog's `(b > 0)`
-// reports a change nobody asked for, and a SECOND fold written there would be
-// free to disagree with this one -- which is a pair that matches as one object
-// and then rebuilds itself on every run.
+// FoldCheckExpression returns a dialect-neutral identity for a CHECK
+// condition. It preserves quoted tokens, folds unquoted words, collapses
+// whitespace, and strips CHECK and enclosing parentheses. Schema comparison
+// uses the target's quoting, escape and cast rules instead.
 func FoldCheckExpression(expression string) string {
-	trimmed := strings.TrimSpace(expression)
-	// A reader taking the DEFINITION rather than the clause returns the keyword
-	// with it -- `CHECK ((b > 0))` -- and the word has to go before the outer
-	// pair is the outer pair.
-	if strings.HasPrefix(strings.ToUpper(trimmed), checkKeyword) {
-		trimmed = strings.TrimSpace(trimmed[len(checkKeyword):])
-	}
-	for strings.HasPrefix(trimmed, "(") && strings.HasSuffix(trimmed, ")") {
-		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-		if !balancedParentheses(inner) {
-			break
+	scan := lexer.NewLexer(expression)
+	var tokens []lexer.Token
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if token.Type != lexer.TokenWhitespace {
+			tokens = append(tokens, token)
 		}
-		trimmed = inner
 	}
-	return strings.ToLower(strings.Join(strings.Fields(trimmed), " "))
+	if len(tokens) > 0 && tokens[0].MatchIdentifierValue("CHECK") {
+		tokens = tokens[1:]
+	}
+	for len(tokens) >= 2 && tokens[0].Value == "(" && tokens[len(tokens)-1].Value == ")" && balancedParentheses(tokens[1:len(tokens)-1]) {
+		tokens = tokens[1 : len(tokens)-1]
+	}
+	var folded strings.Builder
+	for i, token := range tokens {
+		if i > 0 && token.Start > tokens[i-1].End {
+			folded.WriteByte(' ')
+		}
+		if token.Type == lexer.TokenIdentifier {
+			folded.WriteString(strings.ToLower(token.Value))
+		} else {
+			folded.WriteString(token.Value)
+		}
+	}
+	return folded.String()
 }
-
-// checkKeyword is the word a definition carries and a clause does not.
-const checkKeyword = "CHECK"
 
 // balancedParentheses reports whether every parenthesis in the value closes,
 // so `(a > 0) and (b > 0)` is not mistaken for a wrapped expression.
-func balancedParentheses(value string) bool {
+func balancedParentheses(tokens []lexer.Token) bool {
 	depth := 0
-	for _, r := range value {
-		switch r {
-		case '(':
+	for _, token := range tokens {
+		switch token.Value {
+		case "(":
 			depth++
-		case ')':
+		case ")":
 			depth--
 			if depth < 0 {
 				return false

@@ -287,7 +287,10 @@ for each entry; embedders can choose their own reporting policy.
 
 `core/objectidentity` provides the structured identity and reference rules used
 by comparison and planning. Source spelling stays separate from normalized
-identity. Custom feature kinds use the same contract as common objects. A
+identity. '''+chr(96)+'CheckConstraintParts'+chr(96)+''' preserves quoted text in a dialect-neutral
+CHECK identity. Schema comparison applies the target's rules for quoting,
+escapes, and casts to the condition. Custom feature kinds use the same
+contract as common objects. A
 component the target's default filled in is marked `Defaulted`, and its
 `Source` holds that default; `Part.Authored` returns what the source wrote,
 the empty string for a defaulted component, for a consumer that resolves an
@@ -1042,10 +1045,11 @@ to run, `PlacementEarly` steps come first, so an owner keeps a step ahead of the
 host's statements without depending on one of them.
 
 `LifecycleDependencies` orders effects of different contributions on one
-subject the only way a lifecycle allows: a drop before another contribution's
-creation, a creation before a read, a read before a drop, and an alteration
-before a read unless the reader is early. A host passes every contribution
-before rewrites merge them; a pair the contributions already order is left to
+subject. A drop precedes a replacement creation. An early reader runs before
+the drop, and other readers run after the creation. The same choice applies
+to a single alteration. For a creation alone, readers run after it. For a drop
+alone, readers run first. A host passes every contribution before rewrites
+merge them. A pair the contributions already order is left to
 `Schedule`.
 
 `ScheduleRewritten` lets a target owner replace explicitly named host steps with
