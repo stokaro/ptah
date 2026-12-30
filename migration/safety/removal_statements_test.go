@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
@@ -381,6 +382,31 @@ type changeRow struct {
 // removalRows are the removals a comparison of two documents produces and a
 // planner plans, on an engine that has each.
 var removalRows = []changeRow{
+	{dialect: "sqlserver", category: "defined_types_removed", both: withEmailType, current: func(d *schemamodel.Database) {
+		d.DefinedTypes = append(d.DefinedTypes, schemaext.SQLServerType{Schema: "dbo", Name: "postal_code", Base: "nvarchar(10)"})
+	}},
+	{dialect: "clickhouse", category: "dictionaries_removed", both: withDictionary, current: func(d *schemamodel.Database) {
+		other := d.Dictionaries[0]
+		other.Name = "old_labels"
+		d.Dictionaries = append(d.Dictionaries, other)
+	}},
+	{dialect: "sqlserver", category: "fulltext_catalogs_removed", both: func(d *schemamodel.Database) {
+		d.FullTextCatalogs = []schemaext.FullTextCatalog{{Name: "search"}}
+	}, current: func(d *schemamodel.Database) {
+		d.FullTextCatalogs = append(d.FullTextCatalogs, schemaext.FullTextCatalog{Name: "old_search"})
+	}},
+	{dialect: "sqlserver", category: "fulltext_indexes_removed", both: func(d *schemamodel.Database) {
+		d.Tables = append(d.Tables, schemamodel.Table{Name: "docs", StructName: "Doc"})
+		d.Fields = append(d.Fields, schemamodel.Field{StructName: "Doc", Name: "title", Type: "VARCHAR(255)"})
+		d.FullTextIndexes = []schemaext.FullTextIndex{{Table: "docs", Key: "pk_docs", Columns: []string{"title"}}}
+	}, current: func(d *schemamodel.Database) {
+		d.FullTextIndexes = append(d.FullTextIndexes, schemaext.FullTextIndex{Table: "users", Key: "pk_users", Columns: []string{"email"}})
+	}},
+	{dialect: "clickhouse", category: "projections_removed", both: func(d *schemamodel.Database) {
+		d.Tables[0].ProjectionsStated = true
+	}, current: func(d *schemamodel.Database) {
+		d.Tables[0].Projections = []schemaext.TableProjection{{Name: "by_id", Definition: "(SELECT id ORDER BY id)"}}
+	}},
 	{dialect: "postgres", category: "tables_removed", current: func(d *schemamodel.Database) {
 		d.Tables = append(d.Tables, schemamodel.Table{StructName: "Audit", Name: "audit"})
 		d.Fields = append(d.Fields, schemamodel.Field{StructName: "Audit", Name: "id", Type: "INTEGER", Primary: true})
@@ -431,6 +457,12 @@ var removalRows = []changeRow{
 // create of the same object where it does not. Neither loses anything, so the
 // plan check rates the drop as the drift report rates the change.
 var modificationRows = []changeRow{
+	{dialect: "sqlserver", category: "defined_types_modified", both: withEmailType, current: func(d *schemamodel.Database) {
+		d.DefinedTypes[0].Base = "nvarchar(100)"
+	}},
+	{dialect: "clickhouse", category: "dictionaries_modified", both: withDictionary, current: func(d *schemamodel.Database) {
+		d.Dictionaries[0].Lifetime = "400"
+	}},
 	{dialect: "mysql", category: "triggers_modified",
 		both:    withTrigger("SET NEW.email = LOWER(NEW.email);"),
 		current: func(d *schemamodel.Database) { d.Triggers[0].Body = "SET NEW.email = NEW.email;" }},
@@ -620,6 +652,16 @@ func removalBase() *schemamodel.Database {
 
 // withIdentityOnID gives the table's key column, which removalBase lists first, an identity.
 func withIdentityOnID(d *schemamodel.Database) { d.Fields[0].IdentityGeneration = "ALWAYS" }
+
+func withDictionary(d *schemamodel.Database) {
+	d.Dictionaries = []schemaext.Dictionary{{
+		Name: "labels", Attributes: "id UInt64, email String", Key: "id",
+		Source: "CLICKHOUSE(TABLE 'users')", Layout: "HASHED()", Lifetime: "300",
+	}}
+}
+func withEmailType(d *schemamodel.Database) {
+	d.DefinedTypes = []schemaext.SQLServerType{{Schema: "dbo", Name: "email", Base: "nvarchar(320)"}}
+}
 
 func withView(d *schemamodel.Database) { withViewBody("SELECT email FROM users")(d) }
 

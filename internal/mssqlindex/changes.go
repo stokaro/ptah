@@ -39,9 +39,6 @@ func resolveIndex(i schemaext.FullTextIndex, db *schemamodel.Database) (schemaex
 	}
 	return i, nil
 }
-func noChanges(c *difftypes.FullTextChanges) bool {
-	return c == nil || len(c.CatalogsAdded)+len(c.CatalogsRemoved)+len(c.IndexesAdded)+len(c.IndexesRemoved) == 0
-}
 
 // Changes compares the database catalogs and one index per table.
 // A missing catalog in the declaration means the server default.
@@ -53,12 +50,26 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 		return nil, fmt.Errorf("CREATE FULLTEXT is unsupported for %s", dialect)
 	}
 	c := &difftypes.FullTextChanges{}
+	catalogs, err := compareCatalogs(c, desired.FullTextCatalogs, current.FullTextCatalogs)
+	if err != nil {
+		return nil, err
+	}
+	if err := compareFullTextIndexes(c, desired, current.FullTextIndexes, catalogs); err != nil {
+		return nil, err
+	}
+	if !c.HasChanges() {
+		return nil, nil
+	}
+	return c, nil
+}
+
+func compareCatalogs(c *difftypes.FullTextChanges, desired, current []schemaext.FullTextCatalog) (map[string]schemaext.FullTextCatalog, error) {
 	catalogs := map[string]schemaext.FullTextCatalog{}
 	seen := map[string]bool{}
-	for _, catalog := range current.FullTextCatalogs {
+	for _, catalog := range current {
 		catalogs[catalog.Name] = catalog
 	}
-	for _, catalog := range desired.FullTextCatalogs {
+	for _, catalog := range desired {
 		if seen[catalog.Name] || catalog.Name == "" {
 			return nil, fmt.Errorf("invalid or duplicate FULLTEXT CATALOG %q", catalog.Name)
 		}
@@ -69,43 +80,53 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 			return nil, fmt.Errorf("changing the default FULLTEXT CATALOG %q requires an explicit migration", catalog.Name)
 		}
 	}
-	for _, catalog := range current.FullTextCatalogs {
-		if len(desired.FullTextCatalogs) > 0 && !seen[catalog.Name] {
+	for _, catalog := range current {
+		if len(desired) > 0 && !seen[catalog.Name] {
 			c.CatalogsRemoved = append(c.CatalogsRemoved, catalog)
 		}
 	}
+	return catalogs, nil
+}
+
+func compareFullTextIndexes(
+	c *difftypes.FullTextChanges, desired *schemamodel.Database,
+	current []schemaext.FullTextIndex, catalogs map[string]schemaext.FullTextCatalog,
+) error {
 	held := map[string]schemaext.FullTextIndex{}
-	seen = map[string]bool{}
-	for _, i := range current.FullTextIndexes {
+	seen := map[string]bool{}
+	for _, i := range current {
 		held[tableKey(i.Schema, i.Table)] = i
 	}
 	for _, definition := range desired.FullTextIndexes {
 		i, err := resolveIndex(definition, desired)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		name := tableKey(i.Schema, i.Table)
 		if seen[name] {
-			return nil, fmt.Errorf("duplicate FULLTEXT INDEX on %s", name)
+			return fmt.Errorf("duplicate FULLTEXT INDEX on %s", name)
 		}
 		seen[name] = true
 		if before, ok := held[name]; ok {
-			if (before.Key == i.Key || before.Primary && i.Primary) && (i.Catalog == before.Catalog || i.Catalog == "" && catalogs[before.Catalog].Default) && slices.Equal(before.Columns, i.Columns) {
+			if sameFullTextIndex(before, i, catalogs[before.Catalog].Default) {
 				continue
 			}
 			c.IndexesRemoved = append(c.IndexesRemoved, before)
 		}
 		c.IndexesAdded = append(c.IndexesAdded, i)
 	}
-	for _, i := range current.FullTextIndexes {
-		if desired.FullTextIndexes != nil && !seen[tableKey(i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(i.Schema) {
+	for _, i := range current {
+		if len(desired.FullTextIndexes) > 0 && !seen[tableKey(i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(i.Schema) {
 			c.IndexesRemoved = append(c.IndexesRemoved, i)
 		}
 	}
-	if noChanges(c) {
-		return nil, nil
-	}
-	return c, nil
+	return nil
+}
+
+func sameFullTextIndex(before, desired schemaext.FullTextIndex, defaultCatalog bool) bool {
+	sameKey := before.Key == desired.Key || before.Primary && desired.Primary
+	sameCatalog := desired.Catalog == before.Catalog || desired.Catalog == "" && defaultCatalog
+	return sameKey && sameCatalog && slices.Equal(before.Columns, desired.Columns)
 }
 
 // Before drops dependent indexes before key changes and creates catalogs.

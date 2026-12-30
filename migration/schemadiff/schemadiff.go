@@ -1237,5 +1237,30 @@ func compareEngineObjects(diff *difftypes.SchemaDiff, desired *schemamodel.Datab
 		}
 	}
 
+	countEngineMatches(diff, desired)
 	return nil
+}
+
+// Each declared object that the planner does not add already has a counterpart.
+// Full-text index replacements appear in both lists, so a rebuild counts once
+// on each side without a separate match.
+func countEngineMatches(diff *difftypes.SchemaDiff, desired *schemamodel.Database) {
+	diff.Matched.FullTextIndexes = len(desired.FullTextIndexes)
+	diff.Matched.FullTextCatalogs = len(desired.FullTextCatalogs)
+	if full := diff.FullText; full != nil {
+		diff.Matched.FullTextIndexes -= len(full.IndexesAdded)
+		diff.Matched.FullTextCatalogs -= len(full.CatalogsAdded)
+	}
+	diff.Matched.DefinedTypes = len(desired.DefinedTypes)
+	for _, change := range diff.DefinedTypes {
+		if change.Before.Name == "" {
+			diff.Matched.DefinedTypes--
+		}
+	}
+	diff.Matched.Dictionaries = len(desired.Dictionaries)
+	for _, change := range diff.Dictionaries {
+		if change.Before.Name == "" {
+			diff.Matched.Dictionaries--
+		}
+	}
 }

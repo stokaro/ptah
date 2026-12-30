@@ -118,6 +118,45 @@ type objectKind struct {
 //     its objects itself, so it counts them too, and [Inventory] reports the
 //     kinds it counted under the change kind the categories carry.
 var objectKinds = []objectKind{
+	{
+		stem:          "defined_types",
+		matched:       func(d *difftypes.SchemaDiff) int { return d.Matched.DefinedTypes },
+		added:         countTypes(addedDefinition),
+		removed:       countTypes(removedDefinition),
+		addedSeverity: Safe, removedSeverity: Destructive,
+	},
+	{
+		stem:          "dictionaries",
+		matched:       func(d *difftypes.SchemaDiff) int { return d.Matched.Dictionaries },
+		added:         countDictionaries(addedDefinition),
+		removed:       countDictionaries(removedDefinition),
+		addedSeverity: Safe, removedSeverity: Destructive,
+	},
+	{
+		stem:          "fulltext_catalogs",
+		matched:       func(d *difftypes.SchemaDiff) int { return d.Matched.FullTextCatalogs },
+		added:         countFullText(func(f *difftypes.FullTextChanges) int { return len(f.CatalogsAdded) }),
+		removed:       countFullText(func(f *difftypes.FullTextChanges) int { return len(f.CatalogsRemoved) }),
+		addedSeverity: Safe, removedSeverity: Destructive,
+	},
+	{
+		stem:          "fulltext_indexes",
+		matched:       func(d *difftypes.SchemaDiff) int { return d.Matched.FullTextIndexes },
+		added:         countFullText(func(f *difftypes.FullTextChanges) int { return len(f.IndexesAdded) }),
+		removed:       countFullText(func(f *difftypes.FullTextChanges) int { return len(f.IndexesRemoved) }),
+		addedSeverity: Warning, removedSeverity: Warning,
+	},
+	{
+		stem:    "projections",
+		matched: func(d *difftypes.SchemaDiff) int { return d.Matched.Projections },
+		added: func(d *difftypes.SchemaDiff) int {
+			return sumTables(d, func(t difftypes.TableDiff) int { return len(t.ProjectionsAdded) })
+		},
+		removed: func(d *difftypes.SchemaDiff) int {
+			return sumTables(d, func(t difftypes.TableDiff) int { return len(t.ProjectionsRemoved) })
+		},
+		addedSeverity: Warning, removedSeverity: Warning,
+	},
 	// A dropped database takes every object in it.
 	{
 		stem:          "schemas",
@@ -299,4 +338,53 @@ func sumEnums(diff *difftypes.SchemaDiff, count func(difftypes.EnumDiff) int) in
 		total += count(enum)
 	}
 	return total
+}
+
+type definitionChange uint8
+
+const (
+	addedDefinition definitionChange = iota
+	removedDefinition
+	modifiedDefinition
+)
+
+func definitionDirection(before, after string) definitionChange {
+	switch {
+	case before == "":
+		return addedDefinition
+	case after == "":
+		return removedDefinition
+	default:
+		return modifiedDefinition
+	}
+}
+func countTypes(want definitionChange) func(*difftypes.SchemaDiff) int {
+	return func(diff *difftypes.SchemaDiff) int {
+		count := 0
+		for _, change := range diff.DefinedTypes {
+			if definitionDirection(change.Before.Name, change.After.Name) == want {
+				count++
+			}
+		}
+		return count
+	}
+}
+func countDictionaries(want definitionChange) func(*difftypes.SchemaDiff) int {
+	return func(diff *difftypes.SchemaDiff) int {
+		count := 0
+		for _, change := range diff.Dictionaries {
+			if definitionDirection(change.Before.Name, change.After.Name) == want {
+				count++
+			}
+		}
+		return count
+	}
+}
+func countFullText(count func(*difftypes.FullTextChanges) int) func(*difftypes.SchemaDiff) int {
+	return func(diff *difftypes.SchemaDiff) int {
+		if diff.FullText == nil {
+			return 0
+		}
+		return count(diff.FullText)
+	}
 }

@@ -2114,6 +2114,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 // refuseUnplannedChanges validates the diff before any statements are planned.
 func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
+	if err := p.refuseForeignDialectChanges(diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
 	}
@@ -4490,4 +4493,21 @@ func cloneBoolPtr(value *bool) *bool {
 		return nil
 	}
 	return new(*value)
+}
+
+func (p *Planner) refuseForeignDialectChanges(diff *difftypes.SchemaDiff) error {
+	switch {
+	case diff.FullText.HasChanges():
+		return fmt.Errorf("%s cannot plan SQL Server full-text catalog or index changes", p.targetDialect())
+	case len(diff.DefinedTypes) > 0:
+		return fmt.Errorf("%s cannot plan SQL Server alias or table type changes", p.targetDialect())
+	case len(diff.Dictionaries) > 0:
+		return fmt.Errorf("%s cannot plan ClickHouse dictionary changes", p.targetDialect())
+	}
+	for _, table := range diff.TablesModified {
+		if len(table.ProjectionsAdded)+len(table.ProjectionsRemoved) > 0 {
+			return fmt.Errorf("%s cannot plan ClickHouse projection changes on %q", p.targetDialect(), table.TableName)
+		}
+	}
+	return nil
 }

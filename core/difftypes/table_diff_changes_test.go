@@ -23,6 +23,8 @@ func TestTableDiff_HasChangesReadsEveryField(t *testing.T) {
 	classified := map[string]bool{
 		"TableName":          false, // the table's name
 		"ColumnsAdded":       true,
+		"ProjectionsAdded":   true,
+		"ProjectionsRemoved": true,
 		"ColumnsRemoved":     true,
 		"ColumnsModified":    true,
 		"ConstraintsAdded":   true,
@@ -93,4 +95,16 @@ func TestTableDiff_HasChangesOfNil(t *testing.T) {
 	var table *difftypes.TableDiff
 
 	c.Assert(table.HasChanges(), qt.IsFalse)
+}
+
+func TestFullTextChangesReadEveryList(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{FullText: &difftypes.FullTextChanges{}}
+	c.Assert(diff.HasChanges(), qt.IsFalse)
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[difftypes.FullTextChanges]()) {
+		value := reflect.ValueOf(diff.FullText).Elem().FieldByIndex(field.Index)
+		value.Set(reflect.MakeSlice(field.Type, 1, 1))
+		c.Assert(diff.HasChanges(), qt.IsTrue, qt.Commentf("FullTextChanges.%s alone", field.Name))
+		value.SetZero()
+	}
 }
