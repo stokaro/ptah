@@ -580,6 +580,15 @@ func ownedObjects(extension Extension, declared schemaext.Objects) ([]schemaext.
 	return all, nil
 }
 
+func checkProjection(extension Extension, claim Claim, value Value) error {
+	if value.Projection != nil {
+		if value.Declined || claim.Site != TableElement || value.Index != nil || value.Constraint != nil || len(value.Objects) != 0 || value.Projection.Name == "" || value.Projection.Definition == "" {
+			return fmt.Errorf("%w: invalid projection from %s at %s", schemaext.ErrInvalidValue, extension.Owner, claim.Site)
+		}
+	}
+	return nil
+}
+
 // checkValue refuses a value that does not fit its claim's site: a statement
 // carries the owner's statement or the table it declares, one and not both,
 // only a statement declares a table or amends objects, table elements and
@@ -589,10 +598,8 @@ func ownedObjects(extension Extension, declared schemaext.Objects) ([]schemaext.
 // facet is of one of the extension's Facets kinds, and every object is of one
 // of its Kinds.
 func checkValue(extension Extension, claim Claim, value Value) error {
-	if value.Projection != nil {
-		if value.Declined || claim.Site != TableElement || value.Index != nil || value.Constraint != nil || len(value.Objects) != 0 || value.Projection.Name == "" || value.Projection.Definition == "" {
-			return fmt.Errorf("%w: invalid projection from %s at %s", schemaext.ErrInvalidValue, extension.Owner, claim.Site)
-		}
+	if err := checkProjection(extension, claim, value); err != nil {
+		return err
 	}
 	if value.Declined {
 		return checkDeclined(extension, claim, value)

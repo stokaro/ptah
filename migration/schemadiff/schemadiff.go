@@ -165,6 +165,13 @@ func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel
 	return nil
 }
 
+func scopedDatabaseDeclarations(desired *schemamodel.Database, database *catalog.Database, opts *config.CompareOptions) *schemamodel.Database {
+	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
+		return keepUndeclaredDatabases(desired, database)
+	}
+	return desired
+}
+
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
 // with the target's capabilities, which decide what the comparison can expect
 // a read to report. Nil takes the dialect's default preset, which is all an
@@ -192,9 +199,7 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
-	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
-		desired = keepUndeclaredDatabases(desired, database)
-	}
+	desired = scopedDatabaseDeclarations(desired, database, opts)
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}

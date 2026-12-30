@@ -99,6 +99,41 @@ func (p *Planner) capabilities() capability.Capabilities {
 	return p.caps
 }
 
+func (p *Planner) initialDatabases(diff *difftypes.SchemaDiff) ([]ast.Node, error) {
+	if diff == nil {
+		return nil, ptaherr.ErrInvalidSchemaDiff
+	}
+	if len(diff.SchemasModified) > 0 {
+		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+	}
+	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseSerialSequenceChanges(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseDenies(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseConstraintDisables(platform.ClickHouse, p.capabilities(), diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseRoleMemberships(platform.ClickHouse, p.capabilities(), diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseSharedRowSecurity(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	var result []ast.Node
+	for _, database := range diff.SchemasAdded {
+		if database.Charset != "" || database.Collate != "" {
+			return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+		}
+		result = append(result, schemaprecondition.Node(database.Name, diff.SchemasAdded, diff.EffectiveIdentifierSemantics(platform.ClickHouse)))
+	}
+	return result, nil
+}
+
 // GenerateMigrationAST produces the AST node sequence that, when rendered
 // against the ClickHouse renderer, brings the database from its current
 // state (described by diff) to the target schema (described by generated).
@@ -140,36 +175,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if diff == nil {
-		return nil, ptaherr.ErrInvalidSchemaDiff
-	}
-	if len(diff.SchemasModified) > 0 {
-		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
-	}
-	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
+	result, err := p.initialDatabases(diff)
+	if err != nil {
 		return nil, err
-	}
-	if err := schemaprecondition.RefuseSerialSequenceChanges(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseDenies(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseConstraintDisables(platform.ClickHouse, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseRoleMemberships(platform.ClickHouse, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseSharedRowSecurity(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	var result []ast.Node
-	for _, database := range diff.SchemasAdded {
-		if database.Charset != "" || database.Collate != "" {
-			return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
-		}
-		result = append(result, schemaprecondition.Node(database.Name, diff.SchemasAdded, diff.EffectiveIdentifierSemantics(platform.ClickHouse)))
 	}
 
 	// The identity check alone. Nothing is resolved: an addition carries its
@@ -181,7 +189,6 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	); err != nil {
 		return nil, err
 	}
-	var err error
 
 	if len(diff.EnumsAdded)+len(diff.EnumsRemoved)+len(diff.EnumsModified) > 0 {
 		result = append(result, ast.NewComment("CLICKHOUSE: enum changes are ignored; declare ClickHouse Enum8/Enum16 columns inline via platform.clickhouse.type"))

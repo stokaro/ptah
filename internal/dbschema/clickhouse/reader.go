@@ -143,6 +143,23 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	return schema, nil
 }
 
+func describedNames(schema *catalog.Database) map[string]bool {
+	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
+	for _, d := range schema.Dictionaries {
+		described[d.Name] = true
+	}
+	for _, table := range schema.Tables {
+		described[table.Name] = true
+	}
+	for _, view := range schema.Views {
+		described[view.Name] = true
+	}
+	for _, view := range schema.MatViews {
+		described[view.Name] = true
+	}
+	return described
+}
+
 // recordUnmodeledObjects returns a part for each object the database holds that
 // schema, the read of it, does not describe: a dictionary, a table whose
 // engine the table read leaves out, such as Alias or TimeSeries, and a
@@ -157,19 +174,7 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return nil, err
 	}
-	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
-	for _, d := range schema.Dictionaries {
-		described[d.Name] = true
-	}
-	for _, table := range schema.Tables {
-		described[table.Name] = true
-	}
-	for _, view := range schema.Views {
-		described[view.Name] = true
-	}
-	for _, view := range schema.MatViews {
-		described[view.Name] = true
-	}
+	described := describedNames(schema)
 	rows, err := r.db.QueryContext(ctx, `SELECT name, engine FROM system.tables WHERE database = ? AND is_temporary = 0 ORDER BY name`, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)

@@ -966,6 +966,16 @@ func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hcls
 	return nil
 }
 
+func (p *parser) applyColumnDefault(field *schemamodel.Field, block *hclsyntax.Block) error {
+	if err := p.columnDefault(field, block); err != nil {
+		return err
+	}
+	if p.mergeTreeStorage() {
+		return p.mergeTreeDefault(field, block)
+	}
+	return nil
+}
+
 func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemamodel.Field, error) {
 	if len(block.Labels) != 1 {
 		return schemamodel.Field{}, p.blockError(block, "column block requires exactly one label")
@@ -1062,17 +1072,12 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		Comment:             p.optionalString(block.Body.Attributes["comment"]),
 		Overrides:           overrides,
 	}
-	if err := p.columnDefault(&field, block); err != nil {
+	if err := p.applyColumnDefault(&field, block); err != nil {
 		return schemamodel.Field{}, err
 	}
 	// A column's charset and on_update are the MySQL family's: Atlas reads
 	// them from its MySQL driver only. They become the platform properties of
 	// the targets that read them, where their owner does.
-	if p.mergeTreeStorage() {
-		if err := p.mergeTreeDefault(&field, block); err != nil {
-			return schemamodel.Field{}, err
-		}
-	}
 	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
 		"charset":   p.optionalString(block.Body.Attributes["charset"]),
 		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
@@ -1183,10 +1188,7 @@ func (p *parser) parseIdentityColumn(block *hclsyntax.Block) (identityColumnSpec
 	}, nil
 }
 
-func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block) (schemamodel.Index, error) {
-	if len(block.Labels) != 1 {
-		return schemamodel.Index{}, p.blockError(block, "index block requires exactly one label")
-	}
+func (p *parser) parseIndexKey(block *hclsyntax.Block) (schemamodel.Index, error) {
 	// Gated before the mix check so a dropped block name does not read as an
 	// `on` block and turn tolerance into "cannot mix columns with on blocks".
 	onBlocks, err := p.indexOnBlocks(block)
@@ -1221,6 +1223,18 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if len(columns) == 0 && !p.columnstoreTableIndex(indexType) {
 		return schemamodel.Index{}, p.blockError(block, "index %q requires columns or parts", block.Labels[0])
 	}
+	return schemamodel.Index{Fields: columns, Parts: parts, Type: indexType, IncludeColumns: include}, nil
+}
+
+func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block) (schemamodel.Index, error) {
+	if len(block.Labels) != 1 {
+		return schemamodel.Index{}, p.blockError(block, "index block requires exactly one label")
+	}
+	definition, err := p.parseIndexKey(block)
+	if err != nil {
+		return schemamodel.Index{}, err
+	}
+	indexType := definition.Type
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
 		return schemamodel.Index{}, err
 	}
@@ -1260,15 +1274,15 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	return schemamodel.Index{
 		StructName:     structName,
 		Name:           block.Labels[0],
-		Fields:         columns,
-		Parts:          parts,
+		Fields:         definition.Fields,
+		Parts:          definition.Parts,
 		Unique:         unique,
 		NullsDistinct:  nullsDistinct,
 		Type:           indexType,
 		Operator:       operator,
 		Condition:      p.optionalString(block.Body.Attributes["where"]),
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
-		IncludeColumns: include,
+		IncludeColumns: definition.IncludeColumns,
 		StorageParams:  storageParams,
 		Unstated:       unstated,
 		Overrides:      IndexOverrides(overrides, map[string]string{"parser": parserName}),

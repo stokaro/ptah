@@ -47,23 +47,7 @@ func (p *Parser) parseDefinedType(name string) (ast.Node, error) {
 	n.Defined = &d
 	return n, nil
 }
-func (p *Parser) readTableType(d *schemaext.SQLServerType) error {
-	for _, keyword := range []string{"AS", "TABLE"} {
-		if err := p.expect(lexer.TokenIdentifier, keyword); err != nil {
-			return err
-		}
-		p.skipWhitespace()
-	}
-	if err := p.expect(lexer.TokenOperator, "("); err != nil {
-		return err
-	}
-	table := ast.NewCreateTable(d.Name)
-	if err := p.parseCreateTableElements(table); err != nil {
-		return err
-	}
-	if err := p.expect(lexer.TokenOperator, ")"); err != nil {
-		return err
-	}
+func tableTypeColumns(d *schemaext.SQLServerType, table *ast.CreateTableNode) error {
 	for _, c := range table.Columns {
 		if c.Check != "" || c.Unique || c.AutoInc || c.Default != nil || c.GeneratedExpression != "" || c.Collate != "" || c.ForeignKey != nil {
 			return fmt.Errorf("unsupported clause on table type %s column %s", d.Name, c.Name)
@@ -81,6 +65,29 @@ func (p *Parser) readTableType(d *schemaext.SQLServerType) error {
 	}
 	if len(table.Indexes) > 0 {
 		return fmt.Errorf("standalone indexes on table type %s are unsupported", d.Name)
+	}
+	return nil
+}
+
+func (p *Parser) readTableType(d *schemaext.SQLServerType) error {
+	for _, keyword := range []string{"AS", "TABLE"} {
+		if err := p.expect(lexer.TokenIdentifier, keyword); err != nil {
+			return err
+		}
+		p.skipWhitespace()
+	}
+	if err := p.expect(lexer.TokenOperator, "("); err != nil {
+		return err
+	}
+	table := ast.NewCreateTable(d.Name)
+	if err := p.parseCreateTableElements(table); err != nil {
+		return err
+	}
+	if err := p.expect(lexer.TokenOperator, ")"); err != nil {
+		return err
+	}
+	if err := tableTypeColumns(d, table); err != nil {
+		return err
 	}
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("WITH") {

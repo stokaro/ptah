@@ -610,6 +610,33 @@ func (c indexComparison) renameKeeps(facets schemaext.Facets) bool {
 	})
 }
 
+func indexRemovals(
+	desired map[difftypes.IndexRef]generatedIndexEntry,
+	ambiguousGenerated map[difftypes.IndexRef][]generatedIndexEntry,
+	database map[difftypes.IndexRef]databaseIndexEntry,
+	comparison indexComparison,
+) []databaseIndexEntry {
+	var removals []databaseIndexEntry
+	managed := specialIndexesByTable(comparison.dialect, desired)
+	for identity, entry := range database {
+		if managed != nil && mssqlindex.Special(entry.index.Method) && !managed[identity.TableName] {
+			continue
+		}
+		if _, ambiguous := ambiguousGenerated[identity]; ambiguous {
+			continue
+		}
+		if partitionAttachedIndexIsNotPlannable(entry) {
+			continue
+		}
+		if _, exists := desired[identity]; !exists && comparison.coverage.plansRelationPartRemoval(
+			coverage.Index, entry.index.Schema, entry.index.TableName, entry.index.Name, comparison.semantics,
+		) {
+			removals = append(removals, entry)
+		}
+	}
+	return removals
+}
+
 func appendIndexDifferences(
 	diff *difftypes.SchemaDiff,
 	desired map[difftypes.IndexRef]generatedIndexEntry,
@@ -668,24 +695,7 @@ func appendIndexDifferences(
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
 
-	var removals []databaseIndexEntry
-	managed := specialIndexesByTable(comparison.dialect, desired)
-	for identity, entry := range database {
-		if managed != nil && mssqlindex.Special(entry.index.Method) && !managed[identity.TableName] {
-			continue
-		}
-		if _, ambiguous := ambiguousGenerated[identity]; ambiguous {
-			continue
-		}
-		if partitionAttachedIndexIsNotPlannable(entry) {
-			continue
-		}
-		if _, exists := desired[identity]; !exists && comparison.coverage.plansRelationPartRemoval(
-			coverage.Index, entry.index.Schema, entry.index.TableName, entry.index.Name, comparison.semantics,
-		) {
-			removals = append(removals, entry)
-		}
-	}
+	removals := indexRemovals(desired, ambiguousGenerated, database, comparison)
 
 	additions, removals = pairIndexRenames(diff, additions, removals, comparison)
 	for _, entry := range additions {
