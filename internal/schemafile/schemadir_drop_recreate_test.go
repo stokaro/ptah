@@ -146,3 +146,34 @@ func tableColumnNames(db *schemamodel.Database, table string) []string {
 	}
 	return names
 }
+
+func TestOrderedRelationRecreation(t *testing.T) {
+	for _, tc := range []struct{ dialect, first, drop, second string }{
+		{"postgres", "CREATE VIEW v AS SELECT id FROM t;", "DROP VIEW v;", "CREATE VIEW v AS SELECT id,id+1 AS n FROM t;"},
+		{"sqlite", "CREATE VIEW v AS SELECT id FROM t;", "DROP VIEW IF EXISTS v;", "CREATE VIEW v AS SELECT id,id+1 AS n FROM t;"},
+		{"postgres", "CREATE MATERIALIZED VIEW v AS SELECT id FROM t;", "DROP MATERIALIZED VIEW v;", "CREATE MATERIALIZED VIEW v AS SELECT id,id+1 AS n FROM t;"},
+		{"postgres", "CREATE INDEX i ON t(id);", "DROP INDEX i;", "CREATE INDEX i ON t(id DESC);"},
+		{"mysql", "CREATE INDEX i ON t(id);", "DROP INDEX i ON t;", "CREATE INDEX i ON t(id DESC);"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			opts := schemafile.Options{SQL: builtintest.Runtime().SQL(), Dialect: tc.dialect}
+			first := "CREATE TABLE t(id int);" + tc.first
+			dir := writeSchemaDir(c, map[string]string{"1.sql": first, "2.sql": tc.drop, "3.sql": tc.second})
+			db, err := schemafile.LoadPath(c.Context(), dir, opts)
+			c.Assert(err, qt.IsNil)
+			c.Assert(len(db.Views)+len(db.MaterializedViews)+len(db.Indexes), qt.Equals, 1)
+			together := writeSchemaDir(c, map[string]string{"1.sql": first, "2.sql": tc.drop + tc.second})
+			db, err = schemafile.LoadPath(c.Context(), together, opts)
+			c.Assert(err, qt.IsNil)
+			c.Assert(len(db.Views)+len(db.MaterializedViews)+len(db.Indexes), qt.Equals, 1)
+		})
+	}
+}
+
+func TestOrderedRelationDuplicate(t *testing.T) {
+	c := qt.New(t)
+	dir := writeSchemaDir(c, map[string]string{"1.sql": "CREATE VIEW v AS SELECT 1 AS id;", "2.sql": "CREATE VIEW v AS SELECT 2 AS id; DROP VIEW v;"})
+	_, err := schemafile.LoadPath(c.Context(), dir, schemafile.Options{SQL: builtintest.Runtime().SQL(), Dialect: "postgres"})
+	c.Assert(err, qt.ErrorMatches, `.*view "v" already exists`)
+}

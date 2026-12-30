@@ -1128,6 +1128,7 @@ then added again `NOT VALID`. A database that holds the key validated satisfies
 it too, so a directive left behind after a manual `VALIDATE CONSTRAINT` changes
 nothing. Remove the line to require the key validated again.
 
+- A `CHECK` or foreign key can appear on a column or on the table.
 - The names are read the way the server reads them: quoted or folded, and cut
   to 63 bytes where it cuts a longer name.
 - The table is named the way the documents name it, as

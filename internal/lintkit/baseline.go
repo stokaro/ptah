@@ -412,13 +412,23 @@ func (b State) TablePrimaryKey(tableRef string) (lintext.BaselineConstraint, boo
 // selects. A reference without a schema, on a state that knows its search
 // path, is the table [State.ResolveTable] finds, and no other.
 func (b State) tableConstraint(tableRef string, match func(lintext.BaselineConstraint) bool) (lintext.BaselineConstraint, bool) {
+	for _, constraint := range b.TableConstraints(tableRef) {
+		if match(constraint) {
+			return constraint, true
+		}
+	}
+	return lintext.BaselineConstraint{}, false
+}
+
+// TableConstraints returns the constraints of the resolved table in catalog order.
+func (b State) TableConstraints(tableRef string) []lintext.BaselineConstraint {
 	if len(b.byTableConstraints) == 0 || tableRef == "" {
-		return lintext.BaselineConstraint{}, false
+		return nil
 	}
 	if !strings.Contains(tableRef, ".") && len(b.searchPath) > 0 {
 		resolved, found := b.ResolveTable(tableRef)
 		if !found {
-			return lintext.BaselineConstraint{}, false
+			return nil
 		}
 		tableRef = resolved
 	}
@@ -430,12 +440,7 @@ func (b State) tableConstraint(tableRef string, match func(lintext.BaselineConst
 			constraints = b.exactTableConstraints(tableRef[dot+1:])
 		}
 	}
-	for _, constraint := range constraints {
-		if match(constraint) {
-			return constraint, true
-		}
-	}
-	return lintext.BaselineConstraint{}, false
+	return constraints
 }
 
 // exactTableConstraints is the constraints indexed under exactly tableRef,

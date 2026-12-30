@@ -6,6 +6,8 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/schemaprep"
@@ -36,7 +38,7 @@ func (indexColumnRule) CheckStatement(ctx Context, stmt ast.Node) []Finding {
 	if !known {
 		return nil
 	}
-	unknown := unknownIndexColumns(index, columns)
+	unknown := unknownIndexColumns(index, columns, ctx.Dialect)
 	if len(unknown) == 0 {
 		return nil
 	}
@@ -70,10 +72,10 @@ func indexLabel(name string) string {
 // Only plain references. An expression part -- `lower(email)` -- names no
 // single column, and reporting one out of it would be a guess about SQL this
 // package does not parse into an expression tree.
-func unknownIndexColumns(index *ast.IndexNode, columns map[string]bool) []string {
+func unknownIndexColumns(index *ast.IndexNode, columns map[string]bool, dialect string) []string {
 	unknown := make([]string, 0)
 	for _, name := range indexColumnNames(index) {
-		if !columns[foldName(name)] {
+		if !columns[columnKey(dialect, name)] {
 			unknown = append(unknown, name)
 		}
 	}
@@ -129,20 +131,11 @@ func schemaColumns(schema *schemamodel.Database, dialect string) map[string]map[
 	for _, table := range schema.Tables {
 		columns := make(map[string]bool, len(byStruct[table.StructName]))
 		for _, column := range schemaprep.ReadableColumns(byStruct[table.StructName], dialect) {
-			columns[foldName(column)] = true
+			columns[identifier.ForDialect(dialect).ColumnIdentityKey(column)] = true
 		}
-		tables[foldName(table.Name)] = columns
-		if table.Schema != "" {
-			tables[foldName(table.Schema+"."+table.Name)] = columns
-		}
+		tables[identifier.ForDialect(dialect).QualifiedTableIdentityKey(table.QualifiedName())] = columns
 	}
 	return tables
-}
-
-// foldName normalizes an identifier for comparison, dropping the quoting a
-// migration may carry and the case a server may not distinguish.
-func foldName(name string) string {
-	return strings.ToLower(strings.Trim(strings.TrimSpace(name), `"`+"`[]"))
 }
 
 // tableColumns resolves a table's columns, preferring the supplied schema and
@@ -154,12 +147,12 @@ func foldName(name string) string {
 // the schema is the one that decides whether the index will work.
 func (c Context) tableColumns(table string) (map[string]bool, bool) {
 	if c.Schema != nil {
-		columns, ok := schemaColumns(c.Schema, c.Dialect)[foldName(table)]
+		columns, ok := schemaColumns(c.Schema, c.Dialect)[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(table)]
 		if ok {
 			return columns, true
 		}
 	}
-	columns, ok := c.fileTables[foldName(table)]
+	columns, ok := c.fileTables[identifier.ForDialect(c.Dialect).QualifiedTableIdentityKey(table)]
 	return columns, ok
 }
 
@@ -176,18 +169,29 @@ func declaredTablesIn(source Source, opts Options, caps capability.Capabilities)
 		}
 		for _, stmt := range stmtList.Statements {
 			create, ok := stmt.(*ast.CreateTableNode)
-			if !ok {
+			if !ok || create.SelectBody != "" {
+				continue
+			}
+			if _, defined := schemaext.DefiningKind(create.Facets); defined {
 				continue
 			}
 			columns := make(map[string]bool, len(create.Columns))
 			for _, column := range create.Columns {
-				columns[foldName(column.Name)] = true
+				columns[columnKey(opts.Dialect, column.Name)] = true
 				for _, part := range schemaprep.NestedPartNames(column.Name, column.Type, opts.Dialect) {
-					columns[foldName(part)] = true
+					columns[columnKey(opts.Dialect, part)] = true
 				}
 			}
-			tables[foldName(create.Name)] = columns
+			tables[identifier.ForDialect(opts.Dialect).QualifiedTableIdentityKey(create.Name)] = columns
 		}
 	}
 	return tables
+}
+
+func columnKey(dialect, name string) string {
+	semantics := identifier.ForDialect(dialect)
+	if semantics.UnquotedFold == "" {
+		name = strings.Trim(name, "\"[]`")
+	}
+	return semantics.ColumnIdentityKey(name)
 }

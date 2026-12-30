@@ -270,6 +270,7 @@ seven of them as open capabilities regardless.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
+| Version history checks against a Git base | ✅ | ❔ | ❔ | Native and default compatibility lint warn about out-of-order, edited and deleted versions. The default adapter reads `non_linear` policy. |
 | `migrate lint` requires `--latest` or `--git-base` | ✅ | ✅ | ✅ | Refused before the directory is read and before `--dev-url` is contacted. `PTAH_ATLAS_LINT_ALL_VERSIONS=1` restores linting the whole directory here; native `ptah migrations lint` needs no scope. |
 | `schema apply --skip-lint` | ✅ | ❌ | ✅ | With an atlas.hcl `lint` policy, the planned SQL is linted against the rules it names and an error-rated finding refuses the apply; `--skip-lint` applies anyway. No policy, no lint pass, as in CE. |
 | A `migrate lint` replay the dev database refuses | ✅ | ✅ | ✅ | Reported as CE reports it: the failing file alone, with the error, exit 1. The bundled SQLite refuses a column renamed to a rowid alias, which the older SQLite in CE accepts. |

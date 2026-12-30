@@ -143,6 +143,14 @@ func captureApplyPlan(
 	for i, unit := range plan.units {
 		statements[i] = unit.SQL
 	}
+	for i, index := range indexes {
+		if index >= 0 && txrequire.NonEnumDefault(info.Dialect, rendered.Request.Nodes[index], statements[i]) {
+			if plan.nonEnumDefaults == nil {
+				plan.nonEnumDefaults = make(map[string]bool)
+			}
+			plan.nonEnumDefaults[statements[i]] = true
+		}
+	}
 	plan.columns, err = safety.ColumnVerdicts(rendered.Request.Nodes, indexes, statements)
 	if err != nil {
 		return ApplyPlan{}, err
@@ -214,7 +222,7 @@ func (p ApplyPlan) Preflight(ctx context.Context, conn *dbschema.DatabaseConnect
 	if err != nil {
 		return err
 	}
-	if err := preflightUnitTransaction(info.Dialect, info.Capabilities, mode, units); err != nil {
+	if err := preflightUnitTransaction(info.Dialect, info.Capabilities, mode, units, p.nonEnumDefaults); err != nil {
 		return err
 	}
 	// The SQL units of a plan that also holds a provider-native operation are

@@ -52,7 +52,8 @@ type foreignRef struct {
 // addBackScope is what an add-back is judged against: the state the file
 // starts from, and how its table names and the file's meet.
 type addBackScope struct {
-	state lintkit.State
+	state        lintkit.State
+	bracketNames bool
 	// ownerSchema reports a dialect that reads a referenced table written
 	// without a schema in the schema of the table that references it, as
 	// MySQL does, rather than in the session's default schema
@@ -88,6 +89,7 @@ func (s addBackScope) action(spelled string) string {
 func addBackScopeOf(file *File, table string) (addBackScope, string, bool) {
 	described, known := platform.Lookup(file.dialect)
 	scope := addBackScope{
+		bracketNames:       !known || described.Lexical.BracketIdentifiers,
 		ownerSchema:        known && !described.Schemas.BareReferenceInSessionSchema,
 		restrictIsNoAction: known && described.Comparison.RestrictIsNoAction,
 	}
@@ -172,6 +174,9 @@ func (s addBackScope) heldReferencedKey(held lintext.BaselineConstraint) string 
 // add-back this clears on the server before the migration commits
 // ([Analysis.AddedBack]).
 func constraintsAddedBack(file *File, index int) bool {
+	if createdConstraintsOnly(file, index) {
+		return true
+	}
 	_, restored := restoredConstraints(file, index)
 	return restored
 }
@@ -549,7 +554,7 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 	case len(a.Columns) > 0 || len(b.Columns) > 0:
 		return slices.Equal(normalizedIdents(a.Columns), normalizedIdents(b.Columns))
 	default:
-		return sameCondition(a.Definition, b.Definition)
+		return sameCondition(a.Definition, b.Definition, true)
 	}
 }
 
@@ -625,7 +630,7 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 			// which one the batch will select.
 			return held.Kind == lintext.BaselineForeignKey && slices.Equal(normalizedIdents(held.Columns), columns)
 		default:
-			return held.Kind == lintext.BaselineCheck && sameCondition(held.Check, drop.Definition)
+			return held.Kind == lintext.BaselineCheck && sameCondition(held.Check, drop.Definition, scope.bracketNames)
 		}
 	}
 	held, found := scope.state.FindTableConstraint(lookup, candidate)
@@ -676,7 +681,7 @@ func restores(add constraintRef, held lintext.BaselineConstraint, scope addBackS
 	case add.unchecked && !held.NotValid && (held.Kind == lintext.BaselineCheck || held.Kind == lintext.BaselineForeignKey):
 		return false
 	case held.Kind == lintext.BaselineCheck:
-		return held.Check != "" && sameCondition(add.check, held.Check)
+		return held.Check != "" && sameCondition(add.check, held.Check, scope.bracketNames)
 	case held.Kind == lintext.BaselinePrimaryKey, held.Kind == lintext.BaselineUnique:
 		return len(held.Columns) > 0 && slices.Equal(add.columns, normalizedIdents(held.Columns)) &&
 			!add.opaque && add.nullsNotDistinct == held.NullsNotDistinct
@@ -742,24 +747,24 @@ func normalizedIdents(names []string) []string {
 // around the whole, are taken out. A condition written in another spelling
 // than the server holds, such as n > 0 for ([n]>(0)), is not the same, and
 // neither is [my col] > 0 and [mycol] > 0, which read two columns.
-func sameCondition(a, b string) bool {
-	return a != "" && bareCondition(a) == bareCondition(b)
+func sameCondition(a, b string, bracketNames bool) bool {
+	return a != "" && bareCondition(a, bracketNames) == bareCondition(b, bracketNames)
 }
 
 // bareCondition is condition without the spaces outside quoted spans
 // ([quotedSpans]), without parentheses around the whole, and with each name
 // in backticks that needs none written bare ([unquotedBacktickNames]).
-func bareCondition(condition string) string {
+func bareCondition(condition string, bracketNames bool) string {
 	condition = unquotedBacktickNames(condition)
 	var b strings.Builder
-	inside := quotedSpans(condition)
+	inside := quotedSpans(condition, bracketNames)
 	for i, r := range condition {
 		if inside[i] || !unicode.IsSpace(r) {
 			b.WriteRune(r)
 		}
 	}
 	text := b.String()
-	for len(text) >= 2 && text[0] == '(' && closingParen(text) == len(text)-1 {
+	for len(text) >= 2 && text[0] == '(' && closingParen(text, bracketNames) == len(text)-1 {
 		text = text[1 : len(text)-1]
 	}
 	return text
@@ -829,7 +834,7 @@ func bareName(name string) bool {
 // quotes included: a string literal in single quotes, and an identifier in
 // brackets, double quotes or backticks. A quote doubled inside a span of its
 // kind, as ” and ]] are, stays inside it.
-func quotedSpans(text string) []bool {
+func quotedSpans(text string, bracketNames bool) []bool {
 	inside := make([]bool, len(text))
 	var closing byte
 	for i := 0; i < len(text); i++ {
@@ -837,7 +842,7 @@ func quotedSpans(text string) []bool {
 		switch {
 		case closing == 0 && (c == '\'' || c == '"' || c == '`'):
 			closing = c
-		case closing == 0 && c == '[':
+		case closing == 0 && bracketNames && c == '[':
 			closing = ']'
 		case closing != 0 && c == closing && i+1 < len(text) && text[i+1] == closing:
 			inside[i] = true
@@ -856,9 +861,9 @@ func quotedSpans(text string) []bool {
 
 // closingParen is the index of the parenthesis that closes the one text
 // opens with, outside quoted spans, or -1.
-func closingParen(text string) int {
+func closingParen(text string, bracketNames bool) int {
 	depth := 0
-	inside := quotedSpans(text)
+	inside := quotedSpans(text, bracketNames)
 	for i, r := range text {
 		switch {
 		case inside[i]:
@@ -1034,4 +1039,60 @@ func movesPartitionsOrParents(w []string) bool {
 		return lintkit.HasWordPrefix(clause, "ATTACH", "PARTITION") || lintkit.HasWordPrefix(clause, "DETACH", "PARTITION") ||
 			lintkit.HasWordPrefix(clause, "INHERIT") || lintkit.HasWordPrefix(clause, "NO", "INHERIT")
 	})
+}
+
+// A constraint added in this file cannot protect earlier data after the
+// file removes it. Refuse ambiguous identities and cascading drops.
+func createdConstraintsOnly(file *File, index int) bool {
+	drop := &file.Statements[index]
+	table := lintkit.AlterTableReference(drop.Words, drop.sourceWords)
+	if table.Name == "" || cascades(drop.Words) || drop.partial {
+		return false
+	}
+	if file.ownsTable(index, table) {
+		return true
+	}
+	names := constraintDropNames(file.dialect, drop.Words)
+	if len(names) == 0 {
+		return false
+	}
+	fresh := addedConstraintNames(file, index, table.Name)
+	for _, at := range names {
+		name := lintkit.SourceWordAt(drop.Words, drop.sourceWords, at)
+		if !fresh[name] {
+			return false
+		}
+		if _, held := file.baseline.TableConstraint(table.Normalized, lintkit.NormalizeIdent(name)); held {
+			return false
+		}
+	}
+	return true
+}
+
+func addedConstraintNames(file *File, index int, tableName string) map[string]bool {
+	drop := &file.Statements[index]
+	fresh := make(map[string]bool)
+	for i := range index {
+		stmt := &file.Statements[i]
+		w := stmt.Words
+		if lintkit.HasWordPrefix(w, "DROP", "TABLE") || renames(w) || lintkit.HasWordPrefix(w, "SET") {
+			clear(fresh)
+			continue
+		}
+		if !lintkit.IsAlterTable(w) || lintkit.AlterTableReference(w, stmt.sourceWords).Name != tableName {
+			continue
+		}
+		if len(droppedConstraints(file.dialect, stmt)) > 0 {
+			clear(fresh)
+		}
+		if stmt.partial || !stmt.runsWith(drop) {
+			continue
+		}
+		for _, at := range lintkit.ClauseStarts(w) {
+			if at+2 < len(w) && lintkit.HasWordPrefix(w[at:], "ADD", "CONSTRAINT") && w[at+2] != "IF" {
+				fresh[lintkit.SourceWordAt(w, stmt.sourceWords, at+2)] = true
+			}
+		}
+	}
+	return fresh
 }

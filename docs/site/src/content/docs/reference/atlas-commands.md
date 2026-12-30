@@ -1587,8 +1587,8 @@ plan's, one by one, or the apply is refused.
   extensions are ignored, an empty directory is refused, a subdirectory is
   refused rather than descended into, and a file that declares an object an
   earlier file already declared is refused (`read state from "2_b.sql": table
-  "users" already exists`) unless its declaration carries `IF NOT EXISTS` or
-  `OR REPLACE`;
+  "users" already exists`) unless the file drops it first or the declaration
+  carries `IF NOT EXISTS` or `OR REPLACE`;
 - one directly connectable database URL;
 - one migration directory (a `file://` directory containing `atlas.sum`)
   replayed on the required `--dev-url` dev database;

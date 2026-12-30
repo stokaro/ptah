@@ -2,11 +2,13 @@ package pglint
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintkit/pgtype"
+	"ptah.run/internal/lintscan"
 )
 
 // PostgreSQL applies an ALTER COLUMN ... TYPE in one of three ways: as a
@@ -284,10 +286,11 @@ func pgTypeChangeStatements(file *lintkit.File) []int {
 }
 
 type resolvedPGTypeChange struct {
-	site       pgtype.ChangeSite
-	old        pgtype.Type
-	updated    pgtype.Type
-	transition pgtype.Transition
+	site         pgtype.ChangeSite
+	old          pgtype.Type
+	updated      pgtype.Type
+	transition   pgtype.Transition
+	dependencies []string
 }
 
 func resolvePGTypeChanges(file *lintkit.File) []resolvedPGTypeChange {
@@ -323,6 +326,9 @@ func resolvePGTypeChanges(file *lintkit.File) []resolvedPGTypeChange {
 				change.transition = pgCollationTransition(from, to,
 					file.Baseline.ColumnIndexes(site.Table.Normalized, lintkit.NormalizeIdent(site.Column)))
 			}
+		}
+		if change.transition.Outcome == pgtype.InPlace || change.transition.Outcome == pgtype.IndexRebuild {
+			change.dependencies = pgPossibleRechecks(file.Baseline, site)
 		}
 		resolved = append(resolved, change)
 	}
@@ -368,6 +374,10 @@ func postgresTypeRewriteRule() lintkit.Rule {
 // pgRewriteMessage composes the finding for a change that rewrites.
 func pgRewriteMessage(change resolvedPGTypeChange) (string, bool) {
 	head := fmt.Sprintf("ALTER COLUMN %s.%s TYPE %s %s; ", change.site.Table.Name, change.site.Column, change.updated.Spell(), change.transition.Why)
+	if len(change.dependencies) > 0 && change.transition.Outcome == pgtype.InPlace {
+		return fmt.Sprintf("ALTER COLUMN %s.%s TYPE %s keeps the table. PostgreSQL may rebuild dependent indexes or scan rows to validate CHECK constraints under ACCESS EXCLUSIVE. Review (%s)",
+			change.site.Table.Name, change.site.Column, change.updated.Spell(), strings.Join(change.dependencies, ", ")), true
+	}
 	switch change.transition.Outcome {
 	case pgtype.Rewrite:
 		message := head + pgRewriteConsequence
@@ -558,7 +568,7 @@ func nullablePrimaryKeyColumns(file *lintkit.File, site pgPrimaryKeySite, column
 	var nullable []string
 	for _, name := range columns {
 		column, ok := file.Baseline.Column(site.table.Normalized, lintkit.NormalizeIdent(name))
-		if !ok || column.NotNull {
+		if !ok || column.NotNull || provenNotNull(file, site.statement, site.table.Normalized, name) {
 			continue
 		}
 		nullable = append(nullable, name)
@@ -571,4 +581,25 @@ func pluralColumns(columns []string) string {
 		return "it"
 	}
 	return "them"
+}
+
+// The baseline records an expression or predicate without its text.
+// Include possible dependencies without claiming that every index is rebuilt.
+func pgPossibleRechecks(state lintkit.State, site pgtype.ChangeSite) []string {
+	var names []string
+	for _, idx := range state.TableIndexes(site.Table.Normalized) {
+		if idx.Partial || idx.Incomplete || slices.ContainsFunc(idx.Parts, func(part lintext.BaselineIndexPart) bool { return part.Column == "" }) {
+			names = append(names, idx.Name)
+		}
+	}
+	for _, con := range state.TableConstraints(site.Table.Normalized) {
+		if con.Kind != lintext.BaselineCheck {
+			continue
+		}
+		words := lintscan.Words(con.Check, lintscan.ForDialect("postgres"))
+		if slices.ContainsFunc(words, func(word string) bool { return lintkit.NormalizeIdent(word) == lintkit.NormalizeIdent(site.Column) }) {
+			names = append(names, con.Name)
+		}
+	}
+	return names
 }

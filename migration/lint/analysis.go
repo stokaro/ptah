@@ -71,7 +71,7 @@ func loadAnalyzableSources(
 	if err == nil {
 		return sources, names, nil
 	}
-	if opts.Compatibility == CompatibilityProfileAtlas && errors.Is(err, errNoSQLMigrationFiles) {
+	if (opts.Compatibility == CompatibilityProfileAtlas || len(opts.Selection.History) > 0) && errors.Is(err, errNoSQLMigrationFiles) {
 		return make(sqlSources), nil, nil
 	}
 	return nil, nil, err
@@ -428,13 +428,17 @@ type File struct {
 	// judges by its observed change ([Options.Observed]).
 	awaitsObservation bool
 	// names and own are read on first use: see [namesOf] and [File.ownsTable].
-	names *fileNames
-	own   *ownTables
+	names   *fileNames
+	own     *ownTables
+	history HistoryChange
 }
 
 // VersionSelection selects migration versions while preserving the difference
 // between no selector and an explicitly empty changeset.
 type VersionSelection struct {
+	// History records changes to versioned files relative to the merge base,
+	// keyed by path within the migration directory.
+	History map[string]HistoryChange
 	// Versions lists selected migration versions.
 	Versions []int64
 	// VersionKeys lists selected revision-table tokens. It is used for
@@ -801,6 +805,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		if err != nil {
 			return Analysis{}, err
 		}
+		file.history = opts.Selection.History[name]
 		file.transactionOwner = opts.TransactionOwner
 		file.complexity = opts.Complexity
 		file.atStart = atStart[file.Version]
@@ -828,6 +833,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	}
 	rules = owners.bind(rules, opts.Dialect)
 
+	missing := deletedMigrations(opts)
 	findings, err := findingsForFiles(ctx, files, opts, rules, scope)
 	if err != nil {
 		return Analysis{}, err
@@ -836,7 +842,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	analyzed := analyzedFiles(files)
 	requests, requestVersions := extensionRequests(analyzed, opts, rules)
 	return Analysis{
-		files:            files,
+		files:            append(files, missing...),
 		findings:         cloneFindings(findings),
 		snapshot:         snapshot,
 		baselineVersions: baselineVersions(analyzed, opts, rules),
@@ -1488,6 +1494,10 @@ func findingsForFiles(ctx context.Context, files []File, opts Options, rules []R
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+	}
+	// Deleted versions have no SQL to parse, replay or measure.
+	for _, file := range deletedMigrations(opts) {
+		findings = append(findings, runRules(ctx, &file, opts, historyRules())...)
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].File != findings[j].File {

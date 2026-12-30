@@ -18,6 +18,7 @@ var atlasLazyDataSourceTypes = map[string]struct{}{
 	"external_schema":    {},
 	"gcp_cloudsql_token": {},
 	"hcl_schema":         {},
+	"cloud_databases":    {},
 	"remote_dir":         {},
 	"remote_schema":      {},
 	"runtimevar":         {},
@@ -163,7 +164,7 @@ func (e *atlasEvaluator) collectDataSources(blocks []*hclsyntax.Block) error {
 		if block.Labels[0] == "azure_db_token" && e.parser.rejectAzureDBToken {
 			return azureDBTokenRefusal()
 		}
-		if _, ok := atlasLazyDataSourceTypes[block.Labels[0]]; !ok {
+		if _, ok := atlasLazyDataSourceTypes[block.Labels[0]]; !ok || block.Labels[0] == "cloud_databases" && e.parser.rejectCloudDatabases {
 			return unsupported(block.Type+"."+block.Labels[0], block.TypeRange)
 		}
 		key := atlasDataSourceKey{typ: block.Labels[0], name: block.Labels[1]}
@@ -320,6 +321,9 @@ func (e *atlasEvaluator) resolveDataSource(key atlasDataSourceKey) error {
 		return nil
 	case atlasEvalVisiting:
 		return fmt.Errorf("atlas.hcl evaluation cycle involving %s", key)
+	}
+	if key.typ == "cloud_databases" {
+		return fmt.Errorf("atlas.hcl %s needs Atlas Cloud. Query the staging revision table with data.sql or promote an artifact with ptah oci tag", key)
 	}
 	if err := validateAtlasDataSourceShape(block); err != nil {
 		return err

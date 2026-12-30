@@ -52,6 +52,18 @@ func TestNamingRules_ReportEveryNameAMigrationIntroduces(t *testing.T) {
 		want      []string
 		message   string
 	}{
+		{name: "rename list", dialect: "mysql", migration: "RENAME TABLE BadOld TO ok, a TO BadTwo;", want: []string{"naming/table-name"}},
+		{name: "parenthesized columns", dialect: "mysql", migration: "ALTER TABLE a ADD COLUMN (BadThree INT, BadFour INT);", want: []string{"naming/column-name", "naming/column-name"}},
+		{name: "bare list", dialect: "sqlserver", migration: "ALTER TABLE a ADD BadOne INT, BadTwo INT;", want: []string{"naming/column-name", "naming/column-name"}},
+		{name: "full text", dialect: "mysql", migration: "CREATE FULLTEXT INDEX BadFive ON a (x);", want: []string{"naming/index-name"}},
+		{name: "inline alter check", dialect: "mysql", migration: "ALTER TABLE a ADD COLUMN x INT CONSTRAINT BadSix CHECK (x>0);", want: []string{"naming/check-name"}},
+		{
+			name: "inline constraints", dialect: "postgres",
+			migration: `CREATE TABLE ok (id int CONSTRAINT "BadOne" CHECK(id>0), o int CONSTRAINT "BadTwo" REFERENCES p(id), e text CONSTRAINT "BadThree" UNIQUE);`,
+			want:      []string{"naming/check-name", "naming/foreign-key-name", "naming/index-name"},
+		},
+		{name: "nonclustered", dialect: "sqlserver", migration: "CREATE UNIQUE NONCLUSTERED INDEX BadThree ON a(x);", want: []string{"naming/index-name"}},
+		{name: "clustered", dialect: "sqlserver", migration: "CREATE CLUSTERED INDEX BadFour ON a(x);", want: []string{"naming/index-name"}},
 		{
 			name:      "a schema created",
 			dialect:   "postgres",

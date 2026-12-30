@@ -220,14 +220,14 @@ func TestDeclaredRule_HonorsDisable(t *testing.T) {
 // outcomes: the directory would read as checked by a rule that never ran.
 func TestDeclaredRule_EvaluationFailureIsReported(t *testing.T) {
 	c := qt.New(t)
-	config := lint.RuleConfig{Match: `upper(statement.sql)`, Message: "unused"}
+	config := lint.RuleConfig{Match: `statement.words[1000] == "x"`, Message: "unused"}
 
 	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), varcharFS(), declaredRuleOptions("design/broken", config, "postgres"))
 
 	c.Assert(err, qt.IsNil)
 	findings := analysis.Findings()
 	c.Assert(findings, qt.HasLen, 1)
-	c.Assert(findings[0].Message, qt.Contains, "must evaluate to a boolean")
+	c.Assert(findings[0].Message, qt.Contains, "Invalid index")
 }
 
 // TestDeclaredRule_RefusedDeclarations covers what a malformed declaration
@@ -261,6 +261,10 @@ func TestDeclaredRule_RefusedDeclarations(t *testing.T) {
 			config:  lint.RuleConfig{Match: `stmt.sql != ""`, Message: "x"},
 			message: `unknown name "stmt"`,
 		},
+		{name: "unknown field", code: "design/broken", config: lint.RuleConfig{Match: `statement.sqll == "x"`, Message: "x"}, message: "sqll"},
+		{name: "unknown function", code: "design/broken", config: lint.RuleConfig{Match: `strcontain(statement.sql, "x")`, Message: "x"}, message: "strcontain"},
+		{name: "bad pattern", code: "design/broken", config: lint.RuleConfig{Match: `length(regexall("(", statement.sql)) > 0`, Message: "x"}, message: "invalid regexp pattern"},
+		{name: "wrong result", code: "design/broken", config: lint.RuleConfig{Match: `statement.line`, Message: "x"}, message: "must evaluate to a boolean"},
 		{
 			name:    "unparseable expression",
 			code:    "design/no-varchar",

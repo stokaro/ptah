@@ -40,22 +40,14 @@ func ContainsWord(w []string, want string) bool {
 // Anchored on the statement, for the reason destructive/remove-enum-value is: a routine body is words,
 // and a scan that walked them would answer for the body rather than about it.
 func RoutineDefinitionKind(w []string) (string, bool) {
-	var rest []string
-	switch {
-	case HasWordPrefix(w, "CREATE", "OR", "REPLACE"):
-		rest = w[3:]
-	case HasWordPrefix(w, "CREATE"):
-		rest = w[1:]
-	default:
-		return "", false
+	_, kind := CreatedObjectKind(w)
+	if HasWordPrefix(w, "ALTER") && len(w) > 1 && slices.Contains(w, "AS") {
+		kind = w[1]
 	}
-	if len(rest) == 0 {
-		return "", false
-	}
-	switch rest[0] {
+	switch kind {
 	case "FUNCTION":
 		return "function", true
-	case "PROCEDURE":
+	case "PROCEDURE", "PROC":
 		return "procedure", true
 	default:
 		return "", false

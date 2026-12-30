@@ -11,6 +11,8 @@ import (
 // File is one file of a check request, in the forms a bundled owner's rules
 // read.
 type File struct {
+	// StrictAtlas retains the community binary's baseline checks.
+	StrictAtlas bool
 	// Name, Version, IsUp, IsDown, HasPair and NoTransaction are the
 	// request's file: its name, its migration version, which half of a
 	// migration it is, whether the other half exists, and whether it runs
@@ -117,10 +119,12 @@ func (r Rules) CheckMigrations(ctx context.Context, request lintext.CheckRequest
 	if request.Baseline != nil {
 		states = NewStates(*request.Baseline)
 	}
+	strictAtlas, _ := ctx.Value(strictAtlasKey{}).(bool)
 	files := make([]File, len(request.Files))
 	for index := range request.Files {
 		requested := &request.Files[index]
 		files[index] = File{
+			StrictAtlas:      strictAtlas,
 			Name:             requested.Name,
 			Version:          requested.Version,
 			IsUp:             requested.Up,
@@ -209,4 +213,12 @@ func (r Rule) findings(file *File, index int) []lintext.Finding {
 		}
 	}
 	return findings
+}
+
+type strictAtlasKey struct{}
+
+// WithStrictAtlas marks a request for the bundled rules that follow the
+// community Atlas checks. The provider request format stays the same.
+func WithStrictAtlas(ctx context.Context) context.Context {
+	return context.WithValue(ctx, strictAtlasKey{}, true)
 }

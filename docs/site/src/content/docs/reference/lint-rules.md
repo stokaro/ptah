@@ -245,6 +245,19 @@ table. In an `ALTER COLUMN ... TYPE` clause, a `USING` expression other than
 the column name can change stored values even when the type stays the same.
 Lint keeps the type warning in that case.
 
+A PostgreSQL column can change type without rewriting the table and still
+require an expression or partial index rebuild or another scan for a CHECK
+constraint. Lint names the possible dependencies. For `SET NOT NULL` and
+primary keys on PostgreSQL 12 and later, a validated `CHECK (col IS NOT NULL)`
+can prove that an existing nullable column needs no scan. Lint checks the
+starting schema and earlier statements of the same migration. Strict Atlas
+compatibility retains the `MF104` warning.
+
+For `correctness/index-on-undeclared-column`, SQL lint resolves the table
+name with the dialect's quoting and default schema rules. A partition or
+`CREATE TABLE AS SELECT` without a complete declared column list cannot
+establish that a column is missing.
+
 The immutable routine check distinguishes calls such as `now()` from
 a field named `now` or a cast to `uuid`. SQL keywords such as `CURRENT_DATE`
 can read the clock without parentheses.
@@ -303,6 +316,17 @@ no such table, since the statement may find the table there already, holding
 rows. Where the state holds it, the summary counts no schema change for the
 statement. A `CREATE TABLE` that SQL Server may skip, in an `IF`, a `WHILE` or a
 `TRY` block, is no creation either: a later drop of the table is reported.
+
+A table the migration created also skips `locking/create-index`,
+`locking/create-trigger`, `locking/add-check`, `locking/add-primary-key`,
+`locking/add-primary-key-on-nullable`, `locking/add-unique-constraint`,
+`locking/add-foreign-key`, `locking/set-not-null`, `rewrite/add-identity-column`,
+`rewrite/add-stored-generated-column`, `rewrite/volatile-default`,
+`rewrite/set-persistence`, `rewrite/add-primary-key`, `rewrite/alter-column-type`
+and `data-dependent/alter-column-type` while the table is empty. A foreign key
+can still lock an existing parent. A table created from a query or filled by
+an earlier statement can already contain duplicates. For an expression key,
+run the suggested query with the same expressions as the index.
 
 Both answers about a table's absence come from the dev database, so without
 one the statement is reported as any other and the notice above names the

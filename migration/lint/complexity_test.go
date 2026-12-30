@@ -3,6 +3,7 @@ package lint_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -339,4 +340,39 @@ func TestComplexityConfig_HappyPath(t *testing.T) {
 	c.Assert(cfg.Complexity, qt.DeepEquals, &lint.ComplexityConfig{
 		ControlFlow: new(10), NestingDepth: new(3), StatementCount: new(40), ParameterCount: new(6),
 	})
+}
+
+func TestRoutineSpellingPreservesComplexityHistory(t *testing.T) {
+	for _, tc := range []struct{ first, next string }{
+		{"a int", "a int DEFAULT 1"}, {"a int", "a integer"}, {"a int", "IN a int"}, {"a int, b int", "a int,b int"},
+	} {
+		t.Run(tc.next, func(t *testing.T) {
+			c := qt.New(t)
+			before := plpgsql(tc.first, twoConditions)
+			after := strings.Replace(plpgsql(tc.next, twoConditions), "FUNCTION f(", "FUNCTION public.f(", 1)
+			c.Assert(complexityRun(c, versions(before, after), "postgres", &lint.ComplexityConfig{ControlFlow: new(2)}), qt.HasLen, 0)
+		})
+	}
+}
+
+func TestRoutineHeadersForComplexity(t *testing.T) {
+	for _, tc := range []struct{ dialect, sql string }{
+		{"postgres", "CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.a:=1; NEW.b:=2; RETURN NEW; END $$;"},
+		{"sqlserver", "CREATE OR ALTER PROCEDURE p AS BEGIN SELECT 1; SELECT 2; SELECT 3; END;"},
+		{"sqlserver", "ALTER PROCEDURE p AS BEGIN SELECT 1; SELECT 2; SELECT 3; END;"},
+		{"mysql", "CREATE DEFINER=`root`@`localhost` PROCEDURE p() BEGIN SELECT 1; SELECT 2; SELECT 3; END;"},
+		{"mariadb", "CREATE OR REPLACE DEFINER=`root`@`localhost` PROCEDURE p() BEGIN SELECT 1; SELECT 2; SELECT 3; END;"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			findings := complexityRun(c, versions(tc.sql), tc.dialect, &lint.ComplexityConfig{StatementCount: new(1)})
+			c.Assert(findings, qt.HasLen, 1)
+			c.Assert(findings[0], qt.Contains, "complexity/statement-count")
+		})
+	}
+}
+
+func TestTriggerColumnHasNoRoutineBody(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(complexityRun(c, versions("CREATE TABLE audit (id int, trigger text);"), "postgres", &lint.ComplexityConfig{StatementCount: new(1)}), qt.HasLen, 0)
 }

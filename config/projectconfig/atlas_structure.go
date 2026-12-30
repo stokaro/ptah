@@ -179,6 +179,7 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 						"git":              {body: atlasTolerantLeafStructure("base", "dir")},
 						"incompatible":     {body: atlasTolerantLeafStructure("error")},
 						"nestedtx":         {body: atlasTolerantLeafStructure("error")},
+						"non_linear":       {body: atlasTolerantLeafStructure("error", "on_edit")},
 						// `naming` is honored -- config/projectconfig/atlas.go
 						// parses it and the policy drives both the diagnostics
 						// and the exit code. It was missing here, so the walk
@@ -784,6 +785,12 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	seen := make(map[string]struct{})
 	for _, block := range body.Blocks {
 		blockStructure, ok := structure.blocks[block.Type]
+		if scope == "env.lint" && p.strictLint && block.Type == "non_linear" {
+			ok = false
+		}
+		if !ok && strings.HasPrefix(scope, "env.lint.") && p.deferredLintOption(strings.TrimPrefix(scope, "env.lint."), block) {
+			continue
+		}
 		if !ok {
 			if !structure.allowUnknownBlocks {
 				// The leaf bodies -- everything built by

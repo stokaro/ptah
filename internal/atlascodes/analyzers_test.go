@@ -60,7 +60,7 @@ func TestSuppressedBy(t *testing.T) {
 			"integrity/drop-foreign-key", "integrity/drop-check", "integrity/drop-primary-key", "integrity/drop-untyped-constraint",
 		}},
 		{name: "data dependent analyzer", selector: "data_depend", want: []string{
-			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/add-unique-index",
+			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/implicit-fill", "data-dependent/add-unique-index",
 			"data-dependent/rebuild-index-as-unique", "data-dependent/set-not-null", "locking/set-not-null", "rewrite/set-not-null",
 		}},
 		{name: "concurrent index analyzer", selector: "concurrent_index", want: []string{"locking/create-index", "transaction/concurrent-index"}},

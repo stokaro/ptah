@@ -91,6 +91,35 @@ func Compile(ruleCode, source string) (*Expression, error) {
 	if err := compiled.checkNames(ruleCode); err != nil {
 		return nil, err
 	}
+	// Unknown values preserve field and result types without giving a rule a
+	// fictitious statement. A word index may be valid only on some inputs.
+	ctx := evalContext(Scope{})
+	for name, value := range ctx.Variables {
+		ctx.Variables[name] = cty.UnknownVal(value.Type())
+	}
+	var invalid error
+	hclsyntax.VisitAll(expr, func(node hclsyntax.Node) hcl.Diagnostics {
+		call, ok := node.(*hclsyntax.FunctionCallExpr)
+		if !ok || invalid != nil {
+			return nil
+		}
+		if _, known := ctx.Functions[call.Name]; !known {
+			invalid = fmt.Errorf("lint rule %s: no function named %q", ruleCode, call.Name)
+		}
+		if call.Name == "contains" && len(call.Args) > 0 {
+			first, _ := call.Args[0].Value(ctx)
+			if first.Type() == cty.String {
+				invalid = fmt.Errorf("lint rule %s: contains tests list membership. For substrings use strcontains(haystack, needle)", ruleCode)
+			}
+		}
+		return nil
+	})
+	if invalid != nil {
+		return nil, invalid
+	}
+	if _, err := compiled.checkValue(ruleCode, ctx); err != nil {
+		return nil, err
+	}
 	return compiled, nil
 }
 
@@ -117,7 +146,11 @@ func (e *Expression) checkNames(ruleCode string) error {
 // whose expression returns a string would otherwise fire on every statement or
 // on none, depending on the coercion, and both look like a working rule.
 func (e *Expression) Evaluate(ruleCode string, scope Scope) (bool, error) {
-	value, diags := e.expr.Value(evalContext(scope))
+	return e.checkValue(ruleCode, evalContext(scope))
+}
+
+func (e *Expression) checkValue(ruleCode string, ctx *hcl.EvalContext) (bool, error) {
+	value, diags := e.expr.Value(ctx)
 	if diags.HasErrors() {
 		return false, fmt.Errorf(
 			"lint rule %s: evaluate match expression: %s%s",
@@ -131,7 +164,7 @@ func (e *Expression) Evaluate(ruleCode string, scope Scope) (bool, error) {
 			"lint rule %s: match expression must evaluate to a boolean, got %s",
 			ruleCode, value.Type().FriendlyName())
 	}
-	return value.True(), nil
+	return value.IsKnown() && value.True(), nil
 }
 
 // containsHint names the fix for the one mistake this language invites.

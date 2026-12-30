@@ -223,7 +223,13 @@ func namedObjects(file *File) []namedObject {
 			}
 		case lintkit.CreatedTableRef(w) != "":
 			collectCreateTable(w, stmt.sourceWords, collect)
-		case lintkit.IsCreateIndex(w):
+		case lintkit.HasWordPrefix(w, "RENAME", "TABLE"):
+			for j := 2; j+1 < len(w); j++ {
+				if w[j] == "TO" && lintkit.IdentLike(w[j+1]) {
+					collect(nameTable, lastIdentOf(w, j+1), "")
+				}
+			}
+		case lintkit.CreatesIndex(w):
 			collectCreateIndex(w, stmt.sourceWords, collect)
 		case lintkit.HasWordPrefix(w, "ALTER", "INDEX"):
 			if j := renameTarget(w, 3); j >= 0 {
@@ -338,6 +344,7 @@ func collectTableElement(w []string, start int, owner string, collect func(nameK
 	default:
 		if lintkit.IdentLike(w[start]) {
 			collect(nameColumn, start, owner)
+			collectInlineNames(w, start+1, lintkit.ClauseEnd(w, start), owner, collect)
 		}
 	}
 }
@@ -345,7 +352,7 @@ func collectTableElement(w []string, start int, owner string, collect func(nameK
 // constraintKind reads the keyword after CONSTRAINT name.
 func constraintKind(w []string, j int) (nameKind, bool) {
 	switch w[j] {
-	case "FOREIGN":
+	case "FOREIGN", "REFERENCES":
 		return nameForeignKey, true
 	case "CHECK":
 		return nameCheck, true
@@ -374,10 +381,7 @@ func indexNameAfter(w []string, start int) int {
 // collectCreateIndex reads CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT
 // EXISTS] name ON table.
 func collectCreateIndex(w, sourceWords []string, collect func(nameKind, int, string)) {
-	j := 2
-	if w[1] == "UNIQUE" {
-		j = 3
-	}
+	j := slices.Index(w, "INDEX") + 1
 	if j < len(w) && w[j] == "CONCURRENTLY" {
 		j++
 	}
@@ -401,6 +405,7 @@ func collectAlterTable(w, sourceWords []string, bareList bool, collect func(name
 	owner := bareIdent(lintkit.LastComponent(lintkit.AlterTableReference(w, sourceWords).Name))
 	for _, column := range lintkit.AddedColumns(w, bareList) {
 		collect(nameColumn, column.Name, owner)
+		collectInlineNames(w, column.Name+1, column.End, owner, collect)
 	}
 	for _, i := range lintkit.ClauseStarts(w) {
 		if i >= len(w) {
@@ -531,5 +536,21 @@ func namingSubject(object namedObject) Subject {
 		return Subject{Kind: SubjectTable, Name: object.name}
 	default:
 		return Subject{Kind: SubjectTable, Name: object.owner}
+	}
+}
+
+func collectInlineNames(w []string, start, end int, owner string, collect func(nameKind, int, string)) {
+	depth := 0
+	for i := start; i+2 < end; i++ {
+		switch w[i] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		case "CONSTRAINT":
+			if kind, ok := constraintKind(w, i+2); depth == 0 && ok && lintkit.IdentLike(w[i+1]) {
+				collect(kind, i+1, owner)
+			}
+		}
 	}
 }

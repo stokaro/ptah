@@ -39,7 +39,7 @@ func typeChangeStatements(file *File) []int {
 	var indexes []int
 	for index := range file.Statements {
 		stmt := &file.Statements[index]
-		if !lintkit.IsAlterTable(stmt.Words) {
+		if !lintkit.IsAlterTable(stmt.Words) || file.emptyTable(index, lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)) {
 			continue
 		}
 		if lintOf(file.dialect).NotNullByType {

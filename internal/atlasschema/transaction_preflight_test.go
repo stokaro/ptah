@@ -43,7 +43,7 @@ func TestPreflightApplyTransaction_FailurePath(t *testing.T) {
 			txMode:     migrator.MigrationTxModeFile,
 			statements: enumValueUsedPlan,
 			want: `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: ` +
-				`it uses 'archived', a value an earlier statement in the same transaction adds to ` +
+				`it may use 'archived', a value an earlier statement in the same transaction adds to ` +
 				`the enum type "probe_status", .*; ` +
 				`rerun with --tx-mode none, which commits each statement as it runs\n` +
 				`SQL: ALTER TABLE "messages" ADD COLUMN "archive_state" .*`,
@@ -52,7 +52,7 @@ func TestPreflightApplyTransaction_FailurePath(t *testing.T) {
 			name:       "PostgreSQL 16 needs a commit even if the plan creates the enum",
 			txMode:     migrator.MigrationTxModeFile,
 			statements: []string{`CREATE TYPE "probe_status" AS ENUM ('draft')`, enumValueUsedPlan[0], enumValueUsedPlan[1]},
-			want:       `(?s).*statement 3 of 3: it uses 'archived'.*`,
+			want:       `(?s).*statement 3 of 3: it may use 'archived'.*`,
 		}, {
 			name:   "a comment-only entry is not a statement",
 			txMode: migrator.MigrationTxModeFile,
@@ -61,13 +61,13 @@ func TestPreflightApplyTransaction_FailurePath(t *testing.T) {
 				enumValueUsedPlan[0],
 				enumValueUsedPlan[1],
 			},
-			want: `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived'.*`,
+			want: `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it may use 'archived'.*`,
 		},
 		{
 			name:       "an enum value added to an existing type and used, tx-mode all",
 			txMode:     migrator.MigrationTxModeAll,
 			statements: enumValueUsedPlan,
-			want:       `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived'.*--tx-mode none.*`,
+			want:       `(?s)the planned changes cannot run inside a transaction: statement 2 of 2: it may use 'archived'.*--tx-mode none.*`,
 		},
 		{
 			name:       "a concurrent index build",

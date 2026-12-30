@@ -726,11 +726,11 @@ func validateAtlasDataSourceShape(block *hclsyntax.Block) error {
 // without executing a data source. Recognized cloud sources stay lazy because
 // this compatibility layer does not implement their runtime contracts yet.
 func validateAtlasDataSourceDeclarationShape(block *hclsyntax.Block) error {
-	// Every recognized source has a runtime contract, so a declaration is
-	// checked the same way whether or not anything references it. Leaving one
-	// lazy here -- which a source whose resolution is refused outright invites
-	// -- means a misspelled attribute is learned about on the day the block
-	// starts being used (stokaro/ptah#1210).
+	// cloud_databases is unavailable even with a valid body. Refuse it only
+	// when the selected environment reads it, before evaluating any of its inputs.
+	if block.Labels[0] == "cloud_databases" {
+		return nil
+	}
 	return validateAtlasDataSourceShape(block)
 }
 

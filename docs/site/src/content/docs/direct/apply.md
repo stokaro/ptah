@@ -307,7 +307,7 @@ name. A plan that adds `archived` to an existing enum and a column
 defaulting to it stops with exit code `2`:
 
 ```text illustration
-error: the planned changes cannot run inside a transaction: statement 2 of 2: it uses 'archived', a value an earlier statement in the same transaction adds to the enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
+error: the planned changes cannot run inside a transaction: statement 2 of 2: it may use 'archived', a value an earlier statement in the same transaction adds to the enum type "probe_status", and a new enum value is not usable until the transaction that added it commits; rerun with --tx-mode none, which commits each statement as it runs
 SQL: ALTER TABLE "messages" ADD COLUMN "archive_state" probe_status NOT NULL DEFAULT 'archived'
 ```
 

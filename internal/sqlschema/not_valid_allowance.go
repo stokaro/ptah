@@ -195,6 +195,13 @@ func applyNotValidAllowances(database *schemamodel.Database, allowances []notVal
 	var refusals []error
 	for _, allowance := range allowances {
 		index := resolveDeclaredName(allowance.dialect, memberName(allowance.table, allowance.constraint), names)
+		if index < 0 && namesConstraintsLikePostgres(allowance.dialect) {
+			if moved, ok := moveAllowedConstraint(database, allowance); ok {
+				index = len(database.Constraints)
+				database.Constraints = append(database.Constraints, moved)
+				names = append(names, memberName(moved.Table, moved.Name))
+			}
+		}
 		if index < 0 && namesPrimaryKey(database, allowance) {
 			refusals = append(refusals, fmt.Errorf("%w: %s: constraint %q on table %q is a PRIMARY KEY; only a CHECK or a FOREIGN KEY can stay NOT VALID",
 				ErrNotValidAllowance, allowance.source, allowance.constraint, allowance.table))
@@ -242,4 +249,24 @@ func namesPrimaryKey(database *schemamodel.Database, allowance notValidAllowance
 		}
 	}
 	return false
+}
+
+// Keep the directive's exact table scope. A bare table in a different
+// schema must never receive the allowance.
+func moveAllowedConstraint(db *schemamodel.Database, allowance notValidAllowance) (schemamodel.Constraint, bool) {
+	for _, table := range db.Tables {
+		if table.QualifiedName() != allowance.table {
+			continue
+		}
+		for i := range db.Fields {
+			field := &db.Fields[i]
+			if field.StructName != table.StructName || (field.CheckName != allowance.constraint && field.ForeignKeyName != allowance.constraint) {
+				continue
+			}
+			if moved, ok := movedColumnConstraint(table, field, allowance.constraint); ok {
+				return moved, true
+			}
+		}
+	}
+	return schemamodel.Constraint{}, false
 }

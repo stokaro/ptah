@@ -470,3 +470,37 @@ func TestAnalyzeFS_ForeignKeyDropNeedsNoBaseline(t *testing.T) {
 		})
 	}
 }
+
+func TestAddBackArrayCondition(t *testing.T) {
+	c := qt.New(t)
+	held := lintext.BaselineConstraint{Version: 2, Table: "t", Name: "ck", Kind: lintext.BaselineCheck, Check: "(s = ANY (ARRAY['a b'::text, 'b'::text]))"}
+	change := "ALTER TABLE t DROP CONSTRAINT ck; ALTER TABLE t ADD CONSTRAINT ck CHECK "
+	c.Assert(analyzeAddedBack(c, "postgres", change+"("+held.Check+");", held), qt.HasLen, 0)
+	c.Assert(analyzeAddedBack(c, "postgres", change+"(s = ANY (ARRAY['ab'::text, 'b'::text]));", held), qt.HasLen, 1)
+	held.Check = "[my col] > 0"
+	c.Assert(analyzeAddedBack(c, "sqlserver", change+"([mycol] > 0);", held), qt.HasLen, 1)
+}
+
+func TestTemporaryHelpersPreserveExistingData(t *testing.T) {
+	for _, tc := range []struct {
+		sql, rule string
+		warn      bool
+	}{
+		{"CREATE SCHEMA helper; DROP SCHEMA helper;", "destructive/drop-object", false},
+		{"CREATE SCHEMA IF NOT EXISTS helper; DROP SCHEMA helper;", "destructive/drop-object", true},
+		{"CREATE SCHEMA helper; DROP SCHEMA helper CASCADE;", "destructive/drop-object", true},
+		{"CREATE TYPE helper AS ENUM ('a'); DROP TYPE helper;", "destructive/drop-object", false},
+		{"CREATE FUNCTION helper(x int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION helper(integer);", "destructive/drop-object", false},
+		{"CREATE FUNCTION helper(x int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION helper(text);", "destructive/drop-object", true},
+		{"CREATE OR REPLACE FUNCTION helper() RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION helper();", "destructive/drop-object", true},
+		{"CREATE TABLE t(id int); TRUNCATE t;", "destructive/truncate-table", false},
+		{"ALTER TABLE t ADD CONSTRAINT ck CHECK(id>0); ALTER TABLE t DROP CONSTRAINT ck;", "integrity/drop-untyped-constraint", false},
+		{"ALTER TABLE t ADD CONSTRAINT ck CHECK(id>0); ALTER TABLE x DROP CONSTRAINT ck;", "integrity/drop-untyped-constraint", true},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			c := qt.New(t)
+			analysis := analyzeUnique(c, "postgres", tc.sql)
+			c.Assert(slices.Contains(rulesOf(analysis.Findings()), tc.rule), qt.Equals, tc.warn)
+		})
+	}
+}
