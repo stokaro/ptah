@@ -4,7 +4,6 @@ package migrationspush
 
 import (
 	"fmt"
-	"ptah.run/internal/envbinding"
 
 	"github.com/spf13/cobra"
 
@@ -12,6 +11,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/pushreceipt"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/migration/migrationfile"
 )

@@ -489,6 +489,14 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 		return nil, p.refuseHead(p.current.Start, "", keyword, "unsupported SQL statement: %s")
 	case "IF":
 		return p.parseGuardedCreateSchema()
+	}
+	return p.parseOtherStatement(keyword)
+}
+
+// parseOtherStatement reads session state, guarded batches and operations
+// recognized by the document's dialect.
+func (p *Parser) parseOtherStatement(keyword string) (ast.Node, error) {
+	switch keyword {
 	case "BEGIN":
 		if p.target.labels && p.nextIsWord("TRY") {
 			return p.tryDDL()
@@ -502,13 +510,6 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 			return nil, err
 		}
 	}
-	return p.parseOtherStatement(keyword)
-}
-
-// parseOtherStatement reads what the document's dialect states about a statement
-// the shared grammar has no reading of: an operation read to its end, a statement
-// stepped over, or a rename. Anything else is refused.
-func (p *Parser) parseOtherStatement(keyword string) (ast.Node, error) {
 	if terms, ok := p.operationForm(keyword); ok {
 		return nil, p.parseOperation(keyword, terms)
 	}
@@ -3816,7 +3817,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 		}
 
 		keyword := strings.ToUpper(p.current.Value)
-		if table == nil && p.target.grammar.Keys.Options && (keyword == "FIRST" || keyword == "AFTER") {
+		if p.columnPositionFollows(table, keyword) {
 			break
 		}
 		if p.isColumnAttribute(keyword) {
@@ -3826,7 +3827,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 			applyColumnEnforcement(table, column, last, enforced)
 			continue
 		}
-		if keyword == "DEFERRABLE" || keyword == "INITIALLY" || (keyword == "NOT" && p.nextIsDeferrable()) {
+		if p.startsColumnDeferral(keyword) {
 			if err := p.parseColumnDeferral(table, column, last, &enforced); err != nil {
 				return err
 			}
@@ -3854,6 +3855,14 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 	}
 
 	return nil
+}
+
+func (p *Parser) columnPositionFollows(table *ast.CreateTableNode, keyword string) bool {
+	return table == nil && p.target.grammar.Keys.Options && (keyword == "FIRST" || keyword == "AFTER")
+}
+
+func (p *Parser) startsColumnDeferral(keyword string) bool {
+	return keyword == "DEFERRABLE" || keyword == "INITIALLY" || (keyword == "NOT" && p.nextIsDeferrable())
 }
 
 func (p *Parser) parseColumnConstraintOrAttribute(table *ast.CreateTableNode, column *ast.ColumnNode, keyword string) error {
@@ -8515,13 +8524,7 @@ func (p *Parser) parseAlterOperation(table string) ([]ast.AlterOperation, error)
 	case "DROP":
 		return oneOperation(p.parseDropOperation())
 	case "ALTER":
-		if p.readsKeyOptions() && (p.nextIsWord("INDEX") || p.nextIsWord("KEY")) {
-			return oneOperation(p.parseAlterIndexVisibility())
-		}
-		if p.nextIsWord("CONSTRAINT") {
-			return oneOperation(p.parseAlterConstraintOperation())
-		}
-		return oneOperation(p.parseAlterColumnOperation())
+		return p.alterObjectOperation()
 	case "MODIFY":
 		return oneOperation(p.parseModifyOperation())
 	case "RENAME":
@@ -8546,6 +8549,16 @@ func (p *Parser) parseAlterOperation(table string) ([]ast.AlterOperation, error)
 	default:
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported ALTER operation: %s", operation))
 	}
+}
+
+func (p *Parser) alterObjectOperation() ([]ast.AlterOperation, error) {
+	if p.readsKeyOptions() && (p.nextIsWord("INDEX") || p.nextIsWord("KEY")) {
+		return oneOperation(p.parseAlterIndexVisibility())
+	}
+	if p.nextIsWord("CONSTRAINT") {
+		return oneOperation(p.parseAlterConstraintOperation())
+	}
+	return oneOperation(p.parseAlterColumnOperation())
 }
 
 // parseAlterConstraintOperation reads ALTER CONSTRAINT name followed by the
@@ -9518,21 +9531,10 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		p.advance()
 		p.skipWhitespace()
 	}
-	ifNotExists := false
-	if p.current.MatchIdentifierValue("IF") {
-		p.advance()
-		p.skipWhitespace()
-		if err := p.expect(lexer.TokenIdentifier, "NOT"); err != nil {
-			return nil, fmt.Errorf("expected NOT after index IF: %w", err)
-		}
-		p.skipWhitespace()
-		if err := p.expect(lexer.TokenIdentifier, "EXISTS"); err != nil {
-			return nil, fmt.Errorf("expected EXISTS after index IF NOT: %w", err)
-		}
-		p.skipWhitespace()
-		ifNotExists = true
+	ifNotExists, err := p.readIndexIfNotExists()
+	if err != nil {
+		return nil, err
 	}
-
 	nameParts, err := p.parseCreateIndexName()
 	if err != nil {
 		return nil, err
@@ -9629,6 +9631,24 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 	index.Invisible = p.keyOptions.invisible
 	p.keyOptions.hold(&index.Facets, "index "+index.Name)
 	return index, nil
+}
+
+func (p *Parser) readIndexIfNotExists() (bool, error) {
+	if !p.current.MatchIdentifierValue("IF") {
+		return false, nil
+	}
+
+	p.advance()
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "NOT"); err != nil {
+		return false, fmt.Errorf("expected NOT after index IF: %w", err)
+	}
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenIdentifier, "EXISTS"); err != nil {
+		return false, fmt.Errorf("expected EXISTS after index IF NOT: %w", err)
+	}
+	p.skipWhitespace()
+	return true, nil
 }
 
 // indexSchema is the name of an index whose name was written as nameParts,
@@ -10136,7 +10156,8 @@ func (p *Parser) parseHashGrouping(position int) (ast.ConstraintColumn, error) {
 	}
 	p.skipWhitespace()
 	if p.current.MatchOperatorValue(",") {
-		return ast.ConstraintColumn{}, ptaherr.At(p.current.Start, fmt.Errorf("%w: hash sharding on multiple columns decides how %s splits the table, and Ptah can only keep this grouping on CREATE INDEX", ptaherr.ErrUnsupportedFeature, p.dialect))
+		return ast.ConstraintColumn{}, ptaherr.At(p.current.Start, fmt.Errorf(
+			"%w: hash sharding on multiple columns decides how %s splits the table, and Ptah can only keep this grouping on CREATE INDEX", ptaherr.ErrUnsupportedFeature, p.dialect))
 	}
 	if err := p.expect(lexer.TokenOperator, ")"); err != nil {
 		return ast.ConstraintColumn{}, err

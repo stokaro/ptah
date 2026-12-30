@@ -204,17 +204,15 @@ func BindAs(flag *pflag.Flag, key string) {
 	flag.Annotations[keyAnnotation] = []string{key}
 }
 
-// Variable resolves keys shared by the pflag path and the Atlas argument
-// mapper. Both paths must agree even when a command forwards no arguments.
-// In particular, PTAH_PLAN names a saved plan and cannot select a rollback.
-func Variable(prefix, key string, boolean bool) string {
-	if boolean {
-		switch key {
-		case "latest":
-			key = "ls-latest"
-		case "plan":
-			key = "rollback-plan"
-		}
+// BoolName resolves boolean keys shared by the pflag path and the Atlas
+// argument mapper. Both paths must agree even if the command forwards no
+// arguments. PTAH_PLAN names a saved plan and cannot select a rollback.
+func BoolName(prefix, key string) string {
+	switch key {
+	case "latest":
+		key = "ls-latest"
+	case "plan":
+		key = "rollback-plan"
 	}
 	return Name(prefix, key)
 }
@@ -262,5 +260,8 @@ func Of(prefix string, flag *pflag.Flag) (string, bool) {
 	if keys := flag.Annotations[keyAnnotation]; len(keys) > 0 {
 		key = keys[0]
 	}
-	return Variable(prefix, key, flag.Value != nil && flag.Value.Type() == "bool"), true
+	if flag.Value != nil && flag.Value.Type() == "bool" {
+		return BoolName(prefix, key), true
+	}
+	return Name(prefix, key), true
 }

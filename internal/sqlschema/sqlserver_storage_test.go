@@ -1,8 +1,9 @@
 package sqlschema_test
 
 import (
-	qt "github.com/frankban/quicktest"
 	"testing"
+
+	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
@@ -19,7 +20,7 @@ CREATE PARTITION SCHEME [ps_orders] AS PARTITION [pf_orders] TO ([fg_hot], [fg_h
 	all, err := db.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
 	c.Assert(all, qt.HasLen, 3)
-	values := map[string]any{}
+	values := make(map[string]any)
 	for _, object := range all {
 		values[string(object.Value.Kind())] = object.Value
 	}

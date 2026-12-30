@@ -2,9 +2,9 @@ package sqllint
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
-	"maps"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"

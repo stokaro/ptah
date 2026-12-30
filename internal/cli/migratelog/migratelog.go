@@ -11,8 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"ptah.run/internal/cli/internal/cmdflags"
-	"ptah.run/internal/envbinding"
 	"strconv"
 	"strings"
 	"testing/fstest"
@@ -23,10 +21,12 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/envbinding"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )

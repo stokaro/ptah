@@ -4,10 +4,11 @@ package tsqlddl
 
 import (
 	"fmt"
+	"strings"
+
 	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
-	"strings"
 )
 
 // Reader consumes an owner's clause and keeps its first error.

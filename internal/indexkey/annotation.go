@@ -2,11 +2,12 @@ package indexkey
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
+
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
-	"strconv"
-	"strings"
 )
 
 // Annotation reads the fields of a Go index directive. A plain column

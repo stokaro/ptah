@@ -724,6 +724,14 @@ func (s *storedNames) followWritten(statement ast.Node) (declares bool, err erro
 		return true, s.routine(strings.ToLower(string(node.Kind)), node.Name, node.Parameters, node.Replace)
 	case *ast.CreateTriggerNode:
 		return true, s.trigger(node)
+	default:
+		return s.followDropOrRename(statement)
+	}
+	return false, nil
+}
+
+func (s *storedNames) followDropOrRename(statement ast.Node) (bool, error) {
+	switch node := statement.(type) {
 	case *ast.DropTableNode:
 		for _, name := range append([]string{node.Name}, node.Names...) {
 			if strings.TrimSpace(name) != "" {

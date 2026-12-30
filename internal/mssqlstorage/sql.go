@@ -33,7 +33,7 @@ type sqlParser struct{}
 type sqlGroups map[string]Filegroup
 
 func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.Result, error) {
-	groups := sqlGroups{}
+	groups := make(sqlGroups)
 	for _, object := range request.Declared {
 		if value, ok := object.Value.(*DesiredFilegroup); ok {
 			groups[strings.ToLower(value.Name)] = Filegroup(*value).clone()
@@ -53,7 +53,7 @@ func (sqlParser) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.R
 	return result, nil
 }
 
-func (groups sqlGroups) parse(claim sqlext.Claim) (sqlext.Value, error) {
+func (g sqlGroups) parse(claim sqlext.Claim) (sqlext.Value, error) {
 	r := tsqlddl.New(claim.Text)
 	switch claim.Pattern {
 	case "function":
@@ -69,16 +69,16 @@ func (groups sqlGroups) parse(claim sqlext.Claim) (sqlext.Value, error) {
 		if err := ValidateFilegroup(group); err != nil {
 			return sqlext.Value{}, err
 		}
-		groups[strings.ToLower(group.Name)] = group
+		g[strings.ToLower(group.Name)] = group
 		return sqlext.Value{Statement: &Operation{Action: CreateFilegroup, Filegroup: &group}, Objects: []schemaext.Object{DeclaredFilegroup(DesiredFilegroup(group))}}, nil
 	case "file":
-		return groups.file(r)
+		return g.file(r)
 	default:
 		return sqlext.Value{}, fmt.Errorf("unexpected SQL Server storage statement %q", claim.Pattern)
 	}
 }
 
-func (groups sqlGroups) file(r *tsqlddl.Reader) (sqlext.Value, error) {
+func (g sqlGroups) file(r *tsqlddl.Reader) (sqlext.Value, error) {
 	r.Require("ALTER", "DATABASE", "CURRENT", "ADD", "FILE", "(", "NAME", "=")
 	file := File{Name: r.Literal()}
 	r.Require(",", "FILENAME", "=")
@@ -89,7 +89,7 @@ func (groups sqlGroups) file(r *tsqlddl.Reader) (sqlext.Value, error) {
 		return sqlext.Value{}, err
 	}
 	key := strings.ToLower(name)
-	group, ok := groups[key]
+	group, ok := g[key]
 	if !ok {
 		return sqlext.Value{}, fmt.Errorf("%w: ADD FILE names undeclared filegroup %q", sqlext.ErrUndeclared, name)
 	}
@@ -100,7 +100,7 @@ func (groups sqlGroups) file(r *tsqlddl.Reader) (sqlext.Value, error) {
 	if err := ValidateFilegroup(group); err != nil {
 		return sqlext.Value{}, err
 	}
-	groups[key] = group
+	g[key] = group
 	action := &Operation{Action: AddFile, Filegroup: &Filegroup{Name: group.Name, Files: []File{file}}}
 	return sqlext.Value{Statement: action, Replaces: []schemaext.Object{DeclaredFilegroup(DesiredFilegroup(group))}}, nil
 }

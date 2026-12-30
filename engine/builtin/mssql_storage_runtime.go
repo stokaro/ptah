@@ -20,6 +20,7 @@ func mssqlStorageProvider() engine.Provider {
 	changes := []schemaext.Kind{mssqlstorage.ChangeKind}
 	operations := []schemaext.Kind{mssqlstorage.OperationKind}
 	target := platform.SQLServer
+	planner := mssqlstorage.PlanService{}
 	provider := engine.Provider{
 		ID:          mssqlstorage.Owner,
 		Annotations: []annotation.Extension{mssqlstorage.Annotations()},
@@ -30,9 +31,9 @@ func mssqlStorageProvider() engine.Provider {
 		Conversions: []engine.Conversion{{Target: target, Kinds: models, Service: mssqlstorage.ConvertService{}}},
 		Comparisons: []engine.ObjectComparison{{Target: target, Kinds: models, ChangeKinds: changes, Service: mssqlstorage.CompareService{}}},
 		Reversals:   []engine.Reversal{{Target: target, Kinds: changes, Service: mssqlstorage.ReverseService{}}},
-		Planning:    []engine.Planning{{Target: target, Kinds: changes, OperationKinds: operations, Service: mssqlstorage.PlanService{}}},
+		Planning:    []engine.Planning{{Target: target, Kinds: changes, OperationKinds: operations, Service: planner}},
 		Declarations: []engine.DeclarationPlanning{{Target: target, Kinds: models, OperationKinds: operations,
-			Service: mssqlstorage.PlanService{}}},
+			Service: planner}},
 	}
 	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
 		provider.Relations = append(provider.Relations, engine.RelationDiscovery{Target: target,

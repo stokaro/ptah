@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"ptah.run/internal/envbinding"
 
 	"github.com/spf13/cobra"
 
@@ -13,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/pushreceipt"
+	"ptah.run/internal/envbinding"
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemaroot"
