@@ -227,9 +227,11 @@ func forwardAtlasSchemaValue(value string) (string, error) {
 // value once, before project defaults resolve.
 func registerAtlasFormat(cmd *cobra.Command, target *string, usage string) {
 	flags := cmd.Flags()
-	flags.StringVar(target, "log", "", "Atlas Go template output format")
+	// Keep the alias separate until the environment defaults have been read.
+	// A shared target would let PTAH_FORMAT overwrite an explicit --log.
+	var alias string
+	flags.StringVar(&alias, "log", "", "Atlas Go template output format")
 	flags.StringVar(target, "format", "", usage)
-	cmd.MarkFlagsMutuallyExclusive("log", "format")
 	if err := cmdflags.DisableEnvBinding(flags, "log"); err != nil {
 		panic(err)
 	}
@@ -239,7 +241,12 @@ func registerAtlasFormat(cmd *cobra.Command, target *string, usage string) {
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if flags.Changed("log") {
-			flags.Lookup("format").Changed = true
+			if err := cmdflags.ExclusiveOnCommandLine(flags, "log", "format"); err != nil {
+				return failAtlasCommand(cmd, err)
+			}
+			if err := flags.Set("format", alias); err != nil {
+				return failAtlasCommand(cmd, err)
+			}
 		}
 		return run(cmd, args)
 	}

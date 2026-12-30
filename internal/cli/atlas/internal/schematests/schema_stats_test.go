@@ -11,6 +11,7 @@ import (
 	_ "modernc.org/sqlite" // registers the SQLite driver for database/sql
 
 	"ptah.run/internal/atlascompatpolicy"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 	"ptah.run/internal/cli/internal/exitcode"
@@ -131,4 +132,41 @@ func TestCompatSchemaStatsStaysHiddenFromStrictHelp(t *testing.T) {
 	fullStats, _, err := full.Find([]string{"schema", "stats"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(fullStats.Hidden, qt.IsFalse)
+}
+
+func TestCompatSchemaStatsInspectSchemaSelection(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(c.TempDir(), "app.db")
+	seedStatsSQLite(c, path, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	url := atlasurl.SQLiteURLFromPath(path)
+	for _, arg := range []string{"--schema=", "--schema=,", "--schema=\" \""} {
+		out, err := atlastest.RunCompatOutput("schema", "stats", "inspect", "--url", url, arg)
+		c.Assert(err, qt.IsNotNil, qt.Commentf("%q", arg))
+		c.Assert(out, qt.Contains, "names no schema")
+		c.Assert(out, qt.Not(qt.Contains), "ptah_schema_tables")
+	}
+	out, err := atlastest.RunCompatOutput("schema", "stats", "inspect", "--url", url, "-s", `"a,b"`, "-s", `" padded "`)
+	c.Assert(err, qt.IsNil, qt.Commentf("%q", out))
+	c.Assert(out, qt.Contains, `schemas="\"a,b\",\" padded \""`)
+}
+
+func TestCompatSchemaStatsInspectExplicitAliasPrecedence(t *testing.T) {
+	for _, test := range []struct {
+		name, envURL, envSchema, urlFlag, schemaFlag string
+	}{
+		{"Atlas flags", "PTAH_DB_URL", "PTAH_SCHEMAS", "--url", "--schema"},
+		{"native flags", "PTAH_URL", "PTAH_SCHEMA", "--db-url", "--schemas"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv(test.envURL, "unknown://unused")
+			c.Setenv(test.envSchema, "unused")
+			path := filepath.Join(c.TempDir(), "app.db")
+			seedStatsSQLite(c, path, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+			out, err := atlastest.RunCompatOutput("schema", "stats", "inspect", test.urlFlag, atlasurl.SQLiteURLFromPath(path), test.schemaFlag, "main")
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, `schemas="main"`)
+			c.Assert(out, qt.Not(qt.Contains), "unused")
+		})
+	}
 }

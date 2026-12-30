@@ -19,25 +19,33 @@ import (
 type atlasApplyProgress struct {
 	dispatched bool
 	completed  bool
+	publish    func(workErr, verdict error) error
 }
 
 func (p *atlasApplyProgress) observe(ctx context.Context) context.Context {
 	return dispatchwitness.With(ctx, func() { p.dispatched = true })
 }
 
-// Validate the success template before any writes. Delay publication until
-// the result is known so a policy refusal cannot claim that SQL ran.
-func (p *atlasApplyProgress) finish(w io.Writer, format string, report atlasreport.SchemaApply, success string, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection, runErr *error) {
-	var writeErr error
-	if *runErr == nil {
-		_, writeErr = io.WriteString(w, success)
-	} else {
-		applied, failed := p.positions(*runErr, mode, conn, len(report.Changes.Applied))
-		writeErr = atlasreport.WriteSchemaApply(w, format, report.Failed(applied, failed, *runErr))
+// Render the success template before any writes. Prompts and dry runs
+// display a preview immediately. An approved run waits for the lock verdict.
+func (p *atlasApplyProgress) prepareOutput(w io.Writer, opts atlasSchemaApplyOptions, report atlasreport.SchemaApply, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection) (string, error) {
+	rendered, err := renderAtlasApplyDocument(opts.format, report)
+	if err != nil {
+		return "", err
 	}
-	if writeErr != nil {
-		*runErr = errors.Join(*runErr, writeErr)
+	if opts.dryRun || !opts.autoApprove {
+		_, err = io.WriteString(w, rendered)
+		return rendered, err
 	}
+	p.publish = func(workErr, verdict error) error {
+		if verdict == nil {
+			_, err := io.WriteString(w, rendered)
+			return err
+		}
+		applied, failed := p.positions(workErr, mode, conn, len(report.Changes.Applied))
+		return atlasreport.WriteSchemaApply(w, opts.format, report.Failed(applied, failed, verdict))
+	}
+	return rendered, nil
 }
 
 func (p *atlasApplyProgress) positions(err error, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection, total int) (applied, failed int) {

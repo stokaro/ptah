@@ -657,7 +657,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
-	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (message string, runErr error) {
+	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {
 		schemaVars, err := atlasVarFlagValues(cmd)
 		if err != nil {
 			return "", err
@@ -692,7 +692,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", displayAtlasSchemaApplyError(err, opts.toURLs)
 		}
 		if !plan.HasChanges() {
-			return atlasApplyNoChanges(cmd, opts, conn.Info().Dialect, plan)
+			return progress.noChanges(cmd, opts, conn, txMode, plan)
 		}
 		if plan.HasNativeUnits() || plan.HasInputReferences() {
 			return applyAtlasNativeSchemaPlan(cmd, opts, conn, plan, txMode)
@@ -703,18 +703,12 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", err
 		}
 
-		var progress atlasApplyProgress
 		formattedPlan := ""
 		if formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
-			formattedPlan, err = renderAtlasApplyDocument(opts.format, report)
+			formattedPlan, err = progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
 			if err != nil {
 				return "", err
-			}
-			if opts.autoApprove && !opts.dryRun {
-				defer progress.finish(cmd.OutOrStdout(), opts.format, report, formattedPlan, txMode, conn, &runErr)
-			} else {
-				fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
 			}
 		}
 		if err := plan.PreflightExecution(sqlText); err != nil {
@@ -977,7 +971,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
-	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (message string, runErr error) {
+	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {
 		// A JSON plan always carries a fingerprint contract; a Ptah-written
 		// `.plan.hcl` carries one too (round-trip). Foreign Atlas hashes cannot be
 		// recomputed locally, so those plans rely on the rehearsal gate. The
@@ -1024,18 +1018,12 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// grammar after their requirements have been checked.
 		statements := plan.StatementSQL()
 
-		var progress atlasApplyProgress
 		formattedPlan := ""
 		if opts.formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, nil, nil)
-			formattedPlan, err = renderAtlasApplyDocument(opts.format, report)
+			formattedPlan, err = progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
 			if err != nil {
 				return "", err
-			}
-			if opts.autoApprove && !opts.dryRun {
-				defer progress.finish(cmd.OutOrStdout(), opts.format, report, formattedPlan, txMode, conn, &runErr)
-			} else {
-				fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
 			}
 		}
 		if err := plan.PreflightTransaction(txMode, conn); err != nil {
@@ -1671,25 +1659,10 @@ func printAtlasSchemaApplyPlan(out io.Writer, sqlText string) {
 	fmt.Fprintln(out, strings.TrimSpace(sqlText))
 }
 
-func writeAtlasSchemaApplyFormat(
-	cmd *cobra.Command,
-	opts atlasSchemaApplyOptions,
-	driver string,
-	statements []string,
-) error {
-	rendered, err := renderAtlasSchemaApplyFormat(opts, driver, statements, nil, nil)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(cmd.OutOrStdout(), rendered)
-	return err
-}
-
 // errAtlasSchemaApplyInteractiveFormat is the pinned community binary v1.3.0's
 // refusal of a --format run that would prompt, word for word. Measured on
 // PostgreSQL 18 and SQLite, it exits 1 with this error before it connects or
-// parses the template. That binary also spells the flag --log, which is why
-// the sentence names a flag this one does not register.
+// parses the template. The same refusal covers the hidden --log spelling.
 var errAtlasSchemaApplyInteractiveFormat = errors.New("--log and --format can only be used with --dry-run or --auto-approve")
 
 // validateAtlasSchemaApplyFormat refuses a --format the run cannot render,
@@ -1717,13 +1690,6 @@ func validateAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions) error {
 		return errors.New("--format must not be empty")
 	}
 	return atlasreport.ValidateSchemaApplyTemplate(opts.format)
-}
-
-// renderAtlasSchemaApplyFormat renders the --format report of a plan. Only a
-// run that applies without asking reports its changes as Applied; a dry run,
-// and a run that prompts first, reports them as Pending.
-func renderAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions, driver string, statements, comments []string, explaining []int) (string, error) {
-	return renderAtlasApplyDocument(opts.format, atlasApplyDocument(opts, driver, statements, comments, explaining))
 }
 
 func atlasApplyDocument(opts atlasSchemaApplyOptions, driver string, statements, comments []string, explaining []int) atlasreport.SchemaApply {
@@ -1780,18 +1746,26 @@ func acquireAtlasSchemaApplyLock(
 // than as an interrupt the operator sent.
 func runUnderAtlasSchemaApplyLock(
 	cmd *cobra.Command,
-	lock *atlasschema.ApplyLock,
-	body func() (string, error),
+	run func(context.Context, func(context.Context) error) error,
+	body func(*atlasApplyProgress) (string, error),
 ) error {
 	parent := cmd.Context()
 	var done string
-	err := lock.Run(parent, func(ctx context.Context) error {
+	var bodyErr error
+	var progress atlasApplyProgress
+	err := run(parent, func(ctx context.Context) error {
 		cmd.SetContext(ctx)
 		defer cmd.SetContext(parent)
-		var bodyErr error
-		done, bodyErr = body()
+		done, bodyErr = body(&progress)
 		return bodyErr
 	})
+	// Settlement can replace a successful result or a SQL error with a lock
+	// loss. Only the original execution result establishes the applied prefix.
+	if progress.publish != nil {
+		if writeErr := progress.publish(bodyErr, err); writeErr != nil {
+			err = errors.Join(err, writeErr)
+		}
+	}
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -1916,12 +1890,19 @@ func nothingPlannedMessage(notes int) string {
 	return "Schema is synced, no changes to be made"
 }
 
-func atlasApplyNoChanges(cmd *cobra.Command, opts atlasSchemaApplyOptions, dialect string, plan atlasschema.ApplyRuntimePlan) (string, error) {
+func (p *atlasApplyProgress) noChanges(
+	cmd *cobra.Command,
+	opts atlasSchemaApplyOptions,
+	conn *dbschema.DatabaseConnection,
+	txMode migrator.MigrationTxMode,
+	plan atlasschema.ApplyRuntimePlan,
+) (string, error) {
 	atlasschema.WriteUnitReports(cmd.ErrOrStderr(), nil, plan.Annotations())
 	if opts.formatOutput {
-		return "", writeAtlasSchemaApplyFormat(cmd, opts, dialect, nil)
+		report := atlasApplyDocument(opts, conn.Info().Dialect, nil, nil, nil)
+		_, err := p.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
+		return "", err
 	}
-	// Only a complete comparison can establish that the database is synced.
 	if undecided := plan.Undecided(); !undecided.Empty() {
 		return "No changes planned, but " + undecidednote.Summary(undecided), nil
 	}
