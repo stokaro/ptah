@@ -220,8 +220,21 @@ func (tr *TestRunner) RunAll(ctx context.Context) error {
 
 	for _, dbName := range slices.Sorted(maps.Keys(tr.databases)) {
 		target := tr.databases[dbName]
+		var unavailable string
 		for _, scenario := range tr.scenarios {
-			result := tr.runWithDeadline(ctx, scenario, dbName, target)
+			var result TestResult
+			if unavailable != "" {
+				result = TestResult{
+					Name: scenario.Name + "_" + dbName, Database: dbName, Description: scenario.Description,
+					Error: fmt.Sprintf("cannot run %s on %s: %s", scenario.Name, dbName, unavailable),
+				}
+			} else {
+				var stillRunning bool
+				result, stillRunning = tr.runWithDeadline(ctx, scenario, dbName, target)
+				if stillRunning {
+					unavailable = fmt.Sprintf("scenario %s did not stop by its deadline, so the database is unavailable", scenario.Name)
+				}
+			}
 			tr.mu.Lock()
 			tr.report.Results = append(tr.report.Results, result)
 			tr.report.TotalTests++
@@ -249,7 +262,7 @@ func (tr *TestRunner) RunAll(ctx context.Context) error {
 	return nil
 }
 
-func (tr *TestRunner) runWithDeadline(parent context.Context, scenario TestScenario, dbName string, target databaseTarget) TestResult {
+func (tr *TestRunner) runWithDeadline(parent context.Context, scenario TestScenario, dbName string, target databaseTarget) (TestResult, bool) {
 	fmt.Printf("Starting scenario %s on %s\n", scenario.Name, dbName)
 	limit := scenario.Timeout
 	if limit <= 0 {
@@ -262,14 +275,25 @@ func (tr *TestRunner) runWithDeadline(parent context.Context, scenario TestScena
 	// until it returns, and the buffered send cannot block after a timeout.
 	done := make(chan TestResult, 1)
 	go func() { done <- tr.runSingleTest(ctx, scenario, dbName, target) }()
+	// A worker can ignore cancellation or remain in connection cleanup.
+	// Reuse the target only after receiving its result, which follows Close.
+	var stillRunning bool
 	select {
 	case result := <-done:
 		if ctx.Err() == nil {
-			return result
+			return result, false
 		}
 	case <-ctx.Done():
+		select {
+		case <-done:
+		default:
+			stillRunning = true
+		}
 	}
-	return TestResult{Name: scenario.Name + "_" + dbName, Database: dbName, Description: scenario.Description, Duration: time.Since(start), Error: fmt.Sprintf("scenario %s on %s: %v", scenario.Name, dbName, ctx.Err())}
+	return TestResult{
+		Name: scenario.Name + "_" + dbName, Database: dbName, Description: scenario.Description,
+		Duration: time.Since(start), Error: fmt.Sprintf("scenario %s on %s: %v", scenario.Name, dbName, ctx.Err()),
+	}, stillRunning
 }
 
 var errScenarioPanic = errors.New("scenario panic")

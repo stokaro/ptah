@@ -3,6 +3,7 @@ package integrationharness_test
 import (
 	"context"
 	"io/fs"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,4 +75,48 @@ func TestRunnerFailsAScenarioAtItsDeadline(t *testing.T) {
 	report := runner.GetReport()
 	c.Assert(report.FailedTests, qt.Equals, 1)
 	c.Assert(report.Results[0].Error, qt.Contains, "context deadline exceeded")
+}
+
+func TestRunnerDoesNotReuseDatabaseWhileWorkerIgnoresCancellation(t *testing.T) {
+	c := qt.New(t)
+	runner := integrationharness.NewTestRunner(nil)
+	runner.AddDatabase("alpha", "sqlite://:memory:")
+	runner.AddDatabase("beta", "sqlite://:memory:")
+	release := make(chan struct{})
+	defer close(release)
+	var started atomic.Bool
+	work := make(chan func(), 2)
+	work <- func() { started.Store(true); <-release }
+	work <- func() {}
+	runner.AddScenario(integrationharness.TestScenario{
+		Name: "blocked", Timeout: time.Second,
+		TestFunc: func(context.Context, *dbschema.DatabaseConnection, fs.FS) error {
+			(<-work)()
+			return nil
+		},
+	})
+	var following atomic.Int32
+	runner.AddScenario(integrationharness.TestScenario{
+		Name: "following",
+		TestFunc: func(context.Context, *dbschema.DatabaseConnection, fs.FS) error {
+			following.Add(1)
+			return nil
+		},
+	})
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+	c.Assert(runner.RunAll(ctx), qt.IsNil)
+	c.Assert(ctx.Err(), qt.IsNil)
+	c.Assert(started.Load(), qt.IsTrue)
+	report := runner.GetReport()
+	c.Assert(report.FailedTests, qt.Equals, 2)
+	c.Assert(report.PassedTests, qt.Equals, 2)
+	c.Assert(report.Results[0].Error, qt.Contains, "context deadline exceeded")
+	c.Assert(report.Results[1].Name, qt.Equals, "following_alpha")
+	c.Assert(report.Results[1].Error, qt.Contains, "scenario blocked did not stop")
+	c.Assert(report.Results[1].Skipped, qt.IsFalse)
+	c.Assert(report.Results[2].Name, qt.Equals, "blocked_beta")
+	c.Assert(report.Results[2].Success, qt.IsTrue)
+	c.Assert(report.Results[3].Success, qt.IsTrue)
+	c.Assert(following.Load(), qt.Equals, int32(1))
 }

@@ -328,8 +328,10 @@ The `list` subcommand helps you discover available test scenarios:
 
 The runner prints the scenario and database before each run. Each scenario
 has a five-minute deadline by default, including database setup and cleanup.
-The report records timeouts and panic stack traces as failures. The runner
-continues with the next scenario.
+The report records timeouts and panic stack traces as failures. If a timed-out
+worker still holds the database, the runner marks the remaining scenarios on
+that database as failed and continues with the next database. A recovered
+panic lets the next scenario run on the same database.
 
 Reports are automatically saved to `/app/reports` inside the container and mapped to `./integration/reports` on the host.
 
