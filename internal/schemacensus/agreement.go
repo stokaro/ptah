@@ -21,6 +21,8 @@ import (
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/capabilityprobe"
+	"ptah.run/internal/pgobjects"
+	"ptah.run/internal/pgsettings"
 	"ptah.run/internal/planstyle"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -288,6 +290,18 @@ func emptyPostgresFeatureCoverage() (schemaext.Coverage, error) {
 	if coverage, err = coverage.Combine(publications); err != nil {
 		return schemaext.Coverage{}, err
 	}
-
-	return coverage, nil
+	// An empty server has no foreign tables, casts or event triggers.
+	// Without the observation the addition would remain undecided.
+	objects, err := pgobjects.Coverage(schemaext.Observed)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	if coverage, err = coverage.Combine(objects); err != nil {
+		return schemaext.Coverage{}, err
+	}
+	settings, err := pgsettings.Coverage(schemaext.Observed)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	return coverage.Combine(settings)
 }

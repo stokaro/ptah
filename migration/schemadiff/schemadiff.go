@@ -283,7 +283,9 @@ func compareReportingUndecidedAdditions(
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
 	if err := compareDialectDeclarations(diff, desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
-		return nil, Diagnostics{}, err
+		// These declarations are checked locally. A rejected type or table
+		// mode is a completed decision, not a provider failure.
+		return nil, Diagnostics{}, &RefusalError{cause: err}
 	}
 
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)

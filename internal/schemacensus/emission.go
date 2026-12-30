@@ -57,9 +57,9 @@ const qualified = identifier + `(?:\s*\.\s*` + identifier + `){0,2}`
 const (
 	orReplace       = `(?:OR\s+(?:REPLACE|ALTER)\s+)?`
 	notExists       = `(?:IF\s+NOT\s+EXISTS\s+)?`
-	tableModifiers  = `(?:GLOBAL\s+|LOCAL\s+|TEMP(?:ORARY)?\s+|UNLOGGED\s+|VIRTUAL\s+)?`
+	tableModifiers  = `(?:GLOBAL\s+|LOCAL\s+|TEMP(?:ORARY)?\s+|UNLOGGED\s+|FOREIGN\s+|VIRTUAL\s+)?`
 	indexModifiers  = `(?:UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+|CLUSTERED\s+|NONCLUSTERED\s+)*`
-	namedObjectKind = `MATERIALIZED\s+VIEW|TYPE|DOMAIN|SEQUENCE|VIEW|FUNCTION|` +
+	namedObjectKind = `EVENT\s+TRIGGER|DICTIONARY|FULLTEXT\s+CATALOG|SERVER|MATERIALIZED\s+VIEW|TYPE|DOMAIN|SEQUENCE|VIEW|FUNCTION|` +
 		`PARTITION\s+FUNCTION|PARTITION\s+SCHEME|PROCEDURE|TRIGGER|SCHEMA|EXTENSION|PUBLICATION|ROLE|USER|GROUP|ROW\s+POLICY|SECURITY\s+POLICY|POLICY|DATABASE|SYNONYM|TOPIC|SECRET|ASYNC\s+REPLICATION|` +
 		`TRANSFER|STREAMING\s+QUERY|COORDINATION\s+NODE` +
 		`|RESOURCE\s+POOL\s+CLASSIFIER|RESOURCE\s+POOL|RESOURCE|WORKLOAD|EXTERNAL\s+DATA\s+SOURCE|EXTERNAL\s+TABLE`
@@ -69,6 +69,8 @@ const (
 var (
 	commentLine       = regexp.MustCompile(`--[^\n]*`)
 	createTable       = regexp.MustCompile(`(?is)^CREATE\s+` + orReplace + tableModifiers + `TABLE\s+` + notExists + `(` + qualified + `)`)
+	createCast        = regexp.MustCompile(`(?is)^CREATE\s+CAST\s*\(\s*(.+?)\s+AS\s+(.+?)\s*\)\s+(?:WITH|WITHOUT)\b`)
+	createFullText    = regexp.MustCompile(`(?is)^CREATE\s+FULLTEXT\s+INDEX\s+ON\s+(` + qualified + `)`)
 	createIndex       = regexp.MustCompile(`(?is)^CREATE\s+` + indexModifiers + `INDEX\s+(?:CONCURRENTLY\s+)?` + notExists + `(` + qualified + `)`)
 	createSecuredView = regexp.MustCompile(`(?is)^CREATE\s+` + orReplace + `SQL\s+SECURITY\s+(?:DEFINER|INVOKER)\s+VIEW\s+` + notExists + `(` + qualified + `)`)
 	addNamed          = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+(?:ONLY\s+|IF\s+EXISTS\s+)*(` + qualified + `)\s+ADD\s+CONSTRAINT\s+(` + qualified + `)`)
@@ -125,6 +127,16 @@ func (e *Emissions) take(statement string) {
 			Kind: "constraint",
 			Name: normalizeName(match[1]) + "." + normalizeName(match[2]),
 		})
+		return
+	}
+	// A cast belongs to its ordered pair of types. A SQL Server full-text
+	// index has no separate name and is unique on its table.
+	if match := createCast.FindStringSubmatch(statement); match != nil {
+		e.Objects = append(e.Objects, Emission{Kind: "cast", Name: strings.ToLower(collapseGaps.ReplaceAllString(match[1]+" as "+match[2], " "))})
+		return
+	}
+	if match := createFullText.FindStringSubmatch(statement); match != nil {
+		e.Objects = append(e.Objects, Emission{Kind: "fulltext index", Name: normalizeName(match[1])})
 		return
 	}
 	if match := createIndex.FindStringSubmatch(statement); match != nil {
