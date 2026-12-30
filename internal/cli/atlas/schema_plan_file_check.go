@@ -1,6 +1,7 @@
 package atlas
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,12 +11,8 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasschema"
-	"ptah.run/internal/atlassource"
-	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/featureselect"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/schemafile"
-	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
 )
 
@@ -70,7 +67,7 @@ func verifyAtlasSchemaPlanFile(
 	transition atlasSchemaPlanTransitionFlags,
 	devServerDisposable bool,
 	policy atlasschema.DiffPolicy,
-) (verifiedAtlasSchemaPlan, error) {
+) (result verifiedAtlasSchemaPlan, resultErr error) {
 	runtime, err := atlasRuntime(cmd.Context(), append(slices.Clone(transition.fromURLs), transition.toURLs...), transition.devURL)
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, err
@@ -84,54 +81,41 @@ func verifyAtlasSchemaPlanFile(
 		return verifiedAtlasSchemaPlan{}, err
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), dbcli.DefaultConnectTimeout)
-	defer cancel()
-	conn, err := dbschema.ConnectToServer(connectCtx, transition.fromURLs[0])
+	parent := cmd.Context()
+	cmd.SetContext(transition.env.Config.WithSchemaData(parent))
+	defer cmd.SetContext(parent)
+	schemaVars, err := atlasVarFlagValues(cmd)
 	if err != nil {
-		return verifiedAtlasSchemaPlan{}, fmt.Errorf("connect to --from: %w", err)
+		return verifiedAtlasSchemaPlan{}, err
 	}
-	defer dbschema.CloseAndWarn(conn)
+	conn, scratch, err := transition.open(cmd.Context(), runtime, schemaVars, atlasRowFileRoots(cmd))
+	if err != nil {
+		return verifiedAtlasSchemaPlan{}, err
+	}
+	if scratch == nil {
+		defer dbschema.CloseAndWarn(conn)
+	} else {
+		defer func() { resultErr = errors.Join(resultErr, scratch.Close()) }()
+		cmd.SetContext(scratch.Context)
+		transition.devURL = ""
+	}
 	plan, err = plan.ForPlanSession(cmd.Context(), runtime, conn.Info())
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, err
 	}
 
-	desiredSet := classifiedAtlasApplyTo(cmd.Context(), atlasSchemaApplyOptions{toURLs: transition.toURLs}, atlassource.ProjectEnv{})
+	source, err := transition.desired(cmd, runtime, schemaVars)
+	if err != nil {
+		return verifiedAtlasSchemaPlan{}, err
+	}
+	desiredSet := source.set
 	if err := atlasschema.RefuseServerDevDatabase(cmd.Context(), conn.Info(), transition.devURL, desiredSet, runtime.HCL()); err != nil {
 		return verifiedAtlasSchemaPlan{}, err
 	}
-	schemaVars, err := atlasVarFlagValues(cmd)
-	if err != nil {
-		return verifiedAtlasSchemaPlan{}, err
-	}
-	schemaScope, schemaScopeFlag := schemafile.ScopeFromURLs(transition.devURL, transition.fromURLs[0], "from")
-	// The sources rather than the URLs: a desired state the env selected
-	// through `data "hcl_schema"` carries that block's vars, and the plan verbs
-	// load local files directly instead of classifying them.
-	desired, err := schemafile.LoadSources(cmd.Context(), atlasSchemaPlanSources(transition), schemafile.Options{
-		Contexts: runtime, DatabaseURL: conn.Info().URL,
-		YAML:                  runtime.YAML(),
-		SQL:                   runtime.SQL(),
-		HCL:                   runtime.HCL(),
-		CoverageVocabulary:    runtime.CoverageVocabulary(),
-		Relations:             featureselect.RelationsOf(runtime),
-		Dialect:               conn.Info().Dialect,
-		NameFolding:           conn.Info().NameFolding,
-		IgnoreUnknownHCLNames: true,
-		SQLTypeNames:          sqlschema.EngineTypeNames,
-		SchemaScope:           schemaScope,
-		SchemaScopeFlag:       schemaScopeFlag,
-		Vars:                  schemaVars,
-	})
+	desired, err := source.resolve(cmd.Context(), conn)
 	if err != nil {
 		return verifiedAtlasSchemaPlan{}, fmt.Errorf("load --to schema: %w", err)
 	}
-
-	// The from-state gate, on the same terms as `schema apply --plan`: the
-	// fingerprint SHAPE never decides whether a check runs, because the
-	// `sha256:<hex>` derivation is public and forgeable. A JSON plan is always
-	// checked; an HCL plan only when its recorded fingerprint is one Ptah can
-	// recompute, and the replay below covers the rest either way.
 	if planFormat == atlasschema.PlanFormatJSON || atlasschema.IsNativeFingerprint(plan.FromFingerprint) {
 		verified, err := atlasschema.VerifyPlanTarget(cmd.Context(), conn, plan, runtime)
 		if err != nil {
@@ -141,6 +125,15 @@ func verifyAtlasSchemaPlanFile(
 	}
 
 	// Use the saved units and their owner requirements throughout rehearsal.
+	if err := source.verify(cmd.Context(), conn, plan, desired, policy); err != nil {
+		return verifiedAtlasSchemaPlan{}, err
+	}
+	if scratch != nil {
+		if err := scratch.Verify(plan, desired, runtime, policy); err != nil {
+			return verifiedAtlasSchemaPlan{}, err
+		}
+		return verifiedAtlasSchemaPlan{plan: plan, dialect: conn.Info().Dialect, runtime: runtime}, nil
+	}
 	statements := plan.StatementSQL()
 	if err := rehearseAtlasSchemaApplyPlan(cmd, conn, rehearsePlanParams{
 		schemas: plan.Schemas, diffPolicy: policy,

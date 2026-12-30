@@ -1,6 +1,8 @@
 package schema
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +26,8 @@ import (
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/fileurl"
+	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 )
@@ -44,6 +48,9 @@ const (
 )
 
 type schemaPlanOptions struct {
+	from            string
+	schemaCmd       string
+	schemaFormat    string
 	dbURL           string
 	rootDirs        []string
 	schemaFiles     []string
@@ -70,8 +77,8 @@ func newSchemaPlanCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Save a fingerprinted direct apply plan",
-		Long: `Compute the direct schema plan from the --db-url target database to the
-local desired-schema sources and save it as a fingerprinted local plan file
+		Long: `Compute a direct plan from --db-url or build the --from schema on an empty
+--dev-url. Save a fingerprinted local plan file
 (JSON, format version 1).
 
 "ptah schema apply --plan <path>" executes the saved plan after verifying the
@@ -119,7 +126,11 @@ environment variable.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, planDBURLFlag, "", "Target database URL the plan applies to (required)")
+	flags.StringVar(&opts.dbURL, planDBURLFlag, "", "Live database URL for the starting state")
+	flags.StringVar(&opts.from, "from", "", "Starting schema file or OCI artifact to build on --dev-url")
+	flags.StringVar(&opts.schemaCmd, "schema-cmd", "", "Command that writes the desired schema to standard output")
+	flags.StringVar(&opts.schemaFormat, "schema-format", "sql", "Format of the schema command output")
+	cmd.MarkFlagsMutuallyExclusive(planDBURLFlag, "from")
 	flags.StringArrayVar(&opts.rootDirs, planRootDirFlag, nil, "Root directory to scan for Go entities (repeatable)")
 	flags.StringArrayVar(&opts.schemaFiles, planSchemaFileFlag, nil, "SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable)")
 	flags.StringVar(&opts.devURL, planDevURLFlag, "", "Dev database URL; must match the target dialect when set")
@@ -139,6 +150,8 @@ environment variable.`,
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
+	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	disableJSONEnvBinding(flags, planJSONFlag)
 	cmd.MarkFlagsMutuallyExclusive(planSaveFlag, planDryRunFlag)
@@ -186,7 +199,7 @@ func runSchemaPlan(cmd *cobra.Command, opts schemaPlanOptions) error {
 // fails with. The evidence carries no plan when the error is not nil, and
 // carries the exclude selectors that matched nothing once the selection was
 // applied, whatever the error.
-func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (atlasschema.PlanEvidence, error) {
+func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (result atlasschema.PlanEvidence, resultErr error) {
 	if err := sqlitevirtual.ValidateExplicitURLToggle(opts.dbURL); err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
@@ -194,7 +207,10 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
+	parent := cmd.Context()
+	cmd.SetContext(projectCfg.WithSchemaData(parent))
+	defer cmd.SetContext(parent)
+	commands, err := dbcli.ResolveExternalSchemaCommands(cmd, opts.schemaCmd, opts.schemaFormat, projectCfg)
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
@@ -215,6 +231,15 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		return atlasschema.PlanEvidence{}, err
 	}
 
+	if cmd.Flags().Changed("from") {
+		if strings.TrimSpace(opts.from) == "" {
+			return atlasschema.PlanEvidence{}, errors.New("--from must not be empty")
+		}
+		if opts.devURL == "" {
+			return atlasschema.PlanEvidence{}, errors.New("--dev-url is required with --from")
+		}
+		opts.dbURL = opts.devURL
+	}
 	if strings.TrimSpace(opts.dbURL) == "" {
 		return atlasschema.PlanEvidence{}, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
 	}
@@ -223,7 +248,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 			return atlasschema.PlanEvidence{}, err
 		}
 	}
-	if len(opts.rootDirs) == 0 && len(opts.schemaFiles) == 0 {
+	if len(opts.rootDirs) == 0 && len(opts.schemaFiles) == 0 && len(commands) == 0 {
 		return atlasschema.PlanEvidence{}, fmt.Errorf(
 			"a desired schema source is required: pass --%s and/or --%s",
 			planRootDirFlag, planSchemaFileFlag)
@@ -253,10 +278,6 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		return atlasschema.PlanEvidence{}, err
 	}
 
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return atlasschema.PlanEvidence{}, err
-	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
@@ -274,14 +295,10 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
-	loadOptions := schemaload.Options{
-		RootDirs:        opts.rootDirs,
-		Owners:          owners,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		PlainHTTP:       opts.plainHTTP,
-		Vars:            declaredVars,
+	loadOptions, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, Owners: owners, SchemaFiles: opts.schemaFiles, Commands: commands, PlainHTTP: opts.plainHTTP})
+	if err != nil {
+		return atlasschema.PlanEvidence{}, err
 	}
 	// An artifact is accepted or refused before the target is opened; see
 	// [schemaload.ResolveBeforeConnect].
@@ -290,13 +307,41 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		return atlasschema.PlanEvidence{}, err
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	defer cancel()
-	conn, err := connectTarget(connectCtx, opts.dbURL)
-	if err != nil {
-		return atlasschema.PlanEvidence{}, fmt.Errorf("connect to --%s: %w", planDBURLFlag, errorkind.TargetConnection(err))
+	var conn *dbschema.DatabaseConnection
+	if opts.from != "" {
+		if fileurl.Is(opts.from) {
+			opts.from, err = schemafile.LocalFilePath(opts.from)
+			if err != nil {
+				return atlasschema.PlanEvidence{}, err
+			}
+		}
+		source := loadOptions
+		source.RootDirs, source.Commands, source.SchemaFiles = nil, nil, []string{opts.from}
+		scratch, err := atlasschema.OpenPlanBase(cmd.Context(), atlasschema.PlanBaseOptions{
+			DevURL: opts.devURL, ProjectURL: projectCfg.StringValue(projectconfig.StringDatabaseURL).Value, ConnectTimeout: connectTimeout, Runtime: owners, Roots: source.ProjectEnv.RowFileRoots(nil, source.SchemaFiles),
+			Load: func(ctx context.Context, conn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
+				source.Dialect = conn.Info().Dialect
+				source.DatabaseURL = conn.Info().URL
+				source.NameFolding = conn.Info().NameFolding
+				return schemaload.LoadContext(ctx, source)
+			},
+		})
+		if err != nil {
+			return atlasschema.PlanEvidence{}, err
+		}
+		defer func() { resultErr = errors.Join(resultErr, scratch.Close()) }()
+		cmd.SetContext(scratch.Context)
+		conn = scratch.Conn
+		opts.devURL = ""
+	} else {
+		connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), connectTimeout)
+		defer cancel()
+		conn, err = connectTarget(connectCtx, opts.dbURL)
+		if err != nil {
+			return atlasschema.PlanEvidence{}, fmt.Errorf("connect to --%s: %w", planDBURLFlag, errorkind.TargetConnection(err))
+		}
+		defer dbschema.CloseAndWarn(conn)
 	}
-	defer dbschema.CloseAndWarn(conn)
 
 	var desired *schemamodel.Database
 	if isArtifact {
@@ -324,7 +369,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	var unmatched, unmatchedTables []string
 	plan, undecided, err := atlasschema.PreparePlanFileReportingUndecided(cmd.Context(), conn, atlasschema.PlanFileOptions{
 		Runtime:                  runtime,
-		ProjectRoots:             schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles),
+		ProjectRoots:             loadOptions.ProjectEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles),
 		Name:                     opts.name,
 		DevURL:                   opts.devURL,
 		SkipUnusedDevURL:         !dbcli.ChecksUnusedDevURL(cmd, planDevURLFlag),

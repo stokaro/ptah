@@ -1219,8 +1219,8 @@ the refusal asks for the qualified name instead. A block with no label,
 
 `migrate diff`, `schema apply`, `schema diff` and `schema inspect --url
 env://src` read the composition. `schema plan`, `schema test` and `schema apply
---plan` read local schema files only, so they refuse it by name; pass `--to`, or
-`--url` for `schema test`.
+--plan` also resolve the selected env's composition. To name it explicitly,
+pass `--to env://src`, or `--url env://src` for `schema test`.
 
 The block resolves to an internal marker, `ptah-composite-schema://<name>`,
 which is valid only as an env's `src`; the same spelling on a
@@ -1652,8 +1652,10 @@ can name; see
 [Programs a project file names](../../reference/configuration/#programs-a-project-file-names).
 
 `ptah-compat schema diff`, `schema apply`, `schema inspect` (spelled
-`--url env://src`), and `migrate diff` consume the source. `schema plan` and
-`schema test` do not support it yet and fail explicitly.
+`--url env://src`), `schema plan`, `schema test` and `migrate diff` consume
+the source. Applying a Ptah plan with `schema apply --plan` resolves the
+selected program and checks the resulting desired schema fingerprint before
+executing the saved SQL.
 
 Community Atlas rejects this data source entirely: measured 2026-08-01 with a
 logged-out Atlas CE v1.2.0 binary, an `atlas.hcl` declaring

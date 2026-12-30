@@ -450,6 +450,14 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 		}
 		return resolveTestDesiredDatabase(ctx, diag, opts, set, source, selection)
 	}
+	env, _ := ctx.Value(testProjectEnvKey{}).(atlassource.ProjectEnv)
+	if env.Loaded && strings.HasPrefix(strings.ToLower(opts.rootDir), "env://") {
+		set, err := atlassource.ClassifySet("--url", []string{opts.rootDir}, env, nil)
+		if err != nil {
+			return nil, err
+		}
+		return resolveProjectTestSchema(ctx, opts, set, selection)
+	}
 	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{opts.rootDir}, atlassource.ProjectEnv{}, nil)
 	if err == nil && set.Kind == atlassource.KindDatabase {
 		if err := noteRootDirShape(diag, opts, testSourceDBURLFlag); err != nil {
@@ -831,4 +839,29 @@ func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, 
 		Dialect: dialect, DatabaseURL: opts.dbURL,
 		SQLTypeNames: opts.sqlTypeNames,
 	})
+}
+
+type testProjectEnvKey struct{}
+
+// WithTestProjectEnv carries an already authorized schema source across the
+// command adapter. The test runner resolves it after it selects the dev dialect.
+func WithTestProjectEnv(ctx context.Context, env atlassource.ProjectEnv) context.Context {
+	return context.WithValue(ctx, testProjectEnvKey{}, env)
+}
+
+func resolveProjectTestSchema(ctx context.Context, opts testOptions, set atlassource.Set, selection []string) (*schemamodel.Database, error) {
+	dialect, err := ensureTestDevDialect(ctx, set, opts.dbURL, opts.sourceFlag())
+	if err != nil {
+		return nil, err
+	}
+	if dialect == "" {
+		dialect = platform.SQLite
+	}
+	state, err := set.Resolve(ctx, atlassource.ResolveOptions{
+		Runtime: opts.runtime, DatabaseURL: opts.dbURL, Dialect: dialect, Vars: opts.vars, SQLTypeNames: opts.sqlTypeNames, IgnoreUnknownHCLNames: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return scopeTestAuthoredSchema(ctx, opts, state.Schema, selection)
 }

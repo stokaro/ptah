@@ -1846,7 +1846,7 @@ func atlasArgMapper(group string, verb atlasVerb) cmdadapter.ArgMapper {
 		if err := requireAtlasVerbDirScheme(cmd, group, verb, project); err != nil {
 			return nil, nil, err
 		}
-		verbFlags, err := atlasEnvAwareSourceFlags(group, verb, project)
+		verbFlags, err := atlasEnvAwareSourceFlags(group, verb, &project)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -2364,9 +2364,7 @@ func logFormatWritesReportDirectly(args []string) bool {
 // --config names without --env is loaded with no environment in it, so it is
 // such a run too, as it is for --to.
 func atlasEnvAwareSourceFlags(
-	group string,
-	verb atlasVerb,
-	project atlasVerbArgs,
+	group string, verb atlasVerb, project *atlasVerbArgs,
 ) ([]atlasargs.Flag, error) {
 	sourceFlag, mapper := "", atlasSchemaTestSourceValueWithEnv
 	switch verb.use {
@@ -2387,6 +2385,9 @@ func atlasEnvAwareSourceFlags(
 		Config:   project.project.Config,
 		BaseDir:  baseDir,
 		Programs: execpolicy.From(project.context),
+	}
+	if verb.use == "test" {
+		project.context = schema.WithTestProjectEnv(project.context, projectEnv)
 	}
 	out := slices.Clone(verb.flags)
 	for i := range out {
@@ -2469,6 +2470,10 @@ func atlasSchemaTestSourceValueWithEnv(
 		// Raw, not Path: expandEnv already resolved the value against the
 		// project's base directory, and the existing mapper is what decides
 		// which kinds this verb reads.
+		switch set.Kind {
+		case atlassource.KindExternalSchema, atlassource.KindCompositeSchema, atlassource.KindRemoteSchema:
+			return trimmed, nil
+		}
 		return atlasSchemaTestSourceValue(set.Sources[0].Raw)
 	}
 }

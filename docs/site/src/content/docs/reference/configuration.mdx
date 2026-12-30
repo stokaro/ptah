@@ -736,7 +736,7 @@ external_schema:
 `program` is an explicit argument list and is executed without a shell.
 `format` accepts `sql` (the default), `hcl`, or `yaml`. The block supplies the
 desired schema to native `schema render`, `schema compare`, `schema drift`,
-`migrations plan`, and `migrations generate` commands when `--schema-cmd` is
+`schema plan`, `schema lint`, `migrations plan`, and `migrations generate` commands when `--schema-cmd` is
 not set. An explicit command and its `--schema-format` take precedence;
 `--schema-cmd=` disables the configured source. `--env` selects an
 environment-scoped block. Empty command output is rejected. `PATH` and `PWD`

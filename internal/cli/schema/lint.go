@@ -48,6 +48,8 @@ func NewSchemaLintCommand() *cobra.Command {
 	serverversion.Register(flags, &opts.version)
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConfigFlag(flags, &opts.config)
+	dbcli.RegisterExternalSchemaOptInFlag(flags)
+	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterEnvFlag(flags, &opts.env)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
