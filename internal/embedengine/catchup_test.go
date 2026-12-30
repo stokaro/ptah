@@ -673,3 +673,24 @@ func TestCatchUp_ARowTheSpecificationRefusesIsNotAProviderOutage(t *testing.T) {
 	c.Assert(failedEvents(c, h, "run-1"), qt.Equals, 1)
 	c.Assert(h.provider.calls, qt.HasLen, 0)
 }
+
+func TestCatchUp_ChangedModelCountsUsageWithoutAdvancing(t *testing.T) {
+	c := qt.New(t)
+	bounds := defaultBounds()
+	bounds.MaxInputs = 1
+	h := newHarness(c, bounds)
+	h.provider.models = []string{"revision-a", "revision-b"}
+	h.provider.reportsUsageOn = []int{1, 2}
+	changes := &fakeChanges{
+		pages:    [][]embedcatchup.Event{{changed(101, 1, "1", embedcatchup.OperationUpdate), changed(101, 2, "2", embedcatchup.OperationUpdate)}},
+		horizons: []uint64{102},
+	}
+	_, _, err := caughtUp(c, h, changes, livingRows("1", "2"))
+	c.Assert(err, qt.ErrorMatches, ".*changed models.*")
+	stored, err := h.store.Run(c.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.Status, qt.Equals, embedrun.StatusFailed)
+	c.Assert(stored.Progress.ProviderTotalTokens, qt.Equals, int64(4))
+	c.Assert(stored.CatchUpWatermark, qt.Equals, "")
+	c.Assert(h.target.commits, qt.HasLen, 0)
+}

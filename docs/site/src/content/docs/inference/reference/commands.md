@@ -433,10 +433,14 @@ and detail for a failure.
 | `--require-ready` | Return 1 unless the generation is verified and ready to cut over |
 
 The JSON report includes the build platform, Ptah version and policy digest.
-`resolved_model` records the model the provider reported. A different model
-in a later batch stops the run before that batch commits. The verification,
-cutover plan and approval references identify the measurement, plan and
-approval by digest. An absent approval leaves its reference empty.
+`resolved_model` records the model the provider reported. Runs for the same
+generation must agree on that model. If the provider reports a different
+model, the run fails before that batch commits. The cursor stays at the last
+checkpoint and the run counts any token usage the provider reported.
+
+The verification, cutover plan and approval references identify the
+measurement, plan and approval by digest. An absent approval leaves its
+reference empty.
 
 `active_pointer` identifies the generation serving the target now.
 `rollback_eligible` checks the previous generation against the maintenance

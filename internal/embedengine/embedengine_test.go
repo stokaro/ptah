@@ -692,11 +692,13 @@ func TestBackfillKeepsOneReportedModelPerGeneration(t *testing.T) {
 	c := qt.New(t)
 	h := newHarness(c, defaultBounds())
 	h.provider.models = []string{"revision-a", "revision-b"}
+	h.provider.reportsUsageOn = []int{1, 2}
 	_, _, err := h.engine.Backfill(t.Context(), "run-1")
 	c.Assert(err, qt.ErrorMatches, ".*changed models.*")
 	stored, err := h.store.Run(t.Context(), "run-1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stored.ResolvedModel, qt.Equals, "revision-a")
+	c.Assert(stored.Progress.ProviderTotalTokens, qt.Equals, int64(6))
 	c.Assert(h.target.commits, qt.HasLen, 1)
 	generation, err := h.store.Generation(t.Context(), stored.GenerationIdentity)
 	c.Assert(err, qt.IsNil)

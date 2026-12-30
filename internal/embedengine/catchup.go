@@ -123,7 +123,7 @@ func (e *Engine) applyChanges(
 		// died against an unreachable provider reported a run that was still
 		// working, forever, and `status` was the verb an operator would ask
 		// (stokaro/ptah#2649 finding 9).
-		return e.fail(ctx, run, token, classOf(err), err)
+		return e.failAfter(ctx, run, token, classOf(err), err, outcome)
 	}
 	outcome.CatchUpWatermark = next.String()
 	return e.commitProgress(ctx, run, token, writes, outcome)
@@ -163,7 +163,7 @@ func (e *Engine) resolveChanges(
 	// cause depending on which loop was running (stokaro/ptah#2699 review).
 	writes, outcome, err := e.embedRereadRows(ctx, rows, versions, resolved)
 	if err != nil {
-		return nil, embedrun.BatchOutcome{}, err
+		return nil, outcome, err
 	}
 	for i := range writes {
 		writes[i].Reread = true
@@ -208,15 +208,13 @@ func (e *Engine) embedRereadRows(
 	var outcome embedrun.BatchOutcome
 	for _, batch := range batches {
 		batchWrites, batchOutcome, err := e.embed(ctx, batch, resolved)
+		addProviderUsage(&outcome, batchOutcome)
 		if err != nil {
-			return nil, embedrun.BatchOutcome{}, classified{"provider", err}
+			return nil, outcome, classified{"provider", err}
 		}
 		writes = append(writes, batchWrites...)
 		outcome.RowsEmbedded += batchOutcome.RowsEmbedded
 		outcome.RowsSkipped += batchOutcome.RowsSkipped
-		outcome.PromptTokens += batchOutcome.PromptTokens
-		outcome.TotalTokens += batchOutcome.TotalTokens
-		outcome.UsageReported = outcome.UsageReported || batchOutcome.UsageReported
 	}
 	// UsageReported is accumulated above rather than decided here, and ANY
 	// request reporting is enough. Requiring all of them reads as the stricter
