@@ -7,10 +7,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"ptah.run/core/schemamodel"
 	"strings"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrator"

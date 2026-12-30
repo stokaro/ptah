@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"testing"
 
@@ -419,7 +420,7 @@ func TestMigrateGenerateRejectsInvalidFlagsBeforeDocker(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix:///tmp/ptah-migrate-no-such-socket.sock")
 	dir := t.TempDir()
 	replay := []string{"--replay", "--dev-url", "docker://postgres/16/dev"}
-	target := append(append([]string{}, replay...), "--migrations-dir", dir)
+	target := append(slices.Clone(replay), "--migrations-dir", dir)
 	for _, tc := range []struct {
 		name string
 		args []string

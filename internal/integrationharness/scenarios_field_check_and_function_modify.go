@@ -174,7 +174,10 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 		if !names["products_status_valid"] {
 			return fmt.Errorf("products_status_valid should still exist; got: %v", names)
 		}
-		return checkProductsStatus(ctx, conn, false)
+		if err := checkProductsStatus(ctx, conn, false); err != nil {
+			return err
+		}
+		return refuseDraftStatus(ctx, conn)
 	}); err != nil {
 		return err
 	}
@@ -287,10 +290,11 @@ func checkProductsStatus(ctx context.Context, conn *dbschema.DatabaseConnection,
 	if !strings.Contains(def, "'active'") || !strings.Contains(def, "'archived'") || strings.Contains(def, "'draft'") != draftAllowed {
 		return fmt.Errorf("unexpected products_status_valid (draft allowed %t): %s", draftAllowed, def)
 	}
-	if draftAllowed {
-		return nil
-	}
-	_, err = conn.ExecContext(ctx, "INSERT INTO products (name, price, status) VALUES ('ptah_draft_probe',1,'draft')")
+	return nil
+}
+
+func refuseDraftStatus(ctx context.Context, conn *dbschema.DatabaseConnection) error {
+	_, err := conn.ExecContext(ctx, "INSERT INTO products (name, price, status) VALUES ('ptah_draft_probe',1,'draft')")
 	if err == nil {
 		return fmt.Errorf("products_status_valid accepted draft")
 	}
