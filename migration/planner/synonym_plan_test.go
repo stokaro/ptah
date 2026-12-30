@@ -42,7 +42,7 @@ func TestGenerateSchemaDiffSQLStatements_PlansSynonymChanges(t *testing.T) {
 		want    []string
 	}{
 		{name: "an Oracle retarget", dialect: platform.Oracle, change: retarget,
-			want: []string{"DROP SYNONYM IF EXISTS app.orders", "CREATE SYNONYM app.orders FOR sales.orders_v2",
+			want: []string{"CREATE OR REPLACE SYNONYM app.orders FOR sales.orders_v2",
 				oracleSynonymCompile("'APP'", "ORDERS", "app.orders")}},
 		{name: "a SQL Server synonym in its own schema", dialect: platform.SQLServer, change: created,
 			want: []string{"IF SCHEMA_ID(N'app') IS NULL\n    EXEC(N'CREATE SCHEMA [app]')", "CREATE SYNONYM [app].[orders] FOR [sales].[orders_v2]"}},

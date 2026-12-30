@@ -3605,7 +3605,9 @@ Server and Oracle. The package holds every stage's service: `CompareService`,
 `ConvertService`, `ReportService` and the render `Handlers` for both targets.
 
 `synonym.Operation.Subject` is the synonym a planned statement creates or
-drops, and the safety report names the statement by it.
+drops, and the safety report names the statement by it. A retarget uses
+`CREATE OR REPLACE SYNONYM` on Oracle. SQL Server drops the synonym and
+creates it again.
 
 `feature/oratype` owns Oracle's user-defined types: domains (`DomainKind`),
 which Oracle 23 creates with CREATE DOMAIN, and object types

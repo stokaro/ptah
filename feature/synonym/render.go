@@ -42,8 +42,8 @@ func validate(ctx renderer.ExtensionContext, value *Operation) error {
 // The target is a name, not a body, so it is quoted part by part like the
 // alias: written verbatim, it would break on the first reserved word or space.
 // An empty middle part stays empty, which is how SQL Server spells a linked
-// server name without a database. Neither engine can change a synonym's target
-// in place, so a retarget drops the alias and creates it again.
+// server name without a database. Oracle can replace a synonym in one
+// statement. SQL Server requires a drop followed by a create.
 func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	synonym := value.Synonym
 	quote := quoter(ctx.Target)
@@ -55,7 +55,7 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	}
 	target := quoteParts(quote, parts[first:])
 	drop := "DROP SYNONYM" + dropGuard(ctx) + " " + alias + ";"
-	create := "CREATE SYNONYM " + alias + " FOR " + target + ";"
+	verb := "CREATE"
 	var statements []string
 	switch value.Action {
 	case Compile:
@@ -63,12 +63,16 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	case Drop:
 		return []string{drop}, nil
 	case Retarget:
-		statements = append(statements, drop)
+		if platform.NormalizeDialect(ctx.Target) == platform.Oracle {
+			verb = "CREATE OR REPLACE"
+		} else {
+			statements = append(statements, drop)
+		}
 	}
 	if synonym.Comment != "" {
 		statements = append(statements, sqlutil.LineComment(synonym.Comment))
 	}
-	return append(statements, create), nil
+	return append(statements, verb+" SYNONYM "+alias+" FOR "+target+";"), nil
 }
 
 // compileIfInvalid is the Oracle block that compiles the synonym written as
