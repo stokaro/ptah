@@ -33,14 +33,14 @@ func TestMap_UnsupportedFlagsAreStillSynthesizedFromTheEnvironment(t *testing.T)
 		{
 			name:  "bool with a rationale",
 			flag:  atlasargs.UnsupportedBoolReason("plan", "", "Force dynamic down planning", "requires a hosted planner"),
-			env:   "PTAH_PLAN",
+			env:   "PTAH_ROLLBACK_PLAN",
 			value: "1",
 			want:  "atlas migrate down accepts --plan, but Ptah does not implement its behavior: requires a hosted planner",
 		},
 		{
 			name:  "bool without a rationale",
 			flag:  atlasargs.UnsupportedBool("plan", "", "Force dynamic down planning"),
-			env:   "PTAH_PLAN",
+			env:   "PTAH_ROLLBACK_PLAN",
 			value: "true",
 			want:  "atlas migrate down accepts --plan, but Ptah does not implement its behavior yet",
 		},

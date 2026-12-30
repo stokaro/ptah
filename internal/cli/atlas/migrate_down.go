@@ -538,7 +538,11 @@ func applyAtlasMigrateDownEnvFallback(verb atlasVerb, flagSet *pflag.FlagSet) er
 		if slices.Contains(atlasMigrateDownExplicitOnlyFlags, flag.Name) {
 			return
 		}
-		value, ok := os.LookupEnv(atlasFlagEnvName(flag.Name))
+		variable, bound := cmdflags.EnvBindingName(atlasNativeEnvPrefix, flag)
+		if !bound {
+			return
+		}
+		value, ok := os.LookupEnv(variable)
 		if !ok {
 			return
 		}
@@ -547,7 +551,7 @@ func applyAtlasMigrateDownEnvFallback(verb atlasVerb, flagSet *pflag.FlagSet) er
 			// explicitly empty one is a configuration error rather than a silent
 			// "unset". See [ptah.run/internal/envbool] and
 			// stokaro/ptah#1334.
-			parsed, err := envbool.Parse(atlasFlagEnvName(flag.Name), value)
+			parsed, err := envbool.Parse(variable, value)
 			if err != nil {
 				envErr = fmt.Errorf("atlas migrate down: %w", err)
 				return
@@ -564,7 +568,7 @@ func applyAtlasMigrateDownEnvFallback(verb atlasVerb, flagSet *pflag.FlagSet) er
 			return
 		}
 		if err := flag.Value.Set(value); err != nil {
-			envErr = fmt.Errorf("atlas migrate down: invalid value %q for %s: %w", value, atlasFlagEnvName(flag.Name), err)
+			envErr = fmt.Errorf("atlas migrate down: invalid value %q for %s: %w", value, variable, err)
 			return
 		}
 		flag.Changed = true
@@ -579,12 +583,7 @@ func atlasVerbEmptyEnvCheck(verb atlasVerb, name, value string) error {
 	if !ok {
 		return nil
 	}
-	return flag.EmptyEnv.Check(atlasFlagEnvName(name), name, value)
-}
-
-func atlasFlagEnvName(flagName string) string {
-	name := strings.NewReplacer("-", "_", ".", "_").Replace(flagName)
-	return "PTAH_" + strings.ToUpper(name)
+	return flag.EmptyEnv.Check(cmdflags.EnvName(atlasNativeEnvPrefix, name), name, value)
 }
 
 func atlasVerbFlag(verb atlasVerb, name string) (atlasargs.Flag, bool) {

@@ -161,7 +161,7 @@ func TestMigrateDownHelpAdvertisesOnlyLiveEnvironmentTwins(t *testing.T) {
 		// apply, so the help advertises it like any other.
 		{name: "skip-checks keeps its twin", flag: "--skip-checks", want: "[env: PTAH_SKIP_CHECKS]"},
 		{name: "to-tag keeps its twin", flag: "--to-tag", want: "[env: PTAH_TO_TAG]"},
-		{name: "plan keeps its twin", flag: "--plan", want: "[env: PTAH_PLAN]"},
+		{name: "plan keeps its twin", flag: "--plan", want: "[env: PTAH_ROLLBACK_PLAN]"},
 		{name: "format keeps its twin", flag: "--format", want: "[env: PTAH_FORMAT]"},
 		{name: "dry-run keeps its twin", flag: "--dry-run", want: "[env: PTAH_DRY_RUN]"},
 	} {

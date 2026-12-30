@@ -383,7 +383,7 @@ prints the `[env: PTAH_SKIP_CHECKS]` suffix.
 The variable therefore means the same thing on both verbs. A value exported for
 an apply also skips the checks a rollback in the same shell would run, so scope
 the export to the command that needs it. `--to-tag` and `--plan` are implemented
-on this verb as well, and keep their `PTAH_TO_TAG` and `PTAH_PLAN` twins.
+on this verb as well, and keep their `PTAH_TO_TAG` and `PTAH_ROLLBACK_PLAN` twins.
 
 ## Integrity
 
