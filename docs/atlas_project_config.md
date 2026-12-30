@@ -270,7 +270,7 @@ value to an Atlas-style resource exclusion of the kinds it covers:
 | `types` | `*[type=enum\|domain\|composite_type\|range\|type]` |
 | `roles` | `*[type=role]` |
 | `permissions` | `*[type=grant\|default_privilege]` |
-| `objects` | The kinds only some engines have and no other setting names, such as `extension`, `sequence`, and `publication` |
+| `objects` | The kinds only some engines have and no other setting names, such as `extension`, `sequence`, `publication`, and PostgreSQL `database_object` |
 
 An env that manages only roles sets `schemas = false` and `objects = false`.
 `objects = false` alone leaves tables, views, functions, and types managed.
