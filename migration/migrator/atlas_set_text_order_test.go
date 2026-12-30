@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -28,7 +29,7 @@ func setAtlasRevision(c *qt.C, rule func(*migrator.Migrator) *migrator.Migrator)
 		_, err := mig.SetRevision(c.Context(), version)
 		c.Assert(err, qt.IsNil)
 	}
-	return atlasRevisionVersions(c, dbPath)
+	return migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath))
 }
 
 // TestSetRevision_TextOrderKeepsWhatSortsBelowTheBoundary orders the set as

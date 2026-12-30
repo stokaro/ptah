@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -126,7 +127,7 @@ func assertEditedMigrationRefused(c *qt.C, mig *migrator.Migrator, conn *dbschem
 	c.Assert(mismatch.Version, qt.Equals, version)
 	c.Assert(mig.AppliesOverMissingMigration(err), qt.IsFalse)
 	c.Assert(mig.MigrateUp(c.Context()), qt.ErrorMatches, `migration \d+ checksum mismatch: .*`)
-	c.Assert(noTransactionTableExists(c, conn, "items"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "items"), qt.IsFalse)
 }
 
 // writeAtlasSum hashes dir as `migrate hash` does.
@@ -156,7 +157,7 @@ func TestMigrateUp_AMissingMigrationExplainsALaterMismatch_HappyPath(t *testing.
 
 	c.Assert(mig.AppliesOverMissingMigration(err), qt.IsTrue)
 	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "items"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "items"), qt.IsTrue)
 }
 
 // writeAtlasDirectory writes the single-file layout an Atlas directory uses.

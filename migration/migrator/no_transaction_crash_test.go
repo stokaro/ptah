@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 )
@@ -28,8 +29,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "ptah", "up", "after-checkpoint")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
 
 		var state string
 		var applied, total int
@@ -48,8 +49,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "atlas", "up", "after-checkpoint")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
 
 		var applied, total int
 		var failure, partialHashes string
@@ -84,8 +85,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "ptah", "down", "after-checkpoint")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 
 		var state string
 		var applied, total int
@@ -107,7 +108,7 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		// Resuming runs only the down statement the crash never reached, and the
 		// finished rollback removes the revision instead of recording it applied.
 		c.Assert(mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2}), qt.IsNil)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 		c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 	})
 
@@ -151,8 +152,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "ptah", "up", "after-execution")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
 
 		var state, failure, failureStatement string
 		var applied, total int
@@ -177,8 +178,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "atlas", "up", "after-execution")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
 
 		var failure, failureStatement string
 		var applied, total int
@@ -203,8 +204,8 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		runNoTransactionCrashHelper(c, helperPath, databasePath, "atlas", "down", "after-checkpoint")
 		conn := openNoTransactionCrashDatabase(c, databasePath)
 		defer dbschema.CloseAndWarn(conn)
-		c.Assert(noTransactionTableExists(c, conn, "posts"), qt.IsFalse)
-		c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "posts"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 
 		var failure, operatorVersion string
 		var applied, total int

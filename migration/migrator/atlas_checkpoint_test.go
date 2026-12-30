@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -73,29 +74,6 @@ func newAtlasFormatMigrator(c *qt.C, conn *dbschema.DatabaseConnection, fsys fst
 	m, err := migrator.NewFSMigrator(conn, fsys, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
 	c.Assert(err, qt.IsNil)
 	return m
-}
-
-func sqliteHasTable(c *qt.C, conn *dbschema.DatabaseConnection, name string) bool {
-	c.Helper()
-	var count int
-	err := conn.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name = ?", name).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count == 1
-}
-
-func appliedPtahVersions(c *qt.C, conn *dbschema.DatabaseConnection) []int64 {
-	c.Helper()
-	rows, err := conn.Query("SELECT version FROM schema_migrations WHERE state = 'applied' ORDER BY version")
-	c.Assert(err, qt.IsNil)
-	defer rows.Close()
-	var versions []int64
-	for rows.Next() {
-		var version int64
-		c.Assert(rows.Scan(&version), qt.IsNil)
-		versions = append(versions, version)
-	}
-	c.Assert(rows.Err(), qt.IsNil)
-	return versions
 }
 
 func TestAtlasCheckpointDirective_Detection_HappyPath(t *testing.T) {
@@ -338,14 +316,14 @@ func TestAtlasCheckpoint_FreshDatabaseAppliesOnlyCheckpointAndLater(t *testing.T
 
 	// Only the checkpoint and post-checkpoint migrations executed; the
 	// squashed pre-checkpoint files never ran.
-	c.Assert(sqliteHasTable(c, conn, "pre_one_ran"), qt.IsFalse)
-	c.Assert(sqliteHasTable(c, conn, "pre_two_ran"), qt.IsFalse)
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsTrue)
-	c.Assert(sqliteHasTable(c, conn, "post_ran"), qt.IsTrue)
-	c.Assert(sqliteHasTable(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "pre_one_ran"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "pre_two_ran"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "post_ran"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 
 	// Bookkeeping records exactly the executed migrations.
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointVersion, atlasCheckpointPostVersion})
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointVersion, atlasCheckpointPostVersion})
 
 	status, err := m.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
@@ -366,7 +344,7 @@ func TestAtlasCheckpoint_PreCheckpointDatabaseSkipsCheckpointSilently(t *testing
 		"20250801000002_add_email.sql":    files["20250801000002_add_email.sql"],
 	}
 	c.Assert(newAtlasFormatMigrator(c, conn, atlasCheckpointFS(c, preOnly)).MigrateUp(ctx), qt.IsNil)
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointPreOneVersion, atlasCheckpointPreTwoVersion})
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointPreOneVersion, atlasCheckpointPreTwoVersion})
 
 	// The full directory now contains the checkpoint. It must be skipped
 	// silently: no execution, no bookkeeping row, clean status.
@@ -377,8 +355,8 @@ func TestAtlasCheckpoint_PreCheckpointDatabaseSkipsCheckpointSilently(t *testing
 	c.Assert(status.HasPendingChanges, qt.IsFalse)
 
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointPreOneVersion, atlasCheckpointPreTwoVersion})
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointPreOneVersion, atlasCheckpointPreTwoVersion})
 }
 
 func TestAtlasCheckpoint_PreCheckpointDatabaseAppliesOnlyPostCheckpointHistory(t *testing.T) {
@@ -399,9 +377,9 @@ func TestAtlasCheckpoint_PreCheckpointDatabaseAppliesOnlyPostCheckpointHistory(t
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
 
 	// The checkpoint stays skipped; only genuinely new history runs.
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
-	c.Assert(sqliteHasTable(c, conn, "post_ran"), qt.IsTrue)
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "post_ran"), qt.IsTrue)
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{
 		atlasCheckpointPreOneVersion,
 		atlasCheckpointPreTwoVersion,
 		atlasCheckpointPostVersion,
@@ -422,9 +400,9 @@ func TestAtlasCheckpoint_MultipleCheckpointsLatestWins(t *testing.T) {
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
 
 	// Only the newest checkpoint bootstraps a fresh database.
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
-	c.Assert(sqliteHasTable(c, conn, "second_checkpoint_ran"), qt.IsTrue)
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{20260801200000})
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "second_checkpoint_ran"), qt.IsTrue)
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{20260801200000})
 }
 
 func TestAtlasCheckpoint_CheckpointAsOnlyFile(t *testing.T) {
@@ -438,8 +416,8 @@ func TestAtlasCheckpoint_CheckpointAsOnlyFile(t *testing.T) {
 	m := newAtlasFormatMigrator(c, conn, fsys)
 
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsTrue)
-	c.Assert(appliedPtahVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointVersion})
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsTrue)
+	c.Assert(migrationtest.AppliedVersions(c, conn), qt.DeepEquals, []int64{atlasCheckpointVersion})
 
 	status, err := m.GetMigrationStatus(ctx)
 	c.Assert(err, qt.IsNil)
@@ -532,5 +510,5 @@ func TestAtlasCheckpoint_PreCheckpointAtlasRevisionsUnchanged(t *testing.T) {
 
 	c.Assert(m.MigrateUp(ctx), qt.IsNil)
 	c.Assert(atlasRevisionRows(c, conn), qt.DeepEquals, seeded)
-	c.Assert(sqliteHasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "checkpoint_ran"), qt.IsFalse)
 }

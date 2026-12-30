@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/migrationtest"
 )
 
 // writeDeclaredDrift writes an atlas.hcl whose env "local" has dev as its dev
@@ -70,7 +72,7 @@ func TestMigrateUpDeclaredDriftCheck_HappyPath(t *testing.T) {
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, row.want)
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 		})
 	}
 }
@@ -87,7 +89,7 @@ func TestMigrateUpDeclaredDriftCheckTurnedOff(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 	c.Assert(out, qt.Not(qt.Contains), "Drift check")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 // TestMigrateUpDeclaredDriftCheckTurnedOffByTheEnvironment holds
@@ -104,7 +106,7 @@ func TestMigrateUpDeclaredDriftCheckTurnedOffByTheEnvironment(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 	c.Assert(out, qt.Not(qt.Contains), "Drift check")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 // TestMigrateUpDeclaredDriftCheckContinuesPastACheckThatCannotDecide holds
@@ -121,7 +123,7 @@ func TestMigrateUpDeclaredDriftCheckContinuesPastACheckThatCannotDecide(t *testi
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Drift check: could not compare the database with its applied history: ")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 // TestMigrateUpDeclaredDriftCheck_FailurePath refuses a drifted target. The
@@ -178,7 +180,7 @@ func TestMigrateUpDeclaredDriftCheck_FailurePath(t *testing.T) {
 			c.Assert(code, qt.Equals, 1, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, row.finding)
 			c.Assert(out, qt.Contains, "No pending migration was run.")
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 		})
 	}
 }

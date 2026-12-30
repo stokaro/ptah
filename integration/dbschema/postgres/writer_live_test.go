@@ -285,7 +285,7 @@ func TestWriterDropDatabaseRealm_LivePostgresCleansToastTable(t *testing.T) {
 		FROM generate_series(1, 20000) AS value;
 	`)
 	c.Assert(err, qt.IsNil)
-	c.Assert(postgresWriterLiveToastOID(c, ctx, db, "public", "ptah_toast_items"), qt.Not(qt.Equals), 0)
+	c.Assert(postgresWriterLiveToastOID(c, ctx, db, "public", "ptah_toast_items"), qt.Not(qt.Equals), int64(0))
 	c.Assert(postgresWriterLiveStoredColumnSize(c, ctx, db), qt.Not(qt.Equals), 0)
 
 	writer := postgres.NewPostgreSQLWriter(db, "public")

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/migrationtest"
 )
 
 // A `--migration-lock-timeout` on a dialect with no session advisory lock
@@ -88,7 +90,7 @@ func TestMigrateUpRefusedMigrationLockTimeoutLeavesTheHistoryAlone(t *testing.T)
 
 	applied, applyErr := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--limit", "1")
 	c.Assert(applyErr, qt.IsNil, qt.Commentf("%s", applied))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 
 	out, err := runUp(
 		"--db-url", "sqlite://"+dbPath,
@@ -98,7 +100,7 @@ func TestMigrateUpRefusedMigrationLockTimeoutLeavesTheHistoryAlone(t *testing.T)
 
 	c.Assert(err, qt.ErrorMatches, fmtMigrationLockRefusal("--migration-lock-timeout", "sqlite"),
 		qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 // TestMigrateUpRefusesEmptyMigrationLockTimeout pins the predicate to presence.
@@ -182,7 +184,7 @@ func TestMigrateUpWithoutMigrationLockTimeoutStillApplies(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Migrations completed successfully")
 	c.Assert(out, qt.Not(qt.Contains), "migration advisory lock")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateUpKeepsMigrationLockTimeoutOnLockingDialect is the second control:

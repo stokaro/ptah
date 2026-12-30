@@ -40,8 +40,8 @@ var yugabyteChurnRunObjects = []string{
 }
 
 // yugabyteCatalogChange grants a privilege on churn.t and revokes it, on a
-// connection of its own, after delay, and the returned wait answers how many
-// of the two statements succeeded once they have run. Each is a breaking
+// connection of its own, after delay, and wait returns 1 if either statement
+// succeeded before the cleanup ended. Each is a breaking
 // catalog change of this database alone, measured on YugabyteDB 2026.1.2: a
 // transaction that began before it fails its next catalog read with SQLSTATE
 // 40001 (MISMATCHED_SCHEMA), while the catalog version of every other
@@ -53,31 +53,28 @@ func yugabyteCatalogChange(c *qt.C, ctx context.Context, db *sql.DB, delay time.
 	c.Helper()
 	conn, err := db.Conn(ctx)
 	c.Assert(err, qt.IsNil)
-	var changes atomic.Int64
+	var changed atomic.Bool
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		time.Sleep(delay)
 		for _, statement := range []string{`GRANT SELECT ON churn.t TO PUBLIC`, `REVOKE SELECT ON churn.t FROM PUBLIC`} {
 			_, execErr := conn.ExecContext(ctx, statement)
-			changes.Add(countSucceeded(execErr))
+			if execErr == nil {
+				changed.Store(true)
+			}
 		}
 	}()
 	return func() int64 {
+		// Sample before joining. A later successful change missed the cleanup.
+		disturbed := changed.Load()
 		<-done
 		c.Check(conn.Close(), qt.IsNil)
-		return changes.Load()
-	}
-}
-
-// countSucceeded is 1 for a statement that succeeded and 0 for one that
-// failed, which the change ignores: a grant that lost a race with the
-// cleanup's DDL changed nothing.
-func countSucceeded(err error) int64 {
-	if err != nil {
+		if disturbed {
+			return 1
+		}
 		return 0
 	}
-	return 1
 }
 
 // A realm cleanup on YugabyteDB finishes while another session changes the
@@ -114,7 +111,7 @@ func TestWriterDropDatabaseRealmKeeping_LiveFinishesUnderYugabyteCatalogChurn(t 
 		c.Assert(churnSchemas(c, ctx, live.db), qt.DeepEquals, []string{"churn", "public"}, qt.Commentf("run %d", run))
 	}
 
-	c.Assert(changes > yugabyteChurnRuns, qt.IsTrue, qt.Commentf("catalog changes: %d", changes))
+	c.Assert(changes > yugabyteChurnRuns/2, qt.IsTrue, qt.Commentf("cleanups with an overlapping catalog change: %d", changes))
 }
 
 // churnSchemas reads which of the schemas a churn run creates or keeps exist.

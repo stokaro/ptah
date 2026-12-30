@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -82,7 +83,7 @@ func TestNoTransactionCancellation_AfterFinalUpStatementCompletesRevision(t *tes
 	mig := migrator.NewMigrator(conn, provider)
 
 	c.Assert(mig.MigrateUp(ctx), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 	c.Assert(noTransactionRevisionState(c, conn), qt.Equals, "applied")
 }
 
@@ -116,6 +117,6 @@ func TestNoTransactionCancellation_AfterFinalDownStatementDeletesRevision(t *tes
 	mig := migrator.NewMigrator(conn, provider)
 
 	c.Assert(mig.MigrateDownTo(ctx, 0), qt.IsNil)
-	c.Assert(noTransactionTableExists(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 	c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(0))
 }

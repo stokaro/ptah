@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -44,7 +45,7 @@ func TestMigrateUpAllowDirty_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches,
 			`(?s).*migration 2 cannot resume automatically: the outcome of statement 1 is unknown.*`)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 	})
 
 	// The refusal reads the recorded failure, not the counter, so the row a
@@ -70,7 +71,7 @@ func TestMigrateUpAllowDirty_FailurePath(t *testing.T) {
 
 		c.Assert(err, qt.ErrorMatches,
 			`(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown.*`)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 	})
 }
 
@@ -94,6 +95,6 @@ func TestMigrateUpAllowDirty_HappyPath(t *testing.T) {
 		err := fixed.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
 		c.Assert(err, qt.IsNil)
-		c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsTrue)
+		c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsTrue)
 	})
 }

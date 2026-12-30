@@ -14,6 +14,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/internal/replaytrust"
 	"ptah.run/migration/migrator"
 )
@@ -109,7 +110,7 @@ func TestMigrateUpCheckDriftHappyPath(t *testing.T) {
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, test.message)
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 			c.Assert(tableCount(c, shadowURL), qt.Equals, 0)
 		})
 	}
@@ -214,7 +215,7 @@ func TestMigrateUpCheckDriftHappyPathWarnsAboutAnUnmatchedExclude(t *testing.T) 
 			c.Assert(stderr, qt.Contains, strings.ReplaceAll(test.want, "{config}", config)+"\n")
 			c.Assert(strings.Count(stderr, "matched no objects"), qt.Equals, strings.Count(test.want, "matched no objects"))
 			c.Assert(result.DriftCheck.Outcome, qt.Equals, migrator.DriftClean)
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, test.after)
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, test.after)
 		})
 	}
 }
@@ -241,7 +242,7 @@ func TestMigrateUpCheckDriftHappyPathIsSilentAboutAMatchingExclude(t *testing.T)
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "Drift check: the database matches the schema its 2 applied migrations produce")
 			c.Assert(out, qt.Not(qt.Contains), "matched no objects")
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 		})
 	}
 }
@@ -261,7 +262,7 @@ func TestMigrateUpCheckDriftFailurePathWarnsAboutAMistypedExclude(t *testing.T) 
 	c.Assert(out, qt.Contains, `Warning: the --drift-exclude selection matched no objects: "scrach".`+"\n")
 	c.Assert(out, qt.Contains, "  - extra table scratch\n")
 	c.Assert(out, qt.Contains, "No pending migration was run.")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 func TestMigrateUpCheckDriftFailurePathRefusesADriftedTarget(t *testing.T) {
@@ -287,7 +288,7 @@ func TestMigrateUpCheckDriftFailurePathRefusesADriftedTarget(t *testing.T) {
 			c.Assert(out, qt.Contains, "Drift check: the database differs from the schema its")
 			c.Assert(out, qt.Contains, "  - extra column users.nickname\n")
 			c.Assert(out, qt.Contains, "No pending migration was run.")
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, test.want)
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, test.want)
 			c.Assert(tableCount(c, shadowURL), qt.Equals, 0)
 		})
 	}
@@ -321,7 +322,7 @@ func TestMigrateUpCheckDriftFailurePathCannotCheck(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(stderr, qt.Contains, "the drift check could not compare the database with its applied history")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	c.Assert(result.DriftCheck.Outcome, qt.Equals, migrator.DriftUnable)
 	c.Assert(result.DriftCheck.Stage, qt.Equals, "realm-check")
 	c.Assert(result.DriftCheck.Reason, qt.Equals, "target_shadow_same_realm")
@@ -377,7 +378,7 @@ func TestMigrateUpCheckDriftHappyPathIgnoresTrustItWasNotGiven(t *testing.T) {
 			out, code := runUpExit(c, append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", migrationsDir}, test.args...)...)
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", out))
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 		})
 	}
 }

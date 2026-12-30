@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -138,18 +139,6 @@ func atlasChainEntryHash(t *testing.T, fsys fstest.MapFS, name string) string {
 	return entries[name]
 }
 
-func atlasChainTableExists(t *testing.T, conn *dbschema.DatabaseConnection, table string) bool {
-	c := qt.New(t)
-	t.Helper()
-	var count int
-	err := conn.QueryRow(
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-		table,
-	).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count == 1
-}
-
 func installSuccessfulAtlasChainTwoRevision(
 	t *testing.T,
 	conn *dbschema.DatabaseConnection,
@@ -205,18 +194,18 @@ func TestAtlasSumPtahRevisions_OutOfOrderInsertionReconcilesTheAppliedChain(t *t
 	c.Assert(err, qt.ErrorAs, &outOfOrder)
 	c.Assert(outOfOrder.Versions, qt.DeepEquals, []int64{atlasChainTwoVersion})
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsFalse)
 
 	_, linearSkip := newSQLiteAtlasChainMigrator(t, dbPath, expandedFS)
 	linearSkip = linearSkip.WithExecOrder(migrator.ExecOrderLinearSkip)
 	c.Assert(linearSkip.MigrateUp(ctx), qt.IsNil)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsFalse)
 
 	_, nonLinear := newSQLiteAtlasChainMigrator(t, dbPath, expandedFS)
 	nonLinear = nonLinear.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(nonLinear.MigrateUp(ctx), qt.IsNil)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsTrue)
 	c.Assert(
 		storedRevisionChecksum(t, conn, atlasChainOneVersion),
 		qt.Equals,
@@ -248,7 +237,7 @@ func TestAtlasSumPtahRevisions_DryRunDoesNotApplyOrReconcileAnInsertion(t *testi
 	dryConn.SchemaWriter().SetDryRun(true)
 	dryRun = dryRun.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(dryRun.MigrateUp(t.Context()), qt.IsNil)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsFalse)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
 }
 
@@ -272,8 +261,8 @@ func TestAtlasSumPtahRevisions_AmountExcludesUnselectedPendingContributions(t *t
 	_, limited := newSQLiteAtlasChainMigrator(t, dbPath, expandedFS)
 	limited = limited.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(limited.MigrateUpWithOptions(t.Context(), migrator.MigrateUpOptions{Amount: 1}), qt.IsNil)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsTrue)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_middle"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_middle"), qt.IsFalse)
 	c.Assert(
 		storedRevisionChecksum(t, conn, atlasChainThreeVersion),
 		qt.Equals,
@@ -281,7 +270,7 @@ func TestAtlasSumPtahRevisions_AmountExcludesUnselectedPendingContributions(t *t
 	)
 
 	c.Assert(limited.MigrateUp(t.Context()), qt.IsNil)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_middle"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_middle"), qt.IsTrue)
 	c.Assert(
 		storedRevisionChecksum(t, conn, atlasChainThreeVersion),
 		qt.Equals,
@@ -308,7 +297,7 @@ func TestAtlasSumPtahRevisions_AnEditBesideAnInsertionStillFailsClosed(t *testin
 	err := edited.MigrateUp(t.Context())
 	c.Assert(err, qt.ErrorAs, &mismatch)
 	c.Assert(mismatch.Version, qt.Equals, atlasChainOneVersion)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsFalse)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
 }
 
@@ -325,7 +314,7 @@ func TestAtlasSumPtahRevisions_TransactionalFailureDoesNotProspectivelyReconcile
 	failing = failing.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(failing.MigrateUp(t.Context()), qt.IsNotNil)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsFalse)
 }
 
 func TestAtlasSumPtahRevisions_NoTransactionFailureDoesNotProspectivelyReconcile(t *testing.T) {
@@ -341,7 +330,7 @@ func TestAtlasSumPtahRevisions_NoTransactionFailureDoesNotProspectivelyReconcile
 	failing = failing.WithExecOrder(migrator.ExecOrderNonLinear)
 	c.Assert(failing.MigrateUp(t.Context()), qt.IsNotNil)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, lateBefore)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsTrue)
 }
 
 func TestAtlasSumPtahRevisions_ReconciliationFailureRollsBackEveryChecksumAndRetries(t *testing.T) {
@@ -378,7 +367,7 @@ END`)
 	applying = applying.WithExecOrder(migrator.ExecOrderNonLinear)
 	err = applying.MigrateUp(t.Context())
 	c.Assert(err, qt.ErrorMatches, `(?s)failed to reconcile checksum for migration 20240103000000:.*fail second checksum reconciliation.*`)
-	c.Assert(atlasChainTableExists(t, conn, "atlas_chain_two"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "atlas_chain_two"), qt.IsTrue)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainThreeVersion), qt.Equals, threeBefore)
 	c.Assert(storedRevisionChecksum(t, conn, atlasChainFourVersion), qt.Equals, fourBefore)
 

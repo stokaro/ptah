@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/clisurface"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -86,7 +87,7 @@ func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
 				migrator.MigrateUpOptions{AllowDirty: true})
 
 			c.Assert(err, qt.ErrorMatches, test.want)
-			c.Assert(dirtyRetryTableExists(c, conn, "pets"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "pets"), qt.IsFalse)
 		})
 	}
 }
@@ -128,7 +129,7 @@ func TestRepeatableRefusals_NameWhoRunsTheRepair(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
 			`'ptah migrations repair --repeatable <identity> --force' and roll back again, or roll forward with a new `+
 			`migration instead`+compatRepairNote+`$`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 }
 
@@ -196,7 +197,7 @@ func TestMigrateUpAllowDirty_ChangedFile_NamesWhoRunsTheRepair(t *testing.T) {
 				migrator.MigrateUpOptions{AllowDirty: true})
 
 			c.Assert(err, qt.ErrorMatches, test.want)
-			c.Assert(dirtyRetryTableExists(c, conn, "audit"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "audit"), qt.IsFalse)
 		})
 	}
 }
@@ -238,7 +239,7 @@ func TestRepeatableRefusals_NameTheAtlasRevisionTable(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `(?s)cannot roll back: this database records repeatable migrations user_names, .*`+
 			`'ptah migrations repair --repeatable <identity> --force --revision-format atlas' and roll back again, `+
 			`or roll forward with a new migration instead`+compatRepairNote+`$`)
-		c.Assert(repeatableTableCount(c, dbPath, "users"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, dbPath), "users"), qt.IsTrue)
 	})
 }
 

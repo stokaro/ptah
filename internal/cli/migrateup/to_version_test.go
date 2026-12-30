@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/migrationtest"
 )
 
 // writeThreeUpMigrations writes a three-migration ptah-format directory, the
@@ -104,11 +105,11 @@ func TestMigrateUpUsesTheAtlasProjectVersionBound(t *testing.T) {
 
 	out, err := runUpThroughRoot("--env", "local", "--revision-format", "ptah")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Check(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Check(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 
 	out, err = runUpThroughRoot("--env", "local", "--revision-format", "ptah", "--to-version", "3")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Check(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+	c.Check(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 func TestMigrateUpToVersion_HappyPath(t *testing.T) {
@@ -121,13 +122,13 @@ func TestMigrateUpToVersion_HappyPath(t *testing.T) {
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Database is now at version: 2")
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 
 		// The migration above the bound stays pending, and an unbounded run
 		// takes it.
 		out, err = runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 	})
 
 	t.Run("a zero-padded version names the same migration", func(t *testing.T) {
@@ -138,7 +139,7 @@ func TestMigrateUpToVersion_HappyPath(t *testing.T) {
 		out, err := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--to-version", "0000000002")
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	})
 
 	t.Run("a target the database holds exactly applies nothing", func(t *testing.T) {
@@ -152,7 +153,7 @@ func TestMigrateUpToVersion_HappyPath(t *testing.T) {
 		out, err = runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--to-version", "2")
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 		// The report is what tells the operator why nothing was applied, so an
 		// empty selection is where it is needed rather than where it is dropped.
 		c.Assert(out, qt.Contains, "=== MIGRATE UP ===")
@@ -173,7 +174,7 @@ func TestMigrateUpToVersion_HappyPath(t *testing.T) {
 		)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	})
 
 	t.Run("a zero limit leaves the bound to decide", func(t *testing.T) {
@@ -189,7 +190,7 @@ func TestMigrateUpToVersion_HappyPath(t *testing.T) {
 		)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	})
 }
 
@@ -243,7 +244,7 @@ func TestMigrateUpToVersion_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches,
 			`error running migrations: target version 99 was not found in the migration provider`,
 			qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(0))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(0))
 	})
 
 	t.Run("a version the database has already passed", func(t *testing.T) {
@@ -259,7 +260,7 @@ func TestMigrateUpToVersion_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches,
 			`error running migrations: cannot migrate up to version 2: the database already records version 3`,
 			qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 	})
 
 	t.Run("a version beside a batch limit", func(t *testing.T) {
@@ -343,7 +344,7 @@ func TestMigrateUpWithoutToVersionReportsUpToDate(t *testing.T) {
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Database is already up to date!")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 // TestMigrateUpToVersionAndLimitFromTheEnvironment_FailurePath is the pair
@@ -381,7 +382,7 @@ func TestMigrateUpToVersionFromTheEnvironment_HappyPath(t *testing.T) {
 		out, err := runUpThroughRoot("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	})
 
 	t.Run("a typed bound withdraws the batch limit the environment carries", func(t *testing.T) {
@@ -397,7 +398,7 @@ func TestMigrateUpToVersionFromTheEnvironment_HappyPath(t *testing.T) {
 		)
 
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-		c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+		c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 	})
 }
 
@@ -468,7 +469,7 @@ func TestMigrateUpEmptyStopVariableBesideATypedStop_HappyPath(t *testing.T) {
 				tc.args...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-			c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, tc.want)
+			c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, tc.want)
 		})
 	}
 }

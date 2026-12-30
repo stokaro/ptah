@@ -8,17 +8,13 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/testutils"
 )
 
-// refusedDiffServerURL is a MySQL URL that names no database, on a port
-// nothing listens on.
 func refusedDiffServerURL(c *qt.C) string {
 	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "mysql://root:secret@" + address + "/"
+	return "mysql://root:secret@" + testutils.RefusedAddress(c) + "/"
 }
 
 // writeDiffServerRealm writes an HCL document declaring one database and a

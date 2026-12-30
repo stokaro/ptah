@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -81,7 +82,7 @@ func TestMigrateUp_RoundedValuesCheckRefuses(t *testing.T) {
 			c.Assert(err, qt.ErrorAs, &checkErr)
 			c.Assert(checkErr.Kind, qt.Equals, migrator.CheckKindRoundedValues)
 			c.Assert(checkErr, qt.ErrorMatches, test.want)
-			c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 		})
 	}
 }
@@ -104,7 +105,7 @@ func TestMigrateUp_RoundedValuesCheckNamesTheTypeToKeep(t *testing.T) {
 	c.Assert(checkErr, qt.ErrorMatches, `pre-migration check users\.id for migration 1 was not satisfied: .*without an error; `+
 		`declare nchar\(25\) or nvarchar\(25\) to keep every value, or explicitly convert the values in a reviewed migration, `+
 		`or ask for the change with --allow-value-rounding \(assert: SELECT count\(\*\) = 0 FROM users\)`)
-	c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 // TestMigrateUp_AllowedValueRoundingSkipsTheRoundedValuesCheck applies the body a failing
@@ -120,7 +121,7 @@ func TestMigrateUp_AllowedValueRoundingSkipsTheRoundedValuesCheck(t *testing.T) 
 		MigrateUp(context.Background())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(tableExists(c, conn, "users"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 	c.Assert(log.String(), qt.Contains, "pre-migration check users.id of migration 1 is skipped, so migration 1 "+
 		"converts a column without a scan of the values the table holds: the server rounds, cuts or replaces each value "+
 		"the new type does not keep")
@@ -139,7 +140,7 @@ func TestMigrateUp_AllowedValueRoundingKeepsOrdinaryChecks(t *testing.T) {
 	c.Assert(err, qt.ErrorAs, &checkErr)
 	c.Assert(checkErr.Name, qt.Equals, "audit_empty")
 	c.Assert(checkErr.Kind, qt.Equals, migrator.CheckKind(""))
-	c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 // TestMigrateDown_AllowedValueRoundingSkipsTheRoundedValuesCheck holds a rollback to the
@@ -161,7 +162,7 @@ func TestMigrateDown_AllowedValueRoundingSkipsTheRoundedValuesCheck(t *testing.T
 		MigrateDown(context.Background())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(tableExists(c, conn, "converted"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "converted"), qt.IsFalse)
 	c.Assert(log.String(), qt.Contains, "pre-migration check users.id of migration 1 is skipped")
 }
 
@@ -182,7 +183,7 @@ func TestMigrateDown_RoundedValuesCheckRefuses(t *testing.T) {
 	var checkErr *migrator.CheckFailedError
 	c.Assert(err, qt.ErrorAs, &checkErr)
 	c.Assert(checkErr.Kind, qt.Equals, migrator.CheckKindRoundedValues)
-	c.Assert(tableExists(c, conn, "converted"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "converted"), qt.IsTrue)
 }
 
 // TestMigrateUp_WarnsOfEverySkippedRoundingCheck holds every way a run skips a check
@@ -217,7 +218,7 @@ func TestMigrateUp_WarnsOfEverySkippedRoundingCheck(t *testing.T) {
 				MigrateUp(context.Background())
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(tableExists(c, conn, "users"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsFalse)
 			c.Assert(log.String(), qt.Contains, "pre-migration check users.id of migration 1 is skipped, so migration 1 "+
 				"converts a column without a scan of the values the table holds: the server rounds, cuts or replaces each "+
 				"value the new type does not keep")
@@ -238,7 +239,7 @@ func TestMigrateUp_TxModeAllRefusesARoundingCheck(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `migration 1 declares pre-migration checks, which cannot run with tx-mode all: `+
 		`tx-mode all runs every migration in one transaction, so a per-migration check would read state the batch has `+
 		`already changed; use the default per-file transaction mode, or remove the checks from this migration`)
-	c.Assert(tableExists(c, conn, "users"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "users"), qt.IsTrue)
 }
 
 // invalidRoundingCheck is a check of kind rounded-values whose assertion writes, which

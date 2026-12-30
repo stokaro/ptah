@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migrateup"
+	"ptah.run/internal/migrationtest"
 )
 
 // writeUpMigrations writes a two-migration ptah-format directory.
@@ -40,18 +41,6 @@ func runUp(args ...string) (string, error) {
 	return out.String(), err
 }
 
-func queryCurrentVersion(c *qt.C, dbPath string) int64 {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite://"+dbPath)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-	var version int64
-	err = conn.QueryRowContext(context.Background(),
-		`SELECT COALESCE(MAX(version), 0) FROM schema_migrations WHERE state = 'applied'`).Scan(&version)
-	c.Assert(err, qt.IsNil)
-	return version
-}
-
 func TestMigrateUpLimitAppliesFirstNPending(t *testing.T) {
 	c := qt.New(t)
 	migrationsDir := writeUpMigrations(t)
@@ -61,12 +50,12 @@ func TestMigrateUpLimitAppliesFirstNPending(t *testing.T) {
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Database is now at version: 1")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 
 	// A second limited run applies the next pending migration.
 	out, err = runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--limit", "1")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 func TestMigrateUpLimitDryRunReportsLimitedCount(t *testing.T) {
@@ -96,14 +85,14 @@ func TestMigrateUpDryRunUsesStoredRevisionState(t *testing.T) {
 
 	out, err := runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--limit", "1")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 
 	out, err = runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--dry-run")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "Current version: 1")
 	c.Assert(out, qt.Contains, "Pending migrations: 1")
 	c.Assert(out, qt.Contains, "Would have applied 1 migrations")
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(1))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(1))
 }
 
 // insertOrphanDirtyRevision records a failed revision row for a version that
@@ -137,5 +126,5 @@ func TestMigrateUpAllowDirtyBypassesDirtyGuard(t *testing.T) {
 	// The explicit recovery escape hatch proceeds with the pending work.
 	out, err = runUp("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--allow-dirty")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-	c.Assert(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }

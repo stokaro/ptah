@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -19,12 +20,12 @@ func TestAtlasTxModeValidation_SelectedFilesOnly(t *testing.T) {
 
 	err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{Amount: 1})
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasTxModeSelectionTableExists(c, conn, "first_valid"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "first_valid"), qt.IsTrue)
 	c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 1)
 
 	err = mig.MigrateUp(c.Context())
 	c.Assert(err, qt.ErrorMatches, `unknown txmode "bogus" found in file directive "2_invalid.sql"`)
-	c.Assert(atlasTxModeSelectionTableExists(c, conn, "second_invalid"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "second_invalid"), qt.IsFalse)
 	c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 1)
 }
 
@@ -96,8 +97,8 @@ func TestAtlasTxModeValidation_PrecedenceAcrossSelectedFiles(t *testing.T) {
 			conn, mig := newAtlasTxModeSelectionMigrator(c, test.globalMode)
 			err := mig.MigrateUp(c.Context())
 			c.Assert(err, qt.ErrorMatches, `unknown txmode "bogus" found in file directive "2_invalid.sql"`)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "first_valid"), qt.Equals, test.wantFirst)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "second_invalid"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "first_valid"), qt.Equals, test.wantFirst)
+			c.Assert(migrationtest.HasTable(c, conn, "second_invalid"), qt.IsFalse)
 			c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, test.wantRevisions)
 		})
 	}
@@ -184,7 +185,7 @@ DROP TABLE directional;
 
 	err = mig.MigrateDownTo(c.Context(), 0)
 	c.Assert(err, qt.ErrorMatches, `unknown txmode "bogus" found in file directive "1_directional.sql#down.sql"`)
-	c.Assert(atlasTxModeSelectionTableExists(c, conn, "directional"), qt.IsTrue)
+	c.Assert(migrationtest.HasTable(c, conn, "directional"), qt.IsTrue)
 	c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 1)
 
 	status, err := mig.GetMigrationStatus(c.Context())
@@ -243,8 +244,8 @@ CREATE TABLE down_body (id INTEGER PRIMARY KEY);
 				qt.ErrorMatches,
 				`failed to load Atlas migration 1_misplaced.sql: invalid Atlas txtar migration 1_misplaced.sql: -- atlas:txtar must be the first non-empty line`,
 			)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "up_body"), qt.IsFalse)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "down_body"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "up_body"), qt.IsFalse)
+			c.Assert(migrationtest.HasTable(c, conn, "down_body"), qt.IsFalse)
 		})
 	}
 }
@@ -311,8 +312,8 @@ DROP TABLE second_table;
 
 			err = mig.MigrateDownTo(c.Context(), 0)
 			c.Assert(err, qt.ErrorMatches, `unknown txmode "bogus" found in file directive ".*"`)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "first_table"), qt.IsTrue)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "second_table"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "first_table"), qt.IsTrue)
+			c.Assert(migrationtest.HasTable(c, conn, "second_table"), qt.IsTrue)
 			c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 2)
 
 			status, err := mig.GetMigrationStatus(c.Context())
@@ -377,7 +378,7 @@ func TestFSMigrationLoad_PreservesTxModePolicy(t *testing.T) {
 
 			err = mig.MigrateUp(c.Context())
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
-			c.Assert(atlasTxModeSelectionTableExists(c, conn, "constructor_table"), qt.Equals, test.wantTable)
+			c.Assert(migrationtest.HasTable(c, conn, "constructor_table"), qt.Equals, test.wantTable)
 		})
 	}
 }
@@ -404,7 +405,7 @@ func TestAtlasTxModeProgrammatic_InvalidParsedModeLeavesNoRevision(t *testing.T)
 
 	err = mig.MigrateUp(c.Context())
 	c.Assert(err, qt.ErrorMatches, `unknown txmode "bogus" found in file directive "programmatic.sql"`)
-	c.Assert(atlasTxModeSelectionTableExists(c, conn, "invalid_programmatic"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "invalid_programmatic"), qt.IsFalse)
 	c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 0)
 }
 
@@ -431,7 +432,7 @@ func TestAtlasTxModeProgrammatic_InvalidEnumLeavesNoRevision(t *testing.T) {
 
 	err = mig.MigrateUp(c.Context())
 	c.Assert(err, qt.ErrorMatches, `invalid migration file txmode "bogus": expected file, none, or empty`)
-	c.Assert(atlasTxModeSelectionTableExists(c, conn, "invalid_enum"), qt.IsFalse)
+	c.Assert(migrationtest.HasTable(c, conn, "invalid_enum"), qt.IsFalse)
 	c.Assert(atlasTxModeSelectionRevisionCount(c, conn), qt.Equals, 0)
 }
 
@@ -462,21 +463,6 @@ func newAtlasTxModeSelectionMigrator(
 	return conn, mig.
 		WithRevisionTableFormat(migrator.RevisionTableFormatAtlas).
 		WithTransactionMode(globalMode)
-}
-
-func atlasTxModeSelectionTableExists(
-	c *qt.C,
-	conn *dbschema.DatabaseConnection,
-	name string,
-) bool {
-	var count int
-	err := conn.QueryRowContext(
-		c.Context(),
-		"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-		name,
-	).Scan(&count)
-	c.Assert(err, qt.IsNil)
-	return count == 1
 }
 
 func atlasTxModeSelectionRevisionCount(c *qt.C, conn *dbschema.DatabaseConnection) int {

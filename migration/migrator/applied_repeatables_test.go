@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrator"
 )
 
@@ -99,7 +100,7 @@ func TestAppliedHistoryRepeatables_HappyPath(t *testing.T) {
 		shadowPath, shadow := replayInto(c, history)
 		c.Assert(repeatableAudit(c, shadowPath), qt.DeepEquals, []string{"a_first", "user_names"})
 		c.Assert(shadow.RepeatableTableIdentifier(), qt.Equals, `"schema_migrations_repeatable"`)
-		c.Assert(repeatableTableCount(c, shadowPath, "schema_migrations_repeatable"), qt.Equals, 1)
+		c.Assert(migrationtest.HasTable(c, migrationtest.SQLite(c, shadowPath), "schema_migrations_repeatable"), qt.IsTrue)
 	})
 
 	t.Run("a repeatable migration the database never ran is not part of the history", func(t *testing.T) {

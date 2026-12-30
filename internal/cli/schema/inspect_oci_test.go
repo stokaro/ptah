@@ -2,7 +2,6 @@ package schema_test
 
 import (
 	"bytes"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,21 +41,9 @@ import (
 // than merely asserted. A future change that took the easy route — one branch
 // in Classify — would pass the first and fail the second.
 
-// closedRegistryReference returns an oci:// reference whose host is a port
-// nothing is listening on.
-//
-// A closed port is what lets both halves be measured with no registry at all:
-// a command that RESOLVES the scheme gets far enough to dial and fails with
-// `connection refused`, and one that REFUSES the scheme never dials and says so
-// in different words. The two dispositions are distinguishable in the message,
-// which is the whole discrimination this file needs.
 func closedRegistryReference(c *qt.C) string {
 	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	addr := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "oci://" + addr + "/demo/schema:v1"
+	return "oci://" + testutils.RefusedAddress(c) + "/demo/schema:v1"
 }
 
 func runCommand(cmd *cobra.Command, args ...string) (string, error) {

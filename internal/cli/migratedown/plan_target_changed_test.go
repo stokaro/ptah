@@ -19,6 +19,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migratedown"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrator"
 )
@@ -211,7 +212,7 @@ func TestMigrateDownPlanJSONRefusedPlan_FailurePath(t *testing.T) {
 	document := decodeRunDocument(c, stdout)
 	c.Assert(document.Outcome, qt.Equals, migrator.RunOutcomeFailed)
 	c.Assert(document.Error.Message, qt.Equals, err.Error())
-	c.Assert(recordedVersion(c, dbPath), qt.Equals, int64(2))
+	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 
 // TestMigrateDownPlanJSONPlanned_HappyPath rolls both migrations back with a

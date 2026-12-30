@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationtest"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -56,7 +57,7 @@ func TestAtlasRevisionIdentity_FailurePath(t *testing.T) {
 
 	_, ok := errors.AsType[*migrator.OutOfOrderError](err)
 	c.Assert(ok, qt.IsTrue, qt.Commentf("%v", err))
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"10", "1R"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"10", "1R"})
 }
 
 // TestAtlasRevisionIdentity_RunsInPositionOrder applies 1_a.sql under the
@@ -71,7 +72,7 @@ func TestAtlasRevisionIdentity_RunsInPositionOrder(t *testing.T) {
 	err := runAtlasUpOrder(c, dbPath, names, migrator.ExecOrderLinear)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "10", "1R"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "10", "1R"})
 }
 
 // TestAtlasRevisionIdentity_HappyPath applies 1_a.sql under --exec-order
@@ -85,5 +86,5 @@ func TestAtlasRevisionIdentity_HappyPath(t *testing.T) {
 	err := runAtlasUpOrder(c, dbPath, names, migrator.ExecOrderNonLinear)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(atlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "10", "1R"})
+	c.Assert(migrationtest.AtlasVersions(c, migrationtest.SQLite(c, dbPath)), qt.DeepEquals, []string{"1", "10", "1R"})
 }

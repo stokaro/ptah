@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 )
 
 // connectFailure opens dbURL through Ptah's own connection path, the one
@@ -164,7 +165,7 @@ func TestClassifyLetsAMySQLAnswerDecide(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
 	answer := connectFailure(c, "mysql://ptah:secret@"+startMySQL(c, answerError, 1040)+"/app", 0)
-	refused := connectFailure(c, "mysql://ptah:secret@"+refusedAddress(c)+"/app", 0)
+	refused := connectFailure(c, "mysql://ptah:secret@"+testutils.RefusedAddress(c)+"/app", 0)
 
 	c.Assert(errorkind.Classify(errorkind.TargetConnection(errors.Join(refused, answer))), qt.Equals, errorkind.Kind(""))
 	c.Assert(errorkind.Classify(errorkind.TargetConnection(refused)), qt.Equals, errorkind.DatabaseUnreachable)
@@ -177,7 +178,7 @@ func TestClassifyLetsAMySQLAnswerDecide(t *testing.T) {
 func TestClassifyReadsOnlyTheTargetConnection(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	err := connectFailure(c, "postgres://ptah:secret@"+refusedAddress(c)+"/app?sslmode=disable", 0)
+	err := connectFailure(c, "postgres://ptah:secret@"+testutils.RefusedAddress(c)+"/app?sslmode=disable", 0)
 
 	c.Assert(errorkind.Classify(err), qt.Equals, errorkind.Kind(""))
 	c.Assert(errorkind.Classify(fmt.Errorf("fetch the schema: %w", err)), qt.Equals, errorkind.Kind(""))
@@ -206,7 +207,7 @@ func TestClassifyGivesACancellationNoKind(t *testing.T) {
 func TestClassifyGivesACanceledDialNoKind(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	address := refusedAddress(c)
+	address := testutils.RefusedAddress(c)
 	canceledContext, cancel := context.WithCancel(context.Background())
 	cancel()
 
@@ -234,7 +235,7 @@ func TestTargetConnectionKeepsTheError(t *testing.T) {
 func TestNewReport(t *testing.T) {
 	t.Parallel()
 	c := qt.New(t)
-	err := connectFailure(c, "mysql://ptah:secret@"+refusedAddress(c)+"/app", 0)
+	err := connectFailure(c, "mysql://ptah:secret@"+testutils.RefusedAddress(c)+"/app", 0)
 	marked := fmt.Errorf("connect to --db-url: %w", errorkind.TargetConnection(err))
 
 	c.Assert(errorkind.NewReport(marked), qt.DeepEquals, &errorkind.Report{
@@ -266,10 +267,10 @@ func postgresHost(c *qt.C, host string, behavior serverBehavior, sqlstate string
 	case "":
 		return startPostgres(c, behavior, sqlstate)
 	case "refused":
-		return refusedAddress(c), ""
+		return testutils.RefusedAddress(c), ""
 	case "refused,":
 		address, rootFile := startPostgres(c, behavior, sqlstate)
-		return refusedAddress(c) + "," + address, rootFile
+		return testutils.RefusedAddress(c) + "," + address, rootFile
 	case "localhost":
 		address, rootFile := startPostgres(c, behavior, sqlstate)
 		_, port, err := net.SplitHostPort(address)
@@ -287,7 +288,7 @@ func mysqlHost(c *qt.C, host string, behavior serverBehavior, number uint16) str
 	case "":
 		return startMySQL(c, behavior, number)
 	case "refused":
-		return refusedAddress(c)
+		return testutils.RefusedAddress(c)
 	default:
 		return host
 	}
@@ -304,7 +305,7 @@ func unclassifiedURL(c *qt.C, row string) string {
 		return "mysql://ptah:secret@" + startMySQL(c, answerError, 1040) + "/app"
 	case "postgres-refused-53300":
 		address, _ := startPostgres(c, answerError, "53300")
-		return "postgres://ptah:secret@" + refusedAddress(c) + "," + address + "/app?sslmode=disable"
+		return "postgres://ptah:secret@" + testutils.RefusedAddress(c) + "," + address + "/app?sslmode=disable"
 	case "postgres-refuse-tls":
 		address, _ := startPostgres(c, refuseTLS, "")
 		return "postgres://ptah:secret@" + address + "/app?sslmode=require"

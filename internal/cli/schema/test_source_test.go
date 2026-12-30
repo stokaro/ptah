@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/testutils"
 )
 
 // writeItemsSchemaFile writes a SQL desired schema whose table exists in no
@@ -169,15 +171,9 @@ func TestSchemaTestCommand_RootDirNamingAFileReportsTheExactSelector(t *testing.
 	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")
 }
 
-// closedMySQLURL returns a MySQL URL for database on a port nothing listens on,
-// so a run that gets as far as connecting fails with a dial error.
 func closedMySQLURL(c *qt.C, database string) string {
 	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	address := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return "mysql://root:secret@" + address + "/" + database
+	return "mysql://root:secret@" + testutils.RefusedAddress(c) + "/" + database
 }
 
 // TestSchemaTestCommand_MySQLSourceOutsideURL_FailurePath refuses a --schema

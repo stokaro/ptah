@@ -2,7 +2,6 @@ package root_test
 
 import (
 	"bytes"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,20 +42,6 @@ import (
 // `connection refused` from the same client a real pull would use, and the
 // three dispositions a command can have — resolves it, refuses the scheme,
 // treats it as a path — are distinguishable in the message.
-
-// closedRegistryHost returns host:port for a port nothing is listening on.
-//
-// It binds a port, reads it back and closes the listener, so the number is one
-// the kernel actually handed out rather than a guess that might collide with a
-// registry another test — or another agent on the same machine — is running.
-func closedRegistryHost(c *qt.C) string {
-	c.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	c.Assert(err, qt.IsNil)
-	addr := listener.Addr().String()
-	c.Assert(listener.Close(), qt.IsNil)
-	return addr
-}
 
 // runNative executes one native command path against the real root command.
 func runNative(args ...string) (string, error) {
@@ -313,7 +298,7 @@ func TestOCISchemaSourceVerbs_RegisterPlainHTTP(t *testing.T) {
 // that reached the client.
 func TestOCISchemaSourceVerbs_ReachTheRegistryWithPlainHTTP(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryHost(c) + "/demo/schema:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/schema:v1"
 
 	for _, row := range ociSchemaSourceVerbs() {
 		t.Run(row.verb, func(t *testing.T) {
@@ -344,7 +329,7 @@ func TestOCISchemaSourceVerbs_ReachTheRegistryWithPlainHTTP(t *testing.T) {
 // unencrypted all along.
 func TestOCISchemaSourceVerbs_WithoutPlainHTTPUseTLS(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryHost(c) + "/demo/schema:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/schema:v1"
 
 	for _, row := range ociSchemaSourceVerbs() {
 		t.Run(row.verb, func(t *testing.T) {
@@ -564,7 +549,7 @@ func TestOCIMigrationDirVerbs_EveryDirectoryFlagIsAccountedFor(t *testing.T) {
 // a registry being involved.
 func TestOCIMigrationDirVerbs_ReachTheRegistryWithPlainHTTP(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryHost(c) + "/demo/migrations:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/migrations:v1"
 
 	for _, row := range ociMigrationDirVerbs() {
 		t.Run(row.verb, func(t *testing.T) {
@@ -591,7 +576,7 @@ func TestOCIMigrationDirVerbs_ReachTheRegistryWithPlainHTTP(t *testing.T) {
 // encrypted.
 func TestOCIMigrationDirVerbs_WithoutPlainHTTPUseTLS(t *testing.T) {
 	c := qt.New(t)
-	reference := "oci://" + closedRegistryHost(c) + "/demo/migrations:v1"
+	reference := "oci://" + testutils.RefusedAddress(c) + "/demo/migrations:v1"
 
 	for _, row := range ociMigrationDirVerbs() {
 		t.Run(row.verb, func(t *testing.T) {

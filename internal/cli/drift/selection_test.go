@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/errorkind"
+	"ptah.run/internal/testutils"
 	"ptah.run/migration/safety"
 )
 
@@ -320,7 +321,7 @@ func TestRunDrift_AMalformedSelectorIsRefusedBeforeTheDatabase(t *testing.T) {
 			schemaFile := filepath.Join(c.TempDir(), "desired.sql")
 			c.Assert(os.WriteFile(schemaFile, []byte(selectionDeclared), 0o600), qt.IsNil)
 			args := append([]string{
-				"--db-url", "postgres://ptah:secret@" + refusedAddress(c) + "/app?sslmode=disable",
+				"--db-url", "postgres://ptah:secret@" + testutils.RefusedAddress(c) + "/app?sslmode=disable",
 				"--schema-file", schemaFile, "--format", "json",
 			}, test.flags...)
 
