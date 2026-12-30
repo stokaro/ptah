@@ -3210,8 +3210,9 @@ the column types, and it records the role CURRENT_USER and its siblings
 resolved to, so the declared text alone differs from the catalog for a policy
 nobody changed. `ComparedRoles` is the role list a comparison and the access
 assessment hold against an observation. `DesiredPolicy.Observed` and
-`ObservedPolicy.Desired` project between the representations; a policy TO a
-role keyword has no projection until a server resolves the keyword.
+`ObservedPolicy.Desired` project between the representations. A projected
+policy with session role keywords sets `ObservedPolicy.UnresolvedRoles`
+until the server supplies the role names.
 
 `feature/pgpolicy/policycompare` compares policies by schema, table and name.
 `PolicyService` resolves PostgreSQL's defaults (an omitted FOR is ALL, an
@@ -3357,7 +3358,9 @@ describe is not dropped. None of them is created for that reason. One the read
 could not establish is not created but reported undecided.
 
 `feature/pgextension/extensionconvert` projects a declaration to the
-observation it predicts and an observation to the declaration that keeps it. A
+observation it predicts and an observation to the declaration that keeps it.
+A prediction sets `ObservedExtension.RelocationUnknown` because the server
+determines whether an installed extension can move. A
 `DesiredExtension` and a `Change` that installs or moves an extension name its
 schema (`schemaext.SchemaPlacement`), and installing timescaledb provides
 TimescaleDB's capabilities (`schemaext.CapabilityProvider`). The provider maps

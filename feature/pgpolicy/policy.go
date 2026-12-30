@@ -102,11 +102,14 @@ type DesiredPolicy struct {
 	Normalized *NormalizedPolicy `json:"normalized,omitempty"`
 }
 
-// ObservedPolicy is a policy as pg_policy reports it. Every value is definite:
-// a reader that cannot establish one records a coverage limit for the policy
-// instead of filling in a default.
+// ObservedPolicy represents a catalog row or a predicted policy.
+// Readers record a coverage limit if a value cannot be established.
+// A prediction can retain role keywords until the policy is created.
 type ObservedPolicy struct {
-	Command Command `json:"command"`
+	// UnresolvedRoles records a prediction containing session keywords.
+	// A catalog read always supplies resolved names.
+	UnresolvedRoles bool    `json:"unresolved_roles,omitempty"`
+	Command         Command `json:"command"`
 	// Roles is never empty: a policy for every role reports the PUBLIC keyword
 	// alone. It is a set. pg_policy.polroles can list one role twice, for a
 	// policy created TO CURRENT_USER, SESSION_USER by that user, and a reader
@@ -269,7 +272,7 @@ func (v *ObservedPolicy) Equal(other schemaext.Value) bool {
 	if !ok || v == nil || right == nil {
 		return ok && v == nil && right == nil
 	}
-	return v.Command == right.Command && sameRoles(v.Roles, right.Roles) && equalText(v.Using, right.Using) &&
+	return v.UnresolvedRoles == right.UnresolvedRoles && v.Command == right.Command && sameRoles(v.Roles, right.Roles) && equalText(v.Using, right.Using) &&
 		equalText(v.WithCheck, right.WithCheck) && v.Composition == right.Composition && v.Comment == right.Comment
 }
 
@@ -386,7 +389,11 @@ func ValidateObservedPolicy(v *ObservedPolicy) error {
 	if len(v.Roles) == 0 {
 		return modelError(PolicyKind, schemaext.Observed, fmt.Errorf("%w: a policy observation names at least one role", schemaext.ErrInvalidValue))
 	}
-	if err := validateRoles(v.Roles, []RoleKeyword{Public}); err != nil {
+	keywords := []RoleKeyword{Public}
+	if v.UnresolvedRoles {
+		keywords = append(keywords, CurrentRole, CurrentUser, SessionUser)
+	}
+	if err := validateRoles(v.Roles, keywords); err != nil {
 		return modelError(PolicyKind, schemaext.Observed, err)
 	}
 	if err := validateClauses(v.Command, v.Using, v.WithCheck); err != nil {

@@ -115,14 +115,6 @@ func TestRenderDeleteColumnList_InvalidDeclaration(t *testing.T) {
 		wantErr  string
 	}{
 		{
-			name: "the listed column is NOT NULL", onDelete: "SET NULL", listed: []string{"tenant"},
-			wantErr: `invalid foreign key: foreign key on "children"\."tenant" uses SET NULL but the local column is NOT NULL`,
-		},
-		{
-			name: "no list sets the NOT NULL column too", onDelete: "SET NULL", listed: nil,
-			wantErr: `invalid foreign key: foreign key on "children"\."tenant" uses SET NULL but the local column is NOT NULL`,
-		},
-		{
 			name: "a list after CASCADE", onDelete: "CASCADE", listed: []string{"parent_id"},
 			wantErr: `invalid schema diff: an ON DELETE column list needs SET NULL or SET DEFAULT, not "CASCADE"`,
 		},
@@ -178,10 +170,6 @@ func TestRenderSQLDeleteColumnList_FailurePath(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name: "no list clears the NOT NULL column", dialect: "postgres", listed: nil,
-			wantErr: `invalid foreign key: foreign key on "children"\."tenant" uses SET NULL but the local column is NOT NULL`,
-		},
-		{
 			name: "a target without the clause", dialect: "mysql", listed: []string{"parent_id"},
 			wantErr: `mysql does not support a foreign key ON DELETE column list`,
 		},
@@ -196,4 +184,14 @@ func TestRenderSQLDeleteColumnList_FailurePath(t *testing.T) {
 			c.Assert(sql, qt.Equals, "")
 		})
 	}
+}
+
+func TestDeleteColumnListOnRequiredColumn(t *testing.T) {
+	c := qt.New(t)
+	sql, err := renderDeleteList(deleteListSchema("SET NULL", "tenant"), "postgres", capability.Postgres16())
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "ON DELETE SET NULL")
+	sql, err = builtin.RenderSQL("postgres", deleteListTableNode())
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "ON DELETE SET NULL")
 }

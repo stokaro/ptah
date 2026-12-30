@@ -306,6 +306,9 @@ const (
 	// the same transaction to be used before commit.
 	ImmediateNewEnumValue Capability = "immediate_new_enum_value"
 
+	// MaintainPrivilege marks PostgreSQL targets whose table privileges include MAINTAIN.
+	MaintainPrivilege Capability = "maintain_privilege"
+
 	// AlterGeneratedColumnExpression marks support for changing a generated
 	// column expression in place. PostgreSQL added
 	// ALTER TABLE ... ALTER COLUMN ... SET EXPRESSION AS (...) in 17. Older
@@ -2307,6 +2310,7 @@ var registry = map[Capability]spec{
 		doc:      "single-statement trigger replacement (PostgreSQL/MariaDB CREATE OR REPLACE, SQL Server CREATE OR ALTER; not MySQL)",
 		requires: []Capability{Triggers},
 	},
+	MaintainPrivilege: {doc: "MAINTAIN is a table privilege and belongs to ALL on tables"},
 	ImmediateNewEnumValue: {
 		doc: "A transaction may create an enum, add a value and use that value before commit.",
 	},
@@ -3089,6 +3093,7 @@ func buildMySQL84() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3453,6 +3458,7 @@ func buildMariaDB1011() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3715,6 +3721,7 @@ func buildPostgres16() Capabilities {
 		CatalogPartitions:               true,
 		CatalogRecursiveCTE:             true,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -3848,7 +3855,7 @@ var presetPostgres17 = sync.OnceValue(buildPostgres17)
 
 // buildPostgres17 builds the [Postgres17] set; the preset builds it once and shares it.
 func buildPostgres17() Capabilities {
-	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true)
+	return Postgres16().With(AlterGeneratedColumnExpression, true).With(ImmediateNewEnumValue, true).With(MaintainPrivilege, true)
 }
 
 // Postgres18 is the preset for PostgreSQL 18+.
@@ -4129,6 +4136,7 @@ func buildClickHouse24() Capabilities {
 		MigrationStatementTimeout:    false,
 		TransactionalDDL:             false,
 		ImmediateNewEnumValue:        false,
+		MaintainPrivilege:            false,
 		DDLInsideTransaction:         false,
 		CheckGrantStatement:          false,
 		// [StoredNullSafeComparison] is off below 25.10, where the comparison
@@ -4442,6 +4450,7 @@ func buildSQLite3() Capabilities {
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -4805,6 +4814,7 @@ func buildSQLServer2022() Capabilities {
 		CatalogPartitions:               false,
 		CatalogRecursiveCTE:             false,
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,
@@ -5501,6 +5511,7 @@ func buildOracle23() Capabilities {
 		// The statement is accepted inside a transaction; it is the rollback
 		// above that does not hold.
 		ImmediateNewEnumValue:           false,
+		MaintainPrivilege:               false,
 		DDLInsideTransaction:            true,
 		CheckGrantStatement:             false,
 		StoredNullSafeComparison:        true,

@@ -1,9 +1,9 @@
 package compare
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"ptah.run/catalog"
@@ -194,11 +194,8 @@ func functionsWithDialect(
 	routines schemacomparison.Routines,
 	caps capability.Capabilities,
 ) {
-	// Build lookup maps for function comparison
-	generatedFunctionMap := make(map[string]schemamodel.Function)
-	for _, fn := range desired.Functions {
-		generatedFunctionMap[qualifiedRoutineIdentityKey(fn.Name, dialect)] = fn
-	}
+	// Keep the declaration order until matching. Several kinds and argument
+	// lists may share one qualified name.
 
 	// A generated function's name may be schema-qualified -- the HCL parser
 	// writes `extra.f` from a `function` block's schema attribute, and so does
@@ -221,7 +218,8 @@ func functionsWithDialect(
 	}
 
 	matchedDatabaseFunctions := make(map[string]struct{}, len(database.Functions))
-	for functionKey, generatedFunction := range generatedFunctionMap {
+	for _, generatedFunction := range desired.Functions {
+		functionKey := qualifiedRoutineIdentityKey(generatedFunction.Name, dialect)
 		databaseFunction, exists := findDatabaseFunction(
 			generatedFunction.Kind,
 			functionKey,
@@ -269,8 +267,8 @@ func functionsWithDialect(
 	sortRoutines(diff.FunctionsRemoved)
 	sortRoutines(diff.ProceduresRemoved)
 	sortRoutines(diff.RoutinesKept)
-	sort.Slice(diff.FunctionsModified, func(i, j int) bool {
-		return diff.FunctionsModified[i].FunctionName < diff.FunctionsModified[j].FunctionName
+	slices.SortFunc(diff.FunctionsModified, func(a, b difftypes.FunctionDiff) int {
+		return cmp.Or(cmp.Compare(a.FunctionName, b.FunctionName), routineOrder(a.Desired, b.Desired))
 	})
 }
 
@@ -360,8 +358,8 @@ func FunctionsWithSemantics(
 	sortRoutines(diff.FunctionsRemoved)
 	sortRoutines(diff.ProceduresRemoved)
 	sortRoutines(diff.RoutinesKept)
-	sort.Slice(diff.FunctionsModified, func(i, j int) bool {
-		return diff.FunctionsModified[i].FunctionName < diff.FunctionsModified[j].FunctionName
+	slices.SortFunc(diff.FunctionsModified, func(a, b difftypes.FunctionDiff) int {
+		return cmp.Or(cmp.Compare(a.FunctionName, b.FunctionName), routineOrder(a.Desired, b.Desired))
 	})
 }
 
@@ -1337,9 +1335,16 @@ func reportedRoutine(reported catalog.Function) difftypes.RoutineChange {
 	}
 }
 
-// sortRoutines orders by the key the name list was sorted on.
+// Routines that share a name can differ in kind and signature. Both
+// break ties so the order of the comparison maps cannot reach the plan.
 func sortRoutines(routines difftypes.FunctionChanges) {
-	sort.Slice(routines, func(i, j int) bool { return routines[i].Name < routines[j].Name })
+	slices.SortFunc(routines, func(a, b difftypes.RoutineChange) int {
+		return routineOrder(a.Function, b.Function)
+	})
+}
+
+func routineOrder(a, b schemamodel.Function) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Parameters, b.Parameters))
 }
 
 // routineGroups is every declared and every recorded routine, grouped by the

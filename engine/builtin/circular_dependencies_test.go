@@ -539,7 +539,7 @@ func TestRenderSQL_DirectColumnSetNullRequiresNullableColumn_FailurePath(t *test
 		SetForeignKey("parents", "id", "fk_children_parent")
 	column.ForeignKey.OnDelete = "set null"
 
-	sql, err := builtin.RenderSQL("postgres", column)
+	sql, err := builtin.RenderSQL("mysql", column)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `invalid foreign key: column "parent_id" uses SET NULL but is NOT NULL`)
@@ -553,7 +553,7 @@ func TestRenderSQL_DirectTableConstraintSetNullRequiresNullableColumns_FailurePa
 		AddColumn(ast.NewColumn("parent_id", "INTEGER").SetNotNull()).
 		AddConstraint(ast.NewForeignKeyConstraint("fk_children_parent", []string{"parent_id"}, reference))
 
-	sql, err := builtin.RenderSQL("postgres", table)
+	sql, err := builtin.RenderSQL("mysql", table)
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 	c.Assert(err, qt.ErrorMatches, `invalid foreign key: foreign key on "children"\."parent_id" uses SET NULL but the local column is NOT NULL`)
@@ -1208,10 +1208,8 @@ func TestGetOrderedCreateStatements_SetNullRequiresNullableLocalColumns_FailureP
 		onDelete string
 		onUpdate string
 	}{
-		{name: "postgres delete", dialect: "postgres", onDelete: "SET NULL"},
 		{name: "mysql update", dialect: "mysql", onUpdate: "SET NULL"},
 		{name: "mariadb delete", dialect: "mariadb", onDelete: "SET NULL"},
-		{name: "sqlite update", dialect: "sqlite", onUpdate: "SET NULL"},
 		{name: "sqlserver delete", dialect: "sqlserver", onDelete: "SET NULL"},
 	}
 
@@ -1521,4 +1519,18 @@ func mysqlParserFacets(parser string) schemaext.Facets {
 		return schemaext.Facets{}
 	}
 	return must.Must(schemaext.NewFacets(&mysqlschema.DesiredIndex{Parser: parser}))
+}
+
+func TestSetNullCheckedAtWriteTime(t *testing.T) {
+	for _, dialect := range []string{"postgres", "sqlite"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			database := foreignKeyActionDatabase("SET NULL", "SET NULL")
+			database.Fields[1].Nullable = false
+			statements, err := builtin.GetOrderedCreateStatements(database, dialect)
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Join(statements, " "), qt.Contains, "ON DELETE SET NULL")
+			c.Assert(strings.Join(statements, " "), qt.Contains, "ON UPDATE SET NULL")
+		})
+	}
 }

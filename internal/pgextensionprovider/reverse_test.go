@@ -31,9 +31,9 @@ func TestReverseExtensions(t *testing.T) {
 		{
 			name:     "an installation",
 			change:   &pgextension.Change{After: &pgextension.DesiredExtension{Schema: "ext", Version: "1.6", Comment: "trigrams", IfNotExists: true}},
-			want:     &pgextension.Change{Before: &pgextension.ObservedExtension{Schema: "ext", Version: "1.6", Comment: new("trigrams")}},
+			want:     &pgextension.Change{Before: &pgextension.ObservedExtension{RelocationUnknown: true, Schema: "ext", Version: "1.6", Comment: new("trigrams")}},
 			strategy: "drop the extension the forward plan installed",
-			forward:  &pgextension.ObservedExtension{Schema: "ext", Version: "1.6", Comment: new("trigrams")},
+			forward:  &pgextension.ObservedExtension{RelocationUnknown: true, Schema: "ext", Version: "1.6", Comment: new("trigrams")},
 		},
 		{
 			name:     "a drop",

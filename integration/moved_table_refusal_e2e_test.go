@@ -45,13 +45,13 @@ func TestSchemaApplyRefusesATableMovedToAnotherSchemaE2E(t *testing.T) {
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(refused.Stderr, qt.Contains, "the plan drops table public.t and creates table app.t, and the rows of public.t would be lost")
-	c.Assert(refused.Stderr, qt.Contains, "create schema app and move the table before the plan runs: ALTER TABLE public.t SET SCHEMA app")
+	c.Assert(refused.Stderr, qt.Contains, "create schema app and move the table before the plan runs: ALTER TABLE \"public\".\"t\" SET SCHEMA \"app\"")
 	c.Assert(catalogReadBack(c, target, []string{
 		"SELECT count(*)::text FROM public.t",
 		"SELECT (to_regnamespace('app') IS NULL)::text",
 	}), qt.DeepEquals, [][]string{{"1"}, {"true"}})
 
-	_, err := connectDevDialect(c, target).ExecContext(c.Context(), "CREATE SCHEMA app; ALTER TABLE public.t SET SCHEMA app")
+	_, err := connectDevDialect(c, target).ExecContext(c.Context(), "CREATE SCHEMA app; ALTER TABLE \"public\".\"t\" SET SCHEMA \"app\"")
 	c.Assert(err, qt.IsNil)
 	moved := runPtahIn(c, args...)
 
@@ -78,7 +78,7 @@ func TestSchemaApplyRecreatesAMovedTableOnRequestE2E(t *testing.T) {
 
 // TestSchemaApplyRefusesASQLServerTableMovedToAnotherSchemaE2E applies a
 // file that declares app.t to a database holding dbo.t with a row. After
-// `ALTER SCHEMA app TRANSFER dbo.t`, which the refusal names, the next apply
+// `ALTER SCHEMA [app] TRANSFER [dbo].[t]`, which the refusal names, the next apply
 // plans nothing and the row is in app.t.
 func TestSchemaApplyRefusesASQLServerTableMovedToAnotherSchemaE2E(t *testing.T) {
 	c := qt.New(t)
@@ -95,12 +95,12 @@ func TestSchemaApplyRefusesASQLServerTableMovedToAnotherSchemaE2E(t *testing.T) 
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
 	c.Assert(refused.Stderr, qt.Contains, "the plan drops table dbo.t and creates table app.t, and the rows of dbo.t would be lost")
-	c.Assert(refused.Stderr, qt.Contains, "create schema app and move the table before the plan runs: ALTER SCHEMA app TRANSFER dbo.t")
+	c.Assert(refused.Stderr, qt.Contains, "create schema app and move the table before the plan runs: ALTER SCHEMA [app] TRANSFER [dbo].[t]")
 
 	conn := connectDevDialect(c, target)
 	_, err = conn.ExecContext(c.Context(), "CREATE SCHEMA app")
 	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(c.Context(), "ALTER SCHEMA app TRANSFER dbo.t")
+	_, err = conn.ExecContext(c.Context(), "ALTER SCHEMA [app] TRANSFER [dbo].[t]")
 	c.Assert(err, qt.IsNil)
 	moved := runPtahIn(c, args...)
 
@@ -131,7 +131,7 @@ func TestCompatSchemaApplyRefusesATableMovedToAnotherSchemaE2E(t *testing.T) {
 	refused, target := compatMovedTableApply(c, "ptah_moved_compat")
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(refused.Stderr, qt.Contains, "ALTER TABLE public.t SET SCHEMA app")
+	c.Assert(refused.Stderr, qt.Contains, "ALTER TABLE \"public\".\"t\" SET SCHEMA \"app\"")
 	c.Assert(refused.Stderr, qt.Contains, "To drop the table and create the new one, pass PTAH_RECREATE_MOVED_TABLES=1")
 	c.Assert(catalogReadBack(c, target, []string{"SELECT count(*)::text FROM public.t"}), qt.DeepEquals, [][]string{{"1"}})
 }

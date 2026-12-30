@@ -108,11 +108,16 @@ postgres: schema: invalid foreign key: field "customer_id" references unknown ta
 ```
 
 The run exits `1`. Every line names the dialect it was found under, then the
-object, then what is wrong with it. A schema with nothing wrong prints nothing
-and exits `0`, so a hook can read the status alone. Cancellation or failure to
+object, then what is wrong with it. A valid schema exits `0`, so a hook can read the status alone. Cancellation or failure to
 perform validation returns an error instead of schema findings. Those errors
 exit `2`. A missing file, an unreadable directory or a failed OCI pull
 also exits `2`, including when you select several dialects.
+
+On PostgreSQL and SQLite, `schema validate` warns on standard error when a
+foreign key action sets a `NOT NULL` column to `NULL`. The definition is
+valid. The action fails if it has to change a referencing row. On PostgreSQL,
+a foreign key needs a matching key that is not `DEFERRABLE`. On Oracle, a
+standalone unique index cannot replace a primary key or `UNIQUE` constraint.
 
 `schema plan`, `schema apply`, `schema compare` and `schema drift` check
 the desired schema before comparing it with a database. `schema diff` checks

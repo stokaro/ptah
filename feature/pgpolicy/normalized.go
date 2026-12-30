@@ -64,8 +64,7 @@ func (v *NormalizedPolicy) validate(declared *DesiredPolicy) error {
 // Observed predicts the observation a server reports for the declaration, with
 // PostgreSQL's defaults resolved. A server's answer, where one is attached,
 // replaces the declared roles and clauses. Without one, a role keyword the
-// server resolves when the policy is created has no prediction, and the
-// projection is refused rather than guessed.
+// server resolves at creation stays symbolic in the prediction.
 func (v *DesiredPolicy) Observed() (*ObservedPolicy, error) {
 	if err := ValidateDesiredPolicy(v); err != nil {
 		return nil, err
@@ -76,10 +75,7 @@ func (v *DesiredPolicy) Observed() (*ObservedPolicy, error) {
 		observed.Roles = slices.Clone(v.Normalized.Roles)
 		observed.Using, observed.WithCheck = cloneText(v.Normalized.Using), cloneText(v.Normalized.WithCheck)
 	}
-	if slices.ContainsFunc(observed.Roles, resolvedAtCreation) {
-		return nil, fmt.Errorf("%w: a policy TO %s has no observation until a server resolves the keyword",
-			schemaext.ErrInvalidValue, observed.Roles[slices.IndexFunc(observed.Roles, resolvedAtCreation)])
-	}
+	observed.UnresolvedRoles = slices.ContainsFunc(observed.Roles, resolvedAtCreation)
 	return observed, ValidateObservedPolicy(observed)
 }
 

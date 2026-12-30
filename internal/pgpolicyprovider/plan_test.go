@@ -387,8 +387,8 @@ func TestPlanDeclarations_CreatesEachPolicyLast(t *testing.T) {
 		"declared/000001 *pgpolicy.PolicyOperation create " + limit + ", read " + table + " allowed ",
 	})
 	c.Assert(result.Contributions[0].Dependencies, qt.DeepEquals, []plangraph.Dependency{
-		{Before: createTable, After: first}, {Before: createView, After: first}, {Before: first, After: comment},
-		{Before: createTable, After: second}, {Before: createView, After: second},
+		{Before: createView, After: first}, {Before: first, After: comment},
+		{Before: createView, After: second},
 	})
 	c.Assert(result.Declarations, qt.DeepEquals, []featureplan.DeclarationPlan{
 		{Subject: pgpolicy.PolicyRef("app", "orders", "tenant"), Strategy: "create the policy after every object the render creates, since its expressions may name any of them",

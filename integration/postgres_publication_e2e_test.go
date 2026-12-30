@@ -122,6 +122,16 @@ func TestSchemaApplyManagesPublicationsE2E(t *testing.T) {
 		want                 []string
 	}{
 		{
+			name:     "a new member with table constraints",
+			declared: "CREATE TABLE detail (id int PRIMARY KEY, parent_id int REFERENCES orders(id), x int, CONSTRAINT detail_check CHECK (x < id), CONSTRAINT detail_key UNIQUE (parent_id, x)); CREATE PUBLICATION feed FOR TABLE detail;\n",
+			want:     []string{"feed all=false publish=insert,update,delete,truncate root=false owner={admin}", "feed table public.detail"},
+		},
+		{
+			name: "a constrained member added to a publication", held: "CREATE PUBLICATION feed FOR TABLE orders;",
+			declared: "CREATE TABLE detail (id int PRIMARY KEY, parent_id int REFERENCES orders(id), x int, CONSTRAINT detail_check CHECK (x < id), CONSTRAINT detail_key UNIQUE (parent_id, x)); CREATE PUBLICATION feed FOR TABLE detail, orders;\n",
+			want:     []string{"feed all=false publish=insert,update,delete,truncate root=false owner={admin}", "feed table public.detail", "feed table public.orders"},
+		},
+		{
 			name: "every form created",
 			declared: `CREATE PUBLICATION "Orders Feed" FOR TABLE orders, audit.events WITH (publish = 'insert, update');
 ALTER PUBLICATION "Orders Feed" OWNER TO {replicator};

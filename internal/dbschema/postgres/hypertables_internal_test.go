@@ -32,6 +32,7 @@ import (
 // `create_hypertable('conditions', by_range('time'))`.
 func TestReadHypertables_CarriesThePrimaryDimension(t *testing.T) {
 	c := qt.New(t)
+	c.Assert(hypertableQuery, qt.Contains, "d.integer_interval::text")
 	db := dbtest.Open(t, answeringHypertables)
 	reader := NewPostgreSQLReader(db.SQL, "public")
 	schema := &catalog.Database{Tables: []catalog.Table{{Name: "conditions"}, {Name: "plain"}}}

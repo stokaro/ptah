@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/google/go-cmp/cmp/cmpopts"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgdefaultprivilege/privilegecompare"
@@ -23,6 +24,8 @@ func TestCompareObjects_GlobalDefaults(t *testing.T) {
 		roles    []string
 		want     []*pgdefaultprivilege.Change
 	}{
+		{name: "declared default for reserved grantee", identity: pgdefaultprivilege.Identity{Grantor: "owner", Schema: "app", ObjectType: "TABLES", Grantee: "pg_monitor"}, desired: &pgdefaultprivilege.Desired{Privileges: grants("SELECT")}, current: &pgdefaultprivilege.Observed{Privileges: grants("SELECT")}},
+		{name: "undeclared default for reserved grantee", identity: pgdefaultprivilege.Identity{Grantor: "owner", Schema: "app", ObjectType: "TABLES", Grantee: "pg_monitor"}, roles: []string{"owner"}, current: &pgdefaultprivilege.Observed{Privileges: grants("SELECT")}},
 		{name: "revoke owner all", identity: pgdefaultprivilege.Identity{Grantor: "owner", ObjectType: "TABLES", Grantee: "owner"},
 			desired: &pgdefaultprivilege.Desired{Revoked: []string{"ALL"}},
 			want:    []*pgdefaultprivilege.Change{{Revoked: grants("ALL")}}},
@@ -144,4 +147,31 @@ func globalComparisonValues(declaration *pgdefaultprivilege.Desired, observation
 		current = append(current, observation)
 	}
 	return desired, current
+}
+
+func TestCompareObjects_OwnerKeepsOnlySelect(t *testing.T) {
+	portable := []string{"DELETE", "INSERT", "REFERENCES", "TRIGGER", "TRUNCATE", "UPDATE"}
+	allRevoked := []string{"DELETE", "INSERT", "MAINTAIN", "REFERENCES", "TRIGGER", "TRUNCATE", "UPDATE"}
+	for _, test := range []struct {
+		name string
+		caps capability.Capabilities
+		held *pgdefaultprivilege.Observed
+		want []*pgdefaultprivilege.Change
+	}{
+		{"16 fresh", capability.Postgres16(), nil, []*pgdefaultprivilege.Change{{Revoked: grants(portable...)}}},
+		{"16 applied", capability.Postgres16(), &pgdefaultprivilege.Observed{Revoked: portable}, nil},
+		{"17 fresh", capability.Postgres17(), nil, []*pgdefaultprivilege.Change{{Revoked: grants(allRevoked...)}}},
+		{"17 applied", capability.Postgres17(), &pgdefaultprivilege.Observed{Revoked: allRevoked}, nil},
+		{"17 maintain still held", capability.Postgres17(), &pgdefaultprivilege.Observed{Revoked: portable}, []*pgdefaultprivilege.Change{{Revoked: grants("MAINTAIN")}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared, held := globalComparisonValues(&pgdefaultprivilege.Desired{Privileges: grants("SELECT"), Revoked: allRevoked}, test.held)
+			request := comparison(c, pgdefaultprivilege.Identity{Grantor: "app", ObjectType: "TABLES", Grantee: "app"}, declared, held, nil)
+			request.Capabilities = test.caps
+			got, err := (privilegecompare.Service{}).CompareObjects(t.Context(), request)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changeDeltas(c, got.Changes), qt.CmpEquals(cmpopts.EquateEmpty()), test.want)
+		})
+	}
 }

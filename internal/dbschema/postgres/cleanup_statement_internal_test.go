@@ -25,6 +25,10 @@ func TestBuildCleanupStatementMatchesTheServerSideForm(t *testing.T) {
 	// A target that accepts the guard on DROP and refuses it inside ALTER.
 	alterWithoutGuard := capability.Postgres17().With(capability.DropConstraintIfExists, false)
 	rows := []builtDropRow{{
+		name:   "a default on a quoted column",
+		object: postgresCleanupObject{Kind: "default", Schema: "app", Qualifier: "events", Name: `i"d`},
+		caps:   capability.Postgres17(), want: `ALTER TABLE "app"."events" ALTER COLUMN "i""d" DROP DEFAULT`,
+	}, {
 		name:   "a table is dropped by its qualified name",
 		object: postgresCleanupObject{Kind: "table", Schema: "public", Name: "users"},
 		caps:   capability.Postgres17(),

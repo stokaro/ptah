@@ -66,6 +66,11 @@ func TestPlanExtensions_HappyPath(t *testing.T) {
 		want   []planned
 	}{
 		{
+			name: "a document does not establish relocatability", target: "postgres",
+			change: &pgextension.Change{Before: (&pgextension.DesiredExtension{Schema: "public"}).Observed(), After: &pgextension.DesiredExtension{Schema: "ext"}, Schema: "ext"},
+			want:   []planned{{Payload: &pgextension.Operation{Name: "pg_trgm", Action: pgextension.SetSchema, Schema: "ext"}, Phase: prerequisite, Effect: plangraph.Alter, Notes: []string{"Move extension pg_trgm from schema public to ext"}}},
+		},
+		{
 			name: "an installation with a comment", target: "postgres",
 			change: &pgextension.Change{After: &pgextension.DesiredExtension{Schema: "ext", Version: "1.6", Comment: "trigrams", IfNotExists: true}},
 			want: []planned{

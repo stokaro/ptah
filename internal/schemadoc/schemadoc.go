@@ -36,8 +36,7 @@ type Options struct {
 	IncludeTables []string
 	ExcludeTables []string
 	// Changes marks tables with what a comparison found about them, keyed by
-	// table name. An empty map renders exactly the document that rendered
-	// before marks existed.
+	// qualified table name. An empty map leaves the tables unmarked.
 	//
 	// The document takes the marks as data rather than comparing two schemas
 	// itself, for the reason [ptah.run/internal/schemaviz.Options.Annotations]

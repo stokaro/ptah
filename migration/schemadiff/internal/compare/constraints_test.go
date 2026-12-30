@@ -267,7 +267,10 @@ func TestConstraints(t *testing.T) {
 					},
 				},
 			},
-			expected: &difftypes.SchemaDiff{},
+			expected: &difftypes.SchemaDiff{
+				ConstraintsAdded:   difftypes.ConstraintAdditions{{Name: "unique_user_email"}},
+				ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: "unique_user_email"}},
+			},
 		},
 		{
 			name: "UNIQUE constraint nulls distinct changed",

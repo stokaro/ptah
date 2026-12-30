@@ -194,6 +194,7 @@ func measuredLines() map[string]measuredLine {
 			},
 			carried: map[capability.Capability]string{
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -415,6 +416,7 @@ func measuredLines() map[string]measuredLine {
 			},
 			carried: map[capability.Capability]string{
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
@@ -636,6 +638,7 @@ func measuredLines() map[string]measuredLine {
 			},
 			carried: map[capability.Capability]string{
 				capability.ImmediateNewEnumValue:           "This run did not use an enum value in the transaction that creates its type. PostgreSQL 16.16 refuses that use and 17.12 accepts it.",
+				capability.MaintainPrivilege:               "This run did not grant MAINTAIN on a table.",
 				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,

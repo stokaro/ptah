@@ -25,6 +25,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withTemporalKeys(withKeys, normalized)
 	withKeys = withVirtualGeneratedColumns(withKeys, normalized)
 	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
+	withKeys = withMaintainPrivilege(withKeys, normalized)
 	withKeys = withImmediateNewEnumValue(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
@@ -1104,4 +1105,14 @@ func withoutNoCheck(undecided map[capability.Capability]string, reason string) m
 func withoutColumnPosition(undecided map[capability.Capability]string) map[capability.Capability]string {
 	undecided[capability.InstantAddColumnAnyPosition] = noColumnPositionReason
 	return undecided
+}
+
+func withMaintainPrivilege(p plan, dialect string) plan {
+	key := capability.MaintainPrivilege
+	if dialect != platform.Postgres {
+		p.undecided[key] = "Ptah includes MAINTAIN in table default privileges only on native PostgreSQL"
+		return p
+	}
+	p.experiments = append(p.experiments, acceptance(key, []string{"CREATE TABLE p_maintain (id int)"}, "GRANT MAINTAIN ON TABLE p_maintain TO CURRENT_USER"))
+	return p
 }

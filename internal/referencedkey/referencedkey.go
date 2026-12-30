@@ -99,10 +99,13 @@ func (k *Keys) Check(
 
 func tableHasUniqueKey(database *Keys, dialect string, table schemamodel.Table, columns []string) bool {
 	same := referencedKeyMatcher(dialect)
-	return tablePrimaryKeyEquals(table, columns, same) ||
-		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same) ||
-		tableConstraintsHaveUniqueKey(database, table, columns, same) ||
-		tableIndexesHaveUniqueKey(database, table, columns, same)
+	target, _ := platform.Lookup(dialect)
+	rules := target.Comparison
+	primary := !rules.ForeignKeyRequiresImmediateKey || !table.PrimaryKeyDeferrable
+	return (primary && tablePrimaryKeyEquals(table, columns, same)) ||
+		tableFieldsHaveUniqueKey(database.fields[table.StructName], columns, same, primary) ||
+		tableConstraintsHaveUniqueKey(database, table, columns, same, rules.ForeignKeyRequiresImmediateKey) ||
+		(!rules.ForeignKeyRequiresConstraint && tableIndexesHaveUniqueKey(database, table, columns, same))
 }
 
 // referencedKeyMatcher answers whether a key's columns are the ones a foreign key
@@ -131,7 +134,7 @@ func tablePrimaryKeyEquals(table schemamodel.Table, columns []string, same func(
 			same(primaryKeyPartNames(table.PrimaryKeyParts), columns))
 }
 
-func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, same func(key, referenced []string) bool) bool {
+func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, same func(key, referenced []string) bool, primary bool) bool {
 	var primaryFields []string
 	for _, field := range fields {
 		if field.Primary {
@@ -141,7 +144,7 @@ func tableFieldsHaveUniqueKey(fields []*schemamodel.Field, columns []string, sam
 			return true
 		}
 	}
-	return same(primaryFields, columns)
+	return primary && same(primaryFields, columns)
 }
 
 func tableConstraintsHaveUniqueKey(
@@ -149,9 +152,10 @@ func tableConstraintsHaveUniqueKey(
 	table schemamodel.Table,
 	columns []string,
 	same func(key, referenced []string) bool,
+	immediate bool,
 ) bool {
 	for _, constraint := range database.constraints[table.QualifiedName()] {
-		if same(constraint.Columns, columns) {
+		if (!immediate || !constraint.Deferrable) && same(constraint.Columns, columns) {
 			return true
 		}
 	}
@@ -291,15 +295,25 @@ func uniqueReferenceError(database *Keys, dialect string, table schemamodel.Tabl
 	if !matchesKeyInAnyOrder(dialect) {
 		order = " in that order"
 	}
+	target, _ := platform.Lookup(dialect)
+	keys := "a primary key, UNIQUE constraint or unique index"
+	if target.Comparison.ForeignKeyRequiresConstraint {
+		keys = "a primary key or UNIQUE constraint"
+	}
 	var message strings.Builder
 	fmt.Fprintf(&message,
 		"%s requires referenced columns %s on table %q to be declared unique: "+
-			"a primary key, UNIQUE constraint or unique index must key exactly those columns%s",
+			"%s must key exactly those columns%s",
 		platform.NormalizeDialect(dialect),
 		strings.Join(columns, ", "),
 		table.QualifiedName(),
-		order,
+		keys, order,
 	)
+	if target.Comparison.ForeignKeyRequiresImmediateKey && (table.PrimaryKeyDeferrable || slices.ContainsFunc(database.constraints[table.QualifiedName()], func(key *schemamodel.Constraint) bool {
+		return key.Deferrable && referencedKeyMatcher(dialect)(key.Columns, columns)
+	})) {
+		message.WriteString("; a DEFERRABLE key cannot serve as a foreign key target")
+	}
 	for _, refused := range refusedUniqueIndexes(database, table, columns, referencedKeyMatcher(dialect)) {
 		message.WriteString("; " + refused)
 	}

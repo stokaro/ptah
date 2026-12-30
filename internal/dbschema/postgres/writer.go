@@ -867,7 +867,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 			FROM pg_constraint con
 			JOIN pg_class c ON c.oid = con.conrelid
 			JOIN managed_namespaces n ON n.oid = c.relnamespace
-			WHERE con.contype = 'f'{{EXTENSION_OWNED_CONSTRAINT_FILTER}}
+			WHERE (con.contype = 'f'{{ROUTINE_CHECK}}){{EXTENSION_OWNED_CONSTRAINT_FILTER}}{{ROUTINE_DEFAULTS}}
 
 			UNION ALL
 
@@ -1007,6 +1007,7 @@ func (w *PostgreSQLWriter) collectAllObjects(
 	`, "{{SCHEMA_PREDICATE}}", postgresSchemaPredicate(len(scope.schemas)))
 	query = strings.ReplaceAll(query, "{{EXTENSION_NAMESPACE_JOIN}}", scope.extensionNamespaceJoin)
 	query = strings.ReplaceAll(query, "{{SYSTEM_EXTENSION_FILTER}}", extensionFilter)
+	query = applyRoutineDependencies(query, w.caps)
 	query = applyViewOrderingShape(query, viewOrderingShapeFor(w.caps))
 	query = applyCleanupDropExpressions(query, dropAssemblyFor(w.caps))
 	query = applyCleanupBranches(query, w.caps)
@@ -1617,6 +1618,12 @@ func buildCleanupStatement(object postgresCleanupObject, caps capability.Capabil
 		}
 		return "DROP POLICY IF EXISTS " + sqlident.Quote(platform.Postgres, object.Name) + " ON " +
 			sqlident.Quote(platform.Postgres, object.Schema) + "." + sqlident.Quote(platform.Postgres, object.Qualifier), nil
+	}
+	if object.Kind == "default" {
+		if object.Qualifier == "" {
+			return "", fmt.Errorf("cleanup: column %q names no table to drop its default from", object.Name)
+		}
+		return "ALTER TABLE " + sqlident.QualifiedIdent(platform.Postgres, object.Schema, object.Qualifier) + " ALTER COLUMN " + sqlident.Quote(platform.Postgres, object.Name) + " DROP DEFAULT", nil
 	}
 	if object.Kind == "constraint" {
 		if object.Qualifier == "" {
@@ -4003,4 +4010,30 @@ func (w *postgresTransactionWriter) RolledBackByCancellation() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.canceledRollback
+}
+
+// A routine can read the same table whose default or CHECK calls it.
+// Remove only those expressions that depend on a managed routine. A
+// reference from outside the cleanup scope still blocks a RESTRICT drop.
+func applyRoutineDependencies(query string, caps capability.Capabilities) string {
+	var checks, defaults string
+	if caps.Has(capability.CatalogDependencies) && anyCapability(caps, cleanupBranchKeys["ROUTINE"]) {
+		const callsRoutine = `EXISTS (
+SELECT 1 FROM pg_depend d
+JOIN pg_proc p ON p.oid = d.refobjid
+JOIN managed_namespaces mn ON mn.oid = p.pronamespace
+WHERE d.classid = '%s'::regclass AND d.objid = %s.oid
+AND d.refclassid = 'pg_proc'::regclass
+)`
+		checks = ` OR (con.contype = 'c' AND con.conislocal AND ` + fmt.Sprintf(callsRoutine, "pg_constraint", "con") + `)`
+		defaults = `
+UNION ALL
+SELECT 1, 0, 'default'::text, n.nspname, a.attname, c.relname, NULL::text
+FROM pg_catalog.pg_attrdef ad
+JOIN pg_attribute a ON a.attrelid = ad.adrelid AND a.attnum = ad.adnum
+JOIN pg_class c ON c.oid = ad.adrelid
+JOIN managed_namespaces n ON n.oid = c.relnamespace
+WHERE a.attgenerated = '' AND ` + fmt.Sprintf(callsRoutine, "pg_attrdef", "ad") + "{{EXTENSION_OWNED_RELATION_FILTER}}"
+	}
+	return strings.NewReplacer("{{ROUTINE_CHECK}}", checks, "{{ROUTINE_DEFAULTS}}", defaults).Replace(query)
 }

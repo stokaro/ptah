@@ -1169,7 +1169,7 @@ func prepareColumnNode(
 	if err != nil {
 		return nil, err
 	}
-	if !cloned.Nullable && setsNull {
+	if !cloned.Nullable && setsNull && !checksSetNullAtWrite(dialect) {
 		return nil, invalidASTForeignKeyError(
 			dialect,
 			fmt.Sprintf("column %q uses SET NULL but is NOT NULL", cloned.Name),
@@ -1195,7 +1195,7 @@ func validateCreateTableForeignKeyColumns(dialect string, node *ast.CreateTableN
 			if err != nil {
 				return err
 			}
-			if !column.Nullable && setsNull {
+			if !column.Nullable && setsNull && !checksSetNullAtWrite(dialect) {
 				return invalidASTForeignKeyError(
 					dialect,
 					fmt.Sprintf(
@@ -3840,9 +3840,17 @@ func foreignKeyColumnTypesCompatible(localType, referencedType, dialect string) 
 	if localType == referencedType {
 		return !mysqlFamilyForeignKeyTypeUnsupported(localType, dialect)
 	}
-	if dialect == platform.Postgres {
-		family := postgresForeignKeyTypeFamily(localType)
-		return family != "" && family == postgresForeignKeyTypeFamily(referencedType)
+	target, _ := platform.Lookup(dialect)
+	switch target.Comparison.ForeignKeyTypeComparison {
+	case "postgres":
+		local, referenced := postgresForeignKeyTypeFamily(localType), postgresForeignKeyTypeFamily(referencedType)
+		return local != "" && (local == referenced || local == "integer" && referenced == "NUMERIC")
+	case "integer-width":
+		return postgresForeignKeyTypeFamily(localType) == "integer" && postgresForeignKeyTypeFamily(referencedType) == "integer"
+	case "oracle":
+		local, _, _ := strings.Cut(localType, "(")
+		referenced, _, _ := strings.Cut(referencedType, "(")
+		return local == referenced && slices.Contains([]string{"VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "NUMBER"}, local)
 	}
 	if dialect != platform.MySQL && dialect != platform.MariaDB {
 		return false
@@ -3864,8 +3872,18 @@ func postgresForeignKeyTypeFamily(fieldType string) string {
 		return "integer"
 	}
 	base, modifier, hasModifier := strings.Cut(fieldType, "(")
-	if strings.TrimSpace(base) == "VARCHAR" && (!hasModifier || strings.HasSuffix(modifier, ")")) {
-		return "varchar"
+	if hasModifier {
+		_, suffix, ok := strings.Cut(modifier, ")")
+		if !ok {
+			return ""
+		}
+		base = strings.TrimSpace(base) + suffix
+	}
+	switch base {
+	case "VARCHAR", "TEXT":
+		return "text"
+	case "NUMERIC", "CHAR", "TIMESTAMP", "TIMESTAMPTZ", "TIME", "TIMETZ", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITHOUT TIME ZONE", "TIME WITH TIME ZONE", "TIME WITHOUT TIME ZONE", "BIT", "BIT VARYING":
+		return base
 	}
 	return ""
 }
@@ -4066,12 +4084,17 @@ func prepareForeignKeyConstraints(constraints []schemamodel.Constraint, dialect 
 	return hasForeignKeys, nil
 }
 
+func checksSetNullAtWrite(dialect string) bool {
+	target, _ := platform.Lookup(dialect)
+	return target.Comparison.ForeignKeyChecksSetNullAtWrite
+}
+
 func validateForeignKeyNullability(dialect string, owner schemamodel.Table, local schemamodel.Field, onDelete, onUpdate string, facets schemaext.Facets) error {
 	setsNull, err := pgtable.DeleteSetsColumnNull(onDelete, facets, local.Name)
 	if err != nil {
 		return err
 	}
-	if (onUpdate == "SET NULL" || setsNull) && !local.Nullable {
+	if (onUpdate == "SET NULL" || setsNull) && !local.Nullable && !checksSetNullAtWrite(dialect) {
 		return invalidSchemaForeignKeyError(
 			dialect,
 			fmt.Sprintf(

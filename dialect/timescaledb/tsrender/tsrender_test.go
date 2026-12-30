@@ -37,6 +37,10 @@ func TestRegistry_HypertableWritesTheCallTheExtensionPublishes(t *testing.T) {
 		want       string
 	}{
 		{
+			name: "an integer interval", table: "public.ev", hypertable: tsschema.DesiredHypertable{Column: "id", ChunkInterval: "100000"},
+			want: `SELECT create_hypertable('"public"."ev"', by_range('id', 100000), create_default_indexes => FALSE);`,
+		},
+		{
 			name: "the default interval", table: "public.readings", hypertable: tsschema.DesiredHypertable{Column: "time"},
 			want: `SELECT create_hypertable('"public"."readings"', by_range('time'), create_default_indexes => FALSE);`,
 		},

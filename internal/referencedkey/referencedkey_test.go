@@ -244,3 +244,10 @@ func BenchmarkForeignKeyValidation(b *testing.B) {
 		})
 	}
 }
+
+func TestOracleUniqueIndexRequiresConstraint(t *testing.T) {
+	c := qt.New(t)
+	db := parentSchema()
+	err := referencedkey.New(db, db.Fields).Check("oracle", uniqueReference, parent, []string{"i"})
+	c.Assert(err, qt.ErrorMatches, ".*UNIQUE constraint.*")
+}

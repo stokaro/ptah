@@ -90,6 +90,12 @@ func TestInputTypes_AgreesWithTheCatalog(t *testing.T) {
 		declared string
 		identity string
 	}{
+		{name: "aliases", declared: "float, dec, varbit, nchar, bpchar, char varying, national character varying", identity: "double precision, numeric, bit varying, character, character, character varying, character varying"},
+		{name: "array syntax", declared: "integer ARRAY, integer[3], names varchar(20) ARRAY", identity: "int[], int[], varchar[]"},
+		{name: "catalog type", declared: "pg_catalog.int4", identity: "integer"},
+		{name: "mode after name", declared: "a IN integer, b OUT text", identity: "integer"},
+		{name: "comments", declared: "a integer, -- first, the id\n b /* text, other */ integer", identity: "integer, integer"},
+		{name: "dollar defaults", declared: "a text DEFAULT $$x,y$$, b text DEFAULT $tag$x,y$tag$", identity: "text, text"},
 		{name: "a bare type against a named parameter", declared: "uuid", identity: "p_id uuid"},
 		{name: "a named parameter against itself", declared: "p_id uuid", identity: "p_id uuid"},
 		{name: "a different parameter name", declared: "other uuid", identity: "p_id uuid"},

@@ -12,6 +12,7 @@ package tsrender
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -124,7 +125,11 @@ func renderHypertable(_ renderer.ExtensionContext, value *tsast.CreateHypertable
 	declared := value.Hypertable
 	dimension := "by_range(" + sqlident.StringLiteral(declared.Column)
 	if strings.TrimSpace(declared.ChunkInterval) != "" {
-		dimension += ", INTERVAL " + sqlident.StringLiteral(declared.ChunkInterval)
+		if width, err := strconv.ParseUint(strings.TrimSpace(declared.ChunkInterval), 10, 63); err == nil {
+			dimension += ", " + strconv.FormatUint(width, 10)
+		} else {
+			dimension += ", INTERVAL " + sqlident.StringLiteral(declared.ChunkInterval)
+		}
 	}
 	dimension += ")"
 	arguments := []string{sqlident.StringLiteral(sqlident.QuotePostgresQualified(value.Table)), dimension}

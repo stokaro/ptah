@@ -10,6 +10,8 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/pgidentity"
+	"ptah.run/internal/pgname"
+	"ptah.run/internal/sqlident"
 )
 
 // identityOptionsQuery reads the sequence behind each identity column of one
@@ -85,6 +87,10 @@ func (r *Reader) readIdentityOptions(ctx context.Context, schemaName string, col
 			}
 			identity.sequence.cachePerSession = perSession
 		}
+		// An explicit sequence name may also occur in another column's default.
+		if r.dialect == platform.Postgres && identity.sequenceName != pgname.Sequence(identity.table, identity.column) {
+			identity.sequence.nameSQL = sqlident.QualifiedIdent(platform.Postgres, identity.sequenceSchema, identity.sequenceName)
+		}
 		columns := columnsByTable[identity.table]
 		for i := range columns {
 			if columns[i].Name == identity.column && columns[i].IdentityGeneration != "" {
@@ -129,6 +135,7 @@ func (r *Reader) sequenceCacheFloor() int64 {
 // identity column, and whether it caches per session
 // ([Reader.cachesPerSession]).
 type identitySequence struct {
+	nameSQL                                     string
 	start, increment, minValue, maxValue, cache int64
 	cycle, cachePerSession                      bool
 }
@@ -157,6 +164,9 @@ func (seq identitySequence) options(columnType string, cacheFloor int64) (start,
 		clauses = append(clauses, "INCREMENT BY "+increment)
 	}
 	declared := len(clauses)
+	if seq.nameSQL != "" {
+		clauses = append(clauses, "SEQUENCE NAME "+seq.nameSQL)
+	}
 	if seq.minValue != minValue {
 		clauses = append(clauses, "MINVALUE "+strconv.FormatInt(seq.minValue, 10))
 	}

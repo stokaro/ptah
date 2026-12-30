@@ -300,3 +300,23 @@ func TestPolicyProbe_LivePostgresKeepsTheQualifierASubqueryNeeds(t *testing.T) {
 		})
 	}
 }
+
+func TestPolicyProbe_LivePostgresTableRowArgument(t *testing.T) {
+	c := qt.New(t)
+	f := newPolicyProbeFixture(c)
+	table := postgresIdentifier(f.schema) + ".notes"
+	routine := postgresIdentifier(f.schema) + ".can_see"
+	_, err := f.admin.ExecContext(c.Context(), fmt.Sprintf(`CREATE TABLE %[1]s(owner text);
+CREATE FUNCTION %[2]s(n %[1]s) RETURNS boolean LANGUAGE sql STABLE AS $$SELECT n.owner = current_user$$;
+CREATE POLICY p ON %[1]s FOR SELECT USING (%[2]s(notes));`, table, routine))
+	c.Assert(err, qt.IsNil)
+	var stored string
+	c.Assert(f.admin.QueryRowContext(c.Context(), `SELECT pg_get_expr(polqual,polrelid) FROM pg_policy WHERE polrelid=$1::regclass`, table).Scan(&stored), qt.IsNil)
+	ref := pgpolicy.PolicyRef(f.schema, "notes", "p")
+	f.observed = must.Must(pgpolicy.ObservedPolicyObject(ref, pgpolicy.ObservedPolicy{Command: pgpolicy.CommandSelect, Roles: []pgpolicy.RoleSelector{{Keyword: pgpolicy.Public}}, Using: &stored, Composition: pgpolicy.Permissive}))
+	f.declared = must.Must(pgpolicy.DesiredPolicyObject(ref, pgpolicy.DesiredPolicy{Command: pgpolicy.CommandSelect, Using: new(routine + "(notes)")}))
+	c.Assert(f.changes(c, f.normalize(c, f.admin)), qt.HasLen, 0)
+	_, err = f.admin.ExecContext(c.Context(), "ALTER TABLE "+table+" ADD COLUMN notes integer")
+	c.Assert(err, qt.IsNil)
+	c.Assert(f.changes(c, f.normalize(c, f.admin)), qt.HasLen, 1)
+}
