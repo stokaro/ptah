@@ -510,7 +510,7 @@ func saveRunTx(ctx context.Context, transaction *sql.Tx, run embedrun.Run) error
 		return fmt.Errorf("save run %s with target writes: %w: phase %s requires terminal retirement",
 			run.ID, embedrun.ErrPhase, run.Phase)
 	}
-	if err := validateRunResume(run); err != nil {
+	if err := embedstore.ValidateResumePosition(run); err != nil {
 		return err
 	}
 	if run.ResolvedModel != "" {

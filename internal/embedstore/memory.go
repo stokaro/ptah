@@ -165,7 +165,7 @@ func (m *Memory) CreateRun(_ context.Context, run embedrun.Run) error {
 		return fmt.Errorf("create run %s: %w: run is already %s",
 			run.ID, embedrun.ErrTerminal, run.Status)
 	}
-	if err := validateResumePosition(run); err != nil {
+	if err := ValidateResumePosition(run); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -246,6 +246,27 @@ func (m *Memory) RunsForGeneration(_ context.Context, identity string) ([]embedr
 
 // SaveRun writes a run's state, refusing a stale fencing token.
 func (m *Memory) SaveRun(_ context.Context, run embedrun.Run) error {
+	if err := ValidateSaveStatus(run); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stored, found := m.runs[run.ID]
+	if !found {
+		return fmt.Errorf("%w: run %s", ErrNotFound, run.ID)
+	}
+	if err := ValidateSave(stored, run); err != nil {
+		return err
+	}
+	if err := m.bindRunModel(stored, run); err != nil {
+		return err
+	}
+	m.runs[run.ID] = copyRun(run)
+	return nil
+}
+
+// ValidateSaveStatus reserves terminal completion for generation retirement.
+func ValidateSaveStatus(run embedrun.Run) error {
 	if run.Phase == embedrun.PhaseRetired && run.Status != embedrun.StatusComplete {
 		return fmt.Errorf("save run %s: %w: phase %s requires status %s",
 			run.ID, embedrun.ErrPhase, embedrun.PhaseRetired, embedrun.StatusComplete)
@@ -254,12 +275,12 @@ func (m *Memory) SaveRun(_ context.Context, run embedrun.Run) error {
 		return fmt.Errorf("save run %s: %w: terminal state is owned by generation retirement",
 			run.ID, embedrun.ErrTerminal)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	stored, found := m.runs[run.ID]
-	if !found {
-		return fmt.Errorf("%w: run %s", ErrNotFound, run.ID)
-	}
+	return nil
+}
+
+// ValidateSave checks an offered write against its stored run. A conditional
+// database update can use the same rules to explain a rejected write.
+func ValidateSave(stored, run embedrun.Run) error {
 	if run.Status == embedrun.StatusAbandoned {
 		return fmt.Errorf("%w: run %s must be abandoned through AbandonRun",
 			ErrConflict, run.ID)
@@ -305,10 +326,6 @@ func (m *Memory) SaveRun(_ context.Context, run embedrun.Run) error {
 		return fmt.Errorf("save run %s: %w: run %s is %s",
 			run.ID, embedrun.ErrTerminal, run.ID, stored.Status)
 	}
-	if err := m.bindRunModel(stored, run); err != nil {
-		return err
-	}
-	m.runs[run.ID] = copyRun(run)
 	return nil
 }
 
@@ -316,7 +333,8 @@ func pointerAuthoritativePhase(phase embedrun.Phase) bool {
 	return phase == embedrun.PhaseCutOver || phase == embedrun.PhaseRolledBack
 }
 
-func validateResumePosition(run embedrun.Run) error {
+// ValidateResumePosition checks both resume watermarks.
+func ValidateResumePosition(run embedrun.Run) error {
 	_, _, err := embedcatchup.ResumeFrom(run.CatchUpWatermark, run.SnapshotWatermark)
 	if err != nil {
 		return fmt.Errorf("run %s resume position: %w", run.ID, err)
@@ -325,7 +343,7 @@ func validateResumePosition(run embedrun.Run) error {
 }
 
 func validateResumeAdvance(stored, offered embedrun.Run) error {
-	if err := validateResumePosition(offered); err != nil {
+	if err := ValidateResumePosition(offered); err != nil {
 		return err
 	}
 	before, beforeOK, err := embedcatchup.ResumeFrom(
@@ -736,7 +754,7 @@ func (m *Memory) refuseTerminalOnlyGeneration(generation Generation) error {
 			continue
 		}
 		hasRuns = true
-		if usableGenerationFeeder(run, generation) {
+		if UsableGenerationFeeder(run, generation) {
 			return nil
 		}
 	}
@@ -747,18 +765,15 @@ func (m *Memory) refuseTerminalOnlyGeneration(generation Generation) error {
 	return nil
 }
 
-func usableGenerationFeeder(run embedrun.Run, generation Generation) bool {
+// UsableGenerationFeeder reports whether a run can maintain this generation.
+func UsableGenerationFeeder(run embedrun.Run, generation Generation) bool {
 	if run.Terminal() {
 		return false
 	}
 	if generation.ConsistencyMode != string(embedcatchup.ModeOutbox) {
 		return true
 	}
-	if generation.SourceTable == "" {
-		return false
-	}
-	canonical := SourceIdentity(generation.SourceSchema, generation.SourceTable)
-	if run.Source != canonical && run.Source != generation.SourceTable {
+	if RunSourceMatches(run, generation) != nil {
 		return false
 	}
 	_, positioned, err := embedcatchup.ResumeFrom(
@@ -839,7 +854,7 @@ func (m *Memory) AbandonRun(
 		// pointer may still name the identity and must keep one feeder alive.
 		generation.Identity = stored.GenerationIdentity
 	}
-	feederRequirement, err := abandonmentFeederRequirement(generation, stored)
+	feederRequirement, err := AbandonmentFeederRequirement(generation, stored)
 	if err != nil {
 		return embedrun.Run{}, fmt.Errorf("abandon run %s: %w", id, err)
 	}
@@ -873,25 +888,28 @@ func (m *Memory) generationProtected(generation Generation, now time.Time) (bool
 	return false, ""
 }
 
-type feederPositionRequirement uint8
+// FeederPositionRequirement says whether another run must have a resume position.
+type FeederPositionRequirement uint8
 
 const (
-	feederMayBeUnpositioned feederPositionRequirement = iota
-	feederMustBePositioned
+	// FeederMayBeUnpositioned accepts any nonterminal run on the same source.
+	FeederMayBeUnpositioned FeederPositionRequirement = iota
+	// FeederMustBePositioned requires a valid outbox resume position.
+	FeederMustBePositioned
 )
 
 // hasOtherFeeder reports whether another run can keep feeding a generation.
 // The caller holds m.mu.
 func (m *Memory) hasOtherFeeder(
 	generation Generation, current embedrun.Run, excluding string,
-	positionRequirement feederPositionRequirement,
+	positionRequirement FeederPositionRequirement,
 ) bool {
 	for _, run := range m.runs {
 		if run.ID == excluding || run.GenerationIdentity != generation.Identity || run.Terminal() ||
-			!sameGenerationSource(run.Source, current.Source, generation) {
+			!SameGenerationSource(run.Source, current.Source, generation) {
 			continue
 		}
-		if positionRequirement == feederMayBeUnpositioned {
+		if positionRequirement == FeederMayBeUnpositioned {
 			return true
 		}
 		_, positioned, err := embedcatchup.ResumeFrom(
@@ -903,28 +921,30 @@ func (m *Memory) hasOtherFeeder(
 	return false
 }
 
-func abandonmentFeederRequirement(
+// AbandonmentFeederRequirement selects the resume requirement for a replacement run.
+func AbandonmentFeederRequirement(
 	generation Generation, current embedrun.Run,
-) (feederPositionRequirement, error) {
+) (FeederPositionRequirement, error) {
 	if generation.ConsistencyMode != "" {
 		if generation.ConsistencyMode == string(embedcatchup.ModeOutbox) {
-			return feederMustBePositioned, nil
+			return FeederMustBePositioned, nil
 		}
-		return feederMayBeUnpositioned, nil
+		return FeederMayBeUnpositioned, nil
 	}
 	_, positioned, err := embedcatchup.ResumeFrom(
 		current.CatchUpWatermark, current.SnapshotWatermark)
 	if err != nil {
-		return feederMayBeUnpositioned,
+		return FeederMayBeUnpositioned,
 			fmt.Errorf("current run %s has an invalid resume position: %w", current.ID, err)
 	}
 	if positioned {
-		return feederMustBePositioned, nil
+		return FeederMustBePositioned, nil
 	}
-	return feederMayBeUnpositioned, nil
+	return FeederMayBeUnpositioned, nil
 }
 
-func sameGenerationSource(candidate, current string, generation Generation) bool {
+// SameGenerationSource compares the source identities of two runs.
+func SameGenerationSource(candidate, current string, generation Generation) bool {
 	if generation.SourceTable == "" {
 		return candidate == current
 	}

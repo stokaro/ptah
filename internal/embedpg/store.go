@@ -409,26 +409,15 @@ func generationRunCounts(
 	defer rows.Close()
 	var counts generationRunCensus
 	for rows.Next() {
-		var source, catchUp, snapshot string
-		var status embedrun.Status
-		if err := rows.Scan(&source, &catchUp, &snapshot, &status); err != nil {
+		var run embedrun.Run
+		if err := rows.Scan(&run.Source, &run.CatchUpWatermark, &run.SnapshotWatermark, &run.Status); err != nil {
 			return generationRunCensus{}, fmt.Errorf("count runs for generation %s: %w", generation.Identity, err)
 		}
 		counts.total++
-		if status == embedrun.StatusComplete || status == embedrun.StatusAbandoned {
-			continue
+		if !run.Terminal() {
+			counts.nonterminal++
 		}
-		counts.nonterminal++
-		if generation.ConsistencyMode != string(embedcatchup.ModeOutbox) {
-			counts.live++
-			continue
-		}
-		canonical := embedstore.SourceIdentity(generation.SourceSchema, generation.SourceTable)
-		if generation.SourceTable == "" || source != canonical && source != generation.SourceTable {
-			continue
-		}
-		_, positioned, parseErr := embedcatchup.ResumeFrom(catchUp, snapshot)
-		if parseErr == nil && positioned {
+		if embedstore.UsableGenerationFeeder(run, generation) {
 			counts.live++
 		}
 	}
@@ -538,7 +527,7 @@ func prepareRunCreation(
 		return runCreationState{}, fmt.Errorf("create run %s: %w: run is already %s",
 			run.ID, embedrun.ErrTerminal, run.Status)
 	}
-	if err := validateRunResume(run); err != nil {
+	if err := embedstore.ValidateResumePosition(run); err != nil {
 		return runCreationState{}, err
 	}
 	cursor, err := encodeCursor(run.Cursor)
@@ -558,10 +547,10 @@ func prepareRunCreation(
 			}
 			return runCreationState{}, readErr
 		}
-		state.sourceIdentity, err = validateRunSource(run, generation)
-		if err != nil {
+		if err := embedstore.RunSourceMatches(run, generation); err != nil {
 			return runCreationState{}, err
 		}
+		state.sourceIdentity = embedstore.SourceIdentity(generation.SourceSchema, generation.SourceTable)
 	}
 	return state, nil
 }
@@ -574,10 +563,10 @@ func validateRunCreationGeneration(
 		if err != nil {
 			return err
 		}
-		lockedSourceIdentity, validateErr := validateRunSource(run, generation)
-		if validateErr != nil {
+		if validateErr := embedstore.RunSourceMatches(run, generation); validateErr != nil {
 			return validateErr
 		}
+		lockedSourceIdentity := embedstore.SourceIdentity(generation.SourceSchema, generation.SourceTable)
 		if lockedSourceIdentity != state.sourceIdentity {
 			return fmt.Errorf("%w: generation %s source changed while its lifecycle lock was acquired",
 				embedstore.ErrConflict, generation.Identity)
@@ -592,23 +581,6 @@ func validateRunCreationGeneration(
 		return err
 	}
 	return nil
-}
-
-func validateRunSource(
-	run embedrun.Run, generation embedstore.Generation,
-) (string, error) {
-	if generation.SourceTable == "" {
-		return "", fmt.Errorf(
-			"%w: generation %s does not record a source for positioned run %s",
-			embedstore.ErrConflict, generation.Identity, run.ID)
-	}
-	canonical := embedstore.SourceIdentity(generation.SourceSchema, generation.SourceTable)
-	if run.Source != canonical && run.Source != generation.SourceTable {
-		return "", fmt.Errorf("%w: run %s records source %s, generation %s uses %s",
-			embedstore.ErrConflict, run.ID, run.Source, generation.Identity,
-			embedstore.QualifiedName(generation.SourceSchema, generation.SourceTable))
-	}
-	return canonical, nil
 }
 
 // Run reads one back.
@@ -647,15 +619,10 @@ func (s *Store) RunsForGeneration(ctx context.Context, identity string) ([]embed
 // The refusal is a WHERE clause rather than a read followed by a write, because
 // between those two a takeover is exactly what happens.
 func (s *Store) SaveRun(ctx context.Context, run embedrun.Run) error {
-	if run.Phase == embedrun.PhaseRetired && run.Status != embedrun.StatusComplete {
-		return fmt.Errorf("save run %s: %w: phase %s requires status %s",
-			run.ID, embedrun.ErrPhase, embedrun.PhaseRetired, embedrun.StatusComplete)
+	if err := embedstore.ValidateSaveStatus(run); err != nil {
+		return err
 	}
-	if run.Status == embedrun.StatusComplete {
-		return fmt.Errorf("save run %s: %w: terminal state is owned by generation retirement",
-			run.ID, embedrun.ErrTerminal)
-	}
-	if err := validateRunResume(run); err != nil {
+	if err := embedstore.ValidateResumePosition(run); err != nil {
 		return err
 	}
 	cursor, err := encodeCursor(run.Cursor)
@@ -680,26 +647,17 @@ func (s *Store) SaveRun(ctx context.Context, run embedrun.Run) error {
 	return s.explainSaveRefusal(ctx, run)
 }
 
-// explainSaveRefusal says whether the run is missing or fenced.
+// Re-read a rejected update to distinguish stale writes from invalid transitions.
 func (s *Store) explainSaveRefusal(ctx context.Context, run embedrun.Run) error {
 	stored, err := s.Run(ctx, run.ID)
 	if err != nil {
 		return err
 	}
-	if stored.GenerationIdentity != run.GenerationIdentity {
-		return fmt.Errorf("save run %s: %w: stored generation is %s, write names %s",
-			run.ID, embedrun.ErrGeneration, stored.GenerationIdentity, run.GenerationIdentity)
+	if err := embedstore.ValidateSave(stored, run); err != nil {
+		return err
 	}
-	if run.FencingToken < stored.FencingToken {
-		return fmt.Errorf("%w: run %s is fenced at token %d and this write carries %d",
-			embedstore.ErrConflict, run.ID, stored.FencingToken, run.FencingToken)
-	}
-	if stored.Terminal() {
-		return fmt.Errorf("save run %s: %w: run %s is %s",
-			run.ID, embedrun.ErrTerminal, run.ID, stored.Status)
-	}
-	return fmt.Errorf("%w: run %s is fenced at token %d and this write carries %d",
-		embedstore.ErrConflict, run.ID, stored.FencingToken, run.FencingToken)
+	// Another writer may have changed the row again before this read.
+	return fmt.Errorf("%w: run %s changed during save", embedstore.ErrConflict, run.ID)
 }
 
 // AppendEvent records what happened.
@@ -1492,7 +1450,7 @@ func (s *Store) abandonRunInGeneration(
 		return embedrun.Run{}, false, fmt.Errorf("sample abandonment time for run %s: %w", id, err)
 	}
 	when = when.UTC()
-	requirement, err := abandonmentFeederRequirement(generation, stored)
+	requirement, err := embedstore.AbandonmentFeederRequirement(generation, stored)
 	if err != nil {
 		return embedrun.Run{}, false, fmt.Errorf("abandon run %s: %w", id, err)
 	}
@@ -1525,16 +1483,9 @@ func (s *Store) abandonRunInGeneration(
 	return run, false, nil
 }
 
-type feederRequirement uint8
-
-const (
-	feederRequirementAny feederRequirement = iota
-	feederRequirementPositioned
-)
-
 func hasOtherFeeder(
 	ctx context.Context, tx *sql.Tx, generation embedstore.Generation,
-	current embedrun.Run, excluding string, requirement feederRequirement,
+	current embedrun.Run, excluding string, requirement embedstore.FeederPositionRequirement,
 ) (bool, error) {
 	const otherRuns = `SELECT source, COALESCE(catch_up_watermark, ''),
 			COALESCE(snapshot_watermark, '')
@@ -1553,10 +1504,10 @@ func hasOtherFeeder(
 			return false, fmt.Errorf("read other live runs for generation %s: %w",
 				generation.Identity, err)
 		}
-		if !sameGenerationSource(source, current.Source, generation) {
+		if !embedstore.SameGenerationSource(source, current.Source, generation) {
 			continue
 		}
-		if requirement == feederRequirementAny {
+		if requirement == embedstore.FeederMayBeUnpositioned {
 			return true, nil
 		}
 		_, positioned, parseErr := embedcatchup.ResumeFrom(catchUp, snapshot)
@@ -1569,39 +1520,6 @@ func hasOtherFeeder(
 			generation.Identity, err)
 	}
 	return false, nil
-}
-
-func abandonmentFeederRequirement(
-	generation embedstore.Generation, current embedrun.Run,
-) (feederRequirement, error) {
-	if generation.ConsistencyMode != "" {
-		if generation.ConsistencyMode == string(embedcatchup.ModeOutbox) {
-			return feederRequirementPositioned, nil
-		}
-		return feederRequirementAny, nil
-	}
-	_, positioned, err := embedcatchup.ResumeFrom(
-		current.CatchUpWatermark, current.SnapshotWatermark)
-	if err != nil {
-		return feederRequirementAny, fmt.Errorf(
-			"current run %s has an invalid resume position: %w", current.ID, err)
-	}
-	if positioned {
-		return feederRequirementPositioned, nil
-	}
-	return feederRequirementAny, nil
-}
-
-func sameGenerationSource(
-	candidate, current string, generation embedstore.Generation,
-) bool {
-	if generation.SourceTable == "" {
-		return candidate == current
-	}
-	canonical := embedstore.SourceIdentity(generation.SourceSchema, generation.SourceTable)
-	candidateMatches := candidate == canonical || candidate == generation.SourceTable
-	currentMatches := current == canonical || current == generation.SourceTable
-	return candidateMatches && currentMatches
 }
 
 // protectedGeneration reports why a generation must keep a usable live feeder.

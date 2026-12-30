@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
 )
@@ -109,14 +108,6 @@ const updateRunLifecyclePhaseSQL = updateRunSetSQL + `
 // missing row or an unexpected concurrent writer aborts the whole retirement.
 const retireGenerationRunSQL = updateRunSetSQL + `
 	WHERE id=$1 AND generation_identity=$3 AND fencing_token < $15`
-
-func validateRunResume(run embedrun.Run) error {
-	_, _, err := embedcatchup.ResumeFrom(run.CatchUpWatermark, run.SnapshotWatermark)
-	if err != nil {
-		return fmt.Errorf("run %s resume position: %w", run.ID, err)
-	}
-	return nil
-}
 
 // claimRunSQL takes the lease and nothing else.
 //
