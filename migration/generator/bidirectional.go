@@ -253,6 +253,16 @@ func PlanBidirectionalSchemaDiff(
 	return plan, nil
 }
 
+func checkRollbackDefinitions(opts BidirectionalSchemaPlanOptions, prior *schemamodel.Database, dialect string) error {
+	if err := refuseUnrestorableRoutines(opts.Diff, opts.CurrentSchema, prior); err != nil {
+		return err
+	}
+	if err := refuseUnrestorableUniqueIndexes(opts.Diff, opts.CurrentSchema, dialect); err != nil {
+		return err
+	}
+	return refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime)
+}
+
 func planBidirectionalSchemaDiffWithRefs(
 	ctx context.Context,
 	opts BidirectionalSchemaPlanOptions,
@@ -268,13 +278,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err != nil {
 		return nil, fmt.Errorf("capture rollback target: %w", err)
 	}
-	if err := refuseUnrestorableRoutines(opts.Diff, opts.CurrentSchema, prior); err != nil {
-		return nil, err
-	}
-	if err := refuseUnrestorableUniqueIndexes(opts.Diff, opts.CurrentSchema, dialect); err != nil {
-		return nil, err
-	}
-	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
+	if err := checkRollbackDefinitions(opts, prior, dialect); err != nil {
 		return nil, err
 	}
 	enums, err := withRollbackConversions(opts.Diff, enumrebuild.Target{Semantics: opts.Diff.EffectiveIdentifierSemantics(dialect), Capabilities: caps})

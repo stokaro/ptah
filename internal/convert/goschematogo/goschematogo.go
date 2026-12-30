@@ -76,6 +76,26 @@ type attr struct {
 	set   bool
 }
 
+func refuseUnwrittenConstraints(db *schemamodel.Database) error {
+	// The key annotations have no attribute for a deferral (stokaro/ptah#3824).
+	if keys := schemaprep.DeferrableKeys(db); len(keys) > 0 {
+		return fmt.Errorf("%s defers its check, which a Go annotation cannot represent", keys[0])
+	}
+	if err := refuseDeferrableForeignKeys(db); err != nil {
+		return err
+	}
+	// Nor for a constraint the server does not check, or a foreign key's
+	// MATCH type (stokaro/ptah#3853).
+	if clauses := schemaprep.EnforcementAndMatch(db, nil); len(clauses) > 0 {
+		return fmt.Errorf("%s, which a Go annotation cannot represent", clauses[0])
+	}
+	// The constraint annotation has no attribute for NOT VALID.
+	if unvalidated := schemaprep.UnvalidatedConstraints(db); len(unvalidated) > 0 {
+		return fmt.Errorf("%s is NOT VALID, which a Go annotation cannot represent", unvalidated[0])
+	}
+	return nil
+}
+
 // Render returns annotated Go source files for db.
 func Render(requestContext context.Context, db *schemamodel.Database, opts Options) ([]File, error) {
 	if !opts.Annotations.Selected() {
@@ -106,21 +126,8 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if err := validateViewFacets(db, opts.Annotations); err != nil {
 		return nil, err
 	}
-	// The key annotations have no attribute for a deferral (stokaro/ptah#3824).
-	if keys := schemaprep.DeferrableKeys(db); len(keys) > 0 {
-		return nil, fmt.Errorf("%s defers its check, which a Go annotation cannot represent", keys[0])
-	}
-	if err := refuseDeferrableForeignKeys(db); err != nil {
+	if err := refuseUnwrittenConstraints(db); err != nil {
 		return nil, err
-	}
-	// Nor for a constraint the server does not check, or a foreign key's
-	// MATCH type (stokaro/ptah#3853).
-	if clauses := schemaprep.EnforcementAndMatch(db, nil); len(clauses) > 0 {
-		return nil, fmt.Errorf("%s, which a Go annotation cannot represent", clauses[0])
-	}
-	// The constraint annotation has no attribute for NOT VALID.
-	if unvalidated := schemaprep.UnvalidatedConstraints(db); len(unvalidated) > 0 {
-		return nil, fmt.Errorf("%s is NOT VALID, which a Go annotation cannot represent", unvalidated[0])
 	}
 	// No annotation writes a DENY, and an export that left it out would give
 	// the grantee what the database withholds.
