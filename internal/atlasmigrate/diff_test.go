@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
@@ -18,6 +16,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/testutils"
 	"ptah.run/migration/migrationfile"
 )

@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"ptah.run/internal/schemastate"
-
 	"ptah.run/catalog"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
@@ -33,7 +31,9 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
@@ -160,7 +160,7 @@ func (p ApplyRuntimePlan) SimulateOnDev(ctx context.Context, opts SimulateOption
 	// Empty the dev database while the connection and realm lock are live.
 	defer func() { resultErr = dev.finish(resultErr) }()
 	defer discardDevRehearsalArtifacts(ctx, dev.conn, dev.baseline)
-	if err := checkDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
+	if err := schemacompare.CheckDevNaming(p.rehearsal.planning.naming, p.conn.Info(), dev.conn.Info()); err != nil {
 		return err
 	}
 
@@ -661,7 +661,7 @@ func withDevRoleHint(err error, baseline devclean.Baseline) error {
 // is app creates it in app, so the rehearsal would not run the plan as the
 // target does.
 func checkSimulationSchemaScope(devInfo, targetInfo catalog.ServerInfo, names urlname.Names) error {
-	if schemaScopeNamesDatabase(targetInfo.Dialect) {
+	if schemacompare.SchemaScopeNamesDatabase(targetInfo.Dialect) {
 		return nil
 	}
 	if realmPairResolvesApart(devInfo, targetInfo) {
@@ -687,7 +687,7 @@ func checkSimulationSchemaScope(devInfo, targetInfo catalog.ServerInfo, names ur
 // it.
 //
 // The plan and the baseline rendered from the target's read name the schema
-// of every object (see [namingFor] and [readscope.Qualified]), but their SQL
+// of every object (see [schemacompare.NamingFor] and [readscope.Qualified]), but their SQL
 // text, a view's body or a column default, names a relation as its author
 // wrote it. On a realm-scoped pair whose current schemas differ, the dev
 // session would resolve each such name in its own current schema: measured on
@@ -727,8 +727,8 @@ func resolveNamesAsTarget(
 // realm scope on an engine that resolves names along a search path, resolve
 // an unqualified name to different schemas.
 func realmPairResolvesApart(devInfo, targetInfo catalog.ServerInfo) bool {
-	return described(targetInfo.Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath &&
-		ConnectionIsRealmScoped(devInfo) && ConnectionIsRealmScoped(targetInfo) &&
+	return schemacompare.Descriptor(targetInfo.Dialect).Schemas.Selection == descriptor.SchemaSelectionSearchPath &&
+		schemacompare.ConnectionIsRealmScoped(devInfo) && schemacompare.ConnectionIsRealmScoped(targetInfo) &&
 		devInfo.Schema != targetInfo.Schema
 }
 
@@ -797,7 +797,7 @@ func readWholeDev(ctx context.Context, devConn *dbschema.DatabaseConnection) (*c
 // that holds values bound to two databases. What the realm does not read is
 // left out of what it recreates (see [devclean.WithoutUnreadObjects]). The
 // grants a one-database read names by the target's database are moved to the
-// dev database's; see [RebindDatabase].
+// dev database's; see [schemacompare.RebindDatabase].
 //
 // reads are how devConn is read; see [resolveNamesAsTarget].
 func recreateCurrentSchema(
@@ -883,7 +883,7 @@ func seedBaseline(
 ) ([]devseed.Object, error) {
 	options := devseed.Options{
 		Dialect:       dev.info.Dialect,
-		DefaultSchema: defaultSchemaOf(dev.info),
+		DefaultSchema: schemacompare.DefaultSchemaOf(dev.info),
 		SearchPath:    dev.info.IdentifierSemantics.SearchPath,
 	}
 	baseline := rehearsalPrincipals(current, outside.executed, options)
@@ -1022,7 +1022,7 @@ func baselineStatements(
 ) ([]string, error) {
 	info := devConn.Info()
 	targetURL := targetInfo.URL
-	state = RebindDatabase(state, targetInfo, info)
+	state = schemacompare.RebindDatabase(state, targetInfo, info)
 	target, err := schemastate.DesiredFromRead(ctx, state, info.Dialect, runtime)
 	if err != nil {
 		return nil, err
@@ -1036,7 +1036,7 @@ func baselineStatements(
 		target = devclean.WithoutUnreadObjects(target, devCurrent)
 	}
 	devCurrent = baseline.WithoutEnvironment(devCurrent, devclean.ReadEnvironment(state))
-	devCurrent, err = baseline.WithoutStartingPoint(ctx, devCurrent, state, defaultSchemaOf(info), runtime.Selections())
+	devCurrent, err = baseline.WithoutStartingPoint(ctx, devCurrent, state, schemacompare.DefaultSchemaOf(info), runtime.Selections())
 	if err != nil {
 		return nil, err
 	}
@@ -1136,7 +1136,7 @@ func readsAsSetting(line string, options lexer.Options) bool {
 // collide with a sequence another column holds under the name it takes.
 func nameColumnSequencesAsTarget(ctx context.Context, dev baselineDev, current *catalog.Database) error {
 	dialect := dev.info.Dialect
-	if current == nil || !described(dialect).Conversion.OwnedSequences {
+	if current == nil || !schemacompare.Descriptor(dialect).Conversion.OwnedSequences {
 		return nil
 	}
 	want := make(map[string]string)
@@ -1180,16 +1180,6 @@ func columnSequenceKey(schema, table, column string) string {
 	return catalog.QualifyTableName(schema, table) + "." + column
 }
 
-// defaultSchemaOf is the schema an object a read over info leaves
-// unqualified is in: the connected schema, or in realm scope the dialect's
-// default.
-func defaultSchemaOf(info catalog.ServerInfo) string {
-	if info.Schema != "" {
-		return info.Schema
-	}
-	return dialectDefaultSchema(info.Dialect)
-}
-
 type sequenceID struct {
 	schema, name string
 }
@@ -1216,7 +1206,7 @@ func sequenceReaders(state *catalog.Database) map[sequenceID]int {
 // A shared sequence must exist before either table. Bind its owner only
 // after both tables exist, so PostgreSQL enforces dependencies on a drop.
 func recreateOwnedSequences(baseline *schemamodel.Database, state *catalog.Database, dialect string) []string {
-	if !described(dialect).Conversion.OwnedSequences {
+	if !schemacompare.Descriptor(dialect).Conversion.OwnedSequences {
 		return nil
 	}
 	readers := sequenceReaders(state)

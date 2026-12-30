@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
@@ -17,6 +15,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/generator"
 )
 

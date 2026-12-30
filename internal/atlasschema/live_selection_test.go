@@ -13,8 +13,8 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 )
 
 // realmInfo is a PostgreSQL connection whose URL pins no search_path, so a
@@ -74,49 +74,49 @@ func TestLiveSelection_ApplyProjectsBothSides(t *testing.T) {
 	tests := []struct {
 		name        string
 		info        catalog.ServerInfo
-		selection   atlasschema.LiveSelection
+		selection   schemacompare.LiveSelection
 		wantCurrent []string
 		wantDesired []string
 	}{
 		{
 			name:        "a qualified exclude on a run covering every schema",
 			info:        realmInfo,
-			selection:   atlasschema.LiveSelection{Exclude: []string{"public.databasechangelog"}},
+			selection:   schemacompare.LiveSelection{Exclude: []string{"public.databasechangelog"}},
 			wantCurrent: []string{"users", "orders"},
 			wantDesired: []string{"orders", "reports", "users"},
 		},
 		{
 			name:        "a bare exclude on a URL pinned to the schema",
 			info:        pinnedInfo,
-			selection:   atlasschema.LiveSelection{Exclude: []string{"databasechangelog"}},
+			selection:   schemacompare.LiveSelection{Exclude: []string{"databasechangelog"}},
 			wantCurrent: []string{"users", "orders"},
 			wantDesired: []string{"orders", "reports", "users"},
 		},
 		{
 			name:        "--schemas alone selects both sides",
 			info:        realmInfo,
-			selection:   atlasschema.LiveSelection{Schemas: []string{"public"}},
+			selection:   schemacompare.LiveSelection{Schemas: []string{"public"}},
 			wantCurrent: []string{"users", "orders", "databasechangelog"},
 			wantDesired: []string{"orders", "users"},
 		},
 		{
 			name:        "--schemas joins the selection beside a selector",
 			info:        realmInfo,
-			selection:   atlasschema.LiveSelection{Schemas: []string{"public"}, Exclude: []string{"public.databasechangelog"}},
+			selection:   schemacompare.LiveSelection{Schemas: []string{"public"}, Exclude: []string{"public.databasechangelog"}},
 			wantCurrent: []string{"users", "orders"},
 			wantDesired: []string{"orders", "users"},
 		},
 		{
 			name:        "an include keeps what it names and what it needs",
 			info:        realmInfo,
-			selection:   atlasschema.LiveSelection{Include: []string{"public.users", "public.orders"}},
+			selection:   schemacompare.LiveSelection{Include: []string{"public.users", "public.orders"}},
 			wantCurrent: []string{"users", "orders"},
 			wantDesired: []string{"orders", "users"},
 		},
 		{
 			name:        "an include matching one side only leaves the other side empty",
 			info:        realmInfo,
-			selection:   atlasschema.LiveSelection{Include: []string{"public.databasechangelog"}},
+			selection:   schemacompare.LiveSelection{Include: []string{"public.databasechangelog"}},
 			wantCurrent: []string{"databasechangelog"},
 			wantDesired: make([]string, 0),
 		},
@@ -144,7 +144,7 @@ func TestLiveSelection_ApplyProjectsBothSides(t *testing.T) {
 // parts, and a run limited to one schema has that schema's slot filled already.
 func TestLiveSelection_ApplyCountsAPatternAgainstTheConnection(t *testing.T) {
 	c := qt.New(t)
-	selection := atlasschema.LiveSelection{Exclude: []string{"public.databasechangelog.author"}}
+	selection := schemacompare.LiveSelection{Exclude: []string{"public.databasechangelog.author"}}
 	current, desired := liveSelectionSides()
 
 	got, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
@@ -163,11 +163,11 @@ func TestLiveSelection_ApplyCountsAPatternAgainstTheConnection(t *testing.T) {
 func TestLiveSelection_ApplyWithoutASelectorChangesNothing(t *testing.T) {
 	tests := []struct {
 		name      string
-		selection atlasschema.LiveSelection
+		selection schemacompare.LiveSelection
 	}{
 		{name: "the zero value"},
-		{name: "an empty --exclude", selection: atlasschema.LiveSelection{Exclude: []string{""}}},
-		{name: "an empty --include", selection: atlasschema.LiveSelection{Include: []string{" , "}}},
+		{name: "an empty --exclude", selection: schemacompare.LiveSelection{Exclude: []string{""}}},
+		{name: "an empty --include", selection: schemacompare.LiveSelection{Include: []string{" , "}}},
 	}
 
 	for _, test := range tests {
@@ -215,7 +215,7 @@ func TestLiveSelection_ApplyWarnsAboutAnExcludeThatMatchedNothing(t *testing.T) 
 			c := qt.New(t)
 			current, desired := liveSelectionSides()
 			var diagnostics bytes.Buffer
-			selection := atlasschema.LiveSelection{Exclude: test.exclude, Diagnostics: &diagnostics}
+			selection := schemacompare.LiveSelection{Exclude: test.exclude, Diagnostics: &diagnostics}
 
 			_, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
 
@@ -230,7 +230,7 @@ func TestLiveSelection_ApplyWarnsAboutAnExcludeThatMatchedNothing(t *testing.T) 
 func TestLiveSelection_ApplyWarnsToNoWriter(t *testing.T) {
 	c := qt.New(t)
 	current, desired := liveSelectionSides()
-	selection := atlasschema.LiveSelection{Exclude: []string{"public.nothing_here"}}
+	selection := schemacompare.LiveSelection{Exclude: []string{"public.nothing_here"}}
 
 	gotCurrent, _, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
 
@@ -244,7 +244,7 @@ func TestLiveSelection_ApplyWarnsToNoWriter(t *testing.T) {
 func TestLiveSelection_ApplyRefusesAnIncludeThatMatchedNothing(t *testing.T) {
 	c := qt.New(t)
 	current, desired := liveSelectionSides()
-	selection := atlasschema.LiveSelection{Include: []string{"public.nothing_here"}}
+	selection := schemacompare.LiveSelection{Include: []string{"public.nothing_here"}}
 
 	gotCurrent, gotDesired, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
 
@@ -261,7 +261,7 @@ func TestLiveSelection_ApplyRefusesAnIncludeThatMatchedNothing(t *testing.T) {
 func TestLiveSelection_ApplyRefusesASelectionThatDropsADependency(t *testing.T) {
 	c := qt.New(t)
 	current, desired := liveSelectionSides()
-	selection := atlasschema.LiveSelection{Include: []string{"public.orders"}}
+	selection := schemacompare.LiveSelection{Include: []string{"public.orders"}}
 
 	gotCurrent, gotDesired, err := selection.Apply(c.Context(), must.Must(builtin.New()), realmInfo, current, desired)
 
@@ -281,12 +281,12 @@ func TestLiveSelection_ApplyKeepsAKeyIntoAnExcludedTableOutOfScope(t *testing.T)
 	tests := []struct {
 		name      string
 		info      catalog.ServerInfo
-		selection atlasschema.LiveSelection
+		selection schemacompare.LiveSelection
 	}{
-		{name: "--schemas and an exclude", info: realmInfo, selection: atlasschema.LiveSelection{
+		{name: "--schemas and an exclude", info: realmInfo, selection: schemacompare.LiveSelection{
 			Schemas: []string{"public"}, Exclude: []string{"public.users"},
 		}},
-		{name: "an exclude alone", info: pinnedInfo, selection: atlasschema.LiveSelection{Exclude: []string{"users"}}},
+		{name: "an exclude alone", info: pinnedInfo, selection: schemacompare.LiveSelection{Exclude: []string{"users"}}},
 	}
 
 	for _, test := range tests {
@@ -309,17 +309,17 @@ func TestLiveSelection_ApplyKeepsAKeyIntoAnExcludedTableOutOfScope(t *testing.T)
 func TestLiveSelection_ValidateRefusesAMalformedSelector(t *testing.T) {
 	tests := []struct {
 		name      string
-		selection atlasschema.LiveSelection
+		selection schemacompare.LiveSelection
 		want      string
 	}{
 		{
 			name:      "an exclude too deep for any scope",
-			selection: atlasschema.LiveSelection{Exclude: []string{"a.b.c.d"}},
+			selection: schemacompare.LiveSelection{Exclude: []string{"a.b.c.d"}},
 			want:      `too many parts in pattern "a.b.c.d".*`,
 		},
 		{
 			name:      "an include of a type no selector can name",
-			selection: atlasschema.LiveSelection{Include: []string{"*[type=bogus]"}},
+			selection: schemacompare.LiveSelection{Include: []string{"*[type=bogus]"}},
 			want:      `unsupported Atlas include resource type "bogus" in selector "\*\[type=bogus\]"`,
 		},
 	}
@@ -338,38 +338,38 @@ func TestLiveSelection_ValidateRefusesAMalformedSelector(t *testing.T) {
 func TestLiveSelection_ReadContextNamesTheKindsLeftOut(t *testing.T) {
 	tests := []struct {
 		name      string
-		selection atlasschema.LiveSelection
+		selection schemacompare.LiveSelection
 		kind      readscope.Kind
 		wantNeeds bool
 	}{
 		{name: "no selector", kind: readscope.Triggers, wantNeeds: true},
 		{
 			name:      "an exclude of every trigger",
-			selection: atlasschema.LiveSelection{Exclude: []string{"*[type=trigger]"}},
+			selection: schemacompare.LiveSelection{Exclude: []string{"*[type=trigger]"}},
 			kind:      readscope.Triggers,
 			wantNeeds: false,
 		},
 		{
 			name:      "an exclude of one trigger",
-			selection: atlasschema.LiveSelection{Exclude: []string{"audit_*[type=trigger]"}},
+			selection: schemacompare.LiveSelection{Exclude: []string{"audit_*[type=trigger]"}},
 			kind:      readscope.Triggers,
 			wantNeeds: true,
 		},
 		{
 			name:      "an exclude of every event",
-			selection: atlasschema.LiveSelection{Exclude: []string{"*[type=event]"}},
+			selection: schemacompare.LiveSelection{Exclude: []string{"*[type=event]"}},
 			kind:      readscope.Events,
 			wantNeeds: false,
 		},
 		{
 			name:      "an include of tables alone",
-			selection: atlasschema.LiveSelection{Include: []string{"*[type=table]"}},
+			selection: schemacompare.LiveSelection{Include: []string{"*[type=table]"}},
 			kind:      readscope.Views,
 			wantNeeds: false,
 		},
 		{
 			name:      "--schemas alone",
-			selection: atlasschema.LiveSelection{Schemas: []string{"public"}},
+			selection: schemacompare.LiveSelection{Schemas: []string{"public"}},
 			kind:      readscope.Views,
 			wantNeeds: true,
 		},

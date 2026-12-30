@@ -1,6 +1,6 @@
 package atlasschema
 
-// White-box testing required: scopeOnDevServer runs only after both sides of a
+// White-box testing required: schemacompare.ScopeOnDevServer runs only after both sides of a
 // diff are resolved, which through the exported API takes a live server for
 // the database side and a dev server for the other. The decision itself reads
 // two resolved states and crosses no boundary, so its rows are pinned here and
@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/schemacompare"
 )
 
 // document is a schema file state declaring the named databases.
@@ -36,7 +37,7 @@ var (
 	appDatabase = atlassource.State{Kind: atlassource.KindDatabase, DefaultSchema: "app"}
 )
 
-// TestScopeOnDevServer_HappyPath reads each side beside a dev server: a
+// TestScopeOnDevServer_HappyPath reads each side beside a dev Server: a
 // document or a replayed directory is a whole server, a database keeps its
 // URL's scope, and a document beside one database declaring at most one is
 // compared with that database. Without a dev server nothing changes.
@@ -63,7 +64,7 @@ func TestScopeOnDevServer_HappyPath(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			from, to, err := scopeOnDevServer(row.from, row.to, devServerSides{server: row.devServer})
+			from, to, err := schemacompare.ScopeOnDevServer(row.from, row.to, schemacompare.DevServerSides{Server: row.devServer})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(from.WholeServer, qt.Equals, row.wantFromWhole)
@@ -79,21 +80,21 @@ func TestScopeOnDevServer_FailurePath(t *testing.T) {
 	rows := []struct {
 		name     string
 		from, to atlassource.State
-		sides    devServerSides
+		sides    schemacompare.DevServerSides
 		wantErr  string
 	}{
 		{name: "one database to a realm", from: appDatabase, to: document("app", "more"),
-			sides:   devServerSides{server: true},
+			sides:   schemacompare.DevServerSides{Server: true},
 			wantErr: `cannot use HCL with more than 1 schema when --from is limited to schema "app"`},
 		{name: "a realm to one database", from: document("app", "more"), to: appDatabase,
-			sides:   devServerSides{server: true},
+			sides:   schemacompare.DevServerSides{Server: true},
 			wantErr: `cannot use HCL with more than 1 schema when --to is limited to schema "app"`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			from, to, err := scopeOnDevServer(row.from, row.to, row.sides)
+			from, to, err := schemacompare.ScopeOnDevServer(row.from, row.to, row.sides)
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(err, qt.ErrorAs, new(*OneDatabaseBesideDocumentError))
@@ -113,23 +114,23 @@ func TestScopeOnDevServer_SQLBesideOneDatabase(t *testing.T) {
 	rows := []struct {
 		name     string
 		from, to atlassource.State
-		sides    devServerSides
+		sides    schemacompare.DevServerSides
 		wantErr  string
 	}{
 		{name: "one database to SQL declaring it", from: appDatabase, to: document("app"),
-			sides:   devServerSides{server: true, toRunsSQL: true},
+			sides:   schemacompare.DevServerSides{Server: true, ToRunsSQL: true},
 			wantErr: `cannot diff a database connection with a schema "app"`},
 		{name: "a replayed directory to one database",
 			from:    atlassource.State{Kind: atlassource.KindMigrationDir, Schema: &schemamodel.Database{}},
 			to:      appDatabase,
-			sides:   devServerSides{server: true, fromRunsSQL: true},
+			sides:   schemacompare.DevServerSides{Server: true, FromRunsSQL: true},
 			wantErr: `cannot diff a schema "app" with a database connection`},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			from, to, err := scopeOnDevServer(row.from, row.to, row.sides)
+			from, to, err := schemacompare.ScopeOnDevServer(row.from, row.to, row.sides)
 
 			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(err, qt.ErrorAs, new(*ServerScopeMismatchError))

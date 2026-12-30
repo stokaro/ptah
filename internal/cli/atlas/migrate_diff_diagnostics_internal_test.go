@@ -12,12 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestMigrateDiffCommand_RoutesDiagnosticsToCobraStderr(t *testing.T) {

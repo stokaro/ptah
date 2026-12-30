@@ -5,9 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/core/difftypes"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/tableref"

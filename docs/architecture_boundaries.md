@@ -310,6 +310,18 @@ graphs must exclude `engine/builtin` and its children. The gate requires every
 root to load; its self-test injects a forbidden import through a helper and
 accepts a similarly named package outside that subtree.
 
+`migration/generator` and `migration/shadow` must also stay free of cloud
+and OCI clients. The generator writes through `internal/migrationwrite`.
+Rollback reads both open connections through `internal/schemastate` and
+uses the same comparison and planning policy as `schema diff` in
+`internal/schemacompare`. The command layer resolves project files and
+registry references before it hands the states to the comparison.
+
+`config/projectconfig` deliberately keeps the clients. Its public loader
+evaluates data sources and remote directories as part of loading a project.
+Requiring callers to supply clients would change that contract. A local
+planner can use the resolved settings without importing the loader.
+
 The SQL schema-source path still parses into AST before `internal/sqlschema`
 constructs the model, and that edge is still recorded.
 [#2725](https://github.com/stokaro/ptah/issues/2725) retired the general-purpose

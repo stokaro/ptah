@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -29,6 +27,7 @@ import (
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/migrationversion"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"

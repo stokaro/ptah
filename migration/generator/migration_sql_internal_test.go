@@ -8,13 +8,12 @@ package generator
 import (
 	"context"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/planner"
 )
 

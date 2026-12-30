@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/agentdiag"
@@ -20,6 +18,7 @@ import (
 	"ptah.run/internal/agentpolicy"
 	"ptah.run/internal/agentworkspace"
 	"ptah.run/internal/fsdurable"
+	"ptah.run/internal/migrationwrite"
 )
 
 type passingGates struct{}

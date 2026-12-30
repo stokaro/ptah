@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // explainedTable is table shop.t of ClickHouse with the columns id and v and
@@ -46,7 +47,7 @@ func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing
 	tests := []struct {
 		name     string
 		from, to string
-		policy   atlasschema.DiffPolicy
+		policy   schemacompare.DiffPolicy
 		want     string
 	}{
 		{
@@ -62,7 +63,7 @@ func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing
 			name:   "a CHECK planned without the scans",
 			from:   explainedTable(""),
 			to:     explainedTable(check),
-			policy: atlasschema.DiffPolicy{SkipCheckScan: true},
+			policy: schemacompare.DiffPolicy{SkipCheckScan: true},
 			want: "-- Modify \"t\" table\n" +
 				"-- CLICKHOUSE: ADD CONSTRAINT t_held checks only the rows written after it, " +
 				"and the plan has no scan: the rows shop.t already holds are not checked\n" + add,
@@ -71,7 +72,7 @@ func TestDiff_WritesTheNoteOfAClickHouseCheckUnderItsChange_HappyPath(t *testing
 			name:   "a change the diff policy left out",
 			from:   explainedTable("  column \"w\" {\n    type = Int32\n  }\n"),
 			to:     explainedTable("  column \"x\" {\n    type = Int32\n  }\n"),
-			policy: atlasschema.DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropColumn}},
+			policy: schemacompare.DiffPolicy{SkipChangeKinds: []planext.ChangeKind{planext.DropColumn}},
 			want: "-- SKIP: DROP COLUMN of shop.t.w omitted by diff policy (skip: drop_column)\n" +
 				"-- Modify \"t\" table\nALTER TABLE `shop`.`t` ADD COLUMN `x` Int32;\n",
 		},

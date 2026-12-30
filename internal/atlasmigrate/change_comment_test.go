@@ -3,14 +3,13 @@ package atlasmigrate_test
 import (
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/migrationwrite"
 )
 
 // changeCommentNodes is a plan of a new table and its index, then a planner's

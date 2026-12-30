@@ -17,6 +17,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/migration/migrator"
 )
 
@@ -41,7 +42,7 @@ func TestSimulateNativeOnDevChecksTheDevNaming_FailurePath(t *testing.T) {
 		}}},
 		conn:      conn,
 		txMode:    migrator.MigrationTxModeNone,
-		rehearsal: nativeRehearsal{planning: ApplyOptions{naming: desiredNaming{resolved: true, schema: "public", fromDev: true}}},
+		rehearsal: nativeRehearsal{planning: ApplyOptions{naming: schemacompare.DesiredNaming{Resolved: true, Schema: "public", FromDev: true}}},
 	}
 
 	err = plan.SimulateOnDev(c.Context(), SimulateOptions{DevURL: atlasurl.SQLiteURLFromPath(devPath)})

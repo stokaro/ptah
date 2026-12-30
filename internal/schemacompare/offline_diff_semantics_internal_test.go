@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 // White-box testing required: offlineDiffSemantics chooses between the rules
 // a --to database was read with and an answer a server gave for the names of
@@ -12,7 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform/identifier"
-	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemastate"
 )
 
 // TestOfflineDiffSemantics_PrefersTheAnswerForBothSides reads a --to state as
@@ -27,12 +27,12 @@ func TestOfflineDiffSemantics_PrefersTheAnswerForBothSides(t *testing.T) {
 	})
 	tests := []struct {
 		name     string
-		to       atlassource.State
+		to       schemastate.State
 		resolved *identifier.Semantics
 		want     *identifier.Semantics
 	}{
-		{name: "an answer beside a --to read", to: atlassource.State{IdentifierSemantics: &read}, resolved: &answered, want: &answered},
-		{name: "a --to read alone", to: atlassource.State{IdentifierSemantics: &read}, want: &read},
+		{name: "an answer beside a --to read", to: schemastate.State{IdentifierSemantics: &read}, resolved: &answered, want: &answered},
+		{name: "a --to read alone", to: schemastate.State{IdentifierSemantics: &read}, want: &read},
 		{name: "an answer alone", resolved: &answered, want: &answered},
 		{name: "neither"},
 	}

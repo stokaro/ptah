@@ -19,12 +19,12 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/shadow"
@@ -153,7 +153,7 @@ type planPreconditions struct {
 	opts                      GenerateMigrationOptions
 	authorizedPriorMigrations fsnapshot.Snapshot
 	exclusion                 atlasfilter.Exclusion
-	inclusion                 atlasschema.Inclusion
+	inclusion                 schemacompare.Inclusion
 }
 
 // preparePlan normalizes opts, captures the prior migrations and resolves the
@@ -172,7 +172,7 @@ func preparePlan(opts GenerateMigrationOptions) (planPreconditions, error) {
 	if err != nil {
 		return planPreconditions{}, fmt.Errorf("invalid exclude selectors: %w", err)
 	}
-	inclusion, err := atlasschema.NewInclusion(opts.Runtime, opts.Include)
+	inclusion, err := schemacompare.NewInclusion(opts.Runtime, opts.Include)
 	if err != nil {
 		return planPreconditions{}, fmt.Errorf("invalid include selectors: %w", err)
 	}

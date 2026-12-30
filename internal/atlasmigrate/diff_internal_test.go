@@ -15,8 +15,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
@@ -36,6 +34,7 @@ import (
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/schemascope"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/schemadiff"
@@ -55,7 +54,7 @@ const undecidedSequenceDiagnostic = "warning: sequence \"order_seq\" is declared
 // side never names. That document describes virtual tables, so its silence
 // asks for the drop -- the shape the SQLite virtual-table guard refuses
 // because it plans DROP TABLE. That refusal happens inside the comparison, while
-// atlasschema.ApplyDiffPolicy deletes the drop afterwards, so a project
+// schemacompare.ApplyDiffPolicy deletes the drop afterwards, so a project
 // carrying `diff { skip { drop_table = true } }` was refused for a statement it
 // had configured away.
 //

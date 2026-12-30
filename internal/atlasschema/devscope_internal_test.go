@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/schemacompare"
 )
 
 // TestRescopeStatementsForDevDatabaseRewritesTheTargetIntoTheDevDatabase covers
@@ -541,7 +542,7 @@ func TestSchemaScopeNamesDatabase(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(schemaScopeNamesDatabase(test.dialect), qt.Equals, test.want)
+			c.Assert(schemacompare.SchemaScopeNamesDatabase(test.dialect), qt.Equals, test.want)
 		})
 	}
 }

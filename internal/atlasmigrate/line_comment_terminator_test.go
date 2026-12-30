@@ -3,14 +3,13 @@ package atlasmigrate_test
 import (
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/atlasreport"
+	"ptah.run/internal/migrationwrite"
 )
 
 // lineCommentBodyNodes is a materialized view whose body ends in a line

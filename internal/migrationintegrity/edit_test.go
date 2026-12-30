@@ -7,13 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"
 )

@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rebuildrating"
 	"ptah.run/internal/roundingscan"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaremoval"
@@ -380,7 +381,7 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 	cmd.SetContext(atlasschema.ProjectDiffPolicy(projectCfg).PlanningContext(cmd.Context(), cmd.ErrOrStderr()))
 	desired := loadResult.Database
 	if opts.replay {
-		desired, err = atlasschema.PlaceUnqualifiedNames(conn.Info(), desired)
+		desired, err = schemacompare.PlaceUnqualifiedNames(conn.Info(), desired)
 		if err != nil {
 			return err
 		}
@@ -457,7 +458,7 @@ func previewConnected(cmd *cobra.Command, opts *options, conn *dbschema.Database
 		}
 	}
 	if reportFormat == "html" || reportFormat == "json" {
-		atlasschema.ReportOmitted(cmd.ErrOrStderr(), skipped)
+		schemacompare.ReportOmitted(cmd.ErrOrStderr(), skipped)
 		if err := renderSafetyReport(out, reportFormat, assessments); err != nil {
 			return fmt.Errorf("error rendering safety report: %w", err)
 		}
@@ -565,7 +566,7 @@ func newPlanSelection(
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", excludeFlag, err)
 	}
-	inclusion, err := atlasschema.NewInclusion(runtime, include)
+	inclusion, err := schemacompare.NewInclusion(runtime, include)
 	if err != nil {
 		return planSelection{}, fmt.Errorf("invalid --%s: %w", includeFlag, err)
 	}
@@ -669,7 +670,7 @@ func previewMigrationDiff(
 	if err := projectPolicy.ReviewOtherDialects(cmd.ErrOrStderr(), diff, info.Dialect, info.Capabilities); err != nil {
 		return nil, nil, err
 	}
-	diff, skipped := atlasschema.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
+	diff, skipped := schemacompare.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
 	if err := schemaremoval.RefuseBlocked(diff); err != nil {
 		return nil, nil, err
 	}

@@ -8,10 +8,6 @@ import (
 	"io"
 	"io/fs"
 
-	"ptah.run/internal/schemastate"
-
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -22,7 +18,10 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationreplay"
+	"ptah.run/internal/migrationwrite"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/searchednames"
 	"ptah.run/migration/migrationfile"
 )
@@ -118,8 +117,8 @@ func (p replayedDiffPlanner) plan(
 			// Placed against the connection the comparison runs on, so a name the
 			// desired schema writes without a schema means the schema it is
 			// compared in, and the file names it; see
-			// [atlasschema.PlaceUnqualifiedNames].
-			desired, err := atlasschema.PlaceUnqualifiedNames(replayConn.Info(), p.desired)
+			// [schemacompare.PlaceUnqualifiedNames].
+			desired, err := schemacompare.PlaceUnqualifiedNames(replayConn.Info(), p.desired)
 			if err != nil {
 				return err
 			}
@@ -139,11 +138,11 @@ func (p replayedDiffPlanner) plan(
 			// the pinned community binary writes the same file without the
 			// change and without a word about it, and the file is what
 			// atlas.sum hashes. The notice goes beside the result instead.
-			diff, omitted := atlasschema.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
+			diff, omitted := schemacompare.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
 			if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, selected); err != nil {
 				return err
 			}
-			atlasschema.ReportOmitted(opts.Diagnostics, omitted)
+			schemacompare.ReportOmitted(opts.Diagnostics, omitted)
 			diff, kept := enumrebuild.KeepOrder(diff)
 			if !diff.HasChanges() {
 				enumrebuild.ReportKept(opts.Diagnostics, kept)

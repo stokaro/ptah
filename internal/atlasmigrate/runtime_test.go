@@ -4,14 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemaext"
 	"ptah.run/engine"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/migrationwrite"
 )
 
 func selectedRuntime(c *qt.C) *engine.Runtime {

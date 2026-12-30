@@ -1,6 +1,6 @@
 package atlasschema
 
-// White-box testing required: scopeInspectSchema and diffPatternScope are
+// White-box testing required: scopeInspectSchema and schemacompare.DiffPatternScope are
 // unexported, and the fact under test is which scope each surface hands the
 // filter. The filter's own tests prove it honors the flag; nothing there proves
 // a caller sets it, and the caller is where this was wrong.
@@ -14,6 +14,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemacompare"
 )
 
 // patternScopeFixture is two tables in two schemas, the second one named so a
@@ -126,7 +127,7 @@ func TestDiffPatternScope_TakesBothHalvesFromOneSide(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			name, realm := diffPatternScope("postgres", test.from, test.to)
+			name, realm := schemacompare.DiffPatternScope("postgres", test.from, test.to)
 
 			c.Assert(name, qt.Equals, test.wantName)
 			c.Assert(realm, qt.Equals, test.wantRealm)

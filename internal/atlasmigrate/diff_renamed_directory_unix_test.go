@@ -9,12 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 // This is stokaro/ptah#895's own reproduction, kept as a regression test.

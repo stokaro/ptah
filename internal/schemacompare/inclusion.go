@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 import (
 	"context"
@@ -92,7 +92,7 @@ func (i Inclusion) Apply(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	return i.apply(ctx, countedOn{dialect: target.Info.Dialect, naming: naming, empty: refuseEmpty, target: target}, current, desired)
+	return i.apply(ctx, countedOn{dialect: target.Info.Dialect, naming: naming, empty: RefuseEmpty, target: target}, current, desired)
 }
 
 // ApplyAfterChange is [Inclusion.Apply] for a comparison made after the
@@ -108,7 +108,7 @@ func (i Inclusion) ApplyAfterChange(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	return i.apply(ctx, countedOn{dialect: target.Info.Dialect, naming: naming, empty: compareEmpty, target: target}, current, desired)
+	return i.apply(ctx, countedOn{dialect: target.Info.Dialect, naming: naming, empty: CompareEmpty, target: target}, current, desired)
 }
 
 func (i Inclusion) apply(

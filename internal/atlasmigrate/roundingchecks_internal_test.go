@@ -10,13 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/roundingcheck"
 	"ptah.run/internal/roundingscan"
 )

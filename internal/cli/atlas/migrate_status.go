@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -17,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/migrationwrite"
 )
 
 type atlasMigrateStatusOptions struct {

@@ -7,9 +7,8 @@ package generator
 import (
 	"os"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/internal/migrationversion"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrationfile"
 )
 

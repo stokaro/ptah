@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 // White-box testing required: scopeDiffState composes the generated desired
 // projection with an authoritative catalog selection before either command
@@ -28,8 +28,9 @@ import (
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlassource"
+	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/schemastate"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -43,7 +44,7 @@ func TestScopeDiffStatePreservesGeneratedDependencyValidation(t *testing.T) {
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"active_users"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--to schema", "postgres", must.Must(builtin.New()))
@@ -75,7 +76,7 @@ func TestScopeDiffStatePreservesGeneratedDomainDependencies(t *testing.T) {
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"measurements"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--to schema", "postgres", must.Must(builtin.New()))
@@ -104,7 +105,7 @@ func TestScopeDiffStatePreservesQualifiedDatabaseFunctionIdentity(t *testing.T) 
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extra.fn"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--to schema", "postgres", must.Must(builtin.New()))
@@ -127,7 +128,7 @@ func TestScopeDiffStateExcludesQualifiedDatabaseEnumSymmetrically(t *testing.T) 
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"app.color"},
 		Exclude:       []string{"app.color"},
 		DefaultSchema: state.DefaultSchema,
@@ -147,11 +148,11 @@ func TestScopeDiffStatesBareExcludePreservesCatalogSchemaSpelling(t *testing.T) 
 		Schemas: []catalog.Schema{{Name: "Sales"}},
 		Tables:  []catalog.Table{{Schema: "Sales", Name: "orders"}},
 	}
-	scope := atlasfilter.Scope{Selections: ownerSelections(), Exclude: []string{"Sales"}, DefaultSchema: "dbo"}
+	scope := atlasfilter.Scope{Selections: builtintest.Runtime().Selections(), Exclude: []string{"Sales"}, DefaultSchema: "dbo"}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: &schemamodel.Database{}, DefaultSchema: "dbo"},
+		schemastate.State{Schema: &schemamodel.Database{}, DefaultSchema: "dbo"},
 		scope,
 		platform.SQLServer, must.Must(builtin.New()),
 	)
@@ -184,7 +185,7 @@ func TestScopeDiffStateDoesNotMergeUnrelatedCatalogType(t *testing.T) {
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"public.users"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--to schema", "postgres", must.Must(builtin.New()))
@@ -205,7 +206,7 @@ func TestScopeDiffStateUsesDatabaseIdentityForSelectionOutcome(t *testing.T) {
 	state := diffDatabaseState(database)
 
 	matched := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extensions.pgcrypto"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--from schema", "postgres", must.Must(builtin.New()))
@@ -216,7 +217,7 @@ func TestScopeDiffStateUsesDatabaseIdentityForSelectionOutcome(t *testing.T) {
 	c.Assert(matched.schema.NotDescribed, qt.DeepEquals, coverage.Set{}.WithKind(coverage.Sequence))
 
 	missed := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"extensions.typo"},
 		DefaultSchema: state.DefaultSchema,
 	}, "--from schema", "postgres", must.Must(builtin.New()))
@@ -246,7 +247,7 @@ func TestScopeDiffStatePreservesDatabaseWideExtensionsAcrossSchemaUniverse(t *te
 	state := diffDatabaseState(database)
 
 	got := scopeDiffState(t.Context(), state, atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Schemas:       []string{"app"},
 		Include:       []string{"app.users", "other.unrelated"},
 		DefaultSchema: state.DefaultSchema,
@@ -287,11 +288,11 @@ func TestNonExtensionScopeDoesNotRemoveUnmentionedCurrentExtension(t *testing.T)
 		FeatureObjects:  declaredExtensions(declaredExtension("citext", "extensions")),
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired)),
 	}
-	scope := atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"app.users"}, DefaultSchema: "public"}
+	scope := atlasfilter.Scope{Selections: builtintest.Runtime().Selections(), Include: []string{"app.users"}, DefaultSchema: "public"}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: desired, DefaultSchema: "public"},
+		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
 		"postgres", must.Must(builtin.New()),
 	)
@@ -300,7 +301,7 @@ func TestNonExtensionScopeDoesNotRemoveUnmentionedCurrentExtension(t *testing.T)
 	c.Assert(to.err, qt.IsNil)
 	c.Assert(pgextension.Names(from.database.FeatureObjects), qt.DeepEquals, []string{"citext", "pgcrypto"})
 	c.Assert(pgextension.Names(to.schema.FeatureObjects), qt.DeepEquals, []string{"citext"})
-	applyExtensionSupportCoverage(to.schema, from.selection, to.selection)
+	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	c.Assert(to.schema.NotDescribed, qt.DeepEquals, coverage.Set{}.With(coverage.Object{
 		Kind:       coverage.Extension,
 		Reason:     coverage.OutsideScope,
@@ -319,11 +320,11 @@ func TestCurrentOnlyNonExtensionMatchDoesNotRemoveUnrelatedExtension(t *testing.
 		FeatureObjects:  installedExtensions(installedExtension("pgcrypto", "", "")),
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Observed)),
 	}
-	scope := atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"app.users"}, DefaultSchema: "public"}
+	scope := atlasfilter.Scope{Selections: builtintest.Runtime().Selections(), Include: []string{"app.users"}, DefaultSchema: "public"}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: &schemamodel.Database{FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired))},
+		schemastate.State{Schema: &schemamodel.Database{FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired))},
 			DefaultSchema: "public"},
 		scope,
 		"postgres", must.Must(builtin.New()),
@@ -333,7 +334,7 @@ func TestCurrentOnlyNonExtensionMatchDoesNotRemoveUnrelatedExtension(t *testing.
 	c.Assert(to.err, qt.IsNil)
 	c.Assert(from.selection.NonExtensionMatched, qt.IsTrue)
 	c.Assert(to.selection.NonExtensionMatched, qt.IsFalse)
-	applyExtensionSupportCoverage(to.schema, from.selection, to.selection)
+	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
 	c.Assert(diff.TablesRemoved.Names(), qt.HasLen, 1)
 	_, removed := extensionChanges(diff)
@@ -348,11 +349,11 @@ func TestDesiredOnlyNonExtensionMatchStillAddsDeclaredExtension(t *testing.T) {
 		FeatureObjects:  declaredExtensions(declaredExtension("citext", "extensions")),
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired)),
 	}
-	scope := atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"app.users"}, DefaultSchema: "public"}
+	scope := atlasfilter.Scope{Selections: builtintest.Runtime().Selections(), Include: []string{"app.users"}, DefaultSchema: "public"}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: desired, DefaultSchema: "public"},
+		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
 		"postgres", must.Must(builtin.New()),
 	)
@@ -361,7 +362,7 @@ func TestDesiredOnlyNonExtensionMatchStillAddsDeclaredExtension(t *testing.T) {
 	c.Assert(to.err, qt.IsNil)
 	c.Assert(pgextension.Names(from.database.FeatureObjects), qt.HasLen, 0)
 	c.Assert(pgextension.Names(to.schema.FeatureObjects), qt.DeepEquals, []string{"citext"})
-	applyExtensionSupportCoverage(to.schema, from.selection, to.selection)
+	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.DeepEquals, []string{"citext"})
@@ -381,14 +382,14 @@ func TestDesiredOnlyNonExtensionMatchDoesNotReAddCurrentSupportExtension(t *test
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired)),
 	}
 	scope := atlasfilter.Scope{
-		Selections:    ownerSelections(),
+		Selections:    builtintest.Runtime().Selections(),
 		Include:       []string{"app.users", "extensions.citext"},
 		DefaultSchema: "public",
 	}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: desired, DefaultSchema: "public"},
+		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
 		"postgres", must.Must(builtin.New()),
 	)
@@ -397,7 +398,7 @@ func TestDesiredOnlyNonExtensionMatchDoesNotReAddCurrentSupportExtension(t *test
 	c.Assert(to.err, qt.IsNil)
 	c.Assert(pgextension.Names(from.database.FeatureObjects), qt.DeepEquals, []string{"citext", "pgcrypto"})
 	c.Assert(pgextension.Names(to.schema.FeatureObjects), qt.DeepEquals, []string{"citext", "pgcrypto"})
-	applyExtensionSupportCoverage(to.schema, from.selection, to.selection)
+	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
 	added, removed := extensionChanges(diff)
 	c.Assert(added, qt.HasLen, 0)
@@ -412,11 +413,11 @@ func TestExtensionOnlyScopeStillRemovesSelectedExtension(t *testing.T) {
 		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Observed)),
 	}
 	desired := &schemamodel.Database{FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired))}
-	scope := atlasfilter.Scope{Selections: ownerSelections(), Include: []string{"pgcrypto"}, DefaultSchema: "public"}
+	scope := atlasfilter.Scope{Selections: builtintest.Runtime().Selections(), Include: []string{"pgcrypto"}, DefaultSchema: "public"}
 
 	from, to := scopeDiffStates(
 		t.Context(), diffDatabaseState(current),
-		atlassource.State{Schema: desired, DefaultSchema: "public"},
+		schemastate.State{Schema: desired, DefaultSchema: "public"},
 		scope,
 		"postgres", must.Must(builtin.New()),
 	)
@@ -425,7 +426,7 @@ func TestExtensionOnlyScopeStillRemovesSelectedExtension(t *testing.T) {
 	c.Assert(to.err, qt.IsNil)
 	var empty *atlasfilter.EmptySelectionError
 	c.Assert(to.selectionErr, qt.ErrorAs, &empty)
-	applyExtensionSupportCoverage(to.schema, from.selection, to.selection)
+	ApplyExtensionSupportCoverage(to.schema, from.selection, to.selection)
 	c.Assert(to.schema.NotDescribed.IsZero(), qt.IsTrue)
 	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), to.schema, from.database, platform.Postgres, must.Must(builtin.New())))
 	added, removed := extensionChanges(diff)
@@ -437,26 +438,26 @@ func TestValidateDiffSystemSchemaStatesRefusesAuthoredStates(t *testing.T) {
 	tests := []struct {
 		name      string
 		dialect   string
-		fromState atlassource.State
-		toState   atlassource.State
+		fromState schemastate.State
+		toState   schemastate.State
 		wantFlag  string
 		wantName  string
 	}{
 		{
 			name:    "PostgreSQL current document",
 			dialect: platform.Postgres,
-			fromState: atlassource.State{Schema: &schemamodel.Database{
+			fromState: schemastate.State{Schema: &schemamodel.Database{
 				Schemas: []schemamodel.Schema{{Name: "pg_catalog"}},
 			}},
-			toState:  atlassource.State{Schema: &schemamodel.Database{}},
+			toState:  schemastate.State{Schema: &schemamodel.Database{}},
 			wantFlag: "--from",
 			wantName: "pg_catalog",
 		},
 		{
 			name:      "PostgreSQL desired document",
 			dialect:   platform.Postgres,
-			fromState: atlassource.State{Schema: &schemamodel.Database{}},
-			toState: atlassource.State{Schema: &schemamodel.Database{
+			fromState: schemastate.State{Schema: &schemamodel.Database{}},
+			toState: schemastate.State{Schema: &schemamodel.Database{
 				Schemas: []schemamodel.Schema{{Name: "information_schema"}},
 			}},
 			wantFlag: "--to",
@@ -465,8 +466,8 @@ func TestValidateDiffSystemSchemaStatesRefusesAuthoredStates(t *testing.T) {
 		{
 			name:      "CockroachDB desired document",
 			dialect:   platform.CockroachDB,
-			fromState: atlassource.State{Schema: &schemamodel.Database{}},
-			toState: atlassource.State{Schema: &schemamodel.Database{
+			fromState: schemastate.State{Schema: &schemamodel.Database{}},
+			toState: schemastate.State{Schema: &schemamodel.Database{
 				Schemas: []schemamodel.Schema{{Name: "crdb_internal"}},
 			}},
 			wantFlag: "--to",
@@ -489,19 +490,19 @@ func TestValidateDiffSystemSchemaStatesRefusesAuthoredStates(t *testing.T) {
 
 func TestValidateDiffSystemSchemaStatesRefusesUnsafeObservedStates(t *testing.T) {
 	pgCatalog := diffDatabaseState(&catalog.Database{Schemas: []catalog.Schema{{Name: "pg_catalog"}}})
-	pgCatalog.Kind = atlassource.KindDatabase
+	pgCatalog.Kind = schemastate.KindDatabase
 	informationSchema := diffDatabaseState(&catalog.Database{Schemas: []catalog.Schema{{Name: "information_schema"}}})
-	informationSchema.Kind = atlassource.KindDatabase
+	informationSchema.Kind = schemastate.KindDatabase
 	crdbInternal := diffDatabaseState(&catalog.Database{Schemas: []catalog.Schema{{Name: "crdb_internal"}}})
-	crdbInternal.Kind = atlassource.KindDatabase
+	crdbInternal.Kind = schemastate.KindDatabase
 	replayedCatalog := diffDatabaseState(&catalog.Database{Schemas: []catalog.Schema{{Name: "pg_catalog"}}})
-	replayedCatalog.Kind = atlassource.KindMigrationDir
-	empty := atlassource.State{Schema: &schemamodel.Database{}}
+	replayedCatalog.Kind = schemastate.KindMigrationDir
+	empty := schemastate.State{Schema: &schemamodel.Database{}}
 	tests := []struct {
 		name      string
 		dialect   string
-		fromState atlassource.State
-		toState   atlassource.State
+		fromState schemastate.State
+		toState   schemastate.State
 		schema    string
 		wantFlag  string
 	}{
@@ -527,14 +528,14 @@ func TestValidateDiffSystemSchemaStatesRefusesUnsafeObservedStates(t *testing.T)
 func TestValidateDiffSystemSchemaStatesAllowsOrdinaryObservedStates(t *testing.T) {
 	tests := []struct {
 		name    string
-		kind    atlassource.Kind
+		kind    schemastate.Kind
 		dialect string
 		schema  string
 	}{
-		{name: "database user schema", kind: atlassource.KindDatabase, dialect: platform.Postgres, schema: "app"},
-		{name: "PostgreSQL quoted lookalike", kind: atlassource.KindDatabase, dialect: platform.Postgres, schema: "PG_CATALOG"},
-		{name: "CockroachDB quoted lookalike", kind: atlassource.KindDatabase, dialect: platform.CockroachDB, schema: "CRDB_INTERNAL"},
-		{name: "ordinary migration replay", kind: atlassource.KindMigrationDir, dialect: platform.Postgres, schema: "app"},
+		{name: "database user schema", kind: schemastate.KindDatabase, dialect: platform.Postgres, schema: "app"},
+		{name: "PostgreSQL quoted lookalike", kind: schemastate.KindDatabase, dialect: platform.Postgres, schema: "PG_CATALOG"},
+		{name: "CockroachDB quoted lookalike", kind: schemastate.KindDatabase, dialect: platform.CockroachDB, schema: "CRDB_INTERNAL"},
+		{name: "ordinary migration replay", kind: schemastate.KindMigrationDir, dialect: platform.Postgres, schema: "app"},
 	}
 
 	for _, test := range tests {
@@ -551,8 +552,8 @@ func TestValidateDiffSystemSchemaStatesAllowsOrdinaryObservedStates(t *testing.T
 	}
 }
 
-func diffDatabaseState(current *catalog.Database) atlassource.State {
-	return atlassource.State{
+func diffDatabaseState(current *catalog.Database) schemastate.State {
+	return schemastate.State{
 		Schema:        must.Must(dbschematogo.ConvertDBSchemaToGoSchema(context.Background(), current, "postgres", must.Must(builtin.New()))),
 		DB:            current,
 		DefaultSchema: "public",

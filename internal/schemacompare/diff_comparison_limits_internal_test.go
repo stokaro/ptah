@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 // White-box testing required: source kinds and whole-server scope are private
 // to diff resolution, before the public CLI renders comparison limits.
@@ -11,13 +11,13 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/internal/atlasreport"
-	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemastate"
 )
 
 func TestDiffComparisonLimitsNamesUnreadRolesAndVisibleDatabases(t *testing.T) {
 	c := qt.New(t)
-	from := atlassource.State{Kind: atlassource.KindDatabase, DB: &catalog.Database{}, WholeServer: true}
-	to := atlassource.State{Kind: atlassource.KindDatabase, DB: &catalog.Database{}}
+	from := schemastate.State{Kind: schemastate.KindDatabase, DB: &catalog.Database{}, WholeServer: true}
+	to := schemastate.State{Kind: schemastate.KindDatabase, DB: &catalog.Database{}}
 	fromRead := &catalog.Database{NotDescribed: coverage.Set{}.With(coverage.Refused(coverage.Role))}
 	toRead := &catalog.Database{NotDescribed: coverage.Set{}.With(coverage.Refused(coverage.Role))}
 
@@ -26,5 +26,5 @@ func TestDiffComparisonLimitsNamesUnreadRolesAndVisibleDatabases(t *testing.T) {
 		{Side: "--from", Kind: "database list", Reason: "only databases visible to the connected account were read"},
 		{Side: "--to", Kind: "roles and grants", Reason: "the source did not describe this kind"},
 	})
-	c.Assert(diffComparisonLimits(atlassource.State{}, atlassource.State{}, fromRead, toRead), qt.HasLen, 0)
+	c.Assert(diffComparisonLimits(schemastate.State{}, schemastate.State{}, fromRead, toRead), qt.HasLen, 0)
 }

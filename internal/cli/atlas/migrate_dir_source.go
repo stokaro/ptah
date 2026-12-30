@@ -6,12 +6,11 @@ import (
 	"net/url"
 	"path"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/cli/atlas/internal/atlaslint"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrationfile"
 )
 

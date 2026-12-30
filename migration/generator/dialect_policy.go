@@ -6,7 +6,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemamode"
 	"ptah.run/migration/planner"
 )
@@ -15,9 +15,9 @@ import (
 // labeled diff blocks of the project file ctx carries set their values in place
 // of the unlabeled block's, and can let the plan rebuild a table. Without such
 // a context policy is returned as given. See
-// [atlasschema.WithProjectDiffPolicy].
+// [schemacompare.WithProjectDiffPolicy].
 func withDialectDiffPolicy(ctx context.Context, policy DiffPolicy, dialect string) DiffPolicy {
-	project, found := atlasschema.ProjectDiffPolicyFrom(ctx)
+	project, found := schemacompare.ProjectDiffPolicyFrom(ctx)
 	if !found {
 		return policy
 	}
@@ -35,14 +35,14 @@ func withDialectDiffPolicy(ctx context.Context, policy DiffPolicy, dialect strin
 
 // reviewOtherDialectBlocks refuses a plan that a labeled diff block for another
 // dialect would change, and reports the other blocks it does not apply; see
-// [atlasschema.DiffPolicy.ReviewOtherDialects].
+// [schemacompare.DiffPolicy.ReviewOtherDialects].
 func reviewOtherDialectBlocks(
 	ctx context.Context,
 	opts GenerateMigrationOptions,
 	compared *difftypes.SchemaDiff,
 	info catalog.ServerInfo,
 ) error {
-	project, found := atlasschema.ProjectDiffPolicyFrom(ctx)
+	project, found := schemacompare.ProjectDiffPolicyFrom(ctx)
 	if !found {
 		return planner.ValidateStatementClauses(info.Dialect, info.Capabilities, opts.DiffPolicy.Clauses)
 	}
@@ -58,7 +58,7 @@ func refuseUndecidedDrops(
 	desired *schemamodel.Database,
 	opts GenerateMigrationOptions,
 ) error {
-	project, found := atlasschema.ProjectDiffPolicyFrom(ctx)
+	project, found := schemacompare.ProjectDiffPolicyFrom(ctx)
 	if !found {
 		return nil
 	}

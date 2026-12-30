@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -30,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/devsnapshot"
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"

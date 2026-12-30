@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
@@ -36,6 +34,7 @@ import (
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrator"
 )
 

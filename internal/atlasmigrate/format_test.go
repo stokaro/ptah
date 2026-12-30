@@ -8,12 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestResolveApplyDir_AtlasFormatReadsDirectoryUnchanged(t *testing.T) {

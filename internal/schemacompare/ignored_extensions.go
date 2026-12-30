@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 import (
 	"context"

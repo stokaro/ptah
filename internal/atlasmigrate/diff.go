@@ -10,10 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/schemastate"
-
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -42,14 +38,17 @@ import (
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/tablelookup"
@@ -629,7 +628,7 @@ func prepareDiff(
 	if err != nil {
 		return preparedDiff{}, err
 	}
-	inclusion, err := atlasschema.NewInclusion(opts.Runtime, opts.Include)
+	inclusion, err := schemacompare.NewInclusion(opts.Runtime, opts.Include)
 	if err != nil {
 		if opts.IncludeSource != "" {
 			return preparedDiff{}, fmt.Errorf("invalid %s: %w", opts.IncludeSource, err)
@@ -703,7 +702,7 @@ func resolveDesiredState(
 	// The directory replays on the dev database as it is: a whole server on a
 	// dev server and one database on a dev database. A --to database of the
 	// other scope would be compared with the replay as if the scopes were one.
-	if err := atlasschema.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
+	if err := schemacompare.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
 		return atlassource.State{}, sharedSchema{}, err
 	}
 	// The replay records its history in a table the replayed state leaves out,
@@ -922,7 +921,7 @@ func readNamesTheDevDatabase(dialect string) bool {
 // new migration file on every run: two runs, two files, and applying the
 // directory failed at SQLSTATE 42P07. Measured on PostgreSQL 17.10
 // (stokaro/ptah#1276).
-// policy is what [atlasschema.ApplyDiffPolicy] will do to the answer once this
+// policy is what [schemacompare.ApplyDiffPolicy] will do to the answer once this
 // returns. The comparison needs it because the SQLite virtual-table guard runs
 // inside it and refuses on the statements it predicts: a migration directory
 // that creates an fts5 index has no way to be declared by --to, so the drop
@@ -978,7 +977,7 @@ func compareReplayedState(
 	// replay are its environment, not something the directory built; see
 	// [devclean.Baseline.WithoutEnvironment].
 	replayed = baseline.WithoutEnvironment(replayed, devclean.DeclaredEnvironment(desired))
-	desired, err = atlasschema.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
+	desired, err = schemacompare.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
 	if err != nil {
 		return replayedComparison{}, err
 	}
@@ -1016,7 +1015,7 @@ func compareReplayedState(
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
 	// A database the diff policy keeps has no drop for the selection to block.
-	kept, _ := atlasschema.ApplyDiffPolicy(diff, policy, replayConn.Info().Dialect)
+	kept, _ := schemacompare.ApplyDiffPolicy(diff, policy, replayConn.Info().Dialect)
 	if err := schemaremoval.RefuseBlocked(kept); err != nil {
 		return replayedComparison{}, fmt.Errorf("compare dev database schema: %w", err)
 	}
@@ -1100,7 +1099,7 @@ func (s comparisonSelection) desiredAgainst(
 	if err != nil {
 		return nil, err
 	}
-	return atlasschema.PlaceUnqualifiedNames(replayConn.Info(), selected)
+	return schemacompare.PlaceUnqualifiedNames(replayConn.Info(), selected)
 }
 
 // filterDesired scopes the desired state to schemas and leaves out what the

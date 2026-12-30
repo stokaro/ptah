@@ -11,11 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/safety"

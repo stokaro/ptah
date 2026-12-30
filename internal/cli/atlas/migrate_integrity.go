@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
@@ -20,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/migrationwrite"
 )
 
 // atlasNativeEnvPrefix is the environment prefix cmdadapter installs on every

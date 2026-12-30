@@ -24,13 +24,12 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/projectpolicy"
-
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/rowpolicy"
 )
 

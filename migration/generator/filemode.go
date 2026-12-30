@@ -3,12 +3,11 @@ package generator
 import (
 	"context"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/safety"

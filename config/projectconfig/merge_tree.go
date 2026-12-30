@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"regexp"
 
-	"ptah.run/internal/projectpolicy"
-
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	"ptah.run/internal/projectpolicy"
 )
 
 // MergeTreeDiffConfig holds the execution scope and mutation choices of a

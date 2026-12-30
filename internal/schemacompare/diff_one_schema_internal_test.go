@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 // White-box testing required: which database side of a diff was read at one
 // schema is decided on the states a live read produces, and the only exported
@@ -15,29 +15,29 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemastate"
 )
 
 // oneSchemaDatabase is a database side read at schema.
-func oneSchemaDatabase(schema string) atlassource.State {
-	return atlassource.State{Kind: atlassource.KindDatabase, DefaultSchema: schema}
+func oneSchemaDatabase(schema string) schemastate.State {
+	return schemastate.State{Kind: schemastate.KindDatabase, DefaultSchema: schema}
 }
 
 // listedDatabase is a database side read at schema, whose read listed outside
 // as the schemas the database holds beyond it.
-func listedDatabase(schema string, outside []string) atlassource.State {
+func listedDatabase(schema string, outside []string) schemastate.State {
 	state := oneSchemaDatabase(schema)
 	state.DB = &catalog.Database{SchemasOutOfScope: outside}
 	return state
 }
 
 // declaringFile is a file side declaring a table in each of schemas.
-func declaringFile(schemas ...string) atlassource.State {
+func declaringFile(schemas ...string) schemastate.State {
 	desired := &schemamodel.Database{}
 	for _, schema := range schemas {
 		desired.Tables = append(desired.Tables, schemamodel.Table{Name: "t", Schema: schema})
 	}
-	return atlassource.State{Kind: atlassource.KindLocalFile, Schema: desired}
+	return schemastate.State{Kind: schemastate.KindLocalFile, Schema: desired}
 }
 
 func TestReportOneSchemaReads_HappyPath(t *testing.T) {
@@ -45,7 +45,7 @@ func TestReportOneSchemaReads_HappyPath(t *testing.T) {
 		name      string
 		dialect   string
 		requested []string
-		from, to  atlassource.State
+		from, to  schemastate.State
 		want      string
 	}{
 		{
@@ -66,7 +66,7 @@ func TestReportOneSchemaReads_HappyPath(t *testing.T) {
 		},
 		{
 			name: "a SQL Server database in database mode", dialect: platform.SQLServer,
-			from: atlassource.State{Kind: atlassource.KindDatabase, DefaultSchema: "dbo", RealmScoped: true}, to: declaringFile("dbo", "app"),
+			from: schemastate.State{Kind: schemastate.KindDatabase, DefaultSchema: "dbo", RealmScoped: true}, to: declaringFile("dbo", "app"),
 		},
 		{
 			name: "a SQL Server database holding no other schema", dialect: platform.SQLServer,
@@ -99,8 +99,8 @@ func TestReportOneSchemaReads_HappyPath(t *testing.T) {
 
 // referencingFile is a file side declaring dbo.U and s1.t, whose key
 // references reference.
-func referencingFile(reference string) atlassource.State {
-	return atlassource.State{Kind: atlassource.KindLocalFile, Schema: &schemamodel.Database{
+func referencingFile(reference string) schemastate.State {
+	return schemastate.State{Kind: schemastate.KindLocalFile, Schema: &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "U", Schema: "dbo"}, {Name: "t", Schema: "s1"}},
 		Constraints: []schemamodel.Constraint{{
 			Name: "fk_t_u", Type: "FOREIGN KEY", Table: "s1.t", Columns: []string{"u_id"},
@@ -112,7 +112,7 @@ func referencingFile(reference string) atlassource.State {
 // sessionDatabase is a SQL Server database side read at s1 through a session
 // whose default schema is s1, which reads a name without a schema in s1 and
 // then in dbo.
-func sessionDatabase() atlassource.State {
+func sessionDatabase() schemastate.State {
 	state := oneSchemaDatabase("s1")
 	semantics := identifier.ForSQLServerCatalog("SQL_Latin1_General_CP1_CI_AS")
 	semantics.DefaultSchema, semantics.SearchPath = "s1", []string{"s1", "dbo"}
@@ -153,7 +153,7 @@ func TestRefuseReferencesBeyondOneSchemaReads_HappyPath(t *testing.T) {
 	tests := []struct {
 		name      string
 		requested []string
-		to        atlassource.State
+		to        schemastate.State
 	}{
 		{name: "schemas the run names", requested: []string{"s1", "dbo"}, to: referencingFile("u")},
 		{name: "a key into the schema read", to: inScope},

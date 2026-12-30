@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
@@ -20,6 +18,7 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/rebuildrating"

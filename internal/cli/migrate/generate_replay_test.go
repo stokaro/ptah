@@ -12,14 +12,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/migrate"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationwrite"
 )
 
 func runGenerate(args ...string) (string, error) {

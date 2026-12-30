@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/catalog"
@@ -44,10 +42,12 @@ import (
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
@@ -500,7 +500,7 @@ func planGeneratedMigrationByReplay(
 		// A name the desired schema writes without a schema is placed
 		// where the dev database resolves it, and the migration names
 		// that schema, as `ptah-compat migrate diff` writes it.
-		replayOpts.Generated, err = atlasschema.PlaceUnqualifiedNames(replayConn.Info(), desired)
+		replayOpts.Generated, err = schemacompare.PlaceUnqualifiedNames(replayConn.Info(), desired)
 		if err != nil {
 			return err
 		}
@@ -768,8 +768,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	// The labeled diff blocks apply once the planner knows the dialect; see
-	// [atlasschema.WithProjectDiffPolicy].
-	cmd.SetContext(atlasschema.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
+	// [schemacompare.WithProjectDiffPolicy].
+	cmd.SetContext(schemacompare.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
 	connectTimeoutValue, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
 	if err != nil {
 		return err

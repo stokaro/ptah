@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/schemastate"
-
 	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -31,6 +29,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"

@@ -3,8 +3,6 @@ package atlasmigrate_test
 import (
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
@@ -12,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/migrationwrite"
 )
 
 func TestParseQualifier_HappyPath(t *testing.T) {

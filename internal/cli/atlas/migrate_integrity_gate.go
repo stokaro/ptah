@@ -6,8 +6,6 @@ import (
 	"io/fs"
 	"strings"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/atlasargs"
@@ -15,6 +13,7 @@ import (
 	"ptah.run/internal/cli/migratevalidate"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationintegrity"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrationfile"
 )
 

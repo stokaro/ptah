@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemacompare"
 )
 
 // stageScope is a desired state read from a database at schema stage: its
@@ -313,9 +314,9 @@ func TestWithCurrentPlacement(t *testing.T) {
 		},
 	}
 
-	got, err := atlasschema.WithCurrentPlacement(desired, current, "public", platform.Postgres)
+	got, err := schemacompare.WithCurrentPlacement(desired, current, "public", platform.Postgres)
 	c.Assert(err, qt.IsNil)
-	kept, err := atlasschema.WithCurrentPlacement(desired, current, "", platform.Postgres)
+	kept, err := schemacompare.WithCurrentPlacement(desired, current, "", platform.Postgres)
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(must.Must(got.FeatureObjects.All()), qt.DeepEquals,
@@ -345,7 +346,7 @@ func TestWithCurrentPlacement_ExtensionColumnTypes(t *testing.T) {
 			held := must.Must(pgextension.ObservedObject(pgextension.Ref(test.extension), pgextension.ObservedExtension{Schema: test.target, Version: "1.8"}))
 			current := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(held))}
 
-			got, err := atlasschema.WithCurrentPlacement(desired, current, "public", platform.Postgres)
+			got, err := schemacompare.WithCurrentPlacement(desired, current, "public", platform.Postgres)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Fields[0].Type, qt.Equals, test.want)

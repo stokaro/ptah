@@ -4,13 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
+	"ptah.run/internal/migrationwrite"
 )
 
 type selectedRendering func(context.Context, renderer.Request) (renderer.Result, error)

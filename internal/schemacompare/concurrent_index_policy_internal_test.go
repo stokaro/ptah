@@ -1,6 +1,6 @@
-package atlasschema
+package schemacompare
 
-// White-box testing required: declaredConcurrentIndexRefs is unexported, and
+// White-box testing required: DeclaredConcurrentIndexRefs is unexported, and
 // the three answers it distinguishes are invisible from outside -- two of them
 // produce the same statements through Diff, and the third differs only on a
 // target the offline suite cannot reach.
@@ -66,7 +66,7 @@ func TestDeclaredConcurrentIndexRefs_TheModeDecides(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			refs := declaredConcurrentIndexRefs(
+			refs := DeclaredConcurrentIndexRefs(
 				test.policy, concurrentDiff(), concurrentDesired(), nil,
 				"postgres", capability.ForDialect("postgres"),
 			)
@@ -87,7 +87,7 @@ func TestDeclaredConcurrentIndexRefs_TheModeDecides(t *testing.T) {
 func TestDeclaredConcurrentIndexRefs_ResolvesTheDialectDefault(t *testing.T) {
 	c := qt.New(t)
 
-	refs := declaredConcurrentIndexRefs(
+	refs := DeclaredConcurrentIndexRefs(
 		DiffPolicy{}, concurrentDiff(), concurrentDesired(), nil, "postgres", capability.Capabilities{},
 	)
 
@@ -101,7 +101,7 @@ func TestDeclaredConcurrentIndexRefs_ResolvesTheDialectDefault(t *testing.T) {
 func TestDeclaredConcurrentIndexRefs_UnknownDialectStaysPlain(t *testing.T) {
 	c := qt.New(t)
 
-	refs := declaredConcurrentIndexRefs(
+	refs := DeclaredConcurrentIndexRefs(
 		DiffPolicy{}, concurrentDiff(), concurrentDesired(), nil, "nosuchengine", capability.Capabilities{},
 	)
 

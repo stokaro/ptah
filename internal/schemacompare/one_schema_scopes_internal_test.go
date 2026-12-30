@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 // White-box testing required: which name the --to side of a diff keeps for its
 // schema is decided on the states a live read produces, and the only exported
@@ -15,37 +15,37 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemastate"
 )
 
 // scopedRead is a side read from a database at schema, whose read holds
 // schemas.
-func scopedRead(schema string, schemas ...string) atlassource.State {
+func scopedRead(schema string, schemas ...string) schemastate.State {
 	desired := &schemamodel.Database{}
 	for _, name := range schemas {
 		desired.Schemas = append(desired.Schemas, schemamodel.Schema{Name: name})
 	}
-	return atlassource.State{Kind: atlassource.KindDatabase, DefaultSchema: schema, DB: &catalog.Database{}, Schema: desired}
+	return schemastate.State{Kind: schemastate.KindDatabase, DefaultSchema: schema, DB: &catalog.Database{}, Schema: desired}
 }
 
 // realmRead is a side read from a database across its realm.
-func realmRead(schemas ...string) atlassource.State {
+func realmRead(schemas ...string) schemastate.State {
 	state := scopedRead("public", schemas...)
 	state.RealmScoped = true
 	return state
 }
 
 // fileSide is a side read from a document declaring schemas.
-func fileSide(schemas ...string) atlassource.State {
+func fileSide(schemas ...string) schemastate.State {
 	state := scopedRead("", schemas...)
-	state.Kind, state.DB = atlassource.KindLocalFile, nil
+	state.Kind, state.DB = schemastate.KindLocalFile, nil
 	return state
 }
 
 func TestPlaceToScope_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
-		from, to atlassource.State
+		from, to schemastate.State
 		want     []string
 	}{
 		{

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
 	"golang.org/x/sys/windows"
+
+	"ptah.run/internal/migrationwrite"
 )
 
 // holdUnshared opens the migration directory's lock file the way removing it

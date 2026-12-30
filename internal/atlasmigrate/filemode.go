@@ -3,10 +3,9 @@ package atlasmigrate
 import (
 	"context"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/migration/migrator"
 )
 

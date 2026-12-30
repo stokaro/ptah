@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
@@ -20,14 +18,15 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/routineloss"
+	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/unreadtables"
@@ -648,10 +647,10 @@ func compareForPlan(
 		return nil, schemadiff.Diagnostics{}, err
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
-	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	schemacompare.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
-	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
-	atlasschema.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	schemacompare.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
+	schemacompare.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	viewrename.Report(opts.Diagnostics, diff, conn.Info().Dialect)
 	routineloss.Report(opts.Diagnostics, diff, conn.Info().Dialect)

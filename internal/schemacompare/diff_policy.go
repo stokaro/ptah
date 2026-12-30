@@ -1,4 +1,4 @@
-package atlasschema
+package schemacompare
 
 import (
 	"errors"
@@ -163,14 +163,14 @@ type DiffSetting struct {
 var (
 	ConcurrentIndexCreateSetting  = DiffSetting{Block: "concurrent_index", Name: "create"}
 	ConcurrentIndexDropSetting    = DiffSetting{Block: "concurrent_index", Name: "drop"}
-	notNullLockSafeSetting        = DiffSetting{Block: "not_null", Name: "lock_safe"}
-	materializedLockSafeSetting   = DiffSetting{Block: "materialized", Name: "lock_safe"}
-	addTableIfNotExistsSetting    = DiffSetting{Block: "add_table", Name: "if_not_exists"}
-	addColumnIfNotExistsSetting   = DiffSetting{Block: "add_column", Name: "if_not_exists"}
-	addIndexIfNotExistsSetting    = DiffSetting{Block: "add_index", Name: "if_not_exists"}
-	dropTableIfExistsSetting      = DiffSetting{Block: "drop_table", Name: "if_exists"}
-	dropTableCascadeSetting       = DiffSetting{Block: "drop_table", Name: "cascade"}
-	materializedWithNoDataSetting = DiffSetting{Block: "materialized", Name: "with_no_data"}
+	NotNullLockSafeSetting        = DiffSetting{Block: "not_null", Name: "lock_safe"}
+	MaterializedLockSafeSetting   = DiffSetting{Block: "materialized", Name: "lock_safe"}
+	AddTableIfNotExistsSetting    = DiffSetting{Block: "add_table", Name: "if_not_exists"}
+	AddColumnIfNotExistsSetting   = DiffSetting{Block: "add_column", Name: "if_not_exists"}
+	AddIndexIfNotExistsSetting    = DiffSetting{Block: "add_index", Name: "if_not_exists"}
+	DropTableIfExistsSetting      = DiffSetting{Block: "drop_table", Name: "if_exists"}
+	DropTableCascadeSetting       = DiffSetting{Block: "drop_table", Name: "cascade"}
+	MaterializedWithNoDataSetting = DiffSetting{Block: "materialized", Name: "with_no_data"}
 )
 
 // SkipSetting names the skip value of a change kind: `drop_table` in the skip
@@ -210,14 +210,14 @@ func (p DiffPolicy) ForDialect(dialect string) DiffPolicy {
 		p.ConcurrentIndexCreateDisabled = !create
 	}
 	p.ConcurrentIndexDrop = labeled.decides(ConcurrentIndexDropSetting, p.ConcurrentIndexDrop)
-	p.NotNullLockSafe = labeled.decides(notNullLockSafeSetting, p.NotNullLockSafe)
-	p.MaterializedLockSafe = labeled.decides(materializedLockSafeSetting, p.MaterializedLockSafe)
-	p.Clauses.AddTableIfNotExists = labeled.decides(addTableIfNotExistsSetting, p.Clauses.AddTableIfNotExists)
-	p.Clauses.AddColumnIfNotExists = labeled.decides(addColumnIfNotExistsSetting, p.Clauses.AddColumnIfNotExists)
-	p.Clauses.AddIndexIfNotExists = labeled.decides(addIndexIfNotExistsSetting, p.Clauses.AddIndexIfNotExists)
-	p.Clauses.DropTableIfExists = labeled.decides(dropTableIfExistsSetting, p.Clauses.DropTableIfExists)
-	p.Clauses.DropTableCascade = labeled.decides(dropTableCascadeSetting, p.Clauses.DropTableCascade)
-	p.Clauses.MaterializedWithNoData = labeled.decides(materializedWithNoDataSetting, p.Clauses.MaterializedWithNoData)
+	p.NotNullLockSafe = labeled.decides(NotNullLockSafeSetting, p.NotNullLockSafe)
+	p.MaterializedLockSafe = labeled.decides(MaterializedLockSafeSetting, p.MaterializedLockSafe)
+	p.Clauses.AddTableIfNotExists = labeled.decides(AddTableIfNotExistsSetting, p.Clauses.AddTableIfNotExists)
+	p.Clauses.AddColumnIfNotExists = labeled.decides(AddColumnIfNotExistsSetting, p.Clauses.AddColumnIfNotExists)
+	p.Clauses.AddIndexIfNotExists = labeled.decides(AddIndexIfNotExistsSetting, p.Clauses.AddIndexIfNotExists)
+	p.Clauses.DropTableIfExists = labeled.decides(DropTableIfExistsSetting, p.Clauses.DropTableIfExists)
+	p.Clauses.DropTableCascade = labeled.decides(DropTableCascadeSetting, p.Clauses.DropTableCascade)
+	p.Clauses.MaterializedWithNoData = labeled.decides(MaterializedWithNoDataSetting, p.Clauses.MaterializedWithNoData)
 	return p
 }
 
@@ -333,21 +333,21 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 		return p.ConcurrentIndexCreate, p.ConcurrentIndexCreate || p.ConcurrentIndexCreateDisabled
 	case ConcurrentIndexDropSetting:
 		return p.ConcurrentIndexDrop, true
-	case notNullLockSafeSetting:
+	case NotNullLockSafeSetting:
 		return p.NotNullLockSafe, true
-	case materializedLockSafeSetting:
+	case MaterializedLockSafeSetting:
 		return p.MaterializedLockSafe, true
-	case addTableIfNotExistsSetting:
+	case AddTableIfNotExistsSetting:
 		return p.Clauses.AddTableIfNotExists, true
-	case addColumnIfNotExistsSetting:
+	case AddColumnIfNotExistsSetting:
 		return p.Clauses.AddColumnIfNotExists, true
-	case addIndexIfNotExistsSetting:
+	case AddIndexIfNotExistsSetting:
 		return p.Clauses.AddIndexIfNotExists, true
-	case dropTableIfExistsSetting:
+	case DropTableIfExistsSetting:
 		return p.Clauses.DropTableIfExists, true
-	case dropTableCascadeSetting:
+	case DropTableCascadeSetting:
 		return p.Clauses.DropTableCascade, true
-	case materializedWithNoDataSetting:
+	case MaterializedWithNoDataSetting:
 		return p.Clauses.MaterializedWithNoData, true
 	}
 	if value, found := p.GuardedSkips[setting.Name]; found {
@@ -364,12 +364,12 @@ func governedChange(setting DiffSetting, compared *difftypes.SchemaDiff, dialect
 	}
 	described, _ := platform.Lookup(dialect)
 	switch setting {
-	case materializedLockSafeSetting:
+	case MaterializedLockSafeSetting:
 		if len(compared.MaterializedViewsModified) > 0 {
 			return "a materialized view is modified", true
 		}
 		return "", false
-	case notNullLockSafeSetting:
+	case NotNullLockSafeSetting:
 		for _, table := range compared.TablesModified {
 			for _, column := range table.ColumnsModified {
 				if column.Changes["nullable"] != "" && !column.Desired.Nullable {
@@ -406,15 +406,15 @@ func (p DiffPolicy) AllowsTableRebuild(dialect string) bool {
 	return p.AllowTableRebuild || slices.Contains(p.TableRebuildDialects, dialect)
 }
 
-// withSecretRotation adds to opts a rotation request for each secret policy
+// WithSecretRotation adds to opts a rotation request for each secret policy
 // names, as written: the secret's owner reads the spelling, and decides
 // whether each is a rotation, a creation, or undecided, and the comparison
 // refuses a spelling no owner reads and a name the declaration does not hold.
-func withSecretRotation(opts *config.CompareOptions, policy DiffPolicy) {
+func WithSecretRotation(opts *config.CompareOptions, policy DiffPolicy) {
 	opts.FeatureRequests = append(opts.FeatureRequests, schemaext.WrittenRequests(schemaext.RotateAction, policy.RotateSecrets)...)
 }
 
-// declaredConcurrentIndexRefs is the index additions the desired description
+// DeclaredConcurrentIndexRefs is the index additions the desired description
 // asked to build concurrently, subject to the operator's mode.
 //
 // The two early returns are the two cases where the declaration changes
@@ -428,7 +428,7 @@ func withSecretRotation(opts *config.CompareOptions, policy DiffPolicy) {
 // instead answers false for every key, which would leave the declaration
 // silently unhonored on exactly the invocation that pins no version -- the
 // common one.
-func declaredConcurrentIndexRefs(
+func DeclaredConcurrentIndexRefs(
 	policy DiffPolicy,
 	diff *difftypes.SchemaDiff,
 	desired *schemamodel.Database,
@@ -506,7 +506,7 @@ func (p DiffPolicy) RequestReorder(opts *config.CompareOptions) error {
 // virtualTablePolicy is the policy as the SQLite virtual-table guard reads it,
 // for a comparison that runs the guard itself rather than through
 // [DiffPolicy.CompareOptions].
-func (p DiffPolicy) virtualTablePolicy() sqlitevirtual.Policy {
+func (p DiffPolicy) VirtualTablePolicy() sqlitevirtual.Policy {
 	opts := p.CompareOptions()
 	return sqlitevirtual.Policy{
 		SkipDropTable:  opts.SkipTableDrops,
@@ -530,25 +530,25 @@ func ReportOmitted(diagnostics io.Writer, omitted []diffpolicy.SkippedChange) {
 
 func clauseChange(setting DiffSetting, diff *difftypes.SchemaDiff) (string, bool) {
 	switch setting {
-	case addTableIfNotExistsSetting:
+	case AddTableIfNotExistsSetting:
 		if len(diff.TablesAdded) > 0 {
 			return "a table is created", true
 		}
-	case addColumnIfNotExistsSetting:
+	case AddColumnIfNotExistsSetting:
 		for _, t := range diff.TablesModified {
 			if len(t.ColumnsAdded) > 0 {
 				return "a column is added", true
 			}
 		}
-	case addIndexIfNotExistsSetting:
+	case AddIndexIfNotExistsSetting:
 		if len(diff.IndexesAdded) > 0 {
 			return "an index is added", true
 		}
-	case dropTableCascadeSetting, dropTableIfExistsSetting:
+	case DropTableCascadeSetting, DropTableIfExistsSetting:
 		if len(diff.TablesRemoved) > 0 {
 			return "a table is removed", true
 		}
-	case materializedWithNoDataSetting:
+	case MaterializedWithNoDataSetting:
 		if len(diff.MaterializedViewsAdded)+len(diff.MaterializedViewsModified) > 0 {
 			return "a materialized view is created or rebuilt", true
 		}

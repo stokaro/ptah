@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"ptah.run/internal/migrationwrite"
-
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
@@ -26,6 +24,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/logingrants"
+	"ptah.run/internal/migrationwrite"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/portablegrants"
 	"ptah.run/internal/preexisting"

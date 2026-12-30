@@ -1,0 +1,453 @@
+package schemacompare
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+
+	"ptah.run/catalog"
+	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemacomparison"
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/core/selectext"
+	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/featureselect"
+	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/schemascope"
+	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/tablelookup"
+)
+
+// LiveSelection is the selection a verb takes that compares a desired state with
+// a live database and changes neither: the selectors `schema diff` takes, with
+// the same meaning and the same diagnostics. Its zero value selects nothing.
+type LiveSelection struct {
+	// Schemas names the schemas the run reads and keeps on both sides, as
+	// --schemas does on `schema diff`. An object outside them leaves both sides,
+	// and a selected object that depends on one is refused.
+	Schemas []string
+	// Include positively selects what both sides keep.
+	Include []string
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	// Exclude subtracts from what both sides keep.
+	Exclude []string
+	// ExcludeSources names where the run read each Exclude selector, for the
+	// diagnostic about one that matched nothing; see
+	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
+	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. The live side is
+	// compared without the ones the desired state does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables revisiontable.Tables
+	// Diagnostics receives the warning for an Exclude selector that matched
+	// nothing on either side. Nil writes no warning.
+	Diagnostics io.Writer
+	// Unmatched, when set, receives the Exclude selectors that matched nothing
+	// on either side, once the selection is applied, whether or not
+	// Diagnostics is set. A command lists them in the document it prints, in
+	// the order the warning names them ([atlasfilter.ExcludeSources.Ordered]).
+	// A run over several targets leaves Diagnostics nil, collects one report
+	// per target and warns once, for the selectors no target matched, since a
+	// selector that matched on one target took effect
+	// ([atlasfilter.UnmatchedAcrossStates]). A selection with no selector
+	// never calls it.
+	Unmatched func(atlasfilter.ExcludeReport)
+	// Names is the connection to the target, which answers how its catalog
+	// compares the names the selectors meet, on a target whose catalog
+	// compares them: SQL Server. Nil answers nothing, and a selection there
+	// refuses a name that differs from one on the other side only in case;
+	// see [schemascope.Pairing].
+	Names schemascope.Resolver
+}
+
+// Validate refuses a malformed selector, for a caller that has not contacted a
+// database yet. A pattern's depth depends on the connection, so [LiveSelection.Apply]
+// can still refuse one that passes here.
+func (s LiveSelection) Validate(selections selectext.Set) error {
+	if err := atlasfilter.ValidateExcludeSelectors(s.Exclude, selections); err != nil {
+		return err
+	}
+	return atlasfilter.ValidateIncludeSelectors(s.Include, selections)
+}
+
+// ReadContext marks ctx with what the selectors leave out, as
+// [atlasfilter.ReadScope] does: the object kinds left out whole, so a schema
+// read does not have to answer for them, and each object left out, for which a
+// reader sends no statement of its own. An account that cannot see a MySQL
+// trigger reads the rest of the database under --exclude '*[type=trigger]'.
+func (s LiveSelection) ReadContext(ctx context.Context, selections selectext.Set) context.Context {
+	return atlasfilter.ReadScope(ctx, selections, s.Exclude, s.Include)
+}
+
+// Apply resolves and checks the desired constraint owners before projecting
+// the live read and the desired state through the selection.
+//
+// An Exclude selector that matched nothing on either side is a warning, because
+// the verbs that take this selection only report. Include selectors that matched
+// nothing on either side return the [atlasfilter.EmptySelectionError], because a
+// comparison of nothing would report a synced database. A selected object that
+// depends on an unselected one returns the [atlasfilter.CrossScopeError].
+//
+// The migration history tables of the live side leave after the selection; see
+// [LiveSelection.HistoryTables].
+func (s LiveSelection) Apply(
+	ctx context.Context,
+	runtime selectext.Runtime,
+	info catalog.ServerInfo,
+	current *catalog.Database,
+	desired *schemamodel.Database,
+) (*catalog.Database, *schemamodel.Database, error) {
+	desired, err := schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(info))
+	if err != nil {
+		return nil, nil, err
+	}
+	history := atlasfilter.NewHistoryTables(runtime.Selections(), info, s.HistoryTables)
+	historyTables, err := history.In(current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, desired, err = s.applyCounted(ctx, runtime, countedOn{
+		dialect: info.Dialect,
+		naming:  atlasfilter.ConnectionNaming(info),
+		target:  schemascope.Target{Info: info, Names: s.Names},
+	}, current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err = history.Observed(current, historyTables)
+	if err != nil {
+		return nil, nil, err
+	}
+	return current, desired, nil
+}
+
+// EmptyRule is what a projection answers when the Include selectors select
+// nothing on either side.
+type EmptyRule int
+
+const (
+	// RefuseEmpty returns the [atlasfilter.EmptySelectionError]: a comparison
+	// made before a change, over nothing, would report a synced database.
+	RefuseEmpty EmptyRule = iota
+	// CompareEmpty returns the two empty projections: a comparison made after
+	// the change, where the change may have removed everything selected.
+	CompareEmpty
+)
+
+// countedOn is how a projection counts its patterns: on a connection of
+// dialect, as naming says, and what it answers for a selection of nothing.
+// target is the connection the names the selectors meet are paired on; see
+// [pairedSelection].
+type countedOn struct {
+	dialect string
+	naming  atlasfilter.Naming
+	empty   EmptyRule
+	target  schemascope.Target
+}
+
+// applyCounted is [LiveSelection.Apply] counting each pattern as on says.
+func (s LiveSelection) applyCounted(
+	ctx context.Context,
+	runtime selectext.Runtime,
+	on countedOn,
+	current *catalog.Database,
+	desired *schemamodel.Database,
+) (*catalog.Database, *schemamodel.Database, error) {
+	dialect, naming := on.dialect, on.naming
+	scope := atlasfilter.Scope{
+		Schemas:               s.Schemas,
+		Include:               s.Include,
+		IncludeSource:         s.IncludeSource,
+		Exclude:               s.Exclude,
+		ExcludeSources:        s.ExcludeSources,
+		DefaultSchema:         naming.DefaultSchema,
+		RealmRelativePatterns: naming.RealmRelative,
+		Selections:            runtime.Selections(),
+		Dialect:               dialect,
+		NameFolding:           on.target.Info.NameFolding,
+	}
+	if !slices.ContainsFunc(s.Schemas, atlasfilter.NamesSelector) &&
+		!slices.ContainsFunc(s.Include, atlasfilter.NamesSelector) &&
+		!slices.ContainsFunc(s.Exclude, atlasfilter.NamesSelector) {
+		return current, desired, nil
+	}
+	scoped, err := ProjectLiveStates(ctx, runtime, dialect, on.target, current, desired, scope)
+	if err != nil {
+		return nil, nil, err
+	}
+	unmatched := atlasfilter.ExcludeReport{
+		Unmatched: s.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(scoped.CurrentReports.Exclude, scoped.DesiredReports.Exclude)),
+		Stored:    atlasfilter.StoredSpellings(scoped.CurrentReports.Exclude, scoped.DesiredReports.Exclude),
+	}
+	if s.Unmatched != nil {
+		s.Unmatched(unmatched)
+	}
+	ReportUnmatchedExclude(s.Diagnostics, unmatched.Unmatched, s.ExcludeSources, unmatched.Stored)
+	if EmptySelection(scoped.CurrentErr) && EmptySelection(scoped.DesiredErr) && on.empty == RefuseEmpty {
+		return nil, nil, scoped.CurrentErr
+	}
+	ApplyExtensionSupportCoverage(scoped.Desired, scoped.CurrentReports.Selection, scoped.DesiredReports.Selection)
+	return scoped.Current, scoped.Desired, nil
+}
+
+// pairedSelection is scope with its --schemas names, and desired with every
+// schema and relation name it declares, spelled as target holds them in
+// current, so that each selector of scope meets one spelling of a name on
+// both sides; see [schemascope.Pairing]. A scope with no selector, and a
+// target that compares names as bytes, are returned as they came.
+//
+// Without it a selection keeps one spelling of a name the target reads as one
+// and leaves out the other. On a server started with lower_case_table_names=1,
+// `schema apply --schemas sales` for a document declaring Sales.t keeps the
+// held sales.t, leaves the declared Sales.t out, and drops the database with
+// its rows (stokaro/ptah#6785).
+func pairedSelection(
+	ctx context.Context,
+	target schemascope.Target,
+	scope atlasfilter.Scope,
+	current *catalog.Database,
+	desired *schemamodel.Database,
+) (paired, error) {
+	if len(scope.Schemas) == 0 && len(scope.Include) == 0 && len(scope.Exclude) == 0 {
+		return paired{scope: scope, desired: desired, identifiers: identifier.ForDialect(target.Info.Dialect)}, nil
+	}
+	pairing, err := target.Pairing(ctx, scope.Schemas, desired, current)
+	if err != nil {
+		return paired{}, fmt.Errorf("apply the selection: %w", err)
+	}
+	if pairing.Exact() {
+		return paired{scope: scope, desired: desired, identifiers: pairing.Identifiers()}, nil
+	}
+	schemas, respelled, err := pairing.Selection(scope.Schemas, desired, current)
+	if err != nil {
+		return paired{}, fmt.Errorf("apply the selection: %w", err)
+	}
+	scope.Schemas = schemas
+	return paired{scope: scope, desired: respelled, identifiers: pairing.Identifiers()}, nil
+}
+
+// paired is a scope and a desired state [pairedSelection] paired with a
+// target, and identifiers, the rules the pairing compared names under. The
+// scope's bindings are captured under them; see
+// [schemascope.Pairing.Identifiers].
+type paired struct {
+	scope       atlasfilter.Scope
+	desired     *schemamodel.Database
+	identifiers identifier.Semantics
+}
+
+// scopeGeneratedSide filters one generated-schema comparison side. Positive
+// scopes (--schema/--include) run the full projection with cross-scope
+// dependency validation; exclusion-only scopes keep the plain --exclude path
+// and its established semantics.
+//
+// An empty include selection is returned as a valid (empty) projection plus an
+// [atlasfilter.EmptySelectionError], never wrapped: one side of a comparison
+// matching nothing is ordinary — that is how a CREATE or a DROP looks — so the
+// decision belongs to the caller that can see both sides.
+func scopeGeneratedSide(
+	db *schemamodel.Database,
+	scope atlasfilter.Scope,
+	side string,
+) (*schemamodel.Database, atlasfilter.ScopeReports, error) {
+	if scope.Positive() {
+		filtered, reports, err := atlasfilter.ScopeGeneratedSelectionReport(db, scope)
+		if EmptySelection(err) {
+			return filtered, reports, err
+		}
+		if err != nil {
+			return nil, atlasfilter.ScopeReports{}, fmt.Errorf("apply --schema/--include to %s: %w", side, err)
+		}
+		return filtered, reports, nil
+	}
+	filtered, report, err := atlasfilter.ExcludeGeneratedScopeReport(db, scope)
+	if err != nil {
+		return nil, atlasfilter.ScopeReports{}, fmt.Errorf("apply exclude selectors to %s: %w", side, err)
+	}
+	return filtered, atlasfilter.ScopeReports{Exclude: report}, nil
+}
+
+// ScopeDatabaseSide filters one introspected comparison side with the same
+// projection as scopeGeneratedSide, so both sides of a comparison always see
+// one selection.
+func ScopeDatabaseSide(
+	db *catalog.Database,
+	scope atlasfilter.Scope,
+	side string,
+) (*catalog.Database, atlasfilter.ScopeReports, error) {
+	if scope.Positive() {
+		filtered, reports, err := atlasfilter.ScopeDatabaseSelectionReport(db, scope)
+		if EmptySelection(err) {
+			return filtered, reports, err
+		}
+		if err != nil {
+			return nil, atlasfilter.ScopeReports{}, fmt.Errorf("apply --schema/--include to %s: %w", side, err)
+		}
+		return filtered, reports, nil
+	}
+	filtered, report, err := atlasfilter.ExcludeDatabaseScopeReport(db, scope)
+	if err != nil {
+		return nil, atlasfilter.ScopeReports{}, fmt.Errorf("apply exclude selectors to %s: %w", side, err)
+	}
+	return filtered, atlasfilter.ScopeReports{Exclude: report}, nil
+}
+
+// ApplyExtensionSupportCoverage aggregates the two positive-selection outcomes
+// before comparison. A non-extension match on either side makes extensions
+// support objects: desired declarations can still add them, but desired
+// silence cannot request removal of an unrelated current extension.
+func ApplyExtensionSupportCoverage(
+	desired *schemamodel.Database,
+	reports ...atlasfilter.SelectionReport,
+) {
+	if desired == nil {
+		return
+	}
+	for _, report := range reports {
+		if report.NonExtensionMatched {
+			desired.NotDescribed = desired.NotDescribed.With(coverage.Object{
+				Kind:       coverage.Extension,
+				Reason:     coverage.OutsideScope,
+				Provenance: coverage.Configured,
+			})
+			return
+		}
+	}
+}
+
+// extensionSupportScope turns a positive comparison scope into its second-pass
+// projection when either side selected a non-extension resource. Both original
+// sides must be projected again with this scope: carrying extensions on only
+// the side that observed the match can manufacture an extension addition or
+// removal that the database-wide object never underwent.
+func extensionSupportScope(
+	scope atlasfilter.Scope,
+	reports ...atlasfilter.SelectionReport,
+) (atlasfilter.Scope, bool) {
+	if scope.ExtensionSupport {
+		return scope, false
+	}
+	for _, report := range reports {
+		if report.NonExtensionMatched {
+			scope.ExtensionSupport = true
+			return scope, true
+		}
+	}
+	return scope, false
+}
+
+// requirementScope turns a positive comparison scope into its second-pass
+// projection when either side kept an object for a requirement alone, such as
+// the resource pool a kept classifier routes to. Both sides are projected
+// again with what the desired side kept that way (see
+// [atlasfilter.DesiredRequirements]): kept on one side only, a pool the
+// database holds next to a declared classifier is planned as a creation the
+// server refuses, and a pool a classifier routed to before the plan moves it
+// is planned as a removal no selector asked for.
+func requirementScope(scope atlasfilter.Scope, desired, current atlasfilter.SelectionReport) (atlasfilter.Scope, bool) {
+	if scope.Requirements.Decided() || len(desired.Required) == 0 && len(current.Required) == 0 {
+		return scope, false
+	}
+	scope.Requirements = atlasfilter.DesiredRequirements(desired)
+	return scope, true
+}
+
+// EmptySelection reports whether err is the empty-include-selection signal.
+func EmptySelection(err error) bool {
+	var empty *atlasfilter.EmptySelectionError
+	return errors.As(err, &empty)
+}
+
+// ReportUnmatchedExclude writes the exclude-matched-nothing notice for verbs
+// that keep their exit status, naming where sources says each selector came
+// from. Silence is the one answer this must never give: an exclude selector
+// that named nothing left the object in the output, and the output alone
+// cannot say whether that was the schema or the selector.
+func ReportUnmatchedExclude(diagnostics io.Writer, selectors []string, sources atlasfilter.ExcludeSources, stored map[string]string) {
+	if diagnostics == nil || len(selectors) == 0 {
+		return
+	}
+	fmt.Fprintf(diagnostics, "Warning: %s.\n", (&atlasfilter.UnmatchedExcludeError{Selectors: selectors, Sources: sources, Stored: stored}).Error())
+}
+
+// described returns the descriptor of the dialect a spelling selects, and the
+// zero descriptor, which states none of the facts this package reads, for one
+// the process registry does not know.
+func Descriptor(dialect string) descriptor.Dialect {
+	found, _ := platform.Lookup(dialect)
+	return found
+}
+
+// dialectDefaultSchema is the schema that owns unqualified objects when no
+// database-backed side pins one. See [schemaselection.DialectDefault], which a
+// composite desired state's placement check reads too.
+func dialectDefaultSchema(dialect string) string {
+	return schemaselection.DialectDefault(dialect)
+}
+
+// ScopeBindings captures, for a scope that selects anything, the tables the
+// standalone feature objects on sides bind, so the selection keeps or leaves
+// out each whole and refuses one it would split. A scope selecting nothing
+// needs none. semantics are the identifier rules of the connection: under
+// them one object on two sides is one record, and the scope matches the table
+// an object names to a table of a side.
+func ScopeBindings(
+	ctx context.Context,
+	runtime any,
+	dialect string,
+	semantics identifier.Semantics,
+	scope atlasfilter.Scope,
+	sides ...featureselect.Side,
+) (featureselect.Bindings, error) {
+	if !scope.Positive() && len(scope.Exclude) == 0 {
+		return featureselect.Bindings{}, nil
+	}
+	bindings, err := featureselect.CaptureBindings(ctx, featureselect.RelationsOf(runtime), dialect, semantics, sides...)
+	if err != nil {
+		return featureselect.Bindings{}, fmt.Errorf("capture the tables feature objects bind: %w", err)
+	}
+	return bindings, nil
+}
+
+// ScopeForeignKeyIndexes is the rule for the index the server of dialect builds
+// for a foreign key, from the comparison rules runtime serves, for a scope to
+// leave that index out with a foreign key it leaves out. It is nil for a
+// runtime that serves no comparison rules, which leaves every index to the
+// comparison, and for a target whose server builds no such index.
+func ScopeForeignKeyIndexes(runtime any, dialect string) (schemacomparison.ForeignKeyIndexes, error) {
+	comparison, ok := runtime.(schemacomparison.Runtime)
+	if !ok || dialect == "" {
+		return nil, nil
+	}
+	rules, err := comparison.ComparisonRules(dialect)
+	if err != nil {
+		return nil, fmt.Errorf("read the comparison rules of %s: %w", dialect, err)
+	}
+	return rules.ForeignKeyIndexes, nil
+}
+
+// generatedSide and DatabaseSide are the feature states of a declaration and
+// of a read, for capturing bindings. A nil database holds none.
+func generatedSide(db *schemamodel.Database) featureselect.Side {
+	if db == nil {
+		return featureselect.Side{Representation: schemaext.Desired}
+	}
+	return featureselect.Side{Representation: schemaext.Desired, Objects: db.FeatureObjects, Coverage: db.FeatureCoverage}
+}
+
+func DatabaseSide(db *catalog.Database) featureselect.Side {
+	if db == nil {
+		return featureselect.Side{Representation: schemaext.Observed}
+	}
+	return featureselect.Side{Representation: schemaext.Observed, Objects: db.FeatureObjects, Coverage: db.FeatureCoverage}
+}

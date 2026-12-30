@@ -7,7 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
-	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemacompare"
 )
 
 // shadowGrants is a one-database read of app_shadow holding the grants a
@@ -52,7 +52,7 @@ func TestRebindDatabaseGrants_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			replay := shadowGrants()
 
-			got := atlasschema.RebindDatabase(replay,
+			got := schemacompare.RebindDatabase(replay,
 				catalog.ServerInfo{Dialect: dialect, Schema: "app_shadow"},
 				catalog.ServerInfo{Dialect: dialect, Schema: "app"},
 			)
@@ -91,7 +91,7 @@ func TestRebindDatabaseGrants_LeftInPlace(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := atlasschema.RebindDatabase(shadowGrants(), test.source, test.target)
+			got := schemacompare.RebindDatabase(shadowGrants(), test.source, test.target)
 
 			c.Assert(got.Grants, qt.DeepEquals, shadowGrants().Grants)
 		})
@@ -101,7 +101,7 @@ func TestRebindDatabaseGrants_LeftInPlace(t *testing.T) {
 func TestRebindDatabase_NilState(t *testing.T) {
 	c := qt.New(t)
 
-	got := atlasschema.RebindDatabase(nil,
+	got := schemacompare.RebindDatabase(nil,
 		catalog.ServerInfo{Dialect: platform.MySQL, Schema: "app"},
 		catalog.ServerInfo{Dialect: platform.MySQL, Schema: "appdev"},
 	)

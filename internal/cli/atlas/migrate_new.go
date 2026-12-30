@@ -6,8 +6,6 @@ import (
 	"io"
 	"io/fs"
 
-	"ptah.run/internal/migrationwrite"
-
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/atlasargs"
@@ -15,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/migrate"
+	"ptah.run/internal/migrationwrite"
 )
 
 // newAtlasMigrateNewCommand returns `atlas migrate new`.

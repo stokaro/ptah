@@ -6,9 +6,9 @@ package atlas
 import (
 	"testing"
 
-	"ptah.run/internal/migrationwrite"
-
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/migrationwrite"
 )
 
 // TestNothingToWrite keeps a run that left a difference as it is from calling

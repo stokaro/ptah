@@ -40,8 +40,6 @@ import (
 	"slices"
 	"strings"
 
-	"ptah.run/internal/schemastate"
-
 	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
@@ -64,6 +62,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaroot"
+	"ptah.run/internal/schemastate"
 	"ptah.run/internal/urlname"
 )
 
