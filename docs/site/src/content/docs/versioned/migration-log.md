@@ -19,9 +19,15 @@ completed rollback deletes the row, so a database that was on version 43
 yesterday and is on 42 today reads exactly like one that never reached 43.
 
 The migration log answers the second question. It is an append-only table
-beside the revision table, written by `ptah migrations up` and `ptah migrations
-down`, and read by `ptah migrations log`. `ptah schema apply` keeps a log of its
+beside the revision table. `ptah migrations up`, `down`, `repair`, `set` and
+`baseline` write it. Read it with `ptah migrations log`. `ptah schema apply` keeps a log of its
 own, [the schema apply log](../../direct/apply-log/).
+
+A repair that resumes SQL records `resume_up` or `resume_down`, with a start
+and an outcome. A manual `repair`, `set` or `baseline` records each confirmed
+history change as `marked_no_sql` or `removed_no_sql`. Those outcomes mean
+that the operator changed the record without running migration SQL. An
+unchanged version produces no `set` entry.
 
 The log records every attempt of a versioned or a [repeatable
 migration](../repeatable/). An entry about a repeatable migration carries its

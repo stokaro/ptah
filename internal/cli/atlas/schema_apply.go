@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	migrationlint "ptah.run/migration/lint"
 	"ptah.run/migration/migrator"
@@ -357,7 +358,7 @@ has no lint pass to skip, so --skip-lint changes nothing there.`,
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.BoolVar(&opts.dryRun, "dry-run", false, "Show planned changes without applying them")
 	flags.BoolVar(&opts.autoApprove, "auto-approve", false, "Skip interactive approval")
-	flags.StringVar(&opts.format, "format", "", "Atlas Go template output format")
+	registerAtlasFormat(cmd, &opts.format, "Atlas Go template output format")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from apply")
 	flags.StringVar(&opts.txMode, "tx-mode", string(migrator.MigrationTxModeFile), "Transaction mode: file or none")
 	registerAtlasSchemaFlag(flags, &opts.schemas, "Schemas to apply when database URLs are used", policy)
@@ -656,7 +657,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
-	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (string, error) {
+	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (message string, runErr error) {
 		schemaVars, err := atlasVarFlagValues(cmd)
 		if err != nil {
 			return "", err
@@ -691,21 +692,8 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", displayAtlasSchemaApplyError(err, opts.toURLs)
 		}
 		if !plan.HasChanges() {
-			atlasschema.WriteUnitReports(cmd.ErrOrStderr(), nil, plan.Annotations())
-			if formatOutput {
-				return "", writeAtlasSchemaApplyFormat(cmd, opts, conn.Info().Dialect, nil)
-			}
-			// No trailing period, and only on this verb. The pinned community binary
-			// writes `Schema is synced, no changes to be made\n` here -- 40
-			// bytes against Ptah's 41, read back with xxd and wc -c from an unpiped
-			// second `schema apply --auto-approve` over a synced SQLite database --
-			// while its `schema diff` answer, `Schemas are synced, no changes to be
-			// made.`, does carry one and already matches (stokaro/ptah#1235 9.4).
-			// The native `ptah schema apply` sentence is untouched: no parity is owed
-			// there and it is not this surface.
-			return nothingPlannedMessage(len(plan.Annotations())), nil
+			return atlasApplyNoChanges(cmd, opts, conn.Info().Dialect, plan)
 		}
-
 		if plan.HasNativeUnits() || plan.HasInputReferences() {
 			return applyAtlasNativeSchemaPlan(cmd, opts, conn, plan, txMode)
 		}
@@ -714,18 +702,25 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		if err != nil {
 			return "", err
 		}
-		if err := plan.PreflightExecution(sqlText); err != nil {
-			return "", err
-		}
+
+		var progress atlasApplyProgress
 		formattedPlan := ""
 		if formatOutput {
-			var err error
-			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
+			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
+			formattedPlan, err = renderAtlasApplyDocument(opts.format, report)
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
-		} else {
+			if opts.autoApprove && !opts.dryRun {
+				defer progress.finish(cmd.OutOrStdout(), opts.format, report, formattedPlan, txMode, conn, &runErr)
+			} else {
+				fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
+			}
+		}
+		if err := plan.PreflightExecution(sqlText); err != nil {
+			return "", err
+		}
+		if !formatOutput {
 			if err := printAtlasApplyPreview(cmd.OutOrStdout(), plan, opts, sqlText); err != nil {
 				return "", err
 			}
@@ -769,9 +764,10 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", nil
 		}
 
-		if err := plan.ExecuteSQL(cmd.Context(), sqlText); err != nil {
+		if err := plan.ExecuteSQL(progress.observe(cmd.Context()), sqlText); err != nil {
 			return "", fmt.Errorf("apply schema changes: %w", err)
 		}
+		progress.completed = true
 		if formatOutput {
 			return "", nil
 		}
@@ -981,7 +977,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
-	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (string, error) {
+	return runUnderAtlasSchemaApplyLock(cmd, applyLock, func() (message string, runErr error) {
 		// A JSON plan always carries a fingerprint contract; a Ptah-written
 		// `.plan.hcl` carries one too (round-trip). Foreign Atlas hashes cannot be
 		// recomputed locally, so those plans rely on the rehearsal gate. The
@@ -1020,24 +1016,32 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			}
 		}
 		if plan.HasNative() || plan.HasInputReferences() {
-			return applyAtlasNativePlanFile(cmd, opts, conn, plan, txMode, desired)
+			return applyAtlasNativePlanFile(cmd, opts, conn, plan, txMode, desired, policy)
 		}
 
 		// Retain the saved boundaries for display, policy validation, rehearsal,
 		// and execution. Provider execution units must not be split by host SQL
 		// grammar after their requirements have been checked.
-		if err := plan.PreflightTransaction(txMode, conn); err != nil {
-			return "", err
-		}
 		statements := plan.StatementSQL()
+
+		var progress atlasApplyProgress
 		formattedPlan := ""
 		if opts.formatOutput {
-			formattedPlan, err = renderAtlasSchemaApplyFormat(opts, conn.Info().Dialect, statements, nil, nil)
+			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, nil, nil)
+			formattedPlan, err = renderAtlasApplyDocument(opts.format, report)
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
-		} else {
+			if opts.autoApprove && !opts.dryRun {
+				defer progress.finish(cmd.OutOrStdout(), opts.format, report, formattedPlan, txMode, conn, &runErr)
+			} else {
+				fmt.Fprint(cmd.OutOrStdout(), formattedPlan)
+			}
+		}
+		if err := plan.PreflightTransaction(txMode, conn); err != nil {
+			return "", err
+		}
+		if !opts.formatOutput {
 			printAtlasSchemaApplyPlan(cmd.OutOrStdout(), plan.SQL())
 		}
 		// A pre-approved plan file is still SQL this command is about to run
@@ -1057,6 +1061,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// test-drives a plan, and it would be useless if verifying a foreign plan
 		// required committing to apply it.
 		if err := rehearseAtlasSchemaApplyPlan(cmd, conn, rehearsePlanParams{
+			schemas: plan.Schemas, diffPolicy: policy,
 			runtime:             opts.runtime,
 			policy:              rehearseWhenUnverified,
 			format:              planFormat,
@@ -1093,13 +1098,14 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		}
 
 		conn.SchemaWriter().SetDryRun(false)
-		if err := plan.Execute(cmd.Context(), conn, txMode); err != nil {
+		if err := plan.Execute(progress.observe(cmd.Context()), conn, txMode); err != nil {
 			return "", fmt.Errorf("apply schema changes: %w", err)
 		}
+		progress.completed = true
 		// The semantic end-state verification mirrors Atlas: always on whenever a
 		// desired state is available, with no flag to disable it.
 		if desired != nil {
-			if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime); err != nil {
+			if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy); err != nil {
 				return "", err
 			}
 		}
@@ -1119,7 +1125,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 // foreign plan file and a dev database, so a second call site that could drift
 // from this one is not worth the convenience.
 type rehearsePlanParams struct {
-	runtime engine.SchemaRuntime
+	schemas    []string
+	diffPolicy atlasschema.DiffPolicy
+	runtime    engine.SchemaRuntime
 	// policy selects whether a plan whose fingerprint already verified may
 	// skip the replay.
 	policy         planRehearsalPolicy
@@ -1266,6 +1274,7 @@ func rehearseAtlasSchemaApplyPlan(
 		devURL = ephemeralURL
 	}
 	return atlasschema.RehearsePlanStatements(cmd.Context(), conn, params.statements, params.desired, atlasschema.PlanRehearsalOptions{
+		Schemas: params.schemas, Policy: params.diffPolicy,
 		Runtime:             params.runtime,
 		DevURL:              devURL,
 		TargetURL:           params.targetURL,
@@ -1714,12 +1723,16 @@ func validateAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions) error {
 // run that applies without asking reports its changes as Applied; a dry run,
 // and a run that prompts first, reports them as Pending.
 func renderAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions, driver string, statements, comments []string, explaining []int) (string, error) {
+	return renderAtlasApplyDocument(opts.format, atlasApplyDocument(opts, driver, statements, comments, explaining))
+}
+
+func atlasApplyDocument(opts atlasSchemaApplyOptions, driver string, statements, comments []string, explaining []int) atlasreport.SchemaApply {
 	if opts.edit {
 		// An edit can change the statements, so the comments of the plan no
 		// longer name them.
 		comments, explaining = nil, nil
 	}
-	report := atlasreport.NewSchemaApply(atlasreport.SchemaApplyOptions{
+	return atlasreport.NewSchemaApply(atlasreport.SchemaApplyOptions{
 		Driver:          driver,
 		URL:             opts.url,
 		DryRun:          opts.dryRun || !opts.autoApprove,
@@ -1727,8 +1740,10 @@ func renderAtlasSchemaApplyFormat(opts atlasSchemaApplyOptions, driver string, s
 		Comments:        comments,
 		ExplainingLines: explaining,
 	})
+}
+func renderAtlasApplyDocument(format string, report atlasreport.SchemaApply) (string, error) {
 	var out bytes.Buffer
-	if err := atlasreport.WriteSchemaApply(&out, opts.format, report); err != nil {
+	if err := atlasreport.WriteSchemaApply(&out, format, report); err != nil {
 		return "", err
 	}
 	return out.String(), nil
@@ -1899,4 +1914,16 @@ func nothingPlannedMessage(notes int) string {
 		return "No statements planned, but the plan holds the notes above, so the schema is not synced"
 	}
 	return "Schema is synced, no changes to be made"
+}
+
+func atlasApplyNoChanges(cmd *cobra.Command, opts atlasSchemaApplyOptions, dialect string, plan atlasschema.ApplyRuntimePlan) (string, error) {
+	atlasschema.WriteUnitReports(cmd.ErrOrStderr(), nil, plan.Annotations())
+	if opts.formatOutput {
+		return "", writeAtlasSchemaApplyFormat(cmd, opts, dialect, nil)
+	}
+	// Only a complete comparison can establish that the database is synced.
+	if undecided := plan.Undecided(); !undecided.Empty() {
+		return "No changes planned, but " + undecidednote.Summary(undecided), nil
+	}
+	return nothingPlannedMessage(len(plan.Annotations())), nil
 }

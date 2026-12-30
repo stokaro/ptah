@@ -1,6 +1,7 @@
 package atlasreport
 
 import (
+	"encoding/json"
 	"io"
 
 	"ptah.run/internal/schemaclean"
@@ -104,4 +105,23 @@ func schemaCleanChanges(input []schemaclean.Change) []SchemaCleanChange {
 		})
 	}
 	return changes
+}
+
+// MarshalJSON exposes an applied file to atlasexec. Templates can still
+// branch on .Applied before serialization. A dry run has no applied file.
+func (s SchemaClean) MarshalJSON() ([]byte, error) {
+	type fields SchemaClean
+	type appliedFile struct{ Applied []string }
+	var applied *appliedFile
+	if s.Applied {
+		applied = &appliedFile{Applied: make([]string, len(s.Changes))}
+		for i, change := range s.Changes {
+			applied.Applied[i] = change.Cmd
+		}
+	}
+	return json.Marshal(struct {
+		fields
+		atlasEnv
+		Applied *appliedFile `json:"Applied,omitempty"`
+	}{fields(s), s.Env, applied})
 }

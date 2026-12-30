@@ -3,12 +3,14 @@ package atlas
 import (
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/migratehash"
 	"ptah.run/internal/migratesum"
@@ -20,7 +22,38 @@ import (
 // foreign tool's layout, named with either spelling Atlas accepts, is hashed
 // over that tool's file set here.
 func newAtlasMigrateHashCommand(policy atlascompatpolicy.Policy) *cobra.Command {
-	return newAtlasMigrateIntegrityCommand(policy, atlasMigrateHashVerb(), runAtlasMigrateHash)
+	cmd := newAtlasMigrateIntegrityCommand(policy, atlasMigrateHashVerb(), runAtlasMigrateHash)
+	cmd.Flags().Bool("force", false, "Deprecated")
+	if err := cmdflags.DisableEnvBinding(cmd.Flags(), "force"); err != nil {
+		panic(err)
+	}
+	if err := cmd.Flags().MarkDeprecated("force", "you can safely omit it."); err != nil {
+		panic(err)
+	}
+	// This adapter forwards raw arguments. Consume the deprecated spelling
+	// here so the native command never receives it. pflag still validates
+	// the boolean and prints the same warning as on other commands.
+	run := cmd.RunE
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		var forwarded []string
+		flags := cmd.Flags()
+		flags.SetOutput(cmd.ErrOrStderr())
+		for i, arg := range args {
+			if arg == "--" {
+				forwarded = append(forwarded, args[i:]...)
+				break
+			}
+			if arg == "--force" || strings.HasPrefix(arg, "--force=") {
+				if err := flags.Parse([]string{arg}); err != nil {
+					return failAtlasCommand(cmd, err)
+				}
+				continue
+			}
+			forwarded = append(forwarded, arg)
+		}
+		return run(cmd, forwarded)
+	}
+	return cmd
 }
 
 func newSilentNativeMigrateHashCommand() *cobra.Command {

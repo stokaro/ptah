@@ -91,7 +91,7 @@ Native Ptah equivalent: ptah migrations lint.`,
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL")
 	flags.StringVar(&opts.dir, "dir", opts.dir, "Migration directory URL")
 	flags.StringVar(&opts.dirFormat, "dir-format", opts.dirFormat, "Migration directory format")
-	flags.StringVar(&opts.format, "format", "", "Atlas Go template output format")
+	registerAtlasFormat(cmd, &opts.format, "Atlas Go template output format")
 	flags.UintVar(&opts.latest, "latest", 0, "Number of latest migrations to lint")
 	flags.StringVar(&opts.gitBase, "git-base", "", "Base Git branch for changeset linting")
 	flags.StringVar(&opts.gitDir, "git-dir", opts.gitDir, "Repository working directory for --git-base")

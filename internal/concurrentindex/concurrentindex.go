@@ -349,10 +349,12 @@ func RequireCapabilities(dialect string, caps capability.Capabilities, creates, 
 	}
 	desc, _ := platform.Lookup(dialect)
 	if len(creates) > 0 && (!desc.ConcurrentIndexes || !caps.Has(capability.CreateIndexConcurrently)) {
-		return fmt.Errorf("CREATE INDEX CONCURRENTLY requested by diff.concurrent_index.create cannot be generated for dialect %q: target capability %s is unavailable. In ptah.yaml, unset diff.concurrent_index", dialect, capability.CreateIndexConcurrently)
+		return fmt.Errorf("CREATE INDEX CONCURRENTLY requested by diff.concurrent_index.create cannot be generated for dialect %q: target capability %s is unavailable. "+
+			"In ptah.yaml, unset diff.concurrent_index", dialect, capability.CreateIndexConcurrently)
 	}
 	if len(drops) > 0 && (!desc.ConcurrentIndexes || !caps.Has(capability.DropIndexConcurrently)) {
-		return fmt.Errorf("DROP INDEX CONCURRENTLY requested by diff.concurrent_index.drop cannot be generated for dialect %q: target capability %s is unavailable. In ptah.yaml, unset diff.concurrent_index_drop", dialect, capability.DropIndexConcurrently)
+		return fmt.Errorf("DROP INDEX CONCURRENTLY requested by diff.concurrent_index.drop cannot be generated for dialect %q: target capability %s is unavailable. "+
+			"In ptah.yaml, unset diff.concurrent_index_drop", dialect, capability.DropIndexConcurrently)
 	}
 	return nil
 }

@@ -542,20 +542,20 @@ func validateRollbackTarget(
 	return result.Err(dialect)
 }
 
-func (policy BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilities, forwardCreateRefs, forwardDropRefs []difftypes.IndexRef) planext.Options {
+func (p BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilities, forwardCreateRefs, forwardDropRefs []difftypes.IndexRef) planext.Options {
 	return planext.Options{
 		Capabilities:            caps,
 		ConcurrentIndexRefs:     forwardCreateRefs,
 		ConcurrentIndexDropRefs: forwardDropRefs,
-		OnlineAlter:             policy.OnlineAlter,
-		OmitNullBackfill:        policy.OmitNullBackfill,
-		AllowTableRebuild:       policy.AllowTableRebuild,
-		TableRebuildRequest:     policy.TableRebuildRequest,
-		RecreateMovedTables:     policy.RecreateMovedTables,
-		MovedTablesRequest:      policy.MovedTablesRequest,
-		SkipCheckScan:           policy.SkipCheckScan,
-		Statements:              policy.Statements,
-		Shape:                   policy.Shape,
+		OnlineAlter:             p.OnlineAlter,
+		OmitNullBackfill:        p.OmitNullBackfill,
+		AllowTableRebuild:       p.AllowTableRebuild,
+		TableRebuildRequest:     p.TableRebuildRequest,
+		RecreateMovedTables:     p.RecreateMovedTables,
+		MovedTablesRequest:      p.MovedTablesRequest,
+		SkipCheckScan:           p.SkipCheckScan,
+		Statements:              p.Statements,
+		Shape:                   p.Shape,
 	}
 }
 
@@ -563,8 +563,8 @@ func (policy BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilitie
 // preview without requiring a rollback. Pass the filtered diff and the
 // desired and current states that produced it. It refuses an unsupported
 // concurrent operation before rendering any statements.
-func (policy DiffPolicy) PreviewOptions(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, info catalog.ServerInfo) (planext.Options, error) {
-	p := bidirectionalPlanPolicy(policy)
+func (cfg DiffPolicy) PreviewOptions(diff *difftypes.SchemaDiff, desired *schemamodel.Database, current *catalog.Database, info catalog.ServerInfo) (planext.Options, error) {
+	p := bidirectionalPlanPolicy(cfg)
 	current = renameprojection.Project(current, diff.Renames, diff.EffectiveIdentifierSemantics(info.Dialect))
 	create, err := concurrentIndexCreateRefs(diff, desired, current, info, p.Create)
 	if err != nil {

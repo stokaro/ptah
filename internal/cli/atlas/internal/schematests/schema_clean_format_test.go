@@ -45,7 +45,7 @@ func TestSchemaCleanFormatDryRunJSONDoesNotApply(t *testing.T) {
 	c.Assert(got.Env.URL.RawQuery, qt.Equals, "password=xxxxx")
 	c.Assert(got.Env.URL.Schema, qt.Equals, "main")
 	c.Assert(got.DryRun, qt.IsTrue)
-	c.Assert(got.Applied, qt.IsFalse)
+	c.Assert(got.Applied, qt.IsNil)
 	c.Assert(got.Objects, qt.DeepEquals, []schemaCleanJSONObject{{Type: "table", Name: "users"}})
 	c.Assert(got.Changes, qt.DeepEquals, []schemaCleanJSONChange{
 		{Type: "table", Name: "users", Cmd: `DROP TABLE IF EXISTS "users"`},
@@ -189,7 +189,8 @@ func TestSchemaCleanFormatAutoApproveApplies(t *testing.T) {
 	got := schemaCleanJSONReport{}
 	c.Assert(json.Unmarshal(out.Bytes(), &got), qt.IsNil)
 	c.Assert(got.DryRun, qt.IsFalse)
-	c.Assert(got.Applied, qt.IsTrue)
+	c.Assert(got.Applied, qt.IsNotNil)
+	c.Assert(got.Applied.Applied, qt.DeepEquals, []string{`DROP TABLE IF EXISTS "applied_users"`})
 	c.Assert(got.Changes, qt.DeepEquals, []schemaCleanJSONChange{
 		{Type: "table", Name: "applied_users", Cmd: `DROP TABLE IF EXISTS "applied_users"`},
 	})
@@ -258,7 +259,7 @@ type schemaCleanJSONReport struct {
 		URL    schemaCleanJSONURL
 	}
 	DryRun  bool
-	Applied bool
+	Applied *struct{ Applied []string }
 	Objects []schemaCleanJSONObject
 	Changes []schemaCleanJSONChange
 }

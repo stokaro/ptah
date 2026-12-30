@@ -31,7 +31,7 @@ func TestSchemaPlanDirectiveIsWrittenIntoThePlanFile(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	saved, readErr := os.ReadFile(planPath) // #nosec G304 -- test-controlled path
 	c.Assert(readErr, qt.IsNil)
-	c.Assert(string(saved), qt.Contains, "  -- atlas:txmode none\n\n  CREATE TABLE")
+	c.Assert(string(saved), qt.Contains, "  -- atlas:txmode none\n\n  -- Create \"added\" table\n  CREATE TABLE")
 }
 
 // TestSchemaPlanDirectiveRoundTripsThroughThePlanReader is the property the

@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
+	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -306,32 +307,8 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	projectPolicy := atlasschema.ProjectDiffPolicy(projectCfg).ForDialect(info.Dialect)
-	compareOpts, err := planCompareOptions(cmd, opts, projectCfg, projectPolicy.CompareOptions())
+	diff, skipped, err := previewMigrationDiff(cmd, opts, conn, states, requested, projectCfg, projectPolicy, runtime)
 	if err != nil {
-		return err
-	}
-	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
-	if err != nil {
-		return fmt.Errorf("error comparing schemas: %w", err)
-	}
-	if err := projectPolicy.ReviewOtherDialects(cmd.ErrOrStderr(), diff, info.Dialect, info.Capabilities); err != nil {
-		return err
-	}
-	diff, skipped := atlasschema.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
-	if err := schemaremoval.RefuseBlocked(diff); err != nil {
-		return err
-	}
-	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
-	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
-		return err
-	}
-	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecided, "the database", "the desired schema")
-	undescribed, err := schemascope.UndescribedRemovals(info, requested, result, diff)
-	if err != nil {
-		return fmt.Errorf("error comparing schemas: %w", err)
-	}
-	schemascope.WarnUndescribed(cmd.ErrOrStderr(), undescribed)
-	if err := reviewRoundedValues(cmd, conn, diff); err != nil {
 		return err
 	}
 
@@ -567,4 +544,47 @@ func planDestructiveRefusal(opts *options, assessments []safety.StatementAssessm
 		return nil
 	}
 	return refuseDestructive(checkDestructiveFlag, allowDestructiveFlag, &generator.DestructiveStatementsError{Destructive: destructive})
+}
+
+func previewMigrationDiff(
+	cmd *cobra.Command,
+	opts *options,
+	conn *dbschema.DatabaseConnection,
+	states migrationstate.States,
+	requested []string,
+	projectCfg projectconfig.Config,
+	projectPolicy atlasschema.DiffPolicy,
+	runtime *engine.Runtime,
+) (*difftypes.SchemaDiff, []diffpolicy.SkippedChange, error) {
+	info := conn.Info()
+	result, dbSchema := states.Desired, states.Current
+	compareOpts, err := planCompareOptions(cmd, opts, projectCfg, projectPolicy.CompareOptions())
+	if err != nil {
+		return nil, nil, err
+	}
+	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error comparing schemas: %w", err)
+	}
+	if err := projectPolicy.ReviewOtherDialects(cmd.ErrOrStderr(), diff, info.Dialect, info.Capabilities); err != nil {
+		return nil, nil, err
+	}
+	diff, skipped := atlasschema.ApplyDiffPolicy(diff, projectPolicy, info.Dialect)
+	if err := schemaremoval.RefuseBlocked(diff); err != nil {
+		return nil, nil, err
+	}
+	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
+	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
+		return nil, nil, err
+	}
+	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecided, "the database", "the desired schema")
+	undescribed, err := schemascope.UndescribedRemovals(info, requested, result, diff)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error comparing schemas: %w", err)
+	}
+	schemascope.WarnUndescribed(cmd.ErrOrStderr(), undescribed)
+	if err := reviewRoundedValues(cmd, conn, diff); err != nil {
+		return nil, nil, err
+	}
+	return diff, skipped, nil
 }

@@ -226,6 +226,11 @@ migrations: the rows the old file wrote are already in the database, and the new
 file says what changes about them. `--force` re-applies the edited file and
 records its new checksum.
 
+On PostgreSQL and MySQL, each seed file runs on its own session. Settings
+such as `search_path` and `FOREIGN_KEY_CHECKS` stay local to that file.
+The ledger stays in the schema where Ptah read it, even when a dump changes
+the current schema. Qualify table names in a file that clears `search_path`.
+
 Ptah manages the transaction for each transactional seed file. Leave out
 statements such as `BEGIN` and `COMMIT`. On MySQL and MariaDB, schema statements
 can commit earlier rows even when the file fails. With `--idempotent`, use

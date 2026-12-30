@@ -177,7 +177,7 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return err
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeout, projectCfg)
 	if err != nil {
 		return err
 	}
@@ -669,10 +669,7 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 	for _, object := range diff.SkippedFeatures {
 		fmt.Fprintln(errOut, strings.ToUpper(object.Target)+": "+object.Note())
 	}
-	atlasschema.ReportUnmanagedOwnerPrivileges(errOut, diff.UnmanagedOwnerPrivileges)
-	atlasschema.ReportUnmanagedRoleMemberships(errOut, diff.UnmanagedRoleMemberships)
-	atlasschema.ReportUnmanagedDenies(errOut, diff.UnmanagedDenies)
-	atlasschema.ReportUnmanagedFeatures(errOut, diff.UnmanagedFeatures)
+	atlasschema.ReportUnmanaged(errOut, diff)
 	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
 	atlasschema.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(errOut, diff.KeptTablesDeclared)

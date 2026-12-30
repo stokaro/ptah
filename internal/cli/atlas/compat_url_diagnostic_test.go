@@ -419,6 +419,9 @@ func compatURLVerbsWithoutOracleRow() []string {
 		"migrate down",
 		"migrate drift",
 		"schema test",
+		// CE provides neither of these commands.
+		"schema stats inspect",
+		"schema validate",
 		"script exec",
 		"script loop",
 		"script query",

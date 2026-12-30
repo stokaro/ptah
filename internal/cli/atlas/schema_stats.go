@@ -1,8 +1,14 @@
 package atlas
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
+	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/schema"
 )
 
@@ -51,9 +57,66 @@ func newAtlasSchemaStatsCommand() *cobra.Command {
 in the OpenMetrics text format.`,
 		SilenceErrors: true,
 	}
-	inspect := schema.NewSchemaStatsCommand()
+	var selection atlasschema.InspectOptions
+	inspect := schema.NewSchemaStatsCommandWithSelection(&selection)
 	inspect.Use = "inspect"
 	inspect.Short = "Count the objects in a live schema and emit them as OpenMetrics"
+	var address string
+	var schemas []string
+	flags := inspect.Flags()
+	flags.StringVarP(&address, "url", "u", "", "Database URL to inspect")
+	flags.StringSliceVarP(&schemas, "schema", "s", nil, "Schemas to count")
+	flags.StringArrayVar(&selection.Include, "include", nil, "Resources to count")
+	flags.StringArrayVar(&selection.Exclude, "exclude", nil, "Resources to leave out")
+	flags.String("format", "", "Unsupported for OpenMetrics output")
+	inspect.MarkFlagsMutuallyExclusive("url", "db-url")
+	inspect.MarkFlagsMutuallyExclusive("schema", "schemas")
+	run := inspect.RunE
+	inspect.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := resolveStatsSelection(cmd, address, schemas, &selection); err != nil {
+			return failAtlasCommand(cmd, err)
+		}
+		return run(cmd, args)
+	}
 	group.AddCommand(inspect)
 	return group
+}
+
+func resolveStatsSelection(cmd *cobra.Command, address string, schemas []string, selection *atlasschema.InspectOptions) error {
+	flags := cmd.Flags()
+	if flags.Changed("format") {
+		return fmt.Errorf("schema stats inspect emits OpenMetrics and does not support --format. Use schema inspect for a JSON report")
+	}
+	cfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
+	if err != nil {
+		return err
+	}
+	if loaded {
+		address = dbcli.EffectiveString(cmd, "url", address, cfg.StringValue(projectconfig.StringDatabaseURL))
+		if !flags.Changed("schemas") {
+			schemas, err = effectiveAtlasSchemas(cmd, schemas, cfg)
+			if err != nil {
+				return err
+			}
+		}
+		selection.Exclude, selection.ExcludeSources = effectiveAtlasExclude(cmd, selection.Exclude, cfg)
+		selection.Include, selection.IncludeSource, err = effectiveAtlasInclude(cmd, selection.Include, cfg)
+		if err != nil {
+			return err
+		}
+	}
+	if !flags.Changed("db-url") && (address != "" || flags.Changed("url")) {
+		if err := flags.Set("db-url", address); err != nil {
+			return err
+		}
+	}
+	if len(schemas) > 0 {
+		for _, name := range schemas {
+			if strings.Contains(name, ",") {
+				return commaSchemaNameError(name)
+			}
+		}
+		return flags.Set("schemas", strings.Join(schemas, ","))
+	}
+	return nil
 }

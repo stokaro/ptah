@@ -370,3 +370,24 @@ func executeAtlasHelp(t *testing.T, root *cobra.Command, path ...string) string 
 	c.Assert(err, qt.IsNil)
 	return stdout.String()
 }
+
+func TestStrictCEHiddenFlags(t *testing.T) {
+	c := qt.New(t)
+	root := atlas.NewCompatCommandWithPolicy("atlas", atlascompatpolicy.StrictCE())
+	for command, flags := range map[string][]string{
+		"migrate hash":   {"force"},
+		"migrate apply":  {"context", "log"},
+		"migrate lint":   {"log"},
+		"migrate status": {"log"},
+		"schema apply":   {"log"},
+		"schema inspect": {"log"},
+	} {
+		cmd, _, err := root.Find(strings.Fields(command))
+		c.Assert(err, qt.IsNil)
+		for _, name := range flags {
+			flag := cmd.Flags().Lookup(name)
+			c.Assert(flag, qt.IsNotNil, qt.Commentf("%s --%s", command, name))
+			c.Assert(flag.Hidden, qt.IsTrue, qt.Commentf("%s --%s", command, name))
+		}
+	}
+}

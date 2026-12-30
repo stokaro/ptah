@@ -96,9 +96,7 @@ type atlasSchemaPlanLintOptions struct {
 // says exactly that on stderr, on every run, precisely because it cannot be
 // inferred from an exit code of 0 — see [writeAtlasSchemaPlanLintCoverage].
 //
-// --format is refused rather than implemented. Rendering the analysis through a
-// caller's template is a second output contract, and the one this verb has is
-// the report on stdout; the refusal is shared with the sibling plan verbs.
+// --format adds the findings to the verified plan under .Lint.
 func newAtlasSchemaPlanLintCommand() *cobra.Command {
 	opts := atlasSchemaPlanLintOptions{}
 	cmd := &cobra.Command{
@@ -133,7 +131,8 @@ error-severity finding is reported. Because the rules are Ptah's own and name
 fewer hazards than exist, a clean report is a statement about the rules and not
 a guarantee about the plan; every run says so on stderr.
 
---repo, --format, --lock-timeout, --schema, --include and --exclude are
+--format renders the verified plan with its analysis under .Lint.
+--repo, --lock-timeout, --schema, --include and --exclude are
 declared for CLI-surface parity and refused; --auto-approve is accepted and
 does nothing, since a local plan file is approved by operator review.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -164,7 +163,7 @@ func runAtlasSchemaPlanLint(cmd *cobra.Command, opts atlasSchemaPlanLintOptions)
 	if err := dbcli.TrustReplaySQLDeclared(cmd); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	transition, _, err := resolveAtlasSchemaPlanTransitionConfig(
+	transition, policy, err := resolveAtlasSchemaPlanTransitionConfig(
 		cmd, atlasSchemaPlanLintVerb, opts.atlasSchemaPlanTransitionFlags)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -175,7 +174,7 @@ func runAtlasSchemaPlanLint(cmd *cobra.Command, opts atlasSchemaPlanLintOptions)
 	}
 
 	verified, err := verifyAtlasSchemaPlanFile(
-		cmd, atlasSchemaPlanLintVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, devServerDisposable)
+		cmd, atlasSchemaPlanLintVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, devServerDisposable, policy)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -183,7 +182,19 @@ func runAtlasSchemaPlanLint(cmd *cobra.Command, opts atlasSchemaPlanLintOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := atlaslint.WriteSchemaPlanLintText(cmd.OutOrStdout(), atlaslint.SchemaPlanLintOptions{
+	if opts.format != "" {
+		report, err := atlaslint.NewMigrateLint(atlaslint.MigrateLintOptions{Driver: verified.dialect, Analysis: &analysis})
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		plan := verified.plan
+		plan.Dialect = verified.dialect
+		rendered, err := renderAtlasPlanReport(opts.format, plan, report)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		fmt.Fprint(cmd.OutOrStdout(), rendered)
+	} else if err := atlaslint.WriteSchemaPlanLintText(cmd.OutOrStdout(), atlaslint.SchemaPlanLintOptions{
 		Analysis: &analysis,
 	}); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -240,6 +251,9 @@ func validateAtlasSchemaPlanLintOptions(cmd *cobra.Command, opts atlasSchemaPlan
 		return err
 	}
 	if err := requireAtlasSchemaPlanFile(atlasSchemaPlanLintVerb, opts.file); err != nil {
+		return err
+	}
+	if err := validatePlanTemplate(cmd, opts.format); err != nil {
 		return err
 	}
 	return rejectAtlasSchemaPlanFileExclude(cmd, atlasSchemaPlanLintVerb)

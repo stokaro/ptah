@@ -140,6 +140,7 @@ func (m *Migrator) removeRepeatableRecordLocked(
 	if err := m.deleteRepeatableRow(ctx, opts.Identity); err != nil {
 		return nil, fmt.Errorf("failed to delete the row of repeatable migration %s: %w", opts.Identity, err)
 	}
+	m.logMetadataChange(ctx, "repair", migrationLogSubject{repeatable: opts.Identity}, MigrationLogRemoved)
 	m.logger.Info("Removed a repeatable migration record", "identity", opts.Identity, "table", m.repeatableTable(),
 		"state", record.State)
 	return &record, nil
