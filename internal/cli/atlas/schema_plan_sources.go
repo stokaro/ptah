@@ -73,7 +73,7 @@ func (s atlasPlanSource) verify(ctx context.Context, conn *dbschema.DatabaseConn
 	return nil
 }
 
-func (t atlasSchemaPlanTransitionFlags) open(ctx context.Context, runtime atlasschema.PlanRuntime, vars []string, roots []string) (*dbschema.DatabaseConnection, *atlasschema.PlanBase, error) {
+func (t atlasSchemaPlanTransitionFlags) open(ctx context.Context, runtime atlasschema.PlanRuntime, vars, roots []string) (*dbschema.DatabaseConnection, *atlasschema.PlanBase, error) {
 	set, err := newPlanSource(ctx, "--from", t.fromURLs, t.env)
 	if err != nil {
 		return nil, nil, err

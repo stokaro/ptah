@@ -333,6 +333,7 @@ Go roots as on `schema render`. The command combines the project policy
 with `.ptah-lint.yaml` in the working directory. Use `--lint-config` for
 a different file. It checks names, applies statement rules to rendered SQL,
 and runs object rules against the desired catalog. Error findings exit 1.
+The project setting `schemas` limits the check. Pass `--schemas` to override it.
 
 Outside strict mode, `ptah-compat schema lint --env ci` reads the environment's
 schema sources, dev dialect and lint policy. Use `--url` for the source,

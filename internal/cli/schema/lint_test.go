@@ -29,3 +29,18 @@ rules:
 	c.Assert(out, qt.Contains, `table name "users"`)
 	c.Assert(out, qt.Contains, "a new table")
 }
+
+func TestSchemaLintHonorsProjectSchemas(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	writeSchemaSQLFile(c, ".", "schema.sql", "CREATE TABLE app.t_users (id int); CREATE TABLE other.users (id int);")
+	writeSchemaSQLFile(c, ".", ".ptah-lint.yaml", "naming:\n  severity: error\n  table:\n    match: '^t_'\n")
+	writeSchemaSQLFile(c, ".", "ptah.yaml", "schemas: [app]\n")
+	args := []string{"lint", "--dialect", "postgres", "--schema-file", "schema.sql", "--config", "ptah.yaml"}
+	out, err := runSchema("", args...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "0 findings")
+	out, err = runSchema("", append(args, "--schemas", "other")...)
+	c.Assert(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, `table name "users"`)
+}

@@ -40,11 +40,12 @@ func NewSchemaLintCommand() *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringArrayVar(&opts.files, "schema-file", nil, "SQL, YAML, HCL, DBML or OCI schema source (repeatable)")
 	flags.StringArrayVar(&opts.rootDirs, "root-dir", nil, "Root directory for Go entities (repeatable)")
-	flags.StringSliceVar(&opts.schemas, "schema", nil, "Limit lint to these schemas (repeatable)")
+	flags.StringSliceVar(&opts.schemas, dbcli.SchemasFlagName, nil, "Limit lint to these schemas (repeatable)")
+	dbcli.RefuseEmptySchemasEnv(flags, dbcli.SchemasFlagName, "check every declared schema")
 	flags.StringVar(&opts.dialect, "dialect", "", "Target dialect (required)")
 	flags.StringVar(&opts.policy, "lint-config", "", "Lint policy file (default .ptah-lint.yaml in the working directory)")
 	flags.StringVar(&opts.command, "schema-cmd", "", "Command that writes a desired schema to standard output")
-	flags.StringVar(&opts.format, "schema-format", "", "Format of the schema command output")
+	flags.StringVar(&opts.format, "schema-format", "sql", "Format of the schema command output")
 	serverversion.Register(flags, &opts.version)
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConfigFlag(flags, &opts.config)
@@ -68,7 +69,7 @@ func runSchemaLint(cmd *cobra.Command, opts schemaLintOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	env, err := dbcli.SchemaSourceProjectEnv(cmd, project)
+	schemas, err := dbcli.EffectiveSchemas(cmd, dbcli.JoinSchemas(opts.schemas), project.SchemasValue())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -79,18 +80,18 @@ func runSchemaLint(cmd *cobra.Command, opts schemaLintOptions) error {
 	if len(opts.files) == 0 && len(opts.rootDirs) == 0 && len(commands) == 0 {
 		return cmdutil.Fail(cmd, errors.New("schema lint needs a desired schema source"))
 	}
-	vars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	db, err := schemaload.LoadContext(ctx, schemaload.Options{
-		RootDirs: opts.rootDirs, Owners: runtime, SchemaFiles: opts.files, Commands: commands, SQLTypeNames: sqlschema.EngineTypeNames,
-		ProjectEnv: env, EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd), Dialect: opts.dialect, PlainHTTP: opts.plainHTTP, Vars: vars,
+	options, err := dbcli.SchemaSourceOptions(cmd, project, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, Owners: runtime, SchemaFiles: opts.files, Commands: commands, PlainHTTP: opts.plainHTTP,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	db, err = schemascope.FilterGenerated(ctx, runtime.Selections(), db, opts.schemas)
+	options.Dialect, options.SQLTypeNames = opts.dialect, sqlschema.EngineTypeNames
+	db, err := schemaload.LoadContext(ctx, options)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	db, err = schemascope.FilterGenerated(ctx, runtime.Selections(), db, schemas)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

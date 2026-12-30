@@ -148,10 +148,13 @@ func checkFunctions() map[string]function.Function {
 	now := time.Now().UTC().Format(time.RFC3339)
 	return map[string]function.Function{
 		"timestamp": function.New(&function.Spec{Type: function.StaticReturnType(cty.String), Impl: func([]cty.Value, cty.Type) (cty.Value, error) { return cty.StringVal(now), nil }}),
-		"regexmatch": function.New(&function.Spec{Params: []function.Parameter{{Name: "pattern", Type: cty.String}, {Name: "value", Type: cty.String}}, Type: function.StaticReturnType(cty.Bool), Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
-			hit, err := regexp.MatchString(args[0].AsString(), args[1].AsString())
-			return cty.BoolVal(hit), err
-		}}),
+		"regexmatch": function.New(&function.Spec{
+			Params: []function.Parameter{{Name: "pattern", Type: cty.String}, {Name: "value", Type: cty.String}},
+			Type:   function.StaticReturnType(cty.Bool),
+			Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
+				hit, err := regexp.MatchString(args[0].AsString(), args[1].AsString())
+				return cty.BoolVal(hit), err
+			}}),
 		"anytrue": function.New(&function.Spec{Params: []function.Parameter{{Name: "values", Type: cty.DynamicPseudoType}}, Type: function.StaticReturnType(cty.Bool), Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
 			if !args[0].CanIterateElements() {
 				return cty.NilVal, fmt.Errorf("expected a collection of booleans")

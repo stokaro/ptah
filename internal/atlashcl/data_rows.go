@@ -44,20 +44,27 @@ func (p *parser) readDataValues(block *hclsyntax.Block, d *schemamodel.ManagedDa
 	return p.readDataMode(block, d)
 }
 
+func (p *parser) dataMode(block *hclsyntax.Block, attr *hclsyntax.Attribute) (string, error) {
+	if ref, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr); ok && len(ref.Traversal) == 1 {
+		return ref.Traversal.RootName(), nil
+	}
+	mode, err := p.stringAttr(block, "mode", "data")
+	if err != nil {
+		return "", err
+	}
+	if mode == "" {
+		return "", p.blockError(block, "empty data mode")
+	}
+	return mode, nil
+}
+
 func (p *parser) readDataMode(block *hclsyntax.Block, d *schemamodel.ManagedData) error {
 	if attr := block.Body.Attributes["mode"]; attr != nil {
-		if ref, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr); ok && len(ref.Traversal) == 1 {
-			d.Mode = ref.Traversal.RootName()
-		} else {
-			mode, err := p.stringAttr(block, "mode", "data")
-			if err != nil {
-				return err
-			}
-			if mode == "" {
-				return p.blockError(block, "empty data mode")
-			}
-			d.Mode = mode
+		mode, err := p.dataMode(block, attr)
+		if err != nil {
+			return err
 		}
+		d.Mode = mode
 	}
 	if attr := block.Body.Attributes["max_rows"]; attr != nil {
 		v, diags := attr.Expr.Value(p.ctx)
