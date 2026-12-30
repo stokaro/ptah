@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/lintext"
 	"ptah.run/engine"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/lintcatalog"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerhost"
@@ -235,12 +236,11 @@ func TestMigrationsLintReportsAProviderThatDoesNotStart(t *testing.T) {
 		[]string{"migrations", "lint", "--provider-config", f.manifest, "--migrations-dir", c.TempDir(), "--format", "json"})
 
 	c.Assert(code, qt.Equals, 2)
-	c.Assert(out, qt.Equals, "")
-	var report struct {
-		Error string `json:"error"`
-	}
-	c.Assert(json.Unmarshal([]byte(diagnostics), &report), qt.IsNil, qt.Commentf("%s", diagnostics))
-	c.Assert(report.Error, qt.Contains, "checksum")
+	var report errorkind.Failure
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("%s", diagnostics))
+	c.Assert(report.Command, qt.Equals, "migrations lint")
+	c.Assert(report.Error.Message, qt.Contains, "checksum")
+	c.Assert(diagnostics, qt.Contains, report.Error.Message)
 	_, err = os.Stat(f.pidPath)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }
