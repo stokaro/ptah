@@ -63,7 +63,9 @@ that happened after is `catchup`'s work.
 
 Run `catchup` until it reports nothing left. A cutover is refused while the
 backfill is unfinished or the change log has a backlog, which is what stops a
-half-built corpus from becoming the one your users search.
+half-built corpus from becoming the one your users search. For an outbox,
+pause writes to watched columns from the final catch-up through approval and
+[cutover](../../guides/migrate-a-live-table/#cut-over).
 
 How changes are captured, and what each mode can promise, is
 [Consistency](../consistency/).
