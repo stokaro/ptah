@@ -3,16 +3,12 @@
 package migrationreplay_test
 
 import (
-	"context"
 	"database/sql"
-	"fmt"
-	"net/url"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/jackc/pgx/v5"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
 	"ptah.run/dbschema"
@@ -30,7 +26,7 @@ import (
 // both make the cleanup outlast any fixed budget of that size.
 func TestWithReplayedSnapshot_PostgresCleanupOutlivesTheGraceLive(t *testing.T) {
 	c := qt.New(t)
-	realmURL := newPostgresReplayRealmDatabase(c)
+	realmURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	realm, err := dbschema.ConnectToDatabase(c.Context(), realmURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(realm)
@@ -70,32 +66,4 @@ func TestWithReplayedSnapshot_PostgresCleanupOutlivesTheGraceLive(t *testing.T) 
 	).Scan(&tableCount)
 	c.Assert(err, qt.IsNil)
 	c.Assert(tableCount, qt.Equals, 0)
-}
-
-// newPostgresReplayRealmDatabase creates a database of its own for one test
-// and returns its URL, so the realm cleanup a replay runs empties nothing a
-// neighboring test put on the shared server.
-func newPostgresReplayRealmDatabase(c *qt.C) string {
-	c.Helper()
-	adminURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	parsed, err := url.Parse(adminURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Scheme = "postgres"
-	admin, err := sql.Open("pgx", parsed.String())
-	c.Assert(err, qt.IsNil)
-	name := fmt.Sprintf("ptah_replay_cleanup_%d", time.Now().UnixNano())
-	nameIdent := pgx.Identifier{name}.Sanitize()
-	_, err = admin.ExecContext(c.Context(), "CREATE DATABASE "+nameIdent)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, dropErr := admin.ExecContext(
-			context.Background(),
-			"DROP DATABASE IF EXISTS "+nameIdent+" WITH (FORCE)",
-		)
-		c.Check(dropErr, qt.IsNil)
-		c.Check(admin.Close(), qt.IsNil)
-	})
-	parsed.Path = "/" + name
-	parsed.RawPath = ""
-	return parsed.String()
 }

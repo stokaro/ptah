@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -22,6 +21,7 @@ import (
 	"ptah.run/internal/clirun"
 	pglock "ptah.run/internal/dblockext/postgres"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/locktest"
 )
 
 // `ptah-compat schema apply` holds its lock on a session of its own while it
@@ -34,8 +34,8 @@ func TestCompatSchemaApplyStopsWhenItsLockSessionEndsE2E(t *testing.T) {
 	c := qt.New(t)
 	work := c.TempDir()
 	schemaPath := writeProbeSchema(c, work)
-	dbURL := emptyPostgresDatabase(c, "ptah_lost_apply_lock")
-	devURL := emptyPostgresDatabase(c, "ptah_lost_apply_lock_dev")
+	dbURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
+	devURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	binary := clirun.Build(c, clirun.Compat)
@@ -51,9 +51,9 @@ func TestCompatSchemaApplyStopsWhenItsLockSessionEndsE2E(t *testing.T) {
 	c.Assert(waitForText(&stdout, "Type 'YES' to confirm", time.Minute), qt.IsTrue,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout.String(), stderr.String()))
 	key := strconv.FormatInt(pglock.Key(atlasschema.ApplyLockName), 10)
-	execOnServer(c, ctx, dbURL, "SELECT pg_terminate_backend(pid) FROM pg_locks "+
+	locktest.Exec(c, ctx, dbURL, "SELECT pg_terminate_backend(pid) FROM pg_locks "+
 		"WHERE locktype = 'advisory' AND granted AND objid::bigint = "+key)
-	execOnServer(c, ctx, dbURL, "SELECT pg_try_advisory_lock("+key+")")
+	locktest.Exec(c, ctx, dbURL, "SELECT pg_try_advisory_lock("+key+")")
 	// The lock's session is pinged every second; give the command time to
 	// hear that it is gone before it is told to go on.
 	time.Sleep(3 * time.Second)
@@ -68,27 +68,7 @@ func TestCompatSchemaApplyStopsWhenItsLockSessionEndsE2E(t *testing.T) {
 	c.Assert(stderr.String(), qt.Contains, `schema apply lock: advisory lock "ptah_schema_apply" on postgres was lost `+
 		`while it was held`)
 	c.Assert(stdout.String(), qt.Not(qt.Contains), "Schema apply completed successfully.")
-	c.Assert(tableNames(c, c.Context(), dbURL), qt.HasLen, 0)
-}
-
-// emptyPostgresDatabase creates a database of its own on the live PostgreSQL
-// server and returns its URL. `schema apply` is declarative, so pointed at a
-// database somebody else is using it plans a DROP for every table the schema
-// does not declare.
-func emptyPostgresDatabase(c *qt.C, name string) string {
-	c.Helper()
-	serverURL := dbtarget.DriverDSN(c, dbtarget.PostgreSQL)
-	execOnServer(c, c.Context(), serverURL, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	execOnServer(c, c.Context(), serverURL, "CREATE DATABASE "+name)
-	c.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		execOnServer(c, ctx, serverURL, "DROP DATABASE IF EXISTS "+name+" WITH (FORCE)")
-	})
-	parsed, err := url.Parse(serverURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
+	c.Assert(locktest.Tables(c, c.Context(), dbURL), qt.HasLen, 0)
 }
 
 // syncBuffer is a buffer a running command writes to while the test reads it.

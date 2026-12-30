@@ -149,7 +149,7 @@ func TestCompatSchemaDiffRefusesDeclaredSystemSchemaBeforePlanningPostgres(t *te
 func TestCompatSchemaDiffRefusesUnsafeIntrospectedSystemSchemasPostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
-	targetURL := createDisposableDatabase(c, dbURL, "ptah_system_diff_"+uniqueScopeSuffix())
+	targetURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_diff_"+uniqueScopeSuffix())
 
 	for _, schema := range []string{"pg_catalog", "information_schema"} {
 		t.Run(schema, func(t *testing.T) {
@@ -179,8 +179,8 @@ func TestCompatSchemaDiffMigrationReplayRefusesAuthoredSystemSchemaPostgres(t *t
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	currentURL := createDisposableDatabase(c, dbURL, "ptah_system_replay_current_"+suffix)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_system_replay_dev_"+suffix)
+	currentURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_replay_current_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_system_replay_dev_"+suffix)
 	migrationsDir := t.TempDir()
 	c.Assert(os.WriteFile(
 		filepath.Join(migrationsDir, "20260813000000_system.sql"),

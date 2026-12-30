@@ -17,6 +17,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/pgobjects"
@@ -44,7 +45,7 @@ CREATE EVENT TRIGGER audit ON ddl_command_start WHEN TAG IN ('CREATE TABLE') EXE
 func TestPostgresDatabaseObjectsLive(t *testing.T) {
 	c := qt.New(t)
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	_, err = conn.ExecContext(ctx, pgObjectDDL)
@@ -58,7 +59,7 @@ func TestPostgresObjectReplayLive(t *testing.T) {
 	c := qt.New(t)
 
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	restore := replaytrust.Record(conn.Info().URL)
@@ -112,8 +113,8 @@ func checkPostgresDatabaseObjects(c *qt.C, db *catalog.Database) {
 func TestPostgresObjectRehearsalLive(t *testing.T) {
 	c := qt.New(t)
 	ctx := c.Context()
-	targetURL := newPostgresReplayRealmDatabase(c)
-	devURL := newPostgresReplayRealmDatabase(c)
+	targetURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
+	devURL := dbtarget.ScratchDSN(c, dbtarget.PostgreSQL)
 	target, err := dbschema.ConnectToDatabase(ctx, targetURL)
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(target)
@@ -140,7 +141,7 @@ func TestPostgresObjectRehearsalLive(t *testing.T) {
 func TestPostgresTableSettingsLive(t *testing.T) {
 	c := qt.New(t)
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	runtime, err := builtin.New()
@@ -181,7 +182,7 @@ func TestPostgresTableSettingsLive(t *testing.T) {
 func TestPostgresCastsStayInScopeLive(t *testing.T) {
 	c := qt.New(t)
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, newPostgresReplayRealmDatabase(c))
+	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(conn)
 	_, err = conn.ExecContext(ctx, `

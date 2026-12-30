@@ -20,7 +20,7 @@ import (
 
 func openShadowTestPostgres(c *qt.C) (string, *dbschema.DatabaseConnection) {
 	c.Helper()
-	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
+	dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
 	conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
 	c.Assert(err, qt.IsNil)
 	c.Assert(platform.NormalizeDialect(conn.Info().Dialect), qt.Equals, platform.Postgres)

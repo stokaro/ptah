@@ -3,11 +3,8 @@
 package migrator_test
 
 import (
-	"context"
-	"fmt"
 	"testing"
 	"testing/fstest"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -33,24 +30,9 @@ const perChunkIndex = "CREATE INDEX pc_events_kind_idx ON pc_events (kind) WITH 
 // own, before the migrator's opens, because that connection reads
 // pg_extension once, when it opens, to decide whether the server has
 // hypertables.
-func perChunkConnection(c *qt.C, adminURL, setup string) *dbschema.DatabaseConnection {
+func perChunkConnection(c *qt.C, engine dbtarget.Engine, setup string) *dbschema.DatabaseConnection {
 	c.Helper()
-	admin, err := dbschema.ConnectToDatabase(c.Context(), adminURL)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(admin)
-
-	database := fmt.Sprintf("ptah_pc_%d", time.Now().UnixNano())
-	_, err = admin.ExecContext(c.Context(), `CREATE DATABASE "`+database+`"`)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		cleanup, cleanupErr := dbschema.ConnectToDatabase(context.Background(), adminURL)
-		c.Check(cleanupErr, qt.IsNil)
-		defer dbschema.CloseAndWarn(cleanup)
-		_, dropErr := cleanup.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+database+`" WITH (FORCE)`)
-		c.Check(dropErr, qt.IsNil)
-	})
-
-	databaseURL := preflightDatabaseURL(c, adminURL, database)
+	databaseURL := dbtarget.Scratch(c, engine)
 	seed, err := dbschema.ConnectToDatabase(c.Context(), databaseURL)
 	c.Assert(err, qt.IsNil)
 	_, err = seed.ExecContext(c.Context(), setup)
@@ -76,7 +58,7 @@ func migrateUpOnce(c *qt.C, conn *dbschema.DatabaseConnection, up string) error 
 
 func TestTransactionPreflight_RefusesAPerChunkBuildBeforeReachingTimescaleDB(t *testing.T) {
 	c := qt.New(t)
-	conn := perChunkConnection(c, dbtarget.URL(c, dbtarget.TimescaleDB), createTimescale)
+	conn := perChunkConnection(c, dbtarget.TimescaleDB, createTimescale)
 
 	err := migrateUpOnce(c, conn, perChunkEvents+perChunkIndex)
 
@@ -95,7 +77,7 @@ func TestTransactionPreflight_RefusesAPerChunkBuildBeforeReachingTimescaleDB(t *
 // explicit transaction are refused by TimescaleDB itself.
 func TestTransactionPreflight_TimescaleDBRefusesAPerChunkBuildInATransaction(t *testing.T) {
 	c := qt.New(t)
-	conn := perChunkConnection(c, dbtarget.URL(c, dbtarget.TimescaleDB), createTimescale)
+	conn := perChunkConnection(c, dbtarget.TimescaleDB, createTimescale)
 
 	_, err := conn.ExecContext(c.Context(), "BEGIN; "+perChunkEvents+perChunkIndex+" COMMIT;")
 
@@ -107,7 +89,7 @@ func TestTransactionPreflight_TimescaleDBRefusesAPerChunkBuildInATransaction(t *
 // the transaction, and the server builds the index.
 func TestTransactionPreflight_AppliesAPerChunkBuildMarkedNoTransaction(t *testing.T) {
 	c := qt.New(t)
-	conn := perChunkConnection(c, dbtarget.URL(c, dbtarget.TimescaleDB), createTimescale)
+	conn := perChunkConnection(c, dbtarget.TimescaleDB, createTimescale)
 
 	err := migrateUpOnce(c, conn, "-- +ptah no_transaction\n"+perChunkEvents+perChunkIndex)
 
@@ -126,7 +108,7 @@ func TestTransactionPreflight_AppliesAPerChunkBuildMarkedNoTransaction(t *testin
 // silent and the server's own answer is what the operator reads.
 func TestTransactionPreflight_LeavesThePerChunkParameterToAServerWithoutTimescaleDB(t *testing.T) {
 	c := qt.New(t)
-	conn := perChunkConnection(c, dbtarget.URL(c, dbtarget.PostgreSQL), "SELECT 1")
+	conn := perChunkConnection(c, dbtarget.PostgreSQL, "SELECT 1")
 
 	err := migrateUpOnce(c, conn,
 		"CREATE TABLE pc_plain (kind text);\n"+

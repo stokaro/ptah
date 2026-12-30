@@ -1295,7 +1295,7 @@ func TestStrictCompatSchemaInspectAndCleanRefusePostgresWriterOnlyObjects(t *tes
 
 func TestStrictCompatSchemaInspectOmitsPostgresSystemBaselines(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_baseline_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1331,7 +1331,7 @@ func TestStrictCompatSchemaInspectOmitsPostgresSystemBaselines(t *testing.T) {
 // default compatibility surface, which keeps the publication.
 func TestStrictCompatSchemaInspectOmitsPublications(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_publication_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1356,7 +1356,7 @@ func TestStrictCompatSchemaInspectOmitsPublications(t *testing.T) {
 
 func TestStrictCompatSchemaCleanRevalidatesConfirmedSnapshotUnderRelationLock(t *testing.T) {
 	c := qt.New(t)
-	dbURL := createDisposableDatabase(
+	dbURL := dbtarget.NamedPostgres(
 		c,
 		dbtarget.URL(t, dbtarget.PostgreSQL),
 		fmt.Sprintf("ptah_strict_clean_snapshot_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000),
@@ -1422,7 +1422,7 @@ func TestStrictCompatSchemaApplyAndDiffRefusePostgresWriterOnlyObjects(t *testin
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	prefix := fmt.Sprintf("ptah_strict_sources_%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	dbURL = createDisposableDatabase(c, dbURL, prefix+"_target")
+	dbURL = dbtarget.NamedPostgres(c, dbURL, prefix+"_target")
 	procedureSchema := prefix + "_procedure"
 	emptySchema := prefix + "_empty"
 
@@ -1963,8 +1963,8 @@ func TestStrictCompatSchemaDiffPlansNoInspectedPublication(t *testing.T) {
 	c := qt.New(t)
 	server := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
-	fromURL := createDisposableDatabase(c, server, "ptah_strict_pubdiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, server, "ptah_strict_pubdiff_to_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, server, "ptah_strict_pubdiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, server, "ptah_strict_pubdiff_to_"+suffix)
 	seedDatabase(c, fromURL, "CREATE TABLE orders (id integer PRIMARY KEY)")
 	seedDatabase(c, toURL, "CREATE TABLE orders (id integer PRIMARY KEY)", "CREATE PUBLICATION feed FOR TABLE orders")
 	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")

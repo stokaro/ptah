@@ -109,7 +109,7 @@ func TestPostgreSQLReader_ReadSchema_Integration(t *testing.T) {
 }
 
 func TestPostgreSQLWriter_Integration(t *testing.T) {
-	dsn := skipIfNoPostgreSQL(t)
+	dsn := dbtarget.ScratchDSN(qt.New(t), dbtarget.PostgreSQL)
 	c := qt.New(t)
 
 	db, err := sql.Open("pgx", dsn)

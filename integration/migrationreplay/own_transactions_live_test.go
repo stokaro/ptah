@@ -11,6 +11,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/migration/migrationfile"
@@ -45,7 +46,7 @@ func notInTransaction(c *qt.C, conn *dbschema.DatabaseConnection) bool {
 
 func replayRealm(c *qt.C, snapshot fstest.MapFS, consume func(*dbschema.DatabaseConnection, devclean.Baseline) error) (*dbschema.DatabaseConnection, error) {
 	c.Helper()
-	realm, err := dbschema.ConnectToDatabase(c.Context(), newPostgresReplayRealmDatabase(c))
+	realm, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(realm) })
 	if consume == nil {
@@ -177,7 +178,7 @@ INSERT INTO charge_credit_purchases VALUES (1, NULL, '["a"]');`)},
 		"20260101000000_prelude.sql":               {Data: []byte(openMeterPrelude)},
 		"20260921133354_credit_filter_cutover.sql": {Data: readOpenMeterFile(c, "credit_filter_cutover.up.sql")},
 	}
-	realm, err := dbschema.ConnectToDatabase(c.Context(), newPostgresReplayRealmDatabase(c))
+	realm, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.ScratchDSN(c, dbtarget.PostgreSQL))
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(realm)
 	noop := func(*dbschema.DatabaseConnection, devclean.Baseline) error { return nil }

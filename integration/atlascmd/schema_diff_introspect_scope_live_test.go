@@ -28,28 +28,6 @@ func uniqueScopeSuffix() string {
 	return fmt.Sprintf("%d_%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
 }
 
-// createDisposableDatabase creates a database on the server behind dbURL,
-// registers its removal, and returns a URL pointing at it. `schema diff`
-// introspects whole databases, so the fixtures below need databases of their
-// own rather than schemas inside the shared test database.
-func createDisposableDatabase(c *qt.C, dbURL, name string) string {
-	c.Helper()
-
-	admin, err := dbschema.ConnectToDatabase(context.Background(), dbURL)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
-		dbschema.CloseAndWarn(admin)
-	})
-	_, err = admin.ExecContext(context.Background(), `CREATE DATABASE "`+name+`"`)
-	c.Assert(err, qt.IsNil)
-
-	parsed, err := url.Parse(dbURL)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
-}
-
 // seedDatabase runs setup DDL against one disposable database.
 func seedDatabase(c *qt.C, dbURL string, statements ...string) {
 	c.Helper()
@@ -158,7 +136,7 @@ func TestSchemaDiffIntrospectsRequestedSchemaLivePostgres(t *testing.T) {
 	suffix := uniqueScopeSuffix()
 	scoped := "ptah_diff_scope_" + suffix
 	defaultTable := "ptah_diff_default_" + suffix
-	targetURL := createDisposableDatabase(c, dbURL, "ptah_diff_from_"+suffix)
+	targetURL := dbtarget.NamedPostgres(c, dbURL, "ptah_diff_from_"+suffix)
 	seedDatabase(c, targetURL,
 		"CREATE SCHEMA "+scoped,
 		"CREATE TABLE "+scoped+".users (id SERIAL PRIMARY KEY, email TEXT)",
@@ -166,7 +144,7 @@ func TestSchemaDiffIntrospectsRequestedSchemaLivePostgres(t *testing.T) {
 	)
 	// A dev database of its own: the --from database holds tables, and a dev
 	// database that holds tables is refused as not clean (stokaro/ptah#3797).
-	devURL := createDisposableDatabase(c, dbURL, "ptah_diff_dev_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_diff_dev_"+suffix)
 	desiredPath := filepath.Join(t.TempDir(), "schema.sql")
 	desired := "CREATE TABLE " + scoped + ".users (id SERIAL PRIMARY KEY, email TEXT, extra TEXT);\n" +
 		"CREATE TABLE " + defaultTable + " (id SERIAL PRIMARY KEY, email TEXT, extra TEXT);\n"
@@ -241,8 +219,8 @@ func TestSchemaDiffDatabaseToDatabaseIntrospectsRequestedSchemaLivePostgres(t *t
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
 	scoped := "ptah_dbdiff_scope_" + suffix
-	fromURL := createDisposableDatabase(c, dbURL, "ptah_dbdiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, dbURL, "ptah_dbdiff_to_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, dbURL, "ptah_dbdiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, dbURL, "ptah_dbdiff_to_"+suffix)
 	seedDatabase(c, fromURL,
 		"CREATE SCHEMA "+scoped,
 		"CREATE TABLE "+scoped+".users (id SERIAL PRIMARY KEY, email TEXT)",
@@ -275,8 +253,8 @@ func TestSchemaDiffIncludeMatchesLiveExtensionOutsideTheDefaultSchemaPostgres(t 
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	fromURL := createDisposableDatabase(c, dbURL, "ptah_extdiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, dbURL, "ptah_extdiff_to_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extdiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extdiff_to_"+suffix)
 	for _, targetURL := range []string{fromURL, toURL} {
 		seedDatabase(c, targetURL,
 			"CREATE SCHEMA extensions",
@@ -303,9 +281,9 @@ func TestSchemaDiffIncludeMatchesQualifiedLiveFunctionPostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	fromURL := createDisposableDatabase(c, dbURL, "ptah_fndiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, dbURL, "ptah_fndiff_to_"+suffix)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_fndiff_dev_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, dbURL, "ptah_fndiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, dbURL, "ptah_fndiff_to_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_fndiff_dev_"+suffix)
 	functionDDL := "CREATE SCHEMA extra;\n" +
 		"CREATE FUNCTION extra.fn() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;\n"
 	for _, targetURL := range []string{fromURL, toURL} {
@@ -343,8 +321,8 @@ func TestSchemaDiffIncludeThenExcludeQualifiedLiveEnumPostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	fromURL := createDisposableDatabase(c, dbURL, "ptah_enumdiff_from_"+suffix)
-	toURL := createDisposableDatabase(c, dbURL, "ptah_enumdiff_to_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, dbURL, "ptah_enumdiff_from_"+suffix)
+	toURL := dbtarget.NamedPostgres(c, dbURL, "ptah_enumdiff_to_"+suffix)
 	for _, targetURL := range []string{fromURL, toURL} {
 		seedDatabase(c, targetURL,
 			"CREATE SCHEMA app",
@@ -377,9 +355,9 @@ func TestSchemaDiffIncludePlansLiveExtensionPlacementPostgres(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	emptyURL := createDisposableDatabase(c, dbURL, "ptah_extplace_empty_"+suffix)
-	defaultURL := createDisposableDatabase(c, dbURL, "ptah_extplace_default_"+suffix)
-	scopedURL := createDisposableDatabase(c, dbURL, "ptah_extplace_scoped_"+suffix)
+	emptyURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extplace_empty_"+suffix)
+	defaultURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extplace_default_"+suffix)
+	scopedURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extplace_scoped_"+suffix)
 	seedDatabase(c, defaultURL, "CREATE EXTENSION pgcrypto")
 	seedDatabase(c, scopedURL,
 		"CREATE SCHEMA extensions",
@@ -429,8 +407,8 @@ func TestSchemaDiffLocalToPostgresIgnoresPreinstalledExtensions(t *testing.T) {
 	c := qt.New(t)
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
-	currentURL := createDisposableDatabase(c, dbURL, "ptah_extignore_current_"+suffix)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_extignore_dev_"+suffix)
+	currentURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extignore_current_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_extignore_dev_"+suffix)
 	seedDatabase(c, currentURL, "CREATE TABLE users (id INTEGER)")
 
 	currentPath := filepath.Join(t.TempDir(), "current.sql")
@@ -459,8 +437,8 @@ func TestSchemaDiffMigrationDirReplayIntrospectsRequestedSchemaLivePostgres(t *t
 	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	suffix := uniqueScopeSuffix()
 	scoped := "ptah_replay_scope_" + suffix
-	fromURL := createDisposableDatabase(c, dbURL, "ptah_replay_from_"+suffix)
-	devURL := createDisposableDatabase(c, dbURL, "ptah_replay_dev_"+suffix)
+	fromURL := dbtarget.NamedPostgres(c, dbURL, "ptah_replay_from_"+suffix)
+	devURL := dbtarget.NamedPostgres(c, dbURL, "ptah_replay_dev_"+suffix)
 	seedDatabase(c, fromURL,
 		"CREATE SCHEMA "+scoped,
 		"CREATE TABLE "+scoped+".users (id SERIAL PRIMARY KEY, email TEXT)",

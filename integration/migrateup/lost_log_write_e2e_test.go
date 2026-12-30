@@ -18,7 +18,6 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 
 	"ptah.run/dbschema"
-	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/migrator"
@@ -301,7 +300,7 @@ func TestCharacterTheCharsetCannotHoldLosesTheEntriesE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			run := newLostLogRun(c, charsetDatabaseURL(c, test.engine, test.charset), "")
+			run := newLostLogRun(c, dbtarget.ScratchWithCharset(c, test.engine, test.charset), "")
 
 			result, document := run.up(c, "--actor", "release-\U0001F680-bot")
 
@@ -330,7 +329,7 @@ func TestCharacterTheCharsetCanHoldIsStoredE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			run := newLostLogRun(c, charsetDatabaseURL(c, test.engine, "latin1"), "")
+			run := newLostLogRun(c, dbtarget.ScratchWithCharset(c, test.engine, "latin1"), "")
 
 			result, document := run.up(c, "--actor", "Müller")
 
@@ -354,7 +353,7 @@ func TestCheckpointAcceptsUnicodeStatementOnLatin1DatabaseE2E(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			name := fmt.Sprintf("unicode_checkpoint_%d", time.Now().UnixNano())
-			run := newLostLogRun(c, charsetDatabaseURL(c, test.engine, "latin1"),
+			run := newLostLogRun(c, dbtarget.ScratchWithCharset(c, test.engine, "latin1"),
 				fmt.Sprintf("CREATE TABLE %s (v VARCHAR(20)) CHARACTER SET utf8mb4;\n"+
 					"INSERT INTO %s VALUES ('🚀');\n", name, name))
 
@@ -387,7 +386,7 @@ func TestNonStrictSessionDoesNotFalsifyMigrationLogE2E(t *testing.T) {
 			t.Run("long actor", func(t *testing.T) {
 				c := qt.New(t)
 				name := fmt.Sprintf("non_strict_body_%d", time.Now().UnixNano())
-				run := newLostLogRun(c, nonStrictSQLModeURL(c, charsetDatabaseURL(c, test.engine, "latin1")),
+				run := newLostLogRun(c, nonStrictSQLModeURL(c, dbtarget.ScratchWithCharset(c, test.engine, "latin1")),
 					fmt.Sprintf("CREATE TABLE %s (v VARCHAR(3)); INSERT INTO %s VALUES ('abcdef');\n", name, name))
 
 				result, document := run.up(c, "--actor", tooLongActor)
@@ -405,7 +404,7 @@ func TestNonStrictSessionDoesNotFalsifyMigrationLogE2E(t *testing.T) {
 			})
 			t.Run("unrepresentable actor", func(t *testing.T) {
 				c := qt.New(t)
-				run := newLostLogRun(c, nonStrictSQLModeURL(c, charsetDatabaseURL(c, test.engine, "latin1")), "")
+				run := newLostLogRun(c, nonStrictSQLModeURL(c, dbtarget.ScratchWithCharset(c, test.engine, "latin1")), "")
 
 				result, document := run.up(c, "--actor", "release-🚀-bot")
 				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))
@@ -460,25 +459,4 @@ func TestLostRollbackEntriesAreReportedE2E(t *testing.T) {
 			c.Assert(run.revisionCount(c), qt.Equals, 0)
 		})
 	}
-}
-
-// charsetDatabaseURL creates a database with the given default charset, dropped
-// when the test ends, and returns the URL ptah connects to it with. It runs as
-// the administrator the engine names, because creating a database is what needs
-// one.
-func charsetDatabaseURL(c *qt.C, engine dbtarget.Engine, charset string) string {
-	c.Helper()
-	adminURL := dbtarget.URL(c, engine)
-	admin, err := dbschema.ConnectToDatabase(c.Context(), adminURL)
-	c.Assert(err, qt.IsNil)
-	name := fmt.Sprintf("ptah_lost_log_%s_%d", charset, time.Now().UnixNano())
-	_, err = admin.ExecContext(c.Context(), "CREATE DATABASE "+name+" CHARACTER SET "+charset)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name)
-		dbschema.CloseAndWarn(admin)
-	})
-	url, err := atlasurl.WithDatabaseName(adminURL, name)
-	c.Assert(err, qt.IsNil)
-	return url
 }

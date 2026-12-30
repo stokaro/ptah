@@ -4,17 +4,13 @@ package safety_test
 
 import (
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -50,45 +46,13 @@ var (
 
 const temporalTable = "CREATE TABLE t (id int PRIMARY KEY, c %s)"
 
-// sqlServerDatabaseRe finds the database a SQL Server URL names.
-var sqlServerDatabaseRe = regexp.MustCompile(`database=[^&]*`)
-
-// addressOfDatabase is the address of the database name on the server of address, which
-// each engine family spells in its own place.
-func addressOfDatabase(c *qt.C, address, name string) string {
-	c.Helper()
-	if sqlServerDatabaseRe.MatchString(address) {
-		return sqlServerDatabaseRe.ReplaceAllString(address, "database="+name)
-	}
-	if strings.Contains(address, "@tcp(") {
-		return address[:strings.LastIndex(address, "/")+1] + name
-	}
-	parsed, err := url.Parse(address)
-	c.Assert(err, qt.IsNil)
-	parsed.Path = "/" + name
-	return parsed.String()
-}
-
-// temporalScratch is a database of its own on the engine, dropped when the test ends. A
-// plan reads every table of what it connects to, and the servers are shared.
 func temporalScratch(c *qt.C, engine temporalEngine) (*dbschema.DatabaseConnection, string) {
 	c.Helper()
-	address := dbtarget.URL(c, engine.engine)
-	admin, err := dbschema.ConnectToDatabase(c.Context(), address)
+	address := dbtarget.Scratch(c, engine.engine)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), address)
 	c.Assert(err, qt.IsNil)
-	name := fmt.Sprintf("ptah_narrowing_%d_%d", os.Getpid(), time.Now().UnixNano())
-	_, err = admin.ExecContext(c.Context(), "CREATE DATABASE "+name)
-	c.Assert(err, qt.IsNil)
-	scratchAddress := addressOfDatabase(c, address, name)
-	conn, err := dbschema.ConnectToDatabase(c.Context(), scratchAddress)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		dbschema.CloseAndWarn(conn)
-		_, dropErr := admin.ExecContext(context.Background(), "DROP DATABASE "+name)
-		c.Check(dropErr, qt.IsNil)
-		dbschema.CloseAndWarn(admin)
-	})
-	return conn, scratchAddress
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	return conn, address
 }
 
 // plannedStatement and planOutcome are what `schema plan --json` says about a plan.
