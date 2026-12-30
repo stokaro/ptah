@@ -9,7 +9,9 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/routineext"
+	"ptah.run/internal/routineext/compound"
 	"ptah.run/internal/sourcepos"
+	"ptah.run/internal/sqlident"
 )
 
 // ReadDo reads a DO statement's body and its language: the
@@ -50,13 +52,18 @@ func parsePostgresRoutineSQL(sql, dialect string, options lexer.Options, kind as
 	tokens := tokenizePostgresRoutineSQL(sql, options)
 	routine := ast.NewRoutine(sql, dialect, kind)
 	routine.Name, routine.Parameters = parsePostgresRoutineHeader(sql, tokens, strings.ToUpper(string(kind)))
-	security, settings, err := parsePostgresRoutineClauses(tokens, strings.ToUpper(string(kind)))
+	start := postgresRoutineParametersEnd(tokens, strings.ToUpper(string(kind)))
+	if start < 0 {
+		return nil, fmt.Errorf("expected a routine parameter list")
+	}
+	header := tokens[start:]
+	security, settings, err := parsePostgresRoutineClauses(header)
 	if err != nil {
 		return nil, err
 	}
 	routine.Security, routine.Settings = security, settings
 
-	bodyToken, language := parsePostgresRoutineBodyClause(tokens)
+	bodyToken, language := parsePostgresRoutineBodyClause(header, options)
 	routine.Language = strings.ToLower(language)
 	if bodyToken != "" {
 		body, err := postgresRoutineBodyText(bodyToken, "CREATE "+strings.ToUpper(string(kind)), options)
@@ -64,7 +71,7 @@ func parsePostgresRoutineSQL(sql, dialect string, options lexer.Options, kind as
 			return nil, err
 		}
 		routine.Body = parsePostgresRoutineBody(body, routine.Language, dollarQuoteDelimiter(bodyToken))
-	} else if bodySQL := parsePostgresSQLBody(sql, tokens); bodySQL != "" {
+	} else if bodySQL := parsePostgresSQLBody(sql, header); bodySQL != "" {
 		routine.Body = parsePostgresRoutineBody(bodySQL, routine.Language, "")
 	}
 	return routine, nil
@@ -118,12 +125,8 @@ func parsePostgresRoutineHeader(sql string, tokens []lexer.Token, keyword string
 // parsePostgresRoutineClauses reads the SECURITY and SET clauses of a routine
 // header on either side of a quoted body. It records the mode in upper case
 // and each setting as `name=value` or `name FROM CURRENT`.
-func parsePostgresRoutineClauses(tokens []lexer.Token, keyword string) (security string, settings []string, err error) {
-	start := postgresRoutineParametersEnd(tokens, keyword)
-	if start == -1 {
-		return "", nil, nil
-	}
-	for i := nextPostgresRoutineToken(tokens, start); i != -1; i = nextPostgresRoutineToken(tokens, i+1) {
+func parsePostgresRoutineClauses(tokens []lexer.Token) (security string, settings []string, err error) {
+	for i := nextPostgresRoutineToken(tokens, 0); i != -1; i = nextPostgresRoutineToken(tokens, i+1) {
 		switch {
 		case tokens[i].MatchIdentifierValue("AS"):
 			if body := nextPostgresRoutineToken(tokens, i+1); body != -1 && tokens[body].Type == lexer.TokenString {
@@ -180,7 +183,7 @@ func postgresRoutineParametersEnd(tokens []lexer.Token, keyword string) int {
 // index of its last token.
 func postgresRoutineSetting(tokens []lexer.Token, setIdx int) (setting string, lastIdx int, err error) {
 	nameIdx := nextPostgresRoutineToken(tokens, setIdx+1)
-	if nameIdx == -1 || tokens[nameIdx].Type != lexer.TokenIdentifier {
+	if nameIdx == -1 || (tokens[nameIdx].Type != lexer.TokenIdentifier && !strings.HasPrefix(tokens[nameIdx].Value, `"`)) {
 		return "", -1, ptaherr.At(tokens[setIdx].Start, fmt.Errorf("expected a routine setting name"))
 	}
 	name := tokens[nameIdx].Value
@@ -232,11 +235,27 @@ func parsePostgresRoutineParameters(sql string, tokens []lexer.Token, openIdx in
 	return ""
 }
 
-func parsePostgresRoutineBodyClause(tokens []lexer.Token) (bodyToken, language string) {
+func quotedLanguage(tok lexer.Token, options lexer.Options) (string, bool) {
+	if tok.Type != lexer.TokenString {
+		return "", false
+	}
+	if strings.HasPrefix(tok.Value, `"`) {
+		return sqlident.UnquoteDoubleQuoted(tok.Value), true
+	}
+	return lexer.StringValue(tok.Value, options)
+}
+
+func parsePostgresRoutineBodyClause(tokens []lexer.Token, options lexer.Options) (bodyToken, language string) {
 	for i, tok := range tokens {
+		if tok.MatchIdentifierValue("BEGIN") {
+			break
+		}
 		if tok.MatchIdentifierValue("LANGUAGE") {
 			if langIdx := nextPostgresRoutineToken(tokens, i+1); langIdx != -1 {
 				language = tokens[langIdx].Value
+				if value, ok := quotedLanguage(tokens[langIdx], options); ok {
+					language = value
+				}
 			}
 			continue
 		}
@@ -306,17 +325,6 @@ func (t postgresRoutineTokenizer) tokens() []lexer.Token {
 	}
 }
 
-func trackPostgresSQLBodyKeyword(value string, blockDepth *int) {
-	switch strings.ToUpper(value) {
-	case "BEGIN":
-		(*blockDepth)++
-	case "END":
-		if *blockDepth > 0 {
-			(*blockDepth)--
-		}
-	}
-}
-
 func tokenizePostgresRoutineSQL(sql string, options lexer.Options) []lexer.Token {
 	return newPostgresRoutineTokenizer(sql, options).tokens()
 }
@@ -381,23 +389,23 @@ func attachFunctionBody(function *ast.CreateFunctionNode) {
 	function.RoutineBody = &body
 }
 func collectPostgresRoutineStatement(p routineext.Cursor, statementStart int) (string, error) {
-	blockDepth := 0
+	blocks := compound.NewBlocks()
 	for !p.AtEnd() {
 		if err := p.CheckTimeout(); err != nil {
 			return "", err
 		}
-		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 {
+		if p.Current().Type == lexer.TokenSemicolon && blocks.Depth() == 0 {
 			sql := p.Statement(statementStart)
 			p.Advance()
 			return sql, nil
 		}
-		if p.Current().Type == lexer.TokenIdentifier {
-			trackPostgresSQLBodyKeyword(p.Current().Value, &blockDepth)
+		if blocks.Depth() > 0 || p.Current().MatchIdentifierValue("BEGIN") {
+			blocks.Token(*p.Current())
 		}
 		p.Advance()
 	}
 
-	if blockDepth > 0 {
+	if blocks.Depth() > 0 {
 		return "", ptaherr.At(p.Current().Start, fmt.Errorf("unterminated CREATE PROCEDURE body"))
 	}
 	return p.Fragment(statementStart, p.Previous().End), nil

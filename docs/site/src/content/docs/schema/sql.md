@@ -314,6 +314,11 @@ CREATE TABLE lines (
 );
 ```
 
+PostgreSQL functions and procedures accept `LANGUAGE plpgsql`,
+`LANGUAGE 'plpgsql'` and `LANGUAGE "plpgsql"`. A procedure can set
+`SET "TimeZone" TO 'UTC'`. A `BEGIN ATOMIC` body keeps its SQL,
+including `CASE` expressions and quoted aliases.
+
 A PostgreSQL function header can set a custom parameter with
 `SET app.tenant = 'x'` or `SET "app.tenant" = 'x'`. A bare parameter in a
 table or index `WITH` list means `true`. Ptah refuses `toast.` parameters

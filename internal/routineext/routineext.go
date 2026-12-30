@@ -21,6 +21,8 @@ type Services struct {
 	Syntax Syntax
 	// ReadDo reads an anonymous block. Nil leaves it as raw SQL.
 	ReadDo func(string, lexer.Options, string) (ast.RoutineBody, string, error)
+	// QuotedLanguage reads a language written as a quoted identifier or literal.
+	QuotedLanguage func(lexer.Token, lexer.Options) (string, bool)
 	// FunctionBody attaches source body metadata to a standard function.
 	FunctionBody func(*ast.CreateFunctionNode)
 	// Delimiter recovers the opening delimiter of a quoted body; nil records none.
