@@ -107,8 +107,9 @@ a value, unclosed quotes and unknown escapes are errors.
   is not the column `email`. Ptah quotes each name once when it writes SQL.
 - A table needs a `name`. A column needs a type for the selected dialect,
   either in `type` or in a platform override. SQLite also accepts a column
-  without a declared type. Ptah rejects an unknown platform and an override
-  that the selected engine cannot read.
+  without a declared type. SQL Server derives the type of a computed column
+  from its expression. Ptah rejects an unknown platform and an override that
+  the selected engine cannot read.
 - Choose `default` for a literal or `default_expr` for a SQL expression.
   Setting both is an error, even when the literal is empty.
 - On a field, `foreign_key_name`, `on_delete` and `on_update` require

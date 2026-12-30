@@ -248,9 +248,10 @@ func ValidateColumnTypes(db *schemamodel.Database, dialect string) error {
 	if db == nil {
 		return nil
 	}
-	typeless := describe(dialect).preparation.TypelessColumns
+	target := describe(dialect)
 	for _, original := range db.Fields {
 		field := withOverrides(original, dialect)
+		typeless := target.preparation.TypelessColumns || target.generatedColumnTypesDerived && strings.TrimSpace(field.GeneratedExpression) != ""
 		if (typeless || strings.TrimSpace(field.Type) != "") && len(field.Enum) == 0 {
 			continue
 		}

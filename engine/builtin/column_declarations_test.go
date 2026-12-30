@@ -24,7 +24,7 @@ func TestDeclaredColumnType_FailurePath(t *testing.T) {
 		{"order", "mood", []string{"b", "a"}, `(?s).*status.*mood.*b.*`},
 	}
 	for _, test := range tests {
-		for _, dialect := range []string{"postgres", "mysql", "clickhouse"} {
+		for _, dialect := range []string{"postgres", "mysql", "clickhouse", "sqlserver"} {
 			t.Run(test.name+"/"+dialect, func(t *testing.T) {
 				c := qt.New(t)
 				db := &schemamodel.Database{
@@ -48,6 +48,7 @@ func TestDeclaredColumnType_HappyPath(t *testing.T) {
 		want          string
 	}{
 		{"typeless", "sqlite", schemamodel.Field{Name: "status"}, "status"},
+		{"computed type", "sqlserver", schemamodel.Field{Name: "status", GeneratedExpression: "1 + 1", GeneratedKind: "PERSISTED"}, "PERSISTED"},
 		{"target type", "postgres", schemamodel.Field{Name: "status", Overrides: map[string]map[string]string{"postgres": {"type": "BIGINT"}}}, "BIGINT"},
 		{"same labels", "postgres", schemamodel.Field{Name: "status", Type: "mood", Enum: []string{"a", "b"}}, "mood"},
 	}
