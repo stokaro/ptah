@@ -710,7 +710,7 @@ func TestSchemaPlanValidateRequiredInputs(t *testing.T) {
 		{
 			name: "from_is_a_schema_file",
 			args: []string{"--from", fixture.schemaURL, "--to", fixture.schemaURL, "--file", "file://" + fixture.planPath},
-			want: "atlas schema plan validate requires --from to be the target database URL",
+			want: "--dev-url is required to build the --from schema",
 		},
 		{
 			name: "registry_plan_url",

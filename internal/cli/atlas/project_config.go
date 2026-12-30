@@ -1451,9 +1451,8 @@ func applyAtlasSchemaTestProjectConfig(
 	// The schema test verb consumes one local schema file or one database URL
 	// as --url. An external schema program, a composition and a registry
 	// artifact have no such spelling to map onto it.
-	expanded := atlasExpandedDesiredState(cfg)
 	if atlasExternalSchemaConfigured(cfg) {
-		return nil, nil, atlasSchemaTestExpandedRefusal(expanded)
+		return append(args, "--url", "env://src"), nativeVars, nil
 	}
 	sources := cfg.SchemaSourcesValue()
 	if !sources.Present {
@@ -1479,8 +1478,8 @@ func applyAtlasSchemaTestProjectConfig(
 	if source, err := atlassource.Classify(sources.Value[0], nil); err == nil && source.Kind == atlassource.KindDatabase {
 		return append(args, "--url", strings.TrimSpace(sources.Value[0])), nativeVars, nil
 	}
-	if expanded != "" {
-		return nil, nil, atlasSchemaTestExpandedRefusal(expanded)
+	if atlasExpandedDesiredState(cfg) != "" {
+		return append(args, "--url", "env://src"), nativeVars, nil
 	}
 	urls, err := atlasProjectConfigSchemaURLsFromFlags(projectFlags, sources.Value)
 	if err != nil {
@@ -1491,11 +1490,6 @@ func applyAtlasSchemaTestProjectConfig(
 
 // atlasSchemaTestExpandedRefusal refuses a desired state the schema test verb
 // cannot map onto --url, naming it.
-func atlasSchemaTestExpandedRefusal(expanded string) error {
-	return fmt.Errorf(
-		"atlas schema test does not support atlas.hcl %s desired state yet; pass --url explicitly", expanded,
-	)
-}
 
 func atlasTestNativeVarArgs(vars []string) []string {
 	args := make([]string, 0, len(vars)*2)

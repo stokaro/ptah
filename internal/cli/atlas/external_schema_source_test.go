@@ -247,34 +247,32 @@ func TestMigrateDiffExternalSchemaSource(t *testing.T) {
 	c.Assert(out, qt.Contains, "ext_users")
 }
 
-func TestSchemaPlanExternalSchemaSource_FailurePath(t *testing.T) {
+func TestSchemaPlanExternalSchemaSource(t *testing.T) {
 	c := qt.New(t)
-	configPath := writeExternalSchemaAtlasHCL(t, "sql")
-
-	_, err := atlastest.RunCompatCommand(t,
-		"schema", "plan",
-		"--config", "file://"+configPath,
-		"--env", "dev",
-	)
-
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, "atlas schema plan does not support atlas.hcl data.external_schema desired state yet; pass --to explicitly")
+	t.Chdir(t.TempDir())
+	path := writeExternalSchemaAtlasHCL(t, "sql")
+	config := "file://" + filepath.ToSlash(path)
+	for _, extra := range [][]string{
+		{"--name", "external", "--save"},
+		{"--to", "env://src", "--dry-run"},
+	} {
+		args := append([]string{"schema", "plan", "--config", config, "--env", "dev", "--from", "sqlite://target.db", "--dev-url", "sqlite://dev.db"}, extra...)
+		out, err := atlastest.RunCompatCommand(t, args...)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	}
+	out, err := atlastest.RunCompatCommand(t, "schema", "apply", "--plan", "file://external.plan.hcl", "--config", config, "--env", "dev", "--url", "sqlite://target.db", "--dev-url", "sqlite://dev.db", "--auto-approve")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	verifyPolicySQL(c, "SELECT count(*) FROM sqlite_master WHERE name='ext_users'", "1")
 }
 
-func TestSchemaTestExternalSchemaSource_FailurePath(t *testing.T) {
+func TestSchemaTestExternalSchemaSource(t *testing.T) {
 	c := qt.New(t)
-	configPath := writeExternalSchemaAtlasHCL(t, "sql")
-
-	_, err := atlastest.RunCompatCommand(t,
-		"schema", "test",
-		"--config", "file://"+configPath,
-		"--env", "dev",
-	)
-
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, "atlas schema test does not support atlas.hcl data.external_schema desired state yet; pass --url explicitly")
+	t.Chdir(t.TempDir())
+	path := writeExternalSchemaAtlasHCL(t, "sql")
+	c.Assert(os.WriteFile("case.yaml", []byte("cases:\n  - name: external\n    steps:\n      - apply_schema: true\n      - exec: \"INSERT INTO ext_users VALUES(1,'ok')\"\n"), 0o600), qt.IsNil)
+	out, err := atlastest.RunCompatCommand(t, "schema", "test", "--config", "file://"+filepath.ToSlash(path), "--env", "dev", ".")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 }
-
 func TestSchemaDiffExternalSchemaProgramFailure(t *testing.T) {
 	c := qt.New(t)
 	configPath := writeExternalSchemaAtlasHCL(t, "fail")

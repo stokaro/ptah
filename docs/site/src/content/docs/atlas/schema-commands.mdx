@@ -2027,9 +2027,22 @@ ptah-compat schema apply \
 `ptah-compat schema plan` is the open local replacement for Atlas's Pro
 registry-gated plan workflow, and it speaks Atlas's plan-file format.
 
-It computes the same direct schema plan `schema apply` would generate — from the
-`--from` target database to the local `--to` schema files — and saves it as a
-local plan file. The default format is the Atlas `.plan.hcl` shape: one
+The plan describes the transition from `--from` to `--to`. Start from a live
+database or build a file or published schema on an empty dev database.
+Ptah fingerprints the resulting catalog. Applying the plan checks that
+fingerprint against the live target.
+
+```bash
+ptah-compat schema plan --from file://base.sql --to file://desired.sql \
+  --dev-url "sqlite://dev?mode=memory" --name reviewed --save
+```
+
+With a configured registry, `--from "atlas://app?tag=latest"` resolves a
+published schema. An env can supply a composite schema or an external
+program with `env://src`. The same resolution rules apply when verifying
+the desired state for a saved plan.
+
+Ptah saves a local plan file. The default format is the Atlas `.plan.hcl` shape: one
 `plan "<name>"` block with `from`/`to` fingerprints and the migration SQL in a
 heredoc, named with an Atlas-style UTC timestamp. The written file parses in
 Atlas's own plan reader; the `from`/`to` values are Ptah's sha256

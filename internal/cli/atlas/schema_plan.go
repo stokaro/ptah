@@ -14,10 +14,8 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/atlasschema"
-	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/safety"
 )
@@ -55,9 +53,8 @@ func newAtlasSchemaPlanCommand() *cobra.Command {
 		Long: `Atlas OSS ` + "`atlas schema plan`" + ` command path.
 
 Atlas gates schema plan behind the Atlas Pro registry approval flow. Ptah
-implements the open local replacement: the plan is computed from the --from
-target database to the local --to schema files and saved as a local plan
-file. The default format is the Atlas ` + "`.plan.hcl`" + ` shape (one plan block with
+computes a local plan between --from and --to. A file or published starting
+schema is built on --dev-url so its fingerprint represents a live catalog. The default format is the Atlas ` + "`.plan.hcl`" + ` shape (one plan block with
 from/to fingerprints and the migration SQL), so the saved file is readable by
 Atlas's own plan reader; an --output path ending in .json writes Ptah's
 native fingerprinted JSON plan (format version 1) instead. With --include,
@@ -178,7 +175,7 @@ its SQL. The registry sub-verbs (approve, list, pull, push, rm) and the
 	return cmd
 }
 
-func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) error {
+func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) (resultErr error) {
 	// Before the first early return, so a malformed value fails every plan.
 	requests, err := resolveAtlasPlanningRequests()
 	if err != nil {
@@ -199,25 +196,38 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), dbcli.DefaultConnectTimeout)
-	defer cancel()
-	// A MySQL or MariaDB URL that names no database is the whole server, as
-	// `schema apply` reads it, so the plan is the one apply would compute.
-	conn, err := dbschema.ConnectToServer(connectCtx, opts.fromURLs[0])
-	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("connect to --from: %w", err))
-	}
-	defer dbschema.CloseAndWarn(conn)
-
+	parent := cmd.Context()
+	cmd.SetContext(transition.env.Config.WithSchemaData(parent))
+	defer cmd.SetContext(parent)
 	schemaVars, err := atlasVarFlagValues(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	runtime, err := atlasRuntime(cmd.Context(), opts.fromURLs, "")
+	runtime, err := atlasRuntime(cmd.Context(), opts.fromURLs, opts.devURL)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	conn, scratch, err := transition.open(cmd.Context(), runtime, schemaVars, atlasRowFileRoots(cmd))
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if scratch == nil {
+		defer dbschema.CloseAndWarn(conn)
+	} else {
+		defer func() { resultErr = errors.Join(resultErr, scratch.Close()) }()
+		cmd.SetContext(scratch.Context)
+		opts.devURL, transition.devURL = "", ""
+	}
+	source, err := transition.desired(cmd, runtime, schemaVars)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	desired, err := source.resolve(cmd.Context(), conn)
+	if err != nil {
+		return cmdutil.Fail(cmd, fmt.Errorf("load --to schema: %w", err))
+	}
 	plan, err := atlasschema.PreparePlanFile(cmd.Context(), conn, atlasschema.PlanFileOptions{
+		Desired:       desired,
 		Runtime:       runtime,
 		ProjectRoots:  atlasRowFileRoots(cmd),
 		Name:          opts.name,
@@ -522,25 +532,6 @@ func validatePlanTemplate(cmd *cobra.Command, format string) error {
 		if err := atlasreport.ValidateSchemaPlanTemplate(format); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// ensureAtlasPlanDatabaseURL requires the plan source to be a database URL:
-// the plan's whole value is binding its statements to the fingerprint of the
-// live database it will later be applied to. A scheme an executable provider
-// serves under the command's session names a database too.
-//
-// Atlas documents `--from file://schema.hcl` on `schema plan validate`
-// (https://atlasgo.io/cli-reference, retrieved 2026-08-02), so this is a
-// divergence, not parity: a fingerprint over a file has nothing to be stale
-// against.
-func ensureAtlasPlanDatabaseURL(ctx context.Context, verb, raw string) error {
-	trimmed := strings.TrimSpace(raw)
-	source, err := atlassource.Classify(trimmed, dbschema.NativeSources(ctx))
-	if err != nil || source.Kind != atlassource.KindDatabase {
-		return fmt.Errorf("%s requires --from to be the target database URL the plan will be applied to "+
-			"(got %q); local desired-state schema files belong in --to", verb, dburldisplay.Format(raw))
 	}
 	return nil
 }

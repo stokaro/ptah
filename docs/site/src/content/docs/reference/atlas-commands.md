@@ -1821,8 +1821,11 @@ Native twin: [`ptah schema apply`](../native-commands/).
 
 ### `ptah-compat schema plan`
 
-Computes the declarative migration from the `--from` target database to local
-`--to` schema files and saves it as a local plan file. The default format is
+Computes a declarative migration between `--from` and `--to` and saves a
+local plan file. A file, published schema or selected project source in
+`--from` requires `--dev-url`. Ptah builds the starting state on that empty
+database, reads its fingerprint and restores the database. A live database
+URL still works directly. The default format is
 the Atlas `.plan.hcl` shape — one `plan` block with `from`/`to` fingerprints
 and the migration SQL — so the saved file is readable by Atlas's plan reader;
 an `--output` path ending in `.json` writes the native fingerprinted JSON
@@ -2013,8 +2016,8 @@ are **not registered** here, because Atlas does not register them here.
 #### `ptah-compat schema plan validate`
 
 Checks that the plan file named by `-f`/`--file` describes the transition from
-the `--from` target database to the local `--to` schema files, without changing
-the target database. On success it writes nothing to stdout and exits 0.
+the `--from` starting state to the `--to` schema. A file or published
+starting state is built and checked on the dev database. On success it writes nothing to stdout and exits 0.
 
 Two checks run, and they are the two `schema apply --plan` runs before it
 touches anything:
