@@ -1542,10 +1542,7 @@ func (r *Renderer) writeAlterTableOperations(node *ast.AlterTableNode, operation
 
 		case *ast.AddColumnOperation:
 			r.recordColumnOmissions(node.Name, op.Column)
-			clause := "ADD COLUMN"
-			if d, _ := platform.Lookup(r.dialect); op.IfNotExists && d.DiffClauses.AddColumnIfNotExists {
-				clause += " IF NOT EXISTS"
-			}
+			clause := r.addColumnClause(op)
 			if err := r.writeColumnStatement(node, clause, op.Column, enums); err != nil {
 				return fmt.Errorf("error rendering add column: %w", err)
 			}
@@ -2247,4 +2244,12 @@ func (r *Renderer) recordColumnOmissions(table string, column *ast.ColumnNode) {
 		renderdiag.ColumnName(table, column.Name),
 		renderdiag.ColumnProperties{NotNullConstraintName: column.NotNullConstraintName},
 	)
+}
+
+func (r *Renderer) addColumnClause(op *ast.AddColumnOperation) string {
+	d, _ := platform.Lookup(r.dialect)
+	if op.IfNotExists && d.DiffClauses.AddColumnIfNotExists {
+		return "ADD COLUMN IF NOT EXISTS"
+	}
+	return "ADD COLUMN"
 }
