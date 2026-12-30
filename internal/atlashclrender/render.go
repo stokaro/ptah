@@ -1475,10 +1475,8 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 			r.renderIndexPartNullsOrder(part.NullsOrder)
 			r.line("    }")
 		}
-	} else {
-		if !r.clusteredColumnstore(index.Type) {
-			r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
-		}
+	} else if !r.clusteredColumnstore(index.Type) {
+		r.rawAttr(2, "columns", columnRefs(firstNonEmptySlice(index.Fields, indexPartNames(index.Parts))))
 	}
 	r.line("  }")
 }
