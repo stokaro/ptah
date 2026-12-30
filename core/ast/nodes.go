@@ -96,6 +96,8 @@ func (n *EnumNode) Accept(visitor Visitor) error { return visitor.VisitNode(n) }
 // constraints, dialect-specific options, and optional comments. It supports
 // a fluent API for easy construction.
 type CreateTableNode struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:",omitempty"`
 	// Projections holds the stored queries declared in the table body.
 	Projections []schemaext.TableProjection `json:",omitempty"`
 	// OwnedObjects captures the named child objects created with this table.
@@ -1643,6 +1645,8 @@ func (n *DropTableNode) Accept(visitor Visitor) error { return visitor.VisitNode
 // This node supports different type definitions including enums, composite types,
 // domains, and ranges. The specific type definition is determined by the TypeDef field.
 type CreateTypeNode struct {
+	// Defined holds an alias or table type instead of an enum definition.
+	Defined *schemaext.SQLServerType `json:",omitempty"`
 	// Name is the name of the type to create
 	Name string
 	// TypeDef contains the type definition, an enum's.

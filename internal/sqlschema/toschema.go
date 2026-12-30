@@ -30,6 +30,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/routineext"
@@ -290,6 +291,7 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		// output has to describe the same table it came from
 		// (stokaro/ptah#2236).
 		Facets:      table.Facets,
+		Mode:        table.Mode,
 		Projections: table.Projections,
 		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
 		// and a schema file holding that output has to describe the table it
@@ -730,6 +732,10 @@ func appendStatement(
 	case *ast.IndexNode:
 		return appendIndex(database, document, node, sourcePlatform)
 	case *ast.CreateTypeNode:
+		if node.Defined != nil {
+			database.DefinedTypes = append(database.DefinedTypes, *node.Defined)
+			return nil
+		}
 		return appendCreateType(database, document.base, node, sourcePlatform)
 	case *ast.CreateFunctionNode:
 		appendFunction(database, document, node, sourcePlatform)
@@ -747,6 +753,13 @@ func appendStatement(
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
+		if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
+			dictionary, err := chdictionary.Parse(node.SQL)
+			if err != nil {
+				return err
+			}
+			database.Dictionaries = append(database.Dictionaries, dictionary)
+		}
 		// Raw statements do not declare modeled schema objects. Procedural
 		// blocks are handled separately so unknown effects cannot disappear.
 		//

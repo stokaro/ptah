@@ -17,16 +17,19 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/routinebody"
@@ -641,6 +644,7 @@ func fromTableWithFieldConverter(
 	// that must not be able to reach back through a pointer into the schema
 	// this was built from (stokaro/ptah#2236).
 	createTable.Facets = newTable.Facets
+	createTable.Mode = newTable.Mode
 	createTable.Projections = newTable.Projections
 	// Raw SQL the author asked to be appended to CREATE TABLE. It is carried
 	// verbatim; see [ptah.run/core/ast.CreateTableNode.CustomSQL] for why
@@ -1781,13 +1785,34 @@ func WalkDatabase(
 			return err
 		}
 	}
+	var ordered []ast.Node
+	if len(database.Dictionaries) > 0 && !chdictionary.Enabled(targetPlatform) {
+		return fmt.Errorf("CREATE DICTIONARY is unsupported for %s", targetPlatform)
+	}
 	if err := walkDeclarations(database, targetPlatform, lowering, func(node ast.Node) error {
 		if err := lowering.Context.Err(); err != nil {
 			return err
 		}
+		if len(database.Dictionaries) > 0 {
+			ordered = append(ordered, node)
+			return nil
+		}
 		return visit(node)
 	}); err != nil {
 		return err
+	}
+	if len(database.Dictionaries) > 0 {
+		var changes []difftypes.DictionaryChange
+		for _, dictionary := range database.Dictionaries {
+			changes = append(changes, difftypes.DictionaryChange{After: dictionary})
+		}
+		statements, err := chdictionary.Arrange(ordered, changes)
+		if err != nil {
+			return err
+		}
+		if err := visitDatabaseNodes(visit, statements...); err != nil {
+			return err
+		}
 	}
 	return lowering.Context.Err()
 }
@@ -1921,6 +1946,14 @@ func appendPreTableStatements(
 	}
 	if err := appendSchemaStatements(visit, schemas); err != nil {
 		return err
+	}
+	if len(database.DefinedTypes) > 0 && !mssqltypes.Enabled(targetPlatform) {
+		return fmt.Errorf("alias and table types are unsupported for %s", targetPlatform)
+	}
+	for _, node := range mssqltypes.Declarations(database.DefinedTypes) {
+		if err := visit(node); err != nil {
+			return err
+		}
 	}
 
 	// A sequence may back a column DEFAULT. Its OWNED BY association is emitted

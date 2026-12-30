@@ -108,6 +108,10 @@ func addDatabase(server *catalog.Database, name string, part *catalog.Database) 
 	for i := range part.MatViews {
 		part.MatViews[i].Schema = name
 	}
+	for i := range part.Dictionaries {
+		part.Dictionaries[i].Schema = name
+	}
+	server.Dictionaries = append(server.Dictionaries, part.Dictionaries...)
 	for i := range part.UnmodeledObjects {
 		part.UnmodeledObjects[i].Schema = name
 	}

@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
@@ -31,6 +32,8 @@ import (
 	"ptah.run/internal/grantcover"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
+	"ptah.run/internal/mssqlmode"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/pgreservedrole"
@@ -243,6 +246,27 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
+	if err := mssqlmode.Check(desired, database, opts.Dialect, identifierSemantics.DefaultSchema); err != nil {
+		return nil, Diagnostics{}, err
+	}
+	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
+		if !mssqltypes.Enabled(opts.Dialect) {
+			return nil, Diagnostics{}, fmt.Errorf("alias and table types are unsupported for %s", opts.Dialect)
+		}
+		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, identifierSemantics.DefaultSchema, desired.NotDescribed)
+		if err != nil {
+			return nil, Diagnostics{}, err
+		}
+	}
+	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
+		if !chdictionary.Enabled(opts.Dialect) {
+			return nil, Diagnostics{}, fmt.Errorf("dictionary comparison is unsupported for %s", opts.Dialect)
+		}
+		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, identifierSemantics.DefaultSchema, desired.NotDescribed)
+		if err != nil {
+			return nil, Diagnostics{}, err
+		}
+	}
 
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)
 	if err != nil {

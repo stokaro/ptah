@@ -159,6 +159,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, fmt.Errorf("sqlserver: read tables: %w", err)
 	}
 	schema.Tables = tables
+	if err := r.readTableModes(ctx, schema); err != nil {
+		return nil, fmt.Errorf("sqlserver: read table properties: %w", err)
+	}
 	if err := r.recordTemporalTables(ctx, schema); err != nil {
 		return nil, err
 	}
@@ -479,7 +482,8 @@ func (r *Reader) readColumnsByTable(ctx context.Context) (map[catalogTableKey][]
 		WHERE t.is_ms_shipped = 0
 		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
 			  AND (` + schemaPredicatePlaceholder + `)
-		ORDER BY s.name, t.name, c.column_id`
+		AND c.graph_type IS NULL
+ ORDER BY s.name, t.name, c.column_id`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
 	if err != nil {
 		return nil, err
@@ -706,6 +710,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 		  AND i.is_primary_key = 0
 		  AND i.is_unique_constraint = 0
 		  AND i.type IN (` + modeledIndexTypes + `)
+ AND c.graph_type IS NULL AND NOT EXISTS(SELECT 1 FROM sys.tables AS history WHERE history.object_id=t.object_id AND history.temporal_type=1)
 		  AND (ic.key_ordinal > 0 OR ic.is_included_column = 1)
 		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
 		  AND (` + schemaPredicatePlaceholder + `)
@@ -1993,38 +1998,6 @@ func (r *Reader) readVectorDimensions(ctx context.Context, columns map[catalogTa
 		return fmt.Errorf("%w: missing dimensions for %d SQL Server VECTOR columns", ptaherr.ErrUnsupportedFeature, len(pending))
 	}
 	return nil
-}
-
-// An alias type is part of the column declaration but has no corresponding
-// CREATE TYPE in the export. Report unused types as well.
-func (r *Reader) recordUserTypes(ctx context.Context, schema *catalog.Database) error {
-	const query = `
-  SELECT s.name,typ.name
-  FROM sys.types AS typ
-  JOIN sys.schemas AS s ON s.schema_id=typ.schema_id
-  WHERE typ.is_user_defined=1 AND (` + schemaPredicatePlaceholder + `)
-  ORDER BY s.name,typ.name`
-	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var missing []catalog.UnmodeledObject
-	for rows.Next() {
-		var owner, name string
-		if err := rows.Scan(&owner, &name); err != nil {
-			return err
-		}
-		missing = append(missing, catalog.UnmodeledObject{
-			Kind: "type", Schema: r.outputSchema(owner), Name: name,
-			Reason: "Ptah keeps the type name on columns. Create the user-defined type separately before applying the exported schema.",
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, missing...)
-	return r.refuseSnapshotWithout(ctx, schema, missing)
 }
 
 // The catalog reports SQL Server types. A native VARCHAR must not pass

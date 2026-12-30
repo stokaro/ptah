@@ -176,6 +176,7 @@ func mariaDBStatementForms() descriptor.StatementForms {
 // VIEW removes one.
 func clickHouseStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
+		Dictionaries:        true,
 		MultiWordPrivileges: clickHouseMultiWordPrivileges(),
 		RenameTable:         true,
 		Drops: []descriptor.Drop{
@@ -194,7 +195,7 @@ func clickHouseStatementForms() descriptor.StatementForms {
 // sqlServerStatementForms is T-SQL's. TRUNCATE needs its TABLE there, a savepoint
 // has no RELEASE, and no DROP takes CASCADE.
 func sqlServerStatementForms() descriptor.StatementForms {
-	return descriptor.StatementForms{
+	return descriptor.StatementForms{AliasAndTableTypes: true,
 		// The permissions of more than one word on an object and on a
 		// schema, as sys.fn_builtin_permissions lists them for the OBJECT
 		// and SCHEMA classes on SQL Server 2025.

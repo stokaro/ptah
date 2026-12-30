@@ -69,6 +69,8 @@ func AppendDatabase(dst, src *Database) error {
 	dst.EmbeddedFields = append(dst.EmbeddedFields, src.EmbeddedFields...)
 	dst.EmbeddedFields = append(dst.EmbeddedFields, src.EmbeddedSources.Definitions...)
 	dst.Functions = append(dst.Functions, src.Functions...)
+	dst.DefinedTypes = append(dst.DefinedTypes, src.DefinedTypes...)
+	dst.Dictionaries = append(dst.Dictionaries, src.Dictionaries...)
 	dst.Sequences = append(dst.Sequences, src.Sequences...)
 	dst.Views = append(dst.Views, src.Views...)
 	dst.MaterializedViews = append(dst.MaterializedViews, src.MaterializedViews...)

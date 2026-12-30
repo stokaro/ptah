@@ -41,6 +41,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/planner/columnchange"
@@ -231,6 +232,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		if strings.Contains(routine.Body, "->") {
 			nodes = append(nodes, ast.NewRawSQL("DROP FUNCTION IF EXISTS "+sqlident.Quote(platform.ClickHouse, routine.Name)))
 		}
+	}
+	nodes, err = chdictionary.Arrange(nodes, diff.Dictionaries)
+	if err != nil {
+		return nil, err
 	}
 	for _, name := range diff.SchemasRemoved {
 		nodes = append(nodes, ast.NewRawSQL("DROP DATABASE "+sqlident.Quote(platform.ClickHouse, name)))

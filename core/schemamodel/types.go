@@ -33,6 +33,12 @@ import (
 // fingerprint it already had. [Database.NotDescribed] and [Field.APIExpose]
 // spell out the reasoning.
 type Database struct {
+	// FullTextCatalogs are SQL Server full-text containers.
+	FullTextCatalogs []schemaext.FullTextCatalog `json:",omitempty"`
+	// FullTextIndexes are keyed by the qualified table name.
+	FullTextIndexes []schemaext.FullTextIndex `json:",omitempty"`
+	// DefinedTypes holds scalar aliases and table types.
+	DefinedTypes []schemaext.SQLServerType `json:",omitempty"`
 	// ReferenceKeys retains the key declarations available to foreign keys
 	// before an exclusion. Validation can consult them, but rendering and
 	// comparison see only the selected keys. Nil uses the selected keys alone.
@@ -43,14 +49,16 @@ type Database struct {
 	// FeatureCoverage records the model definitions and scopes this source actually describes.
 	FeatureCoverage schemaext.Coverage `json:"feature_coverage,omitzero"`
 	// Facets carries typed settings owned by feature providers.
-	Facets                     schemaext.Facets `json:"facets,omitzero"`
-	Schemas                    []Schema
-	Tables                     []Table
-	Fields                     []Field
-	Indexes                    []Index
-	Constraints                []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
-	Enums                      []Enum
-	EmbeddedFields             []EmbeddedField
+	Facets         schemaext.Facets `json:"facets,omitzero"`
+	Schemas        []Schema
+	Tables         []Table
+	Fields         []Field
+	Indexes        []Index
+	Constraints    []Constraint // Common table constraints: PRIMARY KEY, UNIQUE, FOREIGN KEY, CHECK.
+	Enums          []Enum
+	EmbeddedFields []EmbeddedField
+	// Dictionaries are lookup objects populated from a source relation.
+	Dictionaries               []schemaext.Dictionary         `json:",omitempty"`
 	Functions                  []Function                     // PostgreSQL custom functions
 	Sequences                  []Sequence                     // PostgreSQL standalone sequences (CREATE SEQUENCE)
 	Views                      []View                         // Database views
@@ -754,6 +762,8 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 //	    RoleID int64
 //	}
 type Table struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:",omitempty"`
 	// Projections lists the stored queries declared on this table.
 	Projections []schemaext.TableProjection `json:",omitempty"`
 	// ProjectionsStated distinguishes an explicitly empty set from no declaration.

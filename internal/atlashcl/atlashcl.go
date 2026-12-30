@@ -554,6 +554,9 @@ var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
 	"sequence":     (*parser).parseSequence,
 	"table":        (*parser).parseTable,
 	"function":     (*parser).parseFunction,
+	"dictionary":   (*parser).parseDictionary,
+	"type_alias":   (*parser).parseDefinedType,
+	"type_table":   (*parser).parseDefinedType,
 	"procedure":    (*parser).parseProcedure,
 	"view":         (*parser).parseView,
 	"materialized": (*parser).parseMaterializedView,
@@ -785,6 +788,11 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 			return err
 		}
 	}
+	if p.transactSQL() {
+		if err := p.readTableMode(&table, block); err != nil {
+			return err
+		}
+	}
 	if err := p.parseTableChildren(&table, block); err != nil {
 		return err
 	}
@@ -924,6 +932,9 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal
 }
 
 func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hclsyntax.Block) error {
+	if p.transactSQL() && (block.Type == "period" || block.Type == "system_versioned") {
+		return nil
+	}
 	if p.mergeTreeStorage() {
 		switch block.Type {
 		case "sort", "partition":
@@ -2328,6 +2339,11 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 		allowed["settings"] = true
 		allowed["projections"] = true
 	}
+	if p.transactSQL() {
+		allowed["graph"] = true
+		allowed["memory_optimized"] = true
+		allowed["system_versioned"] = true
+	}
 	return p.rejectUnsupportedAttrs(block, allowed, "table")
 }
 
@@ -2569,6 +2585,9 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 // through the unknown-name gate.
 func (p *parser) rejectUnsupportedColumnBlocks(block *hclsyntax.Block) error {
 	for _, nested := range block.Body.Blocks {
+		if p.transactSQL() && nested.Type == "generated_always" {
+			continue
+		}
 		switch nested.Type {
 		case "as", "identity", "platform", "default":
 			continue
@@ -2912,6 +2931,9 @@ var ownTypeBlocks = []hclext.Block{
 // name a type: its shape, this package's own or an owner's, says so with
 // DeclaresType. The shapes are the one list of such blocks.
 func (p *parser) declaresType(block string) bool {
+	if (block == "type_alias" || block == "type_table") && p.supportsDefinedTypes() {
+		return true
+	}
 	return slices.ContainsFunc(ownTypeBlocks, func(shape hclext.Block) bool {
 		return shape.Type == block && shape.DeclaresType
 	}) || p.owners.DeclaresType(block)

@@ -761,8 +761,13 @@ attributes are rejected instead of being silently dropped.
 
 For SQL Server, `seed` names the identity start. Do not set both `seed`
 and `start`. A view with `schema_bound = true` uses `SCHEMABINDING`.
+`type_alias` declares a scalar type with `schema`, `type` and `null`.
+`type_table` declares a table type with `column` blocks and an optional
+`primary_key`. A SQL Server table can set `memory_optimized = true`
+or `graph = NODE` or `EDGE`. For temporal tables, use `generated_always`
+on the period columns and `period` and `system_versioned` on the table.
 Both command trees refuse settings they cannot preserve, including
-`memory_optimized` and `fill_factor` on SQL Server, and `bitmap`,
+`fill_factor` on SQL Server and `bitmap`,
 `reversed` and `validated` on Oracle indexes or keys.
 
 ## Oracle Identity Columns

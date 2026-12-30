@@ -64,6 +64,9 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 		if err := rows.Scan(&schemaName, &tableName, &temporal, &ownerSchema, &ownerName); err != nil {
 			return fmt.Errorf("sqlserver: read temporal tables: %w", err)
 		}
+		if r.hasPeriod(schema, schemaName, tableName, temporal == temporalHistory) {
+			continue
+		}
 		table := readscope.Object{Kind: readscope.Tables, Schema: schemaName, Name: tableName}
 		partial := readscope.Partial{
 			Object: table, Subject: fmt.Sprintf("table %q", schemaName+"."+tableName), Selectors: []string{schemaName + "." + tableName},
@@ -75,14 +78,14 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 		}
 		switch temporal {
 		case temporalVersioned:
-			partial.States = "is system-versioned (SYSTEM_VERSIONING = ON), which Ptah does not model"
+			partial.States = "is system-versioned (SYSTEM_VERSIONING = ON), but its period or history metadata is incomplete"
 		case temporalHistory:
-			partial.States = fmt.Sprintf("holds the history of the system-versioned table %q, which Ptah does not model",
+			partial.States = fmt.Sprintf("holds the history of the system-versioned table %q, whose period metadata is incomplete",
 				cmp.Or(ownerSchema.String, schemaName)+"."+ownerName.String)
 		default:
 			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
 				Kind: "system-time period", Schema: r.outputSchema(schemaName), Name: tableName, Table: tableName,
-				Reason: "Ptah does not model PERIOD FOR SYSTEM_TIME, so SQL written from this read creates its columns as ordinary ones",
+				Reason: "the catalog does not identify both PERIOD FOR SYSTEM_TIME columns",
 			})
 			continue
 		}

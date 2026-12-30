@@ -1872,9 +1872,42 @@ before it. That clause has to name a type to change a nullability too, so under
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
 A read keeps the dimensions of `vector(n)` and the spelling and schema of
-an alias type such as `app.PhoneNumber`. Create user-defined types before
-applying the exported SQL. The read lists their names and omits the type
-definitions.
+an alias type such as `app.PhoneNumber`.
+
+## Alias and table types
+
+Declare a scalar alias with `CREATE TYPE dbo.email FROM nvarchar(320) NULL`.
+For a table-valued parameter, use
+`CREATE TYPE dbo.id_list AS TABLE (id int NOT NULL PRIMARY KEY)`.
+Ptah creates types before tables and routines. SQL Server has no
+`ALTER TYPE` for these definitions. Ptah drops a changed type and
+creates its replacement. A table column that still uses it stops the plan.
+
+In HCL, use `type_alias` and `type_table`. A column can refer to an alias
+with `type = type_alias.email`. Write `null = true` for a nullable alias.
+
+```hcl
+schema "dbo" {}
+
+type_alias "email" {
+  schema = schema.dbo
+  type   = nvarchar(320)
+  null   = true
+}
+
+type_table "id_list" {
+  schema = schema.dbo
+  column "id" {
+    type = int
+    null = false
+  }
+  primary_key { columns = [column.id] }
+}
+```
+
+A table type can declare columns and an unnamed primary key. A read
+reports CLR types and table types with unsupported column properties,
+constraints or additional indexes by name.
 
 ## Sequences
 
@@ -1916,10 +1949,35 @@ it, and `ptah schema validate --no-skipped` reports it, as it reports a
 
 ## Temporal tables
 
-A system-versioned table (`SYSTEM_VERSIONING = ON`) and its history table are
-refused by name, because no declaration can state versioning: SQL written from
-such a read would create the table without its history. Leave both tables out of
-the run to work with the rest of the database:
+Declare the row boundaries and their period together. For example,
+
+```sql
+CREATE TABLE dbo.price (
+  id int NOT NULL PRIMARY KEY,
+  valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,
+  valid_to datetime2 GENERATED ALWAYS AS ROW END NOT NULL,
+  PERIOD FOR SYSTEM_TIME (valid_from, valid_to)
+) WITH (SYSTEM_VERSIONING = ON (
+  HISTORY_TABLE = dbo.price_history,
+  HISTORY_RETENTION_PERIOD = 3 MONTHS
+));
+```
+
+A read keeps the history name and retention on the main table. Leave out
+`HISTORY_TABLE` to let SQL Server choose a name. The comparison accepts
+the server's choice. Changing the period or versioning requires an explicit
+migration. Ptah refuses an implicit drop of a system-versioned table.
+
+In HCL, mark the columns with `generated_always { as = ROW_START }` and
+`generated_always { as = ROW_END }`. The block also accepts `hidden = true`.
+Set `type = SYSTEM_TIME`, `start = column.valid_from` and
+`end = column.valid_to` in a `period "system_time"` block. Use
+`system_versioned = true` or a `system_versioned` block with
+`history_table`, `retention` and `retention_unit` (`DAY`, `WEEK`,
+`MONTH` or `YEAR`).
+
+If catalog permissions hide the period or its partner, Ptah names the
+incomplete pair. To work with the rest of the database, exclude both tables.
 
 ```bash
 ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql \
@@ -1941,6 +1999,18 @@ The commands that write no SQL from the read go on without it:
 `ptah migrations baseline`. The last one names the table in a warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
 drop, create or change the table. `ptah-compat schema clean` turns versioning off
 before it drops the tables.
+
+## Memory-optimized and graph tables
+
+Use `WITH (MEMORY_OPTIMIZED = ON)` or `memory_optimized = true`.
+The database needs a memory-optimized filegroup. Use a nonclustered
+primary key. A change to this storage option requires a rebuild and
+stops the plan.
+
+Use `AS NODE` or `AS EDGE` at the end of a table statement. In HCL set
+`graph = NODE` or `graph = EDGE`. Reads leave out the graph columns
+SQL Server generates. Graph tables cannot also declare a system period
+or memory-optimized storage.
 
 ## Computed columns
 
@@ -2734,8 +2804,7 @@ before it plans the cascade; an offline render cannot make that check.
   with it, and finds a name the server chose when it runs. A view or a
   function that the same migration added over the column leaves before it, as
   the server refuses the drop under one created `WITH SCHEMABINDING`.
-- Columnstore, XML and spatial indexes, and a table's `PERIOD FOR SYSTEM_TIME`,
-  are not modeled. A read names each one in a warning, and SQL written from the
+- Columnstore, XML and spatial indexes are not modeled. A read names each one in a warning, and SQL written from the
   read leaves it out. A drop of its table takes the index with it, and a change of
   a column it reads is refused by the index's name, as the server refuses it
   (`Msg 5074`). `ptah migrations checkpoint` refuses a history that creates a
