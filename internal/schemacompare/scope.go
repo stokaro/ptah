@@ -380,7 +380,7 @@ func ReportUnmatchedExclude(diagnostics io.Writer, selectors []string, sources a
 	fmt.Fprintf(diagnostics, "Warning: %s.\n", (&atlasfilter.UnmatchedExcludeError{Selectors: selectors, Sources: sources, Stored: stored}).Error())
 }
 
-// described returns the descriptor of the dialect a spelling selects, and the
+// Descriptor returns the descriptor of the dialect a spelling selects, and the
 // zero descriptor, which states none of the facts this package reads, for one
 // the process registry does not know.
 func Descriptor(dialect string) descriptor.Dialect {
@@ -445,6 +445,7 @@ func generatedSide(db *schemamodel.Database) featureselect.Side {
 	return featureselect.Side{Representation: schemaext.Desired, Objects: db.FeatureObjects, Coverage: db.FeatureCoverage}
 }
 
+// DatabaseSide describes feature objects and coverage on the observed side.
 func DatabaseSide(db *catalog.Database) featureselect.Side {
 	if db == nil {
 		return featureselect.Side{Representation: schemaext.Observed}

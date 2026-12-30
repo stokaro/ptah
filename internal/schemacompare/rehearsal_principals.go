@@ -27,6 +27,7 @@ func withoutSourceLogin(source schemastate.State) schemastate.State {
 	return source
 }
 
+// ReferencedUsers collects principals that a membership or grant still needs.
 func ReferencedUsers(current *catalog.Database) map[string]bool {
 	needed := make(map[string]bool)
 	for _, edge := range current.RoleMemberships {

@@ -674,8 +674,7 @@ func previewMigrationDiff(
 	if err := schemaremoval.RefuseBlocked(diff); err != nil {
 		return nil, nil, err
 	}
-	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
-	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
+	if err := schemamode.RefuseDrops(runtime, projectPolicy.UndecidedSchemaObjects, diff, result); err != nil {
 		return nil, nil, err
 	}
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecided, "the database", "the desired schema")

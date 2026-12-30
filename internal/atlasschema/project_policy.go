@@ -3,6 +3,7 @@ package atlasschema
 import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/planext"
+	"ptah.run/internal/projectpolicy"
 	"ptah.run/internal/schemacompare"
 )
 
@@ -15,9 +16,11 @@ import (
 // comparison.
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
-		MergeTree:                     cfg.Diff.MergeTree,
+		MergeTree: projectpolicy.MergeTreeDiffConfig{
+			Cluster:          cfg.Diff.MergeTree.Cluster,
+			MaterializeIndex: projectpolicy.ConfigBool(cfg.Diff.MergeTree.MaterializeIndex),
+		},
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
-		GuardedSkips:                  cfg.Diff.Skip.GuardedSkips(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
@@ -27,7 +30,13 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 		Clauses:                       cfg.Diff.StatementClauses(),
 
 		TableRebuildDialects:   cfg.Diff.TableRebuildDialects(),
-		UndecidedSchemaObjects: cfg.Schema.Mode.UndecidedSchemaObjects(),
+		UndecidedSchemaObjects: UndecidedSchemaObjects(cfg.Schema.Mode),
+	}
+	if skips := cfg.Diff.Skip.GuardedSkips(); len(skips) != 0 {
+		policy.GuardedSkips = make(map[string]projectpolicy.ConfigBool, len(skips))
+		for key, value := range skips {
+			policy.GuardedSkips[key] = projectpolicy.ConfigBool(value)
+		}
 	}
 	for _, dialect := range cfg.Diff.PolicyDialects() {
 		labeled := cfg.Diff.Dialects[dialect]
@@ -71,4 +80,15 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		settings[schemacompare.SkipSetting(planext.ChangeKind(name))] = value.Value
 	}
 	return settings
+}
+
+// UndecidedSchemaObjects passes the resolved schema policy to planners that
+// run without a project loader. The public configuration types keep their
+// own identities even where their fields match these planning values.
+func UndecidedSchemaObjects(mode projectconfig.SchemaModeConfig) []projectpolicy.SchemaModeSetting {
+	var result []projectpolicy.SchemaModeSetting
+	for _, setting := range mode.UndecidedSchemaObjects() {
+		result = append(result, projectpolicy.SchemaModeSetting(setting))
+	}
+	return result
 }

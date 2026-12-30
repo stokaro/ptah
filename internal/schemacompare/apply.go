@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/schemascope"
 )
 
+// ScopedApplyStates keeps each selected state with its own selection report and error.
 type ScopedApplyStates struct {
 	Current        *catalog.Database
 	Desired        *schemamodel.Database
@@ -136,10 +137,12 @@ func pairApplySchemas(
 	projectedDesired.Schemas = atlasfilter.PairSchemas(schemaprep.ServerDatabases(desired), projectedDesired.Schemas, currentKept, modelSchemaName)
 }
 
+// CatalogSchemaName returns a catalog schema name for schema pairing.
 func CatalogSchemaName(schema catalog.Schema) string { return schema.Name }
 
 func modelSchemaName(schema schemamodel.Schema) string { return schema.Name }
 
+// ModelSchemaNames collects schema names in model order.
 func ModelSchemaNames(schemas []schemamodel.Schema) []string {
 	names := make([]string, 0, len(schemas))
 	for _, schema := range schemas {
@@ -286,6 +289,7 @@ func deniedTarget(denied difftypes.GrantRef) string {
 	return target
 }
 
+// ReportSkipped writes the reason each feature object was left out.
 func ReportSkipped(diagnostics io.Writer, skipped []schemaext.SkippedObject) {
 	if diagnostics == nil {
 		return
@@ -295,6 +299,7 @@ func ReportSkipped(diagnostics io.Writer, skipped []schemaext.SkippedObject) {
 	}
 }
 
+// ReportUnmanagedWithDenies reports unmanaged privileges and memberships with a caller-selected denial report.
 func ReportUnmanagedWithDenies(out io.Writer, diff *difftypes.SchemaDiff, reportDenies func(io.Writer, []difftypes.GrantRef)) {
 	if reportDenies == nil {
 		reportDenies = ReportUnmanagedDenies

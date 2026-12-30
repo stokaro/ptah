@@ -503,7 +503,7 @@ func (p DiffPolicy) RequestReorder(opts *config.CompareOptions) error {
 	return err
 }
 
-// virtualTablePolicy is the policy as the SQLite virtual-table guard reads it,
+// VirtualTablePolicy is the policy as the SQLite virtual-table guard reads it,
 // for a comparison that runs the guard itself rather than through
 // [DiffPolicy.CompareOptions].
 func (p DiffPolicy) VirtualTablePolicy() sqlitevirtual.Policy {
