@@ -273,6 +273,10 @@ func compareReportingUndecidedAdditions(
 		plannedChanges(runtime, opts.Dialect)); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	database, err = catalogForPartitionMoves(database, diff, opts.Dialect, identifierSemantics)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	diff.SkippedFeatures = featureResult.Skipped
 	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
 	diff.FeatureCounts = featureResult.Counts

@@ -272,3 +272,53 @@ CREATE VIEW recent AS SELECT * FROM e1;`), live, "postgres", must.Must(builtin.N
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)
 	c.Assert(diff.ViewsAdded, qt.HasLen, 0)
 }
+
+func TestCompare_DetachmentReleasesOnlyTheChildCopies(t *testing.T) {
+	c := qt.New(t)
+	db := partitionedCatalog()
+	desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 (id bigint NOT NULL, note text);`)
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(removedConstraints(diff), qt.DeepEquals, []string{"e1.e1_pkey", "e1.id_positive", "e1.id_small"})
+	c.Assert(db.Constraints[2].Inherited, qt.IsTrue)
+}
+
+func TestCompare_AttachmentChecksLiveColumns(t *testing.T) {
+	for _, test := range []struct {
+		name, column string
+		alter        func(*catalog.Table)
+	}{
+		{"missing", "note", func(child *catalog.Table) { child.Columns = child.Columns[:1] }},
+		{"extra", "extra", func(child *catalog.Table) {
+			child.Columns = append(child.Columns, catalog.Column{Name: "extra", DataType: "text"})
+		}},
+		{"type", "note", func(child *catalog.Table) { child.Columns[1].FormattedType = "character varying(5)" }},
+		{"nullable", "id", func(child *catalog.Table) { child.Columns[0].IsNullable = "YES" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := partitionedCatalog()
+			child := &db.Tables[1]
+			child.Facets = schemaext.Facets{}
+			child.Parents = nil
+			test.alter(child)
+			desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 PARTITION OF events FOR VALUES FROM (1) TO (10);`)
+			_, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err.Error(), qt.Contains, `column "`+test.column+`"`)
+		})
+	}
+}
+
+func TestCompare_MoveNamesReferencesToTheParent(t *testing.T) {
+	c := qt.New(t)
+	db := partitionedCatalog()
+	db.Constraints = append(db.Constraints, catalog.Constraint{TableName: "attendees", Type: "FOREIGN KEY", Name: "attends", ForeignTable: new("events"), ColumnName: "event_id", ForeignColumn: new("id")})
+	desired := partitionDocument(c, partitionedParent+`CREATE TABLE e1 (id bigint NOT NULL, note text);`)
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, db, "postgres", must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 1)
+	c.Assert(diff.TablesModified[0].FeatureChanges, qt.HasLen, 1)
+	change := diff.TablesModified[0].FeatureChanges[0].Value.(*pgtable.PartitionMemberChange)
+	c.Assert(change.Effect().Reason, qt.Contains, `"attends" on "attendees"`)
+}

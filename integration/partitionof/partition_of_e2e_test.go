@@ -814,3 +814,20 @@ func TestUniqueIndexBeforeForeignKeyE2E(t *testing.T) {
 	c.Assert(down.Execute(), qt.IsNil)
 	c.Assert(dev.count(c, "SELECT count(*) FROM pg_class WHERE relname IN ('c','p_code')"), qt.Equals, 0)
 }
+
+func TestPartitionDetachDropsUndeclaredCopiesE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const parent = `CREATE TABLE owners (id int PRIMARY KEY);
+CREATE TABLE oldp (id int NOT NULL REFERENCES owners(id), d date NOT NULL,
+  PRIMARY KEY (id, d), CONSTRAINT ck CHECK (id > 0)) PARTITION BY RANGE (d);
+CREATE INDEX oi ON oldp (id);`
+	dev.exec(c, parent+`CREATE TABLE p2 PARTITION OF oldp FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');`)
+	desired := parent + `CREATE TABLE p2 (id int NOT NULL, d date NOT NULL);`
+	out := dev.apply(c, desired)
+	c.Assert(out, qt.Contains, "DETACH PARTITION")
+	for _, copyName := range []string{"p2_pkey", "ck", "p2_id_idx", "oldp_id_fkey"} {
+		c.Assert(strings.Index(out, copyName) > strings.Index(out, "DETACH PARTITION"), qt.IsTrue, qt.Commentf("%s in %s", copyName, out))
+	}
+	dev.assertSynced(c, desired)
+}
