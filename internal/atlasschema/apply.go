@@ -942,9 +942,12 @@ func (c *applyComputation) planStatements(
 		return policyErr
 	}
 	planOptions := planext.Options{
-		Capabilities:            info.Capabilities,
-		ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
-		OnlineAlter:             opts.Policy.OnlineAlter,
+		Capabilities:         info.Capabilities,
+		ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
+		OnlineAlter:          opts.Policy.OnlineAlter,
+		NotNullLockSafe:      opts.Policy.NotNullLockSafe,
+		MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+
 		ConcurrentIndexDropRefs: drops,
 		ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 			opts.Policy, diff, desired, current, info.Dialect, info.Capabilities,
@@ -1802,7 +1805,7 @@ func refuseOnlineAlterInOneTransaction(
 	txMode migrator.MigrationTxMode,
 	dialect string,
 ) error {
-	if !policy.OnlineAlter || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
+	if !(policy.OnlineAlter || policy.ForDialect(dialect).NotNullLockSafe) || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
 		return nil
 	}
 	if txMode == migrator.MigrationTxModeNone {

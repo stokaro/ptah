@@ -48,6 +48,14 @@ type DiffPolicy struct {
 	// target has. A target without one is planned as if this were off.
 	OnlineAlter bool
 
+	// NotNullLockSafe stages PostgreSQL SET NOT NULL through a validated
+	// check. It can be requested independently of OnlineAlter.
+	NotNullLockSafe bool
+
+	// MaterializedLockSafe builds a replacement PostgreSQL materialized
+	// view alongside the live one and swaps them in one transaction.
+	MaterializedLockSafe bool
+
 	// ConcurrentIndexCreateDisabled is the operator saying no, which is a
 	// different answer from not saying yes.
 	//
@@ -149,6 +157,8 @@ type DiffSetting struct {
 var (
 	ConcurrentIndexCreateSetting = DiffSetting{Block: "concurrent_index", Name: "create"}
 	ConcurrentIndexDropSetting   = DiffSetting{Block: "concurrent_index", Name: "drop"}
+	notNullLockSafeSetting       = DiffSetting{Block: "not_null", Name: "lock_safe"}
+	materializedLockSafeSetting  = DiffSetting{Block: "materialized", Name: "lock_safe"}
 )
 
 // SkipSetting names the skip value of a change kind: `drop_table` in the skip
@@ -188,6 +198,8 @@ func (p DiffPolicy) ForDialect(dialect string) DiffPolicy {
 		p.ConcurrentIndexCreateDisabled = !create
 	}
 	p.ConcurrentIndexDrop = labeled.decides(ConcurrentIndexDropSetting, p.ConcurrentIndexDrop)
+	p.NotNullLockSafe = labeled.decides(notNullLockSafeSetting, p.NotNullLockSafe)
+	p.MaterializedLockSafe = labeled.decides(materializedLockSafeSetting, p.MaterializedLockSafe)
 	return p
 }
 
@@ -300,6 +312,10 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 		return p.ConcurrentIndexCreate, p.ConcurrentIndexCreate || p.ConcurrentIndexCreateDisabled
 	case ConcurrentIndexDropSetting:
 		return p.ConcurrentIndexDrop, true
+	case notNullLockSafeSetting:
+		return p.NotNullLockSafe, true
+	case materializedLockSafeSetting:
+		return p.MaterializedLockSafe, true
 	}
 	if value, found := p.GuardedSkips[setting.Name]; found {
 		return value.Value, true
@@ -312,6 +328,20 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 func governedChange(setting DiffSetting, compared *difftypes.SchemaDiff, dialect string, capabilities capability.Capabilities) (string, bool) {
 	described, _ := platform.Lookup(dialect)
 	switch setting {
+	case materializedLockSafeSetting:
+		if len(compared.MaterializedViewsModified) > 0 {
+			return "a materialized view is modified", true
+		}
+		return "", false
+	case notNullLockSafeSetting:
+		for _, table := range compared.TablesModified {
+			for _, column := range table.ColumnsModified {
+				if column.Changes["nullable"] != "" && !column.Desired.Nullable {
+					return fmt.Sprintf("column %q becomes NOT NULL", column.ColumnName), true
+				}
+			}
+		}
+		return "", false
 	case ConcurrentIndexCreateSetting:
 		if !described.ConcurrentIndexes || !capabilities.Has(capability.CreateIndexConcurrently) || len(compared.IndexesAdded) == 0 {
 			return "", false

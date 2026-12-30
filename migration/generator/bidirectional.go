@@ -58,6 +58,15 @@ type BidirectionalPlanPolicy struct {
 	// answer the same question about one plan: what the server is asked to do
 	// while the tables stay open to writers.
 	OnlineAlter bool
+
+	// NotNullLockSafe stages PostgreSQL SET NOT NULL through a validated
+	// check. It can be requested independently of OnlineAlter.
+	NotNullLockSafe bool
+
+	// MaterializedLockSafe builds a replacement PostgreSQL materialized
+	// view alongside the live one and swaps them in one transaction.
+	MaterializedLockSafe bool
+
 	// OmitNullBackfill plans both directions' SET NOT NULL without filling
 	// the column's NULL rows from its declared default first. See
 	// [planext.Options.OmitNullBackfill].
@@ -345,13 +354,16 @@ func planBidirectionalSchemaDiffWithRefs(
 		ConcurrentIndexRefs:     reverseCreate,
 		ConcurrentIndexDropRefs: reverseDrop,
 		OnlineAlter:             opts.Policy.OnlineAlter,
-		OmitNullBackfill:        opts.Policy.OmitNullBackfill,
-		AllowTableRebuild:       opts.Policy.AllowTableRebuild,
-		TableRebuildRequest:     opts.Policy.TableRebuildRequest,
-		RecreateMovedTables:     opts.Policy.RecreateMovedTables,
-		MovedTablesRequest:      opts.Policy.MovedTablesRequest,
-		SkipCheckScan:           opts.Policy.SkipCheckScan,
-		Statements:              opts.Policy.Statements,
+		NotNullLockSafe:         opts.Policy.NotNullLockSafe,
+		MaterializedLockSafe:    opts.Policy.MaterializedLockSafe,
+
+		OmitNullBackfill:    opts.Policy.OmitNullBackfill,
+		AllowTableRebuild:   opts.Policy.AllowTableRebuild,
+		TableRebuildRequest: opts.Policy.TableRebuildRequest,
+		RecreateMovedTables: opts.Policy.RecreateMovedTables,
+		MovedTablesRequest:  opts.Policy.MovedTablesRequest,
+		SkipCheckScan:       opts.Policy.SkipCheckScan,
+		Statements:          opts.Policy.Statements,
 	}
 	// The rollback's target is the schema the database currently holds, and it
 	// is validated here because this is where that schema exists. The forward
@@ -548,14 +560,17 @@ func (p BidirectionalPlanPolicy) forwardOptions(caps capability.Capabilities, fo
 		ConcurrentIndexRefs:     forwardCreateRefs,
 		ConcurrentIndexDropRefs: forwardDropRefs,
 		OnlineAlter:             p.OnlineAlter,
-		OmitNullBackfill:        p.OmitNullBackfill,
-		AllowTableRebuild:       p.AllowTableRebuild,
-		TableRebuildRequest:     p.TableRebuildRequest,
-		RecreateMovedTables:     p.RecreateMovedTables,
-		MovedTablesRequest:      p.MovedTablesRequest,
-		SkipCheckScan:           p.SkipCheckScan,
-		Statements:              p.Statements,
-		Shape:                   p.Shape,
+		NotNullLockSafe:         p.NotNullLockSafe,
+		MaterializedLockSafe:    p.MaterializedLockSafe,
+
+		OmitNullBackfill:    p.OmitNullBackfill,
+		AllowTableRebuild:   p.AllowTableRebuild,
+		TableRebuildRequest: p.TableRebuildRequest,
+		RecreateMovedTables: p.RecreateMovedTables,
+		MovedTablesRequest:  p.MovedTablesRequest,
+		SkipCheckScan:       p.SkipCheckScan,
+		Statements:          p.Statements,
+		Shape:               p.Shape,
 	}
 }
 

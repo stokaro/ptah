@@ -2522,6 +2522,12 @@ func (r *Renderer) writeColumnNullabilityChange(tableName string, op *ast.Modify
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL;", r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name))
 	} else {
 		r.updateNullValuesBeforeNotNull(tableName, op)
+		if op.NotNullProof != "" {
+			table, name := r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(op.NotNullProof)
+			r.w.WriteLinef("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s IS NOT NULL) NOT VALID;", table, name, r.escapeIdentifier(column.Name))
+			r.w.WriteLinef("ALTER TABLE %s VALIDATE CONSTRAINT %s;", table, name)
+			defer r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s;", table, name)
+		}
 		if op.NotNullConstraintName != "" {
 			r.w.WriteLinef("ALTER TABLE %s ADD CONSTRAINT %s NOT NULL %s;", r.escapeQualifiedIdentifier(tableName),
 				r.escapeIdentifier(op.NotNullConstraintName), r.escapeIdentifier(column.Name))
@@ -3524,6 +3530,9 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 		return nil
 	}
 
+	if node.SwapIndexes != nil {
+		return r.renderMaterializedSwap(node)
+	}
 	options, err := r.relationOptionsClause(capability.MaterializedViewOptions, "materialized view", node.Name, node.Options)
 	if err != nil {
 		return err

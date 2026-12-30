@@ -2123,6 +2123,27 @@ materialized view is created after it, and so is a function the plan adds
 whose result type is such a view. The rollback migration does the same in the
 other direction.
 
+Readers wait for the full rebuild by default. To keep the old view
+available during the build, set `diff.materialized_lock_safe: true` in
+`ptah.yaml`. The Atlas project spelling for `ptah-compat` is
+
+```hcl
+diff "postgres" {
+  materialized { lock_safe = true }
+}
+```
+
+Ptah creates the replacement and its indexes under temporary names. A
+single PostgreSQL `DO` statement drops the old view and renames the
+replacement and its indexes. Readers wait for the swap and the commit.
+The normal rebuild rules still apply to comments, grants and ownership.
+With autocommit, a failed build can leave temporary objects in the
+schema. Check their names and definitions before removing them.
+
+Ptah refuses a swap if a dependent view must be rebuilt, an input column
+must be dropped or retyped, or a concurrent index build is requested
+for the replacement. Separate those changes or schedule a blocking rebuild.
+
 Both rebuilds find a reader by the names its body uses, each part quoted or
 not: `"reporting"."order_totals"`, `"reporting".order_totals` and
 `reporting.order_totals` all read the materialized view

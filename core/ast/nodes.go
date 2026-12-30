@@ -1925,6 +1925,10 @@ func (n *DropViewNode) Accept(visitor Visitor) error { return visitor.VisitNode(
 // operation, not schema state (stokaro/ptah#1625). [RefreshMaterializedViewNode]
 // is the operation, and nothing in schema reconciliation produces one.
 type CreateMaterializedViewNode struct {
+	// SwapIndexes is non-nil when PostgreSQL should build a replacement
+	// alongside the live view. Build these indexes before the atomic swap.
+	SwapIndexes []*IndexNode
+
 	// Facets carries settings interpreted by the selected feature owner, such
 	// as a ClickHouse refresh schedule the CREATE statement states inline.
 	Facets schemaext.Facets

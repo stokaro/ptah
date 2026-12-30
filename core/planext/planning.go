@@ -176,6 +176,15 @@ type Options struct {
 	// nobody expected. A target without the grammar is planned as it would be
 	// without this.
 	OnlineAlter bool
+
+	// NotNullLockSafe stages PostgreSQL SET NOT NULL through a validated
+	// check. It can be requested independently of OnlineAlter.
+	NotNullLockSafe bool
+
+	// MaterializedLockSafe builds a replacement PostgreSQL materialized
+	// view alongside the live one and swaps them in one transaction.
+	MaterializedLockSafe bool
+
 	// SkipChangeKinds lists destructive change kinds the plan omits, with one
 	// clearly-marked comment in place of each omitted change, instead of
 	// deferring to the coarse destructive gate. The planning functions of

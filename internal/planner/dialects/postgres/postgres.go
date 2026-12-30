@@ -122,7 +122,8 @@ type Planner struct {
 	// statements is the statement style the plan is spelled in. The zero
 	// value is the annotated style; see statementstyle.go for what the exact
 	// style leaves out and why.
-	statements planext.StatementStyle
+	statements                            planext.StatementStyle
+	notNullLockSafe, materializedLockSafe bool
 }
 
 // New returns a planner configured with the current PostgreSQL line preset
@@ -989,6 +990,7 @@ func (p *Planner) modifyExistingTableColumns(
 					Changed:                 changed,
 					HasChanged:              true,
 					NotNullConstraintName:   p.addedNotNullName(colDiff),
+					NotNullProof:            p.notNullProof(tableDiff, colDiff),
 				}},
 			})
 		}
@@ -2095,6 +2097,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
+	if p.materializedLockSafe {
+		nodes, err = planMaterializedSwaps(nodes, diff, semantics)
+		if err != nil {
+			return nil, err
+		}
+	}
 	nodes = laterStepsAsOwner(diff, nodes, semantics)
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
