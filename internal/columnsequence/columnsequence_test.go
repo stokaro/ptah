@@ -17,6 +17,8 @@ func TestDeclared_HappyPath(t *testing.T) {
 		field schemamodel.Field
 		want  string
 	}{
+		{name: "quoted identity", field: schemamodel.Field{Name: "code", Type: "bigint", IdentityGeneration: "BY_DEFAULT", IdentityOptions: `SEQUENCE NAME app."Custom.Code" START WITH 3`}, want: "Custom.Code"},
+		{name: "bare identity", field: schemamodel.Field{Name: "code", Type: "bigint", IdentityGeneration: "ALWAYS", IdentityOptions: "CACHE 3 SEQUENCE NAME NewCode"}, want: "newcode"},
 		{name: "bigserial", field: schemamodel.Field{Name: "id", Type: "bigserial"}, want: "items_id_seq"},
 		{name: "SERIAL", field: schemamodel.Field{Name: "id", Type: "SERIAL"}, want: "items_id_seq"},
 		{name: "smallserial", field: schemamodel.Field{Name: "n", Type: "smallserial"}, want: "items_n_seq"},

@@ -235,7 +235,8 @@ func sequenceOrderColumns(r *Database) []sequenceorder.Column {
 		}
 		columns = append(columns, sequenceorder.Column{
 			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
-			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration, Default: field.DefaultExpr,
+			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration,
+			IdentityOptions: field.IdentityOptions, Default: field.DefaultExpr,
 		})
 	}
 	return columns

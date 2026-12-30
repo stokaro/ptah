@@ -207,15 +207,15 @@ func NextvalSequence(expression string) (string, bool) {
 }
 
 // ColumnSequence answers the name of the sequence PostgreSQL creates for
-// column of table, declared with columnType and identityGeneration, and
-// whether it creates one: [Sequence] of the two names, for a serial type and
-// for an identity column. A column drawing from a sequence through an
-// ordinary nextval default creates none.
+// column of table. An identity column can name its sequence explicitly.
+// The sequence belongs to the table's schema, so the result is its bare
+// name. Serial and unnamed identity columns use [Sequence]. A column with
+// an ordinary nextval default creates no sequence.
 //
 // The type spellings are the ones the PostgreSQL renderer writes as a serial
 // type: the three serial names, their numbered aliases, and the AUTO_INCREMENT
 // spellings it maps to SERIAL and BIGSERIAL.
-func ColumnSequence(table, column, columnType, identityGeneration string) (string, bool) {
+func ColumnSequence(table, column, columnType, identityGeneration, identityOptions string) (string, bool) {
 	if strings.TrimSpace(identityGeneration) == "" {
 		switch strings.ToUpper(strings.TrimSpace(columnType)) {
 		case "SMALLSERIAL", "SERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8",
@@ -223,6 +223,12 @@ func ColumnSequence(table, column, columnType, identityGeneration string) (strin
 		default:
 			return "", false
 		}
+	} else if written, _, named := SplitIdentitySequence(identityOptions); named {
+		tokens := significantTokens(written)
+		if len(tokens) == 0 {
+			return "", false
+		}
+		return tokens.nameAt(len(tokens) - 1)
 	}
 	return Sequence(table, column), true
 }

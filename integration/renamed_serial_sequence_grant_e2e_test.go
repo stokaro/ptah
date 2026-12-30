@@ -20,10 +20,9 @@ import (
 )
 
 // A table created as items and renamed to products keeps the sequences its
-// columns own under their old names, items_id_seq and items_code_seq, while a
-// description keeps the renamed serial sequence and writes the identity
-// clause, whose replay creates products_code_seq. Grants follow the names the
-// replay creates. A declaration using shorthand for both columns can still
+// columns own under their old names, items_id_seq and items_code_seq.
+// Inspection preserves both names in the description and its grants.
+// A declaration using shorthand for both columns can still
 // name the sequences PostgreSQL would create, and the plan grants on the
 // sequences the database holds (stokaro/ptah#4064, stokaro/ptah#7949).
 
@@ -98,13 +97,17 @@ func (f renamedSerialFixture) sequenceGrants(c *qt.C, conn *dbschema.DatabaseCon
 }
 
 // TestSchemaInspectOfRenamedSerialTableReplaysE2E replays the description on
-// an empty database. The replay preserves the explicit serial sequence name
-// and creates the identity sequence, and the description compares synced
-// with the database it came from.
+// an empty database. Both owned sequences must retain their names and
+// grants, including the identity sequence another table's default reads.
 func TestSchemaInspectOfRenamedSerialTableReplaysE2E(t *testing.T) {
 	c := qt.New(t)
 	f := newRenamedSerialFixture(c)
-	described := writeRenamedSerialFile(c, f.describe(c))
+	_, err := f.target.conn.ExecContext(c.Context(), "CREATE TABLE borrowers (code bigint DEFAULT nextval('items_code_seq'))")
+	c.Assert(err, qt.IsNil)
+	description := f.describe(c)
+	c.Assert(description, qt.Contains, `SEQUENCE NAME "public"."items_code_seq"`)
+	c.Assert(description, qt.Not(qt.Contains), "products_code_seq")
+	described := writeRenamedSerialFile(c, description)
 
 	applied, err := runCompatVerb("schema", "apply", "-u", pinnedDevURL(c, f.empty.url, "public"),
 		"--to", "file://"+described, "--dev-url", f.dev, "--auto-approve")
@@ -113,7 +116,10 @@ func TestSchemaInspectOfRenamedSerialTableReplaysE2E(t *testing.T) {
 		"--to", "file://"+described, "--dev-url", f.dev)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", compared))
-	c.Assert(f.sequenceGrants(c, f.empty.conn), qt.Equals, "items_id_seq=USAGE products_code_seq=USAGE")
+	c.Assert(f.sequenceGrants(c, f.empty.conn), qt.Equals, "items_code_seq=USAGE items_id_seq=USAGE")
+	var owned string
+	c.Assert(f.empty.conn.QueryRowContext(c.Context(), "SELECT pg_get_serial_sequence('products', 'code')").Scan(&owned), qt.IsNil)
+	c.Assert(owned, qt.Equals, "public.items_code_seq")
 	c.Assert(strings.TrimSpace(compared), qt.Equals, "Schemas are synced, no changes to be made.")
 }
 
