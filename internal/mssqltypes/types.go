@@ -157,7 +157,7 @@ func Changes(desired []schemaext.SQLServerType, current *catalog.Database, defau
 		changes = append(changes, difftypes.DefinedTypeChange{Before: before, After: d})
 	}
 	for _, before := range current.DefinedTypes {
-		if desired != nil && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
+		if len(desired) > 0 && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
 			if err := blocked(before, current, defaultSchema); err != nil {
 				return nil, err
 			}

@@ -1,9 +1,15 @@
 package schemamodel
 
+import "ptah.run/core/schemaext"
+
 // NewDatabase returns an empty Database with every slice and map field
 // initialized, ready to accumulate schema objects from one or more sources.
 func NewDatabase() *Database {
 	return &Database{
+		FullTextCatalogs:  make([]schemaext.FullTextCatalog, 0),
+		FullTextIndexes:   make([]schemaext.FullTextIndex, 0),
+		DefinedTypes:      make([]schemaext.SQLServerType, 0),
+		Dictionaries:      make([]schemaext.Dictionary, 0),
 		Schemas:           make([]Schema, 0),
 		Tables:            make([]Table, 0),
 		Fields:            make([]Field, 0),

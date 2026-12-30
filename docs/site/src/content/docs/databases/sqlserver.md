@@ -287,6 +287,10 @@ fulltext {
 Use a migration outside an explicit transaction for full-text index
 statements. A file without full-text index declarations keeps the
 indexes it finds. A file without catalog declarations keeps the catalogs.
+To remove the last index, write a migration with
+`DROP FULLTEXT INDEX ON dbo.documents`. After removing all indexes
+that use a catalog, drop the last catalog with
+`DROP FULLTEXT CATALOG search_docs`.
 The declaration uses the server's language and change
 tracking defaults. Ptah refuses unsupported options such as a type
 column or statistical semantics.
@@ -1925,6 +1929,8 @@ Ptah creates types before tables and routines. SQL Server has no
 creates its replacement. A table column that still uses it stops the plan.
 A file without type declarations leaves these types alone. A file that
 declares types manages the set within the selected schemas.
+To remove the last type, write a migration such as `DROP TYPE dbo.email`
+after removing its dependencies.
 
 In HCL, use `type_alias` and `type_table`. A column can refer to an alias
 with `type = type_alias.email`. Write `null = true` for a nullable alias.

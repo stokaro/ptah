@@ -502,9 +502,12 @@ func TestRoundTrip_LeavesUnstatedFamiliesAlone(t *testing.T) {
 	} {
 		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, &row.held, row.dialect, must.Must(builtin.New()))
-			c.Assert(err, qt.IsNil)
-			c.Assert(diff.HasChanges(), qt.IsFalse)
+			runtime := must.Must(builtin.New())
+			for _, empty := range []*schemamodel.Database{{}, schemamodel.NewDatabase()} {
+				diff, err := schemadiff.CompareWithDialect(t.Context(), empty, &row.held, row.dialect, runtime)
+				c.Assert(err, qt.IsNil)
+				c.Assert(diff.HasChanges(), qt.IsFalse)
+			}
 		})
 	}
 }
