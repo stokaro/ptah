@@ -719,15 +719,6 @@ func renderTableName(table schemamodel.Table, targetPlatform string) string {
 	return table.QualifiedName()
 }
 
-func fromTableWithoutForeignKeys(
-	table schemamodel.Table,
-	fields []schemamodel.Field,
-	enums []schemamodel.Enum,
-	targetPlatform string,
-) *ast.CreateTableNode {
-	return fromTableWithFieldConverter(table, fields, enums, targetPlatform, FromFieldWithoutForeignKeys)
-}
-
 func newPrimaryKeyConstraint(table schemamodel.Table) *ast.ConstraintNode {
 	if len(table.PrimaryKeyParts) == 0 {
 		constraint := ast.NewPrimaryKeyConstraint(table.PrimaryKey...)
@@ -2009,9 +2000,12 @@ func appendTableStatements(
 	inlineIndexes map[string][]*ast.IndexNode,
 	resolves deporder.BodyResolution,
 ) (map[string]bool, error) {
+	members := schemaprep.IndexTableMembers(allFields, database.Constraints)
+	convert := FromFieldWithoutForeignKeys
 	inlineForeignKeys := describe(targetPlatform).ForeignKeysInCreateTable
 	mode := tableConstraintsWithoutForeignKeys
 	if inlineForeignKeys {
+		convert = FromField
 		mode = tableConstraintsWithForeignKeys
 	}
 	var routines []schemamodel.Function
@@ -2021,19 +2015,23 @@ func appendTableStatements(
 		}
 	}
 	creations := make([]deporder.TableCreation, 0, len(database.Tables))
+	type definition struct {
+		table       schemamodel.Table
+		fields      []schemamodel.Field
+		constraints []schemamodel.Constraint
+	}
+	tables := make(map[string][]definition, len(database.Tables))
 	for _, table := range database.Tables {
+		entry := definition{table, tableMembers(allFields, members.Fields(table)), tableMembers(database.Constraints, members.Constraints(table))}
+		tables[table.Name] = append(tables[table.Name], entry)
 		creations = append(creations, deporder.TableCreation{
 			Name:        table.Name,
-			Expressions: deporder.TableExpressions(table.Checks, tableFields(table, allFields), tableConstraints(table, database.Constraints)),
+			Expressions: deporder.TableExpressions(table.Checks, entry.fields, entry.constraints),
 		})
 	}
 	steps := deporder.TablesWithRoutinesForCreate(creations, routines, database.FunctionDependencies, targetPlatform, resolves)
 
 	created := make(map[string]bool)
-	tables := make(map[string][]schemamodel.Table, len(database.Tables))
-	for _, table := range database.Tables {
-		tables[table.Name] = append(tables[table.Name], table)
-	}
 	for _, step := range steps {
 		if step.Routine {
 			created[step.Name] = true
@@ -2047,15 +2045,13 @@ func appendTableStatements(
 			}
 			continue
 		}
-		table := tables[step.Name][0]
+		entry := tables[step.Name][0]
 		tables[step.Name] = tables[step.Name][1:]
-		tableNode := fromTableWithoutForeignKeys(table, allFields, database.Enums, targetPlatform)
-		if inlineForeignKeys {
-			tableNode = FromTable(table, allFields, database.Enums, targetPlatform)
-		}
+		table := entry.table
+		tableNode := fromTableWithFieldConverter(table, entry.fields, database.Enums, targetPlatform, convert)
 		parent := objectidentity.NewBuilder(identifier.ForDialect(targetPlatform)).TableParts(table.Schema, table.Name)
 		tableNode.OwnedObjects = database.FeatureObjects.ForParent(parent)
-		after := addTableConstraints(tableNode, table, allFields, database.Constraints, mode, targetPlatform)
+		after := addTableConstraints(tableNode, table, entry.fields, entry.constraints, mode, targetPlatform)
 		if err := visit(withInlineIndexes(tableNode, inlineIndexes[table.QualifiedName()])); err != nil {
 			return nil, err
 		}
@@ -2109,24 +2105,19 @@ func inlineTableIndexes(
 	return inline, standalone
 }
 
-// tableFields are the declared columns of table.
-func tableFields(table schemamodel.Table, fields []schemamodel.Field) []schemamodel.Field {
-	var own []schemamodel.Field
-	for _, field := range fields {
-		if field.StructName == table.StructName {
-			own = append(own, field)
-		}
+// Most tables occupy one continuous range of declarations.
+func tableMembers[T any](items []T, positions []int) []T {
+	n := len(positions)
+	if n == 0 {
+		return nil
 	}
-	return own
-}
-
-// tableConstraints are the declared constraints of table.
-func tableConstraints(table schemamodel.Table, constraints []schemamodel.Constraint) []schemamodel.Constraint {
-	var own []schemamodel.Constraint
-	for _, constraint := range constraints {
-		if schemaprep.ConstraintBelongsToTable(constraint, table) {
-			own = append(own, constraint)
-		}
+	first, last := positions[0], positions[n-1]
+	if last-first+1 == n {
+		return items[first : last+1 : last+1]
+	}
+	own := make([]T, n)
+	for i, pos := range positions {
+		own[i] = items[pos]
 	}
 	return own
 }

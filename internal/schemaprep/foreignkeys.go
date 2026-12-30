@@ -168,9 +168,10 @@ func assignDefaultForeignKeyNames(
 ) ([]schemamodel.Field, []schemamodel.Constraint) {
 	assignedFields := slices.Clone(fields)
 	assignedConstraints := slices.Clone(constraints)
+	members := IndexTableMembers(assignedFields, assignedConstraints)
 	allocations := make(map[string]*foreignKeyNameAllocation)
 	for _, table := range tables {
-		reserved, counts := foreignKeyNameReservations(table, assignedFields, assignedConstraints, targetPlatform)
+		reserved, counts := foreignKeyNameReservations(members, table, assignedFields, assignedConstraints, targetPlatform)
 		scope := ForeignKeyNameScope(table, targetPlatform, capability.Capabilities{})
 		allocation := allocations[scope]
 		if allocation == nil {
@@ -187,8 +188,8 @@ func assignDefaultForeignKeyNames(
 	}
 	for _, table := range tables {
 		allocation := allocations[ForeignKeyNameScope(table, targetPlatform, capability.Capabilities{})]
-		assignFieldForeignKeyNames(table, assignedFields, allocation.counts, allocation.allocated, targetPlatform)
-		assignConstraintForeignKeyNames(table, assignedConstraints, allocation.counts, allocation.allocated, targetPlatform)
+		assignFieldForeignKeyNames(members, table, assignedFields, allocation.counts, allocation.allocated, targetPlatform)
+		assignConstraintForeignKeyNames(members, table, assignedConstraints, allocation.counts, allocation.allocated, targetPlatform)
 	}
 	return assignedFields, assignedConstraints
 }
@@ -250,6 +251,7 @@ func ForeignKeyNameScope(table schemamodel.Table, dialect string, caps capabilit
 }
 
 func foreignKeyNameReservations(
+	members TableMembers,
 	table schemamodel.Table,
 	fields []schemamodel.Field,
 	constraints []schemamodel.Constraint,
@@ -257,8 +259,9 @@ func foreignKeyNameReservations(
 ) (map[string]struct{}, map[string]int) {
 	reserved := make(map[string]struct{})
 	counts := make(map[string]int)
-	for _, field := range fields {
-		if field.StructName != table.StructName || field.Foreign == "" {
+	for _, i := range members.Fields(table) {
+		field := fields[i]
+		if field.Foreign == "" {
 			continue
 		}
 		if field.ForeignKeyName != "" && !field.GeneratedFromEmbedded {
@@ -269,8 +272,9 @@ func foreignKeyNameReservations(
 		candidate := generatedForeignKeyName(base, fieldForeignKeyIdentity(field), targetPlatform)
 		counts[ForeignKeyNameKey(candidate, targetPlatform)]++
 	}
-	for _, constraint := range constraints {
-		if !IsForeignKeyConstraint(constraint) || !ConstraintBelongsToTable(constraint, table) {
+	for _, i := range members.Constraints(table) {
+		constraint := constraints[i]
+		if !IsForeignKeyConstraint(constraint) {
 			continue
 		}
 		if constraint.Name != "" {
@@ -285,15 +289,16 @@ func foreignKeyNameReservations(
 }
 
 func assignFieldForeignKeyNames(
+	members TableMembers,
 	table schemamodel.Table,
 	fields []schemamodel.Field,
 	counts map[string]int,
 	allocated map[string]struct{},
 	targetPlatform string,
 ) {
-	for i := range fields {
+	for _, i := range members.Fields(table) {
 		field := &fields[i]
-		if field.StructName != table.StructName || field.Foreign == "" ||
+		if field.Foreign == "" ||
 			(field.ForeignKeyName != "" && !field.GeneratedFromEmbedded) {
 			continue
 		}
@@ -323,15 +328,16 @@ func defaultFieldForeignKeyName(tableName string, field schemamodel.Field) strin
 }
 
 func assignConstraintForeignKeyNames(
+	members TableMembers,
 	table schemamodel.Table,
 	constraints []schemamodel.Constraint,
 	counts map[string]int,
 	allocated map[string]struct{},
 	targetPlatform string,
 ) {
-	for i := range constraints {
+	for _, i := range members.Constraints(table) {
 		constraint := &constraints[i]
-		if constraint.Name != "" || !IsForeignKeyConstraint(*constraint) || !ConstraintBelongsToTable(*constraint, table) {
+		if constraint.Name != "" || !IsForeignKeyConstraint(*constraint) {
 			continue
 		}
 		base := defaultConstraintForeignKeyName(table.Name, *constraint)
