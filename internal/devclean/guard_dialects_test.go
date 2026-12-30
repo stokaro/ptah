@@ -1125,11 +1125,11 @@ func TestReplayGuardClickHouse_FailurePath(t *testing.T) {
 
 func TestReplayGuardUnknownDialect_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: "oracle"}, devclean.ReplayRealmDatabase)
+	guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: "otherdb"}, devclean.ReplayRealmDatabase)
 
 	err := guard.ValidateStatement("CREATE TABLE users (id integer)")
 
-	c.Assert(err, qt.ErrorMatches, `oracle migration replay rejects unsupported dialect .*`)
+	c.Assert(err, qt.ErrorMatches, `otherdb migration replay rejects unsupported dialect .*`)
 }
 
 func TestReplayGuard_OrdinaryNamesAndValues(t *testing.T) {

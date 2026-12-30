@@ -907,3 +907,13 @@ func TestNamesAFile(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountBeforeLiveCheck(t *testing.T) {
+	c := qt.New(t)
+	same, err := atlasurl.MayAddressSameDatabaseBeforeLiveCheck("oracle://DEV@host/FREEPDB1", "oracle://APP@host/FREEPDB1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsFalse)
+	same, err = atlasurl.MayAddressSameDatabaseBeforeLiveCheck("oracle://APP@host/FREEPDB1", "oracle://APP@host/FREEPDB1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsTrue)
+}

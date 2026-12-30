@@ -20,7 +20,7 @@ func TestAll_ServesEachDialectOnceUnderItsCanonicalName(t *testing.T) {
 	}
 	slices.Sort(dialects)
 	c.Assert(dialects, qt.DeepEquals, []string{
-		"clickhouse", "cockroachdb", "mariadb", "mysql", "postgres",
+		"clickhouse", "cockroachdb", "mariadb", "mysql", "oracle", "postgres",
 		"sqlite", "sqlserver", "yugabytedb",
 	})
 }

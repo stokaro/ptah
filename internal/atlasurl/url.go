@@ -427,6 +427,24 @@ func MayAddressSameDatabaseBeforeLiveCheck(left, right string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// An account-scoped engine can use two users on one service. Leave
+	// aliases and service resolution to the mandatory live realm check.
+	if described, ok := platform.Lookup(dialect); ok && described.DevRealm.AccountSchema {
+		a, err := parseDatabaseURL(left)
+		if err != nil {
+			return false, err
+		}
+		b, err := parseDatabaseURL(right)
+		if err != nil {
+			return false, err
+		}
+		if a.dialect != b.dialect {
+			return false, nil
+		}
+		if a.parsed.User.Username() != b.parsed.User.Username() {
+			return false, nil
+		}
+	}
 	if described, ok := platform.Lookup(dialect); ok && described.DevRealm.ClusterQuery != "" {
 		return SameDatabaseEndpoint(left, right)
 	}

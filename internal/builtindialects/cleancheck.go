@@ -58,20 +58,6 @@ const (
 		"\n\t\t\t  AND engine NOT IN ('View', 'MaterializedView', 'LiveView', 'WindowView', 'Dictionary')" +
 		"\n\t\t\t  AND NOT startsWith(name, '.inner')" +
 		"\n\t\t\tORDER BY name"
-	// oracleCleanTables lists the tables the Oracle reset drops: every table
-	// the connected account owns that Oracle did not generate, does not keep
-	// for another object and has not put in the recycle bin. The list is the
-	// reset's own, so an
-	// account that owns tables Oracle maintains, such as SYSTEM, is refused
-	// rather than emptied.
-	oracleCleanTables = "\n\t\t\tSELECT USER, o.object_name" +
-		"\n\t\t\tFROM user_objects o" +
-		"\n\t\t\tWHERE o.object_type = 'TABLE'" +
-		"\n\t\t\t  AND o.object_name NOT LIKE 'BIN$%'" +
-		"\n\t\t\t  AND o.generated = 'N'" +
-		"\n\t\t\t  AND NOT EXISTS (SELECT 1 FROM all_tables t WHERE t.owner = USER AND t.table_name = o.object_name" +
-		"\n\t\t\t    AND " + OracleKeptTable + ")" +
-		"\n\t\t\tORDER BY o.object_name"
 )
 
 // mysqlSchemaAttributes reads the character set and the collation a MySQL or

@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/devclean/clickhousereplay"
 	"ptah.run/internal/devclean/mysqlreplay"
+	"ptah.run/internal/devclean/oraclereplay"
 	"ptah.run/internal/devclean/postgresreplay"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/devclean/sqlitereplay"
@@ -21,6 +22,7 @@ func All() []replay.Service {
 	return slices.Concat(
 		postgresreplay.Services(),
 		mysqlreplay.Services(),
+		oraclereplay.Services(),
 		sqlitereplay.Services(),
 		sqlserverreplay.Services(),
 		clickhousereplay.Services(),

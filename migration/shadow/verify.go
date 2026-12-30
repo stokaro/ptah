@@ -497,13 +497,9 @@ func identifierSemanticsAgree(
 // rule ("public", "main", "dbo") or a search_path someone chose, and a difference
 // there is a real one.
 //
-// Oracle's default schema is the connected user, which is the same shape, and it
-// is deliberately absent: devlock.SameRealm has no Oracle arm, so the realm
-// comparison ahead of this one refuses an Oracle shadow as an unsupported
-// dialect and nothing can reach the case. Shadow support for Oracle is its own
-// question.
+// Oracle's default schema names the dedicated account.
 func semanticsAgree(dialect string, target, shadow identifier.Semantics) bool {
-	if described, _ := platform.Lookup(dialect); described.SchemaIsDatabase {
+	if described, _ := platform.Lookup(dialect); described.SchemaIsDatabase || described.DevRealm.AccountSchema {
 		shadow.DefaultSchema = target.DefaultSchema
 	}
 	return target.Equal(shadow)

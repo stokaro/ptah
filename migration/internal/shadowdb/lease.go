@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devlock"
 	"ptah.run/internal/migrateclean"
 	"ptah.run/internal/replaytrust"
 )
@@ -25,10 +26,12 @@ import (
 // A lease also carries the guard every replay into the database runs through,
 // installed by [ReplayMigrator] and [GuardedMigrator].
 type Lease struct {
-	conn     *dbschema.DatabaseConnection
-	baseline devclean.Baseline
-	metadata []string
-	guard    *devclean.ReplayGuard
+	accountCtx     context.Context
+	releaseAccount func() error
+	conn           *dbschema.DatabaseConnection
+	baseline       devclean.Baseline
+	metadata       []string
+	guard          *devclean.ReplayGuard
 }
 
 // Claim refuses a database that holds anything the reset would drop, before
@@ -56,6 +59,21 @@ type Lease struct {
 // transaction rolls back, and the database keeps what the replay created,
 // which the next claim refuses as not clean.
 func Claim(ctx context.Context, conn *dbschema.DatabaseConnection, trust devclean.ShadowTrust) (*Lease, error) {
+	accountCtx, release, err := devlock.ClaimAccount(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := claimDatabase(accountCtx, conn, trust)
+	if release != nil {
+		if err != nil {
+			return nil, errors.Join(err, release())
+		}
+		lease.accountCtx, lease.releaseAccount = accountCtx, release
+	}
+	return lease, err
+}
+
+func claimDatabase(ctx context.Context, conn *dbschema.DatabaseConnection, trust devclean.ShadowTrust) (*Lease, error) {
 	baseline, err := devclean.Claim(ctx, conn)
 	if notClean, ok := errors.AsType[*migrateclean.NotCleanError](err); ok {
 		return nil, fmt.Errorf("%w; Ptah resets this database before and after the replay, so point the URL at an empty database", notClean)
@@ -143,7 +161,11 @@ func (l *Lease) DropsMetadata(tableIdentifiers ...string) {
 // revision tables named with DropsMetadata. It runs on a context of its own,
 // so a canceled command still hands the database back; see
 // [devclean.CleanupContext].
-func (l *Lease) Release(ctx context.Context) error {
+func (l *Lease) Release(ctx context.Context) (err error) {
+	if l.releaseAccount != nil {
+		defer func() { err = errors.Join(err, l.releaseAccount()) }()
+		ctx = l.accountCtx
+	}
 	cleanupCtx, cancel := devclean.CleanupContext(ctx, devclean.CleanupGrace)
 	defer cancel()
 	if err := devclean.Reset(cleanupCtx, l.conn, l.baseline); err != nil {

@@ -460,6 +460,10 @@ type DevRealm struct {
 	// too, refused unless the URL names this machine, since a file lock
 	// cannot serialize runs on two machines. Empty refuses the dev database.
 	FileLock string `json:"file_lock,omitempty"`
+	// AccountSchema reports that the connected account owns the default
+	// schema. A shadow uses a different account by construction.
+	AccountSchema bool `json:"account_schema,omitempty"`
+
 	// ScratchDatabase reports that the server gives a test case a database
 	// of its own: CREATE DATABASE creates one beside the database the URL
 	// names, DROP DATABASE removes it, and the URL with its name in place of
