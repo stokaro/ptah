@@ -107,6 +107,9 @@ func validateLiveConfig(config Config) error {
 	if live == nil {
 		return nil
 	}
+	if ambiguousPassword(live.Address) {
+		return fmt.Errorf("%w: the live password also occurs in the user or database name, so the suite cannot distinguish it from a leaked password", ErrConfig)
+	}
 	if live.Address == "" {
 		return fmt.Errorf("%w: the live part needs an address", ErrConfig)
 	}
@@ -339,6 +342,7 @@ func (r *run) observeError(c *conn, method string, err error) {
 	if !isStatus {
 		return
 	}
+	r.observeText("the gRPC error message of "+method, reported.Message())
 	var found []*protocol.ProviderDiagnostic
 	for _, detail := range reported.Proto().GetDetails() {
 		if !detail.MessageIs(&protocol.ProviderDiagnostic{}) {

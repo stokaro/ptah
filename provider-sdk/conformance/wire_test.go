@@ -3,6 +3,7 @@ package conformance_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 
 	qt "github.com/frankban/quicktest"
@@ -17,6 +18,10 @@ import (
 // wireDefects are the ways a provider that implements the wire service
 // itself can break the contract where the SDK's server would not let it.
 type wireDefects struct {
+	acceptRevision, acceptContract, acceptRequirement                  bool
+	futureMinimum, unstable, unadvertised, unknownSession              bool
+	failOpen, stillOpen, closeBoth, leakStatus, leakContext, noInspect bool
+	prefix                                                             string
 	// describeAll answers every Describe as a host that lists every two-way
 	// feature asked.
 	describeAll bool
@@ -53,17 +58,22 @@ type wireProvider struct {
 	// hostFeatures are what the host listed in the last Describe of this
 	// connection.
 	hostFeatures []string
+	opened       int
+	lastClosed   string
+	lastSnapshot *protocol.Schema
+	concurrent   map[string]bool
 }
 
 // wireTarget is the memory provider behind a wire provider with defects. Each
 // connection gets a server of its own, with a negotiation of its own, over
 // the same databases.
 func wireTarget(c *qt.C, memory *memoryProvider, defects wireDefects) func() protocol.ProviderServer {
+	starts := newExclusiveDatabases()
 	return func() protocol.ProviderServer {
 		client, stop, err := runtime.ServeInMemory(memory.server())
 		c.Assert(err, qt.IsNil)
 		c.Cleanup(stop)
-		return &wireProvider{inner: client, defects: defects}
+		return &wireProvider{inner: client, defects: defects, process: starts.process(), concurrent: make(map[string]bool)}
 	}
 }
 
@@ -162,7 +172,30 @@ func (w *wireProvider) Describe(ctx context.Context, request *protocol.DescribeR
 	if w.defects.describeAll {
 		request.HostFeatures = provider.TwoWayFeatures()
 	}
+	switch {
+	case w.defects.acceptRevision && request.GetRevision() != provider.Revision,
+		w.defects.acceptContract && request.GetRevision() == provider.Revision && request.GetHostContract().GetMajor() > provider.Revision,
+		w.defects.acceptRequirement && slices.Contains(request.GetRequiredFeatures(), "ptah.conformance.unoffered-feature"):
+		return memoryDescription(), nil
+	case w.defects.futureMinimum && request.GetHostContract() == nil:
+		return nil, status.Error(codes.FailedPrecondition, "host too old")
+	}
 	reply, err := w.inner.Describe(ctx, request)
+	if err == nil {
+		if w.defects.unstable && w.process > 1 && slices.Equal(request.GetHostFeatures(), provider.TwoWayFeatures()) {
+			reply.Version = "2.0.0"
+		}
+		if w.defects.futureMinimum {
+			reply.MinContract = &protocol.ContractVersion{Major: provider.Revision, Minor: provider.ContractMinor + 1}
+		}
+		if w.defects.leakContext && slices.Contains(request.GetHostFeatures(), provider.DatabaseContextFeature) {
+			reply.Features = append(reply.Features, provider.DatabaseContextFeature)
+			reply.Engines[0].Features = append(reply.Engines[0].Features, provider.DatabaseContextFeature)
+		}
+		if w.defects.noInspect {
+			reply.Features = slices.DeleteFunc(reply.Features, func(name string) bool { return name == provider.InspectFeature })
+		}
+	}
 	if err == nil && w.defects.enumColumnsRegardless && !slices.Contains(reply.GetFeatures(), provider.EnumColumnsFeature) {
 		engine := reply.GetEngines()[0]
 		reply.Features = append(reply.Features, provider.EnumColumnsFeature)
@@ -181,12 +214,47 @@ func (w *wireProvider) Open(ctx context.Context, request *protocol.OpenRequest) 
 	if w.exclusive != nil {
 		return w.exclusive.enter(w.process, request.GetAddress(), func() (*protocol.Session, error) { return w.inner.Open(ctx, request) })
 	}
+	if w.defects.leakStatus && strings.Contains(request.GetAddress(), "@") {
+		return nil, status.Error(codes.Unauthenticated, "cannot open "+request.GetAddress())
+	}
+	if w.defects.failOpen && w.process == 1 && request.GetAddress() != "" {
+		w.mu.Lock()
+		w.opened++
+		first := w.opened == 1
+		w.mu.Unlock()
+		if first {
+			return nil, status.Error(codes.Unavailable, "cannot open")
+		}
+	}
 	reply, err := w.inner.Open(ctx, request)
+	if w.defects.closeBoth && err == nil {
+		w.mu.Lock()
+		w.concurrent[reply.GetId()] = true
+		w.mu.Unlock()
+	}
 	return reply, w.refusal(err)
 }
 
 func (w *wireProvider) Close(ctx context.Context, request *protocol.CloseRequest) (*protocol.Empty, error) {
+	if w.defects.stillOpen && request.GetSessionId() != "" {
+		snapshot, err := w.inner.Inspect(ctx, &protocol.InspectRequest{SessionId: request.GetSessionId()})
+		if err == nil {
+			w.mu.Lock()
+			w.lastSnapshot = snapshot
+			w.mu.Unlock()
+		}
+	}
 	reply, err := w.inner.Close(ctx, request)
+	if err == nil {
+		w.mu.Lock()
+		w.lastClosed = request.GetSessionId()
+		delete(w.concurrent, w.lastClosed)
+		for id := range w.concurrent {
+			_, _ = w.inner.Close(ctx, &protocol.CloseRequest{SessionId: id})
+			delete(w.concurrent, id)
+		}
+		w.mu.Unlock()
+	}
 	if w.exclusive != nil && err == nil {
 		w.exclusive.leave(request.GetSessionId())
 	}
@@ -194,6 +262,19 @@ func (w *wireProvider) Close(ctx context.Context, request *protocol.CloseRequest
 }
 
 func (w *wireProvider) Inspect(ctx context.Context, request *protocol.InspectRequest) (*protocol.Schema, error) {
+	if w.defects.noInspect {
+		return nil, status.Error(codes.Unimplemented, "no inspection")
+	}
+	w.mu.Lock()
+	stale := w.defects.stillOpen && w.lastClosed != "" && w.lastClosed == request.GetSessionId()
+	snapshot := w.lastSnapshot
+	w.mu.Unlock()
+	if stale && snapshot != nil {
+		return snapshot, nil
+	}
+	if w.defects.unknownSession && request.GetSessionId() == "ptah-conformance-unknown-session" {
+		return &protocol.Schema{Complete: true, Engine: memoryEngine, Coverage: &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED}}, nil
+	}
 	reply, err := w.inner.Inspect(ctx, request)
 	return reply, w.refusal(err)
 }
@@ -208,6 +289,20 @@ func (w *wireProvider) Render(ctx context.Context, request *protocol.RenderReque
 
 func (w *wireProvider) Execute(ctx context.Context, request *protocol.ExecuteRequest) (*protocol.Execution, error) {
 	reply, err := w.inner.Execute(ctx, request)
+	if err == nil && request.GetRequestId() == "ptah-conformance-refused-prefix" {
+		switch w.defects.prefix {
+		case "unknown":
+			reply.Outcome = protocol.Execution_UNKNOWN
+		case "not applied":
+			reply.Outcome = protocol.Execution_NOT_APPLIED
+			reply.AppliedCount = 0
+		case "wrong count":
+			reply.AppliedCount = 0
+		case "applied":
+			reply.Outcome = protocol.Execution_APPLIED
+			reply.AppliedCount = 2
+		}
+	}
 	return reply, w.refusal(err)
 }
 
@@ -270,4 +365,14 @@ func (w *wireProvider) ReadSeedLedger(ctx context.Context, request *protocol.Rea
 func (w *wireProvider) NormalizeValues(ctx context.Context, request *protocol.NormalizeValuesRequest) (*protocol.NormalizedValues, error) {
 	reply, err := w.inner.NormalizeValues(ctx, request)
 	return reply, w.refusal(err)
+}
+
+func (w *wireProvider) ResolveDatabaseContext(_ context.Context, request *protocol.DatabaseContextRequest) (*protocol.DatabaseContext, error) {
+	if w.defects.leakContext {
+		return &protocol.DatabaseContext{Database: request.GetAddress(), SourceDatabase: "source"}, nil
+	}
+	if w.defects.unadvertised {
+		return &protocol.DatabaseContext{}, nil
+	}
+	return nil, status.Error(codes.Unimplemented, "no context")
 }

@@ -1065,6 +1065,10 @@ part opens and closes sessions, reads the database under every host profile,
 takes one lock from two sessions in two processes, begins and finishes
 transactions, applies and reverts the author's changes, runs units the
 database refuses, opens the credential address, and sends session-bound reads.
+The session closure, isolation and restart checks need `schema.inspect`.
+Without it, the suite marks those checks as inapplicable. If the read after
+a refused prefix shows a change, the suite attempts the configured revert
+regardless of the reported outcome.
 
 An engine that one process holds at a time, such as one linked into its
 provider, keeps a second process out of the database, so a session of a
@@ -1077,7 +1081,7 @@ database while the first holds a session of it
 
 Across the run, a refusal or a result carries a reason only when both sides
 list `errors.reasons`, and then one reason of the valid shape; no reason,
-execution or transaction message or session field quotes the live address, a
+gRPC error message, execution or transaction message, context root or session field quotes the live address, a
 credential in it, or the canary. They are matched in any letter case, and by
 the rule Ptah hides a password in its own output with: a credential of five
 characters or more counts wherever a reply holds it, and a shorter one only
@@ -1085,7 +1089,9 @@ where the reply quotes it as a credential, such as between the `:` and the `@`
 of an address, after the user name and a `:`, or as the value of `password=`.
 The letters of a short credential inside a word, as `data` stands in
 `database`, are the reply's own. So a live password of five characters or more
-lets the suite find more.
+lets the suite find more. Choose a password distinct from the server version.
+The suite refuses a configuration if a password of that length occurs in the
+user or database path. A provider may need to report those names.
 
 A credential is the password of the live address and the value of each of its
 query parameters whose name says it carries one. Names are compared without case or

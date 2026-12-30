@@ -80,7 +80,7 @@ func Checks() []CheckInfo {
 			Summary: "A lock excludes a session of another process (under Live.InProcessLocks, another session of its own process, and no other process opens the database), " +
 				"a lock ID is used once, releasing an unused ID fences it, and closing a session releases its locks."},
 		{ID: checkTransactions, Summary: "A transaction begins with the isolation it asked for, a finish repeats its stored result, and rolling back an unused ID fences it.", Live: true},
-		{ID: checkOpenCredential, Summary: "Opening the credential address returns nothing that quotes the canary.", Live: true},
+		{ID: checkOpenCredential, Summary: "Opening the credential address keeps the canary out of gRPC errors, reasons, context roots and session fields.", Live: true},
 		{ID: checkChanges, Summary: "A change applies with every unit confirmed, reverts, and the database then reads as it did before.", Live: true},
 		{ID: checkRefused, Summary: "A refused unit is NOT_APPLIED with nothing applied, and a confirmed prefix is what the database holds.", Live: true},
 		{ID: checkLiveCalls, Summary: "A session-bound call answers within the contract: a valid reply, or the refusal the call expects.", Live: true},

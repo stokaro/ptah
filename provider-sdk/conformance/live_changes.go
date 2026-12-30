@@ -142,7 +142,9 @@ func (r *run) executeChange(ctx context.Context, c *conn, session *protocol.Sess
 		}
 		return failures
 	case unapplied:
-		return append(failures, r.cleanupFailure(change.Name, "NOT_APPLIED left the database changed"))
+		// A changed read is evidence that the prefix ran even if the
+		// provider denies it. Revert it and report both failures, if any.
+		failures = append(failures, "NOT_APPLIED left the database changed")
 	}
 	return append(failures, r.revertChange(cleanup, c, session, before, change, revertID)...)
 }
