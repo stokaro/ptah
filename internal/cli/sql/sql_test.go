@@ -199,16 +199,18 @@ func TestSQLLint_JSONNeverReportsAVersionThatDidNotResolve(t *testing.T) {
 		"lint", "--dialect", "postgres", "--server-version", "definitely-not-a-version", "--format", "json", path)
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Contains, "error: ")
 	var report struct {
-		Failed  bool   `json:"failed"`
+		Command string `json:"command"`
 		Version string `json:"version"`
-		Error   string `json:"error"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	c.Assert(json.Unmarshal([]byte(stderr), &report), qt.IsNil)
-	c.Assert(report.Failed, qt.IsTrue)
+	c.Assert(json.Unmarshal([]byte(stdout), &report), qt.IsNil)
+	c.Assert(report.Command, qt.Equals, "sql lint")
 	c.Assert(report.Version, qt.Equals, "")
-	c.Assert(report.Error, qt.Contains, "definitely-not-a-version")
+	c.Assert(report.Error.Message, qt.Contains, "definitely-not-a-version")
 }
 
 // TestSQLLint_RecognizedVersionLintsCleanly pins what a resolved version says

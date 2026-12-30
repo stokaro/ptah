@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/errorkind"
 )
 
 // serverVersionReport is the part of the JSON report this file reads.
@@ -14,7 +15,6 @@ type serverVersionReport struct {
 	Dialect           string `json:"dialect"`
 	ServerVersion     string `json:"server_version"`
 	ServerVersionNote string `json:"server_version_note"`
-	Error             string `json:"error"`
 }
 
 // writeLintableDirectory writes a migration pair with nothing in it for a rule
@@ -152,10 +152,13 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		_, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "seventeen", "--format", "json")
+		stdout, stderr, err := execute("--migrations-dir", dir, "--dialect", "postgres", "--server-version", "seventeen", "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-		c.Assert(decodeServerVersionReport(c, stderr).Error,
+		c.Assert(stderr, qt.Contains, "error: ")
+		var failure errorkind.Failure
+		c.Assert(json.Unmarshal([]byte(stdout), &failure), qt.IsNil)
+		c.Assert(failure.Error.Message,
 			qt.Matches, `"seventeen" is not a recognized postgres server version.*`)
 	})
 
@@ -163,10 +166,13 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		dir := writeLintableDirectory(c, t)
 
-		_, stderr, err := execute("--migrations-dir", dir, "--server-version", "16", "--format", "json")
+		stdout, stderr, err := execute("--migrations-dir", dir, "--server-version", "16", "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-		c.Assert(decodeServerVersionReport(c, stderr).Error,
+		c.Assert(stderr, qt.Contains, "error: ")
+		var failure errorkind.Failure
+		c.Assert(json.Unmarshal([]byte(stdout), &failure), qt.IsNil)
+		c.Assert(failure.Error.Message,
 			qt.Matches, `server version "16" needs a dialect.*`)
 	})
 
@@ -175,9 +181,12 @@ func TestLintServerVersion_FailurePath(t *testing.T) {
 		dir := writeLintableDirectory(c, t)
 		writeLintTestFile(c, dir, ".ptah-lint.yaml", "dialect: postgres\nserver-version: seventeen\n")
 
-		_, stderr, err := execute("--migrations-dir", dir, "--format", "json")
+		stdout, stderr, err := execute("--migrations-dir", dir, "--format", "json")
 
 		c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-		c.Assert(decodeServerVersionReport(c, stderr).Error, qt.Contains, "is not a recognized postgres server version")
+		c.Assert(stderr, qt.Contains, "error: ")
+		var failure errorkind.Failure
+		c.Assert(json.Unmarshal([]byte(stdout), &failure), qt.IsNil)
+		c.Assert(failure.Error.Message, qt.Contains, "is not a recognized postgres server version")
 	})
 }

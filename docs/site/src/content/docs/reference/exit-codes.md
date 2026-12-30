@@ -48,21 +48,20 @@ Atlas CE uses `1` for both.
 
 ## Why a command failed
 
-Exit code `2` does not say why a command failed. When the reason is that the
-target database could not be opened, or that the connecting account cannot see
-what the command reads there, the machine-readable document of these commands
-says it:
+When a native verb runs with `--json`, `--format json` or `--report json`,
+read one JSON document from standard output. Exit `1` keeps the result, such
+as lint findings. On exit `2`, Ptah writes an `error:` diagnostic to standard
+error. It keeps a report the command has already produced. For example,
+`db vulnerabilities` can mark a target as unassessed. If there is no report,
+Ptah writes a failure document with `contract_version`, `command` and
+`error.message`. This also covers `migrations lint` and `sql lint`.
 
-- `ptah schema drift --format json`
-- `ptah schema plan --json`
-- `ptah schema apply --json`
-- `ptah migrations status --json`
-- `ptah migrations drift --json`
-- `ptah migrations up --json`
-- `ptah migrations down --json`
+A command line rejected before the verb starts has no run document. Examples
+include an unknown flag, a value that the flag parser rejects and conflicting
+flags. A broken output stream can also prevent delivery.
 
-The document carries an `error` object with a `message`, the sentence the
-command prints on standard error, and a `kind` from this list:
+When the target database cannot be opened, or the account cannot see
+what the command reads, `error.kind` can identify the reason.
 
 | Kind | Meaning | Where to look |
 | --- | --- | --- |

@@ -126,7 +126,7 @@ func NewRootCommand() *cobra.Command {
 	cmdflags.InstallEnvBinding(envPrefix, cmd)
 	cmdflags.InstallStdlibValues(cmd)
 	withStdlibHelpValues(cmd)
-
+	installJSONFailures(cmd)
 	return cmd
 }
 

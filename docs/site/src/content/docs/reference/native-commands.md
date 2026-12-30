@@ -112,7 +112,7 @@ rather than a person.
 | `ptah migrations lint` | Lints migration files; the dev database it names is cleaned and replayed into | — |
 | `ptah migrations log` | Reads the target's record of past migration operations and prints it, changing nothing | — |
 | `ptah migrations ls` | Lists the migration files in a directory, reading nothing but the directory | — |
-| `ptah migrations plan` | Prints SQL and safety findings against the target or replayed migration history | — |
+| `ptah migrations plan` | Reads the target and prints the migration SQL the difference implies, writing nothing | — |
 | `ptah migrations pull` | Downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
 | `ptah migrations push` | Uploads a migration directory from disk to an OCI registry | — |
 | `ptah migrations rebase` | Re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied | — |
@@ -160,7 +160,8 @@ rather than a person.
 | `ptah schema fmt` | Rewrites HCL schema files in the repository into canonical form; no database is opened | — |
 | `ptah schema inspect` | Reads a schema source and prints it; the dev database it names "is reset destructively" | — |
 | `ptah schema lineage` | Traces which columns each view and routine reads and writes; `--db-url` reads the target | — |
-| `ptah schema plan` | Saves a fingerprinted apply plan; the dev database is where the plan is rehearsed | — |
+| `ptah schema lint` | Checks the desired schema against naming and custom rules without opening a database | — |
+| `ptah schema plan` | Reads the live target or builds a starting schema on the dev database and saves a fingerprinted plan | — |
 | `ptah schema pull` | Downloads a desired-schema document from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
 | `ptah schema push` | Uploads a desired-schema document from disk to an OCI registry | — |
 | `ptah schema render` | Renders the desired schema as SQL with no connection at all; the dialect comes from a flag | — |
@@ -614,24 +615,28 @@ gives the rule and the measurement.
 
 ## What a machine reads, and from where
 
-Every verb that has a machine-readable format writes that document to
-**stdout** whatever the outcome, and keeps stderr for diagnostics and notes.
-That includes the expected-negative cases: `ptah schema drift --format json`
+Read JSON results from **stdout** and diagnostics from stderr.
+When a verb runs in JSON mode and exits 2, read its report or a failure
+document with `command`, `contract_version` and `error.message`. This includes
+both lint verbs. Invalid command lines rejected before the run print only a
+diagnostic. See [Exit codes](../exit-codes/) for how to identify a target
+database failure.
+
+Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
 `ptah migrations status --json --exit-code` writes its report to stdout and
 exits 1 when migrations are pending, and `ptah migrations lint` and
 `ptah sql lint` write their reports to stdout and exit 1 when a finding reaches
 the failure threshold.
 
-For the lint verbs this holds in every format each one accepts: `text` and
+On exit 0 or 1, the lint verbs write reports to stdout in every format, including `text` and
 `json` for `ptah sql lint`, and `text`, `json`, `github-actions`, `sarif` and
 `gitlab` for `ptah migrations lint`. A note such as a rule running without the
 input it reads goes to stderr, so stdout stays a document a consumer can decode.
 A CI step can redirect stdout to a file and still fail on the exit code in the
 same run.
 
-The distinction a caller needs is the exit code, not the stream: `0` success,
-`1` an expected negative result, `2` a command or usage error.
+Exit `0` means success, `1` an expected negative result, and `2` a command or usage error.
 
 ## The banner, and where it is not
 
