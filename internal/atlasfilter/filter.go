@@ -237,6 +237,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	s.schemaExcluded(s.defaultSchema)
 	filtered.Schemas = s.filterSchemas(filtered.Schemas)
 	filtered.Tables = s.filterTables(filtered.Tables)
+	s.excludeEngineObjects(&filtered.FullTextCatalogs, &filtered.FullTextIndexes, &filtered.DefinedTypes, &filtered.Dictionaries)
 	// Views go with the tables: an excluded view leaves with its indexes and
 	// its triggers, as an excluded table does, so the views that left have to
 	// be known before the first index or trigger is judged. Filtered later, an
@@ -602,6 +603,7 @@ func excludeGenerated(
 	state.schemaExcluded(defaultSchema)
 	filtered.Schemas = state.filterGeneratedSchemas(filtered.Schemas)
 	filtered.Tables = state.filterGeneratedTables(filtered.Tables)
+	state.excludeEngineObjects(&filtered.FullTextCatalogs, &filtered.FullTextIndexes, &filtered.DefinedTypes, &filtered.Dictionaries)
 	if err := state.refuseExcludedRenameTargets(schema); err != nil {
 		return nil, ExcludeReport{}, err
 	}
@@ -2878,6 +2880,10 @@ func stripGeneratedFieldForeignKey(field schemamodel.Field) schemamodel.Field {
 
 func cloneDatabase(schema *catalog.Database) *catalog.Database {
 	return &catalog.Database{
+		FullTextCatalogs:      slices.Clone(schema.FullTextCatalogs),
+		FullTextIndexes:       slices.Clone(schema.FullTextIndexes),
+		DefinedTypes:          slices.Clone(schema.DefinedTypes),
+		Dictionaries:          slices.Clone(schema.Dictionaries),
 		ExtensionRequirements: slices.Clone(schema.ExtensionRequirements),
 		ReservedNames:         slices.Clone(schema.ReservedNames),
 		FeatureObjects:        schema.FeatureObjects,
@@ -3031,6 +3037,10 @@ func cloneObjectOwners(owners []catalog.ObjectOwner) []catalog.ObjectOwner {
 
 func cloneGenerated(schema *schemamodel.Database) *schemamodel.Database {
 	filtered := *schema
+	filtered.FullTextCatalogs = slices.Clone(schema.FullTextCatalogs)
+	filtered.FullTextIndexes = slices.Clone(schema.FullTextIndexes)
+	filtered.DefinedTypes = slices.Clone(schema.DefinedTypes)
+	filtered.Dictionaries = slices.Clone(schema.Dictionaries)
 	filtered.Schemas = slices.Clone(schema.Schemas)
 	filtered.Tables = slices.Clone(schema.Tables)
 	filtered.Fields = slices.Clone(schema.Fields)

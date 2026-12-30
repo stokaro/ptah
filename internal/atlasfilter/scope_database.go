@@ -86,6 +86,7 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 	})
 	columnSequences := s.projectDatabaseTopLevel(db, out, keptTables, features.roles)
 	s.projectDatabaseSupport(db, out)
+	s.selectEngineObjects(keptTables, databaseColumnTypeSet(out.Tables), &out.FullTextCatalogs, &out.FullTextIndexes, &out.DefinedTypes, &out.Dictionaries)
 	extensionSchemas, err := s.projectExtensions(&out.FeatureObjects, &out.FeatureCoverage)
 	if err != nil {
 		return nil, err

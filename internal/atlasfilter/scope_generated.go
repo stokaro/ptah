@@ -88,6 +88,7 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 
 	s.projectGeneratedTopLevel(db, out, relationKept, features.roles)
 	s.projectGeneratedSupport(db, out)
+	s.selectEngineObjects(keptTables, generatedFieldTypeSet(out.Fields), &out.FullTextCatalogs, &out.FullTextIndexes, &out.DefinedTypes, &out.Dictionaries)
 	extensionSchemas, err := s.projectExtensions(&out.FeatureObjects, &out.FeatureCoverage)
 	if err != nil {
 		return nil, err
