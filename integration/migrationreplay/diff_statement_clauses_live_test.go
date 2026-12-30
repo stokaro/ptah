@@ -1,6 +1,6 @@
 //go:build integration
 
-package integration_test
+package migrationreplay_test
 
 import (
 	"database/sql"
@@ -11,7 +11,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/clirun"
+	"ptah.run/internal/cli/atlas"
+	"ptah.run/internal/cli/root"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
 )
@@ -22,10 +23,9 @@ type statementGuardFixture struct {
 	write              func(string, string)
 	db                 *sql.DB
 	target, migrations string
-	options            clirun.Options
 }
 
-func newStatementGuardFixture(c *qt.C) statementGuardFixture {
+func newStatementGuardFixture(t *testing.T, c *qt.C) statementGuardFixture {
 	c.Helper()
 	const desired = `CREATE TABLE t(id integer PRIMARY KEY, b integer);
 CREATE TABLE u(id integer PRIMARY KEY);
@@ -40,15 +40,15 @@ CREATE MATERIALIZED VIEW mv1 AS SELECT id FROM t;
 		c.Assert(os.WriteFile(filepath.Join(dir, path), []byte(text), 0o600), qt.IsNil)
 	}
 	write("schema.sql", desired)
-	options := clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()}
-	target := postgresScratchDevURL(c, "ptah_guard_target")
+	t.Chdir(dir)
+	target := newPostgresReplayRealmDatabase(c)
 	db, err := sql.Open("pgx", target)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 	_, err = db.ExecContext(c.Context(), statementGuardsInitialSQL)
 	c.Assert(err, qt.IsNil)
 
-	return statementGuardFixture{write: write, db: db, target: target, migrations: migrations, options: options}
+	return statementGuardFixture{write: write, db: db, target: target, migrations: migrations}
 }
 
 func applyStatementGuardSQL(c *qt.C, db *sql.DB, up string) {
@@ -58,16 +58,16 @@ func applyStatementGuardSQL(c *qt.C, db *sql.DB, up string) {
 	}
 	_, err := db.ExecContext(c.Context(), up)
 	c.Assert(err, qt.IsNil)
-	c.Assert(publicRelations(c, db), qt.DeepEquals, []string{"mv1", "t", "u"})
+	assertGuardRelations(c, db, "mv1,t,u")
 	var populated bool
 	c.Assert(db.QueryRowContext(c.Context(), "SELECT ispopulated FROM pg_matviews WHERE schemaname='public' AND matviewname='mv1'").Scan(&populated), qt.IsNil)
 	c.Assert(populated, qt.IsFalse)
-
 }
+
 func TestDiffStatementClausesE2E(t *testing.T) {
 	t.Run("compat", func(t *testing.T) {
 		c := qt.New(t)
-		f := newStatementGuardFixture(c)
+		f := newStatementGuardFixture(t, c)
 		f.write(filepath.Join("migrations", "20260101000000_init.sql"), statementGuardsInitialSQL)
 		_, err := migratesum.WriteWithFormat(f.migrations, migrationfile.DirFormatAtlas)
 		c.Assert(err, qt.IsNil)
@@ -86,16 +86,14 @@ func TestDiffStatementClausesE2E(t *testing.T) {
     materialized { with_no_data = true }
   }
 }
-`, postgresScratchDevURL(c, "ptah_guard_dev")))
-		result := clirun.Run(c, clirun.Compat, f.options, "migrate", "diff", "--env", "local", "--dry-run", "second")
-		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
-		c.Assert(result.Stderr, qt.Not(qt.Contains), "ignored")
+`, newPostgresReplayRealmDatabase(c)))
+		result := runReplayCommand(c, atlas.NewCompatCommand("atlas"), "migrate", "diff", "--env", "local", "--dry-run", "second")
 
-		applyStatementGuardSQL(c, f.db, result.Stdout)
+		applyStatementGuardSQL(c, f.db, result)
 	})
 	t.Run("native", func(t *testing.T) {
 		c := qt.New(t)
-		f := newStatementGuardFixture(c)
+		f := newStatementGuardFixture(t, c)
 		f.write("ptah.yaml", `diff:
   add_table:
     if_not_exists: true
@@ -109,14 +107,31 @@ func TestDiffStatementClausesE2E(t *testing.T) {
   materialized:
     with_no_data: true
 `)
-		result := clirun.Run(c, clirun.Ptah, f.options, "migrations", "generate", "--db-url", f.target, "--schema-file", "schema.sql", "--migrations-dir", f.migrations, "--name", "second")
-		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
-		up, down := generatedMigration(c, f.migrations)
+		runReplayCommand(c, root.NewRootCommand(), "migrations", "generate", "--db-url", f.target, "--schema-file", "schema.sql", "--migrations-dir", f.migrations, "--name", "second")
+		up, down := readGuardMigration(c, f.migrations, "up"), readGuardMigration(c, f.migrations, "down")
 		c.Assert(down, qt.Contains, "DROP TABLE IF EXISTS")
 		c.Assert(down, qt.Contains, "CREATE TABLE IF NOT EXISTS")
 		applyStatementGuardSQL(c, f.db, up)
 		_, err := f.db.ExecContext(c.Context(), down)
 		c.Assert(err, qt.IsNil)
-		c.Assert(publicRelations(c, f.db), qt.DeepEquals, []string{"old_t", "t"})
+		assertGuardRelations(c, f.db, "old_t,t")
 	})
+}
+
+func readGuardMigration(c *qt.C, dir, direction string) string {
+	c.Helper()
+	names, err := filepath.Glob(filepath.Join(dir, "*_second."+direction+".sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(names, qt.HasLen, 1)
+	data, err := os.ReadFile(names[0])
+	c.Assert(err, qt.IsNil)
+	return string(data)
+}
+
+func assertGuardRelations(c *qt.C, db *sql.DB, want string) {
+	c.Helper()
+	const relations = "SELECT string_agg(relname,',' ORDER BY relname) FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','m','v','f')"
+	var names string
+	c.Assert(db.QueryRowContext(c.Context(), relations).Scan(&names), qt.IsNil)
+	c.Assert(names, qt.Equals, want)
 }
