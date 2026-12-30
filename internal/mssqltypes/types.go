@@ -5,6 +5,9 @@ package mssqltypes
 import (
 	"cmp"
 	"fmt"
+	"slices"
+	"strings"
+
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/coverage"
@@ -13,8 +16,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
-	"slices"
-	"strings"
 )
 
 // Enabled reports whether the target accepts aliases and table types.
@@ -159,7 +160,7 @@ func Changes(desired []schemaext.SQLServerType, current *catalog.Database, defau
 		changes = append(changes, difftypes.DefinedTypeChange{Before: before, After: d})
 	}
 	for _, before := range current.DefinedTypes {
-		if !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
+		if desired != nil && !seen[key(before)] && limits.DescribesSchema(cmp.Or(before.Schema, defaultSchema)) {
 			if err := blocked(before, current, defaultSchema); err != nil {
 				return nil, err
 			}

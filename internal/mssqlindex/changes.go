@@ -98,7 +98,7 @@ func Changes(desired *schemamodel.Database, current *catalog.Database, dialect s
 		c.IndexesAdded = append(c.IndexesAdded, i)
 	}
 	for _, i := range current.FullTextIndexes {
-		if !seen[tableKey(i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(i.Schema) {
+		if desired.FullTextIndexes != nil && !seen[tableKey(i.Schema, i.Table)] && desired.NotDescribed.DescribesSchema(i.Schema) {
 			c.IndexesRemoved = append(c.IndexesRemoved, i)
 		}
 	}

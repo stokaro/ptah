@@ -487,6 +487,28 @@ func TestRoundTrip_DialectObjects(t *testing.T) {
 	}
 }
 
+// A file in a format that cannot name a family must not request its removal.
+func TestRoundTrip_LeavesUnstatedFamiliesAlone(t *testing.T) {
+	for _, row := range []struct {
+		dialect string
+		held    catalog.Database
+	}{
+		{platform.ClickHouse, catalog.Database{Dictionaries: []schemaext.Dictionary{{Name: "names"}}}},
+		{platform.SQLServer, catalog.Database{
+			FullTextCatalogs: []schemaext.FullTextCatalog{{Name: "search"}},
+			FullTextIndexes:  []schemaext.FullTextIndex{{Table: "docs", Columns: []string{"body"}, Key: "pk_docs", Catalog: "search"}},
+			DefinedTypes:     []schemaext.SQLServerType{{Name: "email", Base: "nvarchar(100)"}},
+		}},
+	} {
+		t.Run(row.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			diff, err := schemadiff.CompareWithDialect(t.Context(), &schemamodel.Database{}, &row.held, row.dialect, must.Must(builtin.New()))
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.HasChanges(), qt.IsFalse)
+		})
+	}
+}
+
 // TestRoundTrip_SweepCoversEveryObjectFamily is the guard that makes the test
 // above a sweep rather than a list someone remembered to extend.
 //
