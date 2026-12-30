@@ -2476,9 +2476,20 @@ so a removed or replaced index goes before a column it reads. When the
 plan already rebuilds the index for another reason, that rebuild carries the new
 settings and no second pair is planned. `ADD INDEX` indexes data written
 afterwards; existing parts have no index data until a separate
-`MATERIALIZE INDEX` runs. The reverse migration restores the previous key and
-settings the same way and reports that it cannot restore materialized index
-data.
+`MATERIALIZE INDEX` runs. By default the plan reports the statement you can
+run to index existing parts. To include that mutation in a versioned or
+declarative plan, set this policy in `atlas.hcl`.
+
+```hcl
+diff "clickhouse" {
+  materialize_index = true
+}
+```
+
+Ptah issues a separate mutation after each new or replaced skipping index
+on an existing table. It skips a table that the plan creates. A mutation
+can take time on a large table. The reverse migration restores the old
+definition. Rebuilding the index on existing data costs another mutation.
 
 A declared key that names a column the table does not declare, such as a
 misspelled field, is refused before anything runs, for a new index and for a

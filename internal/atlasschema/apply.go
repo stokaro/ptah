@@ -721,6 +721,7 @@ func computeApplyPlan(
 	conn *dbschema.DatabaseConnection,
 	opts ApplyOptions,
 ) (applyComputation, error) {
+	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return applyComputation{}, err
 	}

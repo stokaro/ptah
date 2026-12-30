@@ -2,9 +2,11 @@ package atlasschema
 
 import (
 	"context"
+	"io"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/planext"
+	"ptah.run/internal/chpolicy"
 )
 
 // ProjectDiffPolicy is the diff policy of a project file's diff blocks, for
@@ -62,6 +64,12 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 	return settings
 }
 
+// PlanningContext attaches execution settings read by the dialect planner.
+// Compatibility and native commands use the same path for a project policy.
+func (p DiffPolicy) PlanningContext(ctx context.Context, diagnostics io.Writer) context.Context {
+	return chpolicy.WithOptions(ctx, chpolicy.Options{Cluster: p.MergeTree.Cluster, MaterializeIndex: p.MergeTree.MaterializeIndex.Value, Diagnostics: diagnostics})
+}
+
 type projectDiffPolicyKey struct{}
 
 // WithProjectDiffPolicy returns ctx carrying the policy of a project file's
@@ -73,7 +81,7 @@ type projectDiffPolicyKey struct{}
 // comparison of [ptah.run/migration/shadow.PlanDynamicRollback] reads only the
 // settings the schema.mode block leaves undecided from it.
 func WithProjectDiffPolicy(ctx context.Context, policy DiffPolicy) context.Context {
-	return context.WithValue(ctx, projectDiffPolicyKey{}, policy)
+	return context.WithValue(policy.PlanningContext(ctx, nil), projectDiffPolicyKey{}, policy)
 }
 
 // ProjectDiffPolicyFrom returns the policy [WithProjectDiffPolicy] put in ctx.

@@ -220,7 +220,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		// names.
 		guards.Settle(nodes, guards.Options{HarmlessOwner: func(ast.Node) bool { return true }})
 	}
-	return nodes, nil
+	return materializeIndexes(ctx, diff, nodes), nil
 }
 
 // addNewTables emits CREATE TABLE for every declared table the diff creates.

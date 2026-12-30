@@ -255,6 +255,7 @@ type DiffOptions struct {
 // applied, which is the one the statements were generated from. Returning the
 // comparison from before it would describe a change the statements do not make.
 func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.SchemaDiff, *difftypes.SchemaDiff, error) {
+	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
 	}

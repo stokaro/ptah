@@ -282,6 +282,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	// The states come from the read `migrations generate` plans from, so the
 	// statements printed here are the ones its file holds. The target is read
 	// as it is, so no environment is left out.
+	cmd.SetContext(atlasschema.ProjectDiffPolicy(projectCfg).PlanningContext(cmd.Context(), cmd.ErrOrStderr()))
 	states, err := migrationstate.Read(cmd.Context(), conn, loadResult.Database, migrationstate.Request{
 		Selections:           runtime.Selections(),
 		Schemas:              requested,
