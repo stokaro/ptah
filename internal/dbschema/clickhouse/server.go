@@ -67,6 +67,9 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 		}
 		selected = append(selected, name)
 	}
+	if err := r.readLambdas(ctx, server); err != nil {
+		return nil, err
+	}
 	if r.caps.Has(capability.RoleManagement) {
 		if err := r.readDatabasePrivileges(ctx, selected, server); err != nil {
 			if !isAccessDenied(err) {

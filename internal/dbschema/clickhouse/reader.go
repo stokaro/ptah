@@ -99,8 +99,8 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // plus roles and grants when the target carries [capability.RoleManagement],
 // and the row policies on its tables, as the ClickHouse owner's objects, when
 // it carries [capability.RowLevelSecurity] and the run's selection does not
-// leave every row policy out ([readscope.Owned]). Functions and other shapes with no
-// direct equivalent in Ptah's ClickHouse model remain empty.
+// leave every row policy out ([readscope.Owned]). The read includes server-wide SQL functions and
+// leaves executable functions outside the description.
 //
 // A read whose context carries [readscope.Snapshot] refuses rather than report
 // a part of the database as not inspected; see [snapshotRefusal].
@@ -279,6 +279,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
+	}
+	if !r.qualified {
+		if err := r.readLambdas(ctx, schema); err != nil {
+			return nil, err
+		}
 	}
 	if !r.qualified && r.caps.Has(capability.RoleManagement) {
 		if err := r.readRBACInto(ctx, dbName, schema); err != nil {

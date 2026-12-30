@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/mysqlviewsecurity"
@@ -250,6 +251,9 @@ func functionsWithDialect(
 
 	cov := CoverageOf(desired, nil)
 	for _, fn := range database.Functions {
+		if chlambda.Enabled(dialect) {
+			continue
+		}
 		if _, ok := matchedDatabaseFunctions[routineKeyWithKind(fn.Kind, fn.QualifiedName())]; ok {
 			continue
 		}
@@ -294,7 +298,7 @@ func FunctionsWithSemantics(
 	caps capability.Capabilities,
 ) {
 	semantics = semantics.Normalize("")
-	if semantics.DefaultSchema == "" {
+	if semantics.DefaultSchema == "" || chlambda.Enabled(dialect) {
 		functionsWithDialect(desired, database, diff, dialect, arguments, routines, caps)
 		return
 	}
@@ -743,6 +747,12 @@ func functionDefinitions(
 	// non-canonical case, and a future programmatic API consumer might too.
 	// The DB-side read path already returns canonical case by construction,
 	// so we only normalize the gen side.
+	if chlambda.Enabled(dialect) && strings.Contains(genFunction.Body, "->") {
+		if !chlambda.Same(genFunction.Name, genFunction.Body, dbFunction.Body) {
+			functionDiff.Changes["body"] = fmt.Sprintf("%s -> %s", dbFunction.Body, genFunction.Body)
+		}
+		return functionDiff
+	}
 	genFunction.Canonicalize()
 	withTargetDefaults(&genFunction, &dbFunction, routines)
 

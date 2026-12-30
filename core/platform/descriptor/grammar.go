@@ -955,6 +955,9 @@ func OwnerKinds() []string {
 // RoutineGrammar states how the engine reads a routine, a trigger and an
 // anonymous code block.
 type RoutineGrammar struct {
+	// Lambda denotes a server-scoped SQL function defined by an untyped
+	// lambda. Its signature lives in the body and needs no return clause.
+	Lambda bool `json:"lambda,omitempty"`
 	// Body is how CREATE FUNCTION and CREATE PROCEDURE write a routine:
 	// [RoutineQuotedBody], [RoutineCompoundStatement], [RoutineTransactSQL] or
 	// [RoutinePLSQL].

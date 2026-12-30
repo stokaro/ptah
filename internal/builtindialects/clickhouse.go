@@ -392,7 +392,7 @@ func clickHouse() descriptor.Dialect {
 		// default before either ends there and the column is refused at it.
 		// An engine such as ReplacingMergeTree(ver) takes its arguments in
 		// the ENGINE clause.
-		Grammar: descriptor.Grammar{
+		Grammar: descriptor.Grammar{Routines: descriptor.RoutineGrammar{Lambda: true},
 			AlterTableIfExists: true,
 			TrailingTableComma: true,
 			Constraints:        descriptor.ConstraintGrammar{BareCheck: true},

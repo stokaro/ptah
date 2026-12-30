@@ -2843,6 +2843,29 @@ stored. An `ALIAS` or `EPHEMERAL` column made ordinary reads its type's default
 for those rows, such as `0`, and an `EPHEMERAL` column made `MATERIALIZED`
 computes its expression for them.
 
+## SQL functions
+
+Declare a server-wide SQL function with a lambda expression. Its name has
+no database qualifier.
+
+```sql
+CREATE FUNCTION plus_one AS (x) -> x + 1;
+```
+
+The same declaration in HCL is a function with only the `as` attribute.
+
+```hcl
+function "plus_one" {
+  as = "(x) -> x + 1"
+}
+```
+
+Ptah creates these functions before the defaults and views that call them.
+It compares declared names with `SQLUserDefined` entries in `system.functions`.
+A changed body uses `CREATE OR REPLACE FUNCTION`. An undeclared function
+stays on the server. An executable function and a typed routine with a
+return clause are outside this model.
+
 ## Views and materialized views
 
 Plain views participate in the complete render, plan, and introspection cycle.

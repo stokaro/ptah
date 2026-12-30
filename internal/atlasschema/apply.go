@@ -1229,7 +1229,7 @@ func requireServerDatabases(desired *schemamodel.Database, scope atlasfilter.Sco
 	if err != nil {
 		return err
 	}
-	return schemaprep.RequireServerDatabases(kept)
+	return schemaprep.RequireServerDatabases(kept, scope.Dialect)
 }
 
 func scopeApplyStates(

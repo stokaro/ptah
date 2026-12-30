@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
@@ -1616,6 +1617,22 @@ func (p *Parser) parseCreateFunction(statementStart int) (ast.Node, error) {
 	}
 
 	p.skipWhitespace()
+	if p.target.grammar.Routines.Lambda {
+		if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
+			return nil, fmt.Errorf("ClickHouse SQL function %q requires AS (x) -> expression: %w", functionName, err)
+		}
+		p.skipWhitespace()
+		start := p.current.Start
+		for !p.atStatementEnd() {
+			p.advance()
+		}
+		body := p.rawStatementFragment(start, p.previous.End)
+		if err := chlambda.Validate(functionName, body); err != nil {
+			return nil, err
+		}
+		p.definitions++
+		return ast.NewCreateFunction(functionName).SetBody(body), nil
+	}
 	parameters, err := p.collectParenthesizedBody("function parameters")
 	if err != nil {
 		return nil, err

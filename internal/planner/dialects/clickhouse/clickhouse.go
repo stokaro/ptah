@@ -189,6 +189,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	handovers := p.planNameHandovers(diff)
 	result = reportUnsupportedObjectsBeforeTables(result, diff)
+	result = reportFunctions(result, diff, true)
 	result = append(result, handovers.beforeTables...)
 	result = p.addNewTables(result, diff)
 	projectionDrops, projectionAdds, err := planProjections(diff, rebuilds)
@@ -226,6 +227,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		// a row policy, and none of them removes a table or a view a later drop
 		// names.
 		guards.Settle(nodes, guards.Options{HarmlessOwner: func(ast.Node) bool { return true }})
+	}
+	for _, routine := range diff.FunctionsRemoved {
+		if strings.Contains(routine.Body, "->") {
+			nodes = append(nodes, ast.NewRawSQL("DROP FUNCTION IF EXISTS "+sqlident.Quote(platform.ClickHouse, routine.Name)))
+		}
 	}
 	for _, name := range diff.SchemasRemoved {
 		nodes = append(nodes, ast.NewRawSQL("DROP DATABASE "+sqlident.Quote(platform.ClickHouse, name)))
