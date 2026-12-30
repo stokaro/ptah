@@ -116,6 +116,9 @@ type ApplyOptions struct {
 	// on this path. See [protectedtable] for which entry fences which table,
 	// and managedDataStatements for why the refusal has no yes.
 	ProtectedTables []string
+
+	// UnmatchedProtectedTables receives entries that name no declared row set.
+	UnmatchedProtectedTables func(entries []string)
 	// DevURL is the dev database used to replay migration-directory
 	// desired-state sources.
 	DevURL string
@@ -324,8 +327,11 @@ type ApplyRuntimeOptions struct {
 	// ProtectedTables fences declared row sets off from this apply; see
 	// [ApplyOptions.ProtectedTables].
 	ProtectedTables []string
-	TxMode          migrator.MigrationTxMode
-	DryRun          bool
+
+	// UnmatchedProtectedTables receives entries that name no declared row set.
+	UnmatchedProtectedTables func(entries []string)
+	TxMode                   migrator.MigrationTxMode
+	DryRun                   bool
 	// ProjectEnv expands env:// desired-state references in ToURLs.
 	ProjectEnv atlassource.ProjectEnv
 	// PreparedTo is the command-bound desired source prepared before target
@@ -1083,6 +1089,10 @@ func plannedData(
 	if opts.withoutData {
 		return nil, nil, nil
 	}
+	missing := protectedtable.WarnUnmatched(opts.Diagnostics, opts.ProtectedTables, desired)
+	if opts.UnmatchedProtectedTables != nil {
+		opts.UnmatchedProtectedTables(missing)
+	}
 	return managedDataStatements(ctx, conn, opts.renderCapabilities(conn.Info()), opts.Runtime, desired, current, opts.ProjectRoots,
 		protectedtable.New(opts.ProtectedTables))
 }
@@ -1704,6 +1714,7 @@ func PrepareApply(
 		IncludeSource:             opts.IncludeSource,
 		Policy:                    opts.Policy,
 		ProtectedTables:           opts.ProtectedTables,
+		UnmatchedProtectedTables:  opts.UnmatchedProtectedTables,
 		DevURL:                    opts.DevURL,
 		Names:                     opts.Names,
 		DevServerDisposable:       opts.DevServerDisposable,

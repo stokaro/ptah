@@ -124,6 +124,7 @@ func (p ApplyRuntimePlan) planOnDev(
 	// operator reads it once.
 	options.Diagnostics = io.Discard
 	options.UnmatchedExclude = nil
+	options.UnmatchedProtectedTables = nil
 	options.WarnUndescribedSchemas = false
 	options.baseline = baseline
 	options.withoutData = true

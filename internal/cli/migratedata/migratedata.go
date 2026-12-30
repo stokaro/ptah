@@ -145,6 +145,7 @@ func migrateDataCommand(cmd *cobra.Command, opts *options) error {
 		Data:             data,
 		AllowDestructive: opts.allowDestructive,
 		ProtectedTables:  opts.protectedTables,
+		Diagnostics:      cmd.ErrOrStderr(),
 		AllowProd:        opts.allowProd,
 	})
 	if err != nil {

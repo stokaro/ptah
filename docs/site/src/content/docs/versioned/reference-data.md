@@ -163,6 +163,10 @@ gates destructive changes when it generates them:
   so either spelling protects a table declared with `schema="..."`. A part may
   be quoted as SQL quotes it: `"reference".regions` is the same entry.
 
+A `--protected-table` entry that matches no declared row set produces a
+warning on standard error. Check the spelling before running the migration.
+An entry that matches a row set with no changes stays silent.
+
 Both gates run before any SQL is emitted, so they apply to `--dry-run` too:
 combine `--allow-destructive --dry-run` to preview a destructive change without
 writing files.
@@ -337,7 +341,12 @@ severity it already has. Where the change is wanted, the fence is what changes:
 drop the entry, or write the rows as a migration with `ptah migrations data
 --allow-prod`, which is the path that asks a person.
 
-It refuses a change, not a run. A fenced table the declaration already agrees
+Both commands warn on standard error when a `--protected-table` entry
+matches no declared row set. The JSON report lists those entries in
+`unmatched_protected_tables`. A warning allows deployments that share a
+list across schemas to proceed. Check the list for misspelled names.
+
+A fenced table the declaration already agrees
 with plans nothing and passes, which is what lets an entry sit in a deployment's
 configuration permanently. The flag reads `PTAH_PROTECTED_TABLE`, so an
 unattended reconciler declares the fence in its environment rather than in a
