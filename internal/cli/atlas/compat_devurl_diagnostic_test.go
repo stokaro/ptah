@@ -537,9 +537,7 @@ func TestCompatDevURLDiagnostics_LeaveDockerToTheProvisioner(t *testing.T) {
 // URL, and is answered in that binary's words. Measured on 2026-10-03,
 // `--dev-url docker+sqlite://_/postgres:17/dev` exits 1 with `sql/sqlclient:
 // unknown driver "docker+sqlite". See: https://atlasgo.io/url`, and
-// `docker+sqlserver` is a driver it registers. Neither row starts anything:
-// Ptah refuses to start SQL Server from a docker URL before it reaches the
-// runtime (stokaro/ptah#4040).
+// `docker+sqlserver` reaches image validation even when the image is missing.
 func TestCompatDevURLDiagnostics_LeaveAnImageURLToTheProvisioner(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -548,8 +546,8 @@ func TestCompatDevURLDiagnostics_LeaveAnImageURLToTheProvisioner(t *testing.T) {
 	}{
 		{
 			name:       "a driver the community binary registers",
-			devURL:     "docker+sqlserver://_/mssql:2022/dev",
-			wantStderr: "docker+sqlserver --dev-url names an engine Ptah does not start from a docker URL",
+			devURL:     "docker+sqlserver://_/",
+			wantStderr: "docker+sqlserver --dev-url names no image",
 		},
 		{
 			name:       "a driver it does not register",

@@ -145,13 +145,13 @@ func TestDiff_NamesTheSourceOfADevURLItCannotRead_FailurePath(t *testing.T) {
 		fromProject bool
 		want        string
 	}{
-		{name: "the --dev-url flag", want: `unsupported docker image "sqlserver"`},
-		{name: "the project file", fromProject: true, want: `the dev database named in the project file: unsupported docker image "sqlserver"`},
+		{name: "the --dev-url flag", want: `unsupported docker image "sqlite"`},
+		{name: "the project file", fromProject: true, want: `the dev database named in the project file: unsupported docker image "sqlite"`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			opts := documentDiff(c, "docker://sqlserver", "CREATE TABLE [t1] (id int NOT NULL);\n", "CREATE TABLE [t1] (id int NOT NULL);\n")
+			opts := documentDiff(c, "docker://sqlite", "CREATE TABLE [t1] (id int NOT NULL);\n", "CREATE TABLE [t1] (id int NOT NULL);\n")
 			opts.SkipUnusedDevURL = test.fromProject
 
 			report, err := atlasschema.Diff(c.Context(), opts)

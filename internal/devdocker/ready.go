@@ -32,12 +32,8 @@ func Connectable(ctx context.Context, rawURL string) error {
 	return conn.Close()
 }
 
-// CreateDatabase is the default [DatabaseCreator]. Where a schema is a
-// search_path namespace inside a database, as on the PostgreSQL family, it
-// creates the database when `pg_database` has no row for it, since `CREATE
-// DATABASE` there has no IF NOT EXISTS form; everywhere else, as on the MySQL
-// family, it runs `CREATE DATABASE IF NOT EXISTS`, which is what the pinned
-// community binary runs on an image the URL names.
+// CreateDatabase uses the engine's existence query or the PostgreSQL
+// catalog for a server that cannot create a database conditionally.
 func CreateDatabase(ctx context.Context, serverURL, dialect, database string) (err error) {
 	conn, err := dbschema.ConnectToServer(ctx, serverURL)
 	if err != nil {
@@ -45,15 +41,18 @@ func CreateDatabase(ctx context.Context, serverURL, dialect, database string) (e
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
 	quoted := sqlident.Quote(dialect, database)
-	if described, _ := platform.Lookup(dialect); described.Schemas.Selection != descriptor.SchemaSelectionSearchPath {
+	described, _ := platform.Lookup(dialect)
+	query := described.Atlas.DockerDatabaseExists
+	if query == "" && described.Schemas.Selection != descriptor.SchemaSelectionSearchPath {
 		// #nosec G202 -- the database name is quoted through sqlident.
 		_, err = conn.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS "+quoted)
 		return err
 	}
+	if query == "" {
+		query = "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)"
+	}
 	var exists bool
-	if err := conn.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", database,
-	).Scan(&exists); err != nil {
+	if err := conn.QueryRowContext(ctx, query, database).Scan(&exists); err != nil {
 		return fmt.Errorf("look up database %q: %w", database, err)
 	}
 	if exists {

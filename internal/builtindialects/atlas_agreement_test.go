@@ -22,14 +22,13 @@ import (
 // internal/atlasurl: the engine a docker:// URL names, and the dialect of the
 // server it starts.
 var switchDockerImages = map[string]string{
+	"crdb": "cockroachdb", "ysql": "yugabytedb", "clickhouse": "clickhouse", "sqlserver": "sqlserver",
 	"postgres": "postgres", "postgis": "postgres", "pgvector": "postgres",
 	"mysql": "mysql", "maria": "mariadb", "mariadb": "mariadb",
 }
 
-// switchExtensionImages is dockerExtensionEngines alone, the images strict
-// compatibility refused. No built-in dialect states one: an engine only a
-// provider serves is refused in strict mode by its catalog entry.
-var switchExtensionImages []string
+// switchExtensionImages lists the built-in short names that strict CE refuses.
+var switchExtensionImages = []string{"clickhouse", "crdb", "sqlserver", "ysql"}
 
 // switchDockerDrivers is dockerImageDrivers of internal/atlasurl, whose
 // dialect DialectFromURL read through platform.NormalizeDialect.
@@ -179,12 +178,13 @@ func statedDockerNames() (images map[string]string, extension, drivers []string)
 	for _, described := range platform.Dialects().Dialects() {
 		for _, image := range described.Atlas.DockerImages {
 			images[image] = described.Name
-			if described.Atlas.Extension {
+			if described.Atlas.Extension || described.Atlas.DockerImageExtension {
 				extension = append(extension, image)
 			}
 		}
 		drivers = append(drivers, described.Atlas.DockerDrivers...)
 	}
+	slices.Sort(extension)
 	slices.Sort(drivers)
 	return images, extension, drivers
 }
@@ -200,7 +200,7 @@ func TestDescriptors_AtlasSchemaAgreesWithTheSwitchesTheyReplace(t *testing.T) {
 			// for a URL whose scheme was "sqlite" exactly.
 			c.Assert(described.Atlas.Schema != "", qt.Equals, described.Name == switchSQLite)
 			c.Assert(described.Atlas.Schema != "" && described.Name == spelling, qt.Equals, spelling == "sqlite")
-			c.Assert(described.Atlas.Extension, qt.Equals, slices.Contains(switchExtensionImages, described.Name))
+			c.Assert(described.Atlas.Extension, qt.IsFalse)
 		})
 	}
 }

@@ -1184,7 +1184,7 @@ that runs as `image_admin`, as the Supabase image does with `supabase_admin`.
 | `docker+sqlite://_/postgres:17/dev` | 1, `sql/sqlclient: unknown driver "docker+sqlite"` | 1, byte-identical |
 | `docker+mysql://_/mysql:8.4.11/dev` | 0 | 0 |
 | `docker+postgres://_/ignores-db/dev` | 1, `database "dev" does not exist` | **0** |
-| `docker+sqlserver://_/mcr.microsoft.com/mssql/server:2022-latest/dev` | provisions SQL Server | 1, refused by name |
+| `docker+sqlserver://_/mcr.microsoft.com/mssql/server:2022-latest/dev` | provisions SQL Server | provisions SQL Server |
 | `docker+postgres://_/postgres:17` | 0, database `postgres` | 0, database `postgres` |
 | `docker+postgres://_/own-user/dev` | 0 | 0 |
 | `docker+postgres://_/init-exits/dev` | 1 after 60 s, `timeout: postgres: scanning system variables: dial tcp [::1]:37129: connect: connection refused` | 1 after 2 s, `the container stopped before the server answered: it exited with code 3` and the end of its log |
@@ -1201,10 +1201,6 @@ binaries still differ, the difference is recorded rather than matched:
   also runs `CREATE DATABASE IF NOT EXISTS`, and an image that ignores
   `MYSQL_DATABASE` exits 0. Ptah creates the database on both families once
   the server answers. This falls under rule 2.
-- **ClickHouse and SQL Server.** Atlas CE registers `docker+clickhouse` and
-  `docker+sqlserver`. Ptah starts neither engine from a docker URL, so it
-  refuses both by name rather than answering `unknown driver` for a scheme that
-  binary knows.
 - **An image whose init exits.** Atlas CE waits out its readiness timeout and
   reports the refused connection. Ptah asks the runtime whether the container
   still runs, stops waiting as soon as it does not, and reports the exit code

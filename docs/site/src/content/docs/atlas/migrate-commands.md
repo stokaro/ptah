@@ -2188,9 +2188,24 @@ database the file is for.
 
 `docker://<engine>/<tag>[/<database>]` starts an engine's own image:
 `postgres`, `postgis` (`postgis/postgis`), `pgvector` (`pgvector/pgvector`),
-`mysql`, and `maria` or `mariadb`. The engine is matched as written, as Atlas
+`mysql`, `maria` or `mariadb`. The engine is matched as written, as Atlas
 matches it, so `POSTGRES` is refused. A `postgis` dev database is created empty;
 the image's extensions are created by a migration that needs them.
+
+The default profile also accepts these short names. Strict CE mode refuses
+each short name with `unsupported docker image`.
+
+| Example | Container image | Connection |
+| --- | --- | --- |
+| `docker://crdb/v25.1.1/dev` | `cockroachdb/cockroach` | Local Docker only, no password |
+| `docker://ysql/latest/dev` | `yugabytedb/yugabyte` | Local Docker only, no password |
+| `docker://clickhouse/24.8/dev` | `clickhouse/clickhouse-server` | Generated password |
+| `docker://sqlserver/2022-latest/dev` | `mcr.microsoft.com/mssql/server` | Generated password |
+
+The SQL Server image starts in Developer edition with `ACCEPT_EULA=Y`.
+Use it only if you accept Microsoft's terms for that edition. For a remote
+runtime, pass a directly connectable URL for CockroachDB or YugabyteDB.
+Their preset containers accept connections without a password.
 
 `docker://ydb` asks the YDB provider to start a YDB server for the run (see
 [YDB](../../extend/providers/ydb/usage/#dev-shadow-and-scratch-databases)). It is a Ptah
@@ -2212,9 +2227,9 @@ ptah-compat migrate diff --dev-url "docker+postgres://_/pgvector/pgvector:pg18/d
 The form is `docker+<driver>://[<host>/]<image>[:<tag>][/<database>]`, read as
 Atlas reads it, and native `ptah` verbs take it too:
 
-- The drivers are `postgres`, `mysql`, `maria` and `mariadb`. Ptah starts no
-  ClickHouse or SQL Server from a docker URL, so `docker+clickhouse://` and
-  `docker+sqlserver://` are refused by name.
+- The drivers are `postgres`, `mysql`, `maria`, `mariadb`, `clickhouse` and
+  `sqlserver`. An explicit image must accept the same startup environment
+  as the engine's default image.
 - `_` stands for no host. A host names a registry and leads the image:
   `docker+postgres://ghcr.io/acme/pg:17/dev` starts `ghcr.io/acme/pg:17`.
 - The last path segment is the database when it holds no colon. Without one, a

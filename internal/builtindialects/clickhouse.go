@@ -355,15 +355,13 @@ func clickHouse() descriptor.Dialect {
 		Reach: clickHouseReach(),
 
 		// Database URLs and the Atlas contract: what internal/atlasurl reads.
-		// The pinned community binary takes docker+clickhouse and answers
-		// docker://clickhouse with "unknown driver", so ClickHouse names a
-		// docker driver and no docker image.
 		URLs: descriptor.URLs{DefaultPort: 9000},
 		// `mode "clickhouse" { policies = false }` leaves the row policies
 		// out of the run, before system.row_policies is read, through the
 		// selector type that names a ClickHouse row policy alone.
 		Atlas: descriptor.Atlas{
-			DockerDrivers:  []string{"clickhouse"},
+			DockerDrivers: []string{"clickhouse"},
+			DockerImages:  []string{"clickhouse"}, DockerImageExtension: true,
 			ModeExclusions: []descriptor.ModeExclusion{{Attribute: "policies", Exclude: "*[type=row_policy]"}},
 			HCL:            descriptor.AtlasHCL{StringTypeArguments: true},
 		},

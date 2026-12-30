@@ -21,6 +21,12 @@ type Atlas struct {
 	// docker://POSTGRES/... as an unsupported image. A name belongs to one
 	// dialect of a registry.
 	DockerImages []string `json:"docker_images,omitempty"`
+	// DockerImageExtension marks docker:// names supported only outside
+	// strict CE mode. It leaves the docker+ drivers and schema contract intact.
+	DockerImageExtension bool `json:"docker_image_extension,omitempty"`
+	// DockerDatabaseExists checks a database name with one bound parameter
+	// when the server lacks CREATE DATABASE IF NOT EXISTS.
+	DockerDatabaseExists string `json:"docker_database_exists,omitempty"`
 	// DockerDrivers are the drivers a docker+<driver>://_/<image> dev URL
 	// names for the engine, of those the pinned community binary registers
 	// after "docker+". It refuses every other driver as unknown. A driver
