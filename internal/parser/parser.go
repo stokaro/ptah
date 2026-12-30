@@ -489,6 +489,10 @@ func (p *Parser) parseStatement() (ast.Node, error) {
 		return nil, p.refuseHead(p.current.Start, "", keyword, "unsupported SQL statement: %s")
 	case "IF":
 		return p.parseGuardedCreateSchema()
+	case "BEGIN":
+		if p.target.labels && p.nextIsWord("TRY") {
+			return p.tryDDL()
+		}
 	case "EXEC", "EXECUTE":
 		return p.parseCommentCall()
 	case "USE":
@@ -8062,6 +8066,19 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 	switch target {
 	case "TABLE":
 		return p.parseAlterTable()
+	case "DATABASE":
+		if !p.target.schemaAttributes {
+			return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
+		}
+		p.advance()
+		attributes, err := p.parseSchemaAttributes("ALTER DATABASE")
+		if err != nil {
+			return nil, err
+		}
+		if attributes.charset == "" {
+			return nil, ptaherr.At(p.current.Start, fmt.Errorf("expected CHARACTER SET after ALTER DATABASE"))
+		}
+		return &ast.CreateDatabaseNode{Name: p.usedDatabase, Charset: attributes.charset, Collate: attributes.collate}, nil
 	case "INDEX":
 		switch p.target.grammar.Indexes.Alter {
 		case descriptor.AlterIndexRename:

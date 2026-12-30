@@ -68,7 +68,10 @@ func (p *Planner) plansServerSchemas() bool {
 // alterDatabaseNode sets the character set and collation change declares on
 // its database, the attributes it declares and nothing else.
 func alterDatabaseNode(change difftypes.SchemaChange) ast.Node {
-	parts := []string{"ALTER DATABASE", sqlident.Quote(platform.MySQL, change.Name)}
+	parts := []string{"ALTER DATABASE"}
+	if change.Name != "" {
+		parts = append(parts, sqlident.Quote(platform.MySQL, change.Name))
+	}
 	if change.Charset != "" {
 		parts = append(parts, "CHARACTER SET", change.Charset)
 	}

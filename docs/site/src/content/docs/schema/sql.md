@@ -146,6 +146,18 @@ includes the two documentation targets, so
 Path confinement is shared by every `--schema-file` source; see
 [Schema file paths](../../reference/native-commands/#schema-file-paths).
 
+SQL files from an ORM can guard declarations. PostgreSQL accepts a
+`DO` block with a single `CREATE SCHEMA` guarded by a matching
+`pg_namespace.nspname` lookup, or a `CREATE TYPE ... AS ENUM` that
+catches only `duplicate_object` and does nothing in the handler.
+On SQL Server, the reader matches `SCHEMA_ID` to a literal `EXEC` of
+`CREATE SCHEMA`, and `OBJECT_ID(name, 'U') IS NULL` to a `CREATE TABLE`
+for the same name. A `BEGIN TRY` transaction can wrap DDL when the
+`CATCH` handler only rolls back and rethrows. Other effects are refused.
+
+On MySQL and MariaDB, `ALTER DATABASE CHARACTER SET utf8mb4` sets the
+default character set of the current database.
+
 For PostgreSQL application roles, see [Conditional role bootstrap](../postgres-role-bootstrap/).
 
 ## Declare a ClickHouse row policy
