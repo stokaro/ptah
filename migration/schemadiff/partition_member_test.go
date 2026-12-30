@@ -321,6 +321,7 @@ func TestCompare_MoveNamesReferencesToTheParent(t *testing.T) {
 	c.Assert(diff.TablesModified[0].FeatureChanges, qt.HasLen, 1)
 	change := diff.TablesModified[0].FeatureChanges[0].Value.(*pgtable.PartitionMemberChange)
 	c.Assert(change.Effect().Reason, qt.Contains, `"attends" on "attendees"`)
+	c.Assert(change.Copy().ReferencingKeys, qt.Equals, change.ReferencingKeys)
 }
 
 func TestCompare_AttachUsesThePlannedParentColumns(t *testing.T) {

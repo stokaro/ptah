@@ -831,3 +831,19 @@ CREATE INDEX oi ON oldp (id);`
 	}
 	dev.assertSynced(c, desired)
 }
+
+func TestMoveBeforeOldParentGainsColumnE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := newScratch(c, dbtarget.PostgreSQL)
+	const other = "CREATE TABLE other (id integer NOT NULL) PARTITION BY RANGE (id);"
+	dev.apply(c, other+`
+CREATE TABLE events (id integer NOT NULL) PARTITION BY RANGE (id);
+CREATE TABLE e1 PARTITION OF events FOR VALUES FROM (1) TO (10);`)
+	dev.exec(c, "INSERT INTO events VALUES (2)")
+	const desired = other + `
+CREATE TABLE events (id integer NOT NULL, note text) PARTITION BY RANGE (id);
+CREATE TABLE e1 PARTITION OF other FOR VALUES FROM (1) TO (10);`
+	dev.apply(c, desired)
+	c.Assert(dev.count(c, "SELECT count(*) FROM other WHERE id = 2"), qt.Equals, 1)
+	dev.assertSynced(c, desired)
+}

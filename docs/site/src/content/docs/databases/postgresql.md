@@ -1596,7 +1596,8 @@ back to the parent and bound it held.
 
 When a partition becomes an ordinary table, PostgreSQL keeps copies of the
 parent's keys, checks and indexes. The plan drops the copies that the schema
-omits after it detaches the table.
+omits after it detaches the table. When a table changes parents, the plan
+detaches it before the old parent's column changes can reach it.
 
 Before attaching an existing table, Ptah checks its columns against the parent,
 including columns the plan adds or changes. Apply parent column drops

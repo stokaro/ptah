@@ -16,22 +16,14 @@ func releasePartitionBounds(nodes []ast.Node, diff *difftypes.SchemaDiff, semant
 	key := func(member *pgtable.PartitionMember) string {
 		return semantics.QualifiedTableIdentityKey(tableref.Canonical(member.ParentSchema, member.Parent))
 	}
-	firstGain, firstDrop := partitionDeadlines(nodes, semantics, key)
-	if len(firstGain) == 0 && len(firstDrop) == 0 {
-		return nodes
-	}
+	deadlines := partitionDeadlines(nodes, semantics, key)
 	moved := make(map[int]bool)
 	before := make(map[int][]ast.Node)
 	for at, node := range nodes {
 		if move := partitionMove(node); move != nil && move.Step == pgtable.PartitionDetach {
-			first := at
-			if gain, present := firstGain[key((*pgtable.PartitionMember)(move.Change.Before))]; present {
-				first = min(first, gain)
-			}
-			table := node.(*ast.AlterTableNode)
-			if drop, present := firstDrop[semantics.QualifiedTableIdentityKey(table.Name)]; present {
-				first = min(first, drop)
-			}
+			parent := key((*pgtable.PartitionMember)(move.Change.Before))
+			child := semantics.QualifiedTableIdentityKey(node.(*ast.AlterTableNode).Name)
+			first := deadlines.detachAt(at, parent, child)
 			if first < at {
 				before[first] = append(before[first], node)
 				moved[at] = true
@@ -43,7 +35,7 @@ func releasePartitionBounds(nodes []ast.Node, diff *difftypes.SchemaDiff, semant
 		if !present {
 			continue
 		}
-		if first, gains := firstGain[key(member)]; gains {
+		if first, gains := deadlines.gain[key(member)]; gains {
 			detach := &pgtable.MovePartition{Step: pgtable.PartitionDetach, Change: pgtable.PartitionMemberChange{Before: (*pgtable.ObservedPartitionMember)(member)}}
 			operation := &ast.ExtensionAlterOperation{Payload: detach, Transaction: plangraph.TransactionAllowed}
 			before[first] = append(before[first], &ast.AlterTableNode{Name: removal.Name, Operations: []ast.AlterOperation{operation}})
@@ -86,38 +78,49 @@ func partitionMove(node ast.Node) *pgtable.MovePartition {
 	return move
 }
 
-func constraintDropTable(node ast.Node) (string, bool) {
-	alter, ok := node.(*ast.AlterTableNode)
-	if !ok {
-		return "", false
+type detachDeadlines struct {
+	gain, parentColumn, childDrop map[string]int
+}
+
+func (d detachDeadlines) detachAt(at int, parent, child string) int {
+	if gain, ok := d.gain[parent]; ok {
+		at = min(at, gain)
 	}
-	for _, op := range alter.Operations {
-		if _, drop := op.(*ast.DropConstraintOperation); drop {
-			return alter.Name, true
-		}
+	if change, ok := d.parentColumn[parent]; ok {
+		at = min(at, change)
 	}
-	return "", false
+	if drop, ok := d.childDrop[child]; ok {
+		at = min(at, drop)
+	}
+	return at
 }
 
 func partitionDeadlines(nodes []ast.Node, semantics identifier.Semantics,
-	key func(*pgtable.PartitionMember) string) (map[string]int, map[string]int) {
-	firstGain := make(map[string]int)
-	firstDrop := make(map[string]int)
-	for at, node := range nodes {
-		// A foreign key normally drops early to release its referenced
-		// key. An inherited copy cannot drop until its table detaches.
-		if table, drops := constraintDropTable(node); drops {
-			name := semantics.QualifiedTableIdentityKey(table)
-			if _, present := firstDrop[name]; !present {
-				firstDrop[name] = at
-			}
-		}
+	key func(*pgtable.PartitionMember) string) detachDeadlines {
+	d := detachDeadlines{gain: make(map[string]int), parentColumn: make(map[string]int), childDrop: make(map[string]int)}
+	// Scan backward so each entry holds the earliest operation on that table.
+	for at := len(nodes) - 1; at >= 0; at-- {
+		node := nodes[at]
 		if member := gainedPartitionMember(node); member != nil {
-			parent := key(member)
-			if _, present := firstGain[parent]; !present {
-				firstGain[parent] = at
+			d.gain[key(member)] = at
+		}
+		alter, ok := node.(*ast.AlterTableNode)
+		if !ok {
+			continue
+		}
+		name := semantics.QualifiedTableIdentityKey(alter.Name)
+		for _, op := range alter.Operations {
+			switch op.(type) {
+			case *ast.DropConstraintOperation:
+				// An inherited foreign key cannot drop until its table detaches.
+				d.childDrop[name] = at
+			case *ast.AddColumnOperation, *ast.ModifyColumnOperation, *ast.AlterColumnOperation,
+				*ast.DropColumnOperation, *ast.RenameColumnOperation, *ast.AlterGeneratedColumnExpressionOperation:
+				// PostgreSQL propagates a parent's change to every attached
+				// child. The next parent expects the child's observed columns.
+				d.parentColumn[name] = at
 			}
 		}
 	}
-	return firstGain, firstDrop
+	return d
 }

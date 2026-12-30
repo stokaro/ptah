@@ -701,7 +701,7 @@ with no syntax for a partition still plans the removal of one it leaves out.
 
 `PartitionMemberService` converts and compares them. A `PartitionMemberChange`
 describes the detachment, attachment or change of bound. Its `ReferencingKeys`
-name foreign keys whose rows can block the detachment. When the partition
+string names foreign keys whose rows can block the detachment. When the partition
 becomes an ordinary table, comparison treats inherited constraints and indexes
 as independent after detachment.
 

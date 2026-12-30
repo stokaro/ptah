@@ -3,7 +3,6 @@ package pgtable
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -26,16 +25,16 @@ type PartitionMemberChange struct {
 	Before *ObservedPartitionMember `json:"before"`
 	After  *DesiredPartitionMember  `json:"after"`
 
-	// ReferencingKeys names foreign keys that may block detachment if
-	// their source rows refer to this partition.
-	ReferencingKeys []string `json:"referencing_keys,omitempty"`
+	// ReferencingKeys lists quoted foreign key and table names for the
+	// impact report. Rows referencing this partition can block detachment.
+	ReferencingKeys string `json:"referencing_keys,omitempty"`
 }
 
 // WithParentReferences records the foreign keys to the current parent.
 // Only a row check at execution time can tell which ones block the move.
 func (c *PartitionMemberChange) WithParentReferences(keys []string) schemaext.ChangeValue {
 	result := c.Copy()
-	result.ReferencingKeys = slices.Clone(keys)
+	result.ReferencingKeys = strings.Join(keys, ", ")
 	return result
 }
 
@@ -49,8 +48,8 @@ func (*PartitionMemberChange) Kind() schemaext.Kind { return PartitionMemberChan
 // parent and only locks it.
 func (c *PartitionMemberChange) Effect() schemaext.Effect {
 	var warning string
-	if len(c.ReferencingKeys) > 0 {
-		warning = ". Rows that reference this partition through foreign keys " + strings.Join(c.ReferencingKeys, ", ") + " can block DETACH PARTITION"
+	if c.ReferencingKeys != "" {
+		warning = ". Rows that reference this partition through foreign keys " + c.ReferencingKeys + " can block DETACH PARTITION"
 	}
 	if c.LeavesParent() {
 		return schemaext.Effect{Impact: schemaext.Destructive,
@@ -89,7 +88,7 @@ func (c *PartitionMemberChange) Copy() *PartitionMemberChange {
 	if c == nil {
 		return nil
 	}
-	result := &PartitionMemberChange{ReferencingKeys: slices.Clone(c.ReferencingKeys)}
+	result := &PartitionMemberChange{ReferencingKeys: c.ReferencingKeys}
 	if c.Before != nil {
 		result.Before = new(*c.Before)
 	}
@@ -144,7 +143,7 @@ func (c *PartitionMemberChange) Reverse() (*PartitionMemberChange, error) {
 	return result, nil
 }
 
-// PartitionMemberChangeCodec returns an independent version-one change codec.
+// PartitionMemberChangeCodec returns an independent version-two change codec.
 // Both keys are required; an absent operand is null.
 func PartitionMemberChangeCodec() schemaext.Codec {
 	return schemaext.ModelCodec[*PartitionMemberChange]{
@@ -178,7 +177,7 @@ func partitionMemberChangeShape(data json.RawMessage) error {
 var partitionMemberChangeDefinition = `{"type":"object","required":["before","after"],"additionalProperties":false,"properties":{` +
 	`"before":{"anyOf":[{"type":"null"},` + partitionMemberDefinition + `]},` +
 	`"after":{"anyOf":[{"type":"null"},` + desiredPartitionMemberDefinition + `]},` +
-	`"referencing_keys":{"type":"array","items":{"type":"string"}}}}`
+	`"referencing_keys":{"type":"string"}}}`
 
 // PartitionMoveOperationKind identifies one statement of a partition move.
 const PartitionMoveOperationKind schemaext.Kind = "ptah.run/postgres/alter-table-partition-move"
@@ -244,7 +243,7 @@ func ValidateMovePartition(op *MovePartition) error {
 	}
 }
 
-// MovePartitionCodec returns an independent version-one operation codec.
+// MovePartitionCodec returns an independent version-two operation codec.
 func MovePartitionCodec() schemaext.Codec {
 	return schemaext.ModelCodec[*MovePartition]{Prototype: &MovePartition{}, Representation: schemaext.Operation, Version: 2,
 		Definition: json.RawMessage(`{"type":"object","required":["change","step"],"additionalProperties":false,"properties":{"change":` +
