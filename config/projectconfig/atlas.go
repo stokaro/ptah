@@ -2188,41 +2188,8 @@ func (p atlasParser) parseLintAnalyzer(block *hclsyntax.Block, cfg *Config, rule
 		return unsupportedBlock(block)
 	}
 	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
-		attr := block.Body.Attributes[attrName]
-		switch attrName {
-		case "error":
-			value, err := p.boolAttr(attrName, attr)
-			if err != nil {
-				return err
-			}
-			severity := "warning"
-			if value {
-				severity = "error"
-			}
-			for _, rule := range rules {
-				setLintRuleSeverity(cfg, rule, severity)
-			}
-		case "force":
-			if !p.strictLint {
-				cfg.Lint.UnsupportedAnalyzerOption = block.Type + ".force"
-			}
-			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
-				return err
-			}
-		case "on_edit":
-			if block.Type == "non_linear" {
-				if err := p.parseOnEdit(attr, cfg); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
-				return err
-			}
-		default:
-			if err := p.tolerateUnknownAttr("lint.analyzer", attrName, attr); err != nil {
-				return err
-			}
+		if err := p.parseLintAnalyzerAttr(block.Type, block.Body.Attributes[attrName], cfg, rules); err != nil {
+			return err
 		}
 	}
 	for _, child := range block.Body.Blocks {
@@ -2235,6 +2202,33 @@ func (p atlasParser) parseLintAnalyzer(block *hclsyntax.Block, cfg *Config, rule
 		cfg.Lint.UnsupportedAnalyzerOption = block.Type + "." + child.Type
 	}
 	return nil
+}
+
+func (p atlasParser) parseLintAnalyzerAttr(analyzer string, attr *hclsyntax.Attribute, cfg *Config, rules []string) error {
+	switch attr.Name {
+	case "error":
+		value, err := p.boolAttr(attr.Name, attr)
+		if err != nil {
+			return err
+		}
+		severity := "warning"
+		if value {
+			severity = "error"
+		}
+		for _, rule := range rules {
+			setLintRuleSeverity(cfg, rule, severity)
+		}
+		return nil
+	case "force":
+		if !p.strictLint {
+			cfg.Lint.UnsupportedAnalyzerOption = analyzer + ".force"
+		}
+	case "on_edit":
+		if analyzer == "non_linear" {
+			return p.parseOnEdit(attr, cfg)
+		}
+	}
+	return p.tolerateUnknownAttr("lint.analyzer", attr.Name, attr)
 }
 
 // deferredLintOption keeps the structural pass and the selected policy in agreement.

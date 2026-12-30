@@ -78,14 +78,7 @@ func ParseAt(words []string, i, end int) (Type, bool) {
 	if t.Base == "" {
 		return t, false
 	}
-	if t.Base == "interval" && j < end && intervalField(words[j]) {
-		start := j
-		j++
-		if j+1 < end && words[j] == "TO" && intervalField(words[j+1]) {
-			j += 2
-		}
-		t.Fields = strings.ToLower(strings.Join(words[start:j], " "))
-	}
+	j = t.parseIntervalFields(words, j, end)
 	mods, next, ok := lintkit.ParseTypeParams(words[:end], j)
 	if !ok {
 		return t, false
@@ -163,6 +156,20 @@ func (t *Type) parsePGZone(words []string, j, end int) int {
 	}
 	t.Base = family + " " + strings.ToLower(words[j]) + " time zone"
 	return j + 3
+}
+
+// parseIntervalFields reads a field or range before the optional precision.
+func (t *Type) parseIntervalFields(words []string, j, end int) int {
+	if t.Base != "interval" || j >= end || !intervalField(words[j]) {
+		return j
+	}
+	start := j
+	j++
+	if j+1 < end && words[j] == "TO" && intervalField(words[j+1]) {
+		j += 2
+	}
+	t.Fields = strings.ToLower(strings.Join(words[start:j], " "))
+	return j
 }
 
 func intervalField(word string) bool {
