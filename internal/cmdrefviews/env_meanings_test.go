@@ -16,11 +16,7 @@ import (
 	"ptah.run/internal/envbinding"
 )
 
-// TestVariableMeanings requires review when a command introduces a new flag
-// type or a distinct description under a variable another flag already reads.
-// Different help text can describe the same input on different commands.
-func TestVariableMeanings(t *testing.T) {
-	c := qt.New(t)
+func sharedFlagReadings() map[string]string {
 	readings := make(map[string]map[string]map[string]bool)
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -58,9 +54,17 @@ func TestVariableMeanings(t *testing.T) {
 			reviewed[name] = strings.Join(kinds, ", ")
 		}
 	}
+	return reviewed
+}
+
+// TestVariableMeanings requires review when a command introduces a new flag
+// type or a distinct description under a variable another flag already reads.
+// Different help text can describe the same input on different commands.
+func TestVariableMeanings(t *testing.T) {
+	c := qt.New(t)
 	// Each entry lists the types and distinct flag descriptions that use
 	// this variable. Review any new reading against all commands sharing it.
-	c.Assert(reviewed, qt.DeepEquals, map[string]string{
+	c.Assert(sharedFlagReadings(), qt.DeepEquals, map[string]string{
 		"PTAH_ACTOR":                  "string:2",
 		"PTAH_ACTOR_ORIGIN":           "string:2",
 		"PTAH_ADVISORY_SOURCE":        "string:2",

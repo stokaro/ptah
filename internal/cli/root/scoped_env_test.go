@@ -16,8 +16,6 @@ func TestUnrelatedEnvironmentDefaults(t *testing.T) {
 	for _, test := range []struct {
 		path, flag, other, value, want string
 	}{
-		{"migrations push", "latest", "PTAH_LATEST", "1", ""},
-		{"schema push", "latest", "PTAH_LATEST", "1", ""},
 		{"migrations ls", "latest", "PTAH_LATEST", "1", "PTAH_LS_LATEST"},
 		{"migrations log", "limit", "PTAH_LIMIT", "1", "PTAH_LOG_LIMIT"},
 		{"migrations push", "version", "PTAH_VERSION", "3", "PTAH_PUSH_VERSION"},
@@ -45,22 +43,48 @@ func TestUnrelatedEnvironmentDefaults(t *testing.T) {
 			c.Assert(flag.Changed, qt.IsFalse)
 			name, bound := envbinding.Of("PTAH", flag)
 			c.Assert(name, qt.Equals, test.want)
-			c.Assert(bound, qt.Equals, test.want != "")
-			if !bound {
-				c.Assert(flag.Usage, qt.Not(qt.Contains), "[env:")
-				c.Assert(cmd.Flags().Set(test.flag, "true"), qt.IsNil)
-				c.Assert(flag.Value.String(), qt.Equals, "true")
-				return
-			}
+			c.Assert(bound, qt.IsTrue)
 			c.Assert(flag.Usage, qt.Contains, "[env: "+test.want+"]")
 			t.Setenv(test.want, "1")
 			c.Assert(cmdflags.InitializeEnv("PTAH", cmd), qt.IsNil)
 			c.Assert(flag.Changed, qt.IsTrue)
-			if strings.HasSuffix(test.path, " pull") {
+		})
+	}
+}
+
+func TestPushLatestRequiresTypedFlag(t *testing.T) {
+	for _, path := range []string{"migrations push", "schema push"} {
+		t.Run(path, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("PTAH_LATEST", "1")
+			t.Setenv("PTAH_LS_LATEST", "1")
+			cmd, _, err := root.NewRootCommand().Find(strings.Fields(path))
+			c.Assert(err, qt.IsNil)
+			c.Assert(cmdflags.InitializeEnv("PTAH", cmd), qt.IsNil)
+			flag := cmd.Flags().Lookup("latest")
+			c.Assert(flag, qt.IsNotNil)
+			c.Assert(flag.Changed, qt.IsFalse)
+			c.Assert(flag.Value.String(), qt.Equals, "false")
+			c.Assert(flag.Usage, qt.Not(qt.Contains), "[env:")
+			c.Assert(cmd.Flags().Set("latest", "true"), qt.IsNil)
+			c.Assert(flag.Value.String(), qt.Equals, "true")
+		})
+	}
+}
+
+func TestPullRefusalNamesEnvironmentVariable(t *testing.T) {
+	for _, path := range []string{"migrations pull", "schema pull"} {
+		for _, variable := range []string{"PTAH_GIT_TAG", "PTAH_ARCHIVE_FORMAT"} {
+			t.Run(path+" "+variable, func(t *testing.T) {
+				c := qt.New(t)
+				t.Setenv(variable, "source")
+				cmd, _, err := root.NewRootCommand().Find(strings.Fields(path))
+				c.Assert(err, qt.IsNil)
+				c.Assert(cmdflags.InitializeEnv("PTAH", cmd), qt.IsNil)
 				err = sourcepull.RefuseFlags(cmd.Flags(), sourcepull.OCI)
 				c.Assert(err, qt.IsNotNil)
-				c.Assert(err.Error(), qt.Contains, test.want)
-			}
-		})
+				c.Assert(err.Error(), qt.Contains, variable)
+			})
+		}
 	}
 }

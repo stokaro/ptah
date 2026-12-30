@@ -212,36 +212,30 @@ func TestMigrationChecksRefineFindings(t *testing.T) {
 	const txtar = "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert DS102\n"
 	const up = "\n-- migration.sql --\n"
 	for _, tc := range []struct {
-		name, sql, rule string
-		guarded         bool
+		name, dialect, sql, rule string
+		guarded                  bool
 	}{
-		{"txtar", txtar + empty + up + drop, "destructive/drop-table", true},
-		{"txtar sqlite", txtar + empty + up + drop, "destructive/drop-table", true},
-		{"code alone", txtar + "SELECT true;" + up + drop, "destructive/drop-table", false},
-		{"another table", txtar + "SELECT NOT EXISTS (SELECT 1 FROM users);" + up + drop, "destructive/drop-table", false},
-		{"weaker predicate", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders) OR true;" + up + drop, "destructive/drop-table", false},
-		{"oneof", "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert oneof\n" + empty + "\nSELECT true;" + up + drop, "destructive/drop-table", false},
-		{"native", `-- +ptah check name="clear" assert="SELECT count(*) = 0 FROM orders" on_fail=abort` + "\n" + drop, "destructive/drop-table", true},
-		{"postcondition", `-- +ptah check phase=after assert="SELECT count(*) = 0 FROM orders"` + "\n" + drop, "destructive/drop-table", false},
-		{"intervening write", txtar + empty + up + "INSERT INTO orders VALUES(1,2); " + drop, "destructive/drop-table", false},
-		{"null data", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", true},
-		{"different column", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE id IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", false},
-		{"set not null", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NULL);" + up + "ALTER TABLE orders ALTER COLUMN total SET NOT NULL;", "locking/set-not-null", true},
+		{"txtar", "postgres", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"txtar sqlite", "sqlite", txtar + empty + up + drop, "destructive/drop-table", true},
+		{"code alone", "postgres", txtar + "SELECT true;" + up + drop, "destructive/drop-table", false},
+		{"another table", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM users);" + up + drop, "destructive/drop-table", false},
+		{"weaker predicate", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders) OR true;" + up + drop, "destructive/drop-table", false},
+		{"oneof", "postgres", "-- atlas:txtar\n\n-- checks.sql --\n-- atlas:assert oneof\n" + empty + "\nSELECT true;" + up + drop, "destructive/drop-table", false},
+		{"native", "postgres", `-- +ptah check name="clear" assert="SELECT count(*) = 0 FROM orders" on_fail=abort` + "\n" + drop, "destructive/drop-table", true},
+		{"postcondition", "postgres", `-- +ptah check phase=after assert="SELECT count(*) = 0 FROM orders"` + "\n" + drop, "destructive/drop-table", false},
+		{"intervening write", "postgres", txtar + empty + up + "INSERT INTO orders VALUES(1,2); " + drop, "destructive/drop-table", false},
+		{"null data", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", true},
+		{"different column", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE id IS NOT NULL);" + up + "ALTER TABLE orders DROP COLUMN total;", "destructive/drop-column", false},
+		{"set not null", "postgres", txtar + "SELECT NOT EXISTS (SELECT 1 FROM orders WHERE total IS NULL);" + up + "ALTER TABLE orders ALTER COLUMN total SET NOT NULL;", "locking/set-not-null", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			dialect := "postgres"
-			if tc.name == "txtar sqlite" {
-				dialect = "sqlite"
-			}
-			analysis := analyzeNotNull(c, dialect, tc.sql)
-			var matches []bool
+			analysis := analyzeNotNull(c, tc.dialect, tc.sql)
+			byRule := make(map[string][]bool)
 			for _, f := range analysis.Findings() {
-				if f.Rule == tc.rule {
-					matches = append(matches, f.Severity == lint.SeverityInfo)
-				}
+				byRule[f.Rule] = append(byRule[f.Rule], f.Severity == lint.SeverityInfo)
 			}
-			c.Assert(matches, qt.DeepEquals, []bool{tc.guarded}, qt.Commentf("%#v", analysis.Findings()))
+			c.Assert(byRule[tc.rule], qt.DeepEquals, []bool{tc.guarded}, qt.Commentf("%#v", analysis.Findings()))
 		})
 	}
 }
