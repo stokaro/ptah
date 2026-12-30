@@ -6,15 +6,15 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/tableref"
+	"ptah.run/internal/sqlservername"
 )
 
 // Enabled reports whether the target uses Transact-SQL.
@@ -62,9 +62,10 @@ func normalized(m *schemaext.TableMode) schemaext.TableMode {
 
 // Check refuses changes that would lose a history table or require a rebuild.
 // An unnamed history table lets SQL Server choose the physical name.
-func Check(desired *schemamodel.Database, current *catalog.Database, dialect, defaultSchema string) error {
+func Check(desired *schemamodel.Database, current *catalog.Database, dialect string, semantics identifier.Semantics) error {
+	defaultSchema := semantics.DefaultSchema
 	key := func(schema, name string) string {
-		return strings.ToLower(tableref.Canonical(cmp.Or(schema, defaultSchema), name))
+		return sqlservername.Identity(semantics, schema, name)
 	}
 	held := make(map[string]schemaext.TableMode)
 	for _, table := range current.Tables {
@@ -93,7 +94,7 @@ func Check(desired *schemamodel.Database, current *catalog.Database, dialect, de
 		if before.Graph != after.Graph {
 			return fmt.Errorf("table %s: changing graph NODE or EDGE requires a rebuild", name)
 		}
-		if !periodsMatch(before.Period, after.Period, cmp.Or(table.Schema, defaultSchema)) {
+		if !periodsMatch(before.Period, after.Period, cmp.Or(table.Schema, defaultSchema), semantics) {
 			return fmt.Errorf("table %s: changing PERIOD FOR SYSTEM_TIME or SYSTEM_VERSIONING requires an explicit migration", name)
 		}
 	}
@@ -128,16 +129,20 @@ func checkDrop(name string, mode *schemaext.TableMode) error {
 	return nil
 }
 
-func periodsMatch(before, after *schemaext.SystemPeriod, schema string) bool {
+func periodsMatch(before, after *schemaext.SystemPeriod, schema string, semantics identifier.Semantics) bool {
 	if after == nil || before == nil {
 		return before == after
 	}
-	a, b := *before, *after
-	if b.HistoryTable == "" {
-		a.HistorySchema, a.HistoryTable = "", ""
-	} else {
-		a.HistorySchema = cmp.Or(a.HistorySchema, schema)
-		b.HistorySchema = cmp.Or(b.HistorySchema, schema)
+	normalizedPeriod := func(p schemaext.SystemPeriod) schemaext.SystemPeriod {
+		p.Start = semantics.ColumnIdentityKey(p.Start)
+		p.End = semantics.ColumnIdentityKey(p.End)
+		if after.HistoryTable == "" {
+			p.HistoryTable = ""
+		} else {
+			p.HistoryTable = sqlservername.Identity(semantics, cmp.Or(p.HistorySchema, schema), p.HistoryTable)
+		}
+		p.HistorySchema = ""
+		return p
 	}
-	return a == b
+	return normalizedPeriod(*before) == normalizedPeriod(*after)
 }
