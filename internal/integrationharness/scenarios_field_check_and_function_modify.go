@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 
 	"ptah.run/dbschema"
@@ -133,7 +134,7 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 				return fmt.Errorf("expected CHECK constraint %q on products; got: %v", want, names)
 			}
 		}
-		return checkProductsStatus(ctx, conn, true)
+		return checkProductsStatus(ctx, conn, "active", "draft", "archived")
 	}); err != nil {
 		return err
 	}
@@ -174,7 +175,7 @@ func testDynamicFieldCheckConstraintEvolution(ctx context.Context, conn *dbschem
 		if !names["products_status_valid"] {
 			return fmt.Errorf("products_status_valid should still exist; got: %v", names)
 		}
-		if err := checkProductsStatus(ctx, conn, false); err != nil {
+		if err := checkProductsStatus(ctx, conn, "active", "archived"); err != nil {
 			return err
 		}
 		return refuseDraftStatus(ctx, conn)
@@ -281,14 +282,16 @@ func hasNonCommentStatement(statements []string) bool {
 
 // PostgreSQL rewrites IN to ANY with casts. Check the allowed values
 // independently of that spelling and exercise the tightened constraint.
-func checkProductsStatus(ctx context.Context, conn *dbschema.DatabaseConnection, draftAllowed bool) error {
+func checkProductsStatus(ctx context.Context, conn *dbschema.DatabaseConnection, allowed ...string) error {
 	var def string
 	err := conn.QueryRowContext(ctx, "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid='products'::regclass AND conname='products_status_valid'").Scan(&def)
 	if err != nil {
 		return fmt.Errorf("read products_status_valid: %w", err)
 	}
-	if !strings.Contains(def, "'active'") || !strings.Contains(def, "'archived'") || strings.Contains(def, "'draft'") != draftAllowed {
-		return fmt.Errorf("unexpected products_status_valid (draft allowed %t): %s", draftAllowed, def)
+	for _, status := range []string{"active", "archived", "draft"} {
+		if strings.Contains(def, "'"+status+"'") != slices.Contains(allowed, status) {
+			return fmt.Errorf("products_status_valid %s: expected allowed statuses %v", def, allowed)
+		}
 	}
 	return nil
 }
