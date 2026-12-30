@@ -1158,6 +1158,17 @@ A trigger whose body does not compile fails the apply, as a routine does; see
 
 ## Revokes on a table
 
+Ptah reads column grants from `ALL_COL_PRIVS`. Use `GRANT UPDATE (salary)
+ON employees TO payroll` for one column. Oracle also accepts column lists
+for `INSERT` and `REFERENCES`. The grantee must be eligible for the privilege.
+For example, Oracle cannot grant `REFERENCES` to a role.
+
+Oracle revokes the privilege across the table. To remove a column grant,
+declare the columns to keep. Ptah plans one revoke and grants the retained
+columns again. Access can lapse between statements. Ptah refuses this change
+when the privilege carries a grant option because a revoke could also remove
+grants made by that user.
+
 A `REVOKE` on a table takes only an object privilege granted on that table,
 and Oracle refuses a revoke of one the role does not hold there with
 `ORA-01927`. A declared `REVOKE SELECT ON t3 FROM READER` on a table the plan

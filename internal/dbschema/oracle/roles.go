@@ -137,11 +137,15 @@ func (r *Reader) readRoles(ctx context.Context) ([]catalog.Role, error) {
 // declared one on those lines ([capability.CatalogKeepSequenceGrants]), and a
 // revoke is never planned for a grant the read does not see.
 const grantQuery = `
-SELECT p.grantee, p.privilege, p.table_name, p.grantable, p.type, p.grantor
+SELECT p.grantee, p.privilege, p.table_name, p.grantable, p.type, p.grantor, NULL AS column_name
 FROM all_tab_privs p
 WHERE p.table_schema = :1
   AND p.type IN ('TABLE', 'VIEW', 'SEQUENCE', 'FUNCTION', 'PROCEDURE', 'PACKAGE', 'TYPE')
-ORDER BY p.grantee, p.table_name, p.privilege`
+UNION ALL
+SELECT c.grantee, c.privilege, c.table_name, c.grantable, 'TABLE', c.grantor, c.column_name
+FROM all_col_privs c
+WHERE c.table_schema = :2
+ORDER BY 1, 3, 2, 7`
 
 // readGrants reads the object privileges held on this schema's objects.
 //
@@ -179,7 +183,7 @@ ORDER BY p.grantee, p.table_name, p.privilege`
 // already carrying GRANTABLE='YES' on some other grantee is a fact about the
 // server, and dropping it would describe the server as something it is not.
 func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
-	rows, err := r.db.QueryContext(ctx, grantQuery, r.schema)
+	rows, err := r.db.QueryContext(ctx, grantQuery, r.schema, r.schema)
 	if err != nil {
 		return nil, err
 	}
@@ -189,9 +193,9 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 	for rows.Next() {
 		var grant catalog.Grant
 		var grantable, objectType string
-		var grantor sql.NullString
+		var grantor, column sql.NullString
 		if err := rows.Scan(&grant.Role, &grant.Privilege, &grant.ObjectName,
-			&grantable, &objectType, &grantor); err != nil {
+			&grantable, &objectType, &grantor, &column); err != nil {
 			return nil, err
 		}
 		grant.Privilege = strings.ToUpper(strings.TrimSpace(grant.Privilege))
@@ -199,6 +203,7 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 		grant.UndescribedObject = strings.EqualFold(strings.TrimSpace(objectType), "PACKAGE")
 		grant.WithOption = strings.EqualFold(strings.TrimSpace(grantable), "YES")
 		grant.GrantedBy = grantor.String
+		grant.Column = column.String
 		grants = append(grants, grant)
 	}
 	return grants, rows.Err()
