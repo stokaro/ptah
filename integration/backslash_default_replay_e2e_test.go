@@ -74,7 +74,7 @@ func TestDBReadReplaysMySQLDefaultsE2E(t *testing.T) {
 	for _, row := range []struct{ name, schema, insert, query, want string }{
 		{"literal_default_replay", literalDefaultSchema, "INSERT INTO literals (id) VALUES (1)", "SELECT CONCAT_WS(',', b + 0, HEX(x), HEX(h), n, o + 0, HEX(p), w, u, j, d, t, s, HEX(q), m, v, l, HEX(f), HEX(k)) FROM literals", "5,6A6B,61626364,31,6,7879,ABC,u,ab,d'q,A,b,5C27,5,ABC,abc,610A620963,276B27"},
 		{"default_parentheses", precedenceDefaultSchema, "INSERT INTO tallies (id) VALUES (1)", "SELECT CONCAT_WS(',', p, q, r, s, u, v, w, e > NOW(), t, CHAR_LENGTH(g), l, n <> 'now()') FROM tallies", "7,9,6,8,2,3,-1,1,ab,36,now(),1"},
-		{"backslash_default_replay", backslashDefaultSchema, row.insert, row.query, row.want},
+		{"backslash_default_replay", backslashDefaultSchema, "INSERT INTO notes (id) VALUES (1)", "SELECT CONCAT_WS(',', HEX(a), HEX(q)) FROM notes", "615C62,6127625C63"},
 	} {
 		for _, test := range tests {
 			t.Run(test.name+"/"+row.name, func(t *testing.T) {

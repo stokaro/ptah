@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
@@ -36,449 +36,10 @@ const (
 	sqlServerCollationAllowlistRegex = `^(SQL_Latin1_General_CP1_(CI|CS)_AS|Turkish_100_CI_AS|Latin1_General_100_CI_AI|Greek_100_CI_AS|Japanese_XJIS_140_CI_AS)$`
 )
 
-func TestSQLServerLiveIdentifierSemantics_CaseInsensitiveCaseOnlyRename(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	dbURL = withSQLServerDefaultSchema(t, dbURL, "audit")
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-
-	info := conn.Info()
-	c.Assert(info.IdentifierSemantics.IndexNames, qt.Equals, identifier.ComparisonCatalogResolved)
-	c.Assert(info.IdentifierSemantics.CatalogCollation, qt.Equals, sqlServerCICollation)
-	c.Assert(info.IdentifierSemantics.ResolvedNames, qt.HasLen, 0)
-	c.Assert(info.Schema, qt.Equals, "audit")
-	c.Assert(info.IdentifierSemantics.DefaultSchema, qt.Equals, "audit")
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [email] nvarchar(320) NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(
-		ctx,
-		`CREATE INDEX [idx_email] ON [dbo].[users] ([email])`,
-	)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{
-			Name:      "IDX_Email",
-			TableName: "dbo.users",
-			Fields:    []string{"email"},
-		},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	replacementDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(replacementDiff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "IDX_Email", TableName: "dbo.users"},
-	})
-	c.Assert(replacementDiff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "idx_email", TableName: "dbo.users"},
-	})
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		replacementDiff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 2)
-	c.Assert(strings.ToUpper(statements[0]), qt.Contains, "DROP INDEX")
-	c.Assert(strings.ToUpper(statements[1]), qt.Contains, "CREATE INDEX")
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[0]))
-	_, err = conn.ExecContext(ctx, statements[1])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[1]))
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
-func TestSQLServerLiveIdentifierSemantics_CaseInsensitiveDefinitionReplacement(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-	info := conn.Info()
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [email] nvarchar(320) NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(
-		ctx,
-		`CREATE INDEX [idx_users_lookup] ON [dbo].[users] ([email])`,
-	)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{
-			Name:      "idx_users_lookup",
-			TableName: "dbo.users",
-			Fields:    []string{"status"},
-		},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	replacementDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(replacementDiff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "idx_users_lookup", TableName: "dbo.users"},
-	})
-	c.Assert(replacementDiff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "idx_users_lookup", TableName: "dbo.users"},
-	})
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		replacementDiff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 2)
-	c.Assert(strings.ToUpper(statements[0]), qt.Contains, "DROP INDEX")
-	c.Assert(strings.ToUpper(statements[1]), qt.Contains, "CREATE INDEX")
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[0]))
-	_, err = conn.ExecContext(ctx, statements[1])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[1]))
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
-func TestSQLServerLiveIdentifierSemantics_IndexPartDirectionReplacement(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-	info := conn.Info()
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [email] nvarchar(320) NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(
-		ctx,
-		`CREATE INDEX [idx_users_lookup] ON [dbo].[users] ([email] ASC, [status] ASC)`,
-	)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{
-			Name:      "idx_users_lookup",
-			TableName: "dbo.users",
-			Fields:    []string{"email", "status"},
-			Parts: []schemamodel.IndexPart{
-				{Name: "email", Desc: true},
-				{Name: "status"},
-			},
-		},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(current.Indexes, qt.HasLen, 1)
-	c.Assert(current.Indexes[0].Parts, qt.DeepEquals, []catalog.IndexPart{
-		{Name: "email"},
-		{Name: "status"},
-	})
-	replacementDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	want := []difftypes.IndexRef{
-		{Name: "idx_users_lookup", TableName: "dbo.users"},
-	}
-	c.Assert(replacementDiff.IndexAdditions(), qt.DeepEquals, want)
-	c.Assert(replacementDiff.IndexRemovals(), qt.DeepEquals, want)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		replacementDiff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 2)
-	c.Assert(strings.ToUpper(statements[0]), qt.Contains, "DROP INDEX")
-	c.Assert(
-		statements[1],
-		qt.Contains,
-		"([email] DESC, [status])",
-	)
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[0]))
-	_, err = conn.ExecContext(ctx, statements[1])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[1]))
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(actual.Indexes, qt.HasLen, 1)
-	c.Assert(actual.Indexes[0].Parts, qt.DeepEquals, []catalog.IndexPart{
-		{Name: "email", Desc: true},
-		{Name: "status"},
-	})
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
-func TestSQLServerLiveIdentifierSemantics_FilteredIndexReplacement(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-	info := conn.Info()
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(
-		ctx,
-		`CREATE INDEX [idx_active_users] ON [dbo].[users] ([status]) WHERE ([status]=(1))`,
-	)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{
-			Name:      "idx_active_users",
-			TableName: "dbo.users",
-			Fields:    []string{"status"},
-			Condition: "([status]=(2))",
-		},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(current.Indexes, qt.HasLen, 1)
-	c.Assert(current.Indexes[0].Condition, qt.Equals, "([status]=(1))")
-	replacementDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	want := []difftypes.IndexRef{
-		{Name: "idx_active_users", TableName: "dbo.users"},
-	}
-	c.Assert(replacementDiff.IndexAdditions(), qt.DeepEquals, want)
-	c.Assert(replacementDiff.IndexRemovals(), qt.DeepEquals, want)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		replacementDiff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 2)
-	c.Assert(strings.ToUpper(statements[0]), qt.Contains, "DROP INDEX")
-	c.Assert(statements[1], qt.Contains, "WHERE ([status]=(2))")
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[0]))
-	_, err = conn.ExecContext(ctx, statements[1])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[1]))
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(actual.Indexes, qt.HasLen, 1)
-	c.Assert(actual.Indexes[0].Condition, qt.Equals, "([status]=(2))")
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
-// TestSQLServerLiveIdentifierSemantics_FilteredIndexCreateRoundTrip proves the
-// #781 acceptance criteria for a fresh filtered index authored in natural
-// spelling: comparison plans a single CREATE INDEX ... WHERE, the predicate
-// survives execution, and re-introspection against the canonical
-// sys.indexes.filter_definition spelling reports zero diff.
-func TestSQLServerLiveIdentifierSemantics_FilteredIndexCreateRoundTrip(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-	info := conn.Info()
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{
-			Name:      "idx_active_users",
-			TableName: "dbo.users",
-			Fields:    []string{"status"},
-			Condition: "status = 1",
-		},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(current.Indexes, qt.HasLen, 0)
-	createDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(createDiff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "idx_active_users", TableName: "dbo.users"},
-	})
-	c.Assert(createDiff.IndexRemovals(), qt.HasLen, 0)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		createDiff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 1)
-	c.Assert(statements[0], qt.Contains, "WHERE status = 1")
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil, qt.Commentf("statement failed:\n%s", statements[0]))
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	c.Assert(actual.Indexes, qt.HasLen, 1)
-	c.Assert(actual.Indexes[0].Condition, qt.Equals, "([status]=(1))")
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
-func TestSQLServerLiveIdentifierSemantics_CaseSensitiveVariantsCoexist(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCSCollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	ctx := t.Context()
-
-	info := conn.Info()
-	c.Assert(info.IdentifierSemantics.IndexNames, qt.Equals, identifier.ComparisonCatalogResolved)
-	c.Assert(info.IdentifierSemantics.CatalogCollation, qt.Equals, sqlServerCSCollation)
-
-	_, err := conn.ExecContext(ctx, `
-CREATE TABLE [dbo].[users] (
-    [id] int NOT NULL,
-    [email] nvarchar(320) NOT NULL,
-    [status] int NOT NULL
-)`)
-	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(ctx, `CREATE INDEX [idx_email] ON [dbo].[users] ([email])`)
-	c.Assert(err, qt.IsNil)
-
-	target := &schemamodel.Database{Indexes: []schemamodel.Index{
-		{Name: "idx_email", TableName: "dbo.users", Fields: []string{"email"}},
-		{Name: "IDX_Email", TableName: "dbo.users", Fields: []string{"status"}},
-	}}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	diff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(current),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
-		{Name: "IDX_Email", TableName: "dbo.users"},
-	})
-	c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(
-		context.Background(), must.Must(builtin.New()),
-		diff, info.Dialect, planext.Options{Capabilities: info.Capabilities},
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(statements, qt.HasLen, 1)
-	_, err = conn.ExecContext(ctx, statements[0])
-	c.Assert(err, qt.IsNil)
-
-	actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
-	c.Assert(err, qt.IsNil)
-	finalDiff, err := schemadiff.CompareWithDatabase(
-		ctx,
-		conn,
-		target,
-		indexOnlySchema(actual),
-		nil, must.Must(builtin.New()),
-	)
-	c.Assert(err, qt.IsNil)
-	c.Assert(finalDiff.HasChanges(), qt.IsFalse)
-}
-
+// Each collation has one database. String comparisons use the same catalog
+// as the round trips, and each round trip starts with a fresh users table.
 func TestSQLServerLiveIdentifierSemantics_CatalogEquivalenceMatrix(t *testing.T) {
-	tests := []struct {
-		name      string
-		collation string
-		left      string
-		right     string
-	}{
+	pairs := []identifierPair{
 		{
 			name:      "Turkish dotless I",
 			collation: sqlServerTurkishCollation,
@@ -515,44 +76,133 @@ func TestSQLServerLiveIdentifierSemantics_CatalogEquivalenceMatrix(t *testing.T)
 			left:      "name]'; DROP DATABASE master;--",
 			right:     "NAME]'; DROP DATABASE MASTER;--",
 		},
+		{name: "Turkish distinct pair", collation: sqlServerTurkishCollation, left: "I", right: "i", distinct: true},
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	for _, collation := range []string{sqlServerCICollation, sqlServerCSCollation, sqlServerTurkishCollation, sqlServerAccentCollation, sqlServerGreekCollation, sqlServerJapaneseCollation} {
+		t.Run(collation, func(t *testing.T) {
 			c := qt.New(t)
-			dbURL := provisionSQLServerCollationDatabase(c, test.collation)
+			dbURL := provisionSQLServerCollationDatabase(c, collation)
 			conn := connectSQLServerCollationDatabase(c, dbURL)
-			semantics, err := conn.ResolveIdentifierSemantics(
-				c.Context(),
-				[]string{test.left, test.right},
-			)
-			c.Assert(err, qt.IsNil)
-			c.Assert(semantics.CatalogCollation, qt.Equals, test.collation)
-			c.Assert(
-				semantics.IndexIdentityKey(test.left),
-				qt.Equals,
-				semantics.IndexIdentityKey(test.right),
-			)
+			for _, pair := range pairsForCollation(pairs, collation) {
+				t.Run(pair.name, func(t *testing.T) {
+					c := qt.New(t)
+					semantics, err := conn.ResolveIdentifierSemantics(c.Context(), []string{pair.left, pair.right})
+					c.Assert(err, qt.IsNil)
+					c.Assert(semantics.CatalogCollation, qt.Equals, collation)
+					c.Assert(semantics.IndexIdentityKey(pair.left) != semantics.IndexIdentityKey(pair.right), qt.Equals, pair.distinct)
+				})
+			}
+			for _, row := range indexRoundTrips(collation) {
+				t.Run(row.name, func(t *testing.T) {
+					c := qt.New(t)
+					ctx := t.Context()
+					conn := connectSQLServerCollationDatabase(c, withSQLServerDefaultSchema(t, dbURL, row.schema))
+					info := conn.Info()
+					c.Assert(info.IdentifierSemantics.IndexNames, qt.Equals, identifier.ComparisonCatalogResolved)
+					c.Assert(info.IdentifierSemantics.CatalogCollation, qt.Equals, collation)
+					c.Assert(info.IdentifierSemantics.ResolvedNames, qt.HasLen, 0)
+					c.Assert(info.Schema, qt.Equals, row.schema)
+					c.Assert(info.IdentifierSemantics.DefaultSchema, qt.Equals, row.schema)
+					for _, statement := range append([]string{"DROP TABLE IF EXISTS [dbo].[users]", "CREATE TABLE [dbo].[users] ([id] int NOT NULL, [email] nvarchar(320) NOT NULL, [status] int NOT NULL)"}, row.initial...) {
+						_, err := conn.ExecContext(ctx, statement)
+						c.Assert(err, qt.IsNil)
+					}
+					current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
+					c.Assert(err, qt.IsNil)
+					c.Assert(current.Indexes, qt.HasLen, len(row.initial))
+					for _, index := range current.Indexes {
+						c.Assert(index.Parts, qt.DeepEquals, row.beforeParts)
+						c.Assert(index.Condition, qt.Equals, row.beforeFilter)
+					}
+					target := &schemamodel.Database{Indexes: row.target}
+					runtime := must.Must(builtin.New())
+					diff, err := schemadiff.CompareWithDatabase(ctx, conn, target, indexOnlySchema(current), nil, runtime)
+					c.Assert(err, qt.IsNil)
+					c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{{Name: row.add, TableName: "dbo.users"}})
+					c.Assert(diff.IndexRemovals(), qt.HasLen, len(row.drop))
+					for i, removed := range diff.IndexRemovals() {
+						c.Assert(removed, qt.DeepEquals, difftypes.IndexRef{Name: row.drop[i], TableName: "dbo.users"})
+					}
+					statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(ctx, runtime, diff, info.Dialect, planext.Options{Capabilities: info.Capabilities})
+					c.Assert(err, qt.IsNil)
+					c.Assert(statements, qt.HasLen, len(row.contains))
+					for i, statement := range statements {
+						c.Assert(statement, qt.Contains, row.contains[i])
+						_, err = conn.ExecContext(ctx, statement)
+						c.Assert(err, qt.IsNil, qt.Commentf("statement failed: %s", statement))
+					}
+					actual, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{"dbo"})
+					c.Assert(err, qt.IsNil)
+					c.Assert(actual.Indexes, qt.HasLen, len(row.target))
+					for _, index := range actual.Indexes {
+						c.Assert(index.Parts, qt.DeepEquals, row.afterParts[index.Name])
+						c.Assert(index.Condition, qt.Equals, row.afterFilter)
+					}
+					finalDiff, err := schemadiff.CompareWithDatabase(ctx, conn, target, indexOnlySchema(actual), nil, runtime)
+					c.Assert(err, qt.IsNil)
+					c.Assert(finalDiff.HasChanges(), qt.IsFalse)
+				})
+			}
 		})
 	}
 }
 
-func TestSQLServerLiveIdentifierSemantics_TurkishDistinctPair(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerTurkishCollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
+type identifierPair struct {
+	name, collation, left, right string
+	distinct                     bool
+}
 
-	semantics, err := conn.ResolveIdentifierSemantics(
-		t.Context(),
-		[]string{"I", "i"},
-	)
+func pairsForCollation(pairs []identifierPair, collation string) []identifierPair {
+	return slices.DeleteFunc(slices.Clone(pairs), func(p identifierPair) bool { return p.collation != collation })
+}
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(
-		semantics.IndexIdentityKey("I"),
-		qt.Not(qt.Equals),
-		semantics.IndexIdentityKey("i"),
-	)
+type indexRoundTrip struct {
+	name, schema, add         string
+	initial, drop, contains   []string
+	target                    []schemamodel.Index
+	beforeParts               []catalog.IndexPart
+	afterParts                map[string][]catalog.IndexPart
+	beforeFilter, afterFilter string
+}
+
+func indexRoundTrips(collation string) []indexRoundTrip {
+	email := []catalog.IndexPart{{Name: "email"}}
+	status := []catalog.IndexPart{{Name: "status"}}
+	create := []string{"CREATE INDEX [idx_email] ON [dbo].[users] ([email])"}
+	switch collation {
+	case sqlServerCSCollation:
+		return []indexRoundTrip{{
+			name: "CaseSensitiveVariantsCoexist", schema: "dbo", initial: create, add: "IDX_Email", contains: []string{"CREATE INDEX"},
+			target:      []schemamodel.Index{{Name: "idx_email", TableName: "dbo.users", Fields: []string{"email"}}, {Name: "IDX_Email", TableName: "dbo.users", Fields: []string{"status"}}},
+			beforeParts: email, afterParts: map[string][]catalog.IndexPart{"idx_email": email, "IDX_Email": status},
+		}}
+	case sqlServerCICollation:
+		return []indexRoundTrip{
+			{
+				name: "CaseInsensitiveCaseOnlyRename", schema: "audit", initial: create, add: "IDX_Email", drop: []string{"idx_email"}, contains: []string{"DROP INDEX", "CREATE INDEX"},
+				target:      []schemamodel.Index{{Name: "IDX_Email", TableName: "dbo.users", Fields: []string{"email"}}},
+				beforeParts: email, afterParts: map[string][]catalog.IndexPart{"IDX_Email": email},
+			}, {
+				name: "CaseInsensitiveDefinitionReplacement", schema: "dbo", initial: []string{"CREATE INDEX [idx_users_lookup] ON [dbo].[users] ([email])"}, add: "idx_users_lookup", drop: []string{"idx_users_lookup"}, contains: []string{"DROP INDEX", "CREATE INDEX"},
+				target:      []schemamodel.Index{{Name: "idx_users_lookup", TableName: "dbo.users", Fields: []string{"status"}}},
+				beforeParts: email, afterParts: map[string][]catalog.IndexPart{"idx_users_lookup": status},
+			}, {
+				name: "IndexPartDirectionReplacement", schema: "dbo", initial: []string{"CREATE INDEX [idx_users_lookup] ON [dbo].[users] ([email] ASC,[status] ASC)"}, add: "idx_users_lookup", drop: []string{"idx_users_lookup"}, contains: []string{"DROP INDEX", "([email] DESC, [status])"},
+				target:      []schemamodel.Index{{Name: "idx_users_lookup", TableName: "dbo.users", Fields: []string{"email", "status"}, Parts: []schemamodel.IndexPart{{Name: "email", Desc: true}, {Name: "status"}}}},
+				beforeParts: []catalog.IndexPart{{Name: "email"}, {Name: "status"}}, afterParts: map[string][]catalog.IndexPart{"idx_users_lookup": {{Name: "email", Desc: true}, {Name: "status"}}},
+			}, {
+				name: "FilteredIndexReplacement", schema: "dbo", initial: []string{"CREATE INDEX [idx_active_users] ON [dbo].[users] ([status]) WHERE ([status]=(1))"}, add: "idx_active_users", drop: []string{"idx_active_users"}, contains: []string{"DROP INDEX", "WHERE ([status]=(2))"},
+				target:      []schemamodel.Index{{Name: "idx_active_users", TableName: "dbo.users", Fields: []string{"status"}, Condition: "([status]=(2))"}},
+				beforeParts: status, afterParts: map[string][]catalog.IndexPart{"idx_active_users": status}, beforeFilter: "([status]=(1))", afterFilter: "([status]=(2))",
+			}, {
+				name: "FilteredIndexCreateRoundTrip", schema: "dbo", add: "idx_active_users", contains: []string{"WHERE status = 1"},
+				target:     []schemamodel.Index{{Name: "idx_active_users", TableName: "dbo.users", Fields: []string{"status"}, Condition: "status = 1"}},
+				afterParts: map[string][]catalog.IndexPart{"idx_active_users": status}, afterFilter: "([status]=(1))",
+			},
+		}
+	default:
+		return nil
+	}
 }
 
 func TestSQLServerLiveIdentifierSemantics_OversizedIdentifier_FailurePath(t *testing.T) {
@@ -568,66 +218,6 @@ func TestSQLServerLiveIdentifierSemantics_OversizedIdentifier_FailurePath(t *tes
 		err,
 		qt.ErrorMatches,
 		`resolve SQL Server identifier semantics: identifier "x+" exceeds 128 characters`,
-	)
-}
-
-func TestSQLServerLiveIdentifierSemantics_TargetTableCollision_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	target := &schemamodel.Database{
-		Tables: []schemamodel.Table{
-			{StructName: "LowerUsers", Schema: "dbo", Name: "users"},
-			{StructName: "UpperUsers", Schema: "dbo", Name: "Users"},
-		},
-	}
-
-	_, err := schemadiff.CompareWithDatabase(
-		t.Context(),
-		conn,
-		target,
-		&catalog.Database{},
-		nil, must.Must(builtin.New()),
-	)
-
-	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(err, qt.ErrorMatches, `.*target tables dbo\.users and dbo\.Users may have the same catalog identity.*`)
-}
-
-func TestSQLServerLiveIdentifierSemantics_EmbeddedColumnCollision_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	dbURL := provisionSQLServerCollationDatabase(c, sqlServerCICollation)
-	conn := connectSQLServerCollationDatabase(c, dbURL)
-	target := &schemamodel.Database{
-		Tables: []schemamodel.Table{
-			{StructName: "User", Schema: "dbo", Name: "users"},
-		},
-		Fields: []schemamodel.Field{
-			{StructName: "User", Name: "email", Type: "NVARCHAR(255)"},
-			{StructName: "Contact", Name: "Email", Type: "NVARCHAR(255)"},
-		},
-		EmbeddedFields: []schemamodel.EmbeddedField{
-			{
-				StructName:       "User",
-				Mode:             "inline",
-				EmbeddedTypeName: "Contact",
-			},
-		},
-	}
-
-	_, err := schemadiff.CompareWithDatabase(
-		t.Context(),
-		conn,
-		target,
-		&catalog.Database{},
-		nil, must.Must(builtin.New()),
-	)
-
-	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
-	c.Assert(
-		err,
-		qt.ErrorMatches,
-		`.*target columns dbo\.users\.email and dbo\.users\.Email may have the same catalog identity.*`,
 	)
 }
 

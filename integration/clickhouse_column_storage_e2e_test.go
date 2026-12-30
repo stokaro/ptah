@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -90,6 +91,8 @@ func TestApplyClickHouseColumnStorageE2E(t *testing.T) {
 			createdRead := catalogReadBack(c, database, []string{columnStorageRead, columnTTLRead})
 			changed := apply(clickHouseColumnStorageSchemaChanged)
 			changedRead := catalogReadBack(c, database, []string{columnStorageRead, columnTTLRead, "SELECT concat(toString(id), ' ', toString(n), ' ', s, ' ', toString(u)) FROM t"})
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			args := []string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve", "--allow-value-rounding"}
 			c.Assert(os.WriteFile(file, []byte(clickHouseColumnStorageKeyTTL), 0o600), qt.IsNil)
 			refused := runPtahIn(c, args...)
 			refusedRead := catalogReadBack(c, database, []string{columnStorageRead, columnTTLRead})
