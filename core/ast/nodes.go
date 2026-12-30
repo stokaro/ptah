@@ -96,6 +96,10 @@ func (n *EnumNode) Accept(visitor Visitor) error { return visitor.VisitNode(n) }
 // constraints, dialect-specific options, and optional comments. It supports
 // a fluent API for easy construction.
 type CreateTableNode struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:",omitempty"`
+	// Projections holds the stored queries declared in the table body.
+	Projections []schemaext.TableProjection `json:",omitempty"`
 	// OwnedObjects captures the named child objects created with this table.
 	OwnedObjects schemaext.Objects
 	// OwnedConstraints are source declarations awaiting shared naming and folding.
@@ -257,6 +261,8 @@ func (n *CreateTableNode) SetSelectBody(body string) *CreateTableNode {
 // recording indexes into growing slices. Owned elements name their objects
 // by stable identities in CreateTableNode.OwnedObjects.
 type TableElement struct {
+	// Projection is the query declared at this position in the table body.
+	Projection *schemaext.TableProjection `json:",omitempty"`
 	// Column is the element, when it was a column definition.
 	Column *ColumnNode
 	// Constraint is the element, when it was a table-level constraint.
@@ -820,6 +826,9 @@ type IndexNode struct {
 	Invisible bool
 	// IfNotExists indicates whether to use IF NOT EXISTS clause for idempotent migrations
 	IfNotExists bool
+	// ExplicitGuard distinguishes a requested guard from the default
+	// declaration guard that MariaDB and ClickHouse omit.
+	ExplicitGuard bool
 
 	// PostgreSQL-specific features
 	// Condition specifies a WHERE clause for partial indexes
@@ -1639,6 +1648,8 @@ func (n *DropTableNode) Accept(visitor Visitor) error { return visitor.VisitNode
 // This node supports different type definitions including enums, composite types,
 // domains, and ranges. The specific type definition is determined by the TypeDef field.
 type CreateTypeNode struct {
+	// Defined holds an alias or table type instead of an enum definition.
+	Defined *schemaext.SQLServerType `json:",omitempty"`
 	// Name is the name of the type to create
 	Name string
 	// TypeDef contains the type definition, an enum's.
@@ -1925,6 +1936,13 @@ func (n *DropViewNode) Accept(visitor Visitor) error { return visitor.VisitNode(
 // operation, not schema state (stokaro/ptah#1625). [RefreshMaterializedViewNode]
 // is the operation, and nothing in schema reconciliation produces one.
 type CreateMaterializedViewNode struct {
+	// WithNoData asks a migration to defer population until the first refresh.
+	WithNoData bool
+
+	// SwapIndexes is non-nil when PostgreSQL should build a replacement
+	// alongside the live view. Build these indexes before the atomic swap.
+	SwapIndexes []*IndexNode
+
 	// Facets carries settings interpreted by the selected feature owner, such
 	// as a ClickHouse refresh schedule the CREATE statement states inline.
 	Facets schemaext.Facets
@@ -3125,6 +3143,19 @@ func (n *AlterTableForceRLSNode) Accept(visitor Visitor) error { return visitor.
 // login capabilities, password, privileges, and other role attributes.
 // It supports various PostgreSQL role attributes for comprehensive role management.
 type CreateRoleNode struct {
+	// BypassRLS allows this role to bypass row security policies.
+	BypassRLS bool `json:"bypass_rls,omitempty"`
+	// BypassRLSStated distinguishes explicit NOBYPASSRLS from an omitted option.
+	BypassRLSStated bool `json:"bypass_rls_stated,omitempty"`
+	// ConnectionLimit bounds concurrent sessions. Minus one removes the limit.
+	ConnectionLimit *int64 `json:"conn_limit,omitempty"`
+	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
+	ValidUntil string `json:"valid_until,omitempty"`
+
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string
 	// Name is the name of the role to create
 	Name string
 	// Login indicates whether the role can login (default: false)
@@ -3272,6 +3303,8 @@ func (n *CreateRoleNode) Accept(visitor Visitor) error { return visitor.VisitNod
 // This node is used to remove PostgreSQL roles from the database.
 // Role removal should be done carefully as other database objects may depend on the role.
 type DropRoleNode struct {
+	// DatabaseUser selects DROP USER for a SQL Server database user.
+	DatabaseUser bool
 	// Name is the name of the role to drop
 	Name string
 	// IfExists indicates whether to use IF EXISTS clause

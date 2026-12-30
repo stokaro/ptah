@@ -24,6 +24,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/chdictionary"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
@@ -31,6 +33,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/nullsdistinct"
@@ -567,7 +570,29 @@ func (p *Parser) collectDoStatement(start int) (string, error) {
 	return p.rawStatement(start), nil
 }
 
-// parseCreateStatement parses CREATE statements (TABLE, INDEX, TYPE).
+func (p *Parser) parseDictionary(start int) (ast.Node, error) {
+	if !p.target.grammar.Forms.Dictionaries {
+		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported CREATE target: DICTIONARY"))
+	}
+	for !p.atStatementEnd() {
+		p.advance()
+	}
+	d, err := chdictionary.Parse(p.rawStatementFragment(start, p.previous.End))
+	if err != nil {
+		return nil, err
+	}
+	if d.Schema == "" {
+		d.Schema = p.usedDatabase
+	}
+	sql, err := chdictionary.Statement(d)
+	if err != nil {
+		return nil, err
+	}
+	p.definitions++
+	return ast.NewRawSQL(sql), nil
+}
+
+// parseCreateStatement parses CREATE statements.
 func (p *Parser) parseCreateStatement() (ast.Node, error) {
 	statementStart := p.current.Start
 	if err := p.expect(lexer.TokenIdentifier, "CREATE"); err != nil {
@@ -590,6 +615,8 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 
 	target := strings.ToUpper(p.current.Value)
 	switch target {
+	case "DICTIONARY":
+		return p.parseDictionary(statementStart)
 	case "SCHEMA":
 		return p.parseCreateSchema()
 	case "DATABASE":
@@ -625,6 +652,11 @@ func (p *Parser) parseCreateStatement() (ast.Node, error) {
 // for the target -- so each of these owns the "and what follows it" step, which
 // is what the cases above never have to do.
 func (p *Parser) parseCreateModifier(target string, statementStart int) (ast.Node, error) {
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+		if node, handled, err := p.readSpecialIndex(target, statementStart); handled {
+			return node, err
+		}
+	}
 	switch target {
 	case "FULLTEXT", "SPATIAL":
 		p.advance()
@@ -729,6 +761,11 @@ func (p *Parser) parseCreateSchemaObject(target string) (ast.Node, error) {
 	switch target {
 	case "SEQUENCE":
 		return p.parseCreateSequence()
+	case "USER":
+		if p.target.grammar.Forms.DatabaseUsers {
+			return p.parseCreateDatabaseUser()
+		}
+		return nil, p.refuseHead(p.current.Start, "CREATE", target, "unsupported CREATE target: %s")
 	case "ROLE":
 		return p.parseCreateRole()
 	case "MATERIALIZED":
@@ -980,6 +1017,9 @@ func (p *Parser) parseCreateOrReplaceStatement(statementStart int) (ast.Node, er
 	}
 	if err := p.readRoutineEdition(); err != nil {
 		return nil, err
+	}
+	if p.current.MatchIdentifierValue("DICTIONARY") {
+		return p.parseDictionary(statementStart)
 	}
 	if p.current.MatchIdentifierValue("VIEW") {
 		view, err := p.parseCreateView()
@@ -1611,6 +1651,24 @@ func (p *Parser) parseCreateFunction(statementStart int) (ast.Node, error) {
 	}
 
 	p.skipWhitespace()
+	// Keep the typed routine grammar available for diagnostics. A lambda
+	// starts with AS directly after the name.
+	if p.target.grammar.Routines.Lambda && p.current.Value != "(" {
+		if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
+			return nil, fmt.Errorf("ClickHouse SQL function %q requires AS (x) -> expression: %w", functionName, err)
+		}
+		p.skipWhitespace()
+		start := p.current.Start
+		for !p.atStatementEnd() {
+			p.advance()
+		}
+		body := p.rawStatementFragment(start, p.previous.End)
+		if err := chlambda.Validate(functionName, body); err != nil {
+			return nil, err
+		}
+		p.definitions++
+		return ast.NewCreateFunction(functionName).SetBody(body), nil
+	}
 	parameters, err := p.collectParenthesizedBody("function parameters")
 	if err != nil {
 		return nil, err
@@ -3068,6 +3126,9 @@ func (p *Parser) atPartitionBy() bool {
 // Reading options once, then one PARTITION BY, left ORDER BY unparsed and the
 // statement refused (stokaro/ptah#1571).
 func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
+	if err := settleRowBoundaries(table); err != nil {
+		return err
+	}
 	for _, guard := range p.suffixGuards() {
 		if err := p.readGuardedTableOption(table, guard); err != nil {
 			return err
@@ -3076,6 +3137,15 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 	for {
 		p.skipWhitespace()
 		position := p.current.Start
+		if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL {
+			handled, err := p.readTableMode(table)
+			if err != nil {
+				return err
+			}
+			if handled {
+				continue
+			}
+		}
 		if p.claimOwnerTableOption(table) {
 			continue
 		}
@@ -3153,6 +3223,9 @@ func (p *Parser) parseCreateTableSelectBody(table *ast.CreateTableNode) error {
 // parseTableElement parses a column definition or table constraint.
 func (p *Parser) parseTableElement(table *ast.CreateTableNode) error {
 	p.skipWhitespace()
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL && p.current.MatchIdentifierValue("PERIOD") && p.nextTableWord("FOR") {
+		return p.readSystemPeriod(table)
+	}
 	if p.claimOwnerTableElement(table) {
 		return nil
 	}
@@ -3616,6 +3689,9 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 	p.skipWhitespace()
 	if p.current.Type == lexer.TokenIdentifier && strings.EqualFold(p.current.Value, "IDENTITY") {
 		return p.handleGeneratedIdentity(column, "ALWAYS")
+	}
+	if p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL && p.current.MatchIdentifierValue("ROW") {
+		return p.readRowBoundary(column)
 	}
 
 	expression, err := p.readGenerationExpression()
@@ -8073,6 +8149,11 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 
 	target := strings.ToUpper(p.current.Value)
 	switch target {
+	case "ROLE":
+		if p.target.grammar.Forms.AlterRoleMember {
+			return p.parseAlterRoleMember()
+		}
+		return nil, p.refuseHead(p.current.Start, "ALTER", target, "unsupported ALTER target: %s")
 	case "TABLE":
 		return p.parseAlterTable()
 	case "DATABASE":
@@ -9523,6 +9604,10 @@ func (p *Parser) indexExpressionsOnPath(columns []string, condition string) (str
 	return condition, nil
 }
 
+func (p *Parser) clusteredColumnstore(indexType string) bool {
+	return indexType == mssqlindex.Columnstore && p.target.grammar.Routines.Body == descriptor.RoutineTransactSQL
+}
+
 func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode, error) {
 	p.skipWhitespace()
 	concurrently := false
@@ -9560,6 +9645,14 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		return nil, err
 	}
 	p.declareIndex(tableName, indexName)
+	p.skipWhitespace()
+	if p.clusteredColumnstore(indexType) {
+		index := ast.NewIndex(indexName, tableName)
+		index.Type = indexType
+		index.IfNotExists = ifNotExists
+		p.definitions++
+		return index, nil
+	}
 
 	p.skipWhitespace()
 	if p.current.MatchIdentifierValue("USING") {
@@ -9980,8 +10073,10 @@ func (p *Parser) parseCreateType() (ast.Node, error) {
 	if err != nil {
 		return nil, err
 	}
-
 	p.skipWhitespace()
+	if p.target.grammar.Forms.AliasAndTableTypes {
+		return p.parseDefinedType(typeName)
+	}
 
 	if err := p.expect(lexer.TokenIdentifier, "AS"); err != nil {
 		return nil, fmt.Errorf("expected AS after type name: %w", err)

@@ -52,8 +52,7 @@ const (
 // a document that names the MySQL family reads its own ADD INDEX there.
 //
 // A projection in the column list, `PROJECTION <name> (SELECT ...)`, is
-// claimed so that it is refused by name: Ptah models no declared projection,
-// and an unclaimed element there would be read as a column named PROJECTION.
+// a stored query, distinct from a column named PROJECTION.
 //
 // It reads what a materialized view states between its name and AS: the
 // refresh schedule, through the grammar the Go source uses, so a SQL file and
@@ -270,7 +269,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		}
 		return viewStorageValue(&chschema.DesiredViewStorage{ViewTarget: target})
 	case sqlProjection:
-		return sqlext.Value{}, tokens.projection(claim.Subject)
+		return tokens.projection(claim.Subject)
 	default:
 		return sqlext.Value{}, fmt.Errorf("%w: ClickHouse SQL pattern %q", schemaext.ErrInvalidValue, claim.Pattern)
 	}
@@ -418,17 +417,20 @@ func (t *sqlTokens) expression(stop func() bool) (string, int) {
 // models no declared projection: a plan leaves the projections a table holds
 // as they are, and a rebuild copies them, so the schema file leaves the
 // projection out rather than declaring one Ptah would not create.
-func (t *sqlTokens) projection(table string) error {
+func (t *sqlTokens) projection(table string) (sqlext.Value, error) {
 	t.skipWhitespace()
 	at := t.position(t.current())
 	t.next() // PROJECTION
 	name, err := t.identifier()
 	if err != nil {
-		return fmt.Errorf("expected a projection name after PROJECTION: %w", err)
+		return sqlext.Value{}, fmt.Errorf("expected a projection name after PROJECTION: %w", err)
 	}
-	return ptaherr.At(at, fmt.Errorf("%w: table %s declares PROJECTION %s; Ptah models no declared ClickHouse projection, "+
-		"so a schema file cannot state one: leave it out of the file, and a plan keeps the projections the table holds",
-		ptaherr.ErrUnsupportedFeature, table, name))
+	t.skipWhitespace()
+	definition := strings.TrimSpace(t.rest())
+	if err := chcolumn.ProjectionQuery(definition); err != nil {
+		return sqlext.Value{}, ptaherr.At(at, fmt.Errorf("table %s projection %s: %w", table, name, err))
+	}
+	return sqlext.Value{Projection: &schemaext.TableProjection{Name: unquoteName(name), Definition: definition}}, nil
 }
 
 // indexClause is the clause that declares a skipping index, as a message names

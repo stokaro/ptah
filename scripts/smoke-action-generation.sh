@@ -34,3 +34,33 @@ done
 grep -qx 'generated-count=2' "$GITHUB_OUTPUT"
 grep -Fxq "generated-sum-path=$sum" "$GITHUB_OUTPUT"
 "$ptah" migrations validate --migrations-dir "$INPUT_MIGRATION_DIR"
+
+# Replay the checked-in history without using the target. An empty target
+# would make the plan miss the removed column and recreate both tables.
+unset INPUT_DB_URL
+export INPUT_DEV_URL="sqlite://$work/replay.db" INPUT_MIGRATION_DIR="$work/history"
+mkdir "$INPUT_MIGRATION_DIR"
+cat >"$INPUT_MIGRATION_DIR/0000000001_initial.up.sql" <<'SQL'
+CREATE TABLE users (id INTEGER PRIMARY KEY, bio TEXT);
+CREATE TABLE posts (id INTEGER PRIMARY KEY);
+SQL
+printf 'DROP TABLE posts;\nDROP TABLE users;\n' >"$INPUT_MIGRATION_DIR/0000000001_initial.down.sql"
+cat >"$INPUT_SCHEMA_FILE" <<'SQL'
+CREATE TABLE users (id INTEGER PRIMARY KEY);
+CREATE TABLE posts (id INTEGER PRIMARY KEY);
+CREATE TABLE tags (id INTEGER PRIMARY KEY);
+SQL
+"$ptah" migrations hash --migrations-dir "$INPUT_MIGRATION_DIR"
+: >"$GITHUB_OUTPUT"
+bash .github/actions/ptah/run.sh
+grep -qx 'plan-exit-code=0' "$GITHUB_OUTPUT"
+grep -qx 'destructive=true' "$GITHUB_OUTPUT"
+grep -qx 'generate-exit-code=0' "$GITHUB_OUTPUT"
+grep -qx 'generated-count=2' "$GITHUB_OUTPUT"
+grep -qi 'tags' "$INPUT_OUTPUT_DIR/ptah-plan.txt"
+if grep -Ei 'CREATE TABLE .*posts' "$INPUT_OUTPUT_DIR/ptah-plan.txt"; then
+	echo "replay plan recreated posts" >&2
+	exit 1
+fi
+# Only this temporary verification database may drop the fixture column.
+"$ptah" migrations up --allow-destructive --migrations-dir "$INPUT_MIGRATION_DIR" --db-url "sqlite://$work/verify.db"

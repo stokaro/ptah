@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/chgrants"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/sqlident"
@@ -183,6 +184,12 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 	}
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
+	}
+	if chpolicy.Distributed(sqlExpr) {
+		if err := w.executeDistributed(ctx, sqlExpr, args...); err != nil {
+			return withoutCredentials(ctx, fmt.Errorf("clickhouse: ON CLUSTER outcome is unknown or partial: %w", err), sqlExpr)
+		}
+		return nil
 	}
 	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
 		return withoutCredentials(ctx, fmt.Errorf("clickhouse: SQL execution failed: %w\nSQL: %s", err, sqlExpr), sqlExpr)

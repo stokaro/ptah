@@ -9,6 +9,7 @@ import (
 // PostgreSQL family, with PostgreSQL's identifier rules.
 func yugabyteDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true, MaterializedWithNoData: true},
 		Name:          "yugabytedb",
 		Aliases:       []string{"yugabyte", "ysql"},
 		Family:        "postgres",
@@ -250,7 +251,7 @@ func yugabyteDB() descriptor.Dialect {
 
 		// Database URLs: what internal/atlasurl reads.
 		URLs:  descriptor.URLs{DefaultPort: 5433},
-		Atlas: descriptor.Atlas{HCL: descriptor.AtlasHCL{TypeAliases: postgresAtlasTypeAliases()}},
+		Atlas: descriptor.Atlas{DockerImages: []string{"ysql"}, DockerImageExtension: true, HCL: descriptor.AtlasHCL{TypeAliases: postgresAtlasTypeAliases()}},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// 2026.1.2 takes NOT VALID and MATCH FULL, and ALTER INDEX ... RENAME

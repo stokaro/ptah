@@ -25,6 +25,9 @@ subset under the canonical dialect name `sqlserver` (the aliases `mssql`,
 `sql-server`, `sql_server`, and `tsql` normalize to it).
 Commands that introspect this behavior require a live SQL Server database URL.
 
+Microsoft Fabric Data Warehouse is outside this support contract. A
+`sqlserver://` URL does not select Fabric key or transaction semantics.
+
 ## Connecting
 
 Pass a canonical `sqlserver://` URL; `mssql://` input is accepted and
@@ -33,6 +36,21 @@ normalized:
 ```bash
 ptah db read --db-url "sqlserver://sa:$SA_PASSWORD@localhost:1433?database=app&encrypt=disable"
 ```
+
+For Microsoft Entra ID, use `azuresql://`. It selects
+`fedauth=ActiveDirectoryDefault` when the URL omits the method.
+
+```bash
+ptah db read --db-url "azuresql://example.database.windows.net:1433?database=app&fedauth=ActiveDirectoryDefault"
+```
+
+The same `fedauth` option selects the Entra driver on `sqlserver://` and
+`mssql://`. To supply an access token, set
+`fedauth=ActiveDirectoryServicePrincipalAccessToken` and put the URL-encoded
+token in the password field. Keep the URL in a secret. The driver also accepts
+`ActiveDirectoryManagedIdentity` (`ActiveDirectoryMSI`) and
+`ActiveDirectoryServicePrincipal` (`ActiveDirectoryApplication`). Ptah
+rejects an empty, repeated or unsupported method before connecting.
 
 The Ptah-only `schema` query parameter selects the default schema for
 introspection, migration metadata, and write helpers; it is removed before the
@@ -231,6 +249,51 @@ SQL Server has no native enum object, so enum annotations render as
 ```sql
 [status] NVARCHAR(255) NOT NULL CHECK ([status] IN ('active', 'blocked'))
 ```
+
+## Columnstore, XML, spatial and full-text indexes
+
+Use a clustered columnstore index for the entire table. For a separate
+columnstore index, name the columns it stores.
+
+```sql
+CREATE CLUSTERED COLUMNSTORE INDEX cci ON dbo.facts;
+CREATE NONCLUSTERED COLUMNSTORE INDEX ncci ON dbo.orders (order_number);
+CREATE PRIMARY XML INDEX xi ON dbo.documents (body);
+CREATE SPATIAL INDEX si ON dbo.places (location) USING GEOGRAPHY_AUTO_GRID;
+CREATE FULLTEXT CATALOG search_docs AS DEFAULT;
+CREATE FULLTEXT INDEX ON dbo.documents (title) KEY INDEX documents_pk ON search_docs;
+```
+
+In HCL set `type = COLUMNSTORE` and omit the column list for a
+clustered index. A list of columns selects a nonclustered index.
+A primary XML index takes `type = XML` and one XML column. A spatial
+index takes `type = SPATIAL`, one spatial column and an optional
+`tessellation_scheme`. Ptah does not model secondary XML indexes,
+spatial bounding boxes or custom grid settings. A table that declares only
+ordinary indexes leaves existing special indexes alone. Naming a special
+index on the table manages this set. A same-name change is explicit.
+
+Declare a full-text catalog with `fulltext_catalog "search_docs" {}`.
+Inside the table, name a unique index or set `primary_key = true`.
+
+```hcl
+fulltext {
+  catalog     = fulltext_catalog.search_docs
+  columns     = [column.title]
+  primary_key = true
+}
+```
+
+Use a migration outside an explicit transaction for full-text index
+statements. A file without full-text index declarations keeps the
+indexes it finds. A file without catalog declarations keeps the catalogs.
+To remove the last index, write a migration with
+`DROP FULLTEXT INDEX ON dbo.documents`. After removing all indexes
+that use a catalog, drop the last catalog with
+`DROP FULLTEXT CATALOG search_docs`.
+The declaration uses the server's language and change
+tracking defaults. Ptah refuses unsupported options such as a type
+column or statistical semantics.
 
 ## Primary key and unique constraint clustering
 
@@ -714,6 +777,11 @@ on `[t]`. Under a case-sensitive collation `[T]` is another table. A selection
 that would keep a table of that name keeps the property, so the plan adds it
 on `[T]` as a run without a selection does, and the server refuses a property
 on a table that does not exist (`Msg 15135`).
+
+Full-text indexes and table options follow the same comparison rules.
+When the server treats `dbo.Items` and `dbo.items` as separate tables, each
+has its own index, storage mode and history. Unqualified table and type
+names use the connection's default schema.
 
 A role is no exception: on a case-insensitive database that holds the
 role `App`, a schema that declares `APP` plans nothing, where `CREATE ROLE
@@ -1854,9 +1922,46 @@ before it. That clause has to name a type to change a nullability too, so under
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
 A read keeps the dimensions of `vector(n)` and the spelling and schema of
-an alias type such as `app.PhoneNumber`. Create user-defined types before
-applying the exported SQL. The read lists their names and omits the type
-definitions.
+an alias type such as `app.PhoneNumber`.
+
+## Alias and table types
+
+Declare a scalar alias with `CREATE TYPE dbo.email FROM nvarchar(320) NULL`.
+For a table-valued parameter, use
+`CREATE TYPE dbo.id_list AS TABLE (id int NOT NULL PRIMARY KEY)`.
+Ptah creates types before tables and routines. SQL Server has no
+`ALTER TYPE` for these definitions. Ptah drops a changed type and
+creates its replacement. A table column that still uses it stops the plan.
+A file without type declarations leaves these types alone. A file that
+declares types manages the set within the selected schemas.
+To remove the last type, write a migration such as `DROP TYPE dbo.email`
+after removing its dependencies.
+
+In HCL, use `type_alias` and `type_table`. A column can refer to an alias
+with `type = type_alias.email`. Write `null = true` for a nullable alias.
+
+```hcl
+schema "dbo" {}
+
+type_alias "email" {
+  schema = schema.dbo
+  type   = nvarchar(320)
+  null   = true
+}
+
+type_table "id_list" {
+  schema = schema.dbo
+  column "id" {
+    type = int
+    null = false
+  }
+  primary_key { columns = [column.id] }
+}
+```
+
+A table type can declare columns and an unnamed primary key. A read
+reports CLR types and table types with unsupported column properties,
+constraints or additional indexes by name.
 
 ## Sequences
 
@@ -1898,10 +2003,43 @@ it, and `ptah schema validate --no-skipped` reports it, as it reports a
 
 ## Temporal tables
 
-A system-versioned table (`SYSTEM_VERSIONING = ON`) and its history table are
-refused by name, because no declaration can state versioning: SQL written from
-such a read would create the table without its history. Leave both tables out of
-the run to work with the rest of the database:
+Declare the row boundaries and their period together. For example,
+
+```sql
+CREATE TABLE dbo.price (
+  id int NOT NULL PRIMARY KEY,
+  valid_from datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL,
+  valid_to datetime2 GENERATED ALWAYS AS ROW END NOT NULL,
+  PERIOD FOR SYSTEM_TIME (valid_from, valid_to)
+) WITH (SYSTEM_VERSIONING = ON (
+  HISTORY_TABLE = dbo.price_history,
+  HISTORY_RETENTION_PERIOD = 3 MONTHS
+));
+```
+
+A read keeps the history name and retention on the main table. Leave out
+`HISTORY_TABLE` to let SQL Server choose a name. The comparison accepts
+the server's choice. Changing the period or versioning requires an explicit
+migration. Ptah refuses an implicit drop of a system-versioned table.
+A migration or checkpoint that needs an automatic rollback cannot add
+a system-versioned table. The server refuses to drop the main table while
+versioning is on. The history table may have existed before the migration.
+Write the rollback explicitly and decide which history to retain.
+
+Go annotations cannot describe a period, a memory-optimized or graph table,
+a user-defined type, a database user or a full-text catalog or index.
+`ptah introspect` names the unsupported object. Use `ptah db read` for SQL.
+
+In HCL, mark the columns with `generated_always { as = ROW_START }` and
+`generated_always { as = ROW_END }`. The block also accepts `hidden = true`.
+Set `type = SYSTEM_TIME`, `start = column.valid_from` and
+`end = column.valid_to` in a `period "system_time"` block. Use
+`system_versioned = true` or a `system_versioned` block with
+`history_table`, `retention` and `retention_unit` (`DAY`, `WEEK`,
+`MONTH` or `YEAR`).
+
+If catalog permissions hide the period or its partner, Ptah names the
+incomplete pair. To work with the rest of the database, exclude both tables.
 
 ```bash
 ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql \
@@ -1923,6 +2061,18 @@ The commands that write no SQL from the read go on without it:
 `ptah migrations baseline`. The last one names the table in a warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
 drop, create or change the table. `ptah-compat schema clean` turns versioning off
 before it drops the tables.
+
+## Memory-optimized and graph tables
+
+Use `WITH (MEMORY_OPTIMIZED = ON)` or `memory_optimized = true`.
+The database needs a memory-optimized filegroup. Use a nonclustered
+primary key. A change to this storage option requires a rebuild and
+stops the plan.
+
+Use `AS NODE` or `AS EDGE` at the end of a table statement. In HCL set
+`graph = NODE` or `graph = EDGE`. Reads leave out the graph columns
+SQL Server generates. Graph tables cannot also declare a system period
+or memory-optimized storage.
 
 ## Computed columns
 
@@ -2388,6 +2538,39 @@ What SQL Server itself refuses is refused as well: `IF NOT EXISTS`,
 event written twice, and `WITH APPEND`, which SQL Server 2025 answers with
 `Msg 195`.
 
+## Database users and role membership
+
+Declare a database user with `CREATE USER [app] FOR LOGIN [service];` or
+`CREATE USER [app] WITHOUT LOGIN;`. The login must exist on the server.
+In HCL, omit `login_name` for a user without a login.
+
+```hcl
+role "readers" {}
+user "app" {
+  login_name = "service"
+  member_of  = [role.readers]
+}
+```
+
+Ptah reads SQL users without a login and users mapped to an existing SQL
+login. A missing or hidden login produces a warning. Ptah does not create
+server logins, change login mappings or manage contained passwords.
+
+When comparing individual schemas on live databases, Ptah leaves out the
+source connection's user unless a grant, membership or owner needs it.
+Reading the database for inspection still lists that user.
+
+A rehearsal leaves unrelated users, including the user that read the target,
+out of the dev database. A user named in the plan or needed for a grant,
+membership or object owner stays in scope. The dev database refuses
+`CREATE USER`, so a rehearsal that would create that user stops before it
+writes the baseline.
+
+Declare the member and role, then write `ALTER ROLE readers ADD MEMBER app`.
+In HCL, set `member_of = [role.readers]` on `app`. An explicit empty list
+removes memberships in declared roles with `ALTER ROLE ... DROP MEMBER`.
+SQL Server has no admin option on a membership. Ptah refuses that option.
+
 ## Granting and revoking every permission
 
 `GRANT ALL ON t TO r` grants `DELETE`, `INSERT`, `REFERENCES`, `SELECT` and
@@ -2693,12 +2876,7 @@ before it plans the cascade; an offline render cannot make that check.
   with it, and finds a name the server chose when it runs. A view or a
   function that the same migration added over the column leaves before it, as
   the server refuses the drop under one created `WITH SCHEMABINDING`.
-- Columnstore, XML and spatial indexes, and a table's `PERIOD FOR SYSTEM_TIME`,
-  are not modeled. A read names each one in a warning, and SQL written from the
-  read leaves it out. A drop of its table takes the index with it, and a change of
-  a column it reads is refused by the index's name, as the server refuses it
-  (`Msg 5074`). `ptah migrations checkpoint` refuses a history that creates a
-  columnstore index, because a database built from the checkpoint would lack it.
+- A read reports an index whose kind or metadata Ptah cannot preserve.
   See [Temporal tables](#temporal-tables) for a table whose history SQL Server
   keeps.
 - Routines have no overloads. A schema that declares two functions, or two

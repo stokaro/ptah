@@ -152,7 +152,7 @@ The command exits non-zero if any case fails.`,
 	return cmd
 }
 
-func run(ctx context.Context, out, notice io.Writer, opts options) error {
+func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {
 		return err
@@ -192,7 +192,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 
 	// Loaded twice; see the same shape and reason in internal/cli/schema.
-	cases, err := opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err := opts.dir.Load(ctx, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}
@@ -234,11 +234,12 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 	}
 	defer releaseDev()
 	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
-		reset, err := testdb.Claim(ctx, dbURL)
+		guarded, reset, err := testdb.Claim(ctx, dbURL)
 		if err != nil {
 			return err
 		}
-		defer reset(notice)
+		defer reset(&runErr)
+		ctx = guarded
 	}
 
 	allowExternal, err := testexternal.Allowed(ctx)
@@ -246,7 +247,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) error {
 		return err
 	}
 
-	cases, err = opts.dir.Load(dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
+	cases, err = opts.dir.Load(ctx, dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
 	}

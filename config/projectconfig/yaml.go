@@ -64,31 +64,38 @@ type yamlExternalSchema struct {
 // writes. Each is a pointer so an explicit false is distinguishable from an
 // unset value.
 type yamlDiff struct {
-	Skip                *[]string `yaml:"skip"`
-	ConcurrentIndex     *bool     `yaml:"concurrent_index"`
-	ConcurrentIndexDrop *bool     `yaml:"concurrent_index_drop"`
-	OnlineAlter         *bool     `yaml:"online_alter"`
+	AddTable             yamlAddGuard     `yaml:"add_table"`
+	AddColumn            yamlAddGuard     `yaml:"add_column"`
+	AddIndex             yamlAddGuard     `yaml:"add_index"`
+	DropTable            yamlDropGuard    `yaml:"drop_table"`
+	Materialized         yamlMaterialized `yaml:"materialized"`
+	MaterializedLockSafe *bool            `yaml:"materialized_lock_safe"`
+	Skip                 *[]string        `yaml:"skip"`
+	ConcurrentIndex      *bool            `yaml:"concurrent_index"`
+	ConcurrentIndexDrop  *bool            `yaml:"concurrent_index_drop"`
+	OnlineAlter          *bool            `yaml:"online_alter"`
 }
 
 type yamlMigration struct {
-	Dir                  *string `yaml:"dir"`
-	Format               *string `yaml:"format"`
-	RevisionsSchema      *string `yaml:"revisions_schema"`
-	RevisionsTable       *string `yaml:"revisions_table"`
-	RevisionFormat       *string `yaml:"revision_format"`
-	LockTimeout          *string `yaml:"lock_timeout"`
-	StatementTimeout     *string `yaml:"statement_timeout"`
-	ConnectTimeout       *string `yaml:"connect_timeout"`
-	MigrationLockTimeout *string `yaml:"migration_lock_timeout"`
-	MigrationLockName    *string `yaml:"migration_lock_name"`
-	ExecOrder            *string `yaml:"exec_order"`
-	TxMode               *string `yaml:"tx_mode"`
-	Runner               *string `yaml:"runner"`
-	PreUpHook            *string `yaml:"pre_up_hook"`
-	PreDownHook          *string `yaml:"pre_down_hook"`
-	PostgresDumpTo       *string `yaml:"pg_dump_to"`
-	MySQLDumpTo          *string `yaml:"mysqldump_to"`
-	Webhook              *string `yaml:"webhook"`
+	Dir                  *string         `yaml:"dir"`
+	Format               *string         `yaml:"format"`
+	RevisionsSchema      *string         `yaml:"revisions_schema"`
+	RevisionsTable       *string         `yaml:"revisions_table"`
+	RevisionFormat       *string         `yaml:"revision_format"`
+	LockTimeout          *string         `yaml:"lock_timeout"`
+	StatementTimeout     *string         `yaml:"statement_timeout"`
+	ConnectTimeout       *string         `yaml:"connect_timeout"`
+	MigrationLockTimeout *string         `yaml:"migration_lock_timeout"`
+	MigrationLockName    *string         `yaml:"migration_lock_name"`
+	ExecOrder            *string         `yaml:"exec_order"`
+	TxMode               *string         `yaml:"tx_mode"`
+	Runner               *string         `yaml:"runner"`
+	Transaction          *TransactionSQL `yaml:"transaction"`
+	PreUpHook            *string         `yaml:"pre_up_hook"`
+	PreDownHook          *string         `yaml:"pre_down_hook"`
+	PostgresDumpTo       *string         `yaml:"pg_dump_to"`
+	MySQLDumpTo          *string         `yaml:"mysqldump_to"`
+	Webhook              *string         `yaml:"webhook"`
 	// Log turns the append-only record of migration operations off. It is on
 	// by default: a database that cannot say what happened to it is the gap
 	// the log exists to close, and one nobody turned on closes nothing.
@@ -311,7 +318,7 @@ func declaredPtahEnvs(envs map[string]yamlSettings, filename string) []DeclaredE
 }
 
 func (c yamlSettings) projectConfig() (Config, error) {
-	cfg := Config{}
+	cfg := Config{Transaction: c.Migration.Transaction}
 	applyYAMLString(c.URL, &cfg.DatabaseURL, fieldDatabaseURL, &cfg.presence)
 	switch {
 	case c.Dev != nil:
@@ -520,6 +527,7 @@ func (c yamlOnlineDDL) applyTo(cfg *Config) {
 // skip kinds against the shared diffpolicy vocabulary.
 func (d yamlDiff) diffConfig() (DiffConfig, error) {
 	var cfg DiffConfig
+	d.statementClauses(&cfg)
 	if d.Skip != nil {
 		cfg.Skip = DiffSkipConfig{
 			DropTable:  ConfigBool{Set: true},
@@ -538,6 +546,9 @@ func (d yamlDiff) diffConfig() (DiffConfig, error) {
 	}
 	if d.ConcurrentIndex != nil {
 		cfg.ConcurrentIndex.Create = ConfigBool{Value: *d.ConcurrentIndex, Set: true}
+	}
+	if d.MaterializedLockSafe != nil {
+		cfg.Postgres.MaterializedLockSafe = ConfigBool{Value: *d.MaterializedLockSafe, Set: true}
 	}
 	if d.OnlineAlter != nil {
 		cfg.OnlineAlter = ConfigBool{Value: *d.OnlineAlter, Set: true}

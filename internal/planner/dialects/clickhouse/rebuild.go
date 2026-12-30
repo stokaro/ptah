@@ -225,11 +225,9 @@ func fixedColumns(table *difftypes.TableDiff) (string, bool) {
 //     skipping indexes it declares, so rows are written with them. The server
 //     refuses the statement when a table of that name exists, so nothing is
 //     overwritten.
-//  3. What the table keeps that no declaration states, carried onto the empty
-//     copy: the codec of every column the copy keeps, and every projection.
-//     A check that the copy reports the same codecs and projections as the
-//     table follows, so a carry that went wrong stops the plan before a row
-//     is copied. See [carriedStorage].
+//  3. Carry projections and ASSUME constraints onto the empty copy.
+//     The declaration supplies column codecs. The plan checks that the
+//     projections match before copying any rows. See [carriedStorage].
 //  4. SYSTEM STOP MERGES on the copy, where its merges remove rows: an engine
 //     that merges rows, such as ReplacingMergeTree, or a TTL. Without it a
 //     merge during the copy collapses rows, measured at 3,000,000 rows in

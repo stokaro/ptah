@@ -3,9 +3,6 @@
     "./internal/atlasmigrateimport/",
     "./internal/migratesum/"
   ],
-  "env": {
-    "PTAH_ATLAS_FUZZ_N": "60"
-  },
   "mutations": [
     {
       "name": "comparator zero-extends the shorter version",

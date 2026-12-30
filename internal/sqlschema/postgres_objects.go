@@ -61,16 +61,23 @@ func appendCreateRole(database *schemamodel.Database, document *Document, node *
 
 func toRole(node *ast.CreateRoleNode, sourcePlatform string) schemamodel.Role {
 	return schemamodel.Role{
-		Name:        roleName(sourcePlatform, node.Name),
-		Group:       node.Group,
-		Login:       node.Login,
-		Password:    node.Password,
-		Superuser:   node.Superuser,
-		CreateDB:    node.CreateDB,
-		CreateRole:  node.CreateRole,
-		Inherit:     node.Inherit,
-		Replication: node.Replication,
-		Comment:     node.Comment,
+		Name:            roleName(sourcePlatform, node.Name),
+		Group:           node.Group,
+		Login:           node.Login,
+		Password:        node.Password,
+		Superuser:       node.Superuser,
+		CreateDB:        node.CreateDB,
+		CreateRole:      node.CreateRole,
+		Inherit:         node.Inherit,
+		Replication:     node.Replication,
+		BypassRLS:       node.BypassRLS,
+		BypassRLSStated: node.BypassRLSStated,
+		ConnectionLimit: node.ConnectionLimit,
+		ValidUntil:      node.ValidUntil,
+
+		Comment:      node.Comment,
+		DatabaseUser: node.DatabaseUser,
+		LoginName:    roleName(sourcePlatform, node.LoginName),
 	}
 }
 

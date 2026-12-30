@@ -165,6 +165,9 @@ func GenerateSchemaDiffASTWithOptions(
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
+	if err := ValidateStatementClauses(dialect, opts.CapabilitiesFor(dialect), opts.Clauses); err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
 	semantics, err := planningIdentifierSemantics(diff, dialect)
 	if err != nil {
 		return nil, wrapPlanError(dialect, err)
@@ -233,6 +236,7 @@ func GenerateSchemaDiffASTWithOptions(
 		nodes = notnullname.Free(nodes, diff)
 	}
 	nodes = renames.placeAround(nodes)
+	applyStatementClauses(nodes, diff, semantics, opts.Clauses)
 	if err := requireIsolatedOwnerOperations(nodes); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}

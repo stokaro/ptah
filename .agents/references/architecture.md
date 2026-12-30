@@ -13,7 +13,7 @@ from their declarations, not from counts here:
 - Dialects: the descriptors in `internal/builtindialects` feed
   `core/platform.Dialects` and `NormalizeDialect`. Shared code reads a
   descriptor field, never a dialect name (stokaro/ptah#4204). `migrations
-  lint` and `sql lint` skip Oracle on purpose (`internal/lintdialect/dialect.go`).
+  lint` and `sql lint` use `internal/lintdialect` to resolve aliases.
   DuckDB, MongoDB, Spanner and YDB are served by providers installed
   separately (ADR 0031), and their engine knowledge lives in the provider
   (ADR 0023).

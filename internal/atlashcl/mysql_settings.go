@@ -9,7 +9,10 @@ import (
 )
 
 func (p *parser) routineArgument(block *hclsyntax.Block, kind, typ string) (string, error) {
-	arg := block.Labels[0] + " " + typ
+	arg := typ
+	if len(block.Labels) > 0 {
+		arg = block.Labels[0] + " " + typ
+	}
 	if attr := block.Body.Attributes["mode"]; attr != nil {
 		mode := strings.ToUpper(rawIdentifierOrString(p.optionalRawExpr(attr)))
 		switch mode {

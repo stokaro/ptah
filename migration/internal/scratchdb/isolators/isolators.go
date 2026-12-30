@@ -10,6 +10,7 @@ import (
 	"context"
 
 	"ptah.run/dbschema"
+	"ptah.run/migration/internal/scratchdb/oraclescratch"
 	"ptah.run/migration/internal/scratchdb/pgscratch"
 	"ptah.run/migration/internal/scratchdb/sqlitescratch"
 	"ptah.run/migration/internal/scratchdb/sqlserverscratch"
@@ -28,6 +29,7 @@ type Service struct {
 // All returns every built-in isolation. Each call returns a new slice.
 func All() []Service {
 	return []Service{
+		{Dialect: oraclescratch.Dialect, Isolate: oraclescratch.Isolate},
 		{Dialect: sqlitescratch.Dialect, Isolate: sqlitescratch.Isolate},
 	}
 }

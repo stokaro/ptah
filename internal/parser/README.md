@@ -59,21 +59,22 @@ instead of emitting a table nobody described. ClickHouse is exempt, where
 - Multiple operations in a single statement
 
 ### ALTER DEFAULT PRIVILEGES
-- `ALTER DEFAULT PRIVILEGES FOR ROLE r IN SCHEMA s GRANT privileges ON TABLES |
-  SEQUENCES | FUNCTIONS | TYPES TO grantee [WITH GRANT OPTION]`
-- The `REVOKE` form, with an optional `GRANT OPTION FOR` prefix and `FROM grantee`
-- `FOR USER`, PostgreSQL's synonym for `FOR ROLE`, naming the same catalog entry
 
-Both scope clauses are required here, where PostgreSQL makes them optional. With
-no `FOR ROLE` the grantor is whoever runs the statement, and with no `IN SCHEMA`
-the default applies in every schema in the database. The schema model holds
-neither, so each is refused rather than read into a declaration that would
-render back as a different statement. `ROUTINES` and `SCHEMAS` are refused for
-the same reason: no object class in the model spells either.
+Name a single grantor with `FOR ROLE` or `FOR USER`. Without `IN SCHEMA`,
+the statement sets a global default for that role in the database.
+Ptah accepts one grantee and at most one schema per statement.
 
-One role, one schema and one grantee per statement. PostgreSQL accepts a list in
-each of the three positions, and reading one here would keep its first name and
-drop the rest.
+```text
+ALTER DEFAULT PRIVILEGES FOR { ROLE | USER } r [ IN SCHEMA s ]
+  GRANT privileges ON { TABLES | SEQUENCES | FUNCTIONS | TYPES } TO grantee [ WITH GRANT OPTION ]
+ALTER DEFAULT PRIVILEGES FOR { ROLE | USER } r
+  GRANT privileges ON { SCHEMAS | LARGE OBJECTS } TO grantee [ WITH GRANT OPTION ]
+```
+
+For either form, `REVOKE [ GRANT OPTION FOR ]` replaces `GRANT` and
+`FROM grantee` replaces `TO grantee [ WITH GRANT OPTION ]`.
+`SCHEMAS` and `LARGE OBJECTS` require the global form.
+Ptah refuses `ROUTINES`.
 
 ### CREATE INDEX
 - Regular indexes

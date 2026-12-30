@@ -18,6 +18,8 @@ import (
 )
 
 type ApplyOptions struct {
+	AfterBegin, BeforeCommit []string
+	CheckSQL                 func([]string, []string) error
 	// AtlasEnv selects the SQL template branch for this project.
 	AtlasEnv string
 	// Dir is the resolved migration directory path used for diagnostics.
@@ -223,6 +225,7 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 		return ApplyPlan{}, err
 	}
 
+	mig = mig.WithTransactionSQL(opts.AfterBegin, opts.BeforeCommit).WithPlannedSQLCheck(opts.CheckSQL)
 	var assumedAppliedVersions []int64
 	var assumedAppliedKeys []string
 	if opts.BaselineVersion > 0 && !opts.DryRun {

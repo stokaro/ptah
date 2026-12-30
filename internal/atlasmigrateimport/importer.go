@@ -1409,7 +1409,7 @@ func flywayUpSQL(fsys fs.FS, name string, raw []byte) (convertedSQL, error) {
 // flywayConvertedVersions assigns each covered file its int64 Atlas version,
 // positionally aligned with covered. It is the single place the tie index is
 // counted, so the versions the importer executes under and the versions
-// [LegacyFlywayAtlasVersions] reports cannot disagree.
+// [FlywaySourceVersions] reports cannot disagree.
 func flywayConvertedVersions(covered []flywaySumFile) ([]int64, error) {
 	versions := make([]int64, len(covered))
 	var previous *flywaySumFile
@@ -1651,8 +1651,7 @@ func flywayMigrationVersions(files []flywaySumFile, versions []int64) []FlywayMi
 // with the first one's answer, which is how a Flyway project's tenth migration
 // came to apply here at exit 0 where the oracle exits 1. The token is therefore
 // carried ALONGSIDE the executed version rather than replacing it: renumbering
-// would strand every revision row already recorded, which is a cost
-// [LegacyFlywayAtlasVersions] exists to document.
+// would leave the recorded revision rows with different identifiers.
 //
 // The value is Atlas CE's version string for the file, so a repeatable reports
 // the empty string whatever its own token — see [flywayCEVersion]. That is not

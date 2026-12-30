@@ -181,13 +181,20 @@ const configuredRoleStorage = "users_xml"
 // is what keeps the two from disagreeing about scope -- there is one definition
 // of "described", and it is the grant list.
 func (r *Reader) readRBACInto(ctx context.Context, dbName string, schema *catalog.Database) error {
+	return r.readDatabasePrivileges(ctx, []string{dbName}, schema)
+}
+func (r *Reader) readDatabasePrivileges(ctx context.Context, names []string, schema *catalog.Database) error {
 	scope, err := r.grantScope(ctx)
 	if err != nil {
 		return err
 	}
-	grants, err := r.readGrants(ctx, dbName, scope)
-	if err != nil {
-		return err
+	var grants []catalog.Grant
+	for _, dbName := range names {
+		part, err := r.readGrants(ctx, dbName, scope)
+		if err != nil {
+			return err
+		}
+		grants = append(grants, part...)
 	}
 	described, outOfScope, err := r.readRoles(ctx, grants)
 	if err != nil {

@@ -143,6 +143,10 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 	if err != nil {
 		return err
 	}
+	opts.migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, project)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	opts.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, project.StringValue(projectconfig.StringEnvName))
 	opts.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, opts.dirFormat, project.StringValue(projectconfig.StringMigrationFormat))
 	ctx := cmd.Context()
@@ -210,14 +214,16 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 	); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	connectTimeout, err := dbcli.ProjectConnectTimeout(cmd, opts.connectTimeout, project)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemas, err := dbcli.ParseSchemasForURLs(opts.schemas, opts.shadowDB)
+	schemas, err := dbcli.EffectiveSchemas(cmd, opts.schemas, project.SchemasValue(), opts.shadowDB)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	lockSetting := project.StringValue(projectconfig.StringMigrationMigrationLockTimeout)
+	opts.migrationLockTimeout = dbcli.EffectiveString(cmd, migrationLockTimeoutFlag, opts.migrationLockTimeout, lockSetting)
 	migrationLockTimeout, err := migrateflags.ParseMigrationLockTimeout(opts.migrationLockTimeout)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -308,11 +314,11 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 // concurrent replays against one shadow database are serialized. The same
 // disclosure exists on `schema apply` for the same reason.
 //
-// It is emitted only when the flag was set explicitly, so an ordinary SQLite
+// It is emitted only for a configured timeout, so an ordinary SQLite
 // checkpoint stays quiet, and on stderr, so it never contaminates the
 // checkpoint SQL a --dry-run writes to stdout.
 func warnUnlockableShadowDialect(cmd *cobra.Command, opts *options) {
-	if !cmd.Flags().Changed(migrationLockTimeoutFlag) {
+	if !cmd.Flags().Changed(migrationLockTimeoutFlag) && opts.migrationLockTimeout == "" {
 		return
 	}
 	dialect := opts.dialect

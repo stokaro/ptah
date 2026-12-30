@@ -35,7 +35,7 @@ import (
 //   - golang-migrate: every top-level *.up.sql entry, ordered by name. The down
 //     file of a pair is not covered, so editing it is invisible to the
 //     integrity check — matching Atlas CE, which never reads it.
-//   - flyway: the whole tree, and not in name order. See flywaySumFileNames.
+//   - flyway: the whole tree, and not in name order. See [flywayCoveredFiles].
 //
 // "Entry", not "file", is deliberate. Atlas CE reaches those four formats and
 // golang-migrate through a per-format glob (*.sql, or *.up.sql for
@@ -353,9 +353,8 @@ func flywaySumFiles(names []string) []flywaySumFile {
 // Backup.sql is a BASELINE, which squashes every versioned migration visited
 // after it. Requiring a separator here would drop files the oracle covers.
 //
-// The match is case-sensitive, unlike the importer's flywayFileRe: Atlas CE
-// covers V1__a.sql and ignores v1__a.sql, so reusing that (?i) pattern would
-// cover a file the oracle does not.
+// The prefix is case-sensitive. Atlas CE covers V1__a.sql and ignores
+// v1__a.sql. Import and checksum verification share this rule.
 func parseFlywaySumFile(name string) (flywaySumFile, bool) {
 	base, ok := strings.CutSuffix(path.Base(name), ".sql")
 	if !ok || base == "" {

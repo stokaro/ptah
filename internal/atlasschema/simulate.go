@@ -530,7 +530,7 @@ func rehearseStatementsOnDev(
 	if err != nil {
 		return err
 	}
-	guard = guard.WithSchemaStateReturned(baseline.ReturnsSchemaState()).WithPublications(baseline.Publications).
+	guard = guard.WithPreview(&baseline).WithSchemaStateReturned(baseline.ReturnsSchemaState()).WithPublications(baseline.Publications).
 		WithSurvivors(baseline.Survivors).WithDatabaseRoles(baseline.DatabaseRoles)
 	if err := guardPlanRehearsal(statements, guard, devConn.Info()); err != nil {
 		return err
@@ -823,7 +823,7 @@ func recreateCurrentSchema(
 	if err != nil {
 		return nil, err
 	}
-	guard = guard.WithSchemaStateReturned(baseline.ReturnsSchemaState()).WithPublications(baseline.Publications).
+	guard = guard.WithPreview(&baseline).WithSchemaStateReturned(baseline.ReturnsSchemaState()).WithPublications(baseline.Publications).
 		WithSurvivors(baseline.Survivors).WithDatabaseRoles(baseline.DatabaseRoles)
 	dev := baselineDev{
 		info:     devConn.Info(),
@@ -885,7 +885,8 @@ func seedBaseline(
 		DefaultSchema: defaultSchemaOf(dev.info),
 		SearchPath:    dev.info.IdentifierSemantics.SearchPath,
 	}
-	seeded, err := devseed.Closure(current, outside.executed, render, outside.target, options)
+	baseline := rehearsalPrincipals(current, outside.executed, options)
+	seeded, err := devseed.Closure(baseline, outside.executed, render, outside.target, options)
 	if err != nil {
 		return nil, err
 	}

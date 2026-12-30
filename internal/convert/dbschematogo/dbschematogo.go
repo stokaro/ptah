@@ -116,6 +116,10 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 		capability.ForDialect(dialect))
 	clearColumnUniqueForNamedConstraints(database, dbSchema, tableStructNames)
 	convertRLSPolicies(database, dbSchema.RLSPolicies, tableStructNames)
+	database.FullTextCatalogs = slices.Clone(dbSchema.FullTextCatalogs)
+	database.FullTextIndexes = slices.Clone(dbSchema.FullTextIndexes)
+	database.DefinedTypes = slices.Clone(dbSchema.DefinedTypes)
+	database.Dictionaries = slices.Clone(dbSchema.Dictionaries)
 	convertFunctions(database, dbSchema.Functions)
 	database.FunctionDependencies = functionCalls(database.Functions)
 	convertSequences(database, dbSchema.Sequences)
@@ -311,6 +315,10 @@ func convertTablesAndFields(
 			// not share a pointer; a caller mutating one must not reach the
 			// other (stokaro/ptah#1027).
 			Overrides: tableStorageOverrides(dbTable),
+		}
+		table.Mode = dbTable.Mode
+		for _, projection := range dbTable.Projections {
+			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
 		}
 		database.Tables = append(database.Tables, table)
 
@@ -697,19 +705,25 @@ func convertRoles(database *schemamodel.Database, dbRoles []catalog.Role, member
 	}
 	for _, dbRole := range dbRoles {
 		role := schemamodel.Role{
-			Facets:      dbRole.Facets,
-			StructName:  "", // Roles are not associated with specific structs in DB schema
-			Name:        dbRole.Name,
-			Login:       dbRole.Login,
-			Password:    "", // Not available in current Role for security
-			Superuser:   dbRole.Superuser,
-			CreateDB:    dbRole.CreateDB,
-			CreateRole:  dbRole.CreateRole,
-			Inherit:     dbRole.Inherit,
-			Replication: dbRole.Replication,
-			Comment:     dbRole.Comment,
-			Group:       dbRole.Group,
-			MemberOf:    memberOf[dbRole.Name],
+			Facets:          dbRole.Facets,
+			StructName:      "", // Roles are not associated with specific structs in DB schema
+			Name:            dbRole.Name,
+			Login:           dbRole.Login,
+			Password:        "", // Not available in current Role for security
+			Superuser:       dbRole.Superuser,
+			CreateDB:        dbRole.CreateDB,
+			CreateRole:      dbRole.CreateRole,
+			Inherit:         dbRole.Inherit,
+			Replication:     dbRole.Replication,
+			BypassRLS:       dbRole.BypassRLS,
+			BypassRLSStated: dbRole.BypassRLSStated,
+			ConnectionLimit: dbRole.ConnectionLimit,
+			ValidUntil:      dbRole.ValidUntil,
+
+			Comment:      dbRole.Comment,
+			Group:        dbRole.Group,
+			DatabaseUser: dbRole.DatabaseUser, LoginName: dbRole.LoginName,
+			MemberOf: memberOf[dbRole.Name],
 
 			MemberOptions: memberOptions[dbRole.Name],
 		}

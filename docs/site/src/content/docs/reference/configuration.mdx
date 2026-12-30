@@ -619,7 +619,7 @@ Write these keys at the root of `ptah.yaml` or under `env.<name>`.
 | Run records | `migration.log`, `schema_apply.log`; see [the migration log](../../versioned/migration-log/) and [the schema apply log](../../direct/apply-log/) |
 | Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest` |
 | Online DDL | `online_ddl.tool`, `online_ddl.threshold_rows`, `online_ddl.args`, `online_ddl.fallback` |
-| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
+| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter`, `diff.materialized_lock_safe` |
 
 The following paths belong to `atlas.hcl`. Do not copy them into `ptah.yaml`.
 
@@ -668,6 +668,65 @@ only a plan with the corresponding operation. An explicit `false` disables
 concurrent builds even for populated tables and declared `CONCURRENTLY` indexes. A skipped change is never
 emitted, so it never trips the `--check-destructive` gate.
 
+### Diff statement options
+
+Use nested blocks to request clauses in generated SQL. For example, a
+PostgreSQL project can use these settings in `ptah.yaml`.
+
+```yaml
+diff:
+  add_table:
+    if_not_exists: true
+  add_column:
+    if_not_exists: true
+  add_index:
+    if_not_exists: true
+  drop_table:
+    if_exists: true
+    cascade: false
+  materialized:
+    with_no_data: true
+```
+
+The same options in `atlas.hcl` use the same names.
+
+```hcl
+diff {
+  add_table { if_not_exists = true }
+  add_column { if_not_exists = true }
+  add_index { if_not_exists = true }
+  drop_table {
+    if_exists = true
+    cascade = false
+  }
+  materialized { with_no_data = true }
+}
+```
+
+An explicit `false` cancels an inherited request. A plan refuses an enabled
+option by name when the dialect cannot honor it, even on a database already
+in sync. Both directions of a generated migration use the policy.
+
+| Option | Dialects |
+| --- | --- |
+| `add_table.if_not_exists` | PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB, ClickHouse, SQLite and Oracle with existence guards |
+| `add_column.if_not_exists` | PostgreSQL, YugabyteDB, CockroachDB, MariaDB and ClickHouse |
+| `add_index.if_not_exists` | Same as `add_column`, plus SQLite and Oracle with existence guards |
+| `drop_table.if_exists` | Same as `add_table`, plus SQL Server |
+| `drop_table.cascade` | PostgreSQL, YugabyteDB and CockroachDB |
+| `materialized.with_no_data` | PostgreSQL and YugabyteDB |
+
+An existence guard can hide drift. For example, `ADD COLUMN IF NOT EXISTS`
+can skip a column of the wrong type. A cascading drop can also remove
+dependent objects outside the plan. Review both migration directions
+before allowing `cascade: true`.
+
+With `WITH NO DATA` the view cannot serve reads until you run
+`REFRESH MATERIALIZED VIEW`. A query that explicitly requests `WITH DATA`
+conflicts with this option.
+
+### Online changes
+
 `diff.online_alter: true` asks the server to apply the plan without blocking
 the writes already running against its tables. Migration generation applies
 the setting to both the up and down files. Generation can fail if the
@@ -691,6 +750,17 @@ off.
   own `VALIDATE CONSTRAINT`, whose scan takes `SHARE UPDATE EXCLUSIVE` rather
   than `ACCESS EXCLUSIVE`. A constraint the declaration allows `NOT VALID` is
   added that way with or without this setting, and is not validated.
+
+  For a column that becomes `NOT NULL`, Ptah adds a temporary
+  `CHECK (column IS NOT NULL) NOT VALID`, validates it, sets `NOT NULL`
+  and drops the check. A retained, validated check that already proves
+  the condition lets Ptah go straight to `SET NOT NULL`.
+  In `atlas.hcl`, `not_null { lock_safe = true }` inside a `diff` block
+  selects only this column policy. The `check` attribute does not add
+  pre-migration checks. Backfill existing nulls before applying the plan.
+
+For a separate PostgreSQL option, see
+[Changing a materialized view](../../databases/postgresql/#changing-a-materialized-view).
 
 The PostgreSQL pair buys that weaker lock only when the two statements commit
 separately, so a generated migration carrying one runs outside a transaction. A
@@ -736,7 +806,7 @@ external_schema:
 `program` is an explicit argument list and is executed without a shell.
 `format` accepts `sql` (the default), `hcl`, or `yaml`. The block supplies the
 desired schema to native `schema render`, `schema compare`, `schema drift`,
-`migrations plan`, and `migrations generate` commands when `--schema-cmd` is
+`schema plan`, `schema lint`, `migrations plan`, and `migrations generate` commands when `--schema-cmd` is
 not set. An explicit command and its `--schema-format` take precedence;
 `--schema-cmd=` disables the configured source. `--env` selects an
 environment-scoped block. Empty command output is rejected. `PATH` and `PWD`

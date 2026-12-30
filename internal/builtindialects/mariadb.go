@@ -11,6 +11,7 @@ import (
 // there.
 func mariaDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:       descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true},
 		Name:              "mariadb",
 		VulnerabilityScan: "supported",
 		Aliases:           []string{"maria", "mariadb+unix", "maria+unix"},
@@ -351,9 +352,9 @@ func mariaDB() descriptor.Dialect {
 		// directives when its dialect is unknown.
 		Migration: descriptor.Migration{DirectivesWithoutDialect: true, SameNamedForeignKeysApart: true},
 
-		// Reach: none of its own. MariaDB's constructs that reach outside the
-		// database are MySQL's, which MySQL's descriptor states and a scan
-		// refuses on every engine.
+		// Reach scans share MySQL's cross-engine list. The replay guard in
+		// internal/devclean/mysqlreplay also checks INSTALL SONAME, CONNECT
+		// and SPIDER on MariaDB.
 
 		// Foreign key name rules: where MariaDB keeps other names than MySQL.
 		// Measured over a utf8mb4 connection on 11.8.9, CREATE TABLE answers

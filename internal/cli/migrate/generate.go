@@ -42,6 +42,7 @@ import (
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -481,29 +482,54 @@ func planAgainstTarget(
 	return generator.PlanMigration(ctx, generateOpts)
 }
 
-// planGeneratedMigrationByReplay derives the current state by replaying the
-// migration directory on the disposable --dev-url database, and plans the next
-// migration from the difference between that state and the desired schema.
-//
-// Everything happens under the migration-directory lock, in this order: an
-// interrupted publication left by an earlier run is recovered FIRST, so the
-// snapshot taken next describes a settled directory rather than a half-written
-// one; the snapshot is captured and put through the integrity gate; only then is
-// the dev database connected and those exact bytes replayed. The connection
-// context is derived from the LOCKED context for the same reason — a timeout
-// started before the lock was held would be spent waiting for it.
-//
-// It lives outside migrateGenerateCommand because that function is a linear
-// sequence of flag reads and this is the one branch with an ordering contract
-// worth stating; keeping it inline also pushed the command past the length
-// limit.
 func planGeneratedMigrationByReplay(
 	cmd *cobra.Command,
 	generateOpts generator.GenerateMigrationOptions,
 	opts generateReplayOptions,
 ) (*generator.MigrationPlan, error) {
 	var plan *generator.MigrationPlan
-	err := atlasmigrate.WithMigrationDirectoryLock(
+	err := withReplayedPlan(cmd, opts, func(lockedCtx context.Context, replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline, priorMigrations fs.FS) error {
+		replayOpts := generateOpts
+		environment := baseline.Environment()
+		replayOpts.EnvironmentExtensions, replayOpts.EnvironmentPublications = environment.Extensions, environment.Publications
+		desired, err := opts.loadDesired(replayConn.Info())
+		if err != nil {
+			return err
+		}
+		// A name the desired schema writes without a schema is placed
+		// where the dev database resolves it, and the migration names
+		// that schema, as `ptah-compat migrate diff` writes it.
+		replayOpts.Generated, err = atlasschema.PlaceUnqualifiedNames(replayConn.Info(), desired)
+		if err != nil {
+			return err
+		}
+		replayOpts.ShadowGenerated, err = opts.loadShadowDesired(replayConn.Info())
+		if err != nil {
+			return err
+		}
+		replayOpts.DBConn = replayConn
+		replayOpts.CompareOptions = replayedCompareOptions(generateOpts.CompareOptions)
+		replayOpts.PriorMigrationsFS = priorMigrations
+		var planErr error
+		// The replayed directory is read with the schema of every
+		// object on a realm-scoped dev URL, so a drop names its
+		// schema as a placed creation does; see [readscope.Qualified].
+		// It is a database the run built, so a MySQL routine holding
+		// the replay session's sql_mode states none; see
+		// [readscope.Built].
+		plan, planErr = generator.PlanMigration(readscope.Built(readscope.Qualified(lockedCtx)), replayOpts)
+		return planErr
+	})
+	return plan, err
+}
+
+// withReplayedPlan holds the same directory lock for preview and generation.
+// Both recover interrupted writes and verify a single snapshot before
+// connecting. The connection timeout starts only after acquiring the lock.
+func withReplayedPlan(cmd *cobra.Command, opts generateReplayOptions,
+	visit func(context.Context, *dbschema.DatabaseConnection, devclean.Baseline, fs.FS) error,
+) error {
+	return atlasmigrate.WithMigrationDirectoryLock(
 		cmd.Context(),
 		opts.migrationsDir,
 		0,
@@ -534,41 +560,11 @@ func planGeneratedMigrationByReplay(
 				priorMigrations,
 				opts.dirFormat,
 				func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-					replayOpts := generateOpts
-					environment := baseline.Environment()
-					replayOpts.EnvironmentExtensions, replayOpts.EnvironmentPublications = environment.Extensions, environment.Publications
-					desired, err := opts.loadDesired(replayConn.Info())
-					if err != nil {
-						return err
-					}
-					// A name the desired schema writes without a schema is placed
-					// where the dev database resolves it, and the migration names
-					// that schema, as `ptah-compat migrate diff` writes it.
-					replayOpts.Generated, err = atlasschema.PlaceUnqualifiedNames(replayConn.Info(), desired)
-					if err != nil {
-						return err
-					}
-					replayOpts.ShadowGenerated, err = opts.loadShadowDesired(replayConn.Info())
-					if err != nil {
-						return err
-					}
-					replayOpts.DBConn = replayConn
-					replayOpts.CompareOptions = replayedCompareOptions(generateOpts.CompareOptions)
-					replayOpts.PriorMigrationsFS = priorMigrations
-					var planErr error
-					// The replayed directory is read with the schema of every
-					// object on a realm-scoped dev URL, so a drop names its
-					// schema as a placed creation does; see [readscope.Qualified].
-					// It is a database the run built, so a MySQL routine holding
-					// the replay session's sql_mode states none; see
-					// [readscope.Built].
-					plan, planErr = generator.PlanMigration(readscope.Built(readscope.Qualified(lockedCtx)), replayOpts)
-					return planErr
+					return visit(migrationstate.WithReplay(lockedCtx, replayConn, baseline), replayConn, baseline, priorMigrations)
 				}, migrationreplay.AtlasEnv(opts.atlasEnv),
 			)
 		},
 	)
-	return plan, err
 }
 
 // generateVariables are the `PTAH_*` variables generate owns, resolved
@@ -675,17 +671,22 @@ func resolveGenerateOutputDir(migrationsDir string, projectCfg projectconfig.Con
 	return migrationsDir, nil
 }
 
+func generateSourcePaths(cmd *cobra.Command) (rootDirs, schemaFiles []string, err error) {
+	rootDirs, err = cmd.Flags().GetStringArray(generateRootDirFlag)
+	if err != nil {
+		return nil, nil, err
+	}
+	schemaFiles, err = cmd.Flags().GetStringArray(generateSchemaFileFlag)
+	return rootDirs, schemaFiles, err
+}
+
 func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	variables, err := resolveGenerateVariables(cmd)
 	if err != nil {
 		return err
 	}
 	integrityPolicy := variables.integrity
-	rootDirs, err := cmd.Flags().GetStringArray(generateRootDirFlag)
-	if err != nil {
-		return err
-	}
-	schemaFiles, err := cmd.Flags().GetStringArray(generateSchemaFileFlag)
+	rootDirs, schemaFiles, err := generateSourcePaths(cmd)
 	if err != nil {
 		return err
 	}
@@ -882,7 +883,11 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	// The desired schema is read once a connection says which dialect the
 	// server speaks, and after the integrity gate, which refuses a drifted
 	// directory before any database is reached (stokaro/ptah#3952).
-	loadDesired, loadShadowDesired := desiredLoaders(cmd, runtime, rootDirs, schemaFiles, commands, shadowDB)
+	inputs, err := generateInputs(cmd, projectCfg, runtime, rootDirs, schemaFiles, commands)
+	if err != nil {
+		return err
+	}
+	loadDesired, loadShadowDesired := desiredLoaders(cmd, runtime, inputs, shadowDB)
 
 	generateOpts := generator.GenerateMigrationOptions{
 		Runtime:                runtime,
@@ -1059,12 +1064,11 @@ func reportGeneratedMigrationFiles(out io.Writer, targetURL string, files *gener
 func desiredLoaders(
 	cmd *cobra.Command,
 	runtime *engine.Runtime,
-	rootDirs, schemaFiles []string,
-	commands []schemasource.Command,
+	inputs schemaload.Options,
 	shadowDB string,
 ) (load, loadShadow func(catalog.ServerInfo) (*schemamodel.Database, error)) {
 	load = func(info catalog.ServerInfo) (*schemamodel.Database, error) {
-		return loadGenerateSchema(cmd, runtime, rootDirs, schemaFiles, commands, info)
+		return schemaload.LoadContext(cmd.Context(), inputs.ForServer(info))
 	}
 	loadShadow = func(info catalog.ServerInfo) (*schemamodel.Database, error) {
 		// A separate provider context has its own address. Do not copy
@@ -1076,36 +1080,15 @@ func desiredLoaders(
 	return load, loadShadow
 }
 
-// loadGenerateSchema reads the desired schema for `migrations generate`.
-//
-// It lives outside migrateGenerateCommand because that function is a linear
-// sequence of flag reads and grew past the length limit when `--plain-http`
-// was added for oci:// sources (stokaro/ptah#928 item 1). The flag is read
-// here rather than beside its siblings so the value and its only consumer
-// stay in one place.
-func loadGenerateSchema(
-	cmd *cobra.Command,
-	owners schemaload.Owners,
-	rootDirs, schemaFiles []string,
-	commands []schemasource.Command,
-	info catalog.ServerInfo,
-) (*schemamodel.Database, error) {
+func generateInputs(cmd *cobra.Command, cfg projectconfig.Config, owners schemaload.Owners,
+	rootDirs, schemaFiles []string, commands []schemasource.Command) (schemaload.Options, error) {
 	plainHTTP, err := cmd.Flags().GetBool(dbcli.PlainHTTPFlagName)
 	if err != nil {
-		return nil, err
+		return schemaload.Options{}, err
 	}
-	vars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return nil, err
-	}
-	return schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		Vars:        vars,
-		RootDirs:    rootDirs,
-		Owners:      owners,
-		SchemaFiles: schemaFiles,
-		Commands:    commands,
-		PlainHTTP:   plainHTTP,
-	}.ForServer(info))
+	return dbcli.SchemaSourceOptions(cmd, cfg, dbcli.SchemaInputs{
+		RootDirs: rootDirs, SchemaFiles: schemaFiles, Commands: commands, Owners: owners, PlainHTTP: plainHTTP,
+	})
 }
 
 // generateDiffPolicy maps the project's diff policy, and what the operator
@@ -1140,12 +1123,16 @@ func generateDiffPolicy(cmd *cobra.Command, projectCfg projectconfig.Config) (ge
 		ConcurrentIndexCreateDisabled: projectCfg.Diff.ConcurrentIndexCreateDisabled(),
 		ConcurrentIndexDrop:           projectCfg.Diff.ConcurrentIndexDrop(),
 		OnlineAlter:                   projectCfg.Diff.OnlineAlterRequested(),
-		AllowTableRebuild:             rebuild,
-		RecreateMovedTables:           recreateMoved,
-		SkipCheckScan:                 skipCheckScan,
-		AllowValueRounding:            allowValueRounding,
-		ValueRoundingRequest:          valuerounding.Request,
-		RotateSecrets:                 rotateSecrets,
+		NotNullLockSafe:               projectCfg.Diff.Postgres.NotNullLockSafe.Value,
+		MaterializedLockSafe:          projectCfg.Diff.Postgres.MaterializedLockSafe.Value,
+		Clauses:                       projectCfg.Diff.StatementClauses(),
+
+		AllowTableRebuild:    rebuild,
+		RecreateMovedTables:  recreateMoved,
+		SkipCheckScan:        skipCheckScan,
+		AllowValueRounding:   allowValueRounding,
+		ValueRoundingRequest: valuerounding.Request,
+		RotateSecrets:        rotateSecrets,
 	}, nil
 }
 

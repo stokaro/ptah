@@ -73,6 +73,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			IdentityColumns:                true,
 			IdentitySequenceOptions:        true,
 			ExpressionProbes:               "pg-catalog",
+			BatchExpressionProbes:          true,
 			RolePasswords:                  true,
 			RoutineTypeAliases:             "pg-aliases",
 			RoutineOverloads:               true,
@@ -179,6 +180,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			},
 		},
 		"clickhouse": {
+			ServerDatabases: true, KeepUndeclaredDatabases: true,
 			OmitsIndexPredicates:        true,
 			NullableTypes:               true,
 			ConvertsTimeToNumber:        true,
@@ -237,7 +239,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 // rebuilt an index whose name differed from the declaration only in spelling
 // (indexReplacementRequired).
 func TestComparison_ServerDatabasesAndRespelledIndexes_AgreeWithTheSwitchesTheyReplaced(t *testing.T) {
-	serverDatabases := map[string]bool{platform.MySQL: true, platform.MariaDB: true}
+	serverDatabases := map[string]bool{platform.MySQL: true, platform.MariaDB: true, platform.ClickHouse: true}
 	respelledIndexReplaced := map[string]bool{platform.SQLServer: true}
 	spellings := platform.DialectSpellings()
 	c := qt.New(t)

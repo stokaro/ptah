@@ -106,17 +106,18 @@ Most rules, including `data-dependent/alter-column-type`, read only
 
 Useful controls:
 
-- `--latest N` lints only the newest N migration revision keys — the changeset
-  of a pull request rather than all of history. Atlas-format repeatables keep
-  their string keys (`R` or `<number>R`), and bare `R` sorts after numeric
-  files. `--git-base <branch>` selects the changeset from Git instead.
-  Git's path quoting settings do not affect selection. Names can include
-  non-ASCII characters in the file or in a parent directory.
-  `file-form/out-of-order` warns when a new migration sorts before the latest
-  version on the base branch. `file-form/edited-migration` warns on edits and
-  deletions of versioned files. Both skip repeatable migrations.
-- `--fail-on error` (default) fails only on error-severity findings;
-  `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
+- `--base <directory>` selects additions to a published snapshot. Use a
+  local path, OCI artifact or object storage reference. If a published
+  migration is missing or differs, the command stops before replay. Do
+  not combine this option with Git selectors or `--latest`.
+- `--latest N` selects the newest N revision keys. Atlas repeatables retain
+  their string keys (`R` or `<number>R`). Bare `R` sorts after numeric files.
+  `--git-base <branch>` selects changes from Git, including non-ASCII paths
+  under any Git quoting setting. `file-form/out-of-order` warns on additions
+  before the latest base version. `file-form/edited-migration` warns on edits
+  and deletions. Both skip repeatables.
+- `--fail-on error` (default) fails on errors, `any` on warnings too, and
+  `none` allows all findings.
 - `--format json`, `--format sarif`, `--format github-actions`, and
   `--format gitlab` feed code scanners and merge-request annotations.
   A SARIF 2.1.0 report on stderr at exit `2` includes a failed invocation
@@ -130,7 +131,10 @@ Useful controls:
 - `--dialect` gates dialect-specific rules; accepted values are `postgres`,
   `mysql`, `mariadb`, `sqlite`, `sqlserver`, `clickhouse`, `cockroachdb` and
   `yugabytedb`, or an engine a provider serves, such as [`ydb`](../../extend/providers/ydb/)
-  or [`spanner`](../../extend/providers/spanner/). Aliases resolve to the canonical name —
+  or [`spanner`](../../extend/providers/spanner/). These dialects add
+  [rules for YDB](../../reference/lint-rules/#ydb) or
+  [rules for Spanner](../../reference/lint-rules/#spanner).
+  Aliases resolve to the canonical name —
   see [Dialects and capabilities](../../concepts/dialects-and-capabilities/). `--dev-url` infers the dialect and replays the
   directory on the dev database. Before each version, rules can read
   column types, nullability, defaults, character sets, collations, index
@@ -275,11 +279,10 @@ rules from Go.
 
 ## Declare a rule of your own
 
-A `rules` entry that carries `match` **defines** a rule instead of configuring
-one. Its key is a rule name like any other: a category from the
-[lint rules reference](../../reference/lint-rules/#rule-names-and-categories)
-and a rule joined by a slash. The rule runs on `ptah migrations lint` and on the compat `migrate lint`
-alike, with no Go build anywhere:
+Define a rule with `match` under `rules`. Its key joins a
+[category and name](../../reference/lint-rules/#rule-names-and-categories)
+with a slash. Both `ptah migrations lint` and `ptah-compat migrate lint`
+evaluate it directly.
 
 ```yaml
 dialect: postgres
@@ -307,21 +310,69 @@ env "local" {
 }
 ```
 
-`match` is an expression evaluated once per statement; the rule fires where it
-is true. `message` is required — a finding whose text is its own rule name says
-what fired and not why it matters. `severity` defaults to `warning`, `title`
-defaults to the name, `dialects` restricts the rule to named dialects, and
-`applies-to-down` (`applies_to_down` in HCL) extends it to the down half of a
-migration.
+Ptah evaluates `match` per statement or matching schema object.
+Supply a `message` explaining the finding. The defaults are `warning`
+for `severity` and the rule name for `title`. Use `dialects` to limit
+engines and `applies-to-down` (`applies_to_down` in HCL) to cover
+rollback statements.
 
-The code follows the same form as every other rule — uppercase ASCII letters
-and digits — because it is what findings print and what `--disable`,
-`disabled-rules` and a `ptah:nolint` directive select. Put the readable name in
-`title`. A code that already belongs to a built-in rule is refused rather than
-overridden: replacing a data-safety check with an expression that never fires
-would leave the report naming a rule that is not running.
+Use uppercase ASCII letters and digits for the rule code. Findings,
+`--disable`, `disabled-rules` and `ptah:nolint` use it. A custom code
+cannot replace a built-in rule.
 
-### What an expression can read
+### Check the whole schema
+
+Run `ptah schema lint --schema-file schema.sql --dialect sqlite` to check a
+desired schema without connecting to a server. Select additional files or
+Go roots as on `schema render`. The command combines the project policy
+with `.ptah-lint.yaml` in the working directory. Use `--lint-config` for
+a different file. It checks names, applies statement rules to rendered SQL,
+and runs object rules against the desired catalog. Error findings exit 1.
+The project setting `schemas` limits the check. Pass `--schemas` to override it.
+
+Outside strict mode, `ptah-compat schema lint --env ci` reads the environment's
+schema sources, dev dialect and lint policy. Use `--url` for the source,
+`--dev-url` for the dialect and `--schema` to restrict the schema names.
+
+### Object rules
+
+For `migrations lint`, supply a disposable dev database with `--dev-url`.
+Ptah reads the state before and after each selected up migration. A rule
+checks each object present afterward, even if an earlier migration created
+it. Without a dev database, object rules fail the run. For example:
+
+```yaml
+rules:
+  design/primary-key:
+    match: "table.primary_key == null"
+    message: Every table needs a primary key.
+    severity: error
+  design/foreign-key:
+    match: "!foreign_key.indexed"
+    message: Index the referencing columns.
+  design/row-security:
+    match: "table.added && !table.rls_enabled"
+    message: Enable row-level security for new tables.
+    dialects: [postgres]
+```
+
+Choose one object kind per expression. Each provides `name`, `schema`,
+`added` and `changed`. Both flags are false when checking a desired
+schema without a previous version. A column, index or foreign key also
+provides its `table` name.
+
+| Kind | Other fields |
+| --- | --- |
+| `table` | `columns`, `primary_key` (column names or null), `rls_enabled` |
+| `column` | `type`, `nullable` |
+| `index` | `columns`, `unique` |
+| `foreign_key` | `columns`, `referenced_table`, `indexed` |
+
+`indexed` checks that the foreign key columns lead a primary key or a
+complete, unfiltered index in the same order. Rules use the native expression
+format. Ptah does not load Atlas `.rule.hcl` files.
+
+### What a statement expression can read
 
 | Name | Meaning |
 | --- | --- |
@@ -534,10 +585,7 @@ writes to the deployed migration directory.
 
 ## Next steps
 
-- Every rule identifier, its meaning, and which surface reports it:
-  [Lint rules](../../reference/lint-rules/).
-- Running these gates on every pull request? [CI](../../testing/ci/).
-- Proving the directory is the one you reviewed?
-  [Integrity and safety](../integrity-and-safety/).
-- Registering a rule from Go instead of YAML?
-  [Reusable components](../../extend/components/).
+- [Lint rules](../../reference/lint-rules/)
+- [CI](../../testing/ci/)
+- [Integrity and safety](../integrity-and-safety/)
+- [Reusable components](../../extend/components/).

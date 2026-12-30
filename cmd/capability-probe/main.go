@@ -17,7 +17,7 @@
 //	capability-probe --db-url mysql://root:pw@localhost:3306/db --evidence
 //	capability-probe --list-cells
 //
-// Wiring this into CI is stokaro/ptah#1341 and is deliberately not done here.
+// The capability matrix workflows run this command against the selected cells.
 package main
 
 import (

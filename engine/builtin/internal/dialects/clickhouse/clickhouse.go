@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
@@ -796,6 +797,12 @@ func (r *Renderer) renderTableBody(node *ast.CreateTableNode) ([]string, error) 
 		}
 		lines = append(lines, checkConstraintLine(name, c.Expression))
 	}
+	for _, projection := range node.Projections {
+		if err := chcolumn.ProjectionQuery(projection.Definition); err != nil {
+			return nil, fmt.Errorf("projection %s: %w", projection.Name, err)
+		}
+		lines = append(lines, "PROJECTION "+quoteName(projection.Name)+" "+projection.Definition)
+	}
 	return lines, nil
 }
 
@@ -901,7 +908,11 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				return fmt.Errorf("clickhouse: add column on %q: %w", node.Name, err)
 			}
 			colLine = strings.TrimPrefix(colLine, "  ")
-			r.w.WriteLinef("ALTER TABLE %s ADD COLUMN %s;", table, colLine)
+			guard := ""
+			if op.IfNotExists {
+				guard = "IF NOT EXISTS "
+			}
+			r.w.WriteLinef("ALTER TABLE %s ADD COLUMN %s%s;", table, guard, colLine)
 		case *ast.DropColumnOperation:
 			r.w.WriteLinef("ALTER TABLE %s DROP COLUMN %s;", table, quoteName(op.ColumnName))
 		case *ast.ModifyColumnOperation:
@@ -1295,7 +1306,7 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 		r.w.WriteLinef("-- CLICKHOUSE: UNIQUE index %q downgraded to a minmax skipping index; uniqueness is not enforced by ClickHouse", node.Name)
 	}
 	return r.renderOwnedExtension(&ast.AlterTableNode{Name: node.Table}, ast.AlterExtension, &chast.AddSkippingIndex{
-		Name: node.Name, Expression: chast.SkippingIndexExpression(skippingIndexKey(node)), IndexType: settings.IndexType, Granularity: settings.Granularity,
+		IfNotExists: node.IfNotExists && node.ExplicitGuard, Name: node.Name, Expression: chast.SkippingIndexExpression(skippingIndexKey(node)), IndexType: settings.IndexType, Granularity: settings.Granularity,
 	})
 }
 
@@ -1430,7 +1441,21 @@ func (r *Renderer) renderDropType(node *ast.DropTypeNode) error {
 // renderCreateFunction is a no-op for ClickHouse. ClickHouse has UDFs but
 // the syntax is incompatible with the PostgreSQL-shaped CreateFunctionNode.
 func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
-	r.notSupported("CREATE FUNCTION", node.Name)
+	if node.IsProcedure() || node.Returns != "" || node.Parameters != "" || node.Language != "" || !strings.Contains(node.Body, "->") {
+		r.notSupported("CREATE FUNCTION", node.Name)
+		return nil
+	}
+	if err := chlambda.Validate(node.Name, node.Body); err != nil {
+		return err
+	}
+	if node.Security != "" || node.Comment != "" || node.DataAccess != "" || len(node.Settings) > 0 || node.SQLMode != nil || node.Volatility != "" && node.Volatility != "VOLATILE" {
+		return fmt.Errorf("ClickHouse SQL function %q accepts only a lambda", node.Name)
+	}
+	verb := "CREATE"
+	if node.Replace {
+		verb += " OR REPLACE"
+	}
+	r.w.WriteLinef("%s FUNCTION %s AS %s;", verb, quoteName(node.Name), node.Body)
 	return nil
 }
 

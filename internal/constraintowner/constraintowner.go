@@ -50,3 +50,26 @@ func TableName(constraint schemamodel.Constraint, tables []schemamodel.Table) st
 	}
 	return table.QualifiedName()
 }
+
+// TableNames restricts repeated ownership checks to the candidate tables.
+// TableName still decides whether the match is unique.
+func TableNames(tables []schemamodel.Table) func(schemamodel.Constraint) string {
+	byStruct := make(map[string][]schemamodel.Table)
+	named := make(map[string][]schemamodel.Table)
+	for _, table := range tables {
+		byStruct[table.StructName] = append(byStruct[table.StructName], table)
+		named[table.Name] = append(named[table.Name], table)
+		if key := table.QualifiedName(); key != table.Name {
+			named[key] = append(named[key], table)
+		}
+	}
+	return func(constraint schemamodel.Constraint) string {
+		candidates := tables
+		if name := strings.TrimSpace(constraint.Table); name != "" {
+			candidates = named[name]
+		} else if constraint.StructName != "" {
+			candidates = byStruct[constraint.StructName]
+		}
+		return TableName(constraint, candidates)
+	}
+}

@@ -280,7 +280,7 @@ func TestMismatchFieldCoverage(t *testing.T) {
 		typ              reflect.Type
 		changes, context string
 	}{
-		{reflect.TypeFor[difftypes.SchemaDiff](), `Renames FeatureChanges SchemasAdded SchemasRemoved RemovalsBlocked SchemasModified
+		{reflect.TypeFor[difftypes.SchemaDiff](), `FullText DefinedTypes Dictionaries Renames FeatureChanges SchemasAdded SchemasRemoved RemovalsBlocked SchemasModified
 TablesAdded TablesRemoved TablesModified EnumsAdded EnumsRemoved EnumsModified
 IndexesAdded IndexesRemoved IndexVisibilityChanged IndexesRenamed
 IndexCommentsChanged FunctionsAdded FunctionsRemoved ProceduresRemoved
@@ -305,8 +305,9 @@ InvalidIndexesReplaced KeptTablesDeclared UnmanagedDenies GrantsDeniesTake
 GrantsReplaced DeniesReplaced ConnectedRole ConnectedRoleSuperuser RolesNotInherited
 CurrentOwners RebuiltTypeColumns ConnectedAccount ForeignKeysRemovedWithTables
 Matched FeatureCounts`},
+		{reflect.TypeFor[difftypes.FullTextChanges](), "CatalogsAdded CatalogsRemoved IndexesAdded IndexesRemoved", ""},
 		{reflect.TypeFor[difftypes.TableDiff](), `ColumnsAdded ColumnsRemoved ColumnsModified ConstraintsAdded ConstraintsRemoved
- CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
+ ProjectionsAdded ProjectionsRemoved CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
 	} {
 		t.Run(tc.typ.Name(), func(t *testing.T) {
 			c := qt.New(t)
@@ -343,4 +344,40 @@ func TestMismatchCommentsAlongsideOtherChanges(t *testing.T) {
 	c.Assert(strings.Join(messages, "\n"), qt.Contains, "items.idx")
 	c.Assert(strings.Join(messages, "\n"), qt.Contains, "items.ck")
 	c.Assert(strings.Join(messages, "\n"), qt.Contains, "extra schema extra")
+}
+
+func TestMismatchDialectObjects(t *testing.T) {
+	c := qt.New(t)
+	typeName := func(name string) schemaext.SQLServerType { return schemaext.SQLServerType{Schema: "dbo", Name: name} }
+	dictionary := func(name string) schemaext.Dictionary {
+		return schemaext.Dictionary{Schema: "db", Name: name, Source: "private value"}
+	}
+	diff := &difftypes.SchemaDiff{
+		DefinedTypes: []difftypes.DefinedTypeChange{{After: typeName("new")}, {Before: typeName("old")}, {Before: typeName("code"), After: typeName("code")}},
+		Dictionaries: []difftypes.DictionaryChange{{After: dictionary("new")}, {Before: dictionary("old")}, {Before: dictionary("geo"), After: dictionary("geo")}},
+		FullText: &difftypes.FullTextChanges{
+			CatalogsAdded:   []schemaext.FullTextCatalog{{Name: "search"}},
+			CatalogsRemoved: []schemaext.FullTextCatalog{{Name: "legacy"}},
+			IndexesAdded:    []schemaext.FullTextIndex{{Schema: "dbo", Table: "docs"}},
+			IndexesRemoved:  []schemaext.FullTextIndex{{Schema: "dbo", Table: "archive"}},
+		},
+		TablesModified: []difftypes.TableDiff{{TableName: "db.log",
+			ProjectionsAdded:   []schemaext.TableProjection{{Name: "recent"}},
+			ProjectionsRemoved: []schemaext.TableProjection{{Name: "hot"}},
+		}},
+	}
+	c.Assert(collectMismatches(diff), qt.DeepEquals, []Mismatch{
+		{Kind: "extra_projection", Table: "db.log", Object: "db.log.hot", Message: "extra projection db.log.hot"},
+		{Kind: "missing_projection", Table: "db.log", Object: "db.log.recent", Message: "missing projection db.log.recent"},
+		{Kind: "extra_fulltext_index", Table: "dbo.archive", Object: "dbo.archive", Message: "extra full-text index on dbo.archive"},
+		{Kind: "missing_fulltext_index", Table: "dbo.docs", Object: "dbo.docs", Message: "missing full-text index on dbo.docs"},
+		{Kind: "extra_fulltext_catalog", Object: "legacy", Message: "extra full-text catalog legacy"},
+		{Kind: "missing_fulltext_catalog", Object: "search", Message: "missing full-text catalog search"},
+		{Kind: "dictionary_mismatch", Object: "db.geo", Message: "dictionary mismatch db.geo"},
+		{Kind: "missing_dictionary", Object: "db.new", Message: "missing dictionary db.new"},
+		{Kind: "extra_dictionary", Object: "db.old", Message: "extra dictionary db.old"},
+		{Kind: "defined_type_mismatch", Object: "dbo.code", Message: "defined type mismatch dbo.code"},
+		{Kind: "missing_defined_type", Object: "dbo.new", Message: "missing defined type dbo.new"},
+		{Kind: "extra_defined_type", Object: "dbo.old", Message: "extra defined type dbo.old"},
+	})
 }

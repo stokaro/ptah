@@ -54,7 +54,7 @@ var dockerImages = descriptortable.NewIndex(func(dialects []descriptor.Dialect) 
 	images := make(map[string]dockerImage)
 	for _, described := range dialects {
 		for _, image := range described.Atlas.DockerImages {
-			images[image] = dockerImage{dialect: described.Name, extension: described.Atlas.Extension}
+			images[image] = dockerImage{dialect: described.Name, extension: described.Atlas.Extension || described.Atlas.DockerImageExtension}
 		}
 	}
 	return images
@@ -70,10 +70,7 @@ func DockerEngineDialect(engine string) (string, bool) {
 
 // DockerEngineIsExtension reports whether engine is one Ptah starts from a
 // `docker://` URL and the pinned community binary refuses as an unsupported
-// image: an image of an engine no Atlas edition has a driver for
-// (descriptor.Atlas.Extension). Measured on v1.3.0, `docker://ydb/...`
-// answers `unsupported docker image "ydb"`. Strict compatibility refuses each
-// in those words.
+// image. A docker+ driver can still accept an explicit image.
 func DockerEngineIsExtension(engine string) bool {
 	return dockerImages.Get()[engine].extension
 }
@@ -429,6 +426,24 @@ func MayAddressSameDatabaseBeforeLiveCheck(left, right string) (bool, error) {
 	dialect, err := DialectFromURL(left)
 	if err != nil {
 		return false, err
+	}
+	// An account-scoped engine can use two users on one service. Leave
+	// aliases and service resolution to the mandatory live realm check.
+	if described, ok := platform.Lookup(dialect); ok && described.DevRealm.AccountSchema {
+		a, err := parseDatabaseURL(left)
+		if err != nil {
+			return false, err
+		}
+		b, err := parseDatabaseURL(right)
+		if err != nil {
+			return false, err
+		}
+		if a.dialect != b.dialect {
+			return false, nil
+		}
+		if a.parsed.User.Username() != b.parsed.User.Username() {
+			return false, nil
+		}
 	}
 	if described, ok := platform.Lookup(dialect); ok && described.DevRealm.ClusterQuery != "" {
 		return SameDatabaseEndpoint(left, right)

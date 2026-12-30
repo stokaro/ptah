@@ -120,9 +120,9 @@ writes the document with it in a GoReleaser `before` hook.
 
 `checksums.txt` lists the SHA-256 digest of every archive and of
 `ptah-provider.json`, one `<hex digest>  <file name>` line each, in the format
-`sha256sum` writes. `ptah providers install` downloads it first and checks
-`ptah-provider.json` and the archive against it before it reads anything
-inside them. A missing file, a missing or empty entry, a file listed twice and
+`sha256sum` writes. `ptah providers install` reads and validates the manifest
+to select a release and a platform archive. It then downloads `checksums.txt`
+and verifies the manifest and archive before reading the archive contents. A missing file, a missing or empty entry, a file listed twice and
 a different digest each refuse the install.
 
 Ptah verifies digests and nothing else: it reads no signature, and a digest

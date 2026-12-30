@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -31,22 +32,19 @@ func loadExportSchema(cmd *cobra.Command, opts exportOptions) (*schemamodel.Data
 	}
 	// Logf stays nil so the resolver narrates nothing: with --out omitted the
 	// openapi-v3 and graphql targets write the schema itself to stdout.
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return nil, err
-	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return nil, err
 	}
-	return schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		RootDirs:    rootDirs,
-		Owners:      owners,
-		SchemaFiles: opts.schemaFiles,
-		Dialect:     platform.NormalizeDialect(opts.dialect),
-		PlainHTTP:   opts.plainHTTP,
-		Vars:        declaredVars,
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectconfig.Config{}, dbcli.SchemaInputs{
+		RootDirs: rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: owners, PlainHTTP: opts.plainHTTP,
 	})
+	if err != nil {
+		return nil, err
+	}
+	loadOpts.Dialect = platform.NormalizeDialect(opts.dialect)
+	return schemaload.LoadContext(cmd.Context(), loadOpts)
 }
 
 // exportSourceLabel names the schema file an exported document was rendered

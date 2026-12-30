@@ -37,7 +37,6 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/envbool"
-	"ptah.run/internal/featureselect"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/mysqldefiner"
 	"ptah.run/internal/omissionnote"
@@ -60,6 +59,7 @@ type atlasSchemaApplyRuntime interface {
 }
 
 type atlasSchemaApplyOptions struct {
+	checks      projectconfig.Config
 	runtime     atlasSchemaApplyRuntime
 	url         string
 	filePaths   []string
@@ -482,6 +482,25 @@ func classifiedAtlasApplyTo(ctx context.Context, opts atlasSchemaApplyOptions, p
 	return set
 }
 
+// resolveProjectSources keeps the desired URLs and file variable scopes together.
+// A saved plan verifies the same sources a direct apply would read.
+func (o *atlasSchemaApplyOptions) resolveProjectSources(cmd *cobra.Command, cfg projectconfig.Config) (atlassource.ProjectEnv, error) {
+	urls, sources, err := atlasSchemaApplyProjectFileSources(cmd, *o, cfg)
+	if err != nil {
+		return atlassource.ProjectEnv{}, err
+	}
+	o.toURLs, o.toSources = urls, sources
+	if !cmd.Flags().Changed("to") && !cmd.Flags().Changed(atlasFileFlagName) && atlasExpandedDesiredState(cfg) != "" {
+		o.toURLs = []string{"env://src"}
+	}
+	projectEnv, err := atlasSourceProjectEnv(cmd, cfg)
+	if err != nil {
+		return atlassource.ProjectEnv{}, err
+	}
+	projectEnv.ProjectSourceURLs = atlasProjectSourceURLs("--to", atlasSchemaFileSourceURLs(o.toSources))
+	return projectEnv, nil
+}
+
 func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error {
 	if cmd.Flags().Changed("plan") && strings.TrimSpace(opts.planURL) == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--plan must not be empty"))
@@ -503,6 +522,11 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	projectCfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
+	}
+	if !opts.policy.IsStrictCE() {
+		parent := cmd.Context()
+		cmd.SetContext(projectCfg.WithSchemaData(parent))
+		defer cmd.SetContext(parent)
 	}
 	if opts.autoApprove && !opts.dryRun && projectCfg.Lint.Review != "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("auto-approve is not allowed when a lint policy is set to %q", projectCfg.Lint.Review))
@@ -532,6 +556,7 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		formatOutput = formatOutput || formatValue.Present
 		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 		opts.lintPolicy = projectCfg.Lint
+		opts.checks = projectCfg
 	}
 	policy = requests.applyTo(policy)
 	opts.formatOutput = formatOutput
@@ -547,39 +572,18 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return cmdutil.Fail(cmd, err)
 		}
 	}
-	// projectToURLs is the desired-state URL list this run took from the
-	// project's schema sources, and stays nil when --to or --file supplied it.
-	// See [atlasProjectSourceURLs].
-	//
-	// It is resolved BEFORE the saved-plan branch below, and the two arms after
-	// it are not: `--plan` verifies the plan against this same desired state,
-	// so it needs these resolved URLs and their variable scope, while env://src
-	// is a desired state that path has never expanded and an empty --to there
-	// means "verify nothing", which is a capability rather than an oversight.
+	var projectEnv atlassource.ProjectEnv
 	if loaded {
-		opts.toURLs, opts.toSources, err = atlasSchemaApplyProjectFileSources(cmd, opts, projectCfg)
+		projectEnv, err = opts.resolveProjectSources(cmd, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-	}
-	if strings.TrimSpace(opts.planURL) != "" {
-		return runAtlasSchemaApplyPlanFile(cmd, opts, policy)
-	}
-	if loaded && !cmd.Flags().Changed("to") && !cmd.Flags().Changed(atlasFileFlagName) &&
-		atlasExpandedDesiredState(projectCfg) != "" {
-		opts.toURLs = []string{"env://src"}
 	}
 	if cmd.Flags().Changed(atlasFileFlagName) {
 		opts.toURLs = opts.filePaths
 	}
-
-	projectEnv := atlassource.ProjectEnv{}
-	if loaded {
-		projectEnv, err = atlasSourceProjectEnv(cmd, projectCfg)
-		if err != nil {
-			return cmdutil.Fail(cmd, err)
-		}
-		projectEnv.ProjectSourceURLs = atlasProjectSourceURLs("--to", atlasSchemaFileSourceURLs(opts.toSources))
+	if strings.TrimSpace(opts.planURL) != "" {
+		return runAtlasSchemaApplyPlanFile(cmd, opts, policy, projectEnv)
 	}
 	if err := validateAtlasSchemaApplyOptions(cmd, opts, projectEnv); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -655,6 +659,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		return cmdutil.Fail(cmd, err)
 	}
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
+	if policy.ForDialect(conn.Info().Dialect).NotNullLockSafe && !cmd.Flags().Changed("tx-mode") {
+		txMode = migrator.MigrationTxModeNone
+	}
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
 	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {
@@ -695,6 +702,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return progress.noChanges(cmd, opts, conn, txMode, plan)
 		}
 		if plan.HasNativeUnits() || plan.HasInputReferences() {
+			if err := opts.checks.SchemaCheck(nil); err != nil {
+				return "", err
+			}
 			return applyAtlasNativeSchemaPlan(cmd, opts, conn, plan, txMode)
 		}
 
@@ -703,6 +713,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return "", err
 		}
 
+		if err := opts.checks.SchemaCheck(statements); err != nil {
+			return "", err
+		}
 		formattedPlan := ""
 		if formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
@@ -779,23 +792,6 @@ func (o atlasSchemaApplyOptions) simulation(statements []string) atlasschema.Sim
 	}
 }
 
-// atlasSchemaApplyDesiredSources is the desired state of a run, as sources.
-//
-// toSources when the project supplied it, so each file sees its own
-// `data "hcl_schema" { vars }`; the plain URLs otherwise, which keep the run's
-// --var. Same rule, same reason as
-// [ptah.run/internal/atlassource.ProjectEnv.SuppliedSource].
-func atlasSchemaApplyDesiredSources(opts atlasSchemaApplyOptions) []schemafile.Source {
-	if len(opts.toSources) > 0 {
-		return opts.toSources
-	}
-	sources := make([]schemafile.Source, 0, len(opts.toURLs))
-	for _, rawURL := range opts.toURLs {
-		sources = append(sources, schemafile.Source{URL: rawURL})
-	}
-	return sources
-}
-
 // atlasSchemaApplyProjectFileURLs resolves the desired state a run took from
 // the project's own schema FILES, and reports it a second time as the
 // provenance record.
@@ -824,14 +820,7 @@ func atlasSchemaApplyProjectFileSources(
 	if len(projectCfg.SchemaSources) == 0 {
 		return opts.toURLs, nil, nil
 	}
-	if expanded := atlasExpandedDesiredState(projectCfg); expanded != "" {
-		// A saved plan verifies against local schema files only, so it cannot
-		// take a composition; refusing names the construct, where passing the
-		// marker on would refuse it as a reserved scheme.
-		if strings.TrimSpace(opts.planURL) != "" {
-			return nil, nil, fmt.Errorf(
-				"schema apply --plan does not support atlas.hcl %s desired state yet; pass --to explicitly", expanded)
-		}
+	if atlasExpandedDesiredState(projectCfg) != "" {
 		return opts.toURLs, nil, nil
 	}
 	urls, err := atlasProjectConfigSchemaURLs(cmd, opts.toURLs)
@@ -861,7 +850,7 @@ func atlasSchemaFileSourceURLs(sources []schemafile.Source) []string {
 // the target's current schema and must reach exactly the desired state.
 // Whenever a desired state is available, the end state is verified again on
 // the target after the apply.
-func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOptions, policy atlasschema.DiffPolicy) error {
+func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOptions, policy atlasschema.DiffPolicy, projectEnv atlassource.ProjectEnv) error {
 	if err := validateAtlasSchemaApplyPlanOptions(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -901,12 +890,14 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 	if planFormat == atlasschema.PlanFormatHCL && len(opts.toURLs) == 0 {
 		return cmdutil.Fail(cmd, fmt.Errorf("the flag %q is required to verify the provided plan", "to"))
 	}
+	var source atlasPlanSource
 	if len(opts.toURLs) > 0 {
-		if err := ensureLocalSchemaURLs("--to", opts.toURLs); err != nil {
+		set, err := newPlanSource(cmd.Context(), "--to", opts.toURLs, projectEnv)
+		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
+		source = atlasPlanSource{set: set, runtime: opts.runtime, devURL: opts.devURL}
 	}
-
 	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), dbcli.DefaultConnectTimeout)
 	defer cancel()
 	// The URL is read as `schema plan` read it, a whole MySQL or MariaDB
@@ -924,7 +915,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		return cmdutil.Fail(cmd, err)
 	}
 	if err := atlasschema.RefuseServerDevDatabase(cmd.Context(), conn.Info(), opts.devURL,
-		classifiedAtlasApplyTo(cmd.Context(), opts, atlassource.ProjectEnv{}), opts.runtime.HCL()); err != nil {
+		source.set, opts.runtime.HCL()); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 
@@ -934,25 +925,8 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 	}
 	var desired *schemamodel.Database
 	if len(opts.toURLs) > 0 {
-		schemaScope, schemaScopeFlag := schemafile.ScopeFromURLs(opts.devURL, opts.url, "url")
-		// The sources, so a desired state the env selected through
-		// `data "hcl_schema"` is verified against the values that block
-		// supplies. The plan itself was computed from them.
-		desired, err = schemafile.LoadSources(cmd.Context(), atlasSchemaApplyDesiredSources(opts), schemafile.Options{
-			Contexts: opts.runtime, DatabaseURL: conn.Info().URL,
-			YAML:                  opts.runtime.YAML(),
-			SQL:                   opts.runtime.SQL(),
-			HCL:                   opts.runtime.HCL(),
-			CoverageVocabulary:    opts.runtime.CoverageVocabulary(),
-			Relations:             featureselect.RelationsOf(opts.runtime),
-			Dialect:               conn.Info().Dialect,
-			NameFolding:           conn.Info().NameFolding,
-			IgnoreUnknownHCLNames: opts.policy.IgnoreUnknownHCLNames(),
-			SQLTypeNames:          sqlschema.EngineTypeNames,
-			SchemaScope:           schemaScope,
-			SchemaScopeFlag:       schemaScopeFlag,
-			Vars:                  schemaVars,
-		})
+		source.vars = schemaVars
+		desired, err = source.resolve(cmd.Context(), conn)
 		if err != nil {
 			return cmdutil.Fail(cmd, fmt.Errorf("load --to schema: %w", err))
 		}
@@ -969,6 +943,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		return cmdutil.Fail(cmd, err)
 	}
 	defer releaseAtlasSchemaApplyLock(cmd, applyLock)
+	if policy.ForDialect(conn.Info().Dialect).NotNullLockSafe && !cmd.Flags().Changed("tx-mode") {
+		txMode = migrator.MigrationTxModeNone
+	}
 	noteAtlasSchemaApplyLockUnsupported(cmd, opts.lock, applyLock, conn.Info().Dialect)
 
 	return runUnderAtlasSchemaApplyLock(cmd, applyLock.Run, func(progress *atlasApplyProgress) (string, error) {
@@ -994,6 +971,11 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		} else if plan, err = atlasschema.ReadPlanStatements(cmd.Context(), conn, plan, opts.runtime); err != nil {
 			return "", err
 		}
+		if desired != nil {
+			if err := source.verify(cmd.Context(), conn, plan, desired, policy); err != nil {
+				return "", err
+			}
+		}
 		omissionnote.Report(cmd.Context(), cmd.ErrOrStderr(), plan.Omissions)
 
 		if !plan.HasChanges() {
@@ -1010,6 +992,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			}
 		}
 		if plan.HasNative() || plan.HasInputReferences() {
+			if err := opts.checks.SchemaCheck(nil); err != nil {
+				return "", err
+			}
 			return applyAtlasNativePlanFile(cmd, opts, conn, plan, txMode, desired, policy)
 		}
 
@@ -1018,6 +1003,9 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// grammar after their requirements have been checked.
 		statements := plan.StatementSQL()
 
+		if err := opts.checks.SchemaCheck(statements); err != nil {
+			return "", err
+		}
 		formattedPlan := ""
 		if opts.formatOutput {
 			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, nil, nil)

@@ -467,7 +467,9 @@ func runAtlasMigrateApplyTarget(
 	// The revisions schema goes as given: the migrator places Atlas's table
 	// where Atlas keeps it and refuses a history it would read past, as the
 	// rollback and the status do.
+	afterBegin, beforeCommit := projectCfg.Transaction.Statements()
 	cleanScope, plan, err := inspectThenPrepareApply(cmd.Context(), conn, atlasmigrate.ApplyOptions{
+		AfterBegin: afterBegin, BeforeCommit: beforeCommit, CheckSQL: projectCfg.MigrationCheck(),
 		AtlasEnv:                 projectCfg.EnvName,
 		MigrationsEngine:         opts.migrationsEngine,
 		Dir:                      dir,

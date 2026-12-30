@@ -129,6 +129,7 @@ type compatDockerFixture struct {
 	// verbs refuse an invalid set before they reach a dev database.
 	migrateCases string
 	schemaCases  string
+	scriptCase   string
 	// appliedTarget is a database the fixture's migration has been applied to.
 	// `migrate down` skips its shadow verification entirely when the target has
 	// nothing to roll back -- it answers "already at or below target version"
@@ -183,6 +184,11 @@ func newCompatDockerFixture(c *qt.C) compatDockerFixture {
 			"          query: SELECT count(*) FROM widgets\n"+
 			"          scalar: \"0\"\n"), 0o600), qt.IsNil)
 
+	scriptCase := filepath.Join(root, "check.test.hcl")
+	c.Assert(os.WriteFile(scriptCase, []byte(`test "script" "check" {
+  exec { sql = "SELECT 1" }
+}`), 0o600), qt.IsNil)
+
 	appliedTarget := "sqlite://" + filepath.Join(root, "applied.db")
 	_, _, err = atlastest.RunCompat("migrate", "apply", "--dir", "file://"+dir, "--url", appliedTarget)
 	c.Assert(err, qt.IsNil)
@@ -193,6 +199,7 @@ func newCompatDockerFixture(c *qt.C) compatDockerFixture {
 		root:          root,
 		migrateCases:  migrateCases,
 		schemaCases:   schemaCases,
+		scriptCase:    scriptCase,
 		appliedTarget: appliedTarget,
 	}
 }
@@ -329,6 +336,22 @@ func compatDockerRows() []compatDockerRow {
 			},
 			check:           refusedByProvisioner,
 			checkWhitespace: notADockerURL,
+		},
+		{
+			name: "script test reaches the provisioner",
+			verb: "script test",
+			args: func(fx compatDockerFixture) []string {
+				return []string{"script", "test", fx.scriptCase}
+			},
+			check: refusedByProvisioner, checkWhitespace: notADockerURL,
+		},
+		{
+			name: "schema lint checks the dev dialect offline",
+			verb: "schema lint",
+			args: func(fx compatDockerFixture) []string {
+				return []string{"schema", "lint", "--url", "file://" + fx.schema}
+			},
+			check: notADockerURL, checkWhitespace: notADockerURL,
 		},
 		{
 			name: "schema validate checks the dev dialect offline",

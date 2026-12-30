@@ -33,19 +33,10 @@ const (
 	temporalVersioned = 2
 )
 
-// recordTemporalTables refuses a read that keeps a system-versioned table or its
-// history table, naming the table, and records a table that has a period and no
-// versioning among the objects Ptah does not model.
-//
-// No declaration can state system versioning. SQL written from a read would
-// create the table without its history, and a schema that declares the table
-// alone would drop the history table. Both tables are read like any other, so a
-// run whose selectors leave both out ([readscope.Keeps]) drops them with their
-// keys after the read, and the rest of the database reads. The refusal is the
-// one the MySQL reader gives a MariaDB table created WITH SYSTEM VERSIONING. A
-// read that only reports ([readscope.Report]) names both tables and refuses
-// nothing, and neither does a cleanup: the writer turns versioning off and drops
-// both.
+// recordTemporalTables checks pairs whose period or history metadata the
+// reader could not establish. A complete pair is represented by the main
+// table. An incomplete pair cannot be recreated safely. A description can
+// exclude both tables, and a report lists what the read could not verify.
 func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Database) error {
 	if !readscope.Needs(ctx, readscope.Tables) {
 		return nil
@@ -64,6 +55,9 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 		if err := rows.Scan(&schemaName, &tableName, &temporal, &ownerSchema, &ownerName); err != nil {
 			return fmt.Errorf("sqlserver: read temporal tables: %w", err)
 		}
+		if r.hasPeriod(schema, schemaName, tableName, temporal) {
+			continue
+		}
 		table := readscope.Object{Kind: readscope.Tables, Schema: schemaName, Name: tableName}
 		partial := readscope.Partial{
 			Object: table, Subject: fmt.Sprintf("table %q", schemaName+"."+tableName), Selectors: []string{schemaName + "." + tableName},
@@ -75,14 +69,14 @@ func (r *Reader) recordTemporalTables(ctx context.Context, schema *catalog.Datab
 		}
 		switch temporal {
 		case temporalVersioned:
-			partial.States = "is system-versioned (SYSTEM_VERSIONING = ON), which Ptah does not model"
+			partial.States = "is system-versioned (SYSTEM_VERSIONING = ON), but its period or history metadata is incomplete"
 		case temporalHistory:
-			partial.States = fmt.Sprintf("holds the history of the system-versioned table %q, which Ptah does not model",
+			partial.States = fmt.Sprintf("holds the history of the system-versioned table %q, whose period metadata is incomplete",
 				cmp.Or(ownerSchema.String, schemaName)+"."+ownerName.String)
 		default:
 			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
 				Kind: "system-time period", Schema: r.outputSchema(schemaName), Name: tableName, Table: tableName,
-				Reason: "Ptah does not model PERIOD FOR SYSTEM_TIME, so SQL written from this read creates its columns as ordinary ones",
+				Reason: "the catalog does not identify both PERIOD FOR SYSTEM_TIME columns",
 			})
 			continue
 		}

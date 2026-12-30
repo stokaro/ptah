@@ -60,9 +60,8 @@ function verifyArchive(archivePath, expected) {
   }
 }
 
-function extractBinary(archivePath, format, command, outputPath) {
-  const member = `${command}${format === 'zip' ? '.exe' : ''}`;
-  const descriptor = openSync(outputPath, 'w', 0o755);
+function extractMember(archivePath, format, member, outputPath, mode) {
+  const descriptor = openSync(outputPath, 'w', mode);
   try {
     const result = format === 'zip'
       ? spawnSync('unzip', ['-p', archivePath, member], { stdio: ['ignore', descriptor, 'pipe'] })
@@ -74,7 +73,7 @@ function extractBinary(archivePath, format, command, outputPath) {
     closeSync(descriptor);
   }
   if (statSync(outputPath).size === 0) {
-    throw new Error(`Empty binary ${member} in ${basename(archivePath)}`);
+    throw new Error(`Empty member ${member} in ${basename(archivePath)}`);
   }
 }
 
@@ -141,12 +140,15 @@ function main() {
       repository: { type: 'git', url: 'git+https://github.com/stokaro/ptah.git', directory: 'npm' },
       os: [platform.os],
       cpu: [platform.cpu],
-      files: ['bin', 'LICENSE'],
+      files: ['bin', 'LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt'],
       publishConfig: { access: 'public' },
     });
-    copyFileSync(join(repository, 'LICENSE'), join(directory, 'LICENSE'));
+    for (const member of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES.txt']) {
+      extractMember(platform.path, platform.format, member, join(directory, member), 0o644);
+    }
     for (const command of commands) {
-      extractBinary(platform.path, platform.format, command, join(binDirectory, `${command}${platform.format === 'zip' ? '.exe' : ''}`));
+      const member = `${command}${platform.format === 'zip' ? '.exe' : ''}`;
+      extractMember(platform.path, platform.format, member, join(binDirectory, member), 0o755);
     }
   }
   console.log(`Staged @stokaro/ptah@${version}, @stokaro/ptah-compat@${version}, and ${platforms.length} platform packages in ${output}`);

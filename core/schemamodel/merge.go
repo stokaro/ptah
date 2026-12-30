@@ -1,9 +1,15 @@
 package schemamodel
 
+import "ptah.run/core/schemaext"
+
 // NewDatabase returns an empty Database with every slice and map field
 // initialized, ready to accumulate schema objects from one or more sources.
 func NewDatabase() *Database {
 	return &Database{
+		FullTextCatalogs:  make([]schemaext.FullTextCatalog, 0),
+		FullTextIndexes:   make([]schemaext.FullTextIndex, 0),
+		DefinedTypes:      make([]schemaext.SQLServerType, 0),
+		Dictionaries:      make([]schemaext.Dictionary, 0),
 		Schemas:           make([]Schema, 0),
 		Tables:            make([]Table, 0),
 		Fields:            make([]Field, 0),
@@ -69,6 +75,10 @@ func AppendDatabase(dst, src *Database) error {
 	dst.EmbeddedFields = append(dst.EmbeddedFields, src.EmbeddedFields...)
 	dst.EmbeddedFields = append(dst.EmbeddedFields, src.EmbeddedSources.Definitions...)
 	dst.Functions = append(dst.Functions, src.Functions...)
+	dst.FullTextCatalogs = append(dst.FullTextCatalogs, src.FullTextCatalogs...)
+	dst.FullTextIndexes = append(dst.FullTextIndexes, src.FullTextIndexes...)
+	dst.DefinedTypes = append(dst.DefinedTypes, src.DefinedTypes...)
+	dst.Dictionaries = append(dst.Dictionaries, src.Dictionaries...)
 	dst.Sequences = append(dst.Sequences, src.Sequences...)
 	dst.Views = append(dst.Views, src.Views...)
 	dst.MaterializedViews = append(dst.MaterializedViews, src.MaterializedViews...)

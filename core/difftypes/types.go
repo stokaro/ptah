@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 )
 
@@ -867,6 +868,12 @@ func (e UndecidedExpression) String() string {
 // desired schema by the constructor family: [TableCreationsFor],
 // [IndexAdditionsFor] and [ConstraintAdditionsFor].
 type SchemaDiff struct {
+	// FullText records SQL Server full-text catalog and index changes.
+	FullText *FullTextChanges `json:"fulltext,omitempty"`
+	// DefinedTypes describes the alias and table types that change.
+	DefinedTypes []DefinedTypeChange `json:"defined_types,omitempty"`
+	// Dictionaries carries the old and new definitions in migration order.
+	Dictionaries []DictionaryChange `json:"dictionaries,omitempty"`
 	// Renames are explicit changes of identity that preserve rows. Comparators
 	// report the other changes under the destination identities.
 	Renames []DeclaredRename `json:"renames,omitempty"`
@@ -1915,7 +1922,7 @@ func (r DeclaredRename) String() string {
 }
 
 func (d *SchemaDiff) hasFeatureChanges() bool {
-	return len(d.FeatureChanges) > 0
+	return len(d.FeatureChanges) > 0 || d.FullText.HasChanges() || len(d.DefinedTypes) > 0 || len(d.Dictionaries) > 0
 }
 
 // The kinds of drop a [BlockedRemoval] withholds.
@@ -2304,6 +2311,10 @@ func (d *SchemaDiff) hasConstraintChanges() bool {
 // The column lists carry each column's definition rather than its name; see
 // [ColumnChanges] for why the definition travels on both directions.
 type TableDiff struct {
+	// ProjectionsRemoved lists the queries to remove before changing columns.
+	ProjectionsRemoved []schemaext.TableProjection `json:"projections_removed,omitempty"`
+	// ProjectionsAdded lists new or changed queries to build on the final columns.
+	ProjectionsAdded []schemaext.TableProjection `json:"projections_added,omitempty"`
 	// TableName is the name of the table being modified
 	TableName string `json:"table_name"`
 
@@ -2458,7 +2469,7 @@ func (d *TableDiff) HasChanges() bool {
 	return d != nil && (len(d.ColumnsAdded) > 0 || len(d.ColumnsRemoved) > 0 ||
 		len(d.ColumnsModified) > 0 ||
 		len(d.ConstraintsAdded) > 0 || len(d.ConstraintsRemoved) > 0 ||
-		d.CommentChange != nil || d.CollationChange != nil ||
+		d.CommentChange != nil || d.CollationChange != nil || len(d.ProjectionsAdded) > 0 || len(d.ProjectionsRemoved) > 0 ||
 		len(d.FeatureChanges) > 0)
 }
 
@@ -4070,58 +4081,29 @@ func (v UserTypeVocabulary) declared() schemaprep.DeclaredUserTypes {
 
 // TableCreationFor assembles what a planner needs to create one declared table.
 //
-// It is the one place the assembly lives, so a caller building a diff by hand
-// gets the same bundle a comparison produces. The three parts each answer a
-// question the flat declaration cannot: which columns are this table's, which
-// of them exist only after an embedded field is folded in, and which enums
-// their types name.
+// Use [TableCreationsFor] for a batch so all tables share one dependency graph.
 //
 // name is the spelling the diff carries, which the caller decides: a comparison
 // qualifies it per dialect, and this function has no dialect to do that with.
 func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, name string, semantics identifier.Semantics) TableCreation {
-	parent := objectidentity.NewBuilder(semantics).TableParts(table.Schema, table.Name)
-	creation := TableCreation{Name: name, Table: table.Clone()}
+	declaration := schemacapture.DeclareTable(desired, table, semantics)
 	if desired == nil {
-		return creation
+		return TableCreationFrom(name, declaration, nil, nil)
 	}
-	creation.OwnedObjects = desired.FeatureObjects.ForParent(parent)
-	creation.FeatureCoverage = desired.FeatureCoverage.ForParent(parent)
-	owned := schemacapture.FieldsFor(desired, table)
-	for i := range owned {
-		owned[i] = owned[i].Clone()
+	key := table.QualifiedName()
+	return TableCreationFrom(name, declaration, deporder.GeneratedTableDependencies(desired)[key], deporder.GeneratedSelfReferencingForeignKeys(desired)[key])
+}
+
+// TableCreationFrom takes ownership of an independent declaration and copies
+// the table's entries from the caller's dependency and self-reference maps.
+// Derive those maps from the full schema, including references on fields and
+// constraints that the stored dependency lists may omit.
+func TableCreationFrom(name string, declaration schemacapture.TableDeclaration, dependencies []string, self []schemamodel.SelfReferencingFK) TableCreation {
+	return TableCreation{
+		Name: name, Table: declaration.Table, OwnedObjects: declaration.OwnedObjects, FeatureCoverage: declaration.FeatureCoverage,
+		Fields: declaration.Fields, Enums: declaration.Enums, Constraints: declaration.Constraints,
+		DependsOn: slices.Clone(dependencies), SelfReferencingForeignKeys: slices.Clone(self),
 	}
-	creation.Fields = owned
-	creation.Enums = schemacapture.EnumsFor(owned, desired.Enums)
-	for i := range creation.Enums {
-		creation.Enums[i] = creation.Enums[i].Clone()
-	}
-	// Derived rather than read out of desired.Dependencies, because that map is
-	// filled by [schemamodel.Finalize] and a declaration assembled in memory has
-	// not necessarily been through it. The carry's promise is that everything the
-	// planner needs travels with the creation; a carry that is complete only when
-	// the caller remembered to finalize is the same trap in a new place, and it
-	// fails as a table created before the one it references rather than as an
-	// error. [deporder.GeneratedTableDependencies] unions the declared map with
-	// the three kinds of edge a declaration expresses -- a field's `foreign=`, a
-	// relation-mode embedded field, and a table-level FOREIGN KEY constraint --
-	// so it is correct for a finalized declaration and for one built by hand.
-	creation.DependsOn = deporder.GeneratedTableDependencies(desired)[table.QualifiedName()]
-	// Derived for the same reason DependsOn is, and it was read out of the map
-	// while the sentence above said not to. A self-reference produces no
-	// dependency edge -- a table cannot be created after itself -- so it
-	// travels separately, and reading the map alone made it depend on
-	// [schemamodel.Finalize] having run. An unfinalized declaration has an
-	// empty map, and an empty map is indistinguishable from a table with no
-	// self-reference: the table was created, the plan reported success, and the
-	// constraint was not there (stokaro/ptah#2471).
-	creation.SelfReferencingForeignKeys =
-		deporder.GeneratedSelfReferencingForeignKeys(desired)[table.QualifiedName()]
-	// A target that cannot ALTER a constraint into place has to render them
-	// inside the CREATE, so they belong to the creation the way its columns do.
-	// SQLite is that target: it has no ADD CONSTRAINT at all, and read the
-	// declaration for them (stokaro/ptah#2315).
-	creation.Constraints = schemacapture.ConstraintsFor(desired.Constraints, table)
-	return creation
 }
 
 // TableCreationsFor assembles the creations for the named tables.
@@ -4151,14 +4133,23 @@ func TableCreationsFor(desired *schemamodel.Database, semantics identifier.Seman
 	if desired == nil || len(names) == 0 {
 		return nil
 	}
+	byName := make(map[string]*schemamodel.Table, len(desired.Tables))
+	for i := range desired.Tables {
+		table := &desired.Tables[i]
+		for _, name := range []string{table.Name, table.QualifiedName()} {
+			if byName[name] == nil {
+				byName[name] = table
+			}
+		}
+	}
+	members := tablemembers.New(desired, semantics)
+	deps := deporder.GeneratedTableDependencies(desired)
+	self := deporder.GeneratedSelfReferencingForeignKeys(desired)
 	creations := make(TableChanges, 0, len(names))
 	for _, name := range names {
-		for _, table := range desired.Tables {
-			if table.QualifiedName() != name && table.Name != name {
-				continue
-			}
-			creations = append(creations, TableCreationFor(desired, table, name, semantics))
-			break
+		if table := byName[name]; table != nil {
+			key := table.QualifiedName()
+			creations = append(creations, TableCreationFrom(name, members.Declare(*table), deps[key], self[key]))
 		}
 	}
 	return creations

@@ -16,8 +16,11 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlkey"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/mssqlplacement"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/sqlservername"
@@ -179,6 +182,11 @@ func namedTableKey(table *ast.CreateTableNode, constraint *ast.ConstraintNode) *
 // does, except the primary key of a table whose key name the server chose
 // ([ast.CreateTableNode.PrimaryKeyServerNamed]), which is written with no name.
 func renderCreatedColumn(table *ast.CreateTableNode, column *ast.ColumnNode) (string, error) {
+	if table.Mode != nil && table.Mode.Period != nil && column != nil {
+		if line, ok, err := rowBoundary(table.Mode.Period, column); ok {
+			return line, err
+		}
+	}
 	var tableKeyColumns []string
 	if column != nil && column.GeneratedExpression != "" {
 		key := slices.IndexFunc(table.Constraints, func(constraint *ast.ConstraintNode) bool {
@@ -217,6 +225,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	// T-SQL has no trailing table-option clause, so every option the author
 	// declared is dropped here. It was dropped before this line too; what is
 	// new is that the loss is now reported rather than silent.
+	if err := mssqlmode.Validate(node.Mode); err != nil {
+		return err
+	}
 	r.sink.RecordDroppedTableOptions(node.Name, node.Options)
 	for _, column := range node.Columns {
 		r.recordColumnOmissions(node.Name, column)
@@ -235,6 +246,9 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		if err != nil {
 			return fmt.Errorf("render column %s: %w", column.Name, err)
 		}
+		if column.Primary {
+			line = modeKey(node, line)
+		}
 		lines = append(lines, line)
 	}
 	for _, constraint := range node.Constraints {
@@ -243,8 +257,15 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 			return fmt.Errorf("render constraint: %w", err)
 		}
 		if line != "" {
+			if constraint.Type == ast.PrimaryKeyConstraint {
+				line = modeKey(node, line)
+			}
 			lines = append(lines, line)
 		}
+	}
+	if node.Mode != nil && node.Mode.Period != nil {
+		period := node.Mode.Period
+		lines = append(lines, "  PERIOD FOR SYSTEM_TIME ("+escapeIdentifier(period.Start)+", "+escapeIdentifier(period.End)+")")
 	}
 	for i, line := range lines {
 		if i == len(lines)-1 {
@@ -254,6 +275,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 		r.w.WriteLinef("%s,", line)
 	}
 	r.w.Write(")")
+	r.w.Write(modeSQL(node))
 	clause, err := placementClause(node.Facets)
 	if err != nil {
 		return fmt.Errorf("table %s: %w", node.Name, err)
@@ -531,7 +553,10 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	// this target builds anyway. CLUSTERED is the kind of index T-SQL writes
 	// before INDEX, and is written there.
 	clustered := strings.EqualFold(node.Type, clusteredIndex)
-	if !clustered {
+	if !clustered && !mssqlindex.Special(node.Type) {
+		if strings.EqualFold(node.Type, "FULLTEXT") {
+			return fmt.Errorf("FULLTEXT index %q requires a fulltext block with the unique key", node.Name)
+		}
 		r.sink.RecordLostIndexType(node.Name, node.Type)
 	}
 	if node.IfNotExists {
@@ -539,6 +564,18 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 			sqlserverexec.UnicodeLiteral(node.Name),
 			sqlserverexec.UnicodeLiteral(node.Table),
 		)
+	}
+	if mssqlindex.Special(node.Type) {
+		sql, err := mssqlindex.Statement(node)
+		if err != nil {
+			return err
+		}
+		clause, err := placementClause(node.Facets)
+		if err != nil {
+			return err
+		}
+		r.w.WriteLinef("%s%s;", sql, clause)
+		return nil
 	}
 	parts := []string{"CREATE"}
 	if node.Unique {
@@ -616,6 +653,14 @@ func (r *Renderer) renderEnum(node *ast.EnumNode) error {
 }
 
 func (r *Renderer) renderCreateType(node *ast.CreateTypeNode) error {
+	if node.Defined != nil {
+		sql, err := mssqltypes.Statement(*node.Defined)
+		if err != nil {
+			return err
+		}
+		r.w.WriteLinef("%s;", sql)
+		return nil
+	}
 	r.notSupported("CREATE TYPE", node.Name)
 	return nil
 }
@@ -1087,6 +1132,14 @@ func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
 	// render looks like it kept the text and the database has none of it. Only
 	// the PostgreSQL family has COMMENT ON ROLE.
 	r.sink.RecordLostComment(renderdiag.RoleKind, node.Name, node.Comment)
+	if node.DatabaseUser {
+		login := "WITHOUT LOGIN"
+		if node.LoginName != "" {
+			login = "FOR LOGIN " + escapeIdentifier(node.LoginName)
+		}
+		r.w.WriteLinef("CREATE USER %s %s;", escapeIdentifier(node.Name), login)
+		return nil
+	}
 	r.w.WriteLinef("CREATE ROLE %s;", escapeIdentifier(node.Name))
 	return nil
 }
@@ -1128,6 +1181,9 @@ func (r *Renderer) renderDropRole(node *ast.DropRoleNode) error {
 		return nil
 	}
 	parts := []string{"DROP ROLE"}
+	if node.DatabaseUser {
+		parts[0] = "DROP USER"
+	}
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}

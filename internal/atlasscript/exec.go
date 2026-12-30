@@ -84,7 +84,7 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	reportf(opts.Report, "Executing script %q (%s:%d):\n-- tx open\n",
 		script.Name, script.Range.Filename, script.Range.Start.Line)
 
-	outcomes, err := runExecSteps(ctx, tx, script, opts, now, constantContext())
+	outcomes, err := runExecSteps(ctx, tx, script, opts, now, attachBindings(constantContext(), script.bindings))
 	if err != nil {
 		return nil, err
 	}
@@ -97,36 +97,46 @@ func RunExec(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	return outcomes, nil
 }
 
-// runExecSteps runs a script's steps in order. evaluation is what their args
-// read: nothing in an exec script, and the page in a loop's do body.
+// runExecSteps shares bindings between steps and rolls back the transaction
+// on the first failure, including a failed assertion after a write.
 func runExecSteps(
 	ctx context.Context, tx *sql.Tx, script Script, opts RunOptions, now func() time.Time,
 	evaluation *hcl.EvalContext,
 ) ([]ExecOutcome, error) {
 	outcomes := make([]ExecOutcome, 0, len(script.Steps))
 	for index, step := range script.Steps {
+		var err error
+		var stop bool
 		switch step.Kind {
-		case StepOutput:
-			if err := writeMessage(opts, step); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
-		case StepCondition:
-			if err := runCondition(ctx, tx, step, opts, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
-			}
+		case StepBreak, StepContinue:
+			stop, err = shouldStop(ctx, tx, step, opts, evaluation)
+		case StepCheck:
+			err = runCheck(ctx, tx, step, opts, now, evaluation)
+		case StepOutput, StepLog:
+			err = writeMessage(opts, step, evaluation)
+		case StepCondition, StepAssert:
+			err = runCondition(ctx, tx, step, opts, evaluation)
 		case StepExec:
-			outcome, err := runExecStep(ctx, tx, step, opts, now, evaluation)
-			if err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			var outcome ExecOutcome
+			outcome, err = runExecStep(ctx, tx, step, opts, now, evaluation)
+			if err == nil {
+				if opts.Trace != nil {
+					end := now()
+					opts.Trace.Execs = append(opts.Trace.Execs, Statement{Name: step.Name, SQL: step.SQL, AffectedRows: outcome.Affected, Start: end.Add(-outcome.Elapsed), End: end})
+				}
+				outcomes = append(outcomes, outcome)
 			}
-			outcomes = append(outcomes, outcome)
 		case StepQuery:
-			// A query inside an exec script is a read the author put there to
-			// report on. It runs, and its rows go to the product like a query
-			// script's do.
-			if _, err := runQueryStep(ctx, tx, step, opts, now, evaluation); err != nil {
-				return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+			_, err = runQueryStep(ctx, tx, step, opts, now, evaluation)
+		}
+		if err != nil {
+			return nil, failedSteps(tx, script.Steps[:index+1], opts, err)
+		}
+		if stop {
+			if step.Kind == StepBreak && opts.stop != nil {
+				*opts.stop = true
 			}
+			return outcomes, nil
 		}
 	}
 	return outcomes, nil
@@ -137,7 +147,8 @@ func runExecSteps(
 //
 // An empty result set is false rather than an error: "SELECT id FROM users
 // WHERE active = 0 LIMIT 1" returning nothing is exactly the guard working.
-func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, evaluation *hcl.EvalContext) error {
+func runCondition(ctx context.Context, tx Querier, step Step, opts RunOptions, evaluation *hcl.EvalContext) (resultErr error) {
+	defer func() { opts.Trace.verdict(step, resultErr) }()
 	args, err := bindArgs(step.Args, evaluation)
 	if err != nil {
 		return fmt.Errorf("condition %q (%s:%d): %w",
@@ -161,6 +172,13 @@ func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, ev
 		return fmt.Errorf("condition %q: %w", step.Name, err)
 	}
 
+	if !satisfied && step.Kind == StepAssert {
+		message, err := step.message(evaluation)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("assert %q failed: %s", step.Name, message)
+	}
 	if !satisfied {
 		reportf(opts.Report, "-- condition %q not satisfied (%s:%d)\n",
 			step.Name, step.Range.Filename, step.Range.Start.Line)

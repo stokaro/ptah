@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/connector"
 	"ptah.run/internal/dbschema/postgres"
+	"ptah.run/internal/devreference"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/sqlrunner"
@@ -77,7 +78,7 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 // does not know, such as cockroachdb://, is spelled as the scheme the
 // dialect's descriptor names for the wire.
 func convertPostgresWireURL(dbURL string) string {
-	cleaned := withPoolerSearchPath(removePostgresPoolParams(dbURL))
+	cleaned := withPoolerSearchPath(removePostgresPoolParams(devreference.Address(dbURL)))
 	parsedURL, err := url.Parse(cleaned)
 	if err != nil {
 		return cleaned

@@ -7,7 +7,7 @@ ARG TARGETPLATFORM
 
 RUN apk add --no-cache ca-certificates git
 
-COPY LICENSE /usr/share/licenses/ptah/LICENSE
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.txt /usr/share/licenses/ptah/
 
 COPY $TARGETPLATFORM/ptah /usr/local/bin/ptah
 COPY $TARGETPLATFORM/ptah-compat /usr/local/bin/ptah-compat

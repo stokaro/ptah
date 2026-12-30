@@ -87,15 +87,26 @@ func ResolveColumnSpellings(
 	resolved := make(map[string]config.ColumnSpelling)
 	var refusals []ColumnSpellingRefusal
 	ran, err := conn.WithRolledBackTransaction(ctx, "resolve column spellings", func(ctx context.Context, tx *sql.Tx) error {
-		for _, probe := range probes {
-			refused, err := resolveColumnSpellingProbe(ctx, tx, dialect, probe, resolved)
-			if err != nil {
-				return err
+		for group := range slices.Chunk(probes, probeBatchSize) {
+			if batchPostgres(dialect, len(group)) {
+				ok, err := columnBatch(ctx, tx, dialect, group, resolved)
+				if err != nil {
+					return err
+				}
+				if ok {
+					continue
+				}
 			}
-			if err := probetx.Check(ctx); err != nil {
-				return fmt.Errorf("resolve column spellings: table %s: %w", qualifiedName(probe.Schema, probe.Declared), err)
+			for _, probe := range group {
+				refused, err := resolveColumnSpellingProbe(ctx, tx, dialect, probe, resolved)
+				if err != nil {
+					return err
+				}
+				if err := probetx.Check(ctx); err != nil {
+					return fmt.Errorf("resolve column spellings: table %s: %w", qualifiedName(probe.Schema, probe.Declared), err)
+				}
+				refusals = append(refusals, refused...)
 			}
-			refusals = append(refusals, refused...)
 		}
 		return nil
 	})

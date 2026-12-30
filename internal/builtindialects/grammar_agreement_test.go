@@ -221,6 +221,8 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		},
 	},
 	platform.ClickHouse: {
+		// SQL lambda functions have a distinct grammar without typed parameters.
+		Routines:           descriptor.RoutineGrammar{Lambda: true},
 		AlterTableIfExists: true, TrailingTableComma: true,
 		Columns: descriptor.ColumnGrammar{
 			TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true,

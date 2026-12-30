@@ -141,8 +141,8 @@ func TestParseForEngine_FailurePath(t *testing.T) {
 		{name: "a table that states no engine", engine: "", clause: "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB)",
 			wantErr: `unsupported feature: partition option ENGINE InnoDB on partition p0 of a table that states no ENGINE: .*`, wantOffset: 46},
 		{name: "another option after the engine", engine: "InnoDB",
-			clause:  "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB COMMENT = 'x')",
-			wantErr: `unsupported feature: partition option COMMENT on partition p0: .*`, wantOffset: 62},
+			clause:  "RANGE (id) (PARTITION p0 VALUES LESS THAN (1) ENGINE = InnoDB MAX_ROWS = 100)",
+			wantErr: `unsupported feature: partition option MAX_ROWS on partition p0: .*`, wantOffset: 62},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

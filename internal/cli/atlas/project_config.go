@@ -17,6 +17,7 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasargs"
+	"ptah.run/internal/atlascodes"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlashcl"
@@ -441,7 +442,8 @@ func atlasProjectLoadOptions(
 	verb string,
 ) projectconfig.AtlasLoadOptions {
 	return projectconfig.AtlasLoadOptions{
-		Context: ctx,
+		IgnoreTests: policy.IsStrictCE(),
+		Context:     ctx,
 		// The community binary selects an env only by name, and so does the
 		// loader: a --config with no --env reads the file's top-level blocks
 		// and evaluates no env, however many the file declares. Measured, a
@@ -475,6 +477,7 @@ func atlasProjectLoadOptions(
 		StrictSensitiveMode:       policy.IsStrictCE(),
 		RejectCloudDatabases:      policy.IsStrictCE(),
 		StrictLint:                policy.IsStrictCE(),
+		ResolveLintCheck:          atlascodes.NamesFor,
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
 		// path or atlas:// only; the default surface pulls an oci://,
@@ -904,7 +907,7 @@ func emptyAtlasEnvVariable() (name, value string) {
 // project file at all: a run meant for an env whose revisions_schema names its
 // history reads the default one and reports every migration pending.
 //
-// Every command of the schema and migrate groups that parses its own flags
+// Every command of the schema, migrate and script groups that parses its own flags
 // asks before its own pre-run, in [wrapAtlasProjectFlagReset]; a forwarding
 // command reads --env out of its arguments and asks in
 // [resolveAtlasProjectArgs]. Either way the refusal comes before the command
@@ -1450,9 +1453,8 @@ func applyAtlasSchemaTestProjectConfig(
 	// The schema test verb consumes one local schema file or one database URL
 	// as --url. An external schema program, a composition and a registry
 	// artifact have no such spelling to map onto it.
-	expanded := atlasExpandedDesiredState(cfg)
 	if atlasExternalSchemaConfigured(cfg) {
-		return nil, nil, atlasSchemaTestExpandedRefusal(expanded)
+		return append(args, "--url", "env://src"), nativeVars, nil
 	}
 	sources := cfg.SchemaSourcesValue()
 	if !sources.Present {
@@ -1478,8 +1480,8 @@ func applyAtlasSchemaTestProjectConfig(
 	if source, err := atlassource.Classify(sources.Value[0], nil); err == nil && source.Kind == atlassource.KindDatabase {
 		return append(args, "--url", strings.TrimSpace(sources.Value[0])), nativeVars, nil
 	}
-	if expanded != "" {
-		return nil, nil, atlasSchemaTestExpandedRefusal(expanded)
+	if atlasExpandedDesiredState(cfg) != "" {
+		return append(args, "--url", "env://src"), nativeVars, nil
 	}
 	urls, err := atlasProjectConfigSchemaURLsFromFlags(projectFlags, sources.Value)
 	if err != nil {
@@ -1490,11 +1492,6 @@ func applyAtlasSchemaTestProjectConfig(
 
 // atlasSchemaTestExpandedRefusal refuses a desired state the schema test verb
 // cannot map onto --url, naming it.
-func atlasSchemaTestExpandedRefusal(expanded string) error {
-	return fmt.Errorf(
-		"atlas schema test does not support atlas.hcl %s desired state yet; pass --url explicitly", expanded,
-	)
-}
 
 func atlasTestNativeVarArgs(vars []string) []string {
 	args := make([]string, 0, len(vars)*2)
@@ -1505,6 +1502,11 @@ func atlasTestNativeVarArgs(vars []string) []string {
 }
 
 func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
+	vars, err := atlasSchemaTestScopedVars(values)
+	return atlasTestNativeVarArgs(vars), err
+}
+
+func atlasSchemaTestScopedVars(values map[string]string) ([]string, error) {
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)
@@ -1524,7 +1526,7 @@ func atlasSchemaTestScopedVarArgs(values map[string]string) ([]string, error) {
 		}
 		vars = append(vars, strings.TrimSuffix(encoded.String(), "\n"))
 	}
-	return atlasTestNativeVarArgs(vars), nil
+	return vars, nil
 }
 
 // atlasExternalSchemaConfigured reports whether the loaded atlas.hcl env's
@@ -1935,6 +1937,10 @@ func applyAtlasSchemaValidateProjectConfig(flags []atlasargs.Flag, args []string
 	}
 	if !atlasFlagValueSet(flags, args, "schema-file") && !atlasFlagValueSet(flags, args, "url") && !atlasFlagValueSet(flags, args, "root-dir") && project.SchemaSourcesValue().Present {
 		args = append(args, "--schema-file=env://src")
+	}
+	args, err = appendAtlasProjectSchemaArgs(flags, args, project.Config)
+	if err != nil {
+		return nil, nil, err
 	}
 	expanded, err := expandValidationSources(args, project, projectFlags)
 	return expanded, nil, err

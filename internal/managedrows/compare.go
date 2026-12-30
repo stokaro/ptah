@@ -119,6 +119,17 @@ type Read struct {
 	Rows []map[string]any
 }
 
+// Keep a snapshot before type conversion can change the live values.
+func (r *Read) capture(columns []string, live []map[string]any) {
+	if r == nil {
+		return
+	}
+	*r = Read{Columns: slices.Clone(columns), Performed: true, Rows: make([]map[string]any, len(live))}
+	for i, row := range live {
+		r.Rows[i] = maps.Clone(row)
+	}
+}
+
 // Compare answers what stands between a declaration and the rows the database
 // holds.
 //
@@ -156,6 +167,9 @@ func Compare(
 	// insert then, and a read would fail rather than answer.
 	references, columnTypes := declarationShape(req.Desired, declaration)
 	desired := req.Set.Rows
+	if declaration.MaxRows < 0 || (declaration.MaxRows > 0 && len(desired) > declaration.MaxRows) {
+		return nil, fmt.Errorf("declared rows of %s exceed max_rows = %d", qualified, declaration.MaxRows)
+	}
 	var live []map[string]any
 	if !req.CatalogIsComplete || liveTableCarriesTheKeys(liveTable, declaration.Keys, names) {
 		columns, narrowed, err := readBack(
@@ -170,16 +184,11 @@ func Compare(
 		if req.Intent == Plan && liveTable != nil && len(references) > 0 {
 			columns = appendReferenceColumns(columns, ProjectOntoLive(references, liveTable, names))
 		}
-		live, err = dbschema.ReadKeyedTableRows(ctx, conn, declaration.Schema, declaration.Table, columns, declaration.Keys)
+		live, err = dbschema.ReadKeyedTableRowsLimit(ctx, conn, declaration.Schema, declaration.Table, columns, declaration.Keys, declaration.MaxRows)
 		if err != nil {
 			return nil, fmt.Errorf("read declared rows of %s: %w", qualified, err)
 		}
-		if req.Read != nil {
-			*req.Read = Read{Columns: slices.Clone(columns), Performed: true, Rows: make([]map[string]any, len(live))}
-			for i, row := range live {
-				req.Read.Rows[i] = maps.Clone(row)
-			}
-		}
+		req.Read.capture(columns, live)
 	}
 
 	if req.Data.Rows != nil {
@@ -198,7 +207,7 @@ func Compare(
 		shape.resolveUniqueNames(req.Live, liveTable)
 	}
 	diff, err := datadiff.ComputeWithOptions(declaration.Schema, declaration.Table, declaration.Keys, desired, live,
-		datadiff.ComputeOptions{Dialect: conn.Info().Dialect, ColumnTypes: columnTypes, UniqueColumns: shape.unique})
+		datadiff.ComputeOptions{Mode: declaration.Mode, Dialect: conn.Info().Dialect, ColumnTypes: columnTypes, UniqueColumns: shape.unique})
 	if err != nil {
 		return nil, fmt.Errorf("compare declared rows of %s from %s: %w", qualified, strings.Join(req.Set.Sources, ", "), err)
 	}

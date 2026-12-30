@@ -847,7 +847,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 		snapshot,
 		migrationfile.DirFormatAtlas,
 		func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-			state, err := s.DevState(ctx, replayConn, opts)
+			state, err := s.DevState(ctx, replayConn, opts, baseline)
 			if err != nil {
 				return err
 			}
@@ -859,7 +859,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		append(LayoutReplayOptions(source.Layout), migrationreplay.LockTimeout(opts.DevLockTimeout), migrationreplay.AtlasEnv(s.atlasEnv))...,
+		append(source.ReplayOptions(), migrationreplay.LockTimeout(opts.DevLockTimeout), migrationreplay.AtlasEnv(s.atlasEnv))...,
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}
@@ -878,13 +878,16 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 // would report it as having created nothing there (stokaro/ptah#1276). The
 // revision table is left out, and opts.ValidateInspectedDatabase runs on the
 // session. opts.ValidateInspectedSchema does not; the caller runs it.
-func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, opts ResolveOptions) (State, error) {
+func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, opts ResolveOptions, baseline devclean.Baseline) (State, error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return State{}, err
 	}
 	read, err := opts.readSource(readscope.Authored(ctx), conn)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
+	}
+	if err := baseline.RestorePreview(read.schema); err != nil {
+		return State{}, fmt.Errorf("restore replayed objects: %w", err)
 	}
 	schema := WithoutRevisionTable(read.schema, conn.Info())
 	if opts.ValidateInspectedDatabase != nil {
@@ -1318,4 +1321,10 @@ func verifyLayoutSum(fsys fs.FS, layout atlasmigrateimport.Format) (*migratesum.
 // ([revisiontable.WithoutOn]).
 func WithoutRevisionTable(schema *catalog.Database, info catalog.ServerInfo) *catalog.Database {
 	return revisiontable.WithoutOn(schema, []string{revisiontable.Atlas}, info)
+}
+
+// ReplayOptions includes the selected version for every reader of a
+// migration directory, including schema inspect's dedicated dev session.
+func (s Source) ReplayOptions() []migrationreplay.SnapshotOption {
+	return append(LayoutReplayOptions(s.Layout), migrationreplay.ThroughVersion(s.Version))
 }

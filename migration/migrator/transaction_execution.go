@@ -52,6 +52,9 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	if markErr != nil {
 		return rollback(markErr, fmt.Sprintf("failed to begin transaction for migration %d", m.versionText(migration.Version)), bodyNotStarted)
 	}
+	if err := m.runTransactionSQL(ctx, txConn, "after_begin", m.afterBegin); err != nil {
+		return rollback(err, "transaction hook", bodyNotStarted)
+	}
 	restoreTimeouts, err := m.applyTimeoutsWithRestore(ctx, txConn, run.timeouts, timeoutScopeTransaction)
 	if err != nil {
 		return rollback(err, fmt.Sprintf("failed to apply timeouts for migration %d", m.versionText(migration.Version)), bodyNotStarted)
@@ -84,6 +87,9 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	// Read ahead of the commit: a failed commit ends the transaction, and the
 	// session then reads the same as one the server ended before a schema
 	// statement.
+	if err := m.runTransactionSQL(ctx, txConn, "before_commit", m.beforeCommit); err != nil {
+		return rollback(err, "transaction hook", bodyFinished)
+	}
 	evidence := m.rollbackEvidence(ctx, transaction, nil, sqlText, bodyFinished)
 	if err := m.commitMigrationTransaction(tx, migration.body(run.direction)); err != nil {
 		failure := migrationFailureAfterCommit(migration.Version, err, tx)

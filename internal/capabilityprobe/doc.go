@@ -10,13 +10,12 @@
 // the server did to what the preset promised (stokaro/ptah#1339, Tier 2 of
 // stokaro/ptah#916).
 //
-// # Three outcomes, never two
+// # Probe outcomes
 //
-// Every row is [Agrees], [Disagrees] or [Undecidable]. A disagreement is a
-// failure, not a warning. Undecidable is a first-class answer with a mandatory
-// reason and it is NOT a synonym for agreement: a harness that folds the two
-// together reports a green matrix for capabilities nobody measured, which is
-// worse than no harness at all because it manufactures evidence. [Report.Err]
+// [Agrees] records a match. [Disagrees] fails the run. [Conservative]
+// records a declared case where the server accepts more than the preset
+// promises. [Undecidable] needs a reason and contributes no evidence
+// of agreement. [Report.Err]
 // therefore also fails a run that decided nothing — a probe that skipped every
 // row must not read as a probe that passed every row.
 //
@@ -72,6 +71,7 @@
 //
 // # Scope
 //
-// Adding a release line is a data change in cells.go and nothing else. Wiring
-// this into CI is stokaro/ptah#1341 and is deliberately not done here.
+// The capability matrix workflows read cells.go. For a new release line,
+// check its capabilityline identifier, image and integration coverage.
+// Run scripts/check-docsync.sh --write to update the support matrix.
 package capabilityprobe

@@ -76,6 +76,9 @@ type Comparison struct {
 	// "sys-catalog" (CHECK and computed column expressions, through SQL
 	// Server's), or empty for none.
 	ExpressionProbes string `json:"expression_probes,omitempty"`
+	// BatchExpressionProbes permits reusing temporary relation names after
+	// rolling back to a savepoint within one probe transaction.
+	BatchExpressionProbes bool `json:"batch_expression_probes,omitempty"`
 	// ProbeViewsInSchema reports that an expression probe creates its view
 	// in a schema rather than as a temporary view.
 	ProbeViewsInSchema bool `json:"probe_views_in_schema,omitempty"`
@@ -427,6 +430,9 @@ type Comparison struct {
 	// changed. Such a comparison requires the declaration to state its
 	// databases.
 	ServerDatabases bool `json:"server_databases,omitempty"`
+	// KeepUndeclaredDatabases confines server reconciliation to declared
+	// databases. The server can hold permanent databases beside them.
+	KeepUndeclaredDatabases bool `json:"keep_undeclared_databases,omitempty"`
 	// QualifiedSequenceReads reports that the catalog stores a column default
 	// that reads a sequence qualified by the sequence's schema,
 	// nextval(`app`.`s`), whichever way the declaration spelled it. A

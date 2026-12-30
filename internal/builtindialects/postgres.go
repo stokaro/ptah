@@ -7,6 +7,7 @@ import "ptah.run/core/platform/descriptor"
 // scheme libpq accepts.
 func postgres() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true, MaterializedWithNoData: true},
 		Name:          "postgres",
 		Aliases:       []string{"pgx", "postgresql"},
 		Family:        "postgres",
@@ -239,6 +240,7 @@ func postgres() descriptor.Dialect {
 			IdentitySequenceOptions:        true,
 			SerialOwnsSequence:             true,
 			ExpressionProbes:               "pg-catalog",
+			BatchExpressionProbes:          true,
 			RolePasswords:                  true,
 			DefaultGeneratedKind:           "STORED",
 			RoutineTypeAliases:             "pg-aliases",
@@ -404,17 +406,6 @@ func postgres() descriptor.Dialect {
 	}
 }
 
-// postgresAtlasColumnTypes are the column type names the pinned Atlas
-// community binary v1.3.0 models as a bare HCL type for PostgreSQL, measured
-// by feeding each name to it bare, as `type = <name>`, against a PostgreSQL
-// 17 dev database. Names refused there are absent: hstore, citext, ltree and
-// geometry are extension types the dev database does not carry, and they are
-// refused when wrapped as well. The multi-word spellings PostgreSQL's catalog
-// reports, such as `character varying` and `timestamp with time zone`, are
-// absent because two identifiers separated by a space are not one HCL
-// expression; they reach the binary through sql(). internal/atlashclrender
-// says why a list that is too short is safe and one that is too long is not,
-// and the Atlas CE oracle job re-measures every entry.
 // postgresDevRealm is how a PostgreSQL dev database is identified, scratched
 // and cleaned: by its database name, inside the cluster pg_control_system
 // identifies, with a scratch database of its own.
@@ -426,6 +417,17 @@ var postgresDevRealm = descriptor.DevRealm{
 	DropSchema:      "DROP SCHEMA IF EXISTS %s CASCADE",
 }
 
+// postgresAtlasColumnTypes are the column type names the pinned Atlas
+// community binary v1.3.0 models as a bare HCL type for PostgreSQL, measured
+// by feeding each name to it bare, as `type = <name>`, against a PostgreSQL
+// 17 dev database. Names refused there are absent: hstore, citext, ltree and
+// geometry are extension types the dev database does not carry, and they are
+// refused when wrapped as well. The multi-word spellings PostgreSQL's catalog
+// reports, such as `character varying` and `timestamp with time zone`, are
+// absent because two identifiers separated by a space are not one HCL
+// expression; they reach the binary through sql(). internal/atlashclrender
+// says why a list that is too short is safe and one that is too long is not,
+// and the Atlas CE oracle job re-measures every entry.
 func postgresAtlasColumnTypes() []string {
 	return []string{
 		"bigint", "bigserial", "bit", "bool", "boolean", "box", "bytea", "char", "character", "cidr",

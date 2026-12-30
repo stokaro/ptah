@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/envbool/envbooltest"
+	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/sourceformats"
 )
@@ -31,7 +32,7 @@ func TestCompare_UsesDatabaseURLDialectForExternalSQL(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `parse schema command "go" output: line \d+, column \d+: unsupported CREATE OR ALTER outside SQL Server dialect`)
 
 	_, err = schemaops.Compare(t.Context(), schemaops.CompareOptions{Runtime: selectedRuntime(c),
-		Commands:       []schemasource.Command{command},
+		Source:         schemaload.Options{Commands: []schemasource.Command{command}},
 		DatabaseURL:    sqlServerDatabaseURL,
 		ConnectTimeout: time.Nanosecond,
 	})
@@ -43,7 +44,7 @@ func TestCompare_ValidatesVirtualDropToggleBeforeExternalSchema(t *testing.T) {
 	envbooltest.Set(sqlitevirtual.AllowDropEnvVar, "maybe")(t)
 
 	_, err := schemaops.Compare(t.Context(), schemaops.CompareOptions{Runtime: selectedRuntime(c),
-		Commands:    []schemasource.Command{{Args: []string{"/path/that/does/not/exist"}}},
+		Source:      schemaload.Options{Commands: []schemasource.Command{{Args: []string{"/path/that/does/not/exist"}}}},
 		DatabaseURL: "sqlite://test.db",
 	})
 

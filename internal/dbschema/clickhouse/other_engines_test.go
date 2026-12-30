@@ -92,7 +92,7 @@ func TestReaderReadSchema_RecordsATableItDoesNotRead(t *testing.T) {
 		{
 			name: "a dictionary",
 			row:  []driver.Value{"x", "", "", "", "", "", "", "CREATE DICTIONARY analytics.x (`id` UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT())"},
-			want: "it is a dictionary, which Ptah does not model",
+			want: "the source or clauses are outside the supported dictionary grammar",
 		},
 		{name: "a table over a dictionary", row: engineRow("x", "Dictionary(`analytics.d`)"), want: "Ptah does not read a table of the engine Dictionary"},
 		{name: "an alias", row: engineRow("x", "Alias('l')"), want: "Ptah does not read a table of the engine Alias"},

@@ -190,12 +190,8 @@ func LoadPolicy(runtime lintext.Runtime, fsys fs.FS, databaseDialect string) (Po
 	// value that names no server, which `migrations lint` refuses and this
 	// would otherwise accept and ignore.
 	//
-	// Only where the linter has rules for that engine, though. Oracle is the
-	// one it does not, and the gate still runs there: the DS family is
-	// dialect-independent and protects an Oracle apply the same way it
-	// protects every other. A policy that also declared a version on such a
-	// connection is refused rather than ignored, because that declaration
-	// cannot be honored.
+	// A version needs a known release ladder. An engine without a ladder
+	// still gets the dialect-independent checks if no version is set.
 	target, err := policyTarget(databaseDialect, cfg.ServerVersion)
 	if err != nil {
 		return Policy{}, err

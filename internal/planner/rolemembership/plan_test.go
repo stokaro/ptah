@@ -73,6 +73,43 @@ func splitStatements(sql string) []string {
 	})
 }
 
+func TestDatabaseRoleMembership(t *testing.T) {
+	for _, tc := range []struct{ dialect, add, drop string }{
+		{platform.SQLServer, "ALTER ROLE [readers] ADD MEMBER [app];", "ALTER ROLE [readers] DROP MEMBER [app];"},
+		{platform.Oracle, "GRANT readers TO app;", "REVOKE readers FROM app;"},
+	} {
+		t.Run(tc.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			caps := capability.ForDialect(tc.dialect)
+			added, err := planMemberships(t, tc.dialect, caps, plainRoles(), nil)
+			c.Assert(err, qt.IsNil)
+			c.Assert(added, qt.DeepEquals, []string{tc.add})
+			same, err := planMemberships(t, tc.dialect, caps, plainRoles(), edge(false, nil, nil))
+			c.Assert(err, qt.IsNil)
+			c.Assert(same, qt.HasLen, 0)
+			roles := plainRoles()
+			roles[1].MemberOf = nil
+			roles[1].MemberOfStated = true
+			removed, err := planMemberships(t, tc.dialect, caps, roles, edge(false, nil, nil))
+			c.Assert(err, qt.IsNil)
+			c.Assert(removed, qt.DeepEquals, []string{tc.drop})
+		})
+	}
+}
+
+func TestOracleRoleMembershipAdmin(t *testing.T) {
+	c := qt.New(t)
+	got, err := planMemberships(t, platform.Oracle, capability.ForDialect(platform.Oracle), rolesWith(schemamodel.RoleMembershipOptions{Admin: new(true)}), edge(false, nil, nil))
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{"GRANT readers TO app WITH ADMIN OPTION;"})
+}
+
+func TestSQLServerRoleMembershipAdminRefused(t *testing.T) {
+	c := qt.New(t)
+	_, err := planMemberships(t, platform.SQLServer, capability.ForDialect(platform.SQLServer), rolesWith(schemamodel.RoleMembershipOptions{Admin: new(true)}), nil)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+}
+
 func plainRoles() []schemamodel.Role {
 	return []schemamodel.Role{
 		{Name: "readers", Inherit: true},

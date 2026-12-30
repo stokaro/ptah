@@ -11,11 +11,11 @@ import (
 	"ptah.run/internal/projectedvolume"
 )
 
-// Discover walks fsys and returns the files matching the requested migration
-// directory format, ordered ascending by Version and deterministically ordered
-// within a version, so two runs over the same filesystem return the same
-// order. An empty format behaves as [DirFormatAuto]. In auto mode Ptah files
-// win when present.
+// Discover lists files in execution order. Ptah files sort by increasing
+// version, with a deterministic order within a version. Atlas files sort
+// by file name, so 10_b.sql precedes 9_a.sql. See [File.OrderKey] for the
+// position. An Atlas version that is not numeric gives [File.Version] zero.
+// The empty format selects [DirFormatAuto], which prefers Ptah files.
 //
 // A directory is read whole. A SQL file at its top level that the selection
 // leaves out, such as notes.sql beside a Ptah history or v2_b.sql beside

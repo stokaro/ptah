@@ -267,9 +267,9 @@ func ownerAttributeNames(shape hclext.Shape, withSchema bool) map[string]bool {
 
 // claimOwnerTableBlock records a block inside table, which the walk appends
 // to the document's tables at position once its blocks are read, for the
-// owner that reads it. The block takes no labels.
+// owner that reads it. A name attribute also accepts a single label.
 func (p *parser) claimOwnerTableBlock(table *schemamodel.Table, position int, block *hclsyntax.Block, shape hclext.Shape) error {
-	if len(block.Labels) != 0 {
+	if len(block.Labels) != 0 && (len(block.Labels) != 1 || !slices.ContainsFunc(shape.Block.Attributes, func(a hclext.Attribute) bool { return a.Name == "name" && a.Kind == hclext.String })) {
 		return p.blockError(block, "%s block does not accept labels", block.Type)
 	}
 	children, err := p.ownerChildren(block, shape, table.Name)
@@ -282,6 +282,12 @@ func (p *parser) claimOwnerTableBlock(table *schemamodel.Table, position int, bl
 	values, references, err := p.ownerValues(block, shape, "")
 	if err != nil {
 		return err
+	}
+	if len(block.Labels) == 1 {
+		if _, ok := values["name"]; ok {
+			return p.blockError(block, "%s cannot combine a label and name", block.Type)
+		}
+		values["name"] = hclext.Value{Kind: hclext.String, Text: block.Labels[0]}
 	}
 	p.ownerClaims = append(p.ownerClaims, ownerClaim{block: block, index: -1, table: position, references: references,
 		match: hclext.Match{Shape: shape, Claim: hclext.Claim{Block: block.Type, Attributes: values, Children: children, At: blockAt(block), Range: blockRange(block),
@@ -460,8 +466,7 @@ func (p *parser) ownerValue(block *hclsyntax.Block, label string, attribute hcle
 		text, err := p.stringAttr(block, attribute.Name, label)
 		return hclext.Value{Kind: attribute.Kind, Text: text}, err == nil, err
 	case hclext.TextList:
-		values, err := p.ownerTextList(block, attr)
-		return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
+		return p.ownerListValue(block, attr, attribute)
 	case hclext.Bool:
 		value, err := p.optionalBoolPtr(block, attribute.Name, label)
 		if err != nil || value == nil {
@@ -525,6 +530,9 @@ func (p *parser) referenceList(block *hclsyntax.Block, attr *hclsyntax.Attribute
 // does. The refusal suggests the reference written unquoted only where that
 // is a reference this package reads.
 func (p *parser) refuseSpelledReference(block *hclsyntax.Block, attr *hclsyntax.Attribute, expr hclsyntax.Expression, written, refers string) error {
+	if refers == "role" && p.matchesReference("user", refers) && (strings.HasPrefix(written, "user.") || strings.HasPrefix(written, "user[")) {
+		refers = "user"
+	}
 	prefix := refers + "."
 	name, spelled := strings.CutPrefix(written, prefix)
 	if !spelled {
@@ -557,7 +565,7 @@ func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hcl
 	if len(traversal) == 1 {
 		return hclext.Reference{Kind: refers, Name: traversal.RootName()}, "", true
 	}
-	if traversal.RootName() != refers || len(traversal) > 3 {
+	if !p.matchesReference(traversal.RootName(), refers) || len(traversal) > 3 {
 		return hclext.Reference{}, "", false
 	}
 	parts := make([]string, 0, len(traversal)-1)
@@ -567,6 +575,9 @@ func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hcl
 			return hclext.Reference{}, "", false
 		}
 		parts = append(parts, part)
+	}
+	if traversal.RootName() == "user" && refers == "role" && (len(parts) != 1 || !p.userLabels[parts[0]]) {
+		return hclext.Reference{}, "", false
 	}
 	if len(parts) == 1 {
 		return hclext.Reference{Kind: refers, Name: parts[0]}, "", true
@@ -669,6 +680,15 @@ func (p *parser) addOwnerDeclarations(declarations []hclext.Declaration) error {
 		}
 		if err := p.addOwnerFacets(claim, declaration.Facets); err != nil {
 			return err
+		}
+		if definition, ok := declaration.TableSetting.(schemaext.TableDefinition); ok && definition.DefinesTable() {
+			label := claim.match.Claim
+			facets, err := schemaext.NewFacets(declaration.TableSetting)
+			if err != nil {
+				return err
+			}
+			p.db.Tables = append(p.db.Tables, schemamodel.Table{Schema: label.Schema, Name: label.Name, StructName: schemamodel.QualifyTableName(label.Schema, label.Name), Facets: facets})
+			continue
 		}
 		if declaration.TableSetting != nil {
 			p.tableSettings = append(p.tableSettings, TableSetting{Schema: claim.match.Claim.Schema, Table: claim.match.Claim.Name,
@@ -938,4 +958,28 @@ func (p *parser) optionalNumber(block *hclsyntax.Block, name, label string) (str
 		return "", false, p.attributeError(attr, "%s attribute %q must be a number", label, name)
 	}
 	return value.AsBigFloat().Text('f', -1), true, nil
+}
+
+func (p *parser) ownerListValue(block *hclsyntax.Block, attr *hclsyntax.Attribute, attribute hclext.Attribute) (hclext.Value, bool, error) {
+	if attribute.Name == "options" && (block.Type == "foreign_table" || block.Type == "server" || block.Type == "user_mapping") {
+		value, diags := attr.Expr.Value(p.ctx)
+		if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && (value.Type().IsObjectType() || value.Type().IsMapType()) {
+			return p.foreignOptionEntries(attr, value)
+		}
+	}
+	values, err := p.ownerTextList(block, attr)
+	return hclext.Value{Kind: attribute.Kind, Texts: values}, err == nil, err
+}
+
+func (p *parser) foreignOptionEntries(attr *hclsyntax.Attribute, value cty.Value) (hclext.Value, bool, error) {
+	var entries []string
+	it := value.ElementIterator()
+	for it.Next() {
+		k, v := it.Element()
+		if !v.IsKnown() || v.IsNull() || v.Type() != cty.String || strings.Contains(k.AsString(), "=") {
+			return hclext.Value{}, false, p.attributeError(attr, "foreign data options require string values and keys without '='")
+		}
+		entries = append(entries, k.AsString()+"="+v.AsString())
+	}
+	return hclext.Value{Kind: hclext.TextList, Texts: entries}, true, nil
 }

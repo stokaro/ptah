@@ -35,6 +35,9 @@ type Service struct {
 // read, the revision reads and the cleanup listing each read through it, and
 // none of them has to remember the hint ([clickhousereadfailure.Connector]).
 func (Service) Open(ctx context.Context, request connector.Request) (*connector.Pool, error) {
+	if parsed, err := url.Parse(request.URL); err == nil && parsed.Query().Get("mode") == "cluster" {
+		return nil, fmt.Errorf("clickhouse: mode=cluster requires a cluster name. Remove the URL mode and set diff \"clickhouse\" { cluster { name = \"{cluster}\" } } in atlas.hcl")
+	}
 	dsn := convertClickHouseURL(request.URL)
 	registered, err := connector.OpenDB(request.Dialect.Driver, dsn)
 	if err != nil {
@@ -101,6 +104,18 @@ func (Service) Describe(
 		return info, fmt.Errorf("failed to get ClickHouse version: %w", annotated)
 	}
 	info.Version = version
+	if request.URL != "" {
+		parsed, err := url.Parse(request.URL)
+		if err != nil {
+			return info, fmt.Errorf("invalid ClickHouse URL")
+		}
+		if (parsed.Path == "" || parsed.Path == "/") && parsed.Query().Get("database") == "" {
+			info.Schema = ""
+			info.WholeServer = true
+			info.IdentifierSemantics.DefaultSchema = ""
+			return info, nil
+		}
+	}
 
 	// Asked of the server rather than read off the URL path: clickhouse-go
 	// lets the database query parameter override the path, and the database
@@ -122,7 +137,11 @@ func (Service) Describe(
 // a live ClickHouse would describe no RBAC at all and every declared role
 // would be planned again on every run (stokaro/ptah#1025).
 func (Service) NewReader(_ *connector.Pool, info catalog.ServerInfo, runner sqlrunner.Runner) catalog.SchemaReader {
-	return clickhouse.NewClickHouseReaderWithCapabilities(runner, info.Schema, info.Version, info.Capabilities)
+	reader := clickhouse.NewClickHouseReaderWithCapabilities(runner, info.Schema, info.Version, info.Capabilities)
+	if info.WholeServer {
+		reader.ReadServer()
+	}
+	return reader
 }
 
 // NewWriter returns the ClickHouse writer. The capabilities travel with it for

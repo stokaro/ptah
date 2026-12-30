@@ -100,6 +100,9 @@ func ResolveCheckExpressions(
 	if !supported {
 		return nil, nil
 	}
+	if batchPostgres(conn.Info().Dialect, len(probes)) {
+		return resolvePostgresChecks(ctx, conn, probes)
+	}
 	return resolveProbes(ctx, conn, conn.Info().Dialect, "resolve check expressions", probes,
 		func(probe CheckExpressionProbe) (string, string) { return probe.Key, probe.Object },
 		one)

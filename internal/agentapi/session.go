@@ -283,8 +283,7 @@ func (s *Session) authorizeRead(
 
 // ValidateSchema authorizes schema.validate and runs the operation.
 //
-// The operation itself is the package-level [ValidateSchema]: this is the same
-// contract with the policy in front of it, not a second implementation.
+// After authorization this calls the package-level [validateSchema] helper.
 func (s *Session) ValidateSchema(
 	ctx context.Context,
 	req ValidateSchemaRequest,
@@ -356,12 +355,10 @@ func (s *Session) SearchDocs(
 
 // ReadDatabase authorizes database.inspect and runs the operation.
 //
-// The database is [agentpolicy.ClassUnclassified] whatever the URL looks like.
-// A class read out of the text would let the caller choose its own verdict by
-// spelling the host a particular way, and the caller here is a model whose
-// arguments an untrusted repository can influence. Classifying a database is
-// something an operator does to a configuration, not something a URL says about
-// itself.
+// The operator sets the target's class with --database-class. The URL
+// cannot supply a class. A model influenced by an untrusted repository
+// could otherwise change the authorization decision by spelling the host
+// differently.
 func (s *Session) ReadDatabase(
 	ctx context.Context,
 	req ReadDatabaseRequest,

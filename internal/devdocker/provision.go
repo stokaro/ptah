@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"ptah.run/internal/chreplayprofile"
+	"ptah.run/internal/devreference"
 	"ptah.run/internal/replaytrust"
 )
 
@@ -80,6 +81,12 @@ var ErrPortNotRead = errors.New("read published port")
 // ContainerGone is what [Runner.Stopped] answers for a container the runtime
 // does not have, such as one that was removed.
 const ContainerGone = "the container is gone"
+
+// ConfiguredRunner can pass entrypoint arguments and volume mounts at start.
+// A runtime without this capability must refuse a request for either.
+type ConfiguredRunner interface {
+	StartConfigured(ctx context.Context, name, image, containerPort string, env, command, volumes []string) (string, error)
+}
 
 // Runner is the container runtime this package drives.
 //
@@ -394,7 +401,7 @@ func Provision(ctx context.Context, rawURL string, opts Options) (*Instance, err
 	if err != nil {
 		return nil, err
 	}
-	hostPort, err := runner.Start(ctx, name, spec.Image, spec.Port(), spec.Env(password))
+	hostPort, err := spec.start(ctx, runner, name, password)
 	if err != nil {
 		// Asked before the removal, which takes the container's log with it.
 		err = explainStartFailure(ctx, runner, name, spec.Image, err)
@@ -433,17 +440,44 @@ func Provision(ctx context.Context, rawURL string, opts Options) (*Instance, err
 			return nil, fmt.Errorf("create database %q in dev database %s: %w", spec.Database, spec.Image, err)
 		}
 	}
-	if baseline := spec.declaration.Baseline; baseline != "" {
-		if err := opts.runBaseline()(ctx, spec.BaselineURL(hostPort, password), spec.Dialect, baseline); err != nil {
-			releaseInstance(instance, opts)
-			return nil, fmt.Errorf("run the baseline on dev database %s: %w", spec.Image, err)
-		}
+	if err := spec.initialize(ctx, opts, hostPort, password); err != nil {
+		releaseInstance(instance, opts)
+		return nil, err
 	}
 	recordProvisioned(instance.url)
 	if spec.fromBlock {
 		recordStartingPoint(instance.url)
 	}
 	return instance, nil
+}
+
+func (s Spec) initialize(ctx context.Context, opts Options, hostPort, password string) error {
+	for i, script := range s.declaration.Init {
+		if err := opts.runBaseline()(ctx, s.BaselineURL(hostPort, password), s.Dialect, script); err != nil {
+			return fmt.Errorf("run initialization script %d on dev database %s: %w", i+1, s.Image, err)
+		}
+	}
+	if baseline := s.declaration.Baseline; baseline != "" {
+		if err := opts.runBaseline()(ctx, s.BaselineURL(hostPort, password), s.Dialect, baseline); err != nil {
+			return fmt.Errorf("run the baseline on dev database %s: %w", s.Image, err)
+		}
+	}
+	return nil
+}
+
+func (s Spec) start(ctx context.Context, runner Runner, name, password string) (string, error) {
+	command := s.declaration.Command
+	if len(command) == 0 {
+		command = s.engine.Command
+	}
+	if len(command) == 0 && len(s.declaration.Volumes) == 0 {
+		return runner.Start(ctx, name, s.Image, s.Port(), s.Env(password))
+	}
+	configured, ok := runner.(ConfiguredRunner)
+	if !ok {
+		return "", errors.New("container runtime cannot configure commands or volumes")
+	}
+	return configured.StartConfigured(ctx, name, s.Image, s.Port(), s.Env(password), slices.Clone(command), slices.Clone(s.declaration.Volumes))
 }
 
 // explainStartFailure returns the error a failed [Runner.Start] of the
@@ -579,6 +613,10 @@ func Resolve(ctx context.Context, rawURL string, opts Options) (string, func(), 
 
 // resolve is [Resolve] without the trust record.
 func resolve(ctx context.Context, rawURL string, opts Options) (string, func(), error) {
+	if devreference.IsReference(rawURL) {
+		_, _, err := devreference.Lookup(rawURL)
+		return rawURL, func() {}, err
+	}
 	if owner, _ := externalFor(ctx, rawURL); owner != nil {
 		return resolveExternal(ctx, owner, rawURL)
 	}
@@ -775,12 +813,21 @@ func (DockerCLI) Available(ctx context.Context) error {
 // failed here, and the run spent its full two-minute readiness budget before
 // reporting `connection refused`.
 func (d DockerCLI) Start(ctx context.Context, name, image, containerPort string, env []string) (string, error) {
+	return d.StartConfigured(ctx, name, image, containerPort, env, nil, nil)
+}
+
+// StartConfigured passes mounts as Docker options and command arguments after
+// the image. No argument is evaluated by the host shell.
+func (d DockerCLI) StartConfigured(ctx context.Context, name, image, containerPort string, env, command, volumes []string) (string, error) {
 	endpoint, err := d.endpoint(ctx)
 	if err != nil {
 		return "", err
 	}
+	if len(volumes) > 0 && endpoint.remote {
+		return "", errors.New("project file volumes require a local container runtime")
+	}
 	args := []string{
-		// No --rm: a container that exits during init keeps its log until
+		// No --rm:  a container that exits during init keeps its log until
 		// Ptah removes it, so the readiness failure can quote why. Every exit
 		// path removes the container already; see [releaseInstance].
 		"run", "--detach",
@@ -795,7 +842,12 @@ func (d DockerCLI) Start(ctx context.Context, name, image, containerPort string,
 	if err != nil {
 		return "", err
 	}
-	args = append(append(args, environment.args...), image)
+	for _, volume := range volumes {
+		args = append(args, "--volume", volume)
+	}
+	args = append(args, environment.args...)
+	args = append(args, image)
+	args = append(args, command...)
 	// #nosec G204 -- docker is invoked with an argument list, never a shell.
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Env = append(os.Environ(), environment.process...)

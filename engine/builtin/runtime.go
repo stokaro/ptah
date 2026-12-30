@@ -27,6 +27,7 @@ import (
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/engine"
 	"ptah.run/internal/builtindialects"
+	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/mssqlkey"
@@ -40,6 +41,7 @@ import (
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/oracleroutine"
 	"ptah.run/internal/pgdefaultprivilegeprovider"
+	"ptah.run/internal/pgobjectsprovider"
 	"ptah.run/internal/pgpublicationprovider"
 	"ptah.run/internal/postgrescomparison"
 	"ptah.run/internal/renderdiag"
@@ -147,7 +149,7 @@ func bundledProviders() ([]engine.Provider, error) {
 	providers = append(providers,
 		pgdefaultprivilegeprovider.Provider(), timescaleProvider(), postgresRoutineProvider(), postgresRoleProvider(), postgresTableProvider(),
 		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
-		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(),
+		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(), pgobjectsprovider.Provider(),
 	)
 	return providers, nil
 }
@@ -238,6 +240,15 @@ func (renderingService) Render(ctx context.Context, request renderer.Request) (r
 			}}}, nil
 		}
 		return renderer.Result{}, err
+	}
+	if target, ok := platform.Lookup(request.Target); ok && target.Atlas.HCL.MergeTreeStorage && chpolicy.From(ctx).Cluster != "" {
+		for i, fragment := range result.Fragments {
+			sql, err := chpolicy.Distribute(ctx, fragment.SQL)
+			if err != nil {
+				return renderer.Result{}, err
+			}
+			result.Fragments[i].SQL = sql
+		}
 	}
 	result.Omissions = publicOmissions(request.Target, sink)
 	return result, nil

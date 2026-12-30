@@ -72,7 +72,7 @@ func sqlServerPriceHistory(c *qt.C) string {
 
 // TestSQLServerVerifiesBesideASystemVersionedTableE2E adopts a database that holds
 // a system-versioned table, and rolls one back to a version that holds it too.
-// Neither writes the table, so each goes on and names what it did not compare.
+// Both compare the full period and leave the history table attached.
 func TestSQLServerVerifiesBesideASystemVersionedTableE2E(t *testing.T) {
 	c := qt.New(t)
 	migrations := sqlServerPriceHistory(c)
@@ -84,9 +84,10 @@ func TestSQLServerVerifiesBesideASystemVersionedTableE2E(t *testing.T) {
 	rolledBack := runPtahIn(c, "migrations", "down", "--plan", "--db-url", database, "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--target", "1", "--confirm")
 
 	c.Assert(baselined.ExitCode, qt.Equals, 0, historyComment(baselined))
-	c.Assert(baselined.Stderr, qt.Contains, `system versioning "price" in the database`)
+	c.Assert(baselined.Stderr, qt.Not(qt.Contains), `system versioning "price" in the database`)
 	c.Assert(rolledBack.ExitCode, qt.Equals, 0, historyComment(rolledBack))
-	c.Assert(rolledBack.Stderr, qt.Contains, `system versioning "dbo.price"`)
+	c.Assert(rolledBack.Stderr, qt.Not(qt.Contains), `system versioning "dbo.price"`)
+	c.Assert(sqlServerColumnTexts(c, database, "SELECT OBJECT_NAME(history_table_id) FROM sys.tables WHERE object_id = OBJECT_ID(N'dbo.price') AND temporal_type=2"), qt.DeepEquals, []string{"price_history"})
 	c.Assert(sqlServerColumnTexts(c, database, sqlServerTablesBesidePtahs), qt.DeepEquals, []string{"price", "price_history"})
 }
 
@@ -120,38 +121,56 @@ func TestSQLServerRefusesADerivedRollbackOfASystemVersionedTableE2E(t *testing.T
 	rolledBack := runPtahIn(c, "migrations", "down", "--plan", "--db-url", database, "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--target", "0", "--confirm")
 
 	c.Assert(rolledBack.ExitCode, qt.Equals, 2, historyComment(rolledBack))
-	c.Assert(rolledBack.Stderr, qt.Contains, `add "dbo.price" and "dbo.price_history" to exclude in the project file`)
+	c.Assert(rolledBack.Stderr, qt.Contains, `cannot drop system-versioned table dbo.price and its history implicitly`)
 	c.Assert(sqlServerColumnTexts(c, database, sqlServerTablesBesidePtahs), qt.DeepEquals, []string{"price", "price_history", "w"})
 }
 
-// TestSQLServerDescribesBesideASystemVersionedTableE2E runs the commands that
-// write SQL or Go from the read. Each refuses the table and names --exclude, and
-// the same command with the selectors it names describes the rest.
+// TestSQLServerDescribesBesideASystemVersionedTableE2E checks the period
+// and its history table in SQL. Go annotations cannot express the period.
+// A checkpoint would need to undo it. Excluding the pair leaves dbo.w.
 func TestSQLServerDescribesBesideASystemVersionedTableE2E(t *testing.T) {
 	c := qt.New(t)
-	// Go annotations cannot state a clustered key, so the table has none.
 	database := sqlServerTableOf(c, sqlServerPriceTable, "CREATE TABLE dbo.w (id int)")
 	migrations := sqlServerPriceHistory(c)
-	const wayOut = "--exclude 'dbo.price' --exclude 'dbo.price_history'"
 
-	for _, args := range [][]string{
-		{"db", "read", "--db-url", database},
-		{"introspect", "--db-url", database, "--out", "models"},
-		{"migrations", "checkpoint", "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--dry-run"},
+	read := []string{"db", "read", "--db-url", database}
+	sql := runPtahIn(c, read...)
+	c.Assert(sql.ExitCode, qt.Equals, 0, historyComment(sql))
+	c.Assert(sql.Stdout, qt.Contains, "[vf] DATETIME2 GENERATED ALWAYS AS ROW START NOT NULL")
+	c.Assert(sql.Stdout, qt.Contains, "[vt] DATETIME2 GENERATED ALWAYS AS ROW END NOT NULL")
+	c.Assert(sql.Stdout, qt.Contains, "PERIOD FOR SYSTEM_TIME ([vf], [vt])")
+	c.Assert(sql.Stdout, qt.Contains, "WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = [dbo].[price_history]))")
+	c.Assert(sql.Stdout, qt.Not(qt.Contains), "CREATE TABLE [price_history]")
+	c.Assert(sql.Stdout, qt.Contains, "CREATE TABLE [w]")
+	rest := runPtahIn(c, append(read, "--exclude", "dbo.price", "--exclude", "dbo.price_history")...)
+	c.Assert(rest.ExitCode, qt.Equals, 0, historyComment(rest))
+	c.Assert(rest.Stdout, qt.Contains, "CREATE TABLE [w]")
+	c.Assert(rest.Stdout, qt.Not(qt.Contains), "price")
+
+	for _, row := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"introspect", "--db-url", database, "--out", "models"}, want: "Go annotations cannot represent PERIOD FOR SYSTEM_TIME on table"},
+		{args: []string{"migrations", "checkpoint", "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--dry-run"}, want: "cannot drop system-versioned table"},
 	} {
-		refused := runPtahIn(c, args...)
-		c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
-		c.Assert(refused.Stderr, qt.Contains, wayOut)
+		t.Run(row.args[0], func(t *testing.T) {
+			c := qt.New(t)
+			args := row.args
+			refused := runPtahIn(c, args...)
+			c.Assert(refused.ExitCode, qt.Equals, 2, historyComment(refused))
+			c.Assert(refused.Stderr, qt.Contains, row.want)
 
-		described := runPtahIn(c, append(args, "--exclude", "dbo.price", "--exclude", "dbo.price_history")...)
-		c.Assert(described.ExitCode, qt.Equals, 0, historyComment(described))
-		c.Assert(described.Stdout, qt.Not(qt.Contains), "price")
+			described := runPtahIn(c, append(args, "--exclude", "dbo.price", "--exclude", "dbo.price_history")...)
+			c.Assert(described.ExitCode, qt.Equals, 0, historyComment(described))
+			c.Assert(described.Stdout, qt.Not(qt.Contains), "price")
+		})
 	}
 }
 
 // TestSQLServerNamesNoFlagACommandLacksE2E runs the commands that have no
-// --exclude. Compat's `migrate diff` reads the list of its env, and the selectors
-// it names work there. Compat's `migrate checkpoint` has no way out and names none.
+// --exclude. The migrate diff command can exclude a pair in its project.
+// A checkpoint has no exclusion flag and must refuse an unsafe rollback.
 func TestSQLServerNamesNoFlagACommandLacksE2E(t *testing.T) {
 	c := qt.New(t)
 	atlas := sqlServerMigrationFiles(c, map[string]string{"20260101000000_price.sql": sqlServerPriceTable + ";\n"})
@@ -168,31 +187,45 @@ func TestSQLServerNamesNoFlagACommandLacksE2E(t *testing.T) {
 	checkpoint := clirun.Run(c, clirun.Compat, clirun.Options{}, "migrate", "checkpoint", "--dir", dir, "--dev-url", sqlServerTableOf(c))
 
 	c.Assert(refused.ExitCode, qt.Equals, 1, historyComment(refused))
-	c.Assert(refused.Stderr, qt.Contains, `add "dbo.price" and "dbo.price_history" to exclude in the env of atlas.hcl`)
+	c.Assert(refused.Stderr, qt.Contains, `cannot drop system-versioned table dbo.price and its history implicitly`)
+	c.Assert(refused.Stderr, qt.Not(qt.Contains), "--exclude")
 	c.Assert(written.ExitCode, qt.Equals, 0, historyComment(written))
 	c.Assert(checkpoint.ExitCode, qt.Equals, 1, historyComment(checkpoint))
-	c.Assert(checkpoint.Stderr, qt.Contains, `table "dbo.price" is system-versioned`)
+	c.Assert(checkpoint.Stderr, qt.Contains, `cannot drop system-versioned table`)
 	c.Assert(checkpoint.Stderr, qt.Not(qt.Contains), "exclude")
 }
 
-// sqlServerIndexedTable has a column for each kind of index a read only names.
+// sqlServerIndexedTable has columns for columnstore, XML and spatial indexes.
 const sqlServerIndexedTable = "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, a int, b nvarchar(10), x xml, g geometry)"
 
-// TestSQLServerCheckpointNamesWhatItLeavesOutE2E makes a checkpoint of migrations
-// that create objects no declaration states. A database built from it would lack a
-// columnstore index or a sequence past 64 bits, so the command refuses. An XML
-// index and a view whose names cannot be written are named in a warning.
+// TestSQLServerCheckpointWritesSpecialIndexesE2E checks the concrete index
+// kind in the checkpoint and the matching drop in its rollback.
+func TestSQLServerCheckpointWritesSpecialIndexesE2E(t *testing.T) {
+	for _, row := range []struct{ name, sql, want, drop string }{
+		{name: "columnstore", sql: "CREATE NONCLUSTERED COLUMNSTORE INDEX ix_cs ON dbo.t (id, a)", want: "CREATE NONCLUSTERED COLUMNSTORE INDEX [ix_cs] ON [t] ([id], [a])", drop: "DROP INDEX [ix_cs] ON [t]"},
+		{name: "XML index", sql: "CREATE PRIMARY XML INDEX ix_x ON dbo.t (x)", want: "CREATE PRIMARY XML INDEX [ix_x] ON [t] ([x])", drop: "DROP INDEX [ix_x] ON [t]"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			migrations := sqlServerMigrationFiles(c, map[string]string{"0000000001_a.up.sql": sqlServerIndexedTable + ";\n" + row.sql + ";\n", "0000000001_a.down.sql": "SELECT 1;\n"})
+			made := runPtahIn(c, "migrations", "checkpoint", "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--dry-run")
+			c.Assert(made.ExitCode, qt.Equals, 0, historyComment(made))
+			c.Assert(made.Stdout, qt.Contains, row.want)
+			c.Assert(made.Stdout, qt.Contains, row.drop)
+			c.Assert(made.Stderr, qt.Not(qt.Contains), "is left out")
+		})
+	}
+}
+
+// TestSQLServerCheckpointNamesWhatItLeavesOutE2E checks the refusal of a
+// sequence past 64 bits and a warning about a view's column names.
 func TestSQLServerCheckpointNamesWhatItLeavesOutE2E(t *testing.T) {
 	for _, row := range []struct {
 		name, sql, want string
 		exit            int
 	}{
-		{name: "columnstore", sql: sqlServerIndexedTable + ";\nCREATE NONCLUSTERED COLUMNSTORE INDEX ix_cs ON dbo.t (id, a);\n", exit: 2,
-			want: `nonclustered columnstore index "dbo.t.ix_cs" cannot be written, and what is written from this read would lack it; leave it out of the run with --exclude 'dbo.t'`},
 		{name: "wide sequence", sql: "CREATE SEQUENCE dbo.s AS decimal(38,0) START WITH 5;\n", exit: 2,
 			want: `sequence "dbo.s" cannot be written, and what is written from this read would lack it; leave it out of the run with --exclude 'dbo.s'`},
-		{name: "XML index", sql: sqlServerIndexedTable + ";\nCREATE PRIMARY XML INDEX ix_x ON dbo.t (x);\n",
-			want: `xml index "t.ix_x" in the replayed schema is left out`},
 		{name: "names of a star", sql: "CREATE TABLE dbo.t (id int, a int);\nGO\nCREATE VIEW dbo.v (n, m) AS SELECT * FROM dbo.t;\nGO\n",
 			want: `view column list "v" in the replayed schema is left out`},
 	} {
@@ -209,7 +242,7 @@ func TestSQLServerCheckpointNamesWhatItLeavesOutE2E(t *testing.T) {
 }
 
 // TestSQLServerGenerateNamesWhatItLeavesOutE2E plans a migration beside a
-// columnstore index, against the database and against a replay. Both name it.
+// columnstore index. Both the live and replay plans leave the index in place.
 func TestSQLServerGenerateNamesWhatItLeavesOutE2E(t *testing.T) {
 	c := qt.New(t)
 	index := "CREATE NONCLUSTERED COLUMNSTORE INDEX ix_cs ON dbo.t (id, a)"
@@ -223,7 +256,14 @@ func TestSQLServerGenerateNamesWhatItLeavesOutE2E(t *testing.T) {
 		generated := runPtahIn(c, append([]string{"migrations", "generate", "--schema-file", file, "--name", "w"}, source...)...)
 
 		c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
-		c.Assert(generated.Stderr, qt.Contains, `nonclustered columnstore index "dbo.t.ix_cs"`)
+		c.Assert(generated.Stderr, qt.Not(qt.Contains), `nonclustered columnstore index "dbo.t.ix_cs"`)
+		written, err := filepath.Glob(filepath.Join(source[len(source)-1], "*_w.up.sql"))
+		c.Assert(err, qt.IsNil)
+		c.Assert(written, qt.HasLen, 1, historyComment(generated))
+		up, err := os.ReadFile(written[0])
+		c.Assert(err, qt.IsNil)
+		c.Assert(string(up), qt.Contains, "[w]")
+		c.Assert(string(up), qt.Not(qt.Contains), "ix_cs")
 	}
 }
 

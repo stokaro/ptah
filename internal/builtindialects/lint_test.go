@@ -34,7 +34,7 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"sqlserver":   {analyzed: true, dynamicSQL: "exec", notNull: true, types: "restated"},
 		"cockroachdb": {analyzed: true},
 		"yugabytedb":  {analyzed: true},
-		"oracle":      {},
+		"oracle":      {analyzed: true, notNull: true},
 	}
 	described := builtindialects.Descriptors()
 	c := qt.New(t)

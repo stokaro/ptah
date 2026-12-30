@@ -224,10 +224,10 @@ func TestParseAtlas_DockerBlockURL_FailurePath(t *testing.T) {
 			wantErr: `unsupported atlas.hcl construct "docker.sqlserver" at .*atlas.hcl:1`,
 		},
 		{
-			name:    "an attribute the reference lists and Ptah does not read",
+			name:    "an absolute host mount",
 			blocks:  "docker \"postgres\" \"dev\" {\n  image   = \"postgres:17\"\n  volumes = [\"/data:/data\"]\n}\n",
 			devExpr: "docker.postgres.dev.url",
-			wantErr: `unsupported atlas.hcl construct "docker.postgres.dev.volumes" at .*atlas.hcl:3`,
+			wantErr: `.*volumes.*project.*`,
 		},
 		{
 			name:    "a database on mysql, whose schema is the database",

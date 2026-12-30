@@ -122,7 +122,8 @@ type Planner struct {
 	// statements is the statement style the plan is spelled in. The zero
 	// value is the annotated style; see statementstyle.go for what the exact
 	// style leaves out and why.
-	statements planext.StatementStyle
+	statements                            planext.StatementStyle
+	notNullLockSafe, materializedLockSafe bool
 }
 
 // New returns a planner configured with the current PostgreSQL line preset
@@ -989,6 +990,7 @@ func (p *Planner) modifyExistingTableColumns(
 					Changed:                 changed,
 					HasChanged:              true,
 					NotNullConstraintName:   p.addedNotNullName(colDiff),
+					NotNullProof:            p.notNullProof(tableDiff, colDiff),
 				}},
 			})
 		}
@@ -2095,6 +2097,12 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
+	if p.materializedLockSafe {
+		nodes, err = planMaterializedSwaps(nodes, diff, semantics)
+		if err != nil {
+			return nil, err
+		}
+	}
 	nodes = laterStepsAsOwner(diff, nodes, semantics)
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
@@ -2140,6 +2148,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	}
 	// CREATE OR REPLACE activates a disabled trigger. Do not change its
 	// firing behavior as a side effect of changing the declared events.
+	if err := p.refuseForeignDialectChanges(diff); err != nil {
+		return err
+	}
 	for _, trigger := range diff.TriggersModified {
 		if _, changesStatus := trigger.Changes[difftypes.TriggerStatusChange]; changesStatus && !trigger.StatusOnly() {
 			return fmt.Errorf("cannot replace trigger %q on %s: the change would alter its disabled status", trigger.TriggerName, trigger.TableName)
@@ -2595,6 +2606,12 @@ func (p *Planner) addRoleOperation(alterRoleNode *ast.AlterRoleNode, changeType,
 		p.addCreateRoleOperation(alterRoleNode, changeValue)
 	case "inherit":
 		p.addInheritOperation(alterRoleNode, changeValue)
+	case "bypass_rls":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{BypassRLS: &targetRole.BypassRLS})
+	case "conn_limit":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ConnectionLimit: targetRole.ConnectionLimit})
+	case "valid_until":
+		alterRoleNode.AddOperation(&ast.SetRoleAccessOperation{ValidUntil: targetRole.ValidUntil})
 	case "replication":
 		p.addReplicationOperation(alterRoleNode, changeValue)
 	}
@@ -4476,4 +4493,21 @@ func cloneBoolPtr(value *bool) *bool {
 		return nil
 	}
 	return new(*value)
+}
+
+func (p *Planner) refuseForeignDialectChanges(diff *difftypes.SchemaDiff) error {
+	switch {
+	case diff.FullText.HasChanges():
+		return fmt.Errorf("%s cannot plan SQL Server full-text catalog or index changes", p.targetDialect())
+	case len(diff.DefinedTypes) > 0:
+		return fmt.Errorf("%s cannot plan SQL Server alias or table type changes", p.targetDialect())
+	case len(diff.Dictionaries) > 0:
+		return fmt.Errorf("%s cannot plan ClickHouse dictionary changes", p.targetDialect())
+	}
+	for _, table := range diff.TablesModified {
+		if len(table.ProjectionsAdded)+len(table.ProjectionsRemoved) > 0 {
+			return fmt.Errorf("%s cannot plan ClickHouse projection changes on %q", p.targetDialect(), table.TableName)
+		}
+	}
+	return nil
 }

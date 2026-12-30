@@ -46,6 +46,18 @@ type clonedCollectionRow struct {
 
 func clonedCollectionRows() []clonedCollectionRow {
 	return []clonedCollectionRow{
+		{field: "FullTextCatalogs", present: "products_ft", absent: "absent_ft", seed: func(s *catalog.Database) {
+			s.FullTextCatalogs = []schemaext.FullTextCatalog{{Name: "products_ft"}}
+		}},
+		{field: "FullTextIndexes", present: "users", absent: "absent_owner", seed: func(s *catalog.Database) {
+			s.FullTextIndexes = []schemaext.FullTextIndex{{Table: "users", Key: "pk_users", Columns: []string{"name"}}}
+		}},
+		{field: "DefinedTypes", present: "contact_code", absent: "absent_type", seed: func(s *catalog.Database) {
+			s.DefinedTypes = []schemaext.SQLServerType{{Name: "contact_code", Base: "int"}}
+		}},
+		{field: "Dictionaries", present: "phone_book", absent: "absent_dictionary", seed: func(s *catalog.Database) {
+			s.Dictionaries = []schemaext.Dictionary{{Name: "phone_book"}}
+		}},
 		{
 			field: "Schemas", present: "app", absent: "nosuch_schema",
 			seed: func(s *catalog.Database) {

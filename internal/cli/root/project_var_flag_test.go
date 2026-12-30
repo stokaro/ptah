@@ -2,6 +2,7 @@ package root_test
 
 import (
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -48,6 +49,7 @@ var projectEnvCommandPaths = []string{
 	"ptah schema drift",
 	"ptah schema inspect",
 	"ptah schema lineage",
+	"ptah schema lint",
 	"ptah schema plan",
 	"ptah schema render",
 	"ptah schema validate",
@@ -158,13 +160,14 @@ table "accounts" {
 }
 `
 	for _, test := range []struct {
-		name string
-		args []string
+		name             string
+		args             []string
+		outputGlob, want string
 	}{
-		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}},
-		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}},
-		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}},
-		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}},
+		{"inspect", []string{"schema", "inspect", "--schema-file", "schema.hcl", "--dev-url", "sqlite://dev.db"}, "", "accounts"},
+		{"diff", []string{"schema", "diff", "--from", "sqlite://live.db", "--to", "file://schema.hcl", "--dev-url", "sqlite://dev.db"}, "", "accounts"},
+		{"generate", []string{"migrations", "generate", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl", "--name", "accounts", "--migrations-dir", "migrations"}, filepath.Join("migrations", "*.up.sql"), "'example'"},
+		{"plan", []string{"migrations", "plan", "--db-url", "sqlite://live.db", "--schema-file", "schema.hcl"}, "", "'example'"},
 	} {
 		for _, source := range []struct {
 			name      string
@@ -182,7 +185,102 @@ table "accounts" {
 				stdout, stderr, code := runRoot(c, args...)
 				c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", stdout, stderr))
 				c.Assert(stdout, qt.Contains, "accounts")
+				c.Assert(emittedSchema(c, stdout, test.outputGlob), qt.Contains, test.want)
 			})
 		}
 	}
+}
+
+// A rejected number proves the evaluator saw the value. Dropping --var
+// gives a missing-variable error. Dropping --env fails before parsing HCL.
+// The input must fail before schema push can contact a registry.
+func TestNativeSchemaFileFlagsReachTheEvaluator(t *testing.T) {
+	c := qt.New(t)
+	extras := map[string][]string{
+		"ptah schema render":       {"--dialect", "sqlite"},
+		"ptah schema validate":     {"--dialect", "sqlite"},
+		"ptah schema inspect":      {"--dev-url", "sqlite://dev.db"},
+		"ptah schema lint":         {"--dialect", "sqlite"},
+		"ptah schema lineage":      {"--dialect", "sqlite"},
+		"ptah schema compare":      {"--db-url", "sqlite://live.db"},
+		"ptah schema drift":        {"--db-url", "sqlite://live.db"},
+		"ptah schema plan":         {"--db-url", "sqlite://live.db", "--dry-run"},
+		"ptah schema apply":        {"--db-url", "sqlite://live.db", "--dry-run"},
+		"ptah schema push":         {"oci://127.0.0.1:1/repo:test", "--plain-http", "--dialect", "sqlite"},
+		"ptah schema test":         {},
+		"ptah migrations plan":     {"--db-url", "sqlite://live.db"},
+		"ptah migrations generate": {"--db-url", "sqlite://live.db", "--name", "accounts", "--migrations-dir", "migrations"},
+		"ptah viz":                 {"--dialect", "sqlite"},
+	}
+	walkSourceCommands(root.NewRootCommand(), func(cmd *cobra.Command, env []string) {
+		path := commandPath(cmd)
+		extra, found := extras[path]
+		c.Assert(found, qt.IsTrue, qt.Commentf("exercise schema flags on %s", path))
+		delete(extras, path)
+		args := append(strings.Fields(path)[1:], extra...)
+		t.Run(path+"/file", func(t *testing.T) { checkSourceFlags(t, args, "schema.hcl") })
+		for _, key := range env {
+			t.Run(path+"/env", func(t *testing.T) { checkSourceFlags(t, append(args, "--env", key), "env://src") })
+		}
+	})
+	c.Assert(extras, qt.HasLen, 0)
+}
+
+func checkSourceFlags(t *testing.T, args []string, source string) {
+	t.Helper()
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.Mkdir("migrations", 0o700), qt.IsNil)
+	c.Assert(os.Mkdir("tests", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join("tests", "one.yaml"), []byte(`cases:
+  - name: orders
+    steps:
+      - assert:
+          query: "SELECT 1"
+          row_count: 1
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" { src = "file://schema.hcl" }
+`), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("schema.hcl", []byte(`variable "required" {
+ type = number
+}
+schema "main" {}
+table "accounts" {
+ schema = schema.main
+ column "id" {
+  type = integer
+  default = var.required
+ }
+}
+`), 0o600), qt.IsNil)
+	stdout, stderr, code := runRoot(c, append(args, "--schema-file", source, "--var", "required=bad_number")...)
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(stdout+stderr, qt.Contains, `variable "required": a number is required`)
+}
+
+func walkSourceCommands(rootCmd *cobra.Command, visit func(*cobra.Command, []string)) {
+	walkCommands(rootCmd, func(cmd *cobra.Command) {
+		flags := cmd.Flags()
+		if flags.Lookup("schema-file") == nil || (flags.Lookup("var") == nil && flags.Lookup("env") == nil) {
+			return
+		}
+		var environments []string
+		if flags.Lookup("env") != nil {
+			environments = []string{"local"}
+		}
+		visit(cmd, environments)
+	})
+}
+
+func emittedSchema(c *qt.C, stdout, glob string) string {
+	c.Helper()
+	if glob == "" {
+		return stdout
+	}
+	files, err := filepath.Glob(glob)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	data, err := os.ReadFile(files[0])
+	c.Assert(err, qt.IsNil)
+	return string(data)
 }

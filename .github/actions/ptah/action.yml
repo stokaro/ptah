@@ -49,14 +49,19 @@ inputs:
     required: false
     default: ""
   db-url:
-    description: Target database URL used to read the current schema.
-    required: true
+    description: Inspect this database for the current schema. Supply either db-url or dev-url.
+    required: false
+    default: ""
+  dev-url:
+    description: Replay migration-dir on this disposable database for the plan, safety check and generation. Ptah resets it after each replay.
+    required: false
+    default: ""
   dialect:
     description: Dialect passed to migrations lint. Empty runs every lint rule.
     required: false
     default: ""
   migration-dir:
-    description: Migration directory passed to migrations lint.
+    description: Migration directory used for lint, replay and generation.
     required: false
     default: migrations
   schemas:
@@ -202,7 +207,7 @@ runs:
         inputs.setup-go == 'true' &&
         (inputs.dir != '' ||
          (inputs.schema-file == '' && inputs.schema-cmd == ''))
-      uses: actions/setup-go@v7
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version: ${{ steps.go-toolchain.outputs.version }}
         go-version-file: ${{ steps.go-toolchain.outputs.file }}
@@ -228,6 +233,7 @@ runs:
         INPUT_SCHEMA_CMD: ${{ inputs.schema-cmd }}
         INPUT_SCHEMA_FORMAT: ${{ inputs.schema-format }}
         INPUT_DB_URL: ${{ inputs.db-url }}
+        INPUT_DEV_URL: ${{ inputs.dev-url }}
         INPUT_DIALECT: ${{ inputs.dialect }}
         INPUT_MIGRATION_DIR: ${{ inputs.migration-dir }}
         INPUT_SCHEMAS: ${{ inputs.schemas }}
@@ -245,7 +251,7 @@ runs:
 
     - name: Comment on pull request
       if: inputs.comment == 'true'
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
       env:
         PTAH_PLAN_PATH: ${{ steps.run.outputs.plan-path }}
         PTAH_SAFETY_PATH: ${{ steps.run.outputs.safety-path }}
@@ -267,7 +273,7 @@ runs:
           await run({ github, context, core });
 
     - name: Set destructive-change check run
-      uses: actions/github-script@v9
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
       env:
         PTAH_SAFETY_PATH: ${{ steps.run.outputs.safety-path }}
         PTAH_SAFETY_ERROR_PATH: ${{ steps.run.outputs.safety-error-path }}

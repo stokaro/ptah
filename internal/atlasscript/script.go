@@ -11,6 +11,7 @@ package atlasscript
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"strings"
 
@@ -19,7 +20,9 @@ import (
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
 
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/datamask"
+	"ptah.run/internal/hcldiag"
 )
 
 // Kind is what a script does, and it is the first label on the block.
@@ -36,8 +39,11 @@ const (
 
 // Script is one `script "<kind>" "<name>"` block.
 type Script struct {
-	Kind Kind
-	Name string
+	bindings map[string]cty.Value
+	post     []Step
+	schedule loopPolicy
+	Kind     Kind
+	Name     string
 	// Guards are the conditions a loop checks before opening the iterator.
 	Guards []Step
 	// Steps are the body's steps in the order they were written, which is the
@@ -59,6 +65,8 @@ type Script struct {
 // choice made here -- an OFFSET walk over rows the body is deleting skips
 // rows, because every delete shifts the offsets under the next page.
 type Iterator struct {
+	interval *interval
+	implicit bool
 	// Cursor is the columns carried from the last row of one page to the next
 	// query, in declaration order.
 	Cursor []Column
@@ -80,6 +88,14 @@ type Iterator struct {
 type StepKind string
 
 const (
+	StepAssert   StepKind = "assert"
+	StepCheck    StepKind = "check"
+	StepLog      StepKind = "log"
+	StepBreak    StepKind = "break"
+	StepContinue StepKind = "continue"
+)
+
+const (
 	// StepQuery runs a SELECT and reports its rows.
 	StepQuery StepKind = "query"
 	// StepExec runs a statement and reports how many rows it changed.
@@ -92,8 +108,13 @@ const (
 
 // Step is one thing a script does.
 type Step struct {
-	Kind StepKind
-	Name string
+	rows        []Column
+	format      string
+	messageExpr hcl.Expression
+	condition   hcl.Expression
+	compare     *comparison
+	Kind        StepKind
+	Name        string
 	// SQL is the statement, for every kind but output.
 	SQL string
 	// Args are the placeholder arguments as written. Each is evaluated when
@@ -133,6 +154,14 @@ func (e *ParseError) Error() string {
 // statements against a database, and a block accepted with a meaning nobody
 // stated is the shape that deletes the wrong rows quietly (stokaro/ptah#1017).
 func Parse(data []byte, filename string) ([]Script, error) {
+	return ParseWithVariables(data, filename, nil)
+}
+
+// ParseWithVariables binds supplied values once before validating the script steps.
+func ParseWithVariables(data []byte, filename string, vars map[string]cty.Value) ([]Script, error) {
+	if err := hcldiag.CheckNesting(data, filename); err != nil {
+		return nil, err
+	}
 	file, diags := hclsyntax.ParseConfig(data, filename, hcl.Pos{Line: 1, Column: 1})
 	if diags.HasErrors() {
 		return nil, &ParseError{Message: diags.Error()}
@@ -145,6 +174,10 @@ func Parse(data []byte, filename string) ([]Script, error) {
 	if err := validateSettings(body, "document"); err != nil {
 		return nil, err
 	}
+	bindings, err := atlashcl.DocumentBindings(body, vars)
+	if err != nil {
+		return nil, err
+	}
 	masks, err := parseMaskBlocks(body)
 	if err != nil {
 		return nil, err
@@ -154,10 +187,10 @@ func Parse(data []byte, filename string) ([]Script, error) {
 	seen := make(map[string]hcl.Range, len(body.Blocks))
 	for _, block := range body.Blocks {
 		switch block.Type {
-		case "mask":
+		case "mask", "variable", "locals":
 			continue
 		case "script":
-			script, err := parseScriptBlock(block, masks)
+			script, err := parseScriptBlock(block, masks, bindings)
 			if err != nil {
 				return nil, err
 			}
@@ -185,7 +218,7 @@ func Parse(data []byte, filename string) ([]Script, error) {
 	return scripts, nil
 }
 
-func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (Script, error) {
+func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask, bindings map[string]cty.Value) (Script, error) {
 	if len(block.Labels) != 2 {
 		return Script{}, &ParseError{
 			Range:   block.DefRange(),
@@ -203,10 +236,10 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 		}
 	}
 
-	script := Script{Kind: kind, Name: block.Labels[1], Masks: masks, Range: block.DefRange()}
+	script := Script{bindings: bindings, Kind: kind, Name: block.Labels[1], Masks: masks, Range: block.DefRange()}
 	// The iterator is read first: a loop's steps are checked against the
 	// columns it declares.
-	iterator, err := parseIterator(block)
+	iterator, err := parseIterator(block, bindings)
 	if err != nil {
 		return Script{}, err
 	}
@@ -216,6 +249,13 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 	// with the wrong shape is wrong before it reaches a database. A loop with
 	// no iterator would run its body once over everything -- which for a body
 	// holding a DELETE is the batching silently not happening.
+	if err := script.readPolicy(block); err != nil {
+		return Script{}, err
+	}
+	if kind == KindLoop && iterator == nil && script.boundedLoop(block) {
+		iterator = &Iterator{implicit: true}
+		script.Iterator = iterator
+	}
 	if kind == KindLoop && script.Iterator == nil {
 		return Script{}, &ParseError{
 			Range: block.DefRange(),
@@ -233,9 +273,9 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 	}
 
 	if kind == KindLoop {
-		script.Guards, script.Steps, err = parseLoopBody(block.Body, masks, pageShape{cursor: iterator.Cursor, batch: iterator.Batch})
+		script.Guards, script.Steps, err = parseLoopBody(block.Body, masks, pageShape{cursor: iterator.Cursor, batch: iterator.Batch, bindings: maps.Clone(bindings), interval: iterator.interval != nil})
 	} else {
-		script.Steps, err = parseSteps(block.Body, masks, scopeConstant, pageShape{})
+		script.Steps, err = parseSteps(block.Body, masks, scopeConstant, pageShape{bindings: maps.Clone(bindings)})
 	}
 	if err != nil {
 		return Script{}, err
@@ -246,6 +286,9 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 			Message: fmt.Sprintf("script %q %q has no steps, so running it would do nothing", kind, script.Name),
 		}
 	}
+	if err := script.finalizeSteps(block, masks); err != nil {
+		return Script{}, err
+	}
 	return script, nil
 }
 
@@ -255,13 +298,18 @@ func parseSteps(body *hclsyntax.Body, masks map[string]datamask.Mask, scope argS
 		switch block.Type {
 		case "do":
 			return nil, &ParseError{Range: block.DefRange(), Message: "do belongs directly inside a loop"}
-		case "query", "exec", "condition", "output":
+		case "query", "exec", "condition", "output", "log", "assert", "check", "break", "continue":
 			step, err := parseStep(block, masks, scope, shape)
 			if err != nil {
 				return nil, err
 			}
+			if len(step.rows) > 0 {
+				if err := declareQuery(shape.bindings, step); err != nil {
+					return nil, err
+				}
+			}
 			steps = append(steps, step)
-		case "iterator":
+		case "iterator", "mask":
 			// Read by parseScriptBlock, which owns it: an iterator is the
 			// script's, not a step, and a body that returned it as one would
 			// let a loop carry two.
@@ -287,16 +335,17 @@ func parseStep(block *hclsyntax.Block, masks map[string]datamask.Mask, scope arg
 		step.Name = block.Labels[0]
 	}
 
-	if step.Kind == StepOutput {
-		message, err := stringAttr(block, "message")
-		if err != nil {
-			return Step{}, err
+	if step.Kind == StepBreak || step.Kind == StepContinue {
+		if attr := block.Body.Attributes["expr"]; attr != nil {
+			if block.Body.Attributes["sql"] != nil || block.Body.Attributes["args"] != nil {
+				return Step{}, fmt.Errorf("%s takes either expr or sql", step.Kind)
+			}
+			step.condition = attr.Expr
+			return step, step.readMessage(block, "message")
 		}
-		if message == "" {
-			return Step{}, &ParseError{Range: block.DefRange(), Message: "output has no message"}
-		}
-		step.Message = message
-		return step, nil
+	}
+	if step.Kind == StepOutput || step.Kind == StepLog {
+		return parseOutputStep(step, block)
 	}
 
 	sql, err := stringAttr(block, "sql")
@@ -310,6 +359,9 @@ func parseStep(block *hclsyntax.Block, masks map[string]datamask.Mask, scope arg
 		}
 	}
 	step.SQL = sql
+	if err := step.readOptions(block); err != nil {
+		return Step{}, err
+	}
 
 	if attr := block.Body.Attributes["args"]; attr != nil {
 		args, err := parseArgs(attr, scope, shape)
@@ -415,4 +467,15 @@ func stringList(attr *hclsyntax.Attribute, name string) ([]string, error) {
 		values = append(values, value.AsString())
 	}
 	return values, nil
+}
+
+func parseOutputStep(step Step, block *hclsyntax.Block) (Step, error) {
+	err := step.readMessage(block, "message")
+	if err != nil {
+		return Step{}, err
+	}
+	if step.Message == "" && step.messageExpr == nil {
+		return Step{}, &ParseError{Range: block.DefRange(), Message: "output has no message"}
+	}
+	return step, nil
 }

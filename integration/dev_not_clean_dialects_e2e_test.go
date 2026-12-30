@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devlock"
 	"ptah.run/internal/migratesum"
 	"ptah.run/migration/migrationfile"
 )
@@ -200,7 +201,7 @@ func oracleDevDatabase(c *qt.C) devDialectDatabase {
 	// The objects the reset drops besides tables and views, so a test can
 	// leave one of each. CREATE DOMAIN is a privilege only a line with domains
 	// has: Oracle 19c and 21 answer ORA-00990 to the grant.
-	privileges := "CREATE SEQUENCE, CREATE SYNONYM, CREATE TYPE"
+	privileges := "CREATE SEQUENCE, CREATE SYNONYM, CREATE TYPE, CREATE PROCEDURE"
 	if admin.Info().Capabilities.Has(capability.DomainTypes) {
 		privileges += ", CREATE DOMAIN"
 	}
@@ -241,12 +242,7 @@ var devDialectReplayEngines = []devDialectEngine{
 	{name: "ClickHouse", server: clickHouseDevDatabase, reason: `found table "keep_me" in schema "ptah_dc_\d+"`},
 }
 
-// devDialectEngines adds a CockroachDB URL that pins a schema, and the engine
-// a replay refuses before it claims the dev database. On Oracle no run reaches
-// a reset: the replay's lock and the rehearsal's
-// identity check both refuse it first, with `unsupported dev database lock
-// dialect "oracle"`. The claim checks it all the same, so a path that reaches
-// the reset without them is refused too.
+// devDialectEngines also exercises pinned schemas and dedicated accounts.
 var devDialectEngines = append(slices.Clone(devDialectReplayEngines),
 	devDialectEngine{name: "CockroachDB pinned to public", server: cockroachPinnedDevDatabase, reason: `found table "keep_me" in connected schema`},
 	devDialectEngine{name: "Oracle", server: oracleDevDatabase, reason: `found table "KEEP_ME" in schema "PTAH_DC_\d+"`},
@@ -384,4 +380,73 @@ func TestDevDatabaseClaimRefusesATableNamedLikeAViewStorageLive(t *testing.T) {
 			c.Assert(dev.keptRows(c), qt.Equals, 1)
 		})
 	}
+}
+
+func TestOracleDevAccountLive(t *testing.T) {
+	c := qt.New(t)
+	dev := oracleDevDatabase(c)
+	ctx := c.Context()
+	second := connectDevDialect(c, dev.url)
+	same, err := devlock.SameRealm(ctx, dev.conn, second)
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsTrue)
+	other := oracleDevDatabase(c)
+	same, err = devlock.SameRealm(ctx, dev.conn, other.conn)
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsFalse)
+
+	lock, err := devlock.Acquire(ctx, dev.conn, 0)
+	c.Assert(err, qt.IsNil)
+	defer lock.Release()
+	guarded, settle := lock.Guard(ctx)
+	baseline, err := devclean.Claim(guarded, dev.conn)
+	c.Assert(err, qt.IsNil)
+	_, err = devlock.Acquire(ctx, second, 0)
+	c.Assert(err, qt.IsNotNil)
+	dev.exec(c, []string{
+		"CREATE TABLE work_items(id NUMBER PRIMARY KEY)",
+		"CREATE PROCEDURE work_p AS BEGIN NULL; END;",
+		"CREATE FUNCTION work_f RETURN NUMBER AS BEGIN RETURN 1; END;",
+		"CREATE PACKAGE work_pkg IS PROCEDURE run; END;",
+		"CREATE PACKAGE BODY work_pkg IS PROCEDURE run IS BEGIN NULL; END; END;",
+	})
+	c.Assert(devclean.Reset(guarded, dev.conn, baseline), qt.IsNil)
+	c.Assert(settle(nil), qt.IsNil)
+	c.Assert(lock.Release(), qt.IsNil)
+	assertOracleDevEmpty(c, dev)
+	dev.exec(c, []string{"CREATE PROCEDURE keep_p AS BEGIN NULL; END;"})
+	_, err = devlock.Acquire(ctx, dev.conn, 0)
+	c.Assert(err, qt.ErrorMatches, `(?s).*found procedure "KEEP_P".*`)
+	var n int
+	c.Assert(dev.conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM user_procedures WHERE object_name='KEEP_P'").Scan(&n), qt.IsNil)
+	c.Assert(n, qt.Equals, 1)
+}
+
+func assertOracleDevEmpty(c *qt.C, dev devDialectDatabase) {
+	c.Helper()
+	var n int
+	c.Assert(dev.conn.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM user_objects WHERE object_name NOT LIKE 'BIN$%'").Scan(&n), qt.IsNil)
+	c.Assert(n, qt.Equals, 0)
+}
+
+func TestOracleDevReplayE2E(t *testing.T) {
+	c := qt.New(t)
+	dev := oracleDevDatabase(c)
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "20261201000000_a.sql"), []byte("CREATE TABLE work_items (id NUMBER PRIMARY KEY);\n"), 0o600), qt.IsNil)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(err, qt.IsNil)
+	out, err := runCompatVerb("migrate", "validate", "--dir", "file://"+filepath.ToSlash(dir), "--dev-url", dev.url)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	assertOracleDevEmpty(c, dev)
+	desired := filepath.Join(c.TempDir(), "desired.sql")
+	c.Assert(os.WriteFile(desired, []byte("CREATE TABLE work_items (id NUMBER PRIMARY KEY, label VARCHAR2(100));\n"), 0o600), qt.IsNil)
+	out, err = runCompatVerb("migrate", "diff", "add_label", "--dry-run", "--dir", "file://"+filepath.ToSlash(dir), "--to", "file://"+filepath.ToSlash(desired), "--dev-url", dev.url)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(strings.ToUpper(out), qt.Contains, "LABEL")
+	assertOracleDevEmpty(c, dev)
+	dev.exec(c, dev.keepDDL)
+	_, err = runCompatVerb("migrate", "validate", "--dir", "file://"+filepath.ToSlash(dir), "--dev-url", dev.url)
+	c.Assert(err, qt.ErrorMatches, `(?s).*KEEP_ME.*`)
+	c.Assert(dev.keptRows(c), qt.Equals, 1)
 }

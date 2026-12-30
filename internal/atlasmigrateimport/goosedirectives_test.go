@@ -105,11 +105,8 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			// -- same statement count, same resulting tables -- so the section
 			// is parsed in all three.
 			//
-			// A refusal here is the near-miss guard firing outside its own
-			// stated scope: it exists for a directive the community binary
-			// FAILS to parse and then silently rolls back (a lowercase
-			// "down"), not for one it parses correctly. Refusing rejects a file
-			// that runs safely, for no benefit.
+			// Treating a spaced Down as a comment could execute the rollback
+			// as part of the up migration.
 			name:     "goose accepts extra whitespace before the directive name",
 			format:   atlasmigrateimport.FormatGoose,
 			file:     "-- +goose  Up\n" + widgets,
@@ -151,8 +148,13 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\n",
 		},
 		{
-			// The community binary reads the marker as a comment, runs "DROP
-			// TABLE a;" and exits 0.
+			// Preserve the boundary between the forward and rollback sections.
+			name:     "goose accepts mixed whitespace before both section names",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "-- +goose  Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose \tDown\nDROP TABLE a;\n",
+			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\n",
+		},
+		{
 			name:     "goose reads a lowercase down",
 			format:   atlasmigrateimport.FormatGoose,
 			file:     "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose down\nDROP TABLE a;\n",

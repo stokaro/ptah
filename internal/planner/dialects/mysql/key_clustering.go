@@ -3,7 +3,6 @@ package mysql
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/mssqlindex"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/planner/keyrelease"
@@ -69,7 +69,7 @@ func clusteredKeyAdditions(diff *difftypes.SchemaDiff, semantics identifier.Sema
 		}
 	}
 	for _, add := range diff.IndexesAdded {
-		if strings.EqualFold(add.Index.Type, mssqlkey.Clustered) {
+		if mssqlindex.Clustered(add.Index.Type) {
 			if err := record(add.TableName, add.Index.Name); err != nil {
 				return nil, err
 			}
@@ -109,7 +109,7 @@ func clusteredIndexRemovals(
 	indexRemovals := diff.IndexRemovals()
 	var removals []difftypes.IndexRef
 	for _, index := range observed.Indexes {
-		if !strings.EqualFold(index.Method, mssqlkey.Clustered) {
+		if !mssqlindex.Clustered(index.Method) {
 			continue
 		}
 		at := slices.IndexFunc(indexRemovals, func(removal difftypes.IndexRef) bool {
@@ -164,7 +164,7 @@ func (p *Planner) addedClusteredIndexTables(diff *difftypes.SchemaDiff, semantic
 	}
 	tables := make(map[string]bool)
 	for _, add := range diff.IndexesAdded {
-		if strings.EqualFold(add.Index.Type, mssqlkey.Clustered) {
+		if mssqlindex.Clustered(add.Index.Type) {
 			tables[semantics.QualifiedTableIdentityKey(add.TableName)] = true
 		}
 	}

@@ -409,6 +409,18 @@ require_refusal "a SQL reader baseline higher than the tree's" \
 cp "$work_dir/baseline.orig" "$baseline"
 require_acceptance "the restored SQL reader baseline"
 
+# Check a direct edge outside both native programs.
+target="$tree/internal/agentsurface/boundaries_selftest_defect.go"
+cat >"$target" <<'GO'
+package agentsurface
+
+import _ "ptah.run/internal/cli/atlas"
+GO
+require_refusal "a shared package importing the compatibility CLI" \
+    'rule "shared-imports-atlas-cli" grew' \
+    '    internal/agentsurface imports internal/cli/atlas'
+rm -f "$target"
+
 # The native programs link no Atlas check table (stokaro/ptah#6393). A direct
 # import into a package cmd/ptah links is refused under that package's name.
 target="$tree/internal/atlasreport/boundaries_selftest_defect.go"

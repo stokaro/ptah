@@ -58,7 +58,6 @@ import (
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/fileurl"
-	"ptah.run/internal/migratesum"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
@@ -135,6 +134,8 @@ type Source struct {
 	// directory follow, as the project declares it. The zero value is the
 	// Atlas layout.
 	Layout atlasmigrateimport.Format
+	// Version is the inclusive Atlas revision key for a migration source.
+	Version string
 	// Command is the resolved external schema program for external-schema
 	// sources; zero for every other kind. Its dialect hint is filled during
 	// resolution.
@@ -774,11 +775,16 @@ func PinDialect(ctx context.Context, devURL string, dev urlname.Source, sets ...
 // only an existing directory that contains an atlas.sum file becomes a
 // migration directory.
 func classifyLocal(rawURL string) (Source, error) {
-	path, err := schemafile.LocalFilePath(rawURL)
+	base, rawQuery, _ := strings.Cut(rawURL, "?")
+	path, err := schemafile.LocalFilePath(base)
 	if err != nil {
 		return Source{}, err
 	}
 	resolved, err := pathguard.ResolveCLIPath(path)
+	if rawQuery != "" && (err != nil || !atlasprojectpath.IsMigrationDirectory(resolved)) {
+		_, err := schemafile.LocalFilePath(rawURL)
+		return Source{}, err
+	}
 	if err != nil {
 		// The schema-file loader reports unresolvable paths itself; classify
 		// as a local file so its error message is preserved.
@@ -788,8 +794,16 @@ func classifyLocal(rawURL string) (Source, error) {
 	if err != nil || !info.IsDir() {
 		return Source{Raw: rawURL, Kind: KindLocalFile, Path: resolved}, nil
 	}
-	if _, err := os.Stat(filepath.Join(resolved, migratesum.AtlasFileName)); err == nil {
-		return Source{Raw: rawURL, Kind: KindMigrationDir, Path: resolved}, nil
+	if atlasprojectpath.IsMigrationDirectory(resolved) {
+		query, err := url.ParseQuery(rawQuery)
+		if err != nil {
+			return Source{}, fmt.Errorf("parse migration source query: %w", err)
+		}
+		layout, err := migrationDirLayout("", query)
+		if err != nil {
+			return Source{}, err
+		}
+		return Source{Raw: rawURL, Kind: KindMigrationDir, Path: resolved, Layout: layout, Version: query.Get("version")}, nil
 	}
 	return Source{Raw: rawURL, Kind: KindLocalFile, Path: resolved}, nil
 }
@@ -1076,7 +1090,7 @@ func expandEnvMigrationDir(env ProjectEnv) ([]Source, error) {
 	if err != nil {
 		return nil, fmt.Errorf("atlas.hcl migration.dir: %w", err)
 	}
-	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path, Layout: layout}}, nil
+	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path, Layout: layout, Version: query.Get("version")}}, nil
 }
 
 // migrationDirLayout is the layout a project states for its local migration
@@ -1087,10 +1101,8 @@ func expandEnvMigrationDir(env ProjectEnv) ([]Source, error) {
 // no reader has.
 func migrationDirLayout(configured string, query url.Values) (atlasmigrateimport.Format, error) {
 	const layoutKey = "format"
-	for key := range query {
-		if key != layoutKey {
-			return "", fmt.Errorf("migration directory URL query parameter %q is not supported yet", key)
-		}
+	if err := atlasprojectpath.ValidateMigrationQuery(query); err != nil {
+		return "", err
 	}
 	if query.Has(layoutKey) {
 		configured = query.Get(layoutKey)

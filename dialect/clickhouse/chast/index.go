@@ -20,6 +20,7 @@ const AddSkippingIndexKind schemaext.Kind = "ptah.run/clickhouse/add-skipping-in
 // unsigned 64-bit range ClickHouse accepts. This operation does not
 // materialize the index for existing data.
 type AddSkippingIndex struct {
+	IfNotExists bool   `json:"if_not_exists,omitempty"`
 	Name        string `json:"name"`
 	Expression  string `json:"expression"`
 	IndexType   string `json:"index_type"`

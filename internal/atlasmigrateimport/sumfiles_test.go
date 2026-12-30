@@ -319,12 +319,9 @@ func TestSumFileNamesPerFormat(t *testing.T) {
 	}
 }
 
-// TestSumFileNamesFlywayPrefixIsCaseSensitive pins the first of two traps that
-// only the oracle reveals. The importer's flywayFileRe is (?i), so reusing it
-// here would cover v1__one.sql — a file Atlas CE ignores. The resulting sum
-// would differ from the oracle's on any directory holding a lowercase-prefixed
-// file, and a verification path built on it would refuse a directory Atlas CE
-// hashed and applies.
+// TestSumFileNamesFlywayPrefixIsCaseSensitive keeps lowercase prefixes out
+// of the checksum. Including one would change the sum for a directory the
+// community binary accepts.
 func TestSumFileNamesFlywayPrefixIsCaseSensitive(t *testing.T) {
 	for _, prefix := range []string{"v", "b", "r", "u"} {
 		t.Run("lowercase "+prefix+" is not a flyway file", func(t *testing.T) {

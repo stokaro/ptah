@@ -8,10 +8,10 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
+	"ptah.run/internal/tablemembers"
 )
 
 // applyPreparedIndexes describes each index the converted databases hold as
@@ -36,11 +36,12 @@ func applyPreparedIndexes(ctx context.Context, outs []*catalog.Database, dbs []*
 		if len(db.Indexes) == 0 {
 			continue
 		}
+		members := tablemembers.New(db, semantics)
 		for _, table := range db.Tables {
 			// The document stands for the table its CREATE would make, so the
 			// target prepares a creation: nothing holds the table yet.
 			request.Tables = append(request.Tables, schemapreparation.Table{
-				Subject: identities.TableParts(table.Schema, table.Name), Desired: schemacapture.DeclareTable(db, table, semantics),
+				Subject: identities.TableParts(table.Schema, table.Name), Desired: members.Declare(table),
 				CurrentKnowledge: schemaext.Knowledge{State: schemaext.Absent},
 			})
 		}

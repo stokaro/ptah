@@ -266,13 +266,13 @@ an OCI namespace. See [Project configuration](../project-config/#remote-schema-d
 
 **Ptah documentation.** [Configuration](../../reference/configuration/), site [Atlas project config reference](../project-config/)
 
-**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column`, `drop_index` and `drop_schema` in every command that reads it, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks and `object(...)` type constraints are refused by name.
+**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column`, `drop_index` and `drop_schema` in every command that reads it, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks check final values.
 
 Ptah reads a documented subset into project config IR, including local env
 settings, `schema.src`, `schema.mode`, output formats, supported diff and lint
-policy, local variable defaults, typed variables (`string`, `number`, `bool`,
-`list(string)`, `map(string)`) with `sensitive` support, string/list `--var`
-overrides, locals, `getenv`, `file`, `fileset`, `format`, `jsondecode`,
+policy, local variable defaults, scalar and nested variables
+(including `object` and `tuple`) with `sensitive` support, string/list `--var`
+overrides, locals, `getenv`, `file`, `glob`, `fileset`, `format`, `jsondecode`,
 `jsonencode`, `toset`,
 `atlas.env`, `each.key`, `each.value`, the supported `hcl_schema`, `sql`,
 `external`, `runtimevar`, and `template_dir` project data sources, and
@@ -290,9 +290,8 @@ executed.
 `data "remote_dir"` reads a published migration directory through the
 [configured repository](../project-config/#the-repo-block-names-the-storage).
 
-Cloud and registry data sources beyond the recognized lazy subset, variable
-`validation` blocks, other variable type constraints such as `object(...)`,
-Atlas check-level lint policy, custom rules in Atlas `rule "hcl"` files,
+Cloud and registry data sources beyond the recognized lazy subset,
+custom rules in Atlas `rule "hcl"` files,
 unsupported lint analyzer options, unsupported format blocks and unsupported diff
 policy fields are outside this subset.
 
@@ -410,6 +409,7 @@ writes Atlas-style migration files. It:
 Ptah ships native linting, SARIF, inline suppression, severity config, and `ptah-compat migrate lint`. The compatibility verb:
 
 - lints `atlas` directories by default, and `golang-migrate`, `goose`, `flyway`, `liquibase` and `dbmate` directories through `--dir-format`;
+- compares a local directory with `--base file://published` or a registry reference such as `--base atlas://app` outside strict mode. Native `ptah migrations lint --base` accepts a path, OCI artifact or object storage. Both check that published SQL files still exist with identical bytes and lint additions only. An unreadable baseline fails. Use `--base` alone, without Git or latest selectors.
 - selects the linted changeset from `--latest`, `--git-base`, `--git-dir` and matching `atlas.hcl` defaults, including Atlas repeatable keys `R` and `<number>R`;
 - infers the lint dialect from `--dev-url` and treats a directly connectable dev database as a scratch database, cleaning it and replaying the migrations; a `docker://` dev URL replays them in a container the run starts and removes;
 - renders Atlas-style Go templates over `.Env`, `.Steps` and `.Files` from `--format`, `format.migrate.lint` and Atlas `lint { log = "…" }`. With no template, it reproduces measured Atlas wording, analyzer links, wrapping and suggested-fix layout for mapped diagnostics, and labels Ptah-only findings without fabricated Atlas links;
@@ -420,8 +420,10 @@ Native `ptah migrations lint` keeps Ptah's fuller diagnostic prose.
 
 Default `ptah-compat migrate lint` refuses unsupported analyzer policy such as
 `force`, `allow_table`, `allow_column` and per-change `message` options.
-Commands that do not lint can use the project. Atlas `check` blocks and
-`rule "hcl"` blocks are reported as ignored settings. Web reports remain a gap.
+Commands that do not lint can use the project. Outside strict mode, `check`
+sets severity or skips known codes and takes precedence over analyzer settings.
+The first matching `allow` or `deny` in `statement` decides the outcome.
+Ptah reports `rule "hcl"` file imports as ignored. Web reports remain a gap.
 
 **Conformance status.** Partially measured with static lint, explicit Atlas dir-format latest selection, Git changeset selection, config-driven latest selection, policy-driven severity, compatibility-wrapper env policy, live SQLite dev-database replay, and Atlas Go-template output coverage.
 

@@ -158,7 +158,7 @@ func writeDeferral(w io.Writer, a Aggregate, cell CellVerdict) {
 		return
 	}
 	fmt.Fprintf(w, "  - this is a capability disagreement, not a suite defect: the tier 2 job `%s` "+
-		"on every pull request reports the same rows\n", cell.Cell)
+		"reports the same rows on pushes to master, nightly and on request in pull requests\n", cell.Cell)
 }
 
 func writeSkipped(w io.Writer, a Aggregate) {

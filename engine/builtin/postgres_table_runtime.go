@@ -65,6 +65,7 @@ func postgresTableProvider() engine.Provider {
 	}
 	registerExclusions(&provider)
 	registerDeleteColumns(&provider)
+	registerPostgresSettings(&provider)
 	return provider
 }
 

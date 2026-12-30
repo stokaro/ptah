@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -202,6 +203,24 @@ func TestServices_CreateChecksPrivilegeFirst(t *testing.T) {
 			services := builtin.Lookup(test.dialect)
 			c.Assert(services.CreateChecksPrivilegeFirst, qt.Equals, test.want)
 			c.Assert(services.Catalog, qt.IsNotNil)
+		})
+	}
+}
+
+func TestCheckObjectScope(t *testing.T) {
+	for _, tc := range []struct{ name, dialect, sql, want string }{
+		{"server", platform.SQLServer, "SELECT COUNT(*) FROM [srv].[db].[dbo].[t]", "linked server"},
+		{"omitted schema", platform.SQLServer, "SELECT COUNT(*) FROM srv.db..t", "linked server"},
+		{"three parts", platform.SQLServer, "SELECT COUNT(*) FROM db.dbo.t", ""},
+		{"bracketed dot", platform.SQLServer, "SELECT COUNT(*) FROM [db.name].[dbo].[t]", ""},
+		{"link", platform.Oracle, "SELECT COUNT(*) FROM t@remote_link", "database link"},
+		{"literal", platform.Oracle, "SELECT 'name@domain' FROM dual /* @link */", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := builtin.Lookup(tc.dialect).Checks.Validate(tc.sql)
+			c.Assert(err == nil, qt.Equals, tc.want == "", qt.Commentf("%v", err))
+			c.Assert(fmt.Sprint(err), qt.Contains, tc.want)
 		})
 	}
 }

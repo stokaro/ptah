@@ -23,6 +23,11 @@ func TestRead_RoleMembership_HappyPath(t *testing.T) {
 		options            map[string]schemamodel.RoleMembershipOptions
 	}{
 		{
+			name: "SQL Server", dialect: "sqlserver", sql: "CREATE ROLE [gcmm]; ALTER ROLE [gcp] ADD MEMBER [gcmm];", member: "gcmm", memberOf: []string{"gcp"},
+		}, {
+			name: "Oracle", dialect: "oracle", sql: "CREATE ROLE GCMM; GRANT GCP TO GCMM WITH ADMIN OPTION;", member: "GCMM", memberOf: []string{"GCP"},
+			options: map[string]schemamodel.RoleMembershipOptions{"GCP": {Admin: new(true)}},
+		}, {
 			name: "MySQL, as db read prints it", dialect: "mysql",
 			sql:    "CREATE ROLE IF NOT EXISTS `gcp`;\nCREATE ROLE IF NOT EXISTS `gcmm`;\nGRANT `gcp` TO `gcmm`;\nCREATE TABLE `items` (`id` int PRIMARY KEY);",
 			member: "gcmm", memberOf: []string{"gcp"},

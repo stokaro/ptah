@@ -229,6 +229,12 @@ func TestNamed_HappyPath(t *testing.T) {
 			want:       []string{"app"},
 		},
 		{
+			name:       "quoted names with escaped delimiters",
+			edges:      []catalog.RoleMembership{edge("read]ers", `db"owner`), edge("m`gr", "o'hara")},
+			statements: []string{`ALTER ROLE [read]]ers] ADD MEMBER [batch]`, `SET ROLE "db""owner"`, "GRANT `m``gr` TO 'o''hara'"},
+			want:       []string{`db"owner`, "m`gr", "o'hara", "read]ers"},
+		},
+		{
 			name:       "an unquoted name in another case",
 			edges:      []catalog.RoleMembership{edge("group", "app")},
 			statements: []string{`GRANT SELECT ON t TO APP`},
@@ -453,10 +459,8 @@ func TestForPlan_KeepsEveryMembershipItCannotNarrow(t *testing.T) {
 	}
 }
 
-// TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge holds the fingerprint
-// to the edges a plan touches on the engines whose statements name both roles,
-// and to every edge on a target that compares memberships without options,
-// whose statements name the group alone.
+// Group comparisons cover every edge. A plan that names each role it
+// touches can ignore unrelated edges even without an ADMIN option.
 func TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge(t *testing.T) {
 	database := &catalog.Database{
 		ConnectedRole:   "runner",
@@ -467,9 +471,13 @@ func TestForPlan_WholeGraphOnlyWhereNoStatementNamesAnEdge(t *testing.T) {
 		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true, capability.RoleMembershipAdmin: true})
 		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, caps), qt.HasLen, 0)
 	})
-	t.Run("a target that compares memberships without options covers every edge", func(t *testing.T) {
+	t.Run("SQL Server names both roles", func(t *testing.T) {
 		c := qt.New(t)
-		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true})
+		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, capability.SQLServer2022()), qt.HasLen, 0)
+	})
+	t.Run("a target that compares group principals covers every edge", func(t *testing.T) {
+		c := qt.New(t)
+		caps := capability.Of(map[capability.Capability]bool{capability.RoleMembership: true, capability.GroupPrincipals: true})
 		c.Assert(rolegraph.ForPlan(database, nil, descriptor.RoleScopeNone, caps), qt.HasLen, 1)
 	})
 }

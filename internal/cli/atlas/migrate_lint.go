@@ -53,6 +53,7 @@ type atlasMigrateLintOptions struct {
 	dirFormat string
 	format    string
 	latest    uint
+	base      string
 	gitBase   string
 	gitDir    string
 	atlasEnv  string
@@ -92,11 +93,60 @@ Native Ptah equivalent: ptah migrations lint.`,
 	flags.StringVar(&opts.dir, "dir", opts.dir, "Migration directory URL")
 	flags.StringVar(&opts.dirFormat, "dir-format", opts.dirFormat, "Migration directory format")
 	registerAtlasFormat(cmd, &opts.format, "Atlas Go template output format")
+	if !policy.IsStrictCE() {
+		flags.StringVar(&opts.base, "base", "", "Lint migrations absent from a published directory URL")
+	}
 	flags.UintVar(&opts.latest, "latest", 0, "Number of latest migrations to lint")
 	flags.StringVar(&opts.gitBase, "git-base", "", "Base Git branch for changeset linting")
 	flags.StringVar(&opts.gitDir, "git-dir", opts.gitDir, "Repository working directory for --git-base")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgsHint("name the migration directory with --dir"))
 	return cmd
+}
+
+func (opts *atlasMigrateLintOptions) takeProjectInputs(cmd *cobra.Command, projectCfg projectconfig.Config) {
+	opts.devURL = dbcli.EffectiveString(
+		cmd,
+		"dev-url",
+		opts.devURL,
+		projectCfg.StringValue(projectconfig.StringDevURL),
+	)
+	opts.dir = dbcli.EffectiveString(
+		cmd,
+		"dir",
+		opts.dir,
+		projectCfg.StringValue(projectconfig.StringMigrationDir),
+	)
+	opts.dirFormat = dbcli.EffectiveString(
+		cmd,
+		"dir-format",
+		opts.dirFormat,
+		projectCfg.StringValue(projectconfig.StringMigrationFormat),
+	)
+	opts.atlasEnv = dbcli.EffectiveString(
+		cmd,
+		dbcli.EnvFlagName,
+		opts.atlasEnv,
+		projectCfg.StringValue(projectconfig.StringEnvName),
+	)
+	// Atlas CE treats an explicit --latest 0 as no latest selector. It
+	// still suppresses lint.latest from the project, but it does not
+	// suppress a project Git selector: `--latest 0 --git-base ...` is a
+	// Git-selected run there, not a mutually-exclusive pair.
+	latestChanged := cmd.Flags().Changed("latest")
+	if opts.base == "" && (!latestChanged || opts.latest == 0) {
+		opts.gitBase = dbcli.EffectiveString(
+			cmd,
+			"git-base",
+			opts.gitBase,
+			projectCfg.StringValue(projectconfig.StringLintGitBase),
+		)
+		opts.gitDir = dbcli.EffectiveString(
+			cmd,
+			"git-dir",
+			opts.gitDir,
+			projectCfg.StringValue(projectconfig.StringLintGitDir),
+		)
+	}
 }
 
 func runAtlasMigrateLint(
@@ -118,6 +168,12 @@ func runAtlasMigrateLint(
 	if err := dbcli.TrustReplaySQLDeclared(cmd); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	if err := migrationlintreport.ValidateBase(opts.base, migrationlintreport.ChangedOptions{
+		Base: cmd.Flags().Changed("base"), Latest: cmd.Flags().Changed("latest"),
+		GitBase: cmd.Flags().Changed("git-base"), GitDir: cmd.Flags().Changed("git-dir"),
+	}); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	formatOutput := cmd.Flags().Changed("format")
 	project, loaded, err := openAtlasProjectForCommand(cmd)
 	if err != nil {
@@ -126,49 +182,7 @@ func runAtlasMigrateLint(
 	defer closeAtlasProject(&project, &runErr)
 	projectCfg := project.Config
 	if loaded {
-		opts.devURL = dbcli.EffectiveString(
-			cmd,
-			"dev-url",
-			opts.devURL,
-			projectCfg.StringValue(projectconfig.StringDevURL),
-		)
-		opts.dir = dbcli.EffectiveString(
-			cmd,
-			"dir",
-			opts.dir,
-			projectCfg.StringValue(projectconfig.StringMigrationDir),
-		)
-		opts.dirFormat = dbcli.EffectiveString(
-			cmd,
-			"dir-format",
-			opts.dirFormat,
-			projectCfg.StringValue(projectconfig.StringMigrationFormat),
-		)
-		opts.atlasEnv = dbcli.EffectiveString(
-			cmd,
-			dbcli.EnvFlagName,
-			opts.atlasEnv,
-			projectCfg.StringValue(projectconfig.StringEnvName),
-		)
-		// Atlas CE treats an explicit --latest 0 as no latest selector. It
-		// still suppresses lint.latest from the project, but it does not
-		// suppress a project Git selector: `--latest 0 --git-base ...` is a
-		// Git-selected run there, not a mutually-exclusive pair.
-		latestChanged := cmd.Flags().Changed("latest")
-		if !latestChanged || opts.latest == 0 {
-			opts.gitBase = dbcli.EffectiveString(
-				cmd,
-				"git-base",
-				opts.gitBase,
-				projectCfg.StringValue(projectconfig.StringLintGitBase),
-			)
-			opts.gitDir = dbcli.EffectiveString(
-				cmd,
-				"git-dir",
-				opts.gitDir,
-				projectCfg.StringValue(projectconfig.StringLintGitDir),
-			)
-		}
+		opts.takeProjectInputs(cmd, projectCfg)
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateLint)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatOutput = formatOutput || formatValue.Present
@@ -314,6 +328,12 @@ func runAtlasMigrateLint(
 	fileNames := tokens.fileNames()
 	lintOptions.Dir = source.Display
 	lintOptions.FS = snapshot
+	if opts.base != "" {
+		lintOptions.Published, err = project.publishedLintFiles(cmd, opts.base, captured, sources)
+		if err != nil {
+			return cmdutil.Fail(cmd, fmt.Errorf("atlas migrate lint --base: %w", err))
+		}
+	}
 	lintOptions.RevisionVersions = revisionVersions
 	if err := devsnapshot.Refuse(cmd.Context(), opts.devURL, devsnapshot.Lint); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -593,6 +613,9 @@ func atlasMigrateLintScopeGiven(
 	projectCfg projectconfig.Config,
 ) bool {
 	latestChanged := cmd.Flags().Changed("latest")
+	if opts.base != "" {
+		return true
+	}
 	if latestChanged && opts.latest > 0 {
 		return true
 	}

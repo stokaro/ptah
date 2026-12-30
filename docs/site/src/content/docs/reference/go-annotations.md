@@ -194,6 +194,7 @@ type StatusEnumMarker struct{}
 | [`ptah:schema:enum`](#ptahschemaenum) | A reusable enum type | struct |
 | [`ptah:schema:domain`](#ptahschemadomain) | A PostgreSQL domain type | struct |
 | [`ptah:schema:composite`](#ptahschemacomposite) | A PostgreSQL composite type | struct |
+| [`ptah:schema:collation`](#ptahschemacollation) | A PostgreSQL collation | struct |
 | [`ptah:schema:range`](#ptahschemarange) | A PostgreSQL range type | struct |
 | [`ptah:schema:schema`](#ptahschemaschema) | A database schema/namespace | struct |
 | [`ptah:schema:extension`](#ptahschemaextension) | A PostgreSQL extension | struct |
@@ -692,6 +693,29 @@ Declares a PostgreSQL composite type.
 | `name` | Yes | Composite type name. |
 | `schema` | No | Target schema/namespace. |
 
+### `//ptah:schema:collation`
+
+Declares a PostgreSQL collation. Set `locale` or supply both `lc_collate`
+and `lc_ctype`. The declaration keeps the collation with the range, domain
+or table that refers to it.
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `deterministic` | No | Use byte comparisons to break ties. Exactly `true` or `false`. |
+| `dialects` | No | Use `postgres` to scope the declaration to PostgreSQL. |
+| `lc_collate` | No | Locale for sorting. |
+| `lc_ctype` | No | Locale for character classification. |
+| `locale` | No | Locale for sorting and character classification. |
+| `name` | Yes | Collation name. |
+| `provider` | No | Collation provider. Use `libc`, `icu` or `builtin` where the server supports it. |
+| `rules` | No | ICU collation rules. |
+| `schema` | No | Target schema/namespace. |
+
+```go
+//ptah:schema:collation name="ci" provider="icu" locale="und-u-ks-level2" deterministic="false"
+type CaseInsensitive struct{}
+```
+
 ### `//ptah:schema:range`
 
 Declares a PostgreSQL range type.
@@ -1101,11 +1125,11 @@ always passes on the privileges of the roles granted to it. See
 role is a superuser only as a member of `admin` and always inherits. See
 [CockroachDB and YugabyteDB](../../databases/distributed/).
 
-`member_of` names the groups a role joins on PostgreSQL, MySQL 8, ClickHouse and
-YDB. A group may be followed by the options of the membership in parentheses,
+`member_of` names the groups a role joins on PostgreSQL, MySQL 8, ClickHouse,
+SQL Server, Oracle and YDB. A group may be followed by the options of the membership in parentheses,
 separated by semicolons: `member_of="readers(admin), writers(inherit=false;set=false)"`.
 An option written without a value is true. `admin` is `WITH ADMIN OPTION` and
-is held on PostgreSQL, MySQL 8 and ClickHouse. `inherit` and `set` are held on
+is held on PostgreSQL, MySQL 8, ClickHouse and Oracle. `inherit` and `set` are held on
 PostgreSQL 16 and later. A target that cannot hold a stated option refuses the
 declaration, rather than leaving the option out. A role that states
 `member_of`, even as `member_of=""`, loses a membership the server holds in

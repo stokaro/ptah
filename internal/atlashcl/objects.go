@@ -21,8 +21,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
+	"ptah.run/internal/pgroleaccess"
 	"ptah.run/internal/routinesetting"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
@@ -31,6 +33,17 @@ import (
 )
 
 func (p *parser) parseFunction(block *hclsyntax.Block) error {
+	if chlambda.Enabled(p.dialect) {
+		if len(block.Labels) != 1 || len(block.Body.Blocks) != 0 || len(block.Body.Attributes) != 1 || block.Body.Attributes["as"] == nil {
+			return p.blockError(block, "ClickHouse function requires one name and only the as attribute")
+		}
+		name, body := block.Labels[0], p.optionalString(block.Body.Attributes["as"])
+		if err := chlambda.Validate(name, body); err != nil {
+			return p.blockError(block, "%v", err)
+		}
+		p.db.Functions = append(p.db.Functions, schemamodel.Function{Name: name, Body: body})
+		return nil
+	}
 	return p.parseRoutine(block, routineBlockFunction, "")
 }
 
@@ -271,7 +284,8 @@ func (p *parser) parseRoutineArgs(block *hclsyntax.Block, blockType string) ([]s
 		if typeAttr == nil {
 			return nil, p.blockError(nested, "%s arg requires type", blockType)
 		}
-		if len(nested.Labels) != 1 {
+		unnamed := len(nested.Labels) == 0 && blockType == routineBlockFunction && p.postgresTypeNames()
+		if len(nested.Labels) != 1 && !unnamed {
 			return nil, p.blockError(nested, "%s arg requires exactly one name label", blockType)
 		}
 		// optionalRawExpr, not rawExpr: an argument type is written as a bare
@@ -574,6 +588,20 @@ func (p *parser) parseMaterializedView(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	for _, child := range block.Body.Blocks {
+		if child.Type != "index" {
+			continue
+		}
+		index, err := p.parseIndex(tableref.Canonical(schema, name), name, child)
+		if err != nil {
+			return err
+		}
+		index.TableName = tableref.Canonical(schema, name)
+		p.db.Indexes = append(p.db.Indexes, index)
+		if err := p.claimOwnerIndex(child, len(p.db.Indexes)-1); err != nil {
+			return err
+		}
+	}
 	p.db.MaterializedViews = append(p.db.MaterializedViews, schemamodel.MaterializedView{
 		Name:      tableref.Canonical(schema, name),
 		Body:      body,
@@ -731,7 +759,13 @@ func (p *parser) parseTriggerEvent(block *hclsyntax.Block) (triggerEventSpec, er
 }
 
 func (p *parser) parseRole(block *hclsyntax.Block) error {
-	name, err := p.objectName(block, "role")
+	if block.Type == "user" && p.databaseUsers() {
+		return p.parseDatabaseUser(block)
+	}
+	if block.Type == "user" && !p.postgresTypeNames() {
+		return p.blockError(block, "user requires a PostgreSQL target")
+	}
+	name, err := p.objectName(block, block.Type)
 	if err != nil {
 		return err
 	}
@@ -774,14 +808,19 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 		memberOf = nil
 	}
 	p.db.Roles = append(p.db.Roles, schemamodel.Role{
-		Name:           name,
-		Login:          attrs.login,
-		Password:       password,
-		Superuser:      attrs.superuser,
-		CreateDB:       attrs.createDB,
-		CreateRole:     attrs.createRole,
-		Inherit:        attrs.inherit,
-		Replication:    attrs.replication,
+		Name:            name,
+		Login:           attrs.login,
+		Password:        password,
+		Superuser:       attrs.superuser,
+		CreateDB:        attrs.createDB,
+		CreateRole:      attrs.createRole,
+		Inherit:         attrs.inherit,
+		Replication:     attrs.replication,
+		BypassRLS:       attrs.BypassRLS,
+		BypassRLSStated: block.Body.Attributes["bypass_rls"] != nil,
+		ConnectionLimit: attrs.ConnectionLimit,
+		ValidUntil:      attrs.ValidUntil,
+
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
 		Group:          attrs.group,
 		MemberOf:       memberOf,
@@ -887,18 +926,21 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 }
 
 type roleBoolAttrs struct {
-	login       bool
-	superuser   bool
-	createDB    bool
-	createRole  bool
-	inherit     bool
-	replication bool
+	BypassRLS       bool
+	ConnectionLimit *int64
+	ValidUntil      string
+	login           bool
+	superuser       bool
+	createDB        bool
+	createRole      bool
+	inherit         bool
+	replication     bool
 	// group declares a YDB group; see [schemamodel.Role.Group].
 	group bool
 }
 
 func (p *parser) parseRoleBoolAttrs(block *hclsyntax.Block) (roleBoolAttrs, error) {
-	login, err := p.optionalBool(block, "login", "role", false)
+	login, err := p.optionalBool(block, "login", block.Type, block.Type == "user")
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
@@ -926,7 +968,31 @@ func (p *parser) parseRoleBoolAttrs(block *hclsyntax.Block) (roleBoolAttrs, erro
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
+	bypass, err := p.optionalBool(block, "bypass_rls", "role", false)
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	limit, err := p.optionalInt64(block, "conn_limit", "role")
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	if limit != nil {
+		if err := pgroleaccess.CheckLimit(*limit); err != nil {
+			return roleBoolAttrs{}, p.blockError(block, "conn_limit: %s", err)
+		}
+	}
+	until, err := p.stringAttr(block, "valid_until", "role")
+	if err != nil {
+		return roleBoolAttrs{}, err
+	}
+	if block.Body.Attributes["valid_until"] != nil {
+		until, err = pgroleaccess.Expiration(until)
+		if err != nil {
+			return roleBoolAttrs{}, p.blockError(block, "valid_until: %s", err)
+		}
+	}
 	return roleBoolAttrs{
+		BypassRLS: bypass, ConnectionLimit: limit, ValidUntil: until,
 		login:       login,
 		superuser:   superuser,
 		createDB:    createDB,
@@ -1151,7 +1217,7 @@ func (p *parser) parseManagedData(block *hclsyntax.Block) error {
 	if err := p.rejectUnsupportedAttrs(block, map[string]bool{
 		"table": true,
 		"keys":  true,
-		"file":  true,
+		"file":  true, "rows": true, "mode": true, "max_rows": true,
 	}, "data"); err != nil {
 		return err
 	}
@@ -1190,23 +1256,22 @@ func (p *parser) parseManagedDataBody(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	if len(keys) == 0 {
-		return p.blockError(block, "data requires keys")
+	if block.Body.Attributes["keys"] != nil && len(keys) == 0 {
+		return p.blockError(block, "data requires keys to have at least one column")
 	}
 	file, err := p.stringAttr(block, "file", "data")
 	if err != nil {
 		return err
 	}
-	if file == "" {
-		return p.blockError(block, "data requires file")
+	declaration := schemamodel.ManagedData{
+		Table:  tableRef.Name,
+		Schema: tableRef.Schema,
+		Keys:   keys, File: file, SourceDir: p.sourceDir,
 	}
-	p.db.ManagedData = append(p.db.ManagedData, schemamodel.ManagedData{
-		Table:     tableRef.Name,
-		Schema:    tableRef.Schema,
-		Keys:      keys,
-		File:      file,
-		SourceDir: p.sourceDir,
-	})
+	if err := p.readDataValues(block, &declaration); err != nil {
+		return err
+	}
+	p.db.ManagedData = append(p.db.ManagedData, declaration)
 	return nil
 }
 
@@ -1302,7 +1367,7 @@ func (p *parser) rejectUnsupportedViewAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedMaterializedAttrs(block *hclsyntax.Block) error {
-	if err := p.rejectNestedBlocksExcept(block, "materialized", viewColumnBlock); err != nil {
+	if err := p.rejectNestedBlocksExcept(block, "materialized", viewColumnBlock, "index"); err != nil {
 		return err
 	}
 	supported := map[string]bool{
@@ -1359,10 +1424,11 @@ func (p *parser) rejectUnsupportedRoleAttrs(block *hclsyntax.Block) error {
 		"create_role": true,
 		"inherit":     true,
 		"replication": true,
-		"comment":     true,
-		"group":       true,
-		"member_of":   true,
-		"external":    true,
+		"bypass_rls":  p.postgresTypeNames(), "conn_limit": p.postgresTypeNames(), "valid_until": p.postgresTypeNames(),
+		"comment":   true,
+		"group":     true,
+		"member_of": true,
+		"external":  true,
 	}, "role")
 }
 
@@ -1526,8 +1592,8 @@ func (p *parser) roleReference(attr *hclsyntax.Attribute, expr hclsyntax.Express
 	if !diags.HasErrors() && len(traversal) == 1 && traversal.RootName() == "PUBLIC" {
 		return "PUBLIC", nil
 	}
-	if !diags.HasErrors() && len(traversal) == 2 && traversal.RootName() == "role" {
-		if name, ok := traversalPart(traversal[1]); ok {
+	if !diags.HasErrors() && len(traversal) == 2 && p.matchesReference(traversal.RootName(), "role") {
+		if name, ok := traversalPart(traversal[1]); ok && (traversal.RootName() != "user" || p.userLabels[name]) {
 			return name, nil
 		}
 	}
@@ -1608,6 +1674,13 @@ func (p *parser) parseSequence(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	owner := block.Body.Attributes["owned_by"]
+	if alt := block.Body.Attributes["owner"]; alt != nil {
+		if owner != nil {
+			return p.attributeError(alt, "sequence cannot combine owner and owned_by")
+		}
+		owner = alt
+	}
 	seq := schemamodel.Sequence{
 		Name:        name,
 		Schema:      schema,
@@ -1618,7 +1691,7 @@ func (p *parser) parseSequence(block *hclsyntax.Block) error {
 		MaxValue:    maxValue,
 		Cache:       cache,
 		Cycle:       cycle,
-		OwnedBy:     p.sequenceOwnedBy(block.Body.Attributes["owned_by"]),
+		OwnedBy:     p.sequenceOwnedBy(owner),
 		IfNotExists: ifNotExists,
 		Comment:     p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -1647,6 +1720,7 @@ func (p *parser) rejectUnsupportedSequenceAttrs(block *hclsyntax.Block) error {
 		"cache":         true,
 		"cycle":         true,
 		"owned_by":      true,
+		"owner":         true,
 		"if_not_exists": true,
 		"comment":       true,
 	}, "sequence")

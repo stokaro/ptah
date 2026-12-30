@@ -266,9 +266,10 @@ func TestSQLServerLiveCatalogFidelity(t *testing.T) {
 	c.Assert(live.Tables[0].Columns[1].ColumnType, qt.Equals, schema+".PhoneNumber")
 	c.Assert(sequenceNamed(live.Sequences, "seq").DataType, qt.Equals, "decimal(12,0)")
 	c.Assert(sqlServerFunctionNamed(live.Functions, "header").Body, qt.Contains, "SELECT 1 AS answer")
-	var names []string
-	for _, object := range live.UnmodeledObjects {
-		names = append(names, object.Kind+" "+object.Name)
-	}
-	c.Assert(names, qt.Contains, "type PhoneNumber")
+	c.Assert(live.DefinedTypes, qt.HasLen, 1)
+	c.Assert(live.DefinedTypes[0].Schema, qt.Equals, schema)
+	c.Assert(live.DefinedTypes[0].Name, qt.Equals, "PhoneNumber")
+	c.Assert(live.DefinedTypes[0].Base, qt.Equals, "NVARCHAR(20)")
+	c.Assert(live.DefinedTypes[0].Nullable, qt.IsTrue)
+	c.Assert(live.UnmodeledObjects, qt.HasLen, 0)
 }

@@ -8,6 +8,13 @@ import (
 // Clone returns a table with independent key, partition, and option definitions.
 // Immutable facets retain their value ownership in both copies.
 func (t Table) Clone() Table {
+	if t.Mode != nil {
+		t.Mode = new(*t.Mode)
+		if t.Mode.Period != nil {
+			t.Mode.Period = new(*t.Mode.Period)
+		}
+	}
+	t.Projections = slices.Clone(t.Projections)
 	t.PrimaryKey = slices.Clone(t.PrimaryKey)
 	t.PrimaryKeyParts = slices.Clone(t.PrimaryKeyParts)
 	t.PrimaryKeyInclude = slices.Clone(t.PrimaryKeyInclude)

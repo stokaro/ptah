@@ -20,13 +20,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
 
@@ -89,7 +89,7 @@ jobs:
       - name: Mint a GitHub App token
         id: app-token
         if: steps.update.outputs.changed == 'true' && vars.CAPABILITY_MATRIX_APP_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ vars.CAPABILITY_MATRIX_APP_ID }}
           private-key: ${{ secrets.CAPABILITY_MATRIX_APP_KEY }}

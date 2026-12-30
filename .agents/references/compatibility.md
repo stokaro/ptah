@@ -112,9 +112,10 @@ approval in [the public API ledger](../../docs/public_api.md).
 
 ### Dependency direction
 
-Native code and shared packages never import `internal/cli/atlas`. **No gate
-checks this**: `scripts/check-architecture-boundaries.sh` and
-[`docs/architecture_boundaries.md`](../../docs/architecture_boundaries.md) do not
-name it. Besides `cmd/ptah-compat`, only `internal/cmdrefviews` imports it, to
-show what strict mode removes, and says why at the top of the file; a second
-importer needs a written reason too.
+Native code and shared packages never import `internal/cli/atlas`. The
+[architecture gate](../../docs/architecture_boundaries.md) reports each
+importer under `shared-imports-atlas-cli`. Outside the adapter, only
+`cmd/ptah-compat` and `internal/cmdrefviews` may import it. The latter builds
+both trees to show what strict mode removes. The separate
+`native-programs-link-atlas-table` rule follows transitive imports of
+`internal/atlascodes` from the native programs.

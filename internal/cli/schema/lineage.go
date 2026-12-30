@@ -120,29 +120,20 @@ func runSchemaLineage(cmd *cobra.Command, opts schemaLineageOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	declaredVars, err := dbcli.DeclaredVars(cmd)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	database, err := schemaload.LoadContext(cmd.Context(), schemaload.Options{
-		RootDirs:        opts.rootDirs,
-		Owners:          owners,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		Dialect:         opts.dialect,
-		DialectAssumed:  !cmd.Flags().Changed(lineageDialectFlag),
-		PlainHTTP:       opts.plainHTTP,
-		Vars:            declaredVars,
+	loadOpts, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: owners, PlainHTTP: opts.plainHTTP,
 	})
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	loadOpts.Dialect = opts.dialect
+	loadOpts.DialectAssumed = !cmd.Flags().Changed(lineageDialectFlag)
+	database, err := schemaload.LoadContext(cmd.Context(), loadOpts)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

@@ -15,6 +15,7 @@ import (
 // server accepts one index name on two tables.
 func cockroachDB() descriptor.Dialect {
 	return descriptor.Dialect{
+		DiffClauses:   descriptor.DiffClauses{AddTableIfNotExists: true, AddColumnIfNotExists: true, AddIndexIfNotExists: true, DropTableIfExists: true, DropTableCascade: true},
 		Name:          "cockroachdb",
 		Aliases:       []string{"cockroach", "crdb"},
 		Family:        "postgres",
@@ -304,7 +305,7 @@ func cockroachDB() descriptor.Dialect {
 
 		// Database URLs: what internal/atlasurl reads.
 		URLs:  descriptor.URLs{DefaultPort: 26257},
-		Atlas: descriptor.Atlas{HCL: descriptor.AtlasHCL{TypeAliases: postgresAtlasTypeAliases()}},
+		Atlas: descriptor.Atlas{DockerImages: []string{"crdb"}, DockerImageExtension: true, HCL: descriptor.AtlasHCL{TypeAliases: postgresAtlasTypeAliases()}},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
 		// v26.3.2 takes NOT VALID and MATCH FULL, refuses every deferral

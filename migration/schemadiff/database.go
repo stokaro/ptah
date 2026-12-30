@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/routinebody"
 	"ptah.run/internal/rundiag"
@@ -970,6 +971,9 @@ func resolveCheckExpressions(
 		if _, exists := held[key]; !exists && !serverNamed[exprkey.Table(semantics, constraint.Table)] {
 			continue
 		}
+		if stored := held[key]; stored != "" && strings.TrimSpace(constraint.CheckExpression) == stored {
+			continue
+		}
 		probes = append(probes, dbexprprobe.CheckExpressionProbe{
 			Key:        key,
 			Table:      live.name,
@@ -1459,6 +1463,9 @@ func collectIdentifierNames(
 	names := []string{defaultSchema}
 	names = appendGeneratedIdentifierNames(names, desired)
 	names = appendDatabaseIdentifierNames(names, database)
+	if mssqlmode.Enabled(dialect) {
+		names = appendSQLServerIdentifiers(names, desired, database)
+	}
 	names = appendDeclaredObjectNames(names, desired, dialect)
 	names = appendHeldObjectNames(names, database)
 	names = appendDefaultConstraintNames(names, desired, database)

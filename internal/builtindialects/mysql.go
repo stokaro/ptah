@@ -19,6 +19,7 @@ func mysql() descriptor.Dialect {
 	rounding := mysqlFamilyRounding()
 	rounding.Synonyms["geometrycollection"] = "geomcollection"
 	return descriptor.Dialect{
+		DiffClauses:       descriptor.DiffClauses{AddTableIfNotExists: true, DropTableIfExists: true},
 		Name:              "mysql",
 		VulnerabilityScan: "supported",
 		Aliases:           []string{"mysql+unix"},
@@ -396,13 +397,6 @@ func mysql() descriptor.Dialect {
 	}
 }
 
-// mysqlFamilyRevisionTable is how MySQL and MariaDB keep the migrator's
-// tables. Both commit the open transaction before DDL runs, which
-// TestRevisionCompletionFailure_MySQLImplicitCommitLive and its MariaDB twin
-// measure, and the migrator's progress witness depends on the revision table
-// being InnoDB: it records that a migration was applied even when the
-// statement around it fails. The Atlas version column is binary-collated, so
-// two tokens that differ only in case stay two revisions.
 // mysqlCreateApplyLog is the schema apply log on the MySQL family. TEXT holds
 // 65,535 bytes, and in strict mode a longer value fails the insert, so the
 // outcome entry of a run that stopped at a long statement would be the one
@@ -458,6 +452,13 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
     body LONGBLOB NULL
 ){engine} DEFAULT CHARSET=utf8mb4`
 
+// mysqlFamilyRevisionTable is how MySQL and MariaDB keep the migrator's
+// tables. Both commit the open transaction before DDL runs, which
+// TestRevisionCompletionFailure_MySQLImplicitCommitLive and its MariaDB twin
+// measure, and the migrator's progress witness depends on the revision table
+// being InnoDB: it records that a migration was applied even when the
+// statement around it fails. The Atlas version column is binary-collated, so
+// two tokens that differ only in case stay two revisions.
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
 		// An explicit default prevents ON UPDATE when explicit_defaults_for_timestamp is off.
@@ -596,6 +597,16 @@ func mysqlCharsetDefaults() map[string]string {
 	}
 }
 
+// mysqlCheckNames is how MySQL holds a CHECK name, measured on 26.10.0: once
+// per schema, compared without case over ASCII and over mysqlCheckNameFolds.
+var mysqlCheckNames = descriptor.CheckNames{
+	Scope: descriptor.CheckNameScopeSchema, Comparison: "ascii_case_insensitive",
+	FoldedRanges: mysqlCheckNameFolds,
+	Refusal:      "Error 3822 (HY000): Duplicate check constraint name '{name}'.",
+}
+
+// mysqlCheckNameFolds lists the ranges where MySQL folds CHECK names.
+//
 // Measured on 26.10.0 over every code point below U+20000 that has a
 // simple lowercase: a CHECK named ck on one table and ck or CK on
 // another of the database is refused, and so are ÉK after ék, İ after i
@@ -608,14 +619,6 @@ func mysqlCharsetDefaults() map[string]string {
 // never refuses a pair the server accepts. A pair the server refuses
 // outside them reaches the server, which refuses it after the
 // statements before it have run, since MySQL DDL does not roll back.
-// mysqlCheckNames is how MySQL holds a CHECK name, measured on 26.10.0: once
-// per schema, compared without case over ASCII and over mysqlCheckNameFolds.
-var mysqlCheckNames = descriptor.CheckNames{
-	Scope: descriptor.CheckNameScopeSchema, Comparison: "ascii_case_insensitive",
-	FoldedRanges: mysqlCheckNameFolds,
-	Refusal:      "Error 3822 (HY000): Duplicate check constraint name '{name}'.",
-}
-
 var mysqlCheckNameFolds = []descriptor.CodePointRange{
 	{First: 0xC0, Last: 0xDE}, {First: 0x100, Last: 0x1FF}, {First: 0x386, Last: 0x3AB},
 	{First: 0x400, Last: 0x42F}, {First: 0x531, Last: 0x556}, {First: 0x1F00, Last: 0x1FFF},

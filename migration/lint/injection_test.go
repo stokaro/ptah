@@ -1,6 +1,8 @@
 package lint_test
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -195,4 +197,40 @@ func TestSQLInjectionRule_NamesItsInputWithoutADialect(t *testing.T) {
 		unmet = append(unmet, input.Rule)
 	}
 	c.Assert(unmet, qt.Contains, "security/dynamic-sql-from-value")
+}
+
+func TestDynamicStatementOperands(t *testing.T) {
+	routines := map[string]string{
+		"postgres":  "CREATE FUNCTION f(tbl text, v text) RETURNS void AS $$ BEGIN %s; END $$ LANGUAGE plpgsql;",
+		"sqlserver": "CREATE PROCEDURE p @t sysname AS BEGIN %s; END",
+		"mariadb":   "CREATE PROCEDURE p(IN t VARCHAR(64)) BEGIN %s; END",
+	}
+	const rule = "security/dynamic-sql-from-value"
+	for _, tc := range []struct{ name, dialect, body, want string }{
+		{"computed pattern", "postgres", `EXECUTE format('SELECT ' || tbl || ' WHERE id = %L', v)`, "computed format"},
+		{"variable pattern", "postgres", "EXECUTE format(tbl, v)", "computed format"},
+		{"dollar literal", "postgres", "EXECUTE format($q$SELECT %s$q$, tbl)", "with %s"},
+		{"unquoted position", "postgres", "EXECUTE format('SELECT %1$s', tbl)", "with %1$s"},
+		{"quoted positions", "postgres", "EXECUTE format('SELECT %1$I, %2$L', tbl, v)", ""},
+		{"padded identifier", "postgres", "EXECUTE pg_catalog.format('SELECT %-10I', tbl)", ""},
+		{"catalog quoting", "postgres", "EXECUTE 'SELECT ' || pg_catalog.quote_ident(tbl)", ""},
+		{"privilege", "postgres", "GRANT EXECUTE ON FUNCTION g() TO public", ""},
+		{"revoke", "postgres", "REVOKE EXECUTE ON FUNCTION g() FROM public", ""},
+		{"trigger", "postgres", "CREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW EXECUTE FUNCTION g()", ""},
+		{"qualified command", "sqlserver", "EXEC sys.sp_executesql @t", "from @t"},
+		{"return value", "sqlserver", "EXEC @r = sp_executesql @t", "from @t"},
+		{"brackets", "sqlserver", "EXEC [sp_executesql] @t", "from @t"},
+		{"literal statement", "sqlserver", "EXEC sp_executesql @stmt = N'SELECT 1'", ""},
+		{"immediate", "mariadb", "EXECUTE IMMEDIATE CONCAT('SELECT ', t)", "CONCAT()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql := fmt.Sprintf(routines[tc.dialect], tc.body)
+			analysis := analyzeRoutine(c, tc.dialect, sql)
+			rules := rulesOf(analysis.Findings())
+			c.Assert(rules, qt.Not(qt.Contains), "coverage/unparsed-statement")
+			c.Assert(slices.Contains(rules, rule), qt.Equals, tc.want != "")
+			c.Assert(messageOf(analysis.Findings(), rule), qt.Contains, tc.want)
+		})
+	}
 }

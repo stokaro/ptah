@@ -29,15 +29,16 @@ func (f lintProvider) sqlLint(c *qt.C, sql string, args ...string) ([]string, st
 			Column  int    `json:"column"`
 			Message string `json:"message"`
 		} `json:"findings"`
-		Error string `json:"error"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}{}
-	// A refusal is written to stderr and a report to stdout.
-	c.Assert(json.Unmarshal([]byte(out+diagnostics), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
+	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
 	findings := make([]string, 0, len(report.Findings))
 	for _, finding := range report.Findings {
 		findings = append(findings, fmt.Sprintf("%d:%d %s %s", finding.Line, finding.Column, finding.Rule, finding.Message))
 	}
-	return findings, report.Error, code
+	return findings, report.Error.Message, code
 }
 
 // ownedSQL holds a statement of each kind the fixture judges.

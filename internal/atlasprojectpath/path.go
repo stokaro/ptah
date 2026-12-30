@@ -4,10 +4,12 @@ package atlasprojectpath
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/pathguard"
 )
 
@@ -58,15 +60,22 @@ func SchemaFileURL(rawURL, baseDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(query) > 0 {
-		return "", fmt.Errorf("schema file URL query parameters are not supported yet")
-	}
 	resolved, err := resolveUnrootedPath(path, baseDir)
 	if err != nil {
 		return "", err
 	}
 	// Escape the path alone so a Windows drive stays after file://.
-	return "file://" + (&url.URL{Path: filepath.ToSlash(resolved)}).EscapedPath(), nil
+	result := "file://" + (&url.URL{Path: filepath.ToSlash(resolved)}).EscapedPath()
+	if len(query) > 0 {
+		if !IsMigrationDirectory(resolved) {
+			return "", fmt.Errorf("schema file URL query parameters are not supported yet")
+		}
+		if err := ValidateMigrationQuery(query); err != nil {
+			return "", err
+		}
+		result += "?" + query.Encode()
+	}
+	return result, nil
 }
 
 func localPath(rawURL, resource string) (path string, query url.Values, err error) {
@@ -116,4 +125,25 @@ func resolveUnrootedPath(path, baseDir string) (string, error) {
 		return "", fmt.Errorf("atlas.hcl base directory is required")
 	}
 	return pathguard.ResolveWithinRoot(filepath.Join(baseDir, path), "")
+}
+
+// IsMigrationDirectory recognizes the same directory during atlas.hcl path
+// resolution and schema source classification. A query alone never turns
+// a SQL schema directory into executable migrations.
+func IsMigrationDirectory(directory string) bool {
+	info, err := os.Stat(filepath.Join(directory, migratesum.AtlasFileName))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// ValidateMigrationQuery accepts one replay layout and one inclusive cutoff.
+func ValidateMigrationQuery(query url.Values) error {
+	for key, values := range query {
+		if key != "format" && key != "version" {
+			return fmt.Errorf("migration directory URL query parameter %q is not supported yet", key)
+		}
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			return fmt.Errorf("migration directory URL needs one nonempty %q value", key)
+		}
+	}
+	return nil
 }

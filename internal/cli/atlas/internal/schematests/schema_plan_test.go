@@ -288,7 +288,7 @@ func TestSchemaPlanHCLOutputRejectsExclude(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `the Atlas \.plan\.hcl format has no field for exclude patterns.*`)
 }
 
-func TestSchemaPlanRejectsNonDatabaseFrom(t *testing.T) {
+func TestSchemaPlanRequiresDevDatabaseToBuildFrom(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	schemaPath := filepath.Join(dir, "schema.sql")
@@ -302,7 +302,7 @@ func TestSchemaPlanRejectsNonDatabaseFrom(t *testing.T) {
 
 	// The plan binds its statements to the fingerprint of the live target
 	// database, so a local-file --from has nothing to fingerprint.
-	c.Assert(err, qt.ErrorMatches, `atlas schema plan requires --from to be the target database URL.*local desired-state schema files belong in --to`)
+	c.Assert(err, qt.ErrorMatches, `--dev-url is required to build the --from schema`)
 }
 
 func TestSchemaPlanRejectsMultipleFromURLs(t *testing.T) {

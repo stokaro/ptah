@@ -74,7 +74,7 @@ func (r *Reader) leaveOutExtensionOwnedRelations(ctx context.Context, schema *ca
 // hold that an extension owns, by the name the read reports each with.
 func (r *Reader) readExtensionOwnedRelations(ctx context.Context) (map[string]bool, error) {
 	owned := make(map[string]bool)
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		if err := r.readExtensionOwnedRelationsOfSchema(ctx, schemaName, owned); err != nil {
 			return nil, err
 		}
@@ -83,7 +83,7 @@ func (r *Reader) readExtensionOwnedRelations(ctx context.Context) (map[string]bo
 }
 
 func (r *Reader) readExtensionOwnedRelationsOfSchema(ctx context.Context, schemaName string, owned map[string]bool) error {
-	rows, err := r.db.QueryContext(ctx, extensionOwnedRelationsQuery, schemaName)
+	rows, err := r.catalogQuery(ctx, extensionOwnedRelationsQuery, schemaName)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (r *Reader) readExtensionOwnedRelationsOfSchema(ctx context.Context, schema
 		if err := rows.Scan(&name); err != nil {
 			return err
 		}
-		owned[catalog.QualifyTableName(r.outputSchema(schemaName), name)] = true
+		owned[catalog.QualifyTableName(r.outputSchema(rows.schema), name)] = true
 	}
 	return rows.Err()
 }

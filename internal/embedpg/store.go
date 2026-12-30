@@ -386,16 +386,16 @@ func (s *Store) finishGenerationUpdate(
 	return nil
 }
 
-// generationRunCounts returns all runs, the non-terminal subset, and the
-// usable live feeder subset. The caller holds the generation lifecycle lock,
-// so no Store operation can move a run into or out of those sets before the
-// protected write commits.
 type generationRunCensus struct {
 	total       int
 	nonterminal int
 	live        int
 }
 
+// generationRunCounts returns all runs, the non-terminal subset, and the
+// usable live feeder subset. The caller holds the generation lifecycle lock,
+// so no Store operation can move a run into or out of those sets before the
+// protected write commits.
 func generationRunCounts(
 	ctx context.Context, tx *sql.Tx, generation embedstore.Generation,
 ) (generationRunCensus, error) {

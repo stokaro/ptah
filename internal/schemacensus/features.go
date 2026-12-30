@@ -27,6 +27,8 @@ import (
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/oraclephysical"
+	"ptah.run/internal/pgobjects"
+	"ptah.run/internal/pgsettings"
 )
 
 // featureCodecs supplies the concrete models to this bundled-provider census.
@@ -70,6 +72,8 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: oratype.Owner, codecs: oratype.Codecs()},
 		{owner: oraclephysical.Owner, codecs: oraclephysical.Codecs()},
 		{owner: pgroutine.PropertiesOwner, codecs: pgroutine.PropertiesCodecs()},
+		{owner: pgobjects.Owner, codecs: pgobjects.Codecs()},
+		{owner: pgsettings.Owner, codecs: pgsettings.Codecs()},
 		{owner: pgrole.Owner, codecs: pgrole.SettingsCodecs()},
 		{owner: pgtable.Owner, codecs: pgtable.PersistenceCodecs()},
 		{owner: pgtable.Owner, codecs: pgtable.PartitionCodecs()},
@@ -107,8 +111,14 @@ func visitFeatures(value reflect.Value, mode access, walk func(reflect.Value)) b
 	switch value.Type() {
 	case objectsType:
 		objects := must.Must(value.Interface().(schemaext.Objects).All())
-		for _, object := range objects {
+		for i, object := range objects {
 			walk(reflect.ValueOf(object.Value))
+			// A database object's key includes its class, schema, name and
+			// cast target. Keep the key derived from the changed declaration
+			// so a rename measures the plan, not an inconsistent identity.
+			if d, ok := object.Value.(*pgobjects.Definition); write && ok {
+				objects[i].Ref = d.Ref()
+			}
 		}
 		if write {
 			value.Set(reflect.ValueOf(must.Must(schemaext.NewObjects(objects...))))
@@ -118,10 +128,19 @@ func visitFeatures(value reflect.Value, mode access, walk func(reflect.Value)) b
 		facets, _ := reflect.TypeAssert[schemaext.Facets](value) // The type switch above established the concrete type.
 		values := must.Must(facets.Values())
 		for _, feature := range values {
+			kind := feature.Kind()
 			walk(reflect.ValueOf(feature))
-			if write {
-				facets = must.Must(facets.Replace(feature))
+			if !write {
+				continue
 			}
+			// Some owners use a field as the facet discriminator. Removing
+			// it removes the declaration under that key. Replace requires
+			// the original key, even when the changed kind is invalid.
+			if feature.Kind() != kind {
+				facets = facets.Without(kind)
+				continue
+			}
+			facets = must.Must(facets.Replace(feature))
 		}
 		if write {
 			value.Set(reflect.ValueOf(facets))

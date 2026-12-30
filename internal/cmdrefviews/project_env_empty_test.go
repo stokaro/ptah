@@ -36,6 +36,7 @@ var projectEnvExempt = []string{"ptah seed", "ptah-compat security"}
 // projectEnvArgs are the arguments a command needs before it reads anything
 // that could depend on an env.
 var projectEnvArgs = map[string][]string{
+	"ptah schema lint":         {"--dialect", "postgres"},
 	"ptah schema validate":     {"--dialect", "postgres", "--root-dir", "."},
 	"ptah-compat migrate push": {"example"},
 	"ptah-compat schema push":  {"example"},

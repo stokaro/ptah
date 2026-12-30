@@ -146,6 +146,55 @@ two tables. The same rules answer for `ptah schema drift`, `ptah schema compare`
 and the data stage of `ptah schema plan`, which read the declared rows through
 one comparison.
 
+## Row comparison modes
+
+Both binaries can apply rows declared alongside the table. In an HCL schema
+use a `data` block with inline `rows` or a YAML `file` path. Values in the
+list can refer to schema variables.
+
+```hcl
+data {
+  table = table.countries
+  rows = [
+    { id = 1, code = "US" },
+    { id = 2, code = "IL" },
+  ]
+}
+```
+
+Set `keys = ["id"]` to specify the key columns. Without `keys`, declare the
+table and its primary key in the same HCL file. A row must supply a value
+for each key column. A `file` path resolves relative to that HCL file.
+
+For a SQL schema file, `schema apply` reads literal `INSERT INTO ... VALUES`
+rows following a table declaration. A primary key identifies each row.
+Without a column list the values follow declaration order. The command
+refuses expressions, queries and conflict clauses.
+
+```sql
+CREATE TABLE countries (id integer PRIMARY KEY, code text);
+INSERT INTO countries VALUES (1, 'US'), (2, 'IL');
+```
+
+Use `mode` in the HCL schema's `data` block or [the Atlas project](../../atlas/project-config/#row-comparison)
+to choose the writes. The project setting takes precedence on schema apply.
+
+| Mode | Missing key | Existing key | Key absent from the declaration |
+| --- | --- | --- | --- |
+| `INSERT` | Insert | Keep | Keep |
+| `UPSERT` | Insert | Update declared columns | Keep |
+| `SYNC` | Insert | Update declared columns | Delete |
+
+Inline rows and SQL inserts default to `INSERT`. YAML files default to a
+full comparison. Explicit `SYNC` requires a positive integer `max_rows`.
+A limit applies to the whole table, both live and declared. If either set
+exceeds the limit, the command refuses the plan before applying changes.
+A limit never truncates the rows under comparison.
+
+An [OCI schema artifact](../../operate/oci-registry/) keeps the mode and
+row limit declared in the schema. Pulling an `INSERT` declaration preserves
+its insert-only behavior even when the target contains extra rows.
+
 ## Safety gates
 
 A data migration is applied through the ordinary migration path, where neither

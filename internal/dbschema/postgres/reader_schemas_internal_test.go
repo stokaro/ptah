@@ -45,10 +45,14 @@ func pgNamespaceFixture() map[string][][]driver.Value {
 // server does for a schema that does not exist.
 func pgNamespaceServer(currentCatalog map[string][][]driver.Value) dbtest.QueryHandler {
 	return func(_ string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		name, _ := args[0].Value.(string)
+		var rows [][]driver.Value
+		for _, arg := range args {
+			name, _ := arg.Value.(string)
+			rows = append(rows, currentCatalog[name]...)
+		}
 		return dbtest.QueryResult{
 			Columns: []string{"nspname", "schema_comment"},
-			Rows:    currentCatalog[name],
+			Rows:    rows,
 		}, nil
 	}
 }
@@ -100,7 +104,7 @@ func TestPostgreSQLReaderReadSchemasReportsWhatItRead(t *testing.T) {
 			connected:   "public",
 			scope:       []string{"extra", "public"},
 			want:        []catalog.Schema{{Name: "extra"}, {Name: "public", Comment: "standard public schema"}},
-			wantQueries: 2,
+			wantQueries: 1,
 		},
 		{
 			// A name keeps its bytes: ` a` and `a` are two schemas, and a
@@ -109,7 +113,7 @@ func TestPostgreSQLReaderReadSchemasReportsWhatItRead(t *testing.T) {
 			connected:   "public",
 			scope:       []string{" a", "a", " a", "  "},
 			want:        []catalog.Schema{{Name: " a"}, {Name: "a"}},
-			wantQueries: 2,
+			wantQueries: 1,
 		},
 		{
 			// A named schema that is not there is reported as absent rather

@@ -75,6 +75,26 @@ Auto-approval enabled; applying schema changes.
 Schema apply completed successfully.
 ```
 
+## Plan from a file or published artifact
+
+To review changes without connecting to the target, build the starting
+schema on an empty dev database for the same dialect.
+
+```bash
+ptah schema plan --from baseline.sql --dev-url "sqlite://dev?mode=memory" \
+  --schema-file schema.sql --output reviewed.plan.json
+```
+
+`--from` also accepts an `oci://` schema artifact. Supply either `--from`
+or `--db-url`. Ptah reads the catalog after building the starting schema.
+The target must match that fingerprint at apply time. Use a disposable
+database for `--dev-url`. Ptah checks that it is empty and restores it
+after planning.
+
+A program can supply the desired schema with `--schema-cmd` and
+`--schema-format`. Running a configured `external_schema` needs
+[`--allow-config-exec`](../../reference/configuration/#external-desired-schema).
+
 ## Save the plan
 
 `ptah schema plan --save` compares the desired schema with the database and
@@ -318,8 +338,11 @@ through a chain of groups:
 The fingerprint follows what a relevant role holds and who holds it. A new
 member of a role the plan grants to, or a new group of the applying role, makes
 the plan stale. Another member of a group the applying role already belongs to
-does not. A credential rotation outside those paths leaves the plan valid. YDB
-compares every membership, so its plans cover the whole graph.
+does not. A credential rotation outside those paths leaves the plan valid.
+For example, on SQL Server, a plan that grants access to `readers` stays
+valid when a new user joins an unrelated role. Adding the user to `readers`
+or a role that belongs to it makes the plan stale. YDB compares every
+membership, so its plans cover the whole graph.
 
 MySQL and MariaDB list every role on the server, but a plan covers only roles
 it names or reaches through privileges, ownership, or memberships. Creating an

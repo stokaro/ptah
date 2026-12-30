@@ -28,7 +28,7 @@ link here instead of redefining them.
 | MySQL | `mysql://user:pass@localhost:3306/app` (Go-driver form `mysql://user:pass@tcp(localhost:3306)/app` is also accepted) |
 | MariaDB | `mariadb://user:pass@localhost:3306/app` (the Atlas CLI spelling `maria://user:pass@localhost:3306/app` is also accepted) |
 | SQLite | `sqlite://relative.db`, `sqlite:///absolute/path/app.db`, `sqlite:file:C:/absolute/windows/path/app.db`, `sqlite:///:memory:`, `sqlite:file:memdb1?mode=memory&cache=shared` |
-| SQL Server | `sqlserver://sa:pass@localhost:1433?database=app` (plus a Ptah-only `schema` parameter — see [SQL Server](../../databases/sqlserver/)) |
+| SQL Server | `sqlserver://sa:pass@localhost:1433?database=app` or `azuresql://example.database.windows.net?database=app` for Microsoft Entra ID (plus a Ptah-only `schema` parameter — see [SQL Server](../../databases/sqlserver/)) |
 | ClickHouse | `clickhouse://user:pass@localhost:9000/app` |
 | CockroachDB | `cockroachdb://user:pass@localhost:26257/app` |
 | YugabyteDB | `yugabytedb://user:pass@localhost:5433/app` |
@@ -1059,11 +1059,22 @@ reaches past the dev database:
 So a migration directory that creates its role in a `DO` block or defines a
 function replays on `docker://postgres/18/dev`.
 
+On PostgreSQL, `migrate diff` and `migrate lint` can replay a directory
+with a supported `CREATE EVENT TRIGGER`, `CREATE SERVER`, `CREATE USER MAPPING`,
+`CREATE FOREIGN TABLE` or `CREATE CAST` declaration. Schema rehearsal uses the
+same substitutes. Ptah records the definitions in memory and creates an empty
+ordinary table for each foreign table. A view can read that table without
+contacting the foreign server. An event trigger cannot fire during replay
+and a cast cannot change expression resolution. The replay does not test
+those effects or the options of a foreign data wrapper. The normal rules
+for routine definitions still apply to the trigger function.
+
 The rest of the list above still fails closed on a provisioned server. Those
 statements change the replay session or the sessions the rest of the command
 opens (`SET search_path`, `ALTER ROLE ... SET`, any `ALTER DATABASE`,
 transaction control), change how the command's later SQL runs (`ALTER SYSTEM`,
-event triggers, casts, languages), reach past the container (foreign servers,
+unmodeled event trigger or cast statements, languages), reach past the container
+(foreign servers outside the supported declarations,
 subscriptions, `dblink`, an external `COPY`, a server file function), or
 mutate a protected namespace such as `pg_catalog`. A MySQL or MariaDB event stays refused because the
 scheduler runs it during the rest of the command.
@@ -1217,7 +1228,7 @@ transaction; a MySQL or MariaDB statement that reaches the account the run
 connects as; a write to a system catalog such as `pg_catalog`, or to a MySQL
 account table such as `mysql.user`; server
 configuration such as `ALTER SYSTEM`, `SET GLOBAL` or `RECONFIGURE`; an object
-the dev database cleanup cannot remove, such as an event trigger, a YugabyteDB
+the dev database cleanup cannot remove, such as a YugabyteDB
 publication or a SQL Server ledger table; a MySQL event or a SQL Server DDL
 trigger, which would run on their own during the rest of the command; a MySQL
 statement that acts on the whole server, such as `SHUTDOWN`, `KILL` or a

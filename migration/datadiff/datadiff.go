@@ -106,6 +106,9 @@ func Compute(schema, table string, keys []string, desired, live []Row) (*DataDif
 // A MySQL-family DATETIME has no time zone: its wall clock is compared even
 // when the driver reads it as text or assigns a connection location to it.
 type ComputeOptions struct {
+	// Mode limits the writes. INSERT adds missing keys, UPSERT also updates
+	// declared cells, and SYNC (the default) also removes absent keys.
+	Mode string
 	// UniqueColumns maps a unique constraint or index to its ordered columns.
 	UniqueColumns map[string][]string
 	Dialect       string
@@ -118,6 +121,11 @@ type ComputeOptions struct {
 func ComputeWithOptions(schema, table string, keys []string, desired, live []Row, options ComputeOptions) (*DataDiff, error) {
 	if len(keys) == 0 {
 		return nil, errors.New("datadiff: keys must be non-empty")
+	}
+	switch options.Mode {
+	case "", "SYNC", "INSERT", "UPSERT":
+	default:
+		return nil, fmt.Errorf("datadiff: unsupported data mode %q", options.Mode)
 	}
 	described, _ := platform.Lookup(options.Dialect)
 	comparison := columnComparison{
@@ -147,7 +155,7 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 			diff.Inserts = append(diff.Inserts, desiredRow)
 			continue
 		}
-		if managedColumnsDiffer(desiredRow, liveRow, comparison) {
+		if options.Mode != "INSERT" && managedColumnsDiffer(desiredRow, liveRow, comparison) {
 			diff.Updates = append(diff.Updates, RowUpdate{
 				Key:     keyValues(keys, liveRow),
 				Desired: desiredRow,
@@ -156,6 +164,9 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 		}
 	}
 
+	if options.Mode == "INSERT" || options.Mode == "UPSERT" {
+		return diff, nil
+	}
 	for _, k := range sortedKeys(liveByKey) {
 		if _, ok := desiredByKey[k]; !ok {
 			diff.Deletes = append(diff.Deletes, liveByKey[k])

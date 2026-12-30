@@ -174,6 +174,9 @@ func reverseSchemaDiffWithPrior(
 		// merge into one addition list without losing which was which.
 		FunctionsAdded:    routineAdditionsFromRemovals(append(slices.Clone(diff.FunctionsRemoved), diff.ProceduresRemoved...), dbSchema, prior),
 		FunctionsRemoved:  reverseFunctionsRemoved(diff.FunctionsAdded),
+		FullText:          reverseFullText(diff.FullText),
+		DefinedTypes:      reverseDefinedTypes(diff.DefinedTypes),
+		Dictionaries:      reverseDictionaries(diff.Dictionaries),
 		FunctionsModified: reverseFunctionDiffs(diff.FunctionsModified, dbSchema, prior),
 		// A removed procedure comes back as an addition, and the planner reads
 		// its kind off the declaration -- which is why the reverse of a removal

@@ -16,7 +16,7 @@ import (
 // name. Empty input returns nil. No identity normalization or target policy is
 // applied.
 func ConstraintsFor(constraints []schemamodel.Constraint, table schemamodel.Table) []schemamodel.Constraint {
-	owned := make([]schemamodel.Constraint, 0, len(constraints))
+	var owned []schemamodel.Constraint
 	for _, constraint := range constraints {
 		if Owns(table, constraint) {
 			owned = append(owned, constraint.Clone())
@@ -102,7 +102,7 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 
 	declaration.Constraints = nilWhenEmpty(ConstraintsFor(desired.Constraints, table))
 
-	indexes := make([]schemamodel.Index, 0, len(desired.Indexes))
+	var indexes []schemamodel.Index
 	for _, index := range desired.Indexes {
 		if references(table, index.TableName, index.StructName) {
 			indexes = append(indexes, index.Clone())
@@ -110,7 +110,7 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	}
 	declaration.Indexes = nilWhenEmpty(indexes)
 
-	triggers := make([]schemamodel.Trigger, 0, len(desired.Triggers))
+	var triggers []schemamodel.Trigger
 	for _, trigger := range desired.Triggers {
 		if OwnsTrigger(desired, table, trigger, semantics) {
 			triggers = append(triggers, trigger.Clone())
@@ -135,6 +135,9 @@ func FieldsFor(database *schemamodel.Database, table schemamodel.Table) []schema
 			fields = append(fields, field)
 			seen[field.Name] = true
 		}
+	}
+	if len(database.EmbeddedFields) == 0 {
+		return fields
 	}
 	for _, field := range schemamodel.StructFields(database.EmbeddedFields, database.Fields, table.StructName) {
 		if !seen[field.Name] {

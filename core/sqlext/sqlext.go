@@ -295,8 +295,10 @@ type TableDeclaration struct {
 
 // Value is the owner's reading of one claim.
 type Value struct {
+	// Projection is a table-owned query declared in a table element.
+	Projection *schemaext.TableProjection
 	// Index is the index a table element or an ALTER TABLE operation
-	// declares. A table element requires an index or Objects, never both.
+	// declares. A table element declares exactly one kind of value.
 	Index *Index
 	// Constraint is an owner-defined index constraint. It replaces Index and
 	// Objects at a table element or ALTER TABLE addition. The frontend settles

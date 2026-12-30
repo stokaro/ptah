@@ -60,9 +60,9 @@ const baselineName = "docs/architecture_boundaries.json"
 
 // rule is one forbidden dependency direction from ADR 0001 section 3.2.
 //
-// The predicate is expressed over resolved packages rather than over names, so
-// a rule cannot be satisfied by renaming a package, and cannot fire on a
-// package whose name merely resembles a layer.
+// Rules inspect resolved imports. A rule can select packages by their
+// import paths. For example, renderer-imports-comparator checks packages
+// under engine/builtin and any package with "renderer" in its path.
 type rule struct {
 	ID      string
 	Summary string
@@ -217,6 +217,11 @@ func rules(c corpus) []rule {
 			ID:         "sql-reader-links-owners",
 			Summary:    "the shared SQL reader must not link a concrete dialect, feature or built-in owner",
 			violations: sqlReaderOwnerLinks,
+		},
+		{
+			ID:         "shared-imports-atlas-cli",
+			Summary:    "native and shared packages must not import the Atlas CLI",
+			violations: atlasCLIImports,
 		},
 		{
 			ID:         "native-programs-link-atlas-table",

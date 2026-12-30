@@ -31,10 +31,7 @@ const maxObjectNameParts = 4
 
 // Category is one non-empty change category of a schema diff.
 type Category struct {
-	// Name is the category's JSON field name, e.g. "rls_enabled_tables_added".
-	// It is the same spelling the JSON serialization of the diff uses, so an
-	// operator reading a report and a pipeline reading JSON name the category
-	// identically.
+	// Name joins the JSON field names with underscores, e.g. "fulltext_indexes_added".
 	Name string
 
 	// Objects names the changed objects, in the order the comparator recorded
@@ -70,10 +67,21 @@ func categories(diff *difftypes.SchemaDiff, spell func(string) string) []Categor
 	}
 
 	value := reflect.ValueOf(*diff)
+	return appendCategories(make([]Category, 0, value.NumField()), value, "", spell)
+}
+
+// Full-text changes group their lists to preserve drop and create order.
+// Prefix each list with the name of its parent on the wire.
+func appendCategories(categories []Category, value reflect.Value, prefix string, spell func(string) string) []Category {
 	structType := value.Type()
-	categories := make([]Category, 0, structType.NumField())
 	for index := range structType.NumField() {
 		field := structType.Field(index)
+		if field.Type == reflect.TypeFor[*difftypes.FullTextChanges]() {
+			if group := value.Field(index); !group.IsNil() {
+				categories = appendCategories(categories, group.Elem(), categoryName(field)+"_", spell)
+			}
+			continue
+		}
 		if !IsChangeCategory(field) {
 			continue
 		}
@@ -82,7 +90,7 @@ func categories(diff *difftypes.SchemaDiff, spell func(string) string) []Categor
 			continue
 		}
 		categories = append(categories, Category{
-			Name:    categoryName(field),
+			Name:    prefix + categoryName(field),
 			Objects: respell(describeAll(list), spell),
 			Values:  columnValues(list, spell),
 		})

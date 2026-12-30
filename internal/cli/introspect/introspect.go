@@ -146,6 +146,9 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("convert database schema: %w", err))
 	}
+	if err := omitPostgresDeclarations(goSchema, cmd.ErrOrStderr()); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	goSchema, err = withoutVirtualTables(goSchema, cmd.ErrOrStderr())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

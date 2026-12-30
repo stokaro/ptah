@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/schemafile"
 )
@@ -39,6 +40,7 @@ const (
 // TestAtlasSchemaPlanVerbFlagSetsMatchAtlas pins each verb's registered set
 // against that published list.
 type atlasSchemaPlanTransitionFlags struct {
+	env           atlassource.ProjectEnv
 	fromURLs      []string
 	toURLs        []string
 	devURL        string
@@ -62,30 +64,13 @@ type atlasSchemaPlanTransitionFlags struct {
 	excludeSources atlasfilter.ExcludeSources
 }
 
-// atlasSchemaPlanSources is the desired state of a plan verb, as sources.
-//
-// toSources when the project supplied the desired state, so each file sees its
-// own `data "hcl_schema" { vars }`; the plain URLs otherwise, which keep the
-// run's --var. Same rule, same reason as
-// [ptah.run/internal/atlassource.ProjectEnv.SuppliedSource].
-func atlasSchemaPlanSources(in atlasSchemaPlanTransitionFlags) []schemafile.Source {
-	if len(in.toSources) > 0 {
-		return in.toSources
-	}
-	sources := make([]schemafile.Source, 0, len(in.toURLs))
-	for _, rawURL := range in.toURLs {
-		sources = append(sources, schemafile.Source{URL: rawURL})
-	}
-	return sources
-}
-
 // registerAtlasSchemaPlanTransitionFlags registers the transition flag set
 // shared by `schema plan` and its local sub-verbs. Every flag here is either
 // consumed by the plan computation or declared for CLI-surface parity and
 // refused by rejectUnimplementedAtlasSchemaPlanFlags.
 func registerAtlasSchemaPlanTransitionFlags(flags *pflag.FlagSet, opts *atlasSchemaPlanTransitionFlags) {
 	flags.StringSliceVar(&opts.fromURLs, atlasFromFlagName, nil,
-		"Current schema state URL: the target database the plan applies to")
+		"Current state from a database, schema file or registry schema. A schema source requires --dev-url")
 	flags.StringSliceVar(&opts.toURLs, "to", nil, "Desired schema state URL")
 	flags.StringVar(&opts.devURL, "dev-url", "", "Dev database URL used by Atlas for planning")
 	flags.StringArrayVar(&opts.exclude, "exclude", nil, "Schema objects to exclude from planning")
@@ -148,10 +133,9 @@ func resolveAtlasSchemaPlanTransitionConfig(
 	// whose desired state is a program's output or a composition cannot feed
 	// it yet.
 	if expanded := atlasExpandedDesiredState(projectCfg); loaded && !cmd.Flags().Changed("to") && expanded != "" {
-		return in, policy, fmt.Errorf(
-			"%s does not support atlas.hcl %s desired state yet; pass --to explicitly", verb, expanded)
+		in.toURLs = []string{"env://src"}
 	}
-	fromProject := loaded && !cmd.Flags().Changed("to") && len(projectCfg.SchemaSources) > 0
+	fromProject := loaded && !cmd.Flags().Changed("to") && len(projectCfg.SchemaSources) > 0 && atlasExpandedDesiredState(projectCfg) == ""
 	var scope func(string) (map[string]string, bool)
 	if fromProject {
 		in.toURLs, err = atlasProjectConfigSchemaURLs(cmd, in.toURLs)
@@ -161,6 +145,15 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		scope = projectCfg.SchemaSourceVars
 	}
 	in.toSources = atlasProjectSchemaFileSources(projectCfg, in.toURLs, scope)
+	if loaded {
+		in.env, err = atlasSourceProjectEnv(cmd, projectCfg)
+		if err != nil {
+			return in, policy, err
+		}
+		if fromProject {
+			in.env.ProjectSourceURLs = atlasProjectSourceURLs("--to", in.toURLs)
+		}
+	}
 	return in, policy, nil
 }
 
@@ -181,13 +174,11 @@ func validateAtlasSchemaPlanTransition(
 	if len(transition.fromURLs) > 1 {
 		return fmt.Errorf("%s accepts multiple --from URLs, but Ptah plans against one target database URL", verb)
 	}
-	if err := ensureAtlasPlanDatabaseURL(cmd.Context(), verb, transition.fromURLs[0]); err != nil {
-		return err
-	}
+
 	if len(transition.toURLs) == 0 {
 		return errAtlasSchemaPlanMissingTo
 	}
-	return ensureLocalSchemaURLs("--to", transition.toURLs)
+	return transition.validateSources(cmd)
 }
 
 // errAtlasSchemaPlanMissingTo reports an absent --to desired state. It is a

@@ -3,33 +3,47 @@ package testdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"io"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devlock"
+	"ptah.run/internal/devreference"
 )
 
-// Claim refuses a nonempty database and returns the cleanup to defer.
-// Report cleanup failures separately so they do not obscure a failed case.
-func Claim(ctx context.Context, dbURL string) (func(diag io.Writer), error) {
+// Claim returns the case context and the cleanup to defer with the run's
+// result. A project baseline must stay under its realm lock through cleanup.
+func Claim(ctx context.Context, dbURL string) (context.Context, func(*error), error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
 	if err != nil {
-		return nil, fmt.Errorf("connect to test database: %w", err)
+		return nil, nil, fmt.Errorf("connect to test database: %w", err)
 	}
+	var lock *devlock.Lock
+	settle := func(err error) error { return err }
+	if devreference.IsReference(dbURL) {
+		lock, err = devlock.Acquire(ctx, conn, 0)
+		if err != nil {
+			return nil, nil, errors.Join(err, conn.Close())
+		}
+		ctx, settle = lock.Guard(ctx)
+	}
+	finish := func(err error) error { return errors.Join(settle(err), lock.Release(), conn.Close()) }
 	baseline, err := devclean.Claim(ctx, conn)
 	if err != nil {
-		dbschema.CloseAndWarn(conn)
-		return nil, err
+		return nil, nil, finish(err)
 	}
-	return func(diag io.Writer) {
-		defer dbschema.CloseAndWarn(conn)
-		// A canceled run still hands the dev database back empty; see
-		// [devclean.CleanupContext].
-		cleanupCtx, release := devclean.CleanupContext(ctx, devclean.CleanupGrace)
-		defer release()
-		if err := devclean.Reset(cleanupCtx, conn, baseline); err != nil {
-			_, _ = fmt.Fprintf(diag, "warning: reset the dev database after the tests: %v\n", err)
+	return ctx, func(result *error) {
+		var resetErr error
+		if devlock.MayClean(ctx) {
+			cleanup, release := devclean.CleanupContext(ctx, devclean.CleanupGrace)
+			defer release()
+			if err := devclean.Reset(cleanup, conn, baseline); err != nil {
+				resetErr = fmt.Errorf("reset the dev database after the tests: %w", err)
+			}
+		}
+		if err := finish(resetErr); err != nil {
+			*result = errors.Join(*result, err)
 		}
 	}, nil
 }

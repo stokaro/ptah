@@ -243,6 +243,18 @@ type BidirectionalPlanInput struct {
 	MovedTablesRequest  string
 	// SkipCheckScan is the diff policy's, carried to the injected planner.
 	SkipCheckScan bool
+
+	// NotNullLockSafe stages PostgreSQL SET NOT NULL through a validated
+	// check. It can be requested independently of OnlineAlter.
+	NotNullLockSafe bool
+
+	// MaterializedLockSafe builds a replacement PostgreSQL materialized
+	// view alongside the live one and swaps them in one transaction.
+	MaterializedLockSafe bool
+
+	// Clauses controls optional clauses in generated diff statements.
+	Clauses planext.StatementClauses
+
 	// Statements is the statement style both directions are planned in; see
 	// [planstyle.Statements].
 	Statements planext.StatementStyle
@@ -336,6 +348,7 @@ func generateDiff(
 	opts DiffOptions,
 	runtime diffRuntime,
 ) (result DiffResult, err error) {
+	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	// The replayed directory is read with the schema of every object when the
 	// dev URL is realm-scoped, so the file names it; see [readscope.Qualified].
 	ctx = readscope.Qualified(ctx)
@@ -769,8 +782,12 @@ func planDiffFileContents(
 				MovedTablesRequest:      opts.Policy.MovedTablesRequest,
 				TableRebuildRequest:     opts.Policy.TableRebuildRequest,
 				SkipCheckScan:           opts.Policy.SkipCheckScan,
-				Statements:              planstyle.Statements,
-				Shape:                   planext.StatementShapeCatalog,
+				NotNullLockSafe:         opts.Policy.NotNullLockSafe,
+				MaterializedLockSafe:    opts.Policy.MaterializedLockSafe,
+				Clauses:                 opts.Policy.Clauses,
+
+				Statements: planstyle.Statements,
+				Shape:      planext.StatementShapeCatalog,
 			},
 		)
 
@@ -794,8 +811,12 @@ func planDiffFileContents(
 			RecreateMovedTables:   opts.Policy.RecreateMovedTables,
 			MovedTablesRequest:    opts.Policy.MovedTablesRequest,
 			SkipCheckScan:         opts.Policy.SkipCheckScan,
-			Statements:            planstyle.Statements,
-			Shape:                 planext.StatementShapeCatalog,
+			NotNullLockSafe:       opts.Policy.NotNullLockSafe,
+			MaterializedLockSafe:  opts.Policy.MaterializedLockSafe,
+			Clauses:               opts.Policy.Clauses,
+
+			Statements: planstyle.Statements,
+			Shape:      planext.StatementShapeCatalog,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("generate migration plan: %w", err)
@@ -952,6 +973,9 @@ func compareReplayedState(
 	}
 	replayed, err := runtime.readDevSchema(ctx, replayConn, readNames, defaultSchema)
 	if err != nil {
+		return replayedComparison{}, err
+	}
+	if err := baseline.RestorePreview(replayed); err != nil {
 		return replayedComparison{}, err
 	}
 	desired, err = selection.desiredAgainst(ctx, replayConn, schemas, replayed, desired, selected.Selections())

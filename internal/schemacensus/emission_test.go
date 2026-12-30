@@ -143,9 +143,11 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		// so the guard has no name to count.
 		"ALTER DEFAULT PRIVILEGES",
 		// Alterations of an object something else created: a materialized
-		// view, a publication and a view given to their owners, a role, a
+		// view, a publication and a view given to their owners, an event
+		// trigger enabled after creation, a role, a
 		// sequence, a table. The two SQL Server tables are a CHECK and a
 		// foreign key disabled with NOCHECK CONSTRAINT once created.
+		"ALTER EVENT TRIGGER",
 		"ALTER MATERIALIZED VIEW",
 		"ALTER PUBLICATION \"FEED\"",
 		"ALTER ROLE \"APP_READER\"",
@@ -222,6 +224,21 @@ func TestEmissionsOf_ReadsTheShapesTheRenderersWrite(t *testing.T) {
 			name:       "a table",
 			statements: []string{`CREATE TABLE "nodes" ("id" BIGINT);`},
 			want:       []schemacensus.Emission{{Kind: "table", Name: "nodes"}},
+		},
+		{
+			name:       "a PostgreSQL cast",
+			statements: []string{"CREATE CAST (text AS character varying) WITH INOUT AS ASSIGNMENT;"},
+			want:       []schemacensus.Emission{{Kind: "cast", Name: "text as character varying"}},
+		},
+		{
+			name:       "SQL Server full-text catalog and index",
+			statements: []string{"CREATE FULLTEXT CATALOG [search];", "CREATE FULLTEXT INDEX ON [app].[items] ([title]) KEY INDEX [pk_items] ON [search];"},
+			want:       []schemacensus.Emission{{Kind: "fulltext catalog", Name: "search"}, {Kind: "fulltext index", Name: "app.items"}},
+		},
+		{
+			name:       "a ClickHouse dictionary",
+			statements: []string{"CREATE DICTIONARY app.names (id UInt64) PRIMARY KEY id SOURCE(CLICKHOUSE(TABLE 't')) LAYOUT(HASHED()) LIFETIME(300);"},
+			want:       []schemacensus.Emission{{Kind: "dictionary", Name: "app.names"}},
 		},
 		{
 			name:       "a ClickHouse row policy",

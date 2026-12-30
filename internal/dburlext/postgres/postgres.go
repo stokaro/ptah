@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dburlext"
+	"ptah.run/internal/devreference"
 )
 
 // Services returns the services of every dialect whose URL pgconn reads.
@@ -45,7 +46,7 @@ func (renamer) Rename(parsed *url.URL, name string) (string, error) {
 func (endpoints) Select(parsed *url.URL, dialect descriptor.Dialect) (dburlext.Selection, error) {
 	connectionURL := *parsed
 	connectionURL.Scheme = cmp.Or(dialect.WireScheme, dialect.Name)
-	config, err := pgconn.ParseConfig(connectionURL.String())
+	config, err := pgconn.ParseConfig(devreference.Address(connectionURL.String()))
 	if err != nil {
 		return dburlext.Selection{}, errors.New("invalid PostgreSQL database URL")
 	}

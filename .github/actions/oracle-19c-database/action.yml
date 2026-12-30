@@ -116,7 +116,7 @@ runs:
 
     - name: Restore the database archive
       id: restore
-      uses: actions/cache/restore@v6
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.image.outputs.archive }}
         key: ${{ steps.image.outputs.key }}
@@ -273,7 +273,7 @@ runs:
 
     - name: Save the database archive
       if: steps.archive.outcome == 'success'
-      uses: actions/cache/save@v6
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.image.outputs.archive }}
         key: ${{ steps.image.outputs.key }}

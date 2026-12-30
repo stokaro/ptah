@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chlambda"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinesetting"
@@ -65,14 +66,14 @@ func (r *renderer) renderSequences() {
 }
 
 // renderUserTypes writes the type blocks owners place among the user types,
-// such as a domain, ordered as every placement is: by type, schema and name;
-// see [renderer.renderSlot]. Atlas writes none of these blocks, so no Atlas
+// such as a domain, ordered as every placement is: by type, schema, scope and name;
+// see [renderer.renderOwnerBlocks]. Atlas writes none of these blocks, so no Atlas
 // output fixes their order.
 func (r *renderer) renderUserTypes() {
-	r.renderSlot(hclext.UserTypes, nil)
+	r.renderOwnerBlocks(hclext.UserTypes, nil)
 }
 
-func (r *renderer) renderManagedData() {
+func (r *renderer) renderManagedData() error {
 	managedData := append([]schemamodel.ManagedData(nil), r.db.ManagedData...)
 	slices.SortFunc(managedData, func(a, b schemamodel.ManagedData) int {
 		return cmp.Or(
@@ -84,11 +85,22 @@ func (r *renderer) renderManagedData() {
 	for _, data := range managedData {
 		r.line("data {")
 		r.rawAttr(1, "table", r.tableRef(managedDataTable(data)))
-		r.rawAttr(1, "keys", stringList(data.Keys))
-		r.stringAttr(1, "file", data.File)
+		if len(data.Keys) > 0 {
+			r.rawAttr(1, "keys", stringList(data.Keys))
+		}
+		r.stringAttr(1, "mode", data.Mode)
+		if data.MaxRows != 0 {
+			r.rawAttr(1, "max_rows", strconv.Itoa(data.MaxRows))
+		}
+		if data.File != "" {
+			r.stringAttr(1, "file", data.File)
+		} else if err := r.renderInlineRows(data.Rows); err != nil {
+			return fmt.Errorf("render managed rows for %s: %w", managedDataTable(data), err)
+		}
 		r.line("}")
 		r.line("")
 	}
+	return nil
 }
 
 func managedDataTable(data schemamodel.ManagedData) string {
@@ -107,6 +119,14 @@ func (r *renderer) renderRoles() {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	for _, role := range roles {
+		if role.DatabaseUser {
+			r.linef("user %s {", quote(role.Name))
+			r.stringAttr(1, "login_name", role.LoginName)
+			r.roleMemberships(role)
+			r.line("}")
+			r.line("")
+			continue
+		}
 		r.linef(`role %s {`, quote(role.Name))
 		if role.Login {
 			r.trueAttr(1, "login")
@@ -125,6 +145,13 @@ func (r *renderer) renderRoles() {
 		} else {
 			r.rawAttr(1, "inherit", "false")
 		}
+		if role.BypassRLS || role.BypassRLSStated {
+			r.rawAttr(1, "bypass_rls", strconv.FormatBool(role.BypassRLS))
+		}
+		if role.ConnectionLimit != nil {
+			r.rawAttr(1, "conn_limit", strconv.FormatInt(*role.ConnectionLimit, 10))
+		}
+		r.stringAttr(1, "valid_until", role.ValidUntil)
 		if role.Replication {
 			r.trueAttr(1, "replication")
 		}
@@ -252,6 +279,13 @@ func routineBlock(function schemamodel.Function) string {
 func (r *renderer) renderFunction(function schemamodel.Function) {
 	// slotRequest keys the attributes by the catalog spelling. Canonicalizing
 	// parameters can change DEFAULT, OUT and VARIADIC to lowercase.
+	if chlambda.Enabled(r.dialect) && !function.IsProcedure() {
+		r.linef(`function %s {`, quote(function.Name))
+		r.stringAttr(1, "as", function.Body)
+		r.line("}")
+		r.line("")
+		return
+	}
 	slot := routineSlot(function)
 	function.Canonicalize()
 	block := routineBlock(function)
@@ -945,6 +979,11 @@ func (r *renderer) roleTarget(value string) string {
 	}
 	if value == "" || !r.documentDeclaresRole(value) {
 		return quote(value)
+	}
+	for _, role := range r.db.Roles {
+		if role.Name == value && role.DatabaseUser {
+			return "user" + objectRefPart(value)
+		}
 	}
 	return "role" + objectRefPart(value)
 }

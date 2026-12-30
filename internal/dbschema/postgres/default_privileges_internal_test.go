@@ -136,10 +136,10 @@ func TestReadDefaultPrivileges_ReadsEachLinesACLHappyPath(t *testing.T) {
 func TestReadDefaultPrivileges_ReadsEveryInspectedSchemaHappyPath(t *testing.T) {
 	c := qt.New(t)
 	var sent, bound []string
-	db := dbtest.Open(c, answerDefaultPrivileges(map[string][][]driver.Value{
+	db := dbtest.Open(c, dbtest.PostgresSchemas(answerDefaultPrivileges(map[string][][]driver.Value{
 		"public": {{"app_owner", "public", "TABLES", `["app_reader=r/app_owner"]`}},
 		"app":    {{"app_owner", "app", "FUNCTIONS", `["app_reader=X/app_owner"]`}},
-	}, &sent, &bound))
+	}, &sent, &bound)))
 	reader := NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.Postgres16())
 	reader.SetSchemas([]string{"public", "app"})
 

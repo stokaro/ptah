@@ -29,6 +29,9 @@ import (
 // source with no spelling for a codec or a TTL, the comparison takes the ones
 // the column holds into the declaration.
 type carriedStorage struct {
+	changed     bool
+	prior       []string
+	declared    []string
 	projections []catalog.Projection
 	assumptions []catalog.Assumption
 }
@@ -43,6 +46,15 @@ func carryStorage(table *difftypes.TableDiff, create *ast.CreateTableNode, colum
 		declared[column.Name] = true
 	}
 	var carried carriedStorage
+	carried.changed = len(table.ProjectionsAdded)+len(table.ProjectionsRemoved) > 0
+	if carried.changed {
+		for _, projection := range table.Current.Table.Projections {
+			carried.prior = append(carried.prior, projection.Name)
+		}
+		for _, projection := range create.Projections {
+			carried.declared = append(carried.declared, projection.Name)
+		}
+	}
 	for _, column := range table.Current.Table.Columns {
 		if !declared[column.Name] {
 			continue
@@ -56,6 +68,9 @@ func carryStorage(table *difftypes.TableDiff, create *ast.CreateTableNode, colum
 	}
 	dropped := droppedColumns(table, columns)
 	for _, projection := range table.Current.Table.Projections {
+		if len(table.Desired.Table.Projections) > 0 || table.Desired.Table.ProjectionsStated {
+			break
+		}
 		if column, uses := projectionUses(projection, dropped); uses {
 			return carriedStorage{}, unsupportedRebuild(table.TableName, fmt.Sprintf(
 				"its projection %s uses column %s, which the declaration drops, so the new table cannot have the projection. "+
@@ -132,6 +147,19 @@ func (c carriedStorage) statements(copyTable string) []ast.Node {
 func (c carriedStorage) check(table, copyName string) string {
 	database, name := tableCatalogNames(table)
 	_, copyLiteral := tableCatalogNames(copyName)
+	if c.changed {
+		// A declared replacement deliberately differs from the original. Check
+		// both names against the plan so a concurrent addition stops the copy.
+		names := func(table string, want []string) string {
+			var quoted []string
+			for _, name := range want {
+				quoted = append(quoted, chcolumn.StringLiteral(name))
+			}
+			slices.Sort(quoted)
+			return fmt.Sprintf("(SELECT arraySort(groupArray(name)) FROM system.projections WHERE database = %s AND table = %s) != arraySort([%s])", database, table, strings.Join(quoted, ", "))
+		}
+		return fmt.Sprintf("SELECT throwIf(%s OR %s, %s);", names(name, c.prior), names(copyLiteral, c.declared), chcolumn.StringLiteral("cannot create "+table+" again: projection names differ from the plan"))
+	}
 	projections := func(table string) string {
 		return fmt.Sprintf("(SELECT arraySort(groupArray((name, query))) FROM system.projections WHERE database = %s AND table = %s)", database, table)
 	}
@@ -171,7 +199,7 @@ func (c carriedStorage) names() []string {
 // another, and stands where nothing has been created yet; a declaration that
 // sets the mode leaves the decision to the server.
 func (c carriedStorage) projectionModeGuard(table string, create *ast.CreateTableNode) (string, error) {
-	if len(c.projections) == 0 {
+	if len(c.projections) == 0 && len(create.Projections) == 0 {
 		return "", nil
 	}
 	declared, err := declaredStorage(create)

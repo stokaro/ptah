@@ -77,10 +77,10 @@ type HeldColumn func(table tableref.Ref, column string) []Held
 // neither the database nor the statements declare among them, is listed as
 // [Change.Unread], whose check counts every non-NULL value.
 func FromStatements(dialect string, statements []string, held HeldColumn, domains typechange.Domains) ([]Change, error) {
-	described, found := platform.Lookup(dialect)
-	if !found || !states(described.Rounding) {
+	if !ReviewsStatements(dialect) {
 		return nil, nil
 	}
+	described, _ := platform.Lookup(dialect)
 	derivation := derivation{
 		dialect: dialect, rules: described.Rounding, engine: typechange.EngineOf(described.Comparison), held: held,
 		created: make(map[string]creation), converted: make(map[Held]Held), domains: domains,
@@ -277,4 +277,11 @@ func isAlterTable(dialect, statement string) bool {
 		i++
 	}
 	return keyword(tokens, 0) == "alter" && keyword(tokens, i) == "table"
+}
+
+// ReviewsStatements reports whether deriving conversions from SQL requires
+// a catalog read on this dialect.
+func ReviewsStatements(dialect string) bool {
+	described, found := platform.Lookup(dialect)
+	return found && states(described.Rounding)
 }

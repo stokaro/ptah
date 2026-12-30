@@ -452,6 +452,7 @@ func inspectOnDev(
 			migrationfile.DirFormatAtlas,
 			func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
 				schema, validatedOpts, err := readValidatedInspectDevSchema(ctx, replayConn, inspectDevReadOptions{
+					baseline:        baseline,
 					inspect:         inspectOpts,
 					withoutRevision: true,
 				})
@@ -466,7 +467,7 @@ func inspectOnDev(
 				rendered, err = renderInspectStartingPoint(ctx, schema, nil, replayConn.Info(), baseline, validatedOpts)
 				return err
 			},
-			append(atlassource.LayoutReplayOptions(set.Sources[0].Layout), migrationreplay.AtlasEnv(opts.ProjectEnv.Config.EnvName))...,
+			append(set.Sources[0].ReplayOptions(), migrationreplay.AtlasEnv(opts.ProjectEnv.Config.EnvName))...,
 		)
 		if err != nil {
 			return InspectResult{}, fmt.Errorf("%s %q: %w", opts.sourceFlag(), set.Sources[0].Raw, err)
@@ -482,7 +483,8 @@ func inspectOnDev(
 			opts.Diagnostics,
 			func(materializedConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
 				schema, validatedOpts, err := readValidatedInspectDevSchema(ctx, materializedConn, inspectDevReadOptions{
-					inspect: inspectOpts,
+					baseline: baseline,
+					inspect:  inspectOpts,
 				})
 				if err != nil {
 					return err
@@ -819,6 +821,7 @@ func roleNames(roles []schemamodel.Role) []string {
 // `schema inspect -u file://…` describes the same set of schemas the same URL
 // would describe as a target.
 type inspectDevReadOptions struct {
+	baseline        devclean.Baseline
 	inspect         InspectOptions
 	withoutRevision bool
 }
@@ -831,6 +834,9 @@ func readValidatedInspectDevSchema(
 	schema, names, err := readInspectSchemaWithNames(readscope.Authored(ctx), devConn, opts.inspect.Schemas)
 	if err != nil {
 		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
+	}
+	if err := opts.baseline.RestorePreview(schema); err != nil {
+		return nil, InspectOptions{}, fmt.Errorf("restore replayed objects: %w", err)
 	}
 	if opts.withoutRevision {
 		schema = atlassource.WithoutRevisionTable(schema, devConn.Info())

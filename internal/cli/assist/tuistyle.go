@@ -156,13 +156,8 @@ const (
 // which is the one place this surface was harder to read than the chat window
 // the same model is used from.
 //
-// Word wrapping is off, deliberately, and that is the whole reason this is
-// configured rather than taken as it comes. Glamour pads every wrapped line
-// out to the wrap width with styled spaces: the same short answer measured
-// 3139 bytes with wrapping at 60 columns and 154 bytes with wrapping off, for
-// identical styling. Off, the terminal wraps instead, which also means a
-// window resized after the answer was printed reflows it rather than leaving
-// it hard-wrapped to a width nobody has any more.
+// Glamour wraps each block to the terminal width at print time. Resizing
+// the terminal cannot reformat a block already in scrollback.
 //
 // A failure returns the Markdown unchanged. An answer that cannot be styled is
 // still the answer, and losing it to a rendering error would be the worse

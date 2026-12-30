@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
@@ -31,6 +32,9 @@ import (
 	"ptah.run/internal/grantcover"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
+	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/pgreservedrole"
@@ -131,6 +135,48 @@ func optionSemantics(opts *config.CompareOptions) identifier.Semantics {
 	return identifier.ForDialect(opts.Dialect)
 }
 
+func compareDialectDeclarations(diff *difftypes.SchemaDiff, desired *schemamodel.Database, database *catalog.Database, dialect string, semantics identifier.Semantics) error {
+	var err error
+	defaultSchema := semantics.DefaultSchema
+	diff.FullText, err = mssqlindex.Changes(desired, database, dialect, semantics)
+	if err != nil {
+		return err
+	}
+	if err := mssqlmode.Check(desired, database, dialect, semantics); err != nil {
+		return err
+	}
+	if len(desired.DefinedTypes)+len(database.DefinedTypes) > 0 {
+		if !mssqltypes.Enabled(dialect) {
+			return fmt.Errorf("alias and table types are unsupported for %s", dialect)
+		}
+		diff.DefinedTypes, err = mssqltypes.Changes(desired.DefinedTypes, database, semantics, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+	if len(desired.Dictionaries)+len(database.Dictionaries) > 0 {
+		if !chdictionary.Enabled(dialect) {
+			return fmt.Errorf("dictionary comparison is unsupported for %s", dialect)
+		}
+		if err := chdictionary.CheckTableNames(desired, database, defaultSchema); err != nil {
+			return err
+		}
+		diff.Dictionaries, err = chdictionary.Changes(desired.Dictionaries, database, defaultSchema, desired.NotDescribed)
+		if err != nil {
+			return err
+		}
+	}
+	countEngineMatches(diff, desired)
+	return nil
+}
+
+func scopedDatabaseDeclarations(desired *schemamodel.Database, database *catalog.Database, opts *config.CompareOptions) *schemamodel.Database {
+	if opts.ServerSchemas && comparisons.Get(opts.Dialect).KeepUndeclaredDatabases {
+		return keepUndeclaredDatabases(desired, database)
+	}
+	return desired
+}
+
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
 // with the target's capabilities, which decide what the comparison can expect
 // a read to report. Nil takes the dialect's default preset, which is all an
@@ -158,6 +204,7 @@ func compareReportingUndecidedAdditions(
 	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	desired = scopedDatabaseDeclarations(desired, database, opts)
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -240,6 +287,11 @@ func compareReportingUndecidedAdditions(
 	cov := compare.CoverageOf(desired, database).WithDefaultSchema(identifierSemantics.DefaultSchema)
 
 	compareSchemaContainers(diff, desired, database, heldDatabases, cov, opts, identifierSemantics, rules)
+	if err := compareDialectDeclarations(diff, desired, database, opts.Dialect, identifierSemantics); err != nil {
+		// These declarations are checked locally. A rejected type or table
+		// mode is a completed decision, not a provider failure.
+		return nil, Diagnostics{}, &RefusalError{cause: err}
+	}
 
 	columnFacts, err := compare.ResolveColumnFacts(ctx, desired, database, opts.Dialect, identifierSemantics, caps, prepared.bySubject, rules)
 	if err != nil {
@@ -275,7 +327,8 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
-	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
+	diff.UnmanagedFeatures = slices.Concat(keptTables, diff.UnmanagedFeatures, featureResult.Unmanaged)
+	slices.SortStableFunc(diff.UnmanagedFeatures, func(a, b schemaext.UnmanagedObject) int { return strings.Compare(a.Note(), b.Note()) })
 	diff.FeatureCounts = featureResult.Counts
 	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 
@@ -1197,4 +1250,28 @@ func validateComparisonInputs(ctx context.Context, runtime schemapreparation.Run
 		return fmt.Errorf("%w: comparison requires desired and observed schemas", ptaherr.ErrInvalidSchemaDiff)
 	}
 	return nil
+}
+
+// Each declared object that the planner does not add already has a counterpart.
+// Full-text index replacements appear in both lists, so a rebuild counts once
+// on each side without a separate match.
+func countEngineMatches(diff *difftypes.SchemaDiff, desired *schemamodel.Database) {
+	diff.Matched.FullTextIndexes = len(desired.FullTextIndexes)
+	diff.Matched.FullTextCatalogs = len(desired.FullTextCatalogs)
+	if full := diff.FullText; full != nil {
+		diff.Matched.FullTextIndexes -= len(full.IndexesAdded)
+		diff.Matched.FullTextCatalogs -= len(full.CatalogsAdded)
+	}
+	diff.Matched.DefinedTypes = len(desired.DefinedTypes)
+	for _, change := range diff.DefinedTypes {
+		if change.Before.Name == "" {
+			diff.Matched.DefinedTypes--
+		}
+	}
+	diff.Matched.Dictionaries = len(desired.Dictionaries)
+	for _, change := range diff.Dictionaries {
+		if change.Before.Name == "" {
+			diff.Matched.Dictionaries--
+		}
+	}
 }

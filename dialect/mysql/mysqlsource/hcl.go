@@ -9,7 +9,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 )
 
-// HCL returns the owner's extension of the HCL frontend. It reads no block.
+// HCL returns the owner's extension of the HCL frontend. It reads the partition block of a MySQL or MariaDB table.
 // It claims that an index or a primary key an HCL document declares has no
 // block size, since the format has no spelling for one: applying the document
 // removes the hint, as its export warns. Its encoder writes the owner's
@@ -22,8 +22,9 @@ import (
 // It reports the block size of an index or a key as a loss at the block.
 func HCL() hclext.Extension {
 	return hclext.Extension{Owner: mysqlschema.Owner,
-		Kinds:    []schemaext.Kind{mysqlschema.TableKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.IndexBlockSizeKind},
-		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return BlockSizeCoverage() },
+		Kinds:  []schemaext.Kind{mysqlschema.TableKind, mysqlschema.ColumnSettingsKind, mysqlschema.IndexKind, mysqlschema.IndexBlockSizeKind, mysqlschema.PartitionKind},
+		Blocks: []hclext.Block{partitionBlock()}, Decoder: partitionDecoder{},
+		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return sourceCoverage() },
 		Encoder:  hclEncoder{}}
 }
 
@@ -41,6 +42,13 @@ func (hclEncoder) EncodeHCL(_ context.Context, request hclext.EncodeRequest) (hc
 		}
 	}
 	for _, table := range request.Tables {
+		block, err := partitionToHCL(table)
+		if err != nil {
+			return hclext.EncodeResult{}, err
+		}
+		if block != nil {
+			result.Blocks = append(result.Blocks, *block)
+		}
 		add(hclext.Slot{Kind: hclext.SlotTable, Table: table.Table}, tableAttributes(table.Facets), nil)
 	}
 	for _, column := range request.Columns {

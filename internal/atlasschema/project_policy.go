@@ -2,9 +2,11 @@ package atlasschema
 
 import (
 	"context"
+	"io"
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/planext"
+	"ptah.run/internal/chpolicy"
 )
 
 // ProjectDiffPolicy is the diff policy of a project file's diff blocks, for
@@ -16,14 +18,19 @@ import (
 // comparison.
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
+		MergeTree:                     cfg.Diff.MergeTree,
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
 		GuardedSkips:                  cfg.Diff.Skip.GuardedSkips(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
 		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
-		TableRebuildDialects:          cfg.Diff.TableRebuildDialects(),
-		UndecidedSchemaObjects:        cfg.Schema.Mode.UndecidedSchemaObjects(),
+		NotNullLockSafe:               cfg.Diff.Postgres.NotNullLockSafe.Value,
+		MaterializedLockSafe:          cfg.Diff.Postgres.MaterializedLockSafe.Value,
+		Clauses:                       cfg.Diff.StatementClauses(),
+
+		TableRebuildDialects:   cfg.Diff.TableRebuildDialects(),
+		UndecidedSchemaObjects: cfg.Schema.Mode.UndecidedSchemaObjects(),
 	}
 	for _, dialect := range cfg.Diff.PolicyDialects() {
 		labeled := cfg.Diff.Dialects[dialect]
@@ -50,6 +57,14 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		SkipSetting(planext.DropSchema): values.Skip.DropSchema,
 		ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
 		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
+		notNullLockSafeSetting:          values.Postgres.NotNullLockSafe,
+		materializedLockSafeSetting:     values.Postgres.MaterializedLockSafe,
+		addTableIfNotExistsSetting:      values.Guards.AddTableIfNotExists,
+		addColumnIfNotExistsSetting:     values.Guards.AddColumnIfNotExists,
+		addIndexIfNotExistsSetting:      values.Guards.AddIndexIfNotExists,
+		dropTableIfExistsSetting:        values.Guards.DropTableIfExists,
+		dropTableCascadeSetting:         values.Guards.DropTableCascade,
+		materializedWithNoDataSetting:   values.Postgres.MaterializedWithNoData,
 	} {
 		if value.Set {
 			settings[setting] = value.Value
@@ -59,6 +74,12 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		settings[SkipSetting(planext.ChangeKind(name))] = value.Value
 	}
 	return settings
+}
+
+// PlanningContext attaches execution settings read by the dialect planner.
+// Compatibility and native commands use the same path for a project policy.
+func (p DiffPolicy) PlanningContext(ctx context.Context, diagnostics io.Writer) context.Context {
+	return chpolicy.WithOptions(ctx, chpolicy.Options{Cluster: p.MergeTree.Cluster, MaterializeIndex: p.MergeTree.MaterializeIndex.Value, Diagnostics: diagnostics})
 }
 
 type projectDiffPolicyKey struct{}
@@ -72,7 +93,7 @@ type projectDiffPolicyKey struct{}
 // comparison of [ptah.run/migration/shadow.PlanDynamicRollback] reads only the
 // settings the schema.mode block leaves undecided from it.
 func WithProjectDiffPolicy(ctx context.Context, policy DiffPolicy) context.Context {
-	return context.WithValue(ctx, projectDiffPolicyKey{}, policy)
+	return context.WithValue(policy.PlanningContext(ctx, nil), projectDiffPolicyKey{}, policy)
 }
 
 // ProjectDiffPolicyFrom returns the policy [WithProjectDiffPolicy] put in ctx.

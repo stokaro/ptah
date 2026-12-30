@@ -4,8 +4,7 @@ import "slices"
 
 // CatalogRule is one identifier `ptah sql lint` can report.
 //
-// The SQL linter has no rule registry to enumerate: two of its identifiers come
-// from [Rule] implementations and two are produced by the parse path, which
+// Identifiers come from [Rule] implementations and the parse path, which
 // runs before any rule sees a statement. This declaration is the enumeration,
 // and it is checked from two sides rather than trusted. A test scans this
 // package for rule-code constants and fails when one of them is missing here,

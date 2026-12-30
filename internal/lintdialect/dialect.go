@@ -15,7 +15,7 @@ import (
 // documented aliases are accepted too -- see [Canonical] -- but listing every
 // spelling here would bury the canonical names a reader is actually choosing
 // between.
-const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, cockroachdb, or yugabytedb"
+const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, oracle, cockroachdb, or yugabytedb"
 
 // Canonical resolves an accepted lint dialect spelling to the canonical name
 // the lint engine compares against, and reports whether it is supported.
@@ -33,13 +33,8 @@ const Expected = "postgres, mysql, mariadb, sqlite, sqlserver, clickhouse, cockr
 // PostgreSQL rule and picking the hybrid lexer instead of the PostgreSQL one.
 // Every caller must therefore store what this returns, not what it was given.
 //
-// A dialect is supported when its descriptor says lint analyzes it. "Whatever
-// the registry resolves" is not enough, because a dialect Ptah knows need not
-// be one lint can read: Oracle has no lint rule and no scanner mode, so a run
-// that named it would exit 0 having matched no rule and scanned with the
-// hybrid lexer, which is the failure described above for aliases. An engine
-// becomes supported when its descriptor says so, once lint can analyze it
-// (stokaro/ptah#1875).
+// A built-in engine opts in through its descriptor when the scanner can
+// read its scripts and the rules can analyze the statements.
 //
 // The empty dialect is supported and resolves to itself: it means "run every
 // dialect-independent rule".
@@ -61,7 +56,7 @@ func Canonical(dialect string) (string, bool) {
 // not built-in dialects, such as one an executable provider serves. A name
 // Canonical refuses is supported when served registers it, and resolves to the
 // target name it selects: that target's owner splits and judges the
-// statements. A built-in dialect lint does not analyze, such as Oracle, stays
+// statements. A built-in dialect lint does not analyze stays
 // refused whatever served holds, and a nil served adds nothing.
 func CanonicalIn(dialect string, served schemaext.TargetResolver) (string, bool) {
 	if canonical, ok := Canonical(dialect); ok {
@@ -97,7 +92,7 @@ func Valid(dialect string) bool {
 //     treats them identically, so the two names select an identical analysis.
 //     TestBuiltInRules_NoRuleSplitsTheMySQLFamily reddens if that stops holding.
 //   - The PostgreSQL family is grouped as a decision, not as a measurement. Its
-//     members do NOT select the same rule set: PG and TX rules name the literal
+//     members do NOT select the same rule set: PostgreSQL-specific rules name the literal
 //     "postgres", and a rule names cockroachdb or yugabytedb only
 //     where it was measured on that engine -- locking/set-not-null is the one that has been
 //     (stokaro/ptah#2958) -- so those databases run the dialect-independent
@@ -110,7 +105,7 @@ func Valid(dialect string) bool {
 //
 // Note what the declaration does NOT do: what gets linted is always the dialect
 // the connection reports, never the policy's. Declaring "postgres" against
-// CockroachDB does not turn the PG rules on, and it never did.
+// CockroachDB does not enable the PostgreSQL-specific rules.
 //
 // A cross-family mismatch is a different claim. "This directory targets
 // PostgreSQL" against a live MariaDB is a misconfigured --db-url or the wrong

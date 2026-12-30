@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strings"
 
-	_ "github.com/microsoft/go-mssqldb" // registers the sqlserver driver
+	"github.com/microsoft/go-mssqldb/azuread"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -57,7 +58,7 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 	if _, err := atlasurl.DatabaseMode(request.URL); err != nil {
 		return nil, &connector.InvalidURLError{Cause: err}
 	}
-	db, err := connector.OpenDB(request.Dialect.Driver, convertSQLServerURL(request.URL))
+	db, err := openSQLServer(request)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +66,62 @@ func (Service) Open(ctx context.Context, request connector.Request) (*connector.
 		return nil, err
 	}
 	return &connector.Pool{DB: db}, nil
+}
+
+// openSQLServer selects Entra authentication before opening the pool. The
+// ordinary driver accepts a fedauth query without obtaining a token.
+func openSQLServer(request connector.Request) (*sql.DB, error) {
+	dsn, entra, err := loginURL(request.URL)
+	if err != nil {
+		return nil, &connector.InvalidURLError{Cause: err}
+	}
+	if !entra {
+		return connector.OpenDB(request.Dialect.Driver, dsn)
+	}
+	driver, err := azuread.NewConnector(dsn)
+	if err != nil {
+		return nil, &connector.InvalidURLError{Cause: fmt.Errorf("SQL Server fedauth: %w", err)}
+	}
+	return sql.OpenDB(driver), nil
+}
+
+func loginURL(raw string) (string, bool, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", false, fmt.Errorf("invalid SQL Server URL")
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return "", false, fmt.Errorf("invalid SQL Server query")
+	}
+	method := ""
+	for key, values := range query {
+		if !strings.EqualFold(key, "fedauth") {
+			continue
+		}
+		if method != "" || len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			return "", false, fmt.Errorf("fedauth requires a single nonempty method")
+		}
+		method = strings.TrimSpace(values[0])
+		query.Del(key)
+	}
+	if method == "" {
+		if !strings.EqualFold(parsed.Scheme, azuread.DriverName) {
+			return convertSQLServerURL(raw), false, nil
+		}
+		method = azuread.ActiveDirectoryDefault
+	}
+	// Do not pass an unsupported workflow to a driver that might select SQL
+	// authentication instead. Preserve the token in the URL password field.
+	for _, name := range []string{azuread.ActiveDirectoryDefault, azuread.ActiveDirectoryServicePrincipalAccessToken,
+		azuread.ActiveDirectoryManagedIdentity, azuread.ActiveDirectoryMSI, azuread.ActiveDirectoryServicePrincipal, azuread.ActiveDirectoryApplication} {
+		if strings.EqualFold(name, method) {
+			query.Set("fedauth", name)
+			parsed.RawQuery = query.Encode()
+			return convertSQLServerURL(parsed.String()), true, nil
+		}
+	}
+	return "", false, fmt.Errorf("unsupported SQL Server fedauth method %q", method)
 }
 
 // convertSQLServerURL spells the scheme as the one go-mssqldb reads and takes

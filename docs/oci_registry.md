@@ -582,9 +582,11 @@ By default the command prints a receipt with the canonical reference, manifest
 digest, version tag, and all applied tags. `--format reference` prints only the
 pinned reference of the manifest the push wrote, and `--format json` prints one
 document with that reference, the digest, media type, size, artifact type, tags
-and version; `schema push` takes the same flag. Both build the reference from
-the manifest the push wrote, never from a tag read back afterwards, and a push
-that fails prints nothing on standard output. The document's fields are listed
+and version. `schema push` takes the same flag. Both formats build the reference
+from the manifest the push wrote. A later tag lookup can return another digest.
+On failure, `--format reference` leaves standard output empty. With
+`--format json`, a failed push writes a [failure document](exit_codes.md#why-a-command-failed)
+there. The fields for a successful push are listed
 in [Read the result of a push from a
 script](site/src/content/docs/operate/oci-registry.md#read-the-result-of-a-push-from-a-script).
 
@@ -812,8 +814,11 @@ ptah schema push \
 
 Ptah resolves and merges the selected desired-schema sources, then renders one
 canonical `schema.hcl` layer, and a `managed-data.json` layer beside it when the
-schema declares reference data. Publication fails closed if the schema cannot be
-represented without loss. In particular:
+schema declares reference data. The HCL keeps the keys, comparison mode
+and row limit. For inline rows, the artifact names `managed-data.json` as
+the file. The layer holds the row values for every declared table.
+
+Ptah refuses publication if it cannot represent the schema without loss.
 
 - a managed-data declaration whose row file was never read is rejected, so a
   table is never published with no rows;
@@ -829,7 +834,8 @@ represented without loss. In particular:
   server and declare `MySQL(my_collection, table = 't')` in their place, which is
   published;
 - any lossy renderer diagnostic rejects the artifact;
-- the generated HCL must parse and render back to identical canonical bytes.
+- the generated HCL must preserve each managed table's keys, mode and
+  `max_rows` limit when parsed and render back to identical canonical bytes.
 
 For MySQL and MariaDB, the artifact carries a column's `ON UPDATE` and
 character set and a full-text index's parser in platform overrides.

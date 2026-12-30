@@ -107,19 +107,19 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 221 capabilities below:
+Across the 236 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 203 |
-| Ptah supports it with a stated limitation | 7 |
+| Ptah supports it fully | 217 |
+| Ptah supports it with a stated limitation | 8 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 65 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 74 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 2 |
-| An Atlas column is ❔ — not established by this page's evidence | 16 |
+| An Atlas column is ❔ — not established by this page's evidence | 22 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
 issue that owns it, reproduced against a binary built from this repository;
@@ -146,8 +146,8 @@ seven of them as open capabilities regardless.
 | --- | :-: | :-: | :-: | --- |
 | Annotated Go models from a live database | ✅ | ❌ | ❌ | Writes Ptah annotation source from introspection, with optional db/json tags. No Go-model generator in the CE inventory or Pro list. |
 | Atlas CE inspect HCL parses back into Ptah | ✅ | ✅ | ✅ | 30 differential observations parse Atlas `schema inspect` HCL on PostgreSQL, MySQL and SQLite with zero schema-fact mismatches. |
-| Atlas HCL data "external_schema" | ✅ | ❌ | ✅ | Ptah runs the program: `ptah-compat` as Atlas does, native `ptah` with `--allow-config-exec`. Community Atlas and the strict profile reject `data.external_schema`. |
-| Composite multi-source desired schema | ✅ | ❌ | ✅ | Repeatable `--root-dir`/`--schema-file` merge into one schema natively; ptah-compat evaluates `data "composite_schema"` through the same merge. Conflicts error. |
+| Atlas HCL data "external_schema" | ✅ | ❌ | ✅ | Native Ptah needs `--allow-config-exec` to run a program. Community Atlas and strict mode refuse this source. Plans, saved-plan checks and schema tests can resolve `env://src`. |
+| Composite multi-source desired schema | ✅ | ❌ | ✅ | Repeat `--root-dir` or `--schema-file` to merge sources. `ptah-compat` uses the same conflict checks for composite schemas. Plans, saved-plan checks and tests resolve `env://src`. |
 | Desired-schema artifacts in an OCI registry | ✅ | ❌ | ✅ | `ptah schema push` and `pull` publish and fetch canonical HCL resolved from Go, YAML, HCL or SQL sources. Verified round trip against registry:2. |
 | Direct Ent package URLs (`ent://`) | ❌ | ❌ | ✅ | Use the [Ent SQLite loader](../../schema/orm-and-external/#ent-schema-packages) through `external_schema`. Both Ptah binaries refuse direct `ent://` references. |
 | Directory of .hcl files as one schema source | ✅ | ✅ | ✅ | `--schema-file dir` and `--to file://dir` read a directory of .sql or .hcl files in filename order as an ordered script: mixed formats, an empty directory, a subdirectory and a redeclaration refuse. |
@@ -163,10 +163,10 @@ seven of them as open capabilities regardless.
 | Live database as desired state | ✅ | ✅ | ✅ | One connectable DB URL can be the desired side of compat schema apply/diff and migrate diff; `ptah db read` introspects natively. |
 | Live database to Go annotation source | ✅ | ❌ | ❌ | `ptah introspect` writes annotated Go models from a live DB; repo docs record Go annotations as a first-party Ptah workflow. |
 | Migration directory as a source | ✅ | ✅ | ✅ | Atlas-format directory with `atlas.sum`, replayed on a required `--dev-url`. Works on `ptah schema inspect` and compat apply/diff/migrate diff. |
-| MySQL and MariaDB `PARTITION BY` in a desired schema | ✅ | ❌ | ❔ | Declared from SQL, Go and YAML, read, rendered and planned in place (ADD, DROP, REORGANIZE PARTITION). Subpartitions and SYSTEM_TIME are refused. The community binary writes an invalid option. |
+| MySQL and MariaDB `PARTITION BY` in a desired schema | ✅ | ❌ | ❔ | SQL, Go, YAML and HCL support partition comments. Ptah plans ADD, DROP and REORGANIZE PARTITION. Subpartitions and SYSTEM_TIME are refused. Community Atlas writes an invalid option. |
 | PostgreSQL `CREATE TABLE ... PARTITION OF` in a SQL schema | ✅ | ❌ | ❔ | Read, compared and planned on PostgreSQL and YugabyteDB; other targets refuse it by name. The community binary accepts the file and creates no partition. |
 | PostgreSQL 18 temporal keys (`without_overlaps`, `period`) | ✅ | ❌ | ✅ | WITHOUT OVERLAPS keys and PERIOD foreign keys from HCL, SQL, Go annotations and YAML, read back and planned on PostgreSQL 18+. Other targets refuse them by name. |
-| Ptah-only HCL schema extensions | ✅ | ➖ | ➖ | platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops, seed data block. |
+| Ptah-only HCL schema extensions | ✅ | ➖ | ➖ | platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops. |
 | SQL DDL schema files | ✅ | ✅ | ✅ | `--schema-file` and compat `--to`/`--from` accept DDL. Ptah models or refuses COMMENT ON. PostgreSQL DO blocks support roles, guarded schemas and guarded enums. Other procedural effects fail. |
 | YAML schema files | ✅ | ❌ | ❌ | Strict parser; unknown keys fail. Repo docs list Atlas OSS data sources as SQL, HCL, external schema, and remote/template dirs. |
 
@@ -228,6 +228,7 @@ seven of them as open capabilities regardless.
 | Atlas txtar migration sections (-- atlas:txtar) | ✅ | ❌ | ✅ | `-- atlas:txtar` runs migration.sql/down.sql with checks.sql and ordered checks/*.sql. Unknown sections and directives above the first section stop the run. CE treats each section as SQL. |
 | Atlas-format checkpoint output | ✅ | ❌ | ✅ | `migrate checkpoint --dir-format atlas` writes the single `-- atlas:checkpoint` file plus atlas.sum, and is compat's default; `--dir-format ptah` writes the reversible pair. Up-only, as Atlas is. |
 | Baseline an existing database | ✅ | ✅ | ✅ | Ptah adds a standalone baseline verb with `--shadow-db` verification and `--dry-run`; CE exposes baselining as migrate apply `--baseline`. |
+| Control guards, cascading table drops and materialized view population in a diff | ✅ | ❌ | ✅ | Request IF NOT EXISTS on table, column or index additions, IF EXISTS and CASCADE on table drops, or WITH NO DATA on materialized views. Plans name unsupported options. |
 | Create an empty migration file | ✅ | ✅ | ✅ | Native create writes an up/down pair; compat new writes the selected layout's skeleton for atlas and all five external formats, refreshes `atlas.sum`, `--edit` opens $VISUAL or $EDITOR on atlas. |
 | Direct Flyway revision identity | ✅ | ✅ | ✅ | Flyway tokens persist; numeric keys order them. Empty identities render as "". Baselines use raw-token order. A repeatable target preserves history CE deletes; unknown roles and ties fail closed. |
 | Directory integrity file and execution gate | ✅ | ✅ | ✅ | Both sums support hash/validate. Native SQL execution gates hashed dirs; compat apply/status/set/new/diff/down do too. Import verifies source sums. Replay uses one verified snapshot and refuses drift. |
@@ -270,7 +271,7 @@ seven of them as open capabilities regardless.
 
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
-| `migrate lint` requires `--latest` or `--git-base` | ✅ | ✅ | ✅ | Refused before the directory is read and before `--dev-url` is contacted. `PTAH_ATLAS_LINT_ALL_VERSIONS=1` restores linting the whole directory here; native `ptah migrations lint` needs no scope. |
+| `migrate lint` requires a changeset selector | ✅ | ✅ | ✅ | Use `--latest` or `--git-base`. Outside strict mode, `--base` checks published files and selects additions. `PTAH_ATLAS_LINT_ALL_VERSIONS=1` selects all. Native lint needs no selector. |
 | `schema apply --skip-lint` | ✅ | ❌ | ✅ | With an atlas.hcl `lint` policy, the planned SQL is linted against the rules it names and an error-rated finding refuses the apply; `--skip-lint` applies anyway. No policy, no lint pass, as in CE. |
 | A `migrate lint` replay the dev database refuses | ✅ | ✅ | ✅ | Reported as CE reports it: the failing file alone, with the error, exit 1. The bundled SQLite refuses a column renamed to a rowid alias, which the older SQLite in CE accepts. |
 | Analyzers that need a dev-database schema diff | ✅ | ✅ | ✅ | Rules declare whether they read migration SQL or the replayed dev schema; the versions read come from that declaration, and a rule that asks and gets nothing says so on stderr. |
@@ -279,8 +280,9 @@ seven of them as open capabilities regardless.
 | Atlas web reports (`--web`) | 🔷 | ❌ | ✅ | `schema inspect --web` and `schema diff --web` write a self-contained HTML ERD locally and open it; nothing is published. `migrate lint --web` stays unregistered. |
 | Check bypass on the compat surface | ✅ | ❌ | ❌ | No Atlas build registers `--skip-checks` on migrate apply, so the compat bypass is PTAH_SKIP_CHECKS. On migrate down the flag is registered and reads the same variable. |
 | CI integration (GitHub Action, annotations) | ✅ | 🟡 | ✅ | stokaro/ptah-action@v1 posts a sticky PR comment; `--format` github-actions emits annotations. The community binary has no annotation mode; its lint `--format` takes a Go template only. |
-| Custom lint rules and check-level policy | ✅ | ❌ | ✅ | Declare a rule in `.ptah-lint.yaml` or an `atlas.hcl` `rule` block. The expression must return a boolean. A `naming` block in either file configures the NM rules. |
+| Custom lint rules and check-level policy | ✅ | ❌ | ✅ | Declare rules in .ptah-lint.yaml or atlas.hcl. Native lint uses rule names. Outside strict mode, ptah-compat can skip a check code or set its severity. The first matching statement pattern wins. |
 | Default-firing Atlas analyzer concern mapping | ✅ | ➖ | ➖ | lint-analyzer-catalog maps every default-firing Atlas concern to a covering Ptah rule, severity and line; 0 gap on the committed corpus. |
+| Desired schema and migration object rules | ✅ | ❌ | ✅ | Schema lint checks naming and declared rules. Migration lint uses a dev database to check tables, columns, indexes and foreign keys after each version. Use native rules, not .rule.hcl files. |
 | Dev-URL schema scope on `migrate lint` | ✅ | ✅ | ✅ | `ptah-compat migrate lint` reviews only the schema the dev URL's search_path names, matching the pinned CE binary. Native `ptah migrations lint` reads SQL text and deliberately does not scope. |
 | Drift report against the applied migration history (`migrate drift`) | ✅ | ❌ | ✅ | Native `ptah migrations drift` and compatibility mode with `PTAH_ATLAS_MIGRATE_DRIFT=1` report each target. A failed target gives status 1 with `--format` and 2 in text mode. |
 | Generation-time destructive-change gate | ✅ | ❌ | ❌ | migrations generate and plan fail with `--check-destructive` when the generated SQL contains destructive statements; `--allow-destructive` reopens the gate. Distinct from the apply-time gate row. |
@@ -288,13 +290,16 @@ seven of them as open capabilities regardless.
 | Lint enforcement per surface | ✅ | 🟡 | ✅ | The lint guide's enforcement table says, per surface, which rules run and whether a finding is reported, exits non-zero at a threshold, or refuses the apply; a `gate` section widens the apply gate. |
 | Native migration lint rule set | ✅ | 🟡 | ✅ | Every rule is on the generated lint-rules page, grouped by dialect and gated by `--dialect`. Atlas lists destructive and backward-incompatible rules Open; concurrent-index rules Pro. |
 | Per-rule severity policy | ✅ | ❌ | 🟡 | Severity vocabulary is info\|warning\|error; only error gates. The community binary carries no severity attribute: it accepts one and ignores it, exactly as it treats an invented attribute. |
+| Pre-apply allow and deny rules | ✅ | ❌ | ✅ | Schema and migration apply evaluate their selected rules on planned SQL, including previews. A blocked or unevaluable rule stops execution. |
 | Pre-apply drift check (`check "migrate_apply"` drift block) | ✅ | ❌ | ✅ | migrate apply replays the applied history on the env's dev database and stops on drift; on_error = CONTINUE reports and applies. Native migrations up reads the block too. |
 | Pre-migration assertion checks | ✅ | ❌ | ✅ | Scalar SELECTs in either direction; txtar checks.sql and checks/*.sql support all-of/oneof groups. One failure mode, abort, and no checks under `--tx-mode all`. |
 | SARIF 2.1.0 lint report | ✅ | ❌ | ➖ | Native `--format` sarif emits SARIF 2.1.0 with ruleId, level and file:line; Atlas documents Go-template `--format` output for migrate lint. |
 | Schema security findings over roles, grants and policies | 🔷 | ❌ | ✅ | Findings over a live schema's grants, policies, routines and role graph, including how much of the database each role reaches, local and with no account. Skipped rules are named, not silent. |
+| Script execution and tests | ✅ | ❌ | ✅ | Outside strict mode, ptah-compat runs one matching script and tests it on a dev database. Native database tests also accept script steps. HTTP, mask groups and transaction mode overrides are refused. |
 | Server version vulnerability scan | 🟡 | ❌ | ✅ | `ptah db vulnerabilities` matches server versions to reviewed advisories from Ptah's repository or the binary and sends no inventory; `ptah-compat security scan` runs it. |
 | Standalone SQL file linting (`ptah sql lint`) | ✅ | ❌ | ❌ | Lints arbitrary SQL files or stdin against per-dialect capability presets (9 dialects incl. sqlserver), refined by a `--server-version` server string; text/json output, rule disable. |
 | Statement safety classification report | ✅ | ➖ | ➖ | plan `--report` text\|html\|json and generate `--report` html\|json emit highest severity, a destructive flag, and per-statement assessments. |
+| Transaction SQL hooks | ✅ | ❌ | ✅ | Native migration.transaction and Atlas SQL hooks run after BEGIN and before COMMIT. Files without a transaction skip them. |
 | Version history checks against a Git base | ✅ | ❔ | ❔ | Native lint and default compatibility lint warn about out-of-order, edited and deleted versions. The default adapter reads `non_linear` policy. |
 
 </div>
@@ -323,7 +328,7 @@ seven of them as open capabilities regardless.
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | `--var` does not require an `atlas.hcl` | ✅ | ✅ | ✅ | `-c` and `--env` select a project file and still require one. `--var` only supplies values to one, on every verb. Its syntax is still checked with no `atlas.hcl` present. |
-| `docker` block in `atlas.hcl` (`docker.<type>.<name>.url`) | 🟡 | ❌ | ✅ | PostgreSQL, MySQL and MariaDB blocks with image, build, baseline, env, schema, database and timeout; other attributes are refused by name. Strict CE refuses the reference, as CE does. |
+| `docker` block in `atlas.hcl` (`docker.<type>.<name>.url`) | 🟡 | ❌ | ✅ | PostgreSQL, MySQL and MariaDB accept image, build, baseline, command, init, local read-only file volumes, env, schema, database and timeout. Strict mode refuses this source. |
 | A malformed `--var` is refused wherever it is spelled | ✅ | ✅ | ✅ | CE parses `--var` while parsing flags, so a value with no `=` is refused before any project file is sought. Ptah checks it on every command under `schema` and `migrate`, even ones that never read it. |
 | Atlas project config (atlas.hcl) | ✅ | ✅ | ✅ | Envs, variables, locals, data sources and `for_each` are evaluated. A collection env expands where a verb takes one and is refused by name elsewhere. |
 | atlas.hcl file() and fileset() path confinement | ✅ | ❌ | ❌ | Ptah confines file() and fileset() to the atlas.hcl directory: absolute, parent-traversal and symlink escapes are refused by name. Atlas reads them. Deliberate divergence; exit 1 either way today. |
@@ -331,12 +336,13 @@ seven of them as open capabilities regardless.
 | AWS RDS token project data source (data "aws_rds_token") | ✅ | ✅ | ✅ | Resolves to a SigV4 `rds-db` connect token, matching the pinned community binary parameter for parameter. `endpoint` and `username` required; `region` and `profile` optional. |
 | Azure database token project data source (data "azure_db_token") | ✅ | ❌ | ✅ | Mints a Microsoft Entra token from the Azure default credential chain; tenant_id and scope are optional. PTAH_ATLAS_STRICT_COMPAT=1 refuses it, as the community binary does. |
 | data "hcl_schema" reference | ✅ | ✅ | ✅ | Takes path, paths and vars, and exports .url. `vars` is scoped to the files that data source selects and `--var` does not cross that boundary, as on CE. A bad path or scheme names its rule. |
-| Docker dev databases (`docker://` `--dev-url`) | ✅ | ✅ | ✅ | Every verb taking a dev or shadow URL provisions and removes a container. `schema plan` starts none on purpose: a saved plan reads local files and has nothing to replay. |
-| Docker dev databases from a named image (`docker+<driver>://` `--dev-url`) | ✅ | ✅ | ✅ | Starts the image the URL names on PostgreSQL, MySQL and MariaDB, and creates the database when the image did not. ClickHouse and SQL Server images are refused by name. |
+| Docker dev databases (`docker://` `--dev-url`) | ✅ | ✅ | ✅ | The default profile adds clickhouse, sqlserver, crdb and ysql. The last two need local Docker. Plans can build a file or published starting state in a temporary container. |
+| Docker dev databases from a named image (`docker+<driver>://` `--dev-url`) | ✅ | ✅ | ✅ | Starts the named image on PostgreSQL, MySQL, MariaDB, ClickHouse and SQL Server. Creates the requested database after readiness. |
 | env:// desired-state references | ✅ | ✅ | ✅ | Resolves on `--to`/`--from`/`--url`, on `--schema-file` and on `schema test`'s `-u` when a run selects an env. Refusing on `--exclude`/`--include` is deliberate. |
 | External program project data source (data "external") | ✅ | ✅ | ✅ | Runs argv directly without a shell and returns untrimmed stdout. Caller cancellation, a 60-second timeout, bounded output, process-tree termination, and sanitized errors define the boundary. |
 | GCP Cloud SQL token project data source (data "gcp_cloudsql_token") | ✅ | ✅ | ✅ | Resolves to an OAuth2 access token from application default credentials under the sqlservice.admin scope. The block takes no required attribute. |
 | Native project config (ptah.yaml) | ✅ | ➖ | ➖ | Keys url, dev, schemas, exclude, external_schema, migration, lint, migrate, diff, online_ddl. No variables or functions. An unknown key fails, naming the key, its line, and the accepted keys. |
+| Prepare PostgreSQL scratch schemas with a `dev` block in `atlas.hcl` | 🟡 | ❌ | ✅ | An empty PostgreSQL scratch database can start with a declared baseline. Strict CE mode refuses the reference. |
 | PTAH_* environment-variable flag equivalents | ✅ | ❌ | ❌ | Native verbs bind their flags to documented PTAH_* variables ([env: PTAH_X] in help). A flag that must be typed per run, such as `--auto-approve`, binds none. CE annotates no flag with one. |
 | Remote directory project data source (data "remote_dir") | ✅ | ❌ | ✅ | Reads a migration directory from the OCI or object storage configured in migration.repo. The PTAH_ATLAS_REGISTRY namespace applies when the env has no repo URL. |
 | Remote schema project data source (data "remote_schema") | ✅ | ❌ | ✅ | Reads a desired schema from the OCI or object storage configured in schema.repo. The PTAH_ATLAS_REGISTRY namespace applies when the env has no repo URL. |
@@ -354,7 +360,7 @@ seven of them as open capabilities regardless.
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
-| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Tables, indexes, views, refreshable materialized views, roles, grants, row policies and named table checks. `PTAH_RETAIN_CLICKHOUSE_PROFILE_SETTING` keeps selected settings during replay. |
+| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |
 | Declared support level per database release line | ✅ | ❔ | ❔ | Every declared release line carries a support level, counted in the generated table the evidence names. End-of-life lowers the level, not the behavior; an undeclared line resolves to best-effort. |
@@ -362,19 +368,28 @@ seven of them as open capabilities regardless.
 | Enum types | ✅ | ✅ | ✅ | An enum is whatever the schema declares as one. PostgreSQL alters values in place and reports a new order alone; MySQL, MariaDB, SQLite and SQL Server keep them in the column type or a check. |
 | Executable providers on the compatibility surface | ✅ | ❌ | ❌ | ptah-compat serves an engine an executable provider owns when PTAH_PROVIDER_CONFIG names a manifest. Built-in engines keep their drivers. Strict mode refuses the variable. |
 | Extensions | ✅ | ❌ | ✅ | PostgreSQL and YugabyteDB create, compare and relocate extensions, version included. Every other target names the declaration it cannot host rather than dropping it. |
-| Functions | ✅ | ❌ | ✅ | Functions and procedures render, read and plan on the PostgreSQL and MySQL families and SQL Server. ClickHouse and SQLite host neither. |
+| Functions | ✅ | ❌ | ✅ | PostgreSQL, MySQL and SQL Server families support functions and procedures. ClickHouse reconciles declared SQL lambdas by name. SQLite has no stored functions or procedures. |
 | MySQL and MariaDB | ✅ | ✅ | ✅ | Roles, grants, stored functions and MariaDB sequences render, read back and plan. An inline enum change plans a real MODIFY COLUMN and converges; matviews fail closed. |
 | Oracle, Snowflake, Redshift, Databricks | 🟡 | ❌ | ✅ | Oracle renders, plans, reads and converges; Snowflake, Redshift and Databricks have no endpoint anyone can measure and are out of scope with the reason (stokaro/ptah#1875). |
 | Per-connection CA bundle for MySQL and MariaDB (`ssl-ca`) | ✅ | ❌ | ❔ | `ssl-ca` names a PEM bundle that verifies the server's certificate and host name for that URL alone. The community binary sends it to the server as a variable; strict mode refuses it. |
 | PostgreSQL 12+ (postgres, postgresql) | ✅ | ✅ | ✅ | Reference engine of the PostgreSQL family: views, matviews, functions, triggers, sequences, roles, RLS and domains all render. Presets 12-13, 14-16, 17+ from the server banner. |
+| PostgreSQL BYPASSRLS, connection limits and login expiration | ✅ | ❔ | ❔ | Declare BYPASSRLS, a connection limit or a login expiration. Security analysis includes roles that can bypass row security. |
+| PostgreSQL custom collations and casts | ✅ | ❔ | ❔ | A collation precedes its table. Casts support a source function, INOUT or binary coercion. |
+| PostgreSQL event triggers | ✅ | ❔ | ❔ | Declare the event, tags and function in SQL or HCL. Dev replay records triggers without firing them. |
+| PostgreSQL foreign servers, user mappings and foreign tables | ✅ | ❔ | ❔ | Dev replay substitutes empty local tables. Keep password options outside the schema. |
+| PostgreSQL lock policies for NOT NULL and materialized views | ✅ | ❔ | ❔ | Choose staged NOT NULL validation or a materialized view swap in project configuration. |
 | PostgreSQL logical replication publications | ✅ | ❌ | ❔ | SQL CREATE PUBLICATION or an HCL publication block, compared by name from the first one declared. Members change in place; row filters and column lists are read and never written. |
 | PostgreSQL role configuration settings | ✅ | ❌ | ❔ | `ALTER ROLE ... SET` defaults a declaration names, from Go, YAML or SQL; unnamed settings stay. IN DATABASE, ALL and FROM CURRENT are refused. HCL has no spelling. |
+| PostgreSQL table storage, replica identity and access method | ✅ | ❔ | ❔ | Set them in SQL or HCL. A declared storage parameter set resets omitted keys. Changing an existing access method requires PostgreSQL 15 or later. |
 | PostgreSQL view and materialized view owners | ✅ | ❌ | ❔ | A declared owner, from Go, YAML or SQL `ALTER VIEW ... OWNER TO`, is applied in place and kept through a rebuild; an undeclared one is unmanaged. HCL has no spelling. |
-| Role membership and its ADMIN, INHERIT and SET options | ✅ | ❌ | ❔ | `member_of` and a `membership` block with `admin`, `inherit` and `set`, planned in place on PostgreSQL 16+, with ADMIN only on older lines, MySQL 8 and ClickHouse. Others refuse the option. |
+| Role membership and its ADMIN, INHERIT and SET options | ✅ | ❌ | ❔ | PostgreSQL 16+ plans admin, inherit and set in place. Earlier versions, MySQL 8, ClickHouse and Oracle support ADMIN only. SQL Server manages membership without options. |
 | Roles, grants, and row-level security | ✅ | ❌ | ✅ | Roles and grants wherever the `role_management` key is true, which the preset matrix names. Row-level security on the PostgreSQL family, SQL Server and ClickHouse; the rest have no such object. |
 | Spanner PostgreSQL interface (spanner) | ✅ | ❌ | ✅ | Served only by the optional official Spanner provider, through the PostgreSQL interface and PGAdapter. Best effort, measured on the emulator; without it a selection reports provider_missing. |
-| SQL Server and Azure SQL (sqlserver, mssql, tsql) | ✅ | ❌ | ✅ | Every spelling renders the same DDL. Tables, views, triggers, synonyms, sequences, roles/grants, row-level security, functions and extended properties all render, read back and plan. |
+| SQL Server alias types and table types | ✅ | ❌ | ✅ | SQL and HCL support scalar aliases and table types with columns and an unnamed primary key. A column dependency stops replacement. |
+| SQL Server and Azure SQL (sqlserver, mssql, tsql) | ✅ | ❌ | ✅ | Use azuresql:// or fedauth for Microsoft Entra ID. SQL Server supports tables, views, triggers, synonyms, sequences, users, roles, grants, row security, functions and extended properties. |
+| SQL Server columnstore, spatial, primary XML and full-text indexes | ✅ | ❌ | ✅ | SQL and HCL preserve clustered and nonclustered columnstores. Full-text indexes reference a unique key and an optional catalog. Secondary XML and spatial grid options are outside this subset. |
 | SQL Server filegroups, partition functions and partition schemes | 🟡 | ❌ | ✅ | Filegroups, partition functions and schemes, and tables and indexes placed on them, render, read back and plan; a move is refused. ptah-compat reads the function and scheme blocks. |
+| SQL Server temporal, memory-optimized and graph tables | ✅ | ❌ | ✅ | The main table owns its history and retention. Table storage and graph modes are compared. An in-place change of mode is refused. |
 | SQLite (sqlite, sqlite3) | ✅ | ✅ | ✅ | SQLite adds simple nullable columns in place. Changes to types, nullability or constraints can require a table rebuild. |
 | Standalone sequences | ✅ | ❌ | ✅ | Every built-in target with standalone sequences emits, reads and plans them. MySQL, ClickHouse and SQLite have none and name the omission (stokaro/ptah#1856). |
 | TiDB and LibSQL | ✅ | ✅ | ✅ | TiDB is reached through `mysql://`, which both binaries do and neither exposes as its own driver. `libsql://` and `libsql+ws://` resolve onto the SQLite dialect over the remote transport. |
@@ -398,7 +413,7 @@ seven of them as open capabilities regardless.
 | Pinned database sessions (WithSession) | ✅ | ➖ | ➖ | `WithSession` on `DatabaseConnection` pins one physical session for a callback, rebinding reader/writer/SQL runner, and discards the connection so session state cannot leak. |
 | Protobuf schema export with pinned field numbers | ✅ | ❌ | ❌ | Edition 2023 from Go, YAML, HCL, SQL or DBML. Go, YAML and HCL author export metadata; SQL and DBML carry storage only. `--out` pins field numbers and compatibility policies. Not in CE inventory. |
 | ptah-ls annotation language server | ✅ | ➖ | ➖ | stdio LSP over //ptah annotations: hover, completion, diagnostics, plus a VS Code extension. Tied to Ptah's own annotation syntax. |
-| Public API compatibility gate | ✅ | ➖ | ➖ | check-public-api.sh keeps the committed API baseline and the package tree in sync; pre-v1 breaks need a per-baseline approval line. |
+| Public API compatibility gate | ✅ | ➖ | ➖ | check-public-api.sh checks the [public package list](../../extend/public-api/). check-public-api-released.sh compares the stable API with the latest release and requires approval for breaking changes. |
 | Query builder for parameterized SQL | ✅ | ➖ | ➖ | Joins, DISTINCT, GROUP BY, HAVING, RETURNING, LIKE, upsert, CTEs, subqueries, arithmetic, function calls, INSERT … SELECT and window functions all render. No frame clause yet. |
 | Reusable Go packages (embedder API) | ✅ | ➖ | ➖ | Documented embedder packages cover parse, diff, plan, render, migrate, lint and seed. CE conformance measures CLI commands, not Go APIs. |
 | Schema visualization (ERD diagrams) | ✅ | ❌ | ✅ | Mermaid, DOT or SVG ERD from Go annotations; SVG shells out to Graphviz dot. `schema export --to html` and the compat `--web` write a self-contained HTML ERD. |
@@ -428,7 +443,7 @@ control — come from the registry, not from Ptah. The full workflow is on
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | Artifact integrity check (`--verify-sum`) | ✅ | ➖ | ❌ | On migrations push (local, pre-upload) and on up/down/status (pulled). A sum checks a directory against the sum stored beside it, so an `oci://` tag proves internal consistency only; pin a digest. |
-| Declarative reference data | ✅ | ❌ | ✅ | //ptah:schema:data rows diffed by key into a reversible data migration. Atlas lists declarative data management as a Pro feature. |
+| Declarative reference data | ✅ | ❌ | ✅ | Schema apply accepts inline HCL rows, YAML row files and literal SQL INSERT values. INSERT, UPSERT and SYNC select writes. A row limit bounds SYNC. Native data migrations compare YAML rows by key. |
 | Digest pinning and write-once version tags | ✅ | ➖ | ❌ | Pushing to an @sha256 reference is refused; `--version` is write-once and a conflict exits 2. The reference tag, `--tag` values and latest all move. |
 | Environment-scoped SQL seed runner | ✅ | ❌ | ❌ | NNN_desc.env.sql files recorded in schema_seeds with protected-env gates. No seed verb in the CE inventory or the cited Pro list. |
 | oci:// as a `--schema-file` desired-state source | ✅ | ❌ | ✅ | Accepted wherever a desired state or a migration directory is read from a registry. Every verb that resolves one exposes `--plain-http`, and a walk of the command tree gates the pairing. |
@@ -460,7 +475,7 @@ is genuinely absent and the difference column names the issue that owns it.
 | `schema plan --push`, `--pending`, `--repo` | 🔷 | ❌ | ✅ | All three name a repository in the hosted registry and fail loudly. Ptah's plan workflow saves and reads local plan files instead, so the function is here and the service is not. |
 | `schema plan --skip-lint` | ✅ | ❌ | ✅ | Accepted, and does nothing: `schema plan` runs no lint step, so there is nothing to skip. A Pro pipeline passing it keeps working; no check is loosened. |
 | `schema plan lint` | ✅ | ❌ | ✅ | Implemented: the plan is verified against the transition, then Ptah's lint rules report on its SQL. Findings do not change the exit code; an opt-in variable makes an error-severity finding exit 1. |
-| `schema plan new` and `schema plan validate` | ✅ | ❌ | ✅ | Implemented. Flag sets match the documented Atlas help; runtime parity remains unverified. Successful Ptah runs keep stderr free of development notes. |
+| `schema plan new` and `schema plan validate` | ✅ | ❌ | ✅ | Plans can start from a live database, a file or a published schema. File and registry starting states are built on a dev database. |
 | `schema plan test` | ✅ | ❌ | ✅ | Runs `test "plan"` cases: establish a state, verify the plan was computed for it, apply the plan file, assert. Local by its flag set, and now by its implementation. |
 | `schema plan` registry sub-verbs (approve, list, pull, push, rm) | 🔷 | ❌ | ✅ | These five arbitrate plan state inside the hosted registry. Ptah keeps plan state in local plan files that the ordinary `schema plan` verbs read and write; the service is out of reach. |
 | Atlas Cloud deployment reporting | 🔷 | ❌ | ✅ | Ptah attaches a deployment-report referrer to its own OCI artifact after an `oci://` migrations up, so the report is readable from the registry. There is no account model to report into. |

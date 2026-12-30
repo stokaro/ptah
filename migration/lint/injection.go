@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/lintkit"
 )
 
@@ -47,22 +49,26 @@ type injectionSite struct {
 	how string
 }
 
-// injectionSites scans a routine body for the three spellings.
+// injectionSites finds the operands of dynamic statements in a routine.
 func injectionSites(dialect string, body []string) []injectionSite {
 	form := lintOf(dialect).DynamicSQL
 	var sites []injectionSite
 	for i := range body {
 		switch {
-		case body[i] == "EXECUTE" && form == "execute":
-			if site, ok := unsafeExpression("EXECUTE", body, i+1, expressionEnd(body, i+1, "INTO", "USING")); ok {
+		case body[i] == "EXECUTE" && form == "execute" && dynamicExecute(body, i):
+			if site, ok := unsafeExpression(dialect, "EXECUTE", body, i+1, expressionEnd(body, i+1, "INTO", "USING")); ok {
+				sites = append(sites, site)
+			}
+		case form == "prepare-from" && lintkit.HasWordPrefix(body[i:], "EXECUTE", "IMMEDIATE"):
+			if site, ok := unsafeExpression(dialect, "EXECUTE IMMEDIATE", body, i+2, expressionEnd(body, i+2, "USING")); ok {
 				sites = append(sites, site)
 			}
 		case body[i] == "PREPARE" && i+2 < len(body) && body[i+2] == "FROM" && form == "prepare-from":
-			if site, ok := unsafeExpression("PREPARE ... FROM", body, i+3, expressionEnd(body, i+3)); ok {
+			if site, ok := unsafeExpression(dialect, "PREPARE ... FROM", body, i+3, expressionEnd(body, i+3)); ok {
 				sites = append(sites, site)
 			}
 		case (body[i] == "EXEC" || body[i] == "EXECUTE") && form == "exec":
-			if site, ok := sqlServerInjectionSite(body, i); ok {
+			if site, ok := sqlServerInjectionSite(dialect, body, i); ok {
 				sites = append(sites, site)
 			}
 		}
@@ -70,20 +76,56 @@ func injectionSites(dialect string, body []string) []injectionSite {
 	return sites
 }
 
-// sqlServerInjectionSite reads EXEC (<expression>) and EXEC sp_executesql
-// <expression>. EXEC name runs a procedure and is not a site.
-func sqlServerInjectionSite(body []string, i int) (injectionSite, bool) {
+// An EXECUTE privilege and a trigger clause introduce no expression.
+func dynamicExecute(body []string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	switch body[i-1] {
+	case ";", "BEGIN", "THEN", "ELSE", "LOOP", "IN", "QUERY", "DO", ">>":
+		return true
+	}
+	return false
+}
+
+// sqlServerInjectionSite reads an optional return status, a qualified
+// procedure name and the named statement argument of sp_executesql.
+func sqlServerInjectionSite(dialect string, body []string, i int) (injectionSite, bool) {
 	j := i + 1
-	if j >= len(body) {
+	if j < len(body) && body[j] == "(" {
+		return unsafeExpression(dialect, "EXEC (...)", body, j+1, matchingParen(body, j))
+	}
+	j = skipAssignment(body, j, "")
+	var procedure string
+	for j < len(body) {
+		procedure = lintkit.NormalizeIdent(body[j])
+		j++
+		if j == len(body) || body[j] != "." {
+			break
+		}
+		j++
+	}
+	if procedure != "SP_EXECUTESQL" {
 		return injectionSite{}, false
 	}
-	switch body[j] {
-	case "(":
-		return unsafeExpression("EXEC (...)", body, j+1, matchingParen(body, j))
-	case "SP_EXECUTESQL":
-		return unsafeExpression("EXEC sp_executesql", body, j+1, expressionEnd(body, j+1, ","))
+	j = skipAssignment(body, j, "STMT")
+	return unsafeExpression(dialect, "EXEC sp_executesql", body, j, expressionEnd(body, j, ","))
+}
+
+func skipAssignment(body []string, start int, name string) int {
+	if start >= len(body) || !strings.HasPrefix(body[start], "@") {
+		return start
 	}
-	return injectionSite{}, false
+	value := strings.TrimPrefix(body[start], "@")
+	next := start + 1
+	if value == "" && next < len(body) {
+		value = body[next]
+		next++
+	}
+	if (name == "" || value == name) && next < len(body) && body[next] == "=" {
+		return next + 1
+	}
+	return start
 }
 
 // expressionEnd finds where an expression ends: at a top-level `;`, at one of
@@ -131,12 +173,12 @@ func matchingParen(body []string, open int) int {
 
 // unsafeExpression judges the expression body[start:end] and reports the
 // first part that can carry a value into the statement text.
-func unsafeExpression(form string, body []string, start, end int) (injectionSite, bool) {
+func unsafeExpression(dialect, form string, body []string, start, end int) (injectionSite, bool) {
 	if start >= end {
 		return injectionSite{}, false
 	}
 	for _, part := range concatenationParts(body[start:end]) {
-		if operand, how, unsafe := unsafePart(part); unsafe {
+		if operand, how, unsafe := unsafePart(dialect, part); unsafe {
 			return injectionSite{form: form, operand: operand, how: how}, true
 		}
 	}
@@ -175,7 +217,7 @@ func concatenationParts(expr []string) [][]string {
 var quotingCalls = map[string]bool{"QUOTE_IDENT": true, "QUOTE_LITERAL": true, "QUOTE_NULLABLE": true, "QUOTENAME": true}
 
 // unsafePart judges one operand of a concatenation.
-func unsafePart(part []string) (operand, how string, unsafe bool) {
+func unsafePart(dialect string, part []string) (operand, how string, unsafe bool) {
 	words := trimOuterParens(part)
 	if len(words) == 0 {
 		return "", "", false
@@ -187,12 +229,23 @@ func unsafePart(part []string) (operand, how string, unsafe bool) {
 	if len(words) == 2 && words[0] == "N" && lintkit.StringLiteral(words[1]) {
 		return "", "", false
 	}
-	if len(words) > 1 && words[1] == "(" {
+	if lintkit.HasWordPrefix(words, "PG_CATALOG", ".") {
+		words = words[2:]
+	}
+	if len(words) > 1 && words[1] == "(" && matchingParen(words, 1) == len(words)-1 {
 		switch {
 		case quotingCalls[words[0]]:
 			return "", "", false
 		case words[0] == "FORMAT":
-			if spec, ok := unquotedFormatSpecifier(words); ok {
+			pattern := trimOuterParens(words[2:expressionEnd(words, 2, ",")])
+			if len(pattern) != 1 {
+				return spelled(words), "format() runs a computed format string", true
+			}
+			text, literal := lexer.StringValue(pattern[0], dialectlexer.Options(dialect))
+			if !literal {
+				return spelled(words), "format() runs a computed format string", true
+			}
+			if spec, ok := unquotedFormatSpecifier(text); ok {
 				return spelled(words), fmt.Sprintf("format() interpolates a value with %s, which places it in the text unquoted", spec), true
 			}
 			return "", "", false
@@ -204,30 +257,27 @@ func unsafePart(part []string) (operand, how string, unsafe bool) {
 	return spelled(words), "a value placed in the text unquoted", true
 }
 
-// unquotedFormatSpecifier finds a %s in format()'s first argument, the one
-// specifier that interpolates without quoting; %I quotes an identifier, %L
-// a literal, and %% is a percent sign.
-func unquotedFormatSpecifier(words []string) (string, bool) {
-	for _, word := range words {
-		if !lintkit.StringLiteral(word) {
+// unquotedFormatSpecifier keeps the argument position, flags and width
+// with the conversion so the diagnostic identifies the exact placeholder.
+func unquotedFormatSpecifier(pattern string) (string, bool) {
+	for {
+		_, tail, found := strings.Cut(pattern, "%")
+		if !found || len(tail) == 0 {
+			return "", false
+		}
+		if tail[0] == '%' {
+			pattern = tail[1:]
 			continue
 		}
-		text := word
-		for {
-			i := strings.IndexByte(text, '%')
-			if i < 0 || i+1 >= len(text) {
-				return "", false
-			}
-			spec := text[i : i+2]
-			switch spec {
-			case "%I", "%L", "%%":
-				text = text[i+2:]
-				continue
-			}
-			return "%" + strings.TrimLeft(text[i+1:i+2], "0123456789-"), true
+		conversion := strings.TrimLeft(tail, "0123456789$-*")
+		if conversion == "" {
+			return "%" + tail, true
 		}
+		if conversion[0] != 'L' && conversion[0] != 'I' {
+			return "%" + tail[:len(tail)-len(conversion)+1], true
+		}
+		pattern = conversion[1:]
 	}
-	return "", false
 }
 
 func trimOuterParens(words []string) []string {

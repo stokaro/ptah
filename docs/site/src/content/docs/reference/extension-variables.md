@@ -128,7 +128,7 @@ table and its module. Planning the removal deletes the index and everything in
 it. Only a desired side that can declare a virtual table, a SQLite `.sql`
 document or a database URL, reaches the refusal; Go annotations, HCL and YAML
 cannot declare one, so a schema in them leaves the table in place. Measured on
-the pinned community binary v1.3.0, `schema diff` plans that drop plus one per
+Atlas CE v1.3.0, `schema diff` plans that drop plus one per
 shadow table and exits 0.
 
 - Set it to `1` and the removal is planned as before.

@@ -149,7 +149,7 @@ func (p ApplyRuntimePlan) planOnDev(
 	if err != nil {
 		return ApplyPlan{}, err
 	}
-	guard = guard.WithPublications(baseline.Publications).WithSurvivors(baseline.Survivors).
+	guard = guard.WithPreview(&baseline).WithPublications(baseline.Publications).WithSurvivors(baseline.Survivors).
 		WithDatabaseRoles(baseline.DatabaseRoles)
 	if err := guardRehearsedUnits(plan.units, guard, devConn); err != nil {
 		return ApplyPlan{}, err

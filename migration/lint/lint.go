@@ -297,6 +297,8 @@ func (c RuleConfig) Declares() bool { return strings.TrimSpace(c.Match) != "" }
 
 // Options configures a lint run.
 type Options struct {
+	// DatabaseChanges supplies object rule inputs by file path, after replay.
+	DatabaseChanges map[string]DatabaseChange
 	// ApplyGate keeps destructive findings independent of preconditions when
 	// deciding whether to allow execution.
 	ApplyGate bool

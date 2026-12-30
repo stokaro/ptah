@@ -50,12 +50,8 @@ const (
 	// realmRevisionsSchema is where a realm-scope run keeps its revision table
 	// when --revisions-schema names nothing.
 	//
-	// Measured on PostgreSQL 17: a plain URL against an empty database leaves
-	// the table in `atlas_schema_revisions.atlas_schema_revisions`, and a
-	// database already holding exactly that applies at exit 0. This
-	// implementation keeps its own revision table in `public` at that scope,
-	// which is a divergence recorded in stokaro/ptah#1257 rather than a reason
-	// to model the gate on anything but the binary's own bookkeeping.
+	// PostgreSQL keeps the table in atlas_schema_revisions.atlas_schema_revisions
+	// when the URL selects the realm and no revisions schema is specified.
 	realmRevisionsSchema = "atlas_schema_revisions"
 )
 
@@ -154,15 +150,8 @@ type RealmSchema struct {
 // Inspect reads whichever catalog the connection's scope selects: the base
 // tables in the connection's own schema, or every schema of the realm.
 //
-// It must be called BEFORE the run creates anything, and it takes no revision
-// operands so that it cannot be tempted to wait for a plan. This
-// implementation's own preparation creates the revision table in the connected
-// schema, and at realm scope that table is a stranger to the pinned binary,
-// whose bookkeeping lives in a schema of its own: reading the catalog after
-// preparation made the gate refuse `found schema "public"` on a database whose
-// `public` held nothing but the table this very run had just created, where the
-// binary applies at exit 0. The gate is not allowed to measure its own
-// footprint.
+// Inspect before preparing the plan. Preparation can create the revision
+// schema and table. The clean check needs the catalog as the run found it.
 //
 // Where the run keeps its revisions is a question for [Scope.ForRevisions],
 // which is decision input rather than catalog state.

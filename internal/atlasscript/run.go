@@ -49,6 +49,9 @@ type Driver interface {
 
 // RunOptions configures a run.
 type RunOptions struct {
+	// Trace collects step results for machine-readable reports.
+	Trace *Trace
+	stop  *bool
 	// Dialect and ServerVersion select the query and rollback rules.
 	Dialect       string
 	ServerVersion string
@@ -74,13 +77,8 @@ type RunOptions struct {
 	Driver Driver
 }
 
-// RunQuery runs a query script and writes its rows.
-//
-// Only [KindQuery] is accepted. `exec` and `loop` change data, and running one
-// through the read-only path would either fail confusingly at the driver or --
-// worse -- succeed for a statement the driver happens to accept through a query
-// call. Refusing by name is the honest answer while those verbs are unbuilt
-// (stokaro/ptah#1017).
+// RunQuery runs a read-only script. Exec and loop scripts go through
+// their transaction runners because they can change data.
 func RunQuery(ctx context.Context, db Querier, script Script, opts RunOptions) ([]Result, error) {
 	if script.Kind != KindQuery {
 		return nil, fmt.Errorf(
@@ -98,26 +96,35 @@ func RunQuery(ctx context.Context, db Querier, script Script, opts RunOptions) (
 
 	results := make([]Result, 0, len(script.Steps))
 	statements := 0
+	evaluation := attachBindings(constantContext(), script.bindings)
 	for _, step := range script.Steps {
+		if err := validateQueryStep(step, opts); err != nil {
+			return nil, err
+		}
 		switch step.Kind {
-		case StepOutput:
-			if err := writeMessage(opts, step); err != nil {
+		case StepOutput, StepLog:
+			if err := writeMessage(opts, step, evaluation); err != nil {
 				return nil, err
 			}
 			continue
 		case StepQuery:
-			if !opts.ProviderReadOnly {
-				if err := migrator.ValidateReadOnlyQuery(step.SQL, opts.Dialect, opts.ServerVersion); err != nil {
-					return nil, fmt.Errorf("query %q (%s:%d): %w", step.Name, step.Range.Filename, step.Range.Start.Line, err)
-				}
-			}
-			result, err := runQueryStep(ctx, db, step, opts, now, constantContext())
+			result, err := runQueryStep(ctx, db, step, opts, now, evaluation)
 			if err != nil {
 				return nil, err
 			}
-			results = append(results, result)
+			if len(step.rows) == 0 {
+				results = append(results, result)
+			}
 			statements++
-		case StepCondition, StepExec:
+		case StepBreak:
+			stop, err := shouldStop(ctx, db, step, opts, evaluation)
+			if err != nil {
+				return nil, err
+			}
+			if stop {
+				return results, nil
+			}
+		default:
 			// A condition decides whether the rest runs and an exec changes
 			// data. Skipping either would run a partial script and report it as
 			// a whole one, which is the failure mode a report exists to prevent.
@@ -135,6 +142,9 @@ func runQueryStep(
 	ctx context.Context, db Querier, step Step, opts RunOptions, now func() time.Time,
 	evaluation *hcl.EvalContext,
 ) (Result, error) {
+	if len(step.rows) > 0 {
+		return bindQuery(ctx, db, step, opts, evaluation)
+	}
 	reportf(opts.Report, "-- query %q (%s:%d)\n   -> %s\n",
 		step.Name, step.Range.Filename, step.Range.Start.Line, step.SQL)
 
@@ -186,7 +196,8 @@ func runQueryStep(
 	result.Elapsed = now().Sub(started)
 
 	reportf(opts.Report, "-- ok (%s) | %d rows\n", result.Elapsed, len(result.Rows))
-	if err := writeCSV(opts.Out, result); err != nil {
+	opts.Trace.recordQuery(result, step)
+	if err := writeResult(opts.Out, result, step.format); err != nil {
 		return Result{}, fmt.Errorf("query %q: write CSV: %w", step.Name, err)
 	}
 	return result, nil
@@ -217,18 +228,35 @@ func writeCSV(out io.Writer, result Result) error {
 		return nil
 	}
 	writer := csv.NewWriter(out)
-	if err := writer.Write(result.Columns); err != nil {
-		return err
+	if result.Columns != nil {
+		if err := writer.Write(result.Columns); err != nil {
+			return err
+		}
 	}
 	return writer.WriteAll(result.Rows)
 }
 
-func writeMessage(opts RunOptions, step Step) error {
+func writeMessage(opts RunOptions, step Step, eval *hcl.EvalContext) error {
+	message, err := step.message(eval)
+	if err != nil {
+		return err
+	}
+	if opts.Trace != nil {
+		if step.Kind == StepLog {
+			opts.Trace.Messages = append(opts.Trace.Messages, message)
+		} else {
+			opts.Trace.Outputs = append(opts.Trace.Outputs, message)
+		}
+	}
+	if step.Kind == StepLog {
+		reportf(opts.Report, "%s\n", message)
+		return nil
+	}
 	reportf(opts.Report, "-- output (%s:%d)\n", step.Range.Filename, step.Range.Start.Line)
 	if opts.Out == nil {
 		return nil
 	}
-	if _, err := fmt.Fprintln(opts.Out, step.Message); err != nil {
+	if _, err := fmt.Fprintln(opts.Out, message); err != nil {
 		return fmt.Errorf("write output: %w", err)
 	}
 	return nil
@@ -239,4 +267,26 @@ func reportf(out io.Writer, format string, args ...any) {
 		return
 	}
 	fmt.Fprintf(out, format, args...)
+}
+
+// Validate the SQL just before the step runs. A break can have a SQL
+// predicate even when the query rows themselves are provider-managed.
+func validateQueryStep(step Step, opts RunOptions) error {
+	switch step.Kind {
+	case StepQuery:
+		if opts.ProviderReadOnly {
+			return nil
+		}
+	case StepBreak:
+		if step.SQL == "" {
+			return nil
+		}
+	default:
+		return nil
+	}
+	err := migrator.ValidateReadOnlyQuery(step.SQL, opts.Dialect, opts.ServerVersion)
+	if err != nil && step.Kind == StepQuery {
+		return fmt.Errorf("query %q (%s:%d): %w", step.Name, step.Range.Filename, step.Range.Start.Line, err)
+	}
+	return err
 }

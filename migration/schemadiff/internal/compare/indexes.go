@@ -21,6 +21,8 @@ import (
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/indexbacking"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/normalize"
 )
 
@@ -608,6 +610,33 @@ func (c indexComparison) renameKeeps(facets schemaext.Facets) bool {
 	})
 }
 
+func indexRemovals(
+	desired map[difftypes.IndexRef]generatedIndexEntry,
+	ambiguousGenerated map[difftypes.IndexRef][]generatedIndexEntry,
+	database map[difftypes.IndexRef]databaseIndexEntry,
+	comparison indexComparison,
+) []databaseIndexEntry {
+	var removals []databaseIndexEntry
+	managed := specialIndexesByTable(comparison.dialect, desired)
+	for identity, entry := range database {
+		if managed != nil && mssqlindex.Special(entry.index.Method) && !managed[identity.TableName] {
+			continue
+		}
+		if _, ambiguous := ambiguousGenerated[identity]; ambiguous {
+			continue
+		}
+		if partitionAttachedIndexIsNotPlannable(entry) {
+			continue
+		}
+		if _, exists := desired[identity]; !exists && comparison.coverage.plansRelationPartRemoval(
+			coverage.Index, entry.index.Schema, entry.index.TableName, entry.index.Name, comparison.semantics,
+		) {
+			removals = append(removals, entry)
+		}
+	}
+	return removals
+}
+
 func appendIndexDifferences(
 	diff *difftypes.SchemaDiff,
 	desired map[difftypes.IndexRef]generatedIndexEntry,
@@ -666,20 +695,7 @@ func appendIndexDifferences(
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
 
-	var removals []databaseIndexEntry
-	for identity, entry := range database {
-		if _, ambiguous := ambiguousGenerated[identity]; ambiguous {
-			continue
-		}
-		if partitionAttachedIndexIsNotPlannable(entry) {
-			continue
-		}
-		if _, exists := desired[identity]; !exists && comparison.coverage.plansRelationPartRemoval(
-			coverage.Index, entry.index.Schema, entry.index.TableName, entry.index.Name, comparison.semantics,
-		) {
-			removals = append(removals, entry)
-		}
-	}
+	removals := indexRemovals(desired, ambiguousGenerated, database, comparison)
 
 	additions, removals = pairIndexRenames(diff, additions, removals, comparison)
 	for _, entry := range additions {
@@ -938,6 +954,9 @@ func indexDefinitionsChanged(
 	// 17.11, `unit >= 0` over a numeric column is stored as
 	// `(unit >= (0)::numeric)`, so a partial index nobody had touched was
 	// dropped and rebuilt on every run (stokaro/ptah#2047).
+	if mssqlmode.Enabled(dialect) && mssqlindex.KindChanged(desired.Type, database.Method) {
+		return true
+	}
 	resolved = keptIndexTexts(desired, database, resolved)
 	declaredPredicate := desired.Condition
 	if resolved.Resolved {

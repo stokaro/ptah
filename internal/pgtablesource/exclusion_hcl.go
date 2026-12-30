@@ -20,10 +20,10 @@ import (
 func ExclusionHCL() hclext.Extension {
 	return hclext.Extension{Owner: pgtable.Owner, Kinds: []schemaext.Kind{pgtable.ExclusionKind},
 		Blocks: []hclext.Block{{Site: hclext.InTable, Type: "exclude", Attributes: []hclext.Attribute{
-			{Name: "name", Kind: hclext.String}, {Name: "using", Kind: hclext.Text}, {Name: "elements", Kind: hclext.Text},
+			{Name: "name", Kind: hclext.String}, {Name: "type", Kind: hclext.Text}, {Name: "using", Kind: hclext.Text}, {Name: "elements", Kind: hclext.Text},
 			{Name: "condition", Kind: hclext.Text}, {Name: "deferrable", Kind: hclext.Bool}, {Name: "initially", Kind: hclext.String},
 			{Name: "comment", Kind: hclext.String}, {Name: "requires", Kind: hclext.String},
-		}}}, Decoder: exclusionHCL{}, Encoder: exclusionHCL{},
+		}, Children: []hclext.Child{{Type: "on", Unlabeled: true, Attributes: []hclext.Attribute{{Name: "column", Kind: hclext.Ref, Refers: "column"}, {Name: "op", Kind: hclext.String}}}}}}, Decoder: exclusionHCL{}, Encoder: exclusionHCL{},
 		Coverage: func(hclext.CoverageRequest) (schemaext.Coverage, error) { return exclusionCoverage() },
 	}
 }
@@ -68,6 +68,9 @@ func decodeExclusionHCL(claim hclext.Claim) (schemaext.Object, error) {
 		} else {
 			attributes[name] = value.Text
 		}
+	}
+	if err := exclusionSpelling(attributes, claim.Children); err != nil {
+		return schemaext.Object{}, err
 	}
 	table := annotation.Table{Schema: claim.Table.Schema, Name: claim.Table.Name, Struct: claim.Table.Struct}
 	attributes["table"] = table.QualifiedName()

@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/internal/atlasregistry"
+	"ptah.run/internal/rowpolicy"
 )
 
 const (
@@ -60,6 +61,11 @@ const (
 // file formats into this shape; command code should consume this type instead
 // of branching on the original file format.
 type Config struct {
+	dataPolicy rowpolicy.Policy
+	// TestCases holds the selected test block by kind. An env replaces all global entries.
+	TestCases map[string]AtlasTests
+	// ScriptSources holds local script sources from the selected env.
+	ScriptSources []string
 	// sourceFile is the path of a single parsed file, including an empty one.
 	sourceFile string
 	// schemaVariables holds extra attributes of the selected Atlas env.
@@ -130,6 +136,9 @@ type Config struct {
 	// `migrate apply` and `ptah migrations up` run it before any pending
 	// migration.
 	PreApplyDrift *PreApplyDrift
+	// Transaction holds SQL to execute in each migration file transaction.
+	Transaction *TransactionSQL
+	applyRules  []applyRule
 	// IgnoredExtensions names database extensions the comparison must leave
 	// alone. It appends to Ptah's own default list rather than replacing it,
 	// so plpgsql stays ignored whatever a project writes here.
@@ -197,14 +206,15 @@ func (c Config) DeclaredSettings() []string {
 	mode := c.Schema.Mode
 	for name, declared := range map[string]bool{
 		"check.migrate_apply.drift": c.PreApplyDrift != nil,
-		"diff":                      c.Diff.Skip != (DiffSkipConfig{}) || c.Diff.ConcurrentIndex != (DiffConcurrentIndexConfig{}) || c.Diff.OnlineAlter.Set || len(c.Diff.AllowRecreate)+len(c.Diff.Dialects) != 0,
-		"exporter":                  c.ExporterName != "" || len(c.exporters) != 0,
-		"migration.log":             c.Migration.Log.Set,
-		"migration.repo":            c.Migration.Repo != nil,
-		"schema.mode":               len(mode.ExcludePatterns())+len(mode.Engines) != 0,
-		"schema.repo":               c.Schema.Repo.Storage != nil,
-		"schema.variables":          len(c.schemaVariables) != 0,
-		"schema_apply.log":          c.SchemaApply.Log.Set,
+		"diff": c.Diff.Skip != (DiffSkipConfig{}) || c.Diff.ConcurrentIndex != (DiffConcurrentIndexConfig{}) || c.Diff.OnlineAlter.Set ||
+			c.Diff.Guards != (GuardDiff{}) || c.Diff.Postgres != (PostgresDiff{}) || len(c.Diff.AllowRecreate)+len(c.Diff.Dialects) != 0,
+		"exporter":         c.ExporterName != "" || len(c.exporters) != 0,
+		"migration.log":    c.Migration.Log.Set,
+		"migration.repo":   c.Migration.Repo != nil,
+		"schema.mode":      len(mode.ExcludePatterns())+len(mode.Engines) != 0,
+		"schema.repo":      c.Schema.Repo.Storage != nil,
+		"schema.variables": len(c.schemaVariables) != 0,
+		"schema_apply.log": c.SchemaApply.Log.Set,
 	} {
 		if declared {
 			settings[name] = true
@@ -1057,8 +1067,12 @@ type SchemaFormatConfig struct {
 
 // DiffConfig holds Atlas diff policy blocks.
 type DiffConfig struct {
+	// MergeTree holds the cluster and index policy of a labeled MergeTree target.
+	MergeTree       MergeTreeDiffConfig
 	Skip            DiffSkipConfig
 	ConcurrentIndex DiffConcurrentIndexConfig
+	Postgres        PostgresDiff
+	Guards          GuardDiff
 	// OnlineAlter asks a generated migration to tell the server to apply it
 	// without blocking writes: the MySQL-family ALGORITHM and LOCK clauses, or
 	// a PostgreSQL constraint added NOT VALID and validated separately.
@@ -1101,6 +1115,8 @@ type DialectDiffConfig struct {
 type DialectDiffValues struct {
 	Skip            DiffSkipConfig
 	ConcurrentIndex DiffConcurrentIndexConfig
+	Postgres        PostgresDiff
+	Guards          GuardDiff
 }
 
 // DiffSkipConfig holds the diff.skip policy: the destructive change kinds a
@@ -1210,11 +1226,13 @@ func (c DiffConfig) ForDialect(dialect string) DiffConfig {
 	if !found {
 		return result
 	}
-	values := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex}.
+	values := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex, Postgres: c.Postgres, Guards: c.Guards}.
 		mergedWith(labeled.TopLevel).
 		mergedWith(labeled.Env)
 	result.Skip = values.Skip
 	result.ConcurrentIndex = values.ConcurrentIndex
+	result.Postgres = values.Postgres
+	result.Guards = values.Guards
 	return result
 }
 
@@ -1377,6 +1395,7 @@ var modeObjectTypes = []string{
 	"filegroup", "partition_function", "partition_scheme", "workload_entity",
 	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
 	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
+	"database_object",
 }
 
 // engineModeExclusion returns the exclude selector a false attribute of a
@@ -1417,6 +1436,18 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // (stokaro/ptah#1620).
 func Merge(base, override Config) Config {
 	result := base
+	result.mergeTests(base, override)
+	if override.dataPolicy.Mode != "" {
+		result.dataPolicy = override.dataPolicy
+	}
+	result.dataPolicy.Include = slices.Clone(result.dataPolicy.Include)
+	result.applyRules = slices.Concat(base.applyRules, override.applyRules)
+	if override.Transaction != nil {
+		result.Transaction = override.Transaction
+	}
+	if result.Transaction != nil {
+		result.Transaction = &TransactionSQL{AfterBegin: slices.Clone(result.Transaction.AfterBegin), BeforeCommit: slices.Clone(result.Transaction.BeforeCommit)}
+	}
 	result.schemaVariables = maps.Clone(base.schemaVariables)
 	if len(override.schemaVariables) > 0 {
 		if result.schemaVariables == nil {
@@ -2170,8 +2201,14 @@ func mergeDiff(base, override DiffConfig, written configPresence) DiffConfig {
 	result := base
 	result.Skip = mergeSkip(base.Skip, override.Skip)
 	result.ConcurrentIndex = mergeConcurrentIndex(base.ConcurrentIndex, override.ConcurrentIndex)
+	result.Postgres = base.Postgres.mergedWith(override.Postgres)
+	result.Guards = base.Guards.mergedWith(override.Guards)
 	result.OnlineAlter = mergeBool(result.OnlineAlter, override.OnlineAlter)
 	result.Dialects = mergeDialectDiffs(base.Dialects, override)
+	result.MergeTree.MaterializeIndex = mergeBool(base.MergeTree.MaterializeIndex, override.MergeTree.MaterializeIndex)
+	if override.MergeTree.Cluster != "" {
+		result.MergeTree.Cluster = override.MergeTree.Cluster
+	}
 	if len(override.AllowRecreate) > 0 {
 		result.AllowRecreate = maps.Clone(base.AllowRecreate)
 		if result.AllowRecreate == nil {
@@ -2220,7 +2257,7 @@ func mergeDialectDiffs(base map[string]DialectDiffConfig, override DiffConfig) m
 	result := make(map[string]DialectDiffConfig, len(base)+len(override.Dialects))
 	for dialect, labeled := range base {
 		result[dialect] = DialectDiffConfig{
-			TopLevel: labeled.TopLevel,
+			TopLevel: labeled.TopLevel.withoutEnvStatements(override),
 			Env:      labeled.Env,
 			Blocks:   slices.Clone(labeled.Blocks),
 		}
@@ -2240,6 +2277,8 @@ func (v DialectDiffValues) mergedWith(override DialectDiffValues) DialectDiffVal
 	return DialectDiffValues{
 		Skip:            mergeSkip(v.Skip, override.Skip),
 		ConcurrentIndex: mergeConcurrentIndex(v.ConcurrentIndex, override.ConcurrentIndex),
+		Postgres:        v.Postgres.mergedWith(override.Postgres),
+		Guards:          v.Guards.mergedWith(override.Guards),
 	}
 }
 
@@ -2258,8 +2297,10 @@ func (c DiffConfig) replacedBy(written configPresence) DiffConfig {
 		return c
 	}
 	result := c
-	unlabeled := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex}.replacedBy(written)
+	unlabeled := DialectDiffValues{Skip: c.Skip, ConcurrentIndex: c.ConcurrentIndex, Postgres: c.Postgres, Guards: c.Guards}.replacedBy(written)
 	result.Skip, result.ConcurrentIndex = unlabeled.Skip, unlabeled.ConcurrentIndex
+	result.Postgres = unlabeled.Postgres
+	result.Guards = unlabeled.Guards
 	if len(c.Dialects) > 0 {
 		result.Dialects = make(map[string]DialectDiffConfig, len(c.Dialects))
 		for dialect, labeled := range c.Dialects {

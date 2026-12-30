@@ -106,6 +106,30 @@ func assertSkippingIndex(c *qt.C, conn *dbschema.DatabaseConnection, name string
 // in place. Both directions execute the native generated plan, and independent
 // reads verify that the index carries the settings each direction asked for
 // while the table's rows survive.
+func TestDeclaredProjectionRoundTripLive(t *testing.T) {
+	c := qt.New(t)
+	conn, name := skippingIndexFixture(c)
+	current := readIndexedTable(c, conn, name)
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: name, Schema: current.Tables[0].Schema, StructName: "Event", Projections: []schemaext.TableProjection{{Name: "totals", Definition: "(SELECT id, sum(value) GROUP BY id)"}}}},
+		Fields: []schemamodel.Field{{Name: "id", StructName: "Event", Type: "UInt64", Primary: true}, {Name: "value", StructName: "Event", Type: "UInt64"}},
+	}
+	runtime := must.Must(builtin.New())
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, conn.Info(), nil, runtime)
+	c.Assert(err, qt.IsNil)
+	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, "clickhouse")
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.HasLen, 2)
+	c.Assert(statements[0], qt.Contains, "ADD PROJECTION")
+	c.Assert(statements[1], qt.Contains, "MATERIALIZE PROJECTION")
+	applyStatements(c, conn, statements)
+	described := readIndexedTable(c, conn, name)
+	c.Assert(described.Tables[0].Projections, qt.HasLen, 1)
+	settled, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, described, conn.Info(), nil, runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(settled.HasChanges(), qt.IsFalse)
+}
+
 func TestSkippingIndexSettingsPlanReplacesAndRestoresLive(t *testing.T) {
 	c := qt.New(t)
 	conn, name := skippingIndexFixture(c)

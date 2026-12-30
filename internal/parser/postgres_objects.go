@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlgrants"
+	"ptah.run/internal/pgroleaccess"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/viewcolumns"
 )
@@ -273,6 +274,34 @@ func (p *Parser) applyRoleOption(role *ast.CreateRoleNode, keyword string) error
 	switch keyword {
 	case "WITH":
 		return nil
+	case "BYPASSRLS", "NOBYPASSRLS":
+		role.BypassRLS = keyword == "BYPASSRLS"
+		role.BypassRLSStated = true
+		return nil
+	case "CONNECTION":
+		p.skipWhitespace()
+		if err := p.expect(lexer.TokenIdentifier, "LIMIT"); err != nil {
+			return fmt.Errorf("expected LIMIT after CONNECTION: %w", err)
+		}
+		p.skipWhitespace()
+		limit, err := p.parseSignedInteger()
+		if err != nil {
+			return fmt.Errorf("expected integer after CONNECTION LIMIT: %w", err)
+		}
+		role.ConnectionLimit = &limit
+		return pgroleaccess.CheckLimit(limit)
+	case "VALID":
+		p.skipWhitespace()
+		if err := p.expect(lexer.TokenIdentifier, "UNTIL"); err != nil {
+			return fmt.Errorf("expected UNTIL after VALID: %w", err)
+		}
+		p.skipWhitespace()
+		stamp, err := p.stringConstant("the password expiration")
+		if err != nil {
+			return err
+		}
+		role.ValidUntil, err = pgroleaccess.Expiration(stamp)
+		return err
 	case "ENCRYPTED", "UNENCRYPTED":
 		p.skipWhitespace()
 		if err := p.expect(lexer.TokenIdentifier, "PASSWORD"); err != nil {
@@ -352,7 +381,7 @@ func (p *Parser) parseGrantStatement() (ast.Node, error) {
 		return nil, err
 	}
 	p.skipWhitespace()
-	if p.targetHas(capability.RoleMembership) && p.grantsRoleMembership() {
+	if p.targetHas(capability.RoleMembership) && !p.target.grammar.Forms.AlterRoleMember && p.grantsRoleMembership() {
 		return p.parseGrantRoleMembership()
 	}
 	privileges, columns, err := p.parseObjectPrivileges("GRANT")

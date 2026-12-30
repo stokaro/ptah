@@ -278,6 +278,12 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 	}
 
 	// Compare login capability
+	if desired.DatabaseUser != database.DatabaseUser {
+		roleDiff.Changes["database_user"] = fmt.Sprintf("%t -> %t", database.DatabaseUser, desired.DatabaseUser)
+	}
+	if desired.LoginName != database.LoginName {
+		roleDiff.Changes["login_name"] = fmt.Sprintf("%q -> %q", database.LoginName, desired.LoginName)
+	}
 	if desired.Login != database.Login {
 		roleDiff.Changes["login"] = fmt.Sprintf("%t -> %t", database.Login, desired.Login)
 	}
@@ -309,7 +315,7 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 		roleDiff.Changes["inherit"] = fmt.Sprintf("%t -> %t", database.Inherit, desired.Inherit)
 	}
 
-	// Compare replication capability
+	compareRoleAccess(desired, database, roleDiff.Changes)
 	if desired.Replication != database.Replication {
 		roleDiff.Changes["replication"] = fmt.Sprintf("%t -> %t", database.Replication, desired.Replication)
 	}
@@ -322,6 +328,32 @@ func RoleDefinitions(desired schemamodel.Role, database catalog.Role) difftypes.
 	}
 
 	return roleDiff
+}
+
+// A declaration can manage one PostgreSQL access option and leave the
+// remaining server values alone.
+func compareRoleAccess(desired schemamodel.Role, database catalog.Role, changes map[string]string) {
+	if (desired.BypassRLS || desired.BypassRLSStated) && desired.BypassRLS != database.BypassRLS {
+		changes["bypass_rls"] = fmt.Sprintf("%t -> %t", database.BypassRLS, desired.BypassRLS)
+	}
+	if desired.ConnectionLimit != nil {
+		before := int64(-1)
+		if database.ConnectionLimit != nil {
+			before = *database.ConnectionLimit
+		}
+		if before != *desired.ConnectionLimit {
+			changes["conn_limit"] = fmt.Sprintf("%d -> %d", before, *desired.ConnectionLimit)
+		}
+	}
+	if desired.ValidUntil != "" {
+		before := database.ValidUntil
+		if before == "" {
+			before = "infinity"
+		}
+		if desired.ValidUntil != before {
+			changes["valid_until"] = before + " -> " + desired.ValidUntil
+		}
+	}
 }
 
 // roleSpelling is globalName for a change that carries its operand. A role is

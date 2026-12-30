@@ -139,6 +139,12 @@ func ociSchemaSourceVerbs() []ociSourceVerb {
 			},
 		},
 		{
+			verb: "schema lint",
+			args: func(reference string) []string {
+				return []string{"schema", "lint", "--schema-file", reference, "--dialect", "sqlite", "--plain-http"}
+			},
+		},
+		{
 			verb: "schema lineage",
 			args: func(reference string) []string {
 				return []string{"schema", "lineage", "--schema-file", reference, "--dialect", "sqlite", "--plain-http"}
@@ -472,6 +478,7 @@ func localOnlyMigrationDirVerbs() []localOnlyMigrationDirVerb {
 	return []localOnlyMigrationDirVerb{
 		{verb: "migrations hash", why: "it rewrites the integrity file in the directory; an artifact is immutable"},
 		{verb: "migrations create", why: "it writes new migration files into the directory"},
+		{verb: "migrations plan", why: "replay locks the local directory and recovers unfinished publications before taking a snapshot"},
 		{verb: "migrations generate", why: "it writes generated migration files into the directory"},
 		{verb: "migrations edit", why: "it rewrites a migration and re-hashes the directory in place"},
 		{verb: "migrations rebase", why: "it re-timestamps a migration and re-hashes the directory in place"},

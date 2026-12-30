@@ -66,6 +66,7 @@ const (
 )
 
 type schemaApplyOptions struct {
+	checks         projectconfig.Config
 	runtime        engine.SchemaRuntime
 	dbURL          string
 	rootDirs       []string
@@ -552,12 +553,19 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
+	parent := cmd.Context()
+	cmd.SetContext(projectCfg.WithSchemaData(parent))
+	defer cmd.SetContext(parent)
+	opts.checks = projectCfg
 	opts.keepLog = projectCfg.SchemaApply.LogEnabled() && !opts.dryRun
-	schemaSourceEnv, err := dbcli.SchemaSourceProjectEnv(cmd, projectCfg)
+	loadOptions, err := dbcli.SchemaSourceOptions(cmd, projectCfg, dbcli.SchemaInputs{
+		RootDirs: opts.rootDirs, SchemaFiles: opts.schemaFiles,
+		Owners: opts.runtime, PlainHTTP: opts.plainHTTP,
+	})
 	if err != nil {
 		return "", err
 	}
-	opts.rowRoots = schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
+	opts.rowRoots = loadOptions.ProjectEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
 	opts.dbURL = dbcli.EffectiveString(
 		cmd,
 		applyDBURLFlag,
@@ -644,21 +652,6 @@ func applySchema(
 	}
 
 	var desired *schemamodel.Database
-	loadOptions := schemaload.Options{
-		RootDirs:        opts.rootDirs,
-		Owners:          opts.runtime,
-		SchemaFiles:     opts.schemaFiles,
-		ProjectEnv:      schemaSourceEnv,
-		EnvSelectorFlag: dbcli.SchemaSourceEnvSelectorFlag(cmd),
-		PlainHTTP:       opts.plainHTTP,
-	}
-	if len(opts.rootDirs) > 0 || len(opts.schemaFiles) > 0 {
-		declaredVars, varsErr := dbcli.DeclaredVars(cmd)
-		if varsErr != nil {
-			return "", varsErr
-		}
-		loadOptions.Vars = declaredVars
-	}
 	// What an artifact needs of its reader is decided before the target is
 	// opened. A layer this build does not know refuses the whole artifact, and
 	// a refusal after connecting has already opened the database with whatever
@@ -790,6 +783,9 @@ func runSchemaApplyOnLockedSession(
 	}
 
 	if plan.HasNativeUnits() || plan.HasInputReferences() {
+		if err := opts.checks.SchemaCheck(nil); err != nil {
+			return "", err
+		}
 		return applyNativeSchemaPlan(ctx, cmd, opts, conn, plan, run)
 	}
 
@@ -818,6 +814,9 @@ func runSchemaApplyOnLockedSession(
 		// An edited statement may do something other than what was planned, so
 		// the edited units carry no effects.
 		units = atlasschema.SQLApplyUnitReports(statements)
+	}
+	if err := opts.checks.SchemaCheck(statements); err != nil {
+		return "", err
 	}
 	printSchemaApplyPlan(run.human, sqlText)
 	run.evidence.Units = units
@@ -1003,7 +1002,13 @@ func runSchemaApplyPlanFileOnLockedSession(
 		return atlasschema.ApplyOutcomeNoChanges, nil
 	}
 	if plan.HasNative() || plan.HasInputReferences() {
+		if err := opts.checks.SchemaCheck(nil); err != nil {
+			return "", err
+		}
 		return runSchemaApplyNativePlanFile(ctx, cmd, opts, conn, plan, txMode, run)
+	}
+	if err := opts.checks.SchemaCheck(plan.StatementSQL()); err != nil {
+		return "", err
 	}
 	if err := plan.PreflightTransaction(txMode, conn); err != nil {
 		return "", err

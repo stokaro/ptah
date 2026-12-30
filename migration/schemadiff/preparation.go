@@ -11,11 +11,11 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
-	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/internal/tablemembers"
 )
 
 type comparisonTables struct {
@@ -53,13 +53,15 @@ func prepareComparisonTables(ctx context.Context, desired *schemamodel.Database,
 		CharsetDefaultCollations: current.CharsetDefaultCollations, CharsetAliases: current.CharsetAliases,
 		DatabaseCollation: current.CurrentCollate,
 	}
+	observationFor := tablemembers.Observed(current, target, semantics)
+	members := tablemembers.New(desired, semantics)
 	for _, table := range desired.Tables {
 		subject := tableidentity.Subject(table.Schema, table.Name, target, semantics)
 		captured := schemapreparation.Table{
-			Subject: subject, Desired: schemacapture.DeclareTable(desired, table, semantics),
+			Subject: subject, Desired: members.Declare(table),
 		}
 		if found, exists := observed[subject.Key()]; exists {
-			captured.Current = difftypes.TableObservationFor(current, found, target, semantics)
+			captured.Current = difftypes.TableObservationFor(observationFor(found), found, target, semantics)
 			captured.CurrentKnowledge.State = schemaext.Complete
 		} else if current.NotDescribed.DescribesSchema(table.Schema) {
 			captured.CurrentKnowledge.State = schemaext.Absent

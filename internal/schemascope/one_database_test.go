@@ -203,9 +203,10 @@ func TestRefuseOutsideDatabase_HappyPath(t *testing.T) {
 }
 
 // TestRefuseOutsideDatabase_ClickHouse refuses what a read of the URL's database
-// cannot find, and names the remedy an engine with no wider scope has.
+// cannot find, and names the wider scope.
 func TestRefuseOutsideDatabase_ClickHouse(t *testing.T) {
-	const remedy = "name that database in the URL, or leave the database out of the name"
+	const remedy = "name no database in the URL to reach the whole server, or leave the database out of the name"
+	const grantRemedy = `name no database in the URL and select "app" and "other" with --schemas .*`
 	rows := []struct {
 		name    string
 		desired schemamodel.Database
@@ -217,8 +218,8 @@ func TestRefuseOutsideDatabase_ClickHouse(t *testing.T) {
 			wantErr: `the document declares database "other", but the target URL is limited to database "app"; ` + remedy,
 		},
 		{name: "materialized view", desired: schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "other.mv"}}}, wantErr: `materialized view "other.mv" is in database "other", but the target URL is limited to database "app"; ` + remedy},
-		{name: "grant on", desired: schemamodel.Database{Grants: []schemamodel.Grant{{OnTable: "other.t"}}}, wantErr: `grant on "other.t" is in database "other", but the target URL is limited to database "app"; ` + remedy},
-		{name: "revoke on", desired: schemamodel.Database{RevokedGrants: []schemamodel.Grant{{OnSchema: "other"}}}, wantErr: `revoke on "other.\*" is in database "other", but the target URL is limited to database "app"; ` + remedy},
+		{name: "grant on", desired: schemamodel.Database{Grants: []schemamodel.Grant{{OnTable: "other.t"}}}, wantErr: `grant on "other.t" is in database "other", but the target URL is limited to database "app"; ` + grantRemedy},
+		{name: "revoke on", desired: schemamodel.Database{RevokedGrants: []schemamodel.Grant{{OnSchema: "other"}}}, wantErr: `revoke on "other.\*" is in database "other", but the target URL is limited to database "app"; ` + grantRemedy},
 		{
 			name:    "a table",
 			desired: schemamodel.Database{Tables: []schemamodel.Table{{Name: "u", Schema: "other"}}},

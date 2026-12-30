@@ -197,10 +197,8 @@ func TestClickHouseRehearsalBesideTablesOfOtherEnginesE2E(t *testing.T) {
 	}
 }
 
-// A table on another engine that the schema does not declare stays, and the run
-// names it. A table the server states no engine for, and a dictionary, are not
-// read: an export names each, and a declaration of one is refused with the reason
-// instead of planned as a CREATE TABLE the server rejects.
+// An undeclared table on another engine stays. Inspection exports the local
+// dictionary and reports the table function. Neither name is free for a table.
 func TestClickHouseUndeclaredTablesOfOtherEnginesE2E(t *testing.T) {
 	const declared = "CREATE TABLE l (id UInt64, s String) ENGINE = MergeTree ORDER BY id;\n"
 	for _, line := range storedViewLines {
@@ -227,12 +225,15 @@ func TestClickHouseUndeclaredTablesOfOtherEnginesE2E(t *testing.T) {
 			c.Assert(kept.ExitCode, qt.Equals, 0, historyComment(kept))
 			c.Assert(kept.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 			c.Assert(kept.Stderr, qt.Contains, "sink: the schema does not declare it, and Ptah drops no table of the engine Null for that reason")
+			c.Assert(exported.ExitCode, qt.Equals, 0, historyComment(exported))
 			c.Assert(exported.Stdout, qt.Contains, "CREATE TABLE `sink`")
-			c.Assert(exported.Stderr, qt.Contains, "note: 2 tables this read does not describe:")
+			c.Assert(exported.Stdout, qt.Contains, "CREATE DICTIONARY ")
+			c.Assert(exported.Stdout, qt.Contains, "`words`")
+			c.Assert(exported.Stderr, qt.Contains, "note: 1 table this read does not describe:")
 			c.Assert(function.ExitCode, qt.Equals, 2, historyComment(function))
 			c.Assert(function.Stderr, qt.Contains, "called: the server states no engine for it, as for a table created AS a table function")
 			c.Assert(dictionary.ExitCode, qt.Equals, 2, historyComment(dictionary))
-			c.Assert(dictionary.Stderr, qt.Contains, "words: it is a dictionary, which Ptah does not model")
+			c.Assert(dictionary.Stderr, qt.Contains, "a dictionary has that name")
 			c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase() AND name NOT LIKE 'ptah%'"}),
 				qt.DeepEquals, [][]string{{"called", "l", "sink", "words"}})
 		})

@@ -149,6 +149,13 @@ env:
 | `diff.skip` | Destructive change kinds the planner omits from generated migrations (`drop_table`, `drop_column`, `drop_index`, `drop_enum`, `drop_schema`) |
 | `diff.concurrent_index` | Emit `CREATE INDEX CONCURRENTLY` for newly added indexes (PostgreSQL, capability-gated) |
 | `diff.concurrent_index_drop` | Emit `DROP INDEX CONCURRENTLY` for standalone index removals (PostgreSQL, capability-gated) |
+| `diff.add_table.if_not_exists` | Guard a `CREATE TABLE` statement |
+| `diff.add_column.if_not_exists` | Guard an `ADD COLUMN` operation |
+| `diff.add_index.if_not_exists` | Guard an index addition |
+| `diff.drop_table.if_exists` | Guard a `DROP TABLE` statement |
+| `diff.drop_table.cascade` | Let a table drop remove dependent objects |
+| `diff.materialized.with_no_data` | Create a materialized view without filling it. Run `REFRESH MATERIALIZED VIEW` before reading it |
+| `diff.materialized_lock_safe` | Build PostgreSQL materialized views and their indexes before the atomic swap |
 | `diff.online_alter` | Ask the server to apply the plan without blocking writes (MySQL/MariaDB `ALGORITHM`/`LOCK`, PostgreSQL `NOT VALID`; capability-gated) |
 
 `migrate.generate.shadow_db` is also accepted as the older spelling for `dev`.

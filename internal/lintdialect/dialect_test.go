@@ -38,12 +38,7 @@ func platformCanonicalDialects(c *qt.C) []string {
 
 // canonicalDialects returns the engines lint analyzes.
 //
-// Not every engine platform knows: the two lists agree only while there is no
-// dialect lint has no rules for. The filter is lintdialect.Valid itself rather
-// than a list copied into this file, so the anti-drift property of the shared
-// declaration holds: what is asserted is the partition, and
-// TestCanonical_RefusesEveryEngineLintCannotAnalyzeYet names which side each
-// engine is on (stokaro/ptah#1875).
+// Filter by the descriptor so this suite also checks the advertised set.
 func canonicalDialects(c *qt.C) []string {
 	return slices.DeleteFunc(platformCanonicalDialects(c), func(canonical string) bool {
 		return !lintdialect.Valid(canonical)
@@ -82,7 +77,7 @@ func TestAcceptedSpellings_DeclarationControls(t *testing.T) {
 	}
 	// Positive control: canonical names are accepted spellings too.
 	for _, canonical := range []string{
-		platform.Postgres, platform.MySQL, platform.MariaDB, platform.ClickHouse,
+		platform.Postgres, platform.MySQL, platform.MariaDB, platform.ClickHouse, platform.Oracle,
 		platform.SQLite, platform.SQLServer, platform.CockroachDB, platform.YugabyteDB,
 	} {
 		c.Assert(spellings, qt.Contains, canonical)
@@ -92,48 +87,16 @@ func TestAcceptedSpellings_DeclarationControls(t *testing.T) {
 		c.Assert(platform.NormalizeDialect(spelling), qt.Not(qt.Equals), "", qt.Commentf("collected %q, which is not an accepted spelling", spelling))
 	}
 	// The engine count is what the exhaustive sweeps below depend on.
-	c.Assert(canonicalDialects(c), qt.HasLen, 8)
+	c.Assert(canonicalDialects(c), qt.HasLen, 9)
 	c.Assert(platformCanonicalDialects(c), qt.HasLen, 9)
 }
 
-// TestCanonical_RefusesEveryEngineLintCannotAnalyzeYet is the other side of the
-// partition, and the reason the two counts above differ.
-//
-// A dialect Ptah knows is not automatically a dialect lint can analyze:
-// migration/lint selects Rule.Dialects by exact string comparison and
-// internal/dialectlexer picks a scanner mode the same way, and neither
-// validates the name. An engine neither of them has an arm for would therefore
-// lint clean -- exit 0, no findings, nothing scanned in its own grammar --
-// which reads exactly like a migration with no problems.
-//
-// Naming the engines here rather than deriving them is deliberate: adding one
-// to platform.NormalizeDialect must fail this test until somebody decides
-// which side it belongs on (stokaro/ptah#1875).
-func TestCanonical_RefusesEveryEngineLintCannotAnalyzeYet(t *testing.T) {
+// Every alias of a supported engine must select the same lint rules.
+func TestCanonical_CoversEveryBuiltInEngine(t *testing.T) {
 	c := qt.New(t)
-
-	unanalyzed := []string{platform.Oracle}
-
-	for _, canonical := range unanalyzed {
-		c.Assert(platformCanonicalDialects(c), qt.Contains, canonical,
-			qt.Commentf("%q is not a dialect platform knows, so refusing it here proves nothing", canonical))
-		c.Assert(lintdialect.Valid(canonical), qt.IsFalse)
-		resolved, ok := lintdialect.Canonical(canonical)
-		c.Assert(ok, qt.IsFalse)
-		c.Assert(resolved, qt.Equals, "")
-	}
-
-	// The partition is exact: every engine platform knows is on exactly one
-	// side, so an engine added to neither list fails here.
-	c.Assert(len(canonicalDialects(c))+len(unanalyzed), qt.Equals, len(platformCanonicalDialects(c)))
+	c.Assert(canonicalDialects(c), qt.DeepEquals, platformCanonicalDialects(c))
 }
 
-// TestValid_HappyPath_AcceptsEveryAcceptedSpelling is the exhaustive alias
-// coverage: one subtest per spelling platform.NormalizeDialect knows.
-//
-// A package accepting only the nine canonical names refuses every one of the
-// fifteen aliases below as an "unsupported lint dialect" while `ptah sql lint`,
-// `--dev-url` inference and the renderer all take it.
 func TestValid_HappyPath_AcceptsEveryAcceptedSpelling(t *testing.T) {
 	c := qt.New(t)
 
@@ -187,7 +150,7 @@ func TestCanonical_HappyPath_EmptyDialectResolvesToItself(t *testing.T) {
 }
 
 func TestValid_FailurePath(t *testing.T) {
-	for _, dialect := range []string{"oracle", "db2", "postgres!", "post gres", " ", "sqlserver2022", "grpc"} {
+	for _, dialect := range []string{"oracl", "db2", "postgres!", "post gres", " ", "sqlserver2022", "grpc"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(lintdialect.Valid(dialect), qt.IsFalse)
@@ -267,7 +230,7 @@ func TestCompatible(t *testing.T) {
 		{
 			name:     "an empty policy asserts nothing even about an unresolvable database",
 			policy:   "",
-			database: "oracle",
+			database: "db2",
 			want:     true,
 		},
 		{
@@ -308,14 +271,14 @@ func TestCompatible(t *testing.T) {
 		},
 		{
 			name:     "an unsupported policy dialect is never compatible",
-			policy:   "oracle",
+			policy:   "db2",
 			database: platform.Postgres,
 			want:     false,
 		},
 		{
 			name:     "a nonempty policy is not compatible with an unresolvable database",
 			policy:   platform.Postgres,
-			database: "oracle",
+			database: "db2",
 			want:     false,
 		},
 	}

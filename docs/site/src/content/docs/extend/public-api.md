@@ -79,7 +79,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dialect/clickhouse/chprepare` | ClickHouse key membership, retained settings, and CREATE defaults. |
 | `dialect/clickhouse/chprobe` | Server-normalized row policy filters. |
 | `dialect/clickhouse/chresolve` | Storage-setting resolution with retained intent and property origins. |
-| `dialect/clickhouse/chschema` | Desired and observed storage settings and row policies with versioned model codecs. |
+| `dialect/clickhouse/chschema` | Table and index settings, column codecs and TTLs, view storage, refresh schedules, view security, row policies, disk resources and workloads with versioned model codecs. |
 | `dialect/clickhouse/chsource` | Table and index property encoding and decoding that preserves setting intent. |
 | `dialect/clickhouse/chreport` | Captured storage-setting counts and export omission labels. |
 | `core/schemaproperties` | Selected table and index property decoding and export without engine-specific field access. |
@@ -181,6 +181,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `feature/pgtype/typereverse` | Reversal of PostgreSQL user-type changes. |
 | `feature/synonym` | Synonym model, codecs and every stage's service for SQL Server and Oracle. |
 | `migration/datadiff` | Row-level diffing between declared managed data and live table rows. |
+| `migration/declarative` | Select managed objects and execute a rendered schema plan. |
 | `migration/dbtest` | Declarative migration/schema test cases, runners, and reports. |
 | `migration/diffpolicy` | Declarative policy for which destructive changes a planner may emit. |
 | `migration/generator` | Migration file generation. |

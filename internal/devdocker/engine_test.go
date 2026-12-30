@@ -114,8 +114,6 @@ func TestParseRefusesAnEngineNotWrittenAsTheBinaryWritesIt(t *testing.T) {
 		{rawURL: "docker://Postgres/16-alpine/dev", wantErr: `unsupported docker image "Postgres"`},
 		{rawURL: "docker://MYSQL/8.4.11/dev", wantErr: `unsupported docker image "MYSQL"`},
 		{rawURL: "docker://POSTGIS/16-3.4/dev", wantErr: `unsupported docker image "POSTGIS"`},
-		{rawURL: "docker://clickhouse/24.8/dev", wantErr: `unsupported docker image "clickhouse"`},
-		{rawURL: "docker://sqlserver/2022-latest/dev", wantErr: `unsupported docker image "sqlserver"`},
 	}
 	for _, test := range tests {
 		t.Run(test.rawURL, func(t *testing.T) {
@@ -142,6 +140,8 @@ func TestParseAndDialectFromURLAgreeOnEveryEngine(t *testing.T) {
 		"docker://maria/11.8/dev",
 		"docker://mariadb/11.8/dev",
 		"docker://sqlite/dev",
+		"docker://crdb/v25.1.1/dev",
+		"docker://ysql/latest/dev",
 		"docker://clickhouse/24.8/dev",
 		"docker://sqlserver/2022-latest/dev",
 		"docker://POSTGRES/16/dev",

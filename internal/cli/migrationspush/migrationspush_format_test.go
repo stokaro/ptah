@@ -12,6 +12,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/errorkind"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ociregistrytest"
 	"ptah.run/internal/pathguard"
@@ -188,7 +189,7 @@ func TestMigrationsPush_RefusesAMachineFormatForALayoutBeforePushing(t *testing.
 	got := runPtah(c, pushArgs("oci-layout://"+layout+":v1", writeMigrations(c, "widgets"), "--format", "json")...)
 
 	c.Assert(got.code, qt.Equals, 2)
-	c.Assert(got.stdout, qt.Equals, "")
+	assertPushFailure(c, got)
 	c.Assert(got.stderr, qt.Contains, "an oci-layout:// destination has none")
 	_, err := os.Stat(layout)
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
@@ -204,7 +205,7 @@ func TestMigrationsPush_PartialPushPrintsNoReference(t *testing.T) {
 	got := runPtah(c, pushArgs(registry.Reference("release"), writeMigrations(c, "widgets"), "--format", "json")...)
 
 	c.Assert(got.code, qt.Equals, 2)
-	c.Assert(got.stdout, qt.Equals, "")
+	assertPushFailure(c, got)
 	c.Assert(got.stderr, qt.Contains, `was published and tags [] were applied before tag "release" failed`)
 }
 
@@ -221,4 +222,14 @@ func TestMigrationsPush_DigestDestinationPrintsNoReference(t *testing.T) {
 	c.Assert(got.stdout, qt.Equals, "")
 	c.Assert(got.stderr, qt.Contains, "cannot push to a digest reference")
 	c.Assert(registry.Requests(), qt.Equals, int64(0))
+}
+
+func assertPushFailure(c *qt.C, got ptahRun) {
+	c.Helper()
+	var report errorkind.Failure
+	c.Assert(json.Unmarshal([]byte(got.stdout), &report), qt.IsNil)
+	c.Assert(report.Command, qt.Equals, "migrations push")
+	c.Assert(report.Error.Message, qt.Not(qt.Equals), "")
+	c.Assert(got.stderr, qt.Contains, report.Error.Message)
+	c.Assert(got.stdout, qt.Not(qt.Contains), `"pinned_reference":`)
 }

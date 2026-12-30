@@ -18,12 +18,15 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 	if r.dialect != platform.Postgres {
 		return nil
 	}
-	for _, schemaName := range r.schemasToRead() {
+	for _, schemaName := range r.catalogScopes() {
 		if err := r.readUnmodeledInSchema(ctx, database, schemaName); err != nil {
 			return err
 		}
 	}
-	return r.readUnmodeledInDatabase(ctx, database)
+	if err := r.readTableSettings(ctx, database); err != nil {
+		return err
+	}
+	return r.readDatabaseObjects(ctx, database)
 }
 
 // readUnmodeledInSchema lists objects and attributes outside the model.
@@ -80,14 +83,9 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			CROSS JOIN LATERAL (VALUES
 			    ('table inheritance', NOT c.relispartition AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid)),
 			    ('typed table', c.reloftype <> 0),
-			    ('replica identity', c.relreplident <> 'd' AND c.relkind IN ('r','p')),
 			    ('unlogged sequence', c.relkind='S' AND c.relpersistence='u')
 			) a(kind, present)
 			WHERE c.relkind IN ('r','p','S') AND a.present
-			UNION ALL
-			SELECT 'storage parameter ' || split_part(opt, '=', 1), c.relname, c.relname, c.relnamespace
-			FROM pg_catalog.pg_class c CROSS JOIN LATERAL unnest(c.reloptions) opt
-			WHERE c.relkind IN ('r','p')
 			UNION ALL
 			SELECT x.kind, c.relname || '.' || a.attname,
 			       CASE WHEN c.relkind IN ('r','p') THEN c.relname ELSE '' END, c.relnamespace
@@ -115,12 +113,6 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			WHERE m.typname<>CASE WHEN strpos(t.typname,'range')>0
 			    THEN regexp_replace(t.typname,'range','multirange') ELSE t.typname || '_multirange' END
 			UNION ALL
-			SELECT 'collation', c.collname, '', c.collnamespace
-			FROM pg_catalog.pg_collation c
-			UNION ALL
-			SELECT 'foreign table', c.relname, '', c.relnamespace
-			FROM pg_catalog.pg_class c WHERE c.relkind = 'f'
-			UNION ALL
 			SELECT '` + noInheritClause + `', c.relname || '.' || k.conname, c.relname, c.relnamespace
 			FROM pg_catalog.pg_constraint k
 			JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
@@ -133,16 +125,17 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 		JOIN pg_catalog.pg_namespace n ON n.oid = objects.namespace
 		WHERE n.nspname = $1
 		ORDER BY kind, name`
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+	rows, err := r.catalogQuery(ctx, query, schemaName)
 	if err != nil {
 		return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		object := catalog.UnmodeledObject{Schema: r.outputSchema(schemaName), Reason: "Ptah does not compare this object kind"}
+		object := catalog.UnmodeledObject{Reason: "Ptah does not compare this object kind"}
 		if err := rows.Scan(&object.Kind, &object.Name, &object.Table); err != nil {
 			return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
 		}
+		object.Schema = r.outputSchema(rows.schema)
 		switch object.Kind {
 		case "function COST", "function ROWS":
 			object.Reason = "replacing this function resets this setting to the PostgreSQL default"
@@ -153,28 +146,6 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read unmodeled PostgreSQL objects in schema %q: %w", schemaName, err)
-	}
-	return nil
-}
-
-func (r *Reader) readUnmodeledInDatabase(ctx context.Context, database *catalog.Database) error {
-	const query = `
-		SELECT 'event trigger' AS kind, evtname AS name FROM pg_catalog.pg_event_trigger
-		ORDER BY kind, name`
-	rows, err := r.db.QueryContext(ctx, query)
-	if err != nil {
-		return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		object := catalog.UnmodeledObject{Reason: "Ptah does not compare this object kind"}
-		if err := rows.Scan(&object.Kind, &object.Name); err != nil {
-			return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
-		}
-		database.UnmodeledObjects = append(database.UnmodeledObjects, object)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read unmodeled PostgreSQL database objects: %w", err)
 	}
 	return nil
 }

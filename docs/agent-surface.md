@@ -135,7 +135,7 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `migrations lint` | none | **rewrites** | `--dev-url` | lints migration files; the dev database it names is cleaned and replayed into |
 | `migrations log` | reads | none | `--db-url` | reads the target's record of past migration operations and prints it, changing nothing |
 | `migrations ls` | none | none | — | lists the migration files in a directory, reading nothing but the directory |
-| `migrations plan` | reads | none | `--db-url` | reads the target and prints the migration SQL the difference implies, writing nothing |
+| `migrations plan` | reads | **rewrites** | `--db-url`, `--dev-url` | reads the target or replays migrations on a disposable dev database and resets it after planning |
 | `migrations pull` | none | none | — | downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
 | `migrations push` | none | none | — | uploads a migration directory from disk to an OCI registry |
 | `migrations rebase` | reads | none | `--db-url` | re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied |
@@ -178,7 +178,8 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `schema fmt` | none | none | — | rewrites HCL schema files in the repository into canonical form; no database is opened |
 | `schema inspect` | reads | **rewrites** | `--db-url`, `--dev-url` | reads a schema source and prints it; the dev database it names "is reset destructively" |
 | `schema lineage` | reads | none | `--db-url` | traces which columns each view and routine reads and writes; `--db-url` reads the target |
-| `schema plan` | reads | **rewrites** | `--db-url`, `--dev-url` | saves a fingerprinted apply plan; the dev database is where the plan is rehearsed |
+| `schema lint` | none | none | — | checks the desired schema against naming and custom rules without opening a database |
+| `schema plan` | reads | **rewrites** | `--db-url`, `--dev-url` | reads the live target or builds a starting schema on the dev database and saves a fingerprinted plan |
 | `schema pull` | none | none | — | downloads a desired-schema document from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
 | `schema push` | none | none | — | uploads a desired-schema document from disk to an OCI registry |
 | `schema render` | none | none | — | renders the desired schema as SQL with no connection at all; the dialect comes from a flag |
@@ -238,7 +239,6 @@ permission.
 | `migrations import` | converts another tool's migration directory into Ptah's format on disk |
 | `migrations log` | reads the target's record of past migration operations and prints it, changing nothing |
 | `migrations ls` | lists the migration files in a directory, reading nothing but the directory |
-| `migrations plan` | reads the target and prints the migration SQL the difference implies, writing nothing |
 | `migrations pull` | downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
 | `migrations push` | uploads a migration directory from disk to an OCI registry |
 | `migrations rebase` | re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied |
@@ -270,6 +270,7 @@ permission.
 | `schema export` | converts one desired-schema source format into another on disk; no database is opened |
 | `schema fmt` | rewrites HCL schema files in the repository into canonical form; no database is opened |
 | `schema lineage` | traces which columns each view and routine reads and writes; `--db-url` reads the target |
+| `schema lint` | checks the desired schema against naming and custom rules without opening a database |
 | `schema pull` | downloads a desired-schema document from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
 | `schema push` | uploads a desired-schema document from disk to an OCI registry |
 | `schema render` | renders the desired schema as SQL with no connection at all; the dialect comes from a flag |

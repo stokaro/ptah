@@ -294,7 +294,7 @@ The command exits non-zero if any case fails.`,
 // The two must stay separate: --report json and --report html are consumed by
 // machines, and a note interleaved with them makes a passing run unparseable
 // while still exiting 0.
-func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) error {
+func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (runErr error) {
 	runtime, err := engineruntime.Resolve(ctx)
 	if err != nil {
 		return err
@@ -314,7 +314,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	// the address is actually known, is what makes `self.dev_url` resolve to
 	// the database the cases run against -- a container provisioned here has an
 	// address the flag never held.
-	cases, err := opts.dir.Load(dbtest.AtlasTestKindSchema,
+	cases, err := opts.dir.Load(ctx, dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(opts.dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
@@ -350,14 +350,15 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) e
 	}
 	defer releaseDev()
 	if opts.resetDevDatabase && strings.TrimSpace(dbURL) != "" {
-		reset, err := testdb.Claim(ctx, dbURL)
+		guarded, reset, err := testdb.Claim(ctx, dbURL)
 		if err != nil {
 			return err
 		}
-		defer reset(diag)
+		defer reset(&runErr)
+		ctx = guarded
 	}
 
-	cases, err = opts.dir.Load(dbtest.AtlasTestKindSchema,
+	cases, err = opts.dir.Load(ctx, dbtest.AtlasTestKindSchema,
 		dbtest.WithAtlasTestDevURL(dbURL), dbtest.WithAtlasTestVars(opts.vars))
 	if err != nil {
 		return fmt.Errorf("failed to load test cases: %w", err)
@@ -449,6 +450,14 @@ func resolveTestDesiredSchema(ctx context.Context, diag io.Writer, opts testOpti
 			return nil, fmt.Errorf("--%s %s is not a database URL", testSourceDBURLFlag, dburldisplay.Format(source))
 		}
 		return resolveTestDesiredDatabase(ctx, diag, opts, set, source, selection)
+	}
+	env, _ := ctx.Value(testProjectEnvKey{}).(atlassource.ProjectEnv)
+	if env.Loaded && strings.HasPrefix(strings.ToLower(opts.rootDir), "env://") {
+		set, err := atlassource.ClassifySet("--url", []string{opts.rootDir}, env, nil)
+		if err != nil {
+			return nil, err
+		}
+		return resolveProjectTestSchema(ctx, opts, set, selection)
 	}
 	set, err := atlassource.ClassifySet("--"+testRootDirFlag, []string{opts.rootDir}, atlassource.ProjectEnv{}, nil)
 	if err == nil && set.Kind == atlassource.KindDatabase {
@@ -831,4 +840,29 @@ func loadTestSchemaFiles(ctx context.Context, opts testOptions, files []string, 
 		Dialect: dialect, DatabaseURL: opts.dbURL,
 		SQLTypeNames: opts.sqlTypeNames,
 	})
+}
+
+type testProjectEnvKey struct{}
+
+// WithTestProjectEnv carries an already authorized schema source across the
+// command adapter. The test runner resolves it after it selects the dev dialect.
+func WithTestProjectEnv(ctx context.Context, env atlassource.ProjectEnv) context.Context {
+	return context.WithValue(ctx, testProjectEnvKey{}, env)
+}
+
+func resolveProjectTestSchema(ctx context.Context, opts testOptions, set atlassource.Set, selection []string) (*schemamodel.Database, error) {
+	dialect, err := ensureTestDevDialect(ctx, set, opts.dbURL, opts.sourceFlag())
+	if err != nil {
+		return nil, err
+	}
+	if dialect == "" {
+		dialect = platform.SQLite
+	}
+	state, err := set.Resolve(ctx, atlassource.ResolveOptions{
+		Runtime: opts.runtime, DatabaseURL: opts.dbURL, Dialect: dialect, Vars: opts.vars, SQLTypeNames: opts.sqlTypeNames, IgnoreUnknownHCLNames: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return scopeTestAuthoredSchema(ctx, opts, state.Schema, selection)
 }

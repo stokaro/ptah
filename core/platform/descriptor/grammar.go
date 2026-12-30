@@ -747,6 +747,10 @@ type StatementGrammar struct {
 // beside the DDL it reads on every engine. The zero value states none, and each is then
 // refused.
 type StatementForms struct {
+	// AliasAndTableTypes admits CREATE TYPE FROM and AS TABLE.
+	AliasAndTableTypes bool `json:"alias_and_table_types,omitempty"`
+	// Dictionaries allows CREATE DICTIONARY with a keyed lookup source.
+	Dictionaries bool `json:"dictionaries,omitempty"`
 	// Drops states how DROP reads each kind of object it takes beyond a table
 	// and an index, which every engine's grammar has. A [DropKindTable] entry
 	// states whether DROP TABLE takes a list and the clauses it adds. A kind
@@ -814,6 +818,10 @@ type StatementForms struct {
 	// does and its grantees after TO, and a SQL schema file declares a denied
 	// privilege with it. Without it DENY is refused.
 	Deny bool `json:"deny,omitempty"`
+	// AlterRoleMember selects ALTER ROLE ... ADD MEMBER instead of GRANT role TO member.
+	AlterRoleMember bool `json:"alter_role_member,omitempty"`
+	// DatabaseUsers accepts CREATE USER for an existing login or WITHOUT LOGIN.
+	DatabaseUsers bool `json:"database_users,omitempty"`
 	// ManagedOwners states the kinds of OwnerTo whose owner a desired schema
 	// declares and Ptah reconciles: the engine changes the owner with that
 	// statement, a read reports it, and an object the engine creates belongs
@@ -951,6 +959,9 @@ func OwnerKinds() []string {
 // RoutineGrammar states how the engine reads a routine, a trigger and an
 // anonymous code block.
 type RoutineGrammar struct {
+	// Lambda denotes a server-scoped SQL function defined by an untyped
+	// lambda. Its signature lives in the body and needs no return clause.
+	Lambda bool `json:"lambda,omitempty"`
 	// Body is how CREATE FUNCTION and CREATE PROCEDURE write a routine:
 	// [RoutineQuotedBody], [RoutineCompoundStatement], [RoutineTransactSQL] or
 	// [RoutinePLSQL].

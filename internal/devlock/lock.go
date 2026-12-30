@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/devreference"
 	"ptah.run/internal/privatelock"
 )
 
@@ -33,8 +34,11 @@ var errLocked = errors.New("dev database realm is locked")
 
 // Lock is an exclusive lock for one disposable database realm.
 type Lock struct {
-	advisory *dblock.Lock
-	file     *os.File
+	restorePrepared func() error
+	advisory        *dblock.Lock
+	accountScope    func(context.Context) context.Context
+	releaseAccount  func(context.Context) error
+	file            *os.File
 	// dialect and realm name the dev database the lock serializes, for the
 	// error of a run that lost it.
 	dialect, realm string
@@ -175,6 +179,19 @@ func Acquire(
 	conn *dbschema.DatabaseConnection,
 	timeout time.Duration,
 ) (*Lock, error) {
+	lock, err := acquireRealm(ctx, conn, timeout)
+	if err != nil {
+		return nil, err
+	}
+	if devreference.IsReference(conn.Info().URL) {
+		if err := lock.prepare(ctx, conn); err != nil {
+			return nil, errors.Join(err, lock.Release())
+		}
+	}
+	return lock, nil
+}
+
+func acquireRealm(ctx context.Context, conn *dbschema.DatabaseConnection, timeout time.Duration) (*Lock, error) {
 	if conn == nil {
 		return nil, errors.New("dev database locking requires a database connection")
 	}
@@ -188,6 +205,16 @@ func Acquire(
 	identity, err := realmIdentity(ctx, conn, dialect, realm)
 	if err != nil {
 		return nil, err
+	}
+	if account, ok := conn.SchemaWriter().(accountLocker); ok {
+		if err := devclean.EnsureClean(ctx, conn); err != nil {
+			return nil, err
+		}
+		scope, release, err := account.AcquireDevAccount(ctx, identity)
+		if err != nil {
+			return nil, err
+		}
+		return finishAcquire(ctx, &Lock{accountScope: scope, releaseAccount: release, dialect: dialect, realm: identity})
 	}
 	lockName := realmLockName(dialect, identity)
 	// An executable provider's session takes the lock through the provider's
@@ -245,6 +272,9 @@ func (l *Lock) Guard(ctx context.Context) (guarded context.Context, settle func(
 	if l != nil {
 		advisory = l.advisory
 	}
+	if l != nil && l.accountScope != nil {
+		ctx = l.accountScope(ctx)
+	}
 	guarded, stop := advisory.Guard(ctx)
 	state := &guardState{lock: advisory}
 	guarded = context.WithValue(guarded, guardStateKey{}, state)
@@ -300,6 +330,17 @@ func (l *Lock) leftInPlace() string {
 func (l *Lock) Release() error {
 	if l == nil {
 		return nil
+	}
+	if l.restorePrepared != nil {
+		return errors.Join(l.restorePrepared(), l.releaseRealm())
+	}
+	return l.releaseRealm()
+}
+func (l *Lock) releaseRealm() error {
+	if l.releaseAccount != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultReleaseTimeout)
+		defer cancel()
+		return l.releaseAccount(ctx)
 	}
 	var advisoryErr error
 	if l.advisory != nil {
@@ -567,4 +608,26 @@ func waitForRetry(ctx context.Context, startedAt time.Time, timeout time.Duratio
 	case <-timer.C:
 		return nil
 	}
+}
+
+// An account has no independent database for its advisory lock. The
+// writer supplies an ownership check for each reset and for release.
+type accountLocker interface {
+	AcquireDevAccount(ctx context.Context, identity string) (scope func(context.Context) context.Context, release func(context.Context) error, err error)
+}
+
+// ClaimAccount locks a dedicated account even on a path that normally
+// creates an independent database, such as a shadow verification.
+func ClaimAccount(ctx context.Context, conn *dbschema.DatabaseConnection) (context.Context, func() error, error) {
+	if conn == nil {
+		return nil, nil, errors.New("claim dev account: missing database connection")
+	}
+	if _, ok := conn.SchemaWriter().(accountLocker); !ok {
+		return ctx, nil, nil
+	}
+	lock, err := Acquire(ctx, conn, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	return lock.accountScope(ctx), lock.Release, nil
 }

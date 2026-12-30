@@ -255,6 +255,7 @@ type DiffOptions struct {
 // applied, which is the one the statements were generated from. Returning the
 // comparison from before it would describe a change the statements do not make.
 func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.SchemaDiff, *difftypes.SchemaDiff, error) {
+	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
 	}
@@ -1037,9 +1038,13 @@ func diffResolvedStates(
 		diff:     diff,
 		desired:  to,
 		planOptions: planext.Options{
-			Capabilities:            capabilities,
-			ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
-			OnlineAlter:             opts.Policy.OnlineAlter,
+			Capabilities:         capabilities,
+			ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
+			OnlineAlter:          opts.Policy.OnlineAlter,
+			NotNullLockSafe:      opts.Policy.NotNullLockSafe,
+			MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+			Clauses:              opts.Policy.Clauses,
+
 			ConcurrentIndexDropRefs: drops,
 			ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 				opts.Policy, diff, to, fromSide.database, dialect, capabilities,
@@ -1814,7 +1819,7 @@ func materializedState(
 	var state atlassource.State
 	err = withMaterializedDevSchema(ctx, service, devConn, declared.Schema, opts.ReportIgnored,
 		func(materialized *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-			read, err := set.DevState(ctx, materialized, opts)
+			read, err := set.DevState(ctx, materialized, opts, baseline)
 			if err != nil {
 				return err
 			}

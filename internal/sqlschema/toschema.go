@@ -30,7 +30,10 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/mssqlindex"
+	"ptah.run/internal/mssqlmode"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
@@ -289,7 +292,9 @@ func ToTable(table *ast.CreateTableNode, sourcePlatform string) schemamodel.Tabl
 		// back: `db read` emits the clause, and a schema file holding that
 		// output has to describe the same table it came from
 		// (stokaro/ptah#2236).
-		Facets: table.Facets,
+		Facets:      table.Facets,
+		Mode:        normalizedTableMode(sourcePlatform, table.Mode),
+		Projections: table.Projections,
 		// Carried for the same reason: `db read` emits CREATE UNLOGGED TABLE,
 		// and a schema file holding that output has to describe the table it
 		// came from rather than a logged one.
@@ -702,6 +707,28 @@ func settleCreatedTypeNames(database, base *schemamodel.Database, sourcePlatform
 	}
 }
 
+func appendRawDeclaration(database *schemamodel.Database, node *ast.RawSQLNode, sourcePlatform string) error {
+	if mssqlmode.Enabled(sourcePlatform) && strings.HasPrefix(strings.ToUpper(strings.TrimSpace(node.SQL)), "CREATE") && strings.Contains(strings.ToUpper(node.SQL), "FULLTEXT") {
+		catalog, index, err := mssqlindex.Parse(node.SQL)
+		if err != nil {
+			return err
+		}
+		if catalog != nil {
+			database.FullTextCatalogs = append(database.FullTextCatalogs, *catalog)
+		} else {
+			database.FullTextIndexes = append(database.FullTextIndexes, *index)
+		}
+	}
+	if chdictionary.Enabled(sourcePlatform) && strings.HasPrefix(node.SQL, "CREATE DICTIONARY ") {
+		dictionary, err := chdictionary.Parse(node.SQL)
+		if err != nil {
+			return err
+		}
+		database.Dictionaries = append(database.Dictionaries, dictionary)
+	}
+	return nil
+}
+
 // appendStatement folds one parsed statement into the database being built.
 //
 // Every AST node kind the SQL frontend can produce for a schema object needs a
@@ -729,6 +756,10 @@ func appendStatement(
 	case *ast.IndexNode:
 		return appendIndex(database, document, node, sourcePlatform)
 	case *ast.CreateTypeNode:
+		if node.Defined != nil {
+			database.DefinedTypes = append(database.DefinedTypes, normalizedTableType(sourcePlatform, *node.Defined))
+			return nil
+		}
 		return appendCreateType(database, document.base, node, sourcePlatform)
 	case *ast.CreateFunctionNode:
 		appendFunction(database, document, node, sourcePlatform)
@@ -746,12 +777,7 @@ func appendStatement(
 	case *ast.DoBlockNode:
 		return appendRoleBootstrap(database, document, node, sourcePlatform)
 	case *ast.RawSQLNode:
-		// Raw statements do not declare modeled schema objects. Procedural
-		// blocks are handled separately so unknown effects cannot disappear.
-		//
-		// Written out rather than left to fall through, so that the default
-		// below means "nobody decided" and not "somebody decided not to".
-		return nil
+		return appendRawDeclaration(database, node, sourcePlatform)
 	default:
 		return fmt.Errorf(
 			"%w: %s", ErrUnmodeledStatement, describeUnmodeledStatement(stmt))
@@ -1095,7 +1121,7 @@ func declaredOrder(
 	columns := 0
 	order := make([]namedElement, 0, len(node.Elements))
 	for position, element := range node.Elements {
-		if len(element.Objects) > 0 || element.OwnedConstraint != nil {
+		if len(element.Objects) > 0 || element.OwnedConstraint != nil || element.Projection != nil {
 			continue
 		}
 		if element.Column != nil {
@@ -1135,7 +1161,7 @@ func ordersEverything(node *ast.CreateTableNode) bool {
 	indexes, constraints := 0, 0
 	for _, element := range node.Elements {
 		switch {
-		case element.Column != nil, len(element.Objects) > 0, element.OwnedConstraint != nil:
+		case element.Column != nil, len(element.Objects) > 0, element.OwnedConstraint != nil, element.Projection != nil:
 		case element.Index != nil:
 			indexes++
 		default:

@@ -64,8 +64,9 @@ type Scope struct {
 
 // Expression is a compiled rule expression, safe to evaluate concurrently.
 type Expression struct {
-	source string
-	expr   hclsyntax.Expression
+	objectKind string
+	source     string
+	expr       hclsyntax.Expression
 }
 
 // Source returns the expression as it was written, for diagnostics.
@@ -94,6 +95,9 @@ func Compile(ruleCode, source string) (*Expression, error) {
 	// Unknown values preserve field and result types without giving a rule a
 	// fictitious statement. A word index may be valid only on some inputs.
 	ctx := evalContext(Scope{})
+	if compiled.objectKind != "" {
+		ctx.Variables[compiled.objectKind] = Object{Kind: compiled.objectKind}.value()
+	}
 	for name, value := range ctx.Variables {
 		ctx.Variables[name] = cty.UnknownVal(value.Type())
 	}
@@ -131,10 +135,24 @@ func Compile(ruleCode, source string) (*Expression, error) {
 func (e *Expression) checkNames(ruleCode string) error {
 	for _, traversal := range e.expr.Variables() {
 		root := traversal.RootName()
+		if objectRoot(root) {
+			if e.objectKind != "" && e.objectKind != root {
+				return fmt.Errorf("lint rule %s: use one object kind per match", ruleCode)
+			}
+			e.objectKind = root
+			continue
+		}
 		if _, ok := scopeRoots[root]; !ok {
 			return fmt.Errorf(
 				"lint rule %s: unknown name %q in match expression; available: %s",
 				ruleCode, root, strings.Join(scopeRootNames(), ", "))
+		}
+	}
+	if e.objectKind != "" {
+		for _, t := range e.expr.Variables() {
+			if t.RootName() == "statement" {
+				return fmt.Errorf("lint rule %s: a statement and a schema object need separate rules", ruleCode)
+			}
 		}
 	}
 	return nil

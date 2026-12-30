@@ -69,6 +69,10 @@ current schema IR:
   and MariaDB primary keys support `type = HASH`. A temporal key may write
   `type = GIST`, the index it is always built on; `type = GIST` without
   `without_overlaps` is refused
+- ClickHouse tables accept `sort` and `partition` blocks with `columns` or
+  `on`, a `ttl` expression, a `settings` object and named `projection`
+  blocks. A table without a projection declaration leaves the set unmanaged.
+  Write `projections = []` to remove every projection.
 - `index` blocks with `columns`, `on { column = ..., prefix = ... }`,
   `on { expr = "..." }`, `desc`, `unique`, `type`, `where`, and `comment`;
   an `on` block also accepts `nulls_first` or `nulls_last` (not both) for a key
@@ -76,7 +80,7 @@ current schema IR:
   `NULLS LAST` for ascending and `NULLS FIRST` for descending;
   PostgreSQL indexes also support `include`, BRIN `page_per_range`, and
   `nulls_distinct`, a ClickHouse data-skipping index takes its `type` and
-  `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
+  `granularity` directly or in a nested `platform "clickhouse"` block, and the Ptah `ops`
   parity extension preserves the Go annotation operator class. An `on` block
   has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
   or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE
@@ -94,7 +98,16 @@ current schema IR:
   PostgreSQL also `without_overlaps` and `period`
 - Ptah `exclude` blocks within a table for PostgreSQL exclusion constraints,
   with `name`, `using`, `elements` and optional `condition`, `deferrable`,
-  `initially`, `comment` and `requires`
+  `initially`, `comment` and `requires`. You can also label the block,
+  set `type = GIST` and add an `on` block per column with `column` and
+  `op`, such as `column = column.during` and `op = "&&"`.
+- PostgreSQL `partition "june"` blocks with a `schema`, `of = table.invoices`
+  and a `range` block. Write the lower and upper bounds as string lists
+  such as `from = ["2025-06-01"]` and `to = ["2025-07-01"]`. HCL inspection
+  writes the child as a table and warns that it leaves out the parent and
+  bound. Use SQL to export the partition relationship.
+- PostgreSQL functions accept unnamed arguments such as `arg { type = integer }`.
+  A `materialized` block can contain the same `index` blocks as a table.
 - `unique` blocks with `columns`; PostgreSQL unique constraints also support
   `include`, `nulls_distinct` and `without_overlaps` (a temporal key,
   PostgreSQL 18), which may write `type = GIST` as `primary_key` does
@@ -106,7 +119,7 @@ current schema IR:
   (a temporal foreign key, PostgreSQL 18). The Atlas PostgreSQL spelling
   `deferrable = INITIALLY_DEFERRED` or `INITIALLY_IMMEDIATE` sets both
   properties. Inspection writes a boolean `deferrable` and a separate
-  `initially` string. `without_overlaps` and `period` are`without_overlaps` and `period` are the spellings the public Atlas
+  `initially` string. `without_overlaps` and `period` are the spellings the public Atlas
   HCL reference gives. A target whose capability set lacks
   `deferrable_constraints` refuses a deferrable constraint by name rather than
   rendering it without the clause, and one that lacks `temporal_keys` refuses
@@ -230,7 +243,7 @@ current schema IR:
   the role `app` or a role named `role.app`
 - PostgreSQL `sequence` blocks with `type`, `start`, `increment`, `min_value`,
   `max_value`, `cache`, `cycle`, `owned_by`, `if_not_exists`, and `comment`.
-  `owned_by` takes the column reference `table.rooms.column.id` or the string
+  `owner` and `owned_by` are equivalent. Use one of them with the column reference `table.rooms.column.id` or the string
   `"rooms.id"`, and both name the same column
 - PostgreSQL `domain` blocks with `type`, `collate`, `null`, `default`, `check`,
   `check_name`, `check` sub-blocks with an `expr`, and `comment`
@@ -527,7 +540,9 @@ constraint on SQL Server. Ptah fits derived check names to the target's
 identifier limit and reserves room for a number when names collide.
 
 Use a literal account name or a `role` reference in `to`, `from`, and
-`member_of`. A `user` traversal cannot identify a managed role.
+`member_of`. On PostgreSQL, `user "app" {}` declares a role with login
+enabled by default. It takes the same attributes and memberships as
+`role`. Use `user.app` to refer to that declaration in the same file.
 
 When Go annotations omit the constraint name, HCL export leaves a `check`
 block unlabeled and uses `foreign_key ""` for an unnamed foreign key.
@@ -748,8 +763,17 @@ attributes are rejected instead of being silently dropped.
 
 For SQL Server, `seed` names the identity start. Do not set both `seed`
 and `start`. A view with `schema_bound = true` uses `SCHEMABINDING`.
+For SQL Server indexes use `type = COLUMNSTORE`, `XML` or `SPATIAL`.
+Omit `columns` for a clustered columnstore. A table `fulltext` block
+uses `columns`, `primary_key = true` or `unique_key = index.name`, and
+optionally `catalog = fulltext_catalog.name`.
+`type_alias` declares a scalar type with `schema`, `type` and `null`.
+`type_table` declares a table type with `column` blocks and an optional
+`primary_key`. A SQL Server table can set `memory_optimized = true`
+or `graph = NODE` or `EDGE`. For temporal tables, use `generated_always`
+on the period columns and `period` and `system_versioned` on the table.
 Both command trees refuse settings they cannot preserve, including
-`memory_optimized` and `fill_factor` on SQL Server, and `bitmap`,
+`fill_factor` on SQL Server and `bitmap`,
 `reversed` and `validated` on Oracle indexes or keys.
 
 ## Oracle Identity Columns
@@ -1010,5 +1034,49 @@ the schema file `--schema-file` names, so both evaluators read the same
 resolution rather than each carrying its own. Every native command that
 registers `--var` and reads a schema file honors it, among them `ptah schema
 render`, `ptah schema inspect`, `ptah schema diff`, `ptah schema plan`,
-`ptah viz` and `ptah migrations generate`. The native commands also read
+`ptah viz`, `ptah schema push` and `ptah migrations generate`. To read the
+selected project's source with `schema compare`, `schema render` or either
+migration command, pass `--env NAME --schema-file env://src`.
+The native commands also read
 `PTAH_VAR` when you omit `--var`.
+
+## PostgreSQL Database Objects
+
+For an event trigger, `execute` names a function returning `event_trigger`.
+A foreign table and a user mapping refer to the same server. Configure
+private options outside the schema. A collation can name an ICU locale.
+A cast can use `INOUT`, `BINARY` or a function that takes the source type.
+
+```hcl
+event_trigger "audit" {
+  on      = ddl_command_start
+  tags    = ["CREATE TABLE"]
+  execute = function.audit_ddl
+}
+server "files" {
+  fdw = extension.file_fdw
+}
+user_mapping "public" {
+  server = server.files
+}
+foreign_table "events" {
+  server  = server.files
+  options = { filename = "/dev/null" }
+  column "message" {
+    type = text
+  }
+}
+collation "ci" {
+  provider      = icu
+  locale        = "und-u-ks-level2"
+  deterministic = false
+}
+cast "color" {
+  target = text
+  method = INOUT
+}
+```
+
+Declare the extension, trigger function and source type in the same schema
+or supply them on the target. For the SQL declarations and dev database
+limits, see the [PostgreSQL guide](site/src/content/docs/databases/postgresql.md).

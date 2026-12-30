@@ -41,12 +41,14 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chdictionary"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/planner/columnchange"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/sqlident"
 )
 
 // Planner implements the migration planner interface for ClickHouse.
@@ -97,6 +99,41 @@ func (p *Planner) capabilities() capability.Capabilities {
 	return p.caps
 }
 
+func (p *Planner) initialDatabases(diff *difftypes.SchemaDiff) ([]ast.Node, error) {
+	if diff == nil {
+		return nil, ptaherr.ErrInvalidSchemaDiff
+	}
+	if len(diff.SchemasModified) > 0 {
+		return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+	}
+	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseSerialSequenceChanges(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseDenies(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseConstraintDisables(platform.ClickHouse, p.capabilities(), diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseRoleMemberships(platform.ClickHouse, p.capabilities(), diff); err != nil {
+		return nil, err
+	}
+	if err := schemaprecondition.RefuseSharedRowSecurity(platform.ClickHouse, diff); err != nil {
+		return nil, err
+	}
+	var result []ast.Node
+	for _, database := range diff.SchemasAdded {
+		if database.Charset != "" || database.Collate != "" {
+			return nil, schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff)
+		}
+		result = append(result, schemaprecondition.Node(database.Name, diff.SchemasAdded, diff.EffectiveIdentifierSemantics(platform.ClickHouse)))
+	}
+	return result, nil
+}
+
 // GenerateMigrationAST produces the AST node sequence that, when rendered
 // against the ClickHouse renderer, brings the database from its current
 // state (described by diff) to the target schema (described by generated).
@@ -104,17 +141,16 @@ func (p *Planner) capabilities() capability.Capabilities {
 // The output is ordered to satisfy ClickHouse's constraint that tables must
 // be created before any subsequent ALTER references them:
 //
-//  1. Diagnostics for the extensions and sequences ClickHouse cannot host.
+//  1. Diagnostics for the sequences ClickHouse cannot host.
 //  2. CREATE TABLE for every newly-added table, with its CHECK constraints,
 //     after DROP for a view or materialized view that gives its name to one.
 //  3. ALTER TABLE for every per-table column add/modify/drop, after the CHECK
 //     drops and before the CHECK additions, with the SELECTs that scan each
 //     table for the held rows an added CHECK refuses; see [checkChanges].
 //  4. DROP TABLE for a removed table that gives its name to a view or
-//     materialized view; CREATE ROLE; CREATE, CREATE OR REPLACE, or DROP for
-//     plain views; REVOKE and GRANT; plus diagnostics for functions,
-//     materialized views, RLS and triggers that Ptah's ClickHouse model
-//     cannot express.
+//     materialized view. Create roles, create or drop plain and materialized
+//     views, and replace plain views. Revoke and grant privileges. Report
+//     functions, RLS policies and triggers the model cannot express.
 //  5. ADD INDEX for new data-skipping indexes.
 //  6. DROP INDEX for removed indexes.
 //  7. DROP TABLE for removed tables.
@@ -138,28 +174,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
-	if err := schemaprecondition.RefuseServerSchemas(platform.ClickHouse, diff); err != nil {
+	result, err := p.initialDatabases(diff)
+	if err != nil {
 		return nil, err
 	}
-	if err := schemaprecondition.RefuseIndexChangesInPlace(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseSerialSequenceChanges(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseDenies(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseConstraintDisables(platform.ClickHouse, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseRoleMemberships(platform.ClickHouse, p.capabilities(), diff); err != nil {
-		return nil, err
-	}
-	if err := schemaprecondition.RefuseSharedRowSecurity(platform.ClickHouse, diff); err != nil {
-		return nil, err
-	}
-	var result []ast.Node
 
 	// The identity check alone. Nothing is resolved: an addition carries its
 	// own declaration (stokaro/ptah#2315).
@@ -170,7 +188,6 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	); err != nil {
 		return nil, err
 	}
-	var err error
 
 	if len(diff.EnumsAdded)+len(diff.EnumsRemoved)+len(diff.EnumsModified) > 0 {
 		result = append(result, ast.NewComment("CLICKHOUSE: enum changes are ignored; declare ClickHouse Enum8/Enum16 columns inline via platform.clickhouse.type"))
@@ -182,9 +199,14 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	handovers := p.planNameHandovers(diff)
 	result = reportUnsupportedObjectsBeforeTables(result, diff)
+	result = reportFunctions(result, diff, lambdaFunctions)
 	result = append(result, handovers.beforeTables...)
 	result = p.addNewTables(result, diff)
-	before := result
+	projectionDrops, projectionAdds, err := planProjections(diff, rebuilds)
+	if err != nil {
+		return nil, err
+	}
+	before := slices.Concat(result, projectionDrops)
 	checks := p.planCheckChanges(ctx, diff, rebuilds)
 	altered, err := p.modifyExistingTables(nil, diff, rebuilds)
 	if err != nil {
@@ -206,7 +228,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	indexes = p.removeIndexes(indexes, diff, rebuilds)
 	last := p.removeTables(nil, diff, handovers)
 
-	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: after, indexes: indexes, last: last})
+	nodes, err := p.scheduleStorage(ctx, runtime, diff, storagePhases{before: before, drops: replacementDrops, columns: columns, rebuilds: rebuilds, after: slices.Concat(projectionAdds, after), indexes: indexes, last: last})
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +238,19 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		// names.
 		guards.Settle(nodes, guards.Options{HarmlessOwner: func(ast.Node) bool { return true }})
 	}
-	return nodes, nil
+	for _, routine := range diff.FunctionsRemoved {
+		if strings.Contains(routine.Body, "->") {
+			nodes = append(nodes, ast.NewRawSQL("DROP FUNCTION IF EXISTS "+sqlident.Quote(platform.ClickHouse, routine.Name)))
+		}
+	}
+	nodes, err = chdictionary.Arrange(nodes, diff.Dictionaries)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range diff.SchemasRemoved {
+		nodes = append(nodes, ast.NewRawSQL("DROP DATABASE "+sqlident.Quote(platform.ClickHouse, name)))
+	}
+	return materializeIndexes(ctx, diff, nodes), nil
 }
 
 // addNewTables emits CREATE TABLE for every declared table the diff creates.

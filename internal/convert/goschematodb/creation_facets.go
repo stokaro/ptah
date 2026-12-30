@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaprojection"
 	"ptah.run/internal/constraintowner"
+	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 )
 
@@ -22,18 +23,20 @@ type creationFacetSlot struct {
 func creationFacetSlots(db *schemamodel.Database, semantics identifier.Semantics) ([]creationFacetSlot, error) {
 	builder := objectidentity.NewBuilder(semantics)
 	slots := make([]creationFacetSlot, 0, len(db.Tables)+len(db.Indexes))
+	members := tablemembers.New(db, semantics)
+	tableName := constraintowner.TableNames(db.Tables)
 	for i := range db.Tables {
 		table := &db.Tables[i]
 		subject := builder.TableParts(table.Schema, table.Name)
 		slots = append(slots, creationFacetSlot{subject, &table.Facets},
-			creationFacetSlot{objectidentity.PrimaryKeyOf(subject), schemacapture.DatabasePrimaryKeyFacets(db, table)})
+			creationFacetSlot{objectidentity.PrimaryKeyOf(subject), members.PrimaryKeyFacets(table)})
 	}
 	for i := range db.Constraints {
 		constraint := &db.Constraints[i]
 		if strings.EqualFold(strings.TrimSpace(constraint.Type), "PRIMARY KEY") {
 			continue
 		}
-		owner, valid := tableref.Parse(constraintowner.TableName(*constraint, db.Tables))
+		owner, valid := tableref.Parse(tableName(*constraint))
 		if !valid {
 			continue
 		}

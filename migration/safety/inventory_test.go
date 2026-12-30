@@ -156,8 +156,8 @@ func TestInventory_NilDiff(t *testing.T) {
 // inventoryKinds are the category stems the inventory reports. Each counts a
 // kind of object the comparison pairs one by one.
 var inventoryKinds = []string{
-	"columns", "constraints", "denies", "enum_values", "enums", "functions", "grants", "indexes",
-	"materialized_views", "rls_enabled_tables", "rls_policies", "role_memberships", "roles",
+	"columns", "constraints", "defined_types", "denies", "dictionaries", "enum_values", "enums", "fulltext_catalogs", "fulltext_indexes", "functions", "grants", "indexes",
+	"materialized_views", "projections", "rls_enabled_tables", "rls_policies", "role_memberships", "roles",
 	"schemas", "sequences", "tables", "triggers", "views",
 }
 
@@ -308,6 +308,10 @@ func everyListDiff(c *qt.C) *difftypes.SchemaDiff {
 	c.Helper()
 	diff := &difftypes.SchemaDiff{}
 	fillLists(reflect.ValueOf(diff).Elem())
+	diff.FullText = &difftypes.FullTextChanges{}
+	fillLists(reflect.ValueOf(diff.FullText).Elem())
+	diff.DefinedTypes[0].After.Name = "code"
+	diff.Dictionaries[0].After.Name = "countries"
 	table := difftypes.TableDiff{}
 	fillLists(reflect.ValueOf(&table).Elem())
 	table.ColumnsModified[0].Changes = map[string]string{"type": "vector(3) -> vector(4)"}

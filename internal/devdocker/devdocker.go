@@ -197,6 +197,7 @@ type engine = dockerengine.Engine
 // no package declares it.
 var engines = indexEngines(slices.Concat(
 	pgdocker.Engines(),
+	additionalEngines(),
 	mysqldocker.Engines(),
 ))
 
@@ -221,7 +222,7 @@ func BlockAttributes(typ string) ([]string, bool) {
 	if !ok || found.BlockAttributes == nil {
 		return nil, false
 	}
-	return slices.Clone(found.BlockAttributes), true
+	return append(slices.Clone(found.BlockAttributes), "command", "init", "volumes"), true
 }
 
 // routingParams are the connection parameters that decide WHICH server, and as
@@ -259,7 +260,10 @@ var routingParams = []string{
 // matching is the floor.
 func refuseRoutingParams(operator url.Values, engineRouting []string) error {
 	for _, name := range slices.Concat(routingParams, engineRouting) {
-		if _, present := operator[name]; present {
+		for key := range operator {
+			if !strings.EqualFold(key, name) {
+				continue
+			}
 			return fmt.Errorf(
 				"docker --dev-url parameter %q would point the connection away from the"+
 					" container this URL provisions; remove it, or pass a directly"+

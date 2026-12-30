@@ -22,6 +22,17 @@ package difftypes
 // The zero value is a comparison that paired nothing, which is also what a
 // diff assembled by hand carries.
 type MatchedCounts struct {
+	// DefinedTypes counts SQL Server aliases and table types held on both sides.
+	DefinedTypes int
+	// Dictionaries counts ClickHouse dictionaries held on both sides.
+	Dictionaries int
+	// FullTextCatalogs counts the SQL Server full-text catalogs both sides hold.
+	FullTextCatalogs int
+	// FullTextIndexes counts unchanged full-text indexes. A rebuild counts as a removal and an addition.
+	FullTextIndexes int
+	// Projections counts unchanged projections on paired ClickHouse tables.
+	Projections int
+
 	// Schemas counts the databases a whole-server MySQL or MariaDB comparison
 	// pairs; see [SchemaDiff.SchemasAdded]. Every other comparison leaves it
 	// zero.

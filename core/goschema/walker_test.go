@@ -1656,14 +1656,20 @@ func TestParseDir_ReflectionGuard(t *testing.T) {
 	}
 	// A field no annotation fills stays empty; an annotation that starts to
 	// fill one takes it off notAnnotated.
-	c.Assert(merged.DeniedGrants, qt.HasLen, 0)
-	c.Assert(dirMerged.DeniedGrants, qt.HasLen, 0)
+	for name, reason := range notAnnotated {
+		c.Assert(fvMerged.FieldByName(name).Len(), qt.Equals, 0, qt.Commentf("%s: %s", name, reason))
+		c.Assert(fvDir.FieldByName(name).Len(), qt.Equals, 0, qt.Commentf("%s: %s", name, reason))
+	}
 }
 
 // notAnnotated names the slice fields of schemamodel.Database that no Go
 // annotation fills, each with the reason.
 var notAnnotated = map[string]string{
-	"DeniedGrants": "no annotation declares a SQL Server DENY; a SQL schema file does",
+	"DefinedTypes":     "SQL Server alias and table types are declared in SQL and HCL",
+	"FullTextCatalogs": "SQL Server full-text catalogs are declared in SQL and HCL",
+	"FullTextIndexes":  "SQL Server full-text indexes are declared in SQL and HCL",
+	"Dictionaries":     "ClickHouse dictionaries are declared in SQL and HCL",
+	"DeniedGrants":     "no annotation declares a SQL Server DENY; a SQL schema file does",
 }
 
 // annotatedSliceFields is the name of each slice field of typ that a Go

@@ -161,13 +161,14 @@ func targetIdentifierNames(
 	desired *schemamodel.Database,
 	defaultSchema, dialect string,
 ) []string {
+	fieldsFor := generatedschema.TableFields(desired)
 	names := []string{defaultSchema}
 	for _, field := range desired.Fields {
 		names = append(names, field.Name)
 	}
 	for _, table := range desired.Tables {
 		names = append(names, table.Schema, table.Name)
-		for _, field := range generatedschema.FieldsForTable(desired, table) {
+		for _, field := range fieldsFor(table) {
 			names = append(names, field.Name)
 		}
 	}
@@ -208,8 +209,9 @@ func validateTablesAndColumns(
 		return conflictError("tables", pair, rules)
 	}
 
+	fieldsFor := generatedschema.TableFields(desired)
 	for _, table := range desired.Tables {
-		if previous, current, conflict := conflictingColumn(semantics, desired, table); conflict {
+		if previous, current, conflict := conflictingColumn(semantics, fieldsFor(table)); conflict {
 			return fmt.Errorf(
 				"%w: target columns %s.%s and %s.%s may have the same catalog identity",
 				ptaherr.ErrInvalidSchemaDiff,
@@ -531,13 +533,12 @@ func conflictError(kind string, pair conflictPair, rules identifier.Semantics) e
 // actually reports (stokaro/ptah#2771).
 func conflictingColumn(
 	semantics identifier.Semantics,
-	desired *schemamodel.Database,
-	table schemamodel.Table,
+	fields []schemamodel.Field,
 ) (previous, current string, conflict bool) {
 	columns := make(map[string]string)
-	seen := make([]string, 0, len(desired.Fields))
+	seen := make([]string, 0, len(fields))
 	unresolved := ""
-	for _, field := range generatedschema.FieldsForTable(desired, table) {
+	for _, field := range fields {
 		if semantics.ColumnConflictUnresolved(field.Name) {
 			if len(seen) > 0 {
 				return seen[0], field.Name, true

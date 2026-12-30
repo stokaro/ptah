@@ -125,7 +125,7 @@ own measurement conditions.
 
 ## The entries
 
-| Entry | `ptah-compat` | Pinned community binary v1.3.0 |
+| Entry | `ptah-compat` | Pinned community binary |
 | --- | --- | --- |
 | [A trailing positional argument](#a-trailing-positional-argument) | refuses one on a verb that defines none, naming the flag the value belongs to | accepts it and discards it without a word |
 | [An empty `--schema` value](#an-empty---schema-value) | refuses a `--schema` value or an `atlas.hcl` `schemas` element that names no schema | reads the empty value as no selection, so `schema apply` plans a `DROP` for every schema the desired schema leaves out |
@@ -248,7 +248,7 @@ and discards it without a word.
 
 Measured on SQLite, one hashed migration directory shared by every row:
 
-| command, with `trailingarg` appended | pinned community binary v1.3.0 | `ptah-compat` |
+| command, with `trailingarg` appended | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate status --dir file://migrations --url sqlite://s.db` | exit `0`, status printed | exit `1`, `name the migration directory with --dir` |
 | `migrate validate --dir file://migrations` | exit `0` | exit `1`, same wording |
@@ -359,7 +359,7 @@ migration directories sharing the version `20240101000000` and differing only
 in the body — `CREATE TABLE t1 (id integer primary key)` against
 `CREATE TABLE t1 (id integer primary key, note text)`:
 
-| step | pinned community binary v1.3.0 | `ptah-compat` |
+| step | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | apply the first directory | exit `0`, table created | exit `0`, table created |
 | apply the second directory | exit `0`, `No migration files to execute` | exit `1`, `checksum mismatch` |
@@ -398,7 +398,7 @@ that binary through `migrate import`, so no checksum here was computed by Ptah.
 and holds a byte-identical copy of the later one. `diff` between the two copies
 exits `0`.
 
-| step | pinned community binary v1.3.0 | `ptah-compat` |
+| step | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | apply `dirA` | exit `0`, later migration applied | exit `0`, later migration applied |
 | apply `dirB`, default order | exit `0`, `No migration files to execute` | exit `1`, `migration file <early>.sql was added out of order` |
@@ -470,7 +470,7 @@ out-of-order file.
 Measured on SQLite, with `9_a.sql` applied, then `10_b.sql`
 added and the directory rehashed:
 
-| step | pinned community binary v1.3.0 | `ptah-compat` |
+| step | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate status` | `OK`, `Pending Files: 0` | `PENDING`, `Pending Files: 1 (out of order)`, and the refusal as `ERROR` |
 | `migrate apply` | exit `0`, `No migration files to execute` | exit `1`, `migration file 10_b.sql was added out of order` |
@@ -506,7 +506,7 @@ anything runs and names the file.
 Measured on SQLite, with `1_a.sql` and `_x.sql` in one
 directory:
 
-| step | pinned community binary v1.3.0 | `ptah-compat` |
+| step | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate apply` | exit `0`, runs both, records `""` and `1` | exit `1`, `Atlas migration file Ptah cannot run: _x.sql (version "")` |
 | `migrate status` after `2_b.sql` is added | `Current Version: 1`, `2_b.sql` out of order | the same refusal |
@@ -538,7 +538,7 @@ every file whose version is at or below the target.
 Measured on SQLite, over an empty database and a directory hashed by the
 binary:
 
-| directory | command | pinned community binary v1.3.0 | `ptah-compat` |
+| directory | command | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- | --- |
 | `1_a.sql`, `10_c.sql`, `2_b.sql`, `v1_x.sql` | `migrate set 1` | exit `0`, no output, no row | exit `0`, records `1` |
 | `1_a.sql`, `1R__rep.sql` | `migrate set 1` | exit `0`, no output, no row | exit `0`, records `1` |
@@ -598,7 +598,7 @@ inserted between the two applies; the duplicate is then deleted and the apply
 repeated. No migration file is edited at any point, so the integrity file stays
 valid throughout:
 
-| step | pinned community binary v1.3.0 | `ptah-compat` |
+| step | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | apply the first migration | exit `0` | exit `0` |
 | apply the second, duplicates present | exit `1` | exit `1` |
@@ -635,7 +635,7 @@ normal CLI behavior.
 Measured on 2026-08-12 with `migrate diff`, a local SQL desired schema, and a
 SQLite dev database:
 
-| project `migration.dir` | pinned community binary v1.3.0 | `ptah-compat` |
+| project `migration.dir` | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `file://migrations` | exit `0`, writes migration and `atlas.sum` inside the project | exit `0`, same artifacts inside the project |
 | `file://../outside` | exit `0`, writes migration and `atlas.sum` outside the project | exit `1`, `outside allowed root`, outside directory untouched |
@@ -799,7 +799,7 @@ differently because they use different SQLite drivers. On the same failing
 migration:
 
 ```text
-pinned community binary v1.3.0   no such table: missing_table
+Atlas CE v1.3.0   no such table: missing_table
 ptah-compat                      SQL logic error: no such table: missing_table (1)
 ```
 
@@ -874,7 +874,7 @@ parent-traversal path, and a plain relative name that resolves out of the
 directory through a symbolic link. The refusal names which of the three applies
 and points at `getenv()` for passing a value in from outside.
 
-Measured on the pinned v1.3.0 build: `file("/etc/passwd")` and
+Measured on Atlas CE v1.3.0: `file("/etc/passwd")` and
 `file("../../../../etc/passwd")` in an `atlas.hcl` both exit `0` with the file
 read, and the contents reach an observable place — a database URL, an error
 message on standard error.
@@ -959,7 +959,7 @@ duplicate rows made an earlier `CREATE UNIQUE INDEX CONCURRENTLY` fail, the
 duplicates then removed, and one migration carrying `-- atlas:txmode none` and
 the same `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS` statement.
 
-| | pinned community binary v1.3.0 | `ptah-compat` |
+| | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate apply --allow-dirty` | exit `0`, `-- ok`, 1 statement | exit `1`, names the index and `REINDEX` |
 | `pg_index` afterwards | `indisvalid=f`, `indisready=f` | unchanged, nothing written |
@@ -1085,7 +1085,7 @@ Each line names where the selector came from, since the command line may not
 carry it. Measured on SQLite with an `atlas.hcl` env holding
 `exclude = ["nosuch_object"]`:
 
-| invocation | pinned community binary v1.3.0 | `ptah-compat` |
+| invocation | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `schema inspect --env local` | exit `0`, empty stderr | exit `0`, `Warning: the exclude selection from atlas.hcl matched no objects: "nosuch_object".` |
 | `schema apply --env local --dry-run` | exit `0`, plan printed | exit `1`, `Error: the exclude selection from atlas.hcl matched no objects: "nosuch_object"; schema apply refuses a selection that protects nothing, …` |
@@ -1354,7 +1354,7 @@ community binary applies both files as two revisions.
 Measured on PostgreSQL 18 on 2026-09-24, with the directory hashed by that
 binary:
 
-| | pinned community binary v1.3.0 | `ptah-compat` |
+| | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate apply` | exit `0`, applies `001` and then `1` | exit `1`, names both files and both spellings |
 | revision rows afterwards | `001`, `1` | none, and no revision table |
@@ -1420,7 +1420,7 @@ reads the same history by comparing versions as text.
 Measured on PostgreSQL 18 on 2026-09-25. The revision rows were `1` and `2`, and
 the directory spelled `001_a.sql`, `002_b.sql` and a new `003_c.sql`:
 
-| | pinned community binary v1.3.0 | `ptah-compat` |
+| | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `migrate status` | exit `0`, `Migration Status: OK`, current version `2`, no pending files | exit `1`, names the rows and prints one `UPDATE` per row |
 | `migrate apply` | exit `0`, `No migration files to execute` | exit `1`, the same refusal |
@@ -1457,7 +1457,7 @@ as a comment in the changeset's SQL, and the changeset has no rollback.
 Measured on SQLite on 2026-09-26, with a diff that creates `widgets` into an
 empty directory, and the changeset each binary wrote run by Liquibase 5.0.4:
 
-| | pinned community binary v1.3.0 | `ptah-compat` |
+| | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | rollback line written | `--rollback: DROP TABLE` | `--rollback DROP TABLE IF EXISTS` |
 | Liquibase `update` | creates `widgets` | creates `widgets` |
@@ -1519,7 +1519,7 @@ Supabase's, can be the dev database.
 Measured on 2026-09-27 against PostgreSQL 18.6, with each object alone in the
 dev database and `migrate validate` and `schema apply` run against it:
 
-| Dev database | Pinned community binary v1.3.0 | `ptah-compat` without the refusal | `ptah-compat` |
+| Dev database | Atlas CE v1.3.0 | `ptah-compat` without the refusal | `ptah-compat` |
 | --- | --- | --- | --- |
 | `?search_path=public`, a view, function, sequence, enum, domain, composite type or collation | exit `0`, the object kept | exit `0`, the object dropped | exit `1`, names the object, kept |
 | no `search_path`, the same objects | exit `0`, every object dropped but the enum | exit `0`, the object dropped | exit `1`, names the object, kept |
@@ -1529,7 +1529,7 @@ dev database and `migrate validate` and `schema apply` run against it:
 
 Measured the same day on the other engines, with the same verbs:
 
-| Engine and object | Pinned community binary v1.3.0 | `ptah-compat` without the refusal | `ptah-compat` |
+| Engine and object | Atlas CE v1.3.0 | `ptah-compat` without the refusal | `ptah-compat` |
 | --- | --- | --- | --- |
 | MySQL 26.7 and MariaDB 12.3: a view, procedure, function or event; on MariaDB a sequence or a system-versioned table | exit `0`, kept | exit `0`, dropped | exit `1`, names it, kept |
 | SQLite: a view | exit `0`, dropped | exit `0`, dropped | exit `1`, names it, kept |
@@ -1538,9 +1538,10 @@ Measured the same day on the other engines, with the same verbs:
 | ClickHouse 26.9: a view, or a materialized view with its rows | `unknown driver` | exit `0`, dropped | exit `1`, names it, kept |
 | ClickHouse 26.9: a dictionary | `unknown driver` | `migrate validate` exit `0`, dropped | exit `1`, names it, kept |
 
-No verb reaches the Oracle reset, because the dev lock refuses Oracle first. Its
-reset drops a view, a sequence, a synonym and a type and keeps a function, a
-procedure and a package; the check counts the first four.
+Oracle replay requires a dedicated, empty account. Ptah refuses an account
+with an existing object, including a stored routine or a package. It
+removes routines and packages created during a trusted replay when the
+account still holds the lock for that run.
 
 The binary keeps most of those objects because it does not model them, so its
 snapshot neither sees nor restores them. Keeping them in Ptah would mean hiding
@@ -1615,7 +1616,7 @@ no user database. Native `ptah db drop-all` refuses the same way.
 Measured on 2026-09-27 against MySQL 8.4.11 and MariaDB 11.8.9, a server
 holding two user databases:
 
-| Run | Pinned community binary v1.3.0 | `ptah-compat` |
+| Run | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `--auto-approve` | exit `0`, both databases dropped | exit `1`, both listed, both kept |
 | `--auto-approve`, `PTAH_ALLOW_SERVER_CLEAN=1` | not read | exit `0`, both databases dropped |
@@ -1647,7 +1648,7 @@ on one of its objects: the read of one database reads no grant there.
 
 Measured on 2026-09-28 against MySQL 8.4.11, with the URL naming `app`:
 
-| Document | Pinned community binary v1.3.0 | `ptah-compat` |
+| Document | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `CREATE TABLE other.u (…); CREATE TABLE t (…)` | exit `1`, `Error 1049 (42000): Unknown database 'other'` | exit `1`, `table "other.u" is in database "other", …` |
 | `CREATE DATABASE other; CREATE TABLE other.u (…); CREATE TABLE t (…)` | exit `0`, `Schema is synced`: `other.u` is dropped without a word | exit `1`, `the document declares database "other", …` |
@@ -1680,7 +1681,7 @@ replayed:
 
 Measured on 2026-09-27 against MySQL 8.4.11 and MariaDB 11.8.9:
 
-| Run | Pinned community binary v1.3.0 | `ptah-compat` |
+| Run | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `--to` and `--dev-url` the same server, holding no database | exit `0`, replays the directory there and empties it | exit `1`, nothing replayed |
 | the same server holding a database | exit `1`, `found schema "r1"` | exit `1`, the same refusal |
@@ -1710,7 +1711,7 @@ Measured on 2026-09-28 against MySQL 8.4.11. The server holds `app`, with a
 table `t` carrying a column `extra`, and `more`, with a table `keepme`. The
 realm file declares `app` and `more`:
 
-| Run | Pinned community binary v1.3.0 | `ptah-compat` |
+| Run | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | `schema diff --from mysql://…/app --to file://realm.hcl --dev-url <dev server>` | exit `0`, plans `CREATE DATABASE more` and `ALTER TABLE app.t DROP COLUMN extra` | exit `1`, the refusal |
 | the binary's plan, run against the server | `ERROR 1007 (HY000): Can't create database 'more'; database exists` | not planned |
@@ -1743,7 +1744,7 @@ names two, or switches to another database, it is refused before anything runs.
 Measured on MySQL 8.4 and MariaDB 11.4, with the same results on both. The
 target `f3a` holds `t1`, and the dev database `f3dev` is on the same server:
 
-| `--from` beside `--to` `f3a` | Pinned community binary v1.3.0 | `ptah-compat` |
+| `--from` beside `--to` `f3a` | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | a SQL file creating `f3a.t9` | exit `0`, plans `CREATE TABLE t1` and `CREATE TABLE t9`, and leaves `f3a.t9` in the target | exit `0`, plans `CREATE TABLE t1` and `DROP TABLE t9`, the target untouched |
 | a SQL file creating `f3a.t9` and `other.t8` | exit `0`, and leaves `f3a.t9` and `other.t8` behind | exit `1`, the statement and the database it names, nothing created |
@@ -1768,7 +1769,7 @@ no database. Where the binary refuses the pair, the sentence is the binary's.
 Measured on 2026-09-28 against MySQL 8.4.11 and MariaDB 11.8.9, with the same
 results on both. The target server holds `app`; the dev URL names `devdb`:
 
-| `--to` | Pinned community binary v1.3.0 | `ptah-compat` |
+| `--to` | Atlas CE v1.3.0 | `ptah-compat` |
 | --- | --- | --- |
 | an HCL document declaring `app` and `more` | exit `1`, `cannot use HCL with more than 1 schema when dev-url is limited to schema "devdb"` | exit `1`, the same sentence |
 | an HCL document declaring `app` alone | exit `0`, plans `ALTER TABLE app.t ADD COLUMN name` | exit `1`, a dev database beside a whole server is refused |
@@ -2201,7 +2202,7 @@ source line. Ptah places the finding where the statement is.
 **Current boundary.** SQLite keeps a `UNIQUE` that a column declares as an
 index it builds for itself, `sqlite_autoindex_parent_1`, and `DROP INDEX`
 cannot name it. Removing it means rebuilding the table, which is the plan
-`ptah-compat schema diff` writes. The pinned community binary v1.3.0 names the
+`ptah-compat schema diff` writes. Atlas CE v1.3.0 names the
 index `parent_code` and plans `DROP INDEX`. Measured on 2026-11-18 with
 `schema diff --dev-url "sqlite://dev?mode=memory"` from
 `parent (id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE)` and
@@ -2230,7 +2231,7 @@ rebuilds `parent` with the `UNIQUE` on the column, as the document declares it.
 `COLLATE` of its own, `CREATE UNIQUE INDEX pc ON parent (code COLLATE NOCASE)`,
 as its text, spelled as a document's key is spelled whatever the quoting, the
 `ASC`, comments or spacing, so the two compare equal and a change of the
-collation is a change. The pinned community binary v1.3.0 reads
+collation is a change. Atlas CE v1.3.0 reads
 the column alone. Measured on 2026-11-18 with `schema diff --dev-url
 "sqlite://dev?mode=memory"`, a database holding `parent (id INTEGER PRIMARY
 KEY, code TEXT NOT NULL)` and that index:
@@ -2289,8 +2290,7 @@ writes, `collate` included.
 
 **Current boundary.** `ptah-compat schema diff` and `schema apply` compare the
 collation a PostgreSQL column declares with the one the desired schema names,
-and plan `ALTER COLUMN ... TYPE <type> COLLATE ...` where they differ. The
-pinned community binary v1.3.0 does not compare column collations. Measured on
+and plan `ALTER COLUMN ... TYPE <type> COLLATE ...` where they differ. Atlas CE v1.3.0 does not compare column collations. Measured on
 2026-11-18 on a database holding `t (id integer PRIMARY KEY, a text, b text
 COLLATE "C", c text COLLATE "C")`, against a desired file declaring `a text
 COLLATE "C"`, `b text COLLATE "POSIX"` and `c text`:
@@ -2347,8 +2347,7 @@ a character set it names.
 so MySQL refuses a change of either end's collation while the key stands with
 Error 3780, and MariaDB with Error 1832. `ptah-compat schema apply` drops the
 key, changes both ends, and adds the key back, as it does for a change of the
-columns' type, so one apply converges and every row keeps its parent. The
-pinned community binary v1.3.0 plans a bare `MODIFY COLUMN` of each end, and
+columns' type, so one apply converges and every row keeps its parent. Atlas CE v1.3.0 plans a bare `MODIFY COLUMN` of each end, and
 the first statement fails. Measured on 2026-11-19 on MySQL 8.4 and MariaDB
 11.8, with `--dev-url`, on `parent (code varchar(10) PRIMARY KEY)` and
 `child (id int PRIMARY KEY, code varchar(10), FOREIGN KEY (code) REFERENCES parent (code))`,

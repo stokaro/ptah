@@ -53,6 +53,14 @@ import (
 // NotDescribed records what the read deliberately did not look at, which is a
 // different fact from an object being absent; see that field.
 type Database struct {
+	// FullTextCatalogs are SQL Server full-text containers.
+	FullTextCatalogs []schemaext.FullTextCatalog `json:"fulltext_catalogs,omitempty"`
+	// FullTextIndexes are keyed by the qualified table name.
+	FullTextIndexes []schemaext.FullTextIndex `json:"fulltext_indexes,omitempty"`
+	// DefinedTypes holds scalar aliases and table types.
+	DefinedTypes []schemaext.SQLServerType `json:"defined_types,omitempty"`
+	// Dictionaries are lookup objects read with their local source definitions.
+	Dictionaries []schemaext.Dictionary `json:"dictionaries,omitempty"`
 	// GrantDatabase is the selected database for a MySQL ON * grant.
 	GrantDatabase string `json:"grant_database,omitempty"`
 	// LiteralGrantDatabases reports MySQL partial_revokes, which disables
@@ -90,11 +98,11 @@ type Database struct {
 	Facets      schemaext.Facets   `json:"facets,omitzero"`
 	Schemas     []Schema           `json:"schemas"`
 	Tables      []Table            `json:"tables"`
-	Enums       []Enum             `json:"enums"`
+	Enums       []Enum             `json:"enums"` // Named types or one entry per MySQL or MariaDB ENUM column. See [Enum].
 	Indexes     []Index            `json:"indexes"`
 	Constraints []Constraint       `json:"constraints"`
-	Functions   []Function         `json:"functions"` // PostgreSQL custom functions
-	Sequences   []Sequence         `json:"sequences"` // PostgreSQL standalone sequences
+	Functions   []Function         `json:"functions"` // Functions and procedures the reader describes.
+	Sequences   []Sequence         `json:"sequences"` // Standalone sequences.
 	Views       []View             `json:"views"`     // Database views
 	MatViews    []MaterializedView `json:"matviews"`  // Database materialized views
 
@@ -113,8 +121,8 @@ type Database struct {
 
 	Triggers    []Trigger   `json:"triggers"`     // Database triggers
 	RLSPolicies []RLSPolicy `json:"rls_policies"` // PostgreSQL RLS policies
-	Roles       []Role      `json:"roles"`        // PostgreSQL roles
-	Grants      []Grant     `json:"grants"`       // PostgreSQL privilege grants
+	Roles       []Role      `json:"roles"`        // Roles and groups.
+	Grants      []Grant     `json:"grants"`       // Privilege grants.
 	// ObjectOwners are the owners of the objects this read covers, one row per
 	// object, on the engines that have an owner to report.
 	//
@@ -234,7 +242,7 @@ type Database struct {
 	// that matches a role, and an include selection that leaves one out, move
 	// it from Roles to here.
 	//
-	// PostgreSQL roles belong to the cluster rather than to one database, so
+	// Roles and groups. belong to the cluster rather than to one database, so
 	// "the reader did not describe this role" and "this role does not exist"
 	// are different facts, and a comparator that cannot tell them apart plans
 	// CREATE ROLE for a role that is already there. Roles and RolesOutOfScope
@@ -776,6 +784,8 @@ type Schema struct {
 // drop of one finds nothing, and a parent of plain inheritance cannot be dropped
 // while a child holds it. A reader that does not ask leaves it empty.
 type Table struct {
+	// Mode specifies generated periods, optimized storage or graph semantics.
+	Mode *schemaext.TableMode `json:"mode,omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets  schemaext.Facets `json:"facets,omitzero"`
 	Name    string           `json:"name"`
@@ -1264,7 +1274,9 @@ type Column struct {
 	DefaultSequence       string `json:"default_sequence,omitempty"`
 }
 
-// Enum represents a database enum type (PostgreSQL)
+// Enum describes a named enumeration or the values of an ENUM column.
+// On MySQL and MariaDB each entry represents one column. The reader names
+// it <table>_<column>. The server has no type of that name.
 type Enum struct {
 	// Facets carries typed settings owned by feature providers.
 	Facets schemaext.Facets `json:"facets,omitzero"`
@@ -1700,7 +1712,7 @@ func (c Constraint) ForeignColumnsOrDefault() []string {
 	return nil
 }
 
-// Sequence represents a standalone PostgreSQL sequence read from the database.
+// Sequence represents a standalone sequence read from the database.
 //
 // Only user-declared, standalone sequences appear here. Implicit sequences that
 // back SERIAL / BIGSERIAL / identity columns (those OWNED BY a column via an
@@ -2327,8 +2339,21 @@ type RLSPolicy struct {
 	Restrictive bool `json:"restrictive"`
 }
 
-// Role represents a PostgreSQL role read from the database
+// Role represents a role or group read from the database.
 type Role struct {
+	// BypassRLS allows this role to bypass row security policies.
+	BypassRLS bool `json:"bypass_rls,omitempty"`
+	// BypassRLSStated distinguishes explicit NOBYPASSRLS from an omitted option.
+	BypassRLSStated bool `json:"bypass_rls_stated,omitempty"`
+	// ConnectionLimit bounds concurrent sessions. Minus one removes the limit.
+	ConnectionLimit *int64 `json:"conn_limit,omitempty"`
+	// ValidUntil is a UTC password expiration timestamp, infinity or -infinity.
+	ValidUntil string `json:"valid_until,omitempty"`
+
+	// DatabaseUser marks a SQL Server database user in the shared principal namespace.
+	DatabaseUser bool `json:"database_user,omitempty"`
+	// LoginName names the existing server login. An empty value selects WITHOUT LOGIN.
+	LoginName string `json:"login_name,omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets        schemaext.Facets  `json:"facets,omitzero"`
 	Name          string            `json:"name"`           // Role name

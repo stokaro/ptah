@@ -140,10 +140,6 @@ func TestSQLLint_UsageErrorsExitTwo(t *testing.T) {
 		{name: "version without dialect", args: []string{"lint", "--server-version", "16", "--stdin"}},
 		{name: "bad format", args: []string{"lint", "--format", "sarif", "--stdin"}},
 		{name: "bad dialect", args: []string{"lint", "--dialect", "db2", "--stdin"}},
-		// Lint has no Oracle rule and no Oracle scanner, as migrations lint
-		// says when it refuses the same value.
-		{name: "a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracle", "--stdin"}},
-		{name: "an alias of a dialect lint does not analyze", args: []string{"lint", "--dialect", "oracledb", "--stdin"}},
 	}
 
 	for _, tt := range tests {
@@ -203,16 +199,18 @@ func TestSQLLint_JSONNeverReportsAVersionThatDidNotResolve(t *testing.T) {
 		"lint", "--dialect", "postgres", "--server-version", "definitely-not-a-version", "--format", "json", path)
 
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
+	c.Assert(stderr, qt.Contains, "error: ")
 	var report struct {
-		Failed  bool   `json:"failed"`
+		Command string `json:"command"`
 		Version string `json:"version"`
-		Error   string `json:"error"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	c.Assert(json.Unmarshal([]byte(stderr), &report), qt.IsNil)
-	c.Assert(report.Failed, qt.IsTrue)
+	c.Assert(json.Unmarshal([]byte(stdout), &report), qt.IsNil)
+	c.Assert(report.Command, qt.Equals, "sql lint")
 	c.Assert(report.Version, qt.Equals, "")
-	c.Assert(report.Error, qt.Contains, "definitely-not-a-version")
+	c.Assert(report.Error.Message, qt.Contains, "definitely-not-a-version")
 }
 
 // TestSQLLint_RecognizedVersionLintsCleanly pins what a resolved version says
@@ -445,4 +443,14 @@ func TestSQLLint_DisableByName_FailurePath(t *testing.T) {
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(stdout, qt.Equals, "")
 	c.Assert(stderr, qt.Contains, `--disable "design/no-primary" is not the name of a SQL lint rule`)
+}
+
+func TestSQLLintOracleUnitAndFollowingStatement(t *testing.T) {
+	c := qt.New(t)
+	out, _, _ := executeWithStdin(`CREATE OR REPLACE PROCEDURE p AS
+ BEGIN NULL; NULL; END;
+ /
+ CREATE TABLE orders (id NUMBER);
+ `, "lint", "--dialect", "oracledb", "--stdin")
+	c.Assert(out, qt.Contains, "design/no-primary-key")
 }

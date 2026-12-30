@@ -269,7 +269,6 @@ func (r *Report) reportKind() string {
 	return r.kind
 }
 
-// counts returns the total, passed, and failed case counts.
 // reportCounts is the case tally a summary line and both structured formats
 // render. It is a struct rather than four results so the four cannot be
 // swapped at a call site, which is the one mistake a reader of a summary line
@@ -281,6 +280,7 @@ type reportCounts struct {
 	skipped int
 }
 
+// counts returns the total, passed, and failed case counts.
 func (r *Report) counts() reportCounts {
 	tally := reportCounts{total: len(r.Cases)}
 	for i := range r.Cases {
@@ -296,8 +296,6 @@ func (r *Report) counts() reportCounts {
 	return tally
 }
 
-// JSON renders the report as indented JSON: the kind, summary counts, and every
-// case and step. It is stable enough to consume from CI tooling.
 // StatusLabel is the word a report puts in front of this case.
 //
 // SKIP is its own answer rather than a decorated PASS: a skipped case proved
@@ -340,11 +338,6 @@ func (s StepResult) StatusClass() string {
 	}
 }
 
-// stepStatusLabel is the word a text report puts in front of a step.
-//
-// A logged message is not a check that passed and a caught failure is not an
-// ordinary success, so neither wears PASS: a reader counting PASS lines to see
-// what a case proved would be counting a message among them.
 // noun is what a report calls this step.
 //
 // A cleanup step keeps the ordinary PASS/FAIL word in the status column,
@@ -370,6 +363,11 @@ func (s StepResult) Noun() string {
 	return "step"
 }
 
+// stepStatusLabel is the word a text report puts in front of a step.
+//
+// A logged message is not a check that passed and a caught failure is not an
+// ordinary success, so neither wears PASS: a reader counting PASS lines to see
+// what a case proved would be counting a message among them.
 func stepStatusLabel(step StepResult) string {
 	switch {
 	case step.Kind == StepKindLog:
@@ -383,6 +381,8 @@ func stepStatusLabel(step StepResult) string {
 	}
 }
 
+// JSON renders the report as indented JSON: the kind, summary counts, and every
+// case and step. It is stable enough to consume from CI tooling.
 func (r *Report) JSON() (string, error) {
 	tally := r.counts()
 	// Normalize a nil case slice to an empty one so the JSON is always
@@ -1103,6 +1103,8 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 		return r.runSeed(ctx, step.Seed)
 	case stepKindDataset:
 		return r.runDataset(ctx, step.Dataset)
+	case stepKindScript:
+		return r.runScript(ctx, step.Script)
 	case stepKindExternal:
 		return r.runExternal(ctx, step.External)
 	case stepKindEstablishSchema:

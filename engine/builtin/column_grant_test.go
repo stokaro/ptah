@@ -26,6 +26,10 @@ func TestRenderSQL_ColumnPrivilege_HappyPath(t *testing.T) {
 		want    string
 	}{
 		{
+			name: "Oracle update and insert", dialect: platform.Oracle,
+			node: ast.NewGrantPrivilege("app", "TABLE", "t", []string{"UPDATE", "INSERT"}).SetColumns([]string{"salary", "bonus"}),
+			want: "GRANT UPDATE (salary, bonus), INSERT (salary, bonus) ON t TO app;\n",
+		}, {
 			name:    "a grant on two columns",
 			dialect: platform.Postgres,
 			node: ast.NewGrantPrivilege("wpmgr_app", "TABLE", "proposals", []string{"UPDATE"}).
@@ -167,8 +171,8 @@ func TestRenderSQL_ColumnPrivilege_FailurePath(t *testing.T) {
 		{
 			name:    "Oracle",
 			dialect: platform.Oracle,
-			node:    ast.NewGrantPrivilege("app", "TABLE", "t", []string{"UPDATE"}).SetColumns([]string{"a"}),
-			wantErr: `(?s).*GRANT \(a\) ON t: column privileges are modeled for PostgreSQL, MySQL, MariaDB and SQL Server only, not oracle.*`,
+			node:    ast.NewGrantPrivilege("app", "TABLE", "t", []string{"SELECT"}).SetColumns([]string{"a"}),
+			wantErr: `(?s).*Oracle has no column privilege SELECT on t.*`,
 		},
 		{
 			name:    "ClickHouse",

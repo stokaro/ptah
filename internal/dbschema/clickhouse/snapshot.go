@@ -153,7 +153,7 @@ func subjectPart(record schemaext.SubjectCoverage) string {
 // same engine in the list of objects, which supplies the fallback reason.
 func unmodeledPart(name, engine, reason string) unreadPart {
 	if reason == dictionaryReason || (reason == "" && engine == "Dictionary") {
-		return unreadPart{part: "the dictionary " + name, reason: "Ptah does not model dictionaries"}
+		return unreadPart{part: "the dictionary " + name, reason: dictionaryReason}
 	}
 	if reason == "" {
 		reason = "Ptah does not model the " + engine + " engine"

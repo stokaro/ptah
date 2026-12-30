@@ -705,6 +705,9 @@ func baselineCurrentState(
 	read *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, error) {
+	if err := opts.baseline.RestorePreview(read); err != nil {
+		return nil, err
+	}
 	current := opts.baseline.WithoutEnvironment(read, devclean.DeclaredEnvironment(desired))
 	if opts.baseline.StartingPoint() == nil {
 		return current, nil
@@ -721,6 +724,7 @@ func computeApplyPlan(
 	conn *dbschema.DatabaseConnection,
 	opts ApplyOptions,
 ) (applyComputation, error) {
+	ctx = opts.Policy.PlanningContext(ctx, opts.Diagnostics)
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return applyComputation{}, err
 	}
@@ -942,9 +946,13 @@ func (c *applyComputation) planStatements(
 		return policyErr
 	}
 	planOptions := planext.Options{
-		Capabilities:            info.Capabilities,
-		ConcurrentIndexes:       opts.Policy.ConcurrentIndexCreate,
-		OnlineAlter:             opts.Policy.OnlineAlter,
+		Capabilities:         info.Capabilities,
+		ConcurrentIndexes:    opts.Policy.ConcurrentIndexCreate,
+		OnlineAlter:          opts.Policy.OnlineAlter,
+		NotNullLockSafe:      opts.Policy.NotNullLockSafe,
+		MaterializedLockSafe: opts.Policy.MaterializedLockSafe,
+		Clauses:              opts.Policy.Clauses,
+
 		ConcurrentIndexDropRefs: drops,
 		ConcurrentIndexRefs: declaredConcurrentIndexRefs(
 			opts.Policy, diff, desired, current, info.Dialect, info.Capabilities,
@@ -1228,7 +1236,7 @@ func requireServerDatabases(desired *schemamodel.Database, scope atlasfilter.Sco
 	if err != nil {
 		return err
 	}
-	return schemaprep.RequireServerDatabases(kept)
+	return schemaprep.RequireServerDatabases(kept, scope.Dialect)
 }
 
 func scopeApplyStates(
@@ -1802,7 +1810,8 @@ func refuseOnlineAlterInOneTransaction(
 	txMode migrator.MigrationTxMode,
 	dialect string,
 ) error {
-	if !policy.OnlineAlter || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
+	online := policy.OnlineAlter || policy.ForDialect(dialect).NotNullLockSafe
+	if !online || described(dialect).OnlineAlter != descriptor.OnlineAlterNotValid {
 		return nil
 	}
 	if txMode == migrator.MigrationTxModeNone {

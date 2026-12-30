@@ -255,6 +255,9 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// down the file, and before Finalize, which reads schemas off the same
 	// blocks for the positions it covers.
 	p.resolveDocumentTableRefs()
+	if err := p.inferDataKeys(); err != nil {
+		return nil, err
+	}
 	// Same reason, for the function a trigger's execute block names: the
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
@@ -385,6 +388,7 @@ type parser struct {
 	// roleExternal records both declarations so a managed block cannot
 	// override an external reference, in either document order.
 	roleExternal map[string]bool
+	userLabels   map[string]bool
 	requestCtx   context.Context
 	// redeclarations is how the document treats an object it declares
 	// twice; see [resolveRedeclarationPolicy].
@@ -468,6 +472,12 @@ type parser struct {
 // whole is held in documentErr; see [parser.decodeOwnerClaims].
 func (p *parser) walk(body *hclsyntax.Body) error {
 	p.emitting = true
+	p.userLabels = make(map[string]bool)
+	for _, block := range body.Blocks {
+		if block.Type == "user" && len(block.Labels) == 1 {
+			p.userLabels[block.Labels[0]] = true
+		}
+	}
 	walkErr := p.parseBody(body)
 	if p.textValueErr != nil {
 		// A required text reader can report its value as missing after an
@@ -539,22 +549,30 @@ func (p *parser) topLevelAttribute(attr *hclsyntax.Attribute) error {
 // each carry a measurement of the pinned Atlas community binary, and eighteen
 // two-line arms above them buried it.
 var objectBlockParsers = map[string]func(*parser, *hclsyntax.Block) error{
-	"schema":       (*parser).parseSchema,
-	"enum":         (*parser).parseEnum,
-	"sequence":     (*parser).parseSequence,
-	"table":        (*parser).parseTable,
-	"function":     (*parser).parseFunction,
-	"procedure":    (*parser).parseProcedure,
-	"view":         (*parser).parseView,
-	"materialized": (*parser).parseMaterializedView,
-	"trigger":      (*parser).parseTrigger,
-	"role":         (*parser).parseRole,
-	"permission":   (*parser).parsePermission,
-	"revoke":       (*parser).parseRevoke,
-	"data":         (*parser).parseManagedData,
+	"schema":           (*parser).parseSchema,
+	"enum":             (*parser).parseEnum,
+	"sequence":         (*parser).parseSequence,
+	"table":            (*parser).parseTable,
+	"function":         (*parser).parseFunction,
+	"fulltext_catalog": (*parser).parseFullTextCatalog,
+	"dictionary":       (*parser).parseDictionary,
+	"type_alias":       (*parser).parseDefinedType,
+	"type_table":       (*parser).parseDefinedType,
+	"procedure":        (*parser).parseProcedure,
+	"view":             (*parser).parseView,
+	"materialized":     (*parser).parseMaterializedView,
+	"trigger":          (*parser).parseTrigger,
+	"role":             (*parser).parseRole,
+	"user":             (*parser).parseRole,
+	"permission":       (*parser).parsePermission,
+	"revoke":           (*parser).parseRevoke,
+	"data":             (*parser).parseManagedData,
 }
 
 func (p *parser) parseTopLevelBlock(block *hclsyntax.Block) error {
+	if p.mergeTreeStorage() && (block.Type == "resource" || block.Type == "workload") {
+		return p.blockError(block, "unsupported %s block on a MergeTree target", block.Type)
+	}
 	if parse, modeled := objectBlockParsers[block.Type]; modeled {
 		if p.owners.Scoped(hclext.TopLevel, block.Type) {
 			return p.parseSharedBlock(block, parse)
@@ -766,6 +784,16 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		DependsOn: dependsOn,
 	}
 
+	if p.mergeTreeStorage() {
+		if err := p.mergeTreeTable(&table, block); err != nil {
+			return err
+		}
+	}
+	if p.transactSQL() {
+		if err := p.readTableMode(&table, block); err != nil {
+			return err
+		}
+	}
 	if err := p.parseTableChildren(&table, block); err != nil {
 		return err
 	}
@@ -905,6 +933,20 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal
 }
 
 func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hclsyntax.Block) error {
+	if p.transactSQL() && block.Type == "fulltext" {
+		return p.parseFullText(table, block)
+	}
+	if p.transactSQL() && (block.Type == "period" || block.Type == "system_versioned") {
+		return nil
+	}
+	if p.mergeTreeStorage() {
+		switch block.Type {
+		case "sort", "partition":
+			return p.mergeTreeKey(table, block)
+		case "projection":
+			return p.mergeTreeProjection(table, block)
+		}
+	}
 	switch block.Type {
 	case "constraint":
 		constraint, err := p.parseConstraint(table, block)
@@ -923,6 +965,16 @@ func (p *parser) parseAdditionalTableBlock(table *schemamodel.Table, block *hcls
 			return p.claimOwnerTableBlock(table, len(p.db.Tables), block, shape)
 		}
 		return p.rejectUnsupportedBlock(block, "table")
+	}
+	return nil
+}
+
+func (p *parser) applyColumnDefault(field *schemamodel.Field, block *hclsyntax.Block) error {
+	if err := p.columnDefault(field, block); err != nil {
+		return err
+	}
+	if p.mergeTreeStorage() {
+		return p.mergeTreeDefault(field, block)
 	}
 	return nil
 }
@@ -1023,7 +1075,7 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		Comment:             p.optionalString(block.Body.Attributes["comment"]),
 		Overrides:           overrides,
 	}
-	if err := p.columnDefault(&field, block); err != nil {
+	if err := p.applyColumnDefault(&field, block); err != nil {
 		return schemamodel.Field{}, err
 	}
 	// A column's charset and on_update are the MySQL family's: Atlas reads
@@ -1139,10 +1191,7 @@ func (p *parser) parseIdentityColumn(block *hclsyntax.Block) (identityColumnSpec
 	}, nil
 }
 
-func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block) (schemamodel.Index, error) {
-	if len(block.Labels) != 1 {
-		return schemamodel.Index{}, p.blockError(block, "index block requires exactly one label")
-	}
+func (p *parser) parseIndexKey(block *hclsyntax.Block) (schemamodel.Index, error) {
 	// Gated before the mix check so a dropped block name does not read as an
 	// `on` block and turn tolerance into "cannot mix columns with on blocks".
 	onBlocks, err := p.indexOnBlocks(block)
@@ -1167,9 +1216,28 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 			return schemamodel.Index{}, err
 		}
 	}
-	if len(columns) == 0 {
+	indexType := p.optionalString(block.Body.Attributes["type"])
+	if p.transactSQL() {
+		indexType, err = p.specialIndexKind(block, indexType, len(columns))
+		if err != nil {
+			return schemamodel.Index{}, err
+		}
+	}
+	if len(columns) == 0 && !p.columnstoreTableIndex(indexType) {
 		return schemamodel.Index{}, p.blockError(block, "index %q requires columns or parts", block.Labels[0])
 	}
+	return schemamodel.Index{Fields: columns, Parts: parts, Type: indexType, IncludeColumns: include}, nil
+}
+
+func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block) (schemamodel.Index, error) {
+	if len(block.Labels) != 1 {
+		return schemamodel.Index{}, p.blockError(block, "index block requires exactly one label")
+	}
+	definition, err := p.parseIndexKey(block)
+	if err != nil {
+		return schemamodel.Index{}, err
+	}
+	indexType := definition.Type
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
 		return schemamodel.Index{}, err
 	}
@@ -1177,7 +1245,6 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	indexType := p.optionalString(block.Body.Attributes["type"])
 	operator, err := p.stringAttr(block, "ops", "index")
 	if err != nil {
 		return schemamodel.Index{}, err
@@ -1201,18 +1268,24 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
+	if attr := block.Body.Attributes["granularity"]; p.mergeTreeStorage() && attr != nil {
+		overrides, err = p.mergeTreeGranularity(block, overrides, attr)
+		if err != nil {
+			return schemamodel.Index{}, err
+		}
+	}
 	return schemamodel.Index{
 		StructName:     structName,
 		Name:           block.Labels[0],
-		Fields:         columns,
-		Parts:          parts,
+		Fields:         definition.Fields,
+		Parts:          definition.Parts,
 		Unique:         unique,
 		NullsDistinct:  nullsDistinct,
 		Type:           indexType,
 		Operator:       operator,
 		Condition:      p.optionalString(block.Body.Attributes["where"]),
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
-		IncludeColumns: include,
+		IncludeColumns: definition.IncludeColumns,
 		StorageParams:  storageParams,
 		Unstated:       unstated,
 		Overrides:      IndexOverrides(overrides, map[string]string{"parser": parserName}),
@@ -2283,6 +2356,16 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 			allowed[attribute.Name] = true
 		}
 	}
+	if p.mergeTreeStorage() {
+		allowed["ttl"] = true
+		allowed["settings"] = true
+		allowed["projections"] = true
+	}
+	if p.transactSQL() {
+		allowed["graph"] = true
+		allowed["memory_optimized"] = true
+		allowed["system_versioned"] = true
+	}
 	return p.rejectUnsupportedAttrs(block, allowed, "table")
 }
 
@@ -2318,6 +2401,9 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 			}
 			supported[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		supported["default_kind"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, supported, "column")
 }
@@ -2400,6 +2486,13 @@ func (p *parser) rejectUnsupportedIndexAttrs(block *hclsyntax.Block) error {
 		for _, attribute := range shape.Block.Attributes {
 			attributes[attribute.Name] = true
 		}
+	}
+	if p.mergeTreeStorage() {
+		attributes["granularity"] = true
+	}
+	if p.transactSQL() {
+		attributes["nonclustered"] = true
+		attributes["tessellation_scheme"] = true
 	}
 	return p.rejectUnsupportedAttrs(block, attributes, "index")
 }
@@ -2503,7 +2596,7 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 		if supported[name] {
 			continue
 		}
-		if !p.tolerant || requiresEngineSetting(label, name) {
+		if !p.tolerant || requiresEngineSetting(label, name) || p.mergeTreeStorage() && mergeTreeRefuses(block.Type, name) {
 			return p.blockError(block, "unsupported %s attribute %q", label, name)
 		}
 		if err := p.tolerateUnknownAttr(label, block.Body.Attributes[name]); err != nil {
@@ -2518,6 +2611,9 @@ func (p *parser) rejectUnsupportedAttrs(block *hclsyntax.Block, supported map[st
 // through the unknown-name gate.
 func (p *parser) rejectUnsupportedColumnBlocks(block *hclsyntax.Block) error {
 	for _, nested := range block.Body.Blocks {
+		if p.transactSQL() && nested.Type == "generated_always" {
+			continue
+		}
 		switch nested.Type {
 		case "as", "identity", "platform", "default":
 			continue
@@ -2861,6 +2957,9 @@ var ownTypeBlocks = []hclext.Block{
 // name a type: its shape, this package's own or an owner's, says so with
 // DeclaresType. The shapes are the one list of such blocks.
 func (p *parser) declaresType(block string) bool {
+	if (block == "type_alias" || block == "type_table") && p.supportsDefinedTypes() {
+		return true
+	}
 	return slices.ContainsFunc(ownTypeBlocks, func(shape hclext.Block) bool {
 		return shape.Type == block && shape.DeclaresType
 	}) || p.owners.DeclaresType(block)

@@ -98,8 +98,8 @@ func TestRunLint_AttachmentFailureIsCommandErrorWithCleanJSONStdout(t *testing.T
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
-	c.Assert(stdout, qt.Equals, "")
-	c.Assert(stderr, qt.Contains, `"error": "attach migration lint report:`)
+	c.Assert(stderr, qt.Contains, "error: ")
+	c.Assert(stdout, qt.Contains, `"message":"attach migration lint report:`)
 }
 
 func TestRunLint_AttachesProjectConfiguredOCIReport(t *testing.T) {

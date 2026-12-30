@@ -84,7 +84,7 @@ func TestDeclared_FateOfAnUndescribedRead(t *testing.T) {
 
 // TestRead_Stated lists each membership the declaration states, with its
 // options, on a target that plans memberships, and none on one that does not:
-// Oracle plans none, and the zero value declares nothing either.
+// Oracle folds unquoted principals to uppercase. SQLite plans none.
 func TestRead_Stated(t *testing.T) {
 	admin := true
 	desired := &schemamodel.Database{Roles: []schemamodel.Role{{
@@ -103,7 +103,19 @@ func TestRead_Stated(t *testing.T) {
 				MemberInherits: true,
 			},
 		}},
-		{name: "Oracle", dialect: "oracle"},
+		{name: "Oracle", dialect: "oracle", want: map[membershipplan.Key]membershipplan.Stated{
+			{Role: "GCP", Member: "GCMM"}: {
+				Ref:     difftypes.RoleMembershipRef{Role: "gcp", Member: "gcmm"},
+				Options: schemamodel.RoleMembershipOptions{Admin: &admin}, MemberInherits: true,
+			},
+		}},
+		{name: "SQL Server", dialect: "sqlserver", want: map[membershipplan.Key]membershipplan.Stated{
+			{Role: "gcp", Member: "gcmm"}: {
+				Ref:     difftypes.RoleMembershipRef{Role: "gcp", Member: "gcmm"},
+				Options: schemamodel.RoleMembershipOptions{Admin: &admin}, MemberInherits: true,
+			},
+		}},
+		{name: "SQLite", dialect: "sqlite"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
