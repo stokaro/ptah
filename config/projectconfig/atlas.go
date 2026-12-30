@@ -100,6 +100,11 @@ type AtlasLoadOptions struct {
 	StrictSensitiveMode bool
 	// StrictLint retains the community policy for nested lint options.
 	StrictLint bool
+
+	// ResolveLintCheck maps a check label to native rule names. Only the
+	// compatibility adapter links the Atlas check table. Without a resolver
+	// the reader rejects check blocks instead of dropping the policy.
+	ResolveLintCheck func(code string) []string
 	// RejectCloudDatabases refuses data.cloud_databases at declaration under strict compatibility.
 	RejectCloudDatabases bool
 	// RejectArtifactMigrationDir refuses a `migration.dir` naming an
@@ -318,6 +323,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
 	p.strictSensitiveMode = opts.StrictSensitiveMode
 	p.strictLint = opts.StrictLint
+	p.resolveLintCheck = opts.ResolveLintCheck
 	p.ignoreTests = opts.IgnoreTests
 	p.rejectCloudDatabases = opts.RejectCloudDatabases
 	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
@@ -424,6 +430,7 @@ type atlasParser struct {
 	ignoreRepoStorage         bool
 	strictSensitiveMode       bool
 	strictLint                bool
+	resolveLintCheck          func(string) []string
 	rejectCloudDatabases      bool
 	ignoreVersionedExtensions bool
 	// rejectArtifactMigrationDir is

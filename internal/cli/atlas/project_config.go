@@ -17,6 +17,7 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlasargs"
+	"ptah.run/internal/atlascodes"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlashcl"
@@ -476,6 +477,7 @@ func atlasProjectLoadOptions(
 		StrictSensitiveMode:       policy.IsStrictCE(),
 		RejectCloudDatabases:      policy.IsStrictCE(),
 		StrictLint:                policy.IsStrictCE(),
+		ResolveLintCheck:          atlascodes.NamesFor,
 		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
 		// path or atlas:// only; the default surface pulls an oci://,

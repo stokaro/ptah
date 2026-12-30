@@ -291,7 +291,7 @@ executed.
 [configured repository](../project-config/#the-repo-block-names-the-storage).
 
 Cloud and registry data sources beyond the recognized lazy subset,
-Atlas check-level lint policy, custom rules in Atlas `rule "hcl"` files,
+custom rules in Atlas `rule "hcl"` files,
 unsupported lint analyzer options, unsupported format blocks and unsupported diff
 policy fields are outside this subset.
 

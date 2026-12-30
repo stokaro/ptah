@@ -8,8 +8,6 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/zclconf/go-cty/cty"
-
-	"ptah.run/internal/atlascodes"
 )
 
 func selectedLintPolicy(name string) bool { return name == "check" || name == "statement" }
@@ -46,7 +44,10 @@ func (p atlasParser) lintCheck(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) != 1 || len(block.Body.Blocks) != 0 {
 		return unsupportedBlock(block)
 	}
-	rules := atlascodes.NamesFor(block.Labels[0])
+	if p.resolveLintCheck == nil {
+		return fmt.Errorf("lint check %q at %s requires the Atlas compatibility adapter. Use native rule names in .ptah-lint.yaml", block.Labels[0], block.TypeRange)
+	}
+	rules := p.resolveLintCheck(block.Labels[0])
 	if len(rules) == 0 {
 		return fmt.Errorf("unknown lint check %q at %s", block.Labels[0], block.TypeRange)
 	}
