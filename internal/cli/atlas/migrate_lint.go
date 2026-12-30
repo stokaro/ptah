@@ -103,6 +103,52 @@ Native Ptah equivalent: ptah migrations lint.`,
 	return cmd
 }
 
+func (opts *atlasMigrateLintOptions) takeProjectInputs(cmd *cobra.Command, projectCfg projectconfig.Config) {
+	opts.devURL = dbcli.EffectiveString(
+		cmd,
+		"dev-url",
+		opts.devURL,
+		projectCfg.StringValue(projectconfig.StringDevURL),
+	)
+	opts.dir = dbcli.EffectiveString(
+		cmd,
+		"dir",
+		opts.dir,
+		projectCfg.StringValue(projectconfig.StringMigrationDir),
+	)
+	opts.dirFormat = dbcli.EffectiveString(
+		cmd,
+		"dir-format",
+		opts.dirFormat,
+		projectCfg.StringValue(projectconfig.StringMigrationFormat),
+	)
+	opts.atlasEnv = dbcli.EffectiveString(
+		cmd,
+		dbcli.EnvFlagName,
+		opts.atlasEnv,
+		projectCfg.StringValue(projectconfig.StringEnvName),
+	)
+	// Atlas CE treats an explicit --latest 0 as no latest selector. It
+	// still suppresses lint.latest from the project, but it does not
+	// suppress a project Git selector: `--latest 0 --git-base ...` is a
+	// Git-selected run there, not a mutually-exclusive pair.
+	latestChanged := cmd.Flags().Changed("latest")
+	if opts.base == "" && (!latestChanged || opts.latest == 0) {
+		opts.gitBase = dbcli.EffectiveString(
+			cmd,
+			"git-base",
+			opts.gitBase,
+			projectCfg.StringValue(projectconfig.StringLintGitBase),
+		)
+		opts.gitDir = dbcli.EffectiveString(
+			cmd,
+			"git-dir",
+			opts.gitDir,
+			projectCfg.StringValue(projectconfig.StringLintGitDir),
+		)
+	}
+}
+
 func runAtlasMigrateLint(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -136,49 +182,7 @@ func runAtlasMigrateLint(
 	defer closeAtlasProject(&project, &runErr)
 	projectCfg := project.Config
 	if loaded {
-		opts.devURL = dbcli.EffectiveString(
-			cmd,
-			"dev-url",
-			opts.devURL,
-			projectCfg.StringValue(projectconfig.StringDevURL),
-		)
-		opts.dir = dbcli.EffectiveString(
-			cmd,
-			"dir",
-			opts.dir,
-			projectCfg.StringValue(projectconfig.StringMigrationDir),
-		)
-		opts.dirFormat = dbcli.EffectiveString(
-			cmd,
-			"dir-format",
-			opts.dirFormat,
-			projectCfg.StringValue(projectconfig.StringMigrationFormat),
-		)
-		opts.atlasEnv = dbcli.EffectiveString(
-			cmd,
-			dbcli.EnvFlagName,
-			opts.atlasEnv,
-			projectCfg.StringValue(projectconfig.StringEnvName),
-		)
-		// Atlas CE treats an explicit --latest 0 as no latest selector. It
-		// still suppresses lint.latest from the project, but it does not
-		// suppress a project Git selector: `--latest 0 --git-base ...` is a
-		// Git-selected run there, not a mutually-exclusive pair.
-		latestChanged := cmd.Flags().Changed("latest")
-		if opts.base == "" && (!latestChanged || opts.latest == 0) {
-			opts.gitBase = dbcli.EffectiveString(
-				cmd,
-				"git-base",
-				opts.gitBase,
-				projectCfg.StringValue(projectconfig.StringLintGitBase),
-			)
-			opts.gitDir = dbcli.EffectiveString(
-				cmd,
-				"git-dir",
-				opts.gitDir,
-				projectCfg.StringValue(projectconfig.StringLintGitDir),
-			)
-		}
+		opts.takeProjectInputs(cmd, projectCfg)
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateLint)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatOutput = formatOutput || formatValue.Present
