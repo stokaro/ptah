@@ -45,7 +45,7 @@ func TestParseAtlas_HonoredLintBlocksAreNotReportedInert(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "check", body: "    check \"DS102\" { error = true }"},
+
 		{name: "statement", body: "    statement { error = true }"},
 		{name: "naming", body: "    naming {\n      match = \"^[a-z_]+$\"\n    }"},
 		{
@@ -84,4 +84,22 @@ func TestParseAtlas_InertLintBlocksAreStillReported(t *testing.T) {
 	ignored := parsedIgnoredConstructs(c, envLintProject("    review {\n      error = true\n    }"))
 
 	c.Assert(ignored, qt.DeepEquals, []string{"review"})
+}
+
+func TestAtlasLintCheckRequiresAdapter(t *testing.T) {
+	c := qt.New(t)
+	raw := []byte(envLintProject("    check \"DS102\" { error = true }"))
+	_, err := projectconfig.ParseAtlas(raw, "atlas.hcl", "local")
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, "requires the Atlas compatibility adapter")
+	cfg, err := projectconfig.ParseAtlasWithOptions(raw, "atlas.hcl", projectconfig.AtlasLoadOptions{
+		EnvName: "local",
+		ResolveLintCheck: func(code string) []string {
+			c.Assert(code, qt.Equals, "DS102")
+			return []string{"example/check"}
+		},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(cfg.Lint.RuleConfigs["example/check"].Severity, qt.Equals, "error")
+	c.Assert(ignoredConstructNames(cfg), qt.HasLen, 0)
 }

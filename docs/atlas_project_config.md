@@ -411,10 +411,11 @@ analyzer covers, `incompatible` to `rollout/rename`, `rollout/drop-table` and
 `rollout/drop-column`, `concurrent_index` to `locking/create-index` and
 `transaction/concurrent-index`, `nestedtx` to `transaction/explicit-transaction`,
 and `condrop` to the constraint-deletion rules plus
-`integrity/drop-untyped-constraint`. Outside strict mode, a `check` block takes
+`integrity/drop-untyped-constraint`. In `ptah-compat` outside strict mode, a `check` block takes
 precedence over the analyzer, regardless of order. `check "MF103" { error = true }`
 raises severity to error. Set `error = false` for a warning or `skip = true`
-to disable the rules that report the code. Unknown codes fail. See
+to disable the rules that report the code. Unknown codes fail. Native Ptah
+refuses Atlas check labels. Set severity by rule name in `.ptah-lint.yaml`. See
 [Lint rules](./site/src/content/docs/reference/lint-rules.md) for rule names.
 
 A `statement` block tests the SQL against each regular expression in order.
