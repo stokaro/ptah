@@ -1819,7 +1819,7 @@ func materializedState(
 	var state atlassource.State
 	err = withMaterializedDevSchema(ctx, service, devConn, declared.Schema, opts.ReportIgnored,
 		func(materialized *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-			read, err := set.DevState(ctx, materialized, opts)
+			read, err := set.DevState(ctx, materialized, opts, baseline)
 			if err != nil {
 				return err
 			}

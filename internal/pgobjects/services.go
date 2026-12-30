@@ -160,7 +160,16 @@ func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, default
 	if err := c.Validate(); err != nil {
 		return result, err
 	}
-	for _, d := range []*Definition{c.Before, c.After} {
+	objects := []*Definition{c.Before, c.After}
+	edit := c.Before != nil && c.After != nil && c.After.Class == Server
+	if edit {
+		if c.After.Wrapper != c.Before.Wrapper {
+			return result, fmt.Errorf("cannot change the foreign data wrapper of server %q while dependent objects may survive", c.After.Name)
+		}
+		objects = objects[1:]
+		result.Strategy = "alter the PostgreSQL server options in place"
+	}
+	for _, d := range objects {
 		if d == nil {
 			continue
 		}
@@ -169,6 +178,10 @@ func planSteps(plan *steps, i int, subject objectidentity.ID, c *Change, default
 		}
 		op := &Operation{Object: d.Copy(), Drop: d == c.Before}
 		action := plangraph.Create
+		if edit {
+			op.Previous = c.Before.Copy()
+			action = plangraph.Alter
+		}
 		if op.Drop {
 			action = plangraph.Drop
 		}

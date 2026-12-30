@@ -67,30 +67,12 @@ func (p *Preview) rewriteChange(stmt string) string {
 	if !alter && !parser.take("DROP") {
 		return stmt
 	}
-	d := &Definition{}
-	switch {
-	case parser.take("EVENT"):
-		d.Class = Trigger
-		parser.expect("TRIGGER")
-		d.Name = parser.name()
-	case parser.take("SERVER"):
-		d.Class = Server
-		d.Name = parser.name()
-	case parser.take("FOREIGN"):
-		d.Class = Foreign
-		parser.expect("TABLE")
-		d.Schema, d.Name = parser.pair()
-	case parser.take("USER"):
-		parser.mapping(d)
-	case parser.take("CAST"):
-		d.Class = Cast
-		parser.expect("(")
-		d.Name = parser.typeName()
-		parser.expect("AS")
-		d.Target = parser.typeName()
-		parser.expect(")")
-	default:
+	d := parser.changeTarget()
+	if d == nil {
 		return stmt
+	}
+	if alter && d.Class == Server {
+		return p.alterServer(stmt, &parser, d)
 	}
 	if alter {
 		if d.Class != Trigger {
@@ -151,4 +133,34 @@ func (p *Preview) Restore(db *catalog.Database) error {
 		}
 	}
 	return nil
+}
+
+func (scan *parser) changeTarget() *Definition {
+	d := &Definition{}
+	switch {
+	case scan.take("EVENT"):
+		d.Class = Trigger
+		scan.expect("TRIGGER")
+		d.Name = scan.name()
+	case scan.take("SERVER"):
+		d.Class = Server
+		d.Name = scan.name()
+	case scan.take("FOREIGN"):
+		d.Class = Foreign
+		scan.expect("TABLE")
+		d.Schema, d.Name = scan.pair()
+	case scan.take("USER"):
+		scan.mapping(d)
+	case scan.take("CAST"):
+		d.Class = Cast
+		scan.expect("(")
+		d.Name = castType(scan.typeName())
+		scan.expect("AS")
+		d.Target = castType(scan.typeName())
+		scan.expect(")")
+	default:
+		return nil
+	}
+
+	return d
 }

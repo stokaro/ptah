@@ -32,7 +32,8 @@ func function(name string) string {
 	return sqlident.QuotePostgresQualified(name)
 }
 
-var typeRE = regexp.MustCompile(`(?i)^(?:(?:[a-z_][a-z_0-9$]*|"(?:[^"]|"")+")\.)?(?:[a-z_][a-z_0-9$]*|"(?:[^"]|"")+"|double precision|character varying|timestamp (?:with|without) time zone)(?:\([0-9]+(?:,\s*[0-9]+)?\))?(?:\[\])*$`)
+var typeRE = regexp.MustCompile(`(?i)^(?:(?:[a-z_][a-z_0-9$]*|"(?:[^"]|"")+")\.)?(?:[a-z_][a-z_0-9$]*|"(?:[^"]|"")+"` +
+	`|double precision|character varying|bit varying|time(?:stamp)?(?:\([0-9]+\))? (?:with|without) time zone)(?:\([0-9]+(?:,\s*[0-9]+)?\))?(?:\[\])*$`)
 
 func (d *Definition) target() string {
 	switch d.Class {
@@ -74,7 +75,9 @@ func collationOption(key, value string) (string, error) {
 			return "", fmt.Errorf("expected a Boolean deterministic value")
 		}
 		return key + " = " + value, nil
-	case "locale", "lc_collate", "lc_ctype", "rules", "version":
+	case "version":
+		return "", fmt.Errorf("explicit collation version is unsupported")
+	case "locale", "lc_collate", "lc_ctype", "rules":
 		return key + " = " + literal(value), nil
 	default:
 		return "", fmt.Errorf("unsupported collation option %q", key)
@@ -228,6 +231,13 @@ func Handlers() []renderer.ExtensionHandler {
 		return op.Validate()
 	}, func(_ renderer.ExtensionContext, op *Operation) ([]string, error) {
 		d := op.Object
+		if op.Previous != nil {
+			stmt, err := op.alterServer()
+			if err != nil {
+				return nil, err
+			}
+			return []string{stmt}, nil
+		}
 		if op.Drop {
 			return []string{"DROP " + d.target() + ";"}, nil
 		}

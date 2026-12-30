@@ -42,6 +42,7 @@ import (
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -559,7 +560,7 @@ func withReplayedPlan(cmd *cobra.Command, opts generateReplayOptions,
 				priorMigrations,
 				opts.dirFormat,
 				func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
-					return visit(lockedCtx, replayConn, baseline, priorMigrations)
+					return visit(migrationstate.WithReplay(lockedCtx, replayConn, baseline), replayConn, baseline, priorMigrations)
 				}, migrationreplay.AtlasEnv(opts.atlasEnv),
 			)
 		},

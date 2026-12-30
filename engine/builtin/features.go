@@ -175,13 +175,9 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		if err := tsschema.ValidateContinuousAggregateRef(object.Ref); err != nil {
 			return err
 		}
-		if err := tsschema.ValidateDesiredContinuousAggregate(value); err != nil {
-			return err
-		}
+		return tsschema.ValidateDesiredContinuousAggregate(value)
 	case *pgtable.DesiredExclusion:
-		if err := validateExclusionObject(dialect, object, value); err != nil {
-			return err
-		}
+		return validateExclusionObject(dialect, object, value)
 	case *pgpolicy.DesiredPolicy:
 		if !slices.Contains(pgpolicyprovider.Targets(), platform.NormalizeDialect(dialect)) {
 			return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
@@ -215,13 +211,10 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		if err := pgextension.ValidateRef(object.Ref); err != nil {
 			return err
 		}
-		if err := pgextension.ValidateDesired(value); err != nil {
-			return err
-		}
+		return pgextension.ValidateDesired(value)
 	case *pgtype.DesiredDomain, *pgtype.DesiredComposite, *pgtype.DesiredRange:
-		if _, err := pgtype.DesiredObject(object.Ref, value); err != nil {
-			return err
-		}
+		_, err := pgtype.DesiredObject(object.Ref, value)
+		return err
 	default:
 		return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
 	}
