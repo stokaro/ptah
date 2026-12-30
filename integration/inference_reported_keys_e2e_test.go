@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -85,54 +83,13 @@ func TestInferenceAReportedCompositeKeyIsReadableE2E(t *testing.T) {
 	c.Assert(output, qt.Not(qt.Contains), "acme2")
 }
 
-// writeCompositeKeyCLISpec writes a specification whose key has two components.
-//
-// The shared template's key is a single column, and a one-component key renders
-// as its own value however it is joined -- so the fixture that would show this
-// defect could not be built from it.
 func writeCompositeKeyCLISpec(c *qt.C, endpoint string) string {
 	c.Helper()
-	document := fmt.Sprintf(`
-version: 1
-name: tenant documents
-source:
-  schema: public
-  table: documents
-  key_fields: [tenant, id]
-  input_fields: [body]
-  filter: "published = true"
-  version_strategy: updated_at
-  version_field: updated_at
-  mutable: true
-preprocessing:
-  separator: "\n"
-  null_policy: empty
-  empty_policy: skip
-  unicode_normalization: none
-  truncate: refuse
-model:
-  provider: openai-compatible
-  endpoint_class: local
-  endpoint: %s/v1
-  identifier: test-embed
-  revision: "1"
-  reported_dimension: 4
-  normalization: none
-target:
-  schema: public
-  table: documents
-  column: embedding
-  representation: vector
-  metric: cosine
-consistency:
-  mode: outbox
-policy:
-  require_exact_approval: true
-  require_consistency_mode: true
-`, endpoint)
-	path := filepath.Join(c.TempDir(), "composite-spec.yaml")
-	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
-	return path
+	spec := defaultCLISpec(endpoint)
+	spec.name, spec.sourceTable, spec.targetTable = "tenant documents", "documents", "documents"
+	spec.keyFields, spec.inputFields = []string{"tenant", "id"}, []string{"body"}
+	spec.filter = "published = true"
+	return writeCLISpecFrom(c, spec)
 }
 
 // freshReportedKeysDatabase makes a database of its own and hands back a

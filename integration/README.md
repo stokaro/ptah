@@ -182,10 +182,9 @@ tagged Go integration contour instead uses local services matching the
 authoritative GitHub Actions workflow and also requires the pinned Atlas CE
 oracle and Graphviz.
 
-Pull requests also run the focused migration-directory query contract,
-migrate-apply interoperability, and Flyway revision-identity controls as part
-of the Atlas CE reference workflow. They exercise both binaries as external
-processes, while the full tagged contour remains the required integration gate.
+The integration contour runs the migration-directory query, migrate-apply,
+project data source, and Flyway revision tests with the pinned Atlas CE binary.
+The Atlas CE reference workflow regenerates the committed checksum corpus.
 The Flyway package compares exact revision rows and report tokens across plain,
 dotted, zero-padded, nonnumeric, baseline, and repeatable inputs. It also proves
 that two empty repeatable identities fail before mutation. The query package
