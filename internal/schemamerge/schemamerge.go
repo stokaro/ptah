@@ -58,6 +58,10 @@ func Append(dst, src *schemamodel.Database) error {
 	}
 	dst.FeatureObjects, dst.Facets, dst.FeatureCoverage = objects, facets, mergedCoverage
 	dst.Schemas = append(dst.Schemas, src.Schemas...)
+	dst.FullTextCatalogs = append(dst.FullTextCatalogs, src.FullTextCatalogs...)
+	dst.FullTextIndexes = append(dst.FullTextIndexes, src.FullTextIndexes...)
+	dst.DefinedTypes = append(dst.DefinedTypes, src.DefinedTypes...)
+	dst.Dictionaries = append(dst.Dictionaries, src.Dictionaries...)
 	dst.Tables = append(dst.Tables, src.Tables...)
 	dst.Fields = append(dst.Fields, src.Fields...)
 	dst.Indexes = append(dst.Indexes, src.Indexes...)
