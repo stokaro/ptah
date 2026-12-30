@@ -38,9 +38,9 @@ type EntryAttributes struct {
 	// Attributes are the owner's keys. A key belongs to one owner, and never
 	// to the entry itself.
 	Attributes []string
-	// Reads are keys of the entry itself that the owner's decoders read
-	// beside its own, such as an index's type. An entry that writes one of
-	// them is decoded even where it writes none of the owner's keys.
+	// Reads requests "type" or "ops" from [EntryIndex]. [NewSet] refuses
+	// other keys and reads on other entries. Writing either requested key
+	// triggers decoding even when the entry omits the owner's own keys.
 	Reads []string
 	// Decode reads the owner's keys an entry wrote, and the ones of Reads it
 	// wrote, keyed by name, as facets of the owner's models. It is called
@@ -117,6 +117,11 @@ func (s *Set) claimEntryKeys(index int, extension Extension) error {
 	for _, group := range extension.EntryAttributes {
 		if !slices.Contains([]string{EntryTable, EntryIndex, EntryFunction, EntryMaterializedView, EntryRole}, group.Entry) || (group.Decode == nil && group.Parameters == nil) {
 			return fmt.Errorf("YAML extension of %s declares entry attributes without an entry or a decoder", extension.Owner)
+		}
+		for _, key := range group.Reads {
+			if group.Entry != EntryIndex || (key != "type" && key != "ops") {
+				return fmt.Errorf("YAML extension of %s cannot read %q on %s. Entry attributes can read only type and ops on indexes", extension.Owner, key, group.Entry)
+			}
 		}
 		for _, key := range group.Attributes {
 			if err := s.claimEntryKey(index, extension, group.Entry, key); err != nil {

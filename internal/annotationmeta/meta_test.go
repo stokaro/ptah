@@ -252,3 +252,25 @@ func TestNewCatalog_FailurePath(t *testing.T) {
 	_, err := annotationmeta.NewCatalog(annotation.Set{})
 	c.Assert(err, qt.ErrorIs, annotation.ErrUnselected)
 }
+
+func TestMatchCommentDirective_PlainComment(t *testing.T) {
+	c := qt.New(t)
+	catalog := annotationmeta.Common()
+	allocations := testing.AllocsPerRun(100, func() { catalog.MatchCommentDirective("// plain documentation") })
+	c.Assert(allocations, qt.Equals, float64(0))
+}
+func TestMatchCommentDirective_FirstWord(t *testing.T) {
+	catalog := annotationmeta.Common()
+	for _, row := range []struct{ line, name string }{
+		{"// ptah:schema:rls:policy\tname=x", "ptah:schema:rls:policy"},
+		{"//ptah:schema:rls:policy_extra", ""},
+		{"//ptah:schema:table name=t", "ptah:schema:table"},
+	} {
+		t.Run(row.line, func(t *testing.T) {
+			c := qt.New(t)
+			directive, ok := catalog.MatchCommentDirective(row.line)
+			c.Assert(ok, qt.Equals, row.name != "")
+			c.Assert(directive.Name, qt.Equals, row.name)
+		})
+	}
+}

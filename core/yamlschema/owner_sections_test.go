@@ -118,3 +118,33 @@ func TestParse_AnOwnerSection_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_IndexOwnerReadsOnlyWrittenScalars(t *testing.T) {
+	c := qt.New(t)
+	var seen []map[string]string
+	owner := yamlext.Extension{
+		Owner: "example.org/paint", Kinds: []schemaext.Kind{shadeKind},
+		Coverage: func() (schemaext.Coverage, error) { return schemaext.Coverage{}, nil },
+		EntryAttributes: []yamlext.EntryAttributes{{
+			Entry: yamlext.EntryIndex, Attributes: []string{"gloss"}, Reads: []string{"type", "ops"},
+			Decode: func(m map[string]string) (schemaext.Facets, error) {
+				seen = append(seen, m)
+				return schemaext.Facets{}, nil
+			},
+		}},
+	}
+	set, err := yamlext.NewSet(owner)
+	c.Assert(err, qt.IsNil)
+	_, err = yamlschema.Parse(t.Context(), set, []byte(`tables:
+  rooms:
+    columns:
+      id: {type: INTEGER}
+    indexes:
+      a: {fields: [id]}
+      b: {fields: [id], type: ""}
+      c: {fields: [id], ops: int4_ops}
+      d: {fields: [id], type: hash}
+`))
+	c.Assert(err, qt.IsNil)
+	c.Assert(seen, qt.DeepEquals, []map[string]string{{"type": ""}, {"ops": "int4_ops"}, {"type": "hash"}})
+}

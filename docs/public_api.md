@@ -2298,6 +2298,9 @@ planner lowers it. `mysqlplan.ReversalService` reverses the change.
 `mysqlrender.IndexDefinition` is the one writer of a MySQL-family index
 definition, the primary key's included, used by the common renderer and by
 the operation's handler in `mysqlrender.Handlers`.
+`mysqlrender.Registry()` returns the shared registry. Callers cannot
+replace the registry function. `mysqlast.AlterPartitioning.SQL` returns an
+empty clause for invalid operations. Call `Validate` for the error.
 
 The former `ast.IndexNode.KeyBlockSize`, `schemamodel.Index.KeyBlockSize`,
 `catalog.Index.KeyBlockSize` and `difftypes.IndexChange.RequiresTableCopy`
@@ -3643,7 +3646,8 @@ and the selector types are `domain` and `composite_type`.
 schema and name through `SecurityPolicyRef`, with no table parent, because one
 policy may bind several tables. `DesiredSecurityPolicy` holds its predicates,
 its state, its schema binding, whether replication agents skip it, and the Go
-struct it was read from. A nil `Enabled` or `SchemaBinding` requests SQL
+struct it was read from. Equality includes whether to resolve the
+table and policy schemas at execution time. A nil `Enabled` or `SchemaBinding` requests SQL
 Server's default, ON. Its `Normalized` predicates are the connected server's
 spelling of the declared ones, attached by a probe before a live comparison
 and never rendered. `ObservedSecurityPolicy` holds what
@@ -3922,9 +3926,9 @@ narrows the document's claim by what it declares of the owner's models.
 
 An owner may add keys to the frontend's table, index, function, and
 materialized-view entries too. `EntryMaterializedView` selects `matviews`. An
-`EntryAttributes` names scalar keys and the entry's own keys it reads, such
-as an index's type, in the shape of `annotation.DirectiveAttributes`, so an
-owner reads an index's settings from Go and from YAML with one decoder. An `EntrySection` reads a table key whose value is not a scalar,
+`EntryAttributes` names scalar keys. Its `Reads` can also request an index's
+`type` and `ops` when the entry supplies them. `NewSet` rejects reads of
+other keys or on other entries. An `EntrySection` reads a table key whose value is not a scalar,
 such as a table's changefeeds, through the same strict decode callback a
 `Section` gets.
 

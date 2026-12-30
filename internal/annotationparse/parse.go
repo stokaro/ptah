@@ -98,13 +98,17 @@ func scanLine(catalog annotationmeta.Catalog, lineNo int, line string) (Annotati
 		return Annotation{}, false
 	}
 
-	directive, end := readDirective(catalog, line[bodyStart:])
+	// Keep a bare prefix available for completion while the user types.
+	directive, ok := annotationmeta.CommentDirectiveName(line[commentStart:])
+	if !ok {
+		directive = "ptah:"
+	}
 	annotation := Annotation{Comment: line[commentStart:],
 		Line:      lineNo,
 		Directive: directive,
 		DirectiveRange: Range{
 			Start: Position{Line: lineNo, Character: bodyStart},
-			End:   Position{Line: lineNo, Character: bodyStart + end},
+			End:   Position{Line: lineNo, Character: bodyStart + len(directive)},
 		},
 		CommentRange: Range{
 			Start: Position{Line: lineNo, Character: commentStart},
@@ -114,31 +118,6 @@ func scanLine(catalog annotationmeta.Catalog, lineNo int, line string) (Annotati
 	}
 	_, annotation.Known = catalog.Lookup(directive)
 	return annotation, true
-}
-
-func readDirective(catalog annotationmeta.Catalog, body string) (string, int) {
-	best := ""
-	for _, directive := range catalog.Directives() {
-		name := directive.Name
-		if !strings.HasPrefix(body, name) {
-			continue
-		}
-		rest := body[len(name):]
-		if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
-			continue
-		}
-		if len(name) > len(best) {
-			best = name
-		}
-	}
-	if best != "" {
-		return best, len(best)
-	}
-	end := len(body)
-	if i := strings.IndexAny(body, " \t"); i >= 0 {
-		end = i
-	}
-	return body[:end], end
 }
 
 // ScanAttributes returns every key="value" attribute on a single line, with
